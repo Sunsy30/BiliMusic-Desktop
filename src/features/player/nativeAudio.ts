@@ -17,7 +17,8 @@ function mediaMetadata(track: Track) {
     artist: track.artist || '歌手未知',
     album: track.album,
     coverUrl: track.coverUrl,
-    durationSeconds: track.durationSeconds
+    durationSeconds: track.durationSeconds,
+    liked: track.liked === true
   }
 }
 

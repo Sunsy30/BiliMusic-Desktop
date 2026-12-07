@@ -250,6 +250,11 @@ export function seasonPlaybackQueue(tracks: Track[], selected: Track, parts: Tra
   return [...tracks.slice(0, index), ...parts, ...(end < 0 ? [] : tracks.slice(end))]
 }
 
+/** Mirrors the favorites toggle back to the home-screen widget, which toggles it from outside the app. */
+export function syncNativeFavorite(liked: boolean) {
+  if (isMobile) void controlMobileAudio('liked', liked ? 1 : 0).catch(() => undefined)
+}
+
 export function updatePlaybackFavorites(changes: ReadonlyMap<string, boolean>) {
   usePlayerStore.setState(({current, queue, queueBase}) => {
     const update = (track: Track) => {
@@ -1284,6 +1289,10 @@ function onNativeState(state: Awaited<ReturnType<typeof snapshotMobileAudio>> & 
     }
   }
   if (state.action && state.id && state.id !== usePlayerStore.getState().current?.id) return
+  if (state.action === 'favorite') {
+    window.dispatchEvent(new Event('bilimusic-favorite-toggle'))
+    return
+  }
   if (state.action === 'resume') {
     const player = usePlayerStore.getState()
     if (!isAndroid || player.status === 'paused' || player.status === 'error') void player.toggle()

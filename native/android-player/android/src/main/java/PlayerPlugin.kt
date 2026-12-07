@@ -47,6 +47,7 @@ class PlayArgs {
     var diagnosticId: String? = null
     var accountSession: String? = null
     var playbackSource: String? = null
+    var liked: Boolean = false
 }
 
 @InvokeArg
@@ -67,6 +68,7 @@ class ControlArgs {
     var album: String? = null
     var durationSeconds: Double = 0.0
     var coverUrl: String? = null
+    var liked: Boolean = false
 }
 
 internal fun playbackWindowMargins(
@@ -675,6 +677,7 @@ class PlayerPlugin(
                 .putExtra("album", args.album)
                 .putExtra("durationSeconds", args.durationSeconds)
                 .putExtra("coverUrl", args.coverUrl)
+                .putExtra("liked", args.liked)
                 .putExtra("collectionRef", args.collectionRef)
                 .putExtra(
                     "loudnessGainDb",
@@ -715,7 +718,8 @@ class PlayerPlugin(
                         .putExtra("artist", args.artist)
                         .putExtra("album", args.album)
                         .putExtra("durationSeconds", args.durationSeconds)
-                        .putExtra("coverUrl", args.coverUrl),
+                        .putExtra("coverUrl", args.coverUrl)
+                        .putExtra("liked", args.liked),
                 )
             } else if (args.action == "largeScreen") {
                 largeScreen = args.value > 0

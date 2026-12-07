@@ -47,7 +47,7 @@ import {useVisibilityRules} from '../services/contentVisibility'
 import {currentDisplayVersion} from '../shared/version'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {UserRound, X, ArrowLeft, ArrowDownUp, Check, ChevronDown, ChevronRight, Heart, Home, Library, ListFilter, ListMusic, ListPlus, LoaderCircle, Trash2, Pause, Play, Plus, Search, SkipBack, SkipForward, Sparkles, Volume2, Waves, Sun, Moon} from '../shared/icons'
-import {startPlaybackOnLaunch, usePlayerStore} from '../features/player/playerStore'
+import {startPlaybackOnLaunch, syncNativeFavorite, usePlayerStore} from '../features/player/playerStore'
 import {installWindowShortcuts} from './windowShortcuts'
 import {connectMediaSession} from '../features/player/mediaSession'
 import {SearchView} from '../features/search/SearchView'
@@ -641,6 +641,7 @@ export function App() {
         if (favoriteDesired.current === undefined) {
           const track = usePlayerStore.getState().queue.find(item => item.id === latest.id) || latest
           updatePlayerTrack({...track, liked})
+          syncNativeFavorite(liked)
         }
       }
       void Promise.all([queryClient.invalidateQueries({queryKey: accountQueryKey('library')}), queryClient.invalidateQueries({queryKey: accountQueryKey('home-recent')}), queryClient.invalidateQueries({queryKey: accountQueryKey('playlists')})])
@@ -648,12 +649,20 @@ export function App() {
       favoriteDesired.current = undefined
       const track = usePlayerStore.getState().queue.find(item => item.id === latest.id) || latest
       updatePlayerTrack({...track, liked: confirmed})
+      syncNativeFavorite(confirmed)
       setActionError(`收藏失败，已恢复原状态：${commandErrorMessage(error)}`)
     } finally {
       favoriteRunning.current = false
       setFavoritePending(false)
     }
   }
+  const favoriteToggle = useRef(toggleCurrentFavorite)
+  favoriteToggle.current = toggleCurrentFavorite
+  useEffect(() => {
+    const toggle = () => void favoriteToggle.current()
+    window.addEventListener('bilimusic-favorite-toggle', toggle)
+    return () => window.removeEventListener('bilimusic-favorite-toggle', toggle)
+  }, [])
   useEffect(connectMediaSession, [])
   useEffect(() => {
     if (!isMobile || !windowReady || miniMode) return

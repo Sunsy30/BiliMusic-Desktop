@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Home-screen widget metrics.
+
+    vivo's "原子组件" host renders third-party AppWidgets with a ~0.82 scale (measured on V2618A:
+    66dp cover drawn as 54.3dp, 32dp button row as 26.3dp, 5dp padding as 4.1dp), which is why every
+    design value below is pre-multiplied by 1.22 so the rendered result matches the approved mock-up.
+    On a host that renders 1:1, drop the 1.22 factor.
+-->
+<resources>
+    <dimen name="widget_pad">6dp</dimen>
+    <dimen name="widget_card_radius">27dp</dimen>
+
+    <dimen name="widget_cover_size">80dp</dimen>
+    <dimen name="widget_cover_size_2x2">74dp</dimen>
+    <dimen name="widget_cover_inset_2x2">6dp</dimen>
+    <dimen name="widget_cover_inset_2x4">12dp</dimen>
+    <dimen name="widget_cover_row_2x4">92dp</dimen>
+    <dimen name="widget_cover_radius">17dp</dimen>
+
+    <dimen name="widget_title_2x2">18sp</dimen>
+    <dimen name="widget_title_2x4">20sp</dimen>
+    <dimen name="widget_artist">15sp</dimen>
+    <dimen name="widget_title_margin_top">9dp</dimen>
+    <dimen name="widget_title_margin_start">1dp</dimen>
+    <dimen name="widget_title_margin_end">7dp</dimen>
+    <dimen name="widget_artist_margin_top">5dp</dimen>
+    <dimen name="widget_cover_text_gap">15dp</dimen>
+
+    <dimen name="widget_button_height">39dp</dimen>
+    <dimen name="widget_button_padding">5dp</dimen>
+    <dimen name="widget_row_margin_bottom_2x2">6dp</dimen>
+    <dimen name="widget_row_margin_bottom_2x4">4dp</dimen>
+
+    <dimen name="widget_heart_size">32dp</dimen>
+    <dimen name="widget_heart_padding">2dp</dimen>
+    <dimen name="widget_heart_margin_top">10dp</dimen>
+    <dimen name="widget_heart_margin_end">7dp</dimen>
+</resources>

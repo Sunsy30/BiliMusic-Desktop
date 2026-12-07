@@ -318,11 +318,38 @@ class PlaybackService : MediaSessionService() {
         releaseTransitionWakeLock()
     }
 
+    internal fun widgetAction(action: String) {
+        when (action) {
+            "cyclemode" -> {
+                playMode = (playMode + 1) % 3
+                refreshWidget()
+            }
+
+            "favorite" -> {
+                emitAction("favorite")
+            }
+        }
+    }
+
     private fun advance(
         direction: Int,
         ended: Boolean = false,
     ) {
         if (expireSleepIfNeeded()) return
+        if (ended && playMode == WidgetPlayback.MODE_ONE) {
+            nativeTrack?.takeIf { it.optString("id") == id }?.let {
+                resolveTrack(it, restart = true)
+                return
+            }
+        }
+        if (ended && playMode == WidgetPlayback.MODE_SHUFFLE) {
+            val pick = queue.tracks.filter { it.optString("id").isNotEmpty() && it.optString("id") != id }.randomOrNull()
+            if (pick != null) {
+                samplePlaybackPosition()
+                resolveTrack(pick)
+                return
+            }
+        }
         val target = queue.target(id, direction, ended)
         if (direction < 0 && (target == null || target.optString("id") == id)) {
             samplePlaybackPosition()
@@ -654,6 +681,8 @@ class PlaybackService : MediaSessionService() {
     private var seekRevision = 0L
     private var lastPosition = 0.0
     private var lastDuration = 0.0
+    private var liked = false
+    private var playMode = WidgetPlayback.MODE_LIST
     private var playbackRate = 1f
     private var outputGain = OutputGain()
     private var focusDucked = false
@@ -915,6 +944,7 @@ class PlaybackService : MediaSessionService() {
                 lyricRequests.supersede()
                 FloatingLyricsOverlay.setTimeline(JSONObject())
                 artist = intent.getStringExtra("artist") ?: ""
+                liked = intent.getBooleanExtra("liked", false)
                 requestedStartPosition = intent.getDoubleExtra("position", 0.0)
                 album = intent.getStringExtra("album").orEmpty()
                 metadataDuration = intent.getDoubleExtra("durationSeconds", 0.0)
@@ -938,8 +968,23 @@ class PlaybackService : MediaSessionService() {
                 load(intent)
             }
 
+            "cyclemode", "favorite" -> {
+                if (id.isEmpty()) {
+                    stopSelf(startId)
+                } else {
+                    widgetAction(intent.action!!)
+                }
+            }
+
             "next", "previous", "toggle", "resume", "pause", "stop" -> {
-                controlFromMediaSession(intent.action!!, notification = true)
+                if (id.isEmpty() && player == null) {
+                    // The widget may still show a stale card after the process died, so bring the app up
+                    // instead of swallowing the tap.
+                    if (intent.action == "toggle" || intent.action == "resume") launchApp()
+                    stopSelf(startId)
+                } else {
+                    controlFromMediaSession(intent.action!!, notification = true)
+                }
             }
         }
         // Never restart silently after Android kills the process: saved URLs are temporary.
@@ -1047,6 +1092,7 @@ class PlaybackService : MediaSessionService() {
         diagnostic("start", "started")
         nativeTrack = queue.find(id) ?: nativeTrack?.takeIf { it.optString("id") == id }
         artist = intent.getStringExtra("artist") ?: ""
+        liked = intent.getBooleanExtra("liked", false)
         volume = intent.getDoubleExtra("volume", 1.0).coerceIn(0.0, 1.0).toFloat()
         album = intent.getStringExtra("album").orEmpty()
         metadataDuration = intent.getDoubleExtra("durationSeconds", 0.0)
@@ -1617,6 +1663,13 @@ class PlaybackService : MediaSessionService() {
         publish()
     }
 
+    private fun launchApp() {
+        packageManager
+            .getLaunchIntentForPackage(packageName)
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            ?.let { runCatching { startActivity(it) } }
+    }
+
     private fun emitAction(action: String) {
         listener?.invoke(snapshot().put("action", action))
     }
@@ -1756,6 +1809,15 @@ class PlaybackService : MediaSessionService() {
                 error = null
                 errorCode = null
                 if (requestFocus(renew = true)) resumeWithFocus() else pause()
+            }
+
+            "liked" -> {
+                liked = value != 0.0
+                refreshWidget()
+            }
+
+            "cyclemode" -> {
+                widgetAction("cyclemode")
             }
 
             "seek" -> {
@@ -1940,6 +2002,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun updateSystemPlayback() {
+        refreshWidget()
         lastSystemStatus = status
         lastSystemPosition = lastPosition
         updateSessionPlaybackState()
@@ -1947,6 +2010,24 @@ class PlaybackService : MediaSessionService() {
         if (current == lastNotification) return
         getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION, notification(current))
         lastNotification = current
+    }
+
+    internal fun refreshWidget() {
+        val state =
+            if (id.isEmpty()) {
+                null
+            } else {
+                WidgetPlayback(
+                    title = title.ifBlank { "BiliMusic" },
+                    artist = artist,
+                    cover = artwork?.bitmap,
+                    playing = status == "playing" || status == "buffering",
+                    canSkip = hasOtherTracks(),
+                    liked = liked,
+                    mode = playMode,
+                )
+            }
+        PlaybackWidget.refresh(this, state)
     }
 
     private fun updateSessionPlaybackState() {
@@ -2186,6 +2267,7 @@ class PlaybackService : MediaSessionService() {
         controller = null
         unregisterReceiver(unplugged)
         instance = null
+        PlaybackWidget.refresh(this, null)
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
