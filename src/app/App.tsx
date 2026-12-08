@@ -656,8 +656,10 @@ export function App() {
       setFavoritePending(false)
     }
   }
-  const favoriteToggle = useRef(toggleCurrentFavorite)
-  favoriteToggle.current = toggleCurrentFavorite
+  const favoriteToggle = useRef<() => void>(() => {})
+  useEffect(() => {
+    favoriteToggle.current = () => void toggleCurrentFavorite()
+  })
   useEffect(() => {
     const toggle = () => void favoriteToggle.current()
     window.addEventListener('bilimusic-favorite-toggle', toggle)
