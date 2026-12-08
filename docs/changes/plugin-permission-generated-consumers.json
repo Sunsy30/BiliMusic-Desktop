@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "插件权限的运行时、类型与设置页改读生成数据。",
+  "detail": "Rust 平台矩阵改读 permissions_generated.rs，Android 页面能力仍在运行时包装层判断；SDK 的 PermissionName 与 npm 导出改为生成声明；设置页标签由生成表加剩余的旧版 recommendation-account 条目组成。运行时行为不变。"
+}

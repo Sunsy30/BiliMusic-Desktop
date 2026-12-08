@@ -42,7 +42,7 @@ function DownloadDialog({request}: {readonly request: NonNullable<ReturnType<typ
   const progressiveMp4 = quality.data?.progressiveMp4
   const missing = options.audioId !== 0 && !choices.some(choice => choice.id === options.audioId)
   const formatMissing = options.exportFormat === 'flac' && single && !!quality.data && !choices.some(choice => choice.id === 30251)
-  const busy = starting || batchBusy
+  const busy = starting
   const close = () => {
     if (!starting) useDownloadRequest.setState({request: null})
   }
@@ -59,7 +59,7 @@ function DownloadDialog({request}: {readonly request: NonNullable<ReturnType<typ
           /* storage may be unavailable */
         }
         useDownloadRequest.setState({request: null})
-      } else if (useDownloadBatch.getState().busy) setError('已有下载任务正在进行，请完成后重试')
+      } else if (useDownloadBatch.getState().busy) setError('所选歌曲已在下载队列中')
     } catch (cause) {
       setError(commandErrorMessage(cause))
     } finally {
@@ -129,7 +129,8 @@ function DownloadDialog({request}: {readonly request: NonNullable<ReturnType<typ
           取消
         </button>
         <button type="button" className="collection-primary" disabled={busy || missing || formatMissing || (isAndroid && !destination.data?.available) || (single && (quality.isPending || quality.isError))} onClick={() => void submit()}>
-          {starting ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}开始下载
+          {starting ? <LoaderCircle size={16} className="spin" /> : <Download size={16} />}
+          {batchBusy ? '加入下载队列' : '开始下载'}
         </button>
       </footer>
     </CollectionDialog>

@@ -55,10 +55,8 @@
 .batch-actions > span, .batch-message { color: var(--muted); font-size: var(--text-13); }
 .batch-message { padding: 10px 0; }
 .track-select { width: 18px; height: 18px; justify-self: center; accent-color: var(--brand-accent); }
-.library-grid .library-track.selecting { grid-template-columns: auto minmax(0,1fr) auto; }
-:root[data-layout="mobile"] .library-grid .library-track.selecting { grid-template-columns:auto minmax(0,1fr) auto; }
 .library-art-select { display:flex;align-items:center;gap:8px;cursor:pointer; }
-.library-art-select .track-select,.linked-select-row .track-select { flex:none;margin:0; }
+.library-art-select .track-select { flex:none;margin:0; }
 .library-track.selecting .library-copy { cursor:pointer; }
 .import-mode { display: grid; gap: 9px; border: 1px solid var(--line); border-radius: 12px; margin: 8px 0 16px; padding: 10px; }
 .import-mode label { display: flex; align-items: start; gap: 8px; cursor: pointer; }
@@ -319,6 +317,10 @@
 .linked-folder .result-copy { flex:1;min-width:0; }
 .linked-folder .result-main>svg { flex-shrink:0;width:16px; }
 .linked-folder .result-copy small { display:block;margin-top:6px;color:var(--muted); }
+.linked-folder .search-result-heading[data-selecting] { position:relative; }
+.linked-folder .search-result-heading .track-selection-slot { position:static; }
+.linked-folder .track-selection-checkbox { left:0;width:auto;justify-content:flex-end;padding-right:18px; }
+
 /* Mobile rows are flat by default; linked folders read as cards, so keep their radius and border. */
 @media(max-width:960px) {
  :root[data-layout="mobile"] .linked-folder .result-card { border:1px solid var(--line);border-radius:13px;background:var(--panel);overflow:hidden; }
@@ -341,7 +343,6 @@
 @media(max-width:960px) {
  :root[data-layout="mobile"] .music-library .library-tabs { display:grid;gap:0;padding:4px;margin:0 auto 12px; }
  :root[data-layout="mobile"] .music-library .library-tabs button { padding:0 4px;font-size:var(--text-14);border:0; }
- :root[data-layout="mobile"] .music-library .download-list { padding-top:0; }
 }
 
 .hub-summary,.creators-tools { display:none; }

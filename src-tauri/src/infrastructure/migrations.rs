@@ -1,7 +1,7 @@
 //! One transactional entry point for fresh, account and guest databases.
 use rusqlite::{Connection, Transaction, TransactionBehavior};
 
-const VERSION: i64 = 16;
+const VERSION: i64 = 17;
 
 pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
     let version: i64 = c.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -149,6 +149,12 @@ pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
         ))?;
         c.execute_batch(
             "INSERT OR IGNORE INTO schema_migrations(version) VALUES(16); PRAGMA user_version=16;",
+        )?;
+    }
+    if version < 17 {
+        c.execute_batch(include_str!("../../migrations/0017_download_options.sql"))?;
+        c.execute_batch(
+            "INSERT OR IGNORE INTO schema_migrations(version) VALUES(17); PRAGMA user_version=17;",
         )?;
     }
     tx.commit()

@@ -4,6 +4,7 @@ import type {CapabilityReason, Platform, PluginManifest} from '../../packages/pl
 import {meetsWebViewMinimum} from '../../packages/plugin-sdk/webview.mjs'
 import {compareVersions} from '../shared/version'
 import type {IconThemeSelection} from './extensionIconTheme'
+import {permissionLabels as generatedPermissionLabels} from './permissionLabels.generated'
 import {readPluginDisplayIndex} from './pluginMarketDisplay'
 import {clearLegacyPluginStorage, legacyPluginStorage} from './pluginPrivateStorage'
 
@@ -192,43 +193,11 @@ let lastDisplayRefresh = 0
 let statsRequest: Promise<void> | undefined
 let ratingRevision = 0
 
-const permissionLabels: Record<string, string> = {
-  'views.open': '打开插件页面',
-  'views.contribute': '更新插件提供的界面内容',
-  'workspace.notify': '显示插件消息',
-  'notifications.send': '发送系统通知',
-  'workspace.external': '打开外部网站',
-  'player.read': '读取播放状态和队列',
-  'player.control': '控制播放',
-  'player.queue.write': '修改播放队列',
-  'catalog.search': '搜索与解析音乐',
-  'library.read': '读取音乐库',
-  'library.write': '修改音乐库',
-  'metadata.read': '查看歌曲信息',
-  'metadata.write': '修改歌曲信息',
-  'lyrics.read': '读取歌词',
-  'lyrics.write': '修改歌词',
-  'chapters.read': '读取章节',
-  'chapters.write': '修改章节',
-  'statistics.read': '查看听歌统计',
-  'downloads.read': '查看下载记录',
-  'downloads.request': '请求下载',
-  'downloads.manage': '管理下载',
-  'files.read': '读取选定文件',
-  'files.write': '写入选定文件',
-  'clipboard.read': '读取剪贴板',
-  'clipboard.write': '写入剪贴板',
-  'audio.capture': '使用麦克风',
-  'audio.current': '读取当前音频片段',
-  'audio.decode': '读取选定文件的音频',
-  'http.request': '访问网络',
-  'accounts.connect': '连接音乐服务',
-  'accounts.request': '向已连接的音乐服务发起请求',
-  'tasks.background': '安排定时任务',
-  'extensions.provide': '提供插件接口',
-  'extensions.call': '调用其他插件',
+const legacyPermissionLabels: Record<string, string> = {
   'recommendation-account': '读取已登录账号的推荐数据'
 }
+
+const permissionLabels: Record<string, string> = {...generatedPermissionLabels, ...legacyPermissionLabels}
 
 export function pluginPermissionLabel(permission: PluginPermission | PluginPermissionRequest) {
   const name = typeof permission === 'string' ? permission : permission.name

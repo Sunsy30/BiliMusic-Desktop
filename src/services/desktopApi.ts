@@ -6,7 +6,7 @@ import type {BiliComment, CommentPage} from '../domain/comments'
 export type {BiliComment, CommentPage} from '../domain/comments'
 import type {QrLogin, QrLoginStatus, AccountProfile} from '../domain/account'
 export type {QrLogin, QrLoginStatus, AccountProfile} from '../domain/account'
-import type {DownloadRecord} from '../domain/downloads'
+import type {DownloadOptions, DownloadOutcome, DownloadRecord} from '../domain/downloads'
 export type {DownloadRecord} from '../domain/downloads'
 import type {StoredTrack, MetadataPatch, Playlist, CatalogSource, CatalogCandidate} from '../domain/library'
 export type {StoredTrack, MetadataPatch, Playlist, CatalogSource, CatalogCandidate} from '../domain/library'
@@ -31,12 +31,12 @@ export const FAVORITES_PLAYLIST: Playlist = {id: FAVORITES_PLAYLIST_ID, name: 'æ
 
 export const inDesktopShell = isTauri()
 const scopedCommands = new Set(
-  'library_save_track library_update_metadata library_toggle_favorite library_history_presence library_remove_history lyrics_save lyrics_clear lyrics_save_with_metadata lyric_match_version lyrics_set_bias playlist_create playlist_add_track playlist_add_tracks playlist_remove_track playlist_remove_tracks playlist_delete playlist_rename playlist_reorder playlist_replace_video bili_linked_create bili_linked_folder bili_linked_refresh bili_linked_change bili_linked_remove_selected bili_linked_unlink search_history_clear download_remove_many download_track mobile_export_download'.split(
+  'library_save_track library_update_metadata library_toggle_favorite library_history_presence library_remove_history lyrics_save lyrics_clear lyrics_save_with_metadata lyric_match_version lyrics_set_bias playlist_create playlist_add_track playlist_add_tracks playlist_remove_track playlist_remove_tracks playlist_delete playlist_rename playlist_reorder playlist_replace_video bili_linked_create bili_linked_folder bili_linked_refresh bili_linked_change bili_linked_remove_selected bili_linked_unlink search_history_clear download_remove_many download_track download_pause download_cancel mobile_export_download'.split(
     ' '
   )
 )
 /** Commands that carry the session token inside their `request` object. */
-const requestScopedCommands = new Set(['download_track_v2'])
+const requestScopedCommands = new Set(['download_track_v2', 'download_run'])
 async function scopedInvoke<T>(command: string, args: Record<string, unknown>): Promise<T> {
   const epoch = accountEpoch()
   const scoped = scopedCommands.has(command) || requestScopedCommands.has(command)
@@ -365,23 +365,45 @@ let activeDownloads = 0
 export const hasActiveDownloads = () => activeDownloads > 0
 
 export async function downloadTrack(track: Track, targetDirectory: string, skipExisting = false, audioId = 0, exportFormat: 'auto' | 'original' | 'flac' = 'auto') {
+  return monitorDownload(
+    () =>
+      scopedInvoke<boolean>('download_track_v2', {
+        request: downloadRequest(track, {directory: targetDirectory, skipExisting, audioId, exportFormat})
+      }),
+    Boolean
+  )
+}
+
+function downloadRequest(track: Track, options: DownloadOptions) {
+  return {
+    trackId: track.id,
+    bvid: track.source.bvid,
+    cid: track.source.cid,
+    title: track.title,
+    targetDirectory: options.directory,
+    skipExisting: options.skipExisting,
+    audioId: options.audioId,
+    exportFormat: options.exportFormat
+  }
+}
+
+export function runDownload(downloadId: string, track: Track, options: DownloadOptions) {
+  return monitorDownload(
+    () => scopedInvoke<DownloadOutcome>('download_run', {downloadId, request: downloadRequest(track, options)}),
+    outcome => outcome === 'completed'
+  )
+}
+
+export const pauseDownload = (downloadId: string) => scopedInvoke<boolean>('download_pause', {downloadId})
+export const cancelDownload = (downloadId: string) => scopedInvoke<boolean>('download_cancel', {downloadId})
+
+async function monitorDownload<T>(request: () => Promise<T>, saved: (value: T) => boolean) {
   activeDownloads++
   window.dispatchEvent(new Event(DOWNLOAD_ACTIVITY_EVENT))
   try {
-    const saved = await scopedInvoke<boolean>('download_track_v2', {
-      request: {
-        trackId: track.id,
-        bvid: track.source.bvid,
-        cid: track.source.cid,
-        title: track.title,
-        targetDirectory,
-        skipExisting,
-        audioId,
-        exportFormat
-      }
-    })
-    if (saved) window.dispatchEvent(new Event('bilimusic-offline-files-changed'))
-    return saved
+    const result = await request()
+    if (saved(result)) window.dispatchEvent(new Event('bilimusic-offline-files-changed'))
+    return result
   } finally {
     activeDownloads--
     window.dispatchEvent(new Event(DOWNLOAD_ACTIVITY_EVENT))

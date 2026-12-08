@@ -10,6 +10,7 @@ export type DownloadDirectory = {
   title: string
   coverUrl?: string
   type?: '合集' | '多 P' | '歌单' | '关联收藏夹'
+  reference?: string
   folder?: string
   records: DownloadRecord[]
   tracks?: Track[]
@@ -62,6 +63,7 @@ function catalogDirectory(reference: string, records: DownloadRecord[], saved: C
   const localSeason = isSeason ? records.find(record => record.track && trackSeasonReference(record.track) === reference)?.track?.sourceTitleContext?.season : undefined
   return {
     id: reference,
+    reference,
     type: isSeason ? '合集' : '多 P',
     title: saved?.title || snapshot?.title || localSeason?.title || track?.videoTitle || track?.sourceTitleContext?.videoTitle || track?.title || reference,
     coverUrl: saved?.coverUrl || snapshot?.coverUrl || localSeason?.coverUrl || track?.coverUrl,
@@ -162,4 +164,9 @@ export function matchesDownload(record: DownloadRecord, query: string) {
 
 export function matchesDownloadDirectory(group: DownloadDirectory, query: string) {
   return matchesDirectoryName(group, query) || group.records.some(record => matchesDownload(record, query)) || Boolean(group.tracks?.some(track => matchesDownloadTrack(track, query)))
+}
+
+export function downloadQueueSource(group: DownloadDirectory | undefined) {
+  if (!group?.reference) return undefined
+  return {kind: group.type === '合集' ? ('season' as const) : ('video' as const), title: group.title, collectionRef: group.reference}
 }

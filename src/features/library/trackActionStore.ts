@@ -11,6 +11,7 @@ export type TrackMenuActions = {
   replaceVideo?: () => void
   linkedVideo?: {onRemove: () => void; multipart: boolean}
   editLyrics?: boolean
+  removeDownload?: () => void
 }
 type Menu = TrackMenuActions & {track: Track; x: number; y: number; playlistId?: string; tracks?: Track[]; openParts?: () => void; play?: () => void}
 export const useTrackActions = create<{menu: Menu | null; adding: PlaylistSelection | null}>(() => ({menu: null, adding: null}))

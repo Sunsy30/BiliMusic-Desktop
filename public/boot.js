@@ -28,7 +28,7 @@ try {
   // Stored theme lookup is best effort: blocked storage or matchMedia must not stop boot.
 }
 
-// Keep the token list in sync with paletteTokens in src/features/plugins/theme.ts.
+// Keep the palette and app shade in sync with src/features/plugins/theme.ts.
 function restoreExtensionTheme(mode, expectedPlugin, expectedTheme) {
   if (typeof window.matchMedia === 'function' && window.matchMedia('(forced-colors: active)').matches) return
   var preferred = (localStorage.getItem('bilimusic-extension-theme') || '').split(':')
@@ -90,8 +90,26 @@ function restoreExtensionTheme(mode, expectedPlugin, expectedTheme) {
   })
   root.dataset.extensionTheme = snapshot.plugin
   var meta = document.querySelector('meta[name="theme-color"]')
-  if (meta) meta.setAttribute('content', palette['--base'])
+  var color = applyBootBackdrop(root, palette['--base'], snapshot.appBackdrop)
+  if (meta) meta.setAttribute('content', color)
   return true
+}
+
+function applyBootBackdrop(root, base, backdrop) {
+  if (typeof backdrop !== 'string' || !/^#[0-9a-f]{6}$/i.test(backdrop)) {
+    root.style.removeProperty('--extension-theme-app-backdrop')
+    root.style.removeProperty('--extension-theme-app-color')
+    return base
+  }
+  var composite = '#'
+  for (var index = 1; index <= 5; index += 2) {
+    var baseChannel = parseInt(base.slice(index, index + 2), 16)
+    var background = parseInt(backdrop.slice(index, index + 2), 16)
+    composite += ('0' + Math.round(baseChannel * 0.82 + background * (1 - 0.82)).toString(16)).slice(-2)
+  }
+  root.style.setProperty('--extension-theme-app-backdrop', backdrop)
+  root.style.setProperty('--extension-theme-app-color', composite)
+  return composite
 }
 
 // The appearance host can repaint from the same snapshot while plugin metadata loads.

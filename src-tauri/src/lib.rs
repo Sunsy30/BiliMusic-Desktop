@@ -121,6 +121,7 @@ pub fn run() {
             });
             tauri::async_runtime::block_on(bilibili.set_session_cookie(saved_cookie));
             app.manage(database);
+            app.manage(interface::downloads::ActiveDownloads::default());
             app.manage(interface::recommendation::RecommendationState::new(
                 app.handle(),
             ));
@@ -501,6 +502,9 @@ pub fn run() {
             interface::downloads::downloads_list,
             interface::downloads::download_remove_many,
             interface::downloads::download_track_v2,
+            interface::downloads::download_run,
+            interface::downloads::download_pause,
+            interface::downloads::download_cancel,
             interface::downloads::download_track,
         ])
         .on_window_event(|window, event| {

@@ -60,6 +60,7 @@ function fixture(previousGrants, previousPermissions = [play, artwork], nextArtw
     '../shared/version': {},
     '../../packages/plugin-sdk/webview.mjs': {meetsWebViewMinimum},
     './platform': {},
+    './permissionLabels.generated': {permissionLabels: {}},
     './pluginMarketDisplay': {},
     './pluginPrivateStorage': {legacyPluginStorage: () => undefined}
   })

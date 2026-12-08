@@ -1,0 +1,5 @@
+{
+  "kind": "fixed",
+  "platforms": ["android-large", "android-large-armv7"],
+  "summary": "修复车机和电视遥控器上下键被下拉选择框卡住的问题。展开后可用左右键或返回键关闭（Issue #97）。"
+}

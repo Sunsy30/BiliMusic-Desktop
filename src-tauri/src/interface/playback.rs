@@ -40,23 +40,28 @@ pub fn playback_position(
         {
             return Ok(0.0);
         }
-        LibraryRepository::save_playback_position(&connection, &track_id, seconds, observed_at)
+        let references = crate::infrastructure::repositories::collections::sync_progress_for_track(
+            &connection,
+            collection_ref.as_deref(),
+            &track_id,
+            seconds,
+            observed_at,
+        )
+        .map_err(CommandError::database)?;
+        let position = LibraryRepository::playback_position(&connection, &track_id)
             .map_err(CommandError::database)?;
-        if let Some(reference) = collection_ref
-            && crate::infrastructure::repositories::collections::save_progress(
-                &connection,
-                &reference,
-                &track_id,
-                seconds,
-                observed_at,
-            )
-            .map_err(CommandError::database)?
-        {
-            use tauri::Emitter;
-            let _ = app.emit("collection-progress-changed", reference);
-        }
+        drop(connection);
+        emit_collection_progress(&app, references);
+        return Ok(position);
     }
     LibraryRepository::playback_position(&connection, &track_id).map_err(CommandError::database)
+}
+
+pub(crate) fn emit_collection_progress(app: &tauri::AppHandle, references: Vec<String>) {
+    use tauri::Emitter;
+    for reference in references {
+        let _ = app.emit("collection-progress-changed", reference);
+    }
 }
 
 #[tauri::command]

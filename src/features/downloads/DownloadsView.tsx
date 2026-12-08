@@ -8,13 +8,14 @@ import {Artwork} from '../../shared/Artwork'
 import {accountEpoch} from '../../services/accountScope'
 import {useOfflinePlayback} from '../player/offlinePlayback'
 import {useDownloadDirectories, type DownloadMode} from './useDownloadDirectories'
-import {directoryRows, downloadCount, downloadTitle, matchesDirectoryName, matchesDownload, matchesDownloadDirectory, matchesDownloadTrack, type DirectoryRow} from '../../domain/downloadDirectories'
+import {directoryRows, downloadQueueSource, downloadCount, downloadTitle, matchesDirectoryName, matchesDownload, matchesDownloadDirectory, matchesDownloadTrack, type DirectoryRow} from '../../domain/downloadDirectories'
 import {isIOS, isAndroid} from '../../services/platform'
-import {useDownloadBatch} from './downloadBatch'
-import {useQuery} from '@tanstack/react-query'
-import {ArrowLeft, CheckCircle2, ChevronRight, Download, Folder, FolderOutput, LoaderCircle, Play, RotateCcw, Search, Share, Trash2, TriangleAlert, X} from '../../shared/icons'
-import {useEffect, useMemo, useRef, useState} from 'react'
-import type {KeyboardEvent as ReactKeyboardEvent} from 'react'
+import {cancelDownload, pauseActiveDownload, removeQueuedTrack, resumeDownload, useDownloadBatch, visibleDownloadQueue} from './downloadBatch'
+import {focusSearch} from '../../shared/focusSearch'
+import {FloatingListAction} from '../../shared/FloatingListActions'
+import {useQuery, useQueryClient} from '@tanstack/react-query'
+import {ArrowLeft, Check, CheckCircle2, ChevronRight, Download, Folder, FolderOutput, ListChecks, LoaderCircle, Minus, Pause, Play, RotateCcw, Search, Share, Trash2, TriangleAlert, X} from '../../shared/icons'
+import {useEffect, useMemo, useRef, useState, type MouseEvent} from 'react'
 import {commandErrorMessage, exportDownloads, listDownloads} from '../../services/desktopApi'
 import type {DownloadRecord} from '../../domain/downloads'
 import type {Track} from '../../domain/track'
@@ -22,7 +23,7 @@ import {usePlayerStore} from '../player/playerStore'
 import {TrackMenuButton} from '../library/TrackMenuButton'
 import {CollectionDialog} from '../../shared/CollectionDialog'
 import {showTrackMenu} from '../library/trackActionStore'
-import {canRemoveDownload, canRetryDownload, DownloadRemovalDetails, DownloadSelectButton, DownloadSelectionControls, useDownloadRemoval} from './DownloadRemoval'
+import {canRemoveDownload, canRetryDownload, DownloadRemovalDetails, DownloadSelectButton, DownloadSelectionBar, useDownloadRemoval} from './DownloadRemoval'
 
 const modes: {id: DownloadMode; label: string}[] = [
   {id: 'all', label: '全部'},
@@ -36,11 +37,21 @@ const statusName: Record<DownloadRecord['status'], string> = {
   failed: '下载失败',
   missing: '文件已丢失',
   queued: '等待下载',
-  downloading: '下载中'
+  downloading: '下载中',
+  paused: '已暂停'
+}
+
+function DownloadStateIcon({status, preparing}: {readonly status: DownloadRecord['status']; readonly preparing: boolean}) {
+  if (status === 'completed') return <CheckCircle2 />
+  if (status === 'paused') return <Pause />
+  if (status === 'failed' || status === 'missing') return <TriangleAlert />
+  if (status === 'downloading' || preparing) return <LoaderCircle className="spin" />
+  return <Download />
 }
 
 export function DownloadsView({active = true}: {active?: boolean} = {}) {
-  const {batch, busy} = useDownloadBatch()
+  const client = useQueryClient()
+  const {batch, busy, queued, active: activeItem, pausedId, controlling} = useDownloadBatch()
   const [error, setError] = useState('')
   const [exporting, setExporting] = useState(false)
   const [notice, setNotice] = useState('')
@@ -48,6 +59,7 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
   const [mode, setMode] = useState<DownloadMode>('all')
   const [selection, setSelection] = useState<{id: string; epoch: number}>()
   const [showAll, setShowAll] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [retrying, setRetrying] = useState<string | null>(null)
   const downloads = useQuery({
@@ -65,7 +77,9 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
     wasActive.current = active
     if (opened) void refetchDownloads({cancelRefetch: false})
   }, [active, refetchDownloads])
-  const records = useListDataDuringNavigation(downloads.data, 'downloads') ?? emptyRecords
+  const stored = useListDataDuringNavigation(downloads.data, 'downloads') ?? emptyRecords
+  const records = useMemo(() => visibleDownloadQueue(stored, queued, activeItem), [stored, queued, activeItem])
+  const queuedIds = useMemo(() => new Set(queued.map(item => item.id)), [queued])
   const epoch = accountEpoch()
   const selectedId = selection?.epoch === epoch ? selection.id : undefined
   const offline = useOfflinePlayback()
@@ -87,15 +101,36 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
     if (mode !== 'all') return []
     return records.filter(record => matchesDownload(record, keyword) || relatedIds.has(record.id)).map(record => ({kind: 'download', record}))
   }, [group, showAll, keyword, mode, records, relatedIds])
-  const visibleRecords = useMemo(() => rows.flatMap(row => (row.kind === 'download' ? [row.record] : [])), [rows])
+  const visibleRecords = useMemo(() => {
+    if (atDirectory) return [...new Map(visibleGroups.flatMap(item => item.records.map(record => [record.id, record]))).values()]
+    return rows.flatMap(row => (row.kind === 'download' ? [row.record] : []))
+  }, [atDirectory, rows, visibleGroups])
   const scope = `downloads:${mode}:${group?.id ?? ''}`
   const removal = useDownloadRemoval(visibleRecords, `${scope}:${keyword}`)
-  const loading = downloads.isLoading || Boolean(downloads.data && records === emptyRecords) || (!group && directories.loading)
+  const loading = (!records.length && (downloads.isLoading || Boolean(downloads.data && stored === emptyRecords))) || (!group && directories.loading)
   const list = useRef<HTMLDivElement>(null)
   const modeButton = useRef<HTMLButtonElement>(null)
   const backButton = useRef<HTMLButtonElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
+  const searchButton = useRef<HTMLButtonElement>(null)
+  const selectButton = useRef<HTMLButtonElement>(null)
   const directoryFocus = useRef(false)
+  const restoreSelectionFocus = useRef(false)
+  const {selecting} = removal
+  useEffect(() => {
+    if (restoreSelectionFocus.current) selectButton.current?.focus({preventScroll: true})
+    restoreSelectionFocus.current = false
+  }, [selecting])
+  const toggleSelection = (event: MouseEvent<HTMLButtonElement>) => {
+    restoreSelectionFocus.current = event.detail === 0
+    if (selecting) removal.finish()
+    else removal.enter()
+  }
+  const closeSearch = () => {
+    setSearch('')
+    setSearchOpen(false)
+    requestAnimationFrame(() => searchButton.current?.focus({preventScroll: true}))
+  }
   useEffect(() => {
     if (!directoryFocus.current) return
     directoryFocus.current = false
@@ -105,7 +140,10 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
     directoryFocus.current = true
     setSelection(id ? {id, epoch} : undefined)
     setShowAll(false)
+    setSearch('')
+    setSearchOpen(false)
   }
+  const showBulkActions = active && removal.selecting && removal.selectedCount > 0
   const rendered = useListRows(rows, scope, {active, manualFallback: true})
   const renderedGroups = useListRows(visibleGroups, `${mode}:directories`, {active: active && atDirectory, manualFallback: true})
   useListReveal(list, loading, Boolean(atDirectory ? visibleGroups.length : rows.length), active)
@@ -134,7 +172,16 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
     ],
     [rows, catalogPlayback]
   )
-  const playLocal = (track: Track) => void usePlayerStore.getState().playFromList(playableTracks, track.id)
+  const playLocal = (track: Track) => usePlayerStore.getState().playFromList(playableTracks, track.id, downloadQueueSource(group))
+  const control = async (item: DownloadRecord, operation: 'pause' | 'cancel') => {
+    setError('')
+    try {
+      if (operation === 'pause') await pauseActiveDownload(item, client)
+      else await cancelDownload(item, client)
+    } catch (cause) {
+      if (epoch === accountEpoch()) setError(commandErrorMessage(cause))
+    }
+  }
   const act = async (item: DownloadRecord) => {
     const track = item.track
     if (!track) {
@@ -145,7 +192,7 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
     setRetrying(item.id)
     setError('')
     try {
-      if (item.status === 'completed') await usePlayerStore.getState().playFromList(playableTracks, track.id)
+      if (item.status === 'completed') await playLocal(track)
       else chooseDownload([track], item.status === 'missing' ? undefined : retryDirectory(item))
     } catch (cause) {
       if (current()) setError(commandErrorMessage(cause))
@@ -173,6 +220,8 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
       setRetrying(null)
       setError('')
       setNotice('')
+      setSearch('')
+      setSearchOpen(false)
     }
     window.addEventListener('bilimusic-account-changing', reset)
     return () => window.removeEventListener('bilimusic-account-changing', reset)
@@ -185,112 +234,111 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
     chooseDownload(tracks, undefined, destinations)
   }
   const visibleList = atDirectory ? renderedGroups : rendered
+  let batchStatus = busy ? '下载任务' : '下载完成'
+  if (pausedId) batchStatus = '下载已暂停'
   const emptyTitle = group ? '此目录暂无下载' : '还没有下载'
   return (
     <section className="downloads-view library-tab-content">
-      <header>
-        <h2>下载</h2>
-      </header>
-      <div className="downloads-toolbar">
-        <div className="downloads-switch" role="group" aria-label="下载视图">
-          {modes.map(option => (
-            <button
-              key={option.id}
-              type="button"
-              ref={option.id === mode ? modeButton : undefined}
-              className="ui-btn ui-btn-ghost"
-              aria-pressed={mode === option.id}
-              disabled={removal.removing}
-              onClick={() => {
-                if (option.id === mode) return
-                setMode(option.id)
-                setSelection(undefined)
-                setShowAll(false)
-              }}
-            >
-              {option.label}
+      <div className="downloads-toolbar" role="group" aria-label="下载工具栏">
+        {removal.selecting ? (
+          <>
+            <button type="button" className="ui-btn ui-btn-ghost" onClick={removal.toggleAll} disabled={!removal.eligibleCount || removal.removing}>
+              {removal.eligibleCount > 0 && removal.selectedCount === removal.eligibleCount ? '取消全选' : '全选'}
             </button>
-          ))}
-        </div>
-        <div className="collections-search downloads-search">
-          <Search size={16} aria-hidden="true" />
-          <input ref={searchInput} type="text" aria-label="搜索下载" placeholder="搜索歌曲、目录或 BV 号" value={search} onChange={event => setSearch(event.currentTarget.value)} />
-          {search && (
-            <button
-              className="ui-btn ui-btn-ghost"
-              type="button"
-              aria-label="清除搜索"
-              onClick={() => {
-                setSearch('')
-                searchInput.current?.focus()
-              }}
-            >
-              <X size={16} />
+            <span className="download-selection-count" role="status">
+              已选 {removal.selectedCount} 项
+            </span>
+            <button ref={selectButton} type="button" className="ui-btn ui-btn-ghost download-selection-done" data-focus="download-selection" disabled={removal.removing} onClick={toggleSelection}>
+              完成
             </button>
-          )}
-        </div>
+          </>
+        ) : (
+          <>
+            {group && (
+              <button ref={backButton} className="ui-btn ui-btn-ghost downloads-toolbar-icon" type="button" aria-label="返回下载目录" data-focus="download-back" onClick={() => changeDirectory()}>
+                <ArrowLeft size={18} />
+              </button>
+            )}
+            {searchOpen ? (
+              <div className="collections-search downloads-search">
+                <Search size={16} aria-hidden="true" />
+                <input
+                  ref={searchInput}
+                  type="search"
+                  aria-label="搜索下载"
+                  placeholder="搜索歌曲、目录或 BV 号"
+                  value={search}
+                  onChange={event => setSearch(event.currentTarget.value)}
+                  onKeyDown={event => {
+                    if (event.key === 'Escape') {
+                      event.stopPropagation()
+                      closeSearch()
+                    }
+                  }}
+                />
+                <button type="button" className="ui-btn ui-btn-ghost" aria-label="关闭搜索" onClick={closeSearch}>
+                  <X size={16} />
+                </button>
+              </div>
+            ) : (
+              <>
+                {group ? (
+                  <h3 className="download-directory-title" title={group.title}>
+                    {group.title}
+                  </h3>
+                ) : (
+                  <div className="downloads-switch" role="group" aria-label="下载视图">
+                    {modes.map(option => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        ref={option.id === mode ? modeButton : undefined}
+                        className="ui-btn ui-btn-ghost"
+                        aria-pressed={mode === option.id}
+                        onClick={() => {
+                          if (option.id === mode) return
+                          setMode(option.id)
+                          setSelection(undefined)
+                          setShowAll(false)
+                        }}
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <button ref={searchButton} type="button" className="ui-btn ui-btn-ghost downloads-toolbar-icon downloads-search-trigger" aria-label="搜索下载" data-focus="download-search" onClick={() => focusSearch(() => setSearchOpen(true), searchInput)}>
+                  <Search size={18} />
+                </button>
+              </>
+            )}
+            <button ref={selectButton} type="button" className="ui-btn ui-btn-ghost download-selection-trigger" data-focus="download-selection" disabled={!removal.eligibleCount} onClick={toggleSelection}>
+              <ListChecks size={16} aria-hidden="true" />
+              多选
+            </button>
+          </>
+        )}
       </div>
       {group && (
-        <div className="download-directory-header">
-          <button ref={backButton} className="ui-btn ui-btn-ghost" type="button" disabled={removal.removing} onClick={() => changeDirectory()}>
-            <ArrowLeft size={16} /> 返回下载目录
-          </button>
-          <div className="download-directory-title">
-            <h3>{group.title}</h3>
-            <small>{downloadCount(group)}</small>
-          </div>
-          {group.type && (
+        <div className="download-directory-meta">
+          <small>{downloadCount(group)}</small>
+          {group.tracks && (
             <div className="downloads-switch" role="group" aria-label="目录显示范围">
-              <button className="ui-btn ui-btn-ghost" type="button" aria-pressed={!showAll} onClick={() => setShowAll(false)}>
+              <button className="ui-btn ui-btn-ghost" type="button" aria-pressed={!showAll} disabled={removal.selecting} onClick={() => setShowAll(false)}>
                 仅看已下载
               </button>
-              <button className="ui-btn ui-btn-ghost" type="button" aria-pressed={showAll} onClick={() => setShowAll(true)}>
+              <button className="ui-btn ui-btn-ghost" type="button" aria-pressed={showAll} disabled={removal.selecting} onClick={() => setShowAll(true)}>
                 全部曲目
               </button>
             </div>
           )}
-          {showAll && !group.tracks && (
-            <p className="batch-message" role="status">
-              暂无本地曲目目录，正在显示下载记录
-            </p>
-          )}
         </div>
       )}
-      {!atDirectory && (
-        <DownloadSelectionControls
-          removal={removal}
-          onMatched={() => void refetchDownloads({cancelRefetch: false})}
-          actions={
-            <>
-              {selectedRetries.length > 0 && (
-                <button className="collection-flat-button" type="button" disabled={busy || removal.removing || offline.offline} onClick={retrySelected}>
-                  重试所选
-                </button>
-              )}
-              {(isAndroid || isIOS) && selectedExports.length > 0 && (
-                <button className="collection-flat-button" type="button" disabled={exporting || removal.removing} onClick={() => void exportFiles(selectedExports)}>
-                  导出所选
-                </button>
-              )}
-            </>
-          }
-        />
-      )}
-      {batch && (
-        <div className="batch-message" role="status">
-          {busy ? '批量下载中' : '批量下载完成'} · 成功 {batch.completed} / {batch.total} · 跳过 {batch.skipped} · 失败 {batch.failures.length}
-          {!!batch.failures.length && (
-            <details>
-              <summary>查看失败原因</summary>
-              {batch.failures.map((failure, index) => (
-                <p key={index}>{failure}</p>
-              ))}
-              <button type="button" className="collection-flat-button" onClick={() => setDiagnostics(true)}>
-                下载诊断
-              </button>
-            </details>
-          )}
-        </div>
+      {showBulkActions && (
+        <DownloadSelectionBar removal={removal} onMatched={() => void refetchDownloads({cancelRefetch: false})}>
+          {selectedRetries.length > 0 && <FloatingListAction label="重试所选" short="重试" icon={<RotateCcw />} disabled={removal.removing || offline.offline} onClick={retrySelected} />}
+          {(isAndroid || isIOS) && selectedExports.length > 0 && <FloatingListAction label="导出" short="导出" icon={isIOS ? <Share /> : <FolderOutput />} disabled={exporting || removal.removing} onClick={() => void exportFiles(selectedExports)} />}
+        </DownloadSelectionBar>
       )}
       {notice && (
         <p className="batch-message" role="status">
@@ -299,31 +347,48 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
       )}
       {error && <p className="inline-error">{error}</p>}
       {directories.error && <p className="inline-error">{commandErrorMessage(directories.error, '部分下载目录暂时无法读取')}</p>}
-      {downloads.isError ? (
+      {downloads.isError && !records.length ? (
         <div className="download-empty">{commandErrorMessage(downloads.error)}</div>
       ) : loading ? (
         <ListSkeleton label="正在读取下载" />
       ) : visibleList.rows.length ? (
-        <div className="download-list" ref={list}>
+        <div className="download-list" ref={list} data-selecting={showBulkActions || undefined}>
           {atDirectory &&
-            renderedGroups.rows.map(item => (
-              <button key={item.id} className="ui-btn download-directory" type="button" onClick={() => changeDirectory(item.id)}>
-                <Artwork src={item.coverUrl} fallback={<Folder size={20} aria-hidden="true" />} variant="thumbnail" />
-                <span className="download-directory-copy">
-                  <strong title={item.title}>{item.title}</strong>
-                  <small>
-                    {item.type && <span>{item.type}</span>}
-                    {item.folder && (
-                      <span className="download-folder-badge" title={item.folder}>
-                        {item.folder}
-                      </span>
-                    )}
-                    <span>{downloadCount(item)}</span>
-                  </small>
-                </span>
-                <ChevronRight size={17} aria-hidden="true" />
-              </button>
-            ))}
+            renderedGroups.rows.map(item => {
+              const eligible = item.records.filter(canRemoveDownload)
+              const selected = eligible.filter(record => removal.ids.has(record.id)).length
+              let checked: boolean | 'mixed' = selected > 0 && selected === eligible.length
+              if (selected > 0 && selected < eligible.length) checked = 'mixed'
+              const Mark = checked === 'mixed' ? Minus : Check
+              return (
+                <button
+                  key={item.id}
+                  className="ui-btn download-directory"
+                  type="button"
+                  role={removal.selecting ? 'checkbox' : undefined}
+                  aria-checked={removal.selecting ? checked : undefined}
+                  disabled={removal.selecting && (!eligible.length || removal.removing)}
+                  onClick={() => (removal.selecting ? removal.toggleGroup(item.records) : changeDirectory(item.id))}
+                >
+                  <Artwork src={item.coverUrl} fallback={<Folder size={20} aria-hidden="true" />} variant="thumbnail" />
+                  <span className="download-directory-copy">
+                    <strong title={item.title}>{item.title}</strong>
+                    <small>
+                      {item.type && <span>{item.type}</span>}
+                      {item.folder && (
+                        <span className="download-folder-badge" title={item.folder}>
+                          {item.folder}
+                        </span>
+                      )}
+                      <span>{downloadCount(item)}</span>
+                    </small>
+                  </span>
+                  <span className="download-directory-action" aria-hidden="true">
+                    {removal.selecting ? <span className="download-check">{checked && <Mark size={13} />}</span> : <ChevronRight size={17} />}
+                  </span>
+                </button>
+              )
+            })}
           {!atDirectory &&
             rendered.rows.map(row => {
               if (row.kind === 'catalog') {
@@ -339,18 +404,20 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
                         {track.artist || track.source.uploaderName || track.source.bvid} · {playable ? '已缓存' : '未下载'}
                       </small>
                     </div>
-                    {!removal.selecting && (
-                      <div className="row-actions">
-                        {playable && (
-                          <button className="icon-action" type="button" aria-label={`播放 ${title}`} onClick={() => playLocal(playable)}>
-                            <Play size={17} />
+                    <div className="row-actions" data-slots={playable ? 2 : 1}>
+                      {!removal.selecting && (
+                        <>
+                          {playable && (
+                            <button className="icon-action" type="button" aria-label={`播放 ${title}`} onClick={() => void playLocal(playable)}>
+                              <Play size={17} />
+                            </button>
+                          )}
+                          <button className="icon-action" type="button" aria-label={`下载 ${title}`} disabled={offline.offline} onClick={() => chooseDownload([track])}>
+                            <Download size={17} />
                           </button>
-                        )}
-                        <button className="icon-action" type="button" aria-label={`下载 ${title}`} disabled={offline.offline || busy} onClick={() => chooseDownload([track])}>
-                          <Download size={17} />
-                        </button>
-                      </div>
-                    )}
+                        </>
+                      )}
+                    </div>
                   </article>
                 )
               }
@@ -358,68 +425,85 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
               const track = item.track
               const title = downloadTitle(item)
               const completed = item.status === 'completed'
+              const exportable = completed && (isIOS || isAndroid)
               const canRemove = canRemoveDownload(item)
               const retryable = canRetryDownload(item)
               const status = retryable ? commandErrorMessage(item.errorMessage, statusName[item.status]) : statusName[item.status]
-              const detail = downloadFormat(item.targetPath) + ' · ' + formatBytes(item.receivedBytes) + (item.totalBytes ? ' / ' + formatBytes(item.totalBytes) : '')
+              const completedFormat = completed ? downloadFormat(item.targetPath) : ''
+              const detail = item.status === 'queued' ? '' : [completedFormat, item.receivedBytes > 0 ? formatBytes(item.receivedBytes) : '', item.totalBytes && !completed ? formatBytes(item.totalBytes) : ''].filter(Boolean).join(item.totalBytes && !completed ? ' / ' : ' · ')
               const selecting = removal.selecting && canRemove
-              // The row only becomes an interactive checkbox in selection mode, so its
-              // ARIA role and handlers are supplied conditionally as a props object.
-              const selectionProps = selecting
-                ? {
-                    role: 'checkbox' as const,
-                    'aria-checked': removal.ids.has(item.id),
-                    tabIndex: 0,
-                    onClick: () => removal.toggle(item.id),
-                    onKeyDown: (event: ReactKeyboardEvent) => {
-                      if (event.key === 'Enter' || event.key === ' ') {
-                        event.preventDefault()
-                        removal.toggle(item.id)
-                      }
-                    }
-                  }
-                : {}
+              const queuedLocally = queuedIds.has(item.id)
+              const preparing = item.status === 'queued' && activeItem?.id === item.id
+              const resumable = item.status === 'paused' && item.track && item.options
+              const taskDisabled = controlling || preparing || (item.status === 'paused' && activeItem?.id === item.id)
+              const menu = completed && track ? {play: () => void act(item), removeDownload: () => removal.request([item])} : undefined
               return (
                 <article
                   className="download-row"
                   key={item.id}
                   data-download-selected={(selecting && removal.ids.has(item.id)) || undefined}
-                  {...selectionProps}
                   onContextMenu={
                     removal.selecting
                       ? undefined
                       : event => {
-                          if (track) showTrackMenu(event, track, undefined, playableTracks)
+                          if (track && menu) showTrackMenu(event, track, undefined, playableTracks, menu)
                         }
                   }
                 >
-                  <span className={'download-state ' + item.status}>{completed ? <CheckCircle2 /> : retryable ? <TriangleAlert /> : <LoaderCircle className="spin" />}</span>
+                  <span className={'download-state ' + item.status} aria-hidden="true">
+                    <DownloadStateIcon status={item.status} preparing={preparing} />
+                  </span>
                   <div className="download-copy">
                     <strong title={title}>{title}</strong>
-                    <small title={retryable ? status : item.targetPath}>{retryable ? status + ' · ' + detail : detail + ' · ' + status}</small>
+                    <small title={retryable ? status : item.targetPath}>
+                      {preparing ? '准备下载' : status}
+                      {detail ? ` · ${detail}` : ''}
+                    </small>
                     {item.totalBytes && item.status === 'downloading' ? <progress aria-label="下载进度" max={item.totalBytes} value={item.receivedBytes} /> : null}
                   </div>
-                  <div className="row-actions">
+                  <div className="row-actions" data-slots={exportable ? 3 : 2}>
                     {removal.selecting ? (
                       canRemove && <DownloadSelectButton record={item} removal={removal} />
                     ) : (
                       <>
-                        {canRemove && (
-                          <button type="button" className="icon-action" disabled={Boolean(retrying) || (retryable && offline.offline)} aria-label={completed ? '播放下载的歌曲' : '重新下载'} onClick={() => void act(item)}>
+                        {(completed || retryable) && (
+                          <button type="button" className="icon-action" disabled={Boolean(retrying) || (retryable && offline.offline)} aria-label={completed ? '播放下载的歌曲' : '重试'} onClick={() => void act(item)}>
                             {completed ? <Play size={17} /> : <RotateCcw size={17} />}
                           </button>
                         )}
-                        {(isIOS || isAndroid) && completed && (
+                        {exportable && (
                           <button type="button" className="icon-action" disabled={exporting} aria-label={isAndroid ? '导出到下载目录' : '分享或导出歌曲'} onClick={() => void exportFiles([item])}>
                             {isAndroid ? <FolderOutput size={17} /> : <Share size={17} />}
                           </button>
                         )}
-                        {canRemove && (
+                        {completed && track && <TrackMenuButton track={track} tracks={playableTracks} actions={menu} label="更多下载操作" />}
+                        {(retryable || (completed && !track)) && (
                           <button type="button" className="icon-action" aria-label="删除下载" title="删除下载" disabled={Boolean(retrying) || removal.removing} onClick={() => removal.request([item])}>
                             <Trash2 size={17} />
                           </button>
                         )}
-                        {track && <TrackMenuButton track={track} tracks={playableTracks} />}
+                        {item.status === 'downloading' && (
+                          <button type="button" className="icon-action" aria-label="暂停下载" title="暂停下载" disabled={taskDisabled} onClick={() => void control(item, 'pause')}>
+                            <Pause size={17} />
+                          </button>
+                        )}
+                        {resumable && (
+                          <button type="button" className="icon-action" aria-label="继续下载" title="继续下载" disabled={taskDisabled || Boolean(activeItem) || Boolean(pausedId && pausedId !== item.id) || offline.offline} onClick={() => resumeDownload(item, client)}>
+                            <Play size={17} />
+                          </button>
+                        )}
+                        {(item.status === 'queued' || item.status === 'downloading' || item.status === 'paused') && (
+                          <button
+                            type="button"
+                            className="icon-action"
+                            aria-label={item.status === 'downloading' ? '取消下载' : '移除下载任务'}
+                            title={item.status === 'downloading' ? '取消下载' : '移除下载任务'}
+                            disabled={taskDisabled}
+                            onClick={() => (queuedLocally ? removeQueuedTrack(item.trackId) : void control(item, 'cancel'))}
+                          >
+                            {item.status === 'paused' ? <Trash2 size={17} /> : <X size={17} />}
+                          </button>
+                        )}
                       </>
                     )}
                   </div>
@@ -446,6 +530,26 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
       {diagnostics && <DiagnosticsViewer initialArea="download" onClose={() => setDiagnostics(false)} />}
       {removal.pending && (
         <CollectionDialog title="删除下载" onClose={removal.cancel} canClose={removal.canClose} className="download-removal-dialog">
+          {batch && (busy || pausedId || batch.failures.length > 0) && (
+            <div className="batch-message" role="status">
+              {batchStatus}
+              {' · '}
+              {batch.completed} / {batch.total}
+              {batch.skipped > 0 && ` · 跳过 ${batch.skipped}`}
+              {batch.failures.length > 0 && ` · 失败 ${batch.failures.length}`}
+              {!!batch.failures.length && (
+                <details>
+                  <summary>查看失败原因</summary>
+                  {batch.failures.map((failure, index) => (
+                    <p key={index}>{failure}</p>
+                  ))}
+                  <button type="button" className="collection-flat-button" onClick={() => setDiagnostics(true)}>
+                    下载诊断
+                  </button>
+                </details>
+              )}
+            </div>
+          )}
           <DownloadRemovalDetails removal={removal} keepsExportedFiles={isAndroid} />
           <footer>
             <button type="button" className="collection-flat-button" disabled={removal.removing} onClick={removal.cancel}>

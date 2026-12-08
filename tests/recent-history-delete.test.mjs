@@ -73,7 +73,7 @@ function panel(scope, extra = {}) {
 test('recent batch toolbar only offers delete where the history view wires it', () => {
   const withDelete = renderToStaticMarkup(createElement(BatchTrackActions, {selection, total: 2, onDelete() {}}))
   assert.match(withDelete, /下载所选/)
-  assert.match(withDelete, /下载所选[\s\S]*删除[\s\S]*完成/)
+  assert.match(withDelete, /完成[\s\S]*曲目批量操作[\s\S]*下载所选[\s\S]*删除/)
   const without = renderToStaticMarkup(createElement(BatchTrackActions, {selection, total: 2}))
   assert.doesNotMatch(without, /删除|移除所选|隐藏所选/)
 })

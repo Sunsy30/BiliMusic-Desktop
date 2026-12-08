@@ -1,6 +1,6 @@
 {
-  "version": "0.5.2",
-  "releaseNotes": "https://github.com/licpp/BiliMusic-Desktop/releases/tag/v0.5.2",
+  "version": "0.5.3",
+  "releaseNotes": "https://github.com/licpp/BiliMusic-Desktop/releases/tag/v0.5.3",
   "platforms": [
     {
       "id": "mac",
@@ -8,27 +8,27 @@
       "status": "available",
       "architecture": "Apple Silicon · M1 / M2 / M3 / M4 等",
       "requirements": "macOS 12+",
-      "file": "BiliMusic_0.5.2_build1-all_macOS_arm64.dmg",
-      "size": 13171468,
-      "sha256": "8ebc1e231e0d8b264863fc007bf3d0b34982b5180174e542d3c7a5efdfb7fb09",
+      "file": "BiliMusic_0.5.3_build1-all_macOS_arm64.dmg",
+      "size": 13381289,
+      "sha256": "f9ec2baa6d9e0107e77667c147b745c85ea8da0acf8108fe6c1a8da1ef688df4",
       "channels": [
         {
           "id": "gitee",
           "name": "Gitee",
           "recommended": true,
-          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_macOS_arm64.dmg"
+          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_macOS_arm64.dmg"
         },
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_macOS_arm64.dmg"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_macOS_arm64.dmg"
         }
       ],
       "signature": "adhoc",
       "notarized": false,
-      "version": "0.5.2",
+      "version": "0.5.3",
       "build": 1,
-      "sourceCommit": "892e99f8a1893a1d5015889bc0f402b68c06d7cd"
+      "sourceCommit": "69f80fa3593111c224a85ec9656a28dc33ef82b7"
     },
     {
       "id": "mac-intel",
@@ -36,27 +36,27 @@
       "status": "available",
       "architecture": "Intel · x64",
       "requirements": "macOS 12+",
-      "file": "BiliMusic_0.5.2_build1-all_macOS_x64.dmg",
-      "size": 13761443,
-      "sha256": "e4b0432b7308119fb8d3a6b05195a7eba0fb13472bbebcc5f5259ac24b311f33",
+      "file": "BiliMusic_0.5.3_build1-all_macOS_x64.dmg",
+      "size": 13981971,
+      "sha256": "702347a977265f1e92ba3d4ced6eea91d3d56113d88e362665918acd3c629a91",
       "channels": [
         {
           "id": "gitee",
           "name": "Gitee",
           "recommended": true,
-          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_macOS_x64.dmg"
+          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_macOS_x64.dmg"
         },
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_macOS_x64.dmg"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_macOS_x64.dmg"
         }
       ],
       "signature": "adhoc",
       "notarized": false,
-      "version": "0.5.2",
+      "version": "0.5.3",
       "build": 1,
-      "sourceCommit": "892e99f8a1893a1d5015889bc0f402b68c06d7cd"
+      "sourceCommit": "69f80fa3593111c224a85ec9656a28dc33ef82b7"
     },
     {
       "id": "windows",
@@ -64,25 +64,25 @@
       "status": "available",
       "architecture": "x64 · 64 位",
       "requirements": "Windows 10 / 11 · 需要 WebView2",
-      "file": "BiliMusic_0.5.2_build1-all_Windows_x64_setup.exe",
-      "size": 8567022,
-      "sha256": "95aea5a672af6e34028d742a998b5653b6d7ef58cda757b09b86b8077e94700e",
+      "file": "BiliMusic_0.5.3_build1-all_Windows_x64_setup.exe",
+      "size": 8714775,
+      "sha256": "4ff90cb3f5a95bca17bbb9799bd1ca9bb7214314baa52bac5bf2541af64875fe",
       "channels": [
         {
           "id": "gitee",
           "name": "Gitee",
           "recommended": true,
-          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Windows_x64_setup.exe"
+          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Windows_x64_setup.exe"
         },
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Windows_x64_setup.exe"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Windows_x64_setup.exe"
         }
       ],
-      "version": "0.5.2",
+      "version": "0.5.3",
       "build": 1,
-      "sourceCommit": "892e99f8a1893a1d5015889bc0f402b68c06d7cd"
+      "sourceCommit": "69f80fa3593111c224a85ec9656a28dc33ef82b7"
     },
     {
       "id": "windows-arm64",
@@ -90,25 +90,25 @@
       "status": "available",
       "architecture": "ARM64 · 64 位",
       "requirements": "Windows 10 / 11 · 需要 WebView2",
-      "file": "BiliMusic_0.5.2_build1-all_Windows_arm64_setup.exe",
-      "size": 7670307,
-      "sha256": "d32155154aa46729f8cee6f77d4f8088c2628e6eef104537ca86a9a89a23259e",
+      "file": "BiliMusic_0.5.3_build1-all_Windows_arm64_setup.exe",
+      "size": 7806686,
+      "sha256": "d0a62af409d78c1a064c74e04a78405a44a0f1329fe95aac465c15b90bd24936",
       "channels": [
         {
           "id": "gitee",
           "name": "Gitee",
           "recommended": true,
-          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Windows_arm64_setup.exe"
+          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Windows_arm64_setup.exe"
         },
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Windows_arm64_setup.exe"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Windows_arm64_setup.exe"
         }
       ],
-      "version": "0.5.2",
+      "version": "0.5.3",
       "build": 1,
-      "sourceCommit": "892e99f8a1893a1d5015889bc0f402b68c06d7cd"
+      "sourceCommit": "69f80fa3593111c224a85ec9656a28dc33ef82b7"
     },
     {
       "id": "android",
@@ -119,23 +119,23 @@
           "id": "gitee",
           "name": "Gitee",
           "recommended": true,
-          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Android_arm64.apk"
+          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Android_arm64.apk"
         },
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Android_arm64.apk"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Android_arm64.apk"
         }
       ],
-      "file": "BiliMusic_0.5.2_build1-all_Android_arm64.apk",
-      "size": 24412406,
-      "sha256": "23cf2d6adfa522574cbd38f066cdfbaa6c74425ae59e6e5ffd4669ad5ad63879",
+      "file": "BiliMusic_0.5.3_build1-all_Android_arm64.apk",
+      "size": 25510134,
+      "sha256": "e17845fceb1ec6949ea54ebe1fe4dd83735092d3944fac7e93013681a594ba45",
       "architecture": "ARM64 · 64 位",
       "requirements": "Android 8+ · 下载 APK 后安装",
       "packageFormat": "apk",
-      "version": "0.5.2",
+      "version": "0.5.3",
       "build": 1,
-      "sourceCommit": "892e99f8a1893a1d5015889bc0f402b68c06d7cd"
+      "sourceCommit": "69f80fa3593111c224a85ec9656a28dc33ef82b7"
     },
     {
       "id": "android-large",
@@ -143,25 +143,25 @@
       "status": "available",
       "architecture": "ARM64 / ARMv7",
       "requirements": "Android 8+ · 支持触控与遥控器",
-      "version": "0.5.2",
-      "file": "BiliMusic_0.5.2_build1-all_Android_LargeScreen_universal.apk",
-      "size": 39428479,
-      "sha256": "31cdfacfa956fa57ae299347fb86f9fd55f1980276d6e282ec3d7e57adffafe0",
+      "version": "0.5.3",
+      "file": "BiliMusic_0.5.3_build1-all_Android_LargeScreen_universal.apk",
+      "size": 41267583,
+      "sha256": "3a799032dfc0a491c1bb8a2232542c32b2066d4bdd086f94d28222c6d1991998",
       "channels": [
         {
           "id": "gitee",
           "name": "Gitee",
           "recommended": true,
-          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Android_LargeScreen_universal.apk"
+          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Android_LargeScreen_universal.apk"
         },
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Android_LargeScreen_universal.apk"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Android_LargeScreen_universal.apk"
         }
       ],
       "build": 1,
-      "sourceCommit": "892e99f8a1893a1d5015889bc0f402b68c06d7cd"
+      "sourceCommit": "69f80fa3593111c224a85ec9656a28dc33ef82b7"
     },
     {
       "id": "android-large-armv7",
@@ -169,25 +169,25 @@
       "status": "available",
       "architecture": "ARM64 / ARMv7",
       "requirements": "Android 8+ · 支持触控与遥控器",
-      "version": "0.5.2",
-      "file": "BiliMusic_0.5.2_build1-all_Android_LargeScreen_universal.apk",
-      "size": 39428479,
-      "sha256": "31cdfacfa956fa57ae299347fb86f9fd55f1980276d6e282ec3d7e57adffafe0",
+      "version": "0.5.3",
+      "file": "BiliMusic_0.5.3_build1-all_Android_LargeScreen_universal.apk",
+      "size": 41267583,
+      "sha256": "3a799032dfc0a491c1bb8a2232542c32b2066d4bdd086f94d28222c6d1991998",
       "channels": [
         {
           "id": "gitee",
           "name": "Gitee",
           "recommended": true,
-          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Android_LargeScreen_universal.apk"
+          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Android_LargeScreen_universal.apk"
         },
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Android_LargeScreen_universal.apk"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Android_LargeScreen_universal.apk"
         }
       ],
       "build": 1,
-      "sourceCommit": "892e99f8a1893a1d5015889bc0f402b68c06d7cd"
+      "sourceCommit": "69f80fa3593111c224a85ec9656a28dc33ef82b7"
     },
     {
       "id": "ios",
@@ -202,46 +202,46 @@
           "id": "gitee",
           "name": "Gitee",
           "recommended": true,
-          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_iOS_arm64-unsigned.ipa"
+          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_iOS_arm64-unsigned.ipa"
         },
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_iOS_arm64-unsigned.ipa"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_iOS_arm64-unsigned.ipa"
         }
       ],
-      "file": "BiliMusic_0.5.2_build1-all_iOS_arm64-unsigned.ipa",
-      "size": 10910127,
-      "sha256": "1f2a44dc80b4c09cc58c22db9dbd8f922b375651c811f8a2d9fdf74f7d1fbe99",
-      "version": "0.5.2",
+      "file": "BiliMusic_0.5.3_build1-all_iOS_arm64-unsigned.ipa",
+      "size": 11361934,
+      "sha256": "e59a672ee2043cb59a433a0d60ab5910d60415fc64e7e8d54bc038caf13efecd",
+      "version": "0.5.3",
       "build": 1,
-      "sourceCommit": "892e99f8a1893a1d5015889bc0f402b68c06d7cd"
+      "sourceCommit": "69f80fa3593111c224a85ec9656a28dc33ef82b7"
     },
     {
       "id": "ohos",
       "name": "HarmonyOS NEXT",
-      "version": "0.5.2",
+      "version": "0.5.3",
       "status": "available",
       "architecture": "ARM64 · 手机 / 平板",
       "requirements": "HarmonyOS 6.0+ · 未签名 HAP 测试包，真机需自行签名",
       "packageFormat": "hap",
       "signature": "unsigned",
       "releaseStatus": "experimental",
-      "file": "BiliMusic_0.5.2_build1-all_HarmonyOS_NEXT_arm64-unsigned.hap",
-      "size": 21725793,
-      "sha256": "cb1215bd7523c6e65cce1be1a7ffd181e9e8eca69e06f361d97c1ba668ea9aea",
-      "sourceCommit": "892e99f8a1893a1d5015889bc0f402b68c06d7cd",
+      "file": "BiliMusic_0.5.3_build1-all_HarmonyOS_NEXT_arm64-unsigned.hap",
+      "size": 22840873,
+      "sha256": "0606761606f3d79f2c5c56bb8318ba4a1561b270003820f03bff2f0ba64f615b",
+      "sourceCommit": "69f80fa3593111c224a85ec9656a28dc33ef82b7",
       "channels": [
         {
           "id": "gitee",
           "name": "Gitee",
           "recommended": true,
-          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_HarmonyOS_NEXT_arm64-unsigned.hap"
+          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_HarmonyOS_NEXT_arm64-unsigned.hap"
         },
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_HarmonyOS_NEXT_arm64-unsigned.hap"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_HarmonyOS_NEXT_arm64-unsigned.hap"
         }
       ],
       "build": 1
@@ -252,26 +252,26 @@
       "status": "available",
       "architecture": "X64",
       "requirements": "Linux 测试版 · 尚未完成实机测试",
-      "file": "BiliMusic_0.5.2_build1-all_Linux_x64.AppImage",
-      "size": 89709048,
-      "sha256": "9429a08d18a1de668ed6893eda5e7d5bc179993e77e2b5e6ec521b5da1194d78",
+      "file": "BiliMusic_0.5.3_build1-all_Linux_x64.AppImage",
+      "size": 89881080,
+      "sha256": "0ada978e7a04c796a7a0ac17781272cc5bb8a0334c23eb7f5da6184938cc5bbc",
       "channels": [
         {
           "id": "gitee",
           "name": "Gitee",
           "recommended": true,
-          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Linux_x64.AppImage"
+          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Linux_x64.AppImage"
         },
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Linux_x64.AppImage"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Linux_x64.AppImage"
         }
       ],
-      "version": "0.5.2",
+      "version": "0.5.3",
       "releaseStatus": "experimental",
       "build": 1,
-      "sourceCommit": "892e99f8a1893a1d5015889bc0f402b68c06d7cd"
+      "sourceCommit": "69f80fa3593111c224a85ec9656a28dc33ef82b7"
     },
     {
       "id": "linux-x64-deb",
@@ -279,29 +279,44 @@
       "status": "available",
       "architecture": "X64",
       "requirements": "Linux 测试版 · 尚未完成实机测试",
-      "file": "BiliMusic_0.5.2_build1-all_Linux_x64.deb",
-      "size": 12024710,
-      "sha256": "9282aa2f1d9fbeded45a5124ca1b041fcf94c3516f3a571d65b3b92e1cdcde2b",
+      "file": "BiliMusic_0.5.3_build1-all_Linux_x64.deb",
+      "size": 12230590,
+      "sha256": "c5c79001377d584661bcd5954ae755a71cba2e215e5e5032ce0ffa7f335c6d04",
       "channels": [
         {
           "id": "gitee",
           "name": "Gitee",
           "recommended": true,
-          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Linux_x64.deb"
+          "url": "https://gitee.com/yoaker/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Linux_x64.deb"
         },
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.2/BiliMusic_0.5.2_build1-all_Linux_x64.deb"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.5.3/BiliMusic_0.5.3_build1-all_Linux_x64.deb"
         }
       ],
-      "version": "0.5.2",
+      "version": "0.5.3",
       "releaseStatus": "experimental",
       "build": 1,
-      "sourceCommit": "892e99f8a1893a1d5015889bc0f402b68c06d7cd"
+      "sourceCommit": "69f80fa3593111c224a85ec9656a28dc33ef82b7"
     }
   ],
   "history": [
+    {
+      "version": "0.5.3",
+      "publishedAt": "2026-12-07T23:43:00+08:00",
+      "kind": "release",
+      "changes": [
+        "下载的歌曲会写入歌名、歌手、专辑、封面和来源信息，并生成同名 .lrc 歌词，第三方播放器能直接识别。",
+        "下载列表里可以多选已下载的歌曲，一键自动匹配歌曲信息和歌词。",
+        "使用插件主题启动时不再闪回默认配色，歌词页配色随当前主题切换。",
+        "设置里新增「关联收藏夹后自动匹配」，默认关闭；新建关联后自动开始匹配该收藏夹。",
+        "手机与平板上，关联收藏夹的视频卡片恢复圆角与描边。",
+        "优化插件主题下的未唱歌词对比度、移动端悬浮操作栏居中排版以及触控进度条的短按跳转与相对拖动。",
+        "Android 手机与平板长按普通文字不再震动，也不会出现蓝色文字选中。",
+        "保留移动端视频简介与反馈原文的长按选择，统一插件搜索框的主题焦点效果。"
+      ]
+    },
     {
       "version": "0.5.2",
       "publishedAt": "2026-12-04T01:04:12+08:00",
@@ -741,6 +756,134 @@
     }
   ],
   "updateNotes": [
+    {
+      "version": "0.5.3",
+      "builds": {
+        "android": 1
+      },
+      "changes": [
+        {
+          "id": "download-audio-tags",
+          "text": "下载的歌曲会写入歌名、歌手、专辑、封面和来源信息，并生成同名 .lrc 歌词，第三方播放器能直接识别。"
+        },
+        {
+          "id": "downloaded-auto-match",
+          "text": "下载列表里可以多选已下载的歌曲，一键自动匹配歌曲信息和歌词。"
+        },
+        {
+          "id": "extension-theme-startup-and-lyrics",
+          "text": "使用插件主题启动时不再闪回默认配色，歌词页配色随当前主题切换。"
+        },
+        {
+          "id": "linked-folder-auto-match",
+          "text": "设置里新增「关联收藏夹后自动匹配」，默认关闭；新建关联后自动开始匹配该收藏夹。"
+        },
+        {
+          "id": "linked-folder-card-corners",
+          "text": "手机与平板上，关联收藏夹的视频卡片恢复圆角与描边。"
+        },
+        {
+          "id": "lyric-contrast-touch-scrub-and-floating-bar",
+          "text": "优化插件主题下的未唱歌词对比度、移动端悬浮操作栏居中排版以及触控进度条的短按跳转与相对拖动。"
+        },
+        {
+          "id": "mobile-long-press-selection",
+          "text": "Android 手机与平板长按普通文字不再震动，也不会出现蓝色文字选中。"
+        },
+        {
+          "id": "mobile-text-selection-compatibility",
+          "text": "保留移动端视频简介与反馈原文的长按选择，统一插件搜索框的主题焦点效果。"
+        }
+      ]
+    },
+    {
+      "version": "0.5.3",
+      "builds": {
+        "android-large": 1,
+        "android-large-armv7": 1
+      },
+      "changes": [
+        {
+          "id": "download-audio-tags",
+          "text": "下载的歌曲会写入歌名、歌手、专辑、封面和来源信息，并生成同名 .lrc 歌词，第三方播放器能直接识别。"
+        },
+        {
+          "id": "downloaded-auto-match",
+          "text": "下载列表里可以多选已下载的歌曲，一键自动匹配歌曲信息和歌词。"
+        },
+        {
+          "id": "extension-theme-startup-and-lyrics",
+          "text": "使用插件主题启动时不再闪回默认配色，歌词页配色随当前主题切换。"
+        },
+        {
+          "id": "large-screen-select-remote-navigation",
+          "text": "修复车机和电视遥控器上下键被下拉选择框卡住的问题。展开后可用左右键或返回键关闭（Issue #97）。"
+        },
+        {
+          "id": "linked-folder-auto-match",
+          "text": "设置里新增「关联收藏夹后自动匹配」，默认关闭；新建关联后自动开始匹配该收藏夹。"
+        },
+        {
+          "id": "lyric-contrast-touch-scrub-and-floating-bar",
+          "text": "优化插件主题下的未唱歌词对比度、移动端悬浮操作栏居中排版以及触控进度条的短按跳转与相对拖动。"
+        },
+        {
+          "id": "mobile-text-selection-compatibility",
+          "text": "保留移动端视频简介与反馈原文的长按选择，统一插件搜索框的主题焦点效果。"
+        },
+        {
+          "id": "my-page-row-metrics",
+          "text": "「我的」页的设置行统一行高、内边距、间距与图标尺寸，文字大小、插件主题和开关类设置不再高低不一。"
+        }
+      ]
+    },
+    {
+      "version": "0.5.3",
+      "builds": {
+        "mac": 1,
+        "mac-intel": 1,
+        "windows": 1,
+        "windows-arm64": 1,
+        "linux-x64-appimage": 1,
+        "linux-x64-deb": 1,
+        "ios": 1,
+        "ohos": 1
+      },
+      "changes": [
+        {
+          "id": "download-audio-tags",
+          "text": "下载的歌曲会写入歌名、歌手、专辑、封面和来源信息，并生成同名 .lrc 歌词，第三方播放器能直接识别。"
+        },
+        {
+          "id": "downloaded-auto-match",
+          "text": "下载列表里可以多选已下载的歌曲，一键自动匹配歌曲信息和歌词。"
+        },
+        {
+          "id": "extension-theme-startup-and-lyrics",
+          "text": "使用插件主题启动时不再闪回默认配色，歌词页配色随当前主题切换。"
+        },
+        {
+          "id": "linked-folder-auto-match",
+          "text": "设置里新增「关联收藏夹后自动匹配」，默认关闭；新建关联后自动开始匹配该收藏夹。"
+        },
+        {
+          "id": "lyric-contrast-touch-scrub-and-floating-bar",
+          "text": "优化插件主题下的未唱歌词对比度、移动端悬浮操作栏居中排版以及触控进度条的短按跳转与相对拖动。"
+        },
+        {
+          "id": "mobile-text-selection-compatibility",
+          "text": "保留移动端视频简介与反馈原文的长按选择，统一插件搜索框的主题焦点效果。"
+        },
+        {
+          "id": "my-page-row-metrics",
+          "text": "「我的」页的设置行统一行高、内边距、间距与图标尺寸，文字大小、插件主题和开关类设置不再高低不一。"
+        },
+        {
+          "id": "offline-download-browsing",
+          "text": "离线下载支持按合集、分 P、歌单和关联收藏夹分两级浏览，离线合集在打开时加载可播放内容。"
+        }
+      ]
+    },
     {
       "version": "0.5.2",
       "builds": {

@@ -31,6 +31,7 @@ jobs:
           workspaces: src-tauri
       - run: npm ci
       - run: npm run lint
+      - run: npm run test:plugin-tools
       - run: npm run check:css-compat
       - run: npm run format:check
       - run: npm run security
@@ -49,6 +50,7 @@ jobs:
             dist-large-screen/frontend-build.json
           if-no-files-found: error
       - run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
+      - run: rustfmt --check --edition 2024 src-tauri/src/infrastructure/plugins/permissions_generated.rs
       - run: npm run check:rust:lint
       - run: npm run test:rust
       - uses: taiki-e/install-action@v2

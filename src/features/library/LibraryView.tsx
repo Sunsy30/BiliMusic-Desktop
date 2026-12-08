@@ -36,6 +36,7 @@ import {PlaylistMenu} from './PlaylistEntry'
 import {showTrackMenu} from './trackActionStore'
 import {TrackMenuButton} from './TrackMenuButton'
 import {BatchTrackActions, useTrackSelection} from './useTrackSelection'
+import {TrackSelectionSlot, TrackSelectionToolbar} from './TrackSelectionToolbar'
 import {useImportedPlaylist} from './useImportedPlaylist'
 import {HistoryDeleteDialog} from './HistoryDeleteDialog'
 import {ReplacementDialog} from './ReplacementDialog'
@@ -195,7 +196,7 @@ export function LibraryView({
     }
   }
   return (
-    <section className={`library-view${playlist ? '' : ' library-tab-content'}`}>
+    <section className={`library-view${playlist ? '' : ' library-tab-content'}`} data-track-selecting={selection.selected.length > 0 || undefined}>
       <header>
         <div>
           <span className="eyebrow">YOUR COLLECTION</span>
@@ -205,31 +206,34 @@ export function LibraryView({
       </header>
 
       <div className={playlist ? 'playlist-sticky-toolbar' : undefined}>
-        {selection.selecting ? (
-          <BatchTrackActions
-            allowAutoMatch
-            selection={selection}
-            total={visibleTracks.length}
-            onMatched={ids => {
-              void duplicates.review(ids).catch(() => undefined)
-            }}
-            onDelete={recent ? selected => setHistoryDelete(selected) : undefined}
-            onRemove={
-              playlist
-                ? async selected => {
-                    const epoch = accountEpoch()
-                    await removeTracksFromPlaylist(
-                      playlist.id,
-                      selected.map(track => track.id)
-                    )
-                    if (epoch !== accountEpoch()) return
-                    if (isFavorites) selected.forEach(track => updatePlayerTrack({...track, liked: false}))
-                    await refresh()
-                  }
-                : undefined
-            }
-          />
-        ) : (
+        <TrackSelectionToolbar
+          selecting={selection.selecting}
+          actions={
+            <BatchTrackActions
+              allowAutoMatch
+              selection={selection}
+              total={visibleTracks.length}
+              onMatched={ids => {
+                void duplicates.review(ids).catch(() => undefined)
+              }}
+              onDelete={recent ? selected => setHistoryDelete(selected) : undefined}
+              onRemove={
+                playlist
+                  ? async selected => {
+                      const epoch = accountEpoch()
+                      await removeTracksFromPlaylist(
+                        playlist.id,
+                        selected.map(track => track.id)
+                      )
+                      if (epoch !== accountEpoch()) return
+                      if (isFavorites) selected.forEach(track => updatePlayerTrack({...track, liked: false}))
+                      await refresh()
+                    }
+                  : undefined
+              }
+            />
+          }
+        >
           <div className={`library-list-toolbar${compact ? ' library-list-toolbar-compact' : ''}${playingIndex >= 0 ? ' with-locate-current' : ''}`}>
             <div className="collection-actions">
               {!compact && (
@@ -305,7 +309,7 @@ export function LibraryView({
               )}
             </div>
           </div>
-        )}
+        </TrackSelectionToolbar>
       </div>
       {duplicates.count > 0 && (
         <button type="button" className="collection-flat-button playlist-duplicate-notice" disabled={organizer.editing} onClick={() => duplicates.setOpen(true)}>
@@ -362,20 +366,19 @@ export function LibraryView({
                     if (!selection.selecting && !organizer.editing) showTrackMenu(event, track, playlist?.id, visibleTracks, rowActions)
                   }}
                 >
-                  {selection.selecting ? (
-                    <label className="library-art-select">
-                      <input className="track-select" type="checkbox" aria-label={`选择 ${track.title}`} checked={selection.ids.has(track.id)} onChange={() => selection.toggle(track.id)} />
-                      <span className="library-art">{originalSong?.coverUrl || track.coverUrl ? <Artwork variant="thumbnail" src={originalSong?.coverUrl || track.coverUrl} adaptAspect /> : <span className={`tone-${index % 4}`} />}</span>
-                    </label>
-                  ) : (
-                    <button className="library-art" disabled={unavailable} onClick={() => void play(visibleTracks, track.id)} aria-label={`播放 ${track.title}`}>
-                      {originalSong?.coverUrl || track.coverUrl ? <Artwork variant="thumbnail" src={originalSong?.coverUrl || track.coverUrl} adaptAspect /> : <span className={`tone-${index % 4}`} />}
-                      <i>
-                        <Play fill="currentColor" />
-                      </i>
-                      {currentId === track.id && <PlayingMark />}
-                    </button>
-                  )}
+                  <button
+                    className="library-art"
+                    disabled={unavailable && !selection.selecting}
+                    onClick={() => (selection.selecting ? selection.toggle(track.id) : void play(visibleTracks, track.id))}
+                    aria-label={`${selection.selecting ? '选择' : '播放'} ${track.title}`}
+                    aria-pressed={selection.selecting ? selection.ids.has(track.id) : undefined}
+                  >
+                    {originalSong?.coverUrl || track.coverUrl ? <Artwork variant="thumbnail" src={originalSong?.coverUrl || track.coverUrl} adaptAspect /> : <span className={`tone-${index % 4}`} />}
+                    <i>
+                      <Play fill="currentColor" />
+                    </i>
+                    {currentId === track.id && <PlayingMark />}
+                  </button>
                   <div
                     className="library-copy"
                     data-playback-space-pointer={(!selection.selecting && !unavailable) || undefined}
@@ -401,14 +404,14 @@ export function LibraryView({
                     </small>
                   </div>
                   <span className="library-duration">{formatTrackDuration(track.durationSeconds)}</span>
-                  {!selection.selecting && (
+                  <TrackSelectionSlot selecting={selection.selecting} checked={selection.ids.has(track.id)} title={track.title} onSelect={() => selection.toggle(track.id)}>
                     <div className="library-track-actions">
                       <button className={track.liked ? 'icon-action liked' : 'icon-action'} aria-busy={favoritePending.has(track.id)} onClick={() => void toggleFavorite(track)} aria-label={track.liked ? '取消喜欢' : '添加喜欢'}>
                         <Heart size={17} fill={track.liked ? 'currentColor' : 'none'} />
                       </button>
                       {organizer.handle(track.id, 'icon-action') ?? <TrackMenuButton track={track} playlistId={playlist?.id} tracks={visibleTracks} actions={rowActions} />}
                     </div>
-                  )}
+                  </TrackSelectionSlot>
                 </article>
               )
             })}

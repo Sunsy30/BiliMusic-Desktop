@@ -1,6 +1,6 @@
 {
   "name": "@bilimusic/plugin-tools",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "type": "module",
   "bin": {
     "bilimusic-plugin": "./cli.mjs"
@@ -13,13 +13,18 @@
     "import-icons.mjs",
     "publish.mjs",
     "release-asset.mjs",
+    "core",
+    "dist",
     "sdk-source.mjs",
+    "sdk-source.d.mts",
+    "release-asset.d.mts",
     "templates",
     ".packed/catalog.mjs",
     ".packed/plugin-sdk"
   ],
   "scripts": {
-    "prepack": "node pack-catalog.mjs",
+    "build": "tsc -p ./core/tsconfig.json",
+    "prepack": "npm run build && node pack-catalog.mjs",
     "postpack": "node -e \"require('node:fs').rmSync('.packed', {recursive:true,force:true})\""
   },
   "dependencies": {
@@ -45,6 +50,10 @@
     "node": ">=22"
   },
   "exports": {
-    ".": "./cli.mjs"
+    ".": "./cli.mjs",
+    "./core": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
   }
 }

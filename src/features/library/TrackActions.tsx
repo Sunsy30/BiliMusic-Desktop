@@ -148,6 +148,19 @@ export function TrackActionsHost() {
             }}
           >
             <small>{menu.track.title}</small>
+            {menu.removeDownload && (
+              <button
+                role="menuitem"
+                className="action-danger"
+                onClick={() => {
+                  closeMenu()
+                  menu.removeDownload?.()
+                }}
+              >
+                <Trash2 size={15} />
+                删除下载
+              </button>
+            )}
             {!menu.playlistId && (
               <button
                 role="menuitem"

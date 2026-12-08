@@ -156,11 +156,11 @@ input[type="range"] { -webkit-appearance: none; appearance: none; height: 16px; 
 .progress input[type="range"],.dock-tools input[type="range"],.video-tools input[type="range"] { height: 16px; }
 input[type="range"]::-webkit-slider-runnable-track { height: 3.5px; border: 0; border-radius: 999px; background: linear-gradient(to right,var(--cyan) var(--range-fill,0%),var(--range-track) var(--range-fill,0%)); box-shadow: none; transition: height 140ms ease; }
 input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 9px; height: 9px; margin-top: -2.75px; border: 0; border-radius: 50%; background: var(--cyan); opacity: .88; box-shadow: none; transition: transform 140ms ease, opacity 140ms ease, box-shadow 140ms ease; }
-input[type="range"]:is(:hover,:focus-visible,:active)::-webkit-slider-thumb { transform: scale(1.32); opacity: 1; box-shadow: 0 0 0 4px color-mix(in srgb,var(--cyan) 22%,transparent); }
+input[type="range"]:is(:hover,:focus-visible,:active,[data-scrubbing])::-webkit-slider-thumb { transform: scale(1.32); opacity: 1; box-shadow: 0 0 0 4px color-mix(in srgb,var(--cyan) 22%,transparent); }
 input[type="range"]::-moz-range-track { height: 3.5px; border: 0; border-radius: 999px; background: var(--range-track); }
 input[type="range"]::-moz-range-progress { height: 3.5px; border: 0; border-radius: 999px; background: var(--cyan); }
 input[type="range"]::-moz-range-thumb { width: 9px; height: 9px; border: 0; border-radius: 50%; background: var(--cyan); opacity: .88; box-shadow: none; transition: transform 140ms ease, opacity 140ms ease, box-shadow 140ms ease; }
-input[type="range"]:is(:hover,:focus-visible,:active)::-moz-range-thumb { transform: scale(1.32); opacity: 1; box-shadow: 0 0 0 4px color-mix(in srgb,var(--cyan) 22%,transparent); }
+input[type="range"]:is(:hover,:focus-visible,:active,[data-scrubbing])::-moz-range-thumb { transform: scale(1.32); opacity: 1; box-shadow: 0 0 0 4px color-mix(in srgb,var(--cyan) 22%,transparent); }
 input[type="range"]:focus-visible { outline: 2px solid var(--cyan); outline-offset: 4px; border-radius: 5px; }
 :root[data-theme="light"] .app-shell { background: linear-gradient(145deg,#f1f5fb,#f6f8fc); }
 :root[data-theme="light"] :is(.rail,.library-panel) { background: rgba(255,255,255,.78); }

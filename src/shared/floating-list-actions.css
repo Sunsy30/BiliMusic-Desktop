@@ -1,0 +1,113 @@
+/* The shell's first grid row ends at the player dock on every layout. */
+.floating-list-actions {
+  position:absolute;
+  grid-area:1/3/2/4;
+  bottom:8px;
+  left:12px;
+  right:12px;
+  z-index:10;
+  display:flex;
+  justify-content:center;
+  pointer-events:none;
+}
+.floating-list-actions > .floating-list-action-group {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  flex-wrap:nowrap;
+  max-width:100%;
+  box-sizing:border-box;
+  padding:4px;
+  border:1px solid var(--line);
+  border-radius:12px;
+  background:var(--panel);
+  box-shadow:0 6px 20px #0002;
+  pointer-events:auto;
+}
+.floating-list-actions > .floating-list-action-group button {
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  flex:none;
+  min-width:0;
+  min-height:var(--large-target,40px);
+  padding:0 12px;
+  border:0;
+  border-radius:10px;
+  font-size:var(--text-13);
+  line-height:1.2;
+  font-weight:500;
+  white-space:nowrap;
+}
+.floating-list-actions > .floating-list-action-group button > svg {
+  flex:none;
+  width:16px;
+  height:16px;
+  margin:0 5px 0 0;
+}
+.floating-list-actions > .floating-list-action-group .action-danger {
+  --ui-button-ink:var(--coral);
+  color:var(--coral);
+}
+.floating-list-actions > .floating-list-action-group button:focus-visible { outline-offset:-2px; }
+.floating-action-short { display:none; }
+.floating-list-action-status {
+  position:absolute;
+  bottom:calc(100% + 6px);
+  box-sizing:border-box;
+  max-width:100%;
+  padding:6px 10px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--panel);
+  color:var(--muted);
+  font-size:var(--text-12);
+  line-height:1.4;
+  text-align:center;
+  overflow-wrap:break-word;
+}
+.floating-list-action-status:empty { display:none; }
+.floating-list-action-status > span + span { margin-left:6px; }
+body > .floating-list-actions { position:fixed; }
+@media(max-width:960px) {
+  .floating-list-actions { grid-area:1/1/2/2; }
+}
+.mobile-page > .floating-list-actions { bottom:calc(8px + var(--safe-area-bottom)); }
+.content-stage[inert] ~ .floating-list-actions { display:none; }
+
+@media (prefers-reduced-motion:no-preference) {
+  .floating-list-actions > .floating-list-action-group { animation:floating-list-actions-in 160ms ease-out; }
+}
+@keyframes floating-list-actions-in {
+  from { opacity:0;transform:translateY(6px); }
+  to { opacity:1;transform:translateY(0); }
+}
+
+@media (max-width:640px) {
+  .floating-list-actions { left:calc(8px + var(--safe-area-left,0px));right:calc(8px + var(--safe-area-right,0px)); }
+  .floating-list-actions > .floating-list-action-group {
+    /* Grid's minmax() is supported in Chrome 66. doiuse matches it as max(). */
+    /* doiuse-disable css-math-functions */
+    --floating-action-column:minmax(0,64px);
+    /* doiuse-enable css-math-functions */
+    display:grid;
+    grid-auto-flow:column;
+    grid-auto-columns:var(--floating-action-column);
+    grid-gap:4px;
+    padding:4px 6px;
+  }
+  .floating-list-actions > .floating-list-action-group[data-wrap] {
+    grid-auto-flow:row;
+    grid-template-columns:repeat(3,var(--floating-action-column));
+  }
+  .floating-list-actions > .floating-list-action-group button {
+    flex-direction:column;
+    min-height:var(--large-target,52px);
+    padding:6px 2px;
+    background:transparent;
+    font-size:var(--text-11);
+  }
+  .floating-list-actions > .floating-list-action-group button > svg { width:18px;height:18px;margin:0 0 4px; }
+  .floating-action-full { display:none; }
+  .floating-action-short { display:inline; }
+}

@@ -1,3 +1,4 @@
+import {FloatingListAction, FloatingListActions} from '../../shared/FloatingListActions'
 import {useEffect, useRef, useState} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
 import {Check, ListChecks, Trash2} from '../../shared/icons'
@@ -111,6 +112,19 @@ export function useDownloadRemoval(records: DownloadRecord[], scope?: string) {
         return next
       })
     },
+    toggleGroup(items: DownloadRecord[]) {
+      if (inFlight.current) return
+      const group = items.filter(canRemoveDownload).map(record => record.id)
+      setIds(previous => {
+        const next = new Set(previous)
+        const clear = group.every(id => previous.has(id))
+        for (const id of group) {
+          if (clear) next.delete(id)
+          else next.add(id)
+        }
+        return next
+      })
+    },
     toggleAll: () => setIds(new Set(selected.length === eligible.length ? [] : eligible.map(record => record.id))),
     enter: () => setSelecting(true),
     finish: () => {
@@ -128,14 +142,8 @@ export function useDownloadRemoval(records: DownloadRecord[], scope?: string) {
 type Removal = ReturnType<typeof useDownloadRemoval>
 
 export function DownloadSelectionControls({removal, onMatched, actions}: {readonly removal: Removal; readonly onMatched?: () => void; readonly actions?: React.ReactNode}) {
-  const modeButton = useRef<HTMLButtonElement>(null)
-  const previous = useRef(removal.selecting)
   const {selecting, eligibleCount, selectedCount, removing, selected} = removal
   const matchableTracks = selected.flatMap(record => (record.status === 'completed' && record.track ? [record.track] : []))
-  useEffect(() => {
-    if (previous.current !== selecting) modeButton.current?.focus({preventScroll: true})
-    previous.current = selecting
-  }, [selecting])
   if (!eligibleCount && !selecting) return null
   return (
     <div className="download-selection-controls">
@@ -153,11 +161,22 @@ export function DownloadSelectionControls({removal, onMatched, actions}: {readon
           <BatchMatchButton tracks={matchableTracks} onMatched={onMatched} />
         </>
       )}
-      <button ref={modeButton} type="button" className="collection-flat-button" data-focus="download-selection" disabled={removing} onClick={selecting ? removal.finish : removal.enter}>
+      <button type="button" className={selecting ? 'collection-flat-button download-selection-done' : 'collection-flat-button'} data-focus="download-selection" disabled={removing} onClick={selecting ? removal.finish : removal.enter}>
         {!selecting && <ListChecks size={16} aria-hidden="true" />}
         {selecting ? '完成' : '多选'}
       </button>
     </div>
+  )
+}
+
+export function DownloadSelectionBar({removal, onMatched, children}: {readonly removal: Removal; readonly onMatched: () => void; readonly children?: React.ReactNode}) {
+  const matchable = removal.selected.flatMap(record => (record.status === 'completed' && record.track ? [record.track] : []))
+  return (
+    <FloatingListActions label="下载批量操作">
+      <FloatingListAction danger label="删除所选" short="删除" icon={<Trash2 />} disabled={!removal.selectedCount || removal.removing} onClick={removal.requestSelected} />
+      {children}
+      <BatchMatchButton floating tracks={matchable} onMatched={onMatched} />
+    </FloatingListActions>
   )
 }
 

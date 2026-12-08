@@ -5,6 +5,10 @@ export type ThemeCandidate = {plugin: string; version: string; theme: InstalledT
 export type ThemeDeclaration = {id: string; title: string; entry: string}
 export type ExtensionThemeSelection = {plugin: string; themeId: string}
 const bootSnapshotKey = 'bilimusic-extension-theme-boot'
+const appBackdrop = '--extension-theme-app-backdrop'
+const appCanvasColor = '--extension-theme-app-color'
+const appBackground = '--extension-theme-backgrounds-app'
+const appShade = 0.82
 export const EXTENSION_THEME_PREFERENCE_KEY = 'bilimusic-extension-theme'
 export const DEFAULT_EXTENSION_THEME = 'default'
 export const THEME_SELECTION_EVENT = 'bilimusic-extension-theme-selected'
@@ -88,16 +92,16 @@ function paletteTokens(declaration: ThemeDocument, mode: Mode): Record<string, s
   const palette = themePalette(declaration[mode], mode)
   return {
     ...Object.fromEntries(Object.entries(palette).map(([name, value]) => [variables[name as keyof ThemePalette], value])),
-    '--extension-theme-app-shade': opacity(palette.background, 0.82),
+    '--extension-theme-app-shade': opacity(palette.background, appShade),
     '--extension-theme-player-shade': opacity(palette.surface, 0.84),
     '--extension-theme-lyrics-shade': opacity(palette.background, 0.88)
   }
 }
 
-function saveBootTheme(candidate?: ThemeCandidate, declaration?: ThemeDocument) {
+function saveBootTheme(candidate?: ThemeCandidate, declaration?: ThemeDocument, backdrop?: string) {
   try {
     if (candidate && declaration) {
-      localStorage.setItem(bootSnapshotKey, JSON.stringify({v: 1, plugin: candidate.plugin, themeId: candidate.theme.id, light: paletteTokens(declaration, 'light'), dark: paletteTokens(declaration, 'dark')}))
+      localStorage.setItem(bootSnapshotKey, JSON.stringify({v: 1, plugin: candidate.plugin, themeId: candidate.theme.id, appBackdrop: backdrop, light: paletteTokens(declaration, 'light'), dark: paletteTokens(declaration, 'dark')}))
     } else {
       localStorage.removeItem(bootSnapshotKey)
     }
@@ -132,12 +136,56 @@ function decodeAsset(raw: unknown, maximum: number) {
   }
 }
 
+function hexColor(channels: number[]) {
+  return '#' + channels.map(value => Math.round(value).toString(16).padStart(2, '0')).join('')
+}
+
+// Keep the native chrome and bootstrap canvas in sync with public/boot.js.
+function appColor(base: string, backdrop: string) {
+  const underlay = rgb(backdrop)
+  return hexColor(rgb(base).map((channel, index) => channel * appShade + underlay[index] * (1 - appShade)))
+}
+
+function sampleAppBackground(document: Document, source: string) {
+  return new Promise<{backdrop?: string} | undefined>(resolve => {
+    const image = document.createElement('img')
+    image.onerror = () => resolve(undefined)
+    image.onload = () => {
+      const size = 16
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = size
+        const context = canvas.getContext('2d')
+        if (context) {
+          context.drawImage(image, 0, 0, size, size)
+          const {data} = context.getImageData(0, 0, size, size)
+          const channels = [0, 0, 0]
+          let weight = 0
+          for (let index = 0; index < data.length; index += 4) {
+            const alpha = data[index + 3]
+            weight += alpha
+            for (let channel = 0; channel < 3; channel++) channels[channel] += data[index + channel] * alpha
+          }
+          if (weight) return resolve({backdrop: hexColor(channels.map(sum => sum / weight))})
+        }
+      } catch {
+        // A browser can block canvas reads even when the image is usable.
+      }
+      resolve({})
+    }
+    image.src = source
+  })
+}
+
 export function createExtensionTheme(root: HTMLElement, document: Document) {
   const paletteKeys = new Set(Object.keys(paletteTokens({}, 'dark')))
+  const appProperties = [appBackdrop, appCanvasColor, appBackground]
   const properties = new Set<string>()
+  const samples = new WeakMap<InstalledTheme, ReturnType<typeof sampleAppBackground>>()
   const themeColor = (color: string) => document.querySelector?.('meta[name="theme-color"]')?.setAttribute('content', color)
   const typefaces = new Map<FontSlot, FontFace>()
   let current = ''
+  let revision = 0
 
   function set(name: string, value: string) {
     root.style.setProperty(name, value)
@@ -145,22 +193,56 @@ export function createExtensionTheme(root: HTMLElement, document: Document) {
   }
 
   function clear(preservePalette = false) {
-    if (root.dataset.extensionTheme) for (const key of paletteKeys) properties.add(key)
+    revision++
+    if (root.dataset.extensionTheme) for (const key of [...paletteKeys, ...appProperties]) properties.add(key)
     for (const property of properties) {
-      if (preservePalette && paletteKeys.has(property)) continue
+      if (preservePalette && (paletteKeys.has(property) || appProperties.includes(property))) continue
       root.style.removeProperty(property)
       properties.delete(property)
     }
     for (const face of typefaces.values()) document.fonts.delete(face)
     typefaces.clear()
     delete root.dataset.extensionThemeIcons
-    delete root.dataset.extensionThemeBackgrounds
+    backgroundSlots(preservePalette && hasAppBackground() ? ['app'] : [])
     delete root.dataset.extensionThemeFonts
     if (!preservePalette) {
       delete root.dataset.extensionTheme
       themeColor(root.dataset.theme === 'light' ? '#f4f6fa' : '#071019')
     }
     current = ''
+  }
+
+  function hasAppBackground() {
+    return Boolean(root.dataset.extensionThemeBackgrounds?.split(' ').includes('app'))
+  }
+
+  function backgroundSlots(slots: string[]) {
+    if (slots.length) root.dataset.extensionThemeBackgrounds = slots.join(' ')
+    else delete root.dataset.extensionThemeBackgrounds
+  }
+
+  function setAppBackground(source: string | undefined, base: string, backdrop?: string) {
+    const slots = root.dataset.extensionThemeBackgrounds?.split(' ').filter(slot => slot !== 'app') ?? []
+    if (source) {
+      set(appBackground, `url("${source}")`)
+      slots.push('app')
+    } else {
+      root.style.removeProperty(appBackground)
+      properties.delete(appBackground)
+    }
+    backgroundSlots(slots)
+    if (backdrop) {
+      set(appBackdrop, backdrop)
+      const color = appColor(base, backdrop)
+      set(appCanvasColor, color)
+      themeColor(color)
+    } else {
+      for (const property of [appBackdrop, appCanvasColor]) {
+        root.style.removeProperty(property)
+        properties.delete(property)
+      }
+      themeColor(base)
+    }
   }
 
   function apply(candidate: ThemeCandidate | undefined, highContrast: boolean) {
@@ -182,22 +264,54 @@ export function createExtensionTheme(root: HTMLElement, document: Document) {
       saveBootTheme()
       return hadTheme
     }
-    clear(!highContrast && root.dataset.extensionTheme === candidate.plugin)
+    const preservePalette = !highContrast && root.dataset.extensionTheme === candidate.plugin
+    clear(preservePalette)
     current = key
-    saveBootTheme(candidate, declaration)
-    if (highContrast) return true
-    root.dataset.extensionTheme = candidate.plugin
     const palette = paletteTokens(declaration, mode)
-    for (const [name, value] of Object.entries(palette)) set(name, value)
-    themeColor(palette['--base'] ?? defaults[mode].background)
-    applyAssets(theme, declaration)
+    const base = palette['--base'] ?? defaults[mode].background
+    if (!highContrast) {
+      root.dataset.extensionTheme = candidate.plugin
+      for (const [name, value] of Object.entries(palette)) set(name, value)
+      if (!preservePalette) themeColor(base)
+      applyAssets(theme, declaration)
+    }
+
+    applyAppBackground(candidate, declaration, base, highContrast)
     return true
   }
 
+  function applyAppBackground(candidate: ThemeCandidate, declaration: ThemeDocument, base: string, highContrast: boolean) {
+    const {theme} = candidate
+    const path = declaration.backgrounds?.app
+    const raw = path && theme.assets[path]
+    const source = validThemeAsset('backgrounds', decodeAsset(raw, THEME_LIMITS.backgrounds)) ? `data:image/png;base64,${raw}` : undefined
+    const finish = (image: string | undefined, backdrop?: string) => {
+      if (!highContrast) setAppBackground(image, base, backdrop)
+      saveBootTheme(candidate, declaration, backdrop)
+    }
+    if (!source || typeof Image === 'undefined') {
+      finish(source)
+      return
+    }
+    let sample = samples.get(theme)
+    if (!sample) {
+      sample = sampleAppBackground(document, source)
+      samples.set(theme, sample)
+    }
+    const expected = revision
+    void sample.then(result => {
+      if (revision !== expected) return undefined
+      return finish(result ? source : undefined, result?.backdrop)
+    })
+  }
+
   function applyAssets(theme: InstalledTheme, declaration: ThemeDocument) {
-    const loaded = {backgrounds: [] as string[], icons: [] as string[]}
+    const backgrounds = {...declaration.backgrounds}
+    delete backgrounds.app
+    const resources = {backgrounds, icons: declaration.icons}
+    const loaded = {backgrounds: hasAppBackground() ? ['app'] : [], icons: [] as string[]}
     for (const kind of ['backgrounds', 'icons'] as const) {
-      for (const [slot, path] of Object.entries(declaration[kind] ?? {})) {
+      for (const [slot, path] of Object.entries(resources[kind] ?? {})) {
         const base64 = theme.assets[path]
         if (validThemeAsset(kind, decodeAsset(base64, THEME_LIMITS[kind]))) {
           set(`--extension-theme-${kind}-${slot}`, `url("data:image/png;base64,${base64}")`)
@@ -206,7 +320,7 @@ export function createExtensionTheme(root: HTMLElement, document: Document) {
       }
     }
     if (loaded.icons.length) root.dataset.extensionThemeIcons = loaded.icons.join(' ')
-    if (loaded.backgrounds.length) root.dataset.extensionThemeBackgrounds = loaded.backgrounds.join(' ')
+    backgroundSlots(loaded.backgrounds)
     const resolvedFonts: string[] = []
     for (const slot of THEME_ASSET_SLOTS.fonts) {
       const path = declaration.fonts?.[slot]

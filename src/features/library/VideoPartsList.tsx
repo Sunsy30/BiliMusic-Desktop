@@ -5,14 +5,12 @@ import {projectSeasonRows, trackHidden, videoScope, visibilityChange} from '../.
 import {saveVisibility, useVisibilityRules} from '../../services/contentVisibility'
 import {VisibilityControls} from '../../shared/VisibilityControls'
 import {useManagedVisibilityScope} from '../../shared/useManagedVisibilityScope'
-import {CoverCount} from '../../shared/CoverCount'
 import {VideoResultRow} from '../../shared/VideoResultRow'
-import {Artwork} from '../../shared/Artwork'
 import {isMobile} from '../../services/platform'
 import {Fragment, useMemo, useRef, useState, type MouseEvent, type ReactNode} from 'react'
 import {Eye, ListChecks, Play} from '../../shared/icons'
 import type {Track} from '../../domain/track'
-import {formatDuration, formatTrackDuration} from '../../shared/time'
+import {formatDuration} from '../../shared/time'
 import {PlayingMark} from '../../shared/PlayingMark'
 import {useLocateCurrentRow} from '../../shared/useLocateCurrentRow'
 import {useVisibleVideoPages} from '../../shared/useVisibleVideoPages'
@@ -20,6 +18,7 @@ import {usePlayerStore, type QueueSource} from '../player/playerStore'
 import {TrackMenuButton} from './TrackMenuButton'
 import {showTrackMenu} from './trackActionStore'
 import {BatchTrackActions, useTrackSelection} from './useTrackSelection'
+import {TrackSelectionSlot, TrackSelectionToolbar} from './TrackSelectionToolbar'
 
 export function VideoPartsList({
   tracks,
@@ -108,43 +107,48 @@ export function VideoPartsList({
     </div>
   )
   return (
-    <div className={`video-parts-list${videoCollection ? ' video-collection-list video-result-layout' : ' parts-list'}`} ref={root}>
+    <div className={`video-parts-list${videoCollection ? ' video-collection-list video-result-layout' : ' parts-list'}`} ref={root} data-track-selecting={selection.selected.length > 0 || undefined}>
       {visibilityError && (
         <p role="alert" className="inline-error">
           {visibilityError}
         </p>
       )}
-      {selection.selecting ? (
-        <BatchTrackActions
-          selection={selection}
-          total={visibleTracks.length}
-          downloadScope={scope}
-          linkedFolderId={linkedFolderId}
-          onHide={
-            scope
-              ? async selected => {
-                  await change(selected, true)
-                  selection.exit()
-                }
-              : undefined
-          }
-        />
-      ) : toolbar ? (
-        <div className="collection-detail-toolbar collection-unified-toolbar" data-managing={manage || undefined} role="toolbar" aria-label="合集播放与列表操作">
-          <div className="collection-play-actions">{toolbar.primary}</div>
-          <div className="collection-list-actions">
-            {listActions}
-            {toolbar.actions}
+      <TrackSelectionToolbar
+        selecting={selection.selecting}
+        actions={
+          <BatchTrackActions
+            selection={selection}
+            total={visibleTracks.length}
+            downloadScope={scope}
+            linkedFolderId={linkedFolderId}
+            onHide={
+              scope
+                ? async selected => {
+                    await change(selected, true)
+                    selection.exit()
+                  }
+                : undefined
+            }
+          />
+        }
+      >
+        {toolbar ? (
+          <div className="collection-detail-toolbar collection-unified-toolbar" data-managing={manage || undefined} role="toolbar" aria-label="合集播放与列表操作">
+            <div className="collection-play-actions">{toolbar.primary}</div>
+            <div className="collection-list-actions">
+              {listActions}
+              {toolbar.actions}
+            </div>
           </div>
-        </div>
-      ) : (
-        <div className="video-parts-toolbar">
-          <span>
-            {totalCount ?? visibleTracks.length} {videoCollection || (tracks.length === 1 && tracks[0].partCount === 1) ? '个视频' : '个分 P'}
-          </span>
-          {listActions}
-        </div>
-      )}
+        ) : (
+          <div className="video-parts-toolbar">
+            <span>
+              {totalCount ?? visibleTracks.length} {videoCollection || (tracks.length === 1 && tracks[0].partCount === 1) ? '个视频' : '个分 P'}
+            </span>
+            {listActions}
+          </div>
+        )}
+      </TrackSelectionToolbar>
       {listHeader}
       {tracks.length > 0 && !visibleTracks.length && <p className="batch-message">{scope && rawVisible.length ? '内容已隐藏，可在管理隐藏中恢复。' : '没有匹配的内容'}</p>}
       <div ref={rows} className={videoCollection ? 'video-result-list' : undefined}>
@@ -170,7 +174,11 @@ export function VideoPartsList({
               probeVideoPages={probeVideoPages}
               editLyrics={Boolean(linkedFolderId)}
             />
-            {!selection.selecting && renderDetails?.(track)}
+            {renderDetails && (
+              <div className="track-selection-normal" inert={selection.selecting}>
+                {renderDetails(track)}
+              </div>
+            )}
           </Fragment>
         ))}
         {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
@@ -252,64 +260,61 @@ function VideoPartsRow({
     if (isMobile && openParts) openParts()
     else showTrackMenu(event, actionTrack, undefined, playbackTracks, actions)
   }
-  const rowActions = !selecting && (
-    <>
-      {hidden && (
-        <button type="button" className="visibility-restore" onClick={restore}>
-          <Eye size={16} />
-          恢复
-        </button>
-      )}
-      {!isMobile && renderActions?.(track)}
-      <TrackMenuButton track={actionTrack} tracks={playbackTracks} actions={actions} />
-    </>
+  const rowActions = (
+    <TrackSelectionSlot selecting={selecting} checked={checked} title={title} onSelect={onSelect}>
+      <>
+        {hidden && (
+          <button type="button" className="visibility-restore" onClick={restore}>
+            <Eye size={16} />
+            恢复
+          </button>
+        )}
+        {!isMobile && renderActions?.(track)}
+        <TrackMenuButton track={actionTrack} tracks={playbackTracks} actions={actions} />
+      </>
+    </TrackSelectionSlot>
   )
-  if (videoCollection && !selecting)
+  if (videoCollection)
     return (
       <div ref={ref} className={`video-result-card${hidden ? ' visibility-hidden' : ''}`} data-offline-unavailable={unavailable || undefined} data-video-result-context onContextMenu={onContextMenu}>
-        <VideoResultRow title={title} ariaLabel={`播放 ${title}`} coverUrl={track.coverUrl} durationSeconds={duration} count={count} playCount={track.playCount} publishedAt={track.publishedAt} access={access} currentId={currentId} disabled={hidden || unavailable} onClick={play} actions={rowActions} />
+        <VideoResultRow
+          title={title}
+          ariaLabel={`${selecting ? '选择' : '播放'} ${title}`}
+          coverUrl={track.coverUrl}
+          durationSeconds={duration}
+          count={count}
+          playCount={track.playCount}
+          publishedAt={track.publishedAt}
+          access={access}
+          currentId={currentId}
+          disabled={!selecting && (hidden || unavailable)}
+          onClick={selecting ? onSelect : play}
+          actions={rowActions}
+        />
       </div>
     )
 
   const label = videoCollection ? index + 1 : track.partCount === 1 ? '视频' : `P${track.source.page}`
   return (
     <div ref={ref} data-offline-unavailable={unavailable || undefined} data-current-row={currentId} className={`part-entry video-part-row${selecting ? '' : ' playing-row'}${hidden ? ' visibility-hidden' : ''}`} onContextMenu={onContextMenu}>
-      {selecting ? (
-        <label className="video-part-select">
-          <input className="track-select" type="checkbox" aria-label={`选择 ${title}`} checked={checked} onChange={onSelect} />
-          {track.coverUrl || videoCollection ? (
-            <span className="video-part-select-art">
-              <Artwork variant="thumbnail" src={track.coverUrl} />
-              {videoCollection && <CoverCount count={count} />}
-            </span>
-          ) : (
-            <span>{label}</span>
-          )}
-          <strong>{title}</strong>
-          <small>{formatTrackDuration(track.durationSeconds)}</small>
-        </label>
-      ) : (
-        <>
-          <button type="button" className="video-part-play" disabled={hidden || unavailable} aria-current={active ? 'true' : undefined} aria-label={`播放 ${track.title}`} onClick={play}>
-            <span className="video-part-index">{active ? <PlayingMark /> : label}</span>
-            <span className="video-part-copy">
-              <strong>{track.title}</strong>
-              <span className="video-part-meta">
-                {editLyrics && track.artist && (
-                  <small>
-                    {track.artist}
-                    {track.album ? ` · ${track.album}` : ''}
-                  </small>
-                )}
-                <small className="video-part-inline-duration">{duration ? formatDuration(duration) : '—'}</small>
-              </span>
-            </span>
-            <small className="video-part-duration">{duration ? formatDuration(duration) : '—'}</small>
-            <Play size={14} />
-          </button>
-          {rowActions}
-        </>
-      )}
+      <button type="button" className="video-part-play" disabled={!selecting && (hidden || unavailable)} aria-current={active ? 'true' : undefined} aria-label={`${selecting ? '选择' : '播放'} ${track.title}`} onClick={selecting ? onSelect : play}>
+        <span className="video-part-index">{active ? <PlayingMark /> : label}</span>
+        <span className="video-part-copy">
+          <strong>{track.title}</strong>
+          <span className="video-part-meta">
+            {editLyrics && track.artist && (
+              <small>
+                {track.artist}
+                {track.album ? ` · ${track.album}` : ''}
+              </small>
+            )}
+            <small className="video-part-inline-duration">{duration ? formatDuration(duration) : '—'}</small>
+          </span>
+        </span>
+        <small className="video-part-duration">{duration ? formatDuration(duration) : '—'}</small>
+        <Play size={14} />
+      </button>
+      {rowActions}
     </div>
   )
 }

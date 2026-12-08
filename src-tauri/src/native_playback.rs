@@ -21,6 +21,52 @@ use tauri::Manager;
 
 pub(crate) mod lyrics;
 
+#[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))]
+pub fn save_position(
+    app: &tauri::AppHandle,
+    expected_session: &str,
+    id: &str,
+    seconds: f64,
+    observed_at: i64,
+    collection_ref: Option<&str>,
+) {
+    let db = app.state::<Database>();
+    let references = {
+        let Ok(connection) = db.0.lock() else { return };
+        save_checkpoint(
+            &connection,
+            expected_session,
+            id,
+            seconds,
+            observed_at,
+            collection_ref,
+        )
+    };
+    if let Ok(references) = references {
+        crate::interface::playback::emit_collection_progress(app, references);
+    }
+}
+
+fn save_checkpoint(
+    connection: &rusqlite::Connection,
+    expected_session: &str,
+    id: &str,
+    seconds: f64,
+    observed_at: i64,
+    collection_ref: Option<&str>,
+) -> rusqlite::Result<Vec<String>> {
+    if !crate::interface::media::playback_account_matches(connection, expected_session)? {
+        return Ok(Vec::new());
+    }
+    crate::infrastructure::repositories::collections::sync_progress_for_track(
+        connection,
+        collection_ref,
+        id,
+        seconds,
+        observed_at,
+    )
+}
+
 fn playback_error(code: &'static str, message: &'static str) -> CommandError {
     CommandError::new(code, message, true)
 }
@@ -613,6 +659,40 @@ pub(crate) fn record_diagnostic(app: &tauri::AppHandle, payload: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_offline_checkpoint_updates_saved_catalogs_only_in_the_current_session() {
+        use crate::infrastructure::repositories::collections::progress;
+
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&c).unwrap();
+        c.execute_batch(
+            r#"INSERT INTO collections(bvid) VALUES ('BVnative'), ('season:7:2'), ('up:42');
+             INSERT INTO collection_snapshots VALUES
+               ('season:7:2', '{"tracks":[{"id":"bilibili:BVnative:1","source":{"bvid":"BVnative"}}]}');"#,
+        ).unwrap();
+        let session = crate::infrastructure::database::account_session(&c).unwrap();
+        let id = "bilibili:BVnative:3";
+        assert!(
+            save_checkpoint(&c, "old-session", id, 90.0, 1000, None)
+                .unwrap()
+                .is_empty()
+        );
+        assert!(progress(&c, "BVnative").unwrap().is_none());
+        assert_eq!(
+            save_checkpoint(&c, &session, id, 42.5, 1000, Some("season:42:1")).unwrap(),
+            ["season:42:1", "BVnative", "season:7:2"],
+        );
+        for reference in ["BVnative", "season:7:2", "up:42"] {
+            let saved = progress(&c, reference).unwrap().unwrap();
+            assert_eq!((saved.cid, saved.position_ms), (3, 42_500));
+        }
+        assert_eq!(
+            save_checkpoint(&c, &session, id, 0.0, 1100, None).unwrap(),
+            ["BVnative", "season:7:2"]
+        );
+        assert_eq!(progress(&c, "season:7:2").unwrap().unwrap().position_ms, 0);
+    }
 
     #[test]
     fn missing_profile_starts_as_guest_but_unreadable_profile_keeps_its_diagnostic() {

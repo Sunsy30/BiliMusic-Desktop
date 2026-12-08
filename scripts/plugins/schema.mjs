@@ -1,6 +1,7 @@
 import {validateReleaseUrl} from '../../packages/plugin-tools/release-asset.mjs'
 import applicationRoutes from '../../src/services/applicationServiceRoutes.json' with {type: 'json'}
 import {PLUGIN_PLATFORMS} from '../../packages/plugin-sdk/contract.mjs'
+import {INTRODUCED_IN, NAME_MAX_BYTES, SCOPE_MAX_BYTES} from '../../packages/plugin-sdk/permissions.mjs'
 import {validMinimumWebView} from '../../packages/plugin-sdk/webview.mjs'
 
 export const platforms = PLUGIN_PLATFORMS
@@ -225,8 +226,15 @@ function validateRelease(value, published, executable = false, source = false) {
     validateList(value.permissions, 'release permissions', 64, entry => {
       validateFields(entry, 'release permission', ['name'], ['required', 'platforms', 'scope'])
       validatePermissionName(entry.name)
+      requireValue(Buffer.byteLength(entry.name, 'utf8') <= NAME_MAX_BYTES, 'release permission name length')
+      requireValue(Object.hasOwn(INTRODUCED_IN, entry.name), 'registered release permission')
       requireValue(entry.required === undefined || typeof entry.required === 'boolean', 'required permission')
+      if (entry.required !== false) requireValue(compareVersions(value.minAppVersion, INTRODUCED_IN[entry.name]) >= 0, 'release permission introduced version')
       if (entry.platforms !== undefined) validateList(entry.platforms, 'permission platforms', platforms.length, platform => requireValue(value.platforms.includes(platform), 'permission platform'), 1)
+      if (entry.scope !== undefined) {
+        requireValue(entry.scope !== null && typeof entry.scope === 'object' && !Array.isArray(entry.scope), 'release permission scope')
+        requireValue(Buffer.byteLength(JSON.stringify(entry.scope), 'utf8') <= SCOPE_MAX_BYTES, 'release permission scope size')
+      }
     })
     requireValue(new Set(value.permissions.map(permission => permission.name)).size === value.permissions.length, 'duplicate permission names')
     if (value.minWebView !== undefined) requireValue(validMinimumWebView(value.minWebView, value.platforms, value.permissions), 'release WebView requirements')

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises'
+import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
@@ -47,6 +47,14 @@ test('offline dry run merges local baseline and prints proposed files without Gi
   assert.equal(result.files[pluginPath].releases[0].sha256, built.sha256)
   assert.match(result.body, /\[ \] Release bytes/)
   assert.deepEqual(JSON.parse(messages[0]).files, result.files)
+})
+
+test('malformed draft repository metadata is rejected instead of being dropped', async t => {
+  const {directory} = await fixture(t)
+  const draft = JSON.parse(await readFile(join(directory, 'plugin.json'), 'utf8'))
+  await writeFile(join(directory, 'plugin.json'), stringify({...draft, repository: 42}))
+  const never = () => assert.fail('invalid draft reached GitHub')
+  await assert.rejects(publishProject(directory, {dryRun: true, repository: 'https://github.com/example/source'}, {cli: never, fetchAsset: never}), /Invalid source repository/)
 })
 
 test('release download follows an allowlisted redirect, then the CLI branches, commits only JSON, and files a PR against the baseline', async t => {

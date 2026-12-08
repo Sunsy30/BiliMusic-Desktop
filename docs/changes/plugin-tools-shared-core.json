@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "plugin-tools 共享 core 改为 TypeScript 构建，导出类型声明并通过桌面 CI 校验。",
+  "detail": "manifest、archive、submission 与发布流程以 TypeScript 编写，tsc 构建到 packages/plugin-tools/dist，输出 .d.ts、声明映射和内联源码的 source map；@bilimusic/plugin-tools/core 指向构建产物且不加载 esbuild，公共类型只使用 Uint8Array，CLI 保留薄包装。桌面 checks 新增 test:plugin-tools，插件校验工作流先构建 core 再运行测试；定时目录续签与 plugins:renew/revoke 同样先构建 core。"
+}

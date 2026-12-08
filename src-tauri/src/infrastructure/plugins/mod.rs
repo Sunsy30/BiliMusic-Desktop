@@ -2,6 +2,7 @@ mod desktop;
 mod desktop_trust;
 mod executable_package;
 mod icon_themes;
+mod permissions_generated;
 mod private_storage;
 pub(crate) mod providers;
 mod publication;

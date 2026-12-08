@@ -75,6 +75,11 @@ fn seed_device(db: &Database) {
         [TRACK],
     ).unwrap();
     c.execute(
+        "INSERT INTO download_options VALUES('download','DOWNLOAD-OPTIONS-SENTINEL',30280,'original',0)",
+        [],
+    )
+    .unwrap();
+    c.execute(
         "INSERT INTO offline_subtitles(bvid,cid,language,language_key,label,ai,lines_json)
          VALUES('BV1xx411c7mD',1,'ai-zh','zh','中文',1,'SUBTITLE-SENTINEL')",
         [],
@@ -183,6 +188,8 @@ fn guest_and_account_exports_include_only_active_portable_data() {
             "COOKIE",
             "WEBDAV",
             "DOWNLOAD-PATH",
+            "DOWNLOAD-OPTIONS-SENTINEL",
+            "download_options",
             "SUBTITLE-SENTINEL",
             "COLLECTION-SNAPSHOT-SENTINEL",
             "collection_snapshots",

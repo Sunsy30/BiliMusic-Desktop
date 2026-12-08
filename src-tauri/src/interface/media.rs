@@ -212,7 +212,7 @@ pub fn observe_native_listening(app: tauri::AppHandle) {
                     .await;
                 }
                 if let (Some(position), Some(observed_at)) = (sample.position, sample.observed_at) {
-                    save_position(
+                    crate::native_playback::save_position(
                         &handle,
                         &sample.account_session,
                         &sample.track_id,
@@ -231,38 +231,6 @@ pub fn observe_native_listening(app: tauri::AppHandle) {
             eprintln!("Native listening observation failed: {error}");
         }
     });
-}
-
-#[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))]
-pub fn save_position(
-    app: &tauri::AppHandle,
-    expected_session: &str,
-    id: &str,
-    seconds: f64,
-    observed_at: i64,
-    collection_ref: Option<&str>,
-) {
-    let db = app.state::<Database>();
-    if let Ok(connection) = db.0.lock() {
-        if playback_account_matches(&connection, expected_session).unwrap_or(false) {
-            let _ = crate::infrastructure::repositories::library::LibraryRepository::save_playback_position(
-                &connection, id, seconds, observed_at,
-            );
-            if let Some(reference) = collection_ref
-                && crate::infrastructure::repositories::collections::save_progress(
-                    &connection,
-                    reference,
-                    id,
-                    seconds,
-                    observed_at,
-                )
-                .unwrap_or(false)
-            {
-                use tauri::Emitter;
-                let _ = app.emit("collection-progress-changed", reference);
-            }
-        }
-    };
 }
 
 #[tauri::command]

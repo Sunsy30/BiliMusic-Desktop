@@ -2,15 +2,30 @@ import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import test from 'node:test'
 import {build} from 'esbuild'
-import {createElement} from 'react'
-import {renderToStaticMarkup} from 'react-dom/server'
+import {JSDOM} from 'jsdom'
 
 const require = createRequire(import.meta.url)
+const dom = new JSDOM('<div class="mobile-page"></div>', {url: 'http://localhost', pretendToBeVisual: true})
+for (const name of ['window', 'document', 'HTMLElement', 'Event', 'CustomEvent', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+  Object.defineProperty(globalThis, name, {value: name === 'window' ? dom.window : dom.window[name], configurable: true})
+}
+window.matchMedia = media => ({media, matches: media === '(prefers-reduced-motion: reduce)', addListener() {}, removeListener() {}})
+globalThis.IntersectionObserver = class {
+  observe() {}
+  disconnect() {}
+}
+const {createElement, Fragment} = require('react')
 const {QueryClient, QueryClientProvider} = require('@tanstack/react-query')
-const {
-  outputFiles: [output]
-} = await build({
-  entryPoints: ['src/features/library/LinkedFolderView.tsx'],
+const {cleanup, fireEvent, render, within} = require('@testing-library/react')
+
+const bundle = await build({
+  stdin: {
+    contents: `export {LinkedFolderView} from './src/features/library/LinkedFolderView'
+    export {VideoPartsList} from './src/features/library/VideoPartsList'
+    export {linkedFolderKey} from './src/services/linkedFolders'
+    export {FloatingListAction, FloatingListActions, FloatingListActionStatus} from './src/shared/FloatingListActions'`,
+    resolveDir: process.cwd()
+  },
   bundle: true,
   write: false,
   format: 'cjs',
@@ -18,49 +33,98 @@ const {
   jsx: 'automatic',
   define: {'import.meta.env': '{}'},
   external: ['react', 'react-dom', '@tanstack/react-query'],
-  loader: {'.css': 'empty'},
-  plugins: [
-    {
-      name: 'linked-folder-selection-fixture',
-      setup(builder) {
-        builder.onResolve({filter: /\/(useCompactLayout|useTrackSelection)$/}, ({path}) => ({
-          namespace: 'fixture',
-          path: path.split('/').at(-1)
-        }))
-        builder.onLoad({filter: /useCompactLayout/, namespace: 'fixture'}, () => ({
-          contents: 'export const useCompactLayout = () => globalThis.linkedFolderCompact; export const useTabletWidth = () => !globalThis.linkedFolderCompact'
-        }))
-        builder.onLoad({filter: /useTrackSelection/, namespace: 'fixture'}, () => ({
-          contents: `export const BatchTrackActions = () => null;
-          export const useTrackSelection = () => ({ selecting: true, selected: [], ids: new Set() });`
-        }))
-      }
-    }
-  ]
+  loader: {'.css': 'empty'}
 })
 const mod = {exports: {}}
-new Function('exports', 'require', 'module', 'window', output.text)(mod.exports, require, mod, {addEventListener() {}})
-const {LinkedFolderView} = mod.exports
+new Function('exports', 'require', 'module', bundle.outputFiles[0].text)(mod.exports, require, mod)
+const {LinkedFolderView, VideoPartsList, linkedFolderKey, FloatingListAction, FloatingListActions, FloatingListActionStatus} = mod.exports
 
-function toolbar(compact) {
-  globalThis.linkedFolderCompact = compact
-  const playlist = {id: 'linked:42', biliFolderId: 42, name: '收藏夹', trackCount: 4}
-  const view = createElement(LinkedFolderView, {playlist, onUnlink() {}})
-  const html = renderToStaticMarkup(createElement(QueryClientProvider, {client: new QueryClient()}, view))
-  return html.slice(html.indexOf('class="linked-folder-tools '), html.indexOf('class="result-list"'))
+const page = document.querySelector('.mobile-page')
+const pill = () => page.querySelector('.floating-list-actions')
+const client = new QueryClient({defaultOptions: {queries: {staleTime: Infinity, retry: false, gcTime: Infinity}}})
+
+function mount(component, props) {
+  return render(createElement(QueryClientProvider, {client}, createElement(component, props)), {container: page.appendChild(document.createElement('main'))})
 }
 
-test('compact linked folder groups batch actions, sorting and search in one selection toolbar', () => {
-  const html = toolbar(true)
-  assert.match(html, /^class="linked-folder-tools playlist-sticky-toolbar" data-selection="compact"/)
-  assert.match(html, /linked-selection-controls.*全选.*已选 0.*aria-label="批量操作".*完成/)
-  assert.match(html, /library-toolbar-icons.*aria-label="列表排序".*aria-label="搜索歌单中的视频"/)
-  assert.doesNotMatch(html, /下一首播放|加入歌单|下载所选|自动匹配|移除所选/)
+test.afterEach(() => {
+  cleanup()
+  client.clear()
+})
+test.after(() => dom.window.close())
+
+test('linked-folder selection preserves its toolbar and cards and portals actions only for checked videos', async () => {
+  const videos = ['海边来信', '城市漫游'].map((title, index) => ({bvid: `BV000000000${index}`, title, cover: '', duration: 220}))
+  client.setQueryData(linkedFolderKey(42), {folderId: 42, name: '通勤电台', refreshedAt: Math.floor(Date.now() / 1000), videos})
+  const view = mount(LinkedFolderView, {playlist: {id: 'linked:42', name: '通勤电台', biliFolderId: 42, trackCount: 2}, onUnlink() {}})
+  const toolbar = view.container.querySelector('.track-selection-toolbar')
+  const cards = view.getAllByRole('article')
+  const cover = cards[0].querySelector('.result-cover')
+  const title = view.getByText(videos[0].title)
+  const byline = cards[0].querySelector('.result-byline')
+
+  fireEvent.click(within(toolbar).getByRole('button', {name: '多选'}))
+  assert.equal(toolbar, view.container.querySelector('.track-selection-toolbar'))
+  assert.deepEqual(view.getAllByRole('article'), cards)
+  assert.equal(cards[0].querySelector('.result-cover'), cover)
+  assert.equal(view.getByText(videos[0].title), title)
+  assert.equal(cards[0].querySelector('.result-byline'), byline)
+  assert(view.getByText('已选 0 首'))
+  assert.equal(pill(), null)
+
+  const checkbox = view.getByRole('checkbox', {name: '选择 海边来信'})
+  assert(cards[0].querySelector('.track-selection-slot').contains(checkbox))
+  assert(cover.compareDocumentPosition(checkbox) & window.Node.DOCUMENT_POSITION_FOLLOWING)
+  fireEvent.click(checkbox.closest('label'))
+  assert.equal(checkbox.checked, true)
+  assert(view.getByText('已选 1 首'))
+  assert.equal(pill().parentElement, page)
+  const bulk = within(pill()).getByRole('group', {name: '视频批量操作'})
+  assert.deepEqual(
+    within(bulk)
+      .getAllByRole('button')
+      .map(button => button.getAttribute('aria-label')),
+    ['下一首播放', '加入歌单', '下载所选', '自动匹配', '移除所选']
+  )
+  assert.equal(toolbar.contains(bulk), false)
+  fireEvent.click(within(bulk).getByRole('button', {name: '移除所选'}))
+  const dialog = within(document.body).getByRole('dialog', {name: '从 B 站收藏夹移除'})
+  fireEvent.click(within(dialog).getByRole('button', {name: '取消'}))
+  fireEvent.click(within(bulk).getByRole('button', {name: '下一首播放'}))
+  const feedback = await view.findByText('1 个视频未能读取可用分 P。')
+  fireEvent.click(checkbox)
+  assert.equal(feedback.isConnected, true)
+  assert.equal(pill(), null)
+  assert(view.getByText('已选 0 首'))
+  assert(within(toolbar).getByRole('button', {name: '完成'}))
 })
 
-test('wide linked folder groups individual selection actions and list tools in the same toolbar', () => {
-  const html = toolbar(false)
-  assert.match(html, /^class="linked-folder-tools playlist-sticky-toolbar" data-selection="wide"/)
-  assert.match(html, /下一首播放.*加入歌单.*下载所选.*自动匹配.*移除所选.*完成.*library-toolbar-icons.*aria-label="列表排序".*aria-label="搜索歌单中的视频"/)
-  assert.doesNotMatch(html, /aria-label="批量操作"/)
+test('shared track batch actions appear after select all and disappear after clearing the selection', () => {
+  const track = {id: 'song', title: '海边来信', source: {provider: 'bilibili', bvid: 'BV001', cid: 1, page: 1}, partCount: 1, durationSeconds: 220}
+  const view = mount(VideoPartsList, {tracks: [track]})
+  fireEvent.click(view.getByRole('button', {name: '多选'}))
+  assert(view.getByText('已选 0 首'))
+  assert.equal(pill(), null)
+  fireEvent.click(view.getByRole('button', {name: '全选'}))
+  assert(view.getByText('已选 1 首'))
+  assert(within(pill()).getByRole('group', {name: '曲目批量操作'}))
+  fireEvent.click(view.getByRole('button', {name: '取消全选'}))
+  assert.equal(pill(), null)
+  assert(view.getByText('已选 0 首'))
+  assert(view.getByRole('button', {name: '完成'}))
+})
+
+test('floating grid wraps six visible actions and keeps progress outside the action group', () => {
+  function Actions({count}) {
+    const buttons = Array.from({length: count}, (_, index) => createElement(FloatingListAction, {key: index, label: `操作 ${index + 1}`, short: '操作', icon: createElement('svg')}))
+    return createElement(FloatingListActions, {label: '测试操作'}, ...buttons.slice(0, 5), count > 5 && createElement(Fragment, {key: 'last'}, buttons[5], createElement(FloatingListActionStatus, null, createElement('span', {role: 'status'}, '匹配中 1/2'))))
+  }
+  const view = render(createElement(Actions, {count: 5}), {container: page.appendChild(document.createElement('main'))})
+  const group = within(page).getByRole('group', {name: '测试操作'})
+  assert.equal(group.hasAttribute('data-wrap'), false)
+  view.rerender(createElement(Actions, {count: 6}))
+  assert.equal(group.hasAttribute('data-wrap'), true)
+  assert.equal(group.querySelectorAll(':scope > button > svg').length, 6)
+  assert.equal(within(group).queryByRole('status'), null)
+  assert.equal(within(pill()).getByRole('status').textContent, '匹配中 1/2')
 })

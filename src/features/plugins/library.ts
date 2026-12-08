@@ -14,7 +14,7 @@ import {resolveSelection} from './selection'
 import type {DownloadStatus} from '../../../packages/plugin-sdk/sdk.mjs'
 
 export function downloadStatus(item: library.DownloadRecord): DownloadStatus {
-  return item.status === 'queued' ? 'pending' : item.status
+  return item.status === 'queued' || item.status === 'paused' ? 'pending' : item.status
 }
 
 export function downloadInfo(session: PluginSession, item: library.DownloadRecord, removed = false) {

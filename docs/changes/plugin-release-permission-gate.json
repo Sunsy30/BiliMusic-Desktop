@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "插件发布校验补齐权限名、scope 与 introducedIn 规则。",
+  "detail": "发布侧现在拒绝未登记或超过 64 字节的权限名、序列化超过 8192 字节或非对象的 scope，以及 required 权限的 minAppVersion 低于 introducedIn 的 release。此前这类 release 能通过签名，却会让客户端丢弃整份插件目录；客户端校验不变。"
+}

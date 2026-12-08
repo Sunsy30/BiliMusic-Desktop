@@ -137,7 +137,7 @@ pub unsafe extern "C" fn bilimusic_ios_listen(raw: *const c_char) {
                 if let (Some(position), Some(observed_at)) =
                     (value["position"].as_f64(), value["observedAt"].as_i64())
                 {
-                    crate::interface::media::save_position(
+                    crate::native_playback::save_position(
                         &app,
                         scope,
                         id,

@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "更新 Rust 的 JSON 解析依赖 serde_json 至 1.0.157。",
+  "detail": "修复 RUSTSEC-2026-0649 和 RUSTSEC-2026-0650，涵盖主应用与鸿蒙构建。"
+}

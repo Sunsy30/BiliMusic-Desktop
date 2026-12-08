@@ -754,7 +754,7 @@ mod tests {
         assert!(find().is_some(), "warm validation reuses the interior scan");
         assert_eq!(
             cache.complete_track_ids(variant.quality),
-            [variant.track_id.clone()]
+            std::slice::from_ref(&variant.track_id)
         );
         assert!(cache.read(&variant.key, 1).is_none());
         assert!(

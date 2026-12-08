@@ -1,3 +1,5 @@
+import type {PermissionName} from './permissions.mjs'
+
 export type Json = null | boolean | number | string | Json[] | {[key: string]: Json}
 export type SdkValue = null | boolean | number | string | Uint8Array | SdkValue[] | {[key: string]: SdkValue | undefined}
 export type Handle = string
@@ -6,7 +8,7 @@ export type Cursor = string
 export type Platform = 'macos' | 'windows' | 'linux' | 'ios' | 'android' | 'car' | 'harmony'
 export type ErrorCode = 'invalid_argument' | 'unsupported' | 'not_found' | 'permission_denied' | 'user_cancelled' | 'cancelled' | 'stale_context' | 'conflict' | 'read_only' | 'auth_required' | 'verification_required' | 'offline' | 'upstream_error' | 'rate_limited' | 'busy' | 'limit_exceeded' | 'timeout' | 'internal'
 export type CapabilityReason = 'platform_excluded' | 'implementation_missing' | 'webview_incompatible' | 'permission_required' | 'system_permission_required' | 'device_missing' | 'session_required'
-export type PermissionName = 'views.open' | 'views.contribute' | 'workspace.notify' | 'notifications.send' | 'workspace.external' | 'player.read' | 'player.control' | 'player.queue.write' | 'catalog.search' | 'library.read' | 'library.write' | 'metadata.read' | 'metadata.write' | 'lyrics.read' | 'lyrics.write' | 'chapters.read' | 'chapters.write' | 'statistics.read' | 'downloads.read' | 'downloads.request' | 'downloads.manage' | 'files.read' | 'files.write' | 'clipboard.read' | 'clipboard.write' | 'audio.capture' | 'audio.current' | 'audio.decode' | 'http.request' | 'accounts.connect' | 'accounts.request' | 'tasks.background' | 'extensions.provide' | 'extensions.call'
+export type {PermissionName}
 export const HOST_API_VERSION: 2
 
 export class PluginError extends Error {

@@ -676,7 +676,7 @@ export function LargePlaylist({
               void client.invalidateQueries({queryKey: accountQueryKey('playlists')})
             }}
           />
-          <div className="large-tracks">
+          <div className="large-tracks large-linked-tracks" data-track-selecting={selection.selected.length > 0 || undefined}>
             {tracks.map(track => (
               <div className="large-track" key={track.id} data-offline-unavailable={offlineUnavailable(track, offline) || undefined}>
                 <button type="button" className="large-track-main" role="checkbox" data-focus={`track-${track.id}`} aria-checked={selection.ids.has(track.id)} onClick={() => selection.toggle(track.id)}>

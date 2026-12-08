@@ -1,3 +1,4 @@
+use super::permissions_generated::{PERMISSIONS, static_platform_permission};
 use super::schema::{self, Author, Platform, Revocation};
 use super::service::ServiceDescriptor;
 use super::webview::{MinimumWebView, supports_page, valid_minimums};
@@ -17,43 +18,6 @@ const BMPLUGIN: &str = "bmplugin/1";
 const DECLARATION: &str = "declaration/1";
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
-const PERMISSIONS: &[&str] = &[
-    "views.open",
-    "views.contribute",
-    "workspace.notify",
-    "notifications.send",
-    "workspace.external",
-    "player.read",
-    "player.control",
-    "player.queue.write",
-    "catalog.search",
-    "library.read",
-    "library.write",
-    "metadata.read",
-    "metadata.write",
-    "lyrics.read",
-    "lyrics.write",
-    "chapters.read",
-    "chapters.write",
-    "statistics.read",
-    "downloads.read",
-    "downloads.request",
-    "downloads.manage",
-    "files.read",
-    "files.write",
-    "clipboard.read",
-    "clipboard.write",
-    "audio.capture",
-    "audio.current",
-    "audio.decode",
-    "http.request",
-    "accounts.connect",
-    "accounts.request",
-    "tasks.background",
-    "extensions.provide",
-    "extensions.call",
-];
-
 pub(super) fn platform_permissions(platform: Platform) -> Vec<&'static str> {
     PERMISSIONS
         .iter()
@@ -63,21 +27,13 @@ pub(super) fn platform_permissions(platform: Platform) -> Vec<&'static str> {
 }
 
 pub(super) fn platform_permission(name: &str, platform: Platform) -> bool {
+    // The static matrix comes from `permissions.json`; only the Android page
+    // capability depends on runtime state, so it stays in this wrapper.
     #[cfg(target_os = "android")]
     if name == "views.open" && !crate::plugin_runtime::android_pages_supported() {
         return false;
     }
-    if name == "notifications.send" && platform == Platform::Harmony {
-        return false;
-    }
-    PERMISSIONS.contains(&name)
-        && match name {
-            "clipboard.read" | "clipboard.write" => {
-                platform.is_desktop() || platform == Platform::Ios
-            }
-            "files.write" => platform.is_desktop(),
-            _ => true,
-        }
+    static_platform_permission(name, platform)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -781,6 +737,30 @@ mod tests {
     };
     use semver::Version;
     use serde_json::json;
+
+    // The Android WebView capability is runtime state, so the equality only
+    // holds where that branch is compiled out.
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn platform_wrapper_exposes_the_generated_matrix() {
+        for permission in super::PERMISSIONS {
+            for platform in [
+                Platform::Macos,
+                Platform::Windows,
+                Platform::Linux,
+                Platform::Ios,
+                Platform::Android,
+                Platform::Car,
+                Platform::Harmony,
+            ] {
+                assert_eq!(
+                    platform_permission(permission, platform),
+                    crate::infrastructure::plugins::permissions_generated::static_platform_permission(permission, platform),
+                    "{permission}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn portable_file_and_clipboard_capabilities_follow_native_adapters() {

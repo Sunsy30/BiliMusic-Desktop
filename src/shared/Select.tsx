@@ -6,6 +6,8 @@ import '../styles/components/select-menu.css'
 
 export type SelectOption = {readonly value: string; readonly label: string; readonly disabled?: boolean}
 
+const isLargeLayout = () => typeof document !== 'undefined' && document.documentElement.dataset.layout === 'large'
+
 export function Select({
   id,
   label,
@@ -39,7 +41,11 @@ export function Select({
   const open = !disabled && active !== null && enabled.length > 0
   const activeIndex = active !== null && enabled.includes(active) ? active : enabled[0]
   const close = () => setActive(null)
-  useOverlayDismiss(panel, open, close, true)
+  const dismissFromOverlay = () => {
+    close()
+    if (isLargeLayout() && document.activeElement !== trigger.current) trigger.current?.focus({preventScroll: true})
+  }
+  useOverlayDismiss(panel, open, dismissFromOverlay, true)
 
   useLayoutEffect(() => {
     if (!open || !trigger.current || !panel.current) return
@@ -113,10 +119,12 @@ export function Select({
   const start = (fallback = enabled[0]) => setActive(enabled.includes(selected) ? selected : (fallback ?? null))
   const handleKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     const {key} = event
-    if (!open && key !== 'ArrowDown' && key !== 'ArrowUp') return
-    if (!['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' ', 'Escape'].includes(key)) return
+    const large = isLargeLayout()
+    if (!open && (large || !['ArrowDown', 'ArrowUp'].includes(key))) return
+    const dismiss = key === 'Escape' || (large && ['ArrowLeft', 'ArrowRight'].includes(key))
+    if (!dismiss && !['ArrowDown', 'ArrowUp', 'Home', 'End', 'Enter', ' '].includes(key)) return
     event.preventDefault()
-    if (key === 'Escape') close()
+    if (dismiss) close()
     else if (key === 'Enter' || key === ' ') pick(activeIndex)
     else if (!open) start(key === 'ArrowUp' ? enabled[enabled.length - 1] : enabled[0])
     else if (key === 'Home') setActive(enabled[0])
@@ -141,7 +149,13 @@ export function Select({
         aria-controls={open ? listId : undefined}
         aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
         onBlur={close}
-        onClick={() => (open ? close() : start())}
+        onClick={() => {
+          if (open) close()
+          else {
+            if (isLargeLayout()) trigger.current?.focus({preventScroll: true})
+            start()
+          }
+        }}
         onKeyDown={handleKey}
       >
         <span>{options[selected]?.label ?? placeholder ?? ''}</span>

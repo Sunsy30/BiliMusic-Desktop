@@ -1,4 +1,5 @@
 import {useEffect, useRef, useState} from 'react'
+import {FloatingListAction, FloatingListActionStatus} from '../../shared/FloatingListActions'
 import {LoaderCircle, Sparkles, Square} from '../../shared/icons'
 import {useQueryClient} from '@tanstack/react-query'
 import type {Track} from '../../domain/track'
@@ -67,20 +68,33 @@ function useBatchMatch(tracks: Track[], onMatched?: (ids: ReadonlySet<string>) =
   return {busy, feedback, run, stop: () => abort.current?.abort()}
 }
 
-export function BatchMatchButton({tracks, onMatched}: {readonly tracks: Track[]; readonly onMatched?: (ids: ReadonlySet<string>) => void}) {
+export function BatchMatchButton({tracks, onMatched, floating = false}: {readonly tracks: Track[]; readonly onMatched?: (ids: ReadonlySet<string>) => void; readonly floating?: boolean}) {
   const matching = useBatchMatch(tracks, onMatched)
+  const label = matching.busy ? '停止匹配' : '自动匹配'
+  const icon = matching.busy ? <Square size={16} /> : <Sparkles size={16} />
+  const disabled = !matching.busy && !tracks.length
+  const onClick = matching.busy ? matching.stop : () => void matching.run()
+  const feedback = matching.feedback && (
+    <span className="batch-match-progress" role="status">
+      {matching.busy && <LoaderCircle size={13} className="spin" />}
+      {matching.feedback}
+    </span>
+  )
+  if (floating) {
+    return (
+      <>
+        <FloatingListAction label={label} short={matching.busy ? '停止' : '匹配'} icon={icon} disabled={disabled} onClick={onClick} title="同时匹配歌曲信息与歌词" />
+        <FloatingListActionStatus>{feedback}</FloatingListActionStatus>
+      </>
+    )
+  }
   return (
     <span className="batch-match-control">
-      <button type="button" disabled={!matching.busy && !tracks.length} onClick={matching.busy ? matching.stop : () => void matching.run()} title="同时匹配歌曲信息与歌词">
-        {matching.busy ? <Square size={16} /> : <Sparkles size={16} />}
-        <span>{matching.busy ? '停止匹配' : '自动匹配'}</span>
+      <button type="button" disabled={disabled} onClick={onClick} title="同时匹配歌曲信息与歌词">
+        {icon}
+        <span>{label}</span>
       </button>
-      {matching.feedback && (
-        <span className="batch-match-progress" role="status">
-          {matching.busy && <LoaderCircle size={13} className="spin" />}
-          {matching.feedback}
-        </span>
-      )}
+      {feedback}
     </span>
   )
 }

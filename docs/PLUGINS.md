@@ -33,6 +33,8 @@ npx bilimusic-plugin dev my-plugin
 
 客户端经 `BILIMUSIC_PLUGIN_DESKTOP_RECOVERY_PUBLIC_KEY` 信任离线恢复根。维护者用离线恢复根签发 `trust-desktop.json` 授权在线密钥，在线密钥签发 `catalog-v4.json`。官网市场读取同批生成的 `index-v4.json`。隔离保存恢复和在线私钥，在客户端构建和目录验证环境使用对应公钥。
 
+源码检出中，以下命令以及 `node --test scripts/tests/test_plugin_catalog.mjs` 依赖 `packages/plugin-tools/dist` 构建产物。首次运行或修改 `packages/plugin-tools/core` 后先执行 `npm run build:plugin-tools`；从 npm 安装的 `@bilimusic/plugin-tools` 已包含产物，无需此步。
+
 ```sh
 node scripts/plugins/catalog.mjs trust-desktop --epoch <纪元> \
   --not-before <开始时间> --expires <授权到期时间> \

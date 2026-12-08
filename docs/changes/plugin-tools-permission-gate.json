@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "plugin-tools 重新打包，发布校验会拒绝超出权限上限的插件。",
+  "detail": "1.1.1 的 .packed/catalog.mjs 带权限发布闸：权限名未登记或超过 64 字节、scope 序列化超过 8192 字节、required 权限的 minAppVersion 低于引入版本时直接拒绝，不再等宿主丢弃整包 catalog。"
+}

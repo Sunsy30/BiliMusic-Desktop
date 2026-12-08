@@ -1,7 +1,7 @@
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
-import {useEffect, useRef, useState} from 'react'
-import {Download, FolderPlus, ListPlus, Sparkles} from '../../shared/icons'
-import {ActionMenu} from '../../shared/ActionMenu'
+import {useEffect, useRef, useState, type ReactNode} from 'react'
+import {Download, FolderPlus, ListPlus, Sparkles, Trash2} from '../../shared/icons'
+import {FloatingListAction, FloatingListActions} from '../../shared/FloatingListActions'
 import {accountEpoch} from '../../services/accountScope'
 import {commandErrorMessage, removeLinkedVideos} from '../../services/desktopApi'
 import type {LinkedFolder} from '../../domain/bilibili'
@@ -21,8 +21,8 @@ export function LinkedSelectionActions({
   total,
   onFolderChanged,
   onChoosePlaylist = chooseTrackPlaylist,
-  toolbarClass = 'collection-actions batch-actions',
-  compact = false
+  toolbarClass = 'track-selection-controls',
+  renderToolbar
 }: {
   readonly folderId: number
   readonly selection: ReturnType<typeof useTrackSelection>
@@ -30,7 +30,7 @@ export function LinkedSelectionActions({
   readonly onFolderChanged: (folder: LinkedFolder) => void
   readonly onChoosePlaylist?: (tracks: Track[]) => void
   readonly toolbarClass?: string
-  readonly compact?: boolean
+  readonly renderToolbar?: (controls: ReactNode) => ReactNode
 }) {
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -86,62 +86,51 @@ export function LinkedSelectionActions({
     setMessage(`已从 B 站收藏夹移除 ${result.removed.length} 个视频`)
   }
   const selectedCount = selection.selected.length
-  const actions = (close?: () => void) =>
-    [
-      {label: '下一首播放', icon: <ListPlus size={16} />, run: () => void apply('queue')},
-      {label: '加入歌单', icon: <FolderPlus size={16} />, run: () => void apply('playlist')},
-      {label: '下载所选', icon: <Download size={16} />, run: () => void apply('download')},
-      {
-        id: 'auto-match',
-        label: '自动匹配',
-        icon: <Sparkles size={16} />,
-        title: '同时匹配歌曲信息与歌词',
-        disabled: !matching.canStart,
-        run: () => {
-          setMessage('')
-          void matching.start(selection.selected)
-        }
-      },
-      {label: '移除所选', title: '每次最多移除 50 个视频', disabled: selectedCount > 50, run: () => setConfirmed(selection.selected.map(track => track.source.bvid))}
-    ].map(action => (
+  const controls = (
+    <div className={toolbarClass} role="group" aria-label="视频选择">
+      <button type="button" className="ui-btn ui-btn-ghost" data-focus="linked-select-all" onClick={selection.all} disabled={!total || busy}>
+        {selectedCount === total && total > 0 ? '取消全选' : '全选'}
+      </button>
+      <span role="status">已选 {selectedCount} 首</span>
       <button
-        key={action.id ?? action.label}
         type="button"
-        role={close ? 'menuitem' : undefined}
-        title={action.title}
-        disabled={!selectedCount || busy || action.disabled}
+        className="ui-btn ui-btn-ghost track-selection-done"
+        data-focus="linked-selection-done"
+        disabled={busy}
         onClick={() => {
-          close?.()
-          action.run()
+          setMessage('')
+          selection.exit()
         }}
       >
-        {action.icon}
-        {action.label}
+        完成
       </button>
-    ))
+    </div>
+  )
   const feedback = busy ? '正在处理…' : message
   return (
     <>
-      <div className={compact ? `${toolbarClass} linked-selection-controls` : toolbarClass} role="toolbar" aria-label="已选视频操作">
-        <button type="button" onClick={selection.all} disabled={!total || busy}>
-          {selectedCount === total && total > 0 ? '取消全选' : '全选'}
-        </button>
-        <span role="status">
-          已选 {selectedCount}
-          {compact ? '' : ' 个视频'}
-        </span>
-        {compact ? (
-          <ActionMenu label="批量操作" sheet>
-            {actions}
-          </ActionMenu>
-        ) : (
-          actions()
-        )}
-        <button type="button" disabled={busy} onClick={selection.exit}>
-          完成
-        </button>
-      </div>
-      {feedback && (
+      {renderToolbar ? renderToolbar(controls) : selection.selecting && controls}
+      {selection.selecting && selectedCount > 0 && (
+        <FloatingListActions label="视频批量操作">
+          <FloatingListAction label="下一首播放" short="下一首" icon={<ListPlus />} data-focus="linked-play-next" disabled={busy} onClick={() => void apply('queue')} />
+          <FloatingListAction label="加入歌单" short="加歌单" icon={<FolderPlus />} data-focus="linked-add-to-playlist" disabled={busy} onClick={() => void apply('playlist')} />
+          <FloatingListAction label="下载所选" short="下载" icon={<Download />} data-focus="linked-download" disabled={busy} onClick={() => void apply('download')} />
+          <FloatingListAction
+            label="自动匹配"
+            short="匹配"
+            icon={<Sparkles />}
+            data-focus="linked-auto-match"
+            title="同时匹配歌曲信息与歌词"
+            disabled={busy || !matching.canStart}
+            onClick={() => {
+              setMessage('')
+              void matching.start(selection.selected)
+            }}
+          />
+          <FloatingListAction danger label="移除所选" short="移除" icon={<Trash2 />} data-focus="linked-remove-selected" title="每次最多移除 50 个视频" disabled={busy || selectedCount > 50} onClick={() => setConfirmed(selection.selected.map(track => track.source.bvid))} />
+        </FloatingListActions>
+      )}
+      {selection.selecting && feedback && (
         <p className="batch-message" role="status">
           {feedback}
         </p>

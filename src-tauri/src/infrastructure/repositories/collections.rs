@@ -107,6 +107,61 @@ pub fn save_progress(
     }
 }
 
+/// Stores one playback sample for the track and every saved catalog that contains it.
+pub fn sync_progress_for_track(
+    c: &Connection,
+    explicit_ref: Option<&str>,
+    track_id: &str,
+    seconds: f64,
+    observed_at: i64,
+) -> rusqlite::Result<Vec<String>> {
+    use super::library::LibraryRepository;
+
+    let tx = c.unchecked_transaction()?;
+    LibraryRepository::save_playback_position(&tx, track_id, seconds, observed_at)?;
+    if LibraryRepository::playback_checkpoint(&tx, track_id)?
+        .is_some_and(|checkpoint| checkpoint.observed_at > observed_at)
+    {
+        return Ok(Vec::new());
+    }
+    let mut updated = Vec::new();
+    if let Some(reference) = explicit_ref
+        && save_progress(&tx, reference, track_id, seconds, observed_at)?
+    {
+        updated.push(reference.to_owned());
+    }
+    if let Some((bvid, _)) = track_id
+        .strip_prefix("bilibili:")
+        .and_then(|id| id.split_once(':'))
+    {
+        let references = {
+            let mut query = tx.prepare_cached(
+                "SELECT c.bvid FROM collections c
+                 LEFT JOIN collection_snapshots s ON s.reference=c.bvid
+                 WHERE c.bvid IS NOT ?1 AND (c.bvid=?2 OR
+                   (instr(s.snapshot, ?2)>0 AND EXISTS(
+                     SELECT 1 FROM json_each(CASE WHEN json_valid(s.snapshot) THEN s.snapshot END, '$.tracks') item
+                     WHERE item.type='object' AND
+                       (json_extract(item.value,'$.id')=?3 OR json_extract(item.value,'$.source.bvid')=?2)
+                   )))
+                 ORDER BY c.bvid",
+            )?;
+            query
+                .query_map(params![explicit_ref, bvid, track_id], |row| {
+                    row.get::<_, String>(0)
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        for reference in references {
+            if save_progress(&tx, &reference, track_id, seconds, observed_at)? {
+                updated.push(reference);
+            }
+        }
+    }
+    tx.commit()?;
+    Ok(updated)
+}
+
 /// Returns the previous track if the update moved this collection checkpoint.
 /// The caller checks remaining references after all changes in its transaction.
 pub(crate) fn save_progress_in_transaction(
@@ -461,6 +516,47 @@ pub(crate) fn change_in_transaction(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn offline_download_updates_track_and_saved_catalog_checkpoints_atomically() {
+        let c = Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&c).unwrap();
+        c.execute_batch(
+            r#"INSERT INTO collections(bvid) VALUES ('BVoffline'), ('season:7:2'), ('season:7:3');
+             INSERT INTO collection_snapshots VALUES
+               ('season:7:2', '{"tracks":[{"id":"bilibili:BVoffline:8"}]}'),
+               ('season:7:3', '{"tracks":[{"source":{"bvid":"BVofflineOther"}}]}'),
+               ('season:7:4', '{"tracks":[{"source":{"bvid":"BVoffline"}}]}');
+             INSERT INTO source_items(id,provider,bvid,cid)
+               VALUES ('bilibili:BVoffline:8','bilibili','BVoffline',8);
+             INSERT INTO tracks(id,source_item_id,title)
+               SELECT id,id,'Track' FROM source_items;
+             INSERT INTO downloads(id,track_id,target_path,status)
+               VALUES ('local','bilibili:BVoffline:8','/tmp/audio.m4a','completed');"#,
+        )
+        .unwrap();
+        let id = "bilibili:BVoffline:8";
+        assert_eq!(
+            sync_progress_for_track(&c, Some("season:7:2"), id, 61.25, 200).unwrap(),
+            ["season:7:2", "BVoffline"],
+        );
+        assert_eq!(
+            super::super::library::LibraryRepository::playback_position(&c, id).unwrap(),
+            61.25
+        );
+        assert!(
+            sync_progress_for_track(&c, None, id, 8.0, 100)
+                .unwrap()
+                .is_empty()
+        );
+        for reference in ["BVoffline", "season:7:2"] {
+            let checkpoint = progress(&c, reference).unwrap().unwrap();
+            assert_eq!((checkpoint.cid, checkpoint.position_ms), (8, 61_250));
+        }
+        for reference in ["season:7:3", "season:7:4"] {
+            assert!(progress(&c, reference).unwrap().is_none());
+        }
+    }
 
     #[test]
     fn advancing_a_collection_checkpoint_releases_its_previous_track() {
@@ -839,12 +935,12 @@ mod snapshot_tests {
         std::fs::create_dir_all(&dir).unwrap();
         let guest = Connection::open(dir.join("resonance.sqlite3")).unwrap();
         migrate(&guest).unwrap();
-        guest.execute_batch("DROP TABLE collection_snapshots; DELETE FROM schema_migrations WHERE version=16; PRAGMA user_version=15;").unwrap();
+        guest.execute_batch("DROP TABLE collection_snapshots; DROP TABLE download_options; DELETE FROM schema_migrations WHERE version>=16; PRAGMA user_version=15;").unwrap();
         migrate(&guest).unwrap();
         let version: i64 = guest
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 16);
+        assert_eq!(version, 17);
         let recorded: bool = guest
             .query_row(
                 "SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=16)",

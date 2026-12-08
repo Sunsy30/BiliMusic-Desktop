@@ -27,3 +27,13 @@ npx @bilimusic/plugin-tools publish . --release-url https://github.com/owner/rep
 [SDK 文档](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/SDK.md) · [投稿仓库](https://github.com/licpp/BiliMusic-Plugins)
 
 For the locate-current-playback action, map the `locate-fixed` slot to the source icon (for example, `{"locate-fixed":"lucide:locate-fixed"}`). An identically named SVG is picked up automatically.
+
+## 共享 core
+
+`@bilimusic/plugin-tools/core` 提供构建、校验和发布共用的纯 Node API，不加载 esbuild：
+
+```js
+import {buildPluginArchive, readPluginArchive, validateManifestObject} from '@bilimusic/plugin-tools/core'
+```
+
+该入口附带 TypeScript 类型声明、声明映射和 source map；实现由 `tsc` 从 `core/*.ts` 构建到 `dist/`。

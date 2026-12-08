@@ -59,6 +59,10 @@ export function focusable(root: ParentNode): HTMLElement[] {
   return [...root.querySelectorAll<HTMLElement>(focusSelector)].filter(el => el.tabIndex >= 0 && focusVisible(el))
 }
 
+function inContent(el: HTMLElement, main: HTMLElement | null) {
+  return Boolean(main?.contains(el) || el.closest('.large-shell > .floating-list-actions'))
+}
+
 export function installDirectionalFocus(options: {onEdit?: () => void} = {}) {
   let lastMain: HTMLElement | undefined
   let lastPlayer: HTMLElement | undefined
@@ -66,7 +70,7 @@ export function installDirectionalFocus(options: {onEdit?: () => void} = {}) {
   const playerControlRow = '.large-player-info>.large-progress,.large-player-info>.large-controls,.large-player-footer'
   const remember = (event: FocusEvent) => {
     const el = event.target as HTMLElement
-    if (el.closest('.large-main') && !el.closest('[aria-modal="true"]')) {
+    if (inContent(el, el.closest('.large-main')) && !el.closest('[aria-modal="true"]')) {
       lastMain = el
     }
     if (el.closest('.large-player-info,.large-lyrics') && !el.closest('[aria-modal="true"]')) {
@@ -146,7 +150,7 @@ export function installDirectionalFocus(options: {onEdit?: () => void} = {}) {
       nav = document.querySelector<HTMLElement>('.large-nav'),
       dock = document.querySelector<HTMLElement>('.large-dock')
     const modal = scope !== document.querySelector('.large-shell')
-    const region = current.closest<HTMLElement>(regionSelector) || (main?.contains(current) ? main : scope)
+    const region = current.closest<HTMLElement>(regionSelector) || (main && inContent(current, main) ? main : scope)
     const wideControl = !modal && current.closest('.large-player[data-wide-media]') && current.closest(playerControlRow)
     if (!modal && (wideControl || region.matches('.large-player-header') || region.matches('.large-player-footer')) && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
       // Clipped lyric rows still have DOM rectangles, sometimes level with the
@@ -204,7 +208,7 @@ export function installDirectionalFocus(options: {onEdit?: () => void} = {}) {
       return
     }
     if (!modal && region === nav && event.key === 'ArrowRight' && main) {
-      const items = elements.filter(el => main.contains(el) && !el.closest('.large-topbar'))
+      const items = elements.filter(el => inContent(el, main) && !el.closest('.large-topbar'))
       const search = items.find(el => el.dataset.focus === 'search-input')
       if (search) search.focus()
       else if (lastMain?.isConnected && items.includes(lastMain)) lastMain.focus()
@@ -213,7 +217,7 @@ export function installDirectionalFocus(options: {onEdit?: () => void} = {}) {
     }
     if (!modal && region === dock && event.key === 'ArrowUp') {
       if (lastMain?.isConnected && elements.includes(lastMain)) lastMain.focus()
-      else if (main) transfer(elements.filter(el => main.contains(el)))
+      else if (main) transfer(elements.filter(el => inContent(el, main)))
       return
     }
     if (!modal && region.matches('.large-player-footer') && event.key === 'ArrowUp') {
@@ -233,7 +237,7 @@ export function installDirectionalFocus(options: {onEdit?: () => void} = {}) {
     }
     const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown'
     const candidates = vertical
-      ? elements.filter(el => region.contains(el))
+      ? elements.filter(el => (region === main ? inContent(el, main) : region.contains(el)))
       : elements.filter(el => {
           if (modal) return true
           if (region === nav || region === dock) return region.contains(el)
@@ -253,7 +257,7 @@ export function installDirectionalFocus(options: {onEdit?: () => void} = {}) {
         return
       }
       // Other nested regions return to their containing page's controls.
-      const parent = elements.filter(el => main.contains(el) && !el.closest(regionSelector)).map(el => ({id: String(elements.indexOf(el)), ...pickRect(el)}))
+      const parent = elements.filter(el => inContent(el, main) && !el.closest(regionSelector)).map(el => ({id: String(elements.indexOf(el)), ...pickRect(el)}))
       next = nextRowFocus(origin, parent, event.key)
     }
     if (next !== undefined) elements[Number(next)].focus()

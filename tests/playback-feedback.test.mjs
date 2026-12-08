@@ -5,7 +5,7 @@ async function moduleAt(path) {
   const r = await build({entryPoints: [path], bundle: true, write: false, format: 'esm', platform: 'node'})
   return import(`data:text/javascript;base64,${Buffer.from(r.outputFiles[0].text).toString('base64')}`)
 }
-const {progressAtPointer, progressAtPointerInRect} = await moduleAt('src/domain/playbackProgress.ts')
+const {progressAtPointer, progressAtPointerInRect, relativeProgressInRect} = await moduleAt('src/domain/playbackProgress.ts')
 const {lyricDisplayText} = await moduleAt('src/domain/lyricDisplay.ts')
 const {lyricAt, systemLrc} = await moduleAt('src/domain/lyricTimeline.ts')
 test('progress drag follows pointer coordinates, clamps outside the slider and supports long videos', () => {
@@ -26,6 +26,33 @@ test('fullscreen seek follows the rotated track when the viewport remains in por
   assert.equal(progressAtPointerInRect(30, 450, rotated, 3600), 3150)
   const landscape = {left: 40, top: 100, width: 400, height: 24}
   assert.equal(progressAtPointerInRect(240, 104, landscape, 3600), 1800)
+})
+test('relative progress follows displacement along the horizontal or clockwise-rotated slider', () => {
+  const horizontal = {left: 100, top: 300, width: 200, height: 20}
+  const vertical = {left: 100, top: 300, width: 20, height: 200}
+  assert.equal(relativeProgressInRect(50, 150, 310, 190, 325, horizontal, 100), 70)
+  assert.equal(relativeProgressInRect(50, 150, 310, 110, 325, horizontal, 100), 30)
+  assert.equal(relativeProgressInRect(50, 110, 350, 140, 390, vertical, 100), 70)
+  assert.equal(relativeProgressInRect(50, 110, 350, 140, 310, vertical, 100), 30)
+  assert.equal(relativeProgressInRect(40, 10, 10, 10, 90, {width: 100, height: 100}, 100), 40)
+  assert.equal(relativeProgressInRect(50, 150, 310, -500, 310, horizontal, 100), 0)
+  assert.equal(relativeProgressInRect(50, 110, 350, 110, 550, vertical, 100), 100)
+  assert.equal(relativeProgressInRect(150, 110, 350, 110, 350, vertical, 100), 100)
+})
+test('relative progress rejects non-finite inputs and unusable slider lengths or durations', () => {
+  const rect = {width: 200, height: 20}
+  for (const values of [
+    [NaN, 10, 10, 20, 20, rect, 100],
+    [40, Infinity, 10, 20, 20, rect, 100],
+    [40, 10, 10, 20, NaN, rect, 100],
+    [40, 10, 10, 20, 20, {width: Infinity, height: 20}, 100],
+    [40, 10, 10, 20, 20, {width: 0, height: 0}, 100],
+    [40, 10, 10, 20, 20, rect, 0],
+    [40, 10, 10, 20, 20, rect, -1],
+    [40, 10, 10, 20, 20, rect, Infinity]
+  ]) {
+    assert.equal(relativeProgressInRect(...values), 0)
+  }
 })
 test('musical decorations are hidden without changing words, punctuation or the stored lyric', () => {
   const source = '♪ 哦，我不明白 ♫ 🎵'

@@ -28,6 +28,12 @@
   background:transparent;
 }
 .download-selection-controls > button > svg { margin-right:5px; }
+.downloads-toolbar > .download-selection-done,
+.download-selection-controls > .download-selection-done,
+.download-selection-controls > .download-selection-done:hover { color:var(--cyan);font-weight:600; }
+@media (hover:hover) {
+  .downloads-toolbar > .download-selection-done:hover:not(:disabled) { border-color:transparent; }
+}
 .download-selection-controls > button:not(:disabled):hover { background:var(--panel-raised); }
 .download-selection-controls > .action-danger { color:var(--coral); }
 .download-removal-dialog .download-removal-name { overflow-wrap:break-word;color:var(--ink);font-weight:600; }

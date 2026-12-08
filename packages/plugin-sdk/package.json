@@ -20,6 +20,10 @@
     "./theme": {
       "types": "./theme.d.mts",
       "default": "./theme.mjs"
+    },
+    "./permissions": {
+      "types": "./permissions.d.mts",
+      "default": "./permissions.mjs"
     }
   },
   "files": [
@@ -29,6 +33,8 @@
     "view.d.mts",
     "contract.mjs",
     "contract.d.mts",
+    "permissions.mjs",
+    "permissions.d.mts",
     "theme.mjs",
     "theme.d.mts",
     "webview.mjs",

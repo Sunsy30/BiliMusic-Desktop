@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "插件权限改由单一数据源生成，避免多端清单漂移。",
+  "detail": "新增 packages/plugin-sdk/permissions.json 作为权限名称、引入版本、风险等级、平台可用性与中英文标签的唯一来源，并生成 SDK 模块、类型声明、Rust 平台矩阵和设置页标签。生成器校验权限集合与方法注册、契约测试保持一致，CI 会检查生成文件是否与数据源同步。"
+}
