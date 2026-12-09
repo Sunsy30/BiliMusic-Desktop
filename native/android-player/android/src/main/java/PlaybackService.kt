@@ -2156,6 +2156,7 @@ class PlaybackService : MediaSessionService() {
                 WidgetPlayback(
                     title = title.ifBlank { "BiliMusic" },
                     artist = artist,
+                    lyric = mediaLyric().orEmpty(),
                     cover = artwork?.bitmap,
                     playing = status == "playing" || status == "buffering",
                     canSkip = hasOtherTracks(),

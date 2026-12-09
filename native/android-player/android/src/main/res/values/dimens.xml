@@ -2,38 +2,123 @@
 <!--
     Home-screen widget metrics.
 
-    vivo's "原子组件" host renders third-party AppWidgets with a ~0.82 scale (measured on V2618A:
-    66dp cover drawn as 54.3dp, 32dp button row as 26.3dp, 5dp padding as 4.1dp), which is why every
-    design value below is pre-multiplied by 1.22 so the rendered result matches the approved mock-up.
-    On a host that renders 1:1, drop the 1.22 factor.
+    These are the approved 1:1 values: a host that draws AppWidgets at nominal size must use them.
+
+    vivo's "原子组件" host does not draw at nominal size. Measured on V2618A it renders third-party
+    widgets at ~0.82 (66dp cover drawn as 54.3dp, 32dp button row as 26.3dp, 5dp padding as 4.1dp),
+    so on that host the widget binds the *_vivo layout, whose dimensions are pre-multiplied by 1.22.
+    Both sets therefore look identical to the user.
+
+    A values-vivo/ folder would be the natural place for the second set, but aapt2 rejects it
+    ("invalid configuration 'vivo'"): the platform has no per-ODM resource qualifier. Hence the
+    parallel dimens names + parallel layouts, selected at bind time by WidgetHostScale.
+    Keep widget_music_2x2_vivo.xml / widget_music_2x4_vivo.xml structurally identical to the base
+    layouts; only the @dimen/@drawable references differ.
 -->
 <resources>
-    <dimen name="widget_pad">6dp</dimen>
-    <dimen name="widget_card_radius">27dp</dimen>
+    <dimen name="widget_pad">19dp</dimen>
+    <dimen name="widget_card_radius">22dp</dimen>
+    <!-- Design width of the card at scale 1: the host draws the widget at cell width, and
+         PlaybackWidget pushes scaleX/scaleY = hostWidth / this value onto #widget_card, so every
+         internal dp and sp keeps its proportion to the card instead of drifting with the cell. -->
+    <dimen name="widget_card_width_2x2">130.2dp</dimen>
+    <dimen name="widget_card_width_2x4">276.4dp</dimen>
+    <!-- Measure hint for vivo's host, which sizes the widget from the RemoteViews measure pass;
+         the card is match_parent there, so without it the measure falls back to the declared
+         minWidth and the widget only gets 3 of the 4 columns. vivo layout = design × 1.22. -->
+    <dimen name="widget_card_width_2x4_vivo">337.2dp</dimen>
 
-    <dimen name="widget_cover_size">80dp</dimen>
-    <dimen name="widget_cover_size_2x2">74dp</dimen>
-    <dimen name="widget_cover_inset_2x2">6dp</dimen>
-    <dimen name="widget_cover_inset_2x4">12dp</dimen>
-    <dimen name="widget_cover_row_2x4">92dp</dimen>
-    <dimen name="widget_cover_radius">17dp</dimen>
+    <dimen name="widget_cover_size">92dp</dimen>
+    <dimen name="widget_cover_size_2x2">63dp</dimen>
+    <dimen name="widget_cover_inset_2x2">5dp</dimen>
+    <dimen name="widget_cover_inset_2x4">10dp</dimen>
+    <dimen name="widget_cover_row_2x4">101dp</dimen>
+    <dimen name="widget_cover_radius">14dp</dimen>
 
-    <dimen name="widget_title_2x2">18sp</dimen>
-    <dimen name="widget_title_2x4">20sp</dimen>
-    <dimen name="widget_artist">15sp</dimen>
-    <dimen name="widget_title_margin_top">9dp</dimen>
+    <dimen name="widget_title_2x2">15sp</dimen>
+    <dimen name="widget_title_2x4">16sp</dimen>
+    <dimen name="widget_artist">12sp</dimen>
+    <dimen name="widget_title_margin_top">7dp</dimen>
     <dimen name="widget_title_margin_start">1dp</dimen>
-    <dimen name="widget_title_margin_end">7dp</dimen>
-    <dimen name="widget_artist_margin_top">5dp</dimen>
-    <dimen name="widget_cover_text_gap">15dp</dimen>
+    <dimen name="widget_title_margin_end">6dp</dimen>
+    <dimen name="widget_artist_margin_top">4dp</dimen>
+    <!-- 2x4 lyric line under the artist; PlaybackWidget hides it whenever the current line is empty,
+         so an instrumental or a lyricless track keeps the old two-line column. -->
+    <dimen name="widget_lyric_2x4">12sp</dimen>
+    <dimen name="widget_lyric_margin_top_2x4">2dp</dimen>
+    <dimen name="widget_cover_text_gap">12dp</dimen>
 
-    <dimen name="widget_button_height">39dp</dimen>
-    <dimen name="widget_button_padding">5dp</dimen>
-    <dimen name="widget_row_margin_bottom_2x2">6dp</dimen>
-    <dimen name="widget_row_margin_bottom_2x4">4dp</dimen>
+    <dimen name="widget_button_height">32dp</dimen>
+    <dimen name="widget_button_padding">1dp</dimen>
+    <dimen name="widget_row_margin_bottom_2x2">5dp</dimen>
+    <dimen name="widget_row_margin_bottom_2x4">3dp</dimen>
 
-    <dimen name="widget_heart_size">32dp</dimen>
+    <dimen name="widget_heart_size">26dp</dimen>
     <dimen name="widget_heart_padding">2dp</dimen>
-    <dimen name="widget_heart_margin_top">10dp</dimen>
-    <dimen name="widget_heart_margin_end">7dp</dimen>
+
+    <!-- Per-element nudge: translationX/Y, so 位置 can be tuned without re-flowing the layout.
+         Positive x moves right, positive y moves down; the view keeps its slot in the flow. -->
+    <dimen name="widget_cover_2x2_shift_x">-9dp</dimen>
+    <dimen name="widget_cover_2x2_shift_y">-9dp</dimen>
+    <dimen name="widget_title_2x2_shift_x">0.7dp</dimen>
+    <dimen name="widget_title_2x2_shift_y">-2dp</dimen>
+    <dimen name="widget_row_2x2_shift_x">0dp</dimen>
+    <dimen name="widget_row_2x2_shift_y">7dp</dimen>
+    <!-- 2x2 heart: absolute position measured from the centred card centre (layout_gravity=center). -->
+    <dimen name="widget_heart_2x2_offset_x">54.8dp</dimen>
+    <dimen name="widget_heart_2x2_offset_y">-53dp</dimen>
+    <dimen name="widget_cover_2x4_shift_x">-11dp</dimen>
+    <dimen name="widget_cover_2x4_shift_y">-11dp</dimen>
+    <dimen name="widget_text_2x4_shift_x">-7dp</dimen>
+    <dimen name="widget_text_2x4_shift_y">-9dp</dimen>
+    <dimen name="widget_row_2x4_shift_x">1dp</dimen>
+    <dimen name="widget_row_2x4_shift_y">8dp</dimen>
+
+    <!-- vivo/OriginOS 原子组件 host: the 1:1 values above pre-multiplied by 1.22. -->
+    <dimen name="widget_pad_vivo">6dp</dimen>
+    <dimen name="widget_card_radius_vivo">27dp</dimen>
+
+    <dimen name="widget_cover_size_vivo">114.7dp</dimen>
+    <dimen name="widget_cover_size_2x2_vivo">74dp</dimen>
+    <dimen name="widget_cover_inset_2x2_vivo">6dp</dimen>
+    <dimen name="widget_cover_inset_2x4_vivo">12dp</dimen>
+    <dimen name="widget_cover_row_2x4_vivo">123.2dp</dimen>
+    <dimen name="widget_cover_radius_vivo">17dp</dimen>
+
+    <dimen name="widget_title_2x2_vivo">18sp</dimen>
+    <dimen name="widget_title_2x4_vivo">20sp</dimen>
+    <dimen name="widget_artist_vivo">15sp</dimen>
+    <dimen name="widget_title_margin_top_vivo">9dp</dimen>
+    <dimen name="widget_title_margin_start_vivo">1dp</dimen>
+    <dimen name="widget_title_margin_end_vivo">7dp</dimen>
+    <dimen name="widget_artist_margin_top_vivo">5dp</dimen>
+    <dimen name="widget_lyric_2x4_vivo">15sp</dimen>
+    <dimen name="widget_lyric_margin_top_2x4_vivo">2dp</dimen>
+    <dimen name="widget_cover_text_gap_vivo">15dp</dimen>
+
+    <dimen name="widget_button_height_vivo">39dp</dimen>
+    <dimen name="widget_button_padding_vivo">5dp</dimen>
+    <dimen name="widget_row_margin_bottom_2x2_vivo">6dp</dimen>
+    <dimen name="widget_row_margin_bottom_2x4_vivo">4dp</dimen>
+
+    <dimen name="widget_heart_size_vivo">32dp</dimen>
+    <dimen name="widget_heart_padding_vivo">2dp</dimen>
+    <dimen name="widget_heart_margin_top_vivo">10dp</dimen>
+    <dimen name="widget_heart_margin_end_vivo">7dp</dimen>
+
+    <!-- Per-element nudge, vivo set (same names + _vivo). -->
+    <dimen name="widget_cover_2x2_shift_x_vivo">0dp</dimen>
+    <dimen name="widget_cover_2x2_shift_y_vivo">0dp</dimen>
+    <dimen name="widget_title_2x2_shift_x_vivo">3.3dp</dimen>
+    <dimen name="widget_title_2x2_shift_y_vivo">0dp</dimen>
+    <dimen name="widget_row_2x2_shift_x_vivo">0dp</dimen>
+    <dimen name="widget_row_2x2_shift_y_vivo">0dp</dimen>
+    <dimen name="widget_heart_2x2_shift_x_vivo">0.9dp</dimen>
+    <dimen name="widget_heart_2x2_shift_y_vivo">0dp</dimen>
+    <dimen name="widget_cover_2x4_shift_x_vivo">0dp</dimen>
+    <dimen name="widget_cover_2x4_shift_y_vivo">0dp</dimen>
+    <dimen name="widget_text_2x4_shift_x_vivo">0dp</dimen>
+    <dimen name="widget_text_2x4_shift_y_vivo">0dp</dimen>
+    <dimen name="widget_row_2x4_shift_x_vivo">0dp</dimen>
+    <dimen name="widget_row_2x4_shift_y_vivo">0dp</dimen>
 </resources>

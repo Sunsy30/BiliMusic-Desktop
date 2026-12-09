@@ -12,6 +12,8 @@ import android.widget.RemoteViews
 internal data class WidgetPlayback(
     val title: String,
     val artist: String,
+    /** Current timed lyric line, empty when the track has none. Only the wide layout shows it. */
+    val lyric: String,
     val cover: Bitmap?,
     val playing: Boolean,
     val canSkip: Boolean,
@@ -39,11 +41,14 @@ internal object PlaybackWidget {
         state: WidgetPlayback?,
     ) {
         val manager = AppWidgetManager.getInstance(context) ?: return
+        // Hosts that draw widgets below nominal size (vivo) bind the *_vivo layouts, whose dimensions
+        // are the 1:1 design multiplied by 1.22. Everything else uses the plain 1:1 layouts.
+        val scaled = WidgetHostScale.rendersWidgetsScaled()
         update(
             context,
             manager,
             ComponentName(context, MusicWidgetCompact::class.java),
-            R.layout.widget_music_2x2,
+            if (scaled) R.layout.widget_music_2x2_vivo else R.layout.widget_music_2x2,
             state,
             compact = true,
         )
@@ -51,7 +56,7 @@ internal object PlaybackWidget {
             context,
             manager,
             ComponentName(context, MusicWidgetWide::class.java),
-            R.layout.widget_music_2x4,
+            if (scaled) R.layout.widget_music_2x4_vivo else R.layout.widget_music_2x4,
             state,
             compact = false,
         )
@@ -72,6 +77,19 @@ internal object PlaybackWidget {
         runCatching { manager.updateAppWidget(ids, views) }
             .onFailure { android.util.Log.w("BiliWidget", "update failed", it) }
     }
+
+    /*
+     * The card keeps its design width (@dimen/widget_card_width_2x2 / _2x4) and is centred in the
+     * cell; nothing is scaled at runtime.
+     *
+     * Scaling #widget_card by hostWidth / designWidth looked like the way to hold one design across
+     * hosts, but OPTION_APPWIDGET_MIN_WIDTH reports the launcher's cell, never the widget view. On a
+     * 440dpi AOSP Launcher3 it returns 166dp for a 130.2dp view (1.28x, which draws the card past its
+     * bounds and clips the cover and the button row) and 349dp for a 276.4dp view; on One UI it returns
+     * 108dp for a 183dp cell and 230dp for a 375dp one (0.83x, which shrinks the card to 61% of the
+     * cell and leaves wide margins). With no reliable width there is nothing to scale by, so surplus
+     * cell width becomes symmetric margin and every dp and sp stays at its design size.
+     */
 
     private fun bind(
         context: Context,
@@ -124,6 +142,11 @@ internal object PlaybackWidget {
                 R.id.widget_artist,
                 state?.artist.orEmpty().ifBlank { context.getString(R.string.widget_idle_subtitle) },
             )
+            // The lyric line only exists in the wide layout; an empty line collapses to GONE so the
+            // title/artist column keeps its old two-line centring for tracks without lyrics.
+            val lyric = state?.lyric.orEmpty()
+            views.setTextViewText(R.id.widget_lyric, lyric)
+            views.setViewVisibility(R.id.widget_lyric, if (lyric.isBlank()) View.GONE else View.VISIBLE)
             views.setImageViewResource(
                 R.id.widget_mode,
                 when (state?.mode ?: WidgetPlayback.MODE_LIST) {

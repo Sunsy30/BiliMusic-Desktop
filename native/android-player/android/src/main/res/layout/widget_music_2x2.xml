@@ -2,13 +2,16 @@
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@drawable/widget_card"
-    android:padding="@dimen/widget_pad">
+    android:layout_height="match_parent">
 
     <LinearLayout
+        android:id="@+id/widget_card"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/widget_card"
+        android:padding="@dimen/widget_pad"
+        android:clipToPadding="false"
         android:orientation="vertical">
 
         <ImageView
@@ -18,6 +21,8 @@
             android:layout_marginStart="@dimen/widget_cover_inset_2x2"
             android:layout_marginTop="@dimen/widget_cover_inset_2x2"
             android:background="@drawable/widget_cover"
+            android:translationX="@dimen/widget_cover_2x2_shift_x"
+            android:translationY="@dimen/widget_cover_2x2_shift_y"
             android:clipToOutline="true"
             android:contentDescription="@string/widget_cover"
             android:scaleType="centerCrop"
@@ -31,22 +36,22 @@
             android:layout_marginTop="@dimen/widget_title_margin_top"
             android:layout_marginEnd="@dimen/widget_title_margin_end"
             android:ellipsize="end"
+            android:translationX="@dimen/widget_title_2x2_shift_x"
+            android:translationY="@dimen/widget_title_2x2_shift_y"
             android:maxLines="1"
             android:text="@string/widget_idle_title"
             android:textColor="@color/widget_text"
             android:textSize="@dimen/widget_title_2x2"
             android:textStyle="bold" />
 
-        <TextView
-            android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1" />
 
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="@dimen/widget_button_height"
             android:layout_marginBottom="@dimen/widget_row_margin_bottom_2x2"
-            android:orientation="horizontal">
+            android:orientation="horizontal"
+            android:translationX="@dimen/widget_row_2x2_shift_x"
+            android:translationY="@dimen/widget_row_2x2_shift_y">
 
             <ImageView
                 android:id="@+id/widget_previous"
@@ -81,10 +86,10 @@
         android:id="@+id/widget_heart"
         android:layout_width="@dimen/widget_heart_size"
         android:layout_height="@dimen/widget_heart_size"
-        android:layout_gravity="top|end"
-        android:layout_marginTop="@dimen/widget_heart_margin_top"
-        android:layout_marginEnd="@dimen/widget_heart_margin_end"
+        android:layout_gravity="center"
         android:contentDescription="@string/widget_favorite"
+        android:translationX="@dimen/widget_heart_2x2_offset_x"
+        android:translationY="@dimen/widget_heart_2x2_offset_y"
         android:padding="@dimen/widget_heart_padding"
         android:src="@drawable/ic_widget_heart" />
 </FrameLayout>

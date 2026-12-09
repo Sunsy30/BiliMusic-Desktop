@@ -656,7 +656,7 @@ export function App() {
   }
   const favoriteToggle = useRef<() => void>(() => {})
   useEffect(() => {
-    favoriteToggle.current = () => void toggleCurrentFavorite()
+    favoriteToggle.current = toggleCurrentFavorite
   })
   useEffect(() => {
     const toggle = () => void favoriteToggle.current()

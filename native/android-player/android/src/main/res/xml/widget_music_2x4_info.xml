@@ -3,7 +3,7 @@
     android:description="@string/widget_wide_description"
     android:initialLayout="@layout/widget_music_2x4"
     android:minHeight="110dp"
-    android:minWidth="250dp"
+    android:minWidth="320dp"
     android:previewImage="@drawable/preview_widget_2x4"
     android:previewLayout="@layout/widget_music_2x4"
     android:resizeMode="none"
