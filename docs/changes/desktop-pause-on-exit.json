@@ -1,0 +1,5 @@
+{
+  "kind": "fixed",
+  "platforms": ["windows", "windows-arm64", "mac", "mac-intel", "linux-x64-appimage", "linux-x64-deb"],
+  "summary": "桌面端退出应用时，优先暂停正在播放的音频。"
+}

@@ -21,6 +21,12 @@ npm run tauri dev
 
 插件声明、独立预览工具和签名安装测试见 [插件开发](PLUGINS.md)。
 
+仓库根 [`package.json`](../package.json) 用 npm workspaces 管理 [`packages/`](../packages/) 下的
+`@bilimusic/*` 包。`npm ci` 会把这些包链接进根 `node_modules`，仓库内脚本和测试可直接按包名引用；
+工作区包之间的依赖版本必须与包自身版本一致，否则 npm 会改从 registry 下载，
+[`tests/workspace.test.mjs`](../tests/workspace.test.mjs) 会拦住这种漂移。新增包放在
+`packages/<name>`，仍然只使用 npm 和 `package-lock.json`。
+
 ```bash
 npm run test
 npm run build

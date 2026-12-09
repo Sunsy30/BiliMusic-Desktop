@@ -1,0 +1,5 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "官网贡献者区移除「同步自 GitHub」链接，标题显示「感谢每一位贡献者」。"
+}

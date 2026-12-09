@@ -4,10 +4,11 @@ import {PluginIconThemeSetting} from '../features/settings/PluginIconThemeSettin
 import {LocalDataSettings} from '../features/settings/LocalDataSettings'
 import {SettingsDisclosure} from '../features/settings/SettingsDisclosure'
 import {AndroidDownloadDestinationField} from '../features/downloads/AndroidDownloadDestination'
-import {isAndroid} from '../services/platform'
+import {isAndroid, isMobile, isIOS} from '../services/platform'
 import {PluginSettingsEntry} from '../features/settings/PluginSettings'
 import {ExtensionSettingsEntry} from '../features/settings/ExtensionsSettings'
 import {LoudnessSettings} from '../features/settings/LoudnessSettings'
+import {AudioFocusSettings} from '../features/settings/AudioFocusSettings'
 import {SystemTitleLyricsSettings} from '../features/settings/SystemTitleLyricsSettings'
 import {accountQueryKey, accountQueryFilter, resetAccountQueries} from '../services/queryKeys'
 import {useEffect, useState} from 'react'
@@ -66,6 +67,7 @@ export function LargeSettings({onOpenExtensions, onOpenPluginSettings, loginRequ
       <div className="large-settings-common">
         <ResumeSettings />
         <LoudnessSettings />
+        {isMobile && !isIOS && <AudioFocusSettings />}
         <SystemTitleLyricsSettings />
       </div>
       <details className="large-disclosure">

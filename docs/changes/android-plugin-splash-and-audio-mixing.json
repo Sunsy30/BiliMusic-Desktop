@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["android", "android-large", "android-large-armv7", "ohos", "ios"],
+  "summary": "修复 Android 插件页面打开时短暂白屏，以及 iOS 导航播报结束后音乐音量可能未恢复的问题。",
+  "detail": "Android（含车机和 TV）与 HarmonyOS 新增「允许与其他应用同时播放」，默认关闭。"
+}

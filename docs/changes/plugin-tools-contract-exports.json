@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "共享 core 只读转发宿主契约符号，Vite 适配器与作者 lint 不再复制定义。",
+  "detail": "`@bilimusic/plugin-tools/core` 新增 `HOST_CONTRACTS`、`METHODS`、`PLUGIN_PLATFORMS`、`PLUGIN_VIEW_TARGETS`、`PACKAGE_FORMAT` 与 `ContractName` 类型转发，值来自 SDK 的同一份冻结对象。SDK 新增 `HOST_CONTRACTS` 标准 provider 契约版本表与 `ContractName` 品牌类型；现有 manifest 校验、SDK 运行时与 `.bmplugin` 字节不变。"
+}

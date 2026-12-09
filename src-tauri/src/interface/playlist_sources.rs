@@ -1,6 +1,7 @@
 //! Read public playlist metadata only. No playback URLs, login cookies or external plugins.
 use super::error::CommandError;
-use super::playlist_import::{ExternalPlaylist, ExternalSong, MAX_SONGS, json, limited_body};
+use super::playlist_import::{ExternalPlaylist, MAX_SONGS, http_cover, json, limited_body};
+use crate::infrastructure::repositories::imported_entries::Song;
 use reqwest::{Client, Url};
 use serde_json::{Value, json as value};
 use std::collections::HashSet;
@@ -113,8 +114,8 @@ async fn kg_json(
     }
     Ok(result)
 }
-fn song(source: &str, v: &Value) -> Option<ExternalSong> {
-    let (mut title, mut artists, id, duration, album, cover) = match source {
+fn song(source: &str, v: &Value) -> Option<Song> {
+    let (title, artists, id, duration, album, cover) = match source {
         "kugou" => {
             let filename = text(v, &["filename", "name", "songname"]);
             let (artist, title) = filename
@@ -152,29 +153,30 @@ fn song(source: &str, v: &Value) -> Option<ExternalSong> {
             text(v, &["img3", "img2", "img1"]),
         ),
     };
-    title = title.trim().to_owned();
-    artists.retain(|a| !a.trim().is_empty());
-    if title.is_empty() || id.is_empty() {
+    if title.trim().is_empty() || id.is_empty() {
         return None;
     }
-    Some(ExternalSong {
-        source_id: format!("{source}:{id}"),
-        title,
-        artists,
-        aliases: vec![],
-        duration_seconds: duration,
-        album: (!album.is_empty()).then_some(album),
-        cover_url: (!cover.is_empty()).then(|| {
-            cover
-                .replace("{size}", "240")
-                .replacen("http://", "https://", 1)
-        }),
-    })
+    Some(
+        Song {
+            source_id: format!("{source}:{id}"),
+            title,
+            artists,
+            aliases: vec![],
+            duration_seconds: Some(duration),
+            album: (!album.is_empty()).then_some(album),
+            cover_url: http_cover(
+                &cover
+                    .replace("{size}", "240")
+                    .replacen("http://", "https://", 1),
+            ),
+        }
+        .normalized_for_import(),
+    )
 }
 fn append_page(
     source: &str,
     items: &[Value],
-    songs: &mut Vec<ExternalSong>,
+    songs: &mut Vec<Song>,
     seen: &mut HashSet<String>,
 ) -> Result<bool, CommandError> {
     if items.is_empty() {
@@ -406,13 +408,17 @@ mod tests {
             &value!({"name":"歌名","artist":"甲","id":"MUSIC_1","duration":"120"}),
         )
         .unwrap();
-        assert_eq!(kw.duration_seconds, 120.0);
+        assert_eq!(kw.duration_seconds, Some(120.0));
         let mg = song(
             "migu",
-            &value!({"songName":"歌名","songId":"1","singerList":[{"name":"甲"}]}),
+            &value!({"songName":"歌名","songId":"1","singerList":[{"name":"甲"}],"img3":" //example.test/cover.jpg "}),
         )
         .unwrap();
         assert_eq!(mg.artists, vec!["甲"]);
+        assert_eq!(
+            mg.cover_url.as_deref(),
+            Some("https://example.test/cover.jpg")
+        );
         assert!(song("migu", &value!({"songName":""})).is_none());
     }
 }

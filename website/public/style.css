@@ -972,14 +972,50 @@ textarea { resize: vertical; min-height: 120px; max-height: 400px; line-height: 
   border-bottom: 1px solid var(--line);
   padding-block: 44px;
   display: flex;
+  flex-direction: column;
   gap: 28px;
-  align-items: center;
 }
+.open-source-head { display: flex; gap: 28px; align-items: center; }
 .open-source .eyebrow { margin-bottom: 10px; font-size: 10px; }
 .open-source h2 { font-size: 23px; }
-.open-source p:not(.eyebrow) { font-size: 13px; color: #8c98a3; margin-top: 10px; }
-.open-source .button { margin-left: auto; white-space: nowrap; }
+.open-source-head p:not(.eyebrow) { font-size: 13px; color: #8c98a3; margin-top: 10px; }
+.open-source-head .button { margin-left: auto; white-space: nowrap; }
 .open-symbol { color: #8d9b93; font-size: 42px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+.open-source-contributors { border-top: 1px solid rgba(255, 255, 255, 0.06); padding-top: 24px; }
+.contributors-title { font-size: 14px; font-weight: 600; margin-bottom: 14px; }
+.contributors-list { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 10px; }
+.contributors-list > li { max-width: 100%; }
+.contributor-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px 5px 6px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.03);
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  transition: border-color .16s ease, color .16s ease, transform .16s ease;
+}
+.contributor-chip:hover { border-color: var(--mint); color: var(--mint); transform: translateY(-1px); }
+.contributor-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  overflow: hidden;
+  position: relative;
+  flex-shrink: 0;
+  background: rgba(154, 224, 198, 0.12);
+  color: var(--mint);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 600;
+}
+.contributor-avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 .footer-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
 .footer-top > div { display: flex; gap: 24px; color: #96a29e; font-size: 12px; }
@@ -1169,9 +1205,11 @@ dialog::backdrop {
   .lyrics-demo p { font-size: 12px; }
   .lyrics-demo small { font-size: 10px; }
   .metadata-demo p { width: auto; }
-  .open-source { padding-block: 34px; display: block; }
+  .open-source { padding-block: 34px; }
+  .open-source-head { display: block; }
+  .contributor-chip { min-height: 44px; }
   .open-source h2 { font-size: 22px; }
-  .open-source .button { margin-top: 22px; }
+  .open-source-head .button { margin-top: 22px; }
   .footer-top { align-items: flex-start; gap: 15px; }
   .footer-top > div { flex-direction: column; gap: 9px; font-size: 11px; align-items: flex-end; }
   footer .footer-bottom { display: block; }

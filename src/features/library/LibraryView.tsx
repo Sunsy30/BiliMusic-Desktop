@@ -105,14 +105,17 @@ export function LibraryView({
   const listSort = useListSort(sortEntity)
   const isFavorites = playlist?.id === FAVORITES_PLAYLIST_ID
   const editable = canEditPlaylistTracks(playlist)
+  const sortedTracks = useMemo(
+    () => (playlist ? sortPlaylistTracks(trackRows || [], listSort.rule, listSort.dates, listSort.playCounts, imported.byTrack, editable) : sortTracks(trackRows || [], recent ? 'source:asc' : listSort.rule, listSort.dates, listSort.playCounts)),
+    [trackRows, playlist, recent, listSort.rule, listSort.dates, listSort.playCounts, imported.byTrack, editable]
+  )
   const visibleTracks = useMemo(() => {
-    const sorted = playlist ? sortPlaylistTracks(trackRows || [], listSort.rule, listSort.dates, listSort.playCounts, imported.byTrack, editable) : sortTracks(trackRows || [], recent ? 'source:asc' : listSort.rule, listSort.dates, listSort.playCounts)
-    if (!filter.trim()) return sorted
-    return sorted.filter(track => {
+    if (!filter.trim()) return sortedTracks
+    return sortedTracks.filter(track => {
       const song = imported.byTrack.get(track.id)?.song
       return matchesTrackSearch(track, filter) || Boolean(song && `${song.title} ${song.artists.join(' ')} ${song.album || ''}`.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
     })
-  }, [trackRows, playlist, recent, listSort.rule, listSort.dates, listSort.playCounts, imported.byTrack, filter, editable])
+  }, [sortedTracks, imported.byTrack, filter])
   useListReveal(grid, loadingTracks, visibleTracks.length > 0, active)
   const selection = useTrackSelection(visibleTracks)
   useEffect(() => {
@@ -360,16 +363,16 @@ export function LibraryView({
                     if (selection.selecting || unavailable || (event.target as Element).closest('button, a, input, label, [role="button"]')) {
                       return
                     }
-                    void play(visibleTracks, track.id)
+                    void play(sortedTracks, track.id)
                   }}
                   onContextMenu={event => {
-                    if (!selection.selecting && !organizer.editing) showTrackMenu(event, track, playlist?.id, visibleTracks, rowActions)
+                    if (!selection.selecting && !organizer.editing) showTrackMenu(event, track, playlist?.id, sortedTracks, rowActions)
                   }}
                 >
                   <button
                     className="library-art"
                     disabled={unavailable && !selection.selecting}
-                    onClick={() => (selection.selecting ? selection.toggle(track.id) : void play(visibleTracks, track.id))}
+                    onClick={() => (selection.selecting ? selection.toggle(track.id) : void play(sortedTracks, track.id))}
                     aria-label={`${selection.selecting ? '选择' : '播放'} ${track.title}`}
                     aria-pressed={selection.selecting ? selection.ids.has(track.id) : undefined}
                   >
@@ -388,12 +391,12 @@ export function LibraryView({
                     tabIndex={selection.selecting || unavailable ? undefined : 0}
                     onClick={() => {
                       if (selection.selecting) selection.toggle(track.id)
-                      else if (!unavailable) void play(visibleTracks, track.id)
+                      else if (!unavailable) void play(sortedTracks, track.id)
                     }}
                     onKeyDown={event => {
                       if (!unavailable && !selection.selecting && (event.key === 'Enter' || event.key === ' ')) {
                         event.preventDefault()
-                        void play(visibleTracks, track.id)
+                        void play(sortedTracks, track.id)
                       }
                     }}
                   >
@@ -409,7 +412,7 @@ export function LibraryView({
                       <button className={track.liked ? 'icon-action liked' : 'icon-action'} aria-busy={favoritePending.has(track.id)} onClick={() => void toggleFavorite(track)} aria-label={track.liked ? '取消喜欢' : '添加喜欢'}>
                         <Heart size={17} fill={track.liked ? 'currentColor' : 'none'} />
                       </button>
-                      {organizer.handle(track.id, 'icon-action') ?? <TrackMenuButton track={track} playlistId={playlist?.id} tracks={visibleTracks} actions={rowActions} />}
+                      {organizer.handle(track.id, 'icon-action') ?? <TrackMenuButton track={track} playlistId={playlist?.id} tracks={sortedTracks} actions={rowActions} />}
                     </div>
                   </TrackSelectionSlot>
                 </article>

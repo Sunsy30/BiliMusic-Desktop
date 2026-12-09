@@ -43,7 +43,23 @@ class OutputGain {
         duck: Float,
         now: Long,
     ): Float {
-        val normalized = volume.coerceIn(0f, 1f) * Math.pow(10.0, current(now) / 20.0)
+        val normalized = normalizedLevel(volume, now)
         return (normalized.coerceAtMost(1.0) * duck.coerceIn(0f, 1f)).toFloat()
     }
+
+    fun boostMillibels(
+        volume: Float,
+        duck: Float,
+        now: Long,
+    ): Int {
+        val normalized = normalizedLevel(volume, now)
+        if (duck < .999f || normalized <= 1.0) return 0
+        val boostDb = (20.0 * Math.log10(normalized)).coerceIn(0.0, 6.0)
+        return Math.round(boostDb * 100.0).toInt()
+    }
+
+    private fun normalizedLevel(
+        volume: Float,
+        now: Long,
+    ): Double = volume.coerceIn(0f, 1f) * Math.pow(10.0, current(now) / 20.0)
 }

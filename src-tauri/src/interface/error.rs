@@ -52,9 +52,11 @@ impl CommandError {
                 result.stage = Some(restriction.stage().as_str());
                 result
             }
-            ProviderError::Api { code: 62002, .. } => {
-                Self::new("source_expired", "B 站视频已失效", false)
-            }
+            ProviderError::SourceExpired
+            | ProviderError::Api {
+                code: 62002 | 62004 | 62012,
+                ..
+            } => Self::new("source_expired", "B 站视频已失效", false),
             ProviderError::Api { code: -101, .. } | ProviderError::NotAuthenticated => {
                 Self::new("bili_auth_required", "请先登录 B 站账号", false)
             }

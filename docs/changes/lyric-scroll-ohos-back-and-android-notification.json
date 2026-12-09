@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["mac", "mac-intel", "windows", "windows-arm64", "linux-x64-deb", "linux-x64-appimage", "android", "android-large", "android-large-armv7", "ios", "ohos"],
+  "summary": "修复歌词滚动结束时的闪动、Android 残留的空播放通知和鸿蒙子页面的系统侧滑返回，并改善鸿蒙歌词滚动的流畅度。",
+  "detail": "歌词滚动结束时对齐动画与原生滚动位置。Android 停止播放、移除已暂停的任务或拒绝媒体键启动时清理播放通知。鸿蒙系统返回优先关闭当前弹层或返回上一页，在首页将应用移到后台。鸿蒙保留歌词主滚动动画，减少逐行位移与模糊带来的渲染开销。"
+}

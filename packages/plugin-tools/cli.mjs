@@ -9,7 +9,7 @@ import {buildProject, sdkRoot, testProject, validateProject} from './project.mjs
 
 const templates = fileURLToPath(new URL('./templates', import.meta.url))
 const {HOST_API_VERSION, PLUGIN_PLATFORMS, validateManifest} = contract
-const distribution = ['LICENSE', 'contract.mjs', 'contract.d.mts', 'package.json', 'sdk.mjs', 'sdk.d.mts', 'view.mjs', 'view.d.mts', 'theme.mjs', 'theme.d.mts', 'webview.mjs', 'webview.d.mts']
+const distribution = ['LICENSE', 'contract.mjs', 'contract.d.mts', 'dist', 'package.json', 'permissions.mjs', 'permissions.d.mts', 'sdk.mjs', 'sdk.d.mts', 'view.mjs', 'view.d.mts', 'theme.mjs', 'theme.d.mts', 'webview.mjs', 'webview.d.mts']
 const json = value => `${JSON.stringify(value, null, 2)}\n`
 const publishHelp = `publish [project] [--release-url https://…/plugin.bmplugin] [--repo owner/name]
   [--author-name name] [--repository https://…] [--support-url https://…]
@@ -59,7 +59,7 @@ export async function initializeProject(root, {id, platforms = [...PLUGIN_PLATFO
   await writeFile(join(directory, 'README.md'), '# 章节编辑器\n\n在本目录运行 `bilimusic-plugin test` 和 `bilimusic-plugin validate`。\n用 `bilimusic-plugin build` 生成签名目录可读取的包。\n开发调试用 `bilimusic-plugin dev` 生成回环测试目录。\n', {flag: 'wx'})
   const sdk = join(directory, 'vendor', 'plugin-sdk')
   await mkdir(sdk, {recursive: true})
-  for (const name of distribution) await cp(join(sdkRoot, name), join(sdk, name))
+  for (const name of distribution) await cp(join(sdkRoot, name), join(sdk, name), {recursive: true})
   return manifest
 }
 

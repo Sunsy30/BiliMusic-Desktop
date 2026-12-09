@@ -1,0 +1,114 @@
+name: Publish npm packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      package:
+        description: Package to publish
+        type: choice
+        options: [plugin-sdk, plugin-tools]
+        required: true
+      dist_tag:
+        description: npm dist-tag
+        type: choice
+        options: [next, latest]
+        default: next
+      dry_run:
+        description: Validate the package without publishing
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: npm-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: npm-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      # Node 22 ships npm 10, which cannot exchange the OIDC token; trusted
+      # publishing needs npm CLI 11.5.1 or later.
+      - name: Update npm for trusted publishing
+        run: npm install --global npm@^11.5.1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: Build the SDK runtime and declarations
+        run: npm run build:plugin-sdk
+      - name: Check the committed SDK runtime
+        run: git diff --exit-code -- packages/plugin-sdk/*.mjs
+      - name: Check the generated permission artifacts
+        run: node scripts/plugins/generate-permissions.mjs --check
+      - name: Run the JavaScript tests
+        run: |
+          npm test
+          node --test tests/workspace.test.mjs packages/plugin-sdk/sdk.test.mjs packages/plugin-sdk/contract.test.mjs packages/plugin-sdk/webview.test.mjs
+      - name: Build the frontend
+        run: npm run build
+      - name: Test the plugin runtime
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libssl-dev libxdo-dev build-essential
+          npm run test:rust -- plugin_runtime
+      - name: Check the version and dist-tag
+        env:
+          PACKAGE: ${{ inputs.package }}
+          DIST_TAG: ${{ inputs.dist_tag }}
+        run: |
+          name="$(node -p "require('./packages/$PACKAGE/package.json').name")"
+          version="$(node -p "require('./packages/$PACKAGE/package.json').version")"
+          if [ "$DIST_TAG" = "latest" ] && [[ "$version" == *-* ]]; then
+            echo "::error::$name@$version is a prerelease and cannot use the latest tag"
+            exit 1
+          fi
+          if npm view "$name@$version" version >/dev/null 2>&1; then
+            echo "::error::$name@$version is already published; bump the version first"
+            exit 1
+          fi
+      - name: Validate the packed files
+        env:
+          PACKAGE: ${{ inputs.package }}
+        run: |
+          npm pack --silent --workspace "packages/$PACKAGE" --dry-run --json > "$RUNNER_TEMP/pack.json"
+          node scripts/plugins/check-npm-pack.mjs "$PACKAGE" "$RUNNER_TEMP/pack.json"
+      - name: Publish to npm
+        env:
+          PACKAGE: ${{ inputs.package }}
+          DIST_TAG: ${{ inputs.dist_tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          name="$(node -p "require('./packages/$PACKAGE/package.json').name")"
+          version="$(node -p "require('./packages/$PACKAGE/package.json').version")"
+          args=(--workspace "packages/$PACKAGE" --tag "$DIST_TAG" --access public)
+          if [ "$DRY_RUN" = "true" ]; then
+            args+=(--dry-run)
+          else
+            args+=(--provenance)
+          fi
+          npm publish "${args[@]}"
+          {
+            echo "### npm publish"
+            echo "- package: \`$name\`"
+            echo "- version: \`$version\`"
+            echo "- dist-tag: \`$DIST_TAG\`"
+            echo "- commit: \`$GITHUB_SHA\`"
+            echo "- dry-run: \`$DRY_RUN\`"
+          } >> "$GITHUB_STEP_SUMMARY"

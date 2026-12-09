@@ -1,0 +1,7 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "插件 SDK 改为 TypeScript 源码构建，公开接口与运行行为不变。",
+  "detail": "packages/plugin-sdk 的 sdk、view、contract、theme、webview 迁到 src/*.mts；tsc 把运行时实现输出为包根已提交的 *.mjs，并把类型声明与声明映射输出到忽略的 dist/*.d.mts。根 *.d.mts 只是指向 dist 的类型入口，不参与运行。Rust 插件运行时直接嵌入包根的 sdk/contract/webview.mjs，因此干净检出的 cargo test 不依赖 JS 构建；生成的 permissions 文件与生成器保持不变。 插件工具构建先生成 SDK 声明，再编译共享 core，覆盖目录续签、撤销和测试入口。",
+  "pr": 110
+}

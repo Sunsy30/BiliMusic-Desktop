@@ -20,7 +20,7 @@ test('generated permission set matches the SDK contract', async () => {
   const union = generatedTypes.slice(generatedTypes.indexOf('export type PermissionName ='), generatedTypes.indexOf('export type PermissionRisk ='))
   const declared = [...union.matchAll(/'([a-z.]+)'/g)].map(match => match[1])
   assert.deepEqual([...PERMISSIONS].sort(), declared.sort())
-  assert.match(read('../packages/plugin-sdk/sdk.d.mts'), /import type \{PermissionName\} from '\.\/permissions\.mjs'/)
+  assert.match(read('../packages/plugin-sdk/dist/sdk.d.mts'), /import type \{\s*PermissionName\s*\} from '\.\.\/permissions\.mjs'/)
 })
 
 test('generated platform matrix matches the Rust rules', async () => {

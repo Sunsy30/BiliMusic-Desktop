@@ -599,21 +599,9 @@ impl BilibiliProvider {
                 })?;
                 let rows = match rows {
                     Err(error @ ProviderError::Api { code: -404, .. }) => {
-                        match tokio::time::timeout(
-                            Duration::from_secs(3),
-                            self.video_detail_with_priority(bvid, priority),
-                        )
-                        .await
-                        {
-                            Ok(Err(confirmed @ ProviderError::Api { code: 62002, .. })) => {
-                                return Err(confirmed);
-                            }
-                            Ok(Err(restricted)) if restricted.is_request_restricted() => {
-                                return Err(restricted);
-                            }
-                            Ok(Ok(detail)) => detail.pages,
-                            _ => return Err(error),
-                        }
+                        let detail = self.video_detail_after_not_found(bvid, priority).await;
+                        self.check_request_epoch(epoch)?;
+                        detail?.ok_or(error)?.pages
                     }
                     result => result?,
                 };

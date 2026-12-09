@@ -1,6 +1,6 @@
 /* Shared lyrics component styles; layout/platform variants stay next to their controls. */
 .lyrics-scroll { font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans","Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;font-synthesis:none;mask-image:linear-gradient(transparent 0%,#000 13%,#000 84%,transparent 100%);overflow-anchor:none;--lyric-focus-ease:cubic-bezier(.24,.65,.35,1); }
-.lyric-scroll-content { position:relative;display:flow-root; }
+.lyric-scroll-content { position:relative;display:flow-root;will-change:transform; }
 .lyrics-scroll::before { height:var(--lyric-spacer-top,var(--lyric-spacer,0px)); }
 .lyrics-scroll::after { height:var(--lyric-spacer-bottom,var(--lyric-spacer,0px)); }
 .lyrics-scroll p {
@@ -58,6 +58,11 @@
   transition:text-shadow 300ms var(--lyric-focus-ease);
 }
 :root[data-platform="ios"] .lyrics-scroll p.active .lyric-word { -webkit-text-fill-color:currentColor;text-shadow:none; }
+:root[data-platform="ohos"] .lyrics-scroll p {
+  filter:none;
+  transform:none;
+  transition:opacity 240ms var(--lyric-focus-ease),color 220ms ease,background-color 180ms ease;
+}
 .lyric-interlude {
   position:relative;
   z-index:1;

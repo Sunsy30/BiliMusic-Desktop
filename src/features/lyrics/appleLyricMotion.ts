@@ -176,8 +176,8 @@ export function createLyricSpringController() {
   const stop = () => {
     if (frame) cancelAnimationFrame(frame)
     frame = 0
-    content?.style.removeProperty('transform')
     if (container && scrollPath) container.scrollTop = drawnTop
+    content?.style.removeProperty('transform')
     scrollPath = null
     content = null
     container = null
@@ -216,8 +216,10 @@ export function createLyricSpringController() {
     if (scrollPath || rows.size) frame = requestAnimationFrame(tick)
   }
 
-  const animate = (scroll: HTMLDivElement, layer: HTMLDivElement, targetTop: number, lines: readonly (HTMLParagraphElement | null)[], activeIndex: number, previousIndex: number, instant: boolean, intervalMs = Infinity, reducedMotion = false) => {
-    const target = Math.max(0, Math.min(scroll.scrollHeight - scroll.clientHeight, targetTop))
+  const animate = (scroll: HTMLDivElement, layer: HTMLDivElement, targetTop: number, lines: readonly (HTMLParagraphElement | null)[], activeIndex: number, previousIndex: number, instant: boolean, intervalMs = Infinity, skipCascade = false) => {
+    // The native scroll offset must match the last transformed position.
+    const maxScroll = Math.floor(scroll.scrollHeight - scroll.clientHeight)
+    const target = Math.max(0, Math.min(maxScroll, Math.round(targetTop)))
     if (instant || (previousIndex >= 0 && (activeIndex < previousIndex || activeIndex - previousIndex > 4))) {
       stop()
       scroll.scrollTop = target
@@ -235,11 +237,7 @@ export function createLyricSpringController() {
     const nextPath = {from, to: target, start: now, speed}
     const previousPath = oldScroll ?? {...nextPath, to: from.value}
 
-    // Reduced motion keeps the viewport spring (the view must follow the song)
-    // and only drops the decorative per-line cascade. Windows' "best
-    // performance" setting reports `reduce`, so treating it as a reset would
-    // snap every handoff — the regression reported in feedback 8f2fba6a.
-    const consecutive = !reducedMotion && previousIndex >= 0 && activeIndex === previousIndex + 1 && Math.abs(target - from.value) < scroll.clientHeight * 0.85
+    const consecutive = !skipCascade && previousIndex >= 0 && activeIndex === previousIndex + 1 && Math.abs(target - from.value) < scroll.clientHeight * 0.85
     if (consecutive) {
       // Keep the cascade near the visible lyric rows.
       for (let index = activeIndex + 1; index <= Math.min(lines.length - 1, activeIndex + 10); index++) {
@@ -266,9 +264,10 @@ export function createLyricSpringController() {
 
   const releaseForUserScroll = () => {
     if (!container || !content || !scrollPath) return
-    content.style.removeProperty('transform')
+    // Let the engine quantize the in-flight offset once and use its readback for the trailing rows.
     container.scrollTop = drawnTop
     const rounding = container.scrollTop - drawnTop
+    content.style.removeProperty('transform')
     const now = performance.now()
     scrollPath = null
     for (const row of rows.values()) {

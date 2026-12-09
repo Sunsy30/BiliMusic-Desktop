@@ -17,9 +17,9 @@
   <meta name="twitter:image" content="https://bilimusic.cn/assets/bilibili-feedback.jpg">
   <title>BiliMusic · 收藏好声音，随时接着听</title>
   <link rel="icon" href="/assets/app-icon.png">
-  <link rel="stylesheet" href="/style.css?v=plugin-ecosystem-1">
+  <link rel="stylesheet" href="/style.css?v=contributors-3">
   <link rel="stylesheet" href="/downloads.css?v=0.4.4">
-  <script type="module" src="/app.js?v=universal-car-1"></script>
+  <script type="module" src="/app.js?v=contributors-2"></script>
 </head>
 <body>
   <header class="site-header">
@@ -169,7 +169,21 @@
         <div id="past-release-changes"></div>
       </details>
     </section>
-    <section class="open-source wrap"><span class="open-symbol" aria-hidden="true">{ }</span><div><p class="eyebrow">BUILT IN THE OPEN</p><h2>开源，让每一个想法都有回响。</h2><p>独立开源，持续演进。无论是提交代码、反馈建议，还是写下你的第一个插件，欢迎在 GitHub 与我们同行。</p></div><a class="button" href="https://github.com/licpp/BiliMusic-Desktop" target="_blank" rel="noopener noreferrer">前往 GitHub <span aria-hidden="true">↗</span></a></section>
+    <section class="open-source wrap" id="open-source">
+      <div class="open-source-head">
+        <span class="open-symbol" aria-hidden="true">{ }</span>
+        <div>
+          <p class="eyebrow">BUILT IN THE OPEN</p>
+          <h2>开源，让每一个想法都有回响。</h2>
+          <p>独立开源，持续演进。无论是提交代码、反馈建议，还是写下你的第一个插件，欢迎在 GitHub 与我们同行。</p>
+        </div>
+        <a class="button" href="https://github.com/licpp/BiliMusic-Desktop" target="_blank" rel="noopener noreferrer">前往 GitHub <span aria-hidden="true">↗</span></a>
+      </div>
+      <div class="open-source-contributors" id="contributors-section" hidden>
+        <p class="contributors-title">感谢每一位贡献者</p>
+        <ul class="contributors-list" id="contributors-list" aria-label="GitHub 贡献者列表"></ul>
+      </div>
+    </section>
   </main>
   <footer class="wrap"><div class="footer-top"><a href="#" class="brand"><img src="/assets/app-icon.png" alt="" width="28" height="28">BiliMusic</a><div><button type="button" class="text-button" data-policy>使用声明与隐私</button><a href="https://github.com/licpp/BiliMusic-Desktop" target="_blank" rel="noopener noreferrer">GitHub ↗</a></div></div><p>BiliMusic 为独立开源项目，非哔哩哔哩官方产品。仅用于学习和测试，请于下载后24小时内删除。不提供任何破解内容，不内置、托管或销售媒体资源。第三方内容的权利归相应权利人所有；接口可访问不代表获得内容授权。请遵守适用法律、平台规则与授权范围，支持原创与正版。</p><div class="footer-bottom"><span>© 2026 BiliMusic Contributors · MIT License</span><span>留一点时间，听喜欢的音乐。</span></div></footer>
   <dialog id="policy-dialog" aria-labelledby="policy-title"><div class="dialog-heading"><div><p class="eyebrow">PLEASE READ BEFORE USE</p><h2 id="policy-title">使用声明与隐私说明</h2></div><button type="button" class="close-dialog" aria-label="关闭">×</button></div><div id="policy-content" class="policy-content" role="region" aria-label="使用声明正文" tabindex="0"><p>正在加载说明…</p></div><div id="download-consent" hidden><p id="download-availability" role="status"></p><label class="checkbox-label"><input id="download-accepted" type="checkbox"><span>我已阅读并理解以上说明，将在法律、平台规则及授权允许的范围内使用。</span></label><button type="button" id="confirm-download" class="button primary" disabled>同意并下载</button></div><button type="button" id="policy-close" class="button">我知道了</button></dialog>

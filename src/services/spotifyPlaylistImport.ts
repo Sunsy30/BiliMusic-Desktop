@@ -33,7 +33,7 @@ function song(titleValue: unknown, artists: string[], albumValue: unknown, uriVa
     artists: artists
       .map(cleanText)
       .filter(Boolean)
-      .slice(0, 50)
+      .slice(0, 200)
       .map(artist => limitCharacters(artist, 250)),
     ...(album ? {album: limitCharacters(album, 500)} : {}),
     ...(durationSeconds ? {durationSeconds} : {})

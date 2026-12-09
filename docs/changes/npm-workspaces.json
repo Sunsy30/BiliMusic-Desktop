@@ -1,0 +1,7 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "宿主仓库改用 npm workspaces 管理 packages 下的插件 SDK 与插件工具。",
+  "detail": "根 package.json 声明 packages/* 为 npm workspaces，根 package-lock.json 记录工作区链接与内部依赖，npm ci 后 @bilimusic/plugin-sdk 与 @bilimusic/plugin-tools 直接取自仓库目录而不是 npm 源。新增 tests/workspace.test.mjs 校验锁文件里的链接与运行时解析，工作区包版本与内部依赖不一致时会失败。依赖管理仍是 npm 与根锁文件，不引入 pnpm 或新的测试框架。",
+  "pr": 111
+}

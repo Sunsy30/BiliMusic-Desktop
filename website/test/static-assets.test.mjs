@@ -112,9 +112,9 @@ test('home and market serve the new plugin sections with versioned assets', asyn
     assert.deepEqual(commands, ['npm install @bilimusic/plugin-sdk @bilimusic/plugin-tools', 'npx bilimusic-plugin init my-plugin --id author.my-plugin --min-app-version 0.5.0', 'npx bilimusic-plugin dev my-plugin', 'npx bilimusic-plugin publish my-plugin --release-url &lt;GitHub Release .bmplugin URL&gt;'])
 
     for (const [page, asset, content] of [
-      [home, 'style.css?v=plugin-ecosystem-1', /\.plugin-capabilities/],
-      [home, 'app.js?v=universal-car-1', /copy-command\.js\?v=1/],
-      [market, 'style.css?v=plugin-ecosystem-1', /\.command-copy/],
+      [home, 'style.css?v=contributors-3', /\.plugin-capabilities/],
+      [home, 'app.js?v=contributors-2', /copy-command\.js\?v=1/],
+      [market, 'style.css?v=contributors-3', /\.command-copy/],
       [market, 'plugins.css?v=7', /\.plugin-ownership-badge/],
       [market, 'plugins.js?v=10', /plugin-community-note/]
     ]) {

@@ -37,3 +37,15 @@ import {buildPluginArchive, readPluginArchive, validateManifestObject} from '@bi
 ```
 
 该入口附带 TypeScript 类型声明、声明映射和 source map；实现由 `tsc` 从 `core/*.ts` 构建到 `dist/`。
+
+市场图片用 `validateMarketplaceAssets(projectDirectory, id)` 发现并校验 `marketplace/icon.*` 与最多 8 张 `marketplace/screenshots/*`（单图 ≤3 MiB），返回可直接加入 registry 提交的二进制文件。把结果传给 `publishArtifact` 的 `options.marketplace` 后，图片与写有 `icon`/`screenshots` 的 `plugin.json` 一起提交；dry-run 只打印图片大小预览。
+
+权限契约由 `core/permissions.ts` 只读转发 SDK 的 `permissions.mjs`：`PERMISSIONS`、`INTRODUCED_IN`、`platformRules` 及 `PermissionName` 等类型从 core 导出，不生成第二份定义。
+
+契约与平台常量同样从 core 只读转发，供 Vite 适配器和作者 lint 读取：
+
+```js
+import {HOST_CONTRACTS, METHODS, PACKAGE_FORMAT, PLUGIN_PLATFORMS, PLUGIN_VIEW_TARGETS} from '@bilimusic/plugin-tools/core'
+```
+
+`HOST_CONTRACTS` 登记宿主消费的标准 provider 契约及其版本（例如 `catalog.video-search` → `1`）；`ContractName` 类型表示开放的跨插件契约命名空间。值与 SDK 是同一份冻结对象，不复制定义。

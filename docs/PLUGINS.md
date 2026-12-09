@@ -83,6 +83,14 @@ npm run plugins:revoke -- --id <插件ID> --version <已发布版本>
 
 撤回记录随目录累积，后续从收录仓完整构建时也要保留上一版签名目录的撤回记录。修复后使用新版本重新投稿。回环测试覆盖撤回、镜像同步和验签。
 
+### 发布 SDK 与工具包
+
+`@bilimusic/plugin-sdk` 与 `@bilimusic/plugin-tools` 按包发布，入口是 `.github/workflows/release-npm.yml`，仅能从 `main` 手动触发（`workflow_dispatch`）。输入 `package` 选择包，`dist_tag` 选择 `next` 或 `latest`，`dry_run` 默认开启。工作流在受保护的 `npm-release` 环境运行，通过 OIDC Trusted Publishing 发布并附带 provenance（Node 22，发布前升级到 npm 11.5.1 及以上），仓库不保存 npm 令牌。npm 上的包需把同一工作流文件名 `release-npm.yml` 登记为 Trusted Publisher；首次绑定或更换维护者时，可先用维护者账号在本地发布一次，之后走工作流。
+
+工作流先执行 `npm ci` 与 `npm run build:plugin-sdk`，并核对提交的运行时产物（`git diff --exit-code -- packages/plugin-sdk/*.mjs`），再运行 JavaScript 测试、前端构建和 `plugin_runtime` Rust 测试。SDK 的 `prepack` 在打包前重新生成声明文件。发布前用 `npm pack --silent --workspace <包> --dry-run --json` 生成文件清单，交给 `scripts/plugins/check-npm-pack.mjs` 校验白名单：测试、脚本和构建源码不得进入 tarball，TypeScript 生成的 `dist/*.map` 保留。`tests/workspace.test.mjs` 同时检查工作区内互相引用的版本与清单一致。发布前还会拒绝已存在的版本，以及把带预发布后缀的版本发到 `latest`。
+
+正式发布会在步骤摘要中写入包名、版本、dist-tag、提交和是否 dry-run。发布后用 `npm view @bilimusic/plugin-sdk versions --json` 或 `npm view @bilimusic/plugin-tools dist-tags` 核对。版本有问题时先 `npm deprecate` 标记，修复后以补丁版本重新发布。`bilimusic-platform` 等下游仓库在发布后把依赖更新为新的固定版本，并重跑其测试。
+
 ## 下载量和评分
 
 官网和应用内展示同一套统计。插件包通过校验并成功安装或更新后，客户端上报匿名凭证。官网暂时不可达时保存在本机，连接恢复后补报。服务端对重试凭证去重，下载量反映成功装入的包次数。

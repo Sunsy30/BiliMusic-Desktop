@@ -13,6 +13,7 @@ const stubComponents = [
   'PlaybackCacheSettings',
   'ResumeSettings',
   'LoudnessSettings',
+  'AudioFocusSettings',
   'SyncSettings',
   'AndroidDownloadDestinationField',
   'SettingsDisclosure',

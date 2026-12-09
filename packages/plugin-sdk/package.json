@@ -1,6 +1,6 @@
 {
   "name": "@bilimusic/plugin-sdk",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "BiliMusic cross-platform extension SDK",
   "license": "MIT",
@@ -39,8 +39,14 @@
     "theme.d.mts",
     "webview.mjs",
     "webview.d.mts",
-    "README.md"
+    "dist",
+    "README.md",
+    "LICENSE"
   ],
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.runtime.json && tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/licpp/BiliMusic-Desktop.git",

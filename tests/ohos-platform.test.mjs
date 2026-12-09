@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {build} from 'esbuild'
 import {createRequire} from 'node:module'
 import {webcrypto} from 'node:crypto'
+import {readFileSync} from 'node:fs'
 import {mockIPC, clearMocks} from '@tauri-apps/api/mocks'
 
 const require = createRequire(import.meta.url)
@@ -11,6 +12,47 @@ function evaluate(output) {
   new Function('require', 'module', 'exports', output.outputFiles[0].text)(require, module, module.exports)
   return module.exports
 }
+
+test('HarmonyOS system Back dismisses the top web surface and backgrounds the ability at the root', async () => {
+  const ability = readFileSync(new URL('../platforms/ohos/EntryAbility.ets', import.meta.url), 'utf8')
+  const configuration = ability.match(/WebHost\.configureBackNavigation\(\s*"([^"\n]+)",\s*\(\) => \{([^}]+\(\) => \{\}\);)\s*\}\s*\)/)
+  assert.ok(configuration, 'EntryAbility must configure the WebHost back script and fallback')
+  assert.match(ability, /async onDestroy\(\): Promise<void> \{\s*WebHost\.configureBackNavigation\(""\)/)
+
+  const runBack = new Function('window', `return (${configuration[1]})`)
+  const unhandled = new Function(configuration[2])
+  const {installOverlayBack, registerOverlay} = evaluate(await build({entryPoints: ['src/shared/overlayStack.ts'], bundle: true, write: false, format: 'cjs', platform: 'node'}))
+  const originalWindow = globalThis.window
+  const appWindow = new EventTarget()
+  const calls = []
+  const context = {moveAbilityToBackground: async () => calls.push('background')}
+  // WebHost treats only the serialized result "true" as handled.
+  const systemBack = () => {
+    const handled = String(runBack(appWindow)) === 'true'
+    if (!handled) unhandled.call({context})
+    return handled
+  }
+  globalThis.window = appWindow
+  try {
+    installOverlayBack()
+    const closePage = registerOverlay({}, () => {
+      calls.push('page')
+      closePage()
+    })
+    const closeDialog = registerOverlay({}, () => {
+      calls.push('dialog')
+      closeDialog()
+    })
+    assert.equal(systemBack(), true)
+    assert.deepEqual(calls, ['dialog'])
+    assert.equal(systemBack(), true)
+    assert.deepEqual(calls, ['dialog', 'page'])
+    assert.equal(systemBack(), false)
+    assert.deepEqual(calls, ['dialog', 'page', 'background'])
+  } finally {
+    globalThis.window = originalWindow
+  }
+})
 
 test('OHOS build marker takes precedence over Android UA; ordinary four-platform builds keep their detection', async () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
@@ -62,6 +104,8 @@ test('OHOS reuses native audio transport with real Tauri Channel delivery and pl
     assert.ok(audio.ohosPlaybackClock() >= 10)
     await audio.playOHOSAudio({id: 'song', title: '歌曲', artist: '歌手', album: '专辑', durationSeconds: 120}, 'http://127.0.0.1:1234/media', 4, 0.7, true, 'collection', 1.5)
     assert.deepEqual(calls.at(-1).args, {
+      mixWithOthersEnabled: false,
+      mixWithOthersRevision: 0,
       loudnessEnabled: false,
       loudnessRevision: 0,
       loudnessGainDb: 0,
@@ -79,6 +123,8 @@ test('OHOS reuses native audio transport with real Tauri Channel delivery and pl
       collectionRef: 'collection',
       rate: 1.5
     })
+    await audio.controlOHOSAudio('mix-with-others', 1, 42)
+    assert.deepEqual(calls.at(-1).args, {action: 'mix-with-others', value: 1, settingsRevision: 42})
     await audio.controlOHOSAudio('pause')
     assert.equal(calls.at(-1).args.action, 'pause')
   } finally {

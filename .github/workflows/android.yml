@@ -73,7 +73,7 @@ jobs:
         # AGP 9 (the template of the Tauri 2.12 CLI) only registers unit tests
         # for the debug build type, so ask for every variant instead of the
         # former `testReleaseUnitTest`, which no longer exists.
-        run: ./gradlew :tauri-plugin-android-player:test --no-daemon
+        run: ./gradlew :app:testUniversalDebugUnitTest :tauri-plugin-android-player:test --no-daemon
       - run: node scripts/android-verify-acl.mjs
       - name: Verify APK package
         run: |

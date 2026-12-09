@@ -80,6 +80,40 @@ async function loadDownloadStats() {
   }
 }
 loadDownloadStats()
+async function loadContributors() {
+  try {
+    const response = await fetch('/api/v1/contributors', {signal: AbortSignal.timeout(10000)})
+    if (!response.ok) return
+    const {contributors} = await response.json()
+    if (!contributors.length) return
+    const items = contributors.map(({login, url, avatar, contributions}) => {
+      const item = element('li')
+      const chip = element('a', null, 'contributor-chip')
+      chip.href = url
+      chip.target = '_blank'
+      chip.rel = 'noopener noreferrer'
+      chip.title = `${login} · ${contributions} 次提交`
+
+      const badge = element('span', login.slice(0, 2).toUpperCase(), 'contributor-avatar')
+      badge.setAttribute('aria-hidden', 'true')
+      const image = element('img')
+      image.alt = ''
+      image.loading = 'lazy'
+      image.decoding = 'async'
+      image.addEventListener('error', () => image.remove(), {once: true})
+      image.src = avatar
+      badge.append(image)
+      chip.append(badge, element('span', login))
+      item.append(chip)
+      return item
+    })
+    $('#contributors-list').replaceChildren(...items)
+    $('#contributors-section').hidden = false
+  } catch {
+    // Keep the open-source introduction visible if the contributor list is unavailable.
+  }
+}
+loadContributors()
 function renderReleaseHistory(manifest) {
   const entries = Array.isArray(manifest.history) ? manifest.history : []
   const currentIndex = entries.findIndex(entry => entry.version === manifest.version)

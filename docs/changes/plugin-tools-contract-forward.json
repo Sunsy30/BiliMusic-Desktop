@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "plugin-tools core 只读转发 SDK 生成的权限契约。",
+  "detail": "core/permissions.ts 从 SDK 的 permissions.mjs 转发 PERMISSIONS、INTRODUCED_IN、platformRules、NAME_MAX_BYTES 与 SCOPE_MAX_BYTES，并导出 PermissionName 等类型；值与 SDK 为同一份冻结对象，不复制定义，也不加载 esbuild。"
+}

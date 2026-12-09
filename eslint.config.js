@@ -27,6 +27,12 @@ export default tseslint.config(
       '**/artifacts/**',
       '**/dist/**',
       '**/dist-large-screen/**',
+      // The SDK runtime files are tsc output committed for the Rust worker.
+      'packages/plugin-sdk/sdk.mjs',
+      'packages/plugin-sdk/contract.mjs',
+      'packages/plugin-sdk/theme.mjs',
+      'packages/plugin-sdk/view.mjs',
+      'packages/plugin-sdk/webview.mjs',
       '**/node_modules/**',
       'native/**',
       'platforms/**',
@@ -112,7 +118,7 @@ export default tseslint.config(
   {
     // Tests, scripts, the website build and the shared sync package all run
     // under Node; the browser globals cover service workers in `public/`.
-    files: ['**/*.{js,mjs,cjs,ts}'],
+    files: ['**/*.{js,mjs,cjs,ts,mts}'],
     ignores: ['src/**'],
     languageOptions: {
       globals: {...globals.browser, ...globals.node, ...globals.es2024}
@@ -183,7 +189,7 @@ export default tseslint.config(
     // `promise/always-return` fires on side-effect `.then()` chains whose
     // value is unused; `@typescript-eslint/no-floating-promises` already
     // covers the actual risk of dropping a promise.
-    files: ['**/*.{js,mjs,cjs,ts,tsx}'],
+    files: ['**/*.{js,mjs,cjs,ts,mts,tsx}'],
     plugins: {promise, security, sonarjs},
     rules: {
       'promise/always-return': 'warn',
@@ -217,5 +223,12 @@ export default tseslint.config(
     rules: {
       'react-refresh/only-export-components': ['warn', {allowConstantExport: true, allowCompoundComponents: true}]
     }
+  },
+  {
+    // The SDK publishes semantic aliases (Handle, Revision, TrackRef, ...)
+    // as part of its documented contract even though each resolves to string.
+    // Replacing them with string would flatten the public declarations.
+    files: ['packages/plugin-sdk/src/**/*.{ts,mts}'],
+    rules: {'sonarjs/redundant-type-aliases': 'off'}
   }
 )

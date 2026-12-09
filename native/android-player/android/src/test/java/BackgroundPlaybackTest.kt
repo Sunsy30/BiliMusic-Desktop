@@ -3,6 +3,7 @@ package app.bilimusic.player
 import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -44,15 +45,31 @@ import org.robolectric.annotation.Implements
 import org.robolectric.annotation.RealObject
 import org.robolectric.shadow.api.Shadow
 import org.robolectric.shadows.ShadowMediaSession
+import org.robolectric.shadows.ShadowService
 import org.robolectric.shadows.ShadowSettings
 import org.robolectric.shadows.ShadowWindowManagerImpl
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import androidx.media3.session.MediaSession as Media3Session
 
+@Implements(Service::class)
+class DetachedForegroundServiceShadow : ShadowService() {
+    @Implementation
+    override fun stopForeground(flags: Int) {
+        // Android cannot remove a notification through Service once DETACH drops the association.
+        if (flags == Service.STOP_FOREGROUND_REMOVE && !isLastForegroundNotificationAttached) return
+        super.stopForeground(flags)
+    }
+}
+
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28, 35], manifest = Config.NONE, shadows = [RecordingMediaSessionShadow::class])
+@Config(sdk = [28, 35], manifest = Config.NONE, shadows = [RecordingMediaSessionShadow::class, DetachedForegroundServiceShadow::class])
 class BackgroundPlaybackTest {
+    companion object {
+        private val mixRevision = AtomicLong()
+    }
+
     private lateinit var service: PlaybackService
     private lateinit var profile: File
     private val requests = mutableListOf<Pair<Long, JSONObject>>()
@@ -150,7 +167,8 @@ class BackgroundPlaybackTest {
     }
 
     @After fun cleanup() {
-        service.onDestroy()
+        PlaybackService.instance?.onDestroy()
+        PlaybackService.configureMixWithOthersPreference(false, mixRevision.incrementAndGet())
         profile.delete()
         PlaybackService.audioEngineFactory = null
         PlaybackService.listener = null
@@ -159,6 +177,69 @@ class BackgroundPlaybackTest {
         PlaybackService.controllerListener = null
         PlaybackService.queueData = null
         PlaybackService.profilePath = null
+    }
+
+    @Test fun stoppingPausedPlaybackRemovesTheDetachedNotificationWithoutRepublishingIt() {
+        load()
+        service.control("pause")
+        val manager = service.getSystemService(NotificationManager::class.java)
+        assertFalse(shadowOf(service).isLastForegroundNotificationAttached)
+        assertEquals(1001, manager.activeNotifications.single().id)
+
+        service.control("stop")
+        idle()
+        assertTrue("A queued playback update must not leave a notification after stop", manager.activeNotifications.isEmpty())
+        service.onDestroy()
+        idle()
+
+        assertTrue("Stopping playback must clear the detached notification", manager.activeNotifications.isEmpty())
+    }
+
+    @Test fun removingActivityTaskWhilePausedStopsTheServiceAndClearsTheDetachedNotification() {
+        load()
+        service.control("seek", 25.0)
+        idle()
+        service.control("pause")
+        idle()
+        val manager = service.getSystemService(NotificationManager::class.java)
+        assertEquals(1001, manager.activeNotifications.single().id)
+
+        service.onTaskRemoved(null)
+        val stopped = shadowOf(service).isStoppedBySelf
+        if (stopped) service.onDestroy()
+        idle()
+
+        assertTrue("Removing a paused task must stop the started service", stopped)
+        assertTrue(manager.activeNotifications.isEmpty())
+        assertNull(PlaybackService.instance)
+    }
+
+    @Test fun rejectedMediaButtonStartClearsItsTemporaryForegroundNotification() {
+        val start = mediaKeyIntent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_PLAY))
+        val manager = service.getSystemService(NotificationManager::class.java)
+        assertTrue(manager.activeNotifications.isEmpty())
+
+        assertEquals(Service.START_NOT_STICKY, service.onStartCommand(start, 0, 2))
+        idle()
+
+        val shadow = shadowOf(service)
+        assertEquals(1001, shadow.lastForegroundNotificationId)
+        assertEquals(2, shadow.stopSelfResultId)
+        val titles = manager.activeNotifications.map { it.notification.extras.getCharSequence(Notification.EXTRA_TITLE) }
+        assertTrue("Rejected media-button start left: $titles", titles.isEmpty())
+    }
+
+    @Test fun idleServicePublishesNoNotificationAndStopsForAnUnrecognizedStart() {
+        val manager = service.getSystemService(NotificationManager::class.java)
+        service.notifyLyricsChanged()
+        idle()
+        assertTrue(manager.activeNotifications.isEmpty())
+
+        for ((index, intent) in listOf(null, Intent(), Intent("unrecognized")).withIndex()) {
+            val startId = index + 1
+            assertEquals(Service.START_NOT_STICKY, service.onStartCommand(intent, 0, startId))
+            assertEquals(startId, shadowOf(service).stopSelfResultId)
+        }
     }
 
     @Test fun webViewResumeReportsDestroyedPlaybackService() {
@@ -267,6 +348,77 @@ class BackgroundPlaybackTest {
         assertEquals(1f, player().volume, .000001f)
     }
 
+    @Test fun liveMixingReleasesFocusAndIgnoresQueuedLossUntilDisabled() {
+        load()
+        val audio = shadowOf(service.getSystemService(AudioManager::class.java))
+        val focus = audio.lastAudioFocusRequest
+        focus.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        val revision = mixRevision.incrementAndGet()
+        PlaybackService.configureMixWithOthersPreference(true, revision)
+        assertSame(focus.audioFocusRequest, audio.lastAbandonedAudioFocusRequest)
+        for (loss in listOf(
+            AudioManager.AUDIOFOCUS_LOSS,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK,
+        )) {
+            focus.listener.onAudioFocusChange(loss)
+        }
+        assertTrue(player().isPlaying)
+        assertEquals(1f, player().volume, .000001f)
+        PlaybackService.configureMixWithOthersPreference(false, revision - 1)
+        assertSame(focus, audio.lastAudioFocusRequest)
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        PlaybackService.configureMixWithOthersPreference(false, mixRevision.incrementAndGet())
+        assertFalse(player().isPlaying)
+    }
+
+    @Test fun mixingWorksBeforeTheServiceStartsAndHeadphoneUnplugStillPauses() {
+        service.onDestroy()
+        PlaybackService.configureMixWithOthersPreference(true, mixRevision.incrementAndGet())
+        service = Robolectric.buildService(PlaybackService::class.java).create().get()
+        val audio = shadowOf(service.getSystemService(AudioManager::class.java))
+        audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
+        load()
+        assertNull(audio.lastAudioFocusRequest)
+        service.sendBroadcast(Intent(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+        idle()
+        assertFalse(player().isPlaying)
+    }
+
+    @Test fun mixingPausesForCallsAndManualPauseRevokesCallResume() {
+        PlaybackService.configureMixWithOthersPreference(true, mixRevision.incrementAndGet())
+        load()
+        val audio = service.getSystemService(AudioManager::class.java)
+
+        fun mode(value: Int) {
+            audio.mode = value
+            if (android.os.Build.VERSION.SDK_INT < 31) {
+                shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(500))
+            } else {
+                // ShadowAudioManager changes the mode without dispatching OnModeChangedListener.
+                PlaybackService::class.java
+                    .getDeclaredMethod("onAudioModeChanged", Int::class.javaPrimitiveType)
+                    .apply {
+                        isAccessible = true
+                    }.invoke(service, value)
+                idle()
+            }
+        }
+        mode(AudioManager.MODE_RINGTONE)
+        assertFalse(player().isPlaying)
+        mode(AudioManager.MODE_IN_COMMUNICATION)
+        assertFalse(player().isPlaying)
+        mode(AudioManager.MODE_NORMAL)
+        assertTrue(player().isPlaying)
+        mode(AudioManager.MODE_IN_CALL)
+        assertFalse(player().isPlaying)
+        service.control("resume")
+        assertFalse(player().isPlaying)
+        service.control("pause")
+        mode(AudioManager.MODE_NORMAL)
+        assertFalse(player().isPlaying)
+    }
+
     @Test fun loudnessSurvivesFocusVolumeAndNativeQueueWithoutDoubleAttenuation() {
         service.onStartCommand(
             Intent(service, PlaybackService::class.java)
@@ -303,6 +455,60 @@ class BackgroundPlaybackTest {
         assertEquals(.6f, player().volume, .000001f)
         service.configureLoudness(true, 2L)
         assertEquals(.6f, player().volume, .000001f)
+    }
+
+    @Test fun quietTrackBoostFollowsFocusSettingsAndSourceChanges() {
+        service.onStartCommand(
+            Intent(service, PlaybackService::class.java)
+                .setAction("load")
+                .putExtra("id", "1")
+                .putExtra("url", url)
+                .putExtra("loudnessGainDb", 5.0)
+                .putExtra("loudnessEnabled", true)
+                .putExtra("loudnessRevision", 2L),
+            0,
+            1,
+        )
+        idle()
+        assertEquals(1f, player().volume, 0f)
+        assertEquals(500, player().boostMillibels)
+
+        val focus = shadowOf(service.getSystemService(AudioManager::class.java)).lastAudioFocusRequest
+        focus.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK)
+        assertEquals(.2f, player().volume, 0f)
+        assertEquals(0, player().boostMillibels)
+        focus.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
+        assertEquals(500, player().boostMillibels)
+
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+        service.configureLoudness(false, 3L)
+        assertEquals(500, player().boostMillibels)
+        looper.idleFor(java.time.Duration.ofMillis(140))
+        assertEquals(267, player().boostMillibels)
+        looper.idleFor(java.time.Duration.ofMillis(160))
+        assertEquals(0, player().boostMillibels)
+        service.configureLoudness(true, 4L)
+        assertEquals(0, player().boostMillibels)
+        looper.idleFor(java.time.Duration.ofMillis(140))
+        assertEquals(233, player().boostMillibels)
+        looper.idleFor(java.time.Duration.ofMillis(160))
+        assertEquals(500, player().boostMillibels)
+
+        val original = player()
+        var switched = false
+        service.switchSource("$url/replacement", "1", gainDb = 4.0) {
+            assertEquals(null, it)
+            switched = true
+        }
+        idle()
+        val candidate = field("sourceCandidate") as TestAudioEngine
+        assertEquals(0f, candidate.volume, 0f)
+        assertEquals(0, candidate.boostMillibels)
+        assertSame(original, player())
+        looper.idleFor(java.time.Duration.ofMillis(100))
+        assertTrue(switched)
+        assertSame(candidate, player())
+        assertEquals(400, player().boostMillibels)
     }
 
     @Test fun completedTracksAdvanceWithoutAnyWebViewListener() {
@@ -826,6 +1032,8 @@ class BackgroundPlaybackTest {
         assertEquals("paused", service.snapshot().getString("status"))
         assertFalse(media.isPlaying)
         assertFalse(shadowOf(service).isForegroundStopped)
+        service.onTaskRemoved(null)
+        assertFalse(shadowOf(service).isStoppedBySelf)
         oldFocus.listener.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN)
         assertEquals("paused", service.snapshot().getString("status"))
         audio.setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_FAILED)
@@ -914,6 +1122,8 @@ class BackgroundPlaybackTest {
         idle()
         service.control("pause")
         idle()
+        service.onTaskRemoved(null)
+        assertTrue(shadowOf(service).isStoppedBySelf)
         service.onDestroy()
         try {
             val app = org.robolectric.RuntimeEnvironment.getApplication()
@@ -934,6 +1144,8 @@ class BackgroundPlaybackTest {
             val checkpoint = checkpointRequests.single()
             assertEquals("2", checkpoint.second.getString("trackId"))
             assertTrue(checkpoint.second.getLong("after") > 0)
+            service.onTaskRemoved(null)
+            assertFalse(shadowOf(service).isStoppedBySelf)
             service.resolved(checkpoint.first, JSONObject().put("kind", "resume-checkpoint").put("position", 70.0))
             idle()
             assertEquals(2, requests.size)
@@ -1489,6 +1701,7 @@ private class TestAudioEngine(
         private set
     override var duration = 120_000L
     override var volume = 1f
+    override var boostMillibels = 0
     override var rate = 1f
         set(value) {
             moveTo(currentPosition)

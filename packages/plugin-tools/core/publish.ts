@@ -3,6 +3,7 @@ import {join} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
 import type {PluginManifest} from '@bilimusic/plugin-sdk'
 import {readPluginArchive} from './archive.js'
+import type {MarketplaceAssets} from './marketplace.js'
 import {validateAuthor, validatePluginEntry} from './catalog.js'
 import {downloadReleaseAsset, validateReleaseUrl} from '../release-asset.mjs'
 import {defaultRegistryRepo, discoverAsset, gh, githubSlug, json, mergeRelease, openSubmission, prBody, readOptional, repoPattern, submissionBaseline} from './submission.js'
@@ -18,6 +19,8 @@ export interface PublishOptions {
   repository?: string
   supportUrl?: string
   authorName?: string
+  /** Validated marketplace images to submit next to plugin.json. */
+  marketplace?: MarketplaceAssets
 }
 
 export type AssetFetcher = (url: URL, init: {redirect: 'manual'; signal: AbortSignal}) => Promise<Response>
@@ -61,6 +64,10 @@ interface PluginDraft extends RegistryPlugin {
 
 type ReadableBaseline = Pick<SubmissionBaseline, 'read'>
 
+function previewFiles(files: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(files).map(([path, value]) => [path, value instanceof Uint8Array ? {bytes: value.length} : value]))
+}
+
 export async function publishArtifact(input: PublishArtifactInput): Promise<PublishResult> {
   const {directory, manifest, bytes, sha256, options = {}, dependencies = {}} = input
   const {repo = defaultRegistryRepo, dryRun = false} = options
@@ -79,7 +86,7 @@ export async function publishArtifact(input: PublishArtifactInput): Promise<Publ
   if (dryRun) {
     const prepared = await prepare(offlineBaseline(options.registryDir))
     const note = options.registryDir ? 'Merged with the local registry checkout.' : 'Offline preview of proposed files. Live publication merges with the current upstream history.'
-    log(json({repo, note, files: prepared.files, pullRequest: {title: prepared.title, body: prepared.body}}))
+    log(json({repo, note, files: previewFiles(prepared.files), pullRequest: {title: prepared.title, body: prepared.body}}))
     return prepared
   }
   const baseline = await submissionBaseline(cli, repo)
@@ -166,6 +173,7 @@ async function prepareSubmission({
   const entry = await buildRegistryEntry({baseline, manifest, author, metadata, history, release, options, sourceRepo})
   const files: Record<string, unknown> = {[entry.pluginPath]: entry.plugin}
   if (!isDeepStrictEqual(entry.previousAuthor, entry.authorEntry)) files[entry.authorPath] = entry.authorEntry
+  for (const asset of options.marketplace ? [options.marketplace.icon, ...options.marketplace.screenshots] : []) files[asset.path] = asset.contents
   return {files, title: `Publish ${manifest.id} ${manifest.version}`, body: prBody(manifest, release, !options.dryRun)}
 }
 
@@ -206,6 +214,7 @@ async function buildRegistryEntry({
       category: existing?.category ?? 'tool',
       keywords: existing?.keywords ?? [],
       ...metadata,
+      ...(options.marketplace ? {icon: options.marketplace.icon.url, screenshots: options.marketplace.screenshots.map(asset => asset.url)} : {}),
       id: manifest.id,
       author,
       ...(repository ? {repository} : {}),

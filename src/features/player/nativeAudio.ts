@@ -1,3 +1,4 @@
+import {useAudioFocusSettings} from '../../services/audioFocus'
 import {useLoudnessSettings} from '../../services/loudness'
 import type {NativeControlAction} from './contracts'
 import {normalizeNativeSnapshot} from './contracts'
@@ -51,11 +52,13 @@ export function createNativeAudio(plugin: string, bind?: (callback: (state: Stat
   }
   async function play(track: Track, url: string, position: number, volume: number, playing = true, collectionRef?: string, rate = 1, seamless = false, upgradeUrl?: string, automaticResume?: AutomaticResumePolicy, loudnessGainDb = 0, diagnosticId?: string, accountSession?: string, playbackSource?: DiagnosticSource) {
     await ready
+    const audioFocus = useAudioFocusSettings.getState()
     await invoke(`plugin:${plugin}|play`, {
       ...mediaMetadata(track),
       ...(accountSession ? {accountSession} : {}),
       ...(diagnosticId ? {diagnosticId} : {}),
       ...(plugin === 'android-player' && playbackSource ? {playbackSource} : {}),
+      ...(plugin === 'android-player' || plugin === 'ohos-player' ? {mixWithOthersEnabled: audioFocus.mixWithOthers, mixWithOthersRevision: audioFocus.revision} : {}),
       loudnessEnabled: useLoudnessSettings.getState().enabled,
       loudnessRevision: useLoudnessSettings.getState().revision,
       loudnessGainDb,

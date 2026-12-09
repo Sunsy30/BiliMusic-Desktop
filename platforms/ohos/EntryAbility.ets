@@ -1,4 +1,4 @@
-import { RustAbility } from '@ohos-rs/ability';
+import { RustAbility, WebHost } from '@ohos-rs/ability';
 import { AbilityConstant, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import native from 'libbilimusic_lib.so';
@@ -13,6 +13,10 @@ export default class EntryAbility extends RustAbility {
   private pages: PluginPages = new PluginPages();
 
   async onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): Promise<void> {
+    WebHost.configureBackNavigation(
+      "!window.dispatchEvent(new Event('bilimusic-back', {cancelable:true}))",
+      () => { void this.context.moveAbilityToBackground().catch(() => {}); }
+    );
     this.player = new PlayerPlugin(this.context);
     native.tauriOhosPluginInitialize(raw => {
       if (!this.pages.dispatch(raw)) this.player?.dispatch(raw);
@@ -29,6 +33,7 @@ export default class EntryAbility extends RustAbility {
   }
 
   async onDestroy(): Promise<void> {
+    WebHost.configureBackNavigation("");
     try { this.pages.close(); await this.player?.destroy(); }
     finally { native.tauriOhosPluginClose(); await super.onDestroy(); }
   }

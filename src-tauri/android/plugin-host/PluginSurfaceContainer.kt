@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.graphics.PixelFormat
 import android.graphics.SurfaceTexture
 import android.os.Build
 import android.os.Bundle
@@ -230,7 +231,10 @@ internal class PluginSurfaceContainer(private val activity: Activity, private va
 
     @TargetApi(30)
     private class SystemSlot(activity: Activity) : Slot {
-        override val view = SurfaceView(activity).apply { setZOrderOnTop(true) }
+        override val view = SurfaceView(activity).apply {
+            setZOrderOnTop(true)
+            holder.setFormat(PixelFormat.TRANSLUCENT)
+        }
 
         override fun watch(ready: () -> Unit, lost: () -> Unit) {
             view.holder.addCallback(object : SurfaceHolder.Callback {
@@ -252,7 +256,7 @@ internal class PluginSurfaceContainer(private val activity: Activity, private va
     }
 
     private class VirtualSlot(activity: Activity) : Slot {
-        private val texture = TextureView(activity)
+        private val texture = TextureView(activity).apply { isOpaque = false }
         override val view = FrameLayout(activity).apply { addView(texture) }
         private var width = 1
         private var height = 1

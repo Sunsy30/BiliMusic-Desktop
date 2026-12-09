@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "仓库新增 npm 发布工作流，可从 main 手动发布插件 SDK 与工具包。",
+  "detail": "工作流在 npm-release 环境通过 OIDC Trusted Publishing 发布并附带 provenance，默认 dry-run。发布前重新构建 SDK、核对提交产物、运行 JS 测试与 plugin_runtime 测试，并用 check-npm-pack.mjs 校验 tarball 白名单；发布前拒绝已存在版本，以及把预发布版本发到 latest。SDK 的 prepack 会在打包前重新生成声明文件，workspace 测试检查内部依赖版本与清单一致。"
+}

@@ -2,6 +2,7 @@ package app.bilimusic.plugins
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Message
 import android.view.ViewGroup
@@ -29,10 +30,13 @@ internal class PluginDocument(
     private val onLost: () -> Unit,
 ) {
     private val closed = AtomicBoolean()
+    private var waitingForVisualState = false
     private var ready = false
+    private val readyFallback = Runnable { finishVisualState() }
     val view = WebView(context)
 
     init {
+        view.setBackgroundColor(Color.TRANSPARENT)
         require(entry.scheme == "https" && entry.host != null && belongsToPage(entry, entry))
         WebView.setWebContentsDebuggingEnabled(false)
         view.settings.apply {
@@ -98,9 +102,15 @@ internal class PluginDocument(
             }
 
             override fun onPageFinished(view: WebView, url: String) {
-                if (!closed.get() && !ready && url == entry.toString()) {
-                    ready = true
-                    onReady()
+                if (closed.get() || ready || waitingForVisualState || url != entry.toString()) return
+                waitingForVisualState = true
+                view.postDelayed(readyFallback, 250L)
+                try {
+                    view.postVisualStateCallback(1L, object : WebView.VisualStateCallback() {
+                        override fun onComplete(requestId: Long) = finishVisualState()
+                    })
+                } catch (_: RuntimeException) {
+                    // Some WebView providers cannot schedule a callback during startup.
                 }
             }
 
@@ -126,6 +136,13 @@ internal class PluginDocument(
         view.addJavascriptInterface(MessageBridge(), "__BiliMusicNativeView")
     }
 
+    private fun finishVisualState() {
+        if (closed.get() || ready) return
+        ready = true
+        view.removeCallbacks(readyFallback)
+        onReady()
+    }
+
     fun load() = view.loadUrl(entry.toString())
 
     fun evaluate(script: String) {
@@ -134,6 +151,7 @@ internal class PluginDocument(
 
     fun close(rendererGone: Boolean = false) {
         if (!closed.compareAndSet(false, true)) return
+        view.removeCallbacks(readyFallback)
         (view.parent as? ViewGroup)?.removeView(view)
         if (!rendererGone) {
             view.removeJavascriptInterface("__BiliMusicNativeView")

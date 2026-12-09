@@ -1,6 +1,6 @@
 import {deepStrictEqual, equal, match, notEqual, rejects, throws} from 'node:assert/strict'
 import {createPublicKey, verify} from 'node:crypto'
-import {cp, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
+import {cp, mkdir, mkdtemp, readFile, rm, stat, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -23,6 +23,9 @@ async function independentProject(t) {
 
 test('initializes, validates, tests and reproducibly bundles an independent author project', async t => {
   const working = await independentProject(t)
+  await stat(join(working, 'vendor/plugin-sdk/sdk.mjs'))
+  await stat(join(working, 'vendor/plugin-sdk/dist/sdk.d.mts'))
+  await stat(join(working, 'vendor/plugin-sdk/permissions.mjs'))
   await runCli(['validate'], working)
   await runCli(['test'], working)
   const first = await buildProject(working)

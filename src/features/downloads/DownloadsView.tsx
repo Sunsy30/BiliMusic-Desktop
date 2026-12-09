@@ -92,15 +92,15 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
     return new Set([...directories.collectionGroups, ...directories.playlistGroups].filter(item => matchesDirectoryName(item, keyword)).flatMap(item => item.records.map(record => record.id)))
   }, [directories.collectionGroups, directories.playlistGroups, keyword])
   const visibleGroups = useMemo(() => groups.filter(item => matchesDownloadDirectory(item, keyword)), [groups, keyword])
-  const rows = useMemo((): DirectoryRow[] => {
-    if (group) {
-      const entries = directoryRows(group, showAll)
-      if (matchesDirectoryName(group, keyword)) return entries
-      return entries.filter(entry => (entry.kind === 'download' ? matchesDownload(entry.record, keyword) : matchesDownloadTrack(entry.track, keyword)))
-    }
+  const directoryEntries = useMemo((): DirectoryRow[] => {
+    if (group) return directoryRows(group, showAll)
     if (mode !== 'all') return []
-    return records.filter(record => matchesDownload(record, keyword) || relatedIds.has(record.id)).map(record => ({kind: 'download', record}))
-  }, [group, showAll, keyword, mode, records, relatedIds])
+    return records.map(record => ({kind: 'download', record}))
+  }, [group, showAll, mode, records])
+  const rows = useMemo(() => {
+    if (group && matchesDirectoryName(group, keyword)) return directoryEntries
+    return directoryEntries.filter(entry => (entry.kind === 'download' ? matchesDownload(entry.record, keyword) || (!group && relatedIds.has(entry.record.id)) : matchesDownloadTrack(entry.track, keyword)))
+  }, [directoryEntries, group, keyword, relatedIds])
   const visibleRecords = useMemo(() => {
     if (atDirectory) return [...new Map(visibleGroups.flatMap(item => item.records.map(record => [record.id, record]))).values()]
     return rows.flatMap(row => (row.kind === 'download' ? [row.record] : []))
@@ -150,7 +150,7 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
   const catalogPlayback = useMemo(() => {
     const library = offline.library ?? directories.local
     const result = new Map<string, Track[]>()
-    for (const row of rows) {
+    for (const row of directoryEntries) {
       if (row.kind !== 'catalog' || !library) continue
       const {track} = row
       const exact = library.byId.get(track.id)
@@ -158,11 +158,11 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
       if (entries?.length) result.set(track.id, entries)
     }
     return result
-  }, [rows, offline.library, directories.local])
+  }, [directoryEntries, offline.library, directories.local])
   const playableTracks = useMemo(
     () => [
       ...new Map(
-        rows
+        directoryEntries
           .flatMap(row => {
             if (row.kind === 'catalog') return catalogPlayback.get(row.track.id) ?? []
             return row.record.status === 'completed' && row.record.track ? [row.record.track] : []
@@ -170,7 +170,7 @@ export function DownloadsView({active = true}: {active?: boolean} = {}) {
           .map(track => [track.id, track])
       ).values()
     ],
-    [rows, catalogPlayback]
+    [directoryEntries, catalogPlayback]
   )
   const playLocal = (track: Track) => usePlayerStore.getState().playFromList(playableTracks, track.id, downloadQueueSource(group))
   const control = async (item: DownloadRecord, operation: 'pause' | 'cancel') => {

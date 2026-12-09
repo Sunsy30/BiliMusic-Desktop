@@ -290,6 +290,7 @@ class PlayerPlugin: Plugin {
     private var interruptionTask: UIBackgroundTaskIdentifier = .invalid
     private var interruptionTimer: DispatchSourceTimer?
     private var interruptedByOtherMedia = false
+    private var duckingRecoveryPending = false
     private let notificationLyrics = NotificationLyrics()
     private weak var webview: WKWebView?
     private var neteaseLogin: NeteaseLoginViewController?
@@ -367,6 +368,11 @@ class PlayerPlugin: Plugin {
             self.nowPlaying()
         })
         notifications.append(center.addObserver(
+            forName: AVAudioSession.silenceSecondaryAudioHintNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] note in self?.secondaryAudioHint(note) })
+        notifications.append(center.addObserver(
             forName: UIApplication.didBecomeActiveNotification,
             object: nil,
             queue: .main
@@ -409,6 +415,7 @@ class PlayerPlugin: Plugin {
             DispatchQueue.main.async {
                 guard let self, self.player === player else { return }
                 if self.desiredPlaying, player.timeControlStatus == .playing {
+                    self.recoverDuckingIfNeeded()
                     self.systemMedia.activateIfEligible()
                 }
                 self.refresh()
@@ -1195,6 +1202,40 @@ class PlayerPlugin: Plugin {
         refreshAudioRoute()
     }
 
+    private func secondaryAudioHint(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt,
+              let hint = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: raw) else { return }
+        let session = AVAudioSession.sharedInstance()
+        if hint == .begin {
+            duckingRecoveryPending = desiredPlaying
+        } else if hint == .end, desiredPlaying, !interruptedByOtherMedia, !session.isOtherAudioPlaying {
+            do {
+                try session.setActive(true)
+                duckingRecoveryPending = false
+                playbackDiagnostic("audio-focus", "succeeded", code: "secondary_audio_end")
+            } catch {
+                duckingRecoveryPending = true
+            }
+        }
+    }
+
+    private func recoverDuckingIfNeeded(enteringForeground: Bool = false) {
+        let session = AVAudioSession.sharedInstance()
+        guard shouldRecoverDucking(
+            prompted: enteringForeground || duckingRecoveryPending,
+            playing: desiredPlaying && player.timeControlStatus == .playing,
+            interrupted: interruptedByOtherMedia,
+            otherAudioPlaying: session.isOtherAudioPlaying,
+            secondaryAudioSilenced: session.secondaryAudioShouldBeSilencedHint
+        ) else { return }
+        do {
+            try activate()
+            duckingRecoveryPending = false
+        } catch {
+            duckingRecoveryPending = true
+        }
+    }
+
     private func refreshAudioRoute() {
         // Headphones and speakers also use generic Bluetooth ports.
         carAudioRoute = AVAudioSession.sharedInstance().currentRoute.outputs.contains { $0.portType == .carAudio }
@@ -1368,6 +1409,7 @@ class PlayerPlugin: Plugin {
         savePosition(force: true)
         accountListening(flush: true)
         if !interrupted {
+            duckingRecoveryPending = false
             cancelInterruptionResume()
         }
         desiredPlaying = false
@@ -1605,6 +1647,7 @@ class PlayerPlugin: Plugin {
     }
 
     private func stop() {
+        duckingRecoveryPending = false
         cancelResumeSeek()
         nativeResolutionPending = false
         pendingUpgrade = nil
@@ -1986,6 +2029,7 @@ class PlayerPlugin: Plugin {
         if expireSleepIfNeeded() {
             return
         }
+        recoverDuckingIfNeeded()
         guard direction < 0 || !tracks.isEmpty else { pause()
             return
         }
@@ -2193,6 +2237,7 @@ class PlayerPlugin: Plugin {
         if expireSleepIfNeeded() {
             return
         }
+        recoverDuckingIfNeeded(enteringForeground: true)
         guard state.id != nil, !sleepExpired, pausedAt == nil,
               desiredPlaying || (wasPlaying && state.status == "error")
         else { refresh()

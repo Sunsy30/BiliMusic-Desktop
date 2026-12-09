@@ -37,6 +37,8 @@ class PlayArgs {
     var loudnessGainDb: Double = 0.0
     var loudnessEnabled: Boolean = false
     var loudnessRevision: Long = 0
+    var mixWithOthersEnabled: Boolean = false
+    var mixWithOthersRevision: Long = 0L
     var volume: Double = 1.0
     var playing: Boolean = true
     var seamless: Boolean = false
@@ -640,7 +642,10 @@ class PlayerPlugin(
             return
         }
         if (args.seamless) {
-            activity.runOnUiThread { PlaybackService.instance?.configureLoudness(args.loudnessEnabled, args.loudnessRevision) }
+            activity.runOnUiThread {
+                PlaybackService.configureMixWithOthersPreference(args.mixWithOthersEnabled, args.mixWithOthersRevision)
+                PlaybackService.instance?.configureLoudness(args.loudnessEnabled, args.loudnessRevision)
+            }
             activity.runOnUiThread {
                 val service = PlaybackService.instance
                 if (service ==
@@ -684,6 +689,8 @@ class PlayerPlugin(
                     args.loudnessGainDb,
                 ).putExtra("loudnessEnabled", args.loudnessEnabled)
                 .putExtra("loudnessRevision", args.loudnessRevision)
+                .putExtra("mixWithOthersEnabled", args.mixWithOthersEnabled)
+                .putExtra("mixWithOthersRevision", args.mixWithOthersRevision)
                 .putExtra(
                     "position",
                     args.position,
@@ -786,7 +793,9 @@ class PlayerPlugin(
                     invoke.reject("请先开始播放")
                     return@runOnUiThread
                 }
-                if (args.action == "loudness") {
+                if (args.action == "mix-with-others") {
+                    PlaybackService.configureMixWithOthersPreference(args.value >= 0.5, args.settingsRevision)
+                } else if (args.action == "loudness") {
                     service?.configureLoudness(args.value > 0, args.settingsRevision)
                 } else if (args.action == "collection") {
                     service?.updateCollection(args.id, args.collectionRef)

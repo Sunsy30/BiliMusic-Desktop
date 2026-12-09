@@ -1,5 +1,6 @@
 use super::error::CommandError;
-use super::playlist_import::{ExternalPlaylist, ExternalSong, MAX_SONGS};
+use super::playlist_import::{ExternalPlaylist, MAX_SONGS};
+use crate::infrastructure::repositories::imported_entries::Song;
 use lofty::{
     config::ParseOptions,
     file::{AudioFile, TaggedFileExt},
@@ -48,7 +49,7 @@ fn filename_metadata(stem: &str) -> (&str, &str) {
         .unwrap_or((stem, ""))
 }
 
-fn metadata(path: &Path) -> Option<ExternalSong> {
+fn metadata(path: &Path) -> Option<Song> {
     let stem = path.file_stem()?.to_string_lossy();
     let (file_title, file_artist) = filename_metadata(&stem);
     let tagged = Probe::open(path)
@@ -97,12 +98,12 @@ fn metadata(path: &Path) -> Option<ExternalSong> {
         album.as_deref().unwrap_or_default().to_lowercase(),
         duration_seconds.round()
     );
-    Some(ExternalSong {
+    Some(Song {
         source_id: format!("local-file:{:x}", md5::compute(identity.as_bytes())),
         title: title.into(),
         artists,
         aliases: Vec::new(),
-        duration_seconds,
+        duration_seconds: Some(duration_seconds),
         album,
         cover_url: None,
     })
@@ -225,7 +226,7 @@ mod tests {
         assert_eq!(playlist.songs[0].title, "标签歌名");
         assert_eq!(playlist.songs[0].artists, ["标签歌手"]);
         assert_eq!(playlist.songs[0].album.as_deref(), Some("标签专辑"));
-        assert_eq!(playlist.songs[0].duration_seconds, 1.0);
+        assert_eq!(playlist.songs[0].duration_seconds, Some(1.0));
         assert_eq!(playlist.songs[1].title, "回退歌名");
         assert_eq!(playlist.songs[1].artists, ["回退歌手"]);
         assert_eq!(filename_metadata("99 Luftballons"), ("99 Luftballons", ""));

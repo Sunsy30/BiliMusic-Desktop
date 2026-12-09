@@ -97,8 +97,10 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
     await client.invalidateQueries({queryKey: accountQueryKey('playlists')})
   }
 
-  const queue = visibleVideos.map(video => applyLinkedTrackOverrides(favoriteVideoTrack(video), matchedCovers.byVideo.get(video.bvid)))
-  const selection = useTrackSelection(queue)
+  const toTrack = (video: (typeof orderedVideos)[number]) => applyLinkedTrackOverrides(favoriteVideoTrack(video), matchedCovers.byVideo.get(video.bvid))
+  const queue = orderedVideos.map(toTrack)
+  const visibleTracks = visibleVideos.map(toTrack)
+  const selection = useTrackSelection(visibleTracks)
   const folderChanged = (updated: import('../../domain/bilibili').LinkedFolder) => {
     client.setQueryData(linkedFolderKey(folderId), updated)
     void client.invalidateQueries({queryKey: accountQueryKey('playlists')})
@@ -120,7 +122,7 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
       <div className="linked-folder-tools playlist-sticky-toolbar">
         <LinkedSelectionActions
           folderId={folderId}
-          total={queue.length}
+          total={visibleTracks.length}
           selection={selection}
           onFolderChanged={folderChanged}
           renderToolbar={actions => (
@@ -134,7 +136,7 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
                   <button
                     type="button"
                     className="collection-flat-button"
-                    disabled={!queue.length || busy}
+                    disabled={!visibleTracks.length || busy}
                     onClick={() => {
                       setAdding(false)
                       selection.enter()
@@ -220,15 +222,15 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
             key={video.bvid}
             folderId={folderId}
             video={video}
-            entry={queue[index]}
+            entry={visibleTracks[index]}
             partOverrides={matchedCovers.byPart}
             queue={queue}
             title={name}
             current={currentBvid === video.bvid}
             expanded={expanded === video.bvid}
             selecting={selection.selecting}
-            checked={selection.ids.has(queue[index].id)}
-            onSelect={() => selection.toggle(queue[index].id)}
+            checked={selection.ids.has(visibleTracks[index].id)}
+            onSelect={() => selection.toggle(visibleTracks[index].id)}
             onOpen={() => setExpanded(value => (value === video.bvid ? undefined : video.bvid))}
             onRemove={() => {
               setError('')

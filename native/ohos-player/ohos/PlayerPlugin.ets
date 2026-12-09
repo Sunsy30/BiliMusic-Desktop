@@ -25,6 +25,7 @@ interface Request { id: number; plugin: string; command: string; payload: string
 interface Args {
   data?: string; diagnosticId?: string; url?: string; upgradeUrl?: string; id?: string; title?: string; artist?: string;
   album?: string; coverUrl?: string; durationSeconds?: number;
+  mixWithOthersEnabled?: boolean; mixWithOthersRevision?: number;
   loudnessGainDb?: number; loudnessEnabled?: boolean; loudnessRevision?: number; settingsRevision?: number;
   position?: number; volume?: number; playing?: boolean; collectionRef?: string;
   rate?: number; seamless?: boolean; action?: string; value?: number | string; accountSession?: string;
@@ -191,6 +192,10 @@ export class PlayerPlugin {
   private interruptionRevision: number = 0;
   private interruptionPause: Promise<void> = Promise.resolve();
   private focusDucked: boolean = false;
+  private mixWithOthers: boolean = false;
+  private mixWithOthersRevision: number = 0;
+  private mixingActive: boolean = false;
+  private mixingTasks: Promise<void> = Promise.resolve();
   private pendingUpgradeUrl: string = '';
   private upgradeAfterPosition: number = 0;
   private upgradeIntent: number = 0;
@@ -439,7 +444,7 @@ export class PlayerPlugin {
         this.respondToWindowControl(request, args);
         return;
       }
-      if (args.action === 'loudness' || args.action === 'pause' || args.action === 'stop' || args.action === 'prepare' ||
+      if (args.action === 'mix-with-others' || args.action === 'loudness' || args.action === 'pause' || args.action === 'stop' || args.action === 'prepare' ||
           args.action === 'seek' && this.finishResumeSeek !== null ||
           this.cancelSourceSwitch !== null && ['seek','rate','volume','collection','loudness'].includes(args.action ?? '')) {
         // A preparation promise must never delay a user's pause/stop intent.
@@ -552,6 +557,7 @@ export class PlayerPlugin {
     this.error = message;
     this.errorCode = code;
     this.status = 'error';
+    void this.syncAudioMixing();
   }
 
   private emit(action?: string): void {
@@ -656,7 +662,13 @@ export class PlayerPlugin {
     } catch (_) {
       // The player reports its actual output route once the stream starts.
     }
-    player.on('audioOutputDeviceChangeWithInfo', event => this.updateOutputRoute(player, event.devices));
+    player.on('audioOutputDeviceChangeWithInfo', event => {
+      if (this.player === player && !this.destroyed &&
+          event.changeReason === audio.AudioStreamDeviceChangeReason.REASON_OLD_DEVICE_UNAVAILABLE) {
+        this.enqueueControl('pause');
+      }
+      this.updateOutputRoute(player, event.devices);
+    });
   }
 
   private updateOutputRoute(player: media.AVPlayer, devices: audio.AudioDeviceDescriptors): void {
@@ -670,6 +682,10 @@ export class PlayerPlugin {
 
   private audioInterrupted(player: media.AVPlayer, event: audio.InterruptEvent): void {
     if (this.player !== player || this.destroyed) return;
+    // AudioKit reports RESUME as SHARE even after a forced interruption.
+    if (this.mixWithOthers && event.forceType === audio.InterruptForceType.INTERRUPT_SHARE &&
+        event.hintType !== audio.InterruptHint.INTERRUPT_HINT_RESUME &&
+        event.hintType !== audio.InterruptHint.INTERRUPT_HINT_UNDUCK) return;
     if (event.hintType === audio.InterruptHint.INTERRUPT_HINT_PAUSE) {
       this.diagnostic('audio-focus', 'succeeded', 'transient_loss');
       this.resumeAfterInterruption = this.resumeAfterInterruption || this.desiredPlaying;
@@ -727,7 +743,38 @@ export class PlayerPlugin {
     return update;
   }
 
+  private configureMixWithOthers(enabled: boolean, revision: number): void {
+    if (!Number.isSafeInteger(revision) || revision <= this.mixWithOthersRevision) return;
+    this.mixWithOthersRevision = revision;
+    this.mixWithOthers = enabled;
+    if (enabled && this.focusDucked) {
+      this.focusDucked = false;
+      this.applyOutput();
+    }
+  }
+
+  private syncAudioMixing(): Promise<void> {
+    this.mixingTasks = this.mixingTasks.then(async () => {
+      const active = !this.destroyed && this.mixWithOthers && this.desiredPlaying && this.player !== null && this.status !== 'error';
+      if (!active && !this.mixingActive) return;
+      try {
+        const manager = audio.getAudioManager().getSessionManager();
+        const sessionActive = this.mixingActive && manager.isAudioSessionActivated();
+        if (active && !sessionActive) {
+          await manager.activateAudioSession({ concurrencyMode: audio.AudioConcurrencyMode.CONCURRENCY_MIX_WITH_OTHERS });
+        } else if (!active && sessionActive) {
+          await manager.deactivateAudioSession();
+        }
+        this.mixingActive = active;
+      } catch (_) {
+        // AudioSessionManager is optional on older systems.
+      }
+    });
+    return this.mixingTasks;
+  }
+
   private async startBackground(): Promise<void> {
+    await this.syncAudioMixing();
     if (this.background) return;
     const ability = this.context.abilityInfo;
     const want: Want = { bundleName: ability.bundleName, abilityName: ability.name };
@@ -738,6 +785,7 @@ export class PlayerPlugin {
   }
 
   private async stopBackground(): Promise<void> {
+    await this.syncAudioMixing();
     if (!this.background) return;
     await backgroundTaskManager.stopBackgroundRunning(this.context);
     this.background = false;
@@ -792,7 +840,12 @@ export class PlayerPlugin {
   private async play(args: Args): Promise<void> {
     if (!args.url || !args.id || !/^http:\/\/127\.0\.0\.1:\d+\//.test(args.url)) throw new Error('Invalid playback source');
     if(args.loudnessEnabled !== undefined) this.outputGain.configure(args.loudnessEnabled,args.loudnessRevision ?? 0);
-    if(args.seamless && this.player && this.id===args.id){await this.switchSource(args);return;}
+    if (args.mixWithOthersEnabled !== undefined) this.configureMixWithOthers(args.mixWithOthersEnabled, args.mixWithOthersRevision ?? 0);
+    if (args.seamless && this.player && this.id === args.id) {
+      void this.syncAudioMixing();
+      await this.switchSource(args);
+      return;
+    }
     this.resumeAfterInterruption = false; this.interruptionRevision += 1; this.focusDucked = false;
     this.cancelSourceSwitch?.();
     const revision = ++this.mediaRevision;
@@ -890,7 +943,7 @@ export class PlayerPlugin {
     });
     if (revision !== this.mediaRevision || this.player !== player) return;
     if (this.desiredPlaying) { await this.startBackground(); if (this.desiredPlaying && revision === this.mediaRevision) await player.play(); else await this.stopBackground(); }
-    else { this.status = 'paused'; this.emit(); }
+    else { this.status = 'paused'; void this.syncAudioMixing(); this.emit(); }
   }
 
   private maybeUpgrade(): void {
@@ -1056,6 +1109,7 @@ export class PlayerPlugin {
         const revision = ++this.mediaRevision;
         this.setTrackMetadata(args.id ?? '', args.title, args.artist, args.album, args.durationSeconds);
         this.status = 'buffering'; void this.setMetadata(revision);
+        void this.syncAudioMixing();
         await previous?.release();
         if (revision !== this.mediaRevision) return;
         break;
@@ -1107,6 +1161,10 @@ export class PlayerPlugin {
             throw new Error(String(error));
           }
         }
+        break;
+      case 'mix-with-others':
+        this.configureMixWithOthers(value >= 0.5, args.settingsRevision ?? 0);
+        await this.syncAudioMixing();
         break;
       case 'loudness': if(this.outputGain.configure(value > 0,args.settingsRevision ?? 0)) this.applyOutput(true); break;
       case 'volume': this.volume = Math.max(0, Math.min(1, value)); this.applyOutput(); break;
@@ -1221,6 +1279,7 @@ export class PlayerPlugin {
     this.accountListening(true); this.destroyed = true; clearInterval(this.timer); clearInterval(this.lyricTimer);
     await this.metadataTasks.catch(() => {});
     await this.sessionActivation;
+    await this.syncAudioMixing();
     await this.player?.release(); await this.stopBackground(); await this.session?.destroy();
   }
 }

@@ -103,6 +103,8 @@ pub enum ProviderError {
     AccountChanged,
     #[error("Bilibili 接口返回错误 {code}: {message}")]
     Api { code: i64, message: String },
+    #[error("B 站视频已失效")]
+    SourceExpired,
     #[error("没有找到可播放的音频流")]
     NoAudio,
     #[error("没有找到兼容的视频流")]
@@ -796,6 +798,8 @@ const DETAIL_TTL: Duration = Duration::from_secs(120);
 const DETAIL_CACHE_LIMIT: usize = 100;
 
 pub struct BilibiliProvider {
+    #[cfg(test)]
+    api_origin: String,
     client: Client,
     cookies: Arc<Jar>,
     requests: Arc<requests::Policy>,
@@ -815,6 +819,8 @@ impl BilibiliProvider {
         let cookies = Arc::new(Jar::default());
         let client = Self::build_client(cookies.clone())?;
         Ok(Self {
+            #[cfg(test)]
+            api_origin: API_ORIGIN.into(),
             client,
             cookies,
             requests: requests::shared(),
@@ -1213,7 +1219,35 @@ impl BilibiliProvider {
     ) -> Result<DetailData, ProviderError> {
         let mut url = self.api_url("/x/web-interface/view");
         url.query_pairs_mut().append_pair("bvid", bvid);
-        self.get_data_with_priority(url, priority).await
+        self.get_data_with_priority(url, priority)
+            .await
+            .map_err(|error| match error {
+                ProviderError::Api {
+                    code: -404 | 62002 | 62004 | 62012,
+                    ..
+                } => ProviderError::SourceExpired,
+                error => error,
+            })
+    }
+
+    async fn video_detail_after_not_found(
+        &self,
+        bvid: &str,
+        priority: RequestPriority,
+    ) -> Result<Option<DetailData>, ProviderError> {
+        match tokio::time::timeout(
+            Duration::from_secs(3),
+            self.video_detail_with_priority(bvid, priority),
+        )
+        .await
+        {
+            Ok(Ok(detail)) => Ok(Some(detail)),
+            Ok(Err(error @ (ProviderError::SourceExpired | ProviderError::AccountChanged))) => {
+                Err(error)
+            }
+            Ok(Err(error)) if error.is_request_restricted() => Err(error),
+            _ => Ok(None),
+        }
     }
 
     async fn charge_info_with_priority(
@@ -1340,7 +1374,9 @@ impl BilibiliProvider {
         epoch: u64,
         priority: RequestPriority,
     ) -> Result<VideoParts, ProviderError> {
-        let detail = self.video_detail_with_priority(bvid, priority).await?;
+        let detail = self.video_detail_with_priority(bvid, priority).await;
+        self.check_request_epoch(epoch)?;
+        let detail = detail?;
         let charge = self.charge_info_with_priority(&detail, priority).await;
         let fallback_cover = normalize_url(&detail.pic);
         let season = detail
@@ -1629,15 +1665,9 @@ impl BilibiliProvider {
                 return Err(restriction.unwrap_or(error));
             }
             Err(error @ ProviderError::Api { code: -404, .. }) => {
-                return match tokio::time::timeout(
-                    Duration::from_secs(3),
-                    self.video_detail_with_priority(bvid, priority),
-                )
-                .await
-                {
-                    Ok(Err(expired @ ProviderError::Api { code: 62002, .. })) => Err(expired),
-                    _ => Err(error),
-                };
+                let detail = self.video_detail_after_not_found(bvid, priority).await;
+                self.check_request_epoch(epoch)?;
+                return Err(detail.err().unwrap_or(error));
             }
             Err(error) => return Err(error),
         };
@@ -1841,7 +1871,11 @@ impl BilibiliProvider {
     }
 
     fn api_url(&self, path: &str) -> Url {
-        Url::parse(&format!("{API_ORIGIN}{path}")).expect("static API URL")
+        #[cfg(test)]
+        let origin = &self.api_origin;
+        #[cfg(not(test))]
+        let origin = API_ORIGIN;
+        Url::parse(&format!("{origin}{path}")).expect("static API URL")
     }
 
     #[cfg(any(not(feature = "external-desktop-plugins"), test))]
@@ -2315,6 +2349,70 @@ fn suggestion_words(value: &serde_json::Value) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn not_found_playback_probes_the_video_before_skipping() {
+        use super::{BilibiliProvider, RequestPriority};
+        use crate::interface::error::CommandError;
+        use axum::{Json, Router, routing::get};
+        use serde_json::json;
+
+        let bvid = "BV1GJ411x7h7";
+        for (detail_code, expected) in [
+            (-404, "source_expired"),
+            (62002, "source_expired"),
+            (62004, "source_expired"),
+            (62012, "source_expired"),
+            (-412, "bili_rate_limited"),
+            (0, "provider_error"),
+        ] {
+            let not_found = || async { Json(json!({"code": -404, "message": "not found"})) };
+            let app = Router::new()
+                .route("/x/player/playurl", get(not_found))
+                .route("/x/player/pagelist", get(not_found))
+                .route(
+                    "/x/web-interface/view",
+                    get(move || async move {
+                        Json(json!({
+                            "code": detail_code,
+                            "data": {
+                                "bvid": bvid, "aid": 7, "title": "Video", "pic": "",
+                                "owner": {"mid": 1, "name": "Owner"},
+                                "pages": [{"cid": 7, "page": 1, "part": "Part", "duration": 42}]
+                            }
+                        }))
+                    }),
+                );
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let mut provider = BilibiliProvider::new().unwrap();
+            provider.api_origin = format!("http://{}", listener.local_addr().unwrap());
+            provider.requests = super::Arc::new(super::requests::Policy::new(None));
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+            let error = provider
+                .fetch_dash(bvid, 99, false, RequestPriority::Foreground)
+                .await
+                .err()
+                .expect("playurl failed");
+            let error = CommandError::audio_source(error);
+            assert_eq!(error.code, expected, "playurl, detail code {detail_code}");
+            if expected == "source_expired" {
+                assert!(!error.retryable);
+                let parts_error = provider.video_parts(bvid).await.unwrap_err();
+                assert_eq!(CommandError::audio_source(parts_error).code, expected);
+            }
+
+            provider.requests = super::Arc::new(super::requests::Policy::new(None));
+            let pages = provider.video_pagelist(bvid).await;
+            if detail_code == 0 {
+                assert_eq!(pages.unwrap()[0].cid, 7);
+            } else {
+                let error = CommandError::audio_source(pages.unwrap_err());
+                assert_eq!(error.code, expected, "pagelist, detail code {detail_code}");
+            }
+            server.abort();
+        }
+    }
+
     #[test]
     fn subscribed_seasons_filter_mixed_pages_without_stopping_pagination() {
         use super::CollectedFoldersData;

@@ -524,7 +524,8 @@ export function LargePlaylist({
   const dates = prefs.data?.dates || {},
     playCounts = prefs.data?.playCounts || {}
   const editable = canEditPlaylistTracks(playlist)
-  const tracks = (linked ? sortTracks(raw, rule, dates, playCounts) : sortPlaylistTracks(raw, rule, dates, playCounts, imported.byTrack, editable)).filter(t => {
+  const sortedTracks = linked ? sortTracks(raw, rule, dates, playCounts) : sortPlaylistTracks(raw, rule, dates, playCounts, imported.byTrack, editable)
+  const tracks = sortedTracks.filter(t => {
     const entry = imported.byTrack.get(t.id)
     return matchesTrackSearch(t, filter) || Boolean(entry && `${entry.song.title} ${entry.song.artists.join(' ')} ${entry.song.album || ''}`.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
   })
@@ -699,7 +700,7 @@ export function LargePlaylist({
           tracks={organizer.order(tracks, track => track.id)}
           listRef={list}
           currentRowId={currentRowId}
-          playbackTracks={tracks}
+          playbackTracks={sortedTracks}
           organizer={organizer}
           source={source}
           importedEntries={imported.entries}
@@ -721,7 +722,7 @@ export function LargePlaylist({
             )
           }}
           pendingVideo={opener.pending}
-          onOpen={linked ? track => void opener.open(linkedItem(track), {row: track, queue: tracks, source, applyOverrides: resolved => applyLinkedTrackOverrides(resolved, byVideo.get(track.source.bvid))}) : undefined}
+          onOpen={linked ? track => void opener.open(linkedItem(track), {row: track, queue: sortedTracks, source, applyOverrides: resolved => applyLinkedTrackOverrides(resolved, byVideo.get(track.source.bvid))}) : undefined}
         />
       )}
       {removing && linked && (

@@ -11,6 +11,7 @@ import {createFeedbackAdmin, initializeFeedbackAdmin} from './feedback-admin.mjs
 import {admitFeedbackFollowUp, admitFeedbackLookup, admitFeedbackResolution, admitFeedbackUpdateLookup, confirmFeedbackResolution, initializeFeedbackTracking, lookupFeedback, lookupFeedbackUpdates, readFeedbackFollowUp, removeExpiredFeedback, saveFeedbackFollowUp} from './feedback-tracking.mjs'
 import {updaterManifest, validateUpdateDownload} from './updater.mjs'
 import {releases, resolveDownload} from './releases.mjs'
+import {createContributorsService, isGitHubLogin} from './contributors.mjs'
 import {apkDownloadPath, apkDownloadPrefix, serveApk} from './apk-downloads.mjs'
 import {initializeDownloadStats, recordDownload, getDownloadStats} from './downloads.mjs'
 import {createPluginWriteLimiter, createPublishedPluginLookup, getPluginStats, initializePluginStats, readPluginStatsRequest, recordPluginDownloads, savePluginRating, validateDownloadReceipts, validateRating} from './plugin-stats.mjs'
@@ -58,7 +59,12 @@ async function housekeeping() {
   await removeExpiredFeedback(pool)
 }
 await housekeeping()
-const cleanup = setInterval(() => housekeeping().catch(() => console.error('Feedback cleanup failed')), 3600000)
+const contributors = createContributorsService()
+contributors.refresh().catch(() => {})
+const cleanup = setInterval(() => {
+  housekeeping().catch(() => console.error('Feedback cleanup failed'))
+  contributors.refresh().catch(() => {})
+}, 3600000)
 cleanup.unref()
 const mime = {
   '.html': 'text/html; charset=utf-8',
@@ -142,6 +148,27 @@ const server = http.createServer(async (req, res) => {
       return json(200, {recorded})
     }
     if (req.method === 'GET' && path === '/api/releases') return json(200, releases)
+    if (req.method === 'GET' && path === '/api/contributors') return json(200, contributors.getList(), 'public, max-age=300')
+    const avatarLogin = /^\/api\/contributors\/([^/]+)\/avatar$/.exec(path)?.[1]
+    if (avatarLogin && (req.method === 'GET' || req.method === 'HEAD')) {
+      let login
+      try {
+        login = decodeURIComponent(avatarLogin)
+      } catch {
+        throw new HttpError(404, '页面不存在。')
+      }
+      const avatar = isGitHubLogin(login) && (await contributors.getAvatar(login))
+      if (!avatar) throw new HttpError(404, '页面不存在。')
+      const headers = {'Content-Type': avatar.contentType, ETag: avatar.etag, 'Cache-Control': 'public, max-age=86400'}
+      if (req.headers['if-none-match']?.split(',').some(tag => tag.trim() === '*' || tag.trim().replace(/^W\//, '') === avatar.etag)) {
+        res.writeHead(304, headers)
+        res.end()
+        return
+      }
+      res.writeHead(200, {...headers, 'Content-Length': avatar.body.length})
+      res.end(req.method === 'HEAD' ? undefined : avatar.body)
+      return
+    }
     if (req.method === 'GET' && path === '/api/download-stats') {
       if (!pool) throw new HttpError(503, '下载统计暂不可用。')
       return json(200, await getDownloadStats(pool, releases.version))

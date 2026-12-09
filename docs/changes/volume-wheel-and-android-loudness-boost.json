@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["mac", "mac-intel", "windows", "windows-arm64", "linux-x64-deb", "linux-x64-appimage", "linux-arm64-deb", "linux-arm64-appimage", "android", "android-large", "android-large-armv7"],
+  "summary": "桌面端支持在播放栏和迷你播放器上滚动调节音量，Android 端响度均衡可提升安静歌曲的音量。",
+  "detail": "在桌面音量控件上每次滚动调整 5%，并阻止页面随之滚动。Android 通过系统音效应用播放器音量上限之外的增益，在音频焦点要求压低音量时停用额外增益。"
+}

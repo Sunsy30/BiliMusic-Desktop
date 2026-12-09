@@ -5,6 +5,7 @@ import {listVisibilityOrigins, entryAllowed, orderedQueueTarget, visibleCheckpoi
 import {ensureVisibility, useContentVisibility} from '../../services/contentVisibility'
 import {ShuffleDeck, type ShuffleState} from '../../domain/shuffle'
 import {indexOfflineTracks, isOfflineVideoRow, isPlaybackOffline, offlineEntries, useOfflinePlayback, waitForOfflineLibrary} from './offlinePlayback'
+import {useAudioFocusSettings} from '../../services/audioFocus'
 import {useLoudnessSettings} from '../../services/loudness'
 import {createOutputGain, outputVolume, safeGainDb} from './outputGain'
 import {withTrackTitle} from '../../domain/sourceTitle'
@@ -121,6 +122,12 @@ function applyDesktopOutput(smooth = false) {
   }
   tick()
 }
+export async function applyAudioFocusSetting() {
+  if (!isAndroid && !isOHOS) return
+  const {mixWithOthers, revision} = useAudioFocusSettings.getState()
+  await controlMobileAudio('mix-with-others', mixWithOthers ? 1 : 0, revision)
+}
+
 export async function applyLoudnessSetting() {
   const setting = useLoudnessSettings.getState()
   if (isMobile) await controlMobileAudio('loudness', setting.enabled ? 1 : 0, setting.revision)

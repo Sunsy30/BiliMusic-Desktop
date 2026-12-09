@@ -1,4 +1,5 @@
 use crate::infrastructure::database::Database;
+use crate::infrastructure::repositories::imported_entries::Song;
 use crate::infrastructure::repositories::library::{LibraryRepository, MetadataPatch, TrackInput};
 use crate::infrastructure::repositories::playlists::{PlaylistRecord, PlaylistRepository};
 use crate::infrastructure::repositories::track_cleanup::collect_unreferenced;
@@ -16,22 +17,10 @@ const MAX_BODY: usize = 8 * 1024 * 1024;
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ExternalSong {
-    pub(super) source_id: String,
-    pub(super) title: String,
-    pub(super) artists: Vec<String>,
-    pub(super) aliases: Vec<String>,
-    pub(super) duration_seconds: f64,
-    pub(super) album: Option<String>,
-    pub(super) cover_url: Option<String>,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
 pub struct ExternalPlaylist {
     pub(super) name: String,
     pub(super) source: String,
-    pub(super) songs: Vec<ExternalSong>,
+    pub(super) songs: Vec<Song>,
     pub(super) reported_count: usize,
     pub(super) unavailable_count: usize,
 }
@@ -288,31 +277,39 @@ fn names(value: &Value, key: &str) -> Vec<String> {
         .map(|s| s.to_owned())
         .collect()
 }
-fn cover(value: &Value) -> Option<String> {
-    let text = value.as_str()?;
-    let url = Url::parse(text).ok()?;
-    matches!(url.scheme(), "http" | "https").then(|| text.to_owned())
+pub(super) fn http_cover(text: &str) -> Option<String> {
+    let text = text.trim();
+    let url = if text.starts_with("//") {
+        format!("https:{text}")
+    } else {
+        text.to_owned()
+    };
+    let parsed = Url::parse(&url).ok()?;
+    matches!(parsed.scheme(), "http" | "https").then_some(url)
 }
-fn netease_song(song: &Value) -> Option<ExternalSong> {
+fn netease_song(song: &Value) -> Option<Song> {
     let title = song["name"].as_str()?.trim();
     if title.is_empty() {
         return None;
     }
-    Some(ExternalSong {
-        source_id: song["id"].to_string(),
-        title: title.to_owned(),
-        artists: names(song, "ar"),
-        aliases: song["alia"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect(),
-        duration_seconds: song["dt"].as_f64().unwrap_or(0.0) / 1000.0,
-        album: song["al"]["name"].as_str().map(str::to_owned),
-        cover_url: cover(&song["al"]["picUrl"]),
-    })
+    Some(
+        Song {
+            source_id: song["id"].to_string(),
+            title: title.to_owned(),
+            artists: names(song, "ar"),
+            aliases: song["alia"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            duration_seconds: song["dt"].as_f64().map(|value| value / 1000.0),
+            album: song["al"]["name"].as_str().map(str::to_owned),
+            cover_url: song["al"]["picUrl"].as_str().and_then(http_cover),
+        }
+        .normalized_for_import(),
+    )
 }
 
 fn split_artist(name: &str) -> Vec<String> {
@@ -347,7 +344,7 @@ fn qq_artists(song: &Value) -> Vec<String> {
         .collect()
 }
 
-fn qq_song(song: &Value) -> Option<ExternalSong> {
+fn qq_song(song: &Value) -> Option<Song> {
     let title = song["songname"].as_str()?.trim();
     if title.is_empty() {
         return None;
@@ -356,19 +353,22 @@ fn qq_song(song: &Value) -> Option<ExternalSong> {
         .as_str()
         .map(str::trim)
         .filter(|name| !name.is_empty() && *name != title);
-    Some(ExternalSong {
-        source_id: song["songid"].to_string(),
-        title: title.to_owned(),
-        artists: qq_artists(song),
-        aliases: original.into_iter().map(str::to_owned).collect(),
-        duration_seconds: song["interval"].as_f64().unwrap_or(0.0),
-        album: song["albumname"]
-            .as_str()
-            .map(str::trim)
-            .filter(|name| !name.is_empty())
-            .map(str::to_owned),
-        cover_url: None,
-    })
+    Some(
+        Song {
+            source_id: song["songid"].to_string(),
+            title: title.to_owned(),
+            artists: qq_artists(song),
+            aliases: original.into_iter().map(str::to_owned).collect(),
+            duration_seconds: song["interval"].as_f64(),
+            album: song["albumname"]
+                .as_str()
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned),
+            cover_url: None,
+        }
+        .normalized_for_import(),
+    )
 }
 
 fn qq_page_url(id: &str, begin: usize) -> Url {
@@ -1115,7 +1115,11 @@ mod tests {
         assert!(list.songs.len() > 100);
         assert!(!list.songs[0].source_id.is_empty());
         assert!(!list.songs[0].title.is_empty());
-        assert!(list.songs[0].duration_seconds > 0.0);
+        assert!(
+            list.songs[0]
+                .duration_seconds
+                .is_some_and(|duration| duration > 0.0)
+        );
         assert!(list.songs[0].cover_url.is_some());
         let qq = read_playlist("https://y.qq.com/n/ryqq_v2/playlist/7346601611")
             .await
@@ -1123,6 +1127,53 @@ mod tests {
         assert_eq!(qq.source, "qq");
         assert!(!qq.songs.is_empty());
     }
+    #[test]
+    fn netease_chorus_metadata_is_normalized_and_the_playlist_can_be_seeded() {
+        use crate::infrastructure::repositories::imported_entries::{self, SeedRow};
+        use serde_json::json;
+
+        let credits = (1..62).map(|i| json!({"name": format!(" 歌手 {i} ")}));
+        let artists: Vec<_> = [json!({"name": "  "}), json!({"name": "界".repeat(500)})]
+            .into_iter()
+            .chain(credits)
+            .collect();
+        let chorus = netease_song(&json!({
+            "id": 5268423,
+            "name": " 手牵手 ",
+            "ar": artists,
+            "alia": [" ", " 合唱版 ", "界".repeat(800)],
+            "al": {"name": "界".repeat(800), "picUrl": format!("https://example.test/{}", "a".repeat(4000))}
+        })).unwrap();
+        assert_eq!(chorus.title, "手牵手");
+        assert_eq!(chorus.artists.len(), 62);
+        assert_eq!(chorus.artists[0], "界".repeat(333));
+        assert_eq!(chorus.artists[61], "歌手 61");
+        assert_eq!(chorus.aliases, ["合唱版".to_owned(), "界".repeat(666)]);
+        assert_eq!(chorus.album, Some("界".repeat(666)));
+        assert!(chorus.cover_url.is_none());
+
+        let second = netease_song(&json!({"id": 42, "name": "下一首"})).unwrap();
+        let c = Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&c).unwrap();
+        let rows = [
+            SeedRow {
+                order: 0,
+                song: chorus,
+            },
+            SeedRow {
+                order: 1,
+                song: second,
+            },
+        ];
+        let id = "import:chorus";
+        imported_entries::seed(&c, id, "合唱歌单", "netease", &rows).unwrap();
+        let entries = imported_entries::list(&c, id).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].song.source_id, "5268423");
+        assert_eq!(entries[0].song.artists.len(), 62);
+        assert_eq!(entries[1].song.title, "下一首");
+    }
+
     #[test]
     fn qq_song_keeps_version_title_original_alias_and_splits_artist() {
         let instrumental = qq_song(&serde_json::json!({

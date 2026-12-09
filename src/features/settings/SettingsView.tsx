@@ -6,6 +6,7 @@ import {AutoMatchLinkedSetting} from './AutoMatchLinkedSetting'
 import {PluginSettingsEntry} from './PluginSettings'
 import {ExtensionSettingsEntry} from './ExtensionsSettings'
 import {LoudnessSettings} from './LoudnessSettings'
+import {AudioFocusSettings} from './AudioFocusSettings'
 import {SystemTitleLyricsSettings} from './SystemTitleLyricsSettings'
 import {accountQueryKey} from '../../services/queryKeys'
 import {WindowCloseSettings} from './WindowCloseSettings'
@@ -113,6 +114,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
           <WindowCloseSettings />
           <ResumeSettings />
           <LoudnessSettings />
+          {isMobile && !isIOS && <AudioFocusSettings />}
           {isMobile && !isIOS && <SystemTitleLyricsSettings />}
           {!isIOS && !isOHOS && <FloatingLyricsSettings />}
           {!isMobile && <ShortcutSettings />}

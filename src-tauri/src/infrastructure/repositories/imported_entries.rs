@@ -28,6 +28,54 @@ pub struct Song {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cover_url: Option<String>,
 }
+const MAX_ARTISTS: usize = 200;
+const MAX_ALIASES: usize = 50;
+const MAX_SOURCE_ID_BYTES: usize = 2000;
+const MAX_TITLE_CHARS: usize = 1000;
+const MAX_ARTIST_BYTES: usize = 1000;
+const MAX_TEXT_BYTES: usize = 2000;
+const MAX_COVER_BYTES: usize = 4000;
+const MAX_DURATION_SECONDS: f64 = 604800.0;
+
+impl Song {
+    pub fn normalized_for_import(mut self) -> Self {
+        if self.source_id.len() > MAX_SOURCE_ID_BYTES {
+            // Text import IDs include the title and artist credits. Keep long IDs distinct.
+            self.source_id = format!("import-song:{}", causal::hash(self.source_id.as_bytes()));
+        }
+        self.title = self.title.trim().chars().take(MAX_TITLE_CHARS).collect();
+        self.artists = clean_names(self.artists, MAX_ARTISTS, MAX_ARTIST_BYTES);
+        self.aliases = clean_names(self.aliases, MAX_ALIASES, MAX_TEXT_BYTES);
+        self.album = self
+            .album
+            .and_then(|value| clean_text(&value, MAX_TEXT_BYTES));
+        self.cover_url = self.cover_url.and_then(|value| {
+            let url = value.trim();
+            (!url.is_empty() && url.len() <= MAX_COVER_BYTES).then(|| url.to_owned())
+        });
+        self.duration_seconds = self.duration_seconds.filter(|value| valid_duration(*value));
+        self
+    }
+}
+
+fn clean_text(value: &str, max_bytes: usize) -> Option<String> {
+    let value = value.trim();
+    let value = value[..value.floor_char_boundary(max_bytes)].trim_end();
+    (!value.is_empty()).then(|| value.to_owned())
+}
+
+fn clean_names(names: Vec<String>, limit: usize, max_bytes: usize) -> Vec<String> {
+    names
+        .into_iter()
+        .filter_map(|name| clean_text(&name, max_bytes))
+        .take(limit)
+        .collect()
+}
+
+fn valid_duration(seconds: f64) -> bool {
+    (0.0..=MAX_DURATION_SECONDS).contains(&seconds)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Value {
@@ -90,17 +138,18 @@ fn valid_import_source(source: &str) -> bool {
 }
 fn valid_song(s: &Song) -> bool {
     !s.source_id.is_empty()
-        && s.source_id.len() <= 2000
+        && s.source_id.len() <= MAX_SOURCE_ID_BYTES
         && !s.title.trim().is_empty()
-        && s.title.chars().count() <= 1000
-        && s.artists.len() <= 50
-        && s.artists.iter().all(|s| s.len() <= 1000)
-        && s.aliases.len() <= 50
-        && s.aliases.iter().all(|s| s.len() <= 2000)
-        && s.duration_seconds
-            .is_none_or(|s| s.is_finite() && (0.0..=604800.0).contains(&s))
-        && s.album.as_ref().is_none_or(|s| s.len() <= 2000)
-        && s.cover_url.as_ref().is_none_or(|s| s.len() <= 4000)
+        && s.title.chars().count() <= MAX_TITLE_CHARS
+        && s.artists.len() <= MAX_ARTISTS
+        && s.artists.iter().all(|s| s.len() <= MAX_ARTIST_BYTES)
+        && s.aliases.len() <= MAX_ALIASES
+        && s.aliases.iter().all(|s| s.len() <= MAX_TEXT_BYTES)
+        && s.duration_seconds.is_none_or(valid_duration)
+        && s.album.as_ref().is_none_or(|s| s.len() <= MAX_TEXT_BYTES)
+        && s.cover_url
+            .as_ref()
+            .is_none_or(|s| s.len() <= MAX_COVER_BYTES)
 }
 fn valid_track(t: &TrackInput) -> bool {
     t.bvid.len() == 12
@@ -1001,6 +1050,36 @@ mod tests {
         merge(b, &registers(a, false).unwrap()).unwrap();
         tx.commit().unwrap()
     }
+    #[test]
+    fn imported_metadata_is_bounded_before_it_enters_sync_registers() {
+        let source = db();
+        let replica = db();
+        let mut raw = song("曲");
+        raw.title = "曲".repeat(MAX_TITLE_CHARS + 1);
+        raw.artists = vec![" 歌手 ".into(); MAX_ARTISTS + 1];
+        raw.aliases = vec![" 别名 ".into(); MAX_ALIASES + 1];
+        raw.duration_seconds = Some(-1.0);
+        raw.source_id = format!("text:{}", "曲".repeat(1000));
+        raw.cover_url = Some(" https://example.test/cover ".into());
+        assert!(!valid_song(&raw));
+
+        let song = raw.normalized_for_import();
+        assert_eq!(song.title.chars().count(), MAX_TITLE_CHARS);
+        assert_eq!(song.artists, vec!["歌手"; MAX_ARTISTS]);
+        assert_eq!(song.aliases, vec!["别名"; MAX_ALIASES]);
+        assert_eq!(
+            song.cover_url.as_deref(),
+            Some("https://example.test/cover")
+        );
+        assert!(song.duration_seconds.is_none());
+        let rows = [SeedRow { order: 0, song }];
+        seed(&source, LIST, "文本歌单", "text", &rows).unwrap();
+        replicate(&source, &replica);
+        let saved = &list(&replica, LIST).unwrap()[0].song;
+        assert_eq!(saved.artists, rows[0].song.artists);
+        assert_eq!(saved.source_id, rows[0].song.source_id);
+    }
+
     #[test]
     fn spotify_import_uses_existing_archive_and_sync_registers() {
         let source = db();

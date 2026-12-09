@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "plugin-tools core 新增市场图片发现、校验与提交支持。",
+  "detail": "validateMarketplaceAssets 扫描 marketplace/icon.{png,jpg,jpeg,webp} 与最多 8 张 screenshots，校验文件名、图片格式与 3 MiB 上限，并映射到 plugins/assets/<id>/ 的 registry 路径。publishArtifact 接受 options.marketplace，把图片作为二进制文件与 plugin.json 的 icon/screenshots 一起提交；dry-run 只输出图片大小预览，不写 PR。"
+}

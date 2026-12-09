@@ -67,6 +67,19 @@ xml = xml.replace(/<activity\b[^>]*>/g, activity => {
 })
 await writeFile(manifest, xml)
 await cp(new URL('../src-tauri/android/plugin-host/', import.meta.url), new URL('java/app/bilimusic/plugins/', base), {recursive: true})
+await cp(new URL('../src-tauri/android/plugin-host-tests/', import.meta.url), new URL('app/src/test/java/app/bilimusic/plugins/', generated), {recursive: true})
+const robolectric = 'testImplementation("org.robolectric:robolectric:4.16.1")'
+const appGradleSource = await readFile(appGradle, 'utf8')
+if (!appGradleSource.includes(robolectric)) {
+  await writeFile(
+    appGradle,
+    appGradleSource.replace(
+      'dependencies {',
+      `dependencies {
+    ${robolectric}`
+    ) + '\ntasks.withType<Test>().configureEach {\n    systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2/")\n}\n'
+  )
+}
 await mkdir(new URL('res/xml/', base), {recursive: true})
 await writeFile(
   new URL('res/xml/bilimusic_network_security.xml', base),

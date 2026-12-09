@@ -1,4 +1,4 @@
-import {copyFile, mkdir, readFile} from 'node:fs/promises'
+import {copyFile, cp, mkdir, readFile, stat} from 'node:fs/promises'
 import {fileURLToPath} from 'node:url'
 import {build} from 'esbuild'
 
@@ -16,4 +16,9 @@ const sdk = new URL('../plugin-sdk/', import.meta.url)
 const packed = new URL('./.packed/plugin-sdk/', import.meta.url)
 const {files} = JSON.parse(await readFile(new URL('package.json', sdk), 'utf8'))
 await mkdir(packed, {recursive: true})
-await Promise.all([...files, 'package.json', 'LICENSE'].map(file => copyFile(new URL(file, sdk), new URL(file, packed))))
+await Promise.all([...new Set([...files, 'package.json', 'LICENSE'])].map(async file => {
+  const source = new URL(file, sdk)
+  const destination = new URL(file, packed)
+  if ((await stat(source)).isDirectory()) await cp(source, destination, {recursive: true})
+  else await copyFile(source, destination)
+}))

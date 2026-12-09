@@ -1,6 +1,7 @@
 package app.bilimusic.player
 
 import android.content.Context
+import android.media.audiofx.LoudnessEnhancer
 import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -26,6 +27,7 @@ internal interface AndroidAudioEngine {
     val currentPosition: Long
     val duration: Long
     var volume: Float
+    var boostMillibels: Int
     var rate: Float
 
     fun prepare(url: String)
@@ -76,6 +78,9 @@ internal class ExoAudioEngine(
     override var onStateChanged: (() -> Unit)? = null
     override var onError: ((Int) -> Unit)? = null
     private val dispatchState = Runnable { onStateChanged?.invoke() }
+    private var targetBoostMillibels = 0
+    private var enhancer: LoudnessEnhancer? = null
+    private var enhancerSessionId = C.AUDIO_SESSION_ID_UNSET
 
     init {
         player.addListener(
@@ -84,6 +89,7 @@ internal class ExoAudioEngine(
                     player: Player,
                     events: Player.Events,
                 ) {
+                    if (events.contains(Player.EVENT_AUDIO_SESSION_ID)) syncEnhancer()
                     if (events.containsAny(
                             Player.EVENT_PLAYBACK_STATE_CHANGED,
                             Player.EVENT_IS_PLAYING_CHANGED,
@@ -114,6 +120,14 @@ internal class ExoAudioEngine(
             player.volume = value
         }
 
+    override var boostMillibels: Int
+        get() = targetBoostMillibels
+        set(value) {
+            if (targetBoostMillibels == value) return
+            targetBoostMillibels = value
+            syncEnhancer()
+        }
+
     override var rate: Float
         get() = player.playbackParameters.speed
         set(value) {
@@ -139,7 +153,40 @@ internal class ExoAudioEngine(
         onStateChanged = null
         onError = null
         handler.removeCallbacks(dispatchState)
+        targetBoostMillibels = 0
+        releaseEnhancer()
         player.release()
+    }
+
+    private fun syncEnhancer() {
+        if (targetBoostMillibels <= 0) {
+            enhancer?.let { effect ->
+                runCatching {
+                    effect.enabled = false
+                    effect.setTargetGain(0)
+                }
+            }
+            return
+        }
+        val sessionId = player.audioSessionId
+        if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId == 0) return
+        if (enhancerSessionId != sessionId) {
+            releaseEnhancer()
+            enhancer = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
+            if (enhancer != null) enhancerSessionId = sessionId
+        }
+        enhancer?.let { effect ->
+            runCatching {
+                effect.setTargetGain(targetBoostMillibels)
+                effect.enabled = true
+            }
+        }
+    }
+
+    private fun releaseEnhancer() {
+        runCatching { enhancer?.release() }
+        enhancer = null
+        enhancerSessionId = C.AUDIO_SESSION_ID_UNSET
     }
 
     private fun scheduleState() {

@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "插件 SDK 升至 1.1.0，新增的契约常量随 npm 包发布。",
+  "detail": "HOST_CONTRACTS 与 ContractName 是新增导出，按独立 semver 记为 minor。plugin-tools 对 SDK 的依赖同步到 1.1.0，发布顺序为先 SDK 后 tools；npm 上已有的 1.0.0 不会被覆盖。"
+}

@@ -96,6 +96,46 @@ test('natural handoffs retain fractional positions without scrolling the contain
   assert.equal(position(7), 320)
 })
 
+test('a fractional anchor settles without jumping on a native scroller that truncates scrollTop', t => {
+  const {scroll, content, lines, motion, position, advance} = lyricMotionFixture(t)
+  const initialTop = scroll.scrollTop
+  let nativeTop = initialTop
+  const handoff = []
+  Object.defineProperty(scroll, 'scrollTop', {
+    get: () => nativeTop,
+    set: value => {
+      handoff.push('commit')
+      nativeTop = Math.trunc(value)
+    }
+  })
+  let finalDrawnTop
+  const clearTransform = content.style.removeProperty
+  t.mock.method(content.style, 'removeProperty', function (...args) {
+    handoff.push('clear')
+    finalDrawnTop = initialTop - parseFloat(this.transform.split(',')[1])
+    clearTransform.apply(this, args)
+  })
+
+  motion.animate(scroll, content, 320.68, lines, 7, 6, false, 1200)
+  advance()
+  assert.ok(!Number.isInteger(position(7)), 'intermediate frames retain subpixel motion')
+  assert.equal(scroll.scrollTop, initialTop)
+  for (let i = 0; i < 120; i++) advance()
+  assert.equal(content.style.transform, '')
+  assert.equal(scroll.scrollTop, finalDrawnTop, 'native scroll and the final transform must draw at the same position')
+  assert.equal(scroll.scrollTop, 321)
+  assert.deepEqual(handoff, ['commit', 'clear'])
+
+  scroll.scrollHeight = 720.68
+  motion.animate(scroll, content, 400, lines, 7, 6, true)
+  assert.equal(scroll.scrollTop, 320, 'the snapped position must stay inside the scroll range')
+})
+
+test('the lyric scroll wrapper keeps its transform compositing hint at rest', () => {
+  const css = readFileSync(new URL('../src/styles/components/lyrics.css', import.meta.url), 'utf8')
+  assert.match(css, /\.lyric-scroll-content\s*\{[^}]*will-change:\s*transform\s*;/)
+})
+
 test('reduced motion keeps the viewport spring and drops only the per-line cascade', t => {
   const {scroll, content, lines, motion, position, advance} = lyricMotionFixture(t)
   // Windows "best performance" (VisualFXSetting=2) reports prefers-reduced-motion.
@@ -112,6 +152,26 @@ test('reduced motion keeps the viewport spring and drops only the per-line casca
   for (let i = 0; i < 120; i++) advance()
   assert.equal(scroll.scrollTop, 320)
   assert.equal(content.style.transform, '')
+})
+
+test('HarmonyOS scrolls with the viewport spring only and does not publish row blur', () => {
+  const view = readFileSync(new URL('../src/features/lyrics/LyricsView.tsx', import.meta.url), 'utf8')
+  const gate = view.match(/const instant = ([^\n]+)/)
+  assert.ok(gate)
+  assert.doesNotMatch(gate[1], /isOHOS/)
+  assert.match(view, /\.animate\(scroll, content, target, lineRefs\.current, activeIndex, prevActiveRef\.current, instant, intervalMs, reduced \|\| isOHOS\)/)
+  assert.match(view, /'--lyric-blur': isOHOS \? undefined :/)
+  assert.match(view, /'--lyric-opacity': String\(visual\.opacity\)/)
+})
+
+test('HarmonyOS omits row filters and preserves the lyric body scale transition', () => {
+  const css = readFileSync(new URL('../src/styles/components/lyrics.css', import.meta.url), 'utf8')
+  const rule = css.match(/:root\[data-platform="ohos"\] \.lyrics-scroll p\s*\{([^}]*)\}/)
+  assert.ok(rule, 'HarmonyOS needs a row styling override')
+  assert.match(rule[1], /filter:\s*none\s*;/)
+  assert.match(rule[1], /transition:\s*opacity 240ms var\(--lyric-focus-ease\),\s*color 220ms ease,\s*background-color 180ms ease;/)
+  assert.match(css, /\.lyrics-scroll \.lyric-line-body\s*\{[^}]*transition:\s*transform /)
+  assert.match(css, /\.lyrics-scroll p\.active \.lyric-line-body\s*\{[^}]*transform:\s*scale\(1\.018\)/)
 })
 
 test('reduced motion never turns lyric auto-scroll into a jump', () => {

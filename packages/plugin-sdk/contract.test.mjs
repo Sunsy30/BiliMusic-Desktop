@@ -1,6 +1,6 @@
-import {doesNotThrow, throws} from 'node:assert/strict'
+import {deepEqual, doesNotThrow, ok, throws} from 'node:assert/strict'
 import test from 'node:test'
-import {validateArgs, validateManifest} from './contract.mjs'
+import {HOST_CONTRACTS, validateArgs, validateManifest} from './contract.mjs'
 
 const manifest = overrides => ({
   format: 'bmplugin/1', hostApiVersion: 1, id: 'author.tool', version: '1.0.0',
@@ -11,6 +11,15 @@ const withVersion = value => manifest({version: value})
 const withOrigins = origins => manifest({permissions: [{name: 'workspace.external', scope: {origins}}]})
 const extensionCall = provider => [{provider, contract: 'catalog.search', version: 1, method: 'search', input: null}]
 const label = length => 'a' + 'b'.repeat(length - 1)
+
+test('host contracts pin the standard provider contracts at version 1', () => {
+  deepEqual({...HOST_CONTRACTS}, {
+    'catalog.video-search': 1,
+    'catalog.recording-search': 1,
+    'catalog.lyrics-search': 1
+  })
+  ok(Object.isFrozen(HOST_CONTRACTS))
+})
 
 test('plugin ids accept the same two-label shapes as the previous anchored pattern', () => {
   for (const id of ['a.b', 'author.tool', 'a0.b9', 'a-b.c-1']) {

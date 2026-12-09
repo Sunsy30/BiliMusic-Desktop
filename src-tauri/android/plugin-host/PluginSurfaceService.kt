@@ -5,6 +5,9 @@ import android.app.Dialog
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.PixelFormat
+import android.graphics.drawable.ColorDrawable
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.net.Uri
@@ -246,7 +249,11 @@ class PluginSurfaceService : Service() {
             // Presentation cancels itself when display metrics change on Android 9.
             // A private display window stays attached and preserves the live document.
             val window = Dialog(createDisplayContext(display.display), android.R.style.Theme_Material_NoActionBar)
-            checkNotNull(window.window).setType(WindowManager.LayoutParams.TYPE_PRIVATE_PRESENTATION)
+            checkNotNull(window.window).apply {
+                setType(WindowManager.LayoutParams.TYPE_PRIVATE_PRESENTATION)
+                setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+                setFormat(PixelFormat.TRANSLUCENT)
+            }
             VirtualTarget(display, output, density, window, width, height)
         } catch (error: RuntimeException) {
             display.release()
@@ -264,6 +271,7 @@ class PluginSurfaceService : Service() {
     @TargetApi(30)
     private class SystemTarget(override val context: Context, private val surface: SurfaceControlViewHost) : RenderTarget {
         override fun mount(view: WebView, width: Int, height: Int, label: String, reply: Messenger): Boolean {
+            // The public size overloads use PixelFormat.TRANSPARENT for both mount and relayout.
             surface.setView(view, width, height)
             val contents = surface.surfacePackage ?: return false
             return try {

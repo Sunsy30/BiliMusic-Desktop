@@ -14,12 +14,14 @@ import {useMarquee} from '../../shared/useMarquee'
 import {formatDuration, formatTrackDuration} from '../../shared/time'
 import {useBiliSubtitles} from '../lyrics/useBiliSubtitles'
 import {usePlayerStore} from './playerStore'
+import {useVolumeWheel} from './useVolumeWheel'
 
 type Props = {readonly busy: boolean; readonly onRestore: (lyrics?: boolean, queue?: boolean) => void; readonly onFavorite: () => void; readonly favoritePending: boolean; readonly onError: (cause: unknown) => void}
 export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onError}: Props) {
   const current = usePlayerStore(state => state.current)
   const status = usePlayerStore(state => state.status)
   const volume = usePlayerStore(state => state.volume)
+  const volumeWheel = useVolumeWheel()
   const [volumeOpen, setVolumeOpen] = useState(false)
   const [queueOpen, setQueueOpen] = useState(false)
   const [lyricsVisible, setLyricsVisible] = useState(true)
@@ -107,7 +109,7 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
         <button type="button" title="显示歌词" aria-label="显示歌词" aria-pressed={lyricsVisible} disabled={!current || busy} onClick={() => setLyricsVisible(value => !value)}>
           <Captions size={17} />
         </button>
-        <div className="mini-volume-group">
+        <div ref={volumeWheel} className="mini-volume-group">
           <button type="button" title="音量" aria-label="音量" aria-expanded={volumeOpen} onClick={() => setVolumeOpen(value => !value)}>
             <Volume2 size={18} />
           </button>

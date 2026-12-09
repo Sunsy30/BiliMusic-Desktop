@@ -6,8 +6,8 @@ use crate::infrastructure::media_proxy::MediaProxy;
 use crate::infrastructure::providers::bilibili::FeedPage;
 pub(super) use crate::infrastructure::providers::bilibili::valid_bvid;
 use crate::infrastructure::providers::bilibili::{
-    BilibiliProvider, CommentItem, CommentPage, DanmakuItem, PlaybackSource, ProviderError,
-    RequestPriority, SearchPage, VideoDescription, VideoPart, VideoParts, VideoSource,
+    BilibiliProvider, CommentItem, CommentPage, DanmakuItem, PlaybackSource, RequestPriority,
+    SearchPage, VideoDescription, VideoPart, VideoParts, VideoSource,
 };
 use crate::infrastructure::providers::lrclib::{LrclibProvider, LyricCandidate};
 use crate::infrastructure::providers::music_catalog::{CatalogCandidate, MusicCatalogProvider};
@@ -491,14 +491,7 @@ pub async fn bili_video_parts(
             refresh.unwrap_or(false),
         )
         .await
-        .map_err(|error| match error {
-            // A not-found result from the authoritative details endpoint can
-            // be skipped here without labeling playurl failures as expired.
-            ProviderError::Api { code: -404, .. } => {
-                CommandError::new("source_unavailable", "B 站视频暂不可用", false)
-            }
-            error => CommandError::audio_source(error),
-        })?;
+        .map_err(CommandError::audio_source)?;
     if let Ok(connection) = database.0.lock()
         && session.is_some()
         && crate::infrastructure::database::account_session(&connection).ok() == session

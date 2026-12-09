@@ -63,7 +63,8 @@ function setup() {
     artworkRequests = [],
     uploads = []
   const mediaControls = new Map(),
-    sessionActivation = []
+    sessionActivation = [],
+    mixing = []
   let player
   class FakePlayer {
     constructor() {
@@ -136,7 +137,16 @@ function setup() {
       InterruptHint: {INTERRUPT_HINT_NONE: 0, INTERRUPT_HINT_RESUME: 1, INTERRUPT_HINT_PAUSE: 2, INTERRUPT_HINT_STOP: 3, INTERRUPT_HINT_DUCK: 4, INTERRUPT_HINT_UNDUCK: 5},
       StreamUsage: {STREAM_USAGE_MUSIC: 1},
       DeviceType: {SPEAKER: 2, BLUETOOTH_SCO: 7, BLUETOOTH_A2DP: 8},
-      getAudioManager: () => ({getRoutingManager: () => ({getPreferredOutputDeviceForRendererInfoSync: () => h.preferredDevices})})
+      AudioConcurrencyMode: {CONCURRENCY_MIX_WITH_OTHERS: 1},
+      AudioStreamDeviceChangeReason: {REASON_OLD_DEVICE_UNAVAILABLE: 2},
+      getAudioManager: () => ({
+        getRoutingManager: () => ({getPreferredOutputDeviceForRendererInfoSync: () => h.preferredDevices}),
+        getSessionManager: () => ({
+          isAudioSessionActivated: () => mixing.at(-1) === 1,
+          activateAudioSession: async strategy => mixing.push(strategy.concurrencyMode),
+          deactivateAudioSession: async () => mixing.push(false)
+        })
+      })
     },
     preferredDevices: [{deviceType: 2}],
     avSession: {
@@ -319,6 +329,7 @@ function setup() {
     uploads,
     mediaControls,
     sessionActivation,
+    mixing,
     mock: h,
     get player() {
       return player
@@ -1641,5 +1652,36 @@ test('Harmony records clock changes and user seeks but never refreshes a frozen 
   } finally {
     await h.plugin.destroy()
     Date.now = originalNow
+  }
+})
+
+test('Harmony mixing activates only during playback and preserves forced pauses and unplug', async () => {
+  const h = setup()
+  const control = (action, value, settingsRevision) => h.command('control', {action, value, settingsRevision})
+  try {
+    await control('mix-with-others', 1, 5)
+    assert.deepEqual(h.mixing, [])
+    await h.command('play', {id: 'song', url: 'http://127.0.0.1:1234/media', mixWithOthersEnabled: false, mixWithOthersRevision: 4})
+    assert.deepEqual(h.mixing, [1])
+    const interrupt = (hintType, forceType, eventType = 1) => h.player.callbacks.audioInterrupt[0]({hintType, forceType, eventType})
+    for (const hint of [2, 3, 4]) interrupt(hint, 1)
+    assert.equal(h.player.state, 'playing')
+    assert.equal(h.player.volume, 1)
+    interrupt(2, 0)
+    await h.plugin.interruptionPause
+    assert.equal(h.player.state, 'paused')
+    assert.deepEqual(h.mixing, [1, false])
+    interrupt(1, 1, 2)
+    await h.plugin.tasks
+    assert.equal(h.player.state, 'playing')
+    h.player.callbacks.audioOutputDeviceChangeWithInfo[0]({changeReason: 2, devices: [{deviceType: 2}]})
+    await control('mix-with-others', 0, 6)
+    assert.equal(h.player.state, 'paused')
+    assert.deepEqual(h.mixing, [1, false, 1, false])
+    await control('resume')
+    assert.equal(h.player.state, 'playing')
+    assert.deepEqual(h.mixing, [1, false, 1, false])
+  } finally {
+    await h.plugin.destroy()
   }
 })

@@ -6,7 +6,7 @@ import {JSDOM} from 'jsdom'
 
 const require = createRequire(import.meta.url)
 const dom = new JSDOM('<div class="mobile-page"></div>', {url: 'http://localhost', pretendToBeVisual: true})
-for (const name of ['window', 'document', 'HTMLElement', 'Event', 'CustomEvent', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+for (const name of ['window', 'document', 'HTMLElement', 'Event', 'CustomEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   Object.defineProperty(globalThis, name, {value: name === 'window' ? dom.window : dom.window[name], configurable: true})
 }
 window.matchMedia = media => ({media, matches: media === '(prefers-reduced-motion: reduce)', addListener() {}, removeListener() {}})
@@ -21,6 +21,10 @@ const {cleanup, fireEvent, render, within} = require('@testing-library/react')
 const bundle = await build({
   stdin: {
     contents: `export {LinkedFolderView} from './src/features/library/LinkedFolderView'
+    export {LibraryView} from './src/features/library/LibraryView'
+    export {usePlayerStore} from './src/features/player/playerStore'
+    export {useTrackActions} from './src/features/library/trackActionStore'
+    export {accountQueryKey} from './src/services/queryKeys'
     export {VideoPartsList} from './src/features/library/VideoPartsList'
     export {linkedFolderKey} from './src/services/linkedFolders'
     export {FloatingListAction, FloatingListActions, FloatingListActionStatus} from './src/shared/FloatingListActions'`,
@@ -37,7 +41,7 @@ const bundle = await build({
 })
 const mod = {exports: {}}
 new Function('exports', 'require', 'module', bundle.outputFiles[0].text)(mod.exports, require, mod)
-const {LinkedFolderView, VideoPartsList, linkedFolderKey, FloatingListAction, FloatingListActions, FloatingListActionStatus} = mod.exports
+const {LibraryView, usePlayerStore, useTrackActions, accountQueryKey, LinkedFolderView, VideoPartsList, linkedFolderKey, FloatingListAction, FloatingListActions, FloatingListActionStatus} = mod.exports
 
 const page = document.querySelector('.mobile-page')
 const pill = () => page.querySelector('.floating-list-actions')
@@ -127,4 +131,44 @@ test('floating grid wraps six visible actions and keeps progress outside the act
   assert.equal(group.querySelectorAll(':scope > button > svg').length, 6)
   assert.equal(within(group).queryByRole('status'), null)
   assert.equal(within(pill()).getByRole('status').textContent, '匹配中 1/2')
+})
+
+test('playlist row playback keeps the full sorted queue during search', t => {
+  const playlist = {id: 'playlist-1', name: '通勤歌单', trackCount: 3}
+  const tracks = ['Charlie', 'Bravo', 'Alpha'].map((title, index) => ({
+    id: `track-${index}`,
+    title,
+    durationSeconds: 200,
+    liked: false,
+    source: {provider: 'bilibili', bvid: `BV000000000${index}`, cid: index + 1, page: 1}
+  }))
+  client.setQueryData(accountQueryKey('library', 'saved', playlist.id), tracks)
+  client.setQueryData(accountQueryKey('list-preferences'), {preferences: [{entity: `playlist:${playlist.id}`, sortRule: 'name:asc'}], dates: {}})
+  const playFromList = t.mock.fn()
+  const playAll = t.mock.fn()
+  const original = usePlayerStore.getState()
+  usePlayerStore.setState({playFromList, playAll})
+  t.after(() => {
+    usePlayerStore.setState({playFromList: original.playFromList, playAll: original.playAll})
+    useTrackActions.setState({menu: null})
+  })
+  const view = mount(LibraryView, {playlist})
+  fireEvent.click(view.getByRole('button', {name: '搜索列表中的音乐'}))
+  fireEvent.change(view.getByRole('searchbox'), {target: {value: 'Bravo'}})
+  const row = view.getByRole('article')
+  const copy = view.getByText('Bravo').closest('[role=button]')
+  fireEvent.click(within(row).getByRole('button', {name: '播放 Bravo'}))
+  fireEvent.click(copy)
+  fireEvent.keyDown(copy, {key: 'Enter'})
+  fireEvent.doubleClick(row)
+  const sorted = [tracks[2], tracks[1], tracks[0]]
+  assert.deepEqual(
+    playFromList.mock.calls.map(call => call.arguments),
+    Array.from({length: 4}, () => [sorted, tracks[1].id])
+  )
+
+  fireEvent.contextMenu(row)
+  assert.deepEqual(useTrackActions.getState().menu.tracks, sorted)
+  fireEvent.click(view.getByRole('button', {name: '播放搜索结果'}))
+  assert.deepEqual(playAll.mock.calls[0].arguments, [[tracks[1]]])
 })

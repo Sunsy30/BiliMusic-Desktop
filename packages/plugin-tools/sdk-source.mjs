@@ -7,3 +7,4 @@ const sdk = [packed, workspace].find(candidate => existsSync(candidate)) ?? new 
 export const sdkRoot = fileURLToPath(new URL('.', sdk))
 export const contract = await import(new URL('./contract.mjs', sdk))
 export const theme = await import(new URL('./theme.mjs', sdk))
+export const permissions = await import(new URL('./permissions.mjs', sdk))

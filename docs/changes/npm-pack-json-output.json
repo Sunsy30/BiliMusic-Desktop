@@ -1,0 +1,7 @@
+{
+  "kind": "fixed",
+  "platforms": ["all"],
+  "summary": "npm 发布工作流静默打包，确保 SDK 和插件工具的文件清单可以通过 JSON 白名单校验。",
+  "detail": "发布工作流和插件发布指南为 npm pack 添加 --silent，避免 prepack 日志混入 JSON 文件清单。",
+  "pr": 118
+}

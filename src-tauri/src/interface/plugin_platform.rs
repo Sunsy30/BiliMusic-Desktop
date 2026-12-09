@@ -493,6 +493,7 @@ impl PluginHost {
             .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
         {
+            let _ = crate::desktop_media::emit_action(app, "pause", 0.);
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 let host = app.state::<PluginHost>();

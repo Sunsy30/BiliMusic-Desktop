@@ -1,6 +1,6 @@
 # BiliMusic Plugin SDK
 
-用 `npm install @bilimusic/plugin-sdk` 安装。GitHub Releases 的 SDK tarball 可用 `npm install ./bilimusic-plugin-sdk-1.0.0.tgz` 安装。
+用 `npm install @bilimusic/plugin-sdk` 安装。GitHub Releases 的 SDK tarball 可用 `npm install ./bilimusic-plugin-sdk-<版本>.tgz` 安装。
 
 插件入口导出 `activate(sdk, context)`。各端宿主提供同一份 `sdk` 契约和激活条件。使用 `@bilimusic/plugin-sdk` 导入公开类型及 `PluginError`，自定义页面使用 `@bilimusic/plugin-sdk/view` 中的 `view`。可选能力通过 `host.getInfo()` 查询。
 

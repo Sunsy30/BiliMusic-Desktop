@@ -54,6 +54,14 @@ pub fn playlist_import_seed(
 ) -> Result<Snapshot, CommandError> {
     let c = database.0.lock().map_err(CommandError::database)?;
     checked(&c, &expected_session)?;
+    // Spotify and text imports are parsed in the frontend and first enter Rust here.
+    let rows: Vec<_> = rows
+        .into_iter()
+        .map(|row| SeedRow {
+            order: row.order,
+            song: row.song.normalized_for_import(),
+        })
+        .collect();
     imported_entries::seed(&c, &playlist_id, &name, &source, &rows)
         .map_err(CommandError::validation)?;
     snapshot(&c, &playlist_id)

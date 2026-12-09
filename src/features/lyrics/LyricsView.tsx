@@ -682,7 +682,7 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
       const previousTime = displayLines[activeIndex - 1]?.timeMs ?? -Infinity
       const nextTime = displayLines[activeIndex + 1]?.timeMs ?? Infinity
       const intervalMs = Math.min(currentTime - previousTime, nextTime - currentTime) / usePlayerStore.getState().rate
-      springRef.current?.animate(scroll, content, target, lineRefs.current, activeIndex, prevActiveRef.current, instant, intervalMs, reduced)
+      springRef.current?.animate(scroll, content, target, lineRefs.current, activeIndex, prevActiveRef.current, instant, intervalMs, reduced || isOHOS)
       prevActiveRef.current = activeIndex
       instantCenter.current = false
     } else if (activeIndex < 0 && displayLines.length > 0 && (instant || prevActiveRef.current >= 0)) {
@@ -1233,7 +1233,7 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
                     ref={node => {
                       lineRefs.current[index] = node
                     }}
-                    style={{'--lyric-blur': `${visual.blurPx}px`, '--lyric-opacity': String(visual.opacity)} as CSSProperties}
+                    style={{'--lyric-blur': isOHOS ? undefined : `${visual.blurPx}px`, '--lyric-opacity': String(visual.opacity)} as CSSProperties}
                     data-lyric-clickable={clickableLyrics || undefined}
                     data-playback-space-pointer={(!timingPreview && clickableLyrics) || undefined}
                     className={`${index === activeIndex ? 'active' : index < activeIndex ? 'past' : ''}${timingPreview && hoveredLine === index ? ' timing-target' : ''}${browsingLyrics && clickableLyrics && browseIndex === index ? ' browse-target' : ''}`}

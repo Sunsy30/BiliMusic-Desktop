@@ -25,6 +25,43 @@ class OutputGainTest {
         }
     }
 
+    @Test fun boostSuppliesOnlyTheGainBeyondPlayerHeadroom() {
+        val gain = OutputGain()
+        gain.configure(true, 1)
+        gain.plan(6.0)
+        gain.transition(0, false)
+
+        assertEquals(1f, gain.level(1f, 1f, 0), 0f)
+        assertEquals(600, gain.boostMillibels(1f, 1f, 0))
+        assertEquals(1f, gain.level(.8f, 1f, 0), 0f)
+        assertEquals(406, gain.boostMillibels(.8f, 1f, 0))
+        assertEquals(0, gain.boostMillibels(.5f, 1f, 0))
+        assertEquals(0, gain.boostMillibels(1f, .2f, 0))
+        assertEquals(0, gain.boostMillibels(0f, 1f, 0))
+
+        gain.plan(-8.0)
+        gain.transition(0, false)
+        assertEquals(0, gain.boostMillibels(1f, 1f, 0))
+        gain.configure(false, 2)
+        gain.plan(6.0)
+        gain.transition(0, false)
+        assertEquals(0, gain.boostMillibels(1f, 1f, 0))
+    }
+
+    @Test fun boostRampsInBothDirectionsOver300Milliseconds() {
+        val gain = OutputGain()
+        gain.configure(true, 1)
+        gain.plan(6.0)
+        gain.transition(0, true)
+
+        val times = listOf(0L, 75L, 150L, 225L, 300L, 400L)
+        assertEquals(listOf(0, 150, 300, 450, 600, 600), times.map { gain.boostMillibels(1f, 1f, it) })
+
+        gain.configure(false, 2)
+        gain.transition(400, true)
+        assertEquals(listOf(600, 450, 300, 150, 0, 0), times.map { gain.boostMillibels(1f, 1f, 400 + it) })
+    }
+
     @Test fun smoothToggleRejectsStaleSettingsAndNewTrackResetsGain() {
         val gain = OutputGain()
         gain.configure(true, 2)
