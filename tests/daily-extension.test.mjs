@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {buildProject} from '../packages/plugin-tools/project.mjs'
-import {readPluginArchive} from '../packages/plugin-tools/archive.mjs'
+import {buildProject} from '../packages/plugin-tools/dist/project.mjs'
+import {readPluginArchive} from '../packages/plugin-tools/dist/archive.js'
 import {coverThumbnailUrl, identity, mergeBindings, parseSongs, recommendationDay, recommendationDays} from '../plugins/desktop/bilimusic.daily/code/daily.mjs'
 
 const packaged = await buildProject('plugins/desktop/bilimusic.daily', {write: false})

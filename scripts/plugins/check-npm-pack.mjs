@@ -19,8 +19,8 @@ export const PACKAGES = {
   },
   'plugin-tools': {
     name: '@bilimusic/plugin-tools',
-    required: ['package.json', 'LICENSE', 'README.md', 'cli.mjs', 'sdk-source.mjs', 'core/index.ts', 'dist/index.js', 'dist/index.js.map', 'dist/index.d.ts', 'dist/index.d.ts.map', '.packed/catalog.mjs', '.packed/plugin-sdk/package.json'],
-    allowed: [...sharedRoot, /^core\/[a-z0-9-]+\.ts$/, /^core\/tsconfig\.json$/, /^dist\/[a-z0-9-]+\.js$/, /^dist\/[a-z0-9-]+\.js\.map$/, /^dist\/[a-z0-9-]+\.d\.ts$/, /^dist\/[a-z0-9-]+\.d\.ts\.map$/, /^templates\/.+/, /^\.packed\/catalog\.mjs$/, ...packedSdk]
+    required: ['package.json', 'LICENSE', 'README.md', 'dist/cli.mjs', 'dist/index.js', 'dist/index.js.map', 'dist/index.d.ts', 'dist/index.d.ts.map', '.packed/catalog.mjs', '.packed/plugin-sdk/package.json'],
+    allowed: [/^(package\.json|LICENSE|README\.md)$/, /^dist\/[a-z0-9-]+\.(?:mjs|js|d\.mts|d\.ts)(?:\.map)?$/, /^templates\/.+/, /^\.packed\/catalog\.mjs$/, ...packedSdk]
   }
 }
 

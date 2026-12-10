@@ -8,10 +8,11 @@ import test from 'node:test'
 import {createSdk, encodeSdkValue} from '../plugin-sdk/sdk.mjs'
 import {PLUGIN_PLATFORMS, validateManifest} from '../plugin-sdk/contract.mjs'
 import {PLUGIN_VIEW_TARGETS} from '../plugin-sdk/webview.mjs'
-import {buildPluginArchive, readPluginArchive} from './archive.mjs'
-import {desktopDevelopmentCommands, initializeProject, runCli} from './cli.mjs'
-import {startDevelopment} from './dev.mjs'
-import {buildProject} from './project.mjs'
+import {buildPluginArchive, readPluginArchive} from './dist/archive.js'
+import {desktopDevelopmentCommands, initializeProject, runCli} from './dist/cli.mjs'
+import {startDevelopment} from './dist/dev.mjs'
+import type {DevelopmentUpdate} from './dist/dev.mjs'
+import {buildProject} from './dist/project.mjs'
 import {readEditedChapters as readUpdatedChapters} from './examples/chapters-update/timeline.js'
 
 async function independentProject(t) {
@@ -35,17 +36,17 @@ test('initializes, validates, tests and reproducibly bundles an independent auth
   const {manifest, files} = readPluginArchive(first.bytes)
   equal(manifest.id, 'test-author.chapters')
   deepStrictEqual([...files.keys()], ['code/main.js', 'manifest.json', 'views/editor/editor.js', 'views/editor/index.html', 'views/editor/style.css'])
-  match(files.get('code/main.js').toString(), /@bilimusic\/plugin-sdk/)
-  match(files.get('views/editor/editor.js').toString(), /__bilimusicPluginView/)
+  match(files.get('code/main.js')!.toString(), /@bilimusic\/plugin-sdk/)
+  match(files.get('views/editor/editor.js')!.toString(), /__bilimusicPluginView/)
   await rejects(initializeProject(working, {id: 'test.overwrite'}), /empty project directory/)
 })
 
 test('normalizes package metadata and rejects corrupt and unsafe ZIP layouts', async t => {
   const working = await independentProject(t)
-  const {bytes} = await buildProject(working, {write: false})
+  const bytes = Buffer.from((await buildProject(working, {write: false})).bytes)
   const {files} = readPluginArchive(bytes)
   deepStrictEqual(buildPluginArchive(new Map([...files].reverse())), bytes)
-  const copy = input => Buffer.from(input)
+  const copy = (input: Uint8Array) => Buffer.from(input)
   const badRecord = copy(bytes)
   badRecord.writeUInt16LE(1, 6)
   throws(() => readPluginArchive(badRecord), /metadata differ/)
@@ -72,7 +73,7 @@ test('compiles the same plugin page down to the declared Android and car browser
   for (const platform of ['android', 'car']) {
     await writeFile(manifestPath, JSON.stringify({...manifest, platforms: [platform]}))
     const {bytes} = await buildProject(working, {write: false})
-    const page = readPluginArchive(bytes).files.get(file).toString()
+    const page = readPluginArchive(bytes).files.get(file)!.toString()
     equal(page.includes('?.'), platform === 'android')
     equal(page.includes('??'), platform === 'android')
     match(page, /window\.fixture/)
@@ -103,20 +104,20 @@ test('scaffolds one repeatable all-platform package and validates optional WebVi
 
 test('development watcher publishes a second v4 release and preserves it after a malformed edit', async t => {
   const working = await independentProject(t)
-  const changes = []
-  const errors = []
+  const changes: DevelopmentUpdate[] = []
+  const errors: Error[] = []
   const development = await startDevelopment(working, {onUpdate: entry => changes.push(entry), onError: error => errors.push(error)})
   t.after(development.stop)
   const key = createPublicKey({type: 'spki', format: 'der', key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(development.publicKey, 'base64')])})
   async function assertCatalogue(revision) {
-    const trust = await (await fetch(new URL('trust-desktop.json', development.url))).json()
+    const trust = (await (await fetch(new URL('trust-desktop.json', development.url))).json()) as {payload: string; signature: string}
     const authority = Buffer.from(trust.payload, 'base64')
     equal(verify(null, authority, key, Buffer.from(trust.signature, 'base64')), true)
-    const online = createPublicKey({type: 'spki', format: 'der', key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(JSON.parse(authority).publicKey, 'base64')])})
-    const {payload, signature} = await (await fetch(new URL('catalog-v4.json', development.url))).json()
+    const online = createPublicKey({type: 'spki', format: 'der', key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from((JSON.parse(authority.toString()) as {publicKey: string}).publicKey, 'base64')])})
+    const {payload, signature} = (await (await fetch(new URL('catalog-v4.json', development.url))).json()) as {payload: string; signature: string}
     const bytes = Buffer.from(payload, 'base64')
     equal(verify(null, bytes, online, Buffer.from(signature, 'base64')), true)
-    equal(JSON.parse(bytes).revision, revision)
+    equal((JSON.parse(bytes.toString()) as {revision: number}).revision, revision)
     const index = await fetch(new URL('index-v4.json', development.url))
     deepStrictEqual(Buffer.from(await index.arrayBuffer()), bytes)
   }
@@ -137,18 +138,18 @@ test('development watcher publishes a second v4 release and preserves it after a
   notEqual(changes[0].sha256, edit.sha256)
   await assertCatalogue(2)
   const bytes = Buffer.from(await (await fetch(new URL(`packages/test-author.chapters/1.0.1/${edit.sha256}.bmplugin`, development.url))).arrayBuffer())
-  match(readPluginArchive(bytes).files.get('views/editor/index.html').toString(), /新版章节编辑器/)
+  match(readPluginArchive(bytes).files.get('views/editor/index.html')!.toString(), /新版章节编辑器/)
   equal(await development.refresh(), undefined)
   await writeFile(join(working, 'manifest.json'), '{')
   await until(() => errors.length > 0)
   await assertCatalogue(2)
 })
 
-async function loadAuthorLogic(directory, request, version) {
+async function loadAuthorLogic(directory, request, version?) {
   const bundle = await buildProject(directory, {write: false, version})
   const {manifest, files} = readPluginArchive(bundle.bytes)
   const sdkModule = new URL('../plugin-sdk/sdk.mjs', import.meta.url)
-  const source = files.get(manifest.entry).toString().replaceAll('"@bilimusic/plugin-sdk"', JSON.stringify(sdkModule.href))
+  const source = files.get(manifest.entry!)!.toString().replaceAll('"@bilimusic/plugin-sdk"', JSON.stringify(sdkModule.href))
   const plugin = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
   const {sdk, dispatch} = createSdk({request})
   await plugin.activate(sdk, {reason: 'command'})
@@ -158,7 +159,7 @@ async function loadAuthorLogic(directory, request, version) {
 test('the separately built chapter update owns the changed parsing behavior', async t => {
   const working = await independentProject(t)
   const update = fileURLToPath(new URL('./examples/chapters-update/timeline.js', import.meta.url))
-  const requests = []
+  const requests: [string, unknown][] = []
   const transport = (method, args) => {
     requests.push([method, args])
     return true
@@ -190,12 +191,14 @@ test('the chapter update example parses milliseconds and pipe separators without
 
 test('external file and waveform examples exercise only the documented SDK', async () => {
   const example = name => fileURLToPath(new URL(`./examples/${name}/`, import.meta.url))
-  const writes = []
+  const writes: {data: Buffer; commit?: boolean}[] = []
   const input = new TextEncoder().encode('歌手\ttwo,three\n"four"\tfive')
   const files = await loadAuthorLogic(example('file-converter'), (method, args) => {
     switch (method) {
-      case 'host.getInfo': return {limits: {fileChunkBytes: 4}}
-      case 'files.pick': return [{file: args[0].mode, name: 'sample.tsv', mime: 'text/plain'}]
+      case 'host.getInfo':
+        return {limits: {fileChunkBytes: 4}}
+      case 'files.pick':
+        return [{file: args[0].mode, name: 'sample.tsv', mime: 'text/plain'}]
       case 'files.read': {
         const {offset, length} = args[1]
         return encodeSdkValue(input.subarray(offset, offset + length))
@@ -205,16 +208,18 @@ test('external file and waveform examples exercise only the documented SDK', asy
         writes.push({data, ...args[2]})
         return {size: args[2].offset + data.length, committed: args[2].commit}
       }
-      case 'files.release': return null
-      default: throw Error(`Unexpected file SDK operation: ${method}`)
+      case 'files.release':
+        return null
+      default:
+        throw Error(`Unexpected file SDK operation: ${method}`)
     }
   })
-  const shown = await files.dispatch('view', {id: 'converter', action: 'select', window: 'open'})
+  const shown = (await files.dispatch('view', {id: 'converter', action: 'select', window: 'open'})) as {preview: string}
   equal(shown.preview, '歌手,"two,three"\r\n"""four""",five')
   await files.dispatch('view', {id: 'converter', action: 'export', window: 'open'})
   equal(Buffer.concat(writes.map(chunk => chunk.data)).toString(), shown.preview)
   equal(writes.filter(chunk => chunk.commit).length, 1)
-  equal(writes.at(-1).commit, true)
+  equal(writes.at(-1)!.commit, true)
   await rejects(files.dispatch('view', {id: 'converter', action: 'export', window: 'another'}), {code: 'not_found'})
 
   const audio = await loadAuthorLogic(example('audio-waveform'), (method, args) => {

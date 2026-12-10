@@ -25,4 +25,4 @@ jobs:
       - run: node scripts/plugins/generate-permissions.mjs --check
       - run: node scripts/plugins/generate-limits.mjs --check
       - run: node scripts/plugins/catalog.mjs validate
-      - run: node --test scripts/tests/test_plugin_catalog.mjs scripts/tests/test_plugin_submission.mjs scripts/tests/test_npm_pack.mjs packages/plugin-sdk/sdk.test.mjs packages/plugin-sdk/contract.test.mjs packages/plugin-sdk/webview.test.mjs packages/plugin-tools/*.test.mjs tests/permissions-generator.test.mjs tests/limits-generator.test.mjs
+      - run: node --test scripts/tests/test_plugin_catalog.mjs scripts/tests/test_plugin_submission.mjs scripts/tests/test_npm_pack.mjs packages/plugin-sdk/sdk.test.mjs packages/plugin-sdk/contract.test.mjs packages/plugin-sdk/webview.test.mjs packages/plugin-tools/*.test.mts tests/permissions-generator.test.mjs tests/limits-generator.test.mjs

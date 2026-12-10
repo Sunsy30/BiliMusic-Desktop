@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {test} from 'node:test'
 import * as core from './dist/index.js'
-import {contract} from './sdk-source.mjs'
+import {contract} from './dist/sdk-source.js'
 
 test('core forwards the SDK contract surface by reference', () => {
   assert.equal(core.HOST_CONTRACTS, contract.HOST_CONTRACTS)
@@ -13,11 +13,14 @@ test('core forwards the SDK contract surface by reference', () => {
 })
 
 test('HOST_CONTRACTS pins the standard provider contracts at version 1', () => {
-  assert.deepEqual({...core.HOST_CONTRACTS}, {
-    'catalog.video-search': 1,
-    'catalog.recording-search': 1,
-    'catalog.lyrics-search': 1
-  })
+  assert.deepEqual(
+    {...core.HOST_CONTRACTS},
+    {
+      'catalog.video-search': 1,
+      'catalog.recording-search': 1,
+      'catalog.lyrics-search': 1
+    }
+  )
   assert.ok(Object.isFrozen(core.HOST_CONTRACTS))
 })
 

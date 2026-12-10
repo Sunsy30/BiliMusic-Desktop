@@ -7,7 +7,7 @@ import {extname, isAbsolute, join, relative, resolve} from 'node:path'
 import {promisify} from 'node:util'
 import {setTimeout as delay} from 'node:timers/promises'
 import {buildDesktopV4, createDesktopTrust} from '../catalog.mjs'
-import {startDevelopment} from '../../../packages/plugin-tools/dev.mjs'
+import {startDevelopment} from '../../../packages/plugin-tools/dist/dev.mjs'
 import {generateKeys, id, prepareRegistry, prepareSource, releaseVersion, repository} from './source.mjs'
 
 const exec = promisify(execFile)

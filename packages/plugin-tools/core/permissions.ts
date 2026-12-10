@@ -1,4 +1,4 @@
-import {permissions} from '../sdk-source.mjs'
+import {permissions} from './sdk-source.js'
 
 // Read-only forward of the SDK's generated permission contract. The values are
 // the same frozen objects; this module never defines a second copy.

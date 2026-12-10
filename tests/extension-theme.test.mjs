@@ -4,8 +4,8 @@ import test from 'node:test'
 import {runInNewContext} from 'node:vm'
 import {parse} from 'acorn'
 import {build} from 'esbuild'
-import {buildProject} from '../packages/plugin-tools/project.mjs'
-import {buildPluginArchive, readPluginArchive} from '../packages/plugin-tools/archive.mjs'
+import {buildProject} from '../packages/plugin-tools/dist/project.mjs'
+import {buildPluginArchive, readPluginArchive} from '../packages/plugin-tools/dist/archive.js'
 
 const source = await build({entryPoints: ['src/features/plugins/theme.ts'], bundle: true, platform: 'node', format: 'esm', write: false})
 const {createExtensionTheme, isPureTheme, selectExtensionTheme, themePalette} = await import('data:text/javascript;base64,' + Buffer.from(source.outputFiles[0].contents).toString('base64'))

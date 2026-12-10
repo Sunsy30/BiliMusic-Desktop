@@ -3,9 +3,9 @@ import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
-import {buildProject} from './project.mjs'
-import {mergeRelease, publishProject} from './publish.mjs'
-import {downloadReleaseAsset} from './release-asset.mjs'
+import {buildProject} from './dist/project.mjs'
+import {mergeRelease, publishProject} from './dist/publish.mjs'
+import {downloadReleaseAsset} from './dist/release-asset.js'
 
 const id = 'community.release-test'
 const version = '1.1.0'
@@ -39,12 +39,12 @@ test('offline dry run merges local baseline and prints proposed files without Gi
   await mkdir(join(registryDir, 'plugins', 'authors'), {recursive: true})
   await writeFile(join(registryDir, pluginPath), stringify(older))
   await writeFile(join(registryDir, authorPath), stringify(author))
-  const never = () => assert.fail('dry-run made a network call')
-  const messages = []
+  const never = () => assert.fail('dry-run made a network call') as never
+  const messages: string[] = []
   const result = await publishProject(directory, {dryRun: true, registryDir, releaseUrl: url, repository: 'https://github.com/example/source'}, {cli: never, fetchAsset: never, log: message => messages.push(message)})
   assert.deepEqual(Object.keys(result.files), [pluginPath])
-  assert.deepEqual(result.files[pluginPath].releases[1], oldRelease)
-  assert.equal(result.files[pluginPath].releases[0].sha256, built.sha256)
+  assert.deepEqual((result.files[pluginPath] as {releases: unknown[]}).releases[1], oldRelease)
+  assert.equal((result.files[pluginPath] as {releases: {sha256: string}[]}).releases[0].sha256, built.sha256)
   assert.match(result.body, /\[ \] Release bytes/)
   assert.deepEqual(JSON.parse(messages[0]).files, result.files)
 })
@@ -53,13 +53,13 @@ test('malformed draft repository metadata is rejected instead of being dropped',
   const {directory} = await fixture(t)
   const draft = JSON.parse(await readFile(join(directory, 'plugin.json'), 'utf8'))
   await writeFile(join(directory, 'plugin.json'), stringify({...draft, repository: 42}))
-  const never = () => assert.fail('invalid draft reached GitHub')
+  const never = () => assert.fail('invalid draft reached GitHub') as never
   await assert.rejects(publishProject(directory, {dryRun: true, repository: 'https://github.com/example/source'}, {cli: never, fetchAsset: never}), /Invalid source repository/)
 })
 
 test('release download follows an allowlisted redirect, then the CLI branches, commits only JSON, and files a PR against the baseline', async t => {
   const {directory, older, author, built} = await fixture(t)
-  const output = []
+  const output: {args: string[]; input: {stdin?: string}}[] = []
   const sha = 'b'.repeat(40)
   const contents = value => JSON.stringify({encoding: 'base64', type: 'file', size: 128, content: Buffer.from(stringify(value)).toString('base64')})
   const cli = async (args, input = {}) => {
@@ -79,17 +79,17 @@ test('release download follows an allowlisted redirect, then the CLI branches, c
     assert.equal(options.redirect, 'manual')
     if (asset.hostname === 'github.com') return new Response(null, {status: 302, headers: {location: 'https://release-assets.githubusercontent.com/example/blob?signature=short'}})
     assert.equal(asset.hostname, 'release-assets.githubusercontent.com')
-    return new Response(built.bytes)
+    return new Response(built.bytes as unknown as BodyInit)
   }
   const result = await publishProject(directory, {repo: 'host/registry', releaseUrl: url, authorName: 'Updated author', supportUrl: 'https://github.com/example/source/issues'}, {cli, fetchAsset, log() {}})
   assert.equal(result.url, 'https://github.com/host/registry/pull/12')
-  const commit = JSON.parse(output.find(command => command.args[1] === 'graphql').input.stdin).variables.input
+  const commit = JSON.parse(output.find(command => command.args[1] === 'graphql')!.input.stdin!).variables.input as {expectedHeadOid: string; branch: {repositoryNameWithOwner: string}; fileChanges: {additions: {path: string; contents: string}[]}}
   assert.equal(commit.expectedHeadOid, sha)
   assert.equal(commit.branch.repositoryNameWithOwner, 'submitter/registry')
   assert.equal(commit.fileChanges.additions.length, 2)
-  assert.deepEqual(Object.fromEntries(commit.fileChanges.additions.map(({path, contents}) => [path, JSON.parse(Buffer.from(contents, 'base64'))])), result.files)
-  assert.ok(output.at(-1).args.some(arg => arg.startsWith('submitter:plugins/')))
-  assert.match(output.at(-1).input.stdin, /\[x\] Release bytes and manifest/)
+  assert.deepEqual(Object.fromEntries(commit.fileChanges.additions.map(({path, contents}) => [path, JSON.parse(Buffer.from(contents, 'base64').toString())])), result.files)
+  assert.ok(output.at(-1)!.args.some(arg => arg.startsWith('submitter:plugins/')))
+  assert.match(output.at(-1)!.input.stdin!, /\[x\] Release bytes and manifest/)
 })
 
 test('history is append-only and malformed remote packages fail before any GitHub mutations', async t => {
@@ -99,9 +99,9 @@ test('history is append-only and malformed remote packages fail before any GitHu
   assert.throws(() => mergeRelease(older, {releases: [{...oldRelease, size: 41}]}, next), /Historical release metadata/)
   assert.throws(() => mergeRelease(older, {releases: [{...oldRelease, version: '0.9.0'}]}, next), /Historical release metadata/)
   assert.deepEqual(mergeRelease(older, {releases: [oldRelease]}, next).releases, [next, oldRelease])
-  const never = () => assert.fail('unverified asset triggered GitHub')
+  const never = () => assert.fail('unverified asset triggered GitHub') as never
   const bad = Buffer.from(built.bytes).fill(1, 0, 1)
-  await assert.rejects(publishProject(directory, {releaseUrl: url}, {cli: never, fetchAsset: async () => new Response(bad)}), /SHA-256 mismatch/)
+  await assert.rejects(publishProject(directory, {releaseUrl: url}, {cli: never, fetchAsset: async () => new Response(bad as unknown as BodyInit)}), /SHA-256 mismatch/)
   await assert.rejects(
     downloadReleaseAsset({releaseUrl: url, sha256: built.sha256, size: built.bytes.length}, async () => new Response(null, {status: 302, headers: {location: 'https://github.com.example.invalid/fake.bmplugin'}})),
     /Invalid Release asset URL/
@@ -134,7 +134,7 @@ test('GitHub Release discovery chooses the versioned asset and checks bytes befo
         cli,
         fetchAsset: async asset => {
           assert.equal(asset.href, url)
-          return new Response(built.bytes)
+          return new Response(built.bytes as unknown as BodyInit)
         }
       }
     ),

@@ -1,7 +1,7 @@
 import {inflateRawSync} from 'node:zlib'
 import type {PluginManifest} from '@bilimusic/plugin-sdk'
 import type {ThemeAssetKind} from '@bilimusic/plugin-sdk/theme'
-import {contract, limits, theme} from '../sdk-source.mjs'
+import {contract, limits, theme} from './sdk-source.js'
 
 const {isPackagePath, manifestResources, validateManifest} = contract
 const {ICON_THEME_LIMIT, THEME_ASSET_SLOTS, THEME_LIMITS, validateIconThemeDocument, validateThemeDocument, validThemeAsset} = theme
