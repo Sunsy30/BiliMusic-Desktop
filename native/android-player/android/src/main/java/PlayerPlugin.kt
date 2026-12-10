@@ -60,6 +60,7 @@ class LyricsArgs {
 @InvokeArg
 class ControlArgs {
     var settingsRevision: Long = 0
+    var session: String? = null
     lateinit var action: String
     var value: Double = 0.0
     var keepSystemInsets: Boolean = false
@@ -653,7 +654,7 @@ class PlayerPlugin(
                 ) {
                     invoke.reject("当前没有可切换的音源")
                 } else {
-                    service.switchSource(args.url, args.id, args.loudnessGainDb, args.playbackSource) { message ->
+                    service.switchSource(args.url, args.id, args.loudnessGainDb, args.playbackSource, args.loudnessRevision) { message ->
                         if (message ==
                             null
                         ) {
@@ -801,7 +802,7 @@ class PlayerPlugin(
                     service?.updateCollection(args.id, args.collectionRef)
                 } else {
                     try {
-                        service?.control(args.action, args.value)
+                        service?.control(args.action, args.value, args.settingsRevision, args.id, args.session)
                         if (wantsResume && service != null) playbackNotificationPermission?.requestForPlayback()
                     } catch (_: IllegalArgumentException) {
                         invoke.reject("当前无法调整播放器设置，请重试")
