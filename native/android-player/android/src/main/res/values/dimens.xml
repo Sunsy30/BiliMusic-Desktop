@@ -124,49 +124,11 @@
 
     <!-- 舒展 (roomy) density: the 1:1 values above multiplied by 1.46. Bound when the host draws
          our dp smaller than it asks for and the user picks the roomy widget density. -->
-    <dimen name="widget_pad_roomy">27.74dp</dimen>
-    <dimen name="widget_card_radius_roomy">32.12dp</dimen>
-    <dimen name="widget_card_width_2x2_roomy">190.09dp</dimen>
-    <dimen name="widget_card_width_2x4_roomy">403.54dp</dimen>
-    <dimen name="widget_cover_size_roomy">134.32dp</dimen>
-    <dimen name="widget_cover_size_2x2_roomy">91.98dp</dimen>
-    <dimen name="widget_cover_inset_2x2_roomy">7.3dp</dimen>
-    <dimen name="widget_cover_inset_2x4_roomy">14.6dp</dimen>
-    <dimen name="widget_cover_row_2x4_roomy">147.46dp</dimen>
-    <dimen name="widget_cover_radius_roomy">20.44dp</dimen>
-    <dimen name="widget_title_2x2_roomy">21.9sp</dimen>
-    <dimen name="widget_title_2x4_roomy">23.36sp</dimen>
-    <dimen name="widget_artist_roomy">17.52sp</dimen>
-    <dimen name="widget_title_margin_top_roomy">10.22dp</dimen>
-    <dimen name="widget_title_margin_start_roomy">1.46dp</dimen>
-    <dimen name="widget_title_margin_end_roomy">8.76dp</dimen>
-    <dimen name="widget_artist_margin_top_roomy">5.84dp</dimen>
-    <dimen name="widget_lyric_2x4_roomy">17.52sp</dimen>
-    <dimen name="widget_lyric_margin_top_2x4_roomy">2.92dp</dimen>
-    <dimen name="widget_cover_text_gap_roomy">17.52dp</dimen>
-    <dimen name="widget_button_height_roomy">46.72dp</dimen>
-    <dimen name="widget_button_padding_roomy">1.46dp</dimen>
-    <dimen name="widget_row_margin_bottom_2x2_roomy">7.3dp</dimen>
-    <dimen name="widget_row_margin_bottom_2x4_roomy">4.38dp</dimen>
-    <dimen name="widget_heart_size_roomy">37.96dp</dimen>
-    <dimen name="widget_heart_padding_roomy">2.92dp</dimen>
-    <dimen name="widget_cover_2x2_shift_x_roomy">-13.14dp</dimen>
-    <dimen name="widget_cover_2x2_shift_y_roomy">-13.14dp</dimen>
-    <dimen name="widget_title_2x2_shift_x_roomy">1.02dp</dimen>
-    <dimen name="widget_title_2x2_shift_y_roomy">-2.92dp</dimen>
-    <dimen name="widget_row_2x2_shift_x_roomy">0dp</dimen>
-    <dimen name="widget_row_2x2_shift_y_roomy">10.22dp</dimen>
-    <dimen name="widget_heart_2x2_offset_x_roomy">80.01dp</dimen>
-    <dimen name="widget_heart_2x2_offset_y_roomy">-77.38dp</dimen>
-    <dimen name="widget_cover_2x4_shift_x_roomy">-16.06dp</dimen>
-    <dimen name="widget_cover_2x4_shift_y_roomy">-16.06dp</dimen>
-    <dimen name="widget_text_2x4_shift_x_roomy">-10.22dp</dimen>
-    <dimen name="widget_text_2x4_shift_y_roomy">-13.14dp</dimen>
-    <dimen name="widget_row_2x4_shift_x_roomy">1.46dp</dimen>
-    <dimen name="widget_row_2x4_shift_y_roomy">11.68dp</dimen>
 
     <!-- Standard density: the 1:1 values above multiplied by 1.2, for hosts that draw
          widgets a little smaller than the cell they report. -->
+
+    <!-- standard: 1:1 尺寸 ×1.2，由 tools/android-widget/mk-density.py 生成 -->
     <dimen name="widget_pad_standard">22.8dp</dimen>
     <dimen name="widget_card_radius_standard">26.4dp</dimen>
     <dimen name="widget_card_width_2x2_standard">156.24dp</dimen>
@@ -207,4 +169,46 @@
     <dimen name="widget_text_2x4_shift_y_standard">-10.8dp</dimen>
     <dimen name="widget_row_2x4_shift_x_standard">1.2dp</dimen>
     <dimen name="widget_row_2x4_shift_y_standard">9.6dp</dimen>
+
+    <!-- roomy: 1:1 尺寸 ×1.46，由 tools/android-widget/mk-density.py 生成 -->
+    <dimen name="widget_pad_roomy">27.74dp</dimen>
+    <dimen name="widget_card_radius_roomy">32.12dp</dimen>
+    <dimen name="widget_card_width_2x2_roomy">190.09dp</dimen>
+    <dimen name="widget_card_width_2x4_roomy">403.54dp</dimen>
+    <dimen name="widget_cover_size_roomy">134.32dp</dimen>
+    <dimen name="widget_cover_size_2x2_roomy">91.98dp</dimen>
+    <dimen name="widget_cover_inset_2x2_roomy">7.3dp</dimen>
+    <dimen name="widget_cover_inset_2x4_roomy">14.6dp</dimen>
+    <dimen name="widget_cover_row_2x4_roomy">147.46dp</dimen>
+    <dimen name="widget_cover_radius_roomy">20.44dp</dimen>
+    <dimen name="widget_title_2x2_roomy">21.9sp</dimen>
+    <dimen name="widget_title_2x4_roomy">23.36sp</dimen>
+    <dimen name="widget_artist_roomy">17.52sp</dimen>
+    <dimen name="widget_title_margin_top_roomy">10.22dp</dimen>
+    <dimen name="widget_title_margin_start_roomy">1.46dp</dimen>
+    <dimen name="widget_title_margin_end_roomy">8.76dp</dimen>
+    <dimen name="widget_artist_margin_top_roomy">5.84dp</dimen>
+    <dimen name="widget_lyric_2x4_roomy">17.52sp</dimen>
+    <dimen name="widget_lyric_margin_top_2x4_roomy">2.92dp</dimen>
+    <dimen name="widget_cover_text_gap_roomy">17.52dp</dimen>
+    <dimen name="widget_button_height_roomy">46.72dp</dimen>
+    <dimen name="widget_button_padding_roomy">1.46dp</dimen>
+    <dimen name="widget_row_margin_bottom_2x2_roomy">7.3dp</dimen>
+    <dimen name="widget_row_margin_bottom_2x4_roomy">4.38dp</dimen>
+    <dimen name="widget_heart_size_roomy">37.96dp</dimen>
+    <dimen name="widget_heart_padding_roomy">2.92dp</dimen>
+    <dimen name="widget_cover_2x2_shift_x_roomy">-13.14dp</dimen>
+    <dimen name="widget_cover_2x2_shift_y_roomy">-13.14dp</dimen>
+    <dimen name="widget_title_2x2_shift_x_roomy">1.02dp</dimen>
+    <dimen name="widget_title_2x2_shift_y_roomy">-2.92dp</dimen>
+    <dimen name="widget_row_2x2_shift_x_roomy">0dp</dimen>
+    <dimen name="widget_row_2x2_shift_y_roomy">10.22dp</dimen>
+    <dimen name="widget_heart_2x2_offset_x_roomy">80.01dp</dimen>
+    <dimen name="widget_heart_2x2_offset_y_roomy">-77.38dp</dimen>
+    <dimen name="widget_cover_2x4_shift_x_roomy">-16.06dp</dimen>
+    <dimen name="widget_cover_2x4_shift_y_roomy">-16.06dp</dimen>
+    <dimen name="widget_text_2x4_shift_x_roomy">-10.22dp</dimen>
+    <dimen name="widget_text_2x4_shift_y_roomy">-13.14dp</dimen>
+    <dimen name="widget_row_2x4_shift_x_roomy">1.46dp</dimen>
+    <dimen name="widget_row_2x4_shift_y_roomy">11.68dp</dimen>
 </resources>

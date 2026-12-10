@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- 由 tools/android-widget/mk-density.py 生成（scale=1.46、后缀 _roomy）。
+     尺寸改 values/dimens.xml、布局改 widget_music_2x2.xml，然后重新生成，别直接改这个文件。 -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
