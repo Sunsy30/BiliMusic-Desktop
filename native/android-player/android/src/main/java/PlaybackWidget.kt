@@ -42,13 +42,20 @@ internal object PlaybackWidget {
     ) {
         val manager = AppWidgetManager.getInstance(context) ?: return
         // Hosts that draw widgets below nominal size (vivo) bind the *_vivo layouts, whose dimensions
-        // are the 1:1 design multiplied by 1.22. Everything else uses the plain 1:1 layouts.
+        // are the 1:1 design multiplied by 1.22. Elsewhere the user picks a density: compact is the
+        // 1:1 design, standard is 1.2× and roomy is 1.46×.
         val scaled = WidgetHostScale.rendersWidgetsScaled()
+        val density = WidgetDensity.density(context)
         update(
             context,
             manager,
             ComponentName(context, MusicWidgetCompact::class.java),
-            if (scaled) R.layout.widget_music_2x2_vivo else R.layout.widget_music_2x2,
+            when {
+                scaled -> R.layout.widget_music_2x2_vivo
+                density == WidgetDensity.ROOMY -> R.layout.widget_music_2x2_roomy
+                density == WidgetDensity.STANDARD -> R.layout.widget_music_2x2_standard
+                else -> R.layout.widget_music_2x2
+            },
             state,
             compact = true,
         )
@@ -56,7 +63,12 @@ internal object PlaybackWidget {
             context,
             manager,
             ComponentName(context, MusicWidgetWide::class.java),
-            if (scaled) R.layout.widget_music_2x4_vivo else R.layout.widget_music_2x4,
+            when {
+                scaled -> R.layout.widget_music_2x4_vivo
+                density == WidgetDensity.ROOMY -> R.layout.widget_music_2x4_roomy
+                density == WidgetDensity.STANDARD -> R.layout.widget_music_2x4_standard
+                else -> R.layout.widget_music_2x4
+            },
             state,
             compact = false,
         )

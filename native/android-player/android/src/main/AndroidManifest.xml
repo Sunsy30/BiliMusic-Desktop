@@ -34,5 +34,8 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_music_2x4_info" />
         </receiver>
+        <receiver android:name="app.bilimusic.player.WidgetDensityReceiver" android:exported="true">
+            <intent-filter><action android:name="app.bilimusic.player.WIDGET_DENSITY" /></intent-filter>
+        </receiver>
     </application>
 </manifest>

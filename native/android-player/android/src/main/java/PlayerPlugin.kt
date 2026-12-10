@@ -783,6 +783,20 @@ class PlayerPlugin(
                     androidx.core.view.ViewCompat
                         .requestApplyInsets(it)
                 }
+            } else if (args.action == "widgetDensity") {
+                // 0 = compact, 1 = standard, 2 = roomy.
+                val next =
+                    when (args.value.toInt()) {
+                        2 -> WidgetDensity.ROOMY
+                        1 -> WidgetDensity.STANDARD
+                        else -> WidgetDensity.COMPACT
+                    }
+                WidgetDensity.set(activity, next)
+                val service = PlaybackService.instance
+                if (service != null) service.refreshWidget() else PlaybackWidget.refresh(activity, null)
+            } else if (args.action == "widgetDensityQuery") {
+                invoke.resolve(JSObject().put("density", WidgetDensity.density(activity)))
+                return@runOnUiThread
             } else {
                 val service = PlaybackService.instance
                 val wantsResume = args.action == "resume" || args.action == "resume-user"
