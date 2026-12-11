@@ -48,6 +48,19 @@ class NativeQueueTest {
         for (index in 0..1) assertNotEquals("2", queue(shuffled = true).target("2", 1, true)!!.getString("id"))
     }
 
+    @Test fun widgetShowsDistinctIconsAndLabelsForTheFourAppModes() {
+        val modes =
+            listOf(
+                queue("off") to R.drawable.ic_widget_sequential,
+                queue("all") to R.drawable.ic_widget_repeat,
+                queue("one") to R.drawable.ic_widget_repeat_one,
+                queue("all", shuffled = true) to R.drawable.ic_widget_shuffle,
+            )
+        val actual = modes.map { (queue, _) -> WidgetPlayback.Mode.fromQueue(queue) }
+        assertEquals(modes.map { (_, icon) -> icon }, actual.map { it.icon })
+        assertEquals(4, actual.map { it.description }.distinct().size)
+    }
+
     @Test fun playNextSurvivesQueueMirrorsWithoutReplayingConsumedRequests() {
         val q = NativeQueue()
 

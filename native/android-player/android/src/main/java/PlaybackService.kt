@@ -271,11 +271,28 @@ class PlaybackService : MediaSessionService() {
                 FloatingLyricsOverlay.setTimeline(JSONObject())
             }
         }
-        queue.find(id)?.let { nativeTrack = it }
+        liked = queue.favoriteFor(id, listeningAccount) ?: liked
+        // An in-app metadata edit republishes the queue with new display fields; mirror them
+        // here or widget, notification and media session keep the title/artist/cover from playback start.
+        var metadataChanged = false
+        queue.find(id)?.let { track ->
+            nativeTrack = track
+            val nextTitle = track.mediaText("title").ifBlank { "BiliMusic" }
+            val nextArtist = track.mediaText("artist")
+            val nextAlbum = track.mediaText("album")
+            val nextCover = track.mediaText("coverUrl")
+            if (nextTitle != title || nextArtist != artist || nextAlbum != album || (artworkUrl ?: "") != nextCover) metadataChanged = true
+            title = nextTitle
+            artist = nextArtist
+            album = nextAlbum
+            prepareArtwork(nextCover)
+        }
         if (id.isNotEmpty()) {
             updateMetadata()
-            if (couldSkip != hasOtherTracks()) updateSystemPlayback() else updateSessionPlaybackState()
+            if (metadataChanged || couldSkip != hasOtherTracks()) updateSystemPlayback() else updateSessionPlaybackState()
         }
+        // The queue may also carry a new play mode; repaint the widget unless the metadata path already did.
+        if (!metadataChanged) refreshWidget()
     }
 
     private fun currentProfile(): String? {
@@ -353,6 +370,28 @@ class PlaybackService : MediaSessionService() {
         nativeRequest = resolutionRequests.incrementAndGet()
         resolvingNative = false
         releaseTransitionWakeLock()
+    }
+
+    /** Taps the widget forwards to the in-app player; the queue is the single source of truth. */
+    internal fun widgetAction(action: String) {
+        // Play mode lives in the in-app queue: forward the tap and repaint once it is written back.
+        when (action) {
+            "cyclemode", "favorite" -> emitAction(action)
+        }
+    }
+
+    /**
+     * Widget broadcasts when the player is alive; returns false when the tap needs the app instead.
+     * Called on the main thread from [WidgetActionReceiver].
+     */
+    internal fun handleWidgetAction(action: String): Boolean {
+        if (id.isEmpty() && player == null) return false
+        when (action) {
+            "next", "previous", "toggle" -> controlFromMediaSession(action, notification = true)
+            "cyclemode", "favorite" -> if (id.isEmpty()) return false else widgetAction(action)
+            else -> return false
+        }
+        return true
     }
 
     private fun advance(
@@ -456,6 +495,8 @@ class PlaybackService : MediaSessionService() {
         prepared = false
         seeking = false
         nativeTrack = track
+        // Auto-advanced tracks come from the queue, so carry their favourite flag; otherwise the widget heart keeps the previous state.
+        liked = track.optBoolean("liked")
         id = track.getString("id")
         title = track.mediaText("title").ifBlank { "BiliMusic" }
         lyricRequests.supersede()
@@ -551,6 +592,7 @@ class PlaybackService : MediaSessionService() {
                 .putExtra("id", track.getString("id"))
                 .putExtra("title", track.mediaText("title"))
                 .putExtra("artist", track.mediaText("artist"))
+                .putExtra("liked", track.optBoolean("liked", liked))
                 .putExtra("album", track.mediaText("album"))
                 .putExtra("coverUrl", track.mediaText("coverUrl"))
                 .putExtra("durationSeconds", track.optDouble("durationSeconds", 0.0))
@@ -692,6 +734,11 @@ class PlaybackService : MediaSessionService() {
     private var seekRevision = 0L
     private var lastPosition = 0.0
     private var lastDuration = 0.0
+
+    /** Duration for the widget and media session; the player's report wins once it is known. */
+    private val playbackDuration: Double get() = lastDuration.takeIf { it > 0 } ?: metadataDuration
+
+    private var liked = false
     private var playbackRate = 1f
     private var outputGain = OutputGain()
     private var focusDucked = false
@@ -750,6 +797,10 @@ class PlaybackService : MediaSessionService() {
             if (instance === this) updateSystemPlayback()
         }
     private var lastSystemPosition = -10.0
+
+    // The widget rebinds about every five seconds; its progress line is refreshed separately, once
+    // per whole second of playback, so the bar does not jump.
+    private var lastWidgetSecond = -1L
     private var lastSystemStatus = ""
     private var mediaAdvancedAt = SystemClock.elapsedRealtime()
     private var watchdogPosition = -1L
@@ -791,6 +842,13 @@ class PlaybackService : MediaSessionService() {
                     publish()
                 } else {
                     publish(false)
+                }
+                if (status == "playing" && prepared && !seeking) {
+                    val second = lastPosition.toLong()
+                    if (second != lastWidgetSecond) {
+                        lastWidgetSecond = second
+                        PlaybackWidget.refreshProgress(this@PlaybackService, lastPosition, playbackDuration)
+                    }
                 }
                 if (status == "playing" || status == "buffering") handler.postDelayed(this, 500)
             }
@@ -975,6 +1033,7 @@ class PlaybackService : MediaSessionService() {
                 lyricRequests.supersede()
                 FloatingLyricsOverlay.setTimeline(JSONObject())
                 artist = intent.getStringExtra("artist") ?: ""
+                liked = intent.getBooleanExtra("liked", false)
                 requestedStartPosition = intent.getDoubleExtra("position", 0.0)
                 album = intent.getStringExtra("album").orEmpty()
                 metadataDuration = intent.getDoubleExtra("durationSeconds", 0.0)
@@ -999,8 +1058,23 @@ class PlaybackService : MediaSessionService() {
                 load(intent)
             }
 
+            "cyclemode", "favorite" -> {
+                if (id.isEmpty()) {
+                    stopSelf(startId)
+                } else {
+                    widgetAction(intent.action!!)
+                }
+            }
+
             "next", "previous", "toggle", "resume", "pause", "stop" -> {
-                controlFromMediaSession(intent.action!!, notification = true)
+                if (id.isEmpty() && player == null) {
+                    // The widget may still show a stale card after the process died, so bring the app up
+                    // instead of swallowing the tap.
+                    if (intent.action == "toggle" || intent.action == "resume") launchApp()
+                    stopSelf(startId)
+                } else {
+                    controlFromMediaSession(intent.action!!, notification = true)
+                }
             }
 
             else -> {
@@ -1126,6 +1200,7 @@ class PlaybackService : MediaSessionService() {
         diagnostic("start", "started")
         nativeTrack = queue.find(id) ?: nativeTrack?.takeIf { it.optString("id") == id }
         artist = intent.getStringExtra("artist") ?: ""
+        liked = queue.favoriteFor(id, listeningAccount) ?: intent.getBooleanExtra("liked", false)
         volume = intent.getDoubleExtra("volume", 1.0).coerceIn(0.0, 1.0).toFloat()
         album = intent.getStringExtra("album").orEmpty()
         metadataDuration = intent.getDoubleExtra("durationSeconds", 0.0)
@@ -1749,6 +1824,13 @@ class PlaybackService : MediaSessionService() {
         publish()
     }
 
+    private fun launchApp() {
+        packageManager
+            .getLaunchIntentForPackage(packageName)
+            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+            ?.let { runCatching { startActivity(it) } }
+    }
+
     private fun emitAction(action: String) {
         listener?.invoke(snapshot().put("action", action))
     }
@@ -1892,6 +1974,17 @@ class PlaybackService : MediaSessionService() {
                 error = null
                 errorCode = null
                 if (requestFocus(renew = true)) resumeWithFocus() else pause()
+            }
+
+            "liked" -> {
+                if (id.isNotEmpty() && expectedId == id && expectedSession == lyricSession() && listeningAccount == queue.accountSession) {
+                    liked = value != 0.0
+                    refreshWidget()
+                }
+            }
+
+            "cyclemode" -> {
+                widgetAction("cyclemode")
             }
 
             "seek" -> {
@@ -2083,6 +2176,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun updateSystemPlayback() {
+        refreshWidget()
         val notifications = getSystemService(NotificationManager::class.java)
         if (id.isEmpty() || stopping) {
             notifications?.cancel(NOTIFICATION)
@@ -2096,6 +2190,28 @@ class PlaybackService : MediaSessionService() {
         if (current == lastNotification) return
         notifications?.notify(NOTIFICATION, notification(current))
         lastNotification = current
+    }
+
+    internal fun refreshWidget() {
+        val state =
+            if (id.isEmpty()) {
+                null
+            } else {
+                WidgetPlayback(
+                    title = title.ifBlank { "BiliMusic" },
+                    artist = artist,
+                    lyric = mediaLyric().orEmpty(),
+                    cover = artwork?.bitmap,
+                    playing = status == "playing" || status == "buffering",
+                    canSkip = hasOtherTracks(),
+                    liked = liked,
+                    mode = WidgetPlayback.Mode.fromQueue(queue),
+                    position = lastPosition,
+                    duration = playbackDuration,
+                )
+            }
+        PlaybackWidget.refresh(this, state)
+        lastWidgetSecond = if (state == null) -1L else lastPosition.toLong()
     }
 
     private fun updateSessionPlaybackState() {
@@ -2129,7 +2245,7 @@ class PlaybackService : MediaSessionService() {
                     album.ifBlank { queued?.mediaText("album").orEmpty() },
                     (
                         (
-                            lastDuration.takeIf { it > 0 } ?: metadataDuration.takeIf { it > 0 } ?: queued?.optDouble(
+                            playbackDuration.takeIf { it > 0 } ?: queued?.optDouble(
                                 "durationSeconds",
                                 0.0,
                             ) ?: 0.0
@@ -2347,6 +2463,7 @@ class PlaybackService : MediaSessionService() {
         controller = null
         unregisterReceiver(unplugged)
         instance = null
+        PlaybackWidget.refresh(this, null)
         removePlaybackNotification()
         super.onDestroy()
     }

@@ -675,7 +675,8 @@ export const usePlayerStore = create<PlayerState>()(
           recordingTrack = false
           trace.emit('track-record', 'succeeded')
           trace.emit('source', 'started')
-          const storedTrack = {...track, ...recordedTrack}
+          const currentLiked = get().current?.liked
+          const storedTrack = {...track, ...recordedTrack, ...(currentLiked !== undefined && currentLiked !== track.liked ? {liked: currentLiked} : {})}
           const queue = get().queue.some(item => item.id === storedTrack.id) ? get().queue.map(item => (item.id === storedTrack.id ? storedTrack : item)) : [...get().queue, storedTrack]
           let resumePolicy = startAt === undefined ? automaticResumePolicy(get().resumeThresholdSeconds, storedTrack.durationSeconds, isCollectionPlayback(track, get().queue, get().queueSource)) : undefined
           let position = Number.isFinite(resumeAt) ? Math.max(0, resumeAt) : 0
@@ -718,7 +719,8 @@ export const usePlayerStore = create<PlayerState>()(
           if (isMobile) {
             loadedTrackId = storedTrack.id
             initialPositionPending = position > 0
-            await playMobileAudio(storedTrack, plan.url, position, get().volume, true, loadedCollectionRef, get().rate, false, plan.upgradeUrl, resumePolicy, gain, trace.operation, accountSession, plan.source)
+            const nativeTrack = isAndroid ? {...storedTrack, liked: get().current?.liked ?? storedTrack.liked} : storedTrack
+            await playMobileAudio(nativeTrack, plan.url, position, get().volume, true, loadedCollectionRef, get().rate, false, plan.upgradeUrl, resumePolicy, gain, trace.operation, accountSession, plan.source)
             return
           }
           const element = playerAudio()
@@ -1332,7 +1334,7 @@ function onNativeState(state: Awaited<ReturnType<typeof snapshotMobileAudio>> & 
       controlScope.invalidate()
       recoveryAttempted = false
       const queued = current.queue.find(item => item.id === state.id)
-      const track = withTrackTitle({...state.track, ...(queued?.titleOverridden ? queued : {}), importedEntry: queued?.importedEntry})
+      const track = withTrackTitle({...state.track, ...(queued?.titleOverridden ? queued : {}), importedEntry: queued?.importedEntry, ...(isAndroid && queued ? {liked: queued.liked} : {})})
       requestedStartAt = undefined
       initialPositionPending = state.status === 'buffering'
       usePlayerStore.setState({current: track, queue: current.queue.map(item => (item.id === track.id ? track : item)), progressSeconds: 0})
@@ -1340,6 +1342,15 @@ function onNativeState(state: Awaited<ReturnType<typeof snapshotMobileAudio>> & 
     }
   }
   if (state.action && state.id && state.id !== usePlayerStore.getState().current?.id) return
+  if (state.action === 'favorite') {
+    if (state.id) window.dispatchEvent(new CustomEvent('bilimusic-favorite-toggle', {detail: state.id}))
+    return
+  }
+  if (state.action === 'cyclemode') {
+    // Widget mode button: cycle in-app and let the queue write-back repaint the native widget.
+    usePlayerStore.getState().cyclePlaybackMode()
+    return
+  }
   if (state.action === 'resume') {
     const player = usePlayerStore.getState()
     if (!isAndroid || player.status === 'paused' || player.status === 'error') void player.toggle()
@@ -1600,6 +1611,13 @@ useContentVisibility.subscribe((state, previous) => {
 })
 if (isMobile)
   usePlayerStore.subscribe((state, previous) => {
+    const track = state.current
+    // The queue mirrors favorites for both the current and upcoming tracks. A track
+    // removed from the visible queue can still be playing.
+    if (isAndroid && track && track.id === previous.current?.id && track.liked !== previous.current.liked && !state.queue.some(item => item.id === track.id)) {
+      const session = nativeLyricPlaybackSession(track.id)
+      if (session) void controlMobileAudio('liked', track.liked ? 1 : 0, undefined, {id: track.id, session}).catch(() => undefined)
+    }
     if (state.queue !== previous.queue || state.repeatMode !== previous.repeatMode || state.shuffled !== previous.shuffled || state.resumeThresholdSeconds !== previous.resumeThresholdSeconds || state.queueSource !== previous.queueSource || state.playNextEntries !== previous.playNextEntries) {
       nativeQueuePending = ensureNativeReady().then(() => {
         const current = usePlayerStore.getState()

@@ -195,6 +195,53 @@ class BackgroundPlaybackTest {
         assertTrue("Stopping playback must clear the detached notification", manager.activeNotifications.isEmpty())
     }
 
+    @Test fun widgetFavoriteTracksTheLiveQueueAndRejectsStalePlaybackSessions() {
+        fun mirror(
+            version: Long,
+            firstLiked: Boolean,
+            secondLiked: Boolean,
+            account: String = "account-session",
+        ) {
+            service.updateQueue(
+                JSONObject()
+                    .put("version", version)
+                    .put("accountSession", account)
+                    .put("tracks", JSONArray(listOf(track("1").put("liked", firstLiked), track("2").put("liked", secondLiked))))
+                    .put("repeatMode", "off")
+                    .toString(),
+            )
+        }
+
+        fun playbackSession(): String {
+            val state = service.snapshot()
+            return "${state.getString("engineInstanceId")}:${state.getString("sessionId")}"
+        }
+
+        mirror(2, firstLiked = false, secondLiked = true)
+        load()
+        val firstSession = playbackSession()
+        assertEquals(false, field("liked"))
+        service.control("next")
+        reply(requests.last())
+        assertEquals("2", service.snapshot().getString("id"))
+        assertEquals(true, field("liked"))
+
+        mirror(3, firstLiked = true, secondLiked = true)
+        mirror(4, firstLiked = false, secondLiked = true)
+        mirror(3, firstLiked = true, secondLiked = false)
+        service.control("liked", 0.0)
+        service.control("liked", 0.0, expectedId = "2", expectedSession = firstSession)
+        assertEquals(true, field("liked"))
+
+        load()
+        assertNotEquals(firstSession, playbackSession())
+        service.control("liked", 1.0, expectedId = "1", expectedSession = firstSession)
+        assertEquals(false, field("liked"))
+        mirror(5, firstLiked = true, secondLiked = true, account = "new-account-session")
+        service.control("liked", 1.0, expectedId = "1", expectedSession = playbackSession())
+        assertEquals(false, field("liked"))
+    }
+
     @Test fun removingActivityTaskWhilePausedStopsTheServiceAndClearsTheDetachedNotification() {
         load()
         service.control("seek", 25.0)

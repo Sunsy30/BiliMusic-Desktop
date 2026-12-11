@@ -47,7 +47,7 @@ import {useVisibilityRules} from '../services/contentVisibility'
 import {currentDisplayVersion} from '../shared/version'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {UserRound, X, ArrowLeft, ArrowDownUp, Check, ChevronDown, ChevronRight, Heart, Home, Library, ListFilter, ListMusic, ListPlus, LoaderCircle, Trash2, Pause, Play, Plus, Search, SkipBack, SkipForward, Sparkles, Waves, Sun, Moon} from '../shared/icons'
-import {startPlaybackOnLaunch, usePlayerStore} from '../features/player/playerStore'
+import {startPlaybackOnLaunch, updatePlaybackFavorites, usePlayerStore} from '../features/player/playerStore'
 import {installWindowShortcuts} from './windowShortcuts'
 import {connectMediaSession} from '../features/player/mediaSession'
 import {SearchView} from '../features/search/SearchView'
@@ -292,8 +292,7 @@ export function App() {
   const importJobState = usePlaylistImport(value => value.job?.state)
   const importRunning = importJobState === 'matching' || importJobState === 'waiting' || importJobState === 'saving'
   const [favoritePending, setFavoritePending] = useState(false)
-  const favoriteDesired = useRef<boolean | undefined>(undefined)
-  const favoriteRunning = useRef(false)
+  const favoriteRequests = useRef(new Map<string, {epoch: number; desired: boolean}>())
   const dockGesture = useRef<{id: number; startX: number; startY: number; startedAt: number; group: HTMLElement; axis?: ReturnType<typeof swipeAxis>} | null>(null)
   const suppressDockClick = useRef(false)
   const dockSwitch = useRef<{from: string; direction: number; expires: number} | undefined>(undefined)
@@ -510,7 +509,6 @@ export function App() {
   const toggleQueue = usePlayerStore(state => state.toggleQueue)
   const next = usePlayerStore(state => state.next)
   const previous = usePlayerStore(state => state.previous)
-  const updatePlayerTrack = usePlayerStore(state => state.updateTrack)
   const [confirmQueueClear, setConfirmQueueClear] = useState(false)
   const clearQueue = usePlayerStore(state => state.clearQueue)
   const playbackError = usePlayerStore(state => state.error)
@@ -619,39 +617,59 @@ export function App() {
     event.preventDefault()
     if (!selectedCollection) runSearch(query)
   }
-  const toggleCurrentFavorite = async () => {
-    if (!current) return
-    const latest = usePlayerStore.getState().queue.find(track => track.id === current.id) || current
-    if (!latest) return
-    const next = !latest.liked
-    updatePlayerTrack({...latest, liked: next})
-    favoriteDesired.current = next
-    if (favoriteRunning.current) return
-    favoriteRunning.current = true
+  const toggleCurrentFavorite = async (expectedId = current?.id) => {
+    const latest = usePlayerStore.getState().current
+    const epoch = accountEpoch()
+    if (!latest || latest.id !== expectedId || pageAccount !== epoch) return
+    const id = latest.id
+    const desired = !latest.liked
+    const requests = favoriteRequests.current
+    const pending = requests.get(id)
+    const apply = (liked: boolean) => updatePlaybackFavorites(new Map([[id, liked]]))
+    apply(desired)
+    if (pending?.epoch === epoch) {
+      pending.desired = desired
+      return
+    }
+    const request = {epoch, desired}
+    requests.set(id, request)
     setFavoritePending(true)
     let confirmed = latest.liked
     try {
-      while (favoriteDesired.current !== undefined && favoriteDesired.current !== confirmed) {
-        const requested: boolean = favoriteDesired.current
-        const liked = inDesktopShell ? await toggleStoredFavorite(latest.id) : requested
-        confirmed = liked
-        if (favoriteDesired.current === requested) favoriteDesired.current = undefined
-        if (favoriteDesired.current === undefined) {
-          const track = usePlayerStore.getState().queue.find(item => item.id === latest.id) || latest
-          updatePlayerTrack({...track, liked})
+      while (request.desired !== confirmed) {
+        const requested = request.desired
+        confirmed = inDesktopShell ? await toggleStoredFavorite(id) : requested
+        if (epoch !== accountEpoch() || requests.get(id) !== request) return
+        if (request.desired === requested) {
+          apply(confirmed)
+          break
         }
       }
       void Promise.all([queryClient.invalidateQueries({queryKey: accountQueryKey('library')}), queryClient.invalidateQueries({queryKey: accountQueryKey('home-recent')}), queryClient.invalidateQueries({queryKey: accountQueryKey('playlists')})])
     } catch (error) {
-      favoriteDesired.current = undefined
-      const track = usePlayerStore.getState().queue.find(item => item.id === latest.id) || latest
-      updatePlayerTrack({...track, liked: confirmed})
+      if (epoch !== accountEpoch() || requests.get(id) !== request) return
+      apply(confirmed)
       setActionError(`收藏失败，已恢复原状态：${commandErrorMessage(error)}`)
     } finally {
-      favoriteRunning.current = false
-      setFavoritePending(false)
+      if (requests.get(id) === request) {
+        requests.delete(id)
+        setFavoritePending([...requests.values()].some(item => item.epoch === accountEpoch()))
+      }
     }
   }
+  const favoriteToggle = useRef<(id: string) => void>(() => {})
+  useEffect(() => {
+    favoriteToggle.current = id => {
+      void toggleCurrentFavorite(id)
+    }
+  })
+  useEffect(() => {
+    const toggle = (event: Event) => {
+      favoriteToggle.current((event as CustomEvent<string>).detail)
+    }
+    window.addEventListener('bilimusic-favorite-toggle', toggle)
+    return () => window.removeEventListener('bilimusic-favorite-toggle', toggle)
+  }, [])
   useEffect(connectMediaSession, [])
   useEffect(() => {
     if (!isMobile || !windowReady || miniMode) return
