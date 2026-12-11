@@ -4,7 +4,7 @@ import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
 import {MARKETPLACE_IMAGE_LIMIT, MARKETPLACE_SCREENSHOT_LIMIT, validateMarketplaceAssets} from './dist/index.js'
-import {publishProject} from './publish.mjs'
+import {publishProject} from './dist/publish.mjs'
 
 const id = 'community.marketplace-test'
 const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16, 1)])
@@ -68,7 +68,7 @@ test('accepts every documented image format and rejects incomplete marketplaces'
 })
 
 test('rejects unsafe names, unsupported formats, oversized images and too many screenshots', async t => {
-  const cases = [
+  const cases: [string, Buffer, RegExp][] = [
     ['01_home.png', png, /Invalid screenshot file name/],
     ['Home.png', png, /Invalid screenshot file name/],
     ['01-home.gif', png, /Invalid screenshot file name/],
@@ -100,23 +100,20 @@ test('a dry-run publication adds the images to the registry entry without printi
   await mkdir(join(directory, 'code'))
   await writeFile(join(directory, 'code/main.js'), 'export function activate() {}\n')
   await writeFile(join(directory, 'self.test.mjs'), "import {test} from 'node:test'; test('author check', () => {})\n")
-  await writeFile(
-    join(directory, 'manifest.json'),
-    JSON.stringify({id, version: '1.0.0', format: 'bmplugin/1', hostApiVersion: 2, minAppVersion: '0.5.0', platforms: ['macos'], entry: 'code/main.js', permissions: []})
-  )
+  await writeFile(join(directory, 'manifest.json'), JSON.stringify({id, version: '1.0.0', format: 'bmplugin/1', hostApiVersion: 2, minAppVersion: '0.5.0', platforms: ['macos'], entry: 'code/main.js', permissions: []}))
   await writeFile(join(directory, 'plugin.json'), JSON.stringify({name: 'Marketplace test', description: 'Images', category: 'tool', releases: [{version: '1.0.0', changelog: ['First']}]}))
   const root = join(directory, 'marketplace')
   await mkdir(join(root, 'screenshots'), {recursive: true})
   await writeFile(join(root, 'icon.png'), png)
   await writeFile(join(root, 'screenshots', '01-home.jpg'), jpeg)
   const marketplace = await validateMarketplaceAssets(directory, id)
-  const messages = []
+  const messages: string[] = []
   const never = () => assert.fail('dry-run made a network call')
   const result = await publishProject(directory, {dryRun: true, marketplace}, {cli: never, fetchAsset: never, log: message => messages.push(message)})
-  const entry = result.files[`plugins/packages/${id}/plugin.json`]
+  const entry = result.files[`plugins/packages/${id}/plugin.json`] as {icon: string; screenshots: string[]}
   assert.equal(entry.icon, `assets/${id}/icon.png`)
   assert.deepEqual(entry.screenshots, [`assets/${id}/01-home.jpg`])
-  assert.deepEqual(Buffer.from(result.files[`plugins/assets/${id}/icon.png`]), png)
+  assert.deepEqual(Buffer.from(result.files[`plugins/assets/${id}/icon.png`] as Uint8Array), png)
   const logged = JSON.parse(messages[0])
   assert.deepEqual(logged.files[`plugins/assets/${id}/icon.png`], {bytes: png.length})
   assert.ok(!messages[0].includes(png.toString('base64').slice(0, 16)))

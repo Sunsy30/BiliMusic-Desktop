@@ -354,7 +354,7 @@
  position:absolute;top:26px;right:0;height:30px;min-height:30px;margin:0;
 }
 .listening-library .collections-view { margin:0;padding:0;border:0; }
-.playlists-view .collection-empty { margin-block-start:4px;padding-block-start:14px; }
+.playlists-view .collection-empty { margin-top:4px;margin-block-start:4px;padding-top:14px;padding-block-start:14px; }
 .listening-library .creators-view:not(.creators-sidebar) { padding-top:0; }
 .music-library .library-tab-content { padding-top:0; }
 .music-library .collection-actions { margin-top:0; }

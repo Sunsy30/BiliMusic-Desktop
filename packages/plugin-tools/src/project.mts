@@ -2,29 +2,30 @@ import {spawnSync} from 'node:child_process'
 import {createHash} from 'node:crypto'
 import {lstat, mkdir, readFile, readdir, writeFile} from 'node:fs/promises'
 import {dirname, join, resolve} from 'node:path'
+import type {PluginManifest} from '@bilimusic/plugin-sdk'
 import {build} from 'esbuild'
-import {contract, sdkRoot} from './sdk-source.mjs'
-import {buildPluginArchive, LIMITS, readPluginArchive} from './archive.mjs'
+import {buildPluginArchive, LIMITS, readPluginArchive} from '../dist/archive.js'
+import {contract, sdkRoot} from '../dist/sdk-source.js'
 
 export {sdkRoot}
 const {PLUGIN_VIEW_TARGETS, isPackagePath, validateManifest} = contract
 const entryExtensions = ['.ts', '.tsx', '.jsx', '.js', '.mjs']
 const packageDirectories = ['code', 'views', 'assets', 'themes', 'icons']
-const outputName = name => name.replace(/\.(?:ts|tsx|jsx|mjs)$/, '.js')
-const json = value => `${JSON.stringify(value, null, 2)}\n`
+const outputName = (name: string): string => name.replace(/\.(?:ts|tsx|jsx|mjs)$/, '.js')
+const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`
 
-async function fileMetadata(path) {
+async function fileMetadata(path: string) {
   try {
     return await lstat(path)
   } catch (error) {
-    if (error.code !== 'ENOENT') throw error
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     return undefined
   }
 }
 
-async function projectFiles(directory) {
-  const files = []
-  async function walk(folder) {
+async function projectFiles(directory: string): Promise<string[]> {
+  const files: string[] = []
+  async function walk(folder: string): Promise<void> {
     const metadata = await fileMetadata(join(directory, folder))
     if (!metadata) return
     if (!metadata.isDirectory()) throw new Error(`Expected a plugin project directory: ${folder}`)
@@ -42,27 +43,31 @@ async function projectFiles(directory) {
   return files
 }
 
-async function bundle(directory, relative, logic, viewTargets) {
-  const {outputFiles} = await build({
+async function bundle(directory: string, relative: string, logic: boolean, viewTargets: readonly string[]): Promise<Buffer> {
+  const {outputFiles = []} = await build({
     absWorkingDir: directory,
     entryPoints: [relative],
     outdir: 'dist',
     bundle: true,
     format: 'esm',
     platform: logic ? 'neutral' : 'browser',
-    target: logic ? 'es2022' : viewTargets,
+    target: logic ? 'es2022' : [...viewTargets],
     // esbuild's development comments contain paths relative to the author
     // checkout. Strip those paths so the signed bytes are location independent.
     minifyWhitespace: true,
     write: false,
     logLevel: 'silent',
     external: logic ? ['@bilimusic/plugin-sdk'] : [],
-    plugins: logic ? [] : [{
-      name: 'bilimusic-public-sdk',
-      setup(api) {
-        api.onResolve({filter: /^@bilimusic\/plugin-sdk(?:\/view)?$/}, ({path}) => ({path: join(sdkRoot, path.endsWith('/view') ? 'view.mjs' : 'sdk.mjs')}))
-      }
-    }]
+    plugins: logic
+      ? []
+      : [
+          {
+            name: 'bilimusic-public-sdk',
+            setup(api) {
+              api.onResolve({filter: /^@bilimusic\/plugin-sdk(?:\/view)?$/}, ({path}) => ({path: join(sdkRoot, path.endsWith('/view') ? 'view.mjs' : 'sdk.mjs')}))
+            }
+          }
+        ]
   })
   const code = outputFiles.filter(file => file.path.endsWith('.js'))
   if (code.length !== 1 || outputFiles.length !== 1) {
@@ -71,31 +76,44 @@ async function bundle(directory, relative, logic, viewTargets) {
   return Buffer.from(code[0].contents)
 }
 
-export async function readProjectManifest(directory) {
+export async function readProjectManifest(directory: string): Promise<PluginManifest> {
   const path = join(directory, 'manifest.json')
   const metadata = await lstat(path)
   if (!metadata.isFile() || metadata.size <= 0 || metadata.size > LIMITS.manifest) throw new Error('Invalid plugin project manifest file')
   return validateManifest(JSON.parse(await readFile(path, 'utf8')))
 }
 
-export async function buildProject(root, {version, write = true, output} = {}) {
+export interface BuildOptions {
+  version?: string
+  write?: boolean
+  output?: string
+}
+
+export interface ProjectBuild {
+  manifest: PluginManifest
+  bytes: Uint8Array
+  sha256: string
+  path: string
+}
+
+export async function buildProject(root: string, {version, write = true, output}: BuildOptions = {}): Promise<ProjectBuild> {
   const directory = resolve(root)
   const manifest = {...(await readProjectManifest(directory))}
   if (version !== undefined) manifest.version = version
   validateManifest(manifest)
   const sourceFiles = await projectFiles(directory)
   const viewTargets = [...new Set(manifest.platforms.map(platform => PLUGIN_VIEW_TARGETS[platform]))].sort()
-  const entries = new Map([['manifest.json', Buffer.from(json(manifest))]])
-  function add(name, content) {
+  const entries = new Map<string, Uint8Array>([['manifest.json', Buffer.from(json(manifest))]])
+  function add(name: string, content: Uint8Array): void {
     if (entries.has(name)) throw new Error(`Multiple project sources produce ${name}`)
     entries.set(name, content)
   }
 
-  const jsFile = name => entryExtensions.some(ext => name.endsWith(ext))
+  const jsFile = (name: string): boolean => entryExtensions.some(ext => name.endsWith(ext))
   if (manifest.entry) {
     const logicCandidates = sourceFiles.filter(name => jsFile(name) && outputName(name) === manifest.entry)
     if (logicCandidates.length !== 1) throw new Error(`Provide exactly one source file for ${manifest.entry}`)
-    add(manifest.entry, await bundle(directory, logicCandidates[0], true))
+    add(manifest.entry, await bundle(directory, logicCandidates[0], true, viewTargets))
   }
   for (const name of sourceFiles) {
     if (name.startsWith('code/')) continue
@@ -113,12 +131,12 @@ export async function buildProject(root, {version, write = true, output} = {}) {
   return {manifest, bytes, sha256, path}
 }
 
-export async function validateProject(root) {
+export async function validateProject(root: string): Promise<PluginManifest> {
   const {bytes} = await buildProject(root, {write: false})
   return readPluginArchive(bytes).manifest
 }
 
-export function testProject(directory) {
+export function testProject(directory: string): void {
   const env = {...process.env}
   delete env.NODE_TEST_CONTEXT
   const result = spawnSync(process.execPath, ['--test'], {cwd: directory, env, stdio: 'inherit'})

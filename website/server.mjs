@@ -346,10 +346,12 @@ const server = http.createServer(async (req, res) => {
       'Last-Modified': info.mtime.toUTCString()
     }
     const ifNoneMatch = req.headers['if-none-match']
-    const lexiconMatch = lexiconFile && ifNoneMatch?.split(',').some(tag => {
-      const candidate = tag.trim().replace(/^W\//, '')
-      return candidate === '*' || candidate === etag
-    })
+    const lexiconMatch =
+      lexiconFile &&
+      ifNoneMatch?.split(',').some(tag => {
+        const candidate = tag.trim().replace(/^W\//, '')
+        return candidate === '*' || candidate === etag
+      })
     if (ifNoneMatch === etag || lexiconMatch) {
       res.writeHead(304, headers)
       res.end()

@@ -1,0 +1,107 @@
+# 插件私有 Blob 存储：参数与边界
+
+> 状态：参数默认值已确认（#126，2026-12-10），实现按本文推进；后续变化先改 issue，再改本文与常量。
+> 范围：宿主侧 Blob 的数据边界、目录布局、冻结参数、错误映射与迁移规则。SDK 方法形状见 #126；Windows 根迁移由宿主设置页负责（#129）。
+
+## 1. 能力边界
+
+Blob 是插件私有的二进制存储，不是通用文件系统。
+
+| 做 | 不做 |
+| --- | --- |
+| 按 key 读写不透明字节，单插件命名空间隔离 | 插件间共享对象；给插件真实路径或目录列举 |
+| 顺序流式写、随机读、读租约 | 随机写、就地修改 |
+| 覆盖写产生新对象（对象级 COW） | chunk 级 COW（只作为未来设计约束） |
+| 内容寻址去重、引用计数、GC | 跨插件去重、去重收益返还 |
+| 逻辑用量与物理用量两条口径 | 应用层加密、MIME 嗅探、内容解析 |
+| Windows 上由宿主设置页迁移 Blob 根 | 网络盘、可移动盘、其它平台的根迁移 |
+| 设备本地数据 | 坚果云 WebDAV 同步、账号备份、跨设备迁移 |
+
+宿主把内容当作不透明字节；安全依赖 OS 应用沙箱、文件权限与全盘加密。Cookie、令牌和账号凭据禁止写入 Blob。
+
+Blob 永远属于设备本地：它不进入坚果云 WebDAV 同步或账号备份，账号切换也不复制对象，避免大文件撑爆同步空间。
+
+## 2. 目录与元数据
+
+```
+<app_data>/plugin-blobs/
+├── data/<pluginId>/chunks/<sha256>     # 内容寻址的 chunk
+├── uploads/                            # 未完成上传的临时数据，初始化时清理
+└── index.sqlite3                      # 元数据；不随根迁移
+```
+
+- 根目录可在 Windows 上由宿主设置页迁移到用户选择的本地固定盘；迁移只移动 `data/`，`index.sqlite3` 留在应用数据目录。迁移是宿主自身的数据管理能力，不开放 `storage.manage` 之类的插件权限。
+- 惰性初始化：用户从未使用 Blob 时不建目录、不开 SQLite；首次实际使用（BLOB-02 接入 `app.manage`）时才创建布局并清理遗留上传。
+- 设备级隔离：每个安装实例一份；不按账号分区，账号切换不影响已存对象。
+- 元数据表：`blob_object`（key、namespace、manifest、revision、publisher、时间）、`blob_chunk`（hash、length、refs）、`blob_object_chunk`、`blob_upload`（TTL、进度）、`blob_quota`（limit、policy、used）、`blob_gc`（宽限记录）。
+- manifest 只存有序 `[{hash, length}]`；偏移由长度累加得出。
+
+## 3. 冻结参数
+
+| 参数 | 值 | 说明 |
+| --- | --- | --- |
+| 默认配额 | 20 MiB | 新插件未授权时的上限 |
+| 授权档位 | 50 / 100 / 200 / 512 MiB | 用户授权预设；实际额度存字节数 |
+| chunk 大小 | 1 MiB | 允许 256 KiB–4 MiB；由宿主决定，插件不能靠单次写入定义 chunk |
+| 单次写入上限 | 1 MiB | `put` 与 `write` 的载荷上限 |
+| 上传 TTL | 24 h | 过期上传由初始化清理与定时任务回收 |
+| 单插件对象数 | 10,000 | 超限返回 `storage_too_large` |
+| key 长度 | ≤256 字节（UTF-8） | 超限返回 `invalid_argument` |
+| namespace 长度 | ≤64 字节（UTF-8） | 同上 |
+| 列表分页 | 默认 100，最大 1,000 | 不返回内容 |
+| GC 宽限 | 引用归零后 24 h | 初始化时与每小时各跑一次 |
+| 迁移余量 | `ceil(copyBytes × 1.1) + 256 MiB` | 不足返回 `storage_insufficient_space {required, available}` |
+
+这些值集中为常量后，实现里不再出现字面量；调整参数必须同时改本文、issue #126 与常量，并补回归测试。
+
+## 4. 写入与读取语义
+
+- **写**：`createUpload → write* → finish`。`write` 的 offset 必须连续；`finish` 以 install-if-absent 写 chunk，EEXIST 视为去重命中。`put` 是单次便捷入口，受单次写入上限约束。
+- **提交**：manifest 与 revision 在同一事务内提交；中断、超时或摘要不符不产生对象，临时数据由 GC 回收。
+- **读**：`openRead` 固定 manifest generation 并持读租约；`read` 支持任意 offset，`closeRead` 释放租约。读租约期间 GC 不得删除活跃 chunk；租约超时自动释放。
+- **覆盖**：产生新 revision；旧 revision 不再按 key 寻址，旧 chunk 由引用计数回收。写入可带 `expected`：省略为 last-writer-wins，不匹配返回 `blob_revision_conflict`。
+- **删除**：幂等；删除是标记 + 引用计数递减，物理回收交给 GC。
+
+## 5. 错误映射
+
+| 场景 | 错误码 |
+| --- | --- |
+| key/namespace 形状不合法、offset 不连续 | `invalid_argument` |
+| 未授予 `storage.blob` 或额度已撤销 | `permission_denied` |
+| 超出对象数、key 或单次载荷上限 | `storage_too_large` |
+| 超出当前配额 | `storage_full` |
+| `expected` 与当前 revision 不符 | `blob_revision_conflict` |
+| 迁移进行中 | `storage_migrating` |
+| 目标盘空间不足 | `storage_insufficient_space {required, available}` |
+| 平台未实现（例如非 Windows 的根迁移） | `unsupported` |
+
+错误消息不得包含真实路径或对象内容；诊断导出按允许列表脱敏。
+
+## 6. 安全不变量
+
+1. key 不能包含 `..`、绝对路径、NUL 或跨插件前缀；写入前规范化并拒绝逃逸。
+2. chunk 路径只接受宿主计算的 SHA-256，不接受插件提供的文件名。
+3. 插件 ID 复用时按发布者隔离：元数据记录 publisher 与 key_id，不匹配拒绝挂载。
+4. 迁移由宿主设置页发起：原生选择器返回一次性 `targetToken`，路径不进入插件；插件没有迁移权限，也不需要 `storage.manage`。
+5. 缓存对象（`cache: true`）可被 LRU 清理；非缓存对象只能显式删除或用户清理。
+
+## 7. 平台
+
+| 平台 | Blob | 根迁移 |
+| --- | --- | --- |
+| Windows | 是 | 是 |
+| macOS / Linux | 是 | 否（应用数据默认在用户盘） |
+| Android / iOS / OHOS / 车机 | 是（应用沙箱内） | 否，显示“不支持” |
+
+## 8. 实现顺序
+
+1. 元数据库与目录布局、常量化参数。
+2. 上传、去重提交、读租约与 revision。
+3. 引用计数、GC、资源授权与配额执行。
+4. SDK 写/读路径与 `storage.changed` 事件。
+5. 根迁移状态机与路径安全（入口在宿主设置页）。
+6. 设置页（Blob 占用与根迁移）、故障注入与文档。
+
+## 9. 未决问题
+
+配额档位、chunk 大小、对象与 key 上限、publisher 隔离方式、清理入口与审计留存均在 #126 中讨论；默认值已确认，本文参数以此为准，后续变化仍先改 issue。

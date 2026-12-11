@@ -6,7 +6,9 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub(super) const API_VERSION: u32 = 1;
 pub(super) const FRAME_LIMIT: usize = 8 * 1024 * 1024;
-pub(super) const SOURCE_LIMIT: usize = 4 * 1024 * 1024;
+pub(super) const SOURCE_LIMIT: usize =
+    crate::infrastructure::plugins::limits_generated::ENTRY_SOURCE_BYTES;
+const _: () = assert!(SOURCE_LIMIT < FRAME_LIMIT);
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]

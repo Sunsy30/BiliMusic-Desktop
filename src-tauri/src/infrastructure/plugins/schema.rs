@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fmt::Write};
 
 pub const CATALOG_LIMIT: usize = 2 * 1024 * 1024;
+// Legacy `DECLARATION` packages ship the whole declaration as one document, so
+// their cap is the package size, not the `.bmplugin` manifest's limit.
 pub const PACKAGE_LIMIT: usize = 64 * 1024;
 
 #[derive(Clone, Deserialize, Serialize)]

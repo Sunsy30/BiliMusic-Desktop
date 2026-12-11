@@ -3,12 +3,12 @@ import {createRequire} from 'node:module'
 import test from 'node:test'
 import {build} from 'esbuild'
 import {createElement as h} from 'react'
-import {cleanup, fireEvent, render, waitFor, within} from '@testing-library/react'
 import {installDom, removeDom} from './helpers/jsdom.mjs'
 
 const require = createRequire(import.meta.url)
 const {QueryClient, QueryClientProvider} = require('@tanstack/react-query')
 const dom = installDom()
+const {cleanup, fireEvent, render, waitFor, within} = await import('@testing-library/react')
 const {window} = dom
 Object.defineProperty(window.navigator, 'userAgent', {value: 'Android Chrome/130'})
 window.matchMedia = media => ({media, matches: true, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}})
@@ -173,23 +173,33 @@ test('mobile long-press on the 220th creator video opens both actions and select
   assert.ok(parts.every(part => part.checked))
 })
 
-for (const mode of ['linked folder', 'playlist', 'standalone parts']) {
+test('the linked folder row menu preselects the intended row', () => {
+  const playlist = {id: 'linked:42', biliFolderId: 42, name: '通勤电台', trackCount: videos.length}
+  client.setQueryData(linkedFolderKey(42), {folderId: 42, name: playlist.name, refreshedAt: Math.floor(Date.now() / 1000), videos})
+  const view = mount(LinkedFolderView, {playlist, onUnlink() {}})
+
+  // Bring the target and nearby matches into the first batch through the folder search.
+  const search = '搜索歌单中的视频'
+  fireEvent.click(view.getByRole('button', {name: search}))
+  fireEvent.change(view.getByRole('searchbox', {name: search}), {target: {value: '有声书 22'}})
+  assert.ok(view.getByText(videos[220].title))
+
+  fireEvent.contextMenu(view.getByText(target.title).closest('.result-main'))
+  openSelection()
+  assertOnlyChecked(view, target.title)
+})
+
+for (const mode of ['playlist', 'standalone parts']) {
   test(`the ${mode} row menu preselects the intended row`, async () => {
     const playlist = {id: 'row-menu-playlist', name: '通勤电台', trackCount: videos.length}
     let view
-    if (mode === 'linked folder') {
-      client.setQueryData(linkedFolderKey(42), {folderId: 42, name: playlist.name, refreshedAt: Math.floor(Date.now() / 1000), videos})
-      view = mount(LinkedFolderView, {playlist: {...playlist, id: 'linked:42', biliFolderId: 42}, onUnlink() {}})
-    } else if (mode === 'playlist') {
+    if (mode === 'playlist') {
       client.setQueryData(accountQueryKey('library', 'saved', playlist.id), tracks)
       view = mount(LibraryView, {playlist})
     } else {
       view = mount(VideoPartsList, {tracks, probeVideoPages: false})
     }
-    if (mode === 'linked folder') {
-      const name = await view.findByText(target.title, {}, {timeout: 4000})
-      fireEvent.contextMenu(name.closest('.result-main'))
-    } else fireEvent.contextMenu(await findDeepRow(view))
+    fireEvent.contextMenu(await findDeepRow(view))
     openSelection()
     assertOnlyChecked(view, target.title)
   })

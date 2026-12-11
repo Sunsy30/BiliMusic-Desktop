@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {test} from 'node:test'
 import * as core from './dist/index.js'
-import {permissions} from './sdk-source.mjs'
+import {permissions} from './dist/sdk-source.js'
 
 test('core forwards the generated SDK permission contract by reference', () => {
   assert.equal(core.PERMISSIONS, permissions.PERMISSIONS)

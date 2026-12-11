@@ -3,8 +3,8 @@ import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {test} from 'node:test'
-import {runCli} from './cli.mjs'
-import {parseSvg} from './import-icons.mjs'
+import {runCli} from './dist/cli.mjs'
+import {parseSvg} from './dist/import-icons.mjs'
 
 test('converts seven SVG geometries and retains path paint metadata', () => {
   const shape = parseSvg(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0,0,24,24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -73,8 +73,8 @@ test('imports colored Iconify-style SVG paint, including mixed geometry and chan
     <g fill="none" stroke="#00897B"><path d="M4 20h16" stroke-width="1.5"/></g>
   </svg>`)
   assert.deepEqual(shape.paths.slice(0, 2), [
-    {d: 'M2 2H10V10Z', fill: '#ec407a', fillRule: 'evenodd', opacity: .8},
-    {d: 'M2 2H10V10Z', fill: 'none', stroke: '#006699', strokeWidth: 2.25, opacity: .4}
+    {d: 'M2 2H10V10Z', fill: '#ec407a', fillRule: 'evenodd', opacity: 0.8},
+    {d: 'M2 2H10V10Z', fill: 'none', stroke: '#006699', strokeWidth: 2.25, opacity: 0.4}
   ])
   assert.equal(shape.paths[2].fill, '#77ccff88')
   assert.deepEqual(shape.paths[3], {d: 'M4 20h16', fill: 'none', stroke: '#00897b', strokeWidth: 1.5})

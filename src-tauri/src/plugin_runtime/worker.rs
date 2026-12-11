@@ -409,10 +409,19 @@ pub(super) fn run_cancellable(
             "invalid worker startup",
         ));
     };
-    if source.is_empty() || source.len() > SOURCE_LIMIT {
+    if source.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "invalid entry source size",
+            "empty entry source",
+        ));
+    }
+    if source.len() > SOURCE_LIMIT {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "entry source is {} bytes, over the {SOURCE_LIMIT}-byte limit",
+                source.len()
+            ),
         ));
     }
     let to_io = |_| io::Error::other("cannot initialize plug-in runtime");

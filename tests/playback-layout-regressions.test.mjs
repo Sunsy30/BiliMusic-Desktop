@@ -165,15 +165,19 @@ test('QQ QRC one-millisecond boundary overlaps retain exact word timing through 
 })
 
 test('Enhanced LRC still falls back for larger overlaps, untimed words and invalid intervals', () => {
-  for (const rawText of [
-    '[00:21.762]<00:21.762>护<00:22.138><00:22.136>海<00:22.533>',
-    '[00:21.762]护<00:22.137>海<00:22.533>',
-    '[00:21.762]<00:21.761>护<00:22.138><00:22.137>海<00:22.533>',
-    '[00:21.762]<00:22.137>护<00:22.137><00:22.137>海<00:22.533>'
-  ]) {
+  for (const rawText of ['[00:21.762]<00:21.762>护<00:22.138><00:22.136>海<00:22.533>', '[00:21.762]护<00:22.137>海<00:22.533>', '[00:21.762]<00:21.761>护<00:22.138><00:22.137>海<00:22.533>', '[00:21.762]<00:22.137>护<00:22.137><00:22.137>海<00:22.533>']) {
     assert.deepEqual(parseLrc(rawText), [{timeMs: 21762, text: '护海'}])
   }
-  const persisted = [{timeMs: 21762, text: '护海', words: [{text: '护', startTimeMs: 21762, endTimeMs: 22138}, {text: '海', startTimeMs: 22136, endTimeMs: 22533}]}]
+  const persisted = [
+    {
+      timeMs: 21762,
+      text: '护海',
+      words: [
+        {text: '护', startTimeMs: 21762, endTimeMs: 22138},
+        {text: '海', startTimeMs: 22136, endTimeMs: 22533}
+      ]
+    }
+  ]
   assert.equal(storedLyricLines({rawText: '[00:21.762]护海', parsedJson: JSON.stringify(persisted)})[0].words, undefined)
 })
 test('built-in comment emotes remain available when the API uses purchase flags; custom packs still honor locks', () => {

@@ -363,7 +363,11 @@ test('fresh and legacy snapshots without a repeat preference default to list rep
 })
 
 test('explicitly persisted repeat modes keep their end-of-queue behavior', async () => {
-  for (const [repeatMode, nextId] of [['off', '2'], ['all', '1'], ['one', '2']]) {
+  for (const [repeatMode, nextId] of [
+    ['off', '2'],
+    ['all', '1'],
+    ['one', '2']
+  ]) {
     const {store, listeners} = setup({state: {current: track('2'), queue: [track('1'), track('2')], repeatMode}, version: 0})
     assert.equal(store.getState().repeatMode, repeatMode)
     await store.getState().next(true)

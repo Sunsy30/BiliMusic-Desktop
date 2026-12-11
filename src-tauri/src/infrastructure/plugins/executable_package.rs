@@ -1,3 +1,4 @@
+use super::limits_generated;
 use super::permissions_generated::{PERMISSIONS, static_platform_permission};
 use super::schema::{self, Author, Platform, Revocation};
 use super::service::ServiceDescriptor;
@@ -11,9 +12,6 @@ use std::{
     sync::Arc,
 };
 
-pub(super) const ARCHIVE_LIMIT: usize = 16 * 1024 * 1024;
-const CONTENT_LIMIT: usize = 64 * 1024 * 1024;
-const FILE_LIMIT: usize = 2048;
 const BMPLUGIN: &str = "bmplugin/1";
 const DECLARATION: &str = "declaration/1";
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
@@ -293,7 +291,7 @@ impl DesktopRelease {
             && (self.dependencies.is_empty() || self.host_api_version == 2 && self.executable())
             && valid_dependencies(&self.dependencies, &self.platforms)
             && schema::lower_hex(&self.sha256, 64)
-            && (1..=ARCHIVE_LIMIT).contains(&self.size);
+            && (1..=limits_generated::ARCHIVE_BYTES).contains(&self.size);
         common
             && match (self.format.as_str(), self.host_api_version) {
                 (BMPLUGIN, 1 | 2) => {
@@ -508,7 +506,7 @@ pub(super) fn verify_executable(
     }
     let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).ok()?;
     if archive.is_empty()
-        || archive.len() > FILE_LIMIT
+        || archive.len() > limits_generated::FILE_COUNT
         || archive.has_duplicate_names()
         || archive.has_overlapping_entries().ok()?
     {
@@ -516,7 +514,7 @@ pub(super) fn verify_executable(
     }
     let mut resources = BTreeMap::new();
     let mut paths = BTreeSet::new();
-    let mut remaining = CONTENT_LIMIT;
+    let mut remaining = limits_generated::EXPANDED_BYTES;
     for index in 0..archive.len() {
         let mut item = archive.by_index(index).ok()?;
         let path = std::str::from_utf8(item.name_raw()).ok()?.to_owned();
@@ -535,7 +533,7 @@ pub(super) fn verify_executable(
             return None;
         }
         let limit = if path == "manifest.json" {
-            remaining.min(schema::PACKAGE_LIMIT)
+            remaining.min(limits_generated::MANIFEST_BYTES)
         } else {
             remaining
         };
@@ -588,9 +586,11 @@ pub(super) fn verify_executable(
         || !manifest.entry.as_ref().is_none_or(|path| {
             path.starts_with("code/")
                 && path.ends_with(".js")
-                && resources
-                    .get(path)
-                    .is_some_and(|code| std::str::from_utf8(code).is_ok())
+                && resources.get(path).is_some_and(|code| {
+                    !code.is_empty()
+                        && code.len() <= limits_generated::ENTRY_SOURCE_BYTES
+                        && std::str::from_utf8(code).is_ok()
+                })
         })
         || !manifest.contributes.keys().all(|kind| {
             matches!(
@@ -958,6 +958,51 @@ mod tests {
         assert!(!valid_device_layout(
             &json!({"safeArea": {"title": "有效", "extra": true}})
         ));
+    }
+
+    #[test]
+    fn installation_rejects_empty_and_oversized_entry_sources() {
+        use std::io::{Cursor, Write};
+
+        let id = "fixture.entry-source";
+        let metadata = json!({
+            "format": "bmplugin/1", "hostApiVersion": 2, "version": "1.0.0",
+            "minAppVersion": "0.4.8", "platforms": ["windows"], "permissions": []
+        });
+        let mut manifest = metadata.clone();
+        manifest["id"] = json!(id);
+        manifest["entry"] = json!("code/main.js");
+        let archive = |code: &[u8]| {
+            let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            writer
+                .start_file("manifest.json", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer
+                .write_all(&serde_json::to_vec(&manifest).unwrap())
+                .unwrap();
+            writer
+                .start_file("code/main.js", zip::write::SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(code).unwrap();
+            writer.finish().unwrap().into_inner()
+        };
+        let release = |archive: &[u8]| {
+            let mut fields = metadata.clone();
+            fields["changelog"] = json!(["Test release"]);
+            fields["sha256"] = json!(schema::sha256(archive));
+            fields["size"] = json!(archive.len());
+            serde_json::from_value::<DesktopRelease>(fields).unwrap()
+        };
+
+        let code = b"export function activate() {}\n";
+        let valid = archive(code);
+        assert!(verify_executable(&valid, id, &release(&valid)).is_some());
+        let empty = archive(b"");
+        assert!(verify_executable(&empty, id, &release(&empty)).is_none());
+        let oversized = archive(&vec![b' '; super::limits_generated::ENTRY_SOURCE_BYTES + 1]);
+        assert!(verify_executable(&oversized, id, &release(&oversized)).is_none());
+        let limit = archive(&vec![b' '; super::limits_generated::ENTRY_SOURCE_BYTES]);
+        assert!(verify_executable(&limit, id, &release(&limit)).is_some());
     }
 
     #[test]
