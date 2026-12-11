@@ -271,11 +271,27 @@ class PlaybackService : MediaSessionService() {
                 FloatingLyricsOverlay.setTimeline(JSONObject())
             }
         }
-        queue.find(id)?.let { nativeTrack = it }
+        // 站内编辑曲目信息后队列会带着新数据重新下发；展示字段也要跟着换，
+        // 否则小组件、通知和媒体会话会一直停在开始播放时的旧标题/歌手/封面。
+        var metadataChanged = false
+        queue.find(id)?.let { track ->
+            nativeTrack = track
+            val nextTitle = track.mediaText("title").ifBlank { "BiliMusic" }
+            val nextArtist = track.mediaText("artist")
+            val nextAlbum = track.mediaText("album")
+            val nextCover = track.mediaText("coverUrl")
+            if (nextTitle != title || nextArtist != artist || nextAlbum != album || (artworkUrl ?: "") != nextCover) metadataChanged = true
+            title = nextTitle
+            artist = nextArtist
+            album = nextAlbum
+            prepareArtwork(nextCover)
+        }
         if (id.isNotEmpty()) {
             updateMetadata()
-            if (couldSkip != hasOtherTracks()) updateSystemPlayback() else updateSessionPlaybackState()
+            if (metadataChanged || couldSkip != hasOtherTracks()) updateSystemPlayback() else updateSessionPlaybackState()
         }
+        // 队列里的模式/顺序变了，组件图标要跟着换；updateSystemPlayback 里已经刷过组件。
+        if (!metadataChanged) refreshWidget()
     }
 
     private fun currentProfile(): String? {
@@ -358,8 +374,8 @@ class PlaybackService : MediaSessionService() {
     internal fun widgetAction(action: String) {
         when (action) {
             "cyclemode" -> {
-                playMode = (playMode + 1) % 3
-                refreshWidget()
+                // 播放模式属于站内队列：组件只把点击转给 WebView，等队列回写后再重画图标。
+                emitAction("cyclemode")
             }
 
             "favorite" -> {
@@ -368,25 +384,25 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /**
+     * Widget broadcasts when the player is alive; returns false when the tap needs the app instead.
+     * Called on the main thread from [WidgetActionReceiver].
+     */
+    internal fun handleWidgetAction(action: String): Boolean {
+        if (id.isEmpty() && player == null) return false
+        when (action) {
+            "next", "previous", "toggle" -> controlFromMediaSession(action, notification = true)
+            "cyclemode", "favorite" -> if (id.isEmpty()) return false else widgetAction(action)
+            else -> return false
+        }
+        return true
+    }
+
     private fun advance(
         direction: Int,
         ended: Boolean = false,
     ) {
         if (expireSleepIfNeeded()) return
-        if (ended && playMode == WidgetPlayback.MODE_ONE) {
-            nativeTrack?.takeIf { it.optString("id") == id }?.let {
-                resolveTrack(it, restart = true)
-                return
-            }
-        }
-        if (ended && playMode == WidgetPlayback.MODE_SHUFFLE) {
-            val pick = queue.tracks.filter { it.optString("id").isNotEmpty() && it.optString("id") != id }.randomOrNull()
-            if (pick != null) {
-                samplePlaybackPosition()
-                resolveTrack(pick)
-                return
-            }
-        }
         val target = queue.target(id, direction, ended)
         if (direction < 0 && (target == null || target.optString("id") == id)) {
             samplePlaybackPosition()
@@ -483,6 +499,8 @@ class PlaybackService : MediaSessionService() {
         prepared = false
         seeking = false
         nativeTrack = track
+        // 自动切下一首时轨道来自队列，收藏状态也要跟着换，否则小组件的心停在上一个状态。
+        liked = track.optBoolean("liked")
         id = track.getString("id")
         title = track.mediaText("title").ifBlank { "BiliMusic" }
         lyricRequests.supersede()
@@ -720,7 +738,6 @@ class PlaybackService : MediaSessionService() {
     private var lastPosition = 0.0
     private var lastDuration = 0.0
     private var liked = false
-    private var playMode = WidgetPlayback.MODE_LIST
     private var playbackRate = 1f
     private var outputGain = OutputGain()
     private var focusDucked = false
@@ -779,6 +796,10 @@ class PlaybackService : MediaSessionService() {
             if (instance === this) updateSystemPlayback()
         }
     private var lastSystemPosition = -10.0
+
+    // The widget rebinds about every five seconds; its progress line is refreshed separately, once
+    // per whole second of playback, so the bar does not jump.
+    private var lastWidgetSecond = -1L
     private var lastSystemStatus = ""
     private var mediaAdvancedAt = SystemClock.elapsedRealtime()
     private var watchdogPosition = -1L
@@ -820,6 +841,13 @@ class PlaybackService : MediaSessionService() {
                     publish()
                 } else {
                     publish(false)
+                }
+                if (status == "playing" && prepared && !seeking) {
+                    val second = lastPosition.toLong()
+                    if (second != lastWidgetSecond) {
+                        lastWidgetSecond = second
+                        PlaybackWidget.refreshProgress(this@PlaybackService, lastPosition, lastDuration.takeIf { it > 0 } ?: metadataDuration)
+                    }
                 }
                 if (status == "playing" || status == "buffering") handler.postDelayed(this, 500)
             }
@@ -2174,10 +2202,18 @@ class PlaybackService : MediaSessionService() {
                     playing = status == "playing" || status == "buffering",
                     canSkip = hasOtherTracks(),
                     liked = liked,
-                    mode = playMode,
+                    mode =
+                        when {
+                            queue.isShuffled -> WidgetPlayback.MODE_SHUFFLE
+                            queue.repeat == "one" -> WidgetPlayback.MODE_ONE
+                            else -> WidgetPlayback.MODE_LIST
+                        },
+                    position = lastPosition,
+                    duration = lastDuration.takeIf { it > 0 } ?: metadataDuration,
                 )
             }
         PlaybackWidget.refresh(this, state)
+        lastWidgetSecond = if (state == null) -1L else lastPosition.toLong()
     }
 
     private fun updateSessionPlaybackState() {

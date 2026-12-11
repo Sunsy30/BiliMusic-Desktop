@@ -6,6 +6,7 @@
     <string name="widget_wide_description">当前歌曲与播放控制</string>
     <string name="widget_idle_title">BiliMusic</string>
     <string name="widget_idle_subtitle">未在播放</string>
+    <string name="widget_unknown_artist">未知歌手</string>
     <string name="widget_play">播放</string>
     <string name="widget_pause">暂停</string>
     <string name="widget_previous">上一首</string>

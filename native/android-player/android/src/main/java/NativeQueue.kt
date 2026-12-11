@@ -127,6 +127,11 @@ internal class NativeQueue {
 
     fun find(id: String) = tracks.firstOrNull { it.optString("id") == id }
 
+    /** 组件图标跟着队列的模式走，不再单独维护一份。 */
+    val repeat: String get() = repeatMode
+
+    val isShuffled: Boolean get() = shuffled
+
     fun target(
         id: String,
         direction: Int,

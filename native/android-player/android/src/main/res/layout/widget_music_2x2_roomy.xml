@@ -87,12 +87,13 @@
 
     <ImageView
         android:id="@+id/widget_heart"
-        android:layout_width="@dimen/widget_heart_size_roomy"
-        android:layout_height="@dimen/widget_heart_size_roomy"
-        android:layout_gravity="center"
+        android:layout_width="@dimen/widget_side_button_height_2x4_roomy"
+        android:layout_height="@dimen/widget_side_button_height_2x4_roomy"
+        android:layout_gravity="top|end"
+        android:layout_marginTop="@dimen/widget_heart_margin_top_2x2_roomy"
+        android:layout_marginEnd="@dimen/widget_heart_margin_end_2x2_roomy"
+        android:alpha="0.6"
         android:contentDescription="@string/widget_favorite"
-        android:translationX="@dimen/widget_heart_2x2_offset_x_roomy"
-        android:translationY="@dimen/widget_heart_2x2_offset_y_roomy"
-        android:padding="@dimen/widget_heart_padding_roomy"
+        android:padding="@dimen/widget_button_padding_roomy"
         android:src="@drawable/ic_widget_heart" />
 </FrameLayout>

@@ -309,6 +309,7 @@ export function syncNativeFavorite(liked: boolean) {
 }
 
 export function updatePlaybackFavorites(changes: ReadonlyMap<string, boolean>) {
+  const before = usePlayerStore.getState().current
   usePlayerStore.setState(({current, queue, queueBase}) => {
     const update = (track: Track) => {
       const liked = changes.get(track.id)
@@ -316,6 +317,9 @@ export function updatePlaybackFavorites(changes: ReadonlyMap<string, boolean>) {
     }
     return {current: current && update(current), queue: queue.map(update), queueBase: queueBase?.map(update)}
   })
+  const after = usePlayerStore.getState().current
+  // 收藏状态也可能由同步或别的页面改动，当前曲目的心要同步回桌面小组件。
+  if (before && after && after.id === before.id && after.liked !== before.liked) syncNativeFavorite(Boolean(after.liked))
 }
 
 export function adoptSeasonQueue(intent: number, selectedId: string, tracks: Track[], title: string, collectionRef?: string, visibilityManaged?: boolean) {
@@ -1347,6 +1351,11 @@ function onNativeState(state: Awaited<ReturnType<typeof snapshotMobileAudio>> & 
   if (state.action && state.id && state.id !== usePlayerStore.getState().current?.id) return
   if (state.action === 'favorite') {
     window.dispatchEvent(new Event('bilimusic-favorite-toggle'))
+    return
+  }
+  if (state.action === 'cyclemode') {
+    // 组件上的模式键：在站内切一档，队列回写后原生组件再重画图标。
+    usePlayerStore.getState().cyclePlaybackMode()
     return
   }
   if (state.action === 'resume') {

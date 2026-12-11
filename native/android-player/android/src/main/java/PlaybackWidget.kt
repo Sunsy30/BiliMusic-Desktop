@@ -19,6 +19,9 @@ internal data class WidgetPlayback(
     val canSkip: Boolean,
     val liked: Boolean,
     val mode: Int,
+    /** Playback position and duration in seconds; zero when nothing is loaded. Only the wide layout shows progress. */
+    val position: Double = 0.0,
+    val duration: Double = 0.0,
 ) {
     companion object {
         const val MODE_LIST = 0
@@ -63,14 +66,10 @@ internal object PlaybackWidget {
             context,
             manager,
             ComponentName(context, MusicWidgetWide::class.java),
-            when {
-                scaled -> R.layout.widget_music_2x4_vivo
-                density == WidgetDensity.ROOMY -> R.layout.widget_music_2x4_roomy
-                density == WidgetDensity.STANDARD -> R.layout.widget_music_2x4_standard
-                else -> R.layout.widget_music_2x4
-            },
+            wideLayout(context),
             state,
             compact = false,
+            showProgress = !scaled,
         )
     }
 
@@ -81,11 +80,12 @@ internal object PlaybackWidget {
         layout: Int,
         state: WidgetPlayback?,
         compact: Boolean,
+        showProgress: Boolean = false,
     ) {
         val ids = manager.getAppWidgetIds(provider)
         if (ids.isEmpty()) return
         val views = RemoteViews(context.packageName, layout)
-        bind(context, views, state, compact)
+        bind(context, views, state, compact, showProgress)
         runCatching { manager.updateAppWidget(ids, views) }
             .onFailure { android.util.Log.w("BiliWidget", "update failed", it) }
     }
@@ -108,6 +108,7 @@ internal object PlaybackWidget {
         views: RemoteViews,
         state: WidgetPlayback?,
         compact: Boolean,
+        showProgress: Boolean,
     ) {
         val playing = state?.playing == true
         val canSkip = state?.canSkip == true
@@ -152,7 +153,9 @@ internal object PlaybackWidget {
         if (!compact) {
             views.setTextViewText(
                 R.id.widget_artist,
-                state?.artist.orEmpty().ifBlank { context.getString(R.string.widget_idle_subtitle) },
+                state?.artist.orEmpty().ifBlank {
+                    context.getString(if (state == null) R.string.widget_idle_subtitle else R.string.widget_unknown_artist)
+                },
             )
             // The lyric line only exists in the wide layout; an empty line collapses to GONE so the
             // title/artist column keeps its old two-line centring for tracks without lyrics.
@@ -169,7 +172,74 @@ internal object PlaybackWidget {
             )
             views.setOnClickPendingIntent(R.id.widget_mode, control(context, "cyclemode", REQUEST_MODE))
         }
+        if (showProgress) {
+            bindProgress(views, state)
+        }
         open(context, REQUEST_OPEN)?.let { views.setOnClickPendingIntent(R.id.widget_root, it) }
+    }
+
+    /**
+     * Updates only the progress line, about once a second while the player runs. The widget is
+     * rebound every few seconds anyway; a partial update keeps the cover bitmap out of the parcel.
+     * The vivo layout has no progress row yet, so hosts that scale widgets down skip this.
+     */
+    fun refreshProgress(
+        context: Context,
+        position: Double,
+        duration: Double,
+    ) {
+        if (WidgetHostScale.rendersWidgetsScaled() || duration <= 0.5) return
+        val manager = AppWidgetManager.getInstance(context) ?: return
+        val ids = manager.getAppWidgetIds(ComponentName(context, MusicWidgetWide::class.java))
+        if (ids.isEmpty()) return
+        val views = RemoteViews(context.packageName, wideLayout(context))
+        fillProgress(views, position, duration)
+        runCatching { manager.partiallyUpdateAppWidget(ids, views) }
+            .onFailure { android.util.Log.w("BiliWidget", "progress update failed", it) }
+    }
+
+    private fun wideLayout(context: Context): Int =
+        if (WidgetHostScale.rendersWidgetsScaled()) R.layout.widget_music_2x4_vivo else
+        when (WidgetDensity.density(context)) {
+            WidgetDensity.ROOMY -> R.layout.widget_music_2x4_roomy
+            WidgetDensity.STANDARD -> R.layout.widget_music_2x4_standard
+            else -> R.layout.widget_music_2x4
+        }
+
+    private fun bindProgress(
+        views: RemoteViews,
+        state: WidgetPlayback?,
+    ) {
+        val duration = state?.duration ?: 0.0
+        if (duration <= 0.5) {
+            views.setViewVisibility(R.id.widget_progress_row, View.GONE)
+            return
+        }
+        views.setViewVisibility(R.id.widget_progress_row, View.VISIBLE)
+        fillProgress(views, (state?.position ?: 0.0).coerceIn(0.0, duration), duration)
+    }
+
+    private fun fillProgress(
+        views: RemoteViews,
+        position: Double,
+        duration: Double,
+    ) {
+        views.setTextViewText(R.id.widget_elapsed, formatTime(position))
+        views.setTextViewText(R.id.widget_duration, formatTime(duration))
+        val progress = ((position / duration) * 1000).toInt().coerceIn(0, 1000)
+        views.setProgressBar(R.id.widget_progress, 1000, progress, false)
+    }
+
+    private fun formatTime(seconds: Double): String {
+        val total = seconds.toLong().coerceAtLeast(0L)
+        val hours = total / 3600
+        val minutes = (total % 3600) / 60
+        val secs = total % 60
+        return if (hours > 0) {
+            "%d:%02d:%02d".format(hours, minutes, secs)
+        } else {
+            "%d:%02d".format(minutes, secs)
+        }
     }
 
     private fun control(
@@ -177,10 +247,12 @@ internal object PlaybackWidget {
         action: String,
         request: Int,
     ): PendingIntent =
-        PendingIntent.getService(
+        // Broadcast instead of a service start: a widget tap is a background start,
+        // which Android 12+ rejects once the player is gone.
+        PendingIntent.getBroadcast(
             context,
             request,
-            Intent(context, PlaybackService::class.java).setAction(action),
+            Intent(context, WidgetActionReceiver::class.java).setAction(action),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 

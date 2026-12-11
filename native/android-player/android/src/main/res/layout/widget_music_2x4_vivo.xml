@@ -104,9 +104,12 @@
             <ImageView
                 android:id="@+id/widget_mode"
                 android:layout_width="0dp"
-                android:layout_height="@dimen/widget_button_height_vivo"
+                android:layout_height="@dimen/widget_side_button_height_2x4_vivo"
+                android:layout_gravity="bottom"
                 android:layout_weight="1"
+                android:alpha="0.6"
                 android:contentDescription="@string/widget_mode"
+                android:translationY="@dimen/widget_side_button_2x4_lift_vivo"
                 android:padding="@dimen/widget_button_padding_vivo"
                 android:src="@drawable/ic_widget_repeat" />
 
@@ -140,9 +143,12 @@
             <ImageView
                 android:id="@+id/widget_heart"
                 android:layout_width="0dp"
-                android:layout_height="@dimen/widget_button_height_vivo"
+                android:layout_height="@dimen/widget_side_button_height_2x4_vivo"
+                android:layout_gravity="bottom"
                 android:layout_weight="1"
+                android:alpha="0.6"
                 android:contentDescription="@string/widget_favorite"
+                android:translationY="@dimen/widget_side_button_2x4_lift_vivo"
                 android:padding="@dimen/widget_button_padding_vivo"
                 android:src="@drawable/ic_widget_heart" />
         </LinearLayout>

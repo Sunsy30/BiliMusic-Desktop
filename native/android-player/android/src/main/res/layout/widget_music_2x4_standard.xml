@@ -26,6 +26,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:clipChildren="false"
             android:orientation="horizontal">
 
             <ImageView
@@ -95,6 +96,49 @@
             android:layout_weight="1" />
 
         <LinearLayout
+            android:id="@+id/widget_progress_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/widget_progress_margin_top_standard"
+            android:layout_marginBottom="@dimen/widget_progress_margin_bottom_standard"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/widget_elapsed"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:minWidth="@dimen/widget_progress_time_width_standard"
+                android:text="0:00"
+                android:textColor="@color/widget_subtitle"
+                android:textSize="@dimen/widget_progress_time_standard" />
+
+            <ProgressBar
+                android:id="@+id/widget_progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="0dp"
+                android:layout_height="@dimen/widget_progress_height_standard"
+                android:layout_marginStart="@dimen/widget_progress_time_gap_standard"
+                android:layout_marginEnd="@dimen/widget_progress_time_gap_standard"
+                android:layout_weight="1"
+                android:max="1000"
+                android:progress="0"
+                android:progressDrawable="@drawable/widget_progress_bar" />
+
+            <TextView
+                android:id="@+id/widget_duration"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="end"
+                android:includeFontPadding="false"
+                android:minWidth="@dimen/widget_progress_time_width_standard"
+                android:text="0:00"
+                android:textColor="@color/widget_subtitle"
+                android:textSize="@dimen/widget_progress_time_standard" />
+        </LinearLayout>
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="@dimen/widget_button_height_standard"
             android:layout_marginBottom="@dimen/widget_row_margin_bottom_2x4_standard"
@@ -105,9 +149,12 @@
             <ImageView
                 android:id="@+id/widget_mode"
                 android:layout_width="0dp"
-                android:layout_height="@dimen/widget_button_height_standard"
+                android:layout_height="@dimen/widget_side_button_height_2x4_standard"
+                android:layout_gravity="bottom"
                 android:layout_weight="1"
+                android:alpha="0.6"
                 android:contentDescription="@string/widget_mode"
+                android:translationY="@dimen/widget_side_button_2x4_lift_standard"
                 android:padding="@dimen/widget_button_padding_standard"
                 android:src="@drawable/ic_widget_repeat" />
 
@@ -141,9 +188,12 @@
             <ImageView
                 android:id="@+id/widget_heart"
                 android:layout_width="0dp"
-                android:layout_height="@dimen/widget_button_height_standard"
+                android:layout_height="@dimen/widget_side_button_height_2x4_standard"
+                android:layout_gravity="bottom"
                 android:layout_weight="1"
+                android:alpha="0.6"
                 android:contentDescription="@string/widget_favorite"
+                android:translationY="@dimen/widget_side_button_2x4_lift_standard"
                 android:padding="@dimen/widget_button_padding_standard"
                 android:src="@drawable/ic_widget_heart" />
         </LinearLayout>
