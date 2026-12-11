@@ -27,15 +27,18 @@ internal object WidgetDensity {
         return if (value == ROOMY || value == STANDARD) value else COMPACT
     }
 
-    fun set(context: Context, value: String) {
-        val next = when (value) {
-            ROOMY -> ROOMY
-            STANDARD -> STANDARD
-            else -> COMPACT
-        }
+    fun set(
+        context: Context,
+        value: String,
+    ) {
+        val next =
+            when (value) {
+                ROOMY -> ROOMY
+                STANDARD -> STANDARD
+                else -> COMPACT
+            }
         prefs(context).edit().putString(KEY, next).apply()
     }
 
-    private fun prefs(context: Context): SharedPreferences =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+    private fun prefs(context: Context): SharedPreferences = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

@@ -192,21 +192,23 @@ internal object PlaybackWidget {
     // Hosts that draw widgets below nominal size (vivo) bind the *_vivo layouts, whose dimensions
     // are the 1:1 design multiplied by 1.22. Elsewhere the user picks a density: compact is the
     // 1:1 design, standard is 1.2x and roomy is 1.46x.
-    private fun compactLayout(context: Context): Int =
-        if (WidgetHostScale.rendersWidgetsScaled()) R.layout.widget_music_2x2_vivo else
-        when (WidgetDensity.density(context)) {
+    private fun compactLayout(context: Context): Int {
+        if (WidgetHostScale.rendersWidgetsScaled()) return R.layout.widget_music_2x2_vivo
+        return when (WidgetDensity.density(context)) {
             WidgetDensity.ROOMY -> R.layout.widget_music_2x2_roomy
             WidgetDensity.STANDARD -> R.layout.widget_music_2x2_standard
             else -> R.layout.widget_music_2x2
         }
+    }
 
-    private fun wideLayout(context: Context): Int =
-        if (WidgetHostScale.rendersWidgetsScaled()) R.layout.widget_music_2x4_vivo else
-        when (WidgetDensity.density(context)) {
+    private fun wideLayout(context: Context): Int {
+        if (WidgetHostScale.rendersWidgetsScaled()) return R.layout.widget_music_2x4_vivo
+        return when (WidgetDensity.density(context)) {
             WidgetDensity.ROOMY -> R.layout.widget_music_2x4_roomy
             WidgetDensity.STANDARD -> R.layout.widget_music_2x4_standard
             else -> R.layout.widget_music_2x4
         }
+    }
 
     private fun bindProgress(
         views: RemoteViews,
