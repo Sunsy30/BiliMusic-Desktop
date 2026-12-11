@@ -4,7 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 
-/** Switches the widget density at runtime; the settings screen and adb broadcasts both use it. */
+/** Switches the widget density from adb or tests; the settings screen calls WidgetDensity.set directly. */
 class WidgetDensityReceiver : BroadcastReceiver() {
     override fun onReceive(
         context: Context,

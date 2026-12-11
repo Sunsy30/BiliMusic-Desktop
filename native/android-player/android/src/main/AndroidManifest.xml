@@ -35,7 +35,8 @@
                 android:resource="@xml/widget_music_2x4_info" />
         </receiver>
         <receiver android:name="app.bilimusic.player.WidgetActionReceiver" android:exported="false" />
-        <receiver android:name="app.bilimusic.player.WidgetDensityReceiver" android:exported="true">
+        <!-- 三档密度调试开关：仅 adb/root 等持有 DUMP 的调用方可广播；设置页直接走插件命令。 -->
+        <receiver android:name="app.bilimusic.player.WidgetDensityReceiver" android:exported="true" android:permission="android.permission.DUMP">
             <intent-filter><action android:name="app.bilimusic.player.WIDGET_DENSITY" /></intent-filter>
         </receiver>
     </application>
