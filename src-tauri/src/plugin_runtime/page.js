@@ -133,6 +133,13 @@
   }
 
   if (embedded) {
+    const reportPainted = () => {
+      try {
+        post(serialize({type: 'painted', token}))
+      } catch {}
+    }
+    // Two frames put the report after the first paint instead of before it.
+    browser.requestAnimationFrame(() => browser.requestAnimationFrame(reportPainted))
     const afterKeydown = browser.setTimeout.bind(browser)
     window.addEventListener('keydown', event => {
       if (retiring || !event.isTrusted || event.repeat || event.isComposing ||

@@ -2,15 +2,15 @@ use super::plugin_platform::{Instance, PluginHost, current_account, main_window}
 use crate::{
     infrastructure::plugins::{ExecutablePlugin, PluginRegistry},
     plugin_runtime::{
-        PageAssets, PageBounds, PageCallback, PageMotion, PageRequest, PluginCall, PluginFailure,
-        PluginPage,
+        PageAssets, PageBounds, PageCallback, PageHooks, PageMotion, PageRequest, PageStage,
+        PageStageCallback, PluginCall, PluginFailure, PluginPage,
     },
 };
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, atomic::Ordering},
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tokio::sync::watch;
@@ -39,6 +39,27 @@ struct PageScope {
     page: Mutex<Option<PluginPage>>,
     closed: watch::Sender<bool>,
     artwork: PageArtwork,
+    timing: PageTiming,
+}
+
+struct PageTiming {
+    requested: Instant,
+    marks: Mutex<HashMap<PageStage, Instant>>,
+}
+
+impl PageTiming {
+    fn new(requested: Instant) -> Self {
+        Self {
+            requested,
+            marks: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn mark(&self, stage: PageStage) -> Option<Duration> {
+        let mut marks = self.marks.lock().ok()?;
+        let at = *marks.entry(stage).or_insert_with(Instant::now);
+        Some(at.saturating_duration_since(self.requested))
+    }
 }
 
 type Result<T> = std::result::Result<T, PluginFailure>;
@@ -299,9 +320,15 @@ pub async fn extension_open_view(
     appearance: Option<Value>,
 ) -> Result<String> {
     main_window(&window)?;
+    let requested = Instant::now();
+    let handle = uuid::Uuid::new_v4().to_string();
     let app = window.app_handle();
     let instance = host.page_owner(&instance).await?;
+    let checked = Instant::now();
     let plugin = check_instance(app, &instance).await?;
+    instance
+        .owner
+        .report_package_check(app, &handle, checked.elapsed());
     if !app
         .state::<PluginRegistry>()
         .supports_executable_page(&plugin)
@@ -344,7 +371,6 @@ pub async fn extension_open_view(
         .ok_or_else(internal)?
         .to_owned();
 
-    let handle = uuid::Uuid::new_v4().to_string();
     let appearance = appearance.unwrap_or(Value::Null);
     let context = json!({"id": id, "instance": handle, "initialState": initial_state, "appearance": appearance, "presentation": presentation});
     check_size(&context)?;
@@ -361,6 +387,7 @@ pub async fn extension_open_view(
         context: Mutex::new(context),
         page: Mutex::new(None),
         closed: watch::channel(false).0,
+        timing: PageTiming::new(requested),
     });
     host.pages.insert(scope.clone())?;
     let captured_app = app.clone();
@@ -386,6 +413,22 @@ pub async fn extension_open_view(
             plugin.asset(path).map(<[u8]>::to_vec)
         }
     });
+    let stages: PageStageCallback = {
+        let weak = Arc::downgrade(&scope);
+        let app = app.clone();
+        Arc::new(move |stage| {
+            let Some(scope) = weak.upgrade() else {
+                return;
+            };
+            let Some(elapsed) = scope.timing.mark(stage) else {
+                return;
+            };
+            scope
+                .instance
+                .owner
+                .report_page_stage(&app, &scope.handle, stage, elapsed);
+        })
+    };
     let opening_at = Instant::now();
     let opened = PluginPage::open_with_presentation(
         app.clone(),
@@ -393,8 +436,11 @@ pub async fn extension_open_view(
         entry,
         &presentation,
         appearance,
-        assets,
-        callback,
+        PageHooks {
+            assets,
+            callback,
+            stages: Some(stages),
+        },
     )
     .await;
     let result = async {
@@ -535,4 +581,17 @@ pub async fn extension_view_appearance(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn page_timing_keeps_the_first_mark_per_stage() {
+        let timing = PageTiming::new(Instant::now());
+        let created = timing.mark(PageStage::Created).unwrap();
+        assert_eq!(timing.mark(PageStage::Created), Some(created));
+        assert!(timing.mark(PageStage::Loaded).unwrap() >= created);
+    }
 }

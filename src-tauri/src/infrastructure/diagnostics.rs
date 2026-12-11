@@ -60,6 +60,11 @@ pub enum Step {
     PluginExecute,
     PluginCapability,
     PluginRender,
+    PluginPackageCheck,
+    PluginPageCreated,
+    PluginPageLoaded,
+    PluginPagePainted,
+    PluginPageVisible,
     PluginDeactivate,
     PluginExit,
 }

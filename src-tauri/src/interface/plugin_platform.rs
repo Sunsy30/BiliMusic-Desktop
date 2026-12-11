@@ -5,7 +5,8 @@ use crate::{
         plugins::{ExecutablePlugin, Grant, PluginRegistry, providers},
     },
     plugin_runtime::{
-        HostCallback, PluginCall, PluginFailure, PluginRuntime, RuntimeObserver, RuntimePhase,
+        HostCallback, PageStage, PluginCall, PluginFailure, PluginRuntime, RuntimeObserver,
+        RuntimePhase,
     },
 };
 use serde::Serialize;
@@ -804,6 +805,34 @@ impl Owner {
         );
     }
 
+    pub(super) fn report_package_check(&self, app: &AppHandle, operation: &str, elapsed: Duration) {
+        diagnostic_event(
+            app,
+            operation,
+            &self.id,
+            &self.version,
+            Step::PluginPackageCheck,
+            elapsed,
+            None,
+        );
+    }
+
+    pub(super) fn report_page_stage(
+        &self,
+        app: &AppHandle,
+        operation: &str,
+        stage: PageStage,
+        elapsed: Duration,
+    ) {
+        let step = match stage {
+            PageStage::Created => Step::PluginPageCreated,
+            PageStage::Loaded => Step::PluginPageLoaded,
+            PageStage::Painted => Step::PluginPagePainted,
+            PageStage::Visible => Step::PluginPageVisible,
+        };
+        diagnostic_event(app, operation, &self.id, &self.version, step, elapsed, None);
+    }
+
     pub(super) fn storage_identity(&self) -> (&str, &[Grant]) {
         (&self.digest, &self.grants)
     }
@@ -1230,10 +1259,21 @@ pub async fn extension_dispatch(
     if task_invocation && task_account.as_ref().and_then(Value::as_str) != Some(account.as_str()) {
         return Err(PluginFailure::new("stale_context", "插件任务账号已切换"));
     }
+    let checked = Instant::now();
     let plugin = registry
         .active_executable(&plugin_id)
         .await
         .ok_or_else(|| PluginFailure::new("not_found", "插件未启用或已不可用"))?;
+    let version = plugin.manifest.version.to_string();
+    diagnostic_event(
+        window.app_handle(),
+        &uuid::Uuid::new_v4().to_string(),
+        &plugin_id,
+        &version,
+        Step::PluginPackageCheck,
+        checked.elapsed(),
+        None,
+    );
     if kind == "extension" {
         return call_provider(
             &window,

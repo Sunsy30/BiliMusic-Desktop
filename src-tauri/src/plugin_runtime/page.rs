@@ -246,6 +246,7 @@ impl RenderedPage {
                 frame.set_visible(true);
             }
             self.visible = true;
+            self.session.stage(PageStage::Visible);
         }
         if std::mem::take(&mut self.focus_on_ready) {
             self.view.focus().map_err(|_| layout_error())?;
@@ -313,6 +314,22 @@ mod ios {
 
 pub type PageAssets = Arc<dyn Fn(&str) -> Option<Vec<u8>> + Send + Sync>;
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+pub enum PageStage {
+    Created,
+    Loaded,
+    Painted,
+    Visible,
+}
+
+pub type PageStageCallback = Arc<dyn Fn(PageStage) + Send + Sync>;
+
+pub struct PageHooks {
+    pub assets: PageAssets,
+    pub callback: PageCallback,
+    pub stages: Option<PageStageCallback>,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PageRequest {
@@ -339,8 +356,7 @@ impl PluginPage {
         app: AppHandle,
         title: String,
         entry: String,
-        assets: PageAssets,
-        callback: PageCallback,
+        hooks: PageHooks,
     ) -> Result<Self, PluginFailure> {
         Self::open_surface(
             app,
@@ -352,8 +368,7 @@ impl PluginPage {
                 parented: false,
             },
             Value::Null,
-            assets,
-            callback,
+            hooks,
         )
         .await
     }
@@ -364,8 +379,7 @@ impl PluginPage {
         entry: String,
         presentation: &str,
         appearance: Value,
-        assets: PageAssets,
-        callback: PageCallback,
+        hooks: PageHooks,
     ) -> Result<Self, PluginFailure> {
         let destination = match presentation {
             "page" => PageDestination::Embedded,
@@ -385,7 +399,7 @@ impl PluginPage {
             },
             _ => return Err(PluginFailure::new("invalid_argument", "插件页面类型无效")),
         };
-        Self::open_surface(app, title, entry, destination, appearance, assets, callback).await
+        Self::open_surface(app, title, entry, destination, appearance, hooks).await
     }
 
     async fn open_surface(
@@ -394,9 +408,13 @@ impl PluginPage {
         entry: String,
         destination: PageDestination,
         appearance: Value,
-        assets: PageAssets,
-        callback: PageCallback,
+        hooks: PageHooks,
     ) -> Result<Self, PluginFailure> {
+        let PageHooks {
+            assets,
+            callback,
+            stages,
+        } = hooks;
         #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos"))]
         let _ = title;
         if asset_path(&entry).as_deref() != Some(entry.as_str())
@@ -439,6 +457,7 @@ impl PluginPage {
         let handle = window.clone();
         let session = Arc::new(PageSession {
             embedded,
+            stages,
             ..PageSession::default()
         });
         #[cfg(desktop)]
@@ -620,6 +639,8 @@ struct PageSession {
     retiring: AtomicBool,
     last_id: AtomicU64,
     jobs: Mutex<HashMap<u64, AbortHandle>>,
+    staged: Mutex<u8>,
+    stages: Option<PageStageCallback>,
 }
 
 impl PageSession {
@@ -644,6 +665,30 @@ impl PageSession {
             }
         }
     }
+
+    fn stage(&self, stage: PageStage) {
+        let Some(callback) = &self.stages else {
+            return;
+        };
+        if self.closed.load(Ordering::Acquire) {
+            return;
+        }
+        let bit = match stage {
+            PageStage::Created => 0b0001,
+            PageStage::Loaded => 0b0010,
+            PageStage::Painted => 0b0100,
+            PageStage::Visible => 0b1000,
+        };
+        let Ok(mut staged) = self.staged.lock() else {
+            return;
+        };
+        if *staged & bit != 0 {
+            return;
+        }
+        *staged |= bit;
+        drop(staged);
+        callback(stage);
+    }
 }
 
 #[derive(Deserialize)]
@@ -659,6 +704,9 @@ enum Incoming {
     },
     Cancel {
         id: u64,
+        token: String,
+    },
+    Painted {
         token: String,
     },
     Back {
@@ -755,6 +803,7 @@ fn create_webview(
         session: session.clone(),
         callback,
     })?;
+    session.stage(PageStage::Created);
     let page = RenderedPage {
         view: webview,
         #[cfg(target_os = "ios")]
@@ -906,6 +955,7 @@ fn page_ready(app: &AppHandle, label: String) {
         VIEWS.with_borrow_mut(|views| {
             if let Some(page) = views.get_mut(&label) {
                 page.ready = true;
+                page.session.stage(PageStage::Loaded);
                 let _ = page.show_if_ready();
             }
         });
@@ -1276,6 +1326,12 @@ fn handle_incoming(
     let Ok(message) = serde_json::from_str::<Incoming>(body) else {
         return;
     };
+    if let Incoming::Painted { token: received } = &message {
+        if received == token {
+            session.stage(PageStage::Painted);
+        }
+        return;
+    }
     let Ok(mut jobs) = session.jobs.lock() else {
         return;
     };
@@ -1529,5 +1585,41 @@ mod tests {
             .unwrap(),
             Incoming::Back { id: 2, .. }
         ));
+        assert!(matches!(
+            serde_json::from_value::<Incoming>(serde_json::json!({
+                "type": "painted", "token": "scope"
+            }))
+            .unwrap(),
+            Incoming::Painted { .. }
+        ));
+    }
+
+    #[test]
+    fn page_stages_report_once_and_stop_after_close() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = seen.clone();
+        let session = PageSession {
+            stages: Some(Arc::new(move |stage| {
+                recorded.lock().unwrap().push(stage);
+            })),
+            ..PageSession::default()
+        };
+        session.stage(PageStage::Created);
+        session.stage(PageStage::Created);
+        session.stage(PageStage::Loaded);
+        session.stage(PageStage::Painted);
+        session.stage(PageStage::Visible);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                PageStage::Created,
+                PageStage::Loaded,
+                PageStage::Painted,
+                PageStage::Visible
+            ]
+        );
+        session.close();
+        session.stage(PageStage::Loaded);
+        assert_eq!(seen.lock().unwrap().len(), 4);
     }
 }
