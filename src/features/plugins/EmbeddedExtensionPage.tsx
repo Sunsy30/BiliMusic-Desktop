@@ -16,12 +16,14 @@ export function EmbeddedExtensionPage({
   const viewport = useRef<HTMLDivElement>(null)
   const overlayOpen = useSyncExternalStore(subscribeOverlayPresence, () => hasActiveOverlay(sidePanel?.current))
   const hidden = blocked || overlayOpen
-  useLayoutEffect(() => () => hideEmbeddedView(view), [view])
+  const {instance, view: handle, pending, revealed} = view
+  const loading = Boolean(pending || !revealed)
+  useLayoutEffect(() => () => hideEmbeddedView({instance, view: handle, pending}), [instance, handle, pending])
 
   useLayoutEffect(() => {
     const element = viewport.current
-    if (!element || hidden) {
-      hideEmbeddedView(view)
+    if (!element || pending || hidden) {
+      hideEmbeddedView({instance, view: handle, pending})
       return
     }
     let frame = 0
@@ -42,7 +44,7 @@ export function EmbeddedExtensionPage({
       const signature = bounds ? [x, y, width, height, clipRight].join(',') : ''
       if (!focus && signature === last) return
       last = signature
-      void layoutEmbeddedView(view, bounds, {focus, clipRight}).catch(() => undefined)
+      void layoutEmbeddedView({instance, view: handle, pending}, bounds, {focus, clipRight}).catch(() => undefined)
     }
     const schedule = () => {
       if (frame) return
@@ -88,7 +90,24 @@ export function EmbeddedExtensionPage({
       window.removeEventListener('scroll', schedule, true)
       element.removeEventListener('focus', focus)
     }
-  }, [view, hidden, sidePanel])
+  }, [instance, handle, pending, hidden, sidePanel])
 
-  return <div ref={viewport} className="stage-scroll embedded-extension-view" aria-label={view.title} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : 0} />
+  return (
+    <div ref={viewport} className="stage-scroll embedded-extension-view" aria-label={view.title} aria-busy={loading || undefined} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : 0}>
+      {loading && (
+        <div className="embedded-extension-skeleton" aria-hidden="true">
+          <span className="embedded-extension-skeleton-hero" />
+          {[68, 54, 62, 47, 59].map(width => (
+            <span className="embedded-extension-skeleton-row" key={width}>
+              <span className="embedded-extension-skeleton-art" />
+              <span className="embedded-extension-skeleton-lines">
+                <span style={{width: `${width}%`}} />
+                <span />
+              </span>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  )
 }

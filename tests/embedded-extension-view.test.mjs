@@ -21,7 +21,7 @@ const {outputFiles} = await build({
     }
   ]
 })
-const {beginEmbeddedView, dismissEmbeddedView, forgetEmbeddedView, hideEmbeddedView, layoutEmbeddedView, useEmbeddedExtensionView} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
+const {beginEmbeddedView, dismissEmbeddedView, forgetEmbeddedView, hideEmbeddedView, layoutEmbeddedView, markEmbeddedViewShown, useEmbeddedExtensionView} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 
 const first = {instance: 'instance-a', view: 'view-a', title: '第一个页面'}
 const second = {instance: 'instance-b', view: 'view-b', title: '第二个页面'}
@@ -59,6 +59,40 @@ test('a page that finishes opening after navigation closes its native surface', 
   assert.equal(finish(first), false)
   assert.equal(useEmbeddedExtensionView.getState().current, undefined)
   assert.deepEqual(operations, [{command: 'extension_close_view', payload: {instance: first.instance, view: first.view}}])
+})
+
+test('a pending page shows its title before the native view exists and reveals on first show', t => {
+  const {operations} = fixture(t)
+  const finish = beginEmbeddedView({instance: first.instance, title: first.title})
+  const pending = useEmbeddedExtensionView.getState().current
+  assert.equal(pending?.instance, first.instance)
+  assert.equal(pending?.title, first.title)
+  assert.equal(pending?.pending, true)
+  assert.deepEqual(operations, [])
+  assert.ok(finish(first))
+  assert.equal(useEmbeddedExtensionView.getState().current?.pending, undefined)
+  assert.equal(useEmbeddedExtensionView.getState().current?.revealed, false)
+  markEmbeddedViewShown(first.view)
+  assert.equal(useEmbeddedExtensionView.getState().current?.revealed, true)
+  assert.deepEqual(operations, [])
+})
+
+test('cancelling a pending page clears the skeleton without native commands', t => {
+  const {operations} = fixture(t)
+  const finish = beginEmbeddedView({instance: first.instance, title: first.title})
+  finish.cancel()
+  assert.equal(useEmbeddedExtensionView.getState().current, undefined)
+  dismissEmbeddedView(false)
+  assert.deepEqual(operations, [])
+})
+
+test('a page shown before the host attaches stays revealed', t => {
+  const {operations} = fixture(t)
+  const finish = beginEmbeddedView({instance: first.instance, title: first.title})
+  markEmbeddedViewShown(first.view)
+  assert.ok(finish(first))
+  assert.equal(useEmbeddedExtensionView.getState().current?.revealed, true)
+  assert.deepEqual(operations, [])
 })
 
 test('replacing a page closes only the old surface and back restores the original focus', t => {

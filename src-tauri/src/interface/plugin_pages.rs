@@ -427,6 +427,9 @@ pub async fn extension_open_view(
                 .instance
                 .owner
                 .report_page_stage(&app, &scope.handle, stage, elapsed);
+            if stage == PageStage::Visible {
+                tauri::async_runtime::spawn(notify_view(app.clone(), scope, "$viewShown"));
+            }
         })
     };
     let opening_at = Instant::now();
