@@ -67,14 +67,7 @@ BiliMusic 是一套面向开放生态的**跨端可执行插件平台**——不
 
 ### 开发者快速上手
 
-安装官方 SDK 与 CLI，原生支持 TypeScript / TSX / JSX 与 npm 依赖，在独立目录即可完成创建、热重载调试、模拟测试与打包。在自己仓库发布包含 `.bmplugin` 产物的 GitHub Release 后，一条命令即可向收录仓发起纯元数据 PR，自动触发安全与权限分级审查，通过后同步上架官网市场与国内镜像：
-
-```sh
-npm install @bilimusic/plugin-sdk @bilimusic/plugin-tools
-npx bilimusic-plugin init my-plugin --id author.my-plugin --min-app-version 0.5.0
-npx bilimusic-plugin dev my-plugin
-npx bilimusic-plugin publish my-plugin --release-url https://github.com/owner/repo/releases/download/v1.0.0/my-plugin.bmplugin
-```
+BiliMusic 官方推荐使用 Vite 适配器 `@bilimusic/vite-bmplugin` 开发常规和复杂插件，尤其是 TypeScript 项目和带自定义页面的插件。适配器与脚手架目前从源码使用。纯声明主题、图标包和轻量脚本可选官方零配置 CLI `bilimusic-plugin`。源码上手、宿主调试和投稿步骤见下方开发指南。
 
 [官网插件市场](https://bilimusic.cn/plugins) · [插件开发指南](docs/plugin-platform/DEVELOPER.md) · [投稿指南](https://github.com/licpp/BiliMusic-Plugins/blob/main/SUBMITTING.md) · [SDK 接口契约](docs/plugin-platform/SDK.md) · [收录仓库 BiliMusic-Plugins](https://github.com/licpp/BiliMusic-Plugins)
 

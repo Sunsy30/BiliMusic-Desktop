@@ -13,13 +13,54 @@
 | 内容来源或定期查询 | 插件定义刷新规则、上游响应解析、缓存和页面。宿主提供任务、网络、账号和入库操作。 |
 | 文件或音频处理 | 插件调用经用户授权的选取、导出、解码和短时采样能力，自己处理数据、展示或保存结果。 |
 
-作者通过公开的 `@bilimusic/plugin-sdk` 与宿主交互。构建器使用 esbuild，原生支持 `.ts`、`.tsx`、`.jsx` 和 npm 依赖。逻辑与页面入口可直接使用这些扩展名，清单指向包内生成的 `.js` 文件。代码入口和页面入口分别编译，页面使用 `@bilimusic/plugin-sdk/view` 的视图消息连接本插件的逻辑进程。可用能力、数据接口和错误码见 [SDK 接口契约](SDK.md)。
+作者通过公开的 `@bilimusic/plugin-sdk` 与宿主交互。Vite 适配器和官方 CLI 均支持 TypeScript、TSX、JSX 和 npm 依赖。代码入口和页面入口分别编译，包内清单引用生成的 JavaScript，页面使用 `@bilimusic/plugin-sdk/view` 的视图消息连接本插件的逻辑进程。 [SDK 接口契约](SDK.md)
 
 `manifest.platforms` 由作者填写。可用平台标识是 `macos`、`windows`、`linux`、`ios`、`android`、`car` 和 `harmony`。只做桌面工具时可以仅列桌面平台。支持手机、平板或车机的插件沿用同一个包格式和 SDK，并按实际使用的原生能力声明必需或可选权限。可选能力的可用性和授权状态通过 `host.getInfo()` 查询。
 
-脚手架默认选择全部平台。使用同一份逻辑、响应式页面和签名包。共用能力在各端采用相同的接口名、参数、返回值及错误码，文件选择、系统权限、容器、布局和导航的差异由宿主实现。平台专有能力可按平台列入清单，其可用状态由宿主报告。插件含自定义页面并依赖新版引擎时，可以按需填写 `minWebView`。 [页面兼容性](PACKAGE.md#页面兼容性)
+共用能力在各端采用相同的接口名、参数、返回值及错误码，文件选择、系统权限、容器、布局和导航的差异由宿主实现。平台专有能力可按平台列入清单，其可用状态由宿主报告。插件含自定义页面并依赖新版引擎时，可以按需填写 `minWebView`。 [页面兼容性](PACKAGE.md#页面兼容性)
 
-## 从独立目录开发
+## 选择开发工具
+
+BiliMusic 官方推荐常规和复杂插件优先使用 Vite 适配器 `@bilimusic/vite-bmplugin`，尤其是 TypeScript 项目和带自定义页面的插件。纯声明主题、图标包和轻量脚本可用官方零配置 CLI `bilimusic-plugin`。
+
+### 用 Vite 预览和构建
+
+`@bilimusic/vite-bmplugin` 和 `create-bmplugin` 尚未发布到 npm。使用 Node.js 24 和 pnpm 12.26.0，从源码体验。
+
+个人插件「音乐榜」锁定了随源码提供的 Vite 适配器。克隆已上架的 0.1.3 版本，在项目目录安装依赖并构建。此前的 Vite 实装已在 macOS 宿主验证签名安装和开页。 [音乐榜源码](https://github.com/licpp/music-charts) · [0.1.3 发布](https://github.com/licpp/music-charts/releases/tag/plugin-licpp.music-charts-v0.1.3) · [实装记录](https://github.com/Sunsy30/bilimusic-plugin/pull/44)
+
+```sh
+git clone --depth 1 --branch plugin-licpp.music-charts-v0.1.3 https://github.com/licpp/music-charts.git
+cd music-charts
+pnpm install --frozen-lockfile
+pnpm build
+```
+
+运行 `pnpm dev` 后，在浏览器打开 Vite 地址下的 `/src/views/home/`。要预览榜单数据，按音乐榜 README 准备预览快照。
+
+Vite 生产构建默认输出到 `dist/plugin/production/<id>-<version>.bmplugin`。从本机临时签名目录安装包，在实际宿主验证授权、页面和原生能力。 [本机目录回归](#本机目录回归)
+
+### 从 Vite 源码创建新项目
+
+在独立目录克隆上游，先构建适配器和脚手架。用 `--no-install` 生成项目，再用本地 tarball 安装适配器。以下步骤使用已验证的 0.1.0 源码提交。 [上游源码与模板](https://github.com/Sunsy30/bilimusic-plugin/blob/main/README.md)
+
+```sh
+git clone https://github.com/Sunsy30/bilimusic-plugin.git
+cd bilimusic-plugin
+git checkout --detach 54a82278f301eaa76344b131493589b3374cc1b9
+pnpm install --frozen-lockfile
+pnpm --filter @bilimusic/vite-bmplugin build
+pnpm --filter create-bmplugin build
+pnpm --filter @bilimusic/vite-bmplugin pack --pack-destination ..
+node packages/create-bmplugin/dist/cli.js ../my-plugin --template vanilla-ts --minimal --id author.my-plugin --no-install --no-git
+cd ../my-plugin
+pnpm add -D --allow-build=esbuild ../bilimusic-vite-bmplugin-0.1.0.tgz
+pnpm build
+```
+
+最小模板生成 `dist/plugin/production/author.my-plugin-0.1.0.bmplugin`。在 `bmplugin.config.ts` 中填写稳定 ID、用途、入口、支持平台和所需权限。 [清单格式](PACKAGE.md#包格式) · [权限与平台](PERMISSIONS.md)
+
+### 用官方 CLI 开发和调试
 
 ```sh
 npm install @bilimusic/plugin-sdk @bilimusic/plugin-tools
@@ -27,14 +68,14 @@ npx bilimusic-plugin init my-plugin --id author.my-plugin --min-app-version 0.5.
 npx bilimusic-plugin dev my-plugin
 ```
 
-1. 在 BiliMusic 源码目录之外运行示例中的 `init` 命令。将 `author.my-plugin` 改为自己的稳定 ID，填写用途、主要入口和支持平台，逐项标记必需与可选权限。只随某个平台生效的权限在清单中标明平台。 [清单格式](PACKAGE.md#包格式) · [权限与平台](PERMISSIONS.md)
+1. 使用 Node.js 22 或更新版本，在 BiliMusic 源码目录之外运行示例中的 `init` 命令。将 `author.my-plugin` 改为自己的稳定 ID，填写用途、主要入口和支持平台，逐项标记必需与可选权限。只随某个平台生效的权限在清单中标明平台。 [清单格式](PACKAGE.md#包格式) · [权限与平台](PERMISSIONS.md)
 2. 运行 `bilimusic-plugin dev my-plugin`，在已安装依赖的宿主源码根目录复制 CLI 打印的 macOS/Linux 或 PowerShell 启动命令。回环地址、临时公钥和独立应用标识由工具生成。运行中的宿主显示插件使用的权限，可查看该插件自己的日志。保存代码或页面资源后，本地重载产生新实例，便于检查关闭前实例和恢复草稿。
 3. 用 `bilimusic-plugin validate` 校验命令、菜单和页面引用、SDK 版本及权限申请。先在 `bilimusic-plugin test` 的模拟环境跑纯逻辑和边界，再在实际桌面宿主里走授权、页面和原生能力。
 4. 用 `bilimusic-plugin build` 生成 `.bmplugin` 和内容摘要。从本机临时签名目录安装，重新验证表现，核对关闭开发模式之后仍可通过正常安装路径运行。
 
 ## 本机目录回归
 
-开发单个插件时，用 `bilimusic-plugin dev` 输出的回环目录和宿主启动命令。测试同一宿主切换到新签名包、回退或处理目录失联时，使用 [平台验收矩阵](ACCEPTANCE.md) 和 [本机验证办法](LOCAL_VERIFICATION.md) 中的签名夹具。测试使用独立应用资料和临时密钥。
+使用 CLI 热重载时，用 `bilimusic-plugin dev` 输出的回环目录和宿主启动命令。验证构建后的包在实际宿主里的签名安装，以及更新、回退或目录失联时的行为，可使用 [平台验收矩阵](ACCEPTANCE.md) 和 [本机验证办法](LOCAL_VERIFICATION.md) 中的签名夹具。测试使用独立应用资料和临时密钥。
 
 ## 示例 · 章节编辑器
 
@@ -60,10 +101,16 @@ export function activate(sdk) {
 
 在固定宿主上出两个插件版本。第一个版本手动编辑章节，第二个版本增加一种时间轴粘贴格式。通过市场测试接口更新包，观察实际输入解析变化，然后回退和卸载。插件停用后，已经保存到歌曲上的章节仍属于音乐库。
 
-## 测试和投稿记录
+## 测试记录
 
 - 为每个所用能力测试成功、用户取消、缺少授权和宿主上下文切换。页面同时检查浅色、深色、窄窗口和键盘操作。重载、关闭和停用要清理订阅、任务及临时资源。
 - 用 SDK 模拟器复现网络返回和确定性数据。账号或设备依赖用实际宿主验证。提交截图时使用示例资料，日志中保留错误码和阶段。
-- 更新时递增插件版本，在源码仓库发布 GitHub Release 并上传 `.bmplugin`。运行 `npx @bilimusic/plugin-tools publish ./my-plugin --release-url <资产HTTPS地址>` 发起元数据 PR。若配置了 GitHub `origin`，工具也可从同版本的 Release 查找资产。
-- 可在项目根目录放置投稿用的 `plugin.json`，填写名称、描述、分类、关键词和该版本的 `changelog`。用 `--author-name`、`--repository`、`--support-url` 补充归属。用 `--dry-run` 离线查看文件和 PR 摘要，加 `--registry-dir <本机收录仓路径>` 可预览与既有记录合并后的结果。
-- 在 PR 补充源码提交号、依赖锁、权限用途与已验证的平台。收录仓 CI 比对权限和归属变化，将首次上架或扩权提交交给维护者复核。通过审核的插件由维护者签入 v4，并同步官网和 Gitee。紧急撤回由维护者运行 `npm run plugins:revoke -- --id <插件ID> --version <版本>`。 [投稿仓库](https://github.com/licpp/BiliMusic-Plugins) · [签发与撤回](../PLUGINS.md#维护与发布)
+
+## 投稿流程
+
+递增插件版本，先构建并测试，再在源码仓库发布 GitHub Release，显式上传公开的 `.bmplugin` 资产。使用已登录的 GitHub CLI，按所用构建工具发起收录 PR。
+
+- **Vite 项目**在 `bmplugin.config.ts` 的 `marketplace` 中填写 `category`、`name`、`description`、`repository` 和 `supportUrl`。进入插件项目目录，运行 `pnpm exec vite-bmplugin publish --repo licpp/BiliMusic-Plugins`。命令使用现成产物，构建和上传需事先完成。默认根据 GitHub `origin`、标签 `plugin-<id>-v<version>` 和文件名 `<id>-<version>.bmplugin` 定位 Release 资产。地址不同时用 `--release-url <资产HTTPS地址>` 指定。
+- **CLI 项目**运行 `npx @bilimusic/plugin-tools publish ./my-plugin --release-url <资产HTTPS地址>`。CLI 校验项目、运行测试、重新构建两次并比对摘要和远端包。也可通过 GitHub `origin` 自动查找同版本 Release 资产。项目根目录可放投稿用的 `plugin.json`，填写名称、描述、分类、关键词和该版本的 `changelog`。用 `--author-name`、`--repository`、`--support-url` 补充归属。
+- 两种命令都支持 `--dry-run` 离线查看文件和 PR 摘要。加 `--registry-dir <本机收录仓路径>` 可预览与既有记录合并后的结果。
+- 在 PR 补充源码提交号、依赖锁、实际构建和测试步骤、权限用途与已验证的平台。收录仓 CI 比对权限和归属变化，将首次上架或扩权提交交给维护者复核。通过审核的插件由维护者签入 v4，并同步官网和 Gitee。紧急撤回由维护者运行 `npm run plugins:revoke -- --id <插件ID> --version <版本>`。 [投稿仓库](https://github.com/licpp/BiliMusic-Plugins) · [签发与撤回](../PLUGINS.md#维护与发布)

@@ -97,7 +97,9 @@ SDK v2 插件可用 `contributes.deviceLayout.safeArea: {"title": "编辑器标�
 
 ## 作者和维护者工作流
 
-官方开发 CLI 通过 `@bilimusic/plugin-tools` 安装，命令以独立作者工程为工作目录。
+常规和复杂插件首选官方推荐的 Vite 适配器 `@bilimusic/vite-bmplugin`，尤其是 TypeScript 项目和带自定义页面的插件。生产构建默认输出 `dist/plugin/production/<id>-<version>.bmplugin`。Vite dev 提供浏览器预览，签名安装在实际宿主验证。Vite 投稿命令读取已有的包，构建和上传由作者先行完成。 [源码上手和投稿步骤](DEVELOPER.md#选择开发工具)
+
+纯声明主题、图标包和轻量脚本可用零配置 CLI。通过 `@bilimusic/plugin-tools` 安装，命令以独立作者工程为工作目录。
 
 | 命令 | 结果 |
 | --- | --- |

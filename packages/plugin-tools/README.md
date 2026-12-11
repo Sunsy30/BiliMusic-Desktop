@@ -24,7 +24,7 @@ npx @bilimusic/plugin-tools publish . --release-url https://github.com/owner/rep
 
 运行 `bilimusic-plugin dev` 启动签名的回环开发目录，文件保存后重新打包。保持工具进程运行，在新终端进入已安装依赖的 BiliMusic 宿主源码根目录，复制 CLI 打印的 macOS/Linux 或 Windows PowerShell 命令。调试宿主使用独立应用标识和临时目录公钥。桌面开发入口适用于 macOS、Windows 和 Linux。
 
-[SDK 文档](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/SDK.md) · [投稿仓库](https://github.com/licpp/BiliMusic-Plugins)
+[插件开发者指南](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/DEVELOPER.md) · [SDK 文档](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/SDK.md) · [投稿仓库](https://github.com/licpp/BiliMusic-Plugins)
 
 For the locate-current-playback action, map the `locate-fixed` slot to the source icon (for example, `{"locate-fixed":"lucide:locate-fixed"}`). An identically named SVG is picked up automatically.
 
