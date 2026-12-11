@@ -18,7 +18,7 @@ class WidgetActionReceiver : BroadcastReceiver() {
         val action = intent.action ?: return
         val service = PlaybackService.instance
         if (service != null && service.handleWidgetAction(action)) return
-        if (action == "toggle" || action == "resume") {
+        if (action == "toggle") {
             context.packageManager
                 .getLaunchIntentForPackage(context.packageName)
                 ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

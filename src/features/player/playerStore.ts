@@ -318,7 +318,7 @@ export function updatePlaybackFavorites(changes: ReadonlyMap<string, boolean>) {
     return {current: current && update(current), queue: queue.map(update), queueBase: queueBase?.map(update)}
   })
   const after = usePlayerStore.getState().current
-  // 收藏状态也可能由同步或别的页面改动，当前曲目的心要同步回桌面小组件。
+  // Favourites can also change from sync or another view; mirror the current track to the widget.
   if (before && after && after.id === before.id && after.liked !== before.liked) syncNativeFavorite(Boolean(after.liked))
 }
 
@@ -1354,7 +1354,7 @@ function onNativeState(state: Awaited<ReturnType<typeof snapshotMobileAudio>> & 
     return
   }
   if (state.action === 'cyclemode') {
-    // 组件上的模式键：在站内切一档，队列回写后原生组件再重画图标。
+    // Widget mode button: cycle in-app and let the queue write-back repaint the native widget.
     usePlayerStore.getState().cyclePlaybackMode()
     return
   }

@@ -271,8 +271,8 @@ class PlaybackService : MediaSessionService() {
                 FloatingLyricsOverlay.setTimeline(JSONObject())
             }
         }
-        // 站内编辑曲目信息后队列会带着新数据重新下发；展示字段也要跟着换，
-        // 否则小组件、通知和媒体会话会一直停在开始播放时的旧标题/歌手/封面。
+        // An in-app metadata edit republishes the queue with new display fields; mirror them
+        // here or widget, notification and media session keep the title/artist/cover from playback start.
         var metadataChanged = false
         queue.find(id)?.let { track ->
             nativeTrack = track
@@ -290,7 +290,7 @@ class PlaybackService : MediaSessionService() {
             updateMetadata()
             if (metadataChanged || couldSkip != hasOtherTracks()) updateSystemPlayback() else updateSessionPlaybackState()
         }
-        // 队列里的模式/顺序变了，组件图标要跟着换；updateSystemPlayback 里已经刷过组件。
+        // The queue may also carry a new play mode; repaint the widget unless the metadata path already did.
         if (!metadataChanged) refreshWidget()
     }
 
@@ -371,16 +371,11 @@ class PlaybackService : MediaSessionService() {
         releaseTransitionWakeLock()
     }
 
+    /** Taps the widget forwards to the in-app player; the queue is the single source of truth. */
     internal fun widgetAction(action: String) {
+        // Play mode lives in the in-app queue: forward the tap and repaint once it is written back.
         when (action) {
-            "cyclemode" -> {
-                // 播放模式属于站内队列：组件只把点击转给 WebView，等队列回写后再重画图标。
-                emitAction("cyclemode")
-            }
-
-            "favorite" -> {
-                emitAction("favorite")
-            }
+            "cyclemode", "favorite" -> emitAction(action)
         }
     }
 
@@ -499,7 +494,7 @@ class PlaybackService : MediaSessionService() {
         prepared = false
         seeking = false
         nativeTrack = track
-        // 自动切下一首时轨道来自队列，收藏状态也要跟着换，否则小组件的心停在上一个状态。
+        // Auto-advanced tracks come from the queue, so carry their favourite flag; otherwise the widget heart keeps the previous state.
         liked = track.optBoolean("liked")
         id = track.getString("id")
         title = track.mediaText("title").ifBlank { "BiliMusic" }
@@ -737,6 +732,10 @@ class PlaybackService : MediaSessionService() {
     private var seekRevision = 0L
     private var lastPosition = 0.0
     private var lastDuration = 0.0
+
+    /** Duration for the widget and media session; the player's report wins once it is known. */
+    private val playbackDuration: Double get() = lastDuration.takeIf { it > 0 } ?: metadataDuration
+
     private var liked = false
     private var playbackRate = 1f
     private var outputGain = OutputGain()
@@ -846,7 +845,7 @@ class PlaybackService : MediaSessionService() {
                     val second = lastPosition.toLong()
                     if (second != lastWidgetSecond) {
                         lastWidgetSecond = second
-                        PlaybackWidget.refreshProgress(this@PlaybackService, lastPosition, lastDuration.takeIf { it > 0 } ?: metadataDuration)
+                        PlaybackWidget.refreshProgress(this@PlaybackService, lastPosition, playbackDuration)
                     }
                 }
                 if (status == "playing" || status == "buffering") handler.postDelayed(this, 500)
@@ -2209,7 +2208,7 @@ class PlaybackService : MediaSessionService() {
                             else -> WidgetPlayback.MODE_LIST
                         },
                     position = lastPosition,
-                    duration = lastDuration.takeIf { it > 0 } ?: metadataDuration,
+                    duration = playbackDuration,
                 )
             }
         PlaybackWidget.refresh(this, state)
@@ -2247,7 +2246,7 @@ class PlaybackService : MediaSessionService() {
                     album.ifBlank { queued?.mediaText("album").orEmpty() },
                     (
                         (
-                            lastDuration.takeIf { it > 0 } ?: metadataDuration.takeIf { it > 0 } ?: queued?.optDouble(
+                            playbackDuration.takeIf { it > 0 } ?: queued?.optDouble(
                                 "durationSeconds",
                                 0.0,
                             ) ?: 0.0

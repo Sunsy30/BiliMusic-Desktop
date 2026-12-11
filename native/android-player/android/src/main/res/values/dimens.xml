@@ -33,7 +33,6 @@
     <dimen name="widget_cover_size_2x2">63dp</dimen>
     <dimen name="widget_cover_inset_2x2">5dp</dimen>
     <dimen name="widget_cover_inset_2x4">10dp</dimen>
-    <dimen name="widget_cover_row_2x4">101dp</dimen>
     <dimen name="widget_cover_radius">14dp</dimen>
 
     <dimen name="widget_title_2x2">15sp</dimen>
@@ -93,7 +92,6 @@
     <dimen name="widget_cover_size_2x2_vivo">74dp</dimen>
     <dimen name="widget_cover_inset_2x2_vivo">6dp</dimen>
     <dimen name="widget_cover_inset_2x4_vivo">12dp</dimen>
-    <dimen name="widget_cover_row_2x4_vivo">123.2dp</dimen>
     <dimen name="widget_cover_radius_vivo">17dp</dimen>
 
     <dimen name="widget_title_2x2_vivo">18sp</dimen>
@@ -164,6 +162,8 @@
 
 
 
+
+
     <!-- standard: 1:1 尺寸 ×1.2，由 tools/android-widget/mk-density.py 生成 -->
     <dimen name="widget_pad_standard">22.8dp</dimen>
     <dimen name="widget_card_radius_standard">26.4dp</dimen>
@@ -173,7 +173,6 @@
     <dimen name="widget_cover_size_2x2_standard">75.6dp</dimen>
     <dimen name="widget_cover_inset_2x2_standard">6dp</dimen>
     <dimen name="widget_cover_inset_2x4_standard">12dp</dimen>
-    <dimen name="widget_cover_row_2x4_standard">121.2dp</dimen>
     <dimen name="widget_cover_radius_standard">16.8dp</dimen>
     <dimen name="widget_title_2x2_standard">18sp</dimen>
     <dimen name="widget_title_2x4_standard">19.2sp</dimen>
@@ -222,7 +221,6 @@
     <dimen name="widget_cover_size_2x2_roomy">91.98dp</dimen>
     <dimen name="widget_cover_inset_2x2_roomy">7.3dp</dimen>
     <dimen name="widget_cover_inset_2x4_roomy">14.6dp</dimen>
-    <dimen name="widget_cover_row_2x4_roomy">147.46dp</dimen>
     <dimen name="widget_cover_radius_roomy">20.44dp</dimen>
     <dimen name="widget_title_2x2_roomy">21.9sp</dimen>
     <dimen name="widget_title_2x4_roomy">23.36sp</dimen>

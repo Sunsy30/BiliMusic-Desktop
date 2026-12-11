@@ -44,21 +44,12 @@ internal object PlaybackWidget {
         state: WidgetPlayback?,
     ) {
         val manager = AppWidgetManager.getInstance(context) ?: return
-        // Hosts that draw widgets below nominal size (vivo) bind the *_vivo layouts, whose dimensions
-        // are the 1:1 design multiplied by 1.22. Elsewhere the user picks a density: compact is the
-        // 1:1 design, standard is 1.2× and roomy is 1.46×.
         val scaled = WidgetHostScale.rendersWidgetsScaled()
-        val density = WidgetDensity.density(context)
         update(
             context,
             manager,
             ComponentName(context, MusicWidgetCompact::class.java),
-            when {
-                scaled -> R.layout.widget_music_2x2_vivo
-                density == WidgetDensity.ROOMY -> R.layout.widget_music_2x2_roomy
-                density == WidgetDensity.STANDARD -> R.layout.widget_music_2x2_standard
-                else -> R.layout.widget_music_2x2
-            },
+            compactLayout(context),
             state,
             compact = true,
         )
@@ -197,6 +188,17 @@ internal object PlaybackWidget {
         runCatching { manager.partiallyUpdateAppWidget(ids, views) }
             .onFailure { android.util.Log.w("BiliWidget", "progress update failed", it) }
     }
+
+    // Hosts that draw widgets below nominal size (vivo) bind the *_vivo layouts, whose dimensions
+    // are the 1:1 design multiplied by 1.22. Elsewhere the user picks a density: compact is the
+    // 1:1 design, standard is 1.2x and roomy is 1.46x.
+    private fun compactLayout(context: Context): Int =
+        if (WidgetHostScale.rendersWidgetsScaled()) R.layout.widget_music_2x2_vivo else
+        when (WidgetDensity.density(context)) {
+            WidgetDensity.ROOMY -> R.layout.widget_music_2x2_roomy
+            WidgetDensity.STANDARD -> R.layout.widget_music_2x2_standard
+            else -> R.layout.widget_music_2x2
+        }
 
     private fun wideLayout(context: Context): Int =
         if (WidgetHostScale.rendersWidgetsScaled()) R.layout.widget_music_2x4_vivo else
