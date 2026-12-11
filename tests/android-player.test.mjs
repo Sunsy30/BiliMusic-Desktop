@@ -1,6 +1,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {build} from 'esbuild'
+import {build, transformSync} from 'esbuild'
+import {readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 const output = await build({
   entryPoints: ['src/features/player/playerStore.ts'],
@@ -67,6 +68,7 @@ function setup() {
     },
     dispatchEvent(event) {
       events.push(event.type)
+      if (event.type === 'bilimusic-favorite-toggle') nativeTest.widgetFavoriteId = event.detail
     },
     setInterval: () => 0
   }
@@ -80,9 +82,122 @@ function setup() {
   globalThis.nativeTest = {controls: [], plays: [], queues: [], listeners, events, resolve: async t => `http://127.0.0.1:1234/token/${t.id}`}
   const m = {exports: {}}
   new Function('require', 'module', 'exports', output.outputFiles[0].text)(createRequire(import.meta.url), m, m.exports)
+  nativeTest.player = m.exports
   return m.exports.usePlayerStore
 }
 const track = {id: 'bilibili:BV123:1', title: '歌曲', artist: '歌手', durationSeconds: 120, source: {bvid: 'BV123', cid: 1, page: 1}}
+
+// Run the App handler against the same store and Android bridge as the playback tests.
+const appSource = readFileSync(new URL('../src/app/App.tsx', import.meta.url), 'utf8')
+const favoriteHandler = appSource.slice(appSource.indexOf('  const toggleCurrentFavorite ='), appSource.indexOf('  const favoriteToggle ='))
+const createFavoriteHandler = new Function(
+  'fixture',
+  transformSync(
+    `const {usePlayerStore, updatePlaybackFavorites, toggleStoredFavorite, accountEpoch, favoriteRequests, setActionError} = fixture
+     const inDesktopShell = true, pageAccount = accountEpoch(), current = usePlayerStore.getState().current
+     const queryClient = {invalidateQueries: async () => {}}, accountQueryKey = key => key
+     const commandErrorMessage = String, setFavoritePending = () => {}
+     ${favoriteHandler}
+     return toggleCurrentFavorite`,
+    {loader: 'ts'}
+  ).code
+)
+
+for (const fails of [false, true]) {
+  test(`Android favorite ${fails ? 'rollback' : 'confirmation'} for A preserves B after native auto-advance`, async () => {
+    const store = setup()
+    const a = {...track, liked: false}
+    const b = {...a, id: 'b', liked: true}
+    await store.getState().playFromList([a, b], a.id)
+    const finish = new Map()
+    const actionErrors = []
+    const fixture = {
+      ...nativeTest.player,
+      favoriteRequests: {current: new Map()},
+      accountEpoch: () => 1,
+      setActionError: error => actionErrors.push(error),
+      toggleStoredFavorite: id => new Promise((resolve, reject) => finish.set(id, {resolve, reject}))
+    }
+    const toggleFavorite = createFavoriteHandler(fixture)
+    const pendingA = toggleFavorite()
+    nativeTest.event({id: b.id, track: {...b, liked: false}, engineInstanceId: 'engine', sessionId: 'b', status: 'playing', position: 0})
+    assert.equal(store.getState().current.liked, true)
+    nativeTest.event({id: b.id, engineInstanceId: 'engine', sessionId: 'b', action: 'favorite'})
+    assert.equal(nativeTest.widgetFavoriteId, b.id)
+    const pendingB = toggleFavorite(nativeTest.widgetFavoriteId)
+    assert.deepEqual([...finish.keys()], [a.id, b.id])
+    if (fails) finish.get(a.id).reject(new Error('A failed'))
+    else finish.get(a.id).resolve(true)
+    await pendingA
+    assert.equal(store.getState().current.id, b.id)
+    assert.equal(store.getState().current.liked, false)
+    finish.get(b.id).resolve(false)
+    await pendingB
+    await new Promise(setImmediate)
+    assert.deepEqual(
+      nativeTest.queues.at(-1)[0].map(item => [item.id, item.liked]),
+      [
+        [a.id, !fails],
+        [b.id, false]
+      ]
+    )
+    assert.equal(actionErrors.length, Number(fails))
+    assert.ok(!nativeTest.controls.some(([action]) => action === 'liked'))
+  })
+}
+
+test('Android favorite failures from the previous account leave a new session of the same track alone', async () => {
+  const store = setup()
+  const a = {...track, liked: false}
+  await store.getState().playFromList([a], a.id)
+  let epoch = 1
+  let rejectOld
+  const errors = []
+  const pending = createFavoriteHandler({
+    ...nativeTest.player,
+    favoriteRequests: {current: new Map()},
+    accountEpoch: () => epoch,
+    setActionError: error => errors.push(error),
+    toggleStoredFavorite: () => new Promise((_resolve, reject) => (rejectOld = reject))
+  })()
+  epoch++
+  await nativeTest.player.resetPlayerForAccount()
+  await store.getState().playFromList([{...a, liked: true}], a.id)
+  rejectOld(new Error('old account'))
+  await pending
+  assert.equal(store.getState().current.liked, true)
+  assert.deepEqual(errors, [])
+})
+
+test('Android favorites for a current track outside the queue carry the native playback session', async () => {
+  const store = setup()
+  const a = {...track, liked: false}
+  await store.getState().playFromList([a], a.id)
+  nativeTest.event({id: a.id, engineInstanceId: 'engine', sessionId: 'a', status: 'playing', position: 0})
+  store.setState({queue: []})
+  nativeTest.player.updatePlaybackFavorites(new Map([[a.id, true]]))
+  assert.deepEqual(nativeTest.controls.at(-1), ['liked', 1, undefined, {id: a.id, session: 'engine:a'}])
+})
+
+test('Android mirrors a favorite edit from another entry point to current and upcoming queue entries', async () => {
+  const store = setup()
+  const a = {...track, liked: false}
+  const b = {...a, id: 'b'}
+  await store.getState().playFromList([a, b], a.id)
+  store.getState().updateTrack({...a, liked: true})
+  store.getState().updateTrack({...b, liked: true})
+  await new Promise(setImmediate)
+  assert.equal(store.getState().current.liked, true)
+  assert.deepEqual(
+    nativeTest.queues.at(-1)[0].map(item => [item.id, item.liked]),
+    [
+      [a.id, true],
+      [b.id, true]
+    ]
+  )
+  assert.ok(!nativeTest.controls.some(([action]) => action === 'liked'))
+})
+
 test('Android foreground playback passes the resolved audio source to native recovery', async () => {
   const store = setup()
   nativeTest.plan = async t => ({url: await nativeTest.resolve(t), source: 'local-download'})

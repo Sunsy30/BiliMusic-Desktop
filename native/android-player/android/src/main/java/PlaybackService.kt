@@ -271,6 +271,7 @@ class PlaybackService : MediaSessionService() {
                 FloatingLyricsOverlay.setTimeline(JSONObject())
             }
         }
+        liked = queue.favoriteFor(id, listeningAccount) ?: liked
         // An in-app metadata edit republishes the queue with new display fields; mirror them
         // here or widget, notification and media session keep the title/artist/cover from playback start.
         var metadataChanged = false
@@ -591,6 +592,7 @@ class PlaybackService : MediaSessionService() {
                 .putExtra("id", track.getString("id"))
                 .putExtra("title", track.mediaText("title"))
                 .putExtra("artist", track.mediaText("artist"))
+                .putExtra("liked", track.optBoolean("liked", liked))
                 .putExtra("album", track.mediaText("album"))
                 .putExtra("coverUrl", track.mediaText("coverUrl"))
                 .putExtra("durationSeconds", track.optDouble("durationSeconds", 0.0))
@@ -1198,7 +1200,7 @@ class PlaybackService : MediaSessionService() {
         diagnostic("start", "started")
         nativeTrack = queue.find(id) ?: nativeTrack?.takeIf { it.optString("id") == id }
         artist = intent.getStringExtra("artist") ?: ""
-        liked = intent.getBooleanExtra("liked", false)
+        liked = queue.favoriteFor(id, listeningAccount) ?: intent.getBooleanExtra("liked", false)
         volume = intent.getDoubleExtra("volume", 1.0).coerceIn(0.0, 1.0).toFloat()
         album = intent.getStringExtra("album").orEmpty()
         metadataDuration = intent.getDoubleExtra("durationSeconds", 0.0)
@@ -1975,8 +1977,10 @@ class PlaybackService : MediaSessionService() {
             }
 
             "liked" -> {
-                liked = value != 0.0
-                refreshWidget()
+                if (id.isNotEmpty() && expectedId == id && expectedSession == lyricSession() && listeningAccount == queue.accountSession) {
+                    liked = value != 0.0
+                    refreshWidget()
+                }
             }
 
             "cyclemode" -> {
@@ -2201,12 +2205,7 @@ class PlaybackService : MediaSessionService() {
                     playing = status == "playing" || status == "buffering",
                     canSkip = hasOtherTracks(),
                     liked = liked,
-                    mode =
-                        when {
-                            queue.isShuffled -> WidgetPlayback.MODE_SHUFFLE
-                            queue.repeat == "one" -> WidgetPlayback.MODE_ONE
-                            else -> WidgetPlayback.MODE_LIST
-                        },
+                    mode = WidgetPlayback.Mode.fromQueue(queue),
                     position = lastPosition,
                     duration = playbackDuration,
                 )

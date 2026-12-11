@@ -18,15 +18,30 @@ internal data class WidgetPlayback(
     val playing: Boolean,
     val canSkip: Boolean,
     val liked: Boolean,
-    val mode: Int,
+    val mode: Mode,
     /** Playback position and duration in seconds; zero when nothing is loaded. Only the wide layout shows progress. */
     val position: Double = 0.0,
     val duration: Double = 0.0,
 ) {
-    companion object {
-        const val MODE_LIST = 0
-        const val MODE_ONE = 1
-        const val MODE_SHUFFLE = 2
+    enum class Mode(
+        val icon: Int,
+        val description: Int,
+    ) {
+        SEQUENTIAL(R.drawable.ic_widget_sequential, R.string.widget_mode_sequential),
+        REPEAT_ALL(R.drawable.ic_widget_repeat, R.string.widget_mode_repeat_all),
+        REPEAT_ONE(R.drawable.ic_widget_repeat_one, R.string.widget_mode_repeat_one),
+        SHUFFLE(R.drawable.ic_widget_shuffle, R.string.widget_mode_shuffle),
+        ;
+
+        companion object {
+            fun fromQueue(queue: NativeQueue): Mode =
+                when {
+                    queue.isShuffled -> SHUFFLE
+                    queue.repeat == "one" -> REPEAT_ONE
+                    queue.repeat == "all" -> REPEAT_ALL
+                    else -> SEQUENTIAL
+                }
+        }
     }
 }
 
@@ -153,14 +168,9 @@ internal object PlaybackWidget {
             val lyric = state?.lyric.orEmpty()
             views.setTextViewText(R.id.widget_lyric, lyric)
             views.setViewVisibility(R.id.widget_lyric, if (lyric.isBlank()) View.GONE else View.VISIBLE)
-            views.setImageViewResource(
-                R.id.widget_mode,
-                when (state?.mode ?: WidgetPlayback.MODE_LIST) {
-                    WidgetPlayback.MODE_ONE -> R.drawable.ic_widget_repeat_one
-                    WidgetPlayback.MODE_SHUFFLE -> R.drawable.ic_widget_shuffle
-                    else -> R.drawable.ic_widget_repeat
-                },
-            )
+            val mode = state?.mode
+            views.setImageViewResource(R.id.widget_mode, mode?.icon ?: R.drawable.ic_widget_repeat)
+            views.setContentDescription(R.id.widget_mode, context.getString(mode?.description ?: R.string.widget_mode))
             views.setOnClickPendingIntent(R.id.widget_mode, control(context, "cyclemode", REQUEST_MODE))
         }
         if (showProgress) {

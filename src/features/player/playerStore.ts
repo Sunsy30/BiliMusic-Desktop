@@ -303,13 +303,7 @@ export function seasonPlaybackQueue(tracks: Track[], selected: Track, parts: Tra
   return [...tracks.slice(0, index), ...parts, ...(end < 0 ? [] : tracks.slice(end))]
 }
 
-/** Mirrors the favorites toggle back to the home-screen widget, which toggles it from outside the app. */
-export function syncNativeFavorite(liked: boolean) {
-  if (isMobile) void controlMobileAudio('liked', liked ? 1 : 0).catch(() => undefined)
-}
-
 export function updatePlaybackFavorites(changes: ReadonlyMap<string, boolean>) {
-  const before = usePlayerStore.getState().current
   usePlayerStore.setState(({current, queue, queueBase}) => {
     const update = (track: Track) => {
       const liked = changes.get(track.id)
@@ -317,9 +311,6 @@ export function updatePlaybackFavorites(changes: ReadonlyMap<string, boolean>) {
     }
     return {current: current && update(current), queue: queue.map(update), queueBase: queueBase?.map(update)}
   })
-  const after = usePlayerStore.getState().current
-  // Favourites can also change from sync or another view; mirror the current track to the widget.
-  if (before && after && after.id === before.id && after.liked !== before.liked) syncNativeFavorite(Boolean(after.liked))
 }
 
 export function adoptSeasonQueue(intent: number, selectedId: string, tracks: Track[], title: string, collectionRef?: string, visibilityManaged?: boolean) {
@@ -684,7 +675,8 @@ export const usePlayerStore = create<PlayerState>()(
           recordingTrack = false
           trace.emit('track-record', 'succeeded')
           trace.emit('source', 'started')
-          const storedTrack = {...track, ...recordedTrack}
+          const currentLiked = get().current?.liked
+          const storedTrack = {...track, ...recordedTrack, ...(currentLiked !== undefined && currentLiked !== track.liked ? {liked: currentLiked} : {})}
           const queue = get().queue.some(item => item.id === storedTrack.id) ? get().queue.map(item => (item.id === storedTrack.id ? storedTrack : item)) : [...get().queue, storedTrack]
           let resumePolicy = startAt === undefined ? automaticResumePolicy(get().resumeThresholdSeconds, storedTrack.durationSeconds, isCollectionPlayback(track, get().queue, get().queueSource)) : undefined
           let position = Number.isFinite(resumeAt) ? Math.max(0, resumeAt) : 0
@@ -727,7 +719,8 @@ export const usePlayerStore = create<PlayerState>()(
           if (isMobile) {
             loadedTrackId = storedTrack.id
             initialPositionPending = position > 0
-            await playMobileAudio(storedTrack, plan.url, position, get().volume, true, loadedCollectionRef, get().rate, false, plan.upgradeUrl, resumePolicy, gain, trace.operation, accountSession, plan.source)
+            const nativeTrack = isAndroid ? {...storedTrack, liked: get().current?.liked ?? storedTrack.liked} : storedTrack
+            await playMobileAudio(nativeTrack, plan.url, position, get().volume, true, loadedCollectionRef, get().rate, false, plan.upgradeUrl, resumePolicy, gain, trace.operation, accountSession, plan.source)
             return
           }
           const element = playerAudio()
@@ -1341,7 +1334,7 @@ function onNativeState(state: Awaited<ReturnType<typeof snapshotMobileAudio>> & 
       controlScope.invalidate()
       recoveryAttempted = false
       const queued = current.queue.find(item => item.id === state.id)
-      const track = withTrackTitle({...state.track, ...(queued?.titleOverridden ? queued : {}), importedEntry: queued?.importedEntry})
+      const track = withTrackTitle({...state.track, ...(queued?.titleOverridden ? queued : {}), importedEntry: queued?.importedEntry, ...(isAndroid && queued ? {liked: queued.liked} : {})})
       requestedStartAt = undefined
       initialPositionPending = state.status === 'buffering'
       usePlayerStore.setState({current: track, queue: current.queue.map(item => (item.id === track.id ? track : item)), progressSeconds: 0})
@@ -1350,7 +1343,7 @@ function onNativeState(state: Awaited<ReturnType<typeof snapshotMobileAudio>> & 
   }
   if (state.action && state.id && state.id !== usePlayerStore.getState().current?.id) return
   if (state.action === 'favorite') {
-    window.dispatchEvent(new Event('bilimusic-favorite-toggle'))
+    if (state.id) window.dispatchEvent(new CustomEvent('bilimusic-favorite-toggle', {detail: state.id}))
     return
   }
   if (state.action === 'cyclemode') {
@@ -1618,6 +1611,13 @@ useContentVisibility.subscribe((state, previous) => {
 })
 if (isMobile)
   usePlayerStore.subscribe((state, previous) => {
+    const track = state.current
+    // The queue mirrors favorites for both the current and upcoming tracks. A track
+    // removed from the visible queue can still be playing.
+    if (isAndroid && track && track.id === previous.current?.id && track.liked !== previous.current.liked && !state.queue.some(item => item.id === track.id)) {
+      const session = nativeLyricPlaybackSession(track.id)
+      if (session) void controlMobileAudio('liked', track.liked ? 1 : 0, undefined, {id: track.id, session}).catch(() => undefined)
+    }
     if (state.queue !== previous.queue || state.repeatMode !== previous.repeatMode || state.shuffled !== previous.shuffled || state.resumeThresholdSeconds !== previous.resumeThresholdSeconds || state.queueSource !== previous.queueSource || state.playNextEntries !== previous.playNextEntries) {
       nativeQueuePending = ensureNativeReady().then(() => {
         const current = usePlayerStore.getState()

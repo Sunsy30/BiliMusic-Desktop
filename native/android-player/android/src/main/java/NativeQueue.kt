@@ -127,6 +127,11 @@ internal class NativeQueue {
 
     fun find(id: String) = tracks.firstOrNull { it.optString("id") == id }
 
+    fun favoriteFor(
+        id: String,
+        playbackAccount: String?,
+    ): Boolean? = if (playbackAccount == accountSession) find(id)?.takeIf { it.has("liked") }?.optBoolean("liked") else null
+
     /** Widget mode icons follow the queue instead of a second source of truth. */
     val repeat: String get() = repeatMode
 
