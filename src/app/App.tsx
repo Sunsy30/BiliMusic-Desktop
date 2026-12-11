@@ -656,10 +656,14 @@ export function App() {
   }
   const favoriteToggle = useRef<() => void>(() => {})
   useEffect(() => {
-    favoriteToggle.current = () => { void toggleCurrentFavorite() }
+    favoriteToggle.current = () => {
+      void toggleCurrentFavorite()
+    }
   })
   useEffect(() => {
-    const toggle = () => { favoriteToggle.current() }
+    const toggle = () => {
+      favoriteToggle.current()
+    }
     window.addEventListener('bilimusic-favorite-toggle', toggle)
     return () => window.removeEventListener('bilimusic-favorite-toggle', toggle)
   }, [])

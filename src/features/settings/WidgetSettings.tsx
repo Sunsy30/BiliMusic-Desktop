@@ -34,30 +34,15 @@ export function WidgetSettings({large = false}: Readonly<{large?: boolean}>) {
     void setWidgetDensity(next).catch(() => setError('无法保存小组件设置'))
   }
   return (
-    <SettingsDisclosure
-      className="widget-density-setting"
-      icon={<Square aria-hidden="true" />}
-      title="桌面小组件"
-      description={density === undefined ? '读取中…' : `当前 ${labels[density]}`}
-      summaryFocus={large ? 'settings-widget-disclosure' : undefined}
-    >
+    <SettingsDisclosure className="widget-density-setting" icon={<Square aria-hidden="true" />} title="桌面小组件" description={density === undefined ? '读取中…' : `当前 ${labels[density]}`} summaryFocus={large ? 'settings-widget-disclosure' : undefined}>
       <div className="theme-options" role="group" aria-label="小组件尺寸">
         {choices.map(choice => (
-          <button
-            key={choice.density}
-            type="button"
-            className={density === choice.density ? 'selected' : undefined}
-            aria-pressed={density === choice.density}
-            data-focus={large ? `settings-widget-${choice.density}` : undefined}
-            onClick={() => choose(choice.density)}
-          >
+          <button key={choice.density} type="button" className={density === choice.density ? 'selected' : undefined} aria-pressed={density === choice.density} data-focus={large ? `settings-widget-${choice.density}` : undefined} onClick={() => choose(choice.density)}>
             <span>{choice.label}</span>
           </button>
         ))}
       </div>
-      <p className="settings-disclosure-note">
-        {density ? notes[density] : ''} 桌面把组件画得比格子小时往上调一档。
-      </p>
+      <p className="settings-disclosure-note">{density ? notes[density] : ''} 桌面把组件画得比格子小时往上调一档。</p>
       {error && (
         <p className="settings-disclosure-note" role="alert">
           {error}
