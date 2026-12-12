@@ -1170,6 +1170,7 @@ impl BlobStorage {
     }
 
     fn plugin_chunks(&self, plugin_id: &str) -> Result<PathBuf, BlobError> {
+        self.gate()?;
         Ok(self.plugin_root(plugin_id)?.join("chunks"))
     }
 
@@ -1493,7 +1494,7 @@ fn next_revision() -> String {
     }
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |duration| duration.as_millis() as u64)

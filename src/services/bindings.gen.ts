@@ -320,6 +320,24 @@ export const commands = {
 	 */
 	pluginBlobOverview: (options?: InvokeOptions) => __TAURI_INVOKE<BlobOverview[]>("plugin_blob_overview", undefined, options),
 	/**
+	 *  Current Blob location for the settings page. Reading does not initialize
+	 *  the store, so an installation that never used Blob still shows nothing.
+	 */
+	pluginBlobLocation: (options?: InvokeOptions) => __TAURI_INVOKE<BlobLocation_Serialize>("plugin_blob_location", undefined, options),
+	/**
+	 *  Opens the native folder picker and validates the chosen folder. Returns
+	 *  `null` when the user cancels. The folder stays in the host window; plugins
+	 *  only ever see their key namespace.
+	 */
+	pluginBlobPickTarget: (options?: InvokeOptions) => __TAURI_INVOKE<BlobMigrationTarget | null>("plugin_blob_pick_target", undefined, options),
+	/**
+	 *  Copies and verifies the chunk tree, then switches the root. The old tree
+	 *  stays until `plugin_blob_delete_previous_root`.
+	 */
+	pluginBlobMigrate: (token: string, options?: InvokeOptions) => __TAURI_INVOKE<BlobMigrationReport>("plugin_blob_migrate", { token }, options),
+	pluginBlobDeletePreviousRoot: (options?: InvokeOptions) => __TAURI_INVOKE<BlobLocation_Serialize>("plugin_blob_delete_previous_root", undefined, options),
+	pluginBlobResetRoot: (options?: InvokeOptions) => __TAURI_INVOKE<BlobLocation_Serialize>("plugin_blob_reset_root", undefined, options),
+	/**
 	 *  Deletes one plugin's objects, unfinished uploads and GC records while
 	 *  keeping the quota the user granted. The settings page confirms the
 	 *  consequences before calling it; plugins rebuild what they still need.
@@ -456,6 +474,56 @@ export type BiliVideoSourceRequest_Serialize = {
 export type BindingError = {
 	action: string,
 	message: string,
+};
+
+/**
+ *  Root state for the settings page. `root` and `previousRoot` are real host
+ *  paths: they stay in the app window and never reach a plugin session.
+ */
+export type BlobLocation = BlobLocation_Serialize | BlobLocation_Deserialize;
+
+/**
+ *  Root state for the settings page. `root` and `previousRoot` are real host
+ *  paths: they stay in the app window and never reach a plugin session.
+ */
+export type BlobLocation_Deserialize = {
+	supported: boolean,
+	root: string,
+	defaultRoot: string,
+	previousRoot?: string | null,
+	available: boolean,
+};
+
+/**
+ *  Root state for the settings page. `root` and `previousRoot` are real host
+ *  paths: they stay in the app window and never reach a plugin session.
+ */
+export type BlobLocation_Serialize = {
+	supported: boolean,
+	root: string,
+	defaultRoot: string,
+	previousRoot: string | null,
+	available: boolean,
+};
+
+/**  Result of a finished migration, for the settings page confirmation. */
+export type BlobMigrationReport = {
+	copiedBytes: number,
+	chunkCount: number,
+	root: string,
+	previousRoot: string,
+};
+
+/**
+ *  A folder the user picked, with the space check already applied. The token
+ *  is single-use and expires; the path is only shown in the host settings page.
+ */
+export type BlobMigrationTarget = {
+	token: string,
+	path: string,
+	copyBytes: number,
+	requiredBytes: number,
+	availableBytes: number,
 };
 
 export type BlobOperation = BlobOperation_Serialize | BlobOperation_Deserialize;
