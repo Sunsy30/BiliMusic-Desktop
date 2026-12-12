@@ -163,8 +163,8 @@ export function renderModule(entries) {
   const permissions = entries.map(entry => `  ${quote(entry.name)}`).join(',\n')
   const standalone = entries
     .filter(entry => entry.standalone)
-    .map(entry => '  ' + quote(entry.name))
-    .join(',\n')
+    .map(entry => quote(entry.name))
+    .join(', ')
   const introduced = entries.map(entry => `  ${quote(entry.name)}: ${quote(entry.introducedIn)}`).join(',\n')
   const rules = entries
     .map(entry => {
@@ -182,9 +182,7 @@ export const PERMISSIONS = Object.freeze([
 ${permissions}
 ])
 
-export const STANDALONE_PERMISSIONS = Object.freeze([
-${standalone}
-])
+export const STANDALONE_PERMISSIONS = Object.freeze([${standalone}])
 
 export const INTRODUCED_IN = Object.freeze({
 ${introduced}

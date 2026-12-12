@@ -1,3 +1,4 @@
+mod declarations;
 use super::limits_generated;
 use super::permissions_generated::{PERMISSIONS, static_platform_permission};
 use super::schema::{self, Author, Platform, Revocation};
@@ -60,7 +61,24 @@ fn default_required() -> bool {
 
 impl PermissionRequest {
     pub(super) fn supported(&self, platform: Platform) -> bool {
+        if self.standard_page() {
+            return static_platform_permission(&self.name, platform);
+        }
         platform_permission(&self.name, platform)
+    }
+
+    fn standard_page(&self) -> bool {
+        self.name == "views.open"
+            && self
+                .scope
+                .as_ref()
+                .and_then(|value| value.get("renderers"))
+                .and_then(Value::as_array)
+                .is_some_and(|names| names.iter().any(|item| item == "standard"))
+    }
+
+    pub(super) fn accepts_webview(&self, available: bool) -> bool {
+        self.name != "views.open" || self.standard_page() || available
     }
 
     pub(super) fn applies(&self, current: Platform) -> bool {
@@ -266,8 +284,11 @@ impl DesktopRelease {
                         .filter(|permission| permission.required && permission.applies(platform))
                         .all(|permission| {
                             permission.supported(platform)
-                                && (permission.name != "views.open"
-                                    || supports_page(&self.min_web_view, platform, web_view))
+                                && permission.accepts_webview(supports_page(
+                                    &self.min_web_view,
+                                    platform,
+                                    web_view,
+                                ))
                         })
                 },
             )
@@ -601,6 +622,7 @@ pub(super) fn verify_executable(
                     | "settings"
                     | "configuration"
                     | "themes"
+                    | "icons"
                     | "iconThemes"
                     | "activationEvents"
                     | "providers"
@@ -643,22 +665,21 @@ pub(super) fn verify_executable(
     {
         return None;
     }
-    for (kind, extension) in [("views", ".html"), ("themes", ".json")] {
-        if let Some(entries) = manifest.contributes.get(kind)
-            && !entries.as_array()?.iter().all(|entry| {
-                entry
-                    .get("entry")
-                    .and_then(Value::as_str)
-                    .is_some_and(|path| {
-                        path.ends_with(extension)
-                            && resources
-                                .get(path)
-                                .is_some_and(|content| std::str::from_utf8(content).is_ok())
-                    })
-            })
-        {
-            return None;
-        }
+    declarations::validate(&manifest, &resources)?;
+    if let Some(entries) = manifest.contributes.get("themes")
+        && !entries.as_array()?.iter().all(|entry| {
+            entry
+                .get("entry")
+                .and_then(Value::as_str)
+                .is_some_and(|path| {
+                    path.ends_with(".json")
+                        && resources
+                            .get(path)
+                            .is_some_and(|content| std::str::from_utf8(content).is_ok())
+                })
+        })
+    {
+        return None;
     }
     Some(ExecutablePlugin {
         manifest,
@@ -690,6 +711,8 @@ struct SlotDeclaration {
     title: String,
     placement: SlotPlacement,
     template: SlotTemplate,
+    #[serde(default, rename = "icon")]
+    _icon: Option<Value>,
     #[serde(default, deserialize_with = "optional_text")]
     command: Option<String>,
     #[serde(default, rename = "tabLabel", deserialize_with = "optional_text")]

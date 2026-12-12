@@ -79,11 +79,11 @@ function verifyTheme(files: ReadonlyMap<string, Uint8Array>, entry: string): voi
   check(themeBytes <= THEME_LIMITS.total, `Theme resources exceed their size limit: ${entry}`)
 }
 
-function verifyIconTheme(files: ReadonlyMap<string, Uint8Array>, entry: string): void {
+function verifyIconTheme(files: ReadonlyMap<string, Uint8Array>, entry: string) {
   const source = files.get(entry)
   check(source !== undefined, `Missing icon theme document: ${entry}`)
   check(source.length <= ICON_THEME_LIMIT, `Icon theme document exceeds its size limit: ${entry}`)
-  validateIconThemeDocument(JSON.parse(new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(source)), source.length)
+  return validateIconThemeDocument(JSON.parse(new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(source)), source.length)
 }
 
 function verifyEntrySource(files: ReadonlyMap<string, Uint8Array>, entry: string): void {
@@ -106,6 +106,16 @@ function verifyFiles(files: ReadonlyMap<string, Uint8Array>): PluginManifest {
   for (const name of manifestResources(manifest)) check(files.has(name), `Missing plugin package resource: ${name}`)
   // Theme-only plugins have no entry; executable ones must stay inside the runtime's source window.
   if (manifest.entry) verifyEntrySource(files, manifest.entry)
+  for (const view of manifest.contributes?.views ?? []) {
+    if (view.renderer === 'standard') verifyEntrySource(files, view.uiEntry)
+    else textDecoder.decode(files.get(view.entry))
+  }
+  const documents = new Map<string, ReturnType<typeof verifyIconTheme>>()
+  for (const icon of manifest.contributes?.icons ?? []) {
+    const document = documents.get(icon.entry) ?? verifyIconTheme(files, icon.entry)
+    documents.set(icon.entry, document)
+    check(Object.hasOwn(document.icons, icon.name), 'Unknown vector icon: ' + icon.name)
+  }
   for (const contribution of manifest.contributes?.themes ?? []) verifyTheme(files, contribution.entry)
   for (const iconTheme of manifest.contributes?.iconThemes ?? []) verifyIconTheme(files, iconTheme.entry)
   return manifest

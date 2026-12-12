@@ -57,6 +57,7 @@ jobs:
         run: git diff --exit-code -- packages/plugin-sdk/*.mjs
       - name: Check the generated permission artifacts
         run: node scripts/plugins/generate-permissions.mjs --check
+      - run: npm run plugins:contracts -- --check
       - name: Run the JavaScript tests
         run: |
           npm test

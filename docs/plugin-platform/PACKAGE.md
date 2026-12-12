@@ -45,6 +45,18 @@ SDK v2 插件可用 `contributes.deviceLayout.safeArea: {"title": "编辑器标�
 
 各端使用 `catalog-v4.json`。每条发布记录列出 `format`、`hostApiVersion`、`version`、`minAppVersion`、`platforms`、`permissions`、`sha256`、`size` 和 `changelog`。声明过的 `dependencies` 和 `minWebView` 也须写入签名目录，与包清单一致。宿主选择平台、最低应用版本、接口和必需能力均满足的发布。 [签名目录实现](../../src-tauri/src/infrastructure/plugins/desktop_trust.rs) · [目录生成工具](../../scripts/plugins/catalog.mjs)
 
+### 页面声明与版本选择
+
+新字段的最低版本定为 `0.6.0`，使用 `bmplugin/1` 和宿主 API v2。目录为旧客户端保留可兼容的签名版本。协议、组件名和允许的消息类型见 [生成表](PROTOCOLS.md)。插件运行时先查询 `host.getInfo()` 中的可用协议及组件。
+
+| 页面 | 清单 | 安装时的判断 |
+| --- | --- | --- |
+| 旧 HTML | 保留 `entry: "views/home.html"`，可省略 `renderer` | 沿用既有 WebView 与权限检查 |
+| 标准 | `renderer: "standard"`、`registration`、`uiEntry: "code/ui.js"`，可列出 `components` | `views.open.scope.renderers` 为 `["standard"]`，无需 HTML。UI 入口和业务入口分开打包 |
+| 混合 | 两种页面都声明，可把标准页的 `fallback` 指向同包 HTML 页面 ID | `views.open.scope.renderers` 为 `["standard","webview"]`。只在打开 HTML 时检查 `minWebView`，回退页同样检查 |
+
+`contributes.icons` 使用 `{id, entry: "icons/list.json", name: "bars"}` 绑定包内 vector-v1 图形。页面与 Slot 的 `icon` 使用 `{kind: "plugin", id}` 或 `{kind: "host", id}`。声明缺失、未知属性、跨包引用及重复标识返回 `invalid_argument`。缺文件、缺图形或包内容不符时拒绝打包和安装。
+
 ### 页面兼容性
 
 普通插件沿用 BiliMusic 各端的页面基线。构建工具根据 `platforms` 转译同一份页面代码，制作一个签名包。Android 手机和平板的语法目标为 Chromium 91，车机／TV 为 Chromium 66，Windows 为 Chromium 105，鸿蒙为 Chromium 114。iOS 和 macOS 使用各自的 WebKit 语法目标。Linux 使用 Safari 15 作为 WebKit 的语法转译目标。转译处理 JavaScript 语法，页面所需的新 DOM 或 CSS 特性须提供回退，或声明相应的最低引擎要求。 [构建目标](../../packages/plugin-sdk/webview.mjs)

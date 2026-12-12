@@ -985,7 +985,7 @@ impl PluginRegistry {
             || !package.manifest.permissions.iter().any(|permission| {
                 permission.supported(self.platform)
                     && permission.applies(self.platform)
-                    && (permission.name != "views.open" || self.supports_executable_page(&package))
+                    && permission.accepts_webview(self.supports_executable_page(&package))
                     && permission.grant() == grant
             })
         {
@@ -1422,7 +1422,7 @@ fn candidate_grants(
             || !permissions.iter().any(|permission| {
                 permission.supported(platform)
                     && permission.applies(platform)
-                    && (permission.name != "views.open" || can_open_page)
+                    && permission.accepts_webview(can_open_page)
                     && permission.grant() == *grant
             })
         {
@@ -1463,7 +1463,7 @@ fn effective_grants(
         .filter(|request| {
             request.supported(platform)
                 && request.applies(platform)
-                && (request.name != "views.open" || can_open_page)
+                && request.accepts_webview(can_open_page)
         })
         .filter_map(|request| {
             let grant = request.grant();

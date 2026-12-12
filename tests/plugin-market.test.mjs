@@ -140,3 +140,16 @@ test('market combines category and search with current-device or ecosystem platf
   market.catalog.revoked = [{id: other.id, version: '1.0.0'}]
   assert.deepEqual(marketPlugins(market, '', 'theme', 'windows', 'recommended'), [])
 })
+
+test('mixed packages keep the standard surface without admitting incompatible HTML or an older client', () => {
+  const standard = {name: 'views.open', scope: {renderers: ['standard', 'webview']}}
+  const current = {...release('2.0.0', ['car'], '0.6.0'), permissions: [standard], minWebView: {car: '110'}}
+  const previous = {...release('1.0.0'), permissions: []}
+  const plugin = {...entry, releases: [current, previous]}
+  const car = {...snapshot, appVersion: '0.6.0', webViewVersion: '74', executableHost: true, executablePermissions: []}
+  assert.equal(pluginReleases(car, plugin).installable?.version, '2.0.0')
+  assert.equal(pluginReleases({...car, appVersion: '0.5.4'}, plugin).installable?.version, '1.0.0')
+  assert.equal(pluginReleases({...car, executableHost: false}, plugin).installable, undefined)
+  assert.deepEqual(pluginCapability(car, standard, current, true), {available: true, granted: true})
+  assert.equal(pluginCapability(car, {name: 'views.open'}, {...current, permissions: [{name: 'views.open'}]}, true).reason, 'webview_incompatible')
+})

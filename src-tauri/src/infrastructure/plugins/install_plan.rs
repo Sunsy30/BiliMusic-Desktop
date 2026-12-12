@@ -324,7 +324,7 @@ impl PluginRegistry {
                 .filter(|request| {
                     request.applies(self.platform)
                         && request.supported(self.platform)
-                        && (request.name != "views.open" || can_open_page)
+                        && request.accepts_webview(can_open_page)
                         && !current.is_some_and(|item| {
                             effective_grants(
                                 std::slice::from_ref(request),

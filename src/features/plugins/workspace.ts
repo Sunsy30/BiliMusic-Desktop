@@ -419,6 +419,7 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
       const id = string(call.args[0], 64)
       const declaration = session.manifest.contributes?.views?.find(view => view.id === id)
       if (!declaration) failure('not_found', '插件未声明该页面')
+      if (declaration.renderer === 'standard') failure('unsupported', '当前版本未提供标准页面')
       const attach = declaration.presentation === 'page' || isMobile || isLargeScreen ? beginEmbeddedView({instance: session.instance, title: declaration.title}) : undefined
       const instance = session.instance
       let view: string

@@ -1,7 +1,7 @@
 import {invoke} from '@tauri-apps/api/core'
 import {emit, listen} from '@tauri-apps/api/event'
 import {create} from 'zustand'
-import {EVENTS, FILE_CHUNK_BYTES, HOST_API_VERSION, permissionsForCall, validateArgs} from '../../../packages/plugin-sdk/contract.mjs'
+import {EVENTS, FILE_CHUNK_BYTES, HOST_API_VERSION, HOST_CONTRACTS, PROTOCOL_VERSIONS, permissionsForCall, validateArgs} from '../../../packages/plugin-sdk/contract.mjs'
 import type {MethodName} from '../../../packages/plugin-sdk/sdk.mjs'
 import {inDesktopShell} from '../../services/desktopApi'
 import {isAndroid, isIOS, isMobile, isOHOS} from '../../services/platform'
@@ -104,6 +104,9 @@ const platformHandlers: Record<string, Handler> = {
       appVersion: snapshot.appVersion,
       hostApiVersion: HOST_API_VERSION,
       locale: navigator.language,
+      protocols: {...HOST_CONTRACTS, ...(handlers['player.playList'] && handlers['player.getQueueEntries'] ? {'player.queue-entries': PROTOCOL_VERSIONS['player.queue-entries']} : {})},
+      components: [],
+      features: Object.keys(handlers).filter(key => !key.startsWith('$')),
       capabilities: Object.fromEntries(capabilities),
       limits: {fileChunkBytes: FILE_CHUNK_BYTES, audioDurationMs: 15000}
     }

@@ -2,6 +2,7 @@
 // constructs it, the staged API is only exercised by its own tests.
 #[cfg_attr(not(test), expect(dead_code))]
 mod blob;
+mod contracts_generated;
 mod desktop;
 mod desktop_trust;
 mod executable_package;

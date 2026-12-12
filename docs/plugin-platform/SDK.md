@@ -100,7 +100,7 @@ type RankedListModel = {
 
 | 接口 | 输入与结果 | 范围 |
 | --- | --- | --- |
-| `host.getInfo()` | 返回 `{platform, appVersion, hostApiVersion, locale, capabilities, limits}`。能力状态含 `granted`、`available` 和可选 `reason`。`reason` 取 `platform_excluded`、`implementation_missing`、`permission_required`、`system_permission_required`、`device_missing` 或 `session_required` | 能力查询只覆盖本插件 |
+| `host.getInfo()` | 返回 `{platform, appVersion, hostApiVersion, locale, capabilities, limits, protocols?, components?, features?}`。能力状态含 `granted`、`available` 和可选 `reason`。`reason` 取 `platform_excluded`、`implementation_missing`、`permission_required`、`system_permission_required`、`device_missing` 或 `session_required` | 能力查询只覆盖本插件 |
 | `host.requestPermission(name)` | 由用户操作触发，请求清单中已声明的权限。返回 `granted \| denied` | 用户通过设置页撤销。已有权限范围改变后按新范围重新确认 |
 | `commands.bind(id, handler)` | 绑定本插件清单命令。处理函数接收 `(args: Json, context: CommandContext)` | 同一 ID 只有一个处理函数 |
 | `commands.execute(id, args?)` | 调用本插件的命令并返回 `Json` | 主程序导航通过 `workspace.open()`，跨插件调用通过 `extensions.call()` |
@@ -171,8 +171,10 @@ type SongMatch = {
 | 接口 | 输入与结果 | 权限 |
 | --- | --- | --- |
 | `player.getState()` / `player.getQueue(cursor?)` | `PlayerState` 或 `Page<QueueItem>` | `player.read` |
+| `player.playList({snapshot, sourceEntryId})` | 以快照中的一次出现为起点，返回 `QueuePosition` | 需 [player.queue-entries@1](PROTOCOLS.md) 和 `player.control` 的 play 动作 |
+| `player.getQueueEntries(cursor?)` | `QueueEntries`，含尚未解析的队列项 | 需 [player.queue-entries@1](PROTOCOLS.md) 和 `player.read` |
 | `player.run(action)` | 动作为 `play({tracks, startAt?, collection?, enrich?})`、`resume`、`pause`、`seek({positionMs})`、`skip({direction})`、`setVolume({volume})`、`setSpeed({speed})`、`setMode({mode})` | `player.control`。可选 `collection` 为 `CollectionRef`，有权且确认属于当前曲目时沿用现有合集队列续播。可选 `enrich` 为本次播放的 `track.enrich` 动作列表，复用同一授权及事务 |
-| `player.editQueue({revision, edit})` | `add({tracks, where?, enrich?})`、`remove({entryIds})`、`reorder({entryIds})`、`clear`。返回新队列版本。新增时可使用与播放相同的曲目补全凭据 | `player.queue.write`，补全需对应的字段写权限 |
+| `player.editQueue({revision, edit})` | `add({tracks, where?, enrich?})`、`remove({entryIds})`、`reorder({entryIds})`、`clear`。宿主提供 `player.queue-entries@1` 时还支持 `addList`、`moveEntry`、`removeEntries`，按队列项引用操作。返回新队列版本。新增时可使用与播放相同的曲目补全凭据 | `player.queue.write`，补全需对应的字段写权限 |
 | `catalog.search(input)` | `{kind:'video' \| 'recording' \| 'lyrics', query, cursor?, provider?}`。视频查询类型为字符串，其余为 `SongIdentity`。分别返回 `Page<VideoCandidate>`、`Page<RecordingCandidate>`、`Page<LyricsCandidate>` | `catalog.search`，共享请求调度 |
 | `catalog.resolve(input)` | `{candidate:Handle} \| {url:string} \| {source:SourceId}`，返回 `{tracks: Track[], collection?: Collection}`。未限定分 P 时可返回多个曲目，包含合集归属的音源可返回合集引用 | `catalog.search`，解析不写库 |
 | `catalog.readCollection(input, cursor?)` | 输入 `CollectionRef` 或 `CollectionId`，返回 `{collection: Collection, tracks: Page<Track>}` | `catalog.search`，分页读取受支持的公开或授权合集 |

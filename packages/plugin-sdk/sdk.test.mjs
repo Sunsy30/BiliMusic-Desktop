@@ -21,6 +21,7 @@ const requests = {
   'workspace.prompt': [{kind: 'progress', title: 'Request', detail: ''}], 'workspace.updateProgress': ['task', {completed: 1}],
   'workspace.getAppearance': [], 'settings.get': [], 'settings.read': [], 'settings.update': [{enabled: true}],
   'diagnostics.log': ['info', 'ready', {count: 1}], 'diagnostics.readOwn': [],
+  'player.playList': [{snapshot:'list', sourceEntryId:'entry'}], 'player.getQueueEntries': [],
   'player.getState': [], 'player.getQueue': [], 'player.run': [{kind: 'seek', positionMs: 400}],
   'player.editQueue': [{revision: 'rev', edit: {kind: 'add', tracks: ['track'], where: 'last', enrich: [{track: 'track', revision: 'r', evidence: 'e', fields: ['lyrics']}]}}],
   'catalog.search': [{kind: 'lyrics', query: song}], 'catalog.resolve': [{source}],

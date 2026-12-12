@@ -20,7 +20,17 @@ export type PluginPermissionConsent = {
   finish: (accepted: boolean, omitted?: readonly string[]) => void
 }
 export type PluginAuthor = {id: string; name: string; description: string; homepage?: string}
-type WebViewRequirements = Pick<PluginManifest, 'minWebView'>
+type WebViewRequirements = Pick<PluginManifest, 'minWebView'> & {permissions?: (string | PluginPermissionRequest)[]}
+
+function offersStandardPage(requirements?: WebViewRequirements) {
+  return (
+    requirements?.permissions?.some(permission => {
+      if (typeof permission === 'string' || permission.name !== 'views.open') return false
+      const scope = permission.scope as {renderers?: unknown} | undefined
+      return Array.isArray(scope?.renderers) && scope.renderers.includes('standard')
+    }) ?? false
+  )
+}
 export type PluginRelease = WebViewRequirements & {
   version: string
   minAppVersion: string
@@ -84,7 +94,7 @@ export function pluginReleases(snapshot: PluginSnapshot, entry: PluginEntry, ins
     if (snapshot.executableHost === false) return 'runtime' as const
     if (release.hostApiVersion !== 1 && release.hostApiVersion !== 2) return 'hostApi' as const
     const required = applicablePluginPermissions(release, snapshot.platform).filter(permission => permission.required !== false)
-    if (required.some(permission => permission.name === 'views.open') && !meetsWebViewMinimum(snapshot.webViewVersion, release.minWebView?.[snapshot.platform])) return 'webView' as const
+    if (required.some(permission => permission.name === 'views.open') && !offersStandardPage(release) && !meetsWebViewMinimum(snapshot.webViewVersion, release.minWebView?.[snapshot.platform])) return 'webView' as const
     if (required.some(permission => !supportsPluginPermission(snapshot, permission.name, release))) return 'capability' as const
   }
   const compatible = released.filter(release => !incompatibility(release))
@@ -245,8 +255,9 @@ export function supportsPluginPermission(snapshot: PluginSnapshot | undefined, n
 }
 
 function missingPluginCapability(snapshot: PluginSnapshot | undefined, name: string, requirements?: WebViewRequirements): CapabilityReason | undefined {
-  if (name === 'views.open' && snapshot && !meetsWebViewMinimum(snapshot.webViewVersion, requirements?.minWebView?.[snapshot.platform])) return 'webview_incompatible'
   if (snapshot?.executableHost === false) return 'implementation_missing'
+  if (name === 'views.open' && offersStandardPage(requirements)) return
+  if (name === 'views.open' && snapshot && !meetsWebViewMinimum(snapshot.webViewVersion, requirements?.minWebView?.[snapshot.platform])) return 'webview_incompatible'
   if (snapshot?.executablePermissions && !snapshot.executablePermissions.includes(name)) return 'implementation_missing'
 }
 

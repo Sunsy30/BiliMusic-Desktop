@@ -329,15 +329,6 @@ pub async fn extension_open_view(
     instance
         .owner
         .report_package_check(app, &handle, checked.elapsed());
-    if !app
-        .state::<PluginRegistry>()
-        .supports_executable_page(&plugin)
-    {
-        return Err(PluginFailure::new(
-            "unsupported",
-            "当前 WebView 无法打开此插件页面",
-        ));
-    }
     if !plugin.grants.iter().any(|grant| grant.name == "views.open") {
         return Err(PluginFailure::new(
             "permission_denied",
@@ -355,6 +346,21 @@ pub async fn extension_open_view(
                 .find(|view| view.get("id").and_then(Value::as_str) == Some(&id))
         })
         .ok_or_else(|| PluginFailure::new("not_found", "插件未声明该页面"))?;
+    if declaration.get("renderer").and_then(Value::as_str) == Some("standard") {
+        return Err(PluginFailure::new(
+            "unsupported",
+            "标准页面不使用独立 WebView",
+        ));
+    }
+    if !app
+        .state::<PluginRegistry>()
+        .supports_executable_page(&plugin)
+    {
+        return Err(PluginFailure::new(
+            "unsupported",
+            "当前 WebView 无法打开此插件页面",
+        ));
+    }
     let title = declaration
         .get("title")
         .and_then(Value::as_str)
