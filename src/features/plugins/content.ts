@@ -80,6 +80,21 @@ function checkChunk(part: BrowseResult, offset: number, first: Snapshot) {
 // Readers keep the last committed snapshot until an entire reply has passed.
 export class ContentDirectory {
   private state?: Snapshot
+  private readonly listeners = new Set<() => void>()
+  private first?: Promise<Snapshot>
+  subscribe = (callback: () => void) => {
+    this.listeners.add(callback)
+    return () => {
+      this.listeners.delete(callback)
+    }
+  }
+  ensure() {
+    if (this.current) return Promise.resolve(this.current)
+    this.first ??= this.refresh().finally(() => {
+      this.first = undefined
+    })
+    return this.first
+  }
   private readonly loaded = new WeakMap<Snapshot, WeakSet<ContentEntry>>()
   private pending?: AbortController
   private cursors = new Set<string>()
@@ -100,6 +115,7 @@ export class ContentDirectory {
     this.pending?.abort()
     this.state = undefined
     this.cursors.clear()
+    this.listeners.clear()
   }
   private async request(input: BrowseRequest, signal: AbortSignal) {
     checkSignal(signal)
@@ -147,6 +163,7 @@ export class ContentDirectory {
       const next = appendPage(this.source.key, this.key, page, previous)
       this.cursors = cursors
       this.state = next
+      for (const notify of this.listeners) notify()
       return next
     } finally {
       signal?.removeEventListener('abort', stop)

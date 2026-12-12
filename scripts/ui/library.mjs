@@ -1,3 +1,4 @@
+import {standard} from './standard.mjs'
 import assert from 'node:assert/strict'
 import {resolve, join} from 'node:path'
 import {readFile, writeFile} from 'node:fs/promises'
@@ -14,12 +15,17 @@ async function source(large) {
     format: 'esm',
     jsx: 'automatic',
     write: false,
-    loader: {'.css': 'empty'},
+    outdir: 'out',
+    loader: {'.css': 'empty', '.module.css': 'local-css'},
     define: {'import.meta.env': JSON.stringify({VITE_BILIMUSIC_EDITION: large ? 'large-screen' : 'standard'}), 'process.env.NODE_ENV': '"production"'},
     plugins: [
       {
         name: 'test-platform',
         setup(builder) {
+          builder.onResolve({filter: /services\/playlistImport$/}, args => (args.importer.endsWith('/ReplacementDialog.tsx') ? {path: args.path, namespace: 'video'} : undefined))
+          builder.onLoad({filter: /.*/, namespace: 'video'}, () => ({
+            contents: "export const searchReplacementVideos=async()=>({page:1,pageSize:10,total:8,items:window.videoFixtures}),resolveReplacementVideo=async bvid=>[1,2].map(page=>({track:{id:'video'+page,title:'现场 '+page,durationSeconds:120,source:{bvid,cid:page,page}},evidence:{partTitle:'现场 '+page}}))"
+          }))
           builder.onResolve({filter: /services\/desktopApi$/}, args => (args.importer.endsWith('/DownloadsView.tsx') ? {path: args.path, namespace: 'downloads'} : undefined))
           builder.onLoad({filter: /.*/, namespace: 'downloads'}, () => ({contents: "export * from './src/services/desktopApi';export const listDownloads=async()=>window.fixtureDownloads", resolveDir: process.cwd()}))
           if (!large) builder.onResolve({filter: /^\.\/uiAdapter$/}, () => ({path: resolve('src/shared/uiStandard.ts')}))
@@ -29,7 +35,7 @@ async function source(large) {
       }
     ]
   })
-  return {css, script: bundle.outputFiles[0].text}
+  return {css: [...css, ...bundle.outputFiles.filter(file => file.path.endsWith('.css')).map(file => file.text)], script: bundle.outputFiles.find(file => file.path.endsWith('.js')).text}
 }
 const settled = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
 async function scroll(toolbar) {
@@ -155,10 +161,13 @@ async function library(page, name, out, id) {
   }
   return positions
 }
+function layoutFor(name, width, height) {
+  if (name === 'large') return 'large'
+  return width <= 600 || (name === 'standard' && height < 440) ? 'mobile' : 'desktop'
+}
 async function run(browser, out, bundle, [name, width, height, theme, scale = 1]) {
   const id = [name, width, theme].join('-')
-  const normalLayout = width <= 600 ? 'mobile' : 'desktop'
-  const layout = name === 'large' ? 'large' : normalLayout
+  const layout = layoutFor(name, width, height)
   const page = await browser.newPage({viewport: {width, height}, reducedMotion: 'reduce'})
   page.setDefaultTimeout(4000)
   const requests = []
@@ -185,7 +194,10 @@ async function run(browser, out, bundle, [name, width, height, theme, scale = 1]
     }
     await page.addScriptTag({content: bundle.script, type: 'module'})
     let data
-    if (name === 'covers') data = await covers(page)
+    if (name === 'standard') {
+      await page.addStyleTag({content: '[data-scroll-root]{display:flex;flex-direction:column;padding:0}[data-virtual-scroll]{height:100%}'})
+      data = await standard(page, out, id)
+    } else if (name === 'covers') data = await covers(page)
     else if (name === 'icons') data = await icons(page, requests)
     else if (name === 'context') data = await menu(page, width, height, out)
     else if (name === 'lyrics') data = await lyrics(page)
@@ -217,6 +229,10 @@ async function run(browser, out, bundle, [name, width, height, theme, scale = 1]
   }
 }
 const matrix = [
+  ['standard', 393, 852, 'dark'],
+  ['standard', 320, 568, 'light', 1.3],
+  ['standard', 800, 600, 'plugin'],
+  ['standard', 852, 393, 'dark'],
   ['covers', 393, 140, 'light'],
   ['icons', 393, 110, 'dark'],
   ['playlist', 393, 852, 'dark'],

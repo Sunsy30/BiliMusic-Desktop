@@ -7,6 +7,7 @@ import {inDesktopShell} from '../../services/desktopApi'
 import {isAndroid, isIOS, isMobile, isOHOS} from '../../services/platform'
 import {isPluginActive, pluginCapability, readPluginSnapshot, supportsPluginPermission, usePluginStore} from '../../services/pluginRegistry'
 import {createExtensionIconTheme, ICON_THEME_CHANGED, useExtensionIconTheme} from '../../services/extensionIconTheme'
+import {STANDARD_COMPONENTS} from '../../../packages/plugin-sdk/contract.mjs'
 import {createContentRegistry} from './contentProviders'
 import {accountEpoch} from '../../services/accountScope'
 import {usePlayerStore} from '../player/playerStore'
@@ -107,8 +108,8 @@ const platformHandlers: Record<string, Handler> = {
       appVersion: snapshot.appVersion,
       hostApiVersion: HOST_API_VERSION,
       locale: navigator.language,
-      protocols: {...HOST_CONTRACTS, ...(handlers['player.playList'] && handlers['player.getQueueEntries'] ? {'player.queue-entries': PROTOCOL_VERSIONS['player.queue-entries']} : {})},
-      components: [],
+      protocols: {...HOST_CONTRACTS, 'standard-ui': PROTOCOL_VERSIONS['standard-ui'], ...(handlers['player.playList'] && handlers['player.getQueueEntries'] ? {'player.queue-entries': PROTOCOL_VERSIONS['player.queue-entries']} : {})},
+      components: Object.keys(STANDARD_COMPONENTS),
       features: Object.keys(handlers).filter(key => !key.startsWith('$')),
       capabilities: Object.fromEntries(capabilities),
       limits: {fileChunkBytes: FILE_CHUNK_BYTES, audioDurationMs: 15000}
@@ -187,6 +188,7 @@ const ports = {
   },
   broadcast: pluginEvent,
   run: invokeExtension,
+  contentProviders,
   installed: () => useDesktopExtensions.getState().extensions,
   isInstalled: (id: string) => useDesktopExtensions.getState().extensions.some(item => item.manifest.id === id)
 }

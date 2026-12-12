@@ -478,6 +478,32 @@ pub async fn extension_standard_view(
         })
         .ok_or_else(stale)?;
     let entry = declaration["uiEntry"].as_str().ok_or_else(stale)?;
+    if message["kind"] == "dispatch" {
+        check_size(&message)?;
+        let action = message["action"]
+            .as_str()
+            .filter(|action| named(action))
+            .ok_or_else(stale)?;
+        let user = matches!(
+            message["event"].as_str(),
+            Some(
+                "press"
+                    | "select"
+                    | "menu"
+                    | "selectVideo"
+                    | "retry"
+                    | "refresh"
+                    | "submit"
+                    | "change"
+            )
+        );
+        let result=owner.runtime.invoke("view",json!({"id":declaration["registration"],"action":action,"payload":message["payload"],"window":page,
+         "context":{"trigger":"view","userInitiated":user,"view":page,"sourceEntryId":message["entry"]}})).await?;
+        if !owner.owner.is_current(app).await? {
+            return Err(stale());
+        }
+        return Ok(result);
+    }
     let opening = message["kind"] == "open";
     let mut args = json!({"page":page,"message":message});
     if opening {

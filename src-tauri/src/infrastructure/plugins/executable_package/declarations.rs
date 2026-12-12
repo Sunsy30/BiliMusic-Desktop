@@ -223,7 +223,11 @@ fn check_views(
     if views.iter().any(standard) || renderers.is_some() {
         let names = renderers?.as_array()?;
         let mut expected = BTreeSet::new();
-        if views.iter().any(standard) {
+        let direct = names.iter().any(|item| item == "standard")
+            && items(manifest, "providers")?
+                .iter()
+                .any(|provider| text(provider, "contract") == Some("bilimusic.content.browse"));
+        if views.iter().any(standard) || direct {
             expected.insert("standard");
         }
         if has_html {

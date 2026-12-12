@@ -41,6 +41,7 @@ import {currentDisplayVersion} from '../shared/version'
 import {PluginSettings} from '../features/settings/PluginSettings'
 import {ExtensionsSettings} from '../features/settings/ExtensionsSettings'
 import {ExtensionTools} from '../features/plugins/Contributions'
+import {StandardOutlet} from '../features/plugins/StandardView'
 import {EmbeddedExtensionPage} from '../features/plugins/EmbeddedExtensionPage'
 import {PluginPermissionDialog} from '../features/plugins/PluginPermissionDialog'
 import {dismissEmbeddedView, useEmbeddedExtensionView} from '../features/plugins/embeddedView'
@@ -341,17 +342,18 @@ export function LargeScreenApp() {
           )}
           {route.kind === 'player' && <LargePlayer duplicatePreview={Boolean(route.previewFrom)} onSleep={() => setSleep(true)} onBack={() => back()} onQueue={() => setQueueOpen(true)} onFavorite={favoriteCurrent} onMore={showMenu} navigate={navigate} />}
         </main>
-        {embeddedView && (
-          <main className="large-main large-extension-page" aria-label={embeddedView.title}>
+        <main className="large-main large-extension-page" hidden={!embeddedView} aria-label={embeddedView?.title}>
+          {embeddedView && (
             <header className="recommendation-topbar large-recommendation-topbar">
               <button ref={embeddedBack} type="button" className="large-icon" data-focus="extension-page-back" aria-label="返回上一页" onClick={back}>
                 <ArrowLeft />
               </button>
               <h1 className="embedded-extension-heading">{embeddedView.title}</h1>
             </header>
-            <EmbeddedExtensionPage key={embeddedView.view} view={embeddedView} blocked={queueOpen || sleep || Boolean(menu || historyDelete)} />
-          </main>
-        )}
+          )}
+          <StandardOutlet current={embeddedView?.standard ? embeddedView.view : undefined} />
+          {embeddedView && !embeddedView.standard && <EmbeddedExtensionPage key={embeddedView.view} view={embeddedView} blocked={queueOpen || sleep || Boolean(menu || historyDelete)} />}
+        </main>
         {(route.kind !== 'player' || embeddedView) && (
           <footer className="large-dock">
             <button className="large-dock-song" data-focus="dock-song" disabled={!current} onClick={() => navigate({kind: 'player'})}>

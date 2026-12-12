@@ -1,5 +1,5 @@
 import {LocateCurrentButton} from '../../shared/LocateCurrentButton'
-import {useListRows} from '../../shared/useListRows'
+import {WindowedRows} from '../../shared/WindowedRows'
 import {afterListMotion} from '../../shared/navigationListMotion'
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
 import {ListSkeleton} from '../../shared/ListSkeleton'
@@ -50,6 +50,8 @@ const libraryTabs: TabOption<LibraryTab>[] = [
   {id: 'recent', label: '最近播放'},
   {id: 'downloads', label: '下载'}
 ]
+const trackIdentity = (track: Track) => track.id
+
 export function MusicLibraryView({tab, onTabChange, fill, active = true}: {readonly tab: LibraryTab; readonly onTabChange: (tab: LibraryTab) => void; readonly fill?: boolean; readonly active?: boolean}) {
   return (
     <div className="music-library">
@@ -152,7 +154,6 @@ export function LibraryView({
   const displayTracks = organizer.order(visibleTracks, track => track.id)
   const playingIndex = playlist ? displayTracks.findIndex(track => track.id === currentId) : -1
   const locateCurrent = useLocateCurrentRow(grid, Boolean(playlist) && active, playingIndex >= 0 ? currentId : undefined)
-  const rendered = useListRows(displayTracks, sortEntity, {active, through: playingIndex, manualFallback: true, all: organizer.editing})
   const duplicates = usePlaylistDuplicateNotice(editable && active ? playlist!.id : undefined, trackRows ?? [])
   useEffect(() => {
     organizer.cancel()
@@ -331,8 +332,8 @@ export function LibraryView({
           />
         )}
         {Boolean(trackRows?.length) && (
-          <div className="library-grid" ref={grid} {...organizer.listProps}>
-            {rendered.rows.map((source, index) => {
+          <WindowedRows rows={displayTracks} identity={trackIdentity} className="library-grid" container={grid} attributes={organizer.listProps} enabled={!organizer.editing}>
+            {(source, index, measure) => {
               const track = favoriteOverrides[source.id] === undefined ? source : {...source, liked: favoriteOverrides[source.id]}
               const unavailable = offlineUnavailable(track, offline)
               const entry = imported.byTrack.get(track.id)
@@ -342,6 +343,7 @@ export function LibraryView({
               }
               return (
                 <article
+                  {...measure}
                   data-row-id={track.id}
                   className={selection.selecting ? 'library-track selecting' : 'library-track playing-row'}
                   {...organizer.rowProps(track.id)}
@@ -407,17 +409,8 @@ export function LibraryView({
                   </TrackSelectionSlot>
                 </article>
               )
-            })}
-            {rendered.manualMore ? (
-              <div className="library-load-more" ref={rendered.tail}>
-                <button type="button" className="collection-flat-button" onClick={rendered.manualMore}>
-                  加载更多
-                </button>
-              </div>
-            ) : (
-              rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />
-            )}
-          </div>
+            }}
+          </WindowedRows>
         )}
       </div>
       {active && playlist && !organizer.editing && <ListBackToTop key={playlist.id} />}

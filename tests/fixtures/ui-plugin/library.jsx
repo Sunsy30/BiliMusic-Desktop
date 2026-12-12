@@ -1,3 +1,4 @@
+import {Hosted, setup} from './standard-host.jsx'
 import {ResourceIcon} from '../../../src/shared/icons'
 import {useState} from 'react'
 import {Artwork} from '../../../src/shared/Artwork'
@@ -96,6 +97,8 @@ function Marks() {
 }
 function Screen({name}) {
   switch (name) {
+    case 'standard':
+      return <Hosted />
     case 'covers':
       return <Covers />
     case 'icons':
@@ -130,6 +133,7 @@ function Screen({name}) {
 }
 installOverlayBack()
 const name = new URLSearchParams(location.search).get('view')
+if (name === 'standard') setup()
 const root = document.getElementById('root')
 window.fixtureDownloads = client.getQueryData(accountQueryKey('downloads'))
 window.appearance = () => extensionAppearance(document.documentElement)

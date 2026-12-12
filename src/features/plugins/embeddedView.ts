@@ -10,10 +10,11 @@ export type EmbeddedExtensionView = {
   focusOrigin: HTMLElement | null
   pending?: boolean
   revealed?: boolean
+  standard?: () => void
 }
 
-export type AttachEmbeddedView = ((view: {view: string; instance: string; title: string}) => boolean) & {cancel: () => void}
-type EmbeddedViewHandle = Pick<EmbeddedExtensionView, 'instance' | 'view' | 'pending'>
+export type AttachEmbeddedView = ((view: {view: string; instance: string; title: string; standard?: () => void}) => boolean) & {cancel: () => void}
+type EmbeddedViewHandle = Pick<EmbeddedExtensionView, 'instance' | 'view' | 'pending' | 'standard'>
 
 export const useEmbeddedExtensionView = create<{current?: EmbeddedExtensionView}>(() => ({}))
 let navigation = 0
@@ -30,7 +31,7 @@ export function beginEmbeddedView(pending?: {instance: string; title: string; de
   if (pending && (!current || current.pending)) {
     useEmbeddedExtensionView.setState({current: {view: pendingHandle(revision), instance: pending.instance, title: pending.title, decoration: pending.decoration, focusOrigin, pending: true}})
   }
-  const attach = (view: {view: string; instance: string; title: string}) => {
+  const attach = (view: {view: string; instance: string; title: string; standard?: () => void}) => {
     if (revision !== navigation) {
       closeNativeView(view)
       return false
@@ -61,6 +62,7 @@ export function markEmbeddedViewShown(view: string) {
 }
 
 export function closeNativeView(view: EmbeddedViewHandle) {
+  if (view.standard) return view.standard()
   if (!view.pending) void invoke('extension_close_view', {instance: view.instance, view: view.view}).catch(() => undefined)
 }
 
@@ -87,7 +89,7 @@ export function dismissEmbeddedView(focus = true, animate = false) {
     if (focus) restoreFocus(view)
     return
   }
-  const transition = animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  const transition = !view.standard && animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
   if (transition) retiringView = view
   useEmbeddedExtensionView.setState({current: undefined})
   if (transition) {
@@ -111,7 +113,7 @@ export function forgetEmbeddedView(instance: string, id?: string) {
 }
 
 export function layoutEmbeddedView(view: EmbeddedViewHandle, bounds: {x: number; y: number; width: number; height: number} | null, {focus = false, motion, clipRight}: {focus?: boolean; motion?: 'exit'; clipRight?: number} = {}) {
-  if (view.pending) return Promise.resolve()
+  if (view.pending || view.standard) return Promise.resolve()
   return invoke('extension_layout_view', {instance: view.instance, view: view.view, layout: {bounds, focus, motion, clipRight, revision: ++layoutRevision}})
 }
 

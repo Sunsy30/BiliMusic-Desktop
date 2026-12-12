@@ -58,6 +58,7 @@ import {SimpleSearchLanding} from '../features/search/SimpleSearchLanding'
 import {ExploreLanding} from '../features/search/ExploreLanding'
 import {ContributionIcon, ExtensionCommands, ExtensionTools, useHasExploreSlots} from '../features/plugins/Contributions'
 import {PluginPermissionDialog} from '../features/plugins/PluginPermissionDialog'
+import {StandardOutlet} from '../features/plugins/StandardView'
 import {EmbeddedExtensionPage} from '../features/plugins/EmbeddedExtensionPage'
 import {dismissEmbeddedView, useEmbeddedExtensionView} from '../features/plugins/embeddedView'
 import {EXTENSION_NAVIGATION} from '../features/plugins/workspace'
@@ -1177,7 +1178,8 @@ export function App() {
               </form>
             )}
 
-            {embeddedActive && embeddedView && <EmbeddedExtensionPage key={embeddedView.view} view={embeddedView} sidePanel={!isMobile && queuePresent ? queuePanel : undefined} blocked={miniMode || lyricsPresent || (isMobile && queuePresent)} />}
+            <StandardOutlet current={embeddedActive && embeddedView?.standard ? embeddedView.view : undefined} />
+            {embeddedActive && embeddedView && !embeddedView.standard && <EmbeddedExtensionPage key={embeddedView.view} view={embeddedView} sidePanel={!isMobile && queuePresent ? queuePanel : undefined} blocked={miniMode || lyricsPresent || (isMobile && queuePresent)} />}
             <div className="stage-scroll" ref={searchScroll} hidden={!searchActive}>
               <ListActivity.Provider value={searchActive}>
                 {!hasExploreSlots ? !submittedQuery && <SimpleSearchLanding onSearch={runSearch} /> : <ExploreLanding active={exploreLandingActive} history={searchHistory} onClearHistory={clearHistory} clearingHistory={clearingHistory} onSearch={runSearch} />}

@@ -698,6 +698,9 @@ function assertProviders(manifest, entry, contributes) {
 function assertViewRenderers(manifest, views) {
     const renderers = manifest.permissions.find(permission => permission.name === 'views.open')?.scope?.renderers;
     const declared = new Set(views.map(view => view.renderer ?? 'webview'));
+    const direct = manifest.contributes?.providers?.some(provider => provider.contract === 'bilimusic.content.browse');
+    if (direct && Array.isArray(renderers) && renderers.includes('standard'))
+        declared.add('standard');
     if (declared.has('standard') || renderers !== undefined) {
         if (!Array.isArray(renderers) || renderers.length !== declared.size || ![...declared].every(renderer => renderers.includes(renderer)))
             throw new PluginError('invalid_argument', 'View renderer scope must match the declared pages', { field: 'permissions' });

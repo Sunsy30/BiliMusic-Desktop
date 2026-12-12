@@ -121,6 +121,8 @@ const cases = [
   ['standard', [standard]],
   ['mixed', mixed, {permissions: [{name: 'views.open', scope: {renderers: ['standard', 'webview']}}], minWebView: {ios: '616.1'}}],
   ['content', [standard], {permissions: [...permissions, {name: 'extensions.provide', scope: {contracts: ['bilimusic.content.browse']}}]}, {providers: [{id: 'songs', contract: 'bilimusic.content.browse', title: 'Songs', version: 1}]}],
+  ['direct-content', [], {permissions: [...permissions, {name: 'extensions.provide', scope: {contracts: ['bilimusic.content.browse']}}]}, {providers: [{id: 'songs', contract: 'bilimusic.content.browse', title: 'Songs', version: 1}]}],
+  ['direct-missing-provider', [], {}, {}, invalid],
   ['content-no-grant', [standard], {}, {providers: [{id: 'songs', contract: 'bilimusic.content.browse', title: 'Songs', version: 1}]}, invalid],
   ['icon-and-slot', [{...standard, icon: {kind: 'host', id: 'play'}}], {}, {icons, slots: [slot]}],
   ['unknown-field', [{...standard, style: 'position:fixed'}], {}, {}, invalid],

@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict'
+import {join} from 'node:path'
+import {writeFile} from 'node:fs/promises'
+import {build} from 'esbuild'
+import {chromium} from 'playwright'
+const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+async function sample(page, top) {
+  if (top !== undefined)
+    await page.evaluate(value => {
+      document.querySelector('[data-virtual-scroll]').scrollTop = value
+    }, top)
+  await settle(page)
+  return page.evaluate(() => {
+    const root = document.querySelector('[data-virtual-scroll]')
+    const rows = Array.from(root.querySelectorAll('article'))
+    const first = rows.find(row => row.getBoundingClientRect().bottom > 0)
+    const visible = rows.filter(row => row.getBoundingClientRect().bottom > 0 && row.getBoundingClientRect().top < innerHeight)
+    const end = visible.at(-1)?.getBoundingClientRect().bottom
+    return {count: rows.length, top: root.scrollTop, height: root.scrollHeight, id: first?.dataset.id, y: first?.getBoundingClientRect().top, end, focus: document.activeElement.closest('article')?.dataset.id}
+  })
+}
+export async function checkVirtualRows(out) {
+  const bundle = await build({entryPoints: ['tests/fixtures/ui-plugin/windowed.jsx'], bundle: true, jsx: 'automatic', write: false, define: {'process.env.NODE_ENV': '"production"'}})
+  const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
+  try {
+    const page = await browser.newPage({viewport: {width: 393, height: 768}})
+    page.on('pageerror', error => console.error(error.message))
+    await page.setContent('<style>body{margin:0}button{height:100%}</style><main></main>')
+    await page.addScriptTag({content: bundle.outputFiles[0].text})
+    await page.waitForSelector('article')
+    const top = await sample(page, 0)
+    const middle = await sample(page, 1500 * 64)
+    console.log({top, middle})
+    assert.equal(top.count, 20)
+    assert.equal(middle.count, 28)
+    assert.equal(middle.id, 'row-1500')
+    const samples = []
+    for (const pos of [0, 1800, 84000, 189000, 190000, 191000, 192000, 25600, 25664, 25728, 25792, 25856, 25920, 25984, 26048, 26112, 26176, 26240]) {
+      const current = await sample(page, pos)
+      samples.push(current)
+      assert.ok(current.y <= 0 && current.end >= 768, JSON.stringify(current))
+      assert.equal(current.id, 'row-' + Math.floor(current.top / 64))
+    }
+    const before = await sample(page, 1500 * 64 + 13)
+    await page.evaluate(() => window.list.update('row-27', {title: '已更新'}))
+    await settle(page)
+    await page.evaluate(() => window.list.reverse())
+    const after = await sample(page)
+    console.log({before, after})
+    assert.equal(after.id, before.id)
+    assert.ok(Math.abs(after.y - before.y) <= 2)
+    await page.evaluate(() => window.list.update('row-1502', {height: 117}))
+    await settle(page)
+    const resized = await sample(page)
+    console.log({resized})
+    assert.equal(resized.id, before.id)
+    assert.ok(Math.abs(resized.y - before.y) <= 2)
+    await sample(page, 2972 * 64)
+    assert.equal(await page.locator('[data-id="row-27"]').textContent(), '已更新')
+    await page.locator('[data-id="row-27"] button').focus()
+    await page.keyboard.press('Home')
+    await page.waitForFunction(() => document.activeElement.closest('article')?.dataset.id === 'row-2999', undefined, {timeout: 2500})
+    await page.keyboard.press('End')
+    await page.waitForFunction(() => document.activeElement.closest('article')?.dataset.id === 'row-0', undefined, {timeout: 2500})
+    const ranges = await page.evaluate(() => window.list.changes)
+    console.log({ranges: ranges.length})
+    await writeFile(join(out, 'virtual.json'), JSON.stringify({top, middle, before, after, resized, ranges, samples}, null, 2))
+  } finally {
+    await browser.close()
+  }
+}

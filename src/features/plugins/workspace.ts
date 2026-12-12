@@ -14,6 +14,7 @@ import {musicHandlers, queueNextFromWorkspace, type Handler} from './music'
 import {libraryHandlers, playlistInfo, pluginPlaylistTracks} from './library'
 import {extensionAppearance} from './theme'
 import {createTaskScheduler} from './tasks'
+import {openStandard, findStandard, discardStandard} from './standardPages'
 import {beginEmbeddedView, closeNativeView, forgetEmbeddedView, markEmbeddedViewShown, useEmbeddedExtensionView} from './embeddedView'
 
 type Prompt = {token: string; plugin: string; kind: string; title: string; detail: string; options?: Data; finish: (value: unknown) => void}
@@ -37,6 +38,7 @@ type Ports = {
   send: (session: PluginSession, event: string, payload: unknown) => void
   broadcast: (event: string, payload: (session: PluginSession) => unknown) => void
   run: (id: string, kind: string, payload: Data, callerRequest?: string) => Promise<unknown>
+  contentProviders: typeof import('./host').contentProviders
   installed: () => {manifest: PluginManifest; grants: Grant[]}[]
   isInstalled: (id: string) => boolean
 }
@@ -57,6 +59,7 @@ export function appearance() {
 }
 
 export function disposeHostedState(session: PluginSession, ports: Ports) {
+  discardStandard(session)
   const plugin = session.manifest.id
   const removed = providers.get(session)
   providers.delete(session)
@@ -192,6 +195,14 @@ function bytesData(value: unknown) {
   return `data:${mime};base64,${bytes}`
 }
 
+function openContent(session: PluginSession, id: string, initial: unknown, ports: Ports) {
+  const provider = session.manifest.contributes?.providers?.find(item => item.id === id && item.contract === 'bilimusic.content.browse')
+  if (!provider) failure('not_found', '插件未声明该页面')
+  const data = initial == null ? {} : record(initial)
+  if (Object.keys(data).some(key => key !== 'directory' && key !== 'ranked') || (data.ranked !== undefined && typeof data.ranked !== 'boolean')) failure('invalid_argument', '目录参数无效')
+  const directory = data.directory === undefined ? id : string(data.directory)
+  return openStandard(session, {id, title: provider.title, directory, ranked: data.ranked === true}, {manifest: session.manifest}, ports.contentProviders, undefined)
+}
 export function createApplicationHandlers(ports: Ports): Record<string, Handler> {
   const handlers: Record<string, Handler> = {
     'workspace.getAppearance': appearance,
@@ -423,8 +434,12 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
       requireAction(call)
       const id = string(call.args[0], 64)
       const declaration = session.manifest.contributes?.views?.find(view => view.id === id)
-      if (!declaration) failure('not_found', '插件未声明该页面')
-      if (declaration.renderer === 'standard') failure('unsupported', '当前版本未提供标准页面')
+      if (!declaration) return openContent(session, id, call.args[1], ports)
+      if (declaration.renderer === 'standard') {
+        const owner = ports.installed().find(extension => extension.manifest.id === session.manifest.id)
+        if (!owner) failure('stale_context', '插件已停用')
+        return openStandard(session, declaration, owner, ports.contentProviders, call.args[1])
+      }
       const decoration = declaration.icon ? {plugin: session.manifest.id, icon: declaration.icon} : undefined
       const attach = declaration.presentation === 'page' || isMobile || isLargeScreen ? beginEmbeddedView({instance: session.instance, title: declaration.title, decoration}) : undefined
       const instance = session.instance
@@ -446,8 +461,20 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
       if (attach && !attach({instance, view, title: declaration.title})) failure('cancelled', '页面已切换')
       return view
     },
-    'views.close': (session, call) => invoke('extension_close_view', {instance: session.instance, view: call.args[0]}),
-    'views.post': (session, call) => invoke('extension_post_view', {instance: session.instance, view: call.args[0], event: call.args[1], payload: call.args[2]}),
+    'views.close': (session, call) => {
+      const standard = findStandard(session, call.args[0])
+      if (standard) return standard.destroy()
+      return invoke('extension_close_view', {instance: session.instance, view: call.args[0]})
+    },
+    'views.post': (session, call) => {
+      const standard = findStandard(session, call.args[0])
+      if (standard) {
+        if ('directory' in standard.declaration) failure('unsupported', '内容目录不接收状态消息')
+        void standard.runtime.update(call.args[2]).catch(() => standard.status.setState({error: true}))
+        return
+      }
+      return invoke('extension_post_view', {instance: session.instance, view: call.args[0], event: call.args[1], payload: call.args[2]})
+    },
     'views.createArtwork'(session, call) {
       return session.viewHandle(call, 'artwork', bytesData(call.args[0]))
     },

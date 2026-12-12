@@ -715,8 +715,10 @@
       "touch"
     ],
     "controls": [
+      "ActionMenu",
       "Artwork",
       "CollectionDialog",
+      "ListSkeleton",
       "OverlayRoot",
       "ResourceIcon"
     ],
@@ -728,6 +730,9 @@
     ],
     "files": {
       "src/features/plugins/Contributions.tsx": "overlay",
+      "src/features/plugins/ContentList.tsx": "overlay",
+      "src/features/plugins/StandardView.tsx": "component",
+      "src/features/plugins/standard.module.css": "styles",
       "src/features/plugins/EmbeddedExtensionPage.tsx": "component",
       "src/features/plugins/PluginPermissionDialog.tsx": "overlay",
       "src/features/plugins/SafeAreaControls.tsx": "overlay",
@@ -909,6 +914,7 @@
       "src/shared/ListBackToTop.tsx": "overlay",
       "src/shared/ListSearch.tsx": "component",
       "src/shared/ListSkeleton.tsx": "component",
+      "src/shared/WindowedRows.tsx": "component",
       "src/shared/ListSort.tsx": "component",
       "src/shared/LoadMore.tsx": "component",
       "src/shared/LocateCurrentButton.tsx": "component",

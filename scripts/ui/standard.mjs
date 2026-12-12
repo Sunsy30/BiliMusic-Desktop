@@ -1,0 +1,72 @@
+import {join} from 'node:path'
+import assert from 'node:assert/strict'
+export async function standard(page, out, id) {
+  const content = page.locator('[data-virtual-scroll]').first()
+  const first = page.locator('article button[data-row-primary]').first()
+  await first.waitFor()
+  await page.waitForSelector('article img')
+  await page.getByRole('button', {name: '韩语'}).click()
+  await page
+    .locator('[aria-pressed=true]')
+    .getByText('韩语')
+    .or(page.locator('[aria-pressed=true]').filter({hasText: '韩语'}))
+    .first()
+    .waitFor()
+  await page.waitForFunction(() => window.views.stats().calls === 2)
+  await first.click()
+  await page.waitForFunction(() => window.lastSong === 'track-0')
+  await content.evaluate(el => {
+    el.scrollTop = el.scrollHeight
+  })
+  const rank = page.getByText('150', {exact: true})
+  await rank.waitFor()
+  const metrics = await content.evaluate(el => ({overflow: el.scrollWidth - el.clientWidth, mounted: el.querySelectorAll('article').length, scroll: el.scrollTop}))
+  assert.ok(metrics.overflow <= 1 && metrics.mounted <= 40 && metrics.scroll > 1000, JSON.stringify(metrics))
+  const size = await rank.boundingBox()
+  assert.ok(size?.height < 30)
+  await page.screenshot({path: join(out, id + '-tail.png')})
+  await page.evaluate(() => window.views.back())
+  await page.waitForFunction(() => !document.querySelector('[data-virtual-scroll]')?.clientHeight)
+  await page.evaluate(() => window.views.open('a'))
+  await rank.waitFor()
+  assert.equal(await page.evaluate(() => window.views.stats().calls), 2)
+  await content.evaluate(el => {
+    el.scrollTop = 0
+  })
+  await page.getByText('1', {exact: true}).first().waitFor()
+  await page
+    .getByRole('button', {name: /选择视频/})
+    .first()
+    .click()
+  await page.locator('.import-match-result').first().waitFor()
+  await page.locator('.import-match-result .import-match-use').first().click()
+  await page.waitForSelector('.import-match-parts')
+  if (page.viewportSize().width <= 600 || page.viewportSize().height < 440) {
+    const invalid = await page.locator('.import-match-content button').evaluateAll(buttons => buttons.filter(button => button.offsetWidth < 44 || button.offsetHeight < 44).map(button => [button.className, button.offsetWidth, button.offsetHeight]))
+    assert.deepEqual(invalid, [])
+    const footer = await page.locator('.import-match-footer button').last().boundingBox()
+    assert.ok(footer && footer.y + footer.height <= page.viewportSize().height, JSON.stringify(footer))
+  }
+  await page.screenshot({path: join(out, id + '-picker.png')})
+  await page.locator('.import-match-part .import-match-use').last().click()
+  await page.getByLabel('已选择视频').first().waitFor()
+  for (const id of ['b', 'c', 'd']) {
+    await page.evaluate(key => window.views.open(key), id)
+    await page.waitForFunction(() => document.querySelectorAll('[data-virtual-scroll] article').length > 0)
+  }
+  await page.waitForFunction(() => window.views.stats().entries === 3 && window.views.stats().pages === 3)
+  await page.evaluate(() => window.views.open('a'))
+  await page.getByRole('button', {name: '韩语', pressed: true}).waitFor()
+  await page.evaluate(() => window.views.stop())
+  await page.waitForFunction(() => window.views.stats().pages === 0)
+  await page.evaluate(() => window.views.direct())
+  await first.waitFor()
+  assert.equal(await page.evaluate(() => window.views.stats().pages), 0)
+  assert.equal(await page.evaluate(() => window.views.stats().calls), 2)
+  await page.evaluate(() => window.views.stop())
+  await page.waitForFunction(() => window.views.stats().pages === 0)
+  await page.evaluate(() => window.views.open('a'))
+  await first.waitFor()
+  await page.waitForSelector('article img')
+  return metrics
+}

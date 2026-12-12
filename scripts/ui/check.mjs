@@ -5,6 +5,7 @@ import {parseArgs} from 'node:util'
 import {controlErrors, discover, inventoryErrors, read, selectSurfaces, dependencyGraph} from './inventory.mjs'
 import {difference} from './policy.mjs'
 import {inspect} from './inspect.mjs'
+import {checkVirtualRows} from './virtual.mjs'
 import {checkLists} from './library.mjs'
 import {preview} from './browser.mjs'
 
@@ -48,7 +49,10 @@ async function run() {
   if (['history', 'application', 'window', 'lists'].some(key => cases.has(key))) build('build')
   if (cases.has('large') || cases.has('lists')) build('build:large-screen')
   if (cases.has('controls')) build('build:storybook')
-  if (cases.has('lists')) await checkLists(out)
+  if (cases.has('lists')) {
+    await checkLists(out)
+    await checkVirtualRows(out)
+  }
   if (cases.has('history')) {
     // Capture the full cascade and delayed native handoff alongside the isolated story.
     execFileSync(process.execPath, ['scripts/measure-plugin-views.mjs', '--layout'], {stdio: 'inherit', env: {...process.env, UI_RESULTS: out}})
