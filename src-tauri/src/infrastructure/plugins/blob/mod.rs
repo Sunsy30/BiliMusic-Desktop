@@ -55,6 +55,14 @@ pub struct BlobStorage {
 }
 
 impl BlobStorage {
+    /// Share the lease registry with uninstall without opening the database.
+    pub fn at(root: impl Into<PathBuf>) -> Self {
+        Self {
+            root: root.into(),
+            leases: ops::LeaseRegistry::default(),
+        }
+    }
+
     /// Creates the directory layout and the metadata database, then drops
     /// every unfinished upload and its temporary file. An upload only lives in
     /// the process that created it: the SDK has no resume call, so rows and
@@ -66,19 +74,22 @@ impl BlobStorage {
     /// create the directory or open SQLite. Callers treat a failure as "Blob
     /// unavailable" and keep the rest of the app running; no plugin content is
     /// touched.
-    pub fn initialize(root: impl Into<PathBuf>) -> Result<Self, BlobError> {
-        let storage = Self {
-            root: root.into(),
-            leases: ops::LeaseRegistry::default(),
-        };
-        fs::create_dir_all(storage.data_root()).map_err(BlobError::Io)?;
-        fs::create_dir_all(storage.upload_root()).map_err(BlobError::Io)?;
-        let mut connection = storage.open()?;
+    pub fn initialize(&self) -> Result<(), BlobError> {
+        fs::create_dir_all(self.data_root()).map_err(BlobError::Io)?;
+        fs::create_dir_all(self.upload_root()).map_err(BlobError::Io)?;
+        let mut connection = self.open()?;
         schema::migrate(&mut connection).map_err(BlobError::Database)?;
-        storage.clean_uploads(&connection)?;
+        self.clean_uploads(&connection)?;
         drop(connection);
-        storage.sweep()?;
-        Ok(storage)
+        self.sweep()?;
+        Ok(())
+    }
+
+    pub(super) fn purge_if_present(&self, id: &str) -> Result<(), BlobError> {
+        if self.index_path().try_exists().map_err(BlobError::Io)? {
+            self.purge(id)?;
+        }
+        Ok(())
     }
 
     /// Root of the movable chunk tree; `data/<pluginId>/chunks/<sha256>`.
@@ -150,7 +161,9 @@ mod tests {
         }
 
         pub(super) fn storage(&self) -> BlobStorage {
-            BlobStorage::initialize(&self.0).unwrap()
+            let storage = BlobStorage::at(&self.0);
+            storage.initialize().unwrap();
+            storage
         }
 
         pub(super) fn connection(&self) -> Connection {

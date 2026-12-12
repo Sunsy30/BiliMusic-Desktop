@@ -9,7 +9,7 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Mutex};
+use std::sync::Mutex;
 use tauri::{Manager, WebviewWindow};
 
 /// Largest payload accepted by `put`. Mirrors `params::MAX_WRITE_BYTES`; the
@@ -18,34 +18,27 @@ const MAX_PUT_BYTES: usize = 1024 * 1024;
 
 /// Device-scoped Blob root, created on first use so installations without a
 /// Blob-using plugin never open SQLite or create `plugin-blobs/`.
-#[derive(Default)]
 pub struct Blobs {
-    root: Option<PathBuf>,
-    storage: Mutex<Option<BlobStorage>>,
+    storage: BlobStorage,
+    ready: Mutex<bool>,
 }
 
 impl Blobs {
-    pub fn new(root: PathBuf) -> Self {
+    pub fn new(storage: BlobStorage) -> Self {
         Self {
-            root: Some(root),
-            storage: Mutex::new(None),
+            storage,
+            ready: Mutex::new(false),
         }
     }
 
     fn storage(&self) -> Result<BlobStorage, PluginFailure> {
-        let mut storage = self
-            .storage
-            .lock()
-            .map_err(|_| failure(BlobError::Invalid))?;
-        if let Some(current) = storage.as_ref() {
-            return Ok(current.clone());
+        let mut ready = self.ready.lock().map_err(|_| failure(BlobError::Invalid))?;
+        if *ready {
+            return Ok(self.storage.clone());
         }
-        let root = self
-            .root
-            .as_ref()
-            .ok_or_else(|| failure(BlobError::Invalid))?;
-        let opened = BlobStorage::initialize(root).map_err(failure)?;
-        *storage = Some(opened.clone());
+        self.storage.initialize().map_err(failure)?;
+        *ready = true;
+        let opened = self.storage.clone();
         let sweeper = opened.clone();
         tauri::async_runtime::spawn(async move {
             let period = sweep_interval();
