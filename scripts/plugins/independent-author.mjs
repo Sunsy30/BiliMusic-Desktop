@@ -1,4 +1,5 @@
 // Executed from a clean directory containing only published package boundaries.
+import {verifyExamples} from './author-examples.mjs'
 import assert from 'node:assert/strict'
 import {execFileSync} from 'node:child_process'
 import {mkdir, readFile, writeFile} from 'node:fs/promises'
@@ -15,6 +16,7 @@ assert.deepEqual(embeddedRules, PARAMETER_LEVEL_PERMISSIONS)
 const ui = await readFile('node_modules/@bilimusic/plugin-ui/README.md', 'utf8')
 const examples = Object.fromEntries([...ui.matchAll(/```(tsx|js)\n([\s\S]*?)```/g)].map(match => [match[1], match[2]]))
 const cli = join(process.cwd(), 'node_modules/@bilimusic/plugin-tools/dist/cli.mjs')
+const website = await verifyExamples(cli, manifestCases, resources)
 const tested = []
 for (const {id, manifest, error} of manifestCases) {
   for (const check of [validateManifest, validateManifestObject]) {
@@ -60,4 +62,4 @@ for (const {id, manifest, error} of manifestCases) {
   }
   tested.push(id)
 }
-console.log(JSON.stringify({manifestCases: manifestCases.length, tested}))
+console.log(JSON.stringify({manifestCases: manifestCases.length, tested, website}))

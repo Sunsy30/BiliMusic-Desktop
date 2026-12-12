@@ -50,6 +50,9 @@ try {
     if (!runtime.equals(embedded)) throw Error('Embedded SDK differs: ' + file)
   }
   await copyFile(join(root, 'tests/fixtures/ui-plugin/protocols.json'), join(project, 'protocols.json'))
+  await copyFile(join(root, 'website/public/plugins.html'), join(project, 'plugins.html'))
+  await copyFile(join(root, 'docs/plugin-platform/DEVELOPER.md'), join(project, 'DEVELOPER.md'))
+  await copyFile(join(root, 'scripts/plugins/author-examples.mjs'), join(project, 'author-examples.mjs'))
   await copyFile(join(root, 'scripts/plugins/independent-author.mjs'), join(project, 'run.mjs'))
   const child = execFileSync(process.execPath, ['run.mjs'], {cwd: project, encoding: 'utf8', env: {...process.env, NODE_PATH: ''}})
   const report = {packs, project: JSON.parse(child)}

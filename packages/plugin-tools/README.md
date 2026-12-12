@@ -1,5 +1,7 @@
 # BiliMusic Plugin Tools
 
+1.2.0 可分别构建业务入口、标准页和 HTML。标准页的 `uiEntry` 引用输出路径，例如 `code/ui.js`，可从 `code/ui.tsx` 编译。项目安装 `@bilimusic/plugin-ui` 并按框架安装依赖。详见[入口配置](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/DEVELOPER.md#页面与内容入口)。
+
 使用 Node.js 22 或更新版本和 npm。
 
 ```sh

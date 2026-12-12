@@ -19,6 +19,27 @@
 
 共用能力在各端采用相同的接口名、参数、返回值及错误码，文件选择、系统权限、容器、布局和导航的差异由宿主实现。平台专有能力可按平台列入清单，其可用状态由宿主报告。插件含自定义页面并依赖新版引擎时，可以按需填写 `minWebView`。 [页面兼容性](PACKAGE.md#页面兼容性)
 
+## 页面与内容入口
+
+下列入口面向 0.6.0 开发版，使用宿主 API v2、SDK 和 CLI 1.2.0、标准页 UI 包 1.0.0。开发时可用本地构建的 tarball。发布前保留旧版本，市场按客户端版本、平台和 WebView 能力选择兼容包。应用和工具包分别发布。
+
+| 需求 | 清单和入口 | 运行方式 |
+| --- | --- | --- |
+| 展示目录和歌曲 | 在 `contributes.providers` 注册 `{"id":"songs","title":"歌曲","contract":"bilimusic.content.browse","version":1}`，声明 `extensions.provide` 的 `scope.contracts` 包含该契约，并声明 `views.open` 的 `scope.renderers` 为 `["standard"]` | 在命令中调用 `sdk.views.open('songs')`。宿主提供列表，可省去页面文件。 |
+| 标准页 | 在 `contributes.views` 注册下文的 home，声明 `views.open` 的 `scope.renderers` 为 `["standard"]` | 业务入口调用 `sdk.views.open('home', {title: '刷新'})`。标准页用宿主控件，业务入口通过 `sdk.views.handle('home', {refresh: () => ({title: '已刷新'})})` 回传数据。 |
+| 自定义网页 | 视图使用 `entry: "views/home.html"`，页面引入 `@bilimusic/plugin-sdk/view` | 自行处理 DOM，页面从 `view.getContext()` 读取状态。仅用旧网页时可保留原清单。 |
+| 混合入口 | 同时声明上述两种视图，ID 不同，`scope.renderers` 填 `["standard","webview"]` | 标准页的 `fallback` 指向同包的自定义页 ID。用 `minWebView` 描述网页的引擎要求。 |
+
+标准页清单片段与[官网的六个示例](https://bilimusic.cn/plugins#examples)一起由独立工程测试。
+
+```json
+{"id":"home","title":"首页","presentation":"page","renderer":"standard","registration":"home","uiEntry":"code/ui.js","components":["Button"]}
+```
+
+标准页优先选 Preact，工具链中的 `standard-js`、`standard-svelte`（Svelte 5 store）、`standard-vue`（Vue 单文件组件中的响应式脚本）也输出同一套组件与动作。标准页只访问受限元素树。需要完整浏览器 API 时选择自定义页。标准页仅把 `preact` 核心交给宿主加载，Hooks 和 JSX 运行时跟随 UI 入口打包。业务入口单独打包，负责通过 SDK 发起授权调用。
+
+目录中的每次出现都有稳定的 `sourceEntryId`。顺序、过滤条件或成员变化时更新 `listRevision`。整列播放前检查 `player.queue-entries` 和 `player.control`，按实际播放来源声明搜索或解析权限。权限不足时仍可浏览。发现页入口和命令均可使用 `{"kind":"plugin","id":"chart"}`，对应的 `icons/list.json` 可以写成 `{"format":"vector-v1","icons":{"bars":["M4 20V12H7V20Z","M10 20V4H13V20Z","M16 20V8H19V20Z"]}}`。资源解析限定在所属插件及安装版本中。详见[协议与上限](PROTOCOLS.md)和[列表播放](SDK.md)。
+
 ## 选择开发工具
 
 BiliMusic 官方推荐常规和复杂插件优先使用 Vite 适配器 `@bilimusic/vite-bmplugin`，尤其是 TypeScript 项目和带自定义页面的插件。纯声明主题、图标包和轻量脚本可用官方零配置 CLI `bilimusic-plugin`。
@@ -65,8 +86,11 @@ pnpm build
 ```sh
 npm install @bilimusic/plugin-sdk @bilimusic/plugin-tools
 npx bilimusic-plugin init my-plugin --id author.my-plugin --min-app-version 0.5.0
-npx bilimusic-plugin dev my-plugin
+npx bilimusic-plugin validate my-plugin
+npx bilimusic-plugin build my-plugin
 ```
+
+构建成功后，用 `npx bilimusic-plugin dev my-plugin` 启动开发目录。
 
 1. 使用 Node.js 22 或更新版本，在 BiliMusic 源码目录之外运行示例中的 `init` 命令。将 `author.my-plugin` 改为自己的稳定 ID，填写用途、主要入口和支持平台，逐项标记必需与可选权限。只随某个平台生效的权限在清单中标明平台。 [清单格式](PACKAGE.md#包格式) · [权限与平台](PERMISSIONS.md)
 2. 运行 `bilimusic-plugin dev my-plugin`，在已安装依赖的宿主源码根目录复制 CLI 打印的 macOS/Linux 或 PowerShell 启动命令。回环地址、临时公钥和独立应用标识由工具生成。运行中的宿主显示插件使用的权限，可查看该插件自己的日志。保存代码或页面资源后，本地重载产生新实例，便于检查关闭前实例和恢复草稿。

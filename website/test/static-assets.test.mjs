@@ -167,13 +167,13 @@ test('home and market serve the new plugin sections with versioned assets', asyn
     assert.match(market, /data-copy-command/)
     for (const field of ['sort', 'category', 'platform']) assert.ok(market.includes(`id="plugin-${field}" name="${field}"`))
     const commands = market.match(/<code>(npm install [\s\S]*?)<\/code>/)?.[1]?.split('\n')
-    assert.deepEqual(commands, ['npm install @bilimusic/plugin-sdk @bilimusic/plugin-tools', 'npx bilimusic-plugin init my-plugin --id author.my-plugin --min-app-version 0.5.0', 'npx bilimusic-plugin dev my-plugin', 'npx bilimusic-plugin publish my-plugin --release-url &lt;GitHub Release .bmplugin URL&gt;'])
+    assert.deepEqual(commands, ['npm install @bilimusic/plugin-sdk @bilimusic/plugin-tools', 'npx bilimusic-plugin init my-plugin --id author.my-plugin --min-app-version 0.5.0', 'npx bilimusic-plugin validate my-plugin', 'npx bilimusic-plugin build my-plugin'])
 
     for (const [page, asset, content] of [
       [home, 'style.css?v=qq-group-2', /\.plugin-capabilities/],
       [home, 'app.js?v=contributors-2', /copy-command\.js\?v=1/],
       [market, 'style.css?v=contributors-3', /\.command-copy/],
-      [market, 'plugins.css?v=7', /\.plugin-ownership-badge/],
+      [market, 'plugins.css?v=8', /\.plugin-ownership-badge/],
       [market, 'plugins.js?v=10', /plugin-community-note/]
     ]) {
       assert.ok(page.includes(`"/${asset}"`), asset)

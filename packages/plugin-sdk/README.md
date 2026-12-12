@@ -1,5 +1,7 @@
 # BiliMusic Plugin SDK
 
+1.2.0 增加内容目录、标准页和按列表位置播放的契约。通过 `host.getInfo().protocols` 与 `capabilities` 检查能力与授权。列表中的同一首歌可以有多个 `sourceEntryId`，入队后使用 `queueEntryId` 区分。见[入口配置](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/DEVELOPER.md#页面与内容入口)。
+
 用 `npm install @bilimusic/plugin-sdk` 安装。GitHub Releases 的 SDK tarball 可用 `npm install ./bilimusic-plugin-sdk-<版本>.tgz` 安装。
 
 插件入口导出 `activate(sdk, context)`。各端宿主提供同一份 `sdk` 契约和激活条件。使用 `@bilimusic/plugin-sdk` 导入公开类型及 `PluginError`，自定义页面使用 `@bilimusic/plugin-sdk/view` 中的 `view`。可选能力通过 `host.getInfo()` 查询。
