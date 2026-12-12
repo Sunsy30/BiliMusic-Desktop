@@ -48,6 +48,11 @@ export function createViewClient(transport) {
         };
     }
     const client = {
+        savePosition: async (position, options) => {
+            if (!position || !Object.keys(position).length || !Object.entries(position).every(([key, n]) => ['scrollTop', 'index', 'tab'].includes(key) && Number.isInteger(n) && n >= 0 && n <= 100000000))
+                throw new PluginError('invalid_argument', 'Invalid page position');
+            await request('savePosition', [position], options);
+        },
         getContext: (options) => request('context', [], options),
         request: (action, payload = null, options) => {
             if (!eventName(action))
@@ -82,6 +87,7 @@ function current() {
     return client;
 }
 export const view = Object.freeze({
+    savePosition: (position, options) => current().savePosition(position, options),
     getContext: (options) => current().getContext(options),
     request: (action, payload, options) => current().request(action, payload, options),
     resolveArtwork: ((ref, options) => current().resolveArtwork(ref, options)),

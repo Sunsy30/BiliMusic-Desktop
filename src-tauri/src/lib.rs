@@ -347,6 +347,7 @@ pub fn run() {
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_platform::extension_active,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::plugin_platform::extension_page_acceleration,
             interface::plugin_platform::extension_safe_mode,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_platform::extension_set_safe_mode,

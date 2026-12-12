@@ -471,6 +471,11 @@ export function installExtensionHost() {
     if (current.queue !== previous.queue) pluginEvent('player.queueChanged', session => ({revision: playerSnapshot(session).queueRevision}))
     if (Math.floor(current.progressSeconds) !== Math.floor(previous.progressSeconds)) pluginEvent('player.positionChanged', () => ({positionMs: Math.round(current.progressSeconds * 1000), durationMs: Math.round(current.durationSeconds * 1000)}))
   })
+  const purgePages = () => {
+    void invoke('extension_page_acceleration', {purge: true}).catch(() => undefined)
+  }
+  window.addEventListener('memorypressure', purgePages)
+  window.addEventListener('pagehide', purgePages)
   const visibility = () => pluginEvent('workspace.visibilityChanged', () => ({visible: document.visibilityState === 'visible'}))
   document.addEventListener('visibilitychange', visibility)
   const refreshSafeMode = () => {
@@ -497,6 +502,8 @@ export function installExtensionHost() {
     permissionListeners.clear()
     downloadEvents.stop()
     refreshDownloadEvents = () => {}
+    window.removeEventListener('memorypressure', purgePages)
+    window.removeEventListener('pagehide', purgePages)
     document.removeEventListener('visibilitychange', visibility)
     window.removeEventListener('bilimusic-account-changing', account)
     window.removeEventListener('bilimusic-account-changed', accountChanged)

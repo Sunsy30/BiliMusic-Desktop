@@ -457,15 +457,24 @@ fn signed_executable_is_rechecked_on_reopen() {
             .install_executable(ID, Version::new(1, 0, 0), vec![])
             .await
             .unwrap();
+        let first = registry.active_executable(ID).await.unwrap();
+        assert!(first.shares_assets(&registry.active_executable(ID).await.unwrap()));
+        registry.clear_verified_packages();
+        assert!(!first.shares_assets(&registry.active_executable(ID).await.unwrap()));
+        assert!(!registry.page_acceleration(Some(false)).unwrap());
+        let cold = registry.active_executable(ID).await.unwrap();
+        assert!(!cold.shares_assets(&registry.active_executable(ID).await.unwrap()));
+        let another = directory.client_for(Platform::Macos, &signing, vec![host.url.clone()]);
+        assert!(!another.page_acceleration(None).unwrap());
+        assert!(registry.page_acceleration(Some(true)).unwrap());
         assert_eq!(registry.active_executables().await.len(), 1);
-        fs::write(
-            directory
-                .0
-                .join("desktop-packages")
-                .join(format!("{digest}.bmplugin")),
-            b"tampered",
-        )
-        .unwrap();
+        let file = directory
+            .0
+            .join("desktop-packages")
+            .join(format!("{digest}.bmplugin"));
+        let mut bytes = fs::read(&file).unwrap();
+        bytes[0] ^= 1;
+        fs::write(file, bytes).unwrap();
         assert!(registry.active_executables().await.is_empty());
         let reopened = directory.client_for(Platform::Macos, &signing, vec![host.url.clone()]);
         assert!(!serde_json::to_value(reopened.snapshot().await).unwrap()["desktopInstalled"][0]["trusted"].as_bool().unwrap());

@@ -194,6 +194,15 @@ pub struct ExecutablePlugin {
 }
 
 impl ExecutablePlugin {
+    pub(super) fn resource_bytes(&self) -> usize {
+        self.resources.values().map(Vec::len).sum()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn shares_assets(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.resources, &other.resources)
+    }
+
     /// Only declared shapes are exposed to the main UI. Loading the snapshot
     /// neither instantiates the plugin nor requires a network connection.
     pub fn contribution_icons(&self) -> Option<Value> {

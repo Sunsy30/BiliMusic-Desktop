@@ -1,3 +1,4 @@
+import {PageAcceleration} from './PageAcceleration'
 import {Select} from '../../shared/Select'
 import {DialogScrollRegion} from '../../shared/DialogScrollRegion'
 import {useEffect, useRef, useState, type ReactNode} from 'react'
@@ -137,7 +138,12 @@ export function ExtensionsSettings({pluginId, onOpenPlugin}: Readonly<{pluginId?
           <RefreshCw size={17} className={busy === 'initial' || busy === 'refresh' ? 'spin' : undefined} aria-hidden="true" />
         </button>
       </div>
-      {tab === 'installed' && hasExtensionHost && <PluginSafeMode />}
+      {tab === 'installed' && hasExtensionHost && (
+        <>
+          <PageAcceleration />
+          <PluginSafeMode />
+        </>
+      )}
       {tab === 'market' && (
         <div className="plugin-market-tools">
           <div className="plugin-search">

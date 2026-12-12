@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import test from 'node:test'
 import {build, transform} from 'esbuild'
+import {JSDOM} from 'jsdom'
 
 const stubs = {
   '@tauri-apps/api/core': 'export const isTauri = () => false; export const invoke = (command, payload) => globalThis.embeddedViewFixture(command, payload)',
@@ -32,7 +33,7 @@ const {outputFiles} = await build({
     }
   ]
 })
-const {beginEmbeddedView, createApplicationHandlers, dismissEmbeddedView, forgetEmbeddedView, hideEmbeddedView, layoutEmbeddedView, markEmbeddedViewShown, PluginSession, useEmbeddedExtensionView} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
+const {beginEmbeddedView, createApplicationHandlers, dismissEmbeddedView, expireEmbeddedView, forgetEmbeddedView, hideEmbeddedView, layoutEmbeddedView, markEmbeddedViewShown, PluginSession, useEmbeddedExtensionView} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 
 const first = {instance: 'instance-a', view: 'view-a', title: '第一个页面'}
 const second = {instance: 'instance-b', view: 'view-b', title: '第二个页面'}
@@ -177,6 +178,57 @@ test('replacing a page closes only the old surface and back restores the origina
   )
 })
 
+test('every overlay resume rejects old, foreign and hidden confirmations', async t => {
+  const {operations} = fixture(t)
+  beginEmbeddedView()(first)
+  const active = () => useEmbeddedExtensionView.getState().current
+  const bounds = {x: 0, y: 0, width: 390, height: 650}
+  let prior
+  for (let n = 0; n < 50; n++) {
+    await layoutEmbeddedView(first, bounds)
+    const revision = operations.at(-1).payload.layout.revision
+    await layoutEmbeddedView(first, {...bounds, width: 389})
+    markEmbeddedViewShown(first.view, prior)
+    markEmbeddedViewShown(first.view, revision, second.instance)
+    assert.equal(active().revealed, false)
+    markEmbeddedViewShown(first.view, revision, first.instance)
+    assert.equal(active().revealed, true)
+    hideEmbeddedView(first)
+    markEmbeddedViewShown(first.view, revision, first.instance)
+    assert.equal(active().revealed, false)
+    prior = revision
+  }
+  assert.ok(operations.every(({command}) => command === 'extension_layout_view'))
+})
+
+test('timeouts invalidate late handles and retry rechecks the plugin session', async t => {
+  const {operations} = fixture(t)
+  const late = beginEmbeddedView(first)
+  expireEmbeddedView(useEmbeddedExtensionView.getState().current.view)
+  assert.equal(late(first), false)
+  assert.equal(useEmbeddedExtensionView.getState().current.failed, true)
+  assert.equal(operations[0].command, 'extension_close_view')
+  const session = new PluginSession(first.instance, {contributes: {views: [{id: 'home', title: first.title, presentation: 'page', skeleton: 'grid'}]}}, [])
+  let count = 0
+  globalThis.embeddedViewFixture = async (command, payload) => {
+    if (command === 'extension_open_view') return String(++count)
+    operations.push({command, payload})
+  }
+  const open = createApplicationHandlers({})['views.open']
+  await open(session, {args: ['home'], context: {userInitiated: true}, signal: new AbortController().signal})
+  const active = () => useEmbeddedExtensionView.getState().current
+  assert.equal(active().skeleton, 'grid')
+  expireEmbeddedView('1')
+  assert.equal(active().failed, true)
+  assert.equal(operations.at(-1).payload.view, '1')
+  await active().retry()
+  assert.equal(active().view, '2')
+  expireEmbeddedView('2')
+  session.stop()
+  await assert.rejects(active().retry(), {code: 'cancelled'})
+  assert.equal(count, 2)
+})
+
 test('native layout requests advance the revision through resize, hide and re-entry', async t => {
   const {operations} = fixture(t)
   assert.ok(beginEmbeddedView()(first))
@@ -251,6 +303,28 @@ test('the raw native page initialization script needs no syntax lowering for car
   const source = await readFile(new URL('../src-tauri/src/plugin_runtime/page.js', import.meta.url), 'utf8')
   const [legacy, modern] = await Promise.all([transform(source, {target: 'chrome66'}), transform(source, {target: 'esnext'})])
   assert.equal(legacy.code, modern.code)
+})
+
+test('the native theme bridge seeds the first document root and follows theme changes', async t => {
+  const {window} = new JSDOM('', {runScripts: 'outside-only', pretendToBeVisual: true})
+  t.after(() => window.close())
+  window.document.documentElement.remove()
+  window.webkit = {messageHandlers: {ipc: {postMessage() {}}}}
+  window.CSS = {supports: (_, value) => /^#[\da-f]{6}$/i.test(value)}
+  const appearance = (mode, background) => ({mode, reducedMotion: true, variables: {'--background': background}})
+  const script = (await readFile(new URL('../src-tauri/src/plugin_runtime/page.js', import.meta.url), 'utf8'))
+    .replace('__BILIMUSIC_PRIVATE_TOKEN__', '"test"')
+    .replace('__BILIMUSIC_EMBEDDED_VIEW__', 'true')
+    .replace('__BILIMUSIC_VIEW_MOTION_MS__', '160')
+    .replace('__BILIMUSIC_INITIAL_APPEARANCE__', JSON.stringify(appearance('dark', '#24314a')))
+  window.eval(script)
+  const root = window.document.appendChild(window.document.createElement('html'))
+  await Promise.resolve()
+  assert.equal(root.dataset.theme, 'dark')
+  assert.equal(root.style.getPropertyValue('--background'), '#24314a')
+  window.__bilimusicPluginViewReceive({type: 'event', event: 'appearanceChanged', payload: appearance('light', '#f2f5fa')})
+  assert.equal(root.dataset.theme, 'light')
+  assert.equal(root.style.getPropertyValue('--background'), '#f2f5fa')
 })
 
 test('legacy native page animations release their filled transform after entry', async () => {

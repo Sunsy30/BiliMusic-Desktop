@@ -2,7 +2,7 @@ import {childViewport} from '../../shared/viewportRuntime'
 import {useLayoutEffect, useRef, useSyncExternalStore, type RefObject} from 'react'
 import {hasActiveOverlay, subscribeOverlayPresence} from '../../shared/overlayStack'
 import {subscribeMediaQuery} from '../../shared/subscribeMediaQuery'
-import {hideEmbeddedView, layoutEmbeddedView, type EmbeddedExtensionView} from './embeddedView'
+import {dismissEmbeddedView, expireEmbeddedView, hideEmbeddedView, useEmbeddedExtensionView, layoutEmbeddedView, type EmbeddedExtensionView} from './embeddedView'
 import './embedded-view.css'
 
 export function EmbeddedExtensionPage({
@@ -18,7 +18,12 @@ export function EmbeddedExtensionPage({
   const overlayOpen = useSyncExternalStore(subscribeOverlayPresence, () => hasActiveOverlay(sidePanel?.current))
   const hidden = blocked || overlayOpen
   const {instance, view: handle, pending, revealed} = view
-  const loading = Boolean(pending || !revealed)
+  const loading = !view.failed && Boolean(hidden || pending || !revealed)
+  useLayoutEffect(() => {
+    if (!loading || hidden) return
+    const timer = window.setTimeout(() => expireEmbeddedView(handle), 5000)
+    return () => window.clearTimeout(timer)
+  }, [handle, hidden, loading])
   useLayoutEffect(() => () => hideEmbeddedView({instance, view: handle, pending}), [instance, handle, pending])
 
   useLayoutEffect(() => {
@@ -97,8 +102,30 @@ export function EmbeddedExtensionPage({
 
   return (
     <div ref={viewport} className="stage-scroll embedded-extension-view" aria-label={view.title} aria-busy={loading || undefined} aria-hidden={hidden || undefined} tabIndex={hidden ? -1 : 0}>
+      {view.failed && !hidden && (
+        <div className="embedded-extension-error" role="alert">
+          <p>插件页面未能显示</p>
+          {view.retry && (
+            <button
+              type="button"
+              className="ui-btn ui-btn-primary"
+              data-focus="extension-retry"
+              onClick={() =>
+                void view.retry?.().catch(() => {
+                  if (useEmbeddedExtensionView.getState().current?.view === handle) dismissEmbeddedView()
+                })
+              }
+            >
+              重试
+            </button>
+          )}
+          <button type="button" className="ui-btn" data-focus="extension-close" onClick={() => dismissEmbeddedView()}>
+            关闭
+          </button>
+        </div>
+      )}
       {loading && (
-        <div className="embedded-extension-skeleton" aria-hidden="true">
+        <div className="embedded-extension-skeleton" data-variant={view.skeleton} aria-hidden="true">
           <span className="embedded-extension-skeleton-hero" />
           {[68, 54, 62, 47, 59].map(width => (
             <span className="embedded-extension-skeleton-row" key={width}>

@@ -228,6 +228,7 @@ pub(super) struct Owner {
 pub(super) struct Instance {
     pub(super) owner: Arc<Owner>,
     pub(super) runtime: PluginRuntime,
+    pub(super) opened_pages: Mutex<std::collections::HashSet<String>>,
 }
 
 #[derive(Default)]
@@ -462,6 +463,7 @@ impl PluginHost {
         let owner = &instance.owner;
         owner.active.store(false, Ordering::Release);
         self.pages.close_instance(&owner.instance);
+        app.state::<PluginRegistry>().clear_verified_packages();
         self.bridge.cancel(&owner.instance);
         instance.runtime.begin_deactivation(reason.as_str());
         let _ = app.emit_to("main", STOPPED_EVENT, &owner.instance);
@@ -470,6 +472,7 @@ impl PluginHost {
     }
 
     async fn stop_instances(&self, app: &AppHandle, reason: StopReason) {
+        app.state::<PluginRegistry>().clear_verified_packages();
         self.invalidate();
         let stops = self
             .instances
@@ -745,7 +748,11 @@ impl PluginHost {
         });
         match ready {
             Ok(runtime) => {
-                let instance = Arc::new(Instance { owner, runtime });
+                let instance = Arc::new(Instance {
+                    owner,
+                    runtime,
+                    opened_pages: Mutex::default(),
+                });
                 instances.insert(id.clone(), instance.clone());
                 let observed = instance.clone();
                 let app = app.clone();
@@ -832,6 +839,9 @@ impl Owner {
             PageStage::Loaded => Step::PluginPageLoaded,
             PageStage::Painted => Step::PluginPagePainted,
             PageStage::Visible => Step::PluginPageVisible,
+            PageStage::Reopened => Step::PluginPageReopened,
+            PageStage::Presented(_, _, true) => Step::PluginPageRestored,
+            PageStage::Presented(_, _, false) => Step::PluginPagePresented,
         };
         diagnostic_event(app, operation, &self.id, &self.version, step, elapsed, None);
     }
@@ -887,6 +897,33 @@ fn safe_mode_path(app: &AppHandle) -> Result<std::path::PathBuf, PluginFailure> 
         .app_data_dir()
         .map_err(|_| internal())?
         .join("plugin-safe-mode"))
+}
+
+pub(crate) fn purge_page_cache(app: &AppHandle) {
+    if let Some(registry) = app.try_state::<PluginRegistry>() {
+        registry.clear_verified_packages();
+    }
+    if let Some(host) = app.try_state::<PluginHost>() {
+        host.pages.purge_positions();
+    }
+}
+
+#[tauri::command]
+pub fn extension_page_acceleration(
+    window: WebviewWindow,
+    registry: State<'_, PluginRegistry>,
+    enabled: Option<bool>,
+    purge: Option<bool>,
+) -> Result<bool, PluginFailure> {
+    main_window(&window)?;
+
+    let active = registry
+        .page_acceleration(enabled)
+        .map_err(|_| internal())?;
+    if !active || purge == Some(true) {
+        purge_page_cache(window.app_handle());
+    }
+    Ok(active)
 }
 
 #[tauri::command]

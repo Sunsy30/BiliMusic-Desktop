@@ -86,6 +86,14 @@ async function run(browser, trial) {
   })
   await dialog.waitFor({state: 'hidden'})
   await page.waitForFunction(() => window.measurement.events.some(e => e.type === 'restored'))
+  const repeats = !trial && process.argv.includes('--stress') ? 49 : 0
+  for (let i = 0; i < repeats; i++) {
+    await button.click()
+    await dialog.waitFor()
+    await page.waitForFunction(n => window.measurement.events.filter(e => e.type === 'hide').length === n, i + 2)
+    await page.evaluate(() => window.measurement.back())
+    await page.waitForFunction(n => window.measurement.events.filter(e => e.type === 'restored').length === n, i + 2)
+  }
   await button.click({trial: true})
   await page.evaluate(() => {
     window.measurement.mark('host-actionable')
@@ -100,10 +108,36 @@ async function run(browser, trial) {
   return {geometry, control, ...trace, uncovered: trace.frames.filter(frame => !frame.cover && !frame.visible).length}
 }
 
+async function testTimeout(browser, width, theme) {
+  const page = await browser.newPage({viewport: {width, height: 640}})
+  await page.context().setOffline(true)
+  await page.setContent(body.replace('data-theme="dark"', 'data-theme="' + theme + '"').replace('data-layout="mobile"', width > 500 ? 'data-layout="desktop"' : 'data-layout="mobile"'))
+  for (const content of css) await page.addStyleTag({content})
+  await page.evaluate(() => {
+    window.probe = window.slowPaint = true
+  })
+  await page.addScriptTag({content: bundled.outputFiles[0].text, type: 'module'})
+  const toggle = page.getByRole('switch', {name: '插件页面加速'})
+  await toggle.waitFor()
+  await page.waitForSelector('[role=switch][aria-checked=true]')
+  await toggle.press('Space')
+  await page.waitForSelector('[role=switch][aria-checked=false]')
+  await page.screenshot({path: join(out, 'skeleton-' + width + '.png')})
+  const retry = page.getByRole('button', {name: '重试'})
+  await retry.waitFor({timeout: 7500})
+  assert.equal(await page.evaluate(() => window.measurement.events.filter(e => e.type === 'extension_close_view').length), 1)
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+  await page.screenshot({path: join(out, 'timeout-' + width + '.png')})
+  await retry.click()
+  await page.waitForFunction(() => window.measurement.events.some(e => e.type === 'shown'), null, {timeout: 3000})
+  await page.close()
+}
+
 await mkdir(out, {recursive: true})
 const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
 try {
   if (!process.argv.includes('--record')) await verifyGeometry(browser, body, css, out)
+  if (process.argv.includes('--stress')) await Promise.all([testTimeout(browser, 320, 'light'), testTimeout(browser, 560, 'dark')])
   const runs = []
   for (let i = 0; i < 3; i++) runs.push(await run(browser, i))
   const report = {engine: browser.version(), viewport: mobile, resumeDelayMs: scenarios.resumeDelayMs, runs}
@@ -114,11 +148,11 @@ try {
     if (control) assert.ok(control.top >= mobile.top - 1 && control.height <= mobile.height * 0.72 + 1)
     assert.deepEqual(
       events.map(e => e.type),
-      ['open', 'skeleton', 'attach', 'presenting', 'shown', 'click', 'hide', 'search-actionable', 'back', 'restoring', 'restored', 'host-actionable', 'extension_close_view', 'hide']
+      ['open', 'skeleton', 'attach', 'presenting', 'shown', 'click', 'hide', 'search-actionable', 'back', 'restoring', 'restored', ...Array.from({length: events.filter(e => e.type === 'restored').length - 1}, () => ['hide', 'restoring', 'restored']).flat(), 'host-actionable', 'extension_close_view', 'hide']
     )
     if (!process.argv.includes('--record')) {
       assert.ok(geometry.top >= mobile.top - 1 && geometry.height <= mobile.height * 0.72 + 1)
-      if (!process.argv.includes('--layout')) assert.equal(uncovered, 0)
+      assert.equal(uncovered, 0)
     }
   }
 } finally {

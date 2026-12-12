@@ -2,7 +2,13 @@ import {invoke} from '@tauri-apps/api/core'
 import {create} from 'zustand'
 
 type Decoration = {plugin: string; icon: import('../../../packages/plugin-sdk/sdk.mjs').IconReference}
-export type EmbeddedExtensionView = {
+type Presentation = {
+  skeleton?: 'list' | 'detail' | 'grid'
+  retry?: () => Promise<void>
+}
+export type EmbeddedExtensionView = Presentation & {
+  display?: number
+  failed?: boolean
   decoration?: Decoration
   view: string
   instance: string
@@ -24,12 +30,13 @@ let revealedView: string | undefined
 
 const pendingHandle = (revision: number) => `pending:${revision}`
 
-export function beginEmbeddedView(pending?: {instance: string; title: string; decoration?: Decoration}) {
+export function beginEmbeddedView(pending?: Presentation & {instance: string; title: string; decoration?: Decoration}) {
   const revision = ++navigation
   const current = useEmbeddedExtensionView.getState().current
   const focusOrigin = current?.focusOrigin ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  const presentation = {skeleton: pending?.skeleton, retry: pending?.retry}
   if (pending && (!current || current.pending)) {
-    useEmbeddedExtensionView.setState({current: {view: pendingHandle(revision), instance: pending.instance, title: pending.title, decoration: pending.decoration, focusOrigin, pending: true}})
+    useEmbeddedExtensionView.setState({current: {...presentation, view: pendingHandle(revision), instance: pending.instance, title: pending.title, decoration: pending.decoration, focusOrigin, pending: true}})
   }
   const attach = (view: {view: string; instance: string; title: string; standard?: () => void}) => {
     if (revision !== navigation) {
@@ -43,22 +50,37 @@ export function beginEmbeddedView(pending?: {instance: string; title: string; de
     const previous = useEmbeddedExtensionView.getState().current
     const revealed = view.view === revealedView
     if (revealed) revealedView = undefined
-    useEmbeddedExtensionView.setState({current: {...view, decoration: pending?.decoration, focusOrigin, revealed}})
+    useEmbeddedExtensionView.setState({current: {...presentation, ...view, decoration: pending?.decoration, focusOrigin, revealed}})
     if (previous && !previous.pending) closeNativeView(previous)
     return true
   }
   attach.cancel = () => {
     if (revision !== navigation) return
     const active = useEmbeddedExtensionView.getState().current
-    if (active?.pending && active.view === pendingHandle(revision)) useEmbeddedExtensionView.setState({current: undefined})
+    if (active?.pending && active.view === pendingHandle(revision)) {
+      ++navigation
+      useEmbeddedExtensionView.setState({current: undefined})
+      restoreFocus(active)
+    }
   }
   return attach as AttachEmbeddedView
 }
 
-export function markEmbeddedViewShown(view: string) {
-  revealedView = view
+export function markEmbeddedViewShown(view: string, revision?: number, instance?: string) {
   const current = useEmbeddedExtensionView.getState().current
-  if (current?.view === view && !current.revealed) useEmbeddedExtensionView.setState({current: {...current, revealed: true}})
+  if (revision === undefined && !instance && current?.view !== view) revealedView = view
+  if (!current || current.view !== view || current.pending || current.revealed || (instance && current.instance !== instance)) return
+  // Resizing the same visible surface must not discard its in-flight frame.
+  if (current.display === undefined ? revision !== undefined : !current.display || !revision || revision < current.display || revision > layoutRevision) return
+  useEmbeddedExtensionView.setState({current: {...current, revealed: true}})
+}
+
+export function expireEmbeddedView(handle: string) {
+  const current = useEmbeddedExtensionView.getState().current
+  if (!current || current.view !== handle || current.revealed || current.failed || current.standard) return
+  const view = pendingHandle(++navigation)
+  useEmbeddedExtensionView.setState({current: {...current, view, pending: true, failed: true, display: 0}})
+  closeNativeView(current)
 }
 
 export function closeNativeView(view: EmbeddedViewHandle) {
@@ -114,7 +136,12 @@ export function forgetEmbeddedView(instance: string, id?: string) {
 
 export function layoutEmbeddedView(view: EmbeddedViewHandle, bounds: {x: number; y: number; width: number; height: number} | null, {focus = false, motion, clipRight}: {focus?: boolean; motion?: 'exit'; clipRight?: number} = {}) {
   if (view.pending || view.standard) return Promise.resolve()
-  return invoke('extension_layout_view', {instance: view.instance, view: view.view, layout: {bounds, focus, motion, clipRight, revision: ++layoutRevision}})
+  const revision = ++layoutRevision
+  const current = useEmbeddedExtensionView.getState().current
+  if (current?.view === view.view && current.instance === view.instance && !current.pending && (!bounds || !current.display)) {
+    useEmbeddedExtensionView.setState({current: {...current, display: bounds ? revision : 0, revealed: bounds ? current.revealed : false}})
+  }
+  return invoke('extension_layout_view', {instance: view.instance, view: view.view, layout: {bounds, focus, motion, clipRight, revision}})
 }
 
 export function hideEmbeddedView(view: EmbeddedViewHandle) {

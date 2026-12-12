@@ -174,6 +174,16 @@ impl RenderedPage {
             return Ok(false);
         }
         self.revision = revision;
+        if !self.visible || layout.is_none() || exit.is_some() {
+            *self
+                .session
+                .presentation
+                .lock()
+                .map_err(|_| layout_error())? = layout
+                .as_ref()
+                .filter(|_| exit.is_none())
+                .map(|_| (revision, std::time::Instant::now(), !self.first_reveal));
+        }
         if let Some(animate) = exit {
             self.session.retire();
             self.exiting = true;
@@ -247,6 +257,14 @@ impl RenderedPage {
             }
             self.visible = true;
             self.session.stage(PageStage::Visible);
+            if self.session.embedded {
+                self.view
+                    .evaluate_script(&format!(
+                        "window.__bilimusicPluginViewMotion('present', '{}', {});",
+                        self.motion_token, self.revision
+                    ))
+                    .map_err(|_| layout_error())?;
+            }
         }
         if std::mem::take(&mut self.focus_on_ready) {
             self.view.focus().map_err(|_| layout_error())?;
@@ -294,6 +312,21 @@ mod ios {
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use wry::WebViewExtIOS;
 
+    pub(super) fn background(appearance: &Value) -> wry::RGBA {
+        // The host palette publishes opaque, six-digit colors for --base.
+        let color = appearance["variables"]["--background"]
+            .as_str()
+            .and_then(|value| value.strip_prefix('#'))
+            .filter(|value| value.len() == 6 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .and_then(|value| u32::from_str_radix(value, 16).ok())
+            .unwrap_or(if appearance["mode"] == "dark" {
+                0x071019
+            } else {
+                0xf2f5fa
+            });
+        ((color >> 16) as u8, (color >> 8) as u8, color as u8, 255)
+    }
+
     pub(super) fn place(
         view: &WebView,
         window: &tauri::Window,
@@ -320,6 +353,8 @@ pub enum PageStage {
     Loaded,
     Painted,
     Visible,
+    Presented(u64, Duration, bool),
+    Reopened,
 }
 
 pub type PageStageCallback = Arc<dyn Fn(PageStage) + Send + Sync>;
@@ -640,6 +675,7 @@ struct PageSession {
     last_id: AtomicU64,
     jobs: Mutex<HashMap<u64, AbortHandle>>,
     staged: Mutex<u8>,
+    presentation: Mutex<Option<(u64, std::time::Instant, bool)>>,
     stages: Option<PageStageCallback>,
 }
 
@@ -666,6 +702,21 @@ impl PageSession {
         }
     }
 
+    fn presented(&self, revision: u64) {
+        let Ok(mut active) = self.presentation.lock() else {
+            return;
+        };
+        let Some((expected, started, restored)) = *active else {
+            return;
+        };
+        if revision != expected || self.retiring.load(Ordering::Acquire) {
+            return;
+        }
+        *active = None;
+        drop(active);
+        self.stage(PageStage::Presented(revision, started.elapsed(), restored));
+    }
+
     fn stage(&self, stage: PageStage) {
         let Some(callback) = &self.stages else {
             return;
@@ -678,6 +729,7 @@ impl PageSession {
             PageStage::Loaded => 0b0010,
             PageStage::Painted => 0b0100,
             PageStage::Visible => 0b1000,
+            PageStage::Presented(..) | PageStage::Reopened => return callback(stage),
         };
         let Ok(mut staged) = self.staged.lock() else {
             return;
@@ -705,6 +757,10 @@ enum Incoming {
     Cancel {
         id: u64,
         token: String,
+    },
+    Presented {
+        token: String,
+        revision: u64,
     },
     Painted {
         token: String,
@@ -796,6 +852,8 @@ fn create_webview(
         },
         entry,
         url,
+        #[cfg(target_os = "ios")]
+        background: ios::background(&appearance),
         initialization,
         token,
         origins,
@@ -854,6 +912,8 @@ struct WryViewRequest<'a> {
     placement: &'a ViewPlacement<'a>,
     entry: &'a str,
     url: url::Url,
+    #[cfg(target_os = "ios")]
+    background: wry::RGBA,
     initialization: String,
     token: String,
     origins: Arc<Origins>,
@@ -868,6 +928,8 @@ fn create_wry_view(request: WryViewRequest<'_>) -> Result<(WebView, WryFrame), P
         placement,
         entry,
         url,
+        #[cfg(target_os = "ios")]
+        background,
         initialization,
         token,
         origins,
@@ -921,6 +983,8 @@ fn create_wry_view(request: WryViewRequest<'_>) -> Result<(WebView, WryFrame), P
             }
         });
 
+    #[cfg(target_os = "ios")]
+    let builder = builder.with_background_color(background);
     let builder = if embedded {
         let app = window.app_handle().clone();
         let name = label.to_owned();
@@ -1301,7 +1365,7 @@ fn resource(
 
 fn valid_view_call(call: &PageRequest) -> bool {
     match (call.method.as_str(), call.args.as_slice()) {
-        ("context", []) => true,
+        ("context", []) | ("savePosition", [Value::Object(_)]) => true,
         ("artwork", [Value::String(reference)]) => (1..=160).contains(&reference.len()),
         ("artworkInfo", [Value::String(reference), Value::String(size)]) => {
             (1..=160).contains(&reference.len()) && matches!(size.as_str(), "thumbnail" | "preview")
@@ -1326,6 +1390,16 @@ fn handle_incoming(
     let Ok(message) = serde_json::from_str::<Incoming>(body) else {
         return;
     };
+    if let Incoming::Presented {
+        token: received,
+        revision,
+    } = &message
+    {
+        if received == token {
+            session.presented(*revision);
+        }
+        return;
+    }
     if let Incoming::Painted { token: received } = &message {
         if received == token {
             session.stage(PageStage::Painted);
@@ -1420,6 +1494,14 @@ fn handle_incoming(
 }
 
 fn deliver(app: &AppHandle, label: &str, message: &Outgoing<'_>) -> Result<(), PluginFailure> {
+    #[cfg(target_os = "ios")]
+    let background = match message {
+        Outgoing::Event {
+            event: "appearanceChanged",
+            payload,
+        } => Some(ios::background(payload)),
+        _ => None,
+    };
     let payload = serde_json::to_string(message).map_err(|_| PluginFailure::protocol())?;
     if payload.len() > FRAME_LIMIT / 2 {
         return Err(PluginFailure::new("limit_exceeded", "插件页面消息过大"));
@@ -1432,6 +1514,10 @@ fn deliver(app: &AppHandle, label: &str, message: &Outgoing<'_>) -> Result<(), P
     app.run_on_main_thread(move || {
         VIEWS.with_borrow(|views| {
             if let Some(page) = views.get(&label) {
+                #[cfg(target_os = "ios")]
+                if let Some(background) = background {
+                    let _ = page.view.set_background_color(background);
+                }
                 let _ = page.view.evaluate_script(&script);
             }
         })
@@ -1618,8 +1704,19 @@ mod tests {
                 PageStage::Visible
             ]
         );
-        session.close();
-        session.stage(PageStage::Loaded);
+        *session.presentation.lock().unwrap() = Some((7, std::time::Instant::now(), true));
+        session.presented(5);
         assert_eq!(seen.lock().unwrap().len(), 4);
+        session.presented(7);
+        session.presented(7);
+        assert!(matches!(
+            seen.lock().unwrap()[4],
+            PageStage::Presented(7, _, true)
+        ));
+        session.close();
+        *session.presentation.lock().unwrap() = Some((8, std::time::Instant::now(), true));
+        session.presented(8);
+        session.stage(PageStage::Loaded);
+        assert_eq!(seen.lock().unwrap().len(), 5);
     }
 }

@@ -1,4 +1,5 @@
 import {createRoot} from 'react-dom/client'
+import {PageAcceleration} from '../../../src/features/settings/PageAcceleration'
 import {SearchHistoryStrip} from '../../../src/features/search/SearchHistoryStrip'
 import {EmbeddedExtensionPage} from '../../../src/features/plugins/EmbeddedExtensionPage'
 import {beginEmbeddedView, dismissEmbeddedView, markEmbeddedViewShown, useEmbeddedExtensionView} from '../../../src/features/plugins/embeddedView'
@@ -21,6 +22,7 @@ function mark(type) {
 // Only the native surface is simulated. React mounts the real portal, layout
 // observer and store. Stale layout confirmations cannot reveal a newer view.
 async function invoke(command, args) {
+  if (command === 'extension_page_acceleration') return args?.enabled ?? true
   if (command !== 'extension_layout_view') {
     mark(command)
     return
@@ -31,13 +33,13 @@ async function invoke(command, args) {
     mark('hide')
     return
   }
-  if (visible) return
+  if (visible || window.slowPaint) return
   const resume = events.some(event => event.type === 'shown')
   mark(resume ? 'restoring' : 'presenting')
   if (resume) await new Promise(resolve => setTimeout(resolve, resumeDelayMs))
   if (id !== generation) return
   visible = true
-  markEmbeddedViewShown(view.view)
+  markEmbeddedViewShown(view.view, args.layout.revision, view.instance)
   mark(resume ? 'restored' : 'shown')
 }
 
@@ -54,7 +56,7 @@ function Fixture() {
   const current = useEmbeddedExtensionView(state => state.current)
   return (
     <>
-      <SearchHistoryStrip history={history} onSearch={() => mark('search')} onClear={async () => mark('clear')} clearing={false} />
+      {window.probe ? <section className="extension-settings"><PageAcceleration /></section> : <SearchHistoryStrip history={history} onSearch={() => mark('search')} onClear={async () => mark('clear')} clearing={false} />}
       {current && <EmbeddedExtensionPage view={current} blocked={false} />}
     </>
   )
@@ -76,7 +78,11 @@ window.measurement = {
 }
 installOverlayBack()
 mark('open')
-const attach = beginEmbeddedView(view)
+const attach = beginEmbeddedView(window.probe ? {...view, skeleton: 'grid', retry: async () => {
+  window.slowPaint = false
+  view.view = 'retry'
+  beginEmbeddedView(view)(view)
+}} : view)
 createRoot(document.getElementById('root')).render(
   <ViewportProvider>
     <Fixture />

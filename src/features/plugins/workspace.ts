@@ -441,25 +441,34 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
         return openStandard(session, declaration, owner, ports.contentProviders, call.args[1])
       }
       const decoration = declaration.icon ? {plugin: session.manifest.id, icon: declaration.icon} : undefined
-      const attach = declaration.presentation === 'page' || isMobile || isLargeScreen ? beginEmbeddedView({instance: session.instance, title: declaration.title, decoration}) : undefined
+      const embedded = declaration.presentation === 'page' || isMobile || isLargeScreen
       const instance = session.instance
-      let view: string
-      try {
-        view = await invoke<string>('extension_open_view', {instance, id, initialState: call.args[1], appearance: appearance()})
-      } catch (error) {
-        attach?.cancel()
-        throw error
-      }
-      try {
+      const initialState = call.args[1]
+      const open = async (retrying: boolean): Promise<string> => {
         session.check()
-        checkCall(call)
-      } catch (error) {
-        attach?.cancel()
-        closeNativeView({instance, view})
-        throw error
+        const retry = async () => {
+          await open(true)
+        }
+        const attach = embedded ? beginEmbeddedView({instance, title: declaration.title, decoration, skeleton: declaration.skeleton, retry}) : undefined
+        let view: string
+        try {
+          view = await invoke<string>('extension_open_view', {instance, id, initialState, appearance: appearance()})
+        } catch (error) {
+          attach?.cancel()
+          throw error
+        }
+        try {
+          session.check()
+          if (!retrying) checkCall(call)
+        } catch (error) {
+          attach?.cancel()
+          closeNativeView({instance, view})
+          throw error
+        }
+        if (attach && !attach({instance, view, title: declaration.title})) failure('cancelled', '页面已切换')
+        return view
       }
-      if (attach && !attach({instance, view, title: declaration.title})) failure('cancelled', '页面已切换')
-      return view
+      return open(false)
     },
     'views.close': (session, call) => {
       const standard = findStandard(session, call.args[0])
@@ -498,8 +507,9 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
     '$viewOpened'(session, call) {
       ports.send(session, 'views.opened', call.args[0])
     },
-    '$viewShown'(_session, call) {
-      markEmbeddedViewShown(string(record(call.args[0]).instance))
+    '$viewShown'(session, call) {
+      const event = record(call.args[0])
+      markEmbeddedViewShown(string(event.instance), integer(event.revision, 1), session.instance)
     },
     '$viewBack'(session, call) {
       const view = useEmbeddedExtensionView.getState().current

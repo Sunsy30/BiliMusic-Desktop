@@ -321,6 +321,9 @@ class PlayerPlugin: Plugin {
         player.automaticallyWaitsToMinimizeStalling = true
         observePlayer()
         let center = NotificationCenter.default
+        notifications.append(center.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.webview?.evaluateJavaScript("window.dispatchEvent(new Event('memorypressure'))")
+        })
         for event in [UIResponder.keyboardWillChangeFrameNotification, UIResponder.keyboardDidChangeFrameNotification] {
             notifications.append(center.addObserver(forName: event, object: nil, queue: .main) { [weak self] note in
                 guard let view = self?.webview, let window = view.window,

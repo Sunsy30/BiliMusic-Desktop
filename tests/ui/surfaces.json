@@ -823,6 +823,7 @@
       "src/features/settings/DiagnosticTimeline.tsx": "component",
       "src/features/settings/DiagnosticsSettings.tsx": "overlay",
       "src/features/settings/ExtensionsSettings.tsx": "component",
+      "src/features/settings/PageAcceleration.tsx": "component",
       "src/features/settings/FeedbackDiagnosticAttachment.tsx": "component",
       "src/features/settings/FeedbackFollowUpComposer.tsx": "component",
       "src/features/settings/FeedbackHistory.tsx": "component",

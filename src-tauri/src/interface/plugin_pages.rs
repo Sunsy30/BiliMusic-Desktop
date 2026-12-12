@@ -28,7 +28,42 @@ const APPEARANCE_EVENT: &str = "appearanceChanged";
 pub(super) struct PluginPages {
     scopes: Mutex<HashMap<String, Arc<PageScope>>>,
     artwork: Arc<ArtworkBroker>,
+    resume: Arc<Mutex<Option<Resume>>>,
     transfers: Mutex<HashMap<(String, String), watch::Sender<bool>>>,
+}
+
+const RESUME_TTL: Duration = Duration::from_secs(60);
+
+struct Resume {
+    instance: String,
+    id: String,
+    input: ring::digest::Digest,
+    state: Value,
+    saved: Instant,
+}
+
+fn input_digest(input: &Value) -> ring::digest::Digest {
+    ring::digest::digest(&ring::digest::SHA256, input.to_string().as_bytes())
+}
+
+impl Resume {
+    fn matches(&self, instance: &str, id: &str, input: &Value) -> bool {
+        self.instance == instance
+            && self.id == id
+            && self.input.as_ref() == input_digest(input).as_ref()
+            && self.saved.elapsed() < RESUME_TTL
+    }
+}
+
+// A checkpoint is only a list position, never page contents, handles or a bitmap.
+fn valid_position(state: &Value) -> bool {
+    state.as_object().is_some_and(|fields| {
+        !fields.is_empty()
+            && fields.iter().all(|(key, value)| {
+                matches!(key.as_str(), "scrollTop" | "index" | "tab")
+                    && value.as_u64().is_some_and(|n| n <= 100_000_000)
+            })
+    })
 }
 
 struct PageScope {
@@ -100,7 +135,64 @@ impl PluginPages {
         Some(scope)
     }
 
+    pub(super) fn purge_positions(&self) {
+        if let Ok(mut resume) = self.resume.lock() {
+            *resume = None;
+        }
+        if let Ok(scopes) = self.active_scopes() {
+            for scope in scopes {
+                if let Ok(mut context) = scope.context.lock()
+                    && let Some(fields) = context.as_object_mut()
+                {
+                    fields.remove("position");
+                }
+            }
+        }
+    }
+
+    fn remember(&self, scope: &PageScope, registry: &PluginRegistry) {
+        let Ok(mut slot) = self.resume.lock() else {
+            return;
+        };
+        if !scope.instance.owner.active.load(Ordering::Acquire)
+            || !matches!(registry.page_acceleration(None), Ok(true))
+        {
+            return;
+        }
+        let Ok(context) = scope.context.lock() else {
+            return;
+        };
+        let Some(state) = context.get("position") else {
+            return;
+        };
+        let saved = Instant::now();
+        *slot = Some(Resume {
+            instance: scope.instance.owner.instance.clone(),
+            id: scope.id.clone(),
+            input: input_digest(&context["initialState"]),
+            state: state.clone(),
+            saved,
+        });
+        let weak = Arc::downgrade(&self.resume);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(RESUME_TTL).await;
+            if let Some(slot) = weak.upgrade()
+                && let Ok(mut guard) = slot.lock()
+                && guard
+                    .as_ref()
+                    .is_some_and(|s| s.saved == saved && s.saved.elapsed() >= RESUME_TTL)
+            {
+                *guard = None;
+            }
+        });
+    }
+
     pub(super) fn close_instance(&self, instance: &str) {
+        if let Ok(mut guard) = self.resume.lock()
+            && guard.as_ref().is_some_and(|s| s.instance == instance)
+        {
+            *guard = None;
+        }
         let closing = if let Ok(mut scopes) = self.scopes.lock() {
             scopes
                 .extract_if(|_, scope| scope.instance.owner.instance == instance)
@@ -193,6 +285,19 @@ fn named(value: &str) -> bool {
 }
 
 async fn notify_view(app: AppHandle, scope: Arc<PageScope>, method: &'static str) {
+    notify_layout(app, scope, method, None).await;
+}
+
+async fn notify_layout(
+    app: AppHandle,
+    scope: Arc<PageScope>,
+    method: &'static str,
+    revision: Option<u64>,
+) {
+    let mut payload = json!({"id": scope.id, "instance": scope.handle});
+    if let Some(revision) = revision {
+        payload["revision"] = revision.into();
+    }
     let host = app.state::<PluginHost>();
     let (_cancel, cancelled) = watch::channel(false);
     let _ = host
@@ -202,7 +307,7 @@ async fn notify_view(app: AppHandle, scope: Arc<PageScope>, method: &'static str
             &scope.instance.owner,
             PluginCall {
                 method: method.into(),
-                args: vec![json!({"id": scope.id, "instance": scope.handle})],
+                args: vec![payload],
                 invocation: "view".into(),
                 context: Value::Null,
                 programmatic: false,
@@ -283,6 +388,19 @@ async fn on_page(app: AppHandle, scope: Arc<PageScope>, call: PageRequest) -> Re
             Ok(Value::Null)
         }
         ("context", []) => Ok(scope.context.lock().map_err(|_| internal())?.clone()),
+        ("savePosition", [state]) if valid_position(state) => {
+            let mut context = scope.context.lock().map_err(|_| internal())?;
+            if *scope.closed.borrow() {
+                return Err(stale());
+            }
+            if matches!(
+                app.state::<PluginRegistry>().page_acceleration(None),
+                Ok(true)
+            ) {
+                context["position"] = state.clone();
+            }
+            Ok(Value::Null)
+        }
         ("request", [Value::String(action), payload]) if named(action) => {
             check_size(payload)?;
             let result = scope
@@ -587,8 +705,19 @@ pub async fn extension_open_view(
         .to_owned();
 
     let appearance = appearance.unwrap_or(Value::Null);
-    let context = json!({"id": id, "instance": handle, "initialState": initial_state, "appearance": appearance, "presentation": presentation});
+    let mut context = json!({"id": id, "instance": handle, "initialState": initial_state, "appearance": appearance, "presentation": presentation});
     check_size(&context)?;
+    if let Ok(mut guard) = host.pages.resume.lock()
+        && let Some(saved) = guard.as_ref()
+        && saved.matches(&instance.owner.instance, &id, &context["initialState"])
+        && matches!(
+            app.state::<PluginRegistry>().page_acceleration(None),
+            Ok(true)
+        )
+    {
+        context["position"] = saved.state.clone();
+        *guard = None;
+    }
     if let Ok(dir) = app.path().app_cache_dir() {
         host.pages.artwork.configure(dir);
     }
@@ -638,6 +767,20 @@ pub async fn extension_open_view(
             let Some(scope) = weak.upgrade() else {
                 return;
             };
+            // Repeated presentations never enter the one-shot marks map.
+            if let PageStage::Presented(revision, elapsed, _) = stage {
+                scope
+                    .instance
+                    .owner
+                    .report_page_stage(&app, &scope.handle, stage, elapsed);
+                tauri::async_runtime::spawn(notify_layout(
+                    app.clone(),
+                    scope,
+                    "$viewShown",
+                    Some(revision),
+                ));
+                return;
+            }
             let Some(elapsed) = scope.timing.mark(stage) else {
                 return;
             };
@@ -645,8 +788,19 @@ pub async fn extension_open_view(
                 .instance
                 .owner
                 .report_page_stage(&app, &scope.handle, stage, elapsed);
-            if stage == PageStage::Visible {
-                tauri::async_runtime::spawn(notify_view(app.clone(), scope, "$viewShown"));
+            if stage == PageStage::Created
+                && scope
+                    .instance
+                    .opened_pages
+                    .lock()
+                    .is_ok_and(|mut seen| !seen.insert(scope.id.clone()))
+            {
+                scope.instance.owner.report_page_stage(
+                    &app,
+                    &scope.handle,
+                    PageStage::Reopened,
+                    elapsed,
+                );
             }
         })
     };
@@ -741,6 +895,8 @@ pub async fn extension_close_view(
     main_window(&window)?;
     host.pages.get(&instance, &view)?;
     if let Some(closed) = host.pages.remove(&view) {
+        host.pages
+            .remember(&closed, &window.state::<PluginRegistry>());
         // The owner may be waiting for this command's return inside its worker.
         let app = window.app_handle().clone();
         tauri::async_runtime::spawn(notify_view(app, closed, "$viewClosed"));
@@ -807,6 +963,31 @@ pub async fn extension_view_appearance(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn positions_are_bounded_and_isolated() {
+        assert!(valid_position(&json!({"index": 57, "scrollTop": 10})));
+        for invalid in [
+            json!({"text":"sample"}),
+            json!({"index": -1}),
+            json!({"tab":0,"html":true}),
+        ] {
+            assert!(!valid_position(&invalid));
+        }
+        let mut saved = Resume {
+            instance: "a".into(),
+            id: "browse".into(),
+            input: input_digest(&json!(3)),
+            state: json!({"tab":1}),
+            saved: Instant::now(),
+        };
+        assert!(saved.matches("a", "browse", &json!(3)));
+        assert!(!saved.matches("b", "browse", &json!(3)));
+        assert!(!saved.matches("a", "browse", &json!(4)));
+        assert!(!saved.matches("a", "other", &json!(3)));
+        saved.saved -= RESUME_TTL;
+        assert!(!saved.matches("a", "browse", &json!(3)));
+    }
 
     #[test]
     fn page_timing_keeps_the_first_mark_per_stage() {

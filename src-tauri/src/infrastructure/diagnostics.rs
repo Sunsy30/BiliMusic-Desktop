@@ -65,6 +65,9 @@ pub enum Step {
     PluginPageLoaded,
     PluginPagePainted,
     PluginPageVisible,
+    PluginPageReopened,
+    PluginPagePresented,
+    PluginPageRestored,
     PluginDeactivate,
     PluginExit,
 }
@@ -248,6 +251,9 @@ impl Input {
                 | Step::PluginPageLoaded
                 | Step::PluginPagePainted
                 | Step::PluginPageVisible
+                | Step::PluginPageReopened
+                | Step::PluginPagePresented
+                | Step::PluginPageRestored
                 | Step::PluginDeactivate
                 | Step::PluginExit
         );
@@ -1062,6 +1068,9 @@ mod tests {
             Step::PluginPageLoaded,
             Step::PluginPagePainted,
             Step::PluginPageVisible,
+            Step::PluginPageReopened,
+            Step::PluginPagePresented,
+            Step::PluginPageRestored,
         ] {
             let mut input = Input::new(&operation(), Area::Plugin, step, Outcome::Succeeded);
             input.plugin_id = Some("author.tool".into());

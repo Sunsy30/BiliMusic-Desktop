@@ -416,3 +416,14 @@ test('artwork prefers visible rows and replaces the same identity only when deco
     globalThis.IntersectionObserver=original
   }
 })
+
+test('only numeric view positions cross the checkpoint bridge', async () => {
+  const calls = []
+  const view = createViewClient({request: (method, args) => {
+    calls.push([method, args])
+    return null
+  }, subscribe: () => {}})
+  for (const state of [{}, {title:'private'}, {tab:-1}, {index:0.5}, {scrollTop:100000001}]) await rejects(view.savePosition(state), {code:'invalid_argument'})
+  await view.savePosition({tab:0, index:36, scrollTop:510})
+  deepStrictEqual(calls, [['savePosition',[{tab:0,index:36,scrollTop:510}]]])
+})

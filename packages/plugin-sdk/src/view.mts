@@ -2,7 +2,8 @@ import {PluginError} from './contract.mjs'
 import {decodeSdkValue, encodeSdkValue, sdkError} from './sdk.mjs'
 import type {Appearance, ArtworkRef, CallOptions, Cleanup, Json, SdkValue} from './sdk.mjs'
 
-export type ViewContext<T = Json> = {initialState: T; appearance: Appearance; presentation?: 'page' | 'panel' | 'dialog'}
+export type ViewPosition = {scrollTop?: number; index?: number; tab?: number}
+export type ViewContext<T = Json> = {position?: ViewPosition; initialState: T; appearance: Appearance; presentation?: 'page' | 'panel' | 'dialog'}
 export type ArtworkSize = 'thumbnail' | 'preview'
 export interface ArtworkResolution {
   url: string
@@ -11,6 +12,7 @@ export interface ArtworkResolution {
   cost?: number
 }
 export interface ViewClient {
+  savePosition(position: ViewPosition, options?: CallOptions): Promise<void>
   getContext<T = Json>(options?: CallOptions): Promise<ViewContext<T>>
   request<T extends SdkValue = SdkValue>(action: string, payload?: SdkValue, options?: CallOptions): Promise<T>
   resolveArtwork(ref: ArtworkRef, options?: CallOptions): Promise<string | null>
@@ -19,7 +21,7 @@ export interface ViewClient {
   on<T extends SdkValue = SdkValue>(event: string, handler: (payload: T) => void | Promise<void>): Cleanup
 }
 export interface ViewTransport {
-  request(method: 'context' | 'request' | 'artwork' | 'artworkInfo' | 'artworkRelease', args: Json[], options?: CallOptions): Promise<Json> | Json
+  request(method: 'context' | 'request' | 'artwork' | 'artworkInfo' | 'artworkRelease' | 'savePosition', args: Json[], options?: CallOptions): Promise<Json> | Json
   subscribe(listener: (message: {event: string; payload: Json}) => void): Cleanup | void
 }
 
@@ -30,7 +32,7 @@ export function createViewClient(transport: ViewTransport): ViewClient {
   const listeners = new Map<string, Set<(value: unknown) => unknown>>()
   let release: Cleanup | undefined
 
-  async function request<T>(method: 'context' | 'request' | 'artwork' | 'artworkInfo' | 'artworkRelease', args: unknown[], options?: CallOptions): Promise<T> {
+  async function request<T>(method: 'context' | 'request' | 'artwork' | 'artworkInfo' | 'artworkRelease' | 'savePosition', args: unknown[], options?: CallOptions): Promise<T> {
     if (options?.signal?.aborted) throw new PluginError('cancelled', 'Plugin view request was cancelled')
     try {
       return decodeSdkValue(await transport.request(method, encodeSdkValue(args) as Json[], options)) as T
@@ -68,6 +70,10 @@ export function createViewClient(transport: ViewTransport): ViewClient {
   }
 
   const client: ViewClient = {
+    savePosition: async (position, options) => {
+      if (!position || !Object.keys(position).length || !Object.entries(position).every(([key, n]) => ['scrollTop', 'index', 'tab'].includes(key) && Number.isInteger(n) && n >= 0 && n <= 100000000)) throw new PluginError('invalid_argument', 'Invalid page position')
+      await request('savePosition', [position], options)
+    },
     getContext: <T = Json,>(options?: CallOptions) => request<ViewContext<T>>('context', [], options),
     request: <T extends SdkValue = SdkValue>(action: string, payload: SdkValue = null, options?: CallOptions) => {
       if (!eventName(action)) return Promise.reject(new PluginError('invalid_argument', 'Invalid plugin view action'))
@@ -99,6 +105,7 @@ function current(): ViewClient {
 }
 
 export const view: ViewClient = Object.freeze({
+  savePosition: (position: ViewPosition, options?: CallOptions) => current().savePosition(position, options),
   getContext: <T = Json,>(options?: CallOptions) => current().getContext<T>(options),
   request: <T extends SdkValue = SdkValue>(action: string, payload?: SdkValue, options?: CallOptions) => current().request<T>(action, payload, options),
   resolveArtwork: ((ref: ArtworkRef, options?: CallOptions & {metadata?: boolean; size?: ArtworkSize}) => current().resolveArtwork(ref, options)) as ViewClient['resolveArtwork'],
