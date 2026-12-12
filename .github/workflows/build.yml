@@ -19,6 +19,8 @@ jobs:
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
       - uses: actions/setup-node@v5
         with:
           node-version: 22
@@ -42,6 +44,26 @@ jobs:
       - run: npm run build:large-screen
       - run: node scripts/verify-frontend-build.mjs dist standard safari13
       - run: node scripts/verify-frontend-build.mjs dist-large-screen large-screen chrome66
+      - run: npx playwright install chromium --only-shell
+      - run: npm run build:storybook
+        env:
+          STORYBOOK_DISABLE_TELEMETRY: '1'
+      - name: Check UI inventory, styles and rendered surfaces
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ "$BASE" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            npm run check:ui -- --built --base "$BASE"
+          else
+            npm run check:ui -- --built --all
+          fi
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: ui-check
+          path: artifacts/ui-plugin/check/
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@v6
         with:
           name: frontend-build-targets

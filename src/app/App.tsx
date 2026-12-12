@@ -1459,7 +1459,7 @@ export function App() {
                 <strong>{current?.title || '尚未播放'}</strong>
                 <small>{current ? trackSubtitle(current) : '选择一首歌开始'}</small>
               </div>
-              <button className={current?.liked ? 'icon-action liked' : 'icon-action'} onClick={() => void toggleCurrentFavorite()} disabled={!current}>
+              <button className={current?.liked ? 'icon-action liked' : 'icon-action'} aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'} aria-pressed={Boolean(current?.liked)} onClick={() => void toggleCurrentFavorite()} disabled={!current}>
                 <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
               </button>
             </div>

@@ -274,6 +274,15 @@ npm run ohos:build    # 共用前端构建 + ARM64 HAP
 
 ## UI 控件与主题规范
 
+### 界面检查
+
+首次执行 `npx playwright install chromium --only-shell`，也可设置 `CHROMIUM_PATH`。`npm run storybook` 预览独立控件。`npm run check:ui -- --all` 构建普通版、大屏版和 Storybook，在 Chromium 中检查实际产物。`npm run check:ui -- --surface search` 局部复查。`--built` 仅适用于同一工作区刚完成的构建。CI 通过 `--base <完整提交哈希>` 追踪依赖，修改公共层或无法确定影响范围时跑全量。
+
+1. 新增页面、窗口、弹层、主题注入、插件模板和原生容器时，在 [入口清单](../tests/ui/surfaces.json) 登记文件职责、输入方式、主题和用例。文件、路由和声明的静态检查每次覆盖全部入口。
+2. 新控件补充 [Storybook](../tests/ui/) 的各状态和 [浏览器操作](../scripts/ui/browser.mjs)。`inventory` 仅登记入口，原生设备行为另行验证。共享故事与完整应用的样式分别运行。
+3. 业务样式限定在所属组件。复用语义色和公共控件。检查 [历史声明](../tests/ui/legacy.json) 时逐项核对文件、规则、选择器、属性、值和用途。删除旧声明时一并删除对应行。新增例外需要写明用途，例如二维码静区或系统窗口测量。检查会拒绝变值、重复及失效记录。
+4. `artifacts/ui-plugin/check/coverage.json` 记录运行范围和布局，截图供人工复核，失败的浏览器操作保留布局及 trace。用 `npx playwright show-trace <文件.zip>` 排查。更改输出目录可设置 `UI_RESULTS`。
+
 - 普通、主、次级、幽灵和危险操作复用 `.ui-btn` 系列或现有同类组件。保留全局低优先级按钮重置。
 - 背景、边框与文字使用 `--base`、`--panel`、`--panel-raised`、`--line`、`--ink` 等语义变量。必须为白色的二维码静区和开关圆钮用 `theme-white` 注释标明。
 - 默认品牌色强调使用 `--brand-accent`，启用插件主题时它跟随 `--cyan`。插件主题下实心主按钮使用主题指定的 `--extension-accent-foreground`，危险、失败、红心和未读提示保留语义色。
