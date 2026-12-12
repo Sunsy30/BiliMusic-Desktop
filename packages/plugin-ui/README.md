@@ -8,9 +8,7 @@
 import {components, preactView} from '@bilimusic/plugin-ui/preact'
 
 const {Button} = components
-export default preactView<{title:string}>(({state}) =>
-  <Button label={state.title} onPress={() => 'refresh'} />
-)
+export default preactView<{title: string}>(({state}) => <Button label={state.title} onPress={() => 'refresh'} />)
 ```
 
 也可以使用原生 JavaScript。其他框架可以把渲染结果挂载到同一棵受限元素树，更新与关闭分别由 `update` 和 `close` 处理。
@@ -25,4 +23,4 @@ export default defineView((root, state) => {
 })
 ```
 
-清单中的 `renderer` 设为 `standard`，`uiEntry` 指向编译出的 `code/ui.js`，组件列表包含 `Button`。打包时把视图依赖合并为单个 ES 模块。网络、存储和播放请求经由业务入口及其已授权的 SDK 能力处理。
+清单中的 `renderer` 设为 `standard`，`uiEntry` 指向编译出的 `code/ui.js`，组件列表包含 `Button`。打包时标准页只保留对 `preact` 核心模块的引用。宿主在独立上下文提供 Preact 11.3.0，JSX 运行时、Hooks 和其他依赖随视图一起编译。网络、存储和播放请求经由业务入口及其已授权的 SDK 能力处理。

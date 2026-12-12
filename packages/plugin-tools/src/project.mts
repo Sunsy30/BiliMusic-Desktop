@@ -46,6 +46,8 @@ async function projectFiles(directory: string): Promise<string[]> {
 const isolateView: Plugin = {
   name: 'bilimusic-standard-boundary',
   setup(api) {
+    // Only the exact core module is supplied by the standard UI runtime.
+    api.onResolve({filter: /^preact$/}, ({path}) => ({path, external: true}))
     api.onResolve({filter: /^(?:node:|@bilimusic\/plugin-sdk(?:\/|$))/}, ({path}) => ({errors: [{text: 'Standard UI cannot import ' + path + '; send an action to the logic entry'}]}))
   }
 }

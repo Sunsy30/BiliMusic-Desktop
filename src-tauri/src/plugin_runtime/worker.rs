@@ -24,6 +24,8 @@ use std::{
 
 const BOOT: &str = "bilimusic/runtime.mjs";
 const ENTRY: &str = "plugin/entry.mjs";
+const PREACT: &str = "bilimusic/preact.mjs";
+const PREACT_SOURCE: &str = include_str!(concat!(env!("OUT_DIR"), "/preact.mjs"));
 const SDK: &str = "@bilimusic/plugin-sdk/sdk.mjs";
 const CONTRACT: &str = "@bilimusic/plugin-sdk/contract.mjs";
 const WEBVIEW: &str = "@bilimusic/plugin-sdk/webview.mjs";
@@ -44,7 +46,8 @@ impl Resolver for BuiltinModules {
         name: &str,
     ) -> rquickjs::Result<String> {
         match (base, name) {
-            (_, "@bilimusic/plugin-sdk") => Ok(SDK.to_owned()),
+            (BOOT | ENTRY, "@bilimusic/plugin-sdk") => Ok(SDK.to_owned()),
+            (path, "preact") if path.starts_with("code/") => Ok(PREACT.to_owned()),
             (SDK, "./contract.mjs") => Ok(CONTRACT.to_owned()),
             (CONTRACT, "./webview.mjs") => Ok(WEBVIEW.to_owned()),
             _ => Err(Error::new_resolving_message(
@@ -59,6 +62,7 @@ impl Resolver for BuiltinModules {
 impl Loader for BuiltinModules {
     fn load<'js>(&mut self, ctx: &Ctx<'js>, name: &str) -> rquickjs::Result<Module<'js, Declared>> {
         let code = match name {
+            PREACT => PREACT_SOURCE,
             SDK => SDK_SOURCE,
             CONTRACT => CONTRACT_SOURCE,
             WEBVIEW => WEBVIEW_SOURCE,
@@ -532,6 +536,26 @@ mod tests {
         ]if a==&json!(["undefined","undefined"]) && b=="mounted" && c.is_null() && d.code=="stale_context" && e=="undefined"),
             "{frames:?}"
         );
+    }
+
+    #[test]
+    fn standard_and_logic_imports_are_disjoint() {
+        let runtime = Runtime::new().unwrap();
+        Context::full(&runtime).unwrap().with(|ctx| {
+            let mut modules = BuiltinModules;
+            assert!(modules.resolve(&ctx, ENTRY, "preact").is_err());
+            assert!(modules.resolve(&ctx, "code/ui.js", SDK).is_err());
+            assert!(
+                modules
+                    .resolve(&ctx, "code/ui.js", "@bilimusic/plugin-sdk")
+                    .is_err()
+            );
+            assert!(modules.resolve(&ctx, "code/ui.js", "preact/hooks").is_err());
+            assert_eq!(
+                modules.resolve(&ctx, "code/ui.js", "preact").unwrap(),
+                PREACT
+            );
+        });
     }
 
     #[test]

@@ -5,11 +5,12 @@ import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
 import {parseArgs} from 'node:util'
 import {fileURLToPath} from 'node:url'
+import {verifyTemplates} from './verify-templates.mjs'
 import {packIssues} from './check-npm-pack.mjs'
 
-const {values} = parseArgs({options: {help: {type: 'boolean'}, out: {type: 'string'}, offline: {type: 'boolean'}}})
+const {values} = parseArgs({options: {help: {type: 'boolean'}, out: {type: 'string'}, offline: {type: 'boolean'}, toolchain: {type: 'string'}, market: {type: 'string'}, native: {type: 'boolean'}}})
 if (values.help) {
-  console.log('npm run test:plugin-integration [-- --out <artifacts dir> --offline]   Pack SDK, UI and CLI and run an independent author project. No publication.')
+  console.log('npm run test:plugin-integration [-- --out <artifacts dir> --offline --toolchain <packed tools> --market <registry checkout> --native]   Pack SDK, UI and CLI and run an independent author project. No publication.')
   process.exit(0)
 }
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -52,6 +53,7 @@ try {
   await copyFile(join(root, 'scripts/plugins/independent-author.mjs'), join(project, 'run.mjs'))
   const child = execFileSync(process.execPath, ['run.mjs'], {cwd: project, encoding: 'utf8', env: {...process.env, NODE_PATH: ''}})
   const report = {packs, project: JSON.parse(child)}
+  if (values.toolchain || values.market || values.native) report.toolchain = await verifyTemplates(values, packs, out)
   await writeFile(join(out, 'report.json'), JSON.stringify(report, null, 2) + '\n')
   console.log(JSON.stringify(report))
 } finally {
