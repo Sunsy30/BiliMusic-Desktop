@@ -11,7 +11,8 @@
 
 use super::params::{
     CHUNK_BYTES, DEFAULT_NAMESPACE, GC_GRACE_MS, LEASE_IDLE_MS, LIST_DEFAULT, LIST_MAX,
-    MAX_KEY_BYTES, MAX_LEASES, MAX_OBJECTS, MAX_READ_BYTES, MAX_WRITE_BYTES, UPLOAD_TTL_MS,
+    MAX_KEY_BYTES, MAX_LEASES, MAX_OBJECTS, MAX_QUOTA_BYTES, MAX_READ_BYTES, MAX_WRITE_BYTES,
+    UPLOAD_TTL_MS,
 };
 use super::{BlobError, BlobStorage};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
@@ -286,29 +287,28 @@ impl BlobStorage {
         }
 
         let limit = quota_limit(&transaction, plugin_id)?;
-        let used: u64 = transaction
-            .query_row(
-                "SELECT coalesce(sum(size_bytes), 0) FROM blob_object WHERE plugin_id = ?1",
-                [plugin_id],
-                |row| row.get(0),
-            )
-            .map_err(BlobError::Database)?;
+        // A single object never exceeds the quota; the rest may be made room
+        // for by dropping cache objects, least recently used first.
+        if object.size > limit {
+            return Err(BlobError::Full);
+        }
         let previous = current.as_ref().map_or(0, |(size, _)| *size);
+        evict_cache(
+            &transaction,
+            plugin_id,
+            limit,
+            Some(object.key),
+            object.size.saturating_sub(previous),
+            u64::from(current.is_none()),
+            now_ms(),
+        )?;
+        let used = used_bytes(&transaction, plugin_id)?;
         let next_used = used - previous + object.size;
         if next_used > limit {
             return Err(BlobError::Full);
         }
-        if current.is_none() {
-            let count: u64 = transaction
-                .query_row(
-                    "SELECT count(*) FROM blob_object WHERE plugin_id = ?1",
-                    [plugin_id],
-                    |row| row.get(0),
-                )
-                .map_err(BlobError::Database)?;
-            if count >= MAX_OBJECTS {
-                return Err(BlobError::TooLarge);
-            }
+        if current.is_none() && object_count(&transaction, plugin_id)? >= MAX_OBJECTS {
+            return Err(BlobError::TooLarge);
         }
 
         let previous_chunks: Vec<ManifestChunk> = transaction
@@ -628,7 +628,9 @@ impl BlobStorage {
         }
         let end = length.map_or(size, |length| offset.saturating_add(length).min(size));
         let chunks = parse_manifest(&manifest)?;
-        Ok(Some(self.read_range(plugin_id, &chunks, offset, end)?))
+        let bytes = self.read_range(plugin_id, &chunks, offset, end)?;
+        touch_object(&connection, plugin_id, key)?;
+        Ok(Some(bytes))
     }
 
     /// Pins the current manifest generation and returns a lease. `None` means
@@ -650,6 +652,7 @@ impl BlobStorage {
             return Ok(None);
         };
         let chunks = parse_manifest(&manifest)?;
+        touch_object(&connection, plugin_id, key)?;
         let id = self.leases.insert(now_ms(), plugin_id, size, chunks);
         Ok(Some(BlobLease {
             id,
@@ -883,6 +886,36 @@ impl BlobStorage {
             object_count,
             physical_bytes,
         })
+    }
+
+    /// Sets the quota a user granted this plugin and immediately drops cache
+    /// objects until the remaining objects fit. Non-cache objects are never
+    /// evicted: if they alone exceed the new limit, `usage` reports the
+    /// overflow and the next write fails with `storage_full`.
+    pub fn set_quota(&self, plugin_id: &str, limit: u64) -> Result<BlobUsage, BlobError> {
+        if limit > MAX_QUOTA_BYTES {
+            return Err(BlobError::Invalid);
+        }
+        let mut connection = self.open()?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(BlobError::Database)?;
+        let now = now_ms();
+        transaction
+            .execute(
+                "INSERT INTO blob_quota (plugin_id, limit_bytes, used_bytes, object_count, updated_at)
+                 VALUES (?1, ?2, 0, 0, ?3)
+                 ON CONFLICT (plugin_id) DO UPDATE SET
+                   limit_bytes = excluded.limit_bytes,
+                   updated_at = excluded.updated_at",
+                params![plugin_id, limit, now],
+            )
+            .map_err(BlobError::Database)?;
+        evict_cache(&transaction, plugin_id, limit, None, 0, 0, now)?;
+        let used = used_bytes(&transaction, plugin_id)?;
+        sync_quota(&transaction, plugin_id, limit, used, now)?;
+        transaction.commit().map_err(BlobError::Database)?;
+        self.usage(plugin_id)
     }
 
     /// Drops expired uploads and reclaims chunks whose grace window has
@@ -1172,6 +1205,94 @@ fn adjust_refs(
     Ok(())
 }
 
+/// Records that a plugin just read an object. Cache eviction orders by this
+/// value, so an object read recently outlives one that was only written long
+/// ago.
+fn touch_object(connection: &Connection, plugin_id: &str, key: &str) -> Result<(), BlobError> {
+    connection
+        .execute(
+            "UPDATE blob_object SET last_used_at = ?4
+             WHERE plugin_id = ?1 AND namespace = ?2 AND key = ?3",
+            params![plugin_id, DEFAULT_NAMESPACE, key, now_ms()],
+        )
+        .map_err(BlobError::Database)?;
+    Ok(())
+}
+
+fn used_bytes(connection: &Connection, plugin_id: &str) -> Result<u64, BlobError> {
+    connection
+        .query_row(
+            "SELECT coalesce(sum(size_bytes), 0) FROM blob_object WHERE plugin_id = ?1",
+            [plugin_id],
+            |row| row.get(0),
+        )
+        .map_err(BlobError::Database)
+}
+
+fn object_count(connection: &Connection, plugin_id: &str) -> Result<u64, BlobError> {
+    connection
+        .query_row(
+            "SELECT count(*) FROM blob_object WHERE plugin_id = ?1",
+            [plugin_id],
+            |row| row.get(0),
+        )
+        .map_err(BlobError::Database)
+}
+
+/// Deletes cache objects until `used + reserved_bytes` and the object count fit
+/// the quota. The object being written is never a candidate, because its
+/// manifest and refcounts are adjusted separately by the caller. A plugin
+/// without cache objects keeps its data and gets `storage_full` from the
+/// caller instead.
+fn evict_cache(
+    transaction: &rusqlite::Transaction<'_>,
+    plugin_id: &str,
+    limit: u64,
+    incoming_key: Option<&str>,
+    reserved_bytes: u64,
+    reserve_slots: u64,
+    now: u64,
+) -> Result<(), BlobError> {
+    loop {
+        let used = used_bytes(transaction, plugin_id)?;
+        let count = object_count(transaction, plugin_id)?;
+        if used.saturating_add(reserved_bytes) <= limit
+            && count.saturating_add(reserve_slots) <= MAX_OBJECTS
+        {
+            return Ok(());
+        }
+        let victim: Option<(String, String)> = transaction
+            .query_row(
+                "SELECT key, manifest_json FROM blob_object
+                 WHERE plugin_id = ?1 AND namespace = ?2 AND cache = 1 AND key != ?3
+                 ORDER BY last_used_at ASC, updated_at ASC
+                 LIMIT 1",
+                params![plugin_id, DEFAULT_NAMESPACE, incoming_key.unwrap_or("")],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(BlobError::Database)?;
+        let Some((key, manifest)) = victim else {
+            return Ok(());
+        };
+        let chunks = parse_manifest(&manifest)?;
+        transaction
+            .execute(
+                "DELETE FROM blob_object_chunk
+                 WHERE plugin_id = ?1 AND namespace = ?2 AND key = ?3",
+                params![plugin_id, DEFAULT_NAMESPACE, key],
+            )
+            .map_err(BlobError::Database)?;
+        transaction
+            .execute(
+                "DELETE FROM blob_object WHERE plugin_id = ?1 AND namespace = ?2 AND key = ?3",
+                params![plugin_id, DEFAULT_NAMESPACE, key],
+            )
+            .map_err(BlobError::Database)?;
+        adjust_refs(transaction, plugin_id, &chunks, &[], now)?;
+    }
+}
+
 fn quota_limit(connection: &Connection, plugin_id: &str) -> Result<u64, BlobError> {
     let limit: Option<u64> = connection
         .query_row(
@@ -1203,6 +1324,7 @@ fn sync_quota(
             "INSERT INTO blob_quota (plugin_id, limit_bytes, used_bytes, object_count, updated_at)
              VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (plugin_id) DO UPDATE SET
+               limit_bytes = excluded.limit_bytes,
                used_bytes = excluded.used_bytes,
                object_count = excluded.object_count,
                updated_at = excluded.updated_at",
@@ -1858,5 +1980,116 @@ mod tests {
             storage.read_lease("demo.plugin", &newest.id, 0, None),
             Err(BlobError::NotFound)
         ));
+    }
+
+    fn cached<'a>(key: &'a str, bytes: &'a [u8]) -> BlobWrite<'a> {
+        BlobWrite {
+            cache: true,
+            ..write(key, bytes)
+        }
+    }
+
+    #[test]
+    fn cache_objects_are_evicted_least_recently_used_first() {
+        let root = TemporaryRoot::new();
+        let storage = root.storage();
+        storage.set_quota("demo.plugin", 3_000).unwrap();
+        for key in ["a", "b", "c"] {
+            storage
+                .put("demo.plugin", None, None, cached(key, &[1u8; 1_000]))
+                .unwrap();
+        }
+        // Reading `a` makes `b` the least recently used object.
+        assert_eq!(
+            storage.get("demo.plugin", "a", 0, None).unwrap().unwrap(),
+            vec![1u8; 1_000]
+        );
+        storage
+            .put("demo.plugin", None, None, cached("d", &[2u8; 1_000]))
+            .unwrap();
+        assert!(storage.stat("demo.plugin", "b").unwrap().is_none());
+        for key in ["a", "c", "d"] {
+            assert!(storage.stat("demo.plugin", key).unwrap().is_some(), "{key}");
+        }
+        assert_eq!(storage.usage("demo.plugin").unwrap().used_bytes, 3_000);
+    }
+
+    #[test]
+    fn non_cache_objects_are_never_evicted_for_a_write() {
+        let root = TemporaryRoot::new();
+        let storage = root.storage();
+        storage.set_quota("demo.plugin", 3_000).unwrap();
+        storage
+            .put("demo.plugin", None, None, write("keep", &[1u8; 2_000]))
+            .unwrap();
+        storage
+            .put("demo.plugin", None, None, cached("cache", &[2u8; 1_000]))
+            .unwrap();
+        // The second cache object fits only if the first cache object goes.
+        storage
+            .put("demo.plugin", None, None, cached("cache2", &[3u8; 1_000]))
+            .unwrap();
+        assert!(storage.stat("demo.plugin", "cache").unwrap().is_none());
+        assert!(storage.stat("demo.plugin", "cache2").unwrap().is_some());
+        assert!(matches!(
+            storage.put("demo.plugin", None, None, write("big", &[4u8; 1_500])),
+            Err(BlobError::Full)
+        ));
+        assert!(storage.stat("demo.plugin", "keep").unwrap().is_some());
+    }
+
+    #[test]
+    fn lowering_the_quota_evicts_cache_objects_until_the_rest_fits() {
+        let root = TemporaryRoot::new();
+        let storage = root.storage();
+        storage
+            .put("demo.plugin", None, None, cached("a", &[1u8; 1_000]))
+            .unwrap();
+        storage
+            .put("demo.plugin", None, None, cached("b", &[2u8; 1_000]))
+            .unwrap();
+        storage
+            .put("demo.plugin", None, None, write("keep", &[3u8; 1_000]))
+            .unwrap();
+        let usage = storage.set_quota("demo.plugin", 1_500).unwrap();
+        assert_eq!(usage.limit_bytes, 1_500);
+        assert_eq!(usage.used_bytes, 1_000);
+        assert_eq!(usage.object_count, 1);
+        assert!(storage.stat("demo.plugin", "a").unwrap().is_none());
+        assert!(storage.stat("demo.plugin", "b").unwrap().is_none());
+        assert!(storage.stat("demo.plugin", "keep").unwrap().is_some());
+        // Non-cache data survives even when the new grant is below its size;
+        // only the next write reports the overflow.
+        let usage = storage.set_quota("demo.plugin", 500).unwrap();
+        assert_eq!(usage.used_bytes, 1_000);
+        assert!(usage.used_bytes > usage.limit_bytes);
+        assert!(storage.stat("demo.plugin", "keep").unwrap().is_some());
+    }
+
+    #[test]
+    fn quota_grants_stay_within_the_tier_ceiling_and_bound_single_objects() {
+        let root = TemporaryRoot::new();
+        let storage = root.storage();
+        assert!(matches!(
+            storage.set_quota("demo.plugin", MAX_QUOTA_BYTES + 1),
+            Err(BlobError::Invalid)
+        ));
+        assert_eq!(
+            storage
+                .set_quota("demo.plugin", MAX_QUOTA_BYTES)
+                .unwrap()
+                .limit_bytes,
+            MAX_QUOTA_BYTES
+        );
+        storage.set_quota("demo.plugin", 2_000).unwrap();
+        assert!(matches!(
+            storage.put("demo.plugin", None, None, write("body", &[7u8; 2_001])),
+            Err(BlobError::Full)
+        ));
+        assert!(
+            storage
+                .put("demo.plugin", None, None, write("body", &[7u8; 2_000]))
+                .is_ok()
+        );
     }
 }

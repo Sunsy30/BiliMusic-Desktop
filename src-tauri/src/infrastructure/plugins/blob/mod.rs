@@ -17,7 +17,7 @@ mod ops;
 mod params;
 mod schema;
 
-pub(crate) use ops::{BlobUploadRequest, BlobWrite};
+pub(crate) use ops::{BlobUploadRequest, BlobUsage, BlobWrite};
 
 use rusqlite::Connection;
 use std::{
@@ -97,7 +97,13 @@ impl BlobStorage {
     }
 
     fn open(&self) -> Result<Connection, BlobError> {
-        Connection::open(self.index_path()).map_err(BlobError::Database)
+        let connection = Connection::open(self.index_path()).map_err(BlobError::Database)?;
+        // Reads update `last_used_at`, so even a read-only call can briefly
+        // need the writer lock held by an upload transaction.
+        connection
+            .busy_timeout(std::time::Duration::from_secs(5))
+            .map_err(BlobError::Database)?;
+        Ok(connection)
     }
 
     fn clean_uploads(&self, connection: &Connection) -> Result<(), BlobError> {

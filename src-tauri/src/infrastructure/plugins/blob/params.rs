@@ -69,3 +69,17 @@ pub(super) const MAX_LEASES: usize = 8;
 /// Largest payload one `read` returns. Matches the write payload so a plugin
 /// can move one chunk per call in either direction.
 pub(super) const MAX_READ_BYTES: u64 = MAX_WRITE_BYTES;
+
+/// Quota tiers a user can grant. A stored grant is a byte count, so the host
+/// accepts any value up to `MAX_QUOTA_BYTES`; the settings entry offers these
+/// four presets. Plugins cannot choose a tier themselves.
+pub(super) const QUOTA_TIERS: [u64; 4] = [
+    50 * 1024 * 1024,
+    100 * 1024 * 1024,
+    200 * 1024 * 1024,
+    512 * 1024 * 1024,
+];
+
+/// Largest grant the host accepts. A smaller value than `DEFAULT_QUOTA_BYTES`
+/// is allowed so a user can shrink a plugin's storage.
+pub(super) const MAX_QUOTA_BYTES: u64 = QUOTA_TIERS[3];
