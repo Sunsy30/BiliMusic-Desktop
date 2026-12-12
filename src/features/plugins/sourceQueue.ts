@@ -36,7 +36,8 @@ export async function prepareSource(owner: Owner, directory: ContentDirectory, s
     queueEntryId: requireRandomUuid(),
     bindingVersion: 0,
     status: 'pending',
-    content: loaded.get(sourceEntryId)
+    content: choices.has(sourceEntryId) && choices.get(sourceEntryId) && loaded.has(sourceEntryId) ? {...loaded.get(sourceEntryId)!, playback: choices.get(sourceEntryId)} : loaded.get(sourceEntryId),
+    manual: choices.get(sourceEntryId) ? true : undefined
   })
   const adapter: QueueSourceAdapter = {
     signal: owner.signal,

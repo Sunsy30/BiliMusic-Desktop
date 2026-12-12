@@ -159,6 +159,7 @@ pub fn run() {
             ));
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_platform::PluginHost::default());
+            app.manage(interface::queue_resolution::Tasks::default());
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_service::PluginServices::default());
             global_shortcuts::start(app.handle().clone());
@@ -510,6 +511,8 @@ pub fn run() {
             interface::account::account_session,
             interface::playback_queue::playback_queue_read,
             interface::playback_queue::playback_queue_commit,
+            interface::queue_resolution::playback_queue_resolve,
+            interface::queue_resolution::playback_queue_cancel,
             interface::commands::lyrics_get,
             interface::commands::lyrics_complete_selected,
             interface::commands::lyrics_restore_selected,

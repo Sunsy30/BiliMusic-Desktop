@@ -9,6 +9,7 @@ const require = createRequire(import.meta.url)
 const {QueryClient, QueryClientProvider} = require('@tanstack/react-query')
 
 const boundaries = new Map([
+  ['ReplacementDialog', 'export const ReplacementDialog=()=>null'],
   ['playerStore', 'export const entryPlayer = {};export const usePlayerStore = selector => selector(globalThis.miniPlayback)'],
   ['desktopApi', 'export const inDesktopShell = true; export const getStoredLyrics = async () => null; export const commandErrorMessage = String'],
   ['immersiveWindow', 'export const setMiniPlayerPanel = async () => {}'],
@@ -34,7 +35,7 @@ const output = await build({
     {
       name: 'mini-player-boundaries',
       setup(builder) {
-        builder.onResolve({filter: /\/(playerStore|desktopApi|immersiveWindow|mediaSources|useAutoLyricAlignment)$/}, ({path}) => ({
+        builder.onResolve({filter: /\/(ReplacementDialog|playerStore|desktopApi|immersiveWindow|mediaSources|useAutoLyricAlignment)$/}, ({path}) => ({
           path: path.split('/').at(-1),
           namespace: 'fixture'
         }))

@@ -58,6 +58,7 @@ async function prepare(registry: Registry, session: PluginSession, snapshot: str
   const selected = key ?? shown.ids[0]
   if (!selected || !shown.items.has(selected) || shown !== directory.current) failure('stale_context', '列表已更新')
   const result = await prepareSource(owner, directory, shown, selected, signal, (input, cancel) => materialize(session, input, cancel))
+  result.adapter.read = ref => session.read('track', ref)
   session.check()
   if (signal.aborted || owner.signal.aborted) failure('cancelled', '操作已取消')
   return result

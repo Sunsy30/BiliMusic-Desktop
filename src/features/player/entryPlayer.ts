@@ -1,18 +1,17 @@
 import type {ContentEntry} from '../../../packages/plugin-sdk/sdk.mjs'
 import {editEntries, queueToken, replaceOccurrence, trackOccurrence, type EntryQueue, type Occurrence, type QueueOrigin} from '../../domain/playbackQueue'
 import type {Track} from '../../domain/track'
-import {orderedQueueTarget} from '../../domain/contentVisibility'
-import {nextRequestedId} from '../../domain/playNext'
-import {ShuffleDeck, type ShuffleState} from '../../domain/shuffle'
-
+import type {ShuffleState} from '../../domain/shuffle'
+import {Matches, OrderWindow, rowKey, type State, type Resolved, type ResolveTask} from './queueSchedule'
+export {rowKey, visibleRows, targetEntry} from './queueSchedule'
 export type QueueSourceAdapter = {
+  read?: (ref: string) => Track
   signal: AbortSignal
   origin: QueueOrigin
   details: (ids: string[], signal: AbortSignal) => Promise<ContentEntry[]>
   resolve: (item: ContentEntry, signal: AbortSignal) => Promise<Track | undefined>
   more?: (signal: AbortSignal) => Promise<Occurrence[]>
 }
-type State = {occurrences?: EntryQueue; shuffled: boolean; shuffleState?: ShuffleState; repeatMode: 'off' | 'all' | 'one'}
 type Install = {title?: string; reversed?: boolean; reset?: boolean; shuffle?: ShuffleState}
 type Ports = {
   read: () => State
@@ -21,39 +20,20 @@ type Ports = {
   waiting: () => void
   stopped: (error?: unknown) => void
   offline: () => boolean
+  allowed?: (track: Track) => boolean
+  resolve?: ResolveTask
+  ahead?: () => boolean
 }
 type Edit = Parameters<typeof editEntries>[2]
 export const rowLabel = (row: Occurrence, index: number) => row.content?.title ?? row.track?.displayTitle ?? row.track?.title ?? '第 ' + (index + 1) + ' 首'
-export const rowKey = (row: Occurrence) => row.queueEntryId
-export const visibleRows = (q: EntryQueue) => q.entries.filter(row => !row.hidden)
-function requestedIds(q: EntryQueue, rows: Occurrence[]) {
-  const requests = q.requested?.map((id, ticket) => ({id, ticket}))
-  return nextRequestedId(
-    requests,
-    rows.map(row => ({id: row.queueEntryId})),
-    q.current
-  )
-}
-export function targetEntry(state: State, direction: -1 | 1, ended: boolean, deck: ShuffleDeck) {
-  const q = state.occurrences
-  if (!q) return
-  const rows = visibleRows(q)
-  if (ended && state.repeatMode === 'one' && rows.some(row => row.queueEntryId === q.current)) return q.current
-  const next = direction === 1 ? requestedIds(q, rows) : undefined
-  if (next) return next
-  if (state.shuffled) {
-    const items = rows.map(row => ({id: row.queueEntryId, bvid: row.track?.source.bvid ?? row.sourceEntryId, artist: row.track?.artist ?? row.content?.artists?.join(' / ') ?? ''}))
-    return deck.target(items, q.current ?? '', direction)
-  }
-  return orderedQueueTarget(q.entries.map(rowKey), rows.map(rowKey), q.current ?? '', direction, !ended || state.repeatMode === 'all')
-}
-
 export class EntryPlayer {
   private readonly sources = new Map<string, QueueSourceAdapter>()
   private readonly loading = new Set<string>()
   private action?: AbortController
   private metadata = new AbortController()
-  private deck = new ShuffleDeck()
+  private readonly order = new OrderWindow()
+  private readonly matches = new Matches()
+  private intent = 0
   constructor(private ports: Ports) {}
   get queue() {
     return this.ports.read().occurrences
@@ -61,7 +41,12 @@ export class EntryPlayer {
   get resolving() {
     return !!this.action
   }
-  stop() {
+  stop(keep?: string) {
+    ++this.intent
+    const planned = keep && this.ports.ahead?.() ? this.order.peek(this.ports.read()) : []
+    const retain = keep ? [keep] : []
+    if (keep && planned[0]?.id === keep && planned[1]) retain.push(planned[1].id)
+    this.matches.retain(retain)
     this.action?.abort()
     this.action = undefined
   }
@@ -75,7 +60,10 @@ export class EntryPlayer {
     const q = this.queue
     if (!q) return
     const entries = q.entries.map(row => (row.track && Boolean(row.hidden) === allowed(row.track) ? {...row, hidden: !row.hidden} : row))
-    if (entries.some((row, i) => row !== q.entries[i])) this.commit({...q, entries, revision: q.revision + 1})
+    if (entries.some((row, i) => row !== q.entries[i])) {
+      this.order.reset()
+      this.commit({...q, entries, revision: q.revision + 1})
+    }
   }
   reset() {
     this.stop()
@@ -83,7 +71,7 @@ export class EntryPlayer {
     this.metadata = new AbortController()
     this.sources.clear()
     this.loading.clear()
-    this.deck.reset()
+    this.order.reset()
   }
   attach(id: string, source: QueueSourceAdapter) {
     this.sources.set(id, source)
@@ -91,6 +79,7 @@ export class EntryPlayer {
   private commit(queue: EntryQueue, options: Install = {}) {
     for (const id of this.sources.keys()) if (!Object.prototype.hasOwnProperty.call(queue.sources, id)) this.sources.delete(id)
     this.ports.commit(queue, options)
+    if (!options.reset) this.schedule()
   }
   install(queue: EntryQueue, title: string, sourceId: string, source: QueueSourceAdapter) {
     this.reset()
@@ -100,6 +89,7 @@ export class EntryPlayer {
   edit(queue: EntryQueue, token: string, edit: Edit, source?: {id: string; adapter: QueueSourceAdapter}) {
     if (this.queue && queueToken(this.queue) !== token) throw new Error('队列已更新')
     const next = editEntries(this.queue ?? queue, token, edit)
+    this.order.reset()
     if (source) this.attach(source.id, source.adapter)
     if (!next.current && queue.current && this.resolving) {
       this.stop()
@@ -122,6 +112,7 @@ export class EntryPlayer {
     const q = this.queue
     const item = q?.entries.find(r => r.queueEntryId === id)
     if (!q || q.queueId !== qid || !item) return
+    this.matches.cancel(id)
     if (q.current === id && this.resolving) {
       this.stop()
       this.ports.stopped()
@@ -164,37 +155,81 @@ export class EntryPlayer {
       for (const group of groups.values()) for (const row of group) this.loading.delete(row.queueEntryId)
     }
   }
-  private async resolve(row: Occurrence, signal: AbortSignal) {
-    if (row.track) return row.track
+  private async match(q: EntryQueue, row: Occurrence, signal: AbortSignal, prefetch = false): Promise<Resolved | undefined> {
     const source = this.sources.get(row.sourceId ?? '')
-    if (!source || source.signal.aborted || this.ports.offline()) return
-    const content = row.content ?? (await source.details([row.sourceEntryId], signal))[0]
-    if (!content || content.sourceEntryId !== row.sourceEntryId || signal.aborted || source.signal.aborted) return
-    const active = this.queue
-    if (active && !row.content) {
-      const entries = active.entries.map(r => (r.queueEntryId === row.queueEntryId && !r.content ? {...r, content} : r))
-      this.commit({...active, entries})
+    if (signal.aborted || source?.signal.aborted || this.ports.offline()) return
+    const cancel = () => {
+      if (this.queue?.current === row.queueEntryId && this.resolving) this.pause()
+      else this.matches.cancel(row.queueEntryId)
     }
-    const track = await source.resolve(content, signal)
-    if (!signal.aborted && !source.signal.aborted) return track
+    source?.signal.addEventListener('abort', cancel, {once: true})
+    try {
+      if (this.ports.resolve && row.content?.playback?.kind !== 'track') {
+        const answer = await this.ports.resolve(q, row, signal, prefetch)
+        if (answer?.ref && source?.read) return {track: source.read(answer.ref)}
+        return answer
+      }
+      if (!source) return
+      const content = row.content ?? (await source.details([row.sourceEntryId], signal))[0]
+      if (!content || content.sourceEntryId !== row.sourceEntryId || signal.aborted || source.signal.aborted) return
+      const track = await source.resolve(content, signal)
+      if (!signal.aborted && !source.signal.aborted) return {track, content}
+    } finally {
+      source?.signal.removeEventListener('abort', cancel)
+    }
+  }
+  peek() {
+    const first = this.order.peek(this.ports.read())[0]
+    return first && this.queue?.entries.find(row => row.queueEntryId === first.id)
+  }
+  schedule() {
+    if (!this.ports.ahead) return
+    const state = this.ports.read()
+    const q = state.occurrences
+    if (!q || !this.ports.ahead() || this.ports.offline()) {
+      if (!this.resolving) this.matches.retain([])
+      return
+    }
+    if (this.resolving) return
+    const steps = this.order.peek(state)
+    const rows: Occurrence[] = []
+    for (const step of steps) {
+      const row = q.entries.find(r => r.queueEntryId === step.id)
+      if (row) rows.push(row)
+    }
+    this.matches.schedule(
+      rows,
+      (row, signal) => this.match(q, row, signal, true),
+      (row, answer) => {
+        const active = this.queue
+        if (!active || active.queueId !== q.queueId || active.current === row.queueEntryId || this.ports.offline() || !answer.track) return
+        const next = replaceOccurrence(active, row.queueEntryId, row.bindingVersion, {track: answer.track, content: row.content ?? answer.content, status: 'ready'})
+        if (next !== active) this.commit(next)
+      }
+    )
   }
   private async bind(q: EntryQueue, row: Occurrence, signal: AbortSignal) {
-    const track = await this.resolve(row, signal)
+    if (row.track) {
+      if (this.ports.allowed && !this.ports.allowed(row.track)) throw new Error('此曲目不可用')
+      return row.track
+    }
+    if (this.ports.offline()) throw new Error('当前歌曲没有离线资源')
+    const task = this.matches.get(row, cancel => this.match(q, row, cancel))
+    const answer = await task.result
     const active = this.queue
     if (signal.aborted || active?.queueId !== q.queueId || active.current !== row.queueEntryId) return
-    if (!track) throw new Error('未找到可播放的视频')
-    if (!row.track) {
-      const next = replaceOccurrence(active, row.queueEntryId, row.bindingVersion, {track, status: 'ready'})
-      if (active === next) return
-      this.commit(next)
-    }
+    const track = answer?.track
+    if (task.controller.signal.aborted || !track || this.ports.offline() || (this.ports.allowed && !this.ports.allowed(track))) throw new Error('未找到可播放的视频')
+    const next = replaceOccurrence(active, row.queueEntryId, row.bindingVersion, {track, status: 'ready', content: row.content ?? answer.content})
+    if (active === next) return
+    this.commit(next)
     return track
   }
-  async select(id: string, options: Install = {}) {
+  async select(id: string, options: Install = {}, automatic = false) {
     const q = this.queue
     const row = q?.entries.find(r => r.queueEntryId === id && !r.hidden)
     if (!q || !row) return false
-    this.stop()
+    this.stop(id)
     const action = (this.action = new AbortController())
     const selected = {
       ...q,
@@ -213,12 +248,13 @@ export class EntryPlayer {
       if (!track || action.signal.aborted) return false
       this.action = undefined
       await this.ports.play(track)
+      this.schedule()
       return true
     } catch (error) {
       const active = this.queue
       if (action.signal.aborted || active?.queueId !== q.queueId || active.current !== id) return false
       if (!row.track) this.commit(replaceOccurrence(active, id, row.bindingVersion, {status: 'unavailable'}))
-      this.ports.stopped(error)
+      if (!automatic) this.ports.stopped(error)
       return false
     } finally {
       if (this.action === action) this.action = undefined
@@ -233,26 +269,37 @@ export class EntryPlayer {
     if (!id || !active?.sources[id] || active.queueId !== q.queueId || !extra.length || source.signal.aborted) return
     this.change({kind: 'insert', where: 'last', rows: extra, sources: {[id]: source.origin}})
   }
+  private async extendTail(q: EntryQueue) {
+    if (q.current !== q.entries.at(-1)?.queueEntryId || this.ports.read().repeatMode === 'one') return true
+    const intent = this.intent
+    try {
+      await this.extend(q)
+    } catch (error) {
+      if (this.intent === intent && this.queue?.queueId === q.queueId) this.ports.stopped(error)
+      return false
+    }
+    return this.intent === intent && this.queue?.queueId === q.queueId && this.queue.current === q.current
+  }
   async advance(direction: -1 | 1, ended = false) {
     const q = this.queue
     if (!q) return
-    if (direction === 1 && q.current === q.entries.at(-1)?.queueEntryId && this.ports.read().repeatMode !== 'one') {
-      try {
-        await this.extend(q)
-      } catch (error) {
-        if (this.queue?.queueId === q.queueId && this.queue.current === q.current) this.ports.stopped(error)
-        return
-      }
-      if (this.queue?.queueId !== q.queueId || this.queue.current !== q.current) return
+    const tail = direction === 1 && q.current === q.entries.at(-1)?.queueEntryId && q.entries.at(-1)?.sourceId
+    if (tail && !(await this.extendTail(q))) return
+    await this.traverse(q, direction, ended)
+  }
+  private async traverse(q: EntryQueue, direction: 1 | -1, ended: boolean) {
+    const visited = new Set<string>()
+    const budget = q.entries.length
+    while (visited.size < budget && this.queue?.queueId === q.queueId) {
+      const state = this.ports.read()
+      const next = this.order.choose(state, direction, ended)
+      if (!next || visited.has(next.id)) break
+      visited.add(next.id)
+      const expected = this.intent + 1
+      if (await this.select(next.id, {shuffle: next.shuffle}, ended)) return
+      if (!ended || expected !== this.intent) return
+      if (state.repeatMode === 'one') break
     }
-    const state = this.ports.read()
-    if (!state.shuffled) this.deck.reset()
-    else if (state.shuffleState) this.deck = new ShuffleDeck(Math.random, state.shuffleState)
-    const target = targetEntry(state, direction, ended, this.deck)
-    if (!target) {
-      this.ports.stopped()
-      return
-    }
-    await this.select(target, state.shuffled ? {shuffle: this.deck.snapshot()} : {})
+    if (this.queue?.queueId === q.queueId) this.ports.stopped(visited.size ? new Error('当前队列没有可播放的歌曲') : undefined)
   }
 }

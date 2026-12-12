@@ -61,6 +61,11 @@ impl FrontendBridge {
         if *call.cancelled.borrow() || !owner.is_current(app).await? {
             return Err(cancelled());
         }
+        if (call.invocation == "extension" && call.context["context"]["queueResolution"] == true)
+            || (call.invocation == "activate" && call.context["queueResolution"] == true)
+        {
+            return super::plugin_storage::queue_read(app, owner, call).await;
+        }
         if call.method == "statistics.query" {
             if !owner
                 .grants
@@ -1167,11 +1172,12 @@ fn scheduled_command_allowed(commands: Option<&Value>, grants: &[Grant], command
         })
 }
 
-async fn call_provider(
-    window: &WebviewWindow,
+pub(super) async fn call_provider(
+    app: &AppHandle,
     host: &PluginHost,
     plugin: &ExecutablePlugin,
     caller_request: Option<&str>,
+    queue_resolution: bool,
     account: String,
     mut payload: Value,
 ) -> Reply {
@@ -1236,13 +1242,15 @@ async fn call_provider(
     // A provider invocation never carries a user gesture or the caller's permissions.
     payload["context"] = match &caller {
         Some(caller) => json!({"fromExtension": caller.id}),
+        None if queue_resolution => json!({"queueResolution":true}),
         None => json!({}),
     };
-    let app = window.app_handle();
+    let mut activation = json!({"reason":"provider"});
+    if queue_resolution {
+        activation["queueResolution"] = json!(true);
+    }
     let operation = async {
-        let instance = host
-            .start(app, plugin, account.clone(), json!({"reason":"provider"}))
-            .await?;
+        let instance = host.start(app, plugin, account.clone(), activation).await?;
         let result = instance.runtime.invoke("extension", payload).await?;
         if !instance.owner.is_current(app).await? {
             return Err(cancelled());
@@ -1334,10 +1342,11 @@ pub async fn extension_dispatch(
     );
     if kind == "extension" {
         return call_provider(
-            &window,
+            window.app_handle(),
             &host,
             &plugin,
             caller_request.as_deref(),
+            false,
             account,
             payload,
         )

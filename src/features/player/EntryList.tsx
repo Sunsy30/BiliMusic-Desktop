@@ -1,4 +1,6 @@
-import {useMemo, useRef, useCallback, type RefObject} from 'react'
+import {ReplacementDialog} from '../library/ReplacementDialog'
+import {useOfflinePlayback} from './offlinePlayback'
+import {useState, useMemo, useRef, useCallback, type RefObject} from 'react'
 import {createPortal} from 'react-dom'
 import type {EntryQueue} from '../../domain/playbackQueue'
 import {entryPlayer} from './playerStore'
@@ -7,7 +9,7 @@ import {WindowedRows} from '../../shared/WindowedRows'
 import {LocateCurrentButton} from '../../shared/LocateCurrentButton'
 import {useLocateCurrentRow} from '../../shared/useLocateCurrentRow'
 import {ActionMenu} from '../../shared/ActionMenu'
-import {ArrowUp, ArrowDown, Trash2, ListMusic} from '../../shared/icons'
+import {ArrowUp, ArrowDown, Trash2, ListMusic, ListVideo} from '../../shared/icons'
 import {PlayingMark} from '../../shared/PlayingMark'
 import {formatTrackDuration} from '../../shared/time'
 import {isMobile} from '../../services/platform'
@@ -19,6 +21,9 @@ export function EntryList({queue, sorting, locateHost, compact, list}: Readonly<
   const fallback = useRef<HTMLDivElement>(null)
   const container = list ?? fallback
   const rows = useMemo(() => visibleRows(queue), [queue])
+  const [choosing, choose] = useState<string>()
+  const offline = useOfflinePlayback(s => s.offline)
+  const candidate = choosing && rows.find(r => r.queueEntryId === choosing)
   const current = rows.findIndex(r => r.queueEntryId === queue.current)
   const locate = useLocateCurrentRow(container, true, queue.current)
   const range = useCallback(
@@ -35,6 +40,17 @@ export function EntryList({queue, sorting, locateHost, compact, list}: Readonly<
   }
   return (
     <>
+      {!offline && candidate && candidate.content && (
+        <ReplacementDialog
+          key={candidate.queueEntryId}
+          selection={{id: candidate.queueEntryId, song: {title: candidate.content.title, artists: candidate.content.artists ?? [], durationSeconds: candidate.content.durationMs === undefined ? undefined : candidate.content.durationMs / 1000, coverUrl: candidate.track?.coverUrl}}}
+          onClose={() => choose(undefined)}
+          onSelect={({track}) => {
+            entryPlayer.rebind(queue.queueId, candidate.queueEntryId, track)
+            choose(undefined)
+          }}
+        />
+      )}
       {locateHost && createPortal(<LocateCurrentButton playingIndex={current} onLocate={() => locate(queue.current)} />, locateHost)}
       <WindowedRows container={container} rows={rows} identity={rowKey} className="entry-queue" estimate={compact ? 42 : 58} onRange={range}>
         {(row, index, measure) => {
@@ -74,6 +90,18 @@ export function EntryList({queue, sorting, locateHost, compact, list}: Readonly<
                   <ActionMenu label={'队列操作 ' + title} sheet={isMobile}>
                     {close => (
                       <>
+                        {!offline && row.content && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              close()
+                              choose(id)
+                            }}
+                          >
+                            <ListVideo size={16} />
+                            更换视频
+                          </button>
+                        )}
                         {row.track && (
                           <button
                             type="button"

@@ -1,3 +1,6 @@
+import type {Resolved} from './queueSchedule'
+import type {Occurrence} from '../../domain/playbackQueue'
+import {requireRandomUuid} from '../../shared/randomUuid'
 import type {StorageValue} from 'zustand/middleware'
 import {invoke} from '@tauri-apps/api/core'
 import {legacyQueue, readyTracks, type QueueDraft, type EntryQueue} from '../../domain/playbackQueue'
@@ -153,6 +156,21 @@ export class QueueJournal {
       .catch((error: unknown) => {
         console.warn('BiliMusic: 保存播放队列失败', error)
       })
+  }
+  async resolve(queue: EntryQueue, row: Occurrence, signal: AbortSignal, prefetch: boolean) {
+    const {generation, session} = this
+    await this.settled()
+    if (!session || generation !== this.generation || signal.aborted || this.epoch !== accountEpoch() || this.written?.queueId !== queue.queueId) return
+    const ticket = requireRandomUuid()
+    const target = {session, queueId: queue.queueId, entryId: row.queueEntryId, bindingVersion: row.bindingVersion, prefetch}
+    const cancel = () => void this.transport('playback_queue_cancel', {ticket}).catch(() => undefined)
+    signal.addEventListener('abort', cancel, {once: true})
+    try {
+      const result = await this.transport<Resolved>('playback_queue_resolve', {ticket, target})
+      if (generation === this.generation && !signal.aborted && this.epoch === accountEpoch()) return result
+    } finally {
+      signal.removeEventListener('abort', cancel)
+    }
   }
   async settled() {
     await this.chain

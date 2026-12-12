@@ -49,3 +49,5 @@ pub mod linked_batch_matching;
 pub mod song_recognition;
 
 pub mod playback_queue;
+mod queue_ranker;
+pub mod queue_resolution;

@@ -1,4 +1,27 @@
+fn queue_ranker() {
+    // Harmony builds use a symlink overlay. Resolve it before locating the
+    // workspace and its pinned esbuild installation.
+    let source = std::path::Path::new("src")
+        .canonicalize()
+        .expect("workspace source");
+    let root = source.parent().unwrap().parent().unwrap();
+    let builder = root.join("scripts/build-queue-ranker.mjs");
+    println!("cargo:rerun-if-changed={}", builder.display());
+    let output =
+        std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("queue-ranker.js");
+    let status = std::process::Command::new("node")
+        .arg(builder)
+        .arg(output)
+        .current_dir(root)
+        .status()
+        .expect("Node.js is required for the queue matcher");
+    assert!(
+        status.success(),
+        "Failed to build the queue matcher. Run npm ci in the workspace."
+    );
+}
 fn main() {
+    queue_ranker();
     println!("cargo:rerun-if-env-changed=BILIMUSIC_BUILD_NUMBER");
     println!("cargo:rerun-if-env-changed=TAURI_BILIMUSIC_BUILD_NUMBER");
     let build = std::env::var("TAURI_BILIMUSIC_BUILD_NUMBER")

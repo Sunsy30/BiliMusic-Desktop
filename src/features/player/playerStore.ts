@@ -1246,6 +1246,14 @@ if (queueJournal)
 
 export const entryPlayer: EntryPlayer = new EntryPlayer({
   read: usePlayerStore.getState,
+  ahead: () => !!queueJournal && usePlayerStore.getState().status === 'playing',
+  allowed: track => (!useOfflinePlayback.getState().offline || !!offlineEntries(track).length) && entryAllowed(track, queueTrackOrigins(usePlayerStore.getState(), track), useContentVisibility.getState().rules),
+  resolve: queueJournal
+    ? async (...args) => {
+        flushPlayerSnapshot()
+        return queueJournal.resolve(...args)
+      }
+    : undefined,
   commit(q, options) {
     const previous = usePlayerStore.getState()
     if (previous.occurrences?.revision !== q.revision || previous.queueId !== q.queueId) ++queueIntent
@@ -1284,6 +1292,7 @@ const desktopSleep = createDesktopSleepTimer(
   sleep => usePlayerStore.setState({sleep}),
   () => {
     ++sleepPauseRevision
+    if (entryPlayer.resolving) entryPlayer.pause()
     ++playRequest
     pendingDesktopUpgrade = undefined
     const state = usePlayerStore.getState()
@@ -1338,6 +1347,7 @@ function flushPosition(notify = false, completed = false) {
 }
 usePlayerStore.subscribe((state, previous) => {
   if (state.current?.id !== previous.current?.id && typeof sessionStorage !== 'undefined') sessionStorage.removeItem('lyrics-subtitles-override')
+  if (state.occurrences && (state.shuffled !== previous.shuffled || state.repeatMode !== previous.repeatMode || state.status !== previous.status)) entryPlayer.schedule()
   if (state.shuffled !== previous.shuffled || !state.queue.length) shuffleDeck.reset()
   if (!state.occurrences && (!isMobile || !nativeAutonomousQueue) && state.shuffled && (state.queue !== previous.queue || state.current?.id !== previous.current?.id || !previous.shuffled)) {
     shuffleDeck.observe(shuffleItems(state.queue), state.current?.id ?? '')
@@ -1725,6 +1735,10 @@ function reprojectVisibility(offlineChanged = false) {
   if (offlineChanged || queue.length !== state.queue.length || queue.some((track, i) => track.id !== state.queue[i]?.id)) usePlayerStore.setState({queue})
 }
 useOfflinePlayback.subscribe((state, previous) => {
+  if (state.offline !== previous.offline) {
+    if (state.offline && entryPlayer.resolving) entryPlayer.pause()
+    entryPlayer.schedule()
+  }
   if (state.offline !== previous.offline || state.library !== previous.library) reprojectVisibility(state.offline !== previous.offline)
 })
 useContentVisibility.subscribe((state, previous) => {
