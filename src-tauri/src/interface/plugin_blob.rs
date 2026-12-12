@@ -1,7 +1,8 @@
 use super::plugin_platform::{PluginHost, main_window};
 use crate::{
-    infrastructure::plugins::blob::{
-        BlobError, BlobStorage, BlobUploadRequest, BlobWrite, sweep_interval,
+    infrastructure::plugins::{
+        blob::{BlobError, BlobStorage, BlobUploadRequest, BlobUsage, BlobWrite, sweep_interval},
+        valid_plugin_id,
     },
     plugin_runtime::PluginFailure,
 };
@@ -356,6 +357,43 @@ fn run(
             Ok(Value::Null)
         }
     }
+}
+
+/// Host-side quota view for the settings surface. Plugins reach their own
+/// usage through `sdk.blob.usage`; this command stays on the app window.
+#[tauri::command]
+pub async fn plugin_blob_quota(
+    window: WebviewWindow,
+    id: String,
+) -> Result<BlobUsage, PluginFailure> {
+    main_window(&window)?;
+    if !valid_plugin_id(&id) {
+        return Err(failure(BlobError::Invalid));
+    }
+    window
+        .state::<Blobs>()
+        .storage()?
+        .usage(&id)
+        .map_err(failure)
+}
+
+/// Stores the quota tier a user granted. `limit_bytes` is a byte count; the
+/// settings entry offers the documented tiers. Plugins cannot call this.
+#[tauri::command]
+pub async fn plugin_blob_grant(
+    window: WebviewWindow,
+    id: String,
+    limit_bytes: u64,
+) -> Result<BlobUsage, PluginFailure> {
+    main_window(&window)?;
+    if !valid_plugin_id(&id) {
+        return Err(failure(BlobError::Invalid));
+    }
+    window
+        .state::<Blobs>()
+        .storage()?
+        .set_quota(&id, limit_bytes)
+        .map_err(failure)
 }
 
 #[tauri::command]

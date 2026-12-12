@@ -410,6 +410,10 @@ pub fn run() {
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_blob::plugin_blob,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::plugin_blob::plugin_blob_quota,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::plugin_blob::plugin_blob_grant,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_settings::plugin_settings,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_io::extension_read_file,

@@ -10,7 +10,7 @@ use super::params::{DEFAULT_QUOTA_BYTES, MAX_CHUNK_BYTES, MAX_KEY_BYTES, MAX_NAM
 use rusqlite::{Connection, TransactionBehavior};
 use std::time::Duration;
 
-pub const VERSION: i64 = 2;
+pub const VERSION: i64 = 3;
 
 pub(super) fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
     connection.busy_timeout(Duration::from_secs(5))?;
@@ -40,6 +40,20 @@ pub(super) fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
         transaction.execute_batch("PRAGMA user_version=2;")?;
         transaction.commit()?;
     }
+    // Cache objects are evicted least-recently-used first, so every read
+    // records when it last touched an object.
+    if version < 3 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "ALTER TABLE blob_object ADD COLUMN last_used_at INTEGER NOT NULL DEFAULT 0;",
+        )?;
+        transaction.execute_batch("PRAGMA user_version=3;")?;
+        transaction.commit()?;
+    }
+    connection.execute_batch(
+        "CREATE INDEX IF NOT EXISTS blob_cache_recency
+        ON blob_object(plugin_id, namespace, cache, last_used_at, updated_at, key);",
+    )?;
     Ok(())
 }
 
