@@ -35,6 +35,11 @@ jobs:
       - run: npm run lint
       - run: npm run test:plugin-tools
       - run: npm run test:plugin-integration
+      - name: Validate benchmark statistics and release evidence checks
+        run: |
+          npm run bench:plugin-ui -- --help
+          npm run verify:ui-plugin -- --help
+          node --test tests/ui-delivery.test.mjs
       - run: npm run check:css-compat
       - run: npm run format:check
       - run: npm run security

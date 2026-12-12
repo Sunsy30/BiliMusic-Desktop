@@ -86,3 +86,49 @@ test('new accounts and versions never join stale work, offscreen readers cancel 
   assert.deepEqual(images, [])
   assert.equal(queue.stats().aborted, 3)
 })
+test('closing a page returns all four slots even if the platform never settles the old reads', async () => {
+  const pending = [],
+    seen = []
+  const queue = createArtworkQueue(async url => ({url, cost: 1, dispose() {}}))
+  function open() {
+    return Array.from({length: 4}, (_, i) =>
+      queue.subscribe(
+        {
+          plugin: 'catalog',
+          instance: 'session',
+          revision: 'one',
+          size: 'thumbnail',
+          identity: String(i),
+          signal: new AbortController().signal,
+          check() {},
+          read: () => new Promise(resolve => pending.push(resolve))
+        },
+        {
+          visible: true,
+          accept(url, release) {
+            seen.push(url)
+            release()
+          },
+          failure() {
+            assert.fail('failed current request')
+          }
+        }
+      )
+    )
+  }
+  const old = open()
+  await tick()
+  for (const stop of old) stop()
+  open()
+  await tick()
+  assert.equal(pending.length, 8)
+  for (const done of pending.slice(0, 4)) done('stale')
+  await tick()
+  assert.equal(queue.stats().active, 4)
+  assert.deepEqual(seen, [])
+  for (const done of pending.slice(4)) done('current')
+  await tick()
+  assert.equal(seen.length, 4)
+  assert.equal(queue.stats().active, 0)
+  assert.equal(queue.stats().bytes, 0)
+})

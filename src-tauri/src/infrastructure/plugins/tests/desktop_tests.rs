@@ -397,6 +397,37 @@ fn signed_desktop_activation_grants_update_and_rollback_are_local() {
             registry.rollback_executable(ID).await,
             Err(PluginError::PermissionRequired)
         ));
+        // Reinstall the same release after rollback. Neither the discarded
+        // permission nor an asset with the same name may survive the switch.
+        assert!(matches!(
+            registry.install_executable(ID, two.clone(), vec![]).await,
+            Err(PluginError::PermissionRequired)
+        ));
+        registry
+            .install_executable(
+                ID,
+                two.clone(),
+                vec![Grant {
+                    name: "chapters.write".into(),
+                    scope: None,
+                }],
+            )
+            .await
+            .unwrap();
+        let reopened = directory.client_for(Platform::Macos, &signing, vec![]);
+        let installed = reopened.active_executable(ID).await.unwrap();
+        assert_eq!(installed.manifest.version, two);
+        assert_eq!(
+            installed.asset("code/main.js").unwrap(),
+            b"export function activate() {return 2}"
+        );
+        registry.rollback_executable(ID).await.unwrap();
+        let rolled_back = registry.active_executable(ID).await.unwrap();
+        assert_eq!(rolled_back.manifest.version, one);
+        assert_eq!(
+            rolled_back.asset("code/main.js").unwrap(),
+            b"export function activate() {return 1}"
+        );
         registry
             .revoke_executable_permission(ID, "chapters.read")
             .await

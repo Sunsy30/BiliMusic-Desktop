@@ -120,6 +120,11 @@
   margin: 2px 1px;
   padding: 6px 2px;
 }
+:root[data-layout='mobile'] .tabs[data-compact] button {
+  flex-basis: 44px;
+  padding: 6px 0;
+  font-size: var(--text-14);
+}
 .tabs button[aria-pressed='true'] {
   background: var(--panel-raised);
   color: var(--cyan);

@@ -68,7 +68,7 @@ function Frame({page, id}: Readonly<Target>) {
       )
     case 'Tabs':
       return (
-        <div role="group" className={css.tabs}>
+        <div role="group" className={css.tabs} data-compact={value.props.items.every(item => Array.from(item.label).length <= 2) || undefined}>
           {value.props.items.map(item => (
             <button type="button" key={item.id} data-focus={focus + '-' + item.id} className="ui-btn ui-btn-ghost" aria-pressed={value.props.selected === item.id} onClick={() => emit('change', item.id)}>
               {item.label}

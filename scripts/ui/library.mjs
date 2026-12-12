@@ -228,11 +228,17 @@ async function run(browser, out, bundle, [name, width, height, theme, scale = 1]
     await page.close()
   }
 }
+const screens = [
+  [320, 568],
+  [393, 852],
+  [852, 393],
+  [768, 1024],
+  [1024, 768],
+  [800, 600],
+  [1440, 900]
+]
 const matrix = [
-  ['standard', 393, 852, 'dark'],
-  ['standard', 320, 568, 'light', 1.3],
-  ['standard', 800, 600, 'plugin'],
-  ['standard', 852, 393, 'dark'],
+  ...['light', 'dark', 'plugin'].flatMap(theme => [...screens.map(([w, h]) => ['standard', w, h, theme, w === 320 ? 1.3 : 1]), ['large', 1280, 720, theme], ['large', 1920, 1080, theme]]),
   ['covers', 393, 140, 'light'],
   ['icons', 393, 110, 'dark'],
   ['playlist', 393, 852, 'dark'],
@@ -241,7 +247,6 @@ const matrix = [
   ['history', 784, 680, 'light'],
   ['parts', 393, 852, 'dark'],
   ['collection', 850, 600, 'dark'],
-  ['large', 1280, 720, 'dark'],
   ['downloads', 393, 852, 'dark'],
   ['lyrics', 393, 852, 'dark'],
   ['lyrics', 1040, 760, 'light'],

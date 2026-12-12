@@ -10,6 +10,8 @@
     "dev": "npm run build:plugin-sdk && vite",
     "storybook": "storybook dev --no-open --port 6006",
     "build:storybook": "storybook build --quiet --output-dir artifacts/ui-plugin/storybook",
+    "bench:plugin-ui": "node scripts/ui/bench-cli.mjs",
+    "verify:ui-plugin": "node scripts/ui/verify-delivery.mjs",
     "check:ui": "node scripts/ui/check.mjs",
     "build": "npm run build:plugin-sdk && tsc --noEmit && vite build",
     "test": "npm run build:plugin-tools && node --test tests/*.test.mjs",

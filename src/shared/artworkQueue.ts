@@ -17,16 +17,25 @@ async function decode(blob: Blob, signal: AbortSignal): Promise<Decoded> {
   const url = URL.createObjectURL(blob)
   const image = new Image()
   const dispose = () => URL.revokeObjectURL(url)
-  const abort = () => image.removeAttribute('src')
-  signal.addEventListener('abort', abort, {once: true})
+  let cancel: () => void
+  const abort = () => {
+    image.removeAttribute('src')
+    cancel()
+  }
   try {
-    image.src = url
-    if (image.decode) await image.decode()
-    else
-      await new Promise<void>((resolve, reject) => {
+    await new Promise<void>((resolve, reject) => {
+      cancel = () => reject(new Error('artwork released'))
+      if (signal.aborted) return cancel()
+      signal.addEventListener('abort', abort, {once: true})
+      if (image.decode) {
+        image.src = url
+        void image.decode().then(resolve).catch(reject)
+      } else {
         image.onload = () => resolve()
         image.onerror = () => reject(new Error('image decode failed'))
-      })
+        image.src = url
+      }
+    })
     return {url, cost: blob.size + image.naturalWidth * image.naturalHeight * 4, dispose}
   } catch (error) {
     dispose()
@@ -108,13 +117,21 @@ export function createArtworkQueue(decodeImage = decode) {
       image?.dispose()
       for (const subscriber of job.subscribers) subscriber.failure()
     } finally {
-      if (jobs.get(job.key) === job) jobs.delete(job.key)
-      active--
-      const left = (counts.get(source.plugin) ?? 1) - 1
-      if (left) counts.set(source.plugin, left)
-      else counts.delete(source.plugin)
-      schedule()
+      finish(job)
     }
+  }
+  // A cancelled native read or image decoder may never settle. Return the
+  // slot on detach and ignore late completions, including same-key retries.
+  function finish(job: Job) {
+    if (jobs.get(job.key) !== job) return
+    jobs.delete(job.key)
+    if (!job.running) return
+    active--
+    const plugin = job.source.plugin
+    const left = (counts.get(plugin) ?? 1) - 1
+    if (left) counts.set(plugin, left)
+    else counts.delete(plugin)
+    schedule()
   }
   function subscribe(source: ArtworkSource, item: Subscriber) {
     const key = JSON.stringify([source.plugin, source.instance, source.identity, source.revision, source.size])
@@ -129,7 +146,7 @@ export function createArtworkQueue(decodeImage = decode) {
       job.subscribers.delete(item)
       if (job.subscribers.size || jobs.get(key) !== job) return
       aborted++
-      jobs.delete(key)
+      finish(job)
       job.controller.abort()
     }
   }

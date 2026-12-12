@@ -5,10 +5,17 @@ export async function standard(page, out, id) {
   const first = page.locator('article button[data-row-primary]').first()
   await first.waitFor()
   await page.waitForSelector('article img')
-  const tabs = await page.locator('[role=group] button[aria-pressed]').evaluateAll(nodes => nodes.map(node => [node.offsetTop, node.offsetWidth, node.offsetHeight]))
+  const tabs = await page.locator('[role=group] button[aria-pressed]').evaluateAll(nodes => {
+    function lineCount(node) {
+      const range = document.createRange()
+      range.selectNodeContents(node)
+      return new Set(Array.from(range.getClientRects(), rect => Math.round(rect.top))).size
+    }
+    return nodes.map(node => [node.offsetTop, node.offsetWidth, node.offsetHeight, node.scrollWidth, lineCount(node)])
+  })
   assert.equal(tabs.length, 6)
   assert.ok(
-    tabs.every(([top, w, h]) => top === tabs[0][0] && w >= 44 && h >= 44),
+    tabs.every(([top, w, h, width, lines]) => top === tabs[0][0] && w >= 44 && h >= 44 && width <= w && lines === 1),
     JSON.stringify(tabs)
   )
   await page.getByRole('button', {name: '韩语'}).click()
@@ -89,5 +96,5 @@ export async function standard(page, out, id) {
   await page.evaluate(() => window.views.open('a'))
   await first.waitFor()
   await page.waitForSelector('article img')
-  return metrics
+  return {...metrics, tabs}
 }

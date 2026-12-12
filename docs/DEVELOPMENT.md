@@ -34,7 +34,7 @@ node scripts/measure-plugin-views.mjs --record
 返回时延迟 100ms 确认显示，统计原生内容不可见且宿主未提供占位的帧数。该数字只描述受控交接期间的宿主状态。
 省略 `--record` 会额外断言安全区、弹层高度和恢复过程的遮挡连续性。
 
-插件声明、独立预览工具和签名安装测试见 [插件开发](PLUGINS.md)。
+插件声明、独立预览工具和签名安装测试见 [插件开发](PLUGINS.md)。跨版本性能采样、回退演练与签收见 [界面与插件验收](plugin-platform/UI_DELIVERY.md)。
 
 仓库根 [`package.json`](../package.json) 用 npm workspaces 管理 [`packages/`](../packages/) 下的
 `@bilimusic/*` 包。`npm ci` 会把这些包链接进根 `node_modules`，仓库内脚本和测试可直接按包名引用；

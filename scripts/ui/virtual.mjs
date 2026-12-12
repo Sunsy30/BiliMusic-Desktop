@@ -26,6 +26,18 @@ export async function checkVirtualRows(out) {
     const page = await browser.newPage({viewport: {width: 393, height: 768}})
     page.on('pageerror', error => console.error(error.message))
     await page.setContent('<style>body{margin:0}button{height:100%}</style><main></main>')
+    await page.evaluate(() => {
+      window.framesLog = []
+      function record(time) {
+        const root = document.querySelector('[data-virtual-scroll]')
+        if (root) {
+          const rows = Array.from(root.querySelectorAll('article'))
+          window.framesLog.push({time, top: root.scrollTop, range: window.list.changes.at(-1), ids: rows.map(row => row.dataset.id)})
+        }
+        window.recordFrame = requestAnimationFrame(record)
+      }
+      record(0)
+    })
     await page.addScriptTag({content: bundle.outputFiles[0].text})
     await page.waitForSelector('article')
     const top = await sample(page, 0)
@@ -34,6 +46,16 @@ export async function checkVirtualRows(out) {
     assert.equal(top.count, 20)
     assert.equal(middle.count, 28)
     assert.equal(middle.id, 'row-1500')
+    await page.evaluate(async () => {
+      const root = document.querySelector('[data-virtual-scroll]')
+      for (let i = 0; i < 60; i++) {
+        await new Promise(resolve => requestAnimationFrame(resolve))
+        root.scrollTop += 96
+      }
+    })
+    const stopped = await sample(page)
+    assert.equal(stopped.id, 'row-1590')
+    assert.ok(stopped.end >= 768)
     const samples = []
     for (const pos of [0, 1800, 84000, 189000, 190000, 191000, 192000, 25600, 25664, 25728, 25792, 25856, 25920, 25984, 26048, 26112, 26176, 26240]) {
       const current = await sample(page, pos)
@@ -62,9 +84,15 @@ export async function checkVirtualRows(out) {
     await page.waitForFunction(() => document.activeElement.closest('article')?.dataset.id === 'row-2999', undefined, {timeout: 2500})
     await page.keyboard.press('End')
     await page.waitForFunction(() => document.activeElement.closest('article')?.dataset.id === 'row-0', undefined, {timeout: 2500})
-    const ranges = await page.evaluate(() => window.list.changes)
+    const {ranges, frames} = await page.evaluate(() => {
+      cancelAnimationFrame(window.recordFrame)
+      return {ranges: window.list.changes, frames: window.framesLog}
+    })
+    assert.ok(frames.length >= 60)
+    assert.ok(frames.every(({ids}) => ids.length <= 30 && new Set(ids).size === ids.length))
+    assert.ok(ranges.length && ranges.every(([start, end]) => end > start && end - start <= 29))
     console.log({ranges: ranges.length})
-    await writeFile(join(out, 'virtual.json'), JSON.stringify({top, middle, before, after, resized, ranges, samples}, null, 2))
+    await writeFile(join(out, 'virtual.json'), JSON.stringify({top, middle, before, after, resized, ranges, samples, stopped, frames}, null, 2))
   } finally {
     await browser.close()
   }
