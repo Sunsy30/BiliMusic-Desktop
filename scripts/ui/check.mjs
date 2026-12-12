@@ -2,9 +2,10 @@ import {execFileSync} from 'node:child_process'
 import {mkdirSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {parseArgs} from 'node:util'
-import {discover, inventoryErrors, read, selectSurfaces, dependencyGraph} from './inventory.mjs'
+import {controlErrors, discover, inventoryErrors, read, selectSurfaces, dependencyGraph} from './inventory.mjs'
 import {difference} from './policy.mjs'
 import {inspect} from './inspect.mjs'
+import {checkLists} from './library.mjs'
 import {preview} from './browser.mjs'
 
 const {values} = parseArgs({options: {all: {type: 'boolean'}, surface: {type: 'string'}, base: {type: 'string'}, built: {type: 'boolean'}, help: {type: 'boolean', short: 'h'}}})
@@ -33,20 +34,21 @@ function select() {
 const chosen = select()
 if (!chosen.length) throw new Error('Unknown surface ' + values.surface)
 const cases = new Set(chosen.flatMap(entry => entry.cases))
-const coverage = {files: sources.size, surfaces: chosen.map(s => s.id), cases: [...cases], errors: inventoryErrors(all, sources), passed: false}
+const coverage = {files: sources.size, surfaces: chosen.map(s => s.id), cases: [...cases], errors: [...inventoryErrors(all, sources), ...controlErrors(all, JSON.parse(read('tests/ui/controls.json')))], passed: false}
 function build(target) {
   if (!values.built) execFileSync('npm', ['run', target], {stdio: 'inherit', env: {...process.env, STORYBOOK_DISABLE_TELEMETRY: '1'}})
 }
 async function run() {
-  for (const id of cases) if (!['application', 'large', 'window', 'history', 'controls', 'inventory'].includes(id)) coverage.errors.push('Unknown case ' + id)
+  for (const id of cases) if (!['application', 'large', 'window', 'history', 'controls', 'lists', 'inventory'].includes(id)) coverage.errors.push('Unknown case ' + id)
   if (coverage.errors.length) throw new Error(coverage.errors.join('\n'))
   const legacy = JSON.parse(read('tests/ui/legacy.json'))
   const result = difference(await inspect(sources), legacy)
   Object.assign(coverage, {exceptions: legacy.length, ...result})
   if (result.violations.length || result.stale.length) throw new Error('UI declaration changed. Review coverage.json.\n' + JSON.stringify(result.violations.slice(0, 5)) + '\n' + JSON.stringify(result.stale.slice(0, 5)))
-  if (['history', 'application', 'window'].some(key => cases.has(key))) build('build')
-  if (cases.has('large')) build('build:large-screen')
+  if (['history', 'application', 'window', 'lists'].some(key => cases.has(key))) build('build')
+  if (cases.has('large') || cases.has('lists')) build('build:large-screen')
   if (cases.has('controls')) build('build:storybook')
+  if (cases.has('lists')) await checkLists(out)
   if (cases.has('history')) {
     // Capture the full cascade and delayed native handoff alongside the isolated story.
     execFileSync(process.execPath, ['scripts/measure-plugin-views.mjs', '--layout'], {stdio: 'inherit', env: {...process.env, UI_RESULTS: out}})

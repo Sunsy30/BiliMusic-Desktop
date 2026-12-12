@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {checkScript, checkStyles} from '../scripts/ui/inspect.mjs'
 import {difference} from '../scripts/ui/policy.mjs'
-import {inventoryErrors, selectSurfaces} from '../scripts/ui/inventory.mjs'
+import {controlErrors, inventoryErrors, selectSurfaces} from '../scripts/ui/inventory.mjs'
 const lyrics = 'src/styles/components/lyrics.css'
 test('lyrics cannot change a library dialog, including a second branch inside :is()', async () => {
   const rule = ':root[data-layout="mobile"] :is(.lyric-chooser,.collection-dialog){max-height:100%}'
@@ -52,4 +52,12 @@ test('entry inventory compares in both directions and traces consumers of a depe
   ])
   assert.deepEqual(selectSurfaces(list, ['src/model.ts'], graph), [a])
   assert.deepEqual(selectSurfaces(list, ['src/shared/Select.tsx'], graph), list)
+})
+
+test('surface controls and regression references must match source', () => {
+  const path = 'src/shared/Select.tsx'
+  const registry = {Popover: {source: 'src/shared/Frames.tsx', example: path}}
+  const row = {id: 'select', files: {[path]: 'component'}, behavior: 'focus', regression: ['tests/select-menu.test.mjs'], controls: ['Popover']}
+  assert.deepEqual(controlErrors([row], registry), [])
+  assert.deepEqual(controlErrors([{...row, controls: ['local'], regression: ['missing.test.mjs']}], registry), ['Missing regression missing.test.mjs', 'select uses Popover'])
 })

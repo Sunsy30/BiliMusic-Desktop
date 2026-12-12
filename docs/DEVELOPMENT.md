@@ -276,7 +276,7 @@ npm run ohos:build    # 共用前端构建 + ARM64 HAP
 
 ### 界面检查
 
-新增页面和弹层先看[视口、焦点与弹层接入](UI_VIEWPORT.md)。
+新增页面和弹层先看[视口、焦点与弹层接入](UI_VIEWPORT.md)和[公共控件与列表](UI_CONTROLS.md)。
 
 首次执行 `npx playwright install chromium --only-shell`，也可设置 `CHROMIUM_PATH`。`npm run storybook` 预览独立控件。`npm run check:ui -- --all` 构建普通版、大屏版和 Storybook，在 Chromium 中检查实际产物。`npm run check:ui -- --surface search` 局部复查。`--built` 仅适用于同一工作区刚完成的构建。CI 通过 `--base <完整提交哈希>` 追踪依赖，修改公共层或无法确定影响范围时跑全量。
 

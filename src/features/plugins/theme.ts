@@ -363,7 +363,19 @@ export function extensionAppearance(root: HTMLElement) {
     '--focus': '--extension-theme-focus',
     '--danger': '--extension-theme-danger',
     '--warning': '--extension-theme-warning',
-    '--success': '--extension-theme-success'
+    '--success': '--extension-theme-success',
+    '--font-body': '--type-body',
+    '--font-control': '--type-control',
+    '--text-scale': '--text-scale',
+    '--space-xs': '--space-xs',
+    '--space-sm': '--space-sm',
+    '--space-md': '--space-md',
+    '--space-lg': '--space-lg',
+    '--radius-control': '--radius-control',
+    '--radius-panel': '--radius-panel',
+    '--control-height': '--control-height',
+    '--motion-feedback': '--motion-feedback',
+    '--motion-panel': '--motion-panel'
   }
   return Object.fromEntries(
     Object.entries(aliases).flatMap(([key, property]) => {

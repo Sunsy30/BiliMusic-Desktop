@@ -1,5 +1,6 @@
 /* Library controls share sizing and spacing across tabs and the desktop sidebar. */
-.playlist-sticky-toolbar { display:flow-root;position:sticky;top:0;z-index:2;background:var(--base); }
+.playlist-sticky-toolbar { display:flow-root;min-width:0; }
+.playlist-sticky-toolbar,.downloads-toolbar { position:sticky;top:var(--playlist-toolbar-top,0px);z-index:var(--layer-toolbar);background:var(--playlist-toolbar-background,var(--base)); }
 .library-toolbar-icons { --library-icon-target:36px;display:flex;align-items:center;justify-content:flex-end;gap:4px;flex:none;min-width:0; }
 .library-toolbar-icons>.action-menu-trigger,
 .library-toolbar-icons>.locate-current-button,
@@ -7,18 +8,25 @@
 .library-toolbar-icons .list-search { margin:0; }
 .library-list-toolbar.library-list-toolbar-compact { flex-wrap:nowrap;gap:8px; }
 .library-list-toolbar-compact>.collection-actions { flex:1;flex-wrap:nowrap;gap:0; }
+.library-list-toolbar-compact .library-select-action { flex:none;white-space:nowrap; }
 .library-list-toolbar-compact .collection-primary { white-space:nowrap; }
-.library-list-toolbar:has(.list-search.open)>.library-toolbar-icons { flex:1; }
+.library-list-toolbar[data-search-open]>.library-toolbar-icons { flex:1; }
 .library-toolbar-icons>.list-search.open { flex:1;min-width:0;max-width:340px; }
 .library-toolbar-icons>.list-search.open .list-search-field { width:100%; }
 .linked-folder-tools .library-toolbar-icons { margin-inline-start:auto; }
-.linked-folder-tools:has(.list-search.open) .library-toolbar-icons>.list-sort-control { display:none; }
+.linked-folder-tools [data-search-open] .library-toolbar-icons>.list-sort-control { display:none; }
 @media(max-width:960px) {
-  .library-list-toolbar-compact .library-toolbar-icons { --library-icon-target:40px; }
-  .library-list-toolbar-compact:has(.list-search.open)>.collection-actions { display:none; }
-  .library-list-toolbar-compact:has(.list-search.open) .library-toolbar-icons>:not(.list-search) { display:none; }
+  .library-list-toolbar .library-toolbar-icons { --library-icon-target:var(--control-touch); }
+  .library-list-toolbar[data-search-open]>.collection-actions { display:flex;flex:none; }
+  .library-list-toolbar[data-search-open]>.collection-actions>:not(.library-select-action),
+  .library-list-toolbar[data-search-open] .library-toolbar-icons>:not(.list-search) { display:none; }
   .library-list-toolbar-compact .library-toolbar-icons>.list-search.open { flex:1;max-width:none; }
 }
+
+[data-layout="mobile"] .playlist-sticky-toolbar button,
+[data-layout="mobile"] .downloads-toolbar button { min-width:var(--control-touch);min-height:var(--control-touch); }
+[data-layout="mobile"] .list-search .list-search-field { padding-right:0;height:calc(var(--control-touch) + 2px); }
+[data-layout="mobile"] .list-search .list-search-field > button { flex-basis:var(--control-touch);width:var(--control-touch);height:var(--control-touch); }
 
 /* Lay out only available actions; absent operations must not leave empty slots. */
 .library-panel .library-action-rail,
@@ -82,11 +90,17 @@
 .library-toolbar-icons > .locate-current-button > svg { width:18px;height:18px; }
 .library-toolbar-icons > button.locate-current-button:hover:not(:disabled) { color:var(--cyan);border-color:transparent;background:var(--panel-raised); }
 .library-list-toolbar-compact .library-toolbar-icons>button.ui-btn.locate-current-button { display:inline-flex; }
+@media(max-width:480px) {
+  .library-list-toolbar.library-list-toolbar-compact { flex-wrap:wrap; }
+  .library-list-toolbar-compact > .collection-actions { flex:1 0 auto; }
+  .library-list-toolbar-compact > .library-toolbar-icons { margin-left:auto; }
+}
 @media(max-width:380px) {
-  .library-list-toolbar-compact.with-locate-current { flex-wrap:wrap; }
+  .library-list-toolbar-compact .library-select-action > span { display:none; }
 }
 
-.track-selection-toolbar,.track-selection-slot { position:relative;display:flow-root;min-width:0; }
+.track-selection-toolbar,.track-selection-main,.track-selection-slot { position:relative;display:flow-root;min-width:0; }
+.track-selection-toolbar.playlist-sticky-toolbar { position:sticky; }
 .track-selection-normal[inert] { visibility:hidden;opacity:0;pointer-events:none; }
 .track-selection-controls {
   position:absolute;

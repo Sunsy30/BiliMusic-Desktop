@@ -132,11 +132,13 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
   const floatingError = useFloatingLyrics(state => state.error)
 
   const [seasonOpen, setSeasonOpen] = useState(false)
-  const [editing, setEditing] = useState<Track | null>(null)
+  const [editing, setEditing] = useState<{track: Track; isCurrent: () => boolean} | null>(null)
   const [replacingVideo, setReplacingVideo] = useState<Track | null>(null)
   const current = usePlayerStore(state => state.current)
   const titlePlayback = usePlayerStore(() => logicalPlaybackIdentity())
   const titleEpoch = accountEpoch()
+  const activeEditor = open && editing?.isCurrent() ? editing : null
+  if (editing && !activeEditor) setEditing(null)
   const titleAvailable = open && !inert && !fullscreenRequested
   const titleLink = current && bilibiliVideoLink(current.source)
   const titleIsCurrent = () => {
@@ -440,7 +442,6 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
     setControlsShown(false)
     setCommentsOpen(false)
     setChooserOpen(false)
-    setEditing(null)
     setBiasOpen(false)
   }, [current?.id])
 
@@ -1005,7 +1006,10 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
                       role={isMobile ? undefined : 'menuitem'}
                       onClick={() => {
                         close()
-                        setEditing(current)
+                        setEditing({
+                          track: current,
+                          isCurrent: () => accountEpoch() === titleEpoch && logicalPlaybackIdentity() === titlePlayback && usePlayerStore.getState().current?.id === current.id
+                        })
                         setChooserOpen(false)
                         setCommentsOpen(false)
                       }}
@@ -1383,9 +1387,10 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
           video={mediaMode === 'video' ? videoCover.current : null}
         />
       )}
-      {open && editing && (
+      {activeEditor && (
         <MetadataDialog
-          track={editing}
+          track={activeEditor.track}
+          isCurrent={activeEditor.isCurrent}
           onClose={() => setEditing(null)}
           onSaved={updated => {
             usePlayerStore.getState().updateTrack(updated)

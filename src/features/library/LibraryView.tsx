@@ -8,7 +8,7 @@ import {trackSubtitle} from '../../domain/sourceTitle'
 import {accountQueryKey} from '../../services/queryKeys'
 import {accountEpoch} from '../../services/accountScope'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {Heart, Library, ListPlus, Play} from '../../shared/icons'
+import {Heart, Library, ListChecks, ListPlus, Play} from '../../shared/icons'
 import {useEffect, useMemo, useRef, useState} from 'react'
 import type {Track} from '../../domain/track'
 import {commandErrorMessage, FAVORITES_PLAYLIST_ID, listLibraryTracks, listPlaylistTracks, listRecentTracks, removeTracksFromPlaylist, reorderPlaylist, toggleStoredFavorite} from '../../services/desktopApi'
@@ -208,7 +208,7 @@ export function LibraryView({
         </div>
       </header>
 
-      <div className={playlist ? 'playlist-sticky-toolbar' : undefined}>
+      <div className="playlist-sticky-toolbar">
         <TrackSelectionToolbar
           selecting={selection.selecting}
           actions={
@@ -237,16 +237,15 @@ export function LibraryView({
             />
           }
         >
-          <div className={`library-list-toolbar${compact ? ' library-list-toolbar-compact' : ''}${playingIndex >= 0 ? ' with-locate-current' : ''}`}>
+          <div className={`library-list-toolbar${compact ? ' library-list-toolbar-compact' : ''}`}>
             <div className="collection-actions">
-              {!compact && (
-                <button disabled={organizer.editing || !visibleTracks.length} onClick={selection.enter}>
-                  多选
-                </button>
-              )}
               <button className="collection-primary" disabled={!visibleTracks.some(track => !offlineUnavailable(track, offline))} onClick={() => void playAll(visibleTracks)}>
                 <Play size={16} />
                 {filter.trim() ? '播放搜索结果' : '播放全部'}
+              </button>
+              <button type="button" className="collection-flat-button library-select-action" aria-label="多选" title="多选" data-focus="library-multiselect" disabled={organizer.editing || !visibleTracks.length} onClick={selection.enter}>
+                <ListChecks size={16} />
+                <span>多选</span>
               </button>
               {!compact && (
                 <button disabled={!visibleTracks.length} onClick={() => playNext(visibleTracks)}>
@@ -271,7 +270,6 @@ export function LibraryView({
                   listActions={
                     compact
                       ? {
-                          select: selection.enter,
                           play: () => {
                             void playAll(visibleTracks)
                           },
@@ -285,27 +283,16 @@ export function LibraryView({
                 compact && (
                   <ActionMenu sheet label="列表操作">
                     {close => (
-                      <>
-                        <button
-                          disabled={!visibleTracks.length}
-                          onClick={() => {
-                            close()
-                            selection.enter()
-                          }}
-                        >
-                          多选歌曲
-                        </button>
-                        <button
-                          disabled={!visibleTracks.length}
-                          onClick={() => {
-                            close()
-                            playNext(visibleTracks)
-                          }}
-                        >
-                          <ListPlus size={16} />
-                          下一首播放
-                        </button>
-                      </>
+                      <button
+                        disabled={!visibleTracks.length}
+                        onClick={() => {
+                          close()
+                          playNext(visibleTracks)
+                        }}
+                      >
+                        <ListPlus size={16} />
+                        下一首播放
+                      </button>
                     )}
                   </ActionMenu>
                 )
@@ -351,7 +338,6 @@ export function LibraryView({
               const entry = imported.byTrack.get(track.id)
               const originalSong = track.titleOverridden ? undefined : entry?.song
               const rowActions = {
-                startSelection: () => selection.enterWith(track.id),
                 replaceVideo: editable ? () => (entry ? setReplacement(entry) : setReplaceTrack(track)) : undefined
               }
               return (

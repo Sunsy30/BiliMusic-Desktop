@@ -623,5 +623,7 @@ test('runtime retains the boot backdrop and decoded image until a matching repla
 test('the themed canvas and toolbars use a continuous background during startup and selection', async () => {
   const css = await readFile('src/styles/extension-theme.css', 'utf8')
   assert.match(css, /:root\[data-extension-theme\] \.app-shell\s*\{[^}]*var\(--extension-theme-app-backdrop, var\(--base\)\)/)
-  assert.match(css, /:root\[data-extension-theme\] \.playlist-sticky-toolbar\s*\{[^}]*position: static;[^}]*background: transparent;/)
+  assert.doesNotMatch(css, /\.playlist-sticky-toolbar\s*\{[^}]*position:\s*static/)
+  const toolbar = await readFile('src/styles/list-toolbar.css', 'utf8')
+  assert.match(toolbar, /\.playlist-sticky-toolbar[^{}]*\{[^}]*position:sticky;[^}]*background:var\(--playlist-toolbar-background,var\(--base\)\)/)
 })

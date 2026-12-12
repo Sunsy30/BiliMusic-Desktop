@@ -1,3 +1,4 @@
+import {useControlFocus} from './uiAdapter'
 import {Popover} from './Frames'
 import {viewportBounds} from './viewportRuntime'
 import {useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent} from 'react'
@@ -43,6 +44,7 @@ export function Select({
   const open = !disabled && active !== null && enabled.length > 0
   const activeIndex = active !== null && enabled.includes(active) ? active : enabled[0]
   const close = () => setActive(null)
+  const focusProps = useControlFocus(close)
   const dismissFromOverlay = () => {
     close()
     if (isLargeLayout() && document.activeElement !== trigger.current) trigger.current?.focus({preventScroll: true})
@@ -144,7 +146,7 @@ export function Select({
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
         aria-activedescendant={open ? `${listId}-${activeIndex}` : undefined}
-        onBlur={close}
+        {...focusProps}
         onClick={() => {
           if (open) close()
           else {

@@ -131,7 +131,9 @@ export function installExtensionAppearance({sources, ready = () => true, isDisab
   const observer = new MutationObserver(() => refresh())
   observer.observe(root, {attributes: true, attributeFilter: ['data-theme']})
   const stopForcedColors = subscribeMediaQuery(forcedColors, () => refresh())
-  const stopReducedMotion = subscribeMediaQuery(reducedMotion, () => refresh())
+  const metricsChanged = () => changed(applied && {plugin: applied.plugin, id: applied.theme.id})
+  const stopReducedMotion = subscribeMediaQuery(reducedMotion, metricsChanged)
+  window.addEventListener('bilimusic-text-scale', metricsChanged)
   const choose = (event: Event) => {
     const choice = (event as CustomEvent<ExtensionThemeSelection>).detail
     if (!choice) return
@@ -148,6 +150,7 @@ export function installExtensionAppearance({sources, ready = () => true, isDisab
       observer.disconnect()
       stopForcedColors()
       stopReducedMotion()
+      window.removeEventListener('bilimusic-text-scale', metricsChanged)
       window.removeEventListener(THEME_SELECTION_EVENT, choose)
       theme.clear()
     }

@@ -43,6 +43,7 @@ async function controls(page) {
   const select = page.getByRole('combobox', {name: '歌曲排序'})
   const state = await page.locator('.preview').getAttribute('data-state')
   if (['loading', 'disabled'].includes(state)) {
+    if (state === 'loading') await page.getByRole('status', {name: '正在加载'}).waitFor()
     assert.ok((await select.isDisabled()) && (await search.isDisabled()))
     return
   }
@@ -59,6 +60,21 @@ async function controls(page) {
   await input.press('Escape')
   await focused(search)
   if (state !== 'ready') return
+  const tab = page.getByRole('tab', {name: '歌曲'})
+  await tab.press('ArrowRight')
+  await focused(page.getByRole('tab', {name: '歌单', selected: true}))
+  await page.keyboard.press('Home')
+  await focused(tab)
+  const trigger = button(page, '列表操作')
+  await trigger.press('Enter')
+  const action = button(page, '按标题排列')
+  await action.waitFor()
+  await page.keyboard.press('Escape')
+  await action.waitFor({state: 'detached'})
+  await focused(trigger)
+  await trigger.click()
+  await action.click()
+  assert.match(await select.innerText(), /按歌名/)
   const history = button(page, '查看最近搜索')
   await history.click()
   const dialog = page.getByRole('dialog', {name: '最近搜索'})

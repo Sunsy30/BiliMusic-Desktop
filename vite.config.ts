@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react'
 import {createHash} from 'node:crypto'
 import {readdir, readFile, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
 
 function frontendProvenance(edition: string, platform: string, externalPlugins: boolean): Plugin {
   let target: string | string[] | false
@@ -33,6 +34,14 @@ function frontendProvenance(edition: string, platform: string, externalPlugins: 
           .filter(path => /\/(plugins\/desktop\/|src\/features\/recommendations\/|src\/services\/(biliFeed|hotSearch|recommendationMatching)\.ts|src\/features\/search\/ExploreCards\.tsx|src\/features\/settings\/ExtensionDailyPreview\.tsx)/.test(path))
         if (embedded.length) throw new Error(`Frontend build contains embedded plugin implementations: ${embedded.join(', ')}`)
       }
+      const modules = Object.values(bundle)
+        .flatMap(item => (item.type === 'chunk' ? Object.keys(item.modules) : []))
+        .map(id => id.replaceAll('\\', '/'))
+      const aria = modules.some(id => id.includes('/@react-aria/') || id.includes('/react-aria/'))
+      const floating = modules.some(id => id.includes('/@floating-ui/'))
+      const standard = edition === 'standard'
+      const adapter = standard ? 'uiStandard.ts' : 'uiAdapter.ts'
+      if (!modules.some(id => id.endsWith('/src/shared/' + adapter)) || aria !== standard || floating !== standard) throw new Error('Wrong control dependencies for ' + edition)
       const folder = options.dir
       const copiedFiles = publicDir ? await publicFiles(publicDir) : []
       const filenames = [...new Set([...Object.keys(bundle), ...copiedFiles])].sort()
@@ -51,6 +60,7 @@ function frontendProvenance(edition: string, platform: string, externalPlugins: 
         JSON.stringify(
           {
             edition,
+            controls: {adapter, aria, floating},
             platform,
             target,
             ...(externalPlugins ? {pluginBusiness: 'external'} : {}),
@@ -77,12 +87,17 @@ const androidWebViewPreflight: Plugin = {
   }
 }
 
+function controlEntry(mode: string) {
+  return fileURLToPath(new URL(mode === 'large-screen' ? './src/shared/uiAdapter.ts' : './src/shared/uiStandard.ts', import.meta.url))
+}
+
 export default defineConfig(({mode}) => {
   // Tauri reports the Rust target's androideabi suffix for ARMv7.
   const tauriPlatform = process.env.TAURI_ENV_PLATFORM === 'androideabi' ? 'android' : process.env.TAURI_ENV_PLATFORM
   const platform = tauriPlatform || process.env.VITE_BILIMUSIC_PLATFORM || 'shared'
   const externalPlugins = tauriPlatform === 'darwin' || process.env.VITE_BILIMUSIC_EXTERNAL_PLUGINS !== '0'
   return {
+    resolve: {alias: [{find: /^\.\/uiAdapter$/, replacement: controlEntry(mode)}]},
     plugins: [
       react(),
       frontendProvenance(mode === 'large-screen' ? 'large-screen' : 'standard', platform, externalPlugins),

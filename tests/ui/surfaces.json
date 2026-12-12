@@ -15,8 +15,7 @@
     ],
     "controls": [
       "CollectionDialog",
-      "ListSearch",
-      "Select"
+      "OverlayRoot"
     ],
     "cases": [
       "controls",
@@ -26,7 +25,12 @@
       "src/features/account/AccountControl.tsx": "overlay",
       "src/features/account/NeteaseLoginDialog.tsx": "overlay",
       "src/features/account/ProfileBadges.tsx": "component"
-    }
+    },
+    "behavior": "账号切换与扫码登录",
+    "regression": [
+      "tests/account-edit-race.test.mjs",
+      "tests/netease-login-focus.test.mjs"
+    ]
   },
   {
     "id": "app",
@@ -43,9 +47,10 @@
       "touch"
     ],
     "controls": [
-      "CollectionDialog",
-      "ListSearch",
-      "Select"
+      "ActionMenu",
+      "Artwork",
+      "ListSkeleton",
+      "OverlayRoot"
     ],
     "cases": [
       "controls",
@@ -117,7 +122,12 @@
         "此刻",
         "音乐库"
       ]
-    }
+    },
+    "behavior": "主窗口路由与快捷键",
+    "regression": [
+      "tests/main-window-runtime.test.mjs",
+      "tests/window-shortcuts.test.mjs"
+    ]
   },
   {
     "id": "chapters",
@@ -134,9 +144,7 @@
       "touch"
     ],
     "controls": [
-      "CollectionDialog",
-      "ListSearch",
-      "Select"
+      "CollectionDialog"
     ],
     "cases": [
       "controls",
@@ -147,7 +155,11 @@
       "src/features/chapters/ChapterSeekRange.tsx": "component",
       "src/features/chapters/ChapterTrigger.tsx": "component",
       "src/features/chapters/chapters.css": "styles"
-    }
+    },
+    "behavior": "分段时间轴保留拖动与键盘定位",
+    "regression": [
+      "tests/playback-chapters.test.mjs"
+    ]
   },
   {
     "id": "collections",
@@ -164,13 +176,15 @@
       "touch"
     ],
     "controls": [
+      "ActionMenu",
+      "Artwork",
       "CollectionDialog",
-      "ListSearch",
-      "Select"
+      "ListSkeleton"
     ],
     "cases": [
       "controls",
-      "application"
+      "application",
+      "lists"
     ],
     "files": {
       "src/features/collections/CollectionBookmark.tsx": "overlay",
@@ -188,7 +202,13 @@
       "src/features/collections/SeasonBrowser.tsx": "component",
       "src/features/collections/creator-folder-artwork.css": "styles",
       "src/features/collections/useCollectionDrag.tsx": "overlay"
-    }
+    },
+    "behavior": "合集目录、文件夹及创作者工具栏",
+    "regression": [
+      "tests/hub-toolbar.test.mjs",
+      "tests/video-discovery.test.mjs",
+      "tests/inline-video-parts.test.mjs"
+    ]
   },
   {
     "id": "comments",
@@ -205,9 +225,7 @@
       "touch"
     ],
     "controls": [
-      "CollectionDialog",
-      "ListSearch",
-      "Select"
+      "OverlayRoot"
     ],
     "cases": [
       "controls",
@@ -223,7 +241,12 @@
       "src/features/comments/CommentsPanel.tsx": "component",
       "src/features/comments/CommentsSurface.tsx": "overlay",
       "src/features/comments/chapterEditor.css": "styles"
-    }
+    },
+    "behavior": "评论编辑保留原生输入与选区",
+    "regression": [
+      "tests/comment-editor.test.mjs",
+      "tests/comment-pictures.test.mjs"
+    ]
   },
   {
     "id": "downloads",
@@ -240,13 +263,14 @@
       "touch"
     ],
     "controls": [
+      "Artwork",
       "CollectionDialog",
-      "ListSearch",
-      "Select"
+      "ListSkeleton"
     ],
     "cases": [
       "controls",
-      "application"
+      "application",
+      "lists"
     ],
     "files": {
       "src/features/downloads/AndroidDownloadDestination.tsx": "component",
@@ -254,7 +278,11 @@
       "src/features/downloads/DownloadRemoval.tsx": "component",
       "src/features/downloads/DownloadsView.tsx": "overlay",
       "src/features/downloads/download-removal.css": "styles"
-    }
+    },
+    "behavior": "下载任务分组和批量选择",
+    "regression": [
+      "tests/downloads-queue-toolbar.test.mjs"
+    ]
   },
   {
     "id": "floating-lyrics",
@@ -270,14 +298,18 @@
       "pointer"
     ],
     "controls": [
-      "AppIcon"
+      "local"
     ],
     "cases": [
       "window"
     ],
     "files": {
       "src/features/lyrics/FloatingLyricsWindow.tsx": "component"
-    }
+    },
+    "behavior": "独立透明歌词窗保留拖动、锁定和透传",
+    "regression": [
+      "tests/floating-lyrics-window.test.mjs"
+    ]
   },
   {
     "id": "floating-unlock",
@@ -293,14 +325,18 @@
       "pointer"
     ],
     "controls": [
-      "AppIcon"
+      "local"
     ],
     "cases": [
       "window"
     ],
     "files": {
       "src/features/lyrics/FloatingLyricsUnlockWindow.tsx": "component"
-    }
+    },
+    "behavior": "独立解锁热区与歌词窗联动",
+    "regression": [
+      "tests/floating-lyrics-window.test.mjs"
+    ]
   },
   {
     "id": "large",
@@ -317,11 +353,12 @@
       "touch"
     ],
     "controls": [
-      "LargeDialog",
-      "Select"
+      "Artwork",
+      "LargeDialog"
     ],
     "cases": [
-      "large"
+      "large",
+      "lists"
     ],
     "files": {
       "large-screen.html": "entry",
@@ -359,7 +396,13 @@
         "search",
         "settings"
       ]
-    }
+    },
+    "behavior": "遥控器方向键和焦点记忆使用 data-focus",
+    "regression": [
+      "tests/large-screen.test.mjs",
+      "tests/large-screen-select.test.mjs",
+      "tests/large-player-navigation.test.mjs"
+    ]
   },
   {
     "id": "library",
@@ -376,14 +419,19 @@
       "touch"
     ],
     "controls": [
+      "ActionMenu",
+      "Artwork",
       "CollectionDialog",
       "ListSearch",
+      "ListSkeleton",
+      "OverlayRoot",
       "Select"
     ],
     "cases": [
       "controls",
       "history",
-      "application"
+      "application",
+      "lists"
     ],
     "files": {
       "src/features/library/BatchMatchButton.tsx": "component",
@@ -416,7 +464,14 @@
       "src/features/library/TrackSelectionToolbar.tsx": "component",
       "src/features/library/VideoPartsList.tsx": "component",
       "src/features/library/useTrackSelection.tsx": "overlay"
-    }
+    },
+    "behavior": "歌单、我喜欢、历史、关联收藏夹与多 P 共用顶部多选",
+    "regression": [
+      "tests/linked-folder-selection-toolbar.test.mjs",
+      "tests/multip-selection-batch-match.test.mjs",
+      "tests/row-menu-multiselect.test.mjs",
+      "tests/metadata-dialog-draft.test.mjs"
+    ]
   },
   {
     "id": "lyrics",
@@ -433,14 +488,16 @@
       "touch"
     ],
     "controls": [
+      "ActionMenu",
+      "Artwork",
       "CollectionDialog",
-      "ListSearch",
-      "Select"
+      "OverlayRoot"
     ],
     "cases": [
       "controls",
       "history",
-      "application"
+      "application",
+      "lists"
     ],
     "files": {
       "src/features/lyrics/AiSubtitleIcon.tsx": "component",
@@ -463,7 +520,12 @@
       "src/features/lyrics/appleLyricMotion.ts": "dynamic",
       "src/features/lyrics/lyric-match-actions.css": "styles",
       "src/features/lyrics/lyrics-backdrop.css": "styles"
-    }
+    },
+    "behavior": "逐字播放和媒体背景跟随播放时钟",
+    "regression": [
+      "tests/lyrics-media-layout.test.mjs",
+      "tests/lyric-clock.test.mjs"
+    ]
   },
   {
     "id": "mini",
@@ -479,14 +541,18 @@
       "pointer"
     ],
     "controls": [
-      "AppIcon"
+      "Artwork"
     ],
     "cases": [
       "window"
     ],
     "files": {
       "src/features/player/MiniPlayer.tsx": "component"
-    }
+    },
+    "behavior": "迷你窗跟随媒体进度和歌词",
+    "regression": [
+      "tests/mini-player-lyrics.test.mjs"
+    ]
   },
   {
     "id": "native",
@@ -502,7 +568,7 @@
       "touch"
     ],
     "controls": [
-      "platform"
+      "local"
     ],
     "cases": [
       "inventory"
@@ -549,7 +615,12 @@
       "src-tauri/src/windows_taskbar/graphics.rs": "native",
       "src-tauri/src/windows_taskbar/proxy.rs": "native",
       "src-tauri/src/windows_taskbar/thumbnail.rs": "native"
-    }
+    },
+    "behavior": "原生容器负责上报系统边界",
+    "regression": [
+      "tests/immersive-native.test.mjs",
+      "tests/ohos-immersive-window.test.mjs"
+    ]
   },
   {
     "id": "player",
@@ -566,9 +637,8 @@
       "touch"
     ],
     "controls": [
-      "CollectionDialog",
-      "ListSearch",
-      "Select"
+      "ActionMenu",
+      "CollectionDialog"
     ],
     "cases": [
       "controls",
@@ -582,7 +652,12 @@
       "src/features/player/QueueList.tsx": "overlay",
       "src/features/player/SleepTimer.tsx": "overlay",
       "src/features/player/useMobilePlayerSurface.ts": "dynamic"
-    }
+    },
+    "behavior": "播放进度和音量保留连续拖动，队列按播放会话更新",
+    "regression": [
+      "tests/window-shortcuts.test.mjs",
+      "tests/player-control-races.test.mjs"
+    ]
   },
   {
     "id": "plugin-html",
@@ -598,7 +673,7 @@
       "touch"
     ],
     "controls": [
-      "platform"
+      "local"
     ],
     "cases": [
       "inventory"
@@ -618,7 +693,12 @@
       "scripts/plugins/preview/index.html": "entry",
       "scripts/plugins/preview/preview.css": "styles",
       "scripts/plugins/preview/preview.js": "dynamic"
-    }
+    },
+    "behavior": "独立 HTML 包使用桥接主题和视口",
+    "regression": [
+      "packages/plugin-tools/tools.test.mts",
+      "tests/embedded-extension-view.test.mjs"
+    ]
   },
   {
     "id": "plugins",
@@ -636,8 +716,7 @@
     ],
     "controls": [
       "CollectionDialog",
-      "ListSearch",
-      "Select"
+      "OverlayRoot"
     ],
     "cases": [
       "controls",
@@ -653,7 +732,13 @@
       "src/features/plugins/embedded-view.css": "styles",
       "src/features/plugins/safe-area-controls.css": "styles",
       "src/features/plugins/theme.ts": "dynamic"
-    }
+    },
+    "behavior": "授权由宿主管理，嵌入页单独转交可用区域",
+    "regression": [
+      "tests/plugin-permission-consent.test.mjs",
+      "tests/embedded-extension-view.test.mjs",
+      "tests/extension-theme.test.mjs"
+    ]
   },
   {
     "id": "search",
@@ -670,9 +755,9 @@
       "touch"
     ],
     "controls": [
+      "Artwork",
       "CollectionDialog",
-      "ListSearch",
-      "Select"
+      "ListSkeleton"
     ],
     "cases": [
       "controls",
@@ -689,7 +774,11 @@
       "src/features/search/explore.css": "styles",
       "src/features/search/search-history.css": "styles",
       "src/features/search/search-results.css": "styles"
-    }
+    },
+    "behavior": "搜索记录由返回栈管理，清空后恢复焦点",
+    "regression": [
+      "tests/search-clear-focus.test.mjs"
+    ]
   },
   {
     "id": "settings",
@@ -706,13 +795,17 @@
       "touch"
     ],
     "controls": [
+      "Artwork",
       "CollectionDialog",
-      "ListSearch",
+      "Dialog",
+      "LargeDialog",
+      "ListSkeleton",
       "Select"
     ],
     "cases": [
       "controls",
-      "application"
+      "application",
+      "lists"
     ],
     "files": {
       "src/features/settings/AudioFocusSettings.tsx": "component",
@@ -759,7 +852,12 @@
       "src/features/settings/plugin-settings.css": "styles",
       "src/features/settings/text-size-settings.css": "styles",
       "src/features/settings/update-settings.css": "styles"
-    }
+    },
+    "behavior": "行表单与悬浮歌词选项按可用宽度换行",
+    "regression": [
+      "tests/settings-rows.test.mjs",
+      "tests/floating-lyrics-settings-layout.test.mjs"
+    ]
   },
   {
     "id": "shared",
@@ -776,14 +874,20 @@
       "touch"
     ],
     "controls": [
+      "ActionMenu",
+      "Artwork",
       "CollectionDialog",
-      "ListSearch",
-      "Select"
+      "ListSkeleton",
+      "OverlayRoot",
+      "PageFrame",
+      "Popover",
+      "SegmentedTabs"
     ],
     "cases": [
       "controls",
       "history",
-      "application"
+      "application",
+      "lists"
     ],
     "files": {
       "src/shared/ActionMenu.tsx": "overlay",
@@ -831,13 +935,21 @@
       "src/shared/mobileGestures.ts": "dynamic",
       "src/shared/mobileKeyboard.ts": "dynamic",
       "src/shared/overlayStack.ts": "dynamic",
+      "src/shared/uiAdapter.ts": "dynamic",
+      "src/shared/uiStandard.ts": "dynamic",
       "src/shared/useOrganizer.tsx": "component",
       "src/shared/usePanelReveal.ts": "dynamic",
       "src/shared/useVerticalDismiss.ts": "dynamic",
       "src/shared/video-result.css": "styles",
       "src/shared/viewport.css": "styles",
       "src/shared/viewportRuntime.ts": "dynamic"
-    }
+    },
+    "behavior": "通用浮层、选择、输入和加载状态",
+    "regression": [
+      "tests/select-menu.test.mjs",
+      "tests/collection-dialog.test.mjs",
+      "tests/ui-primitives-guard.test.mjs"
+    ]
   },
   {
     "id": "sync",
@@ -854,9 +966,8 @@
       "touch"
     ],
     "controls": [
-      "CollectionDialog",
-      "ListSearch",
-      "Select"
+      "ActionMenu",
+      "CollectionDialog"
     ],
     "cases": [
       "controls",
@@ -868,7 +979,12 @@
       "src/features/sync/SyncRecovery.tsx": "overlay",
       "src/features/sync/SyncSettings.tsx": "component",
       "src/features/sync/SyncTrackRepair.tsx": "overlay"
-    }
+    },
+    "behavior": "同步冲突与恢复确认",
+    "regression": [
+      "tests/sync-conflicts.test.mjs",
+      "tests/sync-settings.test.mjs"
+    ]
   },
   {
     "id": "tray",
@@ -884,14 +1000,18 @@
       "pointer"
     ],
     "controls": [
-      "AppIcon"
+      "Artwork"
     ],
     "cases": [
       "window"
     ],
     "files": {
       "src/features/player/TrayPlayer.tsx": "component"
-    }
+    },
+    "behavior": "状态栏独立窗口只接收播放快照",
+    "regression": [
+      "scripts/ui/browser.mjs"
+    ]
   },
   {
     "id": "video",
@@ -908,9 +1028,7 @@
       "touch"
     ],
     "controls": [
-      "CollectionDialog",
-      "ListSearch",
-      "Select"
+      "local"
     ],
     "cases": [
       "controls",
@@ -919,7 +1037,11 @@
     "files": {
       "src/features/video/VideoDescription.tsx": "component",
       "src/features/video/video-description.css": "styles"
-    }
+    },
+    "behavior": "简介保留原生选择和车机方向键滚动",
+    "regression": [
+      "tests/video-discovery.test.mjs"
+    ]
   },
   {
     "id": "website",
@@ -935,7 +1057,7 @@
       "touch"
     ],
     "controls": [
-      "platform"
+      "local"
     ],
     "cases": [
       "inventory"
@@ -951,6 +1073,10 @@
       "website/public/plugins.css": "styles",
       "website/public/plugins.html": "entry",
       "website/public/style.css": "styles"
-    }
+    },
+    "behavior": "官网独立样式与市场筛选控件",
+    "regression": [
+      "website/test/plugin-market-filters.test.mjs"
+    ]
   }
 ]

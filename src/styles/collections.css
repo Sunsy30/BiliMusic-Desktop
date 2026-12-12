@@ -9,6 +9,7 @@
 .collection-icon:hover,.collection-flat-button:hover{background:color-mix(in srgb,var(--ink) 7%,var(--panel))}
 .collection-icon[aria-expanded=true]{color:var(--brand-accent)}
 .collection-primary{background:var(--coral);color:#101c25;font-weight:600;padding:10px 16px;border-radius:20px;min-height:38px}
+.action-menu-trigger[data-pressed] { color:var(--cyan);background:var(--panel-raised); }
 .collection-flat-button:disabled,.collection-primary:disabled{opacity:.45;cursor:default}
 .collections-sidebar{margin-top:20px}.collections-sidebar .collections-heading{gap:4px}.collections-sidebar .collections-collapse{font-size:var(--text-12)}.collections-sidebar .collection-flat-button{width:30px;height:30px;padding:0;background:none}.collections-sidebar .collection-flat-button span{display:none}
 .collection-folder-list{display:grid;gap:2px}.collection-folder-list>button{display:flex;align-items:center;gap:8px;text-align:left;padding:9px 5px;background:none;border:0;border-radius:8px;color:var(--ink);font-size:var(--text-12);cursor:pointer}.collection-folder-list>button span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.collection-folder-list small{color:var(--muted)}.collection-folder-list>button:hover{background:var(--panel-raised)}
@@ -112,7 +113,7 @@
 .collection-actions > button:not(.collection-primary):not(.action-menu-trigger),
 .playlist-management > button,
 .video-parts-toolbar > button {
-  border: 0; border-radius: 8px; background: transparent; color: var(--ink); min-height: 34px; padding: 6px 10px; font-size: var(--text-12);
+  border: 0; border-radius: 8px; background: transparent; color: var(--ink); min-height: var(--control-height); padding: 6px 10px; font-size: var(--text-12);
 }
 :root[data-theme="light"] .collection-actions > button:not(.collection-primary):not(.action-menu-trigger),
 :root[data-theme="light"] .playlist-management > button { background: transparent; }

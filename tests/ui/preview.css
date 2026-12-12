@@ -11,5 +11,4 @@
 .preview .library-toolbar-icons {display:flex;min-width:0;justify-content:flex-end;flex:1}
 .preview .ui-select {width:auto}
 .preview-long {overflow-wrap:anywhere}
-.preview-loading {height:44px;border-radius:8px;background:var(--panel-raised)}
 :root[data-extension-theme][data-theme] {--cyan:#df9a6a;--base:#18161a;--ink:#faf2e8;--panel:#2b2021;--panel-raised:#38292b;--line:#493435}

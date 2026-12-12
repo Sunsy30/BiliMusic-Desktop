@@ -105,3 +105,27 @@ export function selectSurfaces(all, changed, graph) {
   const selected = all.filter(surface => Object.keys(surface.files).some(path => affected.has(path)))
   return selected.length ? selected : all
 }
+
+function surfaceControls(entry, registry) {
+  const used = new Set()
+  for (const path of Object.keys(entry.files)) {
+    if (!path.endsWith('.tsx') || !existsSync(path)) continue
+    for (const [, id] of read(path).matchAll(/<([A-Z]\w*)\b/g)) if (Object.hasOwn(registry, id)) used.add(id)
+  }
+  return used.size ? [...used].sort() : ['local']
+}
+function surfaceErrors(entry, registry) {
+  const issues = []
+  if (!entry.behavior || !entry.regression?.length) issues.push('Missing regression for ' + entry.id)
+  for (const path of entry.regression ?? []) if (!existsSync(path)) issues.push('Missing regression ' + path)
+  const actual = surfaceControls(entry, registry)
+  if (actual.join() !== [...entry.controls].sort().join()) issues.push(entry.id + ' uses ' + actual.join(', '))
+  return issues
+}
+export function controlErrors(surfaces, registry) {
+  const issues = []
+  for (const [id, control] of Object.entries(registry)) {
+    for (const path of [control.source, control.example]) if (!path || !existsSync(path)) issues.push('Missing ' + id + ' reference ' + path)
+  }
+  return issues.concat(surfaces.flatMap(entry => surfaceErrors(entry, registry)))
+}

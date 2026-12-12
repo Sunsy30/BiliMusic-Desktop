@@ -1,0 +1,82 @@
+import {createRoot} from 'react-dom/client'
+import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
+import {LibraryView} from '../../../src/features/library/LibraryView'
+import {VideoPartsList} from '../../../src/features/library/VideoPartsList'
+import {LinkedFolderView} from '../../../src/features/library/LinkedFolderView'
+import {DownloadsView} from '../../../src/features/downloads/DownloadsView'
+import {FloatingLyricsSettings} from '../../../src/features/settings/FloatingLyricsSettings'
+import {LargePlaylist} from '../../../src/large-screen/Library'
+import {linkedFolderKey} from '../../../src/services/linkedFolders'
+import {accountQueryKey} from '../../../src/services/queryKeys'
+import {installOverlayBack} from '../../../src/shared/overlayStack'
+import {ViewportProvider} from '../../../src/shared/ViewportProvider'
+import {ActionMenu} from '../../../src/shared/ActionMenu'
+import {extensionAppearance} from '../../../src/features/plugins/theme'
+
+const client = new QueryClient({defaultOptions: {queries: {staleTime: Infinity, retry: false}}})
+const records = Array.from({length: 80}, (_, i) => ({
+  id: 'row-' + i,
+  title: ['一路向北', '晴天', '夜曲', '稻香'][i % 4] + ' · ' + (i + 1),
+  artist: '周杰伦',
+  durationSeconds: 190,
+  partCount: 1,
+  source: {provider: 'bilibili', bvid: 'BV' + String(i).padStart(10, '0'), cid: i + 1, page: 1}
+}))
+const saved = {name: '通勤歌单', id: 'local', trackCount: records.length}
+const favorite = {...saved, id: 'system:favorites', name: '我喜欢', isSystem: true}
+const linked = {...saved, name: '关联收藏夹', id: 'linked:42', biliFolderId: 42}
+const videos = records.map(({title, source}) => ({title, bvid: source.bvid, cover: '', duration: 190}))
+for (const playlist of [saved, favorite]) {
+  client.setQueryData(accountQueryKey('library', 'saved', playlist.id), records)
+  client.setQueryData(accountQueryKey('library', playlist.id), records)
+}
+client.setQueryData(accountQueryKey('library', 'recent', undefined), records)
+client.setQueryData(linkedFolderKey(42), {folderId: 42, name: linked.name, refreshedAt: Math.floor(Date.now() / 1000), videos})
+client.setQueryData(
+  accountQueryKey('downloads'),
+  records.map(track => ({id: track.id, trackId: track.id, track, targetPath: '/Music/' + track.title + '.m4a', status: 'completed', receivedBytes: 1000}))
+)
+function Screen({name}) {
+  switch (name) {
+    case 'playlist':
+      return <LibraryView playlist={saved} />
+    case 'liked':
+      return <LibraryView playlist={favorite} />
+    case 'history':
+      return <LibraryView recent />
+    case 'linked':
+      return <LinkedFolderView playlist={linked} onUnlink={() => {}} />
+    case 'downloads':
+      return <DownloadsView />
+    case 'large':
+      return <LargePlaylist playlist={saved} onMore={() => {}} navigate={() => {}} />
+    case 'lyrics':
+      return (
+        <div className="settings-page">
+          <FloatingLyricsSettings />
+        </div>
+      )
+    case 'context':
+      return (
+        <ActionMenu label="操作" contextPosition={{left: innerWidth - 3, top: innerHeight - 3}}>
+          {close => <button onClick={close}>关闭菜单</button>}
+        </ActionMenu>
+      )
+    default:
+      return <VideoPartsList stickyToolbar videoCollection={name === 'collection'} tracks={records} />
+  }
+}
+installOverlayBack()
+const name = new URLSearchParams(location.search).get('view')
+const root = document.getElementById('root')
+window.fixtureDownloads = client.getQueryData(accountQueryKey('downloads'))
+window.appearance = () => extensionAppearance(document.documentElement)
+createRoot(root).render(
+  <QueryClientProvider client={client}>
+    <ViewportProvider>
+      <main className={name === 'large' ? 'large-main' : 'stage-scroll'} data-scroll-root>
+        <Screen name={name} />
+      </main>
+    </ViewportProvider>
+  </QueryClientProvider>
+)

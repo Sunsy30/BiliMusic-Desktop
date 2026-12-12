@@ -136,7 +136,8 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
                   </button>
                   <button
                     type="button"
-                    className="collection-flat-button"
+                    className="collection-flat-button library-select-action"
+                    data-focus="linked-multiselect"
                     disabled={!visibleTracks.length || busy}
                     onClick={() => {
                       setAdding(false)
@@ -295,7 +296,7 @@ function LinkedVideoRow({
   const rowTitle = entry.title || video.bvid
   const disclosure = useMultipartDisclosure(rowTitle, expanded, onOpen, `expand-${entry.id}`)
   const playing = current && !expanded
-  const actions = {openParts: multiple ? onOpen : undefined, play, linkedVideo: {onRemove, multipart: multiple}, editLyrics: true, startSelection: () => selection.enterWith(entry.id)}
+  const actions = {openParts: multiple ? onOpen : undefined, play, linkedVideo: {onRemove, multipart: multiple}, editLyrics: true}
   return (
     <article ref={ref} data-offline-unavailable={unavailable || undefined} className="result-card">
       <div className={expanded || selecting ? 'search-result-heading' : 'search-result-heading playing-row'} data-selecting={selecting || undefined} data-current-row={current ? video.bvid : undefined} onContextMenu={selecting ? undefined : event => showTrackMenu(event, entry, undefined, queue, actions)}>

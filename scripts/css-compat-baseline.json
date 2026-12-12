@@ -1191,7 +1191,7 @@
           "count": 3
         },
         "css-has": {
-          "count": 4
+          "count": 1
         },
         "css-matches-pseudo": {
           "count": 3
@@ -1208,7 +1208,7 @@
           "count": 3
         },
         "css-has": {
-          "count": 4
+          "count": 1
         }
       },
       "safari13": {
@@ -1219,7 +1219,7 @@
           "count": 3
         },
         "css-has": {
-          "count": 4
+          "count": 1
         },
         "css-matches-pseudo": {
           "count": 3
@@ -1886,7 +1886,7 @@
           "count": 2
         },
         "css-has": {
-          "count": 5
+          "count": 1
         }
       },
       "safari13": {
@@ -1894,7 +1894,7 @@
           "count": 2
         },
         "css-has": {
-          "count": 5
+          "count": 1
         },
         "css-logical-props": {
           "count": 2
