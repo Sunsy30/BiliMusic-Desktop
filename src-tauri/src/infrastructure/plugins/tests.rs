@@ -622,3 +622,60 @@ fn a_revoked_release_can_be_replaced_with_a_compatible_older_release() {
         );
     });
 }
+
+#[test]
+fn uninstalling_without_keeping_private_data_purges_blob_storage() {
+    run(async {
+        let signing = SigningKey::new();
+        let directory = TemporaryRegistry::new();
+        let blob_root = directory.0.join("plugin-blobs");
+        let registry = directory
+            .client(&signing, vec![])
+            .with_private_blobs(&blob_root);
+        let storage = blob::BlobStorage::initialize(&blob_root).unwrap();
+        let sample = |key: &'static str, bytes: &'static [u8]| blob::BlobWrite {
+            key,
+            bytes,
+            content_type: None,
+            expected: None,
+            cache: false,
+        };
+        storage
+            .put("demo.plugin", None, None, sample("kept", b"one"))
+            .unwrap();
+        storage
+            .put("other.plugin", None, None, sample("kept", b"two"))
+            .unwrap();
+
+        // Keeping private data leaves Blob objects in place for a reinstall.
+        registry
+            .uninstall_with_data("demo.plugin", true)
+            .await
+            .unwrap();
+        assert!(
+            storage
+                .get("demo.plugin", "kept", 0, None)
+                .unwrap()
+                .is_some()
+        );
+
+        // Clearing private data removes only that plugin's Blob objects.
+        registry
+            .uninstall_with_data("demo.plugin", false)
+            .await
+            .unwrap();
+        assert!(
+            storage
+                .get("demo.plugin", "kept", 0, None)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            storage
+                .get("other.plugin", "kept", 0, None)
+                .unwrap()
+                .is_some()
+        );
+        assert!(!blob_root.join("data").join("demo.plugin").exists());
+    });
+}

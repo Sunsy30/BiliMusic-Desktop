@@ -176,6 +176,12 @@ impl LeaseRegistry {
         }
     }
 
+    /// Drops every lease this plugin holds without revealing anything about
+    /// other plugins' leases.
+    fn purge_plugin(&self, plugin_id: &str) {
+        self.lock().retain(|_, lease| lease.plugin_id != plugin_id);
+    }
+
     /// Drops idle leases and returns every `(plugin, chunk hash)` pair that is
     /// still pinned, so the sweep can leave those chunks on disk.
     fn expire(&self, now: u64) -> HashSet<(String, String)> {
@@ -918,6 +924,52 @@ impl BlobStorage {
         self.usage(plugin_id)
     }
 
+    /// Removes everything one plugin stored: objects, chunks, uploads, GC
+    /// records and its quota grant, then the chunk tree on disk. Called when
+    /// the user uninstalls a plugin and chooses to delete its private data; an
+    /// uninstall that keeps private data leaves the store untouched.
+    ///
+    /// Metadata goes first, so a chunk file that cannot be removed (a locked
+    /// handle on Windows, a read-only directory) is left orphaned rather than
+    /// becoming addressable again. Purge is idempotent and leaves no quota row:
+    /// a reinstall starts at the default limit.
+    pub fn purge(&self, plugin_id: &str) -> Result<(), BlobError> {
+        let plugin_root = self.plugin_root(plugin_id)?;
+        let mut connection = self.open()?;
+        let transaction = connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(BlobError::Database)?;
+        let uploads: Vec<String> = {
+            let mut statement = transaction
+                .prepare("SELECT id FROM blob_upload WHERE plugin_id = ?1")
+                .map_err(BlobError::Database)?;
+            let rows = statement
+                .query_map([plugin_id], |row| row.get(0))
+                .map_err(BlobError::Database)?;
+            rows.collect::<rusqlite::Result<Vec<String>>>()
+                .map_err(BlobError::Database)?
+        };
+        for statement in [
+            "DELETE FROM blob_object_chunk WHERE plugin_id = ?1",
+            "DELETE FROM blob_object WHERE plugin_id = ?1",
+            "DELETE FROM blob_chunk WHERE plugin_id = ?1",
+            "DELETE FROM blob_gc WHERE plugin_id = ?1",
+            "DELETE FROM blob_upload WHERE plugin_id = ?1",
+            "DELETE FROM blob_quota WHERE plugin_id = ?1",
+        ] {
+            transaction
+                .execute(statement, [plugin_id])
+                .map_err(BlobError::Database)?;
+        }
+        transaction.commit().map_err(BlobError::Database)?;
+        for id in uploads {
+            let _ = fs::remove_file(self.upload_path(&id));
+        }
+        let _ = fs::remove_dir_all(plugin_root);
+        self.leases.purge_plugin(plugin_id);
+        Ok(())
+    }
+
     /// Drops expired uploads and reclaims chunks whose grace window has
     /// passed. Startup and the hourly background task both call this; nothing
     /// here touches an object a plugin can still address.
@@ -1034,6 +1086,10 @@ impl BlobStorage {
     }
 
     fn plugin_chunks(&self, plugin_id: &str) -> Result<PathBuf, BlobError> {
+        Ok(self.plugin_root(plugin_id)?.join("chunks"))
+    }
+
+    fn plugin_root(&self, plugin_id: &str) -> Result<PathBuf, BlobError> {
         if plugin_id.is_empty()
             || plugin_id.len() > 128
             || plugin_id.contains(['/', '\\', ':', '\0'])
@@ -1042,7 +1098,7 @@ impl BlobStorage {
         {
             return Err(BlobError::Invalid);
         }
-        Ok(self.data_root().join(plugin_id).join("chunks"))
+        Ok(self.data_root().join(plugin_id))
     }
 }
 
@@ -1357,6 +1413,7 @@ fn now_ms() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::infrastructure::plugins::blob::params::DEFAULT_QUOTA_BYTES;
     use crate::infrastructure::plugins::blob::tests::TemporaryRoot;
 
     fn write<'a>(key: &'a str, bytes: &'a [u8]) -> BlobWrite<'a> {
@@ -2090,6 +2147,66 @@ mod tests {
             storage
                 .put("demo.plugin", None, None, write("body", &[7u8; 2_000]))
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn purge_removes_only_that_plugins_objects_uploads_and_grant() {
+        let root = TemporaryRoot::new();
+        let storage = root.storage();
+        storage
+            .put("demo.plugin", None, None, write("keep", b"payload"))
+            .unwrap();
+        storage
+            .put("other.plugin", None, None, write("survivor", b"other"))
+            .unwrap();
+        let pending = storage
+            .create_upload("demo.plugin", upload("half"))
+            .unwrap();
+        storage
+            .write_upload("demo.plugin", &pending.id, 0, b"partial")
+            .unwrap();
+        storage.set_quota("demo.plugin", 100 * 1024 * 1024).unwrap();
+
+        storage.purge("demo.plugin").unwrap();
+
+        let usage = storage.usage("demo.plugin").unwrap();
+        assert_eq!(usage.object_count, 0);
+        assert_eq!(usage.used_bytes, 0);
+        assert_eq!(usage.physical_bytes, 0);
+        // The grant goes with the data, so a reinstall starts at the default.
+        assert_eq!(usage.limit_bytes, DEFAULT_QUOTA_BYTES);
+        assert!(
+            storage
+                .list("demo.plugin", "", None, None)
+                .unwrap()
+                .items
+                .is_empty()
+        );
+        assert!(!root.0.join("data").join("demo.plugin").exists());
+        assert!(!storage.upload_path(&pending.id).exists());
+        assert!(matches!(
+            storage.write_upload("demo.plugin", &pending.id, 7, b"x"),
+            Err(BlobError::NotFound)
+        ));
+
+        // Another plugin's objects and the store itself keep working.
+        assert_eq!(
+            storage
+                .get("other.plugin", "survivor", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"other".to_vec()
+        );
+        storage
+            .put("demo.plugin", None, None, write("again", b"ok"))
+            .unwrap();
+        assert_eq!(
+            storage
+                .get("demo.plugin", "again", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"ok".to_vec()
         );
     }
 }

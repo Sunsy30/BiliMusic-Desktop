@@ -158,6 +158,7 @@ struct VerifiedCatalog {
 
 pub struct PluginRegistry {
     path: PathBuf,
+    private_blobs: Option<PathBuf>,
     version: Version,
     platform: Platform,
     key: Option<[u8; 32]>,
@@ -246,6 +247,7 @@ impl PluginRegistry {
     ) -> Self {
         Self {
             path,
+            private_blobs: None,
             version,
             platform,
             key,
@@ -279,6 +281,13 @@ impl PluginRegistry {
     fn require_v4(&mut self, recovery_key: Option<[u8; 32]>) {
         self.desktop_v4_required = true;
         self.desktop_recovery_key = recovery_key;
+    }
+
+    /// Points the registry at the device-scoped Blob root so uninstalling a
+    /// plugin without keeping its private data also removes its Blob objects.
+    pub fn with_private_blobs(mut self, root: impl Into<PathBuf>) -> Self {
+        self.private_blobs = Some(root.into());
+        self
     }
 
     fn client(&self) -> Option<&reqwest::Client> {
@@ -459,6 +468,9 @@ impl PluginRegistry {
     ) -> Result<Snapshot, PluginError> {
         let _guard = self.operations.lock().await;
         self.uninstall_desktop(id, retain_private)?;
+        if !retain_private {
+            self.purge_private_blobs(id);
+        }
         if !self.requires_executable_packages() {
             let mut state = self.read_state();
             let original = state.installed.len();
@@ -468,6 +480,20 @@ impl PluginRegistry {
             }
         }
         Ok(self.snapshot_from(self.cached_catalog(), false))
+    }
+
+    /// Deletes a plugin's private Blob data when it is uninstalled without
+    /// keeping it. Best effort: the uninstall has already succeeded, and a
+    /// locked file must not report it as failed. A store that was never
+    /// created is left alone, so an uninstall does not bring it into being.
+    fn purge_private_blobs(&self, id: &str) {
+        let Some(root) = &self.private_blobs else {
+            return;
+        };
+        let Ok(Some(storage)) = blob::BlobStorage::existing(root) else {
+            return;
+        };
+        let _ = storage.purge(id);
     }
 
     fn read_state(&self) -> RegistryState {

@@ -152,16 +152,20 @@ pub fn run() {
                     .ok()
                     .map(|path| path.join("music-hot-search-v1")),
             )?);
-            app.manage(infrastructure::plugins::PluginRegistry::new(
-                app.path().app_data_dir()?.join("plugins-v1"),
-                app.package_info().version.clone(),
-                &app.config().identifier,
-            ));
+            let app_data = app.path().app_data_dir()?;
+            app.manage(
+                infrastructure::plugins::PluginRegistry::new(
+                    app_data.join("plugins-v1"),
+                    app.package_info().version.clone(),
+                    &app.config().identifier,
+                )
+                .with_private_blobs(app_data.join("plugin-blobs")),
+            );
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_platform::PluginHost::default());
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_blob::Blobs::new(
-                app.path().app_data_dir()?.join("plugin-blobs"),
+                app_data.join("plugin-blobs"),
             ));
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_service::PluginServices::default());

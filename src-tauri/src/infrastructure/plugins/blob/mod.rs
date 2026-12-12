@@ -81,6 +81,21 @@ impl BlobStorage {
         Ok(storage)
     }
 
+    /// Opens a store that already exists without creating the layout, running
+    /// startup cleanup or sweeping. Returns `None` when this installation has
+    /// never used Blob storage, so deleting private data for one plugin does
+    /// not bring the store into existence or abort another plugin's upload.
+    pub fn existing(root: impl Into<PathBuf>) -> Result<Option<Self>, BlobError> {
+        let storage = Self {
+            root: root.into(),
+            leases: ops::LeaseRegistry::default(),
+        };
+        if !storage.index_path().exists() {
+            return Ok(None);
+        }
+        Ok(Some(storage))
+    }
+
     /// Root of the movable chunk tree; `data/<pluginId>/chunks/<sha256>`.
     fn data_root(&self) -> PathBuf {
         self.root.join("data")

@@ -2,7 +2,7 @@
 
 > 状态：参数默认值已确认（#126，2026-12-10），实现按本文推进；后续变化先改 issue，再改本文与常量。
 > 范围：宿主侧 Blob 的数据边界、目录布局、冻结参数、错误映射与迁移规则。SDK 方法形状见 #126；Windows 根迁移由宿主设置页负责（#129）。
-> 进度：P0 已实现 `put/get/stat/list/delete/usage`、`sdk.blob` 与 `storage.blob` 权限；P1 实现流式上传 `createUpload/write/finish`、上传 TTL 清理与 GC 宽限回收；P2 实现读租约 `openRead/read/closeRead`，租约固定 manifest 且 GC 跳过被固定的 chunk；P3 实现配额 grant（宿主命令 `plugin_blob_grant`，档位 50/100/200/512 MiB）与 cache LRU 清理。根迁移与设置页按第 8 节顺序继续。
+> 进度：P0 已实现 `put/get/stat/list/delete/usage`、`sdk.blob` 与 `storage.blob` 权限；P1 实现流式上传 `createUpload/write/finish`、上传 TTL 清理与 GC 宽限回收；P2 实现读租约 `openRead/read/closeRead`，租约固定 manifest 且 GC 跳过被固定的 chunk；P3 实现配额 grant（宿主命令 `plugin_blob_grant`，档位 50/100/200/512 MiB）与 cache LRU 清理；P4 实现卸载清理：用户选择“同时清除私有数据”时删除该插件的对象、chunk、上传与配额授予。根迁移与设置页按第 8 节顺序继续。
 
 ## 1. 能力边界
 
@@ -67,6 +67,7 @@ Blob 永远属于设备本地：它不进入坚果云 WebDAV 同步或账号备�
 - **读**：`openRead` 固定 manifest generation 并持读租约；`read` 支持任意 offset，单次最多返回 1 MiB，`closeRead` 释放租约。读租约期间 GC 不得删除活跃 chunk；租约空闲超时自动释放。
 - **覆盖**：产生新 revision；旧 revision 不再按 key 寻址，旧 chunk 由引用计数回收。写入可带 `expected`：省略为 last-writer-wins，不匹配返回 `blob_revision_conflict`。
 - **删除**：幂等；删除是标记 + 引用计数递减，物理回收交给 GC。
+- **卸载**：默认保留私有数据（与 KV 设置一致），重装后可继续读取；用户选择“同时清除私有数据”时，宿主在一个事务里删除该插件的对象、chunk、上传、GC 记录与配额授予，再删除 `data/<pluginId>` 与未完成上传的临时文件，并清掉进程内该插件的读租约。配额授予随数据删除，重装回到默认 20 MiB；从未使用过 Blob 的安装不会因卸载创建 `plugin-blobs/`。
 - **配额与 cache**：写入前若 `已用 + 新对象` 超过配额，按 `last_used_at`（读取时间）从旧到新回收 `cache: true` 的对象，直到放得下；非缓存对象永不自动回收，仍超出时写入返回 `storage_full`。单对象大于配额同样返回 `storage_full`。宿主调低配额时立即按同一顺序清理 cache；`last_used_at` 在 `get` 与 `openRead` 时更新。
 - **管理入口**：宿主设置页按插件展示已用字节与授予档位，读取走 `plugin_blob_quota`、授予走 `plugin_blob_grant`；没有任何插件存在 Blob 对象时不显示该入口，也不显示空状态。磁盘剩余空间、低空间通知与跨消费者清理属于空间治理需求，Blob 只执行授予额度，不把 `storage_full` 与磁盘不足混用。
 
@@ -105,7 +106,7 @@ Blob 永远属于设备本地：它不进入坚果云 WebDAV 同步或账号备�
 
 1. 元数据库与目录布局、常量化参数。
 2. 上传、去重提交、读租约与 revision。
-3. 引用计数、GC、资源授权与配额执行。
+3. 引用计数、GC、资源授权与配额执行、卸载清理。
 4. SDK 写/读路径与 `storage.changed` 事件。
 5. 根迁移状态机与路径安全（入口在宿主设置页）。
 6. 设置页（Blob 占用与根迁移，仅在存在对象时显示）、故障注入与文档。
