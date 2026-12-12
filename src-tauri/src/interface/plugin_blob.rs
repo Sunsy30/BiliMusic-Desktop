@@ -1,7 +1,10 @@
 use super::plugin_platform::{PluginHost, main_window};
 use crate::{
     infrastructure::plugins::{
-        blob::{BlobError, BlobStorage, BlobUploadRequest, BlobUsage, BlobWrite, sweep_interval},
+        blob::{
+            BlobError, BlobOverview, BlobStorage, BlobUploadRequest, BlobUsage, BlobWrite,
+            sweep_interval,
+        },
         valid_plugin_id,
     },
     plugin_runtime::PluginFailure,
@@ -29,6 +32,12 @@ impl Blobs {
             storage,
             ready: Mutex::new(false),
         }
+    }
+
+    /// Reads the settings-page overview without creating `plugin-blobs/`:
+    /// a device that never used Blob storage renders no entry.
+    pub fn overview(&self) -> Result<Vec<BlobOverview>, PluginFailure> {
+        self.storage.overview().map_err(failure)
     }
 
     fn storage(&self) -> Result<BlobStorage, PluginFailure> {
@@ -416,6 +425,37 @@ pub async fn plugin_blob_grant(
         .state::<Blobs>()
         .storage()?
         .set_quota(&id, limit_bytes)
+        .map_err(failure)
+}
+
+/// Lists the plugins that currently store Blob objects. The settings page
+/// hides its entry when this is empty. Reading does not initialize the store.
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub async fn plugin_blob_overview(
+    window: WebviewWindow,
+) -> Result<Vec<BlobOverview>, PluginFailure> {
+    main_window(&window)?;
+    window.state::<Blobs>().overview()
+}
+
+/// Deletes one plugin's objects, unfinished uploads and GC records while
+/// keeping the quota the user granted. The settings page confirms the
+/// consequences before calling it; plugins rebuild what they still need.
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub async fn plugin_blob_clear(
+    window: WebviewWindow,
+    id: String,
+) -> Result<BlobUsage, PluginFailure> {
+    main_window(&window)?;
+    if !valid_plugin_id(&id) {
+        return Err(failure(BlobError::Invalid));
+    }
+    window
+        .state::<Blobs>()
+        .storage()?
+        .clear(&id)
         .map_err(failure)
 }
 

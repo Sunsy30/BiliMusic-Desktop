@@ -17,12 +17,13 @@ mod ops;
 mod params;
 mod schema;
 
-pub(crate) use ops::{BlobUploadRequest, BlobUsage, BlobWrite};
+pub(crate) use ops::{BlobOverview, BlobUploadRequest, BlobUsage, BlobWrite};
 
 use rusqlite::Connection;
 use std::{
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -52,6 +53,9 @@ pub struct BlobStorage {
     /// process that opened them: they pin chunk hashes for `sweep` and carry
     /// no on-disk row, so a restart drops them without cleanup.
     leases: ops::LeaseRegistry,
+    /// SQLite serializes the metadata but not the files installed before
+    /// commit or deleted afterwards. All clones share this outer lock.
+    files: Arc<RwLock<()>>,
 }
 
 impl BlobStorage {
@@ -60,6 +64,7 @@ impl BlobStorage {
         Self {
             root: root.into(),
             leases: ops::LeaseRegistry::default(),
+            files: Arc::default(),
         }
     }
 
@@ -95,6 +100,18 @@ impl BlobStorage {
     /// Root of the movable chunk tree; `data/<pluginId>/chunks/<sha256>`.
     fn data_root(&self) -> PathBuf {
         self.root.join("data")
+    }
+
+    /// Take this before opening the database and hold it until the last
+    /// filesystem/lease operation. Normal requests may still run in parallel.
+    fn file_operation(&self) -> RwLockReadGuard<'_, ()> {
+        self.files.read().unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn file_cleanup(&self) -> RwLockWriteGuard<'_, ()> {
+        self.files
+            .write()
+            .unwrap_or_else(|error| error.into_inner())
     }
 
     fn upload_root(&self) -> PathBuf {
