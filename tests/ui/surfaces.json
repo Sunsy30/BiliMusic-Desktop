@@ -586,6 +586,7 @@
       "native/android-player/android/src/main/java/PlayerPlugin.kt": "native",
       "native/ios-player/ios/Sources/NeteaseLoginViewController.swift": "native",
       "native/ios-player/ios/Sources/PlayerPlugin.swift": "native",
+      "native/ios-player/ios/Sources/PlayerWindow.swift": "native",
       "native/ohos-player/ohos/NativeQueue.ets": "native",
       "native/ohos-player/ohos/PlayerPlugin.ets": "native",
       "platforms/ohos/EntryAbility.ets": "native",

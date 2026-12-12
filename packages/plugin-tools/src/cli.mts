@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import {cp, mkdir, readdir, realpath, writeFile} from 'node:fs/promises'
-import {join, resolve} from 'node:path'
-import {fileURLToPath, pathToFileURL} from 'node:url'
+import {join, relative, resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {parseArgs} from 'node:util'
 import type {Platform, PluginManifest} from '@bilimusic/plugin-sdk'
 import {contract} from '../dist/sdk-source.js'
@@ -186,7 +186,16 @@ export async function runCli(args: string[], cwd = process.cwd()): Promise<void>
   }
 }
 
-if (process.argv[1] && pathToFileURL(await realpath(process.argv[1]).catch(() => resolve(process.argv[1]))).href === import.meta.url) {
+// Early Node 22 builds need a fallback. Windows may spell the same temp
+// directory as a short path in one argument and a long path in the other.
+async function isEntryPoint() {
+  if (typeof import.meta.main === 'boolean') return import.meta.main
+  if (!process.argv[1]) return false
+  const canonical = (path: string) => realpath(path).catch(() => resolve(path))
+  return relative(await canonical(process.argv[1]), await canonical(fileURLToPath(import.meta.url))) === ''
+}
+
+if (await isEntryPoint()) {
   await runCli(process.argv.slice(2)).catch(error => {
     console.error(error.message)
     process.exitCode = 1

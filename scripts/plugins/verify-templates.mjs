@@ -48,11 +48,16 @@ async function scaffold({work, deps, offline}, name) {
   pkg.bugs = {url: pkg.repository + '/issues'}
   await writeFile(file, JSON.stringify(pkg))
   install(root, offline)
-  for (const script of ['typecheck', 'build', 'test']) run(root, process.env.npm_execpath, 'run', script)
+  for (const script of ['typecheck', 'build']) run(root, process.env.npm_execpath, 'run', script)
   const dir = join(root, 'dist/plugin/production')
   const archives = (await readdir(dir)).filter(file => file.endsWith('.bmplugin'))
   assert.equal(archives.length, 1)
-  return {root, id, path: join(dir, archives[0])}
+  const path = join(dir, archives[0])
+  const production = await readFile(path)
+  for (const absolute of [root, root.replaceAll('\\', '/')]) assert.ok(!production.includes(absolute), name + ' bundled a local source path')
+  run(root, process.env.npm_execpath, 'run', 'test')
+  assert.equal(sha(await readFile(path)), sha(production), name + ' tests replaced the production archive')
+  return {root, id, path}
 }
 
 async function checkOne(options, name) {
