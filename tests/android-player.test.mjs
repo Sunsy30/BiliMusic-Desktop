@@ -362,6 +362,24 @@ test('Android routes playback, seek and volume to native service and accepts onl
   await s.getState().toggle()
   assert.deepEqual(nativeTest.controls.slice(-3), [['seek', 20], ['volume', 0.3], ['pause']])
 })
+test('Android mutes and restores native volume, and new playback starts silent while muted', async () => {
+  const s = setup()
+  await s.getState().play(track)
+  s.getState().toggleMute()
+  assert.equal(s.getState().muted, true)
+  assert.deepEqual(nativeTest.controls.at(-1), ['volume', 0])
+
+  s.getState().toggleMute()
+  assert.equal(s.getState().muted, false)
+  assert.deepEqual(nativeTest.controls.at(-1), ['volume', 1])
+
+  s.getState().setVolume(0.3)
+  assert.equal(s.getState().muted, false)
+  s.getState().toggleMute()
+  await s.getState().play({...track, id: 'bilibili:BV123:2', source: {...track.source, cid: 2}})
+  assert.equal(nativeTest.plays.at(-1)[3], 0)
+})
+
 test('Android cancel during URL resolution prevents late native autoplay', async () => {
   const s = setup()
   let resolve

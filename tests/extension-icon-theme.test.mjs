@@ -92,7 +92,7 @@ test('Atom Material package is deterministic, L0, and covers all documented icon
     const bytes = buildPluginArchive(new Map([...files, ['manifest.json', Buffer.from(JSON.stringify(manifest))], ['themes/palette.json', Buffer.from('{}')]]))
     assert.deepEqual((await verifyExecutableManifest(bytes, metadata, metadata.releases[0])).manifest.contributes, contributes)
   }
-  assert.equal(ICON_SLOTS.length, 151)
+  assert.equal(ICON_SLOTS.length, 152)
   assert.deepEqual(Object.keys(material.icons).sort(), [...ICON_SLOTS].sort())
   for (const [slot, shape] of Object.entries(material.icons)) {
     const paths = Array.isArray(shape) ? shape : [...shape.paths, ...(shape.filled ?? [])]

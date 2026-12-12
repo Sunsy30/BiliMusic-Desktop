@@ -81,6 +81,8 @@ type PlayerState = {
   progressSeconds: number
   durationSeconds: number
   volume: number
+  muted: boolean
+  lastAudibleVolume: number
   rate: number
   resumeThresholdSeconds: ResumeThreshold
   setResumeThreshold: (threshold: ResumeThreshold) => void
@@ -104,6 +106,7 @@ type PlayerState = {
   previous: () => Promise<void>
   seek: (seconds: number) => void
   setVolume: (volume: number) => void
+  toggleMute: () => void
   toggleShuffle: () => void
   cycleRepeat: () => void
   cyclePlaybackMode: () => void
@@ -118,13 +121,14 @@ let audio: HTMLAudioElement | null = null
 let trackGainDb = 0
 const desktopGain = createOutputGain()
 let gainTimer: ReturnType<typeof setTimeout> | undefined
+const effectiveVolume = (state: Pick<PlayerState, 'volume' | 'muted'>) => (state.muted ? 0 : state.volume)
 function applyDesktopOutput(smooth = false) {
   clearTimeout(gainTimer)
   desktopGain.set(useLoudnessSettings.getState().enabled ? trackGainDb : 0, smooth)
   const element = audio
   const tick = () => {
     if (!element || element !== audio) return
-    element.volume = outputVolume(usePlayerStore.getState().volume, desktopGain.current())
+    element.volume = outputVolume(effectiveVolume(usePlayerStore.getState()), desktopGain.current())
     if (desktopGain.active()) gainTimer = setTimeout(tick, 20)
   }
   tick()
@@ -504,7 +508,10 @@ export function playbackClock() {
   return audio && loadedTrackId !== null && loadedTrackId === state.current?.id ? audio.currentTime : state.progressSeconds
 }
 
-type PlayerSnapshotDraft = Pick<PlayerState, 'queueId' | 'occurrences' | 'queueBase' | 'queueOrigins' | 'shuffleState' | 'current' | 'queue' | 'queueSource' | 'queueReversed' | 'progressSeconds' | 'durationSeconds' | 'volume' | 'rate' | 'shuffled' | 'repeatMode' | 'resumeThresholdSeconds'> & {offlineQueue?: boolean}
+type PlayerSnapshotDraft = Pick<
+  PlayerState,
+  'queueId' | 'occurrences' | 'queueBase' | 'queueOrigins' | 'shuffleState' | 'current' | 'queue' | 'queueSource' | 'queueReversed' | 'progressSeconds' | 'durationSeconds' | 'volume' | 'muted' | 'lastAudibleVolume' | 'rate' | 'shuffled' | 'repeatMode' | 'resumeThresholdSeconds'
+> & {offlineQueue?: boolean}
 
 const {storage: playerStorage, flush: flushPlayerSnapshot, journal: queueJournal, ready: queueReady} = createPlayerSnapshotStorage<PlayerSnapshotDraft>()
 window.addEventListener('pagehide', () => {
@@ -590,7 +597,8 @@ function playerAudio() {
   if (!audio) {
     audio = new Audio()
     audio.preload = 'metadata'
-    audio.volume = outputVolume(usePlayerStore.getState().volume, useLoudnessSettings.getState().enabled ? trackGainDb : 0)
+    const state = usePlayerStore.getState()
+    audio.volume = outputVolume(effectiveVolume(state), useLoudnessSettings.getState().enabled ? trackGainDb : 0)
     bindAudioEvents(audio)
   }
   return audio
@@ -611,6 +619,8 @@ export const usePlayerStore = create<PlayerState>()(
       progressSeconds: 0,
       durationSeconds: inDesktopShell ? 0 : demoTracks[1].durationSeconds,
       volume: isMobile ? 1 : 0.7,
+      muted: false,
+      lastAudibleVolume: isMobile ? 1 : 0.7,
       rate: 1,
       resumeThresholdSeconds: 0,
       setResumeThreshold: value => set({resumeThresholdSeconds: normalizeResumeThreshold(value)}),
@@ -767,7 +777,7 @@ export const usePlayerStore = create<PlayerState>()(
             loadedTrackId = storedTrack.id
             initialPositionPending = position > 0
             const nativeTrack = isAndroid ? {...storedTrack, liked: get().current?.liked ?? storedTrack.liked} : storedTrack
-            await playMobileAudio(nativeTrack, plan.url, position, get().volume, true, loadedCollectionRef, get().rate, false, plan.upgradeUrl, resumePolicy, gain, trace.operation, accountSession, plan.source)
+            await playMobileAudio(nativeTrack, plan.url, position, effectiveVolume(get()), true, loadedCollectionRef, get().rate, false, plan.upgradeUrl, resumePolicy, gain, trace.operation, accountSession, plan.source)
             return
           }
           const element = playerAudio()
@@ -1159,17 +1169,38 @@ export const usePlayerStore = create<PlayerState>()(
       setVolume: volume => {
         const valid = controlScope.begin('volume')
         const normalized = Math.max(0, Math.min(1, volume))
+        set({volume: normalized, muted: false, ...(normalized > 0 ? {lastAudibleVolume: normalized} : {})})
         if (isMobile)
           void controlMobileAudio('volume', normalized).catch(error => {
             if (valid()) nativeError(error)
           })
         else {
           playerAudio()
-          set({volume: normalized})
           applyDesktopOutput()
+        }
+      },
+      toggleMute: () => {
+        const state = get()
+        const valid = controlScope.begin('volume')
+        if (!state.muted) {
+          set({muted: true})
+          if (isMobile)
+            void controlMobileAudio('volume', 0).catch(error => {
+              if (valid()) nativeError(error)
+            })
+          else applyDesktopOutput()
           return
         }
-        set({volume: normalized})
+        const restored = state.volume > 0 ? state.volume : state.lastAudibleVolume
+        set({muted: false, ...(state.volume > 0 ? {} : {volume: restored})})
+        if (isMobile)
+          void controlMobileAudio('volume', restored).catch(error => {
+            if (valid()) nativeError(error)
+          })
+        else {
+          playerAudio()
+          applyDesktopOutput()
+        }
       },
       setRate: async rate => {
         if (!playbackRates.some(option => option === rate) || rate === get().rate) return
@@ -1214,6 +1245,8 @@ export const usePlayerStore = create<PlayerState>()(
         return {
           ...initial,
           ...restored,
+          muted: saved.muted ?? initial.muted,
+          lastAudibleVolume: saved.lastAudibleVolume ?? (saved.volume !== undefined && saved.volume > 0 ? saved.volume : initial.lastAudibleVolume),
           rate: playbackRates.find(option => option === saved.rate) ?? initial.rate,
           resumeThresholdSeconds: saved.resumeThresholdSeconds !== undefined ? normalizeResumeThreshold(saved.resumeThresholdSeconds) : legacyAutoResume === false ? null : initial.resumeThresholdSeconds,
           repeatMode: saved.shuffled ? 'all' : saved.repeatMode || initial.repeatMode,
@@ -1224,7 +1257,7 @@ export const usePlayerStore = create<PlayerState>()(
           ...(retiredCurrent ? {progressSeconds: 0, durationSeconds: 0} : {})
         }
       },
-      partialize: ({queueId, occurrences, queueBase, queueOrigins, shuffleState, current, queue, queueSource, queueReversed, progressSeconds, durationSeconds, volume, rate, shuffled, repeatMode, resumeThresholdSeconds}) => ({
+      partialize: ({queueId, occurrences, queueBase, queueOrigins, shuffleState, current, queue, queueSource, queueReversed, progressSeconds, durationSeconds, volume, muted, lastAudibleVolume, rate, shuffled, repeatMode, resumeThresholdSeconds}) => ({
         queueId,
         occurrences,
         queueBase,
@@ -1237,6 +1270,8 @@ export const usePlayerStore = create<PlayerState>()(
         progressSeconds,
         durationSeconds,
         volume,
+        muted,
+        lastAudibleVolume,
         rate,
         shuffled,
         repeatMode,
@@ -1881,7 +1916,7 @@ export async function reloadCurrentAudioSource() {
     }
     if (isMobile) {
       const state = usePlayerStore.getState()
-      await playMobileAudio(track, plan.url, playbackClock(), state.volume, state.status === 'playing' || state.status === 'buffering', loadedCollectionRef, state.rate, true, undefined, undefined, gain, undefined, undefined, plan.source)
+      await playMobileAudio(track, plan.url, playbackClock(), effectiveVolume(state), state.status === 'playing' || state.status === 'buffering', loadedCollectionRef, state.rate, true, undefined, undefined, gain, undefined, undefined, plan.source)
     } else {
       await switchDesktopSource(plan.url, valid, gain, options)
     }

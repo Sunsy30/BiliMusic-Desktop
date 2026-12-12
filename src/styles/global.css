@@ -263,7 +263,7 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
 .progress { display:grid;grid-template-columns:38px 1fr 38px;align-items:center;gap:8px;color:var(--muted);font-size:var(--text-11);font-variant-numeric:tabular-nums; }
 .progress input { width:100%;height:3px;margin:0;accent-color:var(--cyan);cursor:pointer; }
 .volume{height:3px;background:#293b47;border-radius:2px;overflow:hidden}.volume i{display:block;width:62%;height:100%;background:#a9b6be}
-.dock-tools { display:flex;align-items:center;justify-content:end;gap:10px;color:var(--muted); }.dock-tools button{display:grid;place-items:center;color:var(--muted);transition:color 140ms ease}.dock-tools button:hover{color:var(--ink)}.dock-tools button.active{color:var(--cyan)}.dock-tools input{width:76px;height:3px;accent-color:var(--cyan)}.dock-cover img{width:100%;height:100%;object-fit:cover;border-radius:9px}
+.dock-tools { display:flex;align-items:center;justify-content:end;gap:10px;color:var(--muted); }.dock-tools button{display:grid;place-items:center;color:var(--muted);transition:color 140ms ease}.dock-tools button:hover{color:var(--ink)}.dock-tools button.active{color:var(--cyan)}.dock-tools input{width:76px;height:3px;accent-color:var(--cyan)}.dock-tools .dock-mute-toggle{width:28px;height:28px;padding:0;border-radius:8px}.dock-tools .dock-mute-toggle:hover{background:var(--line)}.dock-cover img{width:100%;height:100%;object-fit:cover;border-radius:9px}
 
 .result-list { display:grid;gap:8px;padding-top:14px; }
 .result-card { overflow:hidden;background:var(--panel);border:1px solid var(--line);border-radius:13px;transition:border-color 160ms ease,background 160ms ease; }

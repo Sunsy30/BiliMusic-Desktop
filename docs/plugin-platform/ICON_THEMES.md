@@ -85,8 +85,8 @@
 | `sun` | `theme-system` | `timer` | `trash` |
 | `triangle-alert` | `tv` | `tv-minimal-play` | `type` |
 | `unlink2` | `unlock` | `user` | `user-minus` |
-| `user-plus` | `volume` | `wand-sparkles` | `waves` |
-| `move` | `x` | `zap` |  |
+| `user-plus` | `volume` | `volume-x` | `wand-sparkles` |
+| `waves` | `move` | `x` | `zap` |
 
 ## 一键导入开源图标
 
