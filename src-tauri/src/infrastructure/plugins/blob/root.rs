@@ -5,16 +5,17 @@
 //! and verifies every chunk, atomically rewrites `blob-root.json`, and keeps
 //! the old tree until the user deletes it. Interrupted migrations keep the old
 //! root authoritative: the next initialization removes the partial target
-//! copy, as `docs/PLUGIN_BLOB_STORAGE.md` §10 requires.
+//! copy, as `docs/PLUGIN_BLOB_STORAGE.md` §2 requires.
 
 use super::{
     BlobError, BlobStorage,
     params::{MIGRATION_HEADROOM_BYTES, ROOT_MARKER},
+    tree,
 };
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
     sync::{
         RwLock,
@@ -75,7 +76,7 @@ impl RootState {
             .unwrap_or_else(|error| error.into_inner());
         Ok(MigrationGuard {
             migrating: &self.migrating,
-            activity,
+            _activity: activity,
         })
     }
 
@@ -86,25 +87,33 @@ impl RootState {
         if self.migrating() {
             return Err(BlobError::Migrating);
         }
-        // Do not queue behind a migration that is already waiting for the
-        // writer lock: plugin calls must fail fast with `storage_migrating`.
-        let guard = self.activity.try_read().map_err(|_| BlobError::Migrating)?;
+        // Wait for ordinary cleanup, but reject operations while a move
+        // drains in-flight readers. Do not re-check the flag mid-write.
+        let guard = self
+            .activity
+            .read()
+            .unwrap_or_else(|error| error.into_inner());
         if self.migrating() {
             return Err(BlobError::Migrating);
         }
         Ok(guard)
     }
+
+    pub(super) fn cleanup(&self) -> std::sync::RwLockWriteGuard<'_, ()> {
+        self.activity
+            .write()
+            .unwrap_or_else(|error| error.into_inner())
+    }
 }
 
 struct MigrationGuard<'a> {
     migrating: &'a AtomicBool,
-    activity: std::sync::RwLockWriteGuard<'a, ()>,
+    _activity: std::sync::RwLockWriteGuard<'a, ()>,
 }
 
 impl Drop for MigrationGuard<'_> {
     fn drop(&mut self) {
         self.migrating.store(false, Ordering::Release);
-        let _ = &self.activity;
     }
 }
 
@@ -120,6 +129,10 @@ struct RootConfig {
     /// the user explicitly deletes it from the settings page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     previous_root: Option<PathBuf>,
+    // The live index may change after the switch. Never discover files to
+    // delete by recursively walking the previous user-selected directory.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    previous_chunks: Vec<tree::Chunk>,
 }
 
 /// Interrupted-migration journal. It is written before the copy starts, while
@@ -129,6 +142,8 @@ struct RootConfig {
 struct MigrationJournal {
     source: PathBuf,
     target: PathBuf,
+    #[serde(default)]
+    chunks: Vec<tree::Chunk>,
 }
 
 /// Root state for the settings page. `root` and `previousRoot` are real host
@@ -186,10 +201,16 @@ impl BlobStorage {
                 available: false,
             };
         };
-        let root = self.data_root();
+        // Settings and uninstall can run before any plugin initializes the store.
+        let root = config.data_root.as_ref().unwrap_or(&default_root);
+        let available = if config.data_root.is_some() {
+            tree::owned(root).is_ok()
+        } else {
+            tree::check_root(root).is_ok()
+        };
         BlobLocation {
             supported: Self::root_supported(),
-            available: root.is_dir(),
+            available,
             root: root.display().to_string(),
             default_root: default_root.display().to_string(),
             previous_root: config
@@ -202,26 +223,31 @@ impl BlobStorage {
     /// Applies `blob-root.json` and rolls back an interrupted copy. Called by
     /// `initialize`, i.e. only once a plugin actually uses Blob storage.
     pub(super) fn load_root(&self) -> Result<(), BlobError> {
-        self.recover_interrupted(self.read_config()?)?;
-        if let Some(root) = self.read_config()?.data_root {
-            if !root.is_dir() {
-                return Err(BlobError::Unavailable);
-            }
-            self.set_data_root(root);
-        } else {
-            self.set_data_root(self.root.join("data"));
-        }
+        let config = self.read_config()?;
+        self.recover_interrupted(&config)?;
+        self.set_data_root(self.configured_root()?);
         Ok(())
     }
 
-    /// Writes the ownership marker into the active root. Deleting a previous
-    /// copy later requires it, so no unrelated folder can be removed.
-    pub(super) fn mark_root(&self) -> Result<(), BlobError> {
-        let marker = self.data_root().join(ROOT_MARKER);
-        if !marker.exists() {
-            fs::write(&marker, b"BiliMusic plugin Blob storage\n").map_err(BlobError::Io)?;
+    pub(super) fn configured_root(&self) -> Result<PathBuf, BlobError> {
+        if let Some(root) = self.read_config()?.data_root {
+            tree::owned(&root).map_err(|_| BlobError::Unavailable)?;
+            return Ok(root);
         }
-        Ok(())
+        let default_root = self.root.join("data");
+        fs::create_dir_all(&default_root).map_err(BlobError::Io)?;
+        tree::check_root(&default_root)?;
+        // Existing installs predate root migration. Only the application's
+        // own default directory can be adopted without an existing marker.
+        if !default_root
+            .join(ROOT_MARKER)
+            .try_exists()
+            .map_err(BlobError::Io)?
+        {
+            tree::mark(&default_root)?;
+        }
+        tree::owned(&default_root)?;
+        Ok(default_root)
     }
 
     /// Validates a picked folder and computes the D-16 headroom requirement.
@@ -233,7 +259,15 @@ impl BlobStorage {
         }
         let target = validate_location(target)?;
         let source = fs::canonicalize(self.data_root()).unwrap_or_else(|_| self.data_root());
-        if target == source || target.starts_with(&source) || source.starts_with(&target) {
+        let app = fs::canonicalize(&self.root).map_err(BlobError::Io)?;
+        if target.starts_with(&app)
+            || target.starts_with(&source)
+            || source.starts_with(&target)
+            || self
+                .read_config()?
+                .previous_root
+                .is_some_and(|old| target.starts_with(&old))
+        {
             return Err(BlobError::Invalid);
         }
         if !is_empty_directory(&target)? {
@@ -258,130 +292,175 @@ impl BlobStorage {
     pub fn migrate_to(&self, target: &Path) -> Result<BlobMigrationReport, BlobError> {
         let _guard = self.state.begin_migration()?;
         let (target, _, _, _) = self.validate_target(target)?;
+        self.copy_and_switch(&target)
+    }
+
+    fn copy_and_switch(&self, target: &Path) -> Result<BlobMigrationReport, BlobError> {
         let source = self.data_root();
+        let current = self.read_config()?;
+        self.recover_interrupted(&current)?;
+        if self
+            .root
+            .join(JOURNAL_FILE)
+            .try_exists()
+            .map_err(BlobError::Io)?
+        {
+            return Err(BlobError::Unavailable);
+        }
+        if !is_empty_directory(target)? {
+            return Err(BlobError::Invalid);
+        }
+        let chunks = self.indexed_chunks()?;
         let journal_path = self.root.join(JOURNAL_FILE);
-        write_json(
-            &journal_path,
-            &MigrationJournal {
-                source: source.clone(),
-                target: target.clone(),
+        let journal = MigrationJournal {
+            source: source.clone(),
+            target: target.to_owned(),
+            chunks,
+        };
+        write_json(&journal_path, &journal)?;
+        let pinned = self.leases.expire(super::now_ms());
+        let result = tree::copy(&source, target, &journal.chunks, &pinned).and_then(
+            |(bytes, chunk_count)| {
+                // Opening SQLite alone can create a new file. Check the actual
+                // table as well before publishing the new location.
+                self.physical_bytes()?;
+                let config = RootConfig {
+                    data_root: Some(target.to_owned()),
+                    previous_root: Some(source.clone()),
+                    previous_chunks: journal.chunks.clone(),
+                };
+                self.write_config(&config)?;
+                self.set_data_root(target.to_owned());
+                Ok((bytes, chunk_count))
             },
-        )?;
-        let result = self
-            .copy_tree(&source, &target)
-            .and_then(|(bytes, chunks)| {
-                self.switch_root(&source, &target)?;
-                Ok((bytes, chunks))
-            });
+        );
         match result {
-            Ok((bytes, chunks)) => {
+            Ok((copied_bytes, chunk_count)) => {
                 let _ = fs::remove_file(&journal_path);
                 Ok(BlobMigrationReport {
-                    copied_bytes: bytes,
-                    chunk_count: chunks,
+                    copied_bytes,
+                    chunk_count,
                     root: target.display().to_string(),
                     previous_root: source.display().to_string(),
                 })
             }
             Err(error) => {
-                // Nothing switched, so the old root is authoritative; remove
-                // the partial copy and its journal.
-                let _ = remove_rollback_target(&target);
-                let _ = fs::remove_file(&journal_path);
+                // Keep the journal if the target disconnected mid-copy.
+                let _ = self.recover_interrupted(&current);
                 Err(error)
             }
         }
     }
 
-    /// Deletes the old copy left by a successful migration. Only a directory
-    /// carrying the host marker and matching the recorded previous root can
-    /// be removed.
     pub fn delete_previous_root(&self) -> Result<(), BlobError> {
+        let _guard = self.state.begin_migration()?;
         let mut config = self.read_config()?;
-        let Some(previous) = config.previous_root.clone() else {
+        let Some(previous) = config.previous_root.as_deref() else {
             return Err(BlobError::NotFound);
         };
-        let current = self.data_root();
-        if previous == current {
-            config.previous_root = None;
-            return self.write_config(&config);
+        let current = config.data_root.as_deref().ok_or(BlobError::Invalid)?;
+        tree::owned(current).map_err(|_| BlobError::Unavailable)?;
+        if same_tree(previous, current)? {
+            return Err(BlobError::Invalid);
         }
-        if previous.exists() {
-            remove_marked_tree(&previous)?;
-        }
+        tree::verify(current, &self.required_chunks()?).map_err(|_| BlobError::Unavailable)?;
+        tree::remove_copy(previous, &config.previous_chunks)?;
         config.previous_root = None;
+        config.previous_chunks.clear();
         self.write_config(&config)
     }
 
-    /// Points the store back at the default root. The settings page only
-    /// offers this while the configured root is unavailable, i.e. when there
-    /// is nothing to copy from.
+    /// Recovery is only safe when the default copy still satisfies the
+    /// current index. Never point a healthy index at an empty directory.
     pub fn reset_root(&self) -> Result<BlobLocation, BlobError> {
-        let mut config = self.read_config()?;
-        config.data_root = None;
-        config.previous_root = None;
-        let journal = self.root.join(JOURNAL_FILE);
-        if let Ok(text) = fs::read_to_string(&journal)
-            && let Ok(journal) = serde_json::from_str::<MigrationJournal>(&text)
-        {
-            let _ = remove_rollback_target(&journal.target);
+        let _guard = self.state.begin_migration()?;
+        let config = self.read_config()?;
+        let current = config.data_root.as_ref().ok_or(BlobError::Invalid)?;
+        if tree::owned(current).is_ok() {
+            return Err(BlobError::Invalid);
         }
-        let _ = fs::remove_file(&journal);
-        self.write_config(&config)?;
-        self.set_data_root(self.root.join("data"));
+        let default = self.root.join("data");
+        let chunks = self.required_chunks()?;
+        if chunks.is_empty()
+            && !default
+                .join(ROOT_MARKER)
+                .try_exists()
+                .map_err(BlobError::Io)?
+        {
+            fs::create_dir_all(&default).map_err(BlobError::Io)?;
+            tree::mark(&default)?;
+        }
+        tree::verify(&default, &chunks).map_err(|_| BlobError::Unavailable)?;
+        self.recover_interrupted(&config)?;
+        if self
+            .root
+            .join(JOURNAL_FILE)
+            .try_exists()
+            .map_err(BlobError::Io)?
+        {
+            return Err(BlobError::Unavailable);
+        }
+        self.write_config(&RootConfig::default())?;
+        self.set_data_root(default);
         Ok(self.location())
     }
 
-    fn copy_tree(&self, source: &Path, target: &Path) -> Result<(u64, u64), BlobError> {
-        if !source.is_dir() {
-            return Err(BlobError::Unavailable);
-        }
-        fs::create_dir_all(target).map_err(BlobError::Io)?;
-        fs::write(target.join(ROOT_MARKER), b"BiliMusic plugin Blob storage\n")
-            .map_err(BlobError::Io)?;
-        let mut copied = 0u64;
-        let mut chunks = 0u64;
-        copy_directory(source, target, &mut copied, &mut chunks)?;
-        Ok((copied, chunks))
-    }
-
-    fn switch_root(&self, source: &Path, target: &Path) -> Result<(), BlobError> {
-        // The metadata database does not move, so verify it still opens before
-        // the config switch. After the atomic write nothing below can fail; a
-        // failed write leaves the old root authoritative.
-        self.open_unchecked()?;
-        let mut config = self.read_config()?;
-        config.data_root = Some(target.to_path_buf());
-        config.previous_root = Some(source.to_path_buf());
-        self.write_config(&config)?;
-        self.set_data_root(target.to_path_buf());
-        Ok(())
-    }
-
-    fn recover_interrupted(&self, config: RootConfig) -> Result<(), BlobError> {
+    fn recover_interrupted(&self, config: &RootConfig) -> Result<(), BlobError> {
         let journal_path = self.root.join(JOURNAL_FILE);
-        let Ok(text) = fs::read_to_string(&journal_path) else {
-            return Ok(());
+        let text = match fs::read_to_string(&journal_path) {
+            Ok(value) => value,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(BlobError::Io(error)),
         };
-        let Ok(journal) = serde_json::from_str::<MigrationJournal>(&text) else {
-            let _ = fs::remove_file(&journal_path);
-            return Ok(());
-        };
-        match config.data_root.as_deref() {
-            // The config switch happened; only the journal is stale.
-            Some(root) if root == journal.target.as_path() => {}
-            // The copy was interrupted; the old root is still authoritative.
-            _ => remove_rollback_target(&journal.target)?,
+        let journal: MigrationJournal =
+            serde_json::from_str(&text).map_err(|_| BlobError::Invalid)?;
+        let default = self.root.join("data");
+        let current = config.data_root.as_ref().unwrap_or(&default);
+        if current == &journal.source && current != &journal.target {
+            // Only a copy started from the currently configured source may
+            // be rolled back. Never follow a link or remove unrelated files.
+            let target = &journal.target;
+            match fs::symlink_metadata(target) {
+                Ok(_) => {
+                    if tree::owned(target).is_ok()
+                        && matches!(same_tree(current, target), Ok(false))
+                        && tree::remove_copy(target, &journal.chunks).is_err()
+                    {
+                        return Ok(());
+                    }
+                }
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::NotFound
+                        && target.parent().is_some_and(Path::is_dir) => {}
+                Err(_) => return Ok(()),
+            }
         }
+        // After a successful switch this may just be a stale journal.
         let _ = fs::remove_file(&journal_path);
         Ok(())
     }
 
+    fn existing_index(&self) -> Result<rusqlite::Connection, BlobError> {
+        rusqlite::Connection::open_with_flags(
+            self.index_path(),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(BlobError::Database)
+    }
+
+    fn indexed_chunks(&self) -> Result<Vec<tree::Chunk>, BlobError> {
+        tree::index(&self.existing_index()?, None)
+    }
+
+    fn required_chunks(&self) -> Result<Vec<tree::Chunk>, BlobError> {
+        let pinned = self.leases.expire(super::now_ms());
+        let mut chunks = self.indexed_chunks()?;
+        chunks.retain(|chunk| chunk.required(&pinned));
+        Ok(chunks)
+    }
+
     fn physical_bytes(&self) -> Result<u64, BlobError> {
-        if !self.index_path().try_exists().map_err(BlobError::Io)? {
-            return Ok(0);
-        }
-        self.open_unchecked()?
+        self.existing_index()?
             .query_row(
                 "SELECT coalesce(sum(length), 0) FROM blob_chunk",
                 [],
@@ -439,104 +518,15 @@ fn probe_writable(path: &Path) -> Result<(), BlobError> {
     }
 }
 
-/// Recursively copies one tree. Chunk files whose name is a SHA-256 hash are
-/// verified against their content while copying; a mismatch aborts the whole
-/// migration before the config switch.
-fn copy_directory(
-    source: &Path,
-    target: &Path,
-    copied: &mut u64,
-    chunks: &mut u64,
-) -> Result<(), BlobError> {
-    for entry in fs::read_dir(source).map_err(BlobError::Io)? {
-        let entry = entry.map_err(BlobError::Io)?;
-        let file_type = entry.file_type().map_err(BlobError::Io)?;
-        let name = entry.file_name();
-        let destination = target.join(&name);
-        if file_type.is_symlink() {
-            // Never follow a link out of the managed tree.
-            return Err(BlobError::Invalid);
-        }
-        if file_type.is_dir() {
-            fs::create_dir_all(&destination).map_err(BlobError::Io)?;
-            copy_directory(&entry.path(), &destination, copied, chunks)?;
-            continue;
-        }
-        if name == ROOT_MARKER {
-            continue;
-        }
-        // Only files directly under `chunks/` are content-addressed chunks;
-        // anything else in the tree is copied verbatim.
-        let chunk = entry
-            .path()
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|parent| parent == "chunks")
-            && is_chunk_name(&name);
-        let mut bytes = Vec::new();
-        fs::File::open(entry.path())
-            .map_err(BlobError::Io)?
-            .read_to_end(&mut bytes)
-            .map_err(BlobError::Io)?;
-        if chunk && crate::sync::causal::hash(&bytes) != name.to_string_lossy() {
-            return Err(BlobError::Invalid);
-        }
-        let mut file = fs::File::create(&destination).map_err(BlobError::Io)?;
-        file.write_all(&bytes).map_err(BlobError::Io)?;
-        file.sync_all().map_err(BlobError::Io)?;
-        *copied = copied.saturating_add(bytes.len() as u64);
-        if chunk {
-            *chunks += 1;
-        }
-    }
-    Ok(())
-}
-
-fn is_chunk_name(name: &std::ffi::OsStr) -> bool {
-    let name = name.to_string_lossy();
-    name.len() == 64 && name.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-/// Removes a tree only when it carries the host marker; used for the explicit
-/// "delete old copy" action.
-fn remove_marked_tree(path: &Path) -> Result<(), BlobError> {
-    if !path.join(ROOT_MARKER).is_file() {
-        return Err(BlobError::Invalid);
-    }
-    fs::remove_dir_all(path).map_err(BlobError::Io)
-}
-
-/// Rollback is allowed to finish a target the host had just created, even if
-/// it crashed before writing the marker: an empty directory we reserved is
-/// ours, while a non-empty one without the marker is never touched.
-fn remove_rollback_target(path: &Path) -> Result<(), BlobError> {
-    if !path.exists() {
-        return Ok(());
-    }
-    if path.join(ROOT_MARKER).is_file() {
-        return fs::remove_dir_all(path).map_err(BlobError::Io);
-    }
-    if is_empty_directory(path)? {
-        return fs::remove_dir(path).map_err(BlobError::Io);
-    }
-    Err(BlobError::Invalid)
+fn same_tree(first: &Path, second: &Path) -> Result<bool, BlobError> {
+    let first = fs::canonicalize(first).map_err(BlobError::Io)?;
+    let second = fs::canonicalize(second).map_err(BlobError::Io)?;
+    Ok(first.starts_with(&second) || second.starts_with(&first))
 }
 
 #[cfg(windows)]
 fn validate_location(path: &Path) -> Result<PathBuf, BlobError> {
-    use std::os::windows::fs::MetadataExt;
-
-    if !path.is_absolute() {
-        return Err(BlobError::Invalid);
-    }
-    let metadata = fs::symlink_metadata(path).map_err(|_| BlobError::Unavailable)?;
-    if !metadata.is_dir() {
-        return Err(BlobError::Invalid);
-    }
-    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-    if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-        return Err(BlobError::Invalid);
-    }
+    tree::check_root(path)?;
     let canonical = fs::canonicalize(path).map_err(|_| BlobError::Unavailable)?;
     if is_system_path(&canonical) || is_sync_path(&canonical) {
         return Err(BlobError::Invalid);
@@ -662,6 +652,284 @@ mod tests {
         storage
     }
 
+    fn note(bytes: &[u8]) -> BlobWrite<'_> {
+        BlobWrite {
+            key: "note",
+            bytes,
+            content_type: None,
+            expected: None,
+            cache: false,
+        }
+    }
+
+    // Only volume validation and the system picker are Windows-specific.
+    // Exercise the same migration and recovery paths on every CI platform.
+    fn moved() -> (PathBuf, PathBuf, PathBuf, BlobStorage) {
+        let (base, root) = temporary();
+        let storage = storage(&root);
+        storage
+            .put("demo.plugin", None, None, note(b"hello"))
+            .unwrap();
+        let target = base.join("moved");
+        fs::create_dir(&target).unwrap();
+        let report = storage.copy_and_switch(&target).unwrap();
+        assert_eq!((report.copied_bytes, report.chunk_count), (5, 1));
+        (base, root, target, storage)
+    }
+
+    fn chunk(root: &Path, body: &[u8]) -> PathBuf {
+        root.join("demo.plugin/chunks")
+            .join(crate::sync::causal::hash(body))
+    }
+
+    #[test]
+    fn cold_start_settings_and_delete_use_the_persisted_root() {
+        let (base, root, target, _) = moved();
+        let cold = BlobStorage::at(&root);
+        assert_eq!(cold.location().root, target.display().to_string());
+        cold.delete_previous_root().unwrap();
+        assert!(!root.join("data").exists());
+        assert!(cold.location().previous_root.is_none());
+        cold.initialize().unwrap();
+        assert_eq!(
+            cold.get("demo.plugin", "note", 0, None).unwrap().unwrap(),
+            b"hello"
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn cold_uninstall_and_clear_only_remove_indexed_files_from_the_active_root() {
+        for uninstall in [true, false] {
+            let (base, root, target, _) = moved();
+            let personal = target.join("demo.plugin/chunks/keep.txt");
+            fs::write(&personal, b"mine").unwrap();
+            let cold = BlobStorage::at(&root);
+            if uninstall {
+                cold.purge_if_present("demo.plugin").unwrap();
+            } else {
+                cold.initialize().unwrap();
+                cold.clear("demo.plugin").unwrap();
+            }
+            assert!(chunk(&root.join("data"), b"hello").is_file());
+            assert!(!chunk(&target, b"hello").exists());
+            assert_eq!(fs::read(personal).unwrap(), b"mine");
+            fs::remove_dir_all(base).unwrap();
+        }
+    }
+
+    #[test]
+    fn incomplete_default_copy_cannot_be_activated_even_after_restart() {
+        let (base, root, target, storage) = moved();
+        storage
+            .put("demo.plugin", None, None, note(b"later"))
+            .unwrap();
+        let offline = base.join("offline");
+        fs::rename(&target, &offline).unwrap();
+        let config = fs::read(root.join(CONFIG_FILE)).unwrap();
+        assert!(matches!(
+            storage.put("demo.plugin", None, None, note(b"lost")),
+            Err(BlobError::Unavailable)
+        ));
+        assert!(!target.exists());
+        let cold = BlobStorage::at(&root);
+        assert!(!cold.location().available);
+        assert!(matches!(cold.initialize(), Err(BlobError::Unavailable)));
+        assert!(matches!(cold.reset_root(), Err(BlobError::Unavailable)));
+        assert_eq!(fs::read(root.join(CONFIG_FILE)).unwrap(), config);
+        fs::rename(&offline, &target).unwrap();
+        cold.initialize().unwrap();
+        assert_eq!(
+            cold.get("demo.plugin", "note", 0, None).unwrap().unwrap(),
+            b"later"
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_complete_default_copy_can_be_restored_without_touching_the_offline_drive() {
+        let (base, _, target, storage) = moved();
+        let offline = base.join("offline");
+        fs::rename(target, &offline).unwrap();
+        let restored = storage.reset_root().unwrap();
+        assert!(restored.available);
+        assert_eq!(restored.root, restored.default_root);
+        assert_eq!(
+            storage
+                .get("demo.plugin", "note", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"hello"
+        );
+        assert!(chunk(&offline, b"hello").exists());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn previous_cleanup_preserves_unmanaged_files_and_changed_chunks() {
+        let (base, root, target, storage) = moved();
+        let old = root.join("data");
+        let extra = old.join("keep.txt");
+        fs::write(&extra, b"keep").unwrap();
+        fs::write(chunk(&old, b"hello"), b"mine!").unwrap();
+        storage.delete_previous_root().unwrap();
+        assert_eq!(fs::read(extra).unwrap(), b"keep");
+        assert_eq!(fs::read(chunk(&old, b"hello")).unwrap(), b"mine!");
+        assert_eq!(fs::read(chunk(&target, b"hello")).unwrap(), b"hello");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn a_missing_chunk_aborts_migration_and_keeps_the_last_good_copy() {
+        let (base, root, target, storage) = moved();
+        fs::remove_file(chunk(&target, b"hello")).unwrap();
+        let second = base.join("second");
+        fs::create_dir(&second).unwrap();
+        assert!(storage.copy_and_switch(&second).is_err());
+        assert_eq!(storage.data_root(), target);
+        assert!(!root.join(JOURNAL_FILE).exists());
+        assert!(storage.delete_previous_root().is_err());
+        assert_eq!(
+            fs::read(chunk(&root.join("data"), b"hello")).unwrap(),
+            b"hello"
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn migration_rejects_new_operations_and_only_copies_indexed_files() {
+        let (base, root, target, storage) = moved();
+        let personal = target.join("keep.txt");
+        fs::write(&personal, b"mine").unwrap();
+        let second = base.join("second");
+        fs::create_dir(&second).unwrap();
+        {
+            let _moving = storage.state.begin_migration().unwrap();
+            assert!(matches!(
+                storage.put("demo.plugin", None, None, note(b"race")),
+                Err(BlobError::Migrating)
+            ));
+            assert!(matches!(
+                storage.clear("demo.plugin"),
+                Err(BlobError::Migrating)
+            ));
+            assert!(matches!(
+                storage.delete_previous_root(),
+                Err(BlobError::Migrating)
+            ));
+        }
+        storage.copy_and_switch(&second).unwrap();
+        assert!(!second.join("keep.txt").exists());
+        BlobStorage::at(&root).delete_previous_root().unwrap();
+        assert_eq!(fs::read(personal).unwrap(), b"mine");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_directory_or_chunk_link_never_reads_or_deletes_its_destination() {
+        use std::os::unix::fs::symlink;
+        let (base, root, target, storage) = moved();
+        let old = root.join("data");
+        let external = base.join("external");
+        fs::rename(&old, &external).unwrap();
+        symlink(&external, &old).unwrap();
+        assert!(storage.delete_previous_root().is_err());
+        let active_chunk = chunk(&target, b"hello");
+        let outside_chunk = chunk(&external, b"hello");
+        fs::remove_file(&active_chunk).unwrap();
+        symlink(&outside_chunk, &active_chunk).unwrap();
+        assert!(storage.get("demo.plugin", "note", 0, None).is_err());
+        storage.clear("demo.plugin").unwrap();
+        assert_eq!(fs::read(&outside_chunk).unwrap(), b"hello");
+        assert!(active_chunk.is_symlink());
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn replaced_content_is_not_read_or_reused_after_cleanup() {
+        let (base, _, target, storage) = moved();
+        let path = chunk(&target, b"hello");
+        fs::write(&path, b"mine!").unwrap();
+        assert!(storage.get("demo.plugin", "note", 0, None).is_err());
+        storage.clear("demo.plugin").unwrap();
+        assert!(
+            storage
+                .put("demo.plugin", None, None, note(b"hello"))
+                .is_err()
+        );
+        assert!(storage.stat("demo.plugin", "note").unwrap().is_none());
+        assert_eq!(fs::read(path).unwrap(), b"mine!");
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn sweep_skips_replaced_chunks_even_when_their_length_matches() {
+        for orphan in [false, true] {
+            let (base, root, target, storage) = moved();
+            let path = chunk(&target, b"hello");
+            storage.delete("demo.plugin", "note", None).unwrap();
+            fs::write(&path, b"mine!").unwrap();
+            let connection = rusqlite::Connection::open(root.join("index.sqlite3")).unwrap();
+            if orphan {
+                connection
+                    .execute_batch("DELETE FROM blob_gc; UPDATE blob_chunk SET created_at=0;")
+                    .unwrap();
+            } else {
+                connection
+                    .execute("UPDATE blob_gc SET orphaned_at=0", [])
+                    .unwrap();
+            }
+            drop(connection);
+            storage.sweep().unwrap();
+            assert_eq!(fs::read(path).unwrap(), b"mine!");
+            fs::remove_dir_all(base).unwrap();
+        }
+    }
+
+    #[test]
+    fn empty_moved_store_can_recover_after_the_default_copy_was_deleted() {
+        let (base, root, target, storage) = moved();
+        storage.delete_previous_root().unwrap();
+        storage.clear("demo.plugin").unwrap();
+        fs::rename(target, base.join("offline")).unwrap();
+        let cold = BlobStorage::at(&root);
+        assert!(cold.overview().unwrap().is_empty());
+        assert!(!cold.location().available);
+        assert!(cold.reset_root().unwrap().available);
+        cold.initialize().unwrap();
+        cold.put("demo.plugin", None, None, note(b"new")).unwrap();
+        fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn restore_respects_open_leases_but_does_not_require_garbage_after_restart() {
+        let (base, root, target, storage) = moved();
+        storage
+            .put(
+                "demo.plugin",
+                None,
+                None,
+                BlobWrite {
+                    key: "tmp",
+                    ..note(b"tmp")
+                },
+            )
+            .unwrap();
+        let _lease = storage.open_read("demo.plugin", "tmp").unwrap().unwrap();
+        storage.delete("demo.plugin", "tmp", None).unwrap();
+        fs::rename(target, base.join("offline")).unwrap();
+        assert!(matches!(storage.reset_root(), Err(BlobError::Unavailable)));
+        let cold = BlobStorage::at(&root);
+        assert!(cold.reset_root().unwrap().available);
+        cold.initialize().unwrap();
+        assert_eq!(
+            cold.get("demo.plugin", "note", 0, None).unwrap().unwrap(),
+            b"hello"
+        );
+        fs::remove_dir_all(base).unwrap();
+    }
+
     #[test]
     fn default_root_is_marked_and_reported() {
         let (base, root) = temporary();
@@ -706,12 +974,13 @@ mod tests {
         let old_root = storage.data_root();
         let target = base.join("moved");
         fs::create_dir_all(&target).unwrap();
-        fs::write(target.join(ROOT_MARKER), b"marker").unwrap();
+        tree::mark(&target).unwrap();
         write_json(
             &root.join(JOURNAL_FILE),
             &MigrationJournal {
                 source: old_root.clone(),
                 target: target.clone(),
+                chunks: vec![],
             },
         )
         .unwrap();
@@ -743,13 +1012,14 @@ mod tests {
             &MigrationJournal {
                 source: old_root.clone(),
                 target: target.clone(),
+                chunks: vec![],
             },
         )
         .unwrap();
         let restarted = BlobStorage::at(&root);
         restarted.initialize().unwrap();
         assert_eq!(restarted.data_root(), old_root);
-        assert!(!target.exists());
+        assert!(target.is_dir()); // User-selected, never marked.
         assert!(!root.join(JOURNAL_FILE).exists());
         drop(restarted);
         fs::remove_dir_all(base).unwrap();
@@ -768,11 +1038,12 @@ mod tests {
             &MigrationJournal {
                 source: old_root.clone(),
                 target: target.clone(),
+                chunks: vec![],
             },
         )
         .unwrap();
         let restarted = BlobStorage::at(&root);
-        assert!(matches!(restarted.initialize(), Err(BlobError::Invalid)));
+        restarted.initialize().unwrap();
         assert!(target.join("keep.txt").is_file());
         drop(restarted);
         fs::remove_dir_all(base).unwrap();
@@ -785,19 +1056,22 @@ mod tests {
         let old_root = storage.data_root();
         let target = base.join("moved");
         fs::create_dir_all(&target).unwrap();
-        fs::write(target.join(ROOT_MARKER), b"marker").unwrap();
+        tree::mark(&target).unwrap();
         write_json(
             &root.join(JOURNAL_FILE),
             &MigrationJournal {
                 source: old_root.clone(),
                 target: target.clone(),
+                chunks: vec![],
             },
         )
         .unwrap();
         // The config switch happened before the crash.
-        let mut config = RootConfig::default();
-        config.data_root = Some(target.clone());
-        config.previous_root = Some(old_root.clone());
+        let config = RootConfig {
+            data_root: Some(target.clone()),
+            previous_root: Some(old_root.clone()),
+            ..Default::default()
+        };
         write_json(&root.join(CONFIG_FILE), &config).unwrap();
         let restarted = BlobStorage::at(&root);
         restarted.initialize().unwrap();
@@ -919,15 +1193,18 @@ mod tests {
         let storage = storage(&root);
         let old = base.join("old");
         fs::create_dir_all(&old).unwrap();
-        let mut config = RootConfig::default();
-        config.previous_root = Some(old.clone());
+        let config = RootConfig {
+            data_root: Some(storage.data_root()),
+            previous_root: Some(old.clone()),
+            ..Default::default()
+        };
         storage.write_config(&config).unwrap();
         assert!(matches!(
             storage.delete_previous_root(),
             Err(BlobError::Invalid)
         ));
         assert!(old.exists());
-        fs::write(old.join(ROOT_MARKER), b"marker").unwrap();
+        tree::mark(&old).unwrap();
         storage.delete_previous_root().unwrap();
         assert!(!old.exists());
         drop(storage);

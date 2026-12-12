@@ -32,6 +32,17 @@ function tierOptions(limitBytes: number) {
   return tiers.includes(limitBytes) ? options : [{value: String(limitBytes), label: `${size(limitBytes)}（当前）`}, ...options]
 }
 
+function storageDescription(rows: PluginBlobUsage[], place?: BlobLocation) {
+  if (rows.length) {
+    const total = rows.reduce((sum, row) => sum + row.usedBytes, 0)
+    return `${rows.length} 个插件 · 已用 ${size(total)}`
+  }
+  // A moved store can need recovery even after its last object was removed.
+  if (!place?.supported) return null
+  if (!place.available && place.root !== place.defaultRoot) return '存储位置不可用'
+  return place.previousRoot ? '可清理旧位置的副本' : null
+}
+
 export function PluginBlobSettings() {
   const client = useQueryClient()
   const snapshot = usePluginStore(state => state.snapshot)
@@ -50,6 +61,7 @@ export function PluginBlobSettings() {
     staleTime: 0
   })
   const grant = useMutation({
+    networkMode: 'always',
     mutationFn: (input: {id: string; limitBytes: number}) => invoke<BlobUsage>('plugin_blob_grant', input),
     onSuccess: (_, input) => {
       void notifyPluginBlobChanged(input.id, 'quota')
@@ -65,6 +77,7 @@ export function PluginBlobSettings() {
     staleTime: 0
   })
   const pick = useMutation({
+    networkMode: 'always',
     mutationFn: () => invoke<BlobMigrationTarget | null>('plugin_blob_pick_target'),
     onSuccess: value => {
       setMessage('')
@@ -72,7 +85,9 @@ export function PluginBlobSettings() {
     }
   })
   const migrate = useMutation({
+    networkMode: 'always',
     mutationFn: (token: string) => invoke<BlobMigrationReport>('plugin_blob_migrate', {token}),
+    onError: () => setTarget(null),
     onSuccess: report => {
       setTarget(null)
       setMessage(`已迁移到 ${report.root}。旧位置的数据仍保留，确认不再需要后可在此删除。`)
@@ -80,6 +95,7 @@ export function PluginBlobSettings() {
     }
   })
   const removePrevious = useMutation({
+    networkMode: 'always',
     mutationFn: () => invoke<BlobLocation>('plugin_blob_delete_previous_root'),
     onSuccess: value => {
       client.setQueryData(['plugin-blob-location'], value)
@@ -87,6 +103,7 @@ export function PluginBlobSettings() {
     }
   })
   const resetLocation = useMutation({
+    networkMode: 'always',
     mutationFn: () => invoke<BlobLocation>('plugin_blob_reset_root'),
     onSuccess: value => {
       client.setQueryData(['plugin-blob-location'], value)
@@ -95,6 +112,7 @@ export function PluginBlobSettings() {
     }
   })
   const clear = useMutation({
+    networkMode: 'always',
     mutationFn: (id: string) => invoke<BlobUsage>('plugin_blob_clear', {id}),
     onSuccess: (_, id) => {
       void notifyPluginBlobChanged(id, 'cleanup')
@@ -103,10 +121,10 @@ export function PluginBlobSettings() {
   })
   const rows = overview.data
   const place = location.data
-  const moving = pick.isPending || migrate.isPending
-  // No plugin stores Blob objects: show neither the entry nor an empty state.
-  if (!rows?.length) return null
-  const total = rows.reduce((sum, row) => sum + row.usedBytes, 0)
+  const moving = pick.isPending || migrate.isPending || removePrevious.isPending || resetLocation.isPending
+  if (!rows) return null
+  const description = storageDescription(rows, place)
+  if (!description) return null
   const name = (id: string) => snapshot?.installed.find(item => item.package.id === id)?.entry.name ?? id
   // A cleared plugin leaves the overview; show the placeholder again instead
   // of keeping a selection that no longer has a row.
@@ -114,13 +132,13 @@ export function PluginBlobSettings() {
   const busy = grant.isPending || clear.isPending || moving
   const error = overview.error || grant.error || location.error || pick.error || migrate.error || removePrevious.error || resetLocation.error
   let locationControl: ReactNode = null
-  if (place && !place.available) {
+  if (place?.supported && !place.available) {
     locationControl = (
       <>
         <p className="inline-error" role="alert">
-          当前存储位置不可用。请重新连接该磁盘，或恢复到默认位置。
+          当前存储位置不可用。请重新连接原磁盘，或尝试恢复默认位置。
         </p>
-        <button type="button" className="ui-btn" disabled={resetLocation.isPending} onClick={() => setConfirmReset(true)}>
+        <button type="button" className="ui-btn" disabled={busy} onClick={() => setConfirmReset(true)}>
           {resetLocation.isPending ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <FolderOpen size={16} aria-hidden="true" />}
           恢复默认位置
         </button>
@@ -129,10 +147,12 @@ export function PluginBlobSettings() {
   } else if (place?.supported) {
     locationControl = (
       <div className="plugin-blob-location-actions">
-        <button type="button" className="ui-btn" disabled={busy} onClick={() => pick.mutate()}>
-          {pick.isPending ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <FolderInput size={16} aria-hidden="true" />}
-          迁移到其他磁盘…
-        </button>
+        {rows.length > 0 && (
+          <button type="button" className="ui-btn" disabled={busy} onClick={() => pick.mutate()}>
+            {pick.isPending ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <FolderInput size={16} aria-hidden="true" />}
+            迁移到其他磁盘…
+          </button>
+        )}
         {place.previousRoot && (
           <button type="button" className="ui-btn ui-btn-danger" disabled={busy} onClick={() => setConfirmDelete(true)}>
             <Trash2 size={16} aria-hidden="true" />
@@ -146,47 +166,53 @@ export function PluginBlobSettings() {
   }
   return (
     <>
-      <SettingsDisclosure icon={<HardDrive />} title="插件存储" description={`${rows.length} 个插件 · 已用 ${size(total)}`}>
-        <ul className="plugin-blob-rows">
-          {rows.map(row => (
-            <li key={row.pluginId}>
-              <div className="plugin-blob-copy">
-                <strong>{name(row.pluginId)}</strong>
-                <small>
-                  {row.objectCount} 个对象 · {size(row.usedBytes)} / {size(row.limitBytes)}
-                </small>
-                <progress aria-label={`${name(row.pluginId)} 插件存储使用量`} max={Math.max(1, row.limitBytes)} value={Math.min(row.usedBytes, row.limitBytes)} />
-              </div>
+      <SettingsDisclosure icon={<HardDrive />} summaryFocus="plugin-blob-storage" title="插件存储" description={description}>
+        {rows.length > 0 && (
+          <>
+            <ul className="plugin-blob-rows">
+              {rows.map(row => (
+                <li key={row.pluginId}>
+                  <div className="plugin-blob-copy">
+                    <strong>{name(row.pluginId)}</strong>
+                    <small>
+                      {row.objectCount} 个对象 · {size(row.usedBytes)} / {size(row.limitBytes)}
+                    </small>
+                    <progress aria-label={`${name(row.pluginId)} 插件存储使用量`} max={Math.max(1, row.limitBytes)} value={Math.min(row.usedBytes, row.limitBytes)} />
+                  </div>
+                  <Select
+                    data-focus={`plugin-blob-grant-${row.pluginId}`}
+                    label={`${name(row.pluginId)} 的存储额度`}
+                    value={String(row.limitBytes)}
+                    options={tierOptions(row.limitBytes)}
+                    disabled={busy}
+                    onChange={value => {
+                      setMessage('')
+                      grant.mutate({id: row.pluginId, limitBytes: Number(value)})
+                    }}
+                  />
+                </li>
+              ))}
+            </ul>
+            <div className="plugin-blob-clear">
               <Select
-                label={`${name(row.pluginId)} 的存储额度`}
-                value={String(row.limitBytes)}
-                options={tierOptions(row.limitBytes)}
+                data-focus="plugin-blob-select"
+                label="选择要清理的插件"
+                placeholder="选择插件"
+                value={current ? selected : ''}
+                options={rows.map(row => ({value: row.pluginId, label: `${name(row.pluginId)} · ${size(row.usedBytes)}`}))}
                 disabled={busy}
                 onChange={value => {
                   setMessage('')
-                  grant.mutate({id: row.pluginId, limitBytes: Number(value)})
+                  setSelected(value)
                 }}
               />
-            </li>
-          ))}
-        </ul>
-        <div className="plugin-blob-clear">
-          <Select
-            label="选择要清理的插件"
-            placeholder="选择插件"
-            value={current ? selected : ''}
-            options={rows.map(row => ({value: row.pluginId, label: `${name(row.pluginId)} · ${size(row.usedBytes)}`}))}
-            disabled={busy}
-            onChange={value => {
-              setMessage('')
-              setSelected(value)
-            }}
-          />
-          <button type="button" className="ui-btn ui-btn-danger" disabled={!current || busy} onClick={() => setConfirm(true)}>
-            {clear.isPending ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}
-            清理插件数据
-          </button>
-        </div>
+              <button type="button" data-focus="plugin-blob-clear" className="ui-btn ui-btn-danger" disabled={!current || busy} onClick={() => setConfirm(true)}>
+                {clear.isPending ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}
+                清理插件数据
+              </button>
+            </div>
+          </>
+        )}
         {place && (
           <div className="plugin-blob-location">
             <div className="plugin-blob-location-head">
@@ -248,7 +274,7 @@ export function PluginBlobSettings() {
             await resetLocation.mutateAsync()
           }}
         >
-          <>当前配置的存储位置不可用。恢复后将使用默认位置（{place?.defaultRoot}），无法从不可用的旧位置复制数据；旧位置上的数据不会自动删除，重新连接磁盘后仍可手动处理。</>
+          <>将检查默认位置（{place?.defaultRoot}）的副本，全部数据校验通过后才切换。副本不完整时会保留原设置。</>
         </ConfirmRemovalDialog>
       )}
       {confirm && current && (

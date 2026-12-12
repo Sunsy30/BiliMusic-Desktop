@@ -65,6 +65,12 @@ impl Blobs {
         if !BlobStorage::root_supported() {
             return Err(failure(BlobError::Unsupported));
         }
+        // Starting another picker (including a cancellation) revokes the
+        // previous unconfirmed choice.
+        self.target
+            .lock()
+            .map_err(|_| failure(BlobError::Invalid))?
+            .take();
         #[cfg(desktop)]
         let picked = {
             use tauri_plugin_dialog::DialogExt;
@@ -91,7 +97,7 @@ impl Blobs {
             return Ok(None);
         };
         let (path, copy_bytes, required_bytes, available_bytes) =
-            self.storage.validate_target(&path).map_err(failure)?;
+            self.storage()?.validate_target(&path).map_err(failure)?;
         let token = uuid::Uuid::new_v4().to_string();
         let target = BlobMigrationTarget {
             token: token.clone(),
@@ -129,6 +135,9 @@ impl Blobs {
     }
 
     pub fn delete_previous_root(&self) -> Result<BlobLocation, PluginFailure> {
+        if !BlobStorage::root_supported() {
+            return Err(failure(BlobError::Unsupported));
+        }
         self.storage.delete_previous_root().map_err(failure)?;
         Ok(self.storage.location())
     }
@@ -136,17 +145,20 @@ impl Blobs {
     /// Recovery for "the configured root is missing": point back at the
     /// default root. Only offered while the current root is unavailable.
     pub fn reset_root(&self) -> Result<BlobLocation, PluginFailure> {
+        if !BlobStorage::root_supported() {
+            return Err(failure(BlobError::Unsupported));
+        }
         let location = self.storage.location();
         if location.available {
             return Err(failure(BlobError::Invalid));
         }
-        self.storage.reset_root().map_err(failure)?;
-        {
-            let mut ready = self.ready.lock().map_err(|_| failure(BlobError::Invalid))?;
-            *ready = false;
-        }
-        self.storage()?;
-        Ok(self.storage.location())
+        self.storage.reset_root().map_err(|error| match error {
+            BlobError::Unavailable => PluginFailure::new(
+                "storage_unavailable",
+                "默认位置的副本不完整，已保留原设置。请重新连接原磁盘。",
+            ),
+            other => failure(other),
+        })
     }
 
     fn storage(&self) -> Result<BlobStorage, PluginFailure> {
@@ -374,8 +386,6 @@ fn run(
     plugin: &str,
     operation: BlobOperation,
 ) -> Result<Value, PluginFailure> {
-    // Keep a migration from starting between two chunks of this operation.
-    let _activity = storage.activity().map_err(failure)?;
     match operation {
         BlobOperation::Put {
             key,

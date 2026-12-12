@@ -17,6 +17,7 @@ mod ops;
 mod params;
 mod root;
 mod schema;
+mod tree;
 
 pub(crate) use ops::now_ms;
 pub(crate) use ops::{BlobOverview, BlobUploadRequest, BlobUsage, BlobWrite};
@@ -27,7 +28,7 @@ use rusqlite::Connection;
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, RwLockReadGuard, RwLockWriteGuard},
 };
 
 #[derive(Debug, thiserror::Error)]
@@ -102,14 +103,14 @@ impl BlobStorage {
     /// unavailable" and keep the rest of the app running; no plugin content is
     /// touched.
     pub fn initialize(&self) -> Result<(), BlobError> {
+        let exclusive = self.file_cleanup();
         self.load_root()?;
-        fs::create_dir_all(self.data_root()).map_err(BlobError::Io)?;
-        self.mark_root()?;
         fs::create_dir_all(self.upload_root()).map_err(BlobError::Io)?;
         let mut connection = self.open()?;
         schema::migrate(&mut connection).map_err(BlobError::Database)?;
         self.clean_uploads(&connection)?;
         drop(connection);
+        drop(exclusive);
         self.sweep()?;
         Ok(())
     }
@@ -140,10 +141,14 @@ impl BlobStorage {
         }
     }
 
-    /// Holds the shared activity lock for one plugin data-plane call so a
-    /// migration cannot start in the middle of a write.
-    pub(crate) fn activity(&self) -> Result<std::sync::RwLockReadGuard<'_, ()>, BlobError> {
+    /// SQLite serializes metadata, but file changes span both sides of a
+    /// transaction. One shared guard per operation, including streamed writes.
+    fn activity(&self) -> Result<RwLockReadGuard<'_, ()>, BlobError> {
         self.state.activity()
+    }
+
+    fn file_cleanup(&self) -> RwLockWriteGuard<'_, ()> {
+        self.state.cleanup()
     }
 
     fn upload_root(&self) -> PathBuf {
@@ -157,13 +162,6 @@ impl BlobStorage {
     }
 
     fn open(&self) -> Result<Connection, BlobError> {
-        self.gate()?;
-        self.open_unchecked()
-    }
-
-    /// Migration health checks need the index while the migrating flag is
-    /// still set; nothing else may bypass the gate.
-    pub(super) fn open_unchecked(&self) -> Result<Connection, BlobError> {
         let connection = Connection::open(self.index_path()).map_err(BlobError::Database)?;
         // Reads update `last_used_at`, so even a read-only call can briefly
         // need the writer lock held by an upload transaction.
