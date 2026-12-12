@@ -1,6 +1,7 @@
 import { PLUGIN_VIEW_TARGETS, validMinimumWebView } from './webview.mjs';
 export { PLUGIN_VIEW_TARGETS };
 export const HOST_API_VERSION = 2;
+export const MUSIC_LIMITS = Object.freeze({ artists: 48, tracks: 2_000, reorder: 10_000, downloads: 200 });
 export const FILE_CHUNK_BYTES = 512 * 1024;
 export const PACKAGE_FORMAT = 'bmplugin/1';
 export const DESKTOP_PLATFORMS = Object.freeze(['macos', 'windows', 'linux']);
@@ -113,7 +114,7 @@ const json = (value, depth = 0) => {
 };
 const source = object({ provider: boundName }, { videoId: handle, partId: handle, part: integer(1) });
 const collection = object({ provider: boundName, kind: one('season', 'series'), creatorId: handle, collectionId: handle });
-const song = object({ title: text(), artists: array(text(), 48) }, { album: text(), durationMs: timestamp });
+const song = object({ title: text(), artists: array(text(), MUSIC_LIMITS.artists) }, { album: text(), durationMs: timestamp });
 const word = object({ startMs: timestamp, endMs: timestamp, text: text(4096, 0) });
 const lyric = object({ startMs: timestamp, text: text(16_384, 0) }, { endMs: timestamp, translation: text(16_384, 0), romanization: text(16_384, 0), words: array(word, 512) });
 const chapter = object({ startMs: timestamp, title: text(160) });
@@ -130,7 +131,7 @@ const target = alternatives('kind', {
 });
 const playerModes = ['ordered', 'repeat', 'single', 'shuffle'];
 const action = alternatives('kind', {
-    play: object({ kind: one('play'), tracks: array(handle, 2_000, 1) }, { startAt: integer(), collection: handle, enrich: array(object(enrichFields, { kind: one('track.enrich') }), 2_000) }),
+    play: object({ kind: one('play'), tracks: array(handle, MUSIC_LIMITS.tracks, 1) }, { startAt: integer(), collection: handle, enrich: array(object(enrichFields, { kind: one('track.enrich') }), MUSIC_LIMITS.tracks) }),
     resume: object({ kind: one('resume') }),
     pause: object({ kind: one('pause') }),
     seek: object({ kind: one('seek'), positionMs: timestamp }),
@@ -140,18 +141,18 @@ const action = alternatives('kind', {
     setMode: object({ kind: one('setMode'), mode: one(...playerModes) })
 });
 const queueEdit = alternatives('kind', {
-    add: object({ kind: one('add'), tracks: array(handle, 2_000, 1) }, { where: any(one('next', 'last'), integer()), enrich: array(object(enrichFields), 2_000) }),
-    remove: object({ kind: one('remove'), entryIds: array(handle, 2_000, 1) }),
-    reorder: object({ kind: one('reorder'), entryIds: array(handle, 10_000) }),
+    add: object({ kind: one('add'), tracks: array(handle, MUSIC_LIMITS.tracks, 1) }, { where: any(one('next', 'last'), integer()), enrich: array(object(enrichFields), MUSIC_LIMITS.tracks) }),
+    remove: object({ kind: one('remove'), entryIds: array(handle, MUSIC_LIMITS.tracks, 1) }),
+    reorder: object({ kind: one('reorder'), entryIds: array(handle, MUSIC_LIMITS.reorder) }),
     clear: object({ kind: one('clear') })
 });
 const libraryAction = alternatives('kind', {
-    'playlist.create': object({ kind: one('playlist.create'), name: text(160), mode: one('local', 'linked') }, { tracks: array(handle, 2_000) }),
+    'playlist.create': object({ kind: one('playlist.create'), name: text(160), mode: one('local', 'linked') }, { tracks: array(handle, MUSIC_LIMITS.tracks) }),
     'playlist.rename': object({ kind: one('playlist.rename'), playlist: handle, revision: handle, name: text(160) }),
     'playlist.delete': object({ kind: one('playlist.delete'), playlist: handle, revision: handle }),
-    'playlist.add': object({ kind: one('playlist.add'), playlist: handle, revision: handle, tracks: array(handle, 2_000, 1) }, { position: integer() }),
-    'playlist.remove': object({ kind: one('playlist.remove'), playlist: handle, revision: handle, tracks: array(handle, 2_000, 1) }),
-    'playlist.reorder': object({ kind: one('playlist.reorder'), playlist: handle, revision: handle, tracks: array(handle, 10_000) }),
+    'playlist.add': object({ kind: one('playlist.add'), playlist: handle, revision: handle, tracks: array(handle, MUSIC_LIMITS.tracks, 1) }, { position: integer() }),
+    'playlist.remove': object({ kind: one('playlist.remove'), playlist: handle, revision: handle, tracks: array(handle, MUSIC_LIMITS.tracks, 1) }),
+    'playlist.reorder': object({ kind: one('playlist.reorder'), playlist: handle, revision: handle, tracks: array(handle, MUSIC_LIMITS.reorder) }),
     'collection.bookmark': object({ kind: one('collection.bookmark'), target: any(handle, source), enabled: bool }),
     'track.favorite': object({ kind: one('track.favorite'), track: handle, enabled: bool }, { revision: handle }),
     'history.remove': object({ kind: one('history.remove'), track: handle }, { revision: handle }),
@@ -251,8 +252,8 @@ export const METHODS = Object.freeze({
         }
     ]),
     'downloads.list': define('downloads.read', [], [object({}, { cursor: handle, status: one('pending', 'downloading', 'completed', 'failed', 'missing') })]),
-    'downloads.request': define('downloads.request', [object({ target: any(object({ tracks: array(handle, 200, 1) }), object({ video: source })) })]),
-    'downloads.manage': define('downloads.manage', [object({ action: one('retry', 'remove'), items: array(handle, 200, 1) })]),
+    'downloads.request': define('downloads.request', [object({ target: any(object({ tracks: array(handle, MUSIC_LIMITS.downloads, 1) }), object({ video: source })) })]),
+    'downloads.manage': define('downloads.manage', [object({ action: one('retry', 'remove'), items: array(handle, MUSIC_LIMITS.downloads, 1) })]),
     'files.pick': owned([object({ mode: one('open', 'save') }, { types: array(text(128), 48), multiple: bool, suggestedName: text(256) })]),
     'files.read': define('files.read', [handle], [object({}, { offset: integer(), length: integer(1, FILE_CHUNK_BYTES) })]),
     'files.write': define('files.write', [handle, bytes], [object({}, { offset: integer(), commit: bool })]),
@@ -287,6 +288,66 @@ export const METHODS = Object.freeze({
     'extensions.list': define('extensions.call', [boundName]),
     'extensions.call': define('extensions.call', [object({ provider: pluginId, contract: boundName, version: integer(1, 65535), method: boundName, input: json }, { id: localId })])
 });
+const enrichmentGrants = (path) => [
+    { permission: 'metadata.write', path, values: ['metadata'] },
+    { permission: 'lyrics.write', path, values: ['lyrics'] }
+];
+const permissionRules = {
+    'views.referenceArtwork': [{ permission: 'views.open' }],
+    'workspace.open': [{ permission: 'workspace.external', path: 'kind', values: ['external'] }],
+    'files.pick': [
+        { permission: 'files.read', path: 'mode', values: ['open'] },
+        { permission: 'files.write', path: 'mode', values: ['save'] }
+    ],
+    'audio.sample': [
+        { permission: 'audio.capture', path: 'source', values: ['microphone'] },
+        { permission: 'audio.current', path: 'source', values: ['current'] },
+        { permission: 'audio.decode', path: 'source', values: ['file'] }
+    ],
+    'downloads.request': [{ permission: 'catalog.search', path: 'target.video' }],
+    'player.run': enrichmentGrants('enrich.fields'),
+    'player.editQueue': enrichmentGrants('edit.enrich.fields'),
+    'library.commit': [
+        { permission: 'library.write', path: 'actions.kind', values: ['playlist.create', 'playlist.rename', 'playlist.delete', 'playlist.add', 'playlist.remove', 'playlist.reorder', 'collection.bookmark', 'track.favorite', 'history.remove'] },
+        { permission: 'metadata.write', path: 'actions.kind', values: ['track.metadata'] },
+        { permission: 'lyrics.write', path: 'actions.kind', values: ['track.lyrics'] },
+        ...enrichmentGrants('actions.fields')
+    ]
+};
+for (const rules of Object.values(permissionRules)) {
+    for (const rule of rules) {
+        if (rule.values)
+            Object.freeze(rule.values);
+        Object.freeze(rule);
+    }
+    Object.freeze(rules);
+}
+export const PARAMETER_LEVEL_PERMISSIONS = Object.freeze(permissionRules);
+function matchesPermission(input, rule) {
+    let values = [input];
+    for (const key of rule.path?.split('.') ?? []) {
+        values = values.flatMap(value => {
+            if (!plain(value) || !own(value, key))
+                return [];
+            const field = value[key];
+            return Array.isArray(field) ? field : [field];
+        });
+    }
+    return values.some(value => !rule.values || (typeof value === 'string' && rule.values.includes(value)));
+}
+// This is the grant set for validated input. Resource ownership, scopes,
+// user gestures and choices made in a host dialog are checked at use time.
+export function permissionsForCall(method, args) {
+    const required = new Set();
+    const base = METHODS[method]?.permission;
+    if (base)
+        required.add(base);
+    for (const rule of PARAMETER_LEVEL_PERMISSIONS[method] ?? []) {
+        if (matchesPermission(args[0], rule))
+            required.add(rule.permission);
+    }
+    return [...required];
+}
 export const EVENTS = Object.freeze({
     'host.permissionChanged': undefined,
     'workspace.appearanceChanged': undefined,
@@ -312,12 +373,7 @@ export const PERMISSIONS = Object.freeze([
         ...Object.values(METHODS)
             .map(method => method.permission)
             .filter(Boolean),
-        'workspace.external',
-        'library.write',
-        'metadata.write',
-        'lyrics.write',
-        'audio.capture',
-        'audio.current'
+        ...Object.values(PARAMETER_LEVEL_PERMISSIONS).flatMap(rules => rules.map(rule => rule.permission))
     ])
 ].sort());
 export function validateArgs(method, args) {

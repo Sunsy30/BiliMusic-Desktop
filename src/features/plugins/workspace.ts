@@ -8,7 +8,8 @@ import type {RecommendationSource} from '../../domain/recommendation'
 import {artworkThumbnail} from '../../shared/artworkThumbnail'
 import {dispatchBack} from '../../shared/overlayStack'
 import {requireRandomUuid} from '../../shared/randomUuid'
-import {checkCall, failure, confirm, integer, list, page, record, requireAction, string, type Call, type Data, type Grant, type PluginManifest, type PluginSession} from './context'
+import {MUSIC_LIMITS} from '../../../packages/plugin-sdk/contract.mjs'
+import {artworkScope, checkCall, failure, confirm, integer, list, page, record, requireAction, string, type Call, type Data, type Grant, type PluginManifest, type PluginSession} from './context'
 import {musicHandlers, queueNextFromWorkspace, type Handler} from './music'
 import {libraryHandlers, playlistInfo, pluginPlaylistTracks} from './library'
 import {extensionAppearance} from './theme'
@@ -207,10 +208,10 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
           : await prompt(session, call, {
               kind: 'select',
               title: '选择要下载的分 P',
-              options: {items: [...(choices.length <= 100 ? [{value: all, label: '全部分 P'}] : []), ...choices]}
+              options: {items: [...(choices.length <= MUSIC_LIMITS.downloads ? [{value: all, label: '全部分 P'}] : []), ...choices]}
             })
       if (!selected) failure('user_cancelled', '已取消下载')
-      const tracks = selected === all && choices.length <= 100 ? choices.map(item => item.value) : choices.filter(item => item.value === selected).map(item => item.value)
+      const tracks = selected === all && choices.length <= MUSIC_LIMITS.downloads ? choices.map(item => item.value) : choices.filter(item => item.value === selected).map(item => item.value)
       if (!tracks.length) failure('invalid_argument', '请选择该视频中的分 P')
       return libraryHandlers['downloads.request'](session, {...call, args: [{target: {tracks}}]})
     },
@@ -444,9 +445,9 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
       return session.viewHandle(call, 'artwork', bytesData(call.args[0]))
     },
     'views.referenceArtwork'(session, call) {
-      session.grant('views.open')
-      if (typeof call.context.view !== 'string') failure('invalid_argument', '图片引用需要属于已打开的插件页面')
+      if (typeof call.context.view !== 'string' || !call.context.view) failure('invalid_argument', '图片引用需要属于已打开的插件页面')
       const url = string(record(call.args[0]).url, 2048)
+      artworkScope(session, url)
       return session.viewHandle(call, 'remoteArtwork', url)
     },
     '$artwork'(session, call) {

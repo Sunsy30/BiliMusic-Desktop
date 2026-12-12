@@ -2,8 +2,8 @@ import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {test} from 'node:test'
 import {fileURLToPath} from 'node:url'
-import {PERMISSIONS as PERMISSIONS} from '../packages/plugin-sdk/permissions.mjs'
-import {METHODS, PERMISSIONS as CONTRACT_PERMISSIONS} from '../packages/plugin-sdk/contract.mjs'
+import {PERMISSIONS, STANDALONE_PERMISSIONS} from '../packages/plugin-sdk/permissions.mjs'
+import {METHODS, PARAMETER_LEVEL_PERMISSIONS, permissionsForCall, validateArgs, PERMISSIONS as CONTRACT_PERMISSIONS} from '../packages/plugin-sdk/contract.mjs'
 import {generate, loadSource, platformAvailable, validateEntries} from '../scripts/plugins/generate-permissions.mjs'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -103,4 +103,49 @@ test('committed permission artifacts are up to date', async () => {
   const {entries: source, stale} = await generate({check: true, root})
   assert.equal(source.length, 34)
   assert.deepEqual(stale, [])
+})
+
+test('standalone and argument permissions cover the registered grants without changing method defaults', () => {
+  assert.deepEqual(
+    STANDALONE_PERMISSIONS,
+    entries.filter(entry => entry.standalone).map(entry => entry.name)
+  )
+  const allRules = Object.values(PARAMETER_LEVEL_PERMISSIONS).flat()
+  for (const name of STANDALONE_PERMISSIONS)
+    assert.ok(
+      allRules.some(rule => rule.permission === name),
+      name
+    )
+  for (const [method, rules] of Object.entries(PARAMETER_LEVEL_PERMISSIONS)) {
+    assert.ok(Object.hasOwn(METHODS, method))
+    assert.ok(Object.isFrozen(rules))
+    for (const rule of rules) assert.ok(PERMISSIONS.includes(rule.permission))
+  }
+  assert.equal(METHODS['views.referenceArtwork'].permission, 'http.request')
+  assert.deepEqual(permissionsForCall('views.referenceArtwork', [{url: 'https://images.example.com/a'}]), ['http.request', 'views.open'])
+  assert.deepEqual(permissionsForCall('workspace.open', [{kind: 'search'}]), [])
+  assert.deepEqual(permissionsForCall('workspace.open', [{kind: 'external'}]), ['workspace.external'])
+  assert.deepEqual(permissionsForCall('files.pick', [{mode: 'open'}]), ['files.read'])
+  assert.deepEqual(permissionsForCall('files.pick', [{mode: 'save'}]), ['files.write'])
+  for (const [source, grant] of Object.entries({microphone: 'audio.capture', current: 'audio.current', file: 'audio.decode'})) {
+    assert.deepEqual(permissionsForCall('audio.sample', [{source}]), [grant])
+  }
+  const enrich = [{fields: ['lyrics']}, {fields: ['metadata', 'lyrics']}]
+  assert.deepEqual(permissionsForCall('player.getQueue', []), ['player.read'])
+  assert.deepEqual(permissionsForCall('player.run', [{kind: 'pause'}]), ['player.control'])
+  assert.deepEqual(permissionsForCall('player.run', [{kind: 'play', enrich}]), ['player.control', 'metadata.write', 'lyrics.write'])
+  assert.deepEqual(permissionsForCall('player.editQueue', [{edit: {kind: 'add', enrich: enrich.slice(0, 1)}}]), ['player.queue.write', 'lyrics.write'])
+  assert.deepEqual(permissionsForCall('catalog.matchExternal', [{}]), ['catalog.search'])
+  assert.deepEqual(permissionsForCall('library.commit', [{actions: [{kind: 'playlist.add'}, {kind: 'track.lyrics'}, {kind: 'track.enrich', fields: ['metadata']}]}]).sort(), ['library.write', 'lyrics.write', 'metadata.write'])
+  assert.deepEqual(permissionsForCall('downloads.request', [{target: {tracks: ['t']}}]), ['downloads.request'])
+  assert.deepEqual(permissionsForCall('downloads.request', [{target: {video: {}}}]), ['downloads.request', 'catalog.search'])
+})
+
+test('download windows use one limit for requests and management', () => {
+  const tracks = Array.from({length: 200}, (_, i) => 'track-' + i)
+  validateArgs('downloads.request', [{target: {tracks}}])
+  validateArgs('downloads.manage', [{action: 'retry', items: tracks}])
+  tracks.push('extra')
+  assert.throws(() => validateArgs('downloads.request', [{target: {tracks}}]), {code: 'invalid_argument'})
+  assert.throws(() => validateArgs('downloads.manage', [{action: 'remove', items: tracks}]), {code: 'invalid_argument'})
 })

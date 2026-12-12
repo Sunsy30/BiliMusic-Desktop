@@ -124,3 +124,35 @@ test('closing a page releases all its resources even if a release hook fails', (
   }
   assert.deepEqual(released, ['first', 'second'])
 })
+
+test('remote artwork checks the owning page and scoped GET on issue and on read', () => {
+  const rule = {origin: 'https://images.example.com', pathPrefix: '/covers', methods: ['GET']}
+  const grants = [{name: 'http.request', scope: {allow: [rule]}}, {name: 'views.open'}]
+  const owner = new PluginSession('owner', {id: 'author.owner'}, grants)
+  const handlers = createApplicationHandlers({})
+  const create = (url, view = 'page') => handlers['views.referenceArtwork'](owner, {args: [{url}], context: {view}, signal: owner.signal})
+  const good = rule.origin + '/covers/song.jpg?size=120'
+  try {
+    assert.throws(() => create(good, null), {code: 'invalid_argument'})
+    assert.throws(() => create('bad url'), {code: 'invalid_argument'})
+    for (const url of [rule.origin + '/covers-other', rule.origin + '/covers/a%2Fb', rule.origin + '/covers/../private', good + '#more', 'https://user@images.example.com/covers/song.jpg', 'http://images.example.com/covers/song.jpg', 'https://other.example.com/covers/song.jpg']) {
+      assert.throws(() => create(url), {code: 'permission_denied'})
+    }
+    const ref = create(good)
+    const read = () => handlers.$artwork(owner, {args: [ref], context: {view: 'page'}, signal: owner.signal})
+    assert.equal(read().url, good)
+    rule.methods = ['POST']
+    assert.throws(() => create(good), {code: 'permission_denied'})
+    assert.throws(read, {code: 'permission_denied'})
+    rule.methods = ['GET']
+    grants.pop()
+    assert.throws(() => create(good), {code: 'permission_denied'})
+    assert.throws(read, {code: 'permission_denied'})
+    grants.push({name: 'views.open'})
+    grants.shift()
+    assert.throws(() => create(good), {code: 'permission_denied'})
+    assert.throws(read, {code: 'permission_denied'})
+  } finally {
+    owner.stop()
+  }
+})

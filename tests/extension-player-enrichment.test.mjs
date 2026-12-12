@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {build} from 'esbuild'
+import {validateArgs} from '../packages/plugin-sdk/contract.mjs'
 
 const stubs = {
   '@tauri-apps/api/core': 'export const invoke = async (...args) => globalThis.extensionPlayerFixture.invoke(...args)',
@@ -22,7 +23,10 @@ const stubs = {
     export const logicalPlaybackIdentity = () => null
     export const playbackIntent = () => null
     export const seasonPlaybackQueue = () => null
-    export const updatePlaybackQueue = () => false
+    export const updatePlaybackQueue = (previous, tracks) => {
+      globalThis.extensionPlayerFixture.player.queue = tracks
+      return true
+    }
   `,
   '../../services/playlistImport': `
     export const findImportCandidates = (...args) => globalThis.extensionPlayerFixture.findImportCandidates(...args)
@@ -152,6 +156,90 @@ test('the SDK default add still appends to the end of an existing queue', async 
     env.player.queue.map(track => track.id),
     ['current', 'existing-tail', env.track.id]
   )
+})
+
+test('SDK and host accept the same resolved list at the legacy playback and queue limits', async () => {
+  const {session, player, track} = await fixture()
+  session.grants.push({name: 'player.control', scope: {actions: ['play']}})
+  const tracks = Array.from({length: 2000}, (_, index) => session.handle('track', {...track, id: `track-${index}`}))
+  const played = []
+  player.playFromList = (items, id) => played.push([items.length, id])
+  const call = async (method, action) => {
+    const args = [action]
+    validateArgs(method, args)
+    return musicHandlers[method](session, {args, context: {userInitiated: true}, signal: new AbortController().signal})
+  }
+  await call('player.run', {kind: 'play', tracks, startAt: 1999})
+  assert.deepEqual(played, [[2000, 'track-1999']])
+  await call('player.editQueue', {revision: playerSnapshot(session).queueRevision, edit: {kind: 'add', tracks}})
+  assert.equal(player.queue.length, 2000)
+  await assert.rejects(call('player.run', {kind: 'play', tracks: tracks.concat(tracks[0])}), {code: 'invalid_argument'})
+  assert.equal(played.length, 1)
+})
+
+test('SDK and host preserve all 48 credited artists when matching external music', async () => {
+  const session = new PluginSession('test', {id: 'test.extension'}, [{name: 'catalog.search', scope: {kinds: ['video'], providers: ['bilibili']}}])
+  const artists = Array.from({length: 48}, (_, index) => `Artist ${index}`)
+  let received
+  globalThis.extensionPlayerFixture = {
+    uploaderAffinities: new Map(),
+    findImportCandidates(song) {
+      received = song.artists
+      return []
+    }
+  }
+  const args = [{title: '合唱', artists}]
+  validateArgs('catalog.matchExternal', args)
+  const result = await musicHandlers['catalog.matchExternal'](session, {args})
+  assert.equal(result.decision, 'missing')
+  assert.deepEqual(received, artists)
+  assert.throws(() => validateArgs('catalog.matchExternal', [{title: '合唱', artists: [...artists, 'extra']}]), {code: 'invalid_argument'})
+})
+
+test('legacy queue operations page handles lazily and validate every entry before changing order', async () => {
+  const {session, player, track} = await fixture()
+  player.queue = Array.from({length: 3000}, (_, id) => ({...track, id: String(id)}))
+  const read = cursor => musicHandlers['player.getQueue'](session, {args: [cursor]})
+  const first = read()
+  assert.equal(first.items.length, 50)
+  const ids = first.items.map(item => item.entryId)
+  let next = first.next
+  while (ids.length < 501) {
+    const page = read(next)
+    ids.push(...page.items.map(item => item.entryId))
+    next = page.next
+  }
+  const edit = (revision, kind, entryIds) => {
+    const args = [{revision, edit: {kind, entryIds}}]
+    validateArgs('player.editQueue', args)
+    return musicHandlers['player.editQueue'](session, {args, context: {userInitiated: true}, signal: new AbortController().signal})
+  }
+  player.queue = player.queue.slice(0, ids.length)
+  const current = read().revision
+  await assert.rejects(edit(first.revision, 'reorder', ids), {code: 'conflict'})
+  await assert.rejects(edit(current, 'reorder', [...ids.slice(1), ids[1]]), {code: 'invalid_argument'})
+  assert.equal(player.queue[0].id, '0')
+  const revision = await edit(current, 'reorder', ids.reverse())
+  assert.equal(player.queue[0].id, String(ids.length - 1))
+  let removed
+  player.removeQueueRows = rows => {
+    removed = rows
+  }
+  await edit(revision, 'remove', ids)
+  assert.deepEqual(
+    removed,
+    player.queue.map(item => item.id)
+  )
+})
+
+test('verified source evidence includes every credited artist up to the SDK limit', async () => {
+  const {session, track} = await fixture()
+  const connection = session.handle('connection', {provider: 'netease'})
+  const artists = Array.from({length: 48}, (_, index) => 'Artist ' + index)
+  rememberExternalSongs(session, connection, 'netease', {dailySongs: [{id: 43, name: '合唱', ar: artists}]}, applicationRoutes.get('netease.daily-songs').musicRecords)
+  const origin = {provider: 'netease', recordId: '43', connection}
+  assert.ok((await issueEnrichment(session, track, origin, {title: '合唱', artists})).enrichmentEvidence)
+  assert.deepEqual(await issueEnrichment(session, track, origin, {title: '合唱', artists: artists.slice(0, 24)}), {})
 })
 
 test('catalog.matchExternal uses comments and local uploader affinity in the choice and reported score', async () => {

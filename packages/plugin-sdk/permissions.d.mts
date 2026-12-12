@@ -45,5 +45,6 @@ export type PlatformRule = {include: readonly PermissionPlatform[]} | {exclude: 
 export declare const NAME_MAX_BYTES: 64
 export declare const SCOPE_MAX_BYTES: 8192
 export declare const PERMISSIONS: readonly PermissionName[]
+export declare const STANDALONE_PERMISSIONS: readonly PermissionName[]
 export declare const INTRODUCED_IN: Readonly<Record<PermissionName, string>>
 export declare const platformRules: Readonly<Record<PermissionName, PlatformRule>>

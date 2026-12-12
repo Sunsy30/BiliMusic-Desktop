@@ -1,7 +1,7 @@
 import {invoke} from '@tauri-apps/api/core'
 import {emit, listen} from '@tauri-apps/api/event'
 import {create} from 'zustand'
-import {EVENTS, FILE_CHUNK_BYTES, HOST_API_VERSION, METHODS, validateArgs} from '../../../packages/plugin-sdk/contract.mjs'
+import {EVENTS, FILE_CHUNK_BYTES, HOST_API_VERSION, permissionsForCall, validateArgs} from '../../../packages/plugin-sdk/contract.mjs'
 import type {MethodName} from '../../../packages/plugin-sdk/sdk.mjs'
 import {inDesktopShell} from '../../services/desktopApi'
 import {isAndroid, isIOS, isMobile, isOHOS} from '../../services/platform'
@@ -198,6 +198,22 @@ export function notifyPluginSettingsChanged(plugin: string, snapshot: unknown) {
 const applicationHandlers = createApplicationHandlers(ports)
 const handlers: Record<string, Handler> = {...musicHandlers, ...libraryHandlers, ...ioHandlers, ...applicationHandlers, ...notificationHandlers, ...platformHandlers}
 
+function checkPermissions(session: PluginSession, call: Call) {
+  // Commits report a rejection per action. Their grants are checked in
+  // planAction, before any part of the batch can be applied.
+  if (call.method === 'library.commit') return
+  const permissions = permissionsForCall(call.method as MethodName, call.args)
+  for (const permission of permissions) {
+    const snapshot = usePluginStore.getState().snapshot
+    const declared = session.manifest.permissions.find(item => item.name === permission)
+    const capability = declared && pluginCapability(snapshot, declared, session.manifest, false)
+    if (capability && !capability.available && capability.reason !== 'platform_excluded') {
+      return failure('unsupported', '当前设备未提供此插件能力')
+    }
+    session.grant(permission)
+  }
+}
+
 async function request(call: Call) {
   checkCall(call)
   const handler = Object.hasOwn(handlers, call.method) && handlers[call.method]
@@ -210,16 +226,7 @@ async function request(call: Call) {
   session.check()
   if (!call.method.startsWith('$')) {
     validateArgs(call.method, call.args)
-    const permission = METHODS[call.method as MethodName]?.permission
-    if (permission) {
-      const snapshot = usePluginStore.getState().snapshot
-      const declared = session.manifest.permissions.find(item => item.name === permission)
-      const capability = declared && pluginCapability(snapshot, declared, session.manifest, false)
-      if (capability && !capability.available && capability.reason !== 'platform_excluded') {
-        return failure('unsupported', '当前设备未提供此插件能力')
-      }
-      session.grant(permission)
-    }
+    checkPermissions(session, call)
   }
   const disconnected = call.method === 'accounts.disconnect' ? disconnectedAccountView(session, call.args[0]) : undefined
   const result = await handler(session, call)

@@ -49,6 +49,37 @@ export function record(input: unknown): Data {
   return input as Data
 }
 
+// Mirror plugin_io::covers for an early rejection. Native resource loading
+// independently checks the actual request URL and network destination.
+function coversArtwork(rule: unknown, url: URL) {
+  const {origin, pathPrefix, methods} = record(rule)
+  if (typeof origin !== 'string' || typeof pathPrefix !== 'string' || !Array.isArray(methods) || !methods.includes('GET')) return false
+  let allowed: URL
+  try {
+    allowed = new URL(origin)
+  } catch {
+    return false
+  }
+  if (allowed.origin !== url.origin) return false
+  return url.pathname === pathPrefix || url.pathname.startsWith(pathPrefix.endsWith('/') ? pathPrefix : pathPrefix + '/')
+}
+
+export function artworkScope(session: PluginSession, source: string) {
+  session.grant('views.open')
+  const scope = session.grant('http.request').scope
+  let url: URL
+  try {
+    url = new URL(source)
+  } catch {
+    return failure('invalid_argument', '图片地址无效')
+  }
+  const ranges = scope && record(scope).allow
+  if (url.protocol !== 'https:' || url.username || url.password || source.includes('#') || /%(?:25|2f|5c|2e)/i.test(url.pathname) || !Array.isArray(ranges) || !ranges.some(rule => coversArtwork(rule, url))) {
+    failure('permission_denied', '图片地址超出授权范围')
+  }
+  return scope
+}
+
 export function string(input: unknown, max = 512): string {
   if (typeof input !== 'string' || !input.length || input.length > max) failure('invalid_argument', '请求文字无效')
   return input
@@ -182,7 +213,7 @@ export class PluginSession {
       failure('stale_context', '这个图片引用已失效')
     }
     const url = object.value as string
-    return object.kind === 'remoteArtwork' ? {url, scope: this.grant('http.request').scope ?? null} : url
+    return object.kind === 'remoteArtwork' ? {url, scope: artworkScope(this, url)} : url
   }
 
   release(raw: unknown) {

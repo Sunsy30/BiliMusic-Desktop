@@ -1,3 +1,4 @@
+import {MUSIC_LIMITS} from '../../../packages/plugin-sdk/contract.mjs'
 import {invoke} from '@tauri-apps/api/core'
 import {fromStoredTrack, lyricMatchVersion, toTrackInput, type StoredLyrics, type StoredTrack} from '../../services/desktopApi'
 import type {Track} from '../../domain/track'
@@ -42,7 +43,7 @@ export function rememberExternalSongs(session: PluginSession, connection: string
     const artistList = first(item, fields.artists)
     const artists = Array.isArray(artistList)
       ? artistList
-          .slice(0, 24)
+          .slice(0, MUSIC_LIMITS.artists)
           .map(part => (typeof part === 'string' ? part : dataAt(part, 'name')))
           .filter((name): name is string => typeof name === 'string' && Boolean(name.trim()))
       : []
