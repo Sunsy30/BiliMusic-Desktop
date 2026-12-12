@@ -275,6 +275,8 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::interface::plugin_blob::plugin_blob,
             crate::interface::plugin_blob::plugin_blob_quota,
             crate::interface::plugin_blob::plugin_blob_grant,
+            crate::interface::plugin_blob::plugin_blob_overview,
+            crate::interface::plugin_blob::plugin_blob_clear,
             crate::interface::playback_queue::playback_queue_read,
             crate::interface::playback_queue::playback_queue_commit,
             crate::interface::queue_resolution::playback_queue_resolve,

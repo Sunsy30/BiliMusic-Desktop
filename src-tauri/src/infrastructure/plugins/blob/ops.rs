@@ -84,6 +84,19 @@ pub struct BlobUsage {
     pub physical_bytes: u64,
 }
 
+/// One plugin row in the settings page. Same numbers as `BlobUsage`, with the
+/// plugin id the row belongs to.
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlobOverview {
+    pub plugin_id: String,
+    pub limit_bytes: u64,
+    pub used_bytes: u64,
+    pub object_count: u64,
+    pub physical_bytes: u64,
+}
+
 /// One open read. `openRead` pins the manifest generation, so overwriting or
 /// deleting the key cannot change what this lease reads until it is closed or
 /// idle for `LEASE_IDLE_MS`.
@@ -883,6 +896,46 @@ impl BlobStorage {
         Ok(true)
     }
 
+    /// Lists every plugin that currently stores objects, for the settings
+    /// page. A store that was never created stays untouched: reading the
+    /// overview must not create `plugin-blobs/` or initialize a database, so
+    /// an installation that never used Blob renders no entry at all.
+    pub fn overview(&self) -> Result<Vec<BlobOverview>, BlobError> {
+        if !self.index_path().try_exists().map_err(BlobError::Io)? {
+            return Ok(Vec::new());
+        }
+        let connection = self.open()?;
+        let mut statement = connection
+            .prepare(
+                "SELECT o.plugin_id,
+                        coalesce(q.limit_bytes, ?1),
+                        coalesce(sum(o.size_bytes), 0),
+                        count(*),
+                        coalesce((
+                          SELECT sum(c.length) FROM blob_chunk c
+                          WHERE c.plugin_id = o.plugin_id
+                        ), 0)
+                   FROM blob_object o
+                   LEFT JOIN blob_quota q ON q.plugin_id = o.plugin_id
+                  GROUP BY o.plugin_id
+                  ORDER BY o.plugin_id",
+            )
+            .map_err(BlobError::Database)?;
+        let rows = statement
+            .query_map([super::params::DEFAULT_QUOTA_BYTES], |row| {
+                Ok(BlobOverview {
+                    plugin_id: row.get(0)?,
+                    limit_bytes: row.get(1)?,
+                    used_bytes: row.get(2)?,
+                    object_count: row.get(3)?,
+                    physical_bytes: row.get(4)?,
+                })
+            })
+            .map_err(BlobError::Database)?;
+        rows.collect::<rusqlite::Result<Vec<BlobOverview>>>()
+            .map_err(BlobError::Database)
+    }
+
     pub fn usage(&self, plugin_id: &str) -> Result<BlobUsage, BlobError> {
         // Read all counters from one SQLite snapshot, even during concurrent writes.
         self.open()?
@@ -944,6 +997,20 @@ impl BlobStorage {
     /// becoming addressable again. Purge is idempotent and leaves no quota row:
     /// a reinstall starts at the default limit.
     pub fn purge(&self, plugin_id: &str) -> Result<(), BlobError> {
+        self.erase(plugin_id, false)
+    }
+
+    /// Removes the objects, chunks, unfinished uploads and GC records of one
+    /// plugin but keeps the quota grant the user made, then reports the
+    /// remaining usage. This is what "清理插件" in the settings page does: the
+    /// plugin rebuilds what it still needs under the same grant, and live
+    /// reads of the deleted generation end because their leases are revoked.
+    pub fn clear(&self, plugin_id: &str) -> Result<BlobUsage, BlobError> {
+        self.erase(plugin_id, true)?;
+        self.usage(plugin_id)
+    }
+
+    fn erase(&self, plugin_id: &str, keep_quota: bool) -> Result<(), BlobError> {
         let plugin_root = self.plugin_root(plugin_id)?;
         let mut connection = self.open()?;
         let transaction = connection
@@ -959,17 +1026,24 @@ impl BlobStorage {
             rows.collect::<rusqlite::Result<Vec<String>>>()
                 .map_err(BlobError::Database)?
         };
-        for statement in [
+        let mut statements = vec![
             "DELETE FROM blob_object_chunk WHERE plugin_id = ?1",
             "DELETE FROM blob_object WHERE plugin_id = ?1",
             "DELETE FROM blob_chunk WHERE plugin_id = ?1",
             "DELETE FROM blob_gc WHERE plugin_id = ?1",
             "DELETE FROM blob_upload WHERE plugin_id = ?1",
-            "DELETE FROM blob_quota WHERE plugin_id = ?1",
-        ] {
+        ];
+        if !keep_quota {
+            statements.push("DELETE FROM blob_quota WHERE plugin_id = ?1");
+        }
+        for statement in statements {
             transaction
                 .execute(statement, [plugin_id])
                 .map_err(BlobError::Database)?;
+        }
+        if keep_quota {
+            let limit = quota_limit(&transaction, plugin_id)?;
+            sync_quota(&transaction, plugin_id, limit, 0, now_ms())?;
         }
         transaction.commit().map_err(BlobError::Database)?;
         for id in uploads {
@@ -2230,6 +2304,96 @@ mod tests {
             storage
                 .put("demo.plugin", None, None, write("body", &[7u8; 2_000]))
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn overview_stays_empty_without_a_store_and_lists_plugins_with_objects() {
+        let root = TemporaryRoot::new();
+        // Reading the settings page must not create plugin-blobs/.
+        let untouched = BlobStorage::at(&root.0);
+        assert!(untouched.overview().unwrap().is_empty());
+        assert!(!root.0.join("index.sqlite3").exists());
+
+        let storage = root.storage();
+        assert!(storage.overview().unwrap().is_empty());
+        storage
+            .put("other.plugin", None, None, write("body", b"four"))
+            .unwrap();
+        storage
+            .put("demo.plugin", None, None, write("body", b"payload"))
+            .unwrap();
+        storage.set_quota("demo.plugin", 100 * 1024 * 1024).unwrap();
+
+        let rows = storage.overview().unwrap();
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.plugin_id.as_str())
+                .collect::<Vec<_>>(),
+            ["demo.plugin", "other.plugin"]
+        );
+        assert_eq!(rows[0].used_bytes, 7);
+        assert_eq!(rows[0].physical_bytes, 7);
+        assert_eq!(rows[0].object_count, 1);
+        assert_eq!(rows[0].limit_bytes, 100 * 1024 * 1024);
+        assert_eq!(rows[1].limit_bytes, DEFAULT_QUOTA_BYTES);
+    }
+
+    #[test]
+    fn clear_drops_objects_and_live_reads_but_keeps_the_grant() {
+        let root = TemporaryRoot::new();
+        let storage = root.storage();
+        storage
+            .put("demo.plugin", None, None, write("body", b"payload"))
+            .unwrap();
+        storage
+            .put("other.plugin", None, None, write("body", b"other"))
+            .unwrap();
+        let pending = storage
+            .create_upload("demo.plugin", upload("half"))
+            .unwrap();
+        storage
+            .write_upload("demo.plugin", &pending.id, 0, b"partial")
+            .unwrap();
+        storage.set_quota("demo.plugin", 100 * 1024 * 1024).unwrap();
+        let lease = storage.open_read("demo.plugin", "body").unwrap().unwrap();
+
+        let usage = storage.clear("demo.plugin").unwrap();
+        assert_eq!(usage.object_count, 0);
+        assert_eq!(usage.used_bytes, 0);
+        assert_eq!(usage.physical_bytes, 0);
+        assert_eq!(usage.limit_bytes, 100 * 1024 * 1024);
+        assert!(
+            storage
+                .overview()
+                .unwrap()
+                .iter()
+                .all(|row| row.plugin_id != "demo.plugin")
+        );
+        assert!(matches!(
+            storage.read_lease("demo.plugin", &lease.id, 0, None),
+            Err(BlobError::NotFound)
+        ));
+        assert!(matches!(
+            storage.write_upload("demo.plugin", &pending.id, 7, b"x"),
+            Err(BlobError::NotFound)
+        ));
+        assert!(!root.0.join("data").join("demo.plugin").exists());
+
+        // Another plugin keeps its objects, and the grant still applies.
+        assert_eq!(
+            storage
+                .get("other.plugin", "body", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"other".to_vec()
+        );
+        storage
+            .put("demo.plugin", None, None, write("again", b"ok"))
+            .unwrap();
+        assert_eq!(
+            storage.usage("demo.plugin").unwrap().limit_bytes,
+            100 * 1024 * 1024
         );
     }
 

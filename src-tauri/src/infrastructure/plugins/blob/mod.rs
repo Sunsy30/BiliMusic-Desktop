@@ -17,7 +17,7 @@ mod ops;
 mod params;
 mod schema;
 
-pub(crate) use ops::{BlobUploadRequest, BlobUsage, BlobWrite};
+pub(crate) use ops::{BlobOverview, BlobUploadRequest, BlobUsage, BlobWrite};
 
 use rusqlite::Connection;
 use std::{
