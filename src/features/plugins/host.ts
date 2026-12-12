@@ -7,6 +7,7 @@ import {inDesktopShell} from '../../services/desktopApi'
 import {isAndroid, isIOS, isMobile, isOHOS} from '../../services/platform'
 import {isPluginActive, pluginCapability, readPluginSnapshot, supportsPluginPermission, usePluginStore} from '../../services/pluginRegistry'
 import {createExtensionIconTheme, ICON_THEME_CHANGED, useExtensionIconTheme} from '../../services/extensionIconTheme'
+import {createContentRegistry} from './contentProviders'
 import {accountEpoch} from '../../services/accountScope'
 import {usePlayerStore} from '../player/playerStore'
 import {musicHandlers, playerSnapshot, trackInfo, type Handler} from './music'
@@ -54,6 +55,8 @@ const permissionListeners = new Set<string>()
 const sequence = new Map<string, number>()
 let refreshDownloadEvents = () => {}
 let epoch = 0
+
+export const contentProviders = createContentRegistry(invokeExtension, accountEpoch)
 
 export function findPluginSession(instance: string) {
   return sessions.get(instance)
@@ -350,6 +353,7 @@ export function installExtensionHost() {
       .then(extensions => {
         if (current !== snapshot || epoch !== physical) return
         const previous = useDesktopExtensions.getState().extensions
+        if (!accountChanging) contentProviders.reconcile(extensions)
         useDesktopExtensions.setState({extensions})
         appearanceReady = true
         themes.refresh()
@@ -436,6 +440,7 @@ export function installExtensionHost() {
     if (current.snapshot !== previous.snapshot) refresh()
   })
   const closeSessions = (reason: 'accountChanged' | 'shutdown') => {
+    contentProviders.clear()
     dismissEmbeddedView(false)
     suspendScheduledTasks()
     for (const pending of inFlight.values()) pending.controller.abort()
@@ -467,6 +472,7 @@ export function installExtensionHost() {
   const visibility = () => pluginEvent('workspace.visibilityChanged', () => ({visible: document.visibilityState === 'visible'}))
   document.addEventListener('visibilitychange', visibility)
   const refreshSafeMode = () => {
+    contentProviders.clear()
     icons.refresh()
     refresh()
   }

@@ -2,6 +2,27 @@
 
 各端共用公开的 SDK 类型、消息格式与错误码。代码包格式为 `bmplugin/1`，扩展名为 `.bmplugin`，当前 `hostApiVersion` 为 `2`。目录格式、包格式和 SDK 版本独立。 [SDK 类型](../../packages/plugin-sdk/sdk.d.mts) · [返回设计目录](README.md) · [权限管理](PERMISSIONS.md)
 
+## 内容目录与按需解析
+
+面向宿主提供列表时，在 `contributes.providers` 中声明 `bilimusic.content.browse` 版本 1，并在 `extensions.provide` 的 `scope.contracts` 中列出它。需要由来源解析播放目标时，另行声明和授权 `bilimusic.content.resolve` 版本 1。这两个契约限宿主消费。向其他插件提供数据时使用独立契约和对应授权。
+
+`browse` 接收 `BrowseRequest`，返回 `BrowseResult`。例如请求 `{"directory":"songs","limit":100}` 可以返回
+
+```json
+{
+  "directory": "songs",
+  "listRevision": "v7",
+  "reread": false,
+  "total": 1,
+  "items": [{"sourceEntryId": "row-7", "title": "晴天", "artists": ["周杰伦"], "playback": {"kind": "match", "title": "晴天", "artists": ["周杰伦"]}}]
+}
+```
+
+- 同一查询版本中每个出现位置使用独立的 `sourceEntryId`。排序、筛选或列表改变后更换 `listRevision`，无法读取旧版本时返回 `stale_context`。同一首歌出现两次也要保留两个位置。
+- 游标目录返回 `next`，最后一页省略它。有限列表在选歌时读完顺序，无界目录声明 `continuous: true` 并省略总数和顺序清单。
+- 可按 ID 重读的固定目录首批提供 `reread: true`、`total` 和 `order: {offset: 0, ids, digest}`。后续按 `orderOffset` 返回同一版本的 ID 分块，每块最多 200 项，`items` 可以为空。每块摘要相同，取完整有序 ID 数组 `JSON.stringify` 后 UTF-8 字节的 SHA-256 小写十六进制值。收到 `entries` 时返回指定条目的轻量信息，每次最多 32 项。
+- 封面、歌词和详情分别按 `artwork`、`lyrics`、`details` 读取。仅在需要播放、预取或手动选择时调用 `resolve`，其 `purpose` 分别为 `play`、`prefetch`、`manual`。浏览目录时保留 `match` 或 `resolve` 描述即可。
+
 ## 1. 调用约定
 
 - 逻辑入口导出 `activate(sdk, context)`，可选导出 `deactivate()`。清单验证通过后即可发现入口并展示，宿主在用户调用命令、打开视图、显示插件插槽、执行到期任务、选择已启用的扩展提供方或收到清单声明的激活事件时启动代码。安装及恢复启用状态先注册声明。每个插件同时只有一个活动实例，更新和停用先撤销旧实例的权限并取消它的请求。清理回调可以关闭自有资源，宿主负责最终回收。

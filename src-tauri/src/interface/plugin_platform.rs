@@ -1153,6 +1153,22 @@ async fn call_provider(
         .get("version")
         .and_then(Value::as_u64)
         .ok_or_else(invalid)?;
+    if !providers::host_route(
+        &contract,
+        version,
+        &payload,
+        caller_request.is_some(),
+        &plugin.digest,
+    ) {
+        return Err(PluginFailure::new(
+            "permission_denied",
+            "内容来源未授权或已变更",
+        ));
+    }
+    payload
+        .as_object_mut()
+        .ok_or_else(invalid)?
+        .remove("digest");
     let provider = &plugin.manifest.id;
     let caller = caller_request
         .map(|request| host.provider_caller(request, provider, &contract, &account))

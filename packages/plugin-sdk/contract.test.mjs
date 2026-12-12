@@ -16,7 +16,9 @@ test('host contracts pin the standard provider contracts at version 1', () => {
   deepEqual({...HOST_CONTRACTS}, {
     'catalog.video-search': 1,
     'catalog.recording-search': 1,
-    'catalog.lyrics-search': 1
+    'catalog.lyrics-search': 1,
+    'bilimusic.content.browse': 1,
+    'bilimusic.content.resolve': 1
   })
   ok(Object.isFrozen(HOST_CONTRACTS))
 })

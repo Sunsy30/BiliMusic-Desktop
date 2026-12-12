@@ -18,7 +18,9 @@ test('HOST_CONTRACTS pins the standard provider contracts at version 1', () => {
     {
       'catalog.video-search': 1,
       'catalog.recording-search': 1,
-      'catalog.lyrics-search': 1
+      'catalog.lyrics-search': 1,
+      'bilimusic.content.browse': 1,
+      'bilimusic.content.resolve': 1
     }
   )
   assert.ok(Object.isFrozen(core.HOST_CONTRACTS))

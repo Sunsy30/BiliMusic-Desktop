@@ -12,7 +12,9 @@ export const PLUGIN_PLATFORMS: readonly Platform[] = Object.freeze([...DESKTOP_P
 export const HOST_CONTRACTS: Readonly<Record<string, number>> = Object.freeze({
   'catalog.video-search': 1,
   'catalog.recording-search': 1,
-  'catalog.lyrics-search': 1
+  'catalog.lyrics-search': 1,
+  'bilimusic.content.browse': 1,
+  'bilimusic.content.resolve': 1
 })
 
 // Open cross-plugin contract namespace: the host owns the names above and the
@@ -164,14 +166,14 @@ const checkViewDeclaration: Check = any(
     {skeleton: one('list', 'detail', 'grid'), icon: checkIconReference, fallback: localId, components: array(one('Stack', 'Grid', 'Text', 'Button', 'Input', 'Tabs', 'Skeleton', 'Artwork', 'TrackRow', 'TrackList', 'VideoPicker', 'Menu', 'Status'), 13, 1)}
   )
 )
-const checkBrowseRequest: Check = object({directory: handle}, {sort: localId, filters: array(object({key: localId, value: text(512, 1)}), 32, 0), listRevision: handle, cursor: handle, limit: integer(1, 200)})
+const checkBrowseRequest: Check = object({directory: handle}, {sort: localId, filters: array(object({key: localId, value: text(512, 1)}), 32, 0), listRevision: handle, cursor: handle, limit: integer(1, 200), orderOffset: integer(0, 9007199254740991), entries: array(handle, 32, 1)})
 const checkContentPlayback: Check = any(
   any(object({kind: one('source'), source: object({provider: one('bilibili'), videoId: videoId}, {partId: partId, part: integer(1, 1000000)})}), object({kind: one('track'), track: handle})),
   object({kind: one('resolve'), resolver: localId}),
   object({kind: one('match'), title: text(512, 1), artists: array(text(200, 1), 48, 0)}, {durationMs: integer(0, 9007199254740991), album: text(512, 1)})
 )
 const checkContentEntry: Check = object({sourceEntryId: handle, title: text(512, 1)}, {artists: array(text(200, 1), 48, 0), album: text(512, 1), artwork: handle, durationMs: integer(0, 9007199254740991), subtitle: text(512, 1), playback: checkContentPlayback, directory: handle})
-const checkBrowseResult: Check = object({directory: handle, listRevision: handle, items: array(checkContentEntry, 200, 0), reread: bool}, {next: handle, total: integer(0, 9007199254740991), continuous: bool})
+const checkBrowseResult: Check = object({directory: handle, listRevision: handle, items: array(checkContentEntry, 200, 0), reread: bool}, {next: handle, total: integer(0, 9007199254740991), continuous: bool, order: object({offset: integer(0, 9007199254740991), ids: array(handle, 200, 0), digest: text(64, 64)})})
 const checkResolveRequest: Check = object({directory: handle, listRevision: handle, sourceEntryId: handle, purpose: one('play', 'prefetch', 'manual')})
 const checkResolveCandidate: Check = any(object({kind: one('source'), source: object({provider: one('bilibili'), videoId: videoId}, {partId: partId, part: integer(1, 1000000)})}), object({kind: one('track'), track: handle}))
 const checkResolveResult: Check = any(
@@ -823,6 +825,8 @@ function assertProtocolDeclarations(manifest: PluginManifest, contributes: Contr
     throw new PluginError('invalid_argument', 'Extended contributions require host API v2 and app ' + PROTOCOL_MIN_APP, {field: 'minAppVersion'})
   }
   if (iconRefs.some(ref => ref.kind === 'plugin' && !icons.some(icon => icon.id === ref.id))) throw new PluginError('invalid_argument', 'Undeclared plugin icon', {field: 'contributes.icons'})
+  const provided = manifest.permissions.find(permission => permission.name === 'extensions.provide')?.scope as {contracts?: string[]} | undefined
+  if (contracts.some(provider => !provided?.contracts?.includes(provider.contract))) throw new PluginError('invalid_argument', 'Content contract requires extensions.provide', {field: 'permissions'})
   if (contracts.some(provider => provider.version !== PROTOCOL_VERSIONS[provider.contract as keyof typeof PROTOCOL_VERSIONS])) throw new PluginError('invalid_argument', 'Unsupported content contract version', {field: 'contributes.providers'})
   const registrations = new Set<string>()
   for (const view of views) {

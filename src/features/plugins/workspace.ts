@@ -150,8 +150,13 @@ function accessList(session: PluginSession, permission: string, key: string, val
   if (restriction && !list(restriction).includes(value)) failure('permission_denied', '超出授权的范围')
 }
 
+function hostContent(contract: string) {
+  return contract === 'bilimusic.content.browse' || contract === 'bilimusic.content.resolve'
+}
+
 function visibleProviders(session: PluginSession, contract: string, ports: Ports): Provider[] {
   accessList(session, 'extensions.call', 'contracts', contract)
+  if (hostContent(contract)) return []
   const declaration = session.grant('extensions.call').scope
   const allowed = declaration && record(declaration).providers
   const allowedProvider = (provider: string) => provider !== session.manifest.id && (!allowed || list(allowed).includes(provider))
@@ -501,6 +506,7 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
       const contract = string(input.contract, 128)
       const version = integer(input.version, 1, 65535)
       const id = input.id === undefined ? undefined : string(input.id, 64)
+      if (hostContent(contract)) failure('permission_denied', '此内容接口仅供宿主使用')
       accessList(session, 'extensions.call', 'contracts', contract)
       accessList(session, 'extensions.call', 'providers', provider)
       if (provider === session.manifest.id || call.context.fromExtension) failure('conflict', '插件不能递归调用扩展接口')

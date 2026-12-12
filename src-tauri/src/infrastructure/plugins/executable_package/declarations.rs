@@ -284,7 +284,14 @@ pub(super) fn validate(manifest: &ExecutableManifest, resources: &Resources) -> 
     for provider in items(manifest, "providers")? {
         let name = text(provider, "contract")?;
         if let Some((_, version)) = CONTENT_CONTRACTS.iter().find(|(key, _)| name == *key) {
-            if provider.get("version")?.as_u64()? != *version {
+            let provided = manifest.permissions.iter().any(|p| {
+                p.name == "extensions.provide"
+                    && p.scope
+                        .as_ref()
+                        .and_then(|s| s["contracts"].as_array())
+                        .is_some_and(|names| names.iter().any(|item| item == name))
+            });
+            if !provided || provider.get("version")?.as_u64()? != *version {
                 return None;
             }
             extended = true;
