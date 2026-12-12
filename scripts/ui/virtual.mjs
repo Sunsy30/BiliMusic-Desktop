@@ -41,6 +41,34 @@ export async function checkVirtualRows(out) {
     await page.addScriptTag({content: bundle.outputFiles[0].text})
     await page.waitForSelector('article')
     const top = await sample(page, 0)
+    // The reduced-motion reset still assigns a tiny transition duration.
+    // Sample every frame, including the frame of the spacer update. Waiting
+    // for a settled layout would miss a clamped scroll to the last row.
+    const jumps = await page.evaluate(async () => {
+      const root = document.querySelector('[data-virtual-scroll]')
+      const style = document.createElement('style')
+      style.textContent = '* { transition-duration: .01ms !important }'
+      document.head.append(style)
+      const heights = []
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve))
+      try {
+        await frame()
+        for (const pos of [48 * 64, 0, 192000, 0]) {
+          root.scrollTop = pos
+          for (let i = 0; i < 3; i++) {
+            await frame()
+            heights.push(root.scrollHeight)
+          }
+        }
+        return heights
+      } finally {
+        style.remove()
+      }
+    })
+    assert.ok(
+      jumps.every(height => height === top.height),
+      'Transient list heights ' + jumps.join(',')
+    )
     const middle = await sample(page, 1500 * 64)
     console.log({top, middle})
     assert.equal(top.count, 20)
@@ -105,7 +133,7 @@ export async function checkVirtualRows(out) {
     assert.ok(frames.every(({ids}) => ids.length <= 30 && new Set(ids).size === ids.length))
     assert.ok(ranges.length && ranges.every(([start, end]) => end > start && end - start <= 29))
     console.log({ranges: ranges.length})
-    await writeFile(join(out, 'virtual.json'), JSON.stringify({top, middle, refreshed, before, after, resized, ranges, samples, stopped, frames}, null, 2))
+    await writeFile(join(out, 'virtual.json'), JSON.stringify({top, middle, jumps, refreshed, before, after, resized, ranges, samples, stopped, frames}, null, 2))
   } finally {
     await browser.close()
   }

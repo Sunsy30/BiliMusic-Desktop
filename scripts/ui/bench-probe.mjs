@@ -2,6 +2,7 @@ import {invoke} from '@tauri-apps/api/core'
 import {dismissEmbeddedView, useEmbeddedExtensionView} from '/src/features/plugins/embeddedView'
 import {usePluginStore} from '/src/services/pluginRegistry'
 import {useDesktopExtensions} from '/src/features/plugins/host'
+import {firstPlayableRow} from './bench-row.mjs'
 import {attach, clear} from './bench-player.mjs'
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const view = () => useEmbeddedExtensionView.getState().current
@@ -53,12 +54,6 @@ function theme(name) {
     root.style.removeProperty('--base')
   }
 }
-function row() {
-  for (const el of document.querySelectorAll('article [data-row-primary]')) {
-    const {left, top, width, height} = el.getBoundingClientRect()
-    if (el.closest('article').querySelector('img')?.naturalWidth === 32 && width && height && el.contains(document.elementFromPoint(left + width / 2, top + height / 2))) return el
-  }
-}
 async function sample(step, play) {
   const {entry, round, condition} = step
   const html = entry === 'html'
@@ -80,7 +75,7 @@ async function sample(step, play) {
     }, 'HTML confirmation')
     timings = {ready: performance.now() - start}
   } else {
-    const target = await until(row, 'playable row')
+    const target = await until(firstPlayableRow, 'playable row')
     timings = await play(target, nonce, start)
   }
   dismissEmbeddedView(false, false)

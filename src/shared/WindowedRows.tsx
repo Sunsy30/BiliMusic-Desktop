@@ -51,17 +51,22 @@ function navigation(event: KeyboardEvent, index: number, count: number) {
   const target = {ArrowDown: index + 1, ArrowUp: index - 1, Home: 0, End: count - 1}[event.key]
   if (target !== undefined && target >= 0 && target < count) return target
 }
+// A non-zero transition duration (including the reduced-motion reset) can
+// leave the old spacer height in layout for one frame and clamp the next scroll.
+function spacer(key: string, height: number) {
+  return <div key={key} aria-hidden="true" style={{height, transitionProperty: 'none'}} />
+}
 function renderWindow<T>(props: Props<T>, items: VirtualItem[], total: number, margin: number, gap: number, measure: Measure['ref']) {
   let end = margin
   const output: ReactNode[] = []
   for (const item of items) {
     const space = item.start - end
-    if (space > gap + 0.5) output.push(<div key={'before:' + item.index} aria-hidden="true" style={{height: space - gap}} />)
+    if (space > gap + 0.5) output.push(spacer('before:' + item.index, space - gap))
     output.push(<Fragment key={'item:' + String(item.key)}>{props.children(props.rows[item.index], item.index, {'data-index': item.index, ref: measure})}</Fragment>)
     end = item.end + gap
   }
   const remaining = total + margin - end
-  if (remaining > 0.5) output.push(<div key="after" aria-hidden="true" style={{height: remaining}} />)
+  if (remaining > 0.5) output.push(spacer('after', remaining))
   return output
 }
 

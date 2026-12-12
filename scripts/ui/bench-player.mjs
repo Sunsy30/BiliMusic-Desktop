@@ -21,7 +21,7 @@ export function attach() {
   }
   ports.ahead = () => false
   ports.resolve = async (q, row) => {
-    if (q.entries.length !== 3000 || row.sourceEntryId !== 'item-1') throw Error('Queue position')
+    if (q.entries.length !== 3000 || row.sourceEntryId !== 'item-1') throw Error('Queue position ' + row.sourceEntryId + ' of ' + q.entries.length)
     const song = row.content.playback
     action.resolve = performance.now()
     await new Promise(resolve => setTimeout(resolve, 50))

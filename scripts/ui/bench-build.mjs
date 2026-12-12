@@ -22,7 +22,7 @@ async function unusedOrigin() {
 }
 export async function frontend({dir, name}) {
   const cwd = join(dir, 'src')
-  await copyFile(new URL('bench-probe.mjs', import.meta.url), join(cwd, 'bench-probe.mjs'))
+  for (const file of ['bench-probe.mjs', 'bench-row.mjs']) await copyFile(new URL(file, import.meta.url), join(cwd, file))
   await copyFile(new URL(name === 'candidate' ? 'bench-player.mjs' : 'bench-empty.mjs', import.meta.url), join(cwd, 'bench-player.mjs'))
   exec(cwd, [process.execPath, join(cwd, 'node_modules/vite/bin/vite.js'), 'build'], {...process.env, TAURI_ENV_PLATFORM: process.platform === 'win32' ? 'windows' : process.platform, VITE_BILIMUSIC_EXTERNAL_PLUGINS: '1'})
 }
