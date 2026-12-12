@@ -13,7 +13,7 @@ import {musicHandlers, queueNextFromWorkspace, type Handler} from './music'
 import {libraryHandlers, playlistInfo, pluginPlaylistTracks} from './library'
 import {extensionAppearance} from './theme'
 import {createTaskScheduler} from './tasks'
-import {beginEmbeddedView, closeNativeView, forgetEmbeddedView, useEmbeddedExtensionView} from './embeddedView'
+import {beginEmbeddedView, closeNativeView, forgetEmbeddedView, markEmbeddedViewShown, useEmbeddedExtensionView} from './embeddedView'
 
 type Prompt = {token: string; plugin: string; kind: string; title: string; detail: string; options?: Data; finish: (value: unknown) => void}
 type Progress = {token: string; plugin: string; title: string; detail: string; completed?: number; total?: number}
@@ -418,14 +418,21 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
       const id = string(call.args[0], 64)
       const declaration = session.manifest.contributes?.views?.find(view => view.id === id)
       if (!declaration) failure('not_found', '插件未声明该页面')
-      const attach = declaration.presentation === 'page' || isMobile || isLargeScreen ? beginEmbeddedView() : undefined
+      const attach = declaration.presentation === 'page' || isMobile || isLargeScreen ? beginEmbeddedView({instance: session.instance, title: declaration.title}) : undefined
       const instance = session.instance
-      const view = await invoke<string>('extension_open_view', {instance, id, initialState: call.args[1], appearance: appearance()})
+      let view: string
+      try {
+        view = await invoke<string>('extension_open_view', {instance, id, initialState: call.args[1], appearance: appearance()})
+      } catch (error) {
+        attach?.cancel()
+        throw error
+      }
       try {
         session.check()
         checkCall(call)
       } catch (error) {
-        void closeNativeView({instance, view})
+        attach?.cancel()
+        closeNativeView({instance, view})
         throw error
       }
       if (attach && !attach({instance, view, title: declaration.title})) failure('cancelled', '页面已切换')
@@ -455,6 +462,9 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
     },
     '$viewOpened'(session, call) {
       ports.send(session, 'views.opened', call.args[0])
+    },
+    '$viewShown'(_session, call) {
+      markEmbeddedViewShown(string(record(call.args[0]).instance))
     },
     '$viewBack'(session, call) {
       const view = useEmbeddedExtensionView.getState().current

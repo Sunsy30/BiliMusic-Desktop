@@ -1,6 +1,74 @@
 .stage-scroll.embedded-extension-view {
+  position: relative;
   padding: 0;
   overflow: hidden;
+}
+
+.embedded-extension-skeleton {
+  --embedded-skeleton-fill: var(--panel-raised);
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  height: 100%;
+  padding: 24px;
+  overflow: hidden;
+}
+
+@supports (color: color-mix(in srgb, white, black)) {
+  .embedded-extension-skeleton {
+    --embedded-skeleton-fill: color-mix(in srgb, var(--ink) 8%, var(--base));
+  }
+}
+
+.embedded-extension-skeleton-hero,
+.embedded-extension-skeleton-art,
+.embedded-extension-skeleton-lines > span {
+  background: var(--embedded-skeleton-fill);
+}
+
+.embedded-extension-skeleton-hero {
+  height: 132px;
+  border-radius: 16px;
+}
+
+.embedded-extension-skeleton-row {
+  display: grid;
+  grid-template-columns: 44px 1fr;
+  align-items: center;
+  gap: 12px;
+}
+
+.embedded-extension-skeleton-art {
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+}
+
+.embedded-extension-skeleton-lines {
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+
+.embedded-extension-skeleton-lines > span {
+  height: 11px;
+  border-radius: 5px;
+}
+
+.embedded-extension-skeleton-lines > span:last-child {
+  width: 32%;
+  height: 8px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .embedded-extension-skeleton {
+    animation: embedded-skeleton-in 120ms ease-out both;
+  }
+}
+
+@keyframes embedded-skeleton-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .embedded-extension-heading {

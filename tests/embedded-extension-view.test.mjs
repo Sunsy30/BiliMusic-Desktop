@@ -3,25 +3,36 @@ import {readFile} from 'node:fs/promises'
 import test from 'node:test'
 import {build, transform} from 'esbuild'
 
+const stubs = {
+  '@tauri-apps/api/core': 'export const isTauri = () => false; export const invoke = (command, payload) => globalThis.embeddedViewFixture(command, payload)',
+  '../../services/desktopApi': 'export const listPlaylists = null',
+  './music': 'export const musicHandlers = {}; export const queueNextFromWorkspace = null',
+  './library': 'export const libraryHandlers = {}; export const playlistInfo = null; export const pluginPlaylistTracks = null'
+}
 const {outputFiles} = await build({
-  entryPoints: ['src/features/plugins/embeddedView.ts'],
+  stdin: {
+    contents: `
+      export * from './src/features/plugins/embeddedView'
+      export {createApplicationHandlers} from './src/features/plugins/workspace'
+      export {PluginSession} from './src/features/plugins/context'
+    `,
+    resolveDir: process.cwd()
+  },
   bundle: true,
   write: false,
   platform: 'node',
   format: 'esm',
   plugins: [
     {
-      name: 'embedded-view-invoke',
+      name: 'embedded-view-fixture',
       setup(plugin) {
-        plugin.onResolve({filter: /^@tauri-apps\/api\/core$/}, args => ({path: args.path, namespace: 'fixture'}))
-        plugin.onLoad({filter: /.*/, namespace: 'fixture'}, () => ({
-          contents: 'export const invoke = (command, payload) => globalThis.embeddedViewFixture(command, payload)'
-        }))
+        plugin.onResolve({filter: /.*/}, args => (Object.hasOwn(stubs, args.path) ? {path: args.path, namespace: 'fixture'} : null))
+        plugin.onLoad({filter: /.*/, namespace: 'fixture'}, args => ({contents: stubs[args.path]}))
       }
     }
   ]
 })
-const {beginEmbeddedView, dismissEmbeddedView, forgetEmbeddedView, hideEmbeddedView, layoutEmbeddedView, useEmbeddedExtensionView} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
+const {beginEmbeddedView, createApplicationHandlers, dismissEmbeddedView, forgetEmbeddedView, hideEmbeddedView, layoutEmbeddedView, markEmbeddedViewShown, PluginSession, useEmbeddedExtensionView} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 
 const first = {instance: 'instance-a', view: 'view-a', title: '第一个页面'}
 const second = {instance: 'instance-b', view: 'view-b', title: '第二个页面'}
@@ -41,13 +52,14 @@ function fixture(t) {
   }
   const origin = new Origin()
   globalThis.HTMLElement = Origin
-  globalThis.document = {activeElement: origin, getElementById: () => null}
+  globalThis.document = {activeElement: origin, documentElement: {dataset: {}}, getElementById: () => null}
+  globalThis.getComputedStyle = () => ({getPropertyValue: () => ''})
   globalThis.window = {matchMedia: () => ({matches: false})}
   globalThis.requestAnimationFrame = callback => frames.push(callback)
   globalThis.embeddedViewFixture = async (command, payload) => operations.push({command, payload})
   t.after(() => {
     dismissEmbeddedView(false)
-    for (const key of ['HTMLElement', 'document', 'window', 'requestAnimationFrame', 'embeddedViewFixture']) delete globalThis[key]
+    for (const key of ['HTMLElement', 'document', 'getComputedStyle', 'window', 'requestAnimationFrame', 'embeddedViewFixture']) delete globalThis[key]
   })
   return {operations, frames, origin}
 }
@@ -59,6 +71,94 @@ test('a page that finishes opening after navigation closes its native surface', 
   assert.equal(finish(first), false)
   assert.equal(useEmbeddedExtensionView.getState().current, undefined)
   assert.deepEqual(operations, [{command: 'extension_close_view', payload: {instance: first.instance, view: first.view}}])
+})
+
+test('a pending page shows its title before the native view exists and reveals on first show', t => {
+  const {operations} = fixture(t)
+  const finish = beginEmbeddedView({instance: first.instance, title: first.title})
+  const pending = useEmbeddedExtensionView.getState().current
+  assert.equal(pending?.instance, first.instance)
+  assert.equal(pending?.title, first.title)
+  assert.equal(pending?.pending, true)
+  assert.deepEqual(operations, [])
+  assert.ok(finish(first))
+  assert.equal(useEmbeddedExtensionView.getState().current?.pending, undefined)
+  assert.equal(useEmbeddedExtensionView.getState().current?.revealed, false)
+  markEmbeddedViewShown(first.view)
+  assert.equal(useEmbeddedExtensionView.getState().current?.revealed, true)
+  assert.deepEqual(operations, [])
+})
+
+test('cancelling a pending page clears the skeleton without native commands', t => {
+  const {operations} = fixture(t)
+  const finish = beginEmbeddedView({instance: first.instance, title: first.title})
+  finish.cancel()
+  assert.equal(useEmbeddedExtensionView.getState().current, undefined)
+  dismissEmbeddedView(false)
+  assert.deepEqual(operations, [])
+})
+
+for (const [name, stopSession, replacePage] of [
+  ['clears the placeholder when the session stops', true, false],
+  ['clears the placeholder when the call aborts', false, false],
+  ['preserves the newer page when the older call aborts', false, true]
+]) {
+  test(`views.open ${name} before the native handle arrives`, async t => {
+    const {operations} = fixture(t)
+    const firstOpen = Promise.withResolvers()
+    const secondOpen = Promise.withResolvers()
+    globalThis.embeddedViewFixture = async (command, payload) => {
+      if (command === 'extension_open_view') return payload.id === 'first' ? firstOpen.promise : secondOpen.promise
+      operations.push({command, payload})
+    }
+    const controller = new AbortController()
+    const manifest = {
+      contributes: {
+        views: [
+          {id: 'first', title: first.title, presentation: 'page'},
+          {id: 'second', title: second.title, presentation: 'page'}
+        ]
+      }
+    }
+    const session = new PluginSession(first.instance, manifest, [])
+    const open = createApplicationHandlers({})['views.open']
+    const call = {args: ['first'], context: {userInitiated: true}, signal: controller.signal}
+    const opening = open(session, call)
+    assert.equal(useEmbeddedExtensionView.getState().current?.title, first.title)
+    assert.equal(useEmbeddedExtensionView.getState().current?.pending, true)
+
+    let newerOpening
+    let newerPending
+    if (replacePage) {
+      newerOpening = open(session, {...call, args: ['second'], signal: new AbortController().signal})
+      newerPending = useEmbeddedExtensionView.getState().current
+      assert.equal(newerPending?.title, second.title)
+      assert.equal(newerPending?.pending, true)
+    }
+    if (stopSession) session.stop()
+    else controller.abort()
+    firstOpen.resolve(first.view)
+
+    await assert.rejects(opening, {code: 'cancelled'})
+    assert.equal(useEmbeddedExtensionView.getState().current, newerPending)
+    assert.deepEqual(operations, [{command: 'extension_close_view', payload: {instance: first.instance, view: first.view}}])
+
+    if (newerOpening) {
+      secondOpen.resolve(second.view)
+      assert.equal(await newerOpening, second.view)
+      assert.equal(useEmbeddedExtensionView.getState().current?.view, second.view)
+      assert.equal(operations.length, 1)
+    }
+  })
+}
+
+test('a page shown before the host attaches stays revealed', t => {
+  const {operations} = fixture(t)
+  const finish = beginEmbeddedView({instance: first.instance, title: first.title})
+  markEmbeddedViewShown(first.view)
+  assert.ok(finish(first))
+  assert.equal(useEmbeddedExtensionView.getState().current?.revealed, true)
+  assert.deepEqual(operations, [])
 })
 
 test('replacing a page closes only the old surface and back restores the original focus', t => {
