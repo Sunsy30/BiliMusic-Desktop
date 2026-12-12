@@ -193,6 +193,19 @@ const ports = {
   installed: () => useDesktopExtensions.getState().extensions,
   isInstalled: (id: string) => useDesktopExtensions.getState().extensions.some(item => item.manifest.id === id)
 }
+type BlobUsageSnapshot = {limitBytes: number; usedBytes: number; objectCount: number; physicalBytes: number}
+
+async function notifyStorageChanged(session: PluginSession, kind: 'write' | 'delete') {
+  if (!subscriptions.get(session.instance)?.has('storage.changed')) return
+  try {
+    const usage = await invoke<BlobUsageSnapshot>('plugin_blob_quota', {id: session.manifest.id})
+    session.check()
+    ports.send(session, 'storage.changed', {kind, ...usage})
+  } catch {
+    // Best effort: the plugin can always call usage() for the current numbers.
+  }
+}
+
 export function notifyPluginSettingsChanged(plugin: string, snapshot: unknown) {
   const session = [...sessions.values()].find(item => item.manifest.id === plugin)
   if (!session) return
@@ -243,6 +256,8 @@ async function request(call: Call) {
   checkCall(call)
   if (call.method === 'accounts.connect') ports.send(session, 'accounts.connectionChanged', result)
   if (disconnected) ports.send(session, 'accounts.connectionChanged', disconnected)
+  if (call.method === 'blob.put' || call.method === 'blob.finish') void notifyStorageChanged(session, 'write')
+  if (call.method === 'blob.delete') void notifyStorageChanged(session, 'delete')
   return result ?? null
 }
 

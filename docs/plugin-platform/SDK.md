@@ -331,6 +331,8 @@ B 站关联收藏夹遵循远程视频级规则，按 BV 去重，在 `applied[]
 | `extensions.provide({contract, version}, handler)` | 注册显式版本化的可协作服务。处理函数接受 `{method, input: Json}`，返回经过契约校验的 `Json` | `extensions.provide`，限定契约名 |
 | `extensions.list(contract)` / `extensions.call({provider, contract, version, method, input})` | 枚举已启用且可见的提供方，按版本调用其公开接口 | `extensions.call`，限定契约和提供方。调用方权限不从提供方继承 |
 
+插件可用 `blob.onChanged(handler)` 订阅 `storage.changed`，需 `storage.blob`。宿主在写入、删除、授予或清理改变用量后推送 `{kind, limitBytes, usedBytes, objectCount, physicalBytes}`；没有订阅者时不额外查询用量。
+
 `blob` 的键按 UTF-8 字节计长，最多 256 字节；键不能为空，不能包含 `..`、`\`、`:`，也不能以 `/` 开头。`prefix` 是普通字符串前缀，长度同样按字节限制。`revision` 是不透明令牌，只用于相等比较和并发校验，不保证可排序或可解析。`list` 按 UTF-8 字节序升序返回，默认 100 项、最多 1000 项，`cursor` 传上一页最后一项的键。每个插件默认 20 MiB 配额，超出时写入返回 `storage_full`。
 
 公开事件为 `tasks.on('changed')` 和 `extensions.on('providersChanged')`，分别需 `tasks.background` 和 `extensions.call`，提供本插件的任务状态和可见提供方。定时任务保存在当前设备的应用账号分区，每个插件可保留 32 项。启用插件且命令仍获授权时，运行中的应用按时间调度任务。应用恢复时，每项重复任务将错过的触发合并为一次，任务的开始时间至少间隔一秒。取消或替换影响后续调度，已经开始的命令仍受宿主执行预算约束。私有数据默认保留在本机，停用时保留，卸载时按用户选择清理。写入音乐库的数据按现有同步和移除规则管理。插件间服务消息经过大小、调用次数、嵌套深度和超时限制。协作接口不会转发原调用的用户动作或授权令牌。

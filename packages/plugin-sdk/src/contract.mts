@@ -592,6 +592,7 @@ export const EVENTS: Readonly<Record<string, PermissionName | undefined>> = Obje
   'workspace.appearanceChanged': undefined,
   'workspace.visibilityChanged': undefined,
   'settings.changed': undefined,
+  'storage.changed': 'storage.blob',
   'views.opened': 'views.open',
   'views.closed': 'views.open',
   'views.slotVisibilityChanged': 'views.contribute',
