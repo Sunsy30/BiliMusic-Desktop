@@ -22,6 +22,7 @@ fn err(e: impl std::fmt::Display) -> String {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SavedChapter {
     pub start_ms: u64,
@@ -29,6 +30,7 @@ pub struct SavedChapter {
 }
 
 #[derive(Debug, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 pub struct SavedChapters {
     pub session: String,
     pub revision: String,

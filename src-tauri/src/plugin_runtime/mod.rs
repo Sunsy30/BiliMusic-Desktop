@@ -41,6 +41,7 @@ const PIPE_WRITE_TIMEOUT: Duration = Duration::from_secs(3);
 const SHUTDOWN_BUDGET: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, Deserialize, Serialize, thiserror::Error)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[error("{code}: {message}")]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PluginFailure {

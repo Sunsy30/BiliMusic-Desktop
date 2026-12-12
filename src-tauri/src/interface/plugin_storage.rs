@@ -14,6 +14,7 @@ use tauri::{Manager, WebviewWindow};
 const PAGE_SIZE: usize = 50;
 
 #[derive(Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum StorageOperation {
     Get {
@@ -68,6 +69,7 @@ pub(super) fn lock_storage_account<'a>(
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn plugin_storage(
     window: WebviewWindow,
     request: String,

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 const SCHEMA: &str = include_str!("../../migrations/local_queue.sql");
 
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Commit {

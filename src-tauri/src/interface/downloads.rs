@@ -13,6 +13,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn downloads_list(
     database: State<'_, Database>,
 ) -> Result<Vec<DownloadRecord>, CommandError> {
@@ -31,17 +32,20 @@ pub async fn downloads_list(
 }
 
 #[derive(serde::Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 struct DownloadRemovalFailure {
     id: String,
     message: String,
 }
 
 #[derive(serde::Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 pub struct DownloadRemovalResult {
     failed: Vec<DownloadRemovalFailure>,
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn download_remove_many(
     proxy: State<'_, crate::infrastructure::media_proxy::MediaProxy>,
     database: State<'_, Database>,
@@ -78,6 +82,7 @@ fn remove_downloads(connection: &rusqlite::Connection, ids: Vec<String>) -> Down
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub fn mobile_download_directory(app: tauri::AppHandle) -> Result<String, CommandError> {
     use tauri::Manager;
     let directory = app
@@ -89,54 +94,72 @@ pub fn mobile_download_directory(app: tauri::AppHandle) -> Result<String, Comman
     Ok(directory.to_string_lossy().into_owned())
 }
 
-#[cfg(target_os = "android")]
+#[cfg(any(target_os = "android", all(test, desktop)))]
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn android_download_destination(
     app: tauri::AppHandle,
     action: String,
 ) -> Result<serde_json::Value, CommandError> {
-    tauri_plugin_android_player::download_destination(&app, &action)
-        .await
-        .map_err(CommandError::provider)
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, action);
+        Err(CommandError::validation("UNSUPPORTED_PLATFORM"))
+    }
+    #[cfg(target_os = "android")]
+    {
+        tauri_plugin_android_player::download_destination(&app, &action)
+            .await
+            .map_err(CommandError::provider)
+    }
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(any(target_os = "android", target_os = "ios", all(test, desktop)))]
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn mobile_export_download(
     app: tauri::AppHandle,
     database: State<'_, Database>,
     download_ids: Vec<String>,
     expected_account_session: String,
 ) -> Result<(), CommandError> {
-    use tauri::Manager;
-    let directory = app
-        .path()
-        .app_data_dir()
-        .map_err(CommandError::database)?
-        .join("downloads")
-        .canonicalize()
-        .map_err(CommandError::database)?;
-    let paths = {
-        let connection = database.0.lock().map_err(CommandError::database)?;
-        super::account::check_account_session(&connection, &expected_account_session)?;
-        download_export_paths(&connection, &directory, &download_ids)?
-    };
-    #[cfg(target_os = "ios")]
-    return tauri_plugin_ios_player::export_download(&app, &paths)
-        .await
-        .map_err(CommandError::database);
-    #[cfg(target_os = "android")]
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     {
-        for path in paths {
-            {
-                let connection = database.0.lock().map_err(CommandError::database)?;
-                super::account::check_account_session(&connection, &expected_account_session)?;
+        let _ = (app, database, download_ids, expected_account_session);
+        Err(CommandError::validation("UNSUPPORTED_PLATFORM"))
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    {
+        use tauri::Manager;
+        let directory = app
+            .path()
+            .app_data_dir()
+            .map_err(CommandError::database)?
+            .join("downloads")
+            .canonicalize()
+            .map_err(CommandError::database)?;
+        let paths = {
+            let connection = database.0.lock().map_err(CommandError::database)?;
+            super::account::check_account_session(&connection, &expected_account_session)?;
+            download_export_paths(&connection, &directory, &download_ids)?
+        };
+        #[cfg(target_os = "ios")]
+        return tauri_plugin_ios_player::export_download(&app, &paths)
+            .await
+            .map_err(CommandError::database);
+        #[cfg(target_os = "android")]
+        {
+            for path in paths {
+                {
+                    let connection = database.0.lock().map_err(CommandError::database)?;
+                    super::account::check_account_session(&connection, &expected_account_session)?;
+                }
+                tauri_plugin_android_player::save_download_replacing(&app, &path)
+                    .await
+                    .map_err(CommandError::provider)?;
             }
-            tauri_plugin_android_player::save_download_replacing(&app, &path)
-                .await
-                .map_err(CommandError::provider)?;
+            Ok(())
         }
-        Ok(())
     }
 }
 
@@ -211,6 +234,7 @@ impl ActiveDownload<'_> {
     }
 }
 
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DownloadOutcome {
@@ -221,6 +245,7 @@ pub enum DownloadOutcome {
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn download_pause(
     database: State<'_, Database>,
     active: State<'_, ActiveDownloads>,
@@ -238,6 +263,7 @@ pub async fn download_pause(
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn download_cancel(
     database: State<'_, Database>,
     active: State<'_, ActiveDownloads>,
@@ -310,6 +336,7 @@ async fn control_download(
 /// Tauri deserializes command arguments one by one, so a parameter object is
 /// the only way to keep this command readable without an arity suppression.
 #[derive(serde::Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadTrackRequest {
     pub expected_account_session: String,
@@ -324,6 +351,7 @@ pub struct DownloadTrackRequest {
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn download_track_v2(
     app: tauri::AppHandle,
     database: State<'_, Database>,
@@ -344,6 +372,7 @@ pub async fn download_track_v2(
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn download_run(
     app: tauri::AppHandle,
     database: State<'_, Database>,
@@ -719,6 +748,7 @@ fn remove_unfinished(connection: &rusqlite::Connection, id: &str) -> Result<(), 
 /// Deprecated flat-argument form of [`download_track_v2`], kept for plugin and
 /// older frontend builds. New callers must use the `_v2` command.
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 #[expect(
     clippy::too_many_arguments,
     reason = "deprecated flat IPC shim; use download_track_v2"

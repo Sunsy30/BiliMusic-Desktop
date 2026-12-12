@@ -45,11 +45,13 @@ pub struct Selected {
     choices: Facts,
 }
 #[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 pub struct CandidateOption {
     pub cell: Cell,
     pub label: String,
 }
 #[derive(Clone, Serialize, Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 pub struct ConflictMenu {
     pub token: String,
     pub options: BTreeMap<String, Vec<CandidateOption>>,

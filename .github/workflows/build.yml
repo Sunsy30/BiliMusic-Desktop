@@ -83,6 +83,7 @@ jobs:
       - run: rustfmt --check --edition 2024 src-tauri/src/infrastructure/plugins/permissions_generated.rs
       - run: npm run check:rust:lint
       - run: npm run test:rust
+      - run: npm run bindings:check
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny

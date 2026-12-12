@@ -8,6 +8,7 @@ const MAX_PACKAGES: usize = 32;
 const MAX_SEARCH_STEPS: usize = 4096;
 
 #[derive(Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct InstallPlan {
     pub id: String,
@@ -19,6 +20,7 @@ pub struct InstallPlan {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct PlanItem {
     pub id: String,
@@ -32,6 +34,7 @@ pub struct PlanItem {
 }
 
 #[derive(Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PlanConsent {
     pub id: String,

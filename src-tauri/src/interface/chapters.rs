@@ -5,6 +5,7 @@ use crate::{
 use tauri::State;
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub fn get_saved_chapters(
     database: State<'_, Database>,
     bvid: String,
@@ -14,6 +15,7 @@ pub fn get_saved_chapters(
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub fn save_chapters(
     database: State<'_, Database>,
     bvid: String,

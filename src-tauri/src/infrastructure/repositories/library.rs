@@ -3,6 +3,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct TrackInput {
     pub id: String,
@@ -23,6 +24,7 @@ pub struct TrackInput {
 }
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct TrackRecord {
     pub id: String,
@@ -45,6 +47,7 @@ pub struct TrackRecord {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct MetadataPatch {
     pub title: String,
@@ -85,6 +88,7 @@ pub(crate) struct MetadataOverride {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct PlaybackCheckpoint {
     pub seconds: f64,

@@ -75,6 +75,7 @@ thread_local! {
 }
 
 #[derive(Debug, Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct PageBounds {
     x: f64,
@@ -84,6 +85,7 @@ pub struct PageBounds {
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum PageMotion {
     Exit,

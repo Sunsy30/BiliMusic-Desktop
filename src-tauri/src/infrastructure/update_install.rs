@@ -24,6 +24,8 @@ enum Plan {
     Desktop(tauri_plugin_updater::Update),
 }
 #[derive(Clone, serde::Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
+#[cfg_attr(all(test, desktop), serde(rename = "UpdateProgress"))]
 #[serde(rename_all = "camelCase")]
 pub struct Progress {
     phase: &'static str,
@@ -223,6 +225,7 @@ async fn download_apk(
     Err(last)
 }
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn app_download_update(
     app: tauri::AppHandle,
     state: State<'_, UpdateState>,
@@ -324,6 +327,7 @@ pub async fn app_download_update(
     Ok(())
 }
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn app_install_update(
     app: tauri::AppHandle,
     state: State<'_, UpdateState>,

@@ -15,6 +15,7 @@ fn main_only(window: &WebviewWindow) -> Result<(), CommandError> {
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn playback_queue_read(
     window: WebviewWindow,
     database: State<'_, Database>,
@@ -26,6 +27,7 @@ pub async fn playback_queue_read(
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn playback_queue_commit(
     window: WebviewWindow,
     database: State<'_, Database>,

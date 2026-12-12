@@ -74,6 +74,7 @@ pub struct BlobUploadRequest<'a> {
     pub cache: bool,
 }
 
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlobUsage {

@@ -36,6 +36,7 @@ pub(super) fn platform_permission(name: &str, platform: Platform) -> bool {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Grant {
     pub name: String,
@@ -44,6 +45,7 @@ pub struct Grant {
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct PermissionRequest {
     pub name: String,
@@ -117,6 +119,7 @@ fn valid_permissions(requests: &[PermissionRequest], targets: &[Platform]) -> bo
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Dependency {
     pub id: String,
@@ -155,6 +158,7 @@ fn valid_dependencies(dependencies: &[Dependency], supported: &[Platform]) -> bo
 }
 
 #[derive(Clone, Deserialize, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ExecutableManifest {
     format: String,
@@ -220,6 +224,7 @@ impl ExecutablePlugin {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DesktopCatalog {
     schema_version: u8,
@@ -241,6 +246,7 @@ pub struct DesktopCatalog {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct DesktopEntry {
     pub id: String,
@@ -257,6 +263,7 @@ pub struct DesktopEntry {
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DesktopRelease {
     pub format: String,

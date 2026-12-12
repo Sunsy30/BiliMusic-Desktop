@@ -46,6 +46,7 @@ fn upstream() -> PluginFailure {
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_open_external(
     window: WebviewWindow,
     url: String,
@@ -321,6 +322,7 @@ pub(super) async fn fetch_artwork(target: ArtworkRequest) -> Option<(Vec<u8>, bo
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_http(
     window: WebviewWindow,
     input: Value,
@@ -445,6 +447,7 @@ fn mapped(error: super::error::CommandError) -> PluginFailure {
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_service(
     window: WebviewWindow,
     route: String,
@@ -501,6 +504,7 @@ pub async fn extension_service(
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_read_file(
     window: WebviewWindow,
     path: PathBuf,
@@ -530,6 +534,7 @@ pub async fn extension_read_file(
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_write_file(
     window: WebviewWindow,
     path: PathBuf,

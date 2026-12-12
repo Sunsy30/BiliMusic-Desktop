@@ -59,6 +59,7 @@ fn expected_revision<'de, D: serde::Deserializer<'de>>(
     Option::<String>::deserialize(de).map(Some)
 }
 
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[derive(Deserialize)]
 #[serde(
     tag = "kind",
@@ -75,6 +76,7 @@ pub enum BlobOperation {
         #[serde(default)]
         cache: Option<bool>,
         #[serde(default, deserialize_with = "expected_revision")]
+        #[cfg_attr(all(test, desktop), specta(type = Option<String>))]
         expected: Option<Option<String>>,
     },
     Get {
@@ -98,6 +100,7 @@ pub enum BlobOperation {
     Delete {
         key: String,
         #[serde(default, deserialize_with = "expected_revision")]
+        #[cfg_attr(all(test, desktop), specta(type = Option<String>))]
         expected: Option<Option<String>>,
     },
     Usage,
@@ -110,6 +113,7 @@ pub enum BlobOperation {
         #[serde(default)]
         cache: Option<bool>,
         #[serde(default, deserialize_with = "expected_revision")]
+        #[cfg_attr(all(test, desktop), specta(type = Option<String>))]
         expected: Option<Option<String>>,
     },
     WriteUpload {
@@ -355,6 +359,7 @@ fn run(
 /// Host-side quota view for the settings surface. Plugins reach their own
 /// usage through `sdk.blob.usage`; this command stays on the app window.
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn plugin_blob_quota(
     window: WebviewWindow,
     id: String,
@@ -373,6 +378,7 @@ pub async fn plugin_blob_quota(
 /// Stores the quota tier a user granted. `limit_bytes` is a byte count; the
 /// settings entry offers the documented tiers. Plugins cannot call this.
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn plugin_blob_grant(
     window: WebviewWindow,
     id: String,
@@ -390,6 +396,7 @@ pub async fn plugin_blob_grant(
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn plugin_blob(
     window: WebviewWindow,
     request: String,

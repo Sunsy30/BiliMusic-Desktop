@@ -16,6 +16,7 @@ struct Envelope {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Catalog {
     schema_version: u8,
@@ -28,6 +29,7 @@ pub struct Catalog {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct Author {
     id: String,
@@ -51,6 +53,8 @@ impl Author {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
+#[cfg_attr(all(test, desktop), serde(rename = "PluginManifestEntry"))]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
     pub id: String,
@@ -75,6 +79,7 @@ impl Entry {
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "kebab-case")]
 enum Category {
     HotSearch,
@@ -83,6 +88,7 @@ enum Category {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Release {
     pub version: Version,
@@ -95,6 +101,7 @@ pub struct Release {
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
     Macos,
@@ -113,12 +120,14 @@ impl Platform {
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "kebab-case")]
 enum Permission {
     RecommendationAccount,
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq, Hash)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct Revocation {
     pub id: String,
@@ -126,6 +135,7 @@ pub struct Revocation {
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Package {
     schema_version: u8,
@@ -135,6 +145,7 @@ pub struct Package {
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Contribution {
     RankedList { provider: Provider },
@@ -143,6 +154,7 @@ pub enum Contribution {
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum Provider {
     Bilibili,
@@ -151,6 +163,7 @@ pub enum Provider {
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(deny_unknown_fields)]
 pub struct ThemeTokens {
     accent: String,

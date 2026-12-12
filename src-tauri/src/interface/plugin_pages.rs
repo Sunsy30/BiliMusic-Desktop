@@ -439,6 +439,7 @@ async fn on_page(app: AppHandle, scope: Arc<PageScope>, call: PageRequest) -> Re
     }
 }
 
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ArtworkInput {
@@ -502,12 +503,30 @@ async fn host_artwork(
 
 // Only the main host may redeem a handle already resolved by PluginSession.
 // Foreign WebViews neither receive an IPC method nor access to the disk key.
+// Forward Tauri's raw response unchanged. The Android fallback may supply
+// an array of bytes where desktop WebViews receive an ArrayBuffer.
+pub struct ArtworkResponse(tauri::ipc::Response);
+
+impl tauri::ipc::IpcResponse for ArtworkResponse {
+    fn body(self) -> tauri::Result<tauri::ipc::InvokeResponseBody> {
+        self.0.body()
+    }
+}
+
+#[cfg(all(test, desktop))]
+impl specta::Type for ArtworkResponse {
+    fn definition(_: &mut specta::Types) -> specta::datatype::DataType {
+        specta_typescript::define("ArrayBuffer | number[]").into()
+    }
+}
+
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_artwork(
     window: WebviewWindow,
     host: State<'_, PluginHost>,
     input: ArtworkInput,
-) -> Result<tauri::ipc::Response> {
+) -> Result<ArtworkResponse> {
     main_window(&window)?;
     if input.consumer.len() > 160 || input.ticket.len() > 64 || input.source.len() > 1_100_000 {
         return Err(stale());
@@ -531,10 +550,11 @@ pub async fn extension_artwork(
         .lock()
         .map_err(|_| internal())?
         .remove(&key);
-    result
+    result.map(ArtworkResponse)
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub fn extension_cancel_artwork(
     window: WebviewWindow,
     host: State<'_, PluginHost>,
@@ -557,6 +577,7 @@ pub fn extension_cancel_artwork(
 /// Only the main renderer can drive a page. Load code from the currently
 /// authorized package, never from a message supplied by a plug-in.
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_standard_view(
     window: WebviewWindow,
     host: State<'_, PluginHost>,
@@ -638,6 +659,7 @@ pub async fn extension_standard_view(
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_open_view(
     window: WebviewWindow,
     host: State<'_, PluginHost>,
@@ -842,6 +864,7 @@ pub async fn extension_open_view(
 }
 
 #[derive(serde::Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct ViewLayout {
     revision: u64,
@@ -853,6 +876,7 @@ pub struct ViewLayout {
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_layout_view(
     window: WebviewWindow,
     instance: String,
@@ -886,6 +910,7 @@ pub async fn extension_layout_view(
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_close_view(
     window: WebviewWindow,
     host: State<'_, PluginHost>,
@@ -905,6 +930,7 @@ pub async fn extension_close_view(
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_post_view(
     window: WebviewWindow,
     host: State<'_, PluginHost>,
@@ -933,6 +959,7 @@ pub async fn extension_post_view(
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_view_appearance(
     window: WebviewWindow,
     host: State<'_, PluginHost>,

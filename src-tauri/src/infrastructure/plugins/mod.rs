@@ -104,6 +104,8 @@ pub enum PluginError {
 }
 
 #[derive(Clone, Copy, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
+#[cfg_attr(all(test, desktop), serde(rename = "PluginStatus"))]
 #[serde(rename_all = "lowercase")]
 enum Status {
     Online,
@@ -114,6 +116,7 @@ enum Status {
 }
 
 #[derive(Clone, Deserialize, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 struct Installed {
     entry: Entry,
     package: Package,
@@ -123,6 +126,7 @@ struct Installed {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 struct InstalledView {
     #[serde(flatten)]
@@ -133,6 +137,8 @@ struct InstalledView {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
+#[cfg_attr(all(test, desktop), serde(rename = "PluginSnapshot"))]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     catalog: Option<Catalog>,

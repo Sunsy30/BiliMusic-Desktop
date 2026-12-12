@@ -24,6 +24,7 @@ use tokio::{
     time::{Instant, sleep},
 };
 
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct Target {
@@ -376,6 +377,7 @@ pub(crate) async fn resolve(app: &AppHandle, target: &Target) -> Result<Value, C
 #[derive(Default)]
 pub struct Tasks(Mutex<HashMap<String, oneshot::Sender<()>>>);
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn playback_queue_resolve(
     window: WebviewWindow,
     target: Target,
@@ -401,6 +403,7 @@ pub async fn playback_queue_resolve(
 }
 
 #[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub fn playback_queue_cancel(window: WebviewWindow, ticket: String) -> Result<(), CommandError> {
     plugin_platform::main_window(&window).map_err(|_| stale())?;
     if let Some(task) = window

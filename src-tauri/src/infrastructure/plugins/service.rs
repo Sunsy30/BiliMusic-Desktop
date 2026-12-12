@@ -19,6 +19,7 @@ const RESERVED_OAUTH_ARGUMENTS: &[&str] = &[
 ];
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ServiceDescriptor {
     pub id: String,
@@ -28,6 +29,7 @@ pub struct ServiceDescriptor {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(
     tag = "kind",
     rename_all = "kebab-case",
@@ -48,6 +50,7 @@ pub enum ServiceAuth {
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ServiceRoute {
     pub id: String,

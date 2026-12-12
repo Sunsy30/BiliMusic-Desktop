@@ -17,6 +17,7 @@ const MAX_AGE_MS: u64 = 48 * 60 * 60 * 1000;
 const FLUSH_INTERVAL: Duration = Duration::from_millis(400);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "kebab-case")]
 pub enum Area {
     Playback,
@@ -28,6 +29,7 @@ pub enum Area {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "kebab-case")]
 pub enum Step {
     Resolve,
@@ -73,6 +75,8 @@ pub enum Step {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
+#[cfg_attr(all(test, desktop), serde(rename = "DiagnosticOutcome"))]
 #[serde(rename_all = "kebab-case")]
 pub enum Outcome {
     Started,
@@ -83,6 +87,7 @@ pub enum Outcome {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "kebab-case")]
 pub enum Domain {
     Library,
@@ -90,6 +95,7 @@ pub enum Domain {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "kebab-case")]
 pub enum Source {
     Online,
@@ -104,6 +110,7 @@ pub enum Source {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "kebab-case")]
 pub enum Engine {
     WebAudio,
@@ -117,6 +124,7 @@ pub enum Engine {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", default, deny_unknown_fields)]
 pub struct Input {
     pub operation: String,
@@ -388,6 +396,7 @@ fn safe_code(value: &str) -> bool {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct Record {
     pub at: u64,

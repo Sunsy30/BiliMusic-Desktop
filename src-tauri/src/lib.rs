@@ -1,5 +1,7 @@
 #[cfg(target_os = "android")]
 mod android_playback;
+#[cfg(all(test, desktop))]
+mod bindings;
 #[cfg(desktop)]
 mod desktop_media;
 mod domain;

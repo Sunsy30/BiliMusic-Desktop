@@ -19,6 +19,14 @@ npm run tauri dev
 
 `npm run dev` 仅提供浏览器界面预览。平台请求、数据库、下载与登录需要通过原生窗口运行。
 
+### Tauri 命令绑定
+
+新增或修改命令时，检查 `src-tauri/src/lib.rs` 的运行时注册和 `src-tauri/src/bindings.rs` 中对应的命令列表。应用命令与 `song-recognition` 插件命令分开导出。移动端专属命令在桌面导出测试中也需要提供签名，正式构建仍按平台注册。
+
+运行 `npm run bindings:update`，将生成文件和 Rust 改动一起提交。运行 `npm run bindings:check` 会在临时目录重新生成文件，核对命令名、插件前缀和文件内容。旧版 `download_track` 参数数量超出导出限制，新代码使用 `commands.downloadTrackV2`。
+
+前端从 `src/services/desktopCommands.ts` 引入 `commands` 或 `recognitionCommands`。涉及账号的写操作通过 `scopedCommand` 传递预期会话。插件 SDK 使用独立的宿主 API。
+
 ### 最近搜索与插件页面交接测量
 
 在根目录执行下面的命令。浏览器只加载本地组件和正式构建的样式，使用受控的原生显示回调。

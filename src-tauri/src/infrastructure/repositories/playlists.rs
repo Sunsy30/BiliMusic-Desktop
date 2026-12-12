@@ -19,6 +19,7 @@ const FAVORITE_ORDER: &str =
 const PLAYLIST_COVER: &str = "COALESCE(NULLIF(p.cover_url,''),(SELECT NULLIF(COALESCE(m.cover_url,t.cover_url),'') FROM playlist_items first_item JOIN tracks t ON t.id=first_item.track_id JOIN source_items s ON s.id=t.source_item_id AND s.provider='bilibili' LEFT JOIN metadata_overrides m ON m.track_id=t.id WHERE first_item.playlist_id=p.id ORDER BY first_item.position,CASE WHEN first_item.playlist_id NOT LIKE 'import:%' THEN first_item.track_id END,first_item.created_at DESC,first_item.rowid DESC LIMIT 1))";
 
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct PlaylistRecord {
     pub id: String,

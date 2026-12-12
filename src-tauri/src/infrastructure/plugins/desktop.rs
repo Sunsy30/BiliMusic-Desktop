@@ -131,6 +131,7 @@ mod install_plan;
 pub use install_plan::{InstallPlan, PlanConsent};
 
 #[derive(Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct RollbackPreview {
     revision: String,
@@ -264,6 +265,7 @@ struct ExecutablePointer {
 }
 
 #[derive(Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub(super) struct InstalledExecutableView {
     id: String,
