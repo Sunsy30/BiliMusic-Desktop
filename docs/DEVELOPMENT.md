@@ -19,6 +19,21 @@ npm run tauri dev
 
 `npm run dev` 仅提供浏览器界面预览。平台请求、数据库、下载与登录需要通过原生窗口运行。
 
+### 最近搜索与插件页面交接测量
+
+在根目录执行下面的命令。浏览器只加载本地组件和正式构建的样式，使用受控的原生显示回调。
+
+```sh
+npm run build
+npx playwright install chromium
+node scripts/measure-plugin-views.mjs --record
+```
+
+可以通过 `CHROMIUM_PATH` 指定已安装的 Chromium。默认输出目录为 `artifacts/ui-plugin/views/`，可用 `UI_RESULTS` 改写。
+检查 `recent-search.png`、`reproduction.json` 和 `events.csv`。每次打开 30 条记录，测量弹层边界，再单独移除影响弹层高度的歌词样式声明做对照。
+返回时延迟 100ms 确认显示，统计原生内容不可见且宿主未提供占位的帧数。该数字只描述受控交接期间的宿主状态。
+省略 `--record` 会额外断言安全区、弹层高度和恢复过程的遮挡连续性。
+
 插件声明、独立预览工具和签名安装测试见 [插件开发](PLUGINS.md)。
 
 仓库根 [`package.json`](../package.json) 用 npm workspaces 管理 [`packages/`](../packages/) 下的
