@@ -10,18 +10,21 @@
 //! observing a hole between the refcount update and the file removal.
 
 use super::params::{
-    CHUNK_BYTES, DEFAULT_NAMESPACE, GC_GRACE_MS, LIST_DEFAULT, LIST_MAX, MAX_KEY_BYTES,
-    MAX_OBJECTS, MAX_WRITE_BYTES, UPLOAD_TTL_MS,
+    CHUNK_BYTES, DEFAULT_NAMESPACE, GC_GRACE_MS, LEASE_IDLE_MS, LIST_DEFAULT, LIST_MAX,
+    MAX_KEY_BYTES, MAX_LEASES, MAX_OBJECTS, MAX_READ_BYTES, MAX_WRITE_BYTES, UPLOAD_TTL_MS,
 };
 use super::{BlobError, BlobStorage};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashMap, HashSet},
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -76,6 +79,117 @@ pub struct BlobUsage {
     pub used_bytes: u64,
     pub object_count: u64,
     pub physical_bytes: u64,
+}
+
+/// One open read. `openRead` pins the manifest generation, so overwriting or
+/// deleting the key cannot change what this lease reads until it is closed or
+/// idle for `LEASE_IDLE_MS`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlobLease {
+    pub id: String,
+    pub size_bytes: u64,
+    pub content_type: Option<String>,
+}
+
+#[derive(Debug)]
+struct LeaseEntry {
+    plugin_id: String,
+    size: u64,
+    chunks: Vec<ManifestChunk>,
+    touched_at: u64,
+}
+
+/// Read leases are process-local: they pin chunk hashes for `sweep` but have
+/// no on-disk row, so a restart drops them without cleanup. Every
+/// `BlobStorage` clone shares one registry, which is what lets `openRead`,
+/// `read` and `sweep` see the same leases across Tauri calls.
+#[derive(Clone, Debug, Default)]
+pub(super) struct LeaseRegistry(Arc<Mutex<HashMap<String, LeaseEntry>>>);
+
+impl LeaseRegistry {
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, LeaseEntry>> {
+        self.0.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    /// Opens a lease for one manifest and returns its host-generated id. An
+    /// idle lease of the same plugin is dropped first; at `MAX_LEASES` the
+    /// oldest one is evicted so a plugin that forgets `closeRead` cannot pin
+    /// chunks forever.
+    fn insert(&self, now: u64, plugin_id: &str, size: u64, chunks: Vec<ManifestChunk>) -> String {
+        let mut leases = self.lock();
+        leases.retain(|_, lease| {
+            lease.plugin_id != plugin_id || lease.touched_at.saturating_add(LEASE_IDLE_MS) > now
+        });
+        let open = leases
+            .values()
+            .filter(|lease| lease.plugin_id == plugin_id)
+            .count();
+        if open >= MAX_LEASES
+            && let Some(oldest) = leases
+                .iter()
+                .filter(|(_, lease)| lease.plugin_id == plugin_id)
+                .min_by_key(|(_, lease)| lease.touched_at)
+                .map(|(id, _)| id.clone())
+        {
+            leases.remove(&oldest);
+        }
+        let id = uuid::Uuid::new_v4().to_string();
+        leases.insert(
+            id.clone(),
+            LeaseEntry {
+                plugin_id: plugin_id.to_owned(),
+                size,
+                chunks,
+                touched_at: now,
+            },
+        );
+        id
+    }
+
+    /// Returns the pinned manifest for one `read` and refreshes its idle
+    /// timer. A missing, idle or foreign lease is indistinguishable: none of
+    /// them may reveal whether another plugin owns the id.
+    fn read(&self, now: u64, plugin_id: &str, id: &str) -> Option<(u64, Vec<ManifestChunk>)> {
+        let mut leases = self.lock();
+        let lease = leases.get_mut(id)?;
+        // A foreign caller must not be able to close or reset another plugin's
+        // lease, so a plugin mismatch is reported without touching it.
+        if lease.plugin_id != plugin_id {
+            return None;
+        }
+        if lease.touched_at.saturating_add(LEASE_IDLE_MS) <= now {
+            leases.remove(id);
+            return None;
+        }
+        lease.touched_at = now;
+        Some((lease.size, lease.chunks.clone()))
+    }
+
+    fn remove(&self, plugin_id: &str, id: &str) -> bool {
+        let mut leases = self.lock();
+        match leases.get(id) {
+            Some(lease) if lease.plugin_id == plugin_id => leases.remove(id).is_some(),
+            Some(_) => false,
+            None => false,
+        }
+    }
+
+    /// Drops idle leases and returns every `(plugin, chunk hash)` pair that is
+    /// still pinned, so the sweep can leave those chunks on disk.
+    fn expire(&self, now: u64) -> HashSet<(String, String)> {
+        let mut leases = self.lock();
+        leases.retain(|_, lease| lease.touched_at.saturating_add(LEASE_IDLE_MS) > now);
+        leases
+            .values()
+            .flat_map(|lease| {
+                lease
+                    .chunks
+                    .iter()
+                    .map(|chunk| (lease.plugin_id.clone(), chunk.hash.clone()))
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -513,10 +627,82 @@ impl BlobStorage {
             return Err(BlobError::Invalid);
         }
         let end = length.map_or(size, |length| offset.saturating_add(length).min(size));
-        if end == offset {
-            return Ok(Some(Vec::new()));
-        }
         let chunks = parse_manifest(&manifest)?;
+        Ok(Some(self.read_range(plugin_id, &chunks, offset, end)?))
+    }
+
+    /// Pins the current manifest generation and returns a lease. `None` means
+    /// the key does not exist; an empty object still opens a lease so a caller
+    /// can tell "absent" from "zero bytes".
+    pub fn open_read(&self, plugin_id: &str, key: &str) -> Result<Option<BlobLease>, BlobError> {
+        valid_key(key)?;
+        let connection = self.open()?;
+        let row: Option<(String, u64, Option<String>)> = connection
+            .query_row(
+                "SELECT manifest_json, size_bytes, content_type FROM blob_object
+                 WHERE plugin_id = ?1 AND namespace = ?2 AND key = ?3",
+                params![plugin_id, DEFAULT_NAMESPACE, key],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .map_err(BlobError::Database)?;
+        let Some((manifest, size, content_type)) = row else {
+            return Ok(None);
+        };
+        let chunks = parse_manifest(&manifest)?;
+        let id = self.leases.insert(now_ms(), plugin_id, size, chunks);
+        Ok(Some(BlobLease {
+            id,
+            size_bytes: size,
+            content_type,
+        }))
+    }
+
+    /// Reads from a pinned manifest at any offset. One call returns at most
+    /// `MAX_READ_BYTES`; omitting `length` asks for the next block, not for the
+    /// whole rest of the object.
+    pub fn read_lease(
+        &self,
+        plugin_id: &str,
+        read_id: &str,
+        offset: u64,
+        length: Option<u64>,
+    ) -> Result<Vec<u8>, BlobError> {
+        if length.is_some_and(|length| length > MAX_READ_BYTES) {
+            return Err(BlobError::TooLarge);
+        }
+        let Some((size, chunks)) = self.leases.read(now_ms(), plugin_id, read_id) else {
+            return Err(BlobError::NotFound);
+        };
+        if offset > size {
+            return Err(BlobError::Invalid);
+        }
+        let length = length.unwrap_or(MAX_READ_BYTES);
+        let end = offset.saturating_add(length).min(size);
+        self.read_range(plugin_id, &chunks, offset, end)
+    }
+
+    pub fn close_read(&self, plugin_id: &str, read_id: &str) -> Result<(), BlobError> {
+        if self.leases.remove(plugin_id, read_id) {
+            Ok(())
+        } else {
+            Err(BlobError::NotFound)
+        }
+    }
+
+    /// Copies `[offset, end)` out of one manifest. The caller has already
+    /// validated the bounds; a short read means the chunk tree and metadata
+    /// disagree, which is reported as an invalid Blob state.
+    fn read_range(
+        &self,
+        plugin_id: &str,
+        chunks: &[ManifestChunk],
+        offset: u64,
+        end: u64,
+    ) -> Result<Vec<u8>, BlobError> {
+        if end <= offset {
+            return Ok(Vec::new());
+        }
         let root = self.plugin_chunks(plugin_id)?;
         let mut output = Vec::with_capacity((end - offset) as usize);
         let mut position = 0u64;
@@ -539,7 +725,7 @@ impl BlobStorage {
         if output.len() as u64 != end - offset {
             return Err(BlobError::Invalid);
         }
-        Ok(Some(output))
+        Ok(output)
     }
 
     pub fn list(
@@ -708,6 +894,10 @@ impl BlobStorage {
 
     fn sweep_at(&self, now: u64) -> Result<(), BlobError> {
         let connection = self.open()?;
+        // A reader pinned this manifest generation before the object was
+        // overwritten or deleted. Its chunks stay until the lease closes or
+        // idles out, even when the grace window has already passed.
+        let pinned = self.leases.expire(now);
         let upload_cutoff = now.saturating_sub(UPLOAD_TTL_MS);
         let stale_uploads: Vec<String> = {
             let mut statement = connection
@@ -747,6 +937,9 @@ impl BlobStorage {
                 .map_err(BlobError::Database)?
         };
         for (plugin_id, hash) in stale_chunks {
+            if pinned.contains(&(plugin_id.clone(), hash.clone())) {
+                continue;
+            }
             if let Ok(root) = self.plugin_chunks(&plugin_id) {
                 let _ = fs::remove_file(root.join(&hash));
             }
@@ -785,6 +978,9 @@ impl BlobStorage {
                 .map_err(BlobError::Database)?
         };
         for (plugin_id, hash) in orphan_chunks {
+            if pinned.contains(&(plugin_id.clone(), hash.clone())) {
+                continue;
+            }
             if let Ok(root) = self.plugin_chunks(&plugin_id) {
                 let _ = fs::remove_file(root.join(&hash));
             }
@@ -1501,5 +1697,166 @@ mod tests {
             .query_row("SELECT count(*) FROM blob_chunk", [], |row| row.get(0))
             .unwrap();
         assert_eq!(remaining, 0);
+    }
+
+    fn streamed(storage: &BlobStorage, key: &str, bytes: &[u8]) {
+        let created = storage.create_upload("demo.plugin", upload(key)).unwrap();
+        let mut offset = 0;
+        for block in bytes.chunks(MAX_WRITE_BYTES as usize) {
+            offset = storage
+                .write_upload("demo.plugin", &created.id, offset, block)
+                .unwrap();
+        }
+        storage
+            .finish_upload("demo.plugin", None, None, &created.id)
+            .unwrap();
+    }
+
+    #[test]
+    fn read_lease_keeps_the_pinned_generation_after_an_overwrite() {
+        let root = TemporaryRoot::new();
+        let storage = root.storage();
+        let original = vec![1u8; 4_000];
+        streamed(&storage, "body", &original);
+        let lease = storage.open_read("demo.plugin", "body").unwrap().unwrap();
+        assert_eq!(lease.size_bytes, 4_000);
+        // Overwriting the key swaps the manifest, but the open lease keeps the
+        // generation it was opened on.
+        storage
+            .put("demo.plugin", None, None, write("body", &[2u8; 16]))
+            .unwrap();
+        assert_eq!(
+            storage
+                .read_lease("demo.plugin", &lease.id, 0, None)
+                .unwrap(),
+            original
+        );
+        assert_eq!(
+            storage
+                .get("demo.plugin", "body", 0, None)
+                .unwrap()
+                .unwrap(),
+            vec![2u8; 16]
+        );
+        storage.close_read("demo.plugin", &lease.id).unwrap();
+        assert!(matches!(
+            storage.read_lease("demo.plugin", &lease.id, 0, None),
+            Err(BlobError::NotFound)
+        ));
+        assert!(matches!(
+            storage.close_read("demo.plugin", &lease.id),
+            Err(BlobError::NotFound)
+        ));
+        assert!(
+            storage
+                .open_read("demo.plugin", "missing")
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn lease_reads_are_bounded_and_scoped_to_the_owning_plugin() {
+        let root = TemporaryRoot::new();
+        let storage = root.storage();
+        let bytes: Vec<u8> = (0..MAX_WRITE_BYTES as usize + 1_000)
+            .map(|index| index as u8)
+            .collect();
+        streamed(&storage, "body", &bytes);
+        let lease = storage.open_read("demo.plugin", "body").unwrap().unwrap();
+        // Omitting `length` returns the next block, not the whole object.
+        assert_eq!(
+            storage
+                .read_lease("demo.plugin", &lease.id, 0, None)
+                .unwrap(),
+            bytes[..MAX_WRITE_BYTES as usize]
+        );
+        assert_eq!(
+            storage
+                .read_lease("demo.plugin", &lease.id, MAX_WRITE_BYTES, None)
+                .unwrap(),
+            bytes[MAX_WRITE_BYTES as usize..]
+        );
+        assert!(matches!(
+            storage.read_lease("demo.plugin", &lease.id, 0, Some(MAX_READ_BYTES + 1)),
+            Err(BlobError::TooLarge)
+        ));
+        assert!(matches!(
+            storage.read_lease("demo.plugin", &lease.id, bytes.len() as u64 + 1, Some(1)),
+            Err(BlobError::Invalid)
+        ));
+        // A lease id from another plugin is indistinguishable from one that
+        // does not exist.
+        assert!(matches!(
+            storage.read_lease("other.plugin", &lease.id, 0, None),
+            Err(BlobError::NotFound)
+        ));
+        assert!(matches!(
+            storage.close_read("other.plugin", &lease.id),
+            Err(BlobError::NotFound)
+        ));
+        storage.close_read("demo.plugin", &lease.id).unwrap();
+    }
+
+    #[test]
+    fn sweep_keeps_chunks_pinned_by_a_lease_until_it_is_released() {
+        let root = TemporaryRoot::new();
+        let storage = root.storage();
+        streamed(&storage, "body", &[5u8; 3_000]);
+        let lease = storage.open_read("demo.plugin", "body").unwrap().unwrap();
+        storage.delete("demo.plugin", "body", None).unwrap();
+        // The sweep advances the clock past the grace window; a real reader
+        // would have refreshed the lease by then, so pin it to the same instant
+        // instead of letting the idle timeout release it first.
+        let sweep_at = now_ms() + GC_GRACE_MS + 1;
+        storage.leases.lock().get_mut(&lease.id).unwrap().touched_at = sweep_at;
+        storage.sweep_at(sweep_at).unwrap();
+        assert_eq!(
+            storage
+                .read_lease("demo.plugin", &lease.id, 0, None)
+                .unwrap(),
+            vec![5u8; 3_000]
+        );
+        storage.close_read("demo.plugin", &lease.id).unwrap();
+        storage.sweep_at(sweep_at).unwrap();
+        assert!(matches!(
+            storage.read_lease("demo.plugin", &lease.id, 0, None),
+            Err(BlobError::NotFound)
+        ));
+        assert_eq!(storage.usage("demo.plugin").unwrap().physical_bytes, 0);
+    }
+
+    #[test]
+    fn the_lease_ceiling_evicts_the_oldest_and_an_idle_lease_expires() {
+        let root = TemporaryRoot::new();
+        let storage = root.storage();
+        storage
+            .put("demo.plugin", None, None, write("body", b"hello"))
+            .unwrap();
+        let mut leases = Vec::new();
+        for _ in 0..MAX_LEASES {
+            leases.push(storage.open_read("demo.plugin", "body").unwrap().unwrap());
+        }
+        let newest = storage.open_read("demo.plugin", "body").unwrap().unwrap();
+        let active = leases
+            .iter()
+            .filter(|lease| {
+                storage
+                    .read_lease("demo.plugin", &lease.id, 0, None)
+                    .is_ok()
+            })
+            .count();
+        assert_eq!(active, MAX_LEASES - 1);
+        assert_eq!(
+            storage
+                .read_lease("demo.plugin", &newest.id, 0, None)
+                .unwrap(),
+            b"hello"
+        );
+        storage.leases.expire(now_ms() + LEASE_IDLE_MS + 1);
+        assert!(matches!(
+            storage.read_lease("demo.plugin", &newest.id, 0, None),
+            Err(BlobError::NotFound)
+        ));
     }
 }

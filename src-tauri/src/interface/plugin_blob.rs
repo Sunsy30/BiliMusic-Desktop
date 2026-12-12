@@ -113,6 +113,18 @@ pub enum BlobOperation {
     FinishUpload {
         upload_id: String,
     },
+    OpenRead {
+        key: String,
+    },
+    Read {
+        read_id: String,
+        offset: u64,
+        #[serde(default)]
+        length: Option<u64>,
+    },
+    CloseRead {
+        read_id: String,
+    },
 }
 
 impl BlobOperation {
@@ -127,6 +139,9 @@ impl BlobOperation {
             Self::CreateUpload { .. } => "blob.createUpload",
             Self::WriteUpload { .. } => "blob.write",
             Self::FinishUpload { .. } => "blob.finish",
+            Self::OpenRead { .. } => "blob.openRead",
+            Self::Read { .. } => "blob.read",
+            Self::CloseRead { .. } => "blob.closeRead",
         }
     }
 }
@@ -270,6 +285,24 @@ fn run(
                 .finish_upload(plugin, None, None, &upload_id)
                 .map_err(failure)?;
             serde_json::to_value(meta).map_err(|_| failure(BlobError::Invalid))
+        }
+        BlobOperation::OpenRead { key } => {
+            let lease = storage.open_read(plugin, &key).map_err(failure)?;
+            serde_json::to_value(lease).map_err(|_| failure(BlobError::Invalid))
+        }
+        BlobOperation::Read {
+            read_id,
+            offset,
+            length,
+        } => {
+            let bytes = storage
+                .read_lease(plugin, &read_id, offset, length)
+                .map_err(failure)?;
+            Ok(json!({"$bytes": STANDARD.encode(bytes)}))
+        }
+        BlobOperation::CloseRead { read_id } => {
+            storage.close_read(plugin, &read_id).map_err(failure)?;
+            Ok(Value::Null)
         }
     }
 }

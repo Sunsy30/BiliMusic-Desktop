@@ -2,7 +2,7 @@
 
 > 状态：参数默认值已确认（#126，2026-12-10），实现按本文推进；后续变化先改 issue，再改本文与常量。
 > 范围：宿主侧 Blob 的数据边界、目录布局、冻结参数、错误映射与迁移规则。SDK 方法形状见 #126；Windows 根迁移由宿主设置页负责（#129）。
-> 进度：P0 已实现 `put/get/stat/list/delete/usage`、`sdk.blob` 与 `storage.blob` 权限；P1 实现流式上传 `createUpload/write/finish`、上传 TTL 清理与 GC 宽限回收；读租约、资源授权与根迁移按第 8 节顺序继续。
+> 进度：P0 已实现 `put/get/stat/list/delete/usage`、`sdk.blob` 与 `storage.blob` 权限；P1 实现流式上传 `createUpload/write/finish`、上传 TTL 清理与 GC 宽限回收；P2 实现读租约 `openRead/read/closeRead`，租约固定 manifest 且 GC 跳过被固定的 chunk。资源授权、配额档位与根迁移按第 8 节顺序继续。
 
 ## 1. 能力边界
 
@@ -51,6 +51,9 @@ Blob 永远属于设备本地：它不进入坚果云 WebDAV 同步或账号备�
 | namespace 长度 | ≤64 字节（UTF-8） | 同上 |
 | 列表分页 | 默认 100，最大 1,000 | 不返回内容 |
 | GC 宽限 | 引用归零后 24 h | 初始化时与每小时各跑一次 |
+| 读租约空闲 | 2 min | 每次 `read` 刷新；进程退出即释放 |
+| 单插件读租约 | 8 个 | 超出时先回收最久未用的租约 |
+| 单次读取上限 | 1 MiB | 与单次写入一致；省略 `length` 读取下一块 |
 | 迁移余量 | `ceil(copyBytes × 1.1) + 256 MiB` | 不足返回 `storage_insufficient_space {required, available}` |
 
 这些值集中为常量后，实现里不再出现字面量；调整参数必须同时改本文、issue #126 与常量，并补回归测试。
@@ -59,7 +62,7 @@ Blob 永远属于设备本地：它不进入坚果云 WebDAV 同步或账号备�
 
 - **写**：`createUpload → write* → finish`。`write` 的 offset 必须连续；`finish` 以 install-if-absent 写 chunk，EEXIST 视为去重命中。`put` 是单次便捷入口，受单次写入上限约束。
 - **提交**：manifest 与 revision 在同一事务内提交；中断、超时或摘要不符不产生对象，临时数据由 GC 回收。
-- **读**：`openRead` 固定 manifest generation 并持读租约；`read` 支持任意 offset，`closeRead` 释放租约。读租约期间 GC 不得删除活跃 chunk；租约超时自动释放。
+- **读**：`openRead` 固定 manifest generation 并持读租约；`read` 支持任意 offset，单次最多返回 1 MiB，`closeRead` 释放租约。读租约期间 GC 不得删除活跃 chunk；租约空闲超时自动释放。
 - **覆盖**：产生新 revision；旧 revision 不再按 key 寻址，旧 chunk 由引用计数回收。写入可带 `expected`：省略为 last-writer-wins，不匹配返回 `blob_revision_conflict`。
 - **删除**：幂等；删除是标记 + 引用计数递减，物理回收交给 GC。
 

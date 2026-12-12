@@ -48,6 +48,10 @@ pub enum BlobError {
 #[derive(Clone, Debug)]
 pub struct BlobStorage {
     root: PathBuf,
+    /// Open reads, keyed by host-generated lease id. Leases live in the
+    /// process that opened them: they pin chunk hashes for `sweep` and carry
+    /// no on-disk row, so a restart drops them without cleanup.
+    leases: ops::LeaseRegistry,
 }
 
 impl BlobStorage {
@@ -63,7 +67,10 @@ impl BlobStorage {
     /// unavailable" and keep the rest of the app running; no plugin content is
     /// touched.
     pub fn initialize(root: impl Into<PathBuf>) -> Result<Self, BlobError> {
-        let storage = Self { root: root.into() };
+        let storage = Self {
+            root: root.into(),
+            leases: ops::LeaseRegistry::default(),
+        };
         fs::create_dir_all(storage.data_root()).map_err(BlobError::Io)?;
         fs::create_dir_all(storage.upload_root()).map_err(BlobError::Io)?;
         let mut connection = storage.open()?;
