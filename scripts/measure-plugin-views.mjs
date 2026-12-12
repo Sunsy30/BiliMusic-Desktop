@@ -78,11 +78,19 @@ async function run(browser, trial) {
   })
   await dialog.getByRole('button', {name: '搜索记录 1', exact: true}).click({trial: true})
   await page.evaluate(() => {
+    window.measurement.mark('search-actionable')
     window.measurement.reset()
     window.measurement.back()
   })
   await dialog.waitFor({state: 'hidden'})
   await page.waitForFunction(() => window.measurement.events.some(e => e.type === 'restored'))
+  await button.click({trial: true})
+  await page.evaluate(() => {
+    window.measurement.mark('host-actionable')
+    window.measurement.close()
+  })
+  await page.waitForFunction(() => window.measurement.events.some(e => e.type === 'extension_close_view'))
+  await page.locator('.embedded-extension-view').waitFor({state: 'detached'})
   const trace = await page.evaluate(() => ({events: window.measurement.events, frames: window.measurement.frames}))
   await page.close()
   assert.deepEqual(errors, [])
@@ -103,7 +111,7 @@ try {
     if (control) assert.ok(control.top >= mobile.top - 1 && control.height <= mobile.height * 0.72 + 1)
     assert.deepEqual(
       events.map(e => e.type),
-      ['presenting', 'shown', 'click', 'hide', 'back', 'restoring', 'restored']
+      ['open', 'skeleton', 'attach', 'presenting', 'shown', 'click', 'hide', 'search-actionable', 'back', 'restoring', 'restored', 'host-actionable', 'extension_close_view', 'hide']
     )
     if (!process.argv.includes('--record')) {
       assert.ok(geometry.top >= mobile.top - 1 && geometry.height <= mobile.height * 0.72 + 1)

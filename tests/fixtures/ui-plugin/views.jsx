@@ -1,7 +1,7 @@
 import {createRoot} from 'react-dom/client'
 import {SearchHistoryStrip} from '../../../src/features/search/SearchHistoryStrip'
 import {EmbeddedExtensionPage} from '../../../src/features/plugins/EmbeddedExtensionPage'
-import {beginEmbeddedView, markEmbeddedViewShown, useEmbeddedExtensionView} from '../../../src/features/plugins/embeddedView'
+import {beginEmbeddedView, dismissEmbeddedView, markEmbeddedViewShown, useEmbeddedExtensionView} from '../../../src/features/plugins/embeddedView'
 import {dispatchBack, installOverlayBack} from '../../../src/shared/overlayStack'
 import scenarios from './scenarios.json'
 
@@ -65,6 +65,8 @@ document.addEventListener('click', () => mark('click'), {capture: true, once: tr
 window.measurement = {
   events,
   frames,
+  mark,
+  close: () => dismissEmbeddedView(false),
   back: dispatchBack,
   reset() {
     mark('back')
@@ -73,6 +75,20 @@ window.measurement = {
   }
 }
 installOverlayBack()
-beginEmbeddedView()(view)
+mark('open')
+const attach = beginEmbeddedView(view)
 createRoot(document.getElementById('root')).render(<Fixture />)
+function waitForSkeleton() {
+  const skeleton = document.querySelector('.embedded-extension-skeleton')
+  if (!skeleton?.checkVisibility({opacityProperty: true, visibilityProperty: true}) || !skeleton.getBoundingClientRect().height) {
+    requestAnimationFrame(waitForSkeleton)
+    return
+  }
+  mark('skeleton')
+  requestAnimationFrame(() => {
+    mark('attach')
+    attach(view)
+  })
+}
+requestAnimationFrame(waitForSkeleton)
 requestAnimationFrame(sample)
