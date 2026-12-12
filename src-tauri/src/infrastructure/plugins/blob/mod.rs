@@ -13,8 +13,11 @@
 //! Frozen limits live in `params`, and the root can move on Windows without
 //! moving `index.sqlite3`, which is why both are addressed separately.
 
+mod ops;
 mod params;
 mod schema;
+
+pub(crate) use ops::BlobWrite;
 
 use rusqlite::Connection;
 use std::{
@@ -28,6 +31,14 @@ pub enum BlobError {
     Io(#[source] std::io::Error),
     #[error("Blob 元数据库不可用")]
     Database(#[source] rusqlite::Error),
+    #[error("Blob 参数无效")]
+    Invalid,
+    #[error("Blob 超出大小限制")]
+    TooLarge,
+    #[error("Blob 存储空间不足")]
+    Full,
+    #[error("Blob 版本冲突")]
+    RevisionConflict,
 }
 
 /// A device-scoped Blob root. One instance exists per installation, not per
@@ -105,21 +116,21 @@ mod tests {
     use crate::infrastructure::plugins::blob::params::{DEFAULT_QUOTA_BYTES, MAX_CHUNK_BYTES};
     use rusqlite::params;
 
-    struct TemporaryRoot(PathBuf);
+    pub(super) struct TemporaryRoot(pub(super) PathBuf);
 
     impl TemporaryRoot {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let root = std::env::temp_dir()
                 .join(format!("bilimusic-blob-{}", uuid::Uuid::new_v4()))
                 .join("plugin-blobs");
             Self(root)
         }
 
-        fn storage(&self) -> BlobStorage {
+        pub(super) fn storage(&self) -> BlobStorage {
             BlobStorage::initialize(&self.0).unwrap()
         }
 
-        fn connection(&self) -> Connection {
+        pub(super) fn connection(&self) -> Connection {
             Connection::open(self.0.join("index.sqlite3")).unwrap()
         }
     }

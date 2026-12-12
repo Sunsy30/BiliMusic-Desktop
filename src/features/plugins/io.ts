@@ -388,6 +388,22 @@ async function partitionKey(session: PluginSession, value: unknown) {
 
 type StorageOperation = {kind: 'get'; keys: unknown} | {kind: 'scan'; prefix: unknown; cursor: unknown} | {kind: 'commit'; patch: Record<string, unknown>}
 
+const blobWriteLimit = 1024 * 1024
+
+async function blobOperation(session: PluginSession, call: Call, operation: Record<string, unknown>) {
+  session.check()
+  checkCall(call)
+  const result = await invoke('plugin_blob', {request: call.request, operation})
+  session.check()
+  checkCall(call)
+  return result
+}
+
+function blobExpected(value: unknown) {
+  if (value === undefined) return undefined
+  return value === null ? null : string(value, 512)
+}
+
 async function storageOperation(session: PluginSession, call: Call, rawPartition: unknown, operation: StorageOperation) {
   const partition = await partitionKey(session, rawPartition)
   session.check()
@@ -561,5 +577,44 @@ export const ioHandlers: Record<string, Handler> = {
   'storage.commit'(session, call) {
     const {partition, ...patch} = record(call.args[0])
     return storageOperation(session, call, partition, {kind: 'commit', patch})
+  },
+  'blob.put'(session, call) {
+    const input = record(call.args[0])
+    const bytes = fromBytes(input.bytes)
+    if (bytes.length > blobWriteLimit) failure('storage_too_large', '单次写入不能超过 1 MiB')
+    const operation: Record<string, unknown> = {kind: 'put', key: string(input.key, 256), bytes: toBytes(bytes).$bytes}
+    if (input.contentType !== undefined) operation.contentType = string(input.contentType, 255)
+    if (input.cache !== undefined) operation.cache = input.cache === true
+    const expected = blobExpected(input.expected)
+    if (expected !== undefined) operation.expected = expected
+    return blobOperation(session, call, operation)
+  },
+  'blob.get'(session, call) {
+    const input = record(call.args[0])
+    const operation: Record<string, unknown> = {kind: 'get', key: string(input.key, 256)}
+    if (input.offset !== undefined) operation.offset = integer(input.offset)
+    if (input.length !== undefined) operation.length = integer(input.length, 1)
+    return blobOperation(session, call, operation)
+  },
+  'blob.stat'(session, call) {
+    return blobOperation(session, call, {kind: 'stat', key: string(record(call.args[0]).key, 256)})
+  },
+  'blob.list'(session, call) {
+    const input = call.args[0] ? record(call.args[0]) : {}
+    const operation: Record<string, unknown> = {kind: 'list'}
+    if (input.prefix !== undefined) operation.prefix = input.prefix === '' ? '' : string(input.prefix, 256)
+    if (input.cursor !== undefined) operation.cursor = string(input.cursor, 512)
+    if (input.limit !== undefined) operation.limit = integer(input.limit, 1, 1_000)
+    return blobOperation(session, call, operation)
+  },
+  'blob.delete'(session, call) {
+    const input = record(call.args[0])
+    const operation: Record<string, unknown> = {kind: 'delete', key: string(input.key, 256)}
+    const expected = blobExpected(input.expected)
+    if (expected !== undefined) operation.expected = expected
+    return blobOperation(session, call, operation)
+  },
+  'blob.usage'(session, call) {
+    return blobOperation(session, call, {kind: 'usage'})
   }
 }

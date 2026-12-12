@@ -1,7 +1,7 @@
 // BLOB-02 wires this into `lib.rs` through `app.manage`. Until a plugin path
 // constructs it, the staged API is only exercised by its own tests.
 #[cfg_attr(not(test), expect(dead_code))]
-mod blob;
+pub(crate) mod blob;
 mod contracts_generated;
 mod desktop;
 mod desktop_trust;

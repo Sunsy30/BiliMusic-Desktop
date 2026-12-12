@@ -75,6 +75,9 @@ type PluginError = {
 | `auth_required` / `verification_required` | 需要重新连接服务，或需要用户在该服务完成验证 |
 | `offline` / `upstream_error` / `rate_limited` | 链路不可用、上游请求失败或服务限流。可提供安全的重试时间 |
 | `busy` / `limit_exceeded` / `timeout` | 操作冲突、超出配额或超过时限 |
+| `storage_full` / `storage_too_large` | Blob 配额不足，或对象数、key、单次载荷超出上限 |
+| `blob_revision_conflict` | `expected` 与当前 Blob revision 不符，应重新读取 |
+| `storage_migrating` / `storage_insufficient_space` | Blob 根目录正在迁移，或目标磁盘空间不足 |
 | `internal` | 宿主内部故障，可通过应用诊断查明 |
 
 宿主按允许列表输出错误和诊断字段。消息不携带原始服务响应、凭据、请求头、绝对路径及宿主内部堆栈。
@@ -319,10 +322,14 @@ B 站关联收藏夹遵循远程视频级规则，按 BV 去重，在 `applied[]
 | --- | --- | --- |
 | `storage.get(keys, options?)` / `storage.scan({prefix?, cursor?, partition?})` | 包读取自身命名空间的 `{key, value: Json, revision}` 或分页项。分区可按设备、当前应用账号或获准的连接 | 本插件；分区目标由宿主绑定 |
 | `storage.commit({partition?, set?, delete?, expected?})` | 批量比较版本后原子更新，返回新版本或冲突。更新包时可执行幂等迁移 | 本插件；配额及迁移失败回滚 |
+| `blob.put({key, bytes, contentType?, cache?, expected?})` / `blob.get({key, offset?, length?})` | 读写本插件私有的不透明字节。`put` 单次写入不超过 1 MiB，覆盖写产生新 revision；`get` 支持任意 offset/length，返回 `Uint8Array` 或 `null` | `storage.blob`，按插件隔离并受配额约束 |
+| `blob.stat({key})` / `blob.list({prefix?, cursor?, limit?})` / `blob.delete({key, expected?})` / `blob.usage()` | 查询元数据、按键前缀分页、幂等删除，以及逻辑/物理用量。`expected` 不匹配返回 `blob_revision_conflict` | `storage.blob` |
 | `tasks.schedule({id, command, args?, atMs, repeatMs?})` | 安排声明的本插件命令，返回任务 ID；同 ID 更新同一任务。长任务用取消信号和存储保存可恢复进度 | `tasks.background`，按任务数量、频次和资源预算 |
 | `tasks.list()` / `tasks.cancel(id)` | 管理自己的任务和执行状态。应用恢复时调度仍有效任务 | `tasks.background` |
 | `extensions.provide({contract, version}, handler)` | 注册显式版本化的可协作服务。处理函数接受 `{method, input: Json}`，返回经过契约校验的 `Json` | `extensions.provide`，限定契约名 |
 | `extensions.list(contract)` / `extensions.call({provider, contract, version, method, input})` | 枚举已启用且可见的提供方，按版本调用其公开接口 | `extensions.call`，限定契约和提供方。调用方权限不从提供方继承 |
+
+`blob` 的键按 UTF-8 字节计长，最多 256 字节；键不能为空，不能包含 `..`、`\`、`:`，也不能以 `/` 开头。`prefix` 是普通字符串前缀，长度同样按字节限制。`revision` 是不透明令牌，只用于相等比较和并发校验，不保证可排序或可解析。`list` 按 UTF-8 字节序升序返回，默认 100 项、最多 1000 项，`cursor` 传上一页最后一项的键。每个插件默认 20 MiB 配额，超出时写入返回 `storage_full`。
 
 公开事件为 `tasks.on('changed')` 和 `extensions.on('providersChanged')`，分别需 `tasks.background` 和 `extensions.call`，提供本插件的任务状态和可见提供方。定时任务保存在当前设备的应用账号分区，每个插件可保留 32 项。启用插件且命令仍获授权时，运行中的应用按时间调度任务。应用恢复时，每项重复任务将错过的触发合并为一次，任务的开始时间至少间隔一秒。取消或替换影响后续调度，已经开始的命令仍受宿主执行预算约束。私有数据默认保留在本机，停用时保留，卸载时按用户选择清理。写入音乐库的数据按现有同步和移除规则管理。插件间服务消息经过大小、调用次数、嵌套深度和超时限制。协作接口不会转发原调用的用户动作或授权令牌。
 

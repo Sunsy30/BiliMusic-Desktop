@@ -37,6 +37,7 @@ export type PermissionName =
   | 'tasks.background'
   | 'extensions.provide'
   | 'extensions.call'
+  | 'storage.blob'
 
 export type PermissionRisk = 'low' | 'medium' | 'high'
 

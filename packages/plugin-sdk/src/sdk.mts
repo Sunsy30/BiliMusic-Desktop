@@ -115,7 +115,30 @@ export type Handle = string
 export type Revision = string
 export type Cursor = string
 export type Platform = 'macos' | 'windows' | 'linux' | 'ios' | 'android' | 'car' | 'harmony'
-export type ErrorCode = 'invalid_argument' | 'unsupported' | 'not_found' | 'permission_denied' | 'user_cancelled' | 'cancelled' | 'stale_context' | 'conflict' | 'read_only' | 'auth_required' | 'verification_required' | 'offline' | 'upstream_error' | 'rate_limited' | 'busy' | 'limit_exceeded' | 'timeout' | 'internal'
+export type ErrorCode =
+  | 'invalid_argument'
+  | 'unsupported'
+  | 'not_found'
+  | 'permission_denied'
+  | 'user_cancelled'
+  | 'cancelled'
+  | 'stale_context'
+  | 'conflict'
+  | 'read_only'
+  | 'auth_required'
+  | 'verification_required'
+  | 'offline'
+  | 'upstream_error'
+  | 'rate_limited'
+  | 'busy'
+  | 'limit_exceeded'
+  | 'storage_full'
+  | 'storage_too_large'
+  | 'blob_revision_conflict'
+  | 'storage_migrating'
+  | 'storage_insufficient_space'
+  | 'timeout'
+  | 'internal'
 export type CapabilityReason = 'platform_excluded' | 'implementation_missing' | 'webview_incompatible' | 'permission_required' | 'system_permission_required' | 'device_missing' | 'session_required'
 export type {PermissionName}
 
@@ -244,6 +267,17 @@ type StorageApi<Partition extends StoragePartition> = {
   commit: Async<[input: {partition?: Partition; set?: Record<string, Json>; delete?: string[]; expected?: Record<string, Revision | null>}], Revision>
 }
 export type StorageItem = {key: string; value: Json; revision: Revision}
+/** `revision` is an opaque token: compare it for equality only, never order it. */
+export type BlobMeta = {key: string; sizeBytes: number; contentType?: string; revision: Revision; updatedAt: number}
+export type BlobUsage = {limitBytes: number; usedBytes: number; objectCount: number; physicalBytes: number}
+type BlobApi = {
+  put: Async<[input: {key: string; bytes: Uint8Array; contentType?: string; cache?: boolean; expected?: Revision | null}], BlobMeta>
+  get: Async<[input: {key: string; offset?: number; length?: number}], Uint8Array | null>
+  stat: Async<[input: {key: string}], BlobMeta | null>
+  list: Async<[input?: {prefix?: string; cursor?: Cursor; limit?: number}], Page<BlobMeta>>
+  delete: Async<[input: {key: string; expected?: Revision | null}], void>
+  usage: Async<[], BlobUsage>
+}
 export type Task = {id: string; command: string; args?: Json; atMs: number; repeatMs?: number}
 export type Provider = {provider: string; contract: string; version: number; id?: string; title?: string}
 export type LyricsSearchInput = {title: string; artist: string; durationMs?: number}
@@ -360,6 +394,7 @@ export interface Sdk {
     on: EventSubscriber<{connectionChanged: Connection; sessionChanged: {generation: string}}>
   }
   readonly storage: StorageApi<StoragePartition>
+  readonly blob: BlobApi
   readonly tasks: {
     schedule: Async<[task: Task], Handle>
     list: Async<[], Task[]>

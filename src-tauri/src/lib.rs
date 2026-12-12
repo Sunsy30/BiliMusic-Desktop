@@ -161,6 +161,10 @@ pub fn run() {
             app.manage(interface::plugin_platform::PluginHost::default());
             app.manage(interface::queue_resolution::Tasks::default());
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            app.manage(interface::plugin_blob::Blobs::new(
+                app.path().app_data_dir()?.join("plugin-blobs"),
+            ));
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_service::PluginServices::default());
             global_shortcuts::start(app.handle().clone());
             #[cfg(desktop)]
@@ -403,6 +407,8 @@ pub fn run() {
             interface::plugin_service::extension_account_request,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_storage::plugin_storage,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::plugin_blob::plugin_blob,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_settings::plugin_settings,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]

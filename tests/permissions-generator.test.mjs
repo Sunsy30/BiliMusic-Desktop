@@ -14,7 +14,7 @@ const entries = await loadSource(root)
 const byName = entryMap(entries)
 
 test('generated permission set matches the SDK contract', async () => {
-  assert.equal(PERMISSIONS.length, 34)
+  assert.equal(PERMISSIONS.length, 35)
   assert.deepEqual([...PERMISSIONS].sort(), [...CONTRACT_PERMISSIONS].sort())
   const generatedTypes = read('../packages/plugin-sdk/permissions.d.mts')
   const union = generatedTypes.slice(generatedTypes.indexOf('export type PermissionName ='), generatedTypes.indexOf('export type PermissionRisk ='))
@@ -38,28 +38,29 @@ test('generated platform matrix matches the Rust rules', async () => {
   }
 })
 
-test('generated labels keep the 34 permission strings plus the legacy entry', async () => {
+test('generated labels keep the 35 permission strings plus the legacy entry', async () => {
   const registry = read('../src/services/pluginRegistry.ts')
   assert.match(registry, /import \{permissionLabels as generatedPermissionLabels\} from '\.\/permissionLabels\.generated'/)
   assert.match(registry, /'recommendation-account': '读取已登录账号的推荐数据'/)
 
   const generated = read('../src/services/permissionLabels.generated.ts')
   const generatedLabels = Object.fromEntries([...generated.matchAll(/^ {2}'([a-z.-]+)': '([^']+)',?$/gm)].map(match => [match[1], match[2]]))
-  assert.equal(Object.keys(generatedLabels).length, 34)
+  assert.equal(Object.keys(generatedLabels).length, 35)
   assert.equal(generatedLabels['recommendation-account'], undefined)
-  assert.equal(PERMISSIONS.length, 34)
+  assert.equal(PERMISSIONS.length, 35)
 })
 
 test('source validation rejects invalid fixtures', async () => {
-  assert.deepEqual(validateEntries(entries, {targetVersion: '0.5.2'}), [])
+  assert.deepEqual(validateEntries(entries, {targetVersion: '0.6.0'}), [])
   const invalid = (fixture, pattern, options = {}) => {
-    const problems = validateEntries(fixture, {targetVersion: '0.5.2', ...options})
+    const problems = validateEntries(fixture, {targetVersion: '0.6.0', ...options})
     assert.ok(
       problems.some(problem => pattern.test(problem)),
       `expected ${pattern} in:\n${problems.join('\n')}`
     )
   }
 
+  invalid(entries, /newer than target version/, {targetVersion: '0.5.4'})
   const duplicate = clone()
   duplicate.push(structuredClone(duplicate[0]))
   invalid(duplicate, /duplicate name views\.open/)
@@ -83,7 +84,7 @@ test('source validation rejects invalid fixtures', async () => {
   invalid(semver, /introducedIn must be semver/)
 
   const newer = clone()
-  newer[0].introducedIn = '0.6.0'
+  newer[0].introducedIn = '0.6.1'
   invalid(newer, /newer than target version/)
 
   const platform = clone()
@@ -101,7 +102,7 @@ test('source validation rejects invalid fixtures', async () => {
 
 test('committed permission artifacts are up to date', async () => {
   const {entries: source, stale} = await generate({check: true, root})
-  assert.equal(source.length, 34)
+  assert.equal(source.length, 35)
   assert.deepEqual(stale, [])
 })
 
