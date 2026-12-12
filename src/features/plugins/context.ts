@@ -1,6 +1,8 @@
 import {ask} from '@tauri-apps/plugin-dialog'
 import {invoke} from '@tauri-apps/api/core'
 import {accountEpoch} from '../../services/accountScope'
+import type {ArtworkSource} from '../../shared/artworkQueue'
+import {artworkThumbnail} from '../../shared/artworkThumbnail'
 import {requireRandomUuid} from '../../shared/randomUuid'
 import type {PluginPlatform} from '../../services/pluginRegistry'
 
@@ -106,7 +108,9 @@ const MIB = 1024 * 1024
 const artworkLimits = {view: 8 * MIB, instance: 16 * MIB, host: 64 * MIB}
 let hostArtworkBytes = 0
 
+export type ArtworkConsumer = {kind: 'page' | 'provider' | 'playback' | 'slot'; id: string; identity?: string; revision?: string; size?: 'thumbnail' | 'preview'}
 type Resource = {
+  lifetime?: AbortController
   kind: string
   value: unknown
   name?: string
@@ -171,7 +175,9 @@ export class PluginSession {
       failure('limit_exceeded', '插件图片资源已达到内存限额')
     }
     const handle = existing ?? requireRandomUuid()
-    this.values.set(handle, {kind, value, name, view, artworkBytes, release})
+    if (previous && previous.value !== value) previous.lifetime?.abort()
+    const lifetime = previous?.value === value ? previous?.lifetime : undefined
+    this.values.set(handle, {kind, value, name, view, artworkBytes, release, lifetime})
     this.accountArtwork(additionalBytes, view)
     if (name) this.handles.set(name, handle)
     return handle
@@ -217,11 +223,54 @@ export class PluginSession {
     return object.kind === 'remoteArtwork' ? {url, scope: artworkScope(this, url)} : url
   }
 
+  artworkRequest(ref: string, consumer: ArtworkConsumer): ArtworkSource {
+    const view = consumer.kind === 'page' ? consumer.id : undefined
+    const source = this.artworkSource(ref, view)
+    const resource = this.values.get(ref)!
+    const lifetime = (resource.lifetime ??= new AbortController())
+    const size = consumer.size ?? 'thumbnail'
+    const raw = typeof source === 'string' ? source : source.url
+    const url = typeof source === 'string' && !raw.startsWith('data:image/') ? artworkThumbnail(raw, size) : raw
+    if (!url) failure('invalid_argument', '图片来源不可用')
+    const check = () => {
+      this.check()
+      if (lifetime.signal.aborted || this.values.get(ref)?.lifetime !== lifetime) failure('stale_context', '图片已失效')
+      if (typeof source !== 'string') artworkScope(this, raw)
+    }
+    return {
+      instance: this.instance,
+      plugin: this.manifest.id,
+      identity: consumer.identity ?? ref,
+      revision: JSON.stringify([ref, consumer.revision]),
+      size,
+      signal: lifetime.signal,
+      check,
+      read: async signal => {
+        check()
+        const ticket = requireRandomUuid()
+        const input = {instance: this.instance, ticket, consumer: consumer.kind + ':' + consumer.id, source: url, scoped: typeof source !== 'string', size}
+        const cancel = () => {
+          void invoke('extension_cancel_artwork', {instance: this.instance, ticket}).catch(() => undefined)
+        }
+        signal.addEventListener('abort', cancel, {once: true})
+        try {
+          if (signal.aborted) failure('cancelled', '图片已取消')
+          const data = await invoke<ArrayBuffer | number[]>('extension_artwork', {input})
+          check()
+          return new Blob([Array.isArray(data) ? new Uint8Array(data) : data])
+        } finally {
+          signal.removeEventListener('abort', cancel)
+        }
+      }
+    }
+  }
+
   release(raw: unknown) {
     const handle = string(raw, 64)
     const entry = this.values.get(handle)
     if (!entry) return
     this.values.delete(handle)
+    entry.lifetime?.abort()
     if (entry.name) this.handles.delete(entry.name)
     if (entry.view) this.viewHandles.get(entry.view)?.delete(handle)
     this.accountArtwork(-entry.artworkBytes, entry.view)

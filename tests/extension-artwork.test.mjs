@@ -52,7 +52,12 @@ test('plugin pages submit image sources to the native resource channel without f
     const remote = handlers['views.referenceArtwork'](owner, {args: [{url}], context: {view: 'page'}, signal: owner.signal})
     assert.deepEqual(resolver(owner, call(remote)), {url, scope: httpScope})
     assert.throws(() => resolver(owner, call(remote, 'other-page')), {code: 'stale_context'})
+    const request = owner.artworkRequest(remote, {kind: 'page', id: 'page'})
+    for (const kind of ['provider', 'playback', 'slot']) assert.throws(() => owner.artworkRequest(remote, {kind, id: 'page'}), {code: 'stale_context'})
+    assert.equal(request.signal.aborted, false)
     owner.closeView('page')
+    assert.equal(request.signal.aborted, true)
+    assert.throws(() => request.check(), {code: 'stale_context'})
     assert.throws(() => resolver(owner, call(remote)), {code: 'stale_context'})
   } finally {
     owner.stop()

@@ -1,4 +1,7 @@
 import {ResourceIcon} from '../../../src/shared/icons'
+import {useState} from 'react'
+import {Artwork} from '../../../src/shared/Artwork'
+import {artworkQueue} from '../../../src/shared/artworkQueue'
 import {createRoot} from 'react-dom/client'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {LibraryView} from '../../../src/features/library/LibraryView'
@@ -37,6 +40,44 @@ client.setQueryData(
   accountQueryKey('downloads'),
   records.map(track => ({id: track.id, trackId: track.id, track, targetPath: '/Music/' + track.title + '.m4a', status: 'completed', receivedBytes: 1000}))
 )
+function Covers() {
+  const [source, setSource] = useState(() => cover('first'))
+  window.swap = () => setSource(cover('next'))
+  window.revoke = () => source.owner.abort()
+  window.cost = () => artworkQueue.stats().bytes
+  return (
+    <div className="extension-explore-card">
+      <div className="explore-card-mark" style={{width: 80, height: 80}}>
+        <Artwork resource={source} />
+      </div>
+    </div>
+  )
+}
+function cover(revision) {
+  const owner = new AbortController()
+  return {
+    plugin: 'fixture',
+    instance: 'user1',
+    identity: 'row',
+    revision,
+    owner,
+    signal: owner.signal,
+    size: 'thumbnail',
+    check() {},
+    read: async () => {
+      const canvas = document.createElement('canvas')
+      canvas.width = canvas.height = 80
+      const ctx = canvas.getContext('2d')
+      ctx.fillStyle = revision === 'first' ? '#17A2B8' : '#D66A35'
+      ctx.fillRect(0, 0, 80, 80)
+      if (revision === 'next')
+        await new Promise(resolve => {
+          window.finishSwap = resolve
+        })
+      return new Promise(resolve => canvas.toBlob(resolve, 'image/png'))
+    }
+  }
+}
 function Marks() {
   const icon = {kind: 'plugin', id: 'mark'}
   return (
@@ -55,6 +96,8 @@ function Marks() {
 }
 function Screen({name}) {
   switch (name) {
+    case 'covers':
+      return <Covers />
     case 'icons':
       return <Marks />
     case 'playlist':

@@ -60,6 +60,25 @@ async function menu(page, width, height, out) {
   await item.waitFor({state: 'detached'})
   return rect
 }
+async function covers(page) {
+  const image = page.locator('.artwork img')
+  await image.waitFor()
+  const first = await image.getAttribute('src')
+  await page.evaluate(() => window.swap())
+  await page.waitForFunction(() => !!window.finishSwap)
+  assert.equal(await image.getAttribute('src'), first)
+  await page.evaluate(() => window.finishSwap())
+  await page.waitForFunction(old => {
+    const img = document.querySelector('.artwork img')
+    return img && img.src !== old && img.naturalWidth === 80
+  }, first)
+  const bytes = await page.evaluate(() => window.cost())
+  assert.ok(bytes >= 80 * 80 * 4)
+  await page.evaluate(() => window.revoke())
+  await image.waitFor({state: 'detached'})
+  assert.equal(await page.evaluate(() => window.cost()), 0)
+  return {bytes}
+}
 async function icons(page, requests) {
   const icons = page.locator('svg[data-icon-slot="mark"]')
   await icons.nth(1).waitFor()
@@ -166,7 +185,8 @@ async function run(browser, out, bundle, [name, width, height, theme, scale = 1]
     }
     await page.addScriptTag({content: bundle.script, type: 'module'})
     let data
-    if (name === 'icons') data = await icons(page, requests)
+    if (name === 'covers') data = await covers(page)
+    else if (name === 'icons') data = await icons(page, requests)
     else if (name === 'context') data = await menu(page, width, height, out)
     else if (name === 'lyrics') data = await lyrics(page)
     else data = await library(page, name, out, id)
@@ -197,6 +217,7 @@ async function run(browser, out, bundle, [name, width, height, theme, scale = 1]
   }
 }
 const matrix = [
+  ['covers', 393, 140, 'light'],
   ['icons', 393, 110, 'dark'],
   ['playlist', 393, 852, 'dark'],
   ['liked', 360, 760, 'light', 1.3],

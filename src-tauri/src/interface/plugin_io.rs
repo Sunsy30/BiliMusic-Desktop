@@ -273,7 +273,28 @@ pub(super) fn artwork_request(source: &str, scope: Option<&Value>) -> Option<Art
     })
 }
 
-pub(super) async fn fetch_artwork(target: ArtworkRequest) -> Option<Vec<u8>> {
+fn cacheable_artwork(headers: &reqwest::header::HeaderMap) -> bool {
+    use reqwest::header::{AGE, CACHE_CONTROL, EXPIRES, SET_COOKIE};
+    if [SET_COOKIE, EXPIRES, AGE]
+        .iter()
+        .any(|name| headers.contains_key(name))
+    {
+        return false;
+    }
+    headers.get_all(CACHE_CONTROL).iter().all(|value| {
+        value.to_str().is_ok_and(|text| {
+            text.split(',')
+                .all(|token| match token.trim().to_ascii_lowercase().as_str() {
+                    "public" | "immutable" => true,
+                    other => other
+                        .strip_prefix("max-age=")
+                        .and_then(|s| s.parse::<u64>().ok())
+                        .is_some_and(|age| age >= 600),
+                })
+        })
+    })
+}
+pub(super) async fn fetch_artwork(target: ArtworkRequest) -> Option<(Vec<u8>, bool)> {
     let ArtworkRequest { url, bilibili, .. } = target;
     let client = protected_client(&url).await.ok()?;
     let mut request = client.get(url).timeout(Duration::from_secs(5));
@@ -281,6 +302,7 @@ pub(super) async fn fetch_artwork(target: ArtworkRequest) -> Option<Vec<u8>> {
         request = request.header(reqwest::header::REFERER, "https://www.bilibili.com/");
     }
     let mut response = request.send().await.ok()?;
+    let cacheable = cacheable_artwork(response.headers());
     if !response.status().is_success()
         || response
             .content_length()
@@ -295,7 +317,7 @@ pub(super) async fn fetch_artwork(target: ArtworkRequest) -> Option<Vec<u8>> {
         }
         bytes.extend_from_slice(&chunk);
     }
-    Some(bytes)
+    Some((bytes, cacheable))
 }
 
 #[tauri::command]
@@ -553,6 +575,21 @@ mod tests {
             assert!(!public_address(address.parse().unwrap()));
         }
         assert!(public_address(std::net::Ipv4Addr::new(8, 8, 8, 8).into()));
+    }
+
+    #[test]
+    fn artwork_cache_respects_response_directives() {
+        use reqwest::header::{CACHE_CONTROL, HeaderMap};
+        for (directive, allowed) in [
+            ("no-store", false),
+            ("private, max-age=900", false),
+            ("max-age=20", false),
+            ("public, max-age=600", true),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(CACHE_CONTROL, directive.parse().unwrap());
+            assert_eq!(cacheable_artwork(&headers), allowed);
+        }
     }
 
     #[test]

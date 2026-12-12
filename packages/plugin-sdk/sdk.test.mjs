@@ -371,3 +371,48 @@ test('validates independent ranking layout hints and optional ranked-list tab la
   throws(() => validateArgs('views.publishSlot', ['chart', {...model, layout: {span: 'stretch'}}]), {code: 'invalid_argument'})
   throws(() => validateArgs('views.publishSlot', ['card', {title: 'Music Reviews', layout: {span: 'full'}}]), {code: 'invalid_argument'})
 })
+
+test('artwork prefers visible rows and replaces the same identity only when decoded', async () => {
+  const original = globalThis.IntersectionObserver
+  let intersect
+  globalThis.IntersectionObserver = class {
+    constructor(fn) { intersect = fn }
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+  const loaded = [], released = []
+  const row = top => ({
+    isConnected: true,
+    getBoundingClientRect: () => ({top,bottom:top+20,left:0,right:20}),
+    ownerDocument: {defaultView:{innerHeight:100,innerWidth:100},createElement() { return {decode: async () => {}, remove() { this.removed = true }} }},
+    append(image) { this.image = image }
+  })
+  const covers = createArtworkObserver({client: {
+    async resolveArtwork(ref) { loaded.push(ref); return ref === 'failed' ? null : {url:ref,width:20,height:20} },
+    async releaseArtwork(url) { released.push(url) }
+  }})
+  const near = row(110), visible = row(10)
+  const tick = () => new Promise(resolve => setImmediate(resolve))
+  try {
+    covers.observe(near, async () => 'near')
+    covers.observe(visible, async () => 'first', {identity:'song'})
+    intersect([near, visible].map(target => ({target, isIntersecting: true})))
+    await tick()
+    deepStrictEqual(loaded,['first','near'])
+    const originalImage = visible.image
+    covers.observe(visible, async () => 'failed', {identity:'song'})
+    await tick()
+    equal(originalImage.removed,undefined)
+    covers.observe(visible, async () => 'replacement', {identity:'song'})
+    equal(originalImage.removed,undefined)
+    await tick()
+    equal(visible.image.src,'replacement')
+    deepStrictEqual(released,['first'])
+    covers.observe(visible, async () => 'unrelated', {identity:'other-song'})
+    equal(visible.image.removed,true)
+  } finally {
+    covers.disconnect()
+    globalThis.IntersectionObserver=original
+  }
+})

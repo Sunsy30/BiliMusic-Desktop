@@ -63,7 +63,7 @@ export function slotArtwork(plugin: string, ref?: string) {
   if (!ref) return undefined
   const session = [...sessions.values()].find(item => item.manifest.id === plugin)
   try {
-    return session?.read<string>('artwork', ref)
+    return session?.artworkRequest(ref, {kind: 'slot', id: plugin})
   } catch {
     return undefined
   }
@@ -136,8 +136,8 @@ const platformHandlers: Record<string, Handler> = {
       if ((declared.template === 'rankedList') !== Array.isArray(data.rows)) {
         failure('invalid_argument', '内容与声明的插槽类型不一致')
       }
-      for (const row of data.rows ?? []) if (row.artwork) session.read('artwork', row.artwork)
-      if (data.artwork) session.read('artwork', data.artwork)
+      for (const row of data.rows ?? []) if (row.artwork) session.artworkSource(row.artwork, undefined)
+      if (data.artwork) session.artworkSource(data.artwork, undefined)
       publishSlot(session, id, data)
     } else publishSlot(session, id, undefined)
     return null

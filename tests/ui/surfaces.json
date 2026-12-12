@@ -715,6 +715,7 @@
       "touch"
     ],
     "controls": [
+      "Artwork",
       "CollectionDialog",
       "OverlayRoot",
       "ResourceIcon"
@@ -916,6 +917,7 @@
       "src/shared/PublishedDate.tsx": "component",
       "src/shared/QueueResizeHandle.tsx": "component",
       "src/shared/RangeControl.tsx": "component",
+      "src/shared/ResourceArtwork.tsx": "component",
       "src/shared/SeasonSections.tsx": "component",
       "src/shared/SeekRange.tsx": "component",
       "src/shared/SegmentedTabs.tsx": "component",

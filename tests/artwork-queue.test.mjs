@@ -1,0 +1,88 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {build} from 'esbuild'
+const bundle = await build({entryPoints: ['src/shared/artworkQueue.ts'], write: false, bundle: true, format: 'esm', platform: 'node'})
+const {createArtworkQueue} = await import('data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64'))
+const tick = () => new Promise(resolve => setImmediate(resolve))
+function setup() {
+  const log = [],
+    pending = [],
+    images = [],
+    released = []
+  const queue = createArtworkQueue(async id => ({url: id, cost: 400, dispose: () => released.push(id)}))
+  const submit = (name, visible = true, instance = 'session', revision = '1') =>
+    queue.subscribe(
+      {
+        plugin: name[0],
+        instance,
+        identity: name,
+        revision,
+        size: 'thumbnail',
+        signal: new AbortController().signal,
+        check() {},
+        read(signal) {
+          log.push(name)
+          return new Promise((resolve, reject) => {
+            pending.push(() => resolve(name))
+            signal.addEventListener('abort', () => reject(new Error('cancelled')), {once: true})
+          })
+        }
+      },
+      {
+        visible,
+        accept: (url, release) => images.push({url, release}),
+        failure() {
+          assert.fail('unexpected failure')
+        }
+      }
+    )
+  return {log, pending, images, released, queue, submit}
+}
+test('visible artwork precedes buffer, enforcing per plugin and host caps', async () => {
+  const {log, pending, queue, submit} = setup()
+  const stop = [submit('a0', false), ...['a1', 'a2', 'a3', 'a4', 'a5', 'b1', 'b2', 'b3', 'c1', 'c2'].map(id => submit(id))]
+  await tick()
+  assert.deepEqual(log, ['a1', 'a2', 'a3', 'a4', 'b1', 'b2', 'b3', 'c1'])
+  assert.equal(queue.stats().active, 8)
+  pending[0]()
+  await tick()
+  assert.equal(log.at(-1), 'a5')
+  for (const cancel of stop) cancel()
+  await tick()
+  assert.equal(queue.stats().active, 0)
+  assert.equal(queue.stats().waiting, 0)
+})
+test('same owner and revision share one request and keep the decoded image until the last subscriber leaves', async () => {
+  const {log, pending, images, released, queue, submit} = setup()
+  const detach = submit('a')
+  submit('a')
+  submit('a')
+  await tick()
+  detach()
+  assert.deepEqual(log, ['a'])
+  pending[0]()
+  await tick()
+  assert.equal(images.length, 2)
+  assert.equal(queue.stats().bytes, 400)
+  images[0].release()
+  images[0].release()
+  assert.deepEqual(released, [])
+  images[1].release()
+  assert.deepEqual(released, ['a'])
+  assert.equal(queue.stats().bytes, 0)
+})
+test('new accounts and versions never join stale work, offscreen readers cancel even when completion races', async () => {
+  const {log, pending, images, queue, submit} = setup()
+  const old = submit('same'),
+    current = submit('same', true, 'new'),
+    updated = submit('same', true, 'new', '2')
+  await tick()
+  assert.equal(log.length, 3)
+  pending[0]()
+  old()
+  current()
+  updated()
+  await tick()
+  assert.deepEqual(images, [])
+  assert.equal(queue.stats().aborted, 3)
+})

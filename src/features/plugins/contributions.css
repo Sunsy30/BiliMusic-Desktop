@@ -1,4 +1,5 @@
 .extension-explore-card .explore-card-mark { overflow: hidden; white-space: nowrap; }
+.extension-explore-card .explore-card-mark .artwork { width:100%;height:100%;color:inherit;background:transparent; }
 .extension-explore-card .explore-card-mark img { width: 100%; height: 100%; object-fit: cover; }
 .explore-hot-sources.extension-ranking-tabs {
   flex-wrap: nowrap;
@@ -76,6 +77,6 @@
 .explore-hot-board > h2 > svg,
 .embedded-extension-heading > svg {
   vertical-align:middle;
-  margin-inline-end:var(--space-sm);
+  margin-right:var(--space-sm);
   flex:none;
 }

@@ -28,6 +28,7 @@ const APPEARANCE_EVENT: &str = "appearanceChanged";
 pub(super) struct PluginPages {
     scopes: Mutex<HashMap<String, Arc<PageScope>>>,
     artwork: Arc<ArtworkBroker>,
+    transfers: Mutex<HashMap<(String, String), watch::Sender<bool>>>,
 }
 
 struct PageScope {
@@ -111,6 +112,16 @@ impl PluginPages {
         for scope in closing {
             scope.close();
         }
+        if let Ok(mut transfers) = self.transfers.lock() {
+            transfers.retain(|(owner, _), signal| {
+                if owner != instance {
+                    return true;
+                }
+                signal.send_replace(true);
+                false
+            });
+        }
+        self.artwork.retire(instance);
     }
 
     fn active_scopes(&self) -> Result<Vec<Arc<PageScope>>> {
@@ -310,6 +321,121 @@ async fn on_page(app: AppHandle, scope: Arc<PageScope>, call: PageRequest) -> Re
     }
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtworkInput {
+    instance: String,
+    ticket: String,
+    consumer: String,
+    source: String,
+    scoped: bool,
+    size: String,
+}
+
+async fn host_artwork(
+    app: &AppHandle,
+    host: &PluginHost,
+    input: ArtworkInput,
+) -> Result<tauri::ipc::Response> {
+    let current = host.page_owner(&input.instance).await?;
+    let owner = &current.owner;
+    if !owner.is_current(app).await? {
+        return Err(stale());
+    }
+    let size = match input.size.as_str() {
+        "preview" => Size::Preview,
+        "thumbnail" => Size::Thumbnail,
+        _ => return Err(stale()),
+    };
+    let plugin = check_instance(app, &current).await?;
+    let grant = if input.scoped {
+        Some(
+            plugin
+                .grants
+                .iter()
+                .find(|grant| grant.name == "http.request")
+                .and_then(|grant| grant.scope.as_ref())
+                .ok_or_else(stale)?,
+        )
+    } else {
+        None
+    };
+    if let Ok(dir) = app.path().app_cache_dir() {
+        host.pages.artwork.configure(dir);
+    }
+    let page = PageArtwork::new(
+        host.pages.artwork.clone(),
+        &input.instance,
+        &format!("host:{}:{}", input.instance, input.consumer),
+    );
+    let prepared = page
+        .load(&input.source, grant, size)
+        .await?
+        .ok_or_else(stale)?;
+    if !owner.is_current(app).await? {
+        return Err(stale());
+    }
+    let result = page.publish(prepared, false)?;
+    let bytes = page
+        .asset(result.url.trim_start_matches('/'))
+        .ok_or_else(stale)?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+// Only the main host may redeem a handle already resolved by PluginSession.
+// Foreign WebViews neither receive an IPC method nor access to the disk key.
+#[tauri::command]
+pub async fn extension_artwork(
+    window: WebviewWindow,
+    host: State<'_, PluginHost>,
+    input: ArtworkInput,
+) -> Result<tauri::ipc::Response> {
+    main_window(&window)?;
+    if input.consumer.len() > 160 || input.ticket.len() > 64 || input.source.len() > 1_100_000 {
+        return Err(stale());
+    }
+    let key = (input.instance.clone(), input.ticket.clone());
+    let (tx, mut cancelled) = watch::channel(false);
+    {
+        let mut requests = host.pages.transfers.lock().map_err(|_| internal())?;
+        if requests.len() >= 64 || requests.contains_key(&key) {
+            return Err(stale());
+        }
+        requests.insert(key.clone(), tx);
+    }
+    let result = tokio::select! {
+        biased;
+        _=cancelled.wait_for(|stopped|*stopped)=>Err(stale()),
+        output=host_artwork(window.app_handle(),&host,input)=>output,
+    };
+    host.pages
+        .transfers
+        .lock()
+        .map_err(|_| internal())?
+        .remove(&key);
+    result
+}
+
+#[tauri::command]
+pub fn extension_cancel_artwork(
+    window: WebviewWindow,
+    host: State<'_, PluginHost>,
+    instance: String,
+    ticket: String,
+) -> Result<()> {
+    main_window(&window)?;
+    if let Some(signal) = host
+        .pages
+        .transfers
+        .lock()
+        .map_err(|_| internal())?
+        .get(&(instance, ticket))
+    {
+        signal.send_replace(true);
+    }
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn extension_open_view(
     window: WebviewWindow,
@@ -380,6 +506,9 @@ pub async fn extension_open_view(
     let appearance = appearance.unwrap_or(Value::Null);
     let context = json!({"id": id, "instance": handle, "initialState": initial_state, "appearance": appearance, "presentation": presentation});
     check_size(&context)?;
+    if let Ok(dir) = app.path().app_cache_dir() {
+        host.pages.artwork.configure(dir);
+    }
     let scope = Arc::new(PageScope {
         id,
         handle: handle.clone(),

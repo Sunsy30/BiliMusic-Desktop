@@ -126,7 +126,9 @@ SDK 2 在 `contributes.configuration` 中声明 `settingsVersion` 和有序的 `
 设置结构变化时递增 `settingsVersion`，可从代码入口导出 `migrateSettings({from, to, values})`。每次仅传入一个作用域的已保存值。返回同一作用域的新键值，未设置的字段使用新清单默认值。迁移与候选版本一起提交。
 | `diagnostics.log(level, event, fields?)` / `diagnostics.readOwn(cursor?)` | 写入和分页读取本插件脱敏日志 | 应用诊断显示插件 ID、版本、阶段和错误码，可启用诊断查看 |
 
-页面代码从 `@bilimusic/plugin-sdk/view` 导入 `view`。通过 `view.getContext()` 获得初始状态和当前外观，通过 `view.request()` 与本插件逻辑交互。`view.resolveArtwork(ref)` 返回当前页面的图像 URL，图片不可用时返回 `null`。使用 `{metadata: true, size: 'preview', signal}` 可取得 `{url, width, height}`，不再显示该图片时用 `view.releaseArtwork(url)` 释放。列表可用 `createArtworkObserver()` 在图片进入可见范围时解析，离开后取消请求并释放。读取远程图片由原生执行。宿主可代理已有曲目封面，插件也可以提交经过授权获得的图像字节。页面生成的引用与资源地址受当前页面会话限制。已签名的包内页面资源继续用相对路径。逻辑代码从 `@bilimusic/plugin-sdk` 导入公开类型。
+页面代码从 `@bilimusic/plugin-sdk/view` 导入 `view`。通过 `view.getContext()` 获得初始状态和当前外观，通过 `view.request()` 与本插件逻辑交互。`view.resolveArtwork(ref)` 返回当前页面的图像 URL，图片不可用时返回 `null`。使用 `{metadata: true, size: 'preview', signal}` 可取得 `{url, width, height}`，不再显示该图片时用 `view.releaseArtwork(url)` 释放。列表可用 `createArtworkObserver()` 优先解析可见图片，离开缓冲区时取消待处理的请求。调用 `observe(target, references, {identity})` 时，使用稳定的条目标识可在替换封面解码完成前保留原图。列表行改为展示不同条目时同步更换标识。读取远程图片由原生执行。宿主可代理已有曲目封面，插件也可以提交经过授权获得的图像字节。页面生成的引用与资源地址受当前页面会话限制。已签名的包内页面资源继续用相对路径。逻辑代码从 `@bilimusic/plugin-sdk` 导入公开类型。
+
+同一运行实例、授权范围、来源地址和尺寸的图片请求可以合并。页面资源地址独立，关闭页面后失效。原生宿主每页、每插件和全局的并发上限依次为 3、4 和 8。只有公开媒体白名单内且响应允许缓存的图片可进入原生缓存。命中仍需当前授权。内存缓存按图片内容及解码尺寸计费，磁盘按最近使用淘汰，最多 64 MiB 或 2,048 项，有效期 10 分钟。切换账号、变更授权或替换插件时退役旧实例的缓存。
 
 公开事件为 `host.on('permissionChanged')`、`workspace.on('appearanceChanged')`、`workspace.on('visibilityChanged')`、`settings.on('changed')`、`views.on('opened' | 'closed' | 'slotVisibilityChanged')`。它们分别携带权限名与状态、当前外观、应用可见性、变化键与新值、视图 ID 与实例句柄、插槽的 `{id, visible}` 变化，限定在本插件可以读取的范围。订阅 `opened`、`closed` 需要 `views.open`。订阅 `slotVisibilityChanged` 需要 `views.contribute`。开发模式使用相同的权限代理。
 

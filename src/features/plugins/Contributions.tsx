@@ -1,7 +1,8 @@
+import {Artwork} from '../../shared/Artwork'
 import {useModalFocus} from '../../shared/useModalFocus'
 import {OverlayRoot} from '../../shared/Frames'
 import {DialogScrollRegion} from '../../shared/DialogScrollRegion'
-import {Fragment, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode} from 'react'
+import {Fragment, useMemo, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode} from 'react'
 import type {IconReference} from '../../../packages/plugin-sdk/sdk.mjs'
 import {ChevronRight, Puzzle, ResourceIcon, X} from '../../shared/icons'
 import {executeExtension, extensionSlotVisibility, hasExtensionHost, slotArtwork, slotKey, useDesktopExtensions, type SlotModel} from './host'
@@ -159,10 +160,11 @@ function ExtensionSlot({plugin, slot, active}: Readonly<{plugin: string; slot: S
     extensionSlotVisibility(plugin, slot.id, true)
     return () => extensionSlotVisibility(plugin, slot.id, false)
   }, [plugin, slot.id, active])
+  const cover = useMemo(() => slotArtwork(plugin, model?.artwork), [plugin, model?.artwork])
   if (slot.template === 'card') {
     const action = model?.action ?? (slot.command ? {command: slot.command} : undefined)
-    const cover = slotArtwork(plugin, model?.artwork)
-    const legacy = cover ? <img src={cover} alt="" /> : (model?.label ?? <Puzzle size={24} />)
+    const placeholder = model?.label ?? <Puzzle size={24} />
+    const legacy = cover ? <Artwork resource={cover} fallback={placeholder} /> : placeholder
     return (
       <button
         type="button"
