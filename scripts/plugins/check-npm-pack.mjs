@@ -1,5 +1,5 @@
 // Validate the file list from `npm pack --dry-run --json` before publishing.
-// Usage: node scripts/plugins/check-npm-pack.mjs <plugin-sdk|plugin-tools> <pack.json>
+// Usage: node scripts/plugins/check-npm-pack.mjs <plugin-sdk|plugin-ui|plugin-tools> <pack.json>
 //
 // The whitelist deliberately allows the `.map` files that the TypeScript build
 // emits under `dist/` (tools: `*.js.map` / `*.d.ts.map`, SDK: `*.d.mts.map`)
@@ -16,6 +16,11 @@ export const PACKAGES = {
     name: '@bilimusic/plugin-sdk',
     required: ['package.json', 'LICENSE', 'README.md', 'sdk.mjs', 'sdk.d.mts', 'contract.mjs', 'contract.d.mts', 'permissions.mjs', 'permissions.d.mts', 'limits.mjs', 'limits.d.mts', 'dist/contract.d.mts', 'dist/contract.d.mts.map'],
     allowed: [...sharedRoot, ...sdkDist]
+  },
+  'plugin-ui': {
+    name: '@bilimusic/plugin-ui',
+    required: ['package.json', 'LICENSE', 'README.md', 'index.mjs', 'index.d.mts', 'preact.mjs', 'preact.d.mts', 'registry.mjs', 'registry.d.mts', 'transfer.mjs'],
+    allowed: sharedRoot
   },
   'plugin-tools': {
     name: '@bilimusic/plugin-tools',
@@ -47,7 +52,7 @@ export function parsePackOutput(text) {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const [packageKey, packFile] = process.argv.slice(2)
   if (!packageKey || !packFile) {
-    console.error('usage: node scripts/plugins/check-npm-pack.mjs <plugin-sdk|plugin-tools> <pack.json>')
+    console.error('usage: node scripts/plugins/check-npm-pack.mjs <plugin-sdk|plugin-ui|plugin-tools> <pack.json>')
     process.exit(2)
   }
   let issues

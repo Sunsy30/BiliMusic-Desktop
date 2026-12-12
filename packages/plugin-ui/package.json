@@ -14,6 +14,15 @@
       "default": "./preact.mjs"
     }
   },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/licpp/BiliMusic-Desktop.git",
+    "directory": "packages/plugin-ui"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
   "files": [
     "*.mjs",
     "*.d.mts"

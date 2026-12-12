@@ -261,3 +261,24 @@ test('dev provides copyable commands for Unix and PowerShell with the isolated d
   match(commands.sh, /^env .*BILIMUSIC_PLUGIN_DEV_SESSION='author-demo'.* npm run tauri -- dev$/)
   match(commands.powershell, /^\$env:.*REGISTRY_URL = 'http:\/\/127\.0\.0\.1:12345\/plugin-registry\/';.* npm run tauri -- dev$/)
 })
+
+test('standard entries reject missing, ambiguous, privileged and non-default modules', async t => {
+  const root = await independentProject(t)
+  const fixture = JSON.parse(await readFile(new URL('../../tests/fixtures/ui-plugin/protocols.json', import.meta.url), 'utf8'))
+  const {manifest} = fixture.manifestCases.find(item => item.id === 'standard')
+  await writeFile(join(root, 'manifest.json'), JSON.stringify(manifest))
+  await rm(join(root, 'code'), {recursive: true})
+  await mkdir(join(root, 'code'))
+  await writeFile(join(root, 'code/main.ts'), 'export function activate(){}')
+  const ui = join(root, 'code/ui.ts')
+  const compile = () => buildProject(root, {write: false})
+  await rejects(compile, /one source file/)
+  await writeFile(ui, 'export const Page=()=>{}')
+  await rejects(compile, /default view/)
+  for (const specifier of ['node:fs', '@bilimusic/plugin-sdk']) {
+    await writeFile(ui, 'import "' + specifier + '"; export default ()=>{}')
+    await rejects(compile, /Standard UI cannot import/)
+  }
+  await writeFile(join(root, 'code/ui.js'), 'export default ()=>{}')
+  await rejects(compile, /one source file/)
+})

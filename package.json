@@ -16,6 +16,7 @@
     "test:plugin-tools": "npm run build:plugin-tools && node --test packages/plugin-tools/*.test.mts",
     "build:plugin-sdk": "node -e \"require('node:fs').rmSync('packages/plugin-sdk/dist',{recursive:true,force:true})\" && tsc -p packages/plugin-sdk/tsconfig.runtime.json && tsc -p packages/plugin-sdk/tsconfig.json",
     "build:plugin-tools": "npm run build:plugin-sdk && node -e \"require('node:fs').rmSync('packages/plugin-tools/dist',{recursive:true,force:true})\" && tsc -p packages/plugin-tools/core/tsconfig.json && tsc -p packages/plugin-tools/tsconfig.build.json && tsc -p packages/plugin-tools/tsconfig.test.json",
+    "test:plugin-integration": "node scripts/plugins/verify-packages.mjs",
     "test:queue-scenarios": "node scripts/queue-scenarios.mjs",
     "test:rust": "node scripts/rust-test.mjs",
     "lint": "npm run build:plugin-sdk && node scripts/eslint-warning-budget.mjs",

@@ -34,6 +34,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run test:plugin-tools
+      - run: npm run test:plugin-integration
       - run: npm run check:css-compat
       - run: npm run format:check
       - run: npm run security

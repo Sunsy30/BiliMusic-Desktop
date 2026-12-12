@@ -3,7 +3,7 @@ import {createHash} from 'node:crypto'
 import {lstat, mkdir, readFile, readdir, writeFile} from 'node:fs/promises'
 import {dirname, join, resolve} from 'node:path'
 import type {PluginManifest} from '@bilimusic/plugin-sdk'
-import {build} from 'esbuild'
+import {build, type Plugin} from 'esbuild'
 import {buildPluginArchive, LIMITS, readPluginArchive} from '../dist/archive.js'
 import {contract, sdkRoot} from '../dist/sdk-source.js'
 
@@ -43,36 +43,50 @@ async function projectFiles(directory: string): Promise<string[]> {
   return files
 }
 
-async function bundle(directory: string, relative: string, logic: boolean, viewTargets: readonly string[]): Promise<Buffer> {
-  const {outputFiles = []} = await build({
+const isolateView: Plugin = {
+  name: 'bilimusic-standard-boundary',
+  setup(api) {
+    api.onResolve({filter: /^(?:node:|@bilimusic\/plugin-sdk(?:\/|$))/}, ({path}) => ({errors: [{text: 'Standard UI cannot import ' + path + '; send an action to the logic entry'}]}))
+  }
+}
+
+async function bundle(directory: string, relative: string, kind: 'logic' | 'standard' | 'webview', viewTargets: readonly string[]): Promise<Buffer> {
+  const logic = kind === 'logic'
+  const standard = kind === 'standard'
+  const isolated = standard ? [isolateView] : []
+  const {outputFiles = [], metafile} = await build({
+    metafile: standard,
+    ...(standard ? {jsx: 'automatic', jsxImportSource: 'preact', conditions: ['browser', 'import'], define: {'process.env.NODE_ENV': '"production"'}} : {}),
     absWorkingDir: directory,
     entryPoints: [relative],
     outdir: 'dist',
     bundle: true,
     format: 'esm',
-    platform: logic ? 'neutral' : 'browser',
-    target: logic ? 'es2022' : [...viewTargets],
+    platform: kind === 'webview' ? 'browser' : 'neutral',
+    target: kind === 'webview' ? [...viewTargets] : 'es2022',
     // esbuild's development comments contain paths relative to the author
     // checkout. Strip those paths so the signed bytes are location independent.
     minifyWhitespace: true,
     write: false,
     logLevel: 'silent',
     external: logic ? ['@bilimusic/plugin-sdk'] : [],
-    plugins: logic
-      ? []
-      : [
-          {
-            name: 'bilimusic-public-sdk',
-            setup(api) {
-              api.onResolve({filter: /^@bilimusic\/plugin-sdk(?:\/view)?$/}, ({path}) => ({path: join(sdkRoot, path.endsWith('/view') ? 'view.mjs' : 'sdk.mjs')}))
+    plugins:
+      kind !== 'webview'
+        ? isolated
+        : [
+            {
+              name: 'bilimusic-public-sdk',
+              setup(api) {
+                api.onResolve({filter: /^@bilimusic\/plugin-sdk(?:\/view)?$/}, ({path}) => ({path: join(sdkRoot, path.endsWith('/view') ? 'view.mjs' : 'sdk.mjs')}))
+              }
             }
-          }
-        ]
+          ]
   })
   const code = outputFiles.filter(file => file.path.endsWith('.js'))
   if (code.length !== 1 || outputFiles.length !== 1) {
     throw new Error(`Build ${relative} as one JS module; use dedicated package resources for styles and images`)
   }
+  if (standard && !Object.values(metafile?.outputs ?? {}).some(o => o.exports.includes('default'))) throw new Error('Standard UI must export a default view: ' + relative)
   return Buffer.from(code[0].contents)
 }
 
@@ -110,14 +124,18 @@ export async function buildProject(root: string, {version, write = true, output}
   }
 
   const jsFile = (name: string): boolean => entryExtensions.some(ext => name.endsWith(ext))
-  if (manifest.entry) {
-    const logicCandidates = sourceFiles.filter(name => jsFile(name) && outputName(name) === manifest.entry)
-    if (logicCandidates.length !== 1) throw new Error(`Provide exactly one source file for ${manifest.entry}`)
-    add(manifest.entry, await bundle(directory, logicCandidates[0], true, viewTargets))
+  async function compile(entry: string, kind: 'logic' | 'standard') {
+    const candidates = sourceFiles.filter(name => jsFile(name) && outputName(name) === entry)
+    if (candidates.length !== 1) throw new Error('Provide exactly one source file for ' + entry)
+    add(entry, await bundle(directory, candidates[0], kind, viewTargets))
+  }
+  if (manifest.entry) await compile(manifest.entry, 'logic')
+  for (const view of manifest.contributes?.views ?? []) {
+    if ('uiEntry' in view && !entries.has(view.uiEntry)) await compile(view.uiEntry, 'standard')
   }
   for (const name of sourceFiles) {
     if (name.startsWith('code/')) continue
-    if (name.startsWith('views/') && jsFile(name)) add(outputName(name), await bundle(directory, name, false, viewTargets))
+    if (name.startsWith('views/') && jsFile(name)) add(outputName(name), await bundle(directory, name, 'webview', viewTargets))
     else add(name, await readFile(join(directory, name)))
   }
 

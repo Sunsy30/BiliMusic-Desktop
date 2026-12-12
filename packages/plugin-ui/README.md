@@ -1,0 +1,28 @@
+# @bilimusic/plugin-ui
+
+在插件的标准页入口默认导出一个视图工厂。宿主负责渲染、键盘焦点、列表滚动和安全区。视图在独立的 QuickJS 上下文中运行。
+
+推荐用 Preact。下面的按钮将点击结果交给业务入口。
+
+```tsx
+import {components, preactView} from '@bilimusic/plugin-ui/preact'
+
+const {Button} = components
+export default preactView<{title:string}>(({state}) =>
+  <Button label={state.title} onPress={() => 'refresh'} />
+)
+```
+
+也可以使用原生 JavaScript。其他框架可以把渲染结果挂载到同一棵受限元素树，更新与关闭分别由 `update` 和 `close` 处理。
+
+```js
+import {defineView, element} from '@bilimusic/plugin-ui'
+
+export default defineView((root, state) => {
+  const render = value => root.replaceChildren(element('Button', {label: value.title, onPress: () => 'refresh'}))
+  render(state)
+  return {update: render}
+})
+```
+
+清单中的 `renderer` 设为 `standard`，`uiEntry` 指向编译出的 `code/ui.js`，组件列表包含 `Button`。打包时把视图依赖合并为单个 ES 模块。网络、存储和播放请求经由业务入口及其已授权的 SDK 能力处理。

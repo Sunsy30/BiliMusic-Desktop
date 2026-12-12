@@ -6,7 +6,7 @@ on:
       package:
         description: Package to publish
         type: choice
-        options: [plugin-sdk, plugin-tools]
+        options: [plugin-sdk, plugin-ui, plugin-tools]
         required: true
       dist_tag:
         description: npm dist-tag
@@ -61,6 +61,7 @@ jobs:
       - name: Run the JavaScript tests
         run: |
           npm test
+          npm run test:plugin-integration
           node --test tests/workspace.test.mjs packages/plugin-sdk/sdk.test.mjs packages/plugin-sdk/contract.test.mjs packages/plugin-sdk/webview.test.mjs
       - name: Build the frontend
         run: npm run build
