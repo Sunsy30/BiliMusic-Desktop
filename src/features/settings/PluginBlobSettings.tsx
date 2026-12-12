@@ -44,6 +44,7 @@ export function PluginBlobSettings() {
     staleTime: 0
   })
   const grant = useMutation({
+    networkMode: 'always',
     mutationFn: (input: {id: string; limitBytes: number}) => invoke<BlobUsage>('plugin_blob_grant', input),
     onSuccess: (_, input) => {
       void notifyPluginBlobChanged(input.id, 'quota')
@@ -51,6 +52,7 @@ export function PluginBlobSettings() {
     }
   })
   const clear = useMutation({
+    networkMode: 'always',
     mutationFn: (id: string) => invoke<BlobUsage>('plugin_blob_clear', {id}),
     onSuccess: (_, id) => {
       void notifyPluginBlobChanged(id, 'cleanup')
@@ -69,7 +71,7 @@ export function PluginBlobSettings() {
   const error = overview.error || grant.error
   return (
     <>
-      <SettingsDisclosure icon={<HardDrive />} title="插件存储" description={`${rows.length} 个插件 · 已用 ${size(total)}`}>
+      <SettingsDisclosure icon={<HardDrive />} summaryFocus="plugin-blob-storage" title="插件存储" description={`${rows.length} 个插件 · 已用 ${size(total)}`}>
         <ul className="plugin-blob-rows">
           {rows.map(row => (
             <li key={row.pluginId}>
@@ -81,6 +83,7 @@ export function PluginBlobSettings() {
                 <progress aria-label={`${name(row.pluginId)} 插件存储使用量`} max={Math.max(1, row.limitBytes)} value={Math.min(row.usedBytes, row.limitBytes)} />
               </div>
               <Select
+                data-focus={`plugin-blob-grant-${row.pluginId}`}
                 label={`${name(row.pluginId)} 的存储额度`}
                 value={String(row.limitBytes)}
                 options={tierOptions(row.limitBytes)}
@@ -95,6 +98,7 @@ export function PluginBlobSettings() {
         </ul>
         <div className="plugin-blob-clear">
           <Select
+            data-focus="plugin-blob-select"
             label="选择要清理的插件"
             placeholder="选择插件"
             value={current ? selected : ''}
@@ -105,7 +109,7 @@ export function PluginBlobSettings() {
               setSelected(value)
             }}
           />
-          <button type="button" className="ui-btn ui-btn-danger" disabled={!current || busy} onClick={() => setConfirm(true)}>
+          <button type="button" data-focus="plugin-blob-clear" className="ui-btn ui-btn-danger" disabled={!current || busy} onClick={() => setConfirm(true)}>
             {clear.isPending ? <LoaderCircle className="spin" size={16} aria-hidden="true" /> : <Trash2 size={16} aria-hidden="true" />}
             清理插件数据
           </button>

@@ -250,6 +250,7 @@ impl BlobStorage {
         key_id: Option<&str>,
         write: BlobWrite<'_>,
     ) -> Result<BlobMeta, BlobError> {
+        let _files = self.file_operation();
         valid_key(write.key)?;
         if write.bytes.len() as u64 > MAX_WRITE_BYTES {
             return Err(BlobError::TooLarge);
@@ -452,6 +453,7 @@ impl BlobStorage {
         plugin_id: &str,
         request: BlobUploadRequest<'_>,
     ) -> Result<BlobUpload, BlobError> {
+        let _files = self.file_operation();
         valid_key(request.key)?;
         valid_content_type(request.content_type)?;
         let connection = self.open()?;
@@ -500,6 +502,7 @@ impl BlobStorage {
         offset: u64,
         bytes: &[u8],
     ) -> Result<u64, BlobError> {
+        let _files = self.file_operation();
         if bytes.len() as u64 > MAX_WRITE_BYTES {
             return Err(BlobError::TooLarge);
         }
@@ -559,6 +562,7 @@ impl BlobStorage {
         key_id: Option<&str>,
         upload_id: &str,
     ) -> Result<BlobMeta, BlobError> {
+        let _files = self.file_operation();
         let connection = self.open()?;
         let upload = connection
             .query_row(
@@ -644,6 +648,7 @@ impl BlobStorage {
         offset: u64,
         length: Option<u64>,
     ) -> Result<Option<Vec<u8>>, BlobError> {
+        let _files = self.file_operation();
         valid_key(key)?;
         let connection = self.open()?;
         let row: Option<(String, u64)> = connection
@@ -677,6 +682,7 @@ impl BlobStorage {
     /// the key does not exist; an empty object still opens a lease so a caller
     /// can tell "absent" from "zero bytes".
     pub fn open_read(&self, plugin_id: &str, key: &str) -> Result<Option<BlobLease>, BlobError> {
+        let _files = self.file_operation();
         valid_key(key)?;
         let connection = self.open()?;
         let row: Option<(String, u64, Option<String>)> = connection
@@ -711,6 +717,7 @@ impl BlobStorage {
         offset: u64,
         length: Option<u64>,
     ) -> Result<Vec<u8>, BlobError> {
+        let _files = self.file_operation();
         if length.is_some_and(|length| length > MAX_READ_BYTES) {
             return Err(BlobError::TooLarge);
         }
@@ -1011,6 +1018,7 @@ impl BlobStorage {
     }
 
     fn erase(&self, plugin_id: &str, keep_quota: bool) -> Result<(), BlobError> {
+        let _files = self.file_cleanup();
         let plugin_root = self.plugin_root(plugin_id)?;
         let mut connection = self.open()?;
         let transaction = connection
@@ -1062,6 +1070,7 @@ impl BlobStorage {
     }
 
     fn sweep_at(&self, now: u64) -> Result<(), BlobError> {
+        let _files = self.file_cleanup();
         let connection = self.open()?;
         // A reader pinned this manifest generation before the object was
         // overwritten or deleted. Its chunks stay until the lease closes or
@@ -2337,6 +2346,54 @@ mod tests {
         assert_eq!(rows[0].object_count, 1);
         assert_eq!(rows[0].limit_bytes, 100 * 1024 * 1024);
         assert_eq!(rows[1].limit_bytes, DEFAULT_QUOTA_BYTES);
+    }
+
+    #[test]
+    fn clearing_during_put_or_finish_never_leaves_an_unreadable_object() {
+        use std::sync::Barrier;
+
+        let root = TemporaryRoot::new();
+        let storage = root.storage();
+        let plugin = "demo.plugin";
+        for streamed in [false, true] {
+            for round in 0..8 {
+                let body = format!("new content {round}");
+                let upload = streamed.then(|| {
+                    let upload = storage.create_upload(plugin, upload("key")).unwrap();
+                    storage
+                        .write_upload(plugin, &upload.id, 0, body.as_bytes())
+                        .unwrap();
+                    upload
+                });
+                let barrier = Barrier::new(2);
+                let writer = storage.clone();
+                let result = std::thread::scope(|scope| {
+                    let pending = scope.spawn(|| {
+                        barrier.wait();
+                        match &upload {
+                            Some(upload) => writer.finish_upload(plugin, None, None, &upload.id),
+                            None => writer.put(plugin, None, None, write("key", body.as_bytes())),
+                        }
+                    });
+                    barrier.wait();
+                    storage.clear(plugin).unwrap();
+                    pending.join().unwrap()
+                });
+                // A clear may win before a streamed upload finishes. A direct
+                // put may also win after clear, but its bytes must then exist.
+                if streamed {
+                    assert!(result.is_ok() || matches!(result, Err(BlobError::NotFound)));
+                } else {
+                    result.unwrap();
+                }
+                let meta = storage.stat(plugin, "key").unwrap();
+                let data = storage.get(plugin, "key", 0, None).unwrap();
+                assert_eq!(data.as_deref(), meta.map(|_| body.as_bytes()));
+                if streamed {
+                    assert!(data.is_none());
+                }
+            }
+        }
     }
 
     #[test]
