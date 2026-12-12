@@ -5,6 +5,12 @@ export async function standard(page, out, id) {
   const first = page.locator('article button[data-row-primary]').first()
   await first.waitFor()
   await page.waitForSelector('article img')
+  const tabs = await page.locator('[role=group] button[aria-pressed]').evaluateAll(nodes => nodes.map(node => [node.offsetTop, node.offsetWidth, node.offsetHeight]))
+  assert.equal(tabs.length, 6)
+  assert.ok(
+    tabs.every(([top, w, h]) => top === tabs[0][0] && w >= 44 && h >= 44),
+    JSON.stringify(tabs)
+  )
   await page.getByRole('button', {name: '韩语'}).click()
   await page
     .locator('[aria-pressed=true]')

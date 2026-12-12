@@ -201,3 +201,21 @@ test('foreground reconciliation restores skipped reports, keeps manual bindings 
   assert.equal(engine.queue.entries[48].track.queueEntryId, undefined)
   assert.equal(played.length, 1)
 })
+
+test('an indexed custom page can start beyond the visible page without reading intervening rows', async () => {
+  const details = []
+  const {play, engine, requests, invoke} = setup({
+    intercept: input => {
+      if (input.entries) details.push(...input.entries)
+    }
+  })
+  await play(2011)
+  await setImmediate()
+  const active = engine.queue
+  assert.equal(active.current, active.entries[2011].queueEntryId)
+  assert.equal(active.entries[2011].content.title, data[2011].title)
+  assert.deepEqual(details, [ids[2011]])
+  assert.deepEqual(requests, [ids[2011]])
+  await assert.rejects(invoke('playList', [{snapshot: 'rank', sourceEntryId: 'not-an-occurrence'}]), {code: 'stale_context'})
+  assert.equal(engine.queue.queueId, active.queueId)
+})

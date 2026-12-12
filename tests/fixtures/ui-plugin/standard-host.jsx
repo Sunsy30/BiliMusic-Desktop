@@ -6,7 +6,7 @@ import {openStandard, useStandardPages, discardStandard} from '../../../src/feat
 import {StandardOutlet} from '../../../src/features/plugins/StandardView'
 import {dismissEmbeddedView, useEmbeddedExtensionView} from '../../../src/features/plugins/embeddedView'
 
-const names = ['华语', '英语', '日语', '韩语', '其他']
+const names = ['歌手', '华语', '英语', '日语', '韩语', '其他']
 const songs = ['天黑黑', '稻香', '日不落', '手牵手', '遇见', '晴天', '开始懂了', '一路向北']
 const pages = new Map()
 const provider = {id: 'browse', contract: 'bilimusic.content.browse', version: 1}
@@ -48,7 +48,14 @@ const registry = createContentRegistry(
       listRevision: 'v1',
       reread: false,
       total: 150,
-      items: Array.from({length: 150}, (_, i) => ({sourceEntryId: 'track-' + i, ...(i===3 && {artistCredit:'全部署名 · 终曲演唱者'}), ...([48,49,50].includes(i) && {rank:49}), title: songs[i % 8], artists: i % 8 === 3 ? Array.from({length: 48}, (_, j) => '歌手 ' + j) : ['孙燕姿', '周杰伦', '蔡依林', '孙燕姿', '孙燕姿', '周杰伦', '孙燕姿', '周杰伦'].slice(i % 8, (i % 8) + 1), artwork: refs[i % 8]}))
+      items: Array.from({length: 150}, (_, i) => ({
+        sourceEntryId: 'track-' + i,
+        ...(i === 3 && {artistCredit: '全部署名 · 终曲演唱者'}),
+        ...([48, 49, 50].includes(i) && {rank: 49}),
+        title: songs[i % 8],
+        artists: i % 8 === 3 ? Array.from({length: 48}, (_, j) => '歌手 ' + j) : ['孙燕姿', '周杰伦', '蔡依林', '孙燕姿', '孙燕姿', '周杰伦', '孙燕姿', '周杰伦'].slice(i % 8, (i % 8) + 1),
+        artwork: refs[i % 8]
+      }))
     }
   },
   () => 1
@@ -82,7 +89,7 @@ export function setup() {
     return result
   })
   const open = id => openStandard(session, {id, title: '音乐榜', renderer: 'standard', registration: id}, owner, registry)
-  const direct = () => openStandard(session, {id: 'browse', title: '内容目录', directory: 'tab3', ranked: true}, owner, registry)
+  const direct = () => openStandard(session, {id: 'browse', title: '内容目录', directory: 'tab4', ranked: true}, owner, registry)
   window.views = {open, direct, back: () => dismissEmbeddedView(false), stop: () => discardStandard(session), stats: () => ({calls, pages: pages.size, entries: useStandardPages.getState().pages.length})}
   open('a')
 }

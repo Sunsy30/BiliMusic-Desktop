@@ -327,13 +327,35 @@ pub async fn extension_http(
     scope: Value,
 ) -> Result<Value, PluginFailure> {
     main_window(&window)?;
+    scoped_request(&input, &scope).await
+}
+
+fn queue_page(input: &Value, scope: &Value) -> Result<(), PluginFailure> {
+    if input["method"] != "GET"
+        || input["responseType"] != "json"
+        || !input["body"].is_null()
+        || !(input["headers"].is_null() || input["headers"] == json!({}))
+    {
+        return Err(denied());
+    }
+    let url = Url::parse(input["url"].as_str().ok_or_else(invalid)?).map_err(|_| invalid())?;
+    if !covers(&url, &Method::GET, scope) {
+        return Err(denied());
+    }
+    Ok(())
+}
+pub(super) async fn queue_http(input: &Value, scope: &Value) -> Result<Value, PluginFailure> {
+    queue_page(input, scope)?;
+    scoped_request(input, scope).await
+}
+async fn scoped_request(input: &Value, scope: &Value) -> Result<Value, PluginFailure> {
     let url = Url::parse(input["url"].as_str().ok_or_else(invalid)?).map_err(|_| invalid())?;
     let method = Method::from_bytes(input["method"].as_str().ok_or_else(invalid)?.as_bytes())
         .map_err(|_| invalid())?;
     if !matches!(
         method,
         Method::GET | Method::HEAD | Method::POST | Method::PUT | Method::PATCH | Method::DELETE
-    ) || !covers(&url, &method, &scope)
+    ) || !covers(&url, &method, scope)
     {
         return Err(denied());
     }
@@ -552,6 +574,25 @@ pub async fn extension_write_file(
 mod tests {
     use super::*;
 
+    #[test]
+    fn queue_pages_require_current_json_read_scope() {
+        let scope = json!({"allow":[{"origin":"https://example.com","pathPrefix":"/data/","methods":["GET","POST"]}]});
+        let page =
+            json!({"url":"https://example.com/data/41.json","method":"GET","responseType":"json"});
+        assert!(queue_page(&page, &scope).is_ok());
+        assert!(queue_page(&page, &Value::Null).is_err());
+        for (key, val) in [
+            ("url", json!("https://example.com/other/41")),
+            ("method", json!("POST")),
+            ("responseType", json!("bytes")),
+            ("body", json!("x")),
+            ("headers", json!({"accept":"text/plain"})),
+        ] {
+            let mut bad = page.clone();
+            bad[key] = val;
+            assert!(queue_page(&bad, &scope).is_err());
+        }
+    }
     #[test]
     fn network_policy_checks_origin_path_method_and_nonpublic_dns() {
         let scope = json!({"allow": [{"origin": "https://example.com", "pathPrefix": "/api", "methods": ["GET"]}]});

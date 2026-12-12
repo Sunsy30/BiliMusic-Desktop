@@ -56,7 +56,7 @@ async function prepare(registry: Registry, session: PluginSession, snapshot: str
   const shown = typeof snapshot === 'string' ? await directory.ensure() : snapshot
   session.check()
   const selected = key ?? shown.ids[0]
-  if (!selected || !shown.items.has(selected) || shown !== directory.current) failure('stale_context', '列表已更新')
+  if (!selected || (!shown.order && !shown.items.has(selected)) || shown !== directory.current) failure('stale_context', '列表已更新')
   const result = await prepareSource(owner, directory, shown, selected, signal, (input, cancel) => materialize(session, input, cancel))
   result.adapter.read = ref => session.read('track', ref)
   session.check()

@@ -29,6 +29,13 @@ export async function prepareSource(owner: Owner, directory: ContentDirectory, s
   const id = requireRandomUuid()
   const indices = new Map(order.ids.map((key, i) => [key, i]))
   const loaded = new Map(current.items)
+  // An HTML view can select an occurrence outside the host’s first page.
+  // Validate its identity and permissions before replacing the installed queue.
+  if (!loaded.has(selected)) {
+    const [item] = await directory.entries(order, [selected], signal)
+    if (signal.aborted || owner.signal.aborted || directory.current !== current) throw new Error('列表已更新')
+    loaded.set(selected, item)
+  }
   const choices = new Map(order.ids.map(key => [key, owner.bindings.get(current, key)]))
   const occurrence = (sourceEntryId: string): Occurrence => ({
     sourceEntryId,

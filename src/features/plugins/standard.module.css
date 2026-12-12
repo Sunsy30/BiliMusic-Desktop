@@ -116,6 +116,10 @@
   overflow-wrap: anywhere;
   color: var(--muted);
 }
+:root[data-layout='mobile'] .tabs button {
+  margin: 2px 1px;
+  padding: 6px 2px;
+}
 .tabs button[aria-pressed='true'] {
   background: var(--panel-raised);
   color: var(--cyan);

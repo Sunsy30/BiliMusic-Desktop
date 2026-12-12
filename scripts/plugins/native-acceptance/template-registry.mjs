@@ -27,3 +27,33 @@ export async function templateRegistry(run, root) {
   }
   return {registry, packageSha256}
 }
+
+import {buildProject} from '../../../packages/plugin-tools/dist/project.mjs'
+
+export async function sampleRegistry(run, root) {
+  const registry = join(run, 'registry-source')
+  const json = (name, value) => writeFile(join(registry, name), JSON.stringify(value))
+  const packageSha256 = {}
+  await mkdir(join(registry, 'authors'), {recursive: true})
+  await json('registry.json', {schemaVersion: 1, revoked: []})
+  const daily = await buildProject('plugins/desktop/bilimusic.daily', {write: false})
+  const releases = new Map()
+  for (const bytes of [daily.bytes, ...(await Promise.all((await readdir(root)).filter(name => name.endsWith('.bmplugin')).map(name => readFile(join(root, name)))))]) {
+    const {manifest} = readPluginArchive(bytes)
+    const {id, format, version, hostApiVersion, platforms, minAppVersion, permissions, minWebView} = manifest
+    assert.ok(['bilimusic.daily', 'licpp.music-charts'].includes(id))
+    const author = id.split('.')[0]
+    await json('authors/' + author + '.json', {id: author, name: author, description: '本地签名验证'})
+    const dest = join(registry, 'packages', id)
+    await mkdir(dest, {recursive: true})
+    const versions = releases.get(id) ?? []
+    versions.push({format, version, hostApiVersion, platforms, minAppVersion, permissions, ...(minWebView && {minWebView}), changelog: ['本地验收。']})
+    releases.set(id, versions)
+    versions.sort((a, b) => b.version.localeCompare(a.version, 'en', {numeric: true}))
+    await json('packages/' + id + '/plugin.json', {id, author, name: id, description: '独立的内容提供者', category: 'tool', keywords: [], releases: versions})
+    await writeFile(join(dest, version + '.bmplugin'), bytes, {flag: 'wx'})
+    packageSha256[id + '@' + version] = createHash('sha256').update(bytes).digest('hex')
+  }
+  assert.equal(releases.size, 2)
+  return {registry, packageSha256}
+}

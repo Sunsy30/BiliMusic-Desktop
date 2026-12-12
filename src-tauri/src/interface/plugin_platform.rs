@@ -64,6 +64,27 @@ impl FrontendBridge {
         if (call.invocation == "extension" && call.context["context"]["queueResolution"] == true)
             || (call.invocation == "activate" && call.context["queueResolution"] == true)
         {
+            if call.invocation == "extension"
+                && call.context["contract"] == "bilimusic.content.browse"
+                && call.method == "http.request"
+            {
+                let scope = owner
+                    .grants
+                    .iter()
+                    .find(|grant| grant.name == "http.request")
+                    .and_then(|grant| grant.scope.as_ref())
+                    .ok_or_else(|| PluginFailure::new("permission_denied", "插件未获得联网授权"))?;
+                let input = call.args.first().ok_or_else(internal)?;
+                let result = tokio::select! {
+                    biased;
+                    _=call.cancelled.changed()=>return Err(cancelled()),
+                    result=super::plugin_io::queue_http(input,scope)=>result
+                };
+                if *call.cancelled.borrow() || !owner.is_current(app).await? {
+                    return Err(cancelled());
+                }
+                return result;
+            }
             return super::plugin_storage::queue_read(app, owner, call).await;
         }
         if call.method == "statistics.query" {

@@ -204,7 +204,7 @@ export class ContentDirectory {
   async freeze(snapshot: Snapshot, selected: string, signal: AbortSignal): Promise<FixedOrder> {
     this.requireSnapshot(snapshot)
     if (snapshot.continuous) invalid('连续目录使用追加播放')
-    if (!snapshot.items.has(selected)) stale()
+    if (!snapshot.order && !snapshot.items.has(selected)) stale()
     let current = snapshot
     if (!snapshot.order) {
       while (current.next) current = await this.more(current, {signal})
@@ -214,7 +214,9 @@ export class ContentDirectory {
     checkSignal(signal)
     this.source.check()
     if (current !== this.state || (snapshot.order && digest !== snapshot.order.digest)) stale()
-    return {snapshot: current, ids: Object.freeze(ids), digest, index: ids.indexOf(selected)}
+    const index = ids.indexOf(selected)
+    if (index < 0) stale()
+    return {snapshot: current, ids: Object.freeze(ids), digest, index}
   }
   async range(order: FixedOrder, start: number, count: number, signal: AbortSignal) {
     const {snapshot} = order

@@ -1,4 +1,4 @@
-import {templateRegistry} from './template-registry.mjs'
+import {templateRegistry, sampleRegistry} from './template-registry.mjs'
 import {servePlayback} from './playback.mjs'
 import assert from 'node:assert/strict'
 import {execFile, spawn} from 'node:child_process'
@@ -14,6 +14,8 @@ import {generateKeys, id, prepareRegistry, prepareSource, releaseVersion, reposi
 
 const exec = promisify(execFile)
 const windows = process.platform === 'win32'
+const samples = process.argv.includes('--samples') ? process.argv[process.argv.indexOf('--samples') + 1] : undefined
+if (process.argv.includes('--samples') && !samples) throw Error('Missing directory of sample .bmplugin files')
 const templates = process.argv.includes('--templates') ? process.argv[process.argv.indexOf('--templates') + 1] : undefined
 if (process.argv.includes('--templates') && !templates) throw Error('Missing external template directory')
 const queueProbe = process.argv.includes('--queue')
@@ -30,7 +32,13 @@ await mkdir(keyDirectory, {mode: 0o700})
 const keys = await generateKeys(keyDirectory)
 const standardProbe = development ? 'settings-probe.mjs' : 'probe.mjs'
 const desktopProbe = queueProbe ? 'queue-probe.mjs' : standardProbe
-const [source, {registry, packageSha256}] = await Promise.all([prepareSource(run, {probe: templates ? 'template-probe.mjs' : desktopProbe}), templates ? templateRegistry(run, templates) : prepareRegistry(run)])
+async function packages() {
+  if (samples) return sampleRegistry(run, samples)
+  if (templates) return templateRegistry(run, templates)
+  return prepareRegistry(run)
+}
+const extended = Boolean(templates || samples)
+const [source, {registry, packageSha256}] = await Promise.all([prepareSource(run, {probe: extended ? 'template-probe.mjs' : desktopProbe}), packages()])
 let identifier = 'app.resonance.plugin-native-qa-' + randomBytes(8).toString('hex')
 const target = resolve(repository, process.env.CARGO_TARGET_DIR || 'src-tauri/target')
 const binary = join(target, 'debug', windows ? 'bilimusic-desktop.exe' : 'bilimusic-desktop')
@@ -144,7 +152,7 @@ async function phase(name) {
       return {buildNumber}
     }
     case 'short': {
-      const expiresAt = seconds() + (queueProbe || templates ? 180 : 16)
+      const expiresAt = seconds() + (queueProbe || extended ? 180 : 16)
       deadline = expiresAt * 1000
       shortCatalog = await catalog(1, 1, expiresAt)
       active = {primary: shortCatalog, mirror: shortCatalog}
@@ -247,7 +255,7 @@ try {
     ...process.env,
     CARGO_TARGET_DIR: target,
     CARGO_INCREMENTAL: '0',
-    TAURI_CONFIG: JSON.stringify({identifier, ...(templates ? {version: '0.6.0'} : {}), build: {devUrl: origin}}),
+    TAURI_CONFIG: JSON.stringify({identifier, ...(extended ? {version: '0.6.0'} : {}), build: {devUrl: origin}}),
     BILIMUSIC_PLUGIN_PUBLIC_KEY: '',
     BILIMUSIC_PLUGIN_RECOVERY_PUBLIC_KEY: '',
     BILIMUSIC_PLUGIN_DESKTOP_PUBLIC_KEY: '',
@@ -290,7 +298,11 @@ try {
   )
   assert.ok(!result.error, result.error)
   assert.equal(boundaryHits, 0)
-  if (templates) {
+  if (samples) {
+    assert.equal(result.disposed, true)
+    assert.ok(result.samples.some(row => row.tabSwitch))
+    assert.equal(result.samples.length, Object.keys(packageSha256).length)
+  } else if (templates) {
     assert.equal(result.templates.length, 4)
     assert.ok(result.templates.every(item => item.clicked && item.disposed))
   } else if (queueProbe) {
