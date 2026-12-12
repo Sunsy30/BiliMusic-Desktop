@@ -33,10 +33,16 @@ export async function standard(page, out, id) {
     .first()
     .waitFor()
   await toggle.click()
-  await content.evaluate(el => {
+  await content.evaluate(async el => {
+    await new Promise(resolve => requestAnimationFrame(resolve))
     el.scrollTop = 48 * 64
   })
   await page.waitForFunction(() => Array.from(document.querySelectorAll('article span')).filter(el => el.textContent === '49').length === 3)
+  const offset = await content.evaluate(async el => {
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
+    return el.scrollTop
+  })
+  assert.ok(Math.abs(offset - 48 * 64) <= 64, 'scroll jumped after collapsing credits: ' + offset)
   await content.evaluate(el => {
     el.scrollTop = 0
   })

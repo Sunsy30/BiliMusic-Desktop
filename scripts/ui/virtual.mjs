@@ -63,6 +63,19 @@ export async function checkVirtualRows(out) {
       assert.ok(current.y <= 0 && current.end >= 768, JSON.stringify(current))
       assert.equal(current.id, 'row-' + Math.floor(current.top / 64))
     }
+    // The data update commits before the browser dispatches the pending scroll.
+    // A stable row must not restore the position from the preceding frame.
+    await sample(page, 0)
+    await page.locator('[data-id="row-3"] button').focus()
+    await page.evaluate(() => {
+      window.list.update('row-3', {title: '刷新署名'})
+      document.querySelector('[data-virtual-scroll]').scrollTop = 48 * 64
+    })
+    const refreshed = await sample(page)
+    assert.equal(refreshed.top, 48 * 64)
+    assert.equal(refreshed.id, 'row-48')
+    assert.equal(refreshed.focus, 'row-3')
+    await page.evaluate(() => document.activeElement.blur())
     const before = await sample(page, 1500 * 64 + 13)
     await page.evaluate(() => window.list.update('row-27', {title: '已更新'}))
     await settle(page)
@@ -92,7 +105,7 @@ export async function checkVirtualRows(out) {
     assert.ok(frames.every(({ids}) => ids.length <= 30 && new Set(ids).size === ids.length))
     assert.ok(ranges.length && ranges.every(([start, end]) => end > start && end - start <= 29))
     console.log({ranges: ranges.length})
-    await writeFile(join(out, 'virtual.json'), JSON.stringify({top, middle, before, after, resized, ranges, samples, stopped, frames}, null, 2))
+    await writeFile(join(out, 'virtual.json'), JSON.stringify({top, middle, refreshed, before, after, resized, ranges, samples, stopped, frames}, null, 2))
   } finally {
     await browser.close()
   }

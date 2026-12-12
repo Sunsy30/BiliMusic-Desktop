@@ -107,19 +107,21 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
   }, [virtual])
   const items = virtual.getVirtualItems()
   const total = virtual.getTotalSize()
-  const position = useRef<{key: string; offset: number; keys: string[]} | undefined>(undefined)
+  const position = useRef<{key: string; offset: number; index: number} | undefined>(undefined)
   const frame = useRef(0)
   useLayoutEffect(() => {
     if (!scroll || !active) return
     const previous = position.current
-    if (previous && previous.keys !== keys) {
+    // A refresh can commit between a user scroll and its scroll event.
+    // Only restore the anchor when the row actually changed position.
+    if (previous && keys[previous.index] !== previous.key) {
       const index = keys.indexOf(previous.key)
       const measurement = virtual.measurementsCache[index]
       if (measurement && Math.abs(scroll.scrollTop - measurement.start - previous.offset) > 1) scroll.scrollTop = measurement.start + previous.offset
     }
     const remember = () => {
       const item = virtual.getVirtualItemForOffset(scroll.scrollTop)
-      position.current = item && scroll.scrollTop >= margin ? {key: String(item.key), offset: scroll.scrollTop - item.start, keys} : undefined
+      position.current = item && scroll.scrollTop >= margin ? {key: String(item.key), offset: scroll.scrollTop - item.start, index: item.index} : undefined
     }
     remember()
     scroll.addEventListener('scroll', remember, {passive: true})
@@ -177,6 +179,9 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
       ref={attach}
       className={props.className}
       {...props.attributes}
+      // The virtualizer already compensates for row height changes. Native
+      // anchoring would also move the viewport when it replaces spacers.
+      style={active ? {...props.attributes?.style, overflowAnchor: 'none'} : props.attributes?.style}
       onFocusCapture={event => setFocused(keys[Number(indexOf(event.target))])}
       onBlurCapture={event => {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined)
