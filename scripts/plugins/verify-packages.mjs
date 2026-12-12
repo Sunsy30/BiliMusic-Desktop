@@ -8,9 +8,9 @@ import {fileURLToPath} from 'node:url'
 import {verifyTemplates} from './verify-templates.mjs'
 import {packIssues} from './check-npm-pack.mjs'
 
-const {values} = parseArgs({options: {help: {type: 'boolean'}, out: {type: 'string'}, offline: {type: 'boolean'}, toolchain: {type: 'string'}, market: {type: 'string'}, native: {type: 'boolean'}}})
+const {values} = parseArgs({options: {help: {type: 'boolean'}, out: {type: 'string'}, offline: {type: 'boolean'}, toolchain: {type: 'string'}, market: {type: 'string'}, native: {type: 'boolean'}, desktop: {type: 'boolean'}}})
 if (values.help) {
-  console.log('npm run test:plugin-integration [-- --out <artifacts dir> --offline --toolchain <packed tools> --market <registry checkout> --native]   Pack SDK, UI and CLI and run an independent author project. No publication.')
+  console.log('npm run test:plugin-integration [-- --out <artifacts dir> --offline --toolchain <packed tools> --market <registry checkout> --native --desktop]   Pack SDK, UI and CLI and run an independent author project. --desktop runs an isolated signed package and local WAV in the desktop WebView. No publication.')
   process.exit(0)
 }
 const root = fileURLToPath(new URL('../../', import.meta.url))
@@ -57,6 +57,10 @@ try {
   const child = execFileSync(process.execPath, ['run.mjs'], {cwd: project, encoding: 'utf8', env: {...process.env, NODE_PATH: ''}})
   const report = {packs, project: JSON.parse(child)}
   if (values.toolchain || values.market || values.native) report.toolchain = await verifyTemplates(values, packs, out)
+  if (values.desktop) {
+    execFileSync(process.execPath, ['scripts/plugins/native-acceptance/runner.mjs', '--queue'], {cwd: root, stdio: 'inherit'})
+    report.desktop = process.platform
+  }
   await writeFile(join(out, 'report.json'), JSON.stringify(report, null, 2) + '\n')
   console.log(JSON.stringify(report))
 } finally {

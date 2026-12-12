@@ -42,6 +42,7 @@ jobs:
       - run: npm run cpd
       - run: npm test
       - run: npm run test:queue-scenarios
+      - run: node scripts/plugins/content-scenarios.mjs
       - run: npm run build
       - run: npm run build:large-screen
       - run: node scripts/verify-frontend-build.mjs dist standard safari13
@@ -115,6 +116,11 @@ jobs:
             bundle: dmg
             artifact: bilimusic-macos
             path: src-tauri/target/release/bundle/dmg/*.dmg
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bundle: deb
+            artifact: bilimusic-linux
+            path: src-tauri/target/release/bundle/deb/*.deb
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             bundle: nsis
@@ -134,6 +140,11 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - name: Install Linux desktop and headless window dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev libssl-dev xvfb dbus-x11 gstreamer1.0-plugins-good pulseaudio
       - name: Build desktop preview installer
         run: npm run tauri build -- --bundles ${{ matrix.bundle }}
       - name: Verify the packaged frontend target
@@ -160,6 +171,9 @@ jobs:
           $subsystem = [BitConverter]::ToUInt16($binary, $peOffset + 92)
           if ($subsystem -ne 2) { throw "Expected Windows GUI subsystem (2), got $subsystem" }
           Write-Output 'Windows GUI subsystem verified: no release console window'
+      - name: Verify Linux package metadata
+        if: runner.os == 'Linux'
+        run: dpkg-deb --info ${{ matrix.path }}
       - run: node scripts/release-notices.mjs ${{ matrix.target }} release-notices-${{ runner.os }}.json
       - uses: actions/upload-artifact@v6
         with:
@@ -168,4 +182,23 @@ jobs:
             ${{ matrix.path }}
             release-notices-${{ runner.os }}.json
             dist/frontend-build.json
+          if-no-files-found: error
+      - name: Build independent packages and run desktop queue in an isolated window
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          npm run build:plugin-tools
+          if [ "$RUNNER_OS" = Linux ]; then
+            pulseaudio --start --exit-idle-time=-1
+            dbus-run-session -- xvfb-run -a npm run test:plugin-integration -- --desktop
+          else
+            npm run test:plugin-integration -- --desktop
+          fi
+      - uses: actions/upload-artifact@v6
+        if: always() && github.event_name == 'workflow_dispatch'
+        with:
+          name: desktop-queue-${{ runner.os }}
+          path: |
+            artifacts/plugin-framework-optimization/m3/native/*/native-report.json
+            artifacts/ui-plugin/packages/report.json
           if-no-files-found: error
