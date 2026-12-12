@@ -16,6 +16,42 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], manifest = Config.NONE)
 class NativeQueueTest {
+    @Test
+    fun consecutiveEntriesWithSameMediaAndNoWebView() {
+        val name = "tests/fixtures/native-occurrences.json"
+        val root = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.first { java.io.File(it, name).exists() }
+        val fixture = JSONObject(java.io.File(root, name).readText())
+        val order = fixture.getJSONArray("order")
+        val media = fixture.getJSONArray("media")
+        val tracks = JSONArray()
+        for (index in 0 until order.length()) {
+            val key = order.getString(index)
+            val row = track(if (index < 2) media.getString(index) else key)
+            tracks.put(row.put("queueEntryId", key).put("queueId", fixture.getString("queueId")).put("bindingVersion", 0))
+        }
+        val q = NativeQueue()
+        q.update(
+            JSONObject()
+                .put(
+                    "tracks",
+                    tracks,
+                ).put("repeatMode", "off")
+                .put("currentQueueEntryId", order.getString(0))
+                .put("entryOrder", order),
+        )
+        assertEquals(order.length(), q.tracks.size)
+        val expected = fixture.getJSONArray("next")
+        for (index in 0 until expected.length()) {
+            val row = q.target(media.getString(index), 1, true)!!
+            assertEquals(expected.getString(index), row.queueKey())
+            q.select(row)
+            val result = JSONObject(row.toString()).put("id", media.getString(index + 1)).put("bindingVersion", 1)
+            q.resolved(JSONObject().put("track", result))
+            assertEquals(expected.getString(index), q.find(media.getString(index + 1))?.queueKey())
+        }
+        assertNull(q.target(media.getString(order.length() - 1), 1, true))
+    }
+
     private fun track(
         id: String,
         bvid: String = "BV$id",

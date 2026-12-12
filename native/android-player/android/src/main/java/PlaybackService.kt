@@ -258,7 +258,7 @@ class PlaybackService : MediaSessionService() {
         val couldSkip = hasOtherTracks()
         queue.update(JSONObject(data))
         if (owner == queue.owner && version == queue.version) return
-        if (resolvingNative && (owner != queue.owner || account != queue.accountSession || queue.find(id) == null)) control("pause")
+        if (resolvingNative && (owner != queue.owner || account != queue.accountSession || !queue.accepts(nativeTrack))) control("pause")
         if (account != queue.accountSession) {
             if (account.isNotEmpty() && focusResume.pending) control("pause")
             mediaButtons.cancel()
@@ -401,7 +401,7 @@ class PlaybackService : MediaSessionService() {
     ) {
         if (expireSleepIfNeeded()) return
         val target = queue.target(id, direction, ended)
-        if (direction < 0 && (target == null || target.optString("id") == id)) {
+        if (direction < 0 && (target == null || target.queueKey() == queue.currentKey(id))) {
             samplePlaybackPosition()
             if (lastPosition > 0) control("seek", 0.0)
             return
@@ -413,7 +413,10 @@ class PlaybackService : MediaSessionService() {
         resolveTrack(target, restart = queue.restart(ended))
     }
 
-    private fun hasOtherTracks() = id.isNotEmpty() && queue.tracks.any { it.optString("id") != id }
+    private fun hasOtherTracks(): Boolean {
+        val current = queue.currentKey(id)
+        return current.isNotEmpty() && queue.tracks.any { it.queueKey() != current }
+    }
 
     internal fun handleMediaButton(key: KeyEvent): Boolean {
         val handled = mediaButtons.handle(key)
@@ -495,6 +498,7 @@ class PlaybackService : MediaSessionService() {
         player = null
         prepared = false
         seeking = false
+        queue.select(track)
         nativeTrack = track
         // Auto-advanced tracks come from the queue, so carry their favourite flag; otherwise the widget heart keeps the previous state.
         liked = track.optBoolean("liked")
@@ -2248,7 +2252,7 @@ class PlaybackService : MediaSessionService() {
             id.takeIf(String::isNotEmpty)?.let {
                 val queued = nativeTrack?.takeIf { track -> track.optString("id") == id }
                 SystemTrack(
-                    id,
+                    queue.currentKey(id),
                     title,
                     artist,
                     album.ifBlank { queued?.mediaText("album").orEmpty() },

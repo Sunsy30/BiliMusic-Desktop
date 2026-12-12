@@ -40,6 +40,7 @@ jobs:
       - run: npm run audit:deps
       - run: npm run cpd
       - run: npm test
+      - run: npm run test:queue-scenarios
       - run: npm run build
       - run: npm run build:large-screen
       - run: node scripts/verify-frontend-build.mjs dist standard safari13

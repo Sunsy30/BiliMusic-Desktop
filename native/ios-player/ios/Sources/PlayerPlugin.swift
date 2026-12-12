@@ -47,6 +47,7 @@ struct PlayNextEntry: Decodable {
 }
 
 struct QueueArgs: Decodable {
+    let currentQueueEntryId: String?
     let offlineOnly: Bool?
     let accountSession: String?
     let version: Int64?
@@ -248,6 +249,14 @@ class PlayerPlugin: Plugin {
     private var sourceReply: ((String?) -> Void)?
     private var state = PlayerSnapshot()
     private var tracks: [QueueTrack] = []
+    private var queueCursor: String?
+
+    private func queueKey(_ media: String?) -> String {
+        if let queueCursor, tracks.contains(where: { $0.queueEntryId == queueCursor && $0.id == media }) {
+            return queueCursor
+        }
+        return media ?? ""
+    }
     private var entryOrigins: [String: [String]] = [:]
     private var offlineOnly = false
     private var entryOrder: [String] = []
@@ -343,7 +352,7 @@ class PlayerPlugin: Plugin {
             .append(center
                 .addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] note in
                     guard let self = self, let item = note.object as? AVPlayerItem,
-                          item === self.player.currentItem else { return }
+                          item === self.player.currentItem, self.desiredPlaying, !self.didFinishTrack else { return }
                     self.advance(1, ended: true)
                 })
         notifications
@@ -654,10 +663,11 @@ class PlayerPlugin: Plugin {
             hasMediaAdvanced = false
             lastMediaPosition = -1
             state.revision = generation
-            observeQueueTrack(args.id)
+            let key = queueKey(args.id)
+            observeQueueTrack(key)
             let suppliedTrack = args.track?.id == args.id ? args.track : nil
             let preparedTrack = state.track?.id == args.id ? state.track : nil
-            state.track = tracks.first { $0.id == args.id } ?? suppliedTrack ?? preparedTrack
+            state.track = tracks.first { $0.queueKey == key } ?? suppliedTrack ?? preparedTrack
             prepareArtwork(for: state.track)
             state.duration = state.track?.durationSeconds ?? 0
             userVolume = Float(min(1, max(0, args.volume ?? 1)))
@@ -725,8 +735,11 @@ class PlayerPlugin: Plugin {
                     return parts
                 }
                 return [track]
-            }.filter { seen.insert($0.id).inserted }
-            if nativeResolutionPending, replacedOwner || !tracks.contains(where: { $0.id == state.id }) {
+            }.filter { seen.insert($0.queueKey).inserted }
+            queueCursor = args.currentQueueEntryId
+            if nativeResolutionPending, replacedOwner || !tracks.contains(where: {
+                $0.queueKey == state.track?.queueKey && $0.bindingVersion == state.track?.bindingVersion
+            }) {
                 pause()
             }
             repeatMode = args.repeatMode
@@ -742,7 +755,7 @@ class PlayerPlugin: Plugin {
                 }
             }
             collectionPlayback = args.collectionPlayback ?? false
-            if let track = tracks.first(where: { $0.id == state.id }) {
+            if let track = tracks.first(where: { $0.queueKey == queueKey(state.id) }) {
                 state.track = track
                 prepareArtwork(for: track)
             }
@@ -1506,7 +1519,7 @@ class PlayerPlugin: Plugin {
             return
         }
         guard player.currentItem != nil else {
-            if let track = state.track ?? tracks.first(where: { $0.id == state.id }) {
+            if let track = state.track ?? tracks.first(where: { $0.queueKey == queueKey(state.id) }) {
                 resolve(track, position: checkpoint)
             }
             return
@@ -1550,7 +1563,7 @@ class PlayerPlugin: Plugin {
     @discardableResult
     private func recoverCurrentPlayback(at checkpoint: Double? = nil) -> Bool {
         guard !recoveryAttempted,
-              let track = state.track ?? tracks.first(where: { $0.id == state.id }) else { return false }
+              let track = state.track ?? tracks.first(where: { $0.queueKey == queueKey(state.id) }) else { return false }
         let current = !mediaSourceInvalidated && player.currentItem?.status == .readyToPlay
             ? player.currentTime().seconds : .nan
         let position = checkpoint ?? playbackRecovery.position(
@@ -2006,7 +2019,8 @@ class PlayerPlugin: Plugin {
             MPNowPlayingInfoPropertyPlaybackRate: state.status == "playing" ? Double(playbackRate) : 0.0,
             MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0
         ]
-        if let index = tracks.firstIndex(where: { $0.id == id }) {
+        let key = queueKey(id)
+        if let index = tracks.firstIndex(where: { $0.queueKey == key }) {
             info[MPNowPlayingInfoPropertyPlaybackQueueIndex] = index
             info[MPNowPlayingInfoPropertyPlaybackQueueCount] = tracks.count
         }
@@ -2065,7 +2079,7 @@ class PlayerPlugin: Plugin {
     }
 
     private func shuffleItems() -> [ShuffleItem] {
-        tracks.map { ShuffleItem(id: $0.id, artist: $0.artist ?? "", bvid: $0.source.bvid) }
+        tracks.map { ShuffleItem(id: $0.queueKey, artist: $0.artist ?? "", bvid: $0.source.bvid) }
     }
 
     private func observeQueueTrack(_ id: String) {
@@ -2086,12 +2100,13 @@ class PlayerPlugin: Plugin {
         guard direction < 0 || !tracks.isEmpty else { pause()
             return
         }
-        let index = tracks.firstIndex { $0.id == state.id } ?? -1
+        let current = queueKey(state.id)
+        let index = tracks.firstIndex { $0.queueKey == current } ?? -1
         if ended {
             didFinishTrack = true
             savePosition(force: true, completed: true)
         }
-        if ended, repeatMode == "one", let track = tracks.first(where: { $0.id == state.id }) {
+        if ended, repeatMode == "one", let track = tracks.first(where: { $0.queueKey == current }) {
             resolve(track, restart: true)
             return
         }
@@ -2102,18 +2117,18 @@ class PlayerPlugin: Plugin {
         let target: String?
         if shuffled {
             if direction > 0, let requested = playNext.lazy.compactMap({ entry in
-                self.tracks.first { $0.id == entry.id && $0.id != self.state.id }
+                self.tracks.first { $0.queueKey == entry.id && $0.queueKey != current }
             }).first {
-                observeQueueTrack(state.id ?? "")
+                observeQueueTrack(current)
                 resolve(requested)
                 return
             }
-            target = shuffleDeck.target(shuffleItems(), state.id ?? "", direction)
+            target = shuffleDeck.target(shuffleItems(), current, direction)
         } else {
-            target = orderedQueueTarget(entryOrder, tracks.map(\.id), state.id ?? "", direction, !ended || repeatMode == "all")
+            target = orderedQueueTarget(entryOrder, tracks.map(\.queueKey), current, direction, !ended || repeatMode == "all")
         }
-        let track = target.flatMap { id in tracks.first { $0.id == id } }
-        if direction < 0 && (track == nil || target == state.id) {
+        let track = target.flatMap { id in tracks.first { $0.queueKey == id } }
+        if direction < 0 && (track == nil || target == current) {
             if state.position > 0 { seek(0) }
         } else if let track {
             resolve(track)
@@ -2163,7 +2178,8 @@ class PlayerPlugin: Plugin {
         itemStatus = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
-        observeQueueTrack(track.id)
+        queueCursor = track.queueEntryId
+        observeQueueTrack(track.queueKey)
         state.id = track.id
         state.track = track
         // Recovery keeps the previous clock visible until the replacement item is positioned.
@@ -2190,7 +2206,7 @@ class PlayerPlugin: Plugin {
                   diagnosticId: state.diagnosticId,
                   initialErrorCode: diagnosticInitialError,
                   offlineOnly: offlineOnly,
-                  visibilityScopes: entryOrigins[track.id] ?? [],
+                  visibilityScopes: entryOrigins[track.queueKey] ?? [],
                   accountSession: account,
                   profile: profile,
                   track: track,
@@ -2230,8 +2246,8 @@ class PlayerPlugin: Plugin {
         guard nativeResolutionPending, desiredPlaying else { return }
         nativeResolutionPending = false
         if result.skip == true, let id = result.entryId {
-            let index = tracks.firstIndex(where: { $0.id == id }) ?? 0
-            tracks.removeAll(where: { $0.id == id })
+            let index = tracks.firstIndex(where: { $0.queueKey == id }) ?? 0
+            tracks.removeAll(where: { $0.queueKey == id })
             expandedEntries[id] = nil
             if tracks.isEmpty || index >= tracks.count && repeatMode != "all" {
                 pause()
@@ -2261,6 +2277,10 @@ class PlayerPlugin: Plugin {
         let explicitPosition = result.track?.id == nil || result.track?.id == state.id ? resolutionSeekPosition : nil
         resolutionSeekPosition = nil
         if let track = result.track {
+            if let key = track.queueEntryId, let index = tracks.firstIndex(where: { $0.queueKey == key }) {
+                tracks[index] = track
+                queueCursor = key
+            }
             if state.id != track.id { state.position = 0 }
             state.id = track.id
             state.track = track

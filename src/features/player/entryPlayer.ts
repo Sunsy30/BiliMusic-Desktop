@@ -1,3 +1,4 @@
+import type {NativeAudioState} from './contracts'
 import type {ContentEntry} from '../../../packages/plugin-sdk/sdk.mjs'
 import {editEntries, queueToken, replaceOccurrence, trackOccurrence, type EntryQueue, type Occurrence, type QueueOrigin} from '../../domain/playbackQueue'
 import type {Track} from '../../domain/track'
@@ -107,6 +108,34 @@ export class EntryPlayer {
   change(edit: Edit) {
     const q = this.queue
     if (q) this.edit(q, queueToken(q), edit)
+  }
+  restoreNative(saved: EntryQueue) {
+    const q = this.queue
+    if (!q || q.queueId !== saved.queueId || this.resolving) return
+    const rows = new Map(saved.entries.map(row => [row.queueEntryId, row]))
+    const entries = q.entries.map(row => {
+      if (row.track || row.hidden || row.manual) return row
+      const prior = rows.get(row.queueEntryId)
+      if (!prior?.track || prior.sourceId !== row.sourceId || prior.sourceEntryId !== row.sourceEntryId || prior.bindingVersion <= row.bindingVersion) return row
+      this.matches.cancel(row.queueEntryId)
+      return {...row, track: prior.track, bindingVersion: prior.bindingVersion, status: 'ready' as const}
+    })
+    if (entries.some((row, i) => row !== q.entries[i])) this.commit({...q, entries, revision: q.revision + 1})
+  }
+  adoptNative(snapshot: NonNullable<NativeAudioState['track']>) {
+    const {queueId, queueEntryId, queueRevision, bindingVersion, bindingStatus, ...track} = snapshot
+    const q = this.queue
+    if (!q || this.resolving || q.queueId !== queueId || !queueEntryId || bindingStatus !== 'ready' || queueRevision === undefined || queueRevision > q.revision) return
+    const row = q.entries.find(item => item.queueEntryId === queueEntryId)
+    if (!row || row.hidden || !track.id || (this.ports.allowed && !this.ports.allowed(track))) return
+    if (row.track && (row.track.id !== track.id || row.bindingVersion !== bindingVersion)) return
+    if (!row.track && row.bindingVersion + 1 !== bindingVersion) return
+    if (row.track && q.current === queueEntryId) return row.track
+    this.stop()
+    this.order.reset()
+    const next = row.track ? q : replaceOccurrence(q, queueEntryId, row.bindingVersion, {status: 'ready', track})
+    this.commit({...next, current: queueEntryId, requested: q.requested?.filter(id => id !== queueEntryId)})
+    return row.track ?? track
   }
   rebind(qid: string, id: string, track: Track, manual = true) {
     const q = this.queue

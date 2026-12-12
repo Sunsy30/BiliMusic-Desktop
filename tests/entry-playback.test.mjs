@@ -180,3 +180,24 @@ test('late resolver cannot overwrite a replacement or start playback after pause
     assert.notEqual(item?.status, 'resolving')
   }
 })
+
+test('foreground reconciliation restores skipped reports, keeps manual bindings and never starts audio again', async () => {
+  const {engine, play, played} = setup()
+  await play()
+  await setImmediate()
+  const q = engine.queue
+  const row = q.entries[48]
+  const snapshot = {...track, queueEntryId: row.queueEntryId, queueId: q.queueId, queueRevision: q.revision, bindingVersion: row.bindingVersion + 1, bindingStatus: 'ready'}
+  assert.equal(engine.adoptNative({...snapshot, queueId: 'retired'}), undefined)
+  assert.equal(engine.adoptNative({...snapshot, bindingVersion: 0}), undefined)
+  assert.equal(engine.adoptNative(snapshot).id, track.id)
+  assert.equal(engine.queue.current, row.queueEntryId)
+  const manual = q.entries[40].queueEntryId
+  engine.rebind(q.queueId, manual, {...track, id: 'manual'})
+  engine.restoreNative({...q, entries: q.entries.slice(37, 49).map(item => ({...item, track, status: 'ready', bindingVersion: item.bindingVersion + 1}))})
+  assert.equal(engine.queue.entries[40].track.id, 'manual')
+  assert.equal(engine.queue.entries[41].track.id, track.id)
+  assert.equal(engine.queue.current, row.queueEntryId)
+  assert.equal(engine.queue.entries[48].track.queueEntryId, undefined)
+  assert.equal(played.length, 1)
+})

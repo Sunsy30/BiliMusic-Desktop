@@ -481,3 +481,21 @@ test('Android accepts expanded background collection parts and avoids a second r
   assert.equal(nativeTest.plays.length, 0)
   assert.equal(s.getState().status, 'error')
 })
+
+test('autonomous native playback advances repeated entries and ignores an old binding without replaying', async () => {
+  const store = setup()
+  await store.getState().play(track)
+  const entries = ['one', 'two', 'three'].map(queueEntryId => ({sourceEntryId: queueEntryId, queueEntryId, status: 'ready', bindingVersion: 1, track}))
+  const occurrences = {queueId: 'native', revision: 4, managed: true, entries, sources: {}, current: 'one'}
+  store.setState({occurrences, queueId: 'native', queue: [track, track, track]})
+  const frame = {engineInstanceId: 'service', sessionId: 'second', sequence: 1, sourceRevision: 1, autonomousQueue: true, id: track.id, status: 'playing', position: 8, track: {...track, queueId: 'native', queueEntryId: 'two', queueRevision: 4, bindingVersion: 1, bindingStatus: 'ready'}}
+  nativeTest.event(frame)
+  assert.equal(store.getState().occurrences.current, 'two')
+  assert.equal(store.getState().progressSeconds, 8)
+  nativeTest.event({...frame, position: 50, track: {...frame.track, queueEntryId: 'three', bindingVersion: 0}})
+  assert.equal(store.getState().progressSeconds, 8)
+  assert.equal(store.getState().occurrences.current, 'two')
+  await store.getState().next()
+  assert.equal(nativeTest.controls.at(-1)[0], 'next')
+  assert.equal(nativeTest.plays.length, 1)
+})

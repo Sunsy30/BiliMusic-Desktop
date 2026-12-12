@@ -76,13 +76,44 @@ pub fn read(c: &Connection, backup: bool) -> rusqlite::Result<Value> {
     Ok(json!({"session":session,"stamp":stamp,"document":document,"checkpoint":parse(checkpoint)?}))
 }
 
+// A stale queue document can miss intermediate native transitions. Keep
+// only bindings for the same source occurrence that it still marks unbound.
+fn preserve_resolved(c: &Connection, id: &str, rows: &mut Value) -> rusqlite::Result<()> {
+    let mut query=c.prepare("SELECT e.entry_id,e.row_json FROM local_queue_entries e JOIN local_queue_head h ON h.singleton=1 WHERE h.queue_id=?1 AND e.binding_status='ready'")?;
+    let mut saved = query
+        .query_map([id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
+    for row in rows.as_array_mut().ok_or_else(invalid)? {
+        if row["status"] == "ready" {
+            continue;
+        }
+        let Some(raw) = saved.remove(key(row, "queueEntryId")?) else {
+            continue;
+        };
+        let existing = parse(raw)?;
+        if existing["sourceEntryId"] == row["sourceEntryId"]
+            && existing["sourceId"] == row["sourceId"]
+            && existing["bindingVersion"].as_i64() > row["bindingVersion"].as_i64()
+        {
+            for field in ["status", "track", "bindingVersion", "manual"] {
+                if let Some(value) = existing.get(field) {
+                    row[field] = value.clone();
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn replace(
     c: &Connection,
     mut doc: Value,
     checkpoint: String,
     stamp: &str,
 ) -> rusqlite::Result<()> {
-    let rows = doc
+    let mut rows = doc
         .get_mut("entries")
         .map(Value::take)
         .ok_or_else(invalid)?;
@@ -95,6 +126,9 @@ fn replace(
         .as_i64()
         .filter(|n| *n > 0)
         .ok_or_else(invalid)?;
+    if doc["managed"] == true {
+        preserve_resolved(c, id, &mut rows)?;
+    }
     c.execute_batch("DELETE FROM local_queue_entries; DELETE FROM local_queue_sources;")?;
     let mut insert =
         c.prepare("INSERT INTO local_queue_sources(source_id,snapshot) VALUES(?1,?2)")?;

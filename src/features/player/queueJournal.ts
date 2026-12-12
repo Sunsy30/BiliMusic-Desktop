@@ -157,6 +157,14 @@ export class QueueJournal {
         console.warn('BiliMusic: 保存播放队列失败', error)
       })
   }
+  async backgroundBindings(queueId: string) {
+    const {generation, session} = this
+    if (!session) return
+    await this.settled()
+    const result = await this.transport<Result>('playback_queue_read', {})
+    if (generation !== this.generation || this.epoch !== accountEpoch() || result.session !== session || result.document?.queueId !== queueId) return
+    return result.document
+  }
   async resolve(queue: EntryQueue, row: Occurrence, signal: AbortSignal, prefetch: boolean) {
     const {generation, session} = this
     await this.settled()

@@ -1,3 +1,4 @@
+import {servePlayback} from './playback.mjs'
 import assert from 'node:assert/strict'
 import {execFile, spawn} from 'node:child_process'
 import {createHash, randomBytes} from 'node:crypto'
@@ -12,6 +13,7 @@ import {generateKeys, id, prepareRegistry, prepareSource, releaseVersion, reposi
 
 const exec = promisify(execFile)
 const windows = process.platform === 'win32'
+const queueProbe = process.argv.includes('--queue')
 const development = process.argv.includes('--development-settings')
 const platform = {darwin: 'darwin', linux: 'linux', win32: 'windows'}[process.platform]
 if (!platform) throw Error('Run on macOS, Linux, or Windows with the default desktop WebView')
@@ -23,7 +25,8 @@ console.log('Native acceptance evidence: ' + run)
 const keyDirectory = join(run, 'keys')
 await mkdir(keyDirectory, {mode: 0o700})
 const keys = await generateKeys(keyDirectory)
-const [source, {registry, packageSha256}] = await Promise.all([prepareSource(run, {probe: development ? 'settings-probe.mjs' : 'probe.mjs'}), prepareRegistry(run)])
+const standardProbe = development ? 'settings-probe.mjs' : 'probe.mjs'
+const [source, {registry, packageSha256}] = await Promise.all([prepareSource(run, {probe: queueProbe ? 'queue-probe.mjs' : standardProbe}), prepareRegistry(run)])
 let identifier = 'app.resonance.plugin-native-qa-' + randomBytes(8).toString('hex')
 const target = resolve(repository, process.env.CARGO_TARGET_DIR || 'src-tauri/target')
 const binary = join(target, 'debug', windows ? 'bilimusic-desktop.exe' : 'bilimusic-desktop')
@@ -137,7 +140,7 @@ async function phase(name) {
       return {buildNumber}
     }
     case 'short': {
-      const expiresAt = seconds() + 16
+      const expiresAt = seconds() + (queueProbe ? 180 : 16)
       deadline = expiresAt * 1000
       shortCatalog = await catalog(1, 1, expiresAt)
       active = {primary: shortCatalog, mirror: shortCatalog}
@@ -186,6 +189,7 @@ const server = createServer(async (request, response) => {
   const url = new URL(request.url, origin)
   const json = data => response.writeHead(200, {'content-type': 'application/json'}).end(JSON.stringify(data))
   try {
+    if (queueProbe && url.pathname === '/__qa/sample.wav') return servePlayback(request, response)
     if (url.pathname === '/__qa/phase' && request.method === 'POST') return json(await phase(url.searchParams.get('kind')))
     if (url.pathname === '/__qa/workers') return json(await readWorkers())
     if (url.pathname === '/__qa/forbidden') {
@@ -282,7 +286,11 @@ try {
   )
   assert.ok(!result.error, result.error)
   assert.equal(boundaryHits, 0)
-  if (development) {
+  if (queueProbe) {
+    assert.equal(result.events.length, 12)
+    assert.equal(result.resolved.length, 11)
+    assert.equal(result.pageClosed, true)
+  } else if (development) {
     assert.equal(result.reloadMs.length, 20)
     assert.ok(result.p95Ms <= 3000, 'P95 exceeds 3000 ms')
     assert.equal(result.settingsRollback, true)

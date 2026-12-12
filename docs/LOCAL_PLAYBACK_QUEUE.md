@@ -19,3 +19,9 @@
 3. 保持暂停并关闭应用。用旧包打开同一份本机资料，核对队列顺序、当前曲目和进度。未绑定项仅留在 SQLite。重新安装新版时仍优先读取 SQLite 队列。
 
 运行 `node --test tests/queue-journal.test.mjs` 和 `cargo test --manifest-path src-tauri/Cargo.toml --lib playback_queue` 可复验重复项、断点、原始快照、同大小队列替换、部分写入回滚和过期会话。
+
+## 系统播放队列
+
+移动端用 `queueEntryId` 定位每次入队，用真实曲目 ID 读取缓存、下载与播放历史。系统队列携带队列实例、修订、当前条目和绑定版本。未匹配项只传占位资料，Rust 在当前账号的本地队列找到对应项并调用同一套插件解析器。播放计划成功后，绑定与断点在同一个事务中落库。回到前台合并缺失的绑定，保留手动选源并沿用原生播放会话。旧队列没有条目标识时仍按曲目 ID 处理。
+
+`npm run test:queue-scenarios` 运行跨端队列和播放回归。加 `-- --desktop` 后还会构建带独立应用标识的桌面窗口，用一个 HTML Audio 元素播放本机回环 WAV，逐项通过真实 IPC 写入并读回断点。报告位于 `artifacts/plugin-framework-optimization/m3/native/`。共享样例 `tests/fixtures/native-occurrences.json` 包含连续两个相同媒体 ID 和十个后续位置。Android 在生成项目中运行 `./gradlew :tauri-plugin-android-player:test`，Swift 顺序测试由 macOS 执行。Rust 存储检查使用 `npm run test:rust -- native_playback::`。

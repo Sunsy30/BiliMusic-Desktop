@@ -105,10 +105,10 @@ export class PlayerPlugin {
     pending(result);
   }
   private async advance(direction: number, ended: boolean = false, override?: QueueTrack, remote: boolean = false): Promise<void> {
-    if (this.sleepExpired || this.destroyed) return;
+    if (this.sleepExpired || this.destroyed || (ended && !this.desiredPlaying)) return;
     const track = override ?? this.queue.target(this.id, direction, ended);
-    if (remote && (!track || track.id === this.id)) return;
-    if (direction < 0 && (!track || track.id === this.id)) {
+    if (remote && (!track || this.queue.key(track) === this.queue.currentKey(this.id))) return;
+    if (direction < 0 && (!track || this.queue.key(track) === this.queue.currentKey(this.id))) {
       const position = this.pendingSeek >= 0 ? this.pendingSeek : this.player?.currentTime ?? 0;
       if (position > 0) await this.control({action:'seek',value:0});
       return;
@@ -124,6 +124,7 @@ export class PlayerPlugin {
     this.lyricId = '';
     const previous=this.player; this.player=null; this.pendingSeek=-1;
     const request = this.nativeRequest;
+    this.queue.select(track);
     this.setTrackMetadata(track.id, track.title, track.artist, track.album, track.durationSeconds);
     this.status = 'buffering'; this.error = ''; this.desiredPlaying = true;
     this.mediaRevision += 1; this.emit(); void this.setMetadata(this.mediaRevision);
@@ -143,7 +144,7 @@ export class PlayerPlugin {
         payload.subtitleRevision = this.subtitleRevision;
         native.bilimusicOhosResolve(request, JSON.stringify(payload));
       });
-      if (request !== this.nativeRequest || accountSession !== this.queue.accountSession || !this.queue.find(track.id) || !this.desiredPlaying || this.destroyed) return;
+      if (request !== this.nativeRequest || accountSession !== this.queue.accountSession || this.queue.find(this.queue.key(track))?.bindingVersion !== track.bindingVersion || !this.queue.find(this.queue.key(track)) || !this.desiredPlaying || this.destroyed) return;
       if (result.skip && result.entryId) {
         const next=this.queue.skip(result.entryId);
         if(next) {await this.advance(1,false,next);} else {await this.control({action:'pause'});}
