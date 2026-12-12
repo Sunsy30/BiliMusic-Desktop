@@ -1,3 +1,5 @@
+import {requireRandomUuid} from '../../shared/randomUuid'
+import type {EntryQueue} from '../../domain/playbackQueue'
 import type {CreatorVideoOrder} from '../../domain/bilibili'
 import {nextRequestedId, type PlayNextEntry} from '../../domain/playNext'
 import {audioDiagnosticEngine, startDiagnosticTrace, type DiagnosticDetails} from '../../services/diagnostics'
@@ -57,6 +59,8 @@ export type QueueSource = {
   collectionRef?: string
 }
 type PlayerState = {
+  queueId: string
+  occurrences?: EntryQueue
   queueBase?: Track[]
   queueOrigins?: Record<string, VisibilityOrigin[]>
   shuffleState?: ShuffleState
@@ -429,6 +433,7 @@ async function ensurePlaying(explicit = true) {
 export function resetPlayerForAccount() {
   if (accountReset) return accountReset
   accountResetting = true
+  flushPlayerSnapshot()
   flushPosition()
   controlScope.invalidate()
   advanceAccountEpoch()
@@ -450,11 +455,29 @@ export function resetPlayerForAccount() {
     audio.removeAttribute('src')
     audio.load()
   }
-  usePlayerStore.setState({shuffleState: undefined, playNextEntries: undefined, sleep: noSleep, current: null, queue: [], queueBase: [], queueOrigins: {}, queueSource: undefined, queueFeedback: undefined, queueOpen: false, queueReversed: false, status: 'paused', progressSeconds: 0, durationSeconds: 0, error: null})
+  usePlayerStore.setState({
+    queueId: requireRandomUuid(),
+    occurrences: undefined,
+    shuffleState: undefined,
+    playNextEntries: undefined,
+    sleep: noSleep,
+    current: null,
+    queue: [],
+    queueBase: [],
+    queueOrigins: {},
+    queueSource: undefined,
+    queueFeedback: undefined,
+    queueOpen: false,
+    queueReversed: false,
+    status: 'paused',
+    progressSeconds: 0,
+    durationSeconds: 0,
+    error: null
+  })
   flushPlayerSnapshot()
   accountReset = (async () => {
     // Stop native playback immediately, even if saving the old position fails.
-    await Promise.all([positionWrite.catch(() => undefined), isMobile ? controlMobileAudio('stop').catch(() => undefined) : Promise.resolve()])
+    await Promise.all([queueJournal?.settled(), positionWrite.catch(() => undefined), isMobile ? controlMobileAudio('stop').catch(() => undefined) : Promise.resolve()])
   })().finally(() => {
     accountResetting = false
     accountReset = undefined
@@ -468,9 +491,9 @@ export function playbackClock() {
   return audio && loadedTrackId !== null && loadedTrackId === usePlayerStore.getState().current?.id ? audio.currentTime : usePlayerStore.getState().progressSeconds
 }
 
-type PlayerSnapshotDraft = Pick<PlayerState, 'queueBase' | 'queueOrigins' | 'shuffleState' | 'current' | 'queue' | 'queueSource' | 'queueReversed' | 'progressSeconds' | 'durationSeconds' | 'volume' | 'rate' | 'shuffled' | 'repeatMode' | 'resumeThresholdSeconds'> & {offlineQueue?: boolean}
+type PlayerSnapshotDraft = Pick<PlayerState, 'queueId' | 'occurrences' | 'queueBase' | 'queueOrigins' | 'shuffleState' | 'current' | 'queue' | 'queueSource' | 'queueReversed' | 'progressSeconds' | 'durationSeconds' | 'volume' | 'rate' | 'shuffled' | 'repeatMode' | 'resumeThresholdSeconds'> & {offlineQueue?: boolean}
 
-const {storage: playerStorage, flush: flushPlayerSnapshot} = createPlayerSnapshotStorage<PlayerSnapshotDraft>()
+const {storage: playerStorage, flush: flushPlayerSnapshot, journal: queueJournal, ready: queueReady} = createPlayerSnapshotStorage<PlayerSnapshotDraft>()
 window.addEventListener('pagehide', () => {
   flushPosition()
   flushPlayerSnapshot()
@@ -562,6 +585,7 @@ function playerAudio() {
 export const usePlayerStore = create<PlayerState>()(
   persist(
     (set, get) => ({
+      queueId: requireRandomUuid(),
       sleep: noSleep,
       current: inDesktopShell ? null : demoTracks[1],
       queue: inDesktopShell ? [] : demoTracks,
@@ -825,6 +849,8 @@ export const usePlayerStore = create<PlayerState>()(
         const changed = oldSource?.collectionRef !== queueSource?.collectionRef || oldSource?.kind !== queueSource?.kind || oldSource?.title !== queueSource?.title || oldQueue.length !== queue.length || oldQueue.some((track, index) => track.id !== queue[index].id)
         set({
           playNextEntries: undefined,
+          queueId: requireRandomUuid(),
+          occurrences: undefined,
           queue: current ? queue.map(item => (item.id === current.id ? {...item, ...current, resolveParts: item.resolveParts} : item)) : queue,
           queueReversed: false,
           queueSource: queueSource && {...queueSource},
@@ -906,7 +932,7 @@ export const usePlayerStore = create<PlayerState>()(
       clearQueue: () => {
         ++queueIntent
         switchCollectionContext()
-        set({queue: [], queueBase: [], queueOrigins: {}, playNextEntries: undefined, queueReversed: false, queueSource: undefined})
+        set({queueId: requireRandomUuid(), occurrences: undefined, queue: [], queueBase: [], queueOrigins: {}, playNextEntries: undefined, queueReversed: false, queueSource: undefined})
       },
       reverseQueue: () => {
         ++queueIntent
@@ -1142,7 +1168,9 @@ export const usePlayerStore = create<PlayerState>()(
           ...(retiredCurrent ? {progressSeconds: 0, durationSeconds: 0} : {})
         }
       },
-      partialize: ({queueBase, queueOrigins, shuffleState, current, queue, queueSource, queueReversed, progressSeconds, durationSeconds, volume, rate, shuffled, repeatMode, resumeThresholdSeconds}) => ({
+      partialize: ({queueId, occurrences, queueBase, queueOrigins, shuffleState, current, queue, queueSource, queueReversed, progressSeconds, durationSeconds, volume, rate, shuffled, repeatMode, resumeThresholdSeconds}) => ({
+        queueId,
+        occurrences,
         queueBase,
         queueOrigins,
         shuffleState: isMobile ? undefined : shuffleState,
@@ -1162,6 +1190,11 @@ export const usePlayerStore = create<PlayerState>()(
     }
   )
 )
+
+if (queueJournal)
+  window.addEventListener('bilimusic-account-changed', () => {
+    void usePlayerStore.persist.rehydrate()
+  })
 
 const desktopSleep = createDesktopSleepTimer(
   () => usePlayerStore.getState().sleep,
@@ -1411,7 +1444,8 @@ function ensureNativeReady(rebind = false) {
   if (!isMobile) return Promise.resolve()
   if (nativeReady && !rebind) return nativeReady
   const epoch = accountEpoch()
-  const readiness = (rebind ? restartIOSAudioObservation() : observeMobileAudio(onNativeState))
+  const observe = () => (rebind ? restartIOSAudioObservation() : observeMobileAudio(onNativeState))
+  const readiness = (queueJournal ? queueReady().then(observe) : observe())
     .then(async () => {
       const snapshot = await snapshotMobileAudio()
       if (nativeReady === readiness && accountEpoch() === epoch) onNativeState(snapshot)
@@ -1647,7 +1681,7 @@ export async function startPlaybackOnLaunch() {
   const epoch = accountEpoch(),
     request = playRequest,
     intent = queueIntent
-  await Promise.all([ensureVisibility(), ensureNativeReady(), waitForOfflineLibrary()])
+  await Promise.all([queueReady(), ensureVisibility(), ensureNativeReady(), waitForOfflineLibrary()])
   if (epoch !== accountEpoch() || request !== playRequest || intent !== queueIntent || accountResetting) return
   const state = usePlayerStore.getState()
   if (!state.current || state.status !== 'paused' || state.sleep.expired || state.sleep.deadline) return

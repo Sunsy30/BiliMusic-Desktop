@@ -47,3 +47,5 @@ pub mod batch_matching;
 pub mod diagnostics;
 pub mod linked_batch_matching;
 pub mod song_recognition;
+
+pub mod playback_queue;

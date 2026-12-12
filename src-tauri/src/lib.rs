@@ -508,6 +508,8 @@ pub fn run() {
             interface::commands::lyrics_search,
             interface::commands::metadata_catalog_search,
             interface::account::account_session,
+            interface::playback_queue::playback_queue_read,
+            interface::playback_queue::playback_queue_commit,
             interface::commands::lyrics_get,
             interface::commands::lyrics_complete_selected,
             interface::commands::lyrics_restore_selected,
