@@ -2,6 +2,7 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {build} from 'esbuild'
+import {entries, scenarios} from './fixtures/ui-plugin/content.mjs'
 
 const output = await build({
   stdin: {
@@ -401,6 +402,22 @@ test('one playback mode control cycles mutually exclusive modes and persists the
   assert.equal(restored.store.getState().shuffled, true)
   assert.equal(restored.store.getState().repeatMode, 'all')
   restored.listeners.pagehide()
+})
+
+test('legacy playback projects repeated resolved tracks onto one position but retains other parts of the video', async () => {
+  const {store, listeners} = setup()
+  const rows = entries(100)
+  const tracks = rows.map(row => ({...track(row.trackId), source: row.source}))
+  await store.getState().playFromList(tracks, tracks[scenarios.startIndex].id)
+  const {queue, current} = store.getState()
+  assert.equal(current.id, tracks[36].id)
+  assert.equal(tracks[36].id, tracks[50].id)
+  assert.equal(queue.length, 99)
+  assert.deepEqual(
+    queue.map(item => item.id),
+    tracks.filter((_, index) => index !== 50).map(item => item.id)
+  )
+  listeners.pagehide()
 })
 
 test('clicking a list song replaces the queue and starts at its original index', async () => {
