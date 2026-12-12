@@ -1,7 +1,9 @@
 import {invoke} from '@tauri-apps/api/core'
 import {create} from 'zustand'
 
+type Decoration = {plugin: string; icon: import('../../../packages/plugin-sdk/sdk.mjs').IconReference}
 export type EmbeddedExtensionView = {
+  decoration?: Decoration
   view: string
   instance: string
   title: string
@@ -21,12 +23,12 @@ let revealedView: string | undefined
 
 const pendingHandle = (revision: number) => `pending:${revision}`
 
-export function beginEmbeddedView(pending?: {instance: string; title: string}) {
+export function beginEmbeddedView(pending?: {instance: string; title: string; decoration?: Decoration}) {
   const revision = ++navigation
   const current = useEmbeddedExtensionView.getState().current
   const focusOrigin = current?.focusOrigin ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
   if (pending && (!current || current.pending)) {
-    useEmbeddedExtensionView.setState({current: {view: pendingHandle(revision), instance: pending.instance, title: pending.title, focusOrigin, pending: true}})
+    useEmbeddedExtensionView.setState({current: {view: pendingHandle(revision), instance: pending.instance, title: pending.title, decoration: pending.decoration, focusOrigin, pending: true}})
   }
   const attach = (view: {view: string; instance: string; title: string}) => {
     if (revision !== navigation) {
@@ -40,7 +42,7 @@ export function beginEmbeddedView(pending?: {instance: string; title: string}) {
     const previous = useEmbeddedExtensionView.getState().current
     const revealed = view.view === revealedView
     if (revealed) revealedView = undefined
-    useEmbeddedExtensionView.setState({current: {...view, focusOrigin, revealed}})
+    useEmbeddedExtensionView.setState({current: {...view, decoration: pending?.decoration, focusOrigin, revealed}})
     if (previous && !previous.pending) closeNativeView(previous)
     return true
   }

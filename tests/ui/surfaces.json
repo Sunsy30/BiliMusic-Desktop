@@ -716,12 +716,14 @@
     ],
     "controls": [
       "CollectionDialog",
-      "OverlayRoot"
+      "OverlayRoot",
+      "ResourceIcon"
     ],
     "cases": [
       "controls",
       "history",
-      "application"
+      "application",
+      "lists"
     ],
     "files": {
       "src/features/plugins/Contributions.tsx": "overlay",
@@ -737,7 +739,9 @@
     "regression": [
       "tests/plugin-permission-consent.test.mjs",
       "tests/embedded-extension-view.test.mjs",
-      "tests/extension-theme.test.mjs"
+      "tests/extension-theme.test.mjs",
+      "tests/explore-extensions.test.mjs",
+      "tests/extension-icon-theme.test.mjs"
     ]
   },
   {

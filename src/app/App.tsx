@@ -56,7 +56,7 @@ import {SearchView} from '../features/search/SearchView'
 import {ExtensionsSettings} from '../features/settings/ExtensionsSettings'
 import {SimpleSearchLanding} from '../features/search/SimpleSearchLanding'
 import {ExploreLanding} from '../features/search/ExploreLanding'
-import {ExtensionCommands, ExtensionTools, useHasExploreSlots} from '../features/plugins/Contributions'
+import {ContributionIcon, ExtensionCommands, ExtensionTools, useHasExploreSlots} from '../features/plugins/Contributions'
 import {PluginPermissionDialog} from '../features/plugins/PluginPermissionDialog'
 import {EmbeddedExtensionPage} from '../features/plugins/EmbeddedExtensionPage'
 import {dismissEmbeddedView, useEmbeddedExtensionView} from '../features/plugins/embeddedView'
@@ -1096,7 +1096,10 @@ export function App() {
                 <button type="button" aria-label="返回上一页" onClick={() => dismissEmbeddedView(true, true)}>
                   <ArrowLeft size={19} />
                 </button>
-                <h1 className="embedded-extension-heading">{embeddedView.title}</h1>
+                <h1 className="embedded-extension-heading">
+                  {embeddedView.decoration && <ContributionIcon {...embeddedView.decoration} size={20} />}
+                  {embeddedView.title}
+                </h1>
               </header>
             ) : extensionsActive ? (
               <header className="topbar recommendation-topbar">

@@ -37,7 +37,7 @@ export type SlotModel = {
   more?: SlotAction
 }
 
-export type InstalledExtension = {manifest: PluginManifest; grants: Grant[]}
+export type InstalledExtension = Pick<import('../../shared/icons').IconOwner, 'digest' | 'iconDocuments'> & {manifest: PluginManifest; grants: Grant[]}
 export const useDesktopExtensions = create<{extensions: InstalledExtension[]; slots: Record<string, SlotModel | undefined>; errors: Record<string, string | undefined>; selectedTheme?: {plugin: string; id: string}}>(() => ({extensions: [], slots: {}, errors: {}}))
 export const hasExtensionHost = inDesktopShell && (isAndroid || isIOS || isOHOS || !isMobile)
 export const slotKey = (plugin: string, slot: string) => `${plugin}:${slot}`

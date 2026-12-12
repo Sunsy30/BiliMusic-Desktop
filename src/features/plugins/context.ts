@@ -4,7 +4,7 @@ import {accountEpoch} from '../../services/accountScope'
 import {requireRandomUuid} from '../../shared/randomUuid'
 import type {PluginPlatform} from '../../services/pluginRegistry'
 
-import type {IconDeclaration, ViewDeclaration, PluginConfiguration, PluginManifest as SdkManifest, ProviderDeclaration} from '../../../packages/plugin-sdk/sdk.mjs'
+import type {IconReference, IconDeclaration, ViewDeclaration, PluginConfiguration, PluginManifest as SdkManifest, ProviderDeclaration} from '../../../packages/plugin-sdk/sdk.mjs'
 
 export type Data = Record<string, unknown>
 export type Call = {request: string; plugin: string; version: string; instance: string; method: string; args: unknown[]; context: Data; manifest: PluginManifest; grants: Grant[]; signal: AbortSignal}
@@ -16,11 +16,11 @@ export type PluginManifest = Pick<SdkManifest, 'minWebView'> & {
   platforms: PluginPlatform[]
   permissions: Permission[]
   contributes?: {
-    commands?: {id: string; title: string; shortcut?: string; placements?: string[]}[]
+    commands?: {id: string; title: string; icon?: string | IconReference; shortcut?: string; placements?: string[]}[]
     views?: ViewDeclaration[]
     icons?: IconDeclaration[]
     settings?: {id: string; title: string; type: string; default: unknown; options?: string[]; min?: number; max?: number; maxLength?: number}[]
-    slots?: ({id: string; title: string; command?: string} & ({placement: 'explore.cards'; template: 'card'} | {placement: 'explore.rankings'; template: 'rankedList'; tabLabel?: string}))[]
+    slots?: ({id: string; title: string; icon?: IconReference; command?: string} & ({placement: 'explore.cards'; template: 'card'} | {placement: 'explore.rankings'; template: 'rankedList'; tabLabel?: string}))[]
     configuration?: PluginConfiguration
     deviceLayout?: NonNullable<NonNullable<SdkManifest['contributes']>['deviceLayout']>
     providers?: ProviderDeclaration[]

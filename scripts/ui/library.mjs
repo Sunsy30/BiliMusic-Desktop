@@ -60,6 +60,26 @@ async function menu(page, width, height, out) {
   await item.waitFor({state: 'detached'})
   return rect
 }
+async function icons(page, requests) {
+  const icons = page.locator('svg[data-icon-slot="mark"]')
+  await icons.nth(1).waitFor()
+  const read = () => icons.evaluateAll(nodes => nodes.map(node => ({d: node.querySelector('path').getAttribute('d'), fill: getComputedStyle(node).fill})))
+  const first = await read()
+  assert.equal(first.length, 2)
+  assert.notEqual(first[0].d, first[1].d)
+  await page.evaluate(() => {
+    document.documentElement.style.setProperty('--cyan', '#f3ad85')
+  })
+  await settled(page)
+  const second = await read()
+  assert.deepEqual(
+    first.map(x => x.d),
+    second.map(x => x.d)
+  )
+  assert.notEqual(second[0].fill, first[0].fill)
+  assert.deepEqual(requests, [])
+  return second
+}
 async function lyrics(page) {
   await page.locator('summary').click()
   await page.getByLabel('悬浮歌词样式预览').waitFor()
@@ -122,6 +142,7 @@ async function run(browser, out, bundle, [name, width, height, theme, scale = 1]
   const layout = name === 'large' ? 'large' : normalLayout
   const page = await browser.newPage({viewport: {width, height}, reducedMotion: 'reduce'})
   page.setDefaultTimeout(4000)
+  const requests = []
   const errors = []
   page.on('pageerror', e => errors.push(e.message))
   const trace = page.context().tracing
@@ -139,9 +160,14 @@ async function run(browser, out, bundle, [name, width, height, theme, scale = 1]
         root.style.setProperty('--cyan', '#f3ad85')
         root.style.setProperty('--base', '#201918')
       })
+    if (name === 'icons') {
+      await page.context().setOffline(true)
+      page.on('request', request => requests.push(request.url()))
+    }
     await page.addScriptTag({content: bundle.script, type: 'module'})
     let data
-    if (name === 'context') data = await menu(page, width, height, out)
+    if (name === 'icons') data = await icons(page, requests)
+    else if (name === 'context') data = await menu(page, width, height, out)
     else if (name === 'lyrics') data = await lyrics(page)
     else data = await library(page, name, out, id)
     await settled(page)
@@ -171,6 +197,7 @@ async function run(browser, out, bundle, [name, width, height, theme, scale = 1]
   }
 }
 const matrix = [
+  ['icons', 393, 110, 'dark'],
   ['playlist', 393, 852, 'dark'],
   ['liked', 360, 760, 'light', 1.3],
   ['linked', 393, 852, 'plugin'],

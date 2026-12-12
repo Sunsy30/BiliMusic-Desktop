@@ -206,6 +206,9 @@ impl FrontendBridge {
 #[serde(rename_all = "camelCase")]
 pub struct ManifestView {
     manifest: Value,
+    digest: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    icon_documents: Option<Value>,
     grants: Vec<Grant>,
 }
 
@@ -948,6 +951,8 @@ pub async fn extension_active(
         .iter()
         .map(|plugin| {
             Ok(ManifestView {
+                digest: plugin.digest.clone(),
+                icon_documents: plugin.contribution_icons(),
                 manifest: serde_json::to_value(&plugin.manifest).map_err(|_| internal())?,
                 grants: plugin.grants.clone(),
             })

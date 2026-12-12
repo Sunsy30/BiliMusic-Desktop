@@ -594,7 +594,7 @@ const settingField = alternatives('type', {
     string: object({ ...settingIdentity, type: one('string'), maxLength: integer(1, 16_384), default: text(16_384, 0) })
 });
 const contributions = object({}, {
-    commands: array(object(titled, { description: text(1_024), icon: resource, shortcut: text(64), placements: array(placement, 5) }), 100),
+    commands: array(object(titled, { description: text(1_024), icon: any(resource, checkIconReference), shortcut: text(64), placements: array(placement, 5) }), 100),
     views: array(checkViewDeclaration, 50),
     icons: array(checkIconDeclaration, PROTOCOL_LIMITS.icons, 1),
     slots: array(object({ ...titled, placement: one('explore.cards', 'explore.rankings'), template: one('card', 'rankedList') }, { command: localId, tabLabel: shortTabLabel, icon: checkIconReference }), 50),
@@ -704,7 +704,7 @@ function assertViewRenderers(manifest, views) {
 }
 function assertProtocolDeclarations(manifest, contributes) {
     const { views = [], icons = [], slots = [], providers = [] } = contributes;
-    const iconRefs = [...views, ...slots].map(item => item.icon).filter(icon => icon !== undefined);
+    const iconRefs = [...views, ...slots, ...(contributes.commands ?? [])].map(item => item.icon).filter(icon => icon !== undefined && typeof icon !== 'string');
     const contracts = providers.filter(provider => provider.contract === 'bilimusic.content.browse' || provider.contract === 'bilimusic.content.resolve');
     const hasScope = assertViewRenderers(manifest, views);
     if (!hasScope && !icons.length && !iconRefs.length && !contracts.length && !views.some(view => view.renderer || view.skeleton))
@@ -781,7 +781,7 @@ export function manifestResources(manifest) {
     return [
         ...new Set([
             entry,
-            ...(contributes.commands || []).map(item => item.icon),
+            ...(contributes.commands || []).map(item => item.icon).filter(icon => typeof icon === 'string'),
             ...(contributes.views || []).map(item => (item.renderer === 'standard' ? item.uiEntry : item.entry)),
             ...(contributes.icons || []).map(item => item.entry),
             ...(contributes.themes || []).map(item => item.entry),

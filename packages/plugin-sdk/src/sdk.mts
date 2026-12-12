@@ -391,7 +391,7 @@ export interface PluginManifest {
   permissions: PermissionRequest[]
   dependencies?: PluginDependency[]
   contributes?: {
-    commands?: {id: string; title: string; description?: string; icon?: string; shortcut?: string; placements?: Placement[]}[]
+    commands?: {id: string; title: string; description?: string; icon?: string | IconReference; shortcut?: string; placements?: Placement[]}[]
     views?: ViewDeclaration[]
     icons?: IconDeclaration[]
     slots?: ({id: string; title: string; command?: string; icon?: IconReference} & ({placement: 'explore.cards'; template: 'card'} | {placement: 'explore.rankings'; template: 'rankedList'; tabLabel?: string}))[]

@@ -1,4 +1,8 @@
 {
+  "ResourceIcon": {
+    "source": "src/shared/icons.tsx",
+    "example": "tests/fixtures/ui-plugin/library.jsx"
+  },
   "ActionMenu": {
     "source": "src/shared/ActionMenu.tsx",
     "example": "tests/ui/Tools.stories.tsx"

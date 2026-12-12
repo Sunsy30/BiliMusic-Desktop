@@ -55,7 +55,9 @@ SDK v2 插件可用 `contributes.deviceLayout.safeArea: {"title": "编辑器标�
 | 标准 | `renderer: "standard"`、`registration`、`uiEntry: "code/ui.js"`，可列出 `components` | `views.open.scope.renderers` 为 `["standard"]`，无需 HTML。UI 入口和业务入口分开打包 |
 | 混合 | 两种页面都声明，可把标准页的 `fallback` 指向同包 HTML 页面 ID | `views.open.scope.renderers` 为 `["standard","webview"]`。只在打开 HTML 时检查 `minWebView`，回退页同样检查 |
 
-`contributes.icons` 使用 `{id, entry: "icons/list.json", name: "bars"}` 绑定包内 vector-v1 图形。页面与 Slot 的 `icon` 使用 `{kind: "plugin", id}` 或 `{kind: "host", id}`。声明缺失、未知属性、跨包引用及重复标识返回 `invalid_argument`。缺文件、缺图形或包内容不符时拒绝打包和安装。
+`contributes.icons` 使用 `{id, entry: "icons/list.json", name: "bars"}` 绑定包内 vector-v1 图形。命令、页面与 Slot 的 `icon` 使用 `{kind: "plugin", id}` 或 `{kind: "host", id}`。声明缺失、未知属性、跨包引用及重复标识返回 `invalid_argument`。缺文件、缺图形或包内容不符时拒绝打包和安装。
+
+`icons/list.json` 可以包含多个矢量图形。单文件上限 256 KiB，每组最多 16 条路径。默认使用当前文字颜色，选中态可提供 `filled`。宿主读取启用插件的已校验安装快照，按插件、包摘要和本地标识选择资源。图标展示无需调用插件命令。命令仍接受旧包内资源路径。卡片未指定图标时依次使用封面、文字和默认图标。市场 PNG 与安全确认中的身份标记单独展示。
 
 ### 页面兼容性
 

@@ -420,7 +420,8 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
       const declaration = session.manifest.contributes?.views?.find(view => view.id === id)
       if (!declaration) failure('not_found', '插件未声明该页面')
       if (declaration.renderer === 'standard') failure('unsupported', '当前版本未提供标准页面')
-      const attach = declaration.presentation === 'page' || isMobile || isLargeScreen ? beginEmbeddedView({instance: session.instance, title: declaration.title}) : undefined
+      const decoration = declaration.icon ? {plugin: session.manifest.id, icon: declaration.icon} : undefined
+      const attach = declaration.presentation === 'page' || isMobile || isLargeScreen ? beginEmbeddedView({instance: session.instance, title: declaration.title, decoration}) : undefined
       const instance = session.instance
       let view: string
       try {

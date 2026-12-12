@@ -1,3 +1,4 @@
+import {ResourceIcon} from '../../../src/shared/icons'
 import {createRoot} from 'react-dom/client'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
 import {LibraryView} from '../../../src/features/library/LibraryView'
@@ -36,8 +37,26 @@ client.setQueryData(
   accountQueryKey('downloads'),
   records.map(track => ({id: track.id, trackId: track.id, track, targetPath: '/Music/' + track.title + '.m4a', status: 'completed', receivedBytes: 1000}))
 )
+function Marks() {
+  const icon = {kind: 'plugin', id: 'mark'}
+  return (
+    <div className="library-list-toolbar">
+      {['M4 20V11H7V20ZM10 20V4H13V20ZM16 20V8H19V20Z', 'M6 3L21 12L6 21Z'].map((path, i) => {
+        const owner = {digest: 'v' + i, manifest: {id: 'fixture.' + i, contributes: {icons: [{id: 'mark', entry: 'icons/list.json', name: 'chart'}]}}, iconDocuments: {'icons/list.json': {format: 'vector-v1', icons: {chart: [path]}}}}
+        return (
+          <button key={path} className="ui-btn" style={{color: 'var(--cyan)'}}>
+            <ResourceIcon owner={owner} icon={icon} size={26} />
+            {i ? '播放' : '音乐榜'}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
 function Screen({name}) {
   switch (name) {
+    case 'icons':
+      return <Marks />
     case 'playlist':
       return <LibraryView playlist={saved} />
     case 'liked':

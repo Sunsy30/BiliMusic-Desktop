@@ -76,7 +76,7 @@ const module = {exports: {}}
 const pending = []
 const require = createRequire(import.meta.url)
 new Function('require', 'module', 'exports', output.outputFiles[0].text)(name => (name === '@tauri-apps/api/core' ? {invoke: (command, args) => new Promise((resolve, reject) => pending.push({command, args, resolve, reject}))} : require(name)), module, module.exports)
-const {ICON_SLOTS, Play, Heart, X, createExtensionIconTheme, useExtensionIconTheme} = module.exports
+const {ICON_SLOTS, ResourceIcon, Play, Heart, X, createExtensionIconTheme, useExtensionIconTheme} = module.exports
 const render = (Icon, props) => renderToStaticMarkup(createElement(Icon, props))
 
 test('Atom Material package is deterministic, L0, and covers all documented icon slots', async () => {
@@ -148,4 +148,16 @@ test('late switched or disabled bridge reads cannot replace the current icon pac
   pending.shift().resolve(corpus.valid[1])
   await flush()
   assert.equal(useExtensionIconTheme.getState().document, undefined)
+})
+
+test('package icons switch variant and revision without a bridge call', () => {
+  const icon = {kind: 'plugin', id: 'chart'}
+  const owner = {manifest: {id: 'example.chart', contributes: {icons: [{id: 'chart', entry: 'icons/list.json', name: 'bars'}]}}, digest: 'first', iconDocuments: {'icons/list.json': {format: 'vector-v1', icons: {bars: {paths: ['M0 0L1 1'], filled: ['M2 2L3 3']}}}}}
+  const count = pending.length
+  assert.match(render(ResourceIcon, {owner, icon}), /M0 0L1 1/)
+  assert.match(render(ResourceIcon, {owner, icon, active: true}), /M2 2L3 3/)
+  assert.match(render(ResourceIcon, {owner, icon: {kind: 'host', id: 'play'}}), /lucide-play/)
+  const upgraded = {...owner, digest: 'second', iconDocuments: {}}
+  assert.equal(render(ResourceIcon, {owner: upgraded, icon, fallback: '默认'}), '默认')
+  assert.equal(pending.length, count)
 })

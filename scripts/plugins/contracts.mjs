@@ -135,6 +135,8 @@ const cases = [
   ['unknown-component', [{...standard, components: ['Script']}], {}, {}, invalid],
   ['wrong-renderer', [{...classic, renderer: 'standard'}], {}, {}, invalid],
   ['no-webview', [standard], {minWebView: {ios: '616'}}, {}, invalid],
+  ['command-icon', [standard], {}, {icons, commands: [{id: 'open', title: 'Open', icon: slot.icon}]}],
+  ['missing-command-icon', [standard], {}, {commands: [{id: 'open', title: 'Open', icon: slot.icon}]}, invalid],
   ['missing-icon', [standard], {}, {slots: [slot]}, invalid],
   ['foreign-icon', [standard], {}, {icons, slots: [{...slot, icon: {...slot.icon, plugin: 'other.plugin'}}]}, invalid],
   ['duplicate-icon', [standard], {}, {icons: [...icons, ...icons]}, invalid],

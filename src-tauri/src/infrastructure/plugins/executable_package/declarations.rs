@@ -65,6 +65,32 @@ fn check_icons<'a>(icons: &'a [Value], resources: &Resources) -> Option<BTreeSet
     Some(ids)
 }
 
+pub(super) fn icon_documents(
+    manifest: &ExecutableManifest,
+    resources: &Resources,
+) -> Option<Value> {
+    let mut files = BTreeMap::<&str, BTreeSet<&str>>::new();
+    for icon in items(manifest, "icons")? {
+        files
+            .entry(text(icon, "entry")?)
+            .or_default()
+            .insert(id(icon, "name")?);
+    }
+    if files.is_empty() {
+        return None;
+    }
+    let mut result = serde_json::Map::new();
+    for (path, names) in files {
+        let mut document = icon_themes::parse(resource(resources, path, "icons/", ".json")?)?;
+        document
+            .get_mut("icons")?
+            .as_object_mut()?
+            .retain(|key, _| names.contains(key.as_str()));
+        result.insert(path.to_owned(), document);
+    }
+    Some(Value::Object(result))
+}
+
 fn valid_ref(value: &Value, icons: &BTreeSet<&str>) -> bool {
     only(value, &["kind", "id"])
         && id(value, "id").is_some_and(|name| match text(value, "kind") {
@@ -242,6 +268,19 @@ pub(super) fn validate(manifest: &ExecutableManifest, resources: &Resources) -> 
             }
         }
     }
+    for command in items(manifest, "commands")? {
+        match command.get("icon") {
+            None => {}
+            Some(Value::String(path))
+                if package_path(path)
+                    && resources.contains_key(path)
+                    && ["assets/", "views/", "themes/"]
+                        .iter()
+                        .any(|prefix| path.starts_with(prefix)) => {}
+            Some(icon) if valid_ref(icon, &ids) => extended = true,
+            _ => return None,
+        }
+    }
     for provider in items(manifest, "providers")? {
         let name = text(provider, "contract")?;
         if let Some((_, version)) = CONTENT_CONTRACTS.iter().find(|(key, _)| name == *key) {
@@ -293,7 +332,13 @@ mod tests {
             manifest["size"] = json!(bytes.len());
             manifest["changelog"] = json!([]);
             let release: DesktopRelease = serde_json::from_value(manifest).unwrap();
-            let accepted = verify_executable(&bytes, "fixture.music", &release).is_some();
+            let plugin = verify_executable(&bytes, "fixture.music", &release);
+            let accepted = plugin.is_some();
+            if case["id"] == "icon-and-slot" {
+                let documents = plugin.unwrap().contribution_icons().unwrap();
+                assert!(documents["icons/list.json"]["icons"]["bars"].is_array());
+                assert_eq!(documents.as_object().unwrap().len(), 1);
+            }
             assert_eq!(accepted, case["error"].is_null(), "{}", case["id"]);
             if case["id"] == "mixed" {
                 assert!(release.compatible(Platform::Ios, &semver::Version::new(0, 6, 0), None));

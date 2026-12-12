@@ -2,7 +2,8 @@ import {useModalFocus} from '../../shared/useModalFocus'
 import {OverlayRoot} from '../../shared/Frames'
 import {DialogScrollRegion} from '../../shared/DialogScrollRegion'
 import {Fragment, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode} from 'react'
-import {ChevronRight, Puzzle, X} from '../../shared/icons'
+import type {IconReference} from '../../../packages/plugin-sdk/sdk.mjs'
+import {ChevronRight, Puzzle, ResourceIcon, X} from '../../shared/icons'
 import {executeExtension, extensionSlotVisibility, hasExtensionHost, slotArtwork, slotKey, useDesktopExtensions, type SlotModel} from './host'
 import {useExtensionTools} from './workspace'
 import type {ExtensionSelection} from './selection'
@@ -144,6 +145,11 @@ export function ExploreRankings({active}: Readonly<{active: boolean}>) {
   )
 }
 
+export function ContributionIcon({plugin, icon, size = 18, fallback = null}: {readonly plugin: string; readonly icon: IconReference; readonly size?: number; readonly fallback?: ReactNode}) {
+  const owner = useDesktopExtensions(state => state.extensions.find(item => item.manifest.id === plugin))
+  return owner ? <ResourceIcon owner={owner} icon={icon} size={size} fallback={fallback} /> : fallback
+}
+
 function ExtensionSlot({plugin, slot, active}: Readonly<{plugin: string; slot: Slot; active: boolean}>) {
   const key = slotKey(plugin, slot.id)
   const model = useDesktopExtensions(state => state.slots[key])
@@ -156,6 +162,7 @@ function ExtensionSlot({plugin, slot, active}: Readonly<{plugin: string; slot: S
   if (slot.template === 'card') {
     const action = model?.action ?? (slot.command ? {command: slot.command} : undefined)
     const cover = slotArtwork(plugin, model?.artwork)
+    const legacy = cover ? <img src={cover} alt="" /> : (model?.label ?? <Puzzle size={24} />)
     return (
       <button
         type="button"
@@ -170,7 +177,7 @@ function ExtensionSlot({plugin, slot, active}: Readonly<{plugin: string; slot: S
         }}
       >
         <span className="explore-card-mark" aria-hidden="true">
-          {cover ? <img src={cover} alt="" /> : (model?.label ?? <Puzzle size={24} />)}
+          {slot.icon ? <ContributionIcon plugin={plugin} icon={slot.icon} size={26} fallback={legacy} /> : legacy}
         </span>
         <span className="explore-card-copy">
           <strong>{model?.title ?? slot.title}</strong>
@@ -185,7 +192,10 @@ function ExtensionSlot({plugin, slot, active}: Readonly<{plugin: string; slot: S
   const retry = model?.retry
   return (
     <section className="explore-hot-board" data-columns={model?.layout?.maxColumns ?? 1} data-span={rankingSpan(model?.layout)}>
-      <h2>{slot.title}</h2>
+      <h2>
+        {slot.icon && <ContributionIcon plugin={plugin} icon={slot.icon} />}
+        {slot.title}
+      </h2>
       {rows.length > 0 && (
         <ol className="explore-ranks">
           {visible.map((row, index) => (
@@ -277,7 +287,7 @@ export function ExtensionCommands({placement, plugin, getSelection, onInvoke, me
           .catch(() => undefined)
       }}
     >
-      {menu && <Puzzle size={15} />}
+      {typeof command.icon === 'object' ? <ContributionIcon plugin={command.plugin} icon={command.icon} size={16} fallback={menu && <Puzzle size={15} />} /> : menu && <Puzzle size={15} />}
       {command.title}
     </button>
   ))

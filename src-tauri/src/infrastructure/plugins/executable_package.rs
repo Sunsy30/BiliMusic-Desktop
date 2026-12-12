@@ -194,6 +194,12 @@ pub struct ExecutablePlugin {
 }
 
 impl ExecutablePlugin {
+    /// Only declared shapes are exposed to the main UI. Loading the snapshot
+    /// neither instantiates the plugin nor requires a network connection.
+    pub fn contribution_icons(&self) -> Option<Value> {
+        declarations::icon_documents(&self.manifest, &self.resources)
+    }
+
     pub fn icon_theme(&self, id: &str) -> Option<Value> {
         let path = super::icon_themes::resource(self.manifest.contributes.get("iconThemes")?, id)?;
         super::icon_themes::parse(self.asset(path)?)
