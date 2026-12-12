@@ -722,6 +722,7 @@ class PlayerPlugin(
                     Intent(activity, PlaybackService::class.java)
                         .setAction("prepare")
                         .putExtra("id", args.id)
+                        .putExtra("position", args.value)
                         .putExtra("title", args.title)
                         .putExtra("artist", args.artist)
                         .putExtra("album", args.album)

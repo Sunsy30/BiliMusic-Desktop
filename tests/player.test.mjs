@@ -241,6 +241,25 @@ test('reselecting the same creator queue rejects pending pages from its earlier 
   listeners.pagehide()
 })
 
+test('desktop accepts one end per source and ignores a delayed end after the next source starts', async () => {
+  const {store, audio, listeners} = setup()
+  await store.getState().playFromList([track('1'), track('2'), track('3')], '1')
+  const player = audio[0]
+  player.ended = true
+  player.callbacks.ended()
+  player.callbacks.ended()
+  await new Promise(resolve => setImmediate(resolve))
+  player.ended = false
+  player.callbacks.ended()
+  assert.equal(store.getState().current.id, '2')
+  assert.equal(player.plays, 2)
+  player.ended = true
+  player.callbacks.ended()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(store.getState().current.id, '3')
+  listeners.pagehide()
+})
+
 test('desktop sleep deadline pauses an active track on wake, blocks stale ended, and can repeat', async () => {
   let now = 1_800_000_000_000
   const oldClock = Date.now
@@ -1004,6 +1023,37 @@ test('automatic resume waits for metadata and initial seek before starting audio
   await playing
   assert.equal(element.plays, 1)
   assert.equal(store.getState().progressSeconds, 85)
+  listeners.pagehide()
+})
+
+test('reopening the current desktop source holds the checkpoint through initial seek until an explicit seek to zero', async () => {
+  const {store, audio, module, listeners} = setup()
+  const current = track('1')
+  await store.getState().play(current, 35)
+  await store.getState().toggle()
+  const element = audio[0]
+  element.readyState = 0
+  element.currentTime = 0
+  const positions = []
+  const stopObserving = store.subscribe(state => positions.push(state.progressSeconds))
+  const reopening = store.getState().play(current, 35, true)
+  await new Promise(setImmediate)
+  element.callbacks.timeupdate()
+  assert.equal(module.playbackClock(), 35)
+  element.readyState = 1
+  element.seeking = true
+  element.callbacks.loadedmetadata()
+  await new Promise(setImmediate)
+  assert.equal(element.currentTime, 35)
+  assert.ok(positions.length > 0 && positions.every(position => position === 35))
+  store.getState().seek(0)
+  element.seeking = false
+  element.callbacks.seeked()
+  await reopening
+  assert.equal(module.playbackClock(), 0)
+  await module.prepareForApplicationUpdate()
+  assert.equal(testApi.writes.at(-1).seconds, 0)
+  stopObserving()
   listeners.pagehide()
 })
 

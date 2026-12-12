@@ -246,6 +246,13 @@ function observeDesktopPosition(element: HTMLAudioElement, explicit = false) {
   if (explicit || desktopObservation?.seconds !== seconds) desktopObservation = {seconds, observedAt: Date.now()}
 }
 
+function commitDesktopSeek(element: HTMLAudioElement) {
+  if (initialPositionPending || desktopSeek?.revision !== desktopSeekRevision || Math.abs(desktopSeek.target - element.currentTime) > 0.5 || element.seeking) return
+  desktopSeek = undefined
+  observeDesktopPosition(element, true)
+  flushPosition(true)
+}
+
 function newerResumePosition(checkpoint: PlaybackCheckpoint | null, observedAt: number | undefined, duration: number) {
   if (!checkpoint || !observedAt || checkpoint.observedAt <= observedAt || !Number.isFinite(checkpoint.seconds) || checkpoint.seconds < 0) return
   if (!shouldResumeVideo(usePlayerStore.getState().resumeThresholdSeconds, duration)) return
@@ -488,10 +495,12 @@ export function resetPlayerForAccount() {
   return accountReset
 }
 export function playbackClock() {
+  const state = usePlayerStore.getState()
+  if (state.status === 'resolving' || (!isMobile && (initialPositionPending || audio?.seeking))) return state.progressSeconds
   if (isMobile) {
     return mobilePlaybackClock()
   }
-  return audio && loadedTrackId !== null && loadedTrackId === usePlayerStore.getState().current?.id ? audio.currentTime : usePlayerStore.getState().progressSeconds
+  return audio && loadedTrackId !== null && loadedTrackId === state.current?.id ? audio.currentTime : state.progressSeconds
 }
 
 type PlayerSnapshotDraft = Pick<PlayerState, 'queueId' | 'occurrences' | 'queueBase' | 'queueOrigins' | 'shuffleState' | 'current' | 'queue' | 'queueSource' | 'queueReversed' | 'progressSeconds' | 'durationSeconds' | 'volume' | 'rate' | 'shuffled' | 'repeatMode' | 'resumeThresholdSeconds'> & {offlineQueue?: boolean}
@@ -552,22 +561,23 @@ function bindAudioEvents(element: HTMLAudioElement) {
     if (status !== 'resolving') usePlayerStore.setState({status: 'paused'})
   })
   on('timeupdate', () => {
+    if (!loadedTrackId || initialPositionPending || element.seeking) return
     if (!element.paused) observeDesktopPosition(element)
     if (element.currentTime !== usePlayerStore.getState().progressSeconds) {
       usePlayerStore.setState({progressSeconds: element.currentTime})
     }
     if (!desktopSleep.check()) maybeUpgradeDesktop()
   })
-  on('seeked', () => {
-    if (desktopSeek?.revision !== desktopSeekRevision || Math.abs(desktopSeek.target - element.currentTime) > 0.5 || element.seeking) return
-    desktopSeek = undefined
-    observeDesktopPosition(element, true)
-    flushPosition(true)
-  })
+  on('seeked', () => commitDesktopSeek(element))
   on('durationchange', () => {
     if (Number.isFinite(audio?.duration)) usePlayerStore.setState({durationSeconds: audio?.duration || 0})
   })
-  on('ended', () => void usePlayerStore.getState().next(true))
+  let endedRequest: number | undefined
+  on('ended', () => {
+    if (!loadedTrackId || element.ended === false || endedRequest === playRequest) return
+    endedRequest = playRequest
+    void usePlayerStore.getState().next(true)
+  })
   on('error', () => {
     if (loadedTrackId === null || loadedTrackId !== usePlayerStore.getState().current?.id) return
     if (audio?.error?.code === 2 && recoverPlayback({code: 'html_media:2', message: 'Network error'})) return
@@ -649,6 +659,7 @@ export const usePlayerStore = create<PlayerState>()(
         const request = ++playRequest,
           qualityIntent = sourceSwitchRequest,
           seekRevision = desktopSeekRevision
+        const openingPosition = previous.current?.id === track.id && startAt !== undefined && Number.isFinite(startAt) ? Math.max(0, startAt) : 0
         requestedStartAt = startAt
         pendingDesktopUpgrade = undefined
         ++queueIntent
@@ -668,7 +679,7 @@ export const usePlayerStore = create<PlayerState>()(
         const trace = diagnosticTrace(track, previous.queueSource)
         trace.update({source: undefined, codec: undefined, requestedQuality: undefined, actualQuality: undefined})
         trace.emit('resolve', 'started')
-        set({current: track, status: 'resolving', progressSeconds: 0, durationSeconds: track.durationSeconds, error: null, queueFeedback: undefined})
+        set({current: track, status: 'resolving', progressSeconds: openingPosition, durationSeconds: track.durationSeconds, error: null, queueFeedback: undefined})
         if (!inDesktopShell) {
           set({status: 'playing'})
           return
@@ -694,7 +705,7 @@ export const usePlayerStore = create<PlayerState>()(
               track = visible[0]
               trace.update(trackDiagnosticDetails(track, previous.queueSource))
               if (playbackTrace?.trace === trace) playbackTrace.id = track.id
-              set({current: track, durationSeconds: track.durationSeconds})
+              set({current: track, durationSeconds: track.durationSeconds, progressSeconds: 0})
             } else if (track.source.cid <= 0) {
               throw new Error('无法读取合集中的这个视频')
             }
@@ -702,7 +713,7 @@ export const usePlayerStore = create<PlayerState>()(
           trace.emit('resolve', 'succeeded')
           recordingTrack = true
           trace.emit('track-record', 'started')
-          const [recordedTrack, , resumeAt] = await Promise.all([recordPlayedTrack(track), isMobile ? prepareMobileAudio(track) : Promise.resolve(), startAt ?? checkpointAt ?? positionWrite.then(() => readPlaybackPosition(track.id))])
+          const [recordedTrack, , resumeAt] = await Promise.all([recordPlayedTrack(track), isMobile ? prepareMobileAudio(track, get().progressSeconds) : Promise.resolve(), startAt ?? checkpointAt ?? positionWrite.then(() => readPlaybackPosition(track.id))])
           if (request !== playRequest) return
           recordingTrack = false
           trace.emit('track-record', 'succeeded')
@@ -720,7 +731,7 @@ export const usePlayerStore = create<PlayerState>()(
           const updatedBase = base.map(item => (item.id === storedTrack.id && !(offline && isOfflineVideoRow(item)) ? storedTrack : item))
           const projected = representedByVideo ? updatedBase : [...updatedBase, storedTrack]
           const queueBase = managed ? base : uniqueTracks(projected)
-          set({current: storedTrack, queue, queueBase, durationSeconds: storedTrack.durationSeconds, progressSeconds: desktopSeekRevision !== seekRevision ? get().progressSeconds : 0})
+          set({current: storedTrack, queue, queueBase, durationSeconds: storedTrack.durationSeconds})
           const loudness = playbackLoudness()
           const [plan, accountSession] = await Promise.all([
             getTrackPlaybackPlan(storedTrack, refreshing || previous.status === 'error', false, useOfflinePlayback.getState().offline, loudness),
@@ -770,12 +781,14 @@ export const usePlayerStore = create<PlayerState>()(
               element,
               duration => (desktopSeekRevision !== seekRevision ? get().progressSeconds : resumePolicy ? automaticResumePosition(position, duration, automaticResumePolicy(get().resumeThresholdSeconds, resumePolicy.durationSeconds, resumePolicy.collection)) : position),
               () => request === playRequest,
-              Boolean(resumePolicy?.enabled && resumePolicy.thresholdSeconds > 0 && resumePolicy.durationSeconds <= 0)
+              Boolean(resumePolicy?.enabled && resumePolicy.thresholdSeconds > 0 && resumePolicy.durationSeconds <= 0),
+              () => (desktopSeekRevision !== seekRevision ? get().progressSeconds : undefined)
             )
           else element.currentTime = 0
           if (request !== playRequest) return
           initialPositionPending = false
           set({progressSeconds: position, ...(Number.isFinite(element.duration) && element.duration > 0 ? {durationSeconds: element.duration} : {})})
+          commitDesktopSeek(element)
           if (plan.upgradeUrl) pendingDesktopUpgrade = {url: plan.upgradeUrl, startAt: position + 0.75, request, qualityIntent}
           await element.play()
         } catch (error) {
@@ -1414,8 +1427,9 @@ function onNativeState(state: Awaited<ReturnType<typeof snapshotMobileAudio>> & 
   if (accountResetting) return
   nativeAutonomousQueue = state.capabilities?.autonomousQueue ?? state.autonomousQueue ?? false
   const session = state.id && state.engineInstanceId && state.sessionId ? `${state.engineInstanceId}:${state.sessionId}` : undefined
+  const newSession = session !== undefined && session !== nativeSession
   if (!state.action) nativeLyricsScope = session && state.id ? {id: state.id, session} : undefined
-  if (session && session !== nativeSession) {
+  if (newSession) {
     controlScope.invalidate()
     nativeSession = session
     nativePositionObservedAt = undefined
@@ -1530,7 +1544,14 @@ function onNativeState(state: Awaited<ReturnType<typeof snapshotMobileAudio>> & 
     error = key === nativeFailureKey ? undefined : playbackIssue('audio-playback', state.error, '音频流加载失败，请重试', state.errorCode, state.initialErrorCode)
     nativeFailureKey = key
   } else nativeFailureKey = undefined
-  usePlayerStore.setState({status: state.stopped && state.status === 'buffering' ? 'resolving' : state.status || 'paused', progressSeconds: state.position || 0, ...(state.duration ? {durationSeconds: state.duration} : {}), ...(error === undefined ? {} : {error})})
+  const fallbackPosition = newSession ? 0 : undefined
+  const position = state.position !== undefined && Number.isFinite(state.position) ? state.position : fallbackPosition
+  usePlayerStore.setState({
+    status: state.stopped && state.status === 'buffering' ? 'resolving' : state.status || 'paused',
+    ...(position === undefined ? {} : {progressSeconds: position}),
+    ...(state.duration ? {durationSeconds: state.duration} : {}),
+    ...(error === undefined ? {} : {error})
+  })
 }
 let nativeReady: Promise<void> | undefined
 function ensureNativeReady(rebind = false) {

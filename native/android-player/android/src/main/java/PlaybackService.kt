@@ -369,6 +369,7 @@ class PlaybackService : MediaSessionService() {
     private fun cancelResolution() {
         nativeRequest = resolutionRequests.incrementAndGet()
         resolvingNative = false
+        resolutionSeekPosition = null
         releaseTransitionWakeLock()
     }
 
@@ -585,6 +586,7 @@ class PlaybackService : MediaSessionService() {
         }
         queue.resolved(result)
         val track = result.getJSONObject("track")
+        val explicitPosition = resolutionSeekPosition.takeIf { track.getString("id") == id }
         nativeTrack = track
         val intent =
             Intent(this, PlaybackService::class.java)
@@ -600,7 +602,8 @@ class PlaybackService : MediaSessionService() {
                 .putExtra("upgradeUrl", result.optString("upgradeUrl").takeIf { it.startsWith("http://127.0.0.1:") })
                 .putExtra("playbackSource", result.optString("source"))
                 .putExtra("loudnessGainDb", result.optDouble("loudnessGainDb", 0.0))
-                .putExtra("position", result.optDouble("position", 0.0))
+                .putExtra("position", explicitPosition ?: result.optDouble("position", 0.0))
+                .putExtra("userPositionSeek", explicitPosition != null)
                 .putExtra("volume", volume.toDouble())
                 .putExtra("rate", playbackRate.toDouble())
                 .putExtra("playing", true)
@@ -617,7 +620,7 @@ class PlaybackService : MediaSessionService() {
                     durationSeconds = it.optDouble("durationSeconds", 0.0)
                 }
             } ?: resumeDuringResolution
-        automatic?.let {
+        automatic?.takeIf { explicitPosition == null }?.let {
             intent
                 .putExtra("automaticResume", true)
                 .putExtra("resumeEnabled", it.enabled)
@@ -733,6 +736,7 @@ class PlaybackService : MediaSessionService() {
     private var lastFloatingStyle = -1L
     private var seekRevision = 0L
     private var lastPosition = 0.0
+    private var resolutionSeekPosition: Double? = null
     private var lastDuration = 0.0
 
     /** Duration for the widget and media session; the player's report wins once it is known. */
@@ -1037,7 +1041,7 @@ class PlaybackService : MediaSessionService() {
                 requestedStartPosition = intent.getDoubleExtra("position", 0.0)
                 album = intent.getStringExtra("album").orEmpty()
                 metadataDuration = intent.getDoubleExtra("durationSeconds", 0.0)
-                lastPosition = 0.0
+                lastPosition = requestedStartPosition
                 lastDuration = 0.0
                 positionObservedAt = 0L
                 userPositionSeek = false
@@ -1138,6 +1142,7 @@ class PlaybackService : MediaSessionService() {
         // Keep the transition wake lock until the engine has prepared and sought.
         nativeRequest = resolutionRequests.incrementAndGet()
         resolvingNative = false
+        resolutionSeekPosition = null
         if (!intent.getBooleanExtra("nativeRecovery", false)) resetRecovery()
         playbackSource = intent.getStringExtra("playbackSource")
         val nextDiagnostic =
@@ -1165,7 +1170,7 @@ class PlaybackService : MediaSessionService() {
         accountListening(true)
         resumeCheckpointReply = null
         positionObservedAt = 0L
-        userPositionSeek = false
+        userPositionSeek = intent.getBooleanExtra("userPositionSeek", false)
         if (!intent.getBooleanExtra("nativeRecovery", false) &&
             (id != intent.getStringExtra("id") || intent.getDoubleExtra("position", 0.0) < 1.0)
         ) {
@@ -1245,7 +1250,7 @@ class PlaybackService : MediaSessionService() {
                     null
                 }
             initialResumePolicy = resumePolicy
-            bindMedia(media, intent.getDoubleExtra("position", 0.0), resumePolicy)
+            bindMedia(media)
             media.prepare(requireNotNull(intent.getStringExtra("url")))
             publish()
             handler.removeCallbacks(ticker)
@@ -1258,16 +1263,12 @@ class PlaybackService : MediaSessionService() {
 
     private fun newAudioEngine() = audioEngineFactory?.invoke(this, handler) ?: ExoAudioEngine(this, handler)
 
-    private fun bindMedia(
-        media: AndroidAudioEngine,
-        initialPosition: Double,
-        resumePolicy: AutomaticResumePolicy? = null,
-    ) {
+    private fun bindMedia(media: AndroidAudioEngine) {
         media.onStateChanged = state@{
             if (player !== media) return@state
             when (media.state) {
                 Player.STATE_READY -> {
-                    if (!prepared && !prepareTimeline(media, initialPosition, resumePolicy)) return@state
+                    if (!prepared && !prepareTimeline(media)) return@state
                     finishSeek()
                     val duration = media.duration / 1000.0
                     if (duration > 0 && duration != lastDuration) {
@@ -1333,15 +1334,11 @@ class PlaybackService : MediaSessionService() {
     }
 
     // Returns false when the initial seek needs another READY event.
-    private fun prepareTimeline(
-        media: AndroidAudioEngine,
-        initialPosition: Double,
-        resumePolicy: AutomaticResumePolicy?,
-    ): Boolean {
+    private fun prepareTimeline(media: AndroidAudioEngine): Boolean {
         diagnostic("media-ready", "succeeded")
         lastDuration = media.duration.takeIf { it > 0 }?.div(1000.0) ?: metadataDuration
         val position =
-            runCatching { playbackStartPosition(initialPosition, lastDuration, resumePolicy) }.getOrElse {
+            runCatching { playbackStartPosition(requestedStartPosition, lastDuration, initialResumePolicy) }.getOrElse {
                 fail(it.message ?: "无法读取视频总时长", "duration_unavailable")
                 return false
             }
@@ -1351,8 +1348,8 @@ class PlaybackService : MediaSessionService() {
         upgradeAfterPosition = position + 0.75
         updateMetadata()
         val offset = (position * 1000).toLong()
+        seeking = offset > 0 || userPositionSeek
         if (offset <= 0) return true
-        seeking = true
         media.seekTo(offset)
         return false
     }
@@ -1442,7 +1439,7 @@ class PlaybackService : MediaSessionService() {
             listeningPosition = null
             lastPosition = candidate.currentPosition / 1000.0
             lastDuration = candidate.duration.takeIf { it > 0 }?.div(1000.0) ?: lastDuration
-            bindMedia(candidate, 0.0)
+            bindMedia(candidate)
             gainDb?.let { outputGain.plan(it, gainRevision) }
             applyOutput(smooth = outputGain.active(SystemClock.elapsedRealtime()))
             resetPlaybackWatchdog()
@@ -1645,8 +1642,10 @@ class PlaybackService : MediaSessionService() {
                 .Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(playbackAttributes)
                 .setAcceptsDelayedFocusGain(true)
+                // Request focus callbacks so one owner controls both Media3 gain and boost.
+                .setWillPauseWhenDucked(true)
                 .setOnAudioFocusChangeListener({ change ->
-                    if (focus === request) onFocusChange(change)
+                    if (instance === this && focus === request) onFocusChange(change)
                 }, handler)
                 .build()
         return request
@@ -1686,7 +1685,6 @@ class PlaybackService : MediaSessionService() {
         mixWithOthers = enabled
         val active = isPlaybackActive()
         abandonFocus()
-        applyOutput()
         if (active && !requestFocus(renew = true)) pause()
     }
 
@@ -1731,17 +1729,19 @@ class PlaybackService : MediaSessionService() {
         val request = focus
         focus = null
         hasAudioFocus = false
-        focusDucked = false
         focusResume.cancel()
         callInterrupted = false
         handler.removeCallbacks(legacyCallCheck)
         request?.let(audioManager::abandonAudioFocusRequest)
+        if (focusDucked) {
+            focusDucked = false
+            applyOutput()
+        }
     }
 
     private fun requestFocus(renew: Boolean = false): Boolean {
         if (mixWithOthers) {
             abandonFocus()
-            applyOutput()
             watchLegacyCallMode()
             if (isCallAudioMode(audioManager.mode)) {
                 callInterrupted = true
@@ -2000,6 +2000,15 @@ class PlaybackService : MediaSessionService() {
                     seekRevision += 1
                     lastPosition = value.coerceAtLeast(0.0).coerceAtMost(if (lastDuration > 0) lastDuration else value.coerceAtLeast(0.0))
                     player?.seekTo((lastPosition * 1000).toLong())
+                    publish()
+                } else if (value.isFinite() && (resolvingNative || player != null)) {
+                    val target = value.coerceAtLeast(0.0).let { if (lastDuration > 0) it.coerceAtMost(lastDuration) else it }
+                    seekRevision += 1
+                    userPositionSeek = true
+                    requestedStartPosition = target
+                    lastPosition = target
+                    initialResumePolicy = null
+                    if (resolvingNative) resolutionSeekPosition = target
                     publish()
                 }
                 if (resumePending && prepared) control("resume")

@@ -88,7 +88,7 @@ export function createNativeAudio(plugin: string, bind?: (callback: (state: Stat
     return clock.position(performance.now())
   }
 
-  const prepare = (track: Track) => invoke(`plugin:${plugin}|control`, {action: 'prepare', ...mediaMetadata(track)})
+  const prepare = (track: Track, position = 0) => invoke(`plugin:${plugin}|control`, {action: 'prepare', ...mediaMetadata(track), value: position})
 
   return {observe, play, setCollection, control, snapshot, playbackClock, prepare}
 }

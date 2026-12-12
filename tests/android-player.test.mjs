@@ -51,7 +51,10 @@ const output = await build({
         globalThis.nativeTest.controls.push(args);
         await globalThis.nativeTest.control?.(...args);
       };
-      export const prepareAndroidAudio = async t => globalThis.nativeTest.controls.push(['prepare', t.id]);
+      export const prepareAndroidAudio = async (t, position) => {
+        globalThis.nativeTest.controls.push(['prepare', t.id]);
+        globalThis.nativeTest.prepare?.(t, position);
+      };
       export const playAndroidAudio = async (...args) => globalThis.nativeTest.plays.push(args);
     `
         }))
@@ -218,8 +221,13 @@ test('Android resumes the same queue entry from its paused position after the na
     if (action === 'resume-user') throw {code: 'native_not_ready'}
   }
   nativeTest.state = {stopped: true}
+  nativeTest.prepare = (prepared, position) => nativeTest.event({id: prepared.id, status: 'buffering', stopped: true, position})
   const statuses = []
-  store.subscribe(state => statuses.push(state.status))
+  const positions = []
+  store.subscribe(state => {
+    statuses.push(state.status)
+    positions.push(state.progressSeconds)
+  })
 
   await store.getState().toggle()
 
@@ -231,8 +239,15 @@ test('Android resumes the same queue entry from its paused position after the na
     [track.id, second.id]
   )
   assert.ok(!statuses.includes('playing'))
+  assert.ok(positions.length > 0 && positions.every(position => position === 35))
   nativeTest.event({id: track.id, status: 'playing', position: 36})
   assert.equal(store.getState().status, 'playing')
+  store.getState().seek(0)
+  nativeTest.event({id: track.id, status: 'playing', position: 0})
+  assert.equal(store.getState().progressSeconds, 0)
+  nativeTest.event({id: track.id, status: 'paused', position: 14})
+  await store.getState().play(second)
+  assert.equal(store.getState().progressSeconds, 0)
 })
 
 test('Android waits for the native service to confirm resume without reloading an existing source', async () => {

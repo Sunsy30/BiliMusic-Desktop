@@ -449,8 +449,19 @@ class PlayerPlugin: Plugin {
     private func switchSource(_ url: URL, gainDb: Double? = nil, gainRevision: Double? = nil, completion: @escaping (String?) -> Void) {
         pendingUpgrade = nil
         cancelSourceSwitch()
+        guard !initialSeekPending, !seekPending else {
+            completion("当前音源尚未就绪，已保留原音质")
+            return
+        }
         let request = generation, id = state.id, original = player, seek = seekRevision,
             sourceRevision = sourceSwitchRevision
+        func sourcePosition(_ owner: PlayerPlugin) -> CMTime {
+            let current = original.currentTime()
+            if !owner.mediaSourceInvalidated, original.currentItem?.status == .readyToPlay, current.seconds.isFinite {
+                return current
+            }
+            return CMTime(seconds: owner.state.position, preferredTimescale: 600)
+        }
         let candidate = standbyPlayer
         candidate.volume = 0
         candidate.isMuted = true
@@ -485,10 +496,8 @@ class PlayerPlugin: Plugin {
                 }
                 guard !preparing, item.status == .readyToPlay, candidate.status == .readyToPlay else { return }
                 preparing = true
-                let currentPosition = original.currentTime().seconds
-                let position = currentPosition.isFinite ? currentPosition : self.state.position
                 candidate.seek(
-                    to: CMTime(seconds: max(0, position), preferredTimescale: 600),
+                    to: sourcePosition(self),
                     toleranceBefore: .zero,
                     toleranceAfter: .zero
                 ) { [weak self, weak candidate] completed in
@@ -527,7 +536,7 @@ class PlayerPlugin: Plugin {
                                         self.cancelSourceSwitch("新音源定位失败，已保留原音质")
                                         return
                                     }
-                                    let position = original.currentTime()
+                                    let position = sourcePosition(self)
                                     if position.seconds.isFinite,
                                        abs(position.seconds - candidate.currentTime().seconds) > 0.25 {
                                         candidate
@@ -574,6 +583,7 @@ class PlayerPlugin: Plugin {
         original.replaceCurrentItem(with: nil)
         player = candidate
         standbyPlayer = original
+        mediaSourceInvalidated = false
         generation += 1
         state.revision = generation
         seekPending = false
@@ -769,6 +779,8 @@ class PlayerPlugin: Plugin {
                 generation += 1
                 positionObservedAt = 0
                 seekPending = false
+                startPosition = max(0, args.value ?? 0)
+                initialSeekPending = false
                 hasMediaAdvanced = false
                 lastMediaPosition = -1
                 desiredPlaying = false
@@ -780,6 +792,7 @@ class PlayerPlugin: Plugin {
                 state = PlayerSnapshot(
                     id: args.id,
                     status: "buffering",
+                    position: startPosition,
                     duration: track?.durationSeconds ?? 0,
                     track: track,
                     revision: generation
@@ -1256,7 +1269,8 @@ class PlayerPlugin: Plugin {
         at position: Double = 0,
         autoplay: Bool = true,
         upgrade: URL? = nil,
-        automaticResume: AutomaticResumePolicy? = nil
+        automaticResume: AutomaticResumePolicy? = nil,
+        observesStartPosition: Bool = false
     ) throws {
         playbackRecovery.prepare(policy: automaticResume)
         cancelSourceSwitch()
@@ -1274,9 +1288,9 @@ class PlayerPlugin: Plugin {
         state.errorCode = nil
         state.stopped = false
         state.status = autoplay ? "buffering" : "paused"
-        state.position = 0
         startPosition = position
-        initialSeekPending = position > 0
+        initialSeekPending = position > 0 || automaticResume != nil
+        initialUserSeek = observesStartPosition
         mediaSourceInvalidated = false
         NSLog("BiliMusic audio start: host=%@ port=%ld position=%.3f", url.host ?? "", url.port ?? 0, position)
         let item = AVPlayerItem(url: url)
@@ -1321,17 +1335,18 @@ class PlayerPlugin: Plugin {
                     do { position = try playbackStartPosition(
                         self.startPosition,
                         duration: duration,
-                        policy: automaticResume
+                        policy: self.playbackRecovery.automaticResume
                     ) } catch { self.fail(error.localizedDescription, code: "duration_unavailable")
                         return
                     }
                     self.playbackRecovery.chosePosition()
-                    self.startPosition = 0
-                    self.state.position = position
+                    self.startPosition = position
+                    let observesPosition = self.initialUserSeek
+                    self.initialUserSeek = false
                     self.initialSeekPending = position > 0
                     self.upgradeAfterPosition = position + 0.75
                     if position > 0 {
-                        self.state.position = position
+                        let seek = self.seekRevision
                         self.player.seek(
                             to: CMTime(seconds: position, preferredTimescale: 600),
                             toleranceBefore: CMTime(seconds: 0.1, preferredTimescale: 600),
@@ -1339,13 +1354,15 @@ class PlayerPlugin: Plugin {
                         ) { [weak self] completed in
                             self?.onMain { [weak self] in
                                 guard let self, self.generation == request,
-                                      item === self.player.currentItem else { return }
-                                self.initialSeekPending = false
+                                      self.seekRevision == seek, item === self.player.currentItem else { return }
                                 self.playbackRecovery.completedSeek(completed)
                                 if !completed {
                                     self.playbackFailed()
                                     return
                                 }
+                                self.initialSeekPending = false
+                                self.state.position = position
+                                if observesPosition { self.savePosition(force: true, observed: true) }
                                 if self.desiredPlaying {
                                     self.player.rate = self.playbackRate
                                 }
@@ -1353,6 +1370,8 @@ class PlayerPlugin: Plugin {
                             }
                         }
                     } else {
+                        self.state.position = position
+                        if observesPosition { self.savePosition(force: true, observed: true) }
                         if self.desiredPlaying, self.player.timeControlStatus != .playing {
                             self.player.rate = self.playbackRate
                         }
@@ -1364,7 +1383,7 @@ class PlayerPlugin: Plugin {
         if autoplay {
             watchPlayback()
         }
-        if autoplay, position == 0 {
+        if autoplay, !initialSeekPending {
             player.rate = playbackRate
         } else {
             player.pause()
@@ -1481,7 +1500,8 @@ class PlayerPlugin: Plugin {
         backgroundPlaybackWanted = false
         let stale = pausedAt.map { Date().timeIntervalSince1970 - $0 >= 120 } ?? false
         pausedAt = nil
-        if mediaSourceInvalidated || player.currentItem?.status == .failed || state
+        let needsNewItem = state.stopped && initialSeekPending
+        if mediaSourceInvalidated || needsNewItem || player.currentItem?.status == .failed || state
             .error != nil || stale || playbackRecovery.seekFailed, recoverCurrentPlayback(at: checkpoint) {
             return
         }
@@ -1531,12 +1551,12 @@ class PlayerPlugin: Plugin {
     private func recoverCurrentPlayback(at checkpoint: Double? = nil) -> Bool {
         guard !recoveryAttempted,
               let track = state.track ?? tracks.first(where: { $0.id == state.id }) else { return false }
-        let current = player.currentTime().seconds
+        let current = !mediaSourceInvalidated && player.currentItem?.status == .readyToPlay
+            ? player.currentTime().seconds : .nan
         let position = checkpoint ?? playbackRecovery.position(
             current: current,
             saved: state.position,
-            requested: startPosition,
-            initialPending: initialSeekPending || seekPending
+            pending: initialSeekPending || seekPending ? startPosition : nil
         )
         recoveryResumePolicy = checkpoint == nil ? playbackRecovery.automaticResume : nil
         recoveryAttempted = true
@@ -1596,6 +1616,8 @@ class PlayerPlugin: Plugin {
 
     private var seekRevision = 0
     private var seekPending = false
+    private var resolutionSeekPosition: Double?
+    private var initialUserSeek = false
     private var hasMediaAdvanced = false
     private var lastMediaPosition: Double = -1
     private var lastMediaAdvanceAt = ProcessInfo.processInfo.systemUptime
@@ -1606,6 +1628,9 @@ class PlayerPlugin: Plugin {
     }
 
     private func seek(_ seconds: Double, observesUserPosition: Bool = true, completion: (() -> Void)? = nil) {
+        guard state.id != nil else { completion?()
+            return
+        }
         let resumeAfterSeek = observesUserPosition && resumeSeekPending
         if observesUserPosition {
             cancelResumeSeek()
@@ -1625,7 +1650,23 @@ class PlayerPlugin: Plugin {
         state.advancing = false
         let revision = seekRevision
         let item = player.currentItem
-        state.position = target
+        let wasInitialSeekPending = initialSeekPending
+        startPosition = target
+        if observesUserPosition { state.position = target }
+        if item == nil || item?.status == .unknown {
+            // The ready callback owns the first seek on this item.
+            if nativeResolutionPending { resolutionSeekPosition = target }
+            initialUserSeek = observesUserPosition
+            playbackRecovery.chosePosition()
+            recoveryResumePolicy = nil
+            initialSeekPending = true
+            seekPending = false
+            publish()
+            completion?()
+            return
+        }
+        initialSeekPending = false
+        initialUserSeek = false
         player.seek(
             to: CMTime(seconds: target, preferredTimescale: 600),
             toleranceBefore: .zero,
@@ -1649,6 +1690,8 @@ class PlayerPlugin: Plugin {
                 }
                 if resumeAfterSeek, self.resumeRevision == resumeRevision {
                     self.resume()
+                } else if wasInitialSeekPending, self.desiredPlaying {
+                    self.player.rate = self.playbackRate
                 }
                 self.refresh()
             }
@@ -1805,7 +1848,7 @@ class PlayerPlugin: Plugin {
 
     private func savePosition(force: Bool = false, completed: Bool = false, observed: Bool = false) {
         guard let id = state.id, let account = playbackAccount, player.currentItem?.status == .readyToPlay,
-              !initialSeekPending, !seekPending, !playbackRecovery.seekFailed else { return }
+              !mediaSourceInvalidated, !initialSeekPending, !seekPending, !playbackRecovery.seekFailed else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if !force && now - positionSavedAt < 15 {
             return
@@ -1861,8 +1904,8 @@ class PlayerPlugin: Plugin {
         }
         if let item = player.currentItem {
             let position = player.currentTime().seconds, duration = item.duration.seconds
-            if position.isFinite, !initialSeekPending, !seekPending, !playbackRecovery.seekFailed,
-               item.status != .failed {
+            if position.isFinite, !mediaSourceInvalidated, !initialSeekPending, !seekPending, !playbackRecovery.seekFailed,
+               item.status == .readyToPlay {
                 state.position = max(0, position)
             }
             if duration.isFinite, duration > 0 {
@@ -2085,6 +2128,7 @@ class PlayerPlugin: Plugin {
             return
         }
         let account = playbackAccount ?? queueSession
+        resolutionSeekPosition = nil
         cancelResumeSeek()
         cancelInterruptionResume()
         if !refresh {
@@ -2122,7 +2166,10 @@ class PlayerPlugin: Plugin {
         observeQueueTrack(track.id)
         state.id = track.id
         state.track = track
-        state.position = 0
+        // Recovery keeps the previous clock visible until the replacement item is positioned.
+        if !refresh { state.position = 0 }
+        startPosition = position ?? 0
+        initialSeekPending = position != nil
         state.duration = track.durationSeconds
         prepareArtwork(for: track)
         state.error = nil
@@ -2211,7 +2258,10 @@ class PlayerPlugin: Plugin {
             entryOrder = entryOrder.flatMap { $0 == id ? parts.map(\.id) : [$0] }
             tracks.replaceSubrange(index ... index, with: parts)
         }
+        let explicitPosition = result.track?.id == nil || result.track?.id == state.id ? resolutionSeekPosition : nil
+        resolutionSeekPosition = nil
         if let track = result.track {
+            if state.id != track.id { state.position = 0 }
             state.id = track.id
             state.track = track
             state.duration = track.durationSeconds
@@ -2224,14 +2274,15 @@ class PlayerPlugin: Plugin {
             ))
             prepareArtwork(for: track)
         }
-        let policy = result.automaticResume ?? recoveryResumePolicy
+        let policy = explicitPosition == nil ? (result.automaticResume ?? recoveryResumePolicy) : nil
         recoveryResumePolicy = nil
         outputGain.plan(result.loudnessGainDb ?? 0)
         do { try start(
             url,
-            at: result.position ?? 0,
+            at: explicitPosition ?? result.position ?? 0,
             upgrade: result.upgradeUrl.flatMap(localMediaURL),
-            automaticResume: policy
+            automaticResume: policy,
+            observesStartPosition: explicitPosition != nil
         ) } catch { fail("无法启动音频，请重新播放", code: mediaErrorCode(error as NSError)) }
     }
 
