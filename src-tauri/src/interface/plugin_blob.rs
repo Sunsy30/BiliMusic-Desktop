@@ -1,6 +1,8 @@
 use super::plugin_platform::{PluginHost, main_window};
 use crate::{
-    infrastructure::plugins::blob::{BlobError, BlobStorage, BlobWrite},
+    infrastructure::plugins::blob::{
+        BlobError, BlobStorage, BlobUploadRequest, BlobWrite, sweep_interval,
+    },
     plugin_runtime::PluginFailure,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -43,6 +45,14 @@ impl Blobs {
             .ok_or_else(|| failure(BlobError::Invalid))?;
         let opened = BlobStorage::initialize(root).map_err(failure)?;
         *storage = Some(opened.clone());
+        let sweeper = opened.clone();
+        tauri::async_runtime::spawn(async move {
+            let period = sweep_interval();
+            loop {
+                tokio::time::sleep(period).await;
+                let _ = sweeper.sweep();
+            }
+        });
         Ok(opened)
     }
 }
@@ -84,6 +94,25 @@ pub enum BlobOperation {
         expected: Option<Option<String>>,
     },
     Usage,
+    CreateUpload {
+        key: String,
+        #[serde(default)]
+        size_hint: Option<u64>,
+        #[serde(default)]
+        content_type: Option<String>,
+        #[serde(default)]
+        cache: Option<bool>,
+        #[serde(default)]
+        expected: Option<Option<String>>,
+    },
+    WriteUpload {
+        upload_id: String,
+        offset: u64,
+        bytes: String,
+    },
+    FinishUpload {
+        upload_id: String,
+    },
 }
 
 impl BlobOperation {
@@ -95,6 +124,9 @@ impl BlobOperation {
             Self::List { .. } => "blob.list",
             Self::Delete { .. } => "blob.delete",
             Self::Usage => "blob.usage",
+            Self::CreateUpload { .. } => "blob.createUpload",
+            Self::WriteUpload { .. } => "blob.write",
+            Self::FinishUpload { .. } => "blob.finish",
         }
     }
 }
@@ -107,6 +139,7 @@ fn failure(error: BlobError) -> PluginFailure {
         BlobError::RevisionConflict => {
             PluginFailure::new("blob_revision_conflict", "Blob 内容已更新，请重新读取")
         }
+        BlobError::NotFound => PluginFailure::new("not_found", "Blob 对象或上传不存在"),
         BlobError::Io(_) | BlobError::Database(_) => {
             PluginFailure::new("internal", "Blob 存储暂时不可用")
         }
@@ -193,6 +226,50 @@ fn run(
         BlobOperation::Usage => {
             let usage = storage.usage(plugin).map_err(failure)?;
             serde_json::to_value(usage).map_err(|_| failure(BlobError::Invalid))
+        }
+        BlobOperation::CreateUpload {
+            key,
+            size_hint,
+            content_type,
+            cache,
+            expected,
+        } => {
+            let expected = expected.as_ref().map(|value| value.as_deref());
+            let upload = storage
+                .create_upload(
+                    plugin,
+                    BlobUploadRequest {
+                        key: &key,
+                        size_hint,
+                        content_type: content_type.as_deref(),
+                        expected,
+                        cache: cache.unwrap_or(false),
+                    },
+                )
+                .map_err(failure)?;
+            serde_json::to_value(upload).map_err(|_| failure(BlobError::Invalid))
+        }
+        BlobOperation::WriteUpload {
+            upload_id,
+            offset,
+            bytes,
+        } => {
+            let bytes = STANDARD
+                .decode(bytes.as_bytes())
+                .map_err(|_| failure(BlobError::Invalid))?;
+            if bytes.len() > MAX_PUT_BYTES {
+                return Err(failure(BlobError::TooLarge));
+            }
+            let offset = storage
+                .write_upload(plugin, &upload_id, offset, &bytes)
+                .map_err(failure)?;
+            Ok(json!({"offset": offset}))
+        }
+        BlobOperation::FinishUpload { upload_id } => {
+            let meta = storage
+                .finish_upload(plugin, None, None, &upload_id)
+                .map_err(failure)?;
+            serde_json::to_value(meta).map_err(|_| failure(BlobError::Invalid))
         }
     }
 }

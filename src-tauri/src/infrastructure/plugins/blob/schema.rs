@@ -10,7 +10,7 @@ use super::params::{DEFAULT_QUOTA_BYTES, MAX_CHUNK_BYTES, MAX_KEY_BYTES, MAX_NAM
 use rusqlite::{Connection, TransactionBehavior};
 use std::time::Duration;
 
-pub const VERSION: i64 = 1;
+pub const VERSION: i64 = 2;
 
 pub(super) fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
     connection.busy_timeout(Duration::from_secs(5))?;
@@ -28,6 +28,16 @@ pub(super) fn migrate(connection: &mut Connection) -> rusqlite::Result<()> {
         let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute_batch(&schema_v1())?;
         transaction.execute_batch("PRAGMA user_version=1;")?;
+        transaction.commit()?;
+    }
+    // Uploads distinguish "no expectation" from "the key must be absent", and
+    // the nullable revision column alone cannot: both would read as NULL.
+    if version < 2 {
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        transaction.execute_batch(
+            "ALTER TABLE blob_upload ADD COLUMN expected_kind INTEGER NOT NULL DEFAULT 0 CHECK(expected_kind IN (0, 1, 2));",
+        )?;
+        transaction.execute_batch("PRAGMA user_version=2;")?;
         transaction.commit()?;
     }
     Ok(())

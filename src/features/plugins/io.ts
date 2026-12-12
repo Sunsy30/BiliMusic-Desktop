@@ -589,6 +589,25 @@ export const ioHandlers: Record<string, Handler> = {
     if (expected !== undefined) operation.expected = expected
     return blobOperation(session, call, operation)
   },
+  'blob.createUpload'(session, call) {
+    const input = record(call.args[0])
+    const operation: Record<string, unknown> = {kind: 'createUpload', key: string(input.key, 256)}
+    if (input.sizeHint !== undefined) operation.sizeHint = integer(input.sizeHint, 0)
+    if (input.contentType !== undefined) operation.contentType = string(input.contentType, 255)
+    if (input.cache !== undefined) operation.cache = input.cache === true
+    const expected = blobExpected(input.expected)
+    if (expected !== undefined) operation.expected = expected
+    return blobOperation(session, call, operation)
+  },
+  'blob.write'(session, call) {
+    const input = record(call.args[0])
+    const bytes = fromBytes(input.bytes)
+    if (bytes.length > blobWriteLimit) failure('storage_too_large', '单次写入不能超过 1 MiB')
+    return blobOperation(session, call, {kind: 'writeUpload', uploadId: string(input.uploadId, 512), offset: integer(input.offset), bytes: toBytes(bytes).$bytes})
+  },
+  'blob.finish'(session, call) {
+    return blobOperation(session, call, {kind: 'finishUpload', uploadId: string(record(call.args[0]).uploadId, 512)})
+  },
   'blob.get'(session, call) {
     const input = record(call.args[0])
     const operation: Record<string, unknown> = {kind: 'get', key: string(input.key, 256)}
