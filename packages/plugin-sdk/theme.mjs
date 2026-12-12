@@ -256,6 +256,7 @@ export const ICON_SLOTS = [
     'user-minus',
     'user-plus',
     'volume',
+    'volume-x',
     'wand-sparkles',
     'waves',
     'x',

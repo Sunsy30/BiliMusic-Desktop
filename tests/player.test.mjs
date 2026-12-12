@@ -378,6 +378,66 @@ test('restart restores queue, position and volume without autoplay', async () =>
   listeners.pagehide()
 })
 
+test('dock mute silences desktop output without losing the volume, and any volume change unmutes', () => {
+  const {store, audio} = setup()
+  store.getState().setVolume(0.4)
+  assert.equal(audio[0].volume, 0.4)
+
+  store.getState().toggleMute()
+  assert.equal(store.getState().muted, true)
+  assert.equal(store.getState().volume, 0.4)
+  assert.equal(audio[0].volume, 0)
+
+  store.getState().toggleMute()
+  assert.equal(store.getState().muted, false)
+  assert.equal(store.getState().volume, 0.4)
+  assert.equal(audio[0].volume, 0.4)
+
+  store.getState().toggleMute()
+  store.getState().setVolume(0.25)
+  assert.equal(store.getState().muted, false)
+  assert.equal(store.getState().volume, 0.25)
+  assert.equal(audio[0].volume, 0.25)
+})
+
+test('muting at zero volume restores the last audible volume', () => {
+  const {store, audio} = setup()
+  store.getState().setVolume(0.4)
+  store.getState().setVolume(0)
+  store.getState().toggleMute()
+  assert.equal(store.getState().muted, true)
+  assert.equal(store.getState().volume, 0)
+
+  store.getState().toggleMute()
+  assert.equal(store.getState().muted, false)
+  assert.equal(store.getState().volume, 0.4)
+  assert.equal(audio[0].volume, 0.4)
+})
+
+test('restart keeps the muted state and silences playback until unmuted', async () => {
+  const {store, audio} = setup({state: {current: track('1'), queue: [track('1')], progressSeconds: 0, durationSeconds: 120, volume: 0.25, muted: true}, version: 2})
+  assert.equal(store.getState().muted, true)
+  assert.equal(store.getState().lastAudibleVolume, 0.25)
+  await store.getState().toggle()
+  assert.equal(audio[0].volume, 0)
+
+  store.getState().toggleMute()
+  assert.equal(store.getState().muted, false)
+  assert.equal(audio[0].volume, 0.25)
+})
+
+test('muted state is persisted with the player snapshot', t => {
+  t.mock.timers.enable({apis: ['setTimeout']})
+  const {store, storage} = setup()
+  store.getState().setVolume(0.4)
+  store.getState().toggleMute()
+  t.mock.timers.tick(1000)
+  const saved = JSON.parse(storage.get('resonance-player-v1'))
+  assert.equal(saved.state.muted, true)
+  assert.equal(saved.state.volume, 0.4)
+  assert.equal(saved.state.lastAudibleVolume, 0.4)
+})
+
 test('a comment seek while audio is unloaded overrides the saved checkpoint only for the current track', async () => {
   const restore = {state: {current: track('1'), queue: [track('1')], progressSeconds: 12, durationSeconds: 120}, version: 0}
   const first = setup(restore)

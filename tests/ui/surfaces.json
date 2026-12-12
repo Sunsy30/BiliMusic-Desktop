@@ -646,6 +646,7 @@
     ],
     "files": {
       "src/features/player/DockVolume.tsx": "component",
+      "src/features/player/DockMuteButton.tsx": "component",
       "src/features/player/PlaybackError.tsx": "component",
       "src/features/player/PlaybackModeButton.tsx": "component",
       "src/features/player/PlayerProgress.tsx": "component",

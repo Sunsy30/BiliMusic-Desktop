@@ -141,6 +141,7 @@ import {
   UserRoundMinus as LucideUserRoundMinus,
   UserRoundPlus as LucideUserRoundPlus,
   Volume2 as LucideVolume2,
+  VolumeX as LucideVolumeX,
   WandSparkles as LucideWandSparkles,
   Waves as LucideWaves,
   X as LucideX,
@@ -444,6 +445,7 @@ export const UserRound = themed('user', LucideUserRound)
 export const UserRoundMinus = themed('user-minus', LucideUserRoundMinus)
 export const UserRoundPlus = themed('user-plus', LucideUserRoundPlus)
 export const Volume2 = themed('volume', LucideVolume2)
+export const VolumeX = themed('volume-x', LucideVolumeX)
 export const WandSparkles = themed('wand-sparkles', LucideWandSparkles)
 export const Waves = themed('waves', LucideWaves)
 export const X = themed('x', LucideX)
