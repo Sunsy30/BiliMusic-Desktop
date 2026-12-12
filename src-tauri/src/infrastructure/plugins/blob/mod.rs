@@ -17,7 +17,7 @@ mod ops;
 mod params;
 mod schema;
 
-pub(crate) use ops::BlobWrite;
+pub(crate) use ops::{BlobUploadRequest, BlobWrite};
 
 use rusqlite::Connection;
 use std::{
@@ -39,6 +39,8 @@ pub enum BlobError {
     Full,
     #[error("Blob 版本冲突")]
     RevisionConflict,
+    #[error("Blob 对象或上传不存在")]
+    NotFound,
 }
 
 /// A device-scoped Blob root. One instance exists per installation, not per
@@ -67,6 +69,8 @@ impl BlobStorage {
         let mut connection = storage.open()?;
         schema::migrate(&mut connection).map_err(BlobError::Database)?;
         storage.clean_uploads(&connection)?;
+        drop(connection);
+        storage.sweep()?;
         Ok(storage)
     }
 
@@ -98,6 +102,12 @@ impl BlobStorage {
         }
         Ok(())
     }
+}
+
+/// How often the host drains expired uploads and grace-period chunks while the
+/// app is open. Startup also sweeps once.
+pub fn sweep_interval() -> std::time::Duration {
+    std::time::Duration::from_secs(params::GC_INTERVAL_SECS)
 }
 
 /// Upload bodies are host-chosen names, so anything left in `uploads/` after a

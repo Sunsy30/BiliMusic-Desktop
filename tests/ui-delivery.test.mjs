@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {schedule, summarize, baseline} from '../scripts/ui/bench-stats.mjs'
@@ -79,8 +79,8 @@ function fixture(t) {
   const artifacts = required.map(id => {
     const ref = put(id, id)
     const signature = put(id + '.json', {sha256: ref.sha256, signer: 'test', verified: true})
-    const versions = {'plugin-sdk': '1.2.0', 'plugin-tools': '1.2.0', 'plugin-ui': '1.0.0'}
-    return {...ref, id, sourceSha: revision, version: versions[id] ?? '0.6.0', appId: 'test', build: 1, signer: 'test', signature, restore: 'old', location: 'local'}
+    const version = ['plugin-sdk', 'plugin-tools', 'plugin-ui'].includes(id) ? JSON.parse(readFileSync(new URL('../packages/' + id + '/package.json', import.meta.url), 'utf8')).version : '0.6.0'
+    return {...ref, id, sourceSha: revision, version, appId: 'test', build: 1, signer: 'test', signature, restore: 'old', location: 'local'}
   })
   const raw = recording()
   raw.builds[1].lock = proof.sha256

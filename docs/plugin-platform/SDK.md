@@ -324,6 +324,7 @@ B 站关联收藏夹遵循远程视频级规则，按 BV 去重，在 `applied[]
 | `storage.commit({partition?, set?, delete?, expected?})` | 批量比较版本后原子更新，返回新版本或冲突。更新包时可执行幂等迁移 | 本插件；配额及迁移失败回滚 |
 | `blob.put({key, bytes, contentType?, cache?, expected?})` / `blob.get({key, offset?, length?})` | 读写本插件私有的不透明字节。`put` 单次写入不超过 1 MiB，覆盖写产生新 revision；`get` 支持任意 offset/length，返回 `Uint8Array` 或 `null` | `storage.blob`，按插件隔离并受配额约束 |
 | `blob.stat({key})` / `blob.list({prefix?, cursor?, limit?})` / `blob.delete({key, expected?})` / `blob.usage()` | 查询元数据、按键前缀分页、幂等删除，以及逻辑/物理用量。`expected` 不匹配返回 `blob_revision_conflict` | `storage.blob` |
+| `blob.createUpload({key, sizeHint?, contentType?, cache?, expected?})` / `blob.write({uploadId, offset, bytes})` / `blob.finish({uploadId})` | 流式写入大对象：`write` 的 `offset` 必须等于已接收字节数，重试同一 offset 会失败而不是重复写入；`finish` 逐块哈希落盘后一次性提交，中断或超额不产生对象。单次 `write` 不超过 1 MiB，未完成上传 24 h 后回收 | `storage.blob` |
 | `tasks.schedule({id, command, args?, atMs, repeatMs?})` | 安排声明的本插件命令，返回任务 ID；同 ID 更新同一任务。长任务用取消信号和存储保存可恢复进度 | `tasks.background`，按任务数量、频次和资源预算 |
 | `tasks.list()` / `tasks.cancel(id)` | 管理自己的任务和执行状态。应用恢复时调度仍有效任务 | `tasks.background` |
 | `extensions.provide({contract, version}, handler)` | 注册显式版本化的可协作服务。处理函数接受 `{method, input: Json}`，返回经过契约校验的 `Json` | `extensions.provide`，限定契约名 |

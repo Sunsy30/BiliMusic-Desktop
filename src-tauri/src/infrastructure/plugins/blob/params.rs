@@ -37,3 +37,21 @@ pub(super) const MAX_OBJECTS: u64 = 10_000;
 /// `list` page size when the plugin omits it, and the largest accepted value.
 pub(super) const LIST_DEFAULT: u32 = 100;
 pub(super) const LIST_MAX: u32 = 1_000;
+
+/// Size the host hashes into one chunk when it writes an object. The last
+/// chunk of an object may be shorter; the host never lets a plugin choose it.
+pub(super) const CHUNK_BYTES: usize = 1024 * 1024;
+
+/// Unfinished uploads expire after 24 h. `initialize` also drops every upload
+/// row and file it finds, because an upload only lives in the process that
+/// created it: there is no resume call, so a row from a previous launch can
+/// never be finished.
+pub(super) const UPLOAD_TTL_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// A chunk whose refcount reaches zero stays on disk for this grace window so
+/// a crashed writer or a slow reader cannot observe a hole. The sweep deletes
+/// it afterwards.
+pub(super) const GC_GRACE_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// How often the background sweep runs while the app is open.
+pub(super) const GC_INTERVAL_SECS: u64 = 60 * 60;
