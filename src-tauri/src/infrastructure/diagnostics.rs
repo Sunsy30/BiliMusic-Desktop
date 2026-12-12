@@ -60,6 +60,11 @@ pub enum Step {
     PluginExecute,
     PluginCapability,
     PluginRender,
+    PluginPackageCheck,
+    PluginPageCreated,
+    PluginPageLoaded,
+    PluginPagePainted,
+    PluginPageVisible,
     PluginDeactivate,
     PluginExit,
 }
@@ -238,6 +243,11 @@ impl Input {
                 | Step::PluginExecute
                 | Step::PluginCapability
                 | Step::PluginRender
+                | Step::PluginPackageCheck
+                | Step::PluginPageCreated
+                | Step::PluginPageLoaded
+                | Step::PluginPagePainted
+                | Step::PluginPageVisible
                 | Step::PluginDeactivate
                 | Step::PluginExit
         );
@@ -1042,6 +1052,30 @@ mod tests {
         assert_eq!(records.len(), 1);
         assert_eq!(records[0].1.record.at, now);
         assert_eq!(bytes, MAX_BYTES / 2);
+    }
+
+    #[test]
+    fn plugin_page_stage_steps_reach_the_journal() {
+        for step in [
+            Step::PluginPackageCheck,
+            Step::PluginPageCreated,
+            Step::PluginPageLoaded,
+            Step::PluginPagePainted,
+            Step::PluginPageVisible,
+        ] {
+            let mut input = Input::new(&operation(), Area::Plugin, step, Outcome::Succeeded);
+            input.plugin_id = Some("author.tool".into());
+            input.plugin_version = Some("1.0.0".into());
+            input.elapsed_ms = Some(12);
+            let sanitized = input.sanitized().expect("page stages are journaled");
+            assert_eq!(sanitized.step, step);
+            assert_eq!(sanitized.plugin_id.as_deref(), Some("author.tool"));
+            assert_eq!(sanitized.elapsed_ms, Some(12));
+        }
+        let mut playback = Input::new(&operation(), Area::Plugin, Step::Start, Outcome::Succeeded);
+        playback.plugin_id = Some("author.tool".into());
+        playback.plugin_version = Some("1.0.0".into());
+        assert!(playback.sanitized().is_none());
     }
 
     #[test]

@@ -34,6 +34,11 @@ const steps: Record<DiagnosticStep, string> = {
   'plugin-execute': '执行',
   'plugin-capability': '调用宿主接口',
   'plugin-render': '打开插件页面',
+  'plugin-package-check': '校验插件包',
+  'plugin-page-created': '创建页面视图',
+  'plugin-page-loaded': '页面加载完成',
+  'plugin-page-painted': '页面首帧',
+  'plugin-page-visible': '页面可见',
   'plugin-deactivate': '停用及回收',
   'plugin-exit': '插件进程退出'
 }

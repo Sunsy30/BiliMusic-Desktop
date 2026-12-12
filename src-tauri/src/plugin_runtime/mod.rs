@@ -12,7 +12,10 @@ pub(crate) use page::android::{init as init_android_pages, supported as android_
 #[cfg(target_env = "ohos")]
 pub(crate) use page::ohos::init as init_ohos_pages;
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
-pub use page::{PageAssets, PageBounds, PageCallback, PageMotion, PageRequest, PluginPage};
+pub use page::{
+    PageAssets, PageBounds, PageCallback, PageHooks, PageMotion, PageRequest, PageStage,
+    PageStageCallback, PluginPage,
+};
 pub use preparation::prepare_candidate;
 
 use protocol::{API_VERSION, HostFrame, SOURCE_LIMIT, WorkerFrame};
