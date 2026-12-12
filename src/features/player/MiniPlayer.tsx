@@ -1,3 +1,4 @@
+import {EntryList} from './EntryList'
 import {accountQueryKey} from '../../services/queryKeys'
 import {useEffect, useMemo, useRef, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
@@ -127,6 +128,20 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
   )
 }
 function MiniQueue() {
+  const entries = usePlayerStore(state => state.occurrences)
+  if (entries)
+    return (
+      <div className="mini-queue" data-virtual-scroll="" aria-label="迷你播放队列">
+        <header>
+          <span>播放队列</span>
+          <small>{entries.entries.length} 首</small>
+        </header>
+        <EntryList queue={entries} compact />
+      </div>
+    )
+  return <TrackQueue />
+}
+function TrackQueue() {
   const queue = usePlayerStore(state => state.queue)
   const current = usePlayerStore(state => state.current)
   const panel = useRef<HTMLDivElement>(null)

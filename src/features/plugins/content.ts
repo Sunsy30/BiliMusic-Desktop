@@ -98,7 +98,7 @@ export class ContentDirectory {
   private readonly loaded = new WeakMap<Snapshot, WeakSet<ContentEntry>>()
   private pending?: AbortController
   private cursors = new Set<string>()
-  private readonly query: DirectoryQuery
+  readonly query: DirectoryQuery
   readonly key: string
   constructor(
     private readonly source: DirectorySource,
@@ -222,6 +222,12 @@ export class ContentDirectory {
     checkSignal(signal)
     if (!Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(count) || count < 0) invalid('读取位置无效')
     const ids = order.ids.slice(start, start + count)
+    return this.entries(order, ids, signal)
+  }
+  async entries(order: FixedOrder, ids: readonly string[], signal: AbortSignal) {
+    const {snapshot} = order
+    this.requireSnapshot(snapshot)
+    checkSignal(signal)
     const data = new Map<string, ContentEntry>()
     const missing = ids.filter(id => !snapshot.items.has(id))
     for (let offset = 0; offset < missing.length; offset += 32) {

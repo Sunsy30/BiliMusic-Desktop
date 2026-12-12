@@ -496,7 +496,7 @@ export function App() {
     document.addEventListener('pointerdown', outside)
     return () => document.removeEventListener('pointerdown', outside)
   }, [queueOpen, queueSheet, miniMode])
-  const queue = usePlayerStore(state => state.queue)
+  const queue = usePlayerStore(state => state.occurrences?.entries ?? state.queue)
   useLayoutEffect(() => {
     if (!queueOpen || queue.length < 2) setQueueSorting(false)
   }, [queueOpen, queue.length])

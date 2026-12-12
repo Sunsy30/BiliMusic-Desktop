@@ -8,6 +8,7 @@ import {isAndroid, isIOS, isMobile, isOHOS} from '../../services/platform'
 import {isPluginActive, pluginCapability, readPluginSnapshot, supportsPluginPermission, usePluginStore} from '../../services/pluginRegistry'
 import {createExtensionIconTheme, ICON_THEME_CHANGED, useExtensionIconTheme} from '../../services/extensionIconTheme'
 import {STANDARD_COMPONENTS} from '../../../packages/plugin-sdk/contract.mjs'
+import {entryHandlers} from './entryHandlers'
 import {createContentRegistry} from './contentProviders'
 import {accountEpoch} from '../../services/accountScope'
 import {usePlayerStore} from '../player/playerStore'
@@ -204,7 +205,7 @@ export function notifyPluginSettingsChanged(plugin: string, snapshot: unknown) {
 }
 
 const applicationHandlers = createApplicationHandlers(ports)
-const handlers: Record<string, Handler> = {...musicHandlers, ...libraryHandlers, ...ioHandlers, ...applicationHandlers, ...notificationHandlers, ...platformHandlers}
+const handlers: Record<string, Handler> = {...musicHandlers, ...libraryHandlers, ...ioHandlers, ...applicationHandlers, ...notificationHandlers, ...platformHandlers, ...entryHandlers(contentProviders)}
 
 function checkPermissions(session: PluginSession, call: Call) {
   // Commits report a rejection per action. Their grants are checked in
@@ -468,7 +469,7 @@ export function installExtensionHost() {
   const disposePlayer = usePlayerStore.subscribe((current, previous) => {
     if (current.current?.id !== previous.current?.id) pluginEvent('player.trackChanged', session => (current.current ? trackInfo(session, current.current) : null))
     if (current.status !== previous.status) pluginEvent('player.stateChanged', playerSnapshot)
-    if (current.queue !== previous.queue) pluginEvent('player.queueChanged', session => ({revision: playerSnapshot(session).queueRevision}))
+    if (current.queue !== previous.queue || current.queueId !== previous.queueId || current.occurrences?.revision !== previous.occurrences?.revision) pluginEvent('player.queueChanged', session => ({revision: playerSnapshot(session).queueRevision}))
     if (Math.floor(current.progressSeconds) !== Math.floor(previous.progressSeconds)) pluginEvent('player.positionChanged', () => ({positionMs: Math.round(current.progressSeconds * 1000), durationMs: Math.round(current.durationSeconds * 1000)}))
   })
   const purgePages = () => {

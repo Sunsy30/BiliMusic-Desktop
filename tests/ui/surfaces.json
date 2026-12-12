@@ -649,6 +649,8 @@
       "src/features/player/PlaybackError.tsx": "component",
       "src/features/player/PlaybackModeButton.tsx": "component",
       "src/features/player/PlayerProgress.tsx": "component",
+      "src/features/player/EntryList.tsx": "overlay",
+      "src/features/player/entry-list.css": "styles",
       "src/features/player/QueueList.tsx": "overlay",
       "src/features/player/SleepTimer.tsx": "overlay",
       "src/features/player/useMobilePlayerSurface.ts": "dynamic"

@@ -20,7 +20,7 @@ function declaration(extension: InstalledExtension, contract: string) {
 function denied(): never {
   throw new PluginError('permission_denied', '此来源未授权')
 }
-type Source = {key: string; plugin: string; signal: AbortSignal; directories: Map<string, ContentDirectory>; bindings: ContentBindings; open: (query: DirectoryQuery) => ContentDirectory; close: () => void}
+type Source = {key: string; plugin: string; digest: string; signal: AbortSignal; directories: Map<string, ContentDirectory>; bindings: ContentBindings; open: (query: DirectoryQuery) => ContentDirectory; close: () => void}
 function makeSource(extension: InstalledExtension, provider: ProviderDeclaration, key: string, send: Dispatch, valid: () => boolean): Source {
   const controller = new AbortController()
   const {signal} = controller
@@ -65,7 +65,7 @@ function makeSource(extension: InstalledExtension, provider: ProviderDeclaration
     directories.clear()
     bindings.clear()
   }
-  return {key, plugin, signal, directories, bindings, open, close}
+  return {key, plugin, digest: extension.digest!, signal, directories, bindings, open, close}
 }
 
 export function createContentRegistry(send: Dispatch, epoch: () => number) {
@@ -96,5 +96,11 @@ export function createContentRegistry(send: Dispatch, epoch: () => number) {
   function forPlugin(owner: string) {
     return installed.get(owner)?.source ?? denied()
   }
-  return {reconcile, forPlugin, clear: () => reconcile([])}
+  type Session = import('./context').PluginSession
+  type Snapshot = import('./content').Snapshot
+  const actions: {
+    play?: (session: Session, snapshot: Snapshot, id: string, title: string) => Promise<void>
+    select?: (session: Session, snapshot: Snapshot, id: string, track: import('../../domain/track').Track) => void
+  } = {}
+  return {reconcile, forPlugin, actions, clear: () => reconcile([])}
 }

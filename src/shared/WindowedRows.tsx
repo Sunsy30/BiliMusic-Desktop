@@ -13,7 +13,7 @@ type Props<T> = {
   enabled?: boolean
   onRange?: (start: number, end: number) => void
 }
-const roots = '[data-virtual-scroll], .swipe-pages-fill .swipe-pane-content, .mobile-page-content, .stage-scroll, .collection-dialog, .library-panel, .large-main'
+const roots = '[data-virtual-scroll], .swipe-pages-fill .swipe-pane-content, .mobile-page-content, .stage-scroll, .collection-dialog, .library-panel, .large-dialog, .large-main'
 const focusSelector = '[data-row-primary],button:not([disabled]),[tabindex="0"]'
 const indexOf = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>('[data-index]')?.dataset.index : undefined)
 

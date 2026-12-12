@@ -71,6 +71,17 @@ export class StandardPage {
   get visible() {
     return this.alive && this.active
   }
+  play(snapshot: import('./content').Snapshot, id: string) {
+    if (!this.visible || !this.registry.actions?.play) return false
+    if (!this.session.grants.some(grant => grant.name === 'player.control')) return false
+    void this.registry.actions.play(this.session, snapshot, id, this.declaration.title).catch(() => {
+      if (this.visible) this.fail()
+    })
+    return true
+  }
+  bind(snapshot: import('./content').Snapshot, id: string, track: import('../../domain/track').Track) {
+    this.registry.actions?.select?.(this.session, snapshot, id, track)
+  }
   get canSelect() {
     return this.session.grants.some(grant => grant.name === 'catalog.search')
   }

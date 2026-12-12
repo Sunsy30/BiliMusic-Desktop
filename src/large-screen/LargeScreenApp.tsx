@@ -1,3 +1,4 @@
+import {EntryList} from '../features/player/EntryList'
 import {ConfirmRemovalDialog} from '../shared/ConfirmRemovalDialog'
 import {LocateCurrentButton} from '../shared/LocateCurrentButton'
 import {useLocateCurrentRow} from '../shared/useLocateCurrentRow'
@@ -81,6 +82,7 @@ export function LargeScreenApp() {
   const [historyDelete, setHistoryDelete] = useState<Track[]>()
   const current = usePlayerStore(s => s.current),
     queue = usePlayerStore(s => s.queue)
+  const totalRows = usePlayerStore(s => s.occurrences?.entries.length ?? s.queue.length)
   const playbackError = usePlayerStore(s => s.error)
   const playbackFailed = usePlayerStore(s => s.status === 'error')
   const attention = useSyncAttention(s => s.library || s.statistics),
@@ -373,7 +375,7 @@ export function LargeScreenApp() {
                   <ListMusic />
                 </ThemeControlIcon>
                 <span>队列</span>
-                <small>{queue.length}</small>
+                <small>{totalRows}</small>
               </button>
             </div>
           </footer>
@@ -550,21 +552,23 @@ function LargeQueue({onClose, onMore}: {readonly onClose: () => void; readonly o
     source = usePlayerStore(s => s.queueSource),
     [confirm, setConfirm] = useState(false)
   const currentId = usePlayerStore(state => state.current?.id)
-  const playingIndex = queue.findIndex(track => track.id === currentId)
+  const entries = usePlayerStore(s => s.occurrences)
+  const size = entries?.entries.length ?? queue.length
+  const playingIndex = entries ? entries.entries.findIndex(r => r.queueEntryId === entries.current) : queue.findIndex(track => track.id === currentId)
   const list = useRef<HTMLDivElement>(null)
-  const locateCurrent = useLocateCurrentRow(list, false, currentId)
+  const locateCurrent = useLocateCurrentRow(list, false, entries?.current ?? currentId)
   return (
-    <LargeDialog title={`播放队列 · ${queue.length}`} onClose={onClose} drawer>
+    <LargeDialog title={`播放队列 · ${size}`} onClose={onClose} drawer>
       <div className="large-queue-tools">
         <span>{source?.title || '当前队列'}</span>
         <LocateCurrentButton playingIndex={playingIndex} onLocate={locateCurrent} />
-        <button disabled={!queue.length} onClick={() => setConfirm(true)}>
+        <button disabled={!size} onClick={() => setConfirm(true)}>
           <Trash2 />
           清空
         </button>
       </div>
-      <TrackRows tracks={queue} source={source} onMore={onMore} listRef={list} currentRowId={currentId} />
-      {!queue.length && <p className="large-empty">还没有歌曲</p>}
+      {entries ? <EntryList queue={entries} list={list} /> : <TrackRows tracks={queue} source={source} onMore={onMore} listRef={list} currentRowId={currentId} />}
+      {!size && <p className="large-empty">还没有歌曲</p>}
       {confirm && (
         <ConfirmRemovalDialog title="清空播放队列" confirmLabel="清空队列" onClose={() => setConfirm(false)} onConfirm={() => usePlayerStore.getState().clearQueue()}>
           清空当前播放队列？正在播放的歌曲会继续播放。

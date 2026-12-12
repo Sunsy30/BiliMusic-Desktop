@@ -71,6 +71,7 @@ function picker(page: StandardPage, snapshot: Snapshot, entry: ContentEntry, clo
       if (!page.visible || !page.canSelect) return
       const {bvid, cid, page: part} = track.source
       page.source.bindings.set(snapshot, id, {kind: 'source', source: {provider: 'bilibili', videoId: bvid, partId: String(cid), part}})
+      page.bind(snapshot, id, track)
       selected(id)
     }
   }
@@ -134,6 +135,7 @@ export function ContentList(props: Readonly<Props>) {
         play={() => {
           page.remember('selected', key)
           setSelected(key)
+          if (('directory' in page.declaration || !page.runtime.tree.row(id)?.actions.press) && page.play(state!, key)) return
           void page.event(id, 'press', key, key)
         }}
         select={page.canSelect ? () => setEditing(item) : undefined}

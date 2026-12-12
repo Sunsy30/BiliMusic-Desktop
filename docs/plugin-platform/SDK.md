@@ -240,6 +240,12 @@ B 站关联收藏夹遵循远程视频级规则，按 BV 去重，在 `applied[]
 
 章节编辑的 `editToken` 仅在宿主确认当前分 P 可编辑时返回。官方目录存在时，`origin` 为 `official` 且写入返回 `read_only`。时间必须在时长内，按开始时间严格递增。现有上限由宿主快照提供，编辑器无需复制规则。保存以现有会话、版本和同步范围为准。
 
+### 以列表顺序播放
+
+`snapshot` 填入当前插件内容提供者的目录键，`sourceEntryId` 对应页面里被点中的那一次出现。标准列表没有声明按下事件时，宿主直接处理这次点击。自定义事件可在用户操作内调用 `await player.playList({snapshot, sourceEntryId})`。有限列表先核对全部位置和版本，成功后才替换队列。连续来源只追加已确认的页面。需要匹配视频时还要授予 `catalog.search` 的 bilibili 与 video 范围。
+
+读取 `player.getQueueEntries()` 后用 `next` 取下一页，每页最多 50 项。当前项用 `queueEntryId === current` 判断。同一视频多次入队会得到不同的 `queueEntryId`。移动、移除和插入列表都传最近读取的 `revision`，如 `await player.editQueue({revision, edit: {kind: 'moveEntry', queueEntryId, where: 'next'}})`。遇到 `conflict` 重新读取队列。旧 `getQueue` 仅返回已绑定的可见曲目，队列含未显示项时无法用旧接口整表重排。
+
 `player.on('trackChanged' | 'stateChanged' | 'positionChanged' | 'queueChanged')` 分别发送曲目、状态、带时间戳的进度、队列版本，均需 `player.read`。`library.on('changed')` 需 `library.read`，发送可见变更域和对应引用。`chapters.on('changed')` 需 `chapters.read`，发送当前分 P 的章节版本。账号切换后重新申请引用。 [播放状态与写入边界](../PLAYBACK_STATE_OWNERSHIP.md) · [外部歌曲匹配](../EXTERNAL_PLAYLIST_MATCHING.md) · [章节保存事务](../../src-tauri/src/sync/chapters.rs)
 
 ## 5. 下载、文件、剪贴板和音频

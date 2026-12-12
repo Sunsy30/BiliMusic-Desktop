@@ -1,3 +1,6 @@
+import {playbackIndex} from '../player/queueJournal'
+import {queueToken, trackOccurrence} from '../../domain/playbackQueue'
+import {visibleRows} from '../player/entryPlayer'
 import {MUSIC_LIMITS} from '../../../packages/plugin-sdk/contract.mjs'
 import {adoptSeasonQueue, logicalPlaybackIdentity, playbackIntent, playbackRates, seasonPlaybackQueue, updatePlaybackQueue, usePlayerStore} from '../player/playerStore'
 import {getVideoParts, loadRecognitionUploaderAffinities, searchLyrics, searchMetadataCatalog} from '../../services/desktopApi'
@@ -93,8 +96,30 @@ export function lyricLine(value: LyricLine) {
 }
 
 export function queueRevision() {
-  const queue = usePlayerStore.getState().queue
-  return JSON.stringify(queue.map(track => track.id))
+  return queueToken(playbackIndex.read(usePlayerStore.getState()))
+}
+
+export async function materialize(session: PluginSession, input: import('./sourceQueue').Candidate, signal: AbortSignal) {
+  session.check()
+  if (signal.aborted) return
+  if (input.kind === 'track') return session.read<Track>('track', input.track)
+  session.allow('catalog.search', 'kinds', 'video')
+  session.allow('catalog.search', 'providers', 'bilibili')
+  if (input.kind === 'source') {
+    const {bvid, cid, page} = videoReference(input.source)
+    const detail = await getVideoParts(bvid)
+    session.check()
+    if (signal.aborted) return
+    const part = detail.parts.find(p => (cid ? p.cid === cid : !page || p.page === page))
+    return part ? toTrack(detail, part) : undefined
+  }
+  const uploaderAffinities = await loadRecognitionUploaderAffinities()
+  session.check()
+  if (signal.aborted) return
+  const {title, artists, album, durationMs} = input
+  const choices = await findImportCandidates({sourceId: title, title, artists, album, durationSeconds: durationMs === undefined ? undefined : durationMs / 1000}, signal, undefined, {uploaderAffinities})
+  session.check()
+  return signal.aborted ? undefined : choices[0]?.track
 }
 
 function playbackMode() {
@@ -119,6 +144,15 @@ export function playerSnapshot(session: PluginSession) {
 function queueStatus(session: PluginSession, call: Call) {
   const state = usePlayerStore.getState()
   const revision = queueRevision()
+  if (state.occurrences) {
+    const current = state.occurrences.current
+    const slice = page(
+      visibleRows(state.occurrences).filter(row => row.track),
+      call.args[0],
+      session.handle('queueRevision', revision, revision)
+    )
+    return {...slice, items: slice.items.map(row => ({entryId: session.handle('queueTrack', row.queueEntryId, row.queueEntryId), track: trackInfo(session, row.track!), isCurrent: row.queueEntryId === current}))}
+  }
   const window = page(state.queue, call.args[0], session.handle('queueRevision', revision, revision))
   return {...window, items: window.items.map(item => ({entryId: session.handle('queueTrack', item.id, item.id), track: trackInfo(session, item), isCurrent: state.current?.id === item.id}))}
 }
@@ -287,6 +321,10 @@ async function editQueue(session: PluginSession, call: Call, workspaceNext = fal
         state.playNext(tracks)
         break
       }
+      if (state.occurrences) {
+        state.editOccurrences({kind: 'insert', rows: tracks.map(track => trackOccurrence(track)), where: edit.where === 'next' || edit.where === 'last' || edit.where === undefined ? (edit.where ?? 'last') : integer(edit.where)})
+        break
+      }
       const before = new Set(state.queue.map(track => track.id))
       state.enqueue(tracks)
       if (edit.where !== undefined && edit.where !== 'last') {
@@ -306,6 +344,11 @@ async function editQueue(session: PluginSession, call: Call, workspaceNext = fal
       break
     case 'reorder': {
       const entries = list(edit.entryIds, MUSIC_LIMITS.reorder).map(ref => session.read<string>('queueTrack', ref))
+      if (state.occurrences) {
+        if (state.occurrences.entries.some(row => row.hidden || !row.track)) failure('conflict', '队列包含未显示的条目')
+        state.editOccurrences({kind: 'order', ids: entries})
+        break
+      }
       const current = state.queue.map(track => track.id)
       const tracks = new Map(state.queue.map(track => [track.id, track]))
       if (entries.length !== current.length || new Set(entries).size !== current.length || entries.some(entry => !tracks.has(entry))) failure('invalid_argument', '队列条目不完整')

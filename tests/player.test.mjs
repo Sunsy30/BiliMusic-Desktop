@@ -126,6 +126,36 @@ const deferred = () => {
   return {promise, resolve}
 }
 
+test('same-video occurrences have separate playback sessions, pause preserves the queue and clear cancels outstanding resolution', async () => {
+  const {store, module, audio} = setup()
+  const gate = deferred()
+  const engine = module.entryPlayer
+  const entries = ['a', 'b', 'c'].map(id => ({sourceId: 'source', sourceEntryId: id, queueEntryId: id, bindingVersion: 0, status: 'pending', content: {sourceEntryId: id, title: id}}))
+  const controller = new AbortController()
+  const origin = {plugin: 'test.music', digest: 'a'.repeat(64), query: {directory: 'songs'}, listRevision: '1', orderDigest: 'b'.repeat(64)}
+  const source = {signal: controller.signal, origin, resolve: async item => (item.sourceEntryId === 'c' ? gate.promise : track('7'))}
+  engine.install({queueId: 'test', revision: 1, entries, sources: {source: origin}, managed: true}, '歌曲', 'source', source)
+  await engine.select('a')
+  const first = module.logicalPlaybackIdentity()
+  await store.getState().next()
+  assert.equal(engine.queue.current, 'b')
+  assert.notEqual(first, module.logicalPlaybackIdentity())
+  assert.equal(store.getState().queue.length, 2)
+  await store.getState().toggle()
+  assert.equal(store.getState().status, 'paused')
+  await store.getState().toggle()
+  assert.equal(engine.queue.current, 'b')
+  const plays = audio[0].plays
+  const pending = store.getState().next()
+  assert.equal(engine.queue.current, 'c')
+  store.getState().clearQueue()
+  gate.resolve(track('8'))
+  await pending
+  assert.equal(audio[0].plays, plays)
+  assert.equal(engine.queue, undefined)
+  assert.equal(store.getState().status, 'paused')
+})
+
 test('progress updates coalesce full queue serialization before storage, with immediate queue and exit flushes', t => {
   t.mock.timers.enable({apis: ['setTimeout']})
   const {store, listeners, storage} = setup()

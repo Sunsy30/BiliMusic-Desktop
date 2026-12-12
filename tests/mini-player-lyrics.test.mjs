@@ -9,7 +9,7 @@ const require = createRequire(import.meta.url)
 const {QueryClient, QueryClientProvider} = require('@tanstack/react-query')
 
 const boundaries = new Map([
-  ['playerStore', 'export const usePlayerStore = selector => selector(globalThis.miniPlayback)'],
+  ['playerStore', 'export const entryPlayer = {};export const usePlayerStore = selector => selector(globalThis.miniPlayback)'],
   ['desktopApi', 'export const inDesktopShell = true; export const getStoredLyrics = async () => null; export const commandErrorMessage = String'],
   ['immersiveWindow', 'export const setMiniPlayerPanel = async () => {}'],
   ['useAutoLyricAlignment', 'export const useAutoLyricAlignment = () => {}'],
@@ -23,6 +23,7 @@ const output = await build({
       export { accountQueryKey } from './src/services/queryKeys';`,
     resolveDir: process.cwd()
   },
+  loader: {'.css': 'empty'},
   bundle: true,
   write: false,
   format: 'cjs',
