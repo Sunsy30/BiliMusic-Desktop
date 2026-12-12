@@ -944,13 +944,14 @@ fn create_wry_view(request: WryViewRequest<'_>) -> Result<(WebView, WryFrame), P
     } = *placement;
     let message_origins = origins.clone();
     let resource_origins = origins.clone();
+    #[cfg(target_os = "windows")]
+    let filter_origins = origins.clone();
     let navigation_origins = origins;
     let main_app = window.app_handle().clone();
     let ipc_label = label.to_owned();
     let entry = entry.to_owned();
     let initial_navigation = AtomicBool::new(true);
     let builder = WebViewBuilder::new()
-        .with_url(url.to_string())
         .with_visible(!embedded)
         .with_focused(!embedded)
         .with_transparent(embedded)
@@ -998,6 +999,8 @@ fn create_wry_view(request: WryViewRequest<'_>) -> Result<(WebView, WryFrame), P
     };
     #[cfg(target_os = "windows")]
     let builder = use_https(builder);
+    #[cfg(not(target_os = "windows"))]
+    let builder = builder.with_url(url.to_string());
     #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
     let (webview, frame) = linux::build(builder, window, embedded)?;
     #[cfg(not(target_os = "linux"))]
@@ -1007,6 +1010,14 @@ fn create_wry_view(request: WryViewRequest<'_>) -> Result<(WebView, WryFrame), P
         builder.build(window)
     }
     .map_err(|_| PluginFailure::new("internal", "隔离的插件页面无法启动"))?;
+    #[cfg(target_os = "windows")]
+    {
+        win32::isolate(&webview, filter_origins)
+            .map_err(|_| PluginFailure::new("internal", "无法隔离插件页面请求"))?;
+        webview
+            .load_url(url.as_str())
+            .map_err(|_| PluginFailure::new("internal", "插件页面无法加载"))?;
+    }
     #[cfg(target_os = "macos")]
     let frame = embedded.then(|| macos::Frame::new(&webview)).transpose()?;
     #[cfg(any(target_os = "ios", target_os = "windows"))]
@@ -1222,6 +1233,63 @@ mod win32 {
     use windows::Win32::Graphics::Gdi::{CreateRectRgn, DeleteObject, SetWindowRgn};
     use wry::WebViewExtWindows;
 
+    // Cancelling a navigation does not guarantee WebView2 hasn't started its
+    // network request. Install the response filter before loading any page.
+    pub(super) fn isolate(view: &WebView, origins: Arc<Origins>) -> windows::core::Result<()> {
+        use webview2_com::{
+            Microsoft::Web::WebView2::Win32::{
+                COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL, ICoreWebView2_22,
+            },
+            WebResourceRequestedEventHandler, take_pwstr,
+        };
+        use windows::core::{Interface, PWSTR, w};
+
+        let core = view.webview();
+        let environment = view.environment();
+        // SAFETY: setup and callbacks run on the owning WebView2 UI thread.
+        // The callback owns its environment, never the controller or WebView.
+        unsafe {
+            for pattern in [w!("http://*"), w!("https://*")] {
+                if let Ok(modern) = core.cast::<ICoreWebView2_22>() {
+                    modern.AddWebResourceRequestedFilterWithRequestSourceKinds(
+                        pattern,
+                        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                        COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+                    )?;
+                } else {
+                    core.AddWebResourceRequestedFilter(
+                        pattern,
+                        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                    )?;
+                }
+            }
+            let mut token = 0;
+            core.add_WebResourceRequested(
+                &WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    let mut uri = PWSTR::null();
+                    let read = args.Request().and_then(|request| request.Uri(&mut uri));
+                    let address = take_pwstr(uri);
+                    if read.is_ok() && origins.path(&address).is_some() {
+                        // Wry serves this view's virtual origin from its package.
+                        return Ok(());
+                    }
+                    let blocked = environment.CreateWebResourceResponse(
+                        None,
+                        403,
+                        w!("Forbidden"),
+                        w!("Cache-Control: no-store"),
+                    )?;
+                    args.SetResponse(&blocked)?;
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+        }
+        Ok(())
+    }
+
     pub(super) fn clip_right(view: &WebView, layout: &PageLayout) -> Result<(), PluginFailure> {
         let size = layout.bounds.size.to_physical::<i32>(1.0);
         let result = if layout.visible_width >= size.width as u32 {
@@ -1268,9 +1336,9 @@ impl Origins {
     }
 
     fn start_url(&self) -> url::Url {
-        #[cfg(any(target_os = "android", target_env = "ohos"))]
+        #[cfg(any(target_os = "windows", target_os = "android", target_env = "ohos"))]
         let origin = format!("https://{}/", self.translated);
-        #[cfg(not(any(target_os = "android", target_env = "ohos")))]
+        #[cfg(not(any(target_os = "windows", target_os = "android", target_env = "ohos")))]
         let origin = format!("{SCHEME}://{}/", self.site);
         url::Url::parse(&origin).expect("generated plugin origin")
     }
@@ -1592,6 +1660,18 @@ mod tests {
     #[test]
     fn resource_protocol_is_local_and_nonce_scoped() {
         let origins = Origins::new("page.localhost");
+        let entry = origins.start_url().join("views/main.js").unwrap();
+        assert_eq!(
+            origins.path(entry.as_str()).as_deref(),
+            Some("views/main.js")
+        );
+        for external in [
+            "http://127.0.0.1/other.html",
+            "https://bilimusic-extension.other.localhost/views/main.js",
+            "https://bilimusic-extension.page.localhost:8443/views/main.js",
+        ] {
+            assert!(origins.path(external).is_none());
+        }
         assert_eq!(
             origins
                 .path("bilimusic-extension://page.localhost/entry.html")

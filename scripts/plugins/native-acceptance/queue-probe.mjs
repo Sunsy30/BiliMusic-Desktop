@@ -16,7 +16,11 @@ async function openFixture() {
   const call = id => invoke('extension_dispatch', {pluginId, kind: 'command', payload: {id, args: {target: new URL('/__qa/forbidden', location.href).href}, context: {trigger: 'menu', userInitiated: true}}})
   const handle = await call('open')
   for (let i = 0; i < 150; i++) {
-    if (view()?.view === handle && (await call('read'))) return
+    const policy = view()?.view === handle && (await call('read'))
+    if (policy) {
+      if (!policy.bridgeIsolated || !policy.stayedOnPage || !['denied', 'unavailable'].includes(policy.capture)) throw Error('page isolation failed')
+      return
+    }
     await new Promise(resolve => setTimeout(resolve, 40))
   }
   throw Error('page never ready')
