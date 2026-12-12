@@ -1,0 +1,218 @@
+use super::plugin_platform::{PluginHost, main_window};
+use crate::{
+    infrastructure::plugins::blob::{BlobError, BlobStorage, BlobWrite},
+    plugin_runtime::PluginFailure,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{path::PathBuf, sync::Mutex};
+use tauri::{Manager, WebviewWindow};
+
+/// Largest payload accepted by `put`. Mirrors `params::MAX_WRITE_BYTES`; the
+/// base64 text is that size plus its expansion and the JSON envelope.
+const MAX_PUT_BYTES: usize = 1024 * 1024;
+
+/// Device-scoped Blob root, created on first use so installations without a
+/// Blob-using plugin never open SQLite or create `plugin-blobs/`.
+#[derive(Default)]
+pub struct Blobs {
+    root: Option<PathBuf>,
+    storage: Mutex<Option<BlobStorage>>,
+}
+
+impl Blobs {
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            root: Some(root),
+            storage: Mutex::new(None),
+        }
+    }
+
+    fn storage(&self) -> Result<BlobStorage, PluginFailure> {
+        let mut storage = self
+            .storage
+            .lock()
+            .map_err(|_| failure(BlobError::Invalid))?;
+        if let Some(current) = storage.as_ref() {
+            return Ok(current.clone());
+        }
+        let root = self
+            .root
+            .as_ref()
+            .ok_or_else(|| failure(BlobError::Invalid))?;
+        let opened = BlobStorage::initialize(root).map_err(failure)?;
+        *storage = Some(opened.clone());
+        Ok(opened)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum BlobOperation {
+    Put {
+        key: String,
+        bytes: String,
+        #[serde(default)]
+        content_type: Option<String>,
+        #[serde(default)]
+        cache: Option<bool>,
+        #[serde(default)]
+        expected: Option<Option<String>>,
+    },
+    Get {
+        key: String,
+        #[serde(default)]
+        offset: Option<u64>,
+        #[serde(default)]
+        length: Option<u64>,
+    },
+    Stat {
+        key: String,
+    },
+    List {
+        #[serde(default)]
+        prefix: Option<String>,
+        #[serde(default)]
+        cursor: Option<String>,
+        #[serde(default)]
+        limit: Option<u32>,
+    },
+    Delete {
+        key: String,
+        #[serde(default)]
+        expected: Option<Option<String>>,
+    },
+    Usage,
+}
+
+impl BlobOperation {
+    fn method(&self) -> &'static str {
+        match self {
+            Self::Put { .. } => "blob.put",
+            Self::Get { .. } => "blob.get",
+            Self::Stat { .. } => "blob.stat",
+            Self::List { .. } => "blob.list",
+            Self::Delete { .. } => "blob.delete",
+            Self::Usage => "blob.usage",
+        }
+    }
+}
+
+fn failure(error: BlobError) -> PluginFailure {
+    match error {
+        BlobError::Invalid => PluginFailure::new("invalid_argument", "Blob 参数无效"),
+        BlobError::TooLarge => PluginFailure::new("storage_too_large", "Blob 内容超出大小限制"),
+        BlobError::Full => PluginFailure::new("storage_full", "插件 Blob 存储空间不足"),
+        BlobError::RevisionConflict => {
+            PluginFailure::new("blob_revision_conflict", "Blob 内容已更新，请重新读取")
+        }
+        BlobError::Io(_) | BlobError::Database(_) => {
+            PluginFailure::new("internal", "Blob 存储暂时不可用")
+        }
+    }
+}
+
+fn permission_denied() -> PluginFailure {
+    PluginFailure::new("permission_denied", "插件未获授 Blob 存储权限")
+}
+
+fn run(
+    storage: &BlobStorage,
+    plugin: &str,
+    operation: BlobOperation,
+) -> Result<Value, PluginFailure> {
+    match operation {
+        BlobOperation::Put {
+            key,
+            bytes,
+            content_type,
+            cache,
+            expected,
+        } => {
+            let bytes = STANDARD
+                .decode(bytes.as_bytes())
+                .map_err(|_| failure(BlobError::Invalid))?;
+            if bytes.len() > MAX_PUT_BYTES {
+                return Err(failure(BlobError::TooLarge));
+            }
+            let expected = expected.as_ref().map(|value| value.as_deref());
+            let meta = storage
+                .put(
+                    plugin,
+                    None,
+                    None,
+                    BlobWrite {
+                        key: &key,
+                        bytes: &bytes,
+                        content_type: content_type.as_deref(),
+                        expected,
+                        cache: cache.unwrap_or(false),
+                    },
+                )
+                .map_err(failure)?;
+            serde_json::to_value(meta).map_err(|_| failure(BlobError::Invalid))
+        }
+        BlobOperation::Get {
+            key,
+            offset,
+            length,
+        } => {
+            let bytes = storage
+                .get(plugin, &key, offset.unwrap_or(0), length)
+                .map_err(failure)?;
+            Ok(bytes.map_or(
+                Value::Null,
+                |bytes| json!({"$bytes": STANDARD.encode(bytes)}),
+            ))
+        }
+        BlobOperation::Stat { key } => {
+            let meta = storage.stat(plugin, &key).map_err(failure)?;
+            serde_json::to_value(meta).map_err(|_| failure(BlobError::Invalid))
+        }
+        BlobOperation::List {
+            prefix,
+            cursor,
+            limit,
+        } => {
+            let page = storage
+                .list(
+                    plugin,
+                    prefix.as_deref().unwrap_or(""),
+                    cursor.as_deref(),
+                    limit,
+                )
+                .map_err(failure)?;
+            serde_json::to_value(page).map_err(|_| failure(BlobError::Invalid))
+        }
+        BlobOperation::Delete { key, expected } => {
+            let expected = expected.as_ref().map(|value| value.as_deref());
+            storage.delete(plugin, &key, expected).map_err(failure)?;
+            Ok(Value::Null)
+        }
+        BlobOperation::Usage => {
+            let usage = storage.usage(plugin).map_err(failure)?;
+            serde_json::to_value(usage).map_err(|_| failure(BlobError::Invalid))
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn plugin_blob(
+    window: WebviewWindow,
+    request: String,
+    operation: BlobOperation,
+) -> Result<Value, PluginFailure> {
+    main_window(&window)?;
+    let host = window.state::<PluginHost>();
+    let blobs = window.state::<Blobs>();
+    let method = operation.method();
+    let owner = host.pending_owner(&request, method)?;
+    let (_, grants) = owner.storage_identity();
+    if !grants.iter().any(|grant| grant.name == "storage.blob") {
+        return Err(permission_denied());
+    }
+    let plugin = owner.id.clone();
+    let storage = blobs.storage()?;
+    run(&storage, &plugin, operation)
+}

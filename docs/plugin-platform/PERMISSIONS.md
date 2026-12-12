@@ -16,6 +16,7 @@
 | `catalog.matchExternal`、`catalog.resolve` | `catalog.search` 允许视频类别和 B 站来源。单首最多 48 名歌手 |
 | `downloads.request` | 使用已解析的曲目时需要 `downloads.request`。传入视频来源还要有 `catalog.search`。请求与管理每次最多 200 项 |
 | `library.commit` | 逐项检查曲库、资料和歌词的写入授权，整批预检通过后才执行 |
+| `blob.*` | `storage.blob`。读写本插件命名空间内的不透明字节，受配额、对象数和单次载荷上限约束 |
 
 播放或添加已解析曲目时每次最多 2,000 项。宿主仍会核对用户操作、授权范围、账号会话和资源归属。在宿主菜单中选择操作时，按用户选中的动作检查权限。
 

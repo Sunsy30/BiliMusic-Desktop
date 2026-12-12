@@ -30,6 +30,11 @@ export const ERROR_CODES = Object.freeze([
     'rate_limited',
     'busy',
     'limit_exceeded',
+    'storage_full',
+    'storage_too_large',
+    'blob_revision_conflict',
+    'storage_migrating',
+    'storage_insufficient_space',
     'timeout',
     'internal'
 ]);
@@ -71,6 +76,10 @@ const object = (required, optional = {}) => value => plain(value) && Object.entr
 const alternatives = (key, variants) => value => plain(value) && typeof value[key] === 'string' && own(variants, value[key]) && variants[value[key]](value);
 const record = (check, limit = 128) => value => plain(value) && Object.keys(value).length <= limit && Object.entries(value).every(([key, entry]) => text(256)(key) && check(entry));
 const handle = text(512);
+// Blob keys are limited in UTF-8 bytes, not UTF-16 code units, so the SDK and
+// the host reject the same keys: 256 Chinese characters are 768 bytes.
+const blobKey = value => typeof value === 'string' && text(256)(value) && !value.includes('\0') && new TextEncoder().encode(value).length <= 256 && !value.includes('..') && !value.includes('\\') && !value.includes(':') && !value.startsWith('/');
+const blobPrefix = value => typeof value === 'string' && !value.includes('\0') && new TextEncoder().encode(value).length <= 256;
 const timestamp = integer();
 const statisticsTimestamp = integer(0, 253_402_185_599_999);
 const statisticsInput = object({
@@ -411,6 +420,12 @@ export const METHODS = Object.freeze({
     'storage.get': owned([array(text(256), 200, 1)], [object({}, { partition })]),
     'storage.scan': owned([object({}, { prefix: text(256, 0), cursor: handle, partition })]),
     'storage.commit': owned([object({}, { partition, set: record(json, 200), delete: array(text(256), 200), expected: record(any(handle, one(null)), 200) })]),
+    'blob.put': define('storage.blob', [object({ key: blobKey, bytes }, { contentType: text(255), cache: bool, expected: any(handle, one(null)) })]),
+    'blob.get': define('storage.blob', [object({ key: blobKey }, { offset: integer(), length: integer(1) })]),
+    'blob.stat': define('storage.blob', [object({ key: blobKey })]),
+    'blob.list': define('storage.blob', [object({}, { prefix: blobPrefix, cursor: handle, limit: integer(1, 1_000) })]),
+    'blob.delete': define('storage.blob', [object({ key: blobKey }, { expected: any(handle, one(null)) })]),
+    'blob.usage': define('storage.blob'),
     'tasks.schedule': define('tasks.background', [object({ id: localId, command: localId, atMs: timestamp }, { args: json, repeatMs: integer(1_000) })]),
     'tasks.list': define('tasks.background'),
     'tasks.cancel': define('tasks.background', [localId]),

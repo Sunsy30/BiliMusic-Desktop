@@ -68,3 +68,16 @@ test('origins accept the same host and port shapes as the previous anchored patt
   throws(() => validateManifest(withOrigins([`https://${'a'.repeat(100_000)}\n`])), {code: 'invalid_argument'})
   throws(() => validateManifest(withOrigins([`https://a:${'9'.repeat(100_000)}`])), {code: 'invalid_argument'})
 })
+
+test('blob keys and prefixes are bounded in UTF-8 bytes, matching the host', () => {
+  const put = key => () => validateArgs('blob.put', [{key, bytes: new Uint8Array()}])
+  const list = prefix => () => validateArgs('blob.list', [{prefix}])
+  doesNotThrow(put('a'.repeat(256)))
+  throws(put('a'.repeat(257)), {code: 'invalid_argument'})
+  throws(put('\u4e2d'.repeat(86)), {code: 'invalid_argument'})
+  doesNotThrow(put('\u4e2d'.repeat(85)))
+  for (const key of ['', '../escape', 'dir\\file', 'a:b', '/absolute', 'nul\u0000']) throws(put(key), {code: 'invalid_argument'})
+  doesNotThrow(list(''))
+  doesNotThrow(list('a'.repeat(256)))
+  throws(list('\u4e2d'.repeat(86)), {code: 'invalid_argument'})
+})

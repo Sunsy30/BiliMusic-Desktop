@@ -38,6 +38,8 @@ const requests = {
   'http.request': [{url: 'https://example.org/', method: 'POST', responseType: 'json', body: {test: true}}],
   'accounts.list': ['netease'], 'accounts.connect': ['netease'], 'accounts.disconnect': ['account'], 'accounts.request': [{route: 'netease.daily-songs', connection: 'account'}],
   'storage.get': [['name']], 'storage.scan': [{prefix: 'group'}], 'storage.commit': [{set: {name: 'value'}, expected: {name: null}}],
+  'blob.put': [{key: 'body', bytes: new Uint8Array([1, 2, 3])}], 'blob.get': [{key: 'body'}], 'blob.stat': [{key: 'body'}],
+  'blob.list': [{}], 'blob.delete': [{key: 'body'}], 'blob.usage': [],
   'tasks.schedule': [{id: 'scheduled', command: 'edit', atMs: 1000}], 'tasks.list': [], 'tasks.cancel': ['task'],
   'extensions.provide': [{contract: 'catalog.lyrics-search', version: 1}, () => ({items: []})], 'extensions.list': ['catalog.lyrics-search'],
   'extensions.call': [{provider: 'author.lyrics', contract: 'catalog.lyrics-search', version: 1, method: 'search', input: null}]
