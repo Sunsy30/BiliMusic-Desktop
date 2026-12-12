@@ -68,6 +68,7 @@ Blob 永远属于设备本地：它不进入坚果云 WebDAV 同步或账号备�
 - **覆盖**：产生新 revision；旧 revision 不再按 key 寻址，旧 chunk 由引用计数回收。写入可带 `expected`：省略为 last-writer-wins，不匹配返回 `blob_revision_conflict`。
 - **删除**：幂等；删除是标记 + 引用计数递减，物理回收交给 GC。
 - **配额与 cache**：写入前若 `已用 + 新对象` 超过配额，按 `last_used_at`（读取时间）从旧到新回收 `cache: true` 的对象，直到放得下；非缓存对象永不自动回收，仍超出时写入返回 `storage_full`。单对象大于配额同样返回 `storage_full`。宿主调低配额时立即按同一顺序清理 cache；`last_used_at` 在 `get` 与 `openRead` 时更新。
+- **管理入口**：宿主设置页按插件展示已用字节与授予档位，读取走 `plugin_blob_quota`、授予走 `plugin_blob_grant`；没有任何插件存在 Blob 对象时不显示该入口，也不显示空状态。磁盘剩余空间、低空间通知与跨消费者清理属于空间治理需求，Blob 只执行授予额度，不把 `storage_full` 与磁盘不足混用。
 
 ## 5. 错误映射
 
@@ -107,7 +108,7 @@ Blob 永远属于设备本地：它不进入坚果云 WebDAV 同步或账号备�
 3. 引用计数、GC、资源授权与配额执行。
 4. SDK 写/读路径与 `storage.changed` 事件。
 5. 根迁移状态机与路径安全（入口在宿主设置页）。
-6. 设置页（Blob 占用与根迁移）、故障注入与文档。
+6. 设置页（Blob 占用与根迁移，仅在存在对象时显示）、故障注入与文档。
 
 ## 9. 未决问题
 
