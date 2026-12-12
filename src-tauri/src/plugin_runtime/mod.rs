@@ -364,7 +364,10 @@ impl PluginRuntime {
         if self.shutdown.borrow().is_some() {
             return Err(PluginFailure::stopped());
         }
-        if !matches!(method, "command" | "view" | "event" | "extension") {
+        if !matches!(
+            method,
+            "command" | "view" | "event" | "extension" | "$standard"
+        ) {
             return Err(PluginFailure::new("invalid_argument", "插件调用类型无效"));
         }
         let (completion, result) = oneshot::channel();

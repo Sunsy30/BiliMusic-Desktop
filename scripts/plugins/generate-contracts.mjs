@@ -84,6 +84,37 @@ async function block(file, rows) {
 }
 await block('packages/plugin-sdk/src/sdk.mts', types)
 await block('packages/plugin-sdk/src/contract.mts', checks)
+const events = {
+  input: 'string',
+  submit: 'string',
+  change: 'string',
+  select: 'string',
+  range: '{start:number,end:number}',
+  press: 'void',
+  menu: 'string',
+  selectVideo: 'string',
+  cancel: 'void',
+  retry: 'void',
+  refresh: 'void'
+}
+const models = Object.entries(components).map(([name, schema]) => {
+  const actions = schema.events.map(event => {
+    const value = name === 'TrackList' && event === 'press' ? 'string' : events[event]
+    if (!value) throw new Error('Missing event type for ' + event)
+    return 'on' + event[0].toUpperCase() + event.slice(1) + '?:(value:' + value + ')=>unknown'
+  })
+  return name + ':' + name + 'Props & {' + actions.join(',') + '}'
+})
+const uiTypes = [...types.filter(row => row.startsWith('export type IconReference ') || /Props = /.test(row)), 'export type Models = {' + models.join(',') + '}']
+for (const [file, source] of [
+  ['registry.mjs', 'export const bindings = ' + json(metadata) + '\nexport const limits = ' + json(limits)],
+  ['registry.d.mts', uiTypes.join('\n')]
+]) {
+  const path = 'packages/plugin-ui/' + file
+  const {code, errors} = await format(path, '// ' + header + '\n' + source, config)
+  if (errors.length) throw new Error(json(errors))
+  await save(path, code)
+}
 const rust = [
   '// ' + header,
   'pub(super) const MINIMUM_APP: (u64, u64, u64) = (' + minimumApp.split('.').join(', ') + ');',

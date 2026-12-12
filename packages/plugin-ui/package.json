@@ -1,0 +1,35 @@
+{
+  "name": "@bilimusic/plugin-ui",
+  "version": "1.0.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "BiliMusic standard view bindings for QuickJS",
+  "exports": {
+    ".": {
+      "types": "./index.d.mts",
+      "default": "./index.mjs"
+    },
+    "./preact": {
+      "types": "./preact.d.mts",
+      "default": "./preact.mjs"
+    }
+  },
+  "files": [
+    "*.mjs",
+    "*.d.mts"
+  ],
+  "dependencies": {
+    "@remote-dom/polyfill": "1.7.0"
+  },
+  "peerDependencies": {
+    "preact": "^11.0.0"
+  },
+  "peerDependenciesMeta": {
+    "preact": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "preact": "11.3.0"
+  }
+}

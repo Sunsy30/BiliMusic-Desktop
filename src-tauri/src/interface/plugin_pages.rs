@@ -436,6 +436,63 @@ pub fn extension_cancel_artwork(
     Ok(())
 }
 
+/// Only the main renderer can drive a page. Load code from the currently
+/// authorized package, never from a message supplied by a plug-in.
+#[tauri::command]
+pub async fn extension_standard_view(
+    window: WebviewWindow,
+    host: State<'_, PluginHost>,
+    instance: String,
+    id: String,
+    page: String,
+    message: Value,
+) -> Result<Value> {
+    main_window(&window)?;
+    let app = window.app_handle();
+    let owner = host.page_owner(&instance).await?;
+    let plugin = check_instance(app, &owner).await?;
+    if !owner.owner.is_current(app).await?
+        || !plugin.grants.iter().any(|g| {
+            g.name == "views.open"
+                && g.scope
+                    .as_ref()
+                    .and_then(|scope| scope.get("renderers"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|items| items.iter().any(|v| v == "standard"))
+        })
+    {
+        return Err(PluginFailure::new(
+            "permission_denied",
+            "标准页面授权已失效",
+        ));
+    }
+    let declaration = plugin
+        .manifest
+        .contributes
+        .get("views")
+        .and_then(Value::as_array)
+        .and_then(|views| {
+            views
+                .iter()
+                .find(|v| v["id"] == id && v["renderer"] == "standard")
+        })
+        .ok_or_else(stale)?;
+    let entry = declaration["uiEntry"].as_str().ok_or_else(stale)?;
+    let opening = message["kind"] == "open";
+    let mut args = json!({"page":page,"message":message});
+    if opening {
+        args["entry"] = json!(entry);
+        args["source"] = json!(
+            std::str::from_utf8(plugin.asset(entry).ok_or_else(stale)?).map_err(|_| stale())?
+        );
+    }
+    let output = owner.runtime.invoke("$standard", args).await?;
+    if !owner.owner.is_current(app).await? {
+        return Err(stale());
+    }
+    Ok(output)
+}
+
 #[tauri::command]
 pub async fn extension_open_view(
     window: WebviewWindow,

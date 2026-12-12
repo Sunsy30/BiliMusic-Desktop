@@ -66,6 +66,7 @@
     "@floating-ui/dom": "1.8.0",
     "@react-aria/button": "3.15.1",
     "@react-aria/focus": "3.22.1",
+    "@remote-dom/core": "1.12.1",
     "@tanstack/react-query": "^5.89.0",
     "@tauri-apps/api": "~2.12.5",
     "@tauri-apps/plugin-dialog": "~2.8.4",

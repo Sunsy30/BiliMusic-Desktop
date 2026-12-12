@@ -1,7 +1,9 @@
+mod standard;
 use super::{
     PluginFailure,
     protocol::{self, API_VERSION, FRAME_LIMIT, HostFrame, SOURCE_LIMIT, WorkerFrame},
 };
+use rquickjs::context::MultiWith;
 use rquickjs::{
     Context, Ctx, Error, Function, Module, Promise, Runtime, Value as JsValue,
     function::Func,
@@ -261,7 +263,7 @@ fn finish<'js>(
 }
 
 fn session<'js>(
-    ctx: Ctx<'js>,
+    contexts: (Ctx<'js>, Ctx<'js>),
     source: String,
     activation: Value,
     preparing: bool,
@@ -269,6 +271,8 @@ fn session<'js>(
     mut input: impl Read,
     mut output: impl Write,
 ) -> io::Result<()> {
+    let (ctx, ui) = contexts;
+    let mut pages = standard::Pages::default();
     let outbox = Rc::new(RefCell::new(Outbox::default()));
     budget.set();
     let setup = (|| {
@@ -357,6 +361,14 @@ fn session<'js>(
         };
         last_id = id;
         budget.set();
+        if method == "$standard" {
+            let outcome = pages.invoke(&ui, args, budget);
+            protocol::write(&mut output, &WorkerFrame::Return { id, outcome })?;
+            if budget.interrupted() {
+                break;
+            }
+            continue;
+        }
         let result = if method == "deactivate" {
             bridge
                 .shutdown
@@ -431,7 +443,12 @@ pub(super) fn run_cancellable(
     runtime.set_loader(BuiltinModules, BuiltinModules);
     let budget = Budget::install(&runtime, cancelled);
     let context = Context::full(&runtime).map_err(to_io)?;
-    context.with(|ctx| session(ctx, source, activation, preparing, &budget, input, output))
+    let ui = Context::full(&runtime).map_err(to_io)?;
+    (&context, &ui).with(|contexts| {
+        session(
+            contexts, source, activation, preparing, &budget, input, output,
+        )
+    })
 }
 
 #[cfg(test)]
@@ -472,6 +489,87 @@ mod tests {
         run(requests.as_slice(), &mut responses).unwrap();
         let mut responses = responses.as_slice();
         std::iter::from_fn(|| protocol::read(&mut responses).unwrap()).collect()
+    }
+
+    #[test]
+    fn standard_pages_use_a_separate_context_and_drop_old_actions() {
+        let source = r#"export default async function(page,initial){
+            if(typeof __bilimusicRuntimeSend !== 'undefined' || typeof document!=='undefined')throw Error()
+            globalThis.document={title:initial}
+            return async msg=>msg.kind==='close'?null:document.title
+        }"#;
+        let call = |id, args| HostFrame::Invoke {
+            id,
+            method: "$standard".to_owned(),
+            args,
+        };
+        let frames = execute(
+            "export function activate(){return [typeof window,typeof document]} export function deactivate(){return typeof document}",
+            &[
+                call(
+                    1,
+                    json!({"page":"a","entry":"code/view.js","source":source,"message":{"kind":"open","value":"mounted"}}),
+                ),
+                call(2, json!({"page":"a","message":{"kind":"close"}})),
+                call(
+                    3,
+                    json!({"page":"a","message":{"kind":"event","action":"old"}}),
+                ),
+                HostFrame::Invoke {
+                    id: 4,
+                    method: "deactivate".into(),
+                    args: Value::Null,
+                },
+            ],
+        );
+        assert!(
+            matches!(&frames[..],[
+          WorkerFrame::Ready{outcome:Ok(a),..},
+          WorkerFrame::Return{outcome:Ok(b),..},
+          WorkerFrame::Return{outcome:Ok(c),..},
+          WorkerFrame::Return{outcome:Err(d),..},
+          WorkerFrame::Return{outcome:Ok(e),..},
+        ]if a==&json!(["undefined","undefined"]) && b=="mounted" && c.is_null() && d.code=="stale_context" && e=="undefined"),
+            "{frames:?}"
+        );
+    }
+
+    #[test]
+    fn standard_view_round_trip() {
+        let bundle = std::process::Command::new("node")
+            .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/.."))
+            .arg("scripts/plugins/build-ui-fixture.mjs")
+            .output()
+            .expect("Node is required for the standard UI integration test");
+        assert!(
+            bundle.status.success(),
+            "{}",
+            String::from_utf8_lossy(&bundle.stderr)
+        );
+        let source = String::from_utf8(bundle.stdout).unwrap();
+        let mut input = json!({"page":"fixture","entry":"code/test.js","source":source});
+        let calls = [
+            json!({"kind":"open","value":"hello"}),
+            json!({"kind":"ack","sequence":1,"revision":"1"}),
+            json!({"kind":"event","action":"2-press","revision":"1"}),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, message)| {
+            input["message"] = message;
+            let args = std::mem::replace(&mut input, json!({"page":"fixture"}));
+            HostFrame::Invoke {
+                id: index as u64 + 1,
+                method: "$standard".to_owned(),
+                args,
+            }
+        })
+        .collect::<Vec<_>>();
+        let frames = execute("export function activate(){}", &calls);
+        assert!(
+            matches!(&frames[..],[_,WorkerFrame::Return{outcome:Ok(first),..},WorkerFrame::Return{outcome:Ok(_),..},WorkerFrame::Return{outcome:Ok(last),..}] if first["batch"]["changes"].as_array().unwrap().iter().any(|c|c["value"]["props"]["label"]=="hello") && last["result"]=="hello"),
+            "{frames:?}"
+        );
     }
 
     fn execute(source: &str, extras: &[HostFrame]) -> Vec<WorkerFrame> {

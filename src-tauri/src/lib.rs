@@ -373,6 +373,7 @@ pub fn run() {
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_platform::extension_stop_all,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::plugin_pages::extension_standard_view,
             interface::plugin_pages::extension_open_view,
             interface::plugin_pages::extension_artwork,
             interface::plugin_pages::extension_cancel_artwork,

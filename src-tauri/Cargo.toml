@@ -43,6 +43,8 @@ uuid = { version = "1", features = ["v4"] }
 quick-xml = "0.42"
 futures-util = "0.3"
 rquickjs = { version = "0.11.0", features = ["loader"] }
+# The wrapper does not forward the multi-ctx feature.
+rquickjs-core = { version = "0.11.0", features = ["multi-ctx"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }
 # Downloads write embedded tags on every platform, including the Android export copy.
 lofty = "0.25.5"
