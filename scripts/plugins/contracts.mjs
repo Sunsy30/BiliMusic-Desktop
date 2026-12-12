@@ -59,7 +59,7 @@ export const shapes = {
   ),
   BrowseRequest: object({directory: ref}, {sort: id, filters: list(object({key: id, value: label}), 32), listRevision: revision, cursor: ref, limit: count(limits.pageEntries, 1), orderOffset: count(), entries: list(ref, 32, 1)}),
   ContentPlayback: union(candidate, object({kind: choice('resolve'), resolver: id}), object({kind: choice('match'), title: label, artists: list(text(200), 48)}, {durationMs: count(), album: label})),
-  ContentEntry: object(entry, {...display, playback: 'ContentPlayback', directory: ref}),
+  ContentEntry: object(entry, {...display, rank: count(999999, 1), artistCredit: text(8192), artworkUrls: list(text(2048), 3, 1), playback: 'ContentPlayback', directory: ref}),
   BrowseResult: object({...scope, items: list('ContentEntry', limits.pageEntries), reread: flag}, {next: ref, total: count(), continuous: flag, order: object({offset: count(), ids: list(ref, limits.pageEntries), digest: text(64, 64)})}),
   ResolveRequest: object({...scope, sourceEntryId: ref, purpose: choice('play', 'prefetch', 'manual')}),
   ResolveCandidate: candidate,
@@ -87,7 +87,7 @@ export const shapes = {
 
 export const examples = {
   BrowseRequest: {directory: 'songs', sort: 'rank', limit: 50},
-  BrowseResult: {directory: 'songs', listRevision: 'v1', items: [{sourceEntryId: 'row-7', title: 'Song', playback: {kind: 'resolve', resolver: 'music'}}], reread: true, total: 1},
+  BrowseResult: {directory: 'songs', listRevision: 'v1', items: [{sourceEntryId: 'row-7', title: 'Song', rank: 7, artistCredit: 'A / B', artworkUrls: ['https://images.example.com/7.jpg'], playback: {kind: 'resolve', resolver: 'music'}}], reread: true, total: 1},
   ResolveRequest: {directory: 'songs', listRevision: 'v1', sourceEntryId: 'row-7', purpose: 'play'},
   ResolveResult: {kind: 'source', source: {provider: 'bilibili', videoId: 'BV1234567890', part: 1}},
   PlayListRequest: {snapshot: 'snapshot-1', sourceEntryId: 'row-7'},

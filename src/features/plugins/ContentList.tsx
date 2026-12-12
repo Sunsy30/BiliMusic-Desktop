@@ -13,15 +13,23 @@ type Model = Extract<StandardNode, {component: 'VideoPicker' | 'TrackList' | 'Tr
 type Props = {page: StandardPage; id: number; model: Model}
 const identity = (item: ContentEntry) => item.sourceEntryId
 function Cover({entry, page, snapshot}: Readonly<{entry: ContentEntry; page: StandardPage; snapshot: Snapshot}>) {
-  const source = useMemo(() => {
-    if (!entry.artwork) return
-    try {
-      return page.session.artworkRequest(entry.artwork, {kind: 'provider', id: page.id, revision: snapshot.revision, identity: entry.sourceEntryId})
-    } catch {
-      return
-    }
+  const sources = useMemo(() => {
+    const consumer = {kind: 'provider' as const, id: page.id, revision: snapshot.revision, identity: entry.sourceEntryId}
+    const candidates = [...(entry.artwork ? [{ref: entry.artwork}] : []), ...(entry.artworkUrls ?? []).map(url => ({url}))]
+    return candidates.flatMap(candidate => {
+      try {
+        return ['ref' in candidate ? page.session.artworkRequest(candidate.ref, consumer) : page.session.providerArtwork(candidate.url, consumer)]
+      } catch {
+        return []
+      }
+    })
   }, [page, entry, snapshot.revision])
-  return <Artwork className={css.cover} resource={source} fallback={<Music2 />} />
+  const [failed, setFailed] = useState<{entry: ContentEntry; index: number}>()
+  const index = failed?.entry === entry ? failed.index : 0
+  const next = useCallback(() => {
+    if (index + 1 < sources.length) setFailed({entry, index: index + 1})
+  }, [entry, index, sources.length])
+  return <Artwork className={css.cover} resource={sources[index]} fallback={<Music2 />} onError={next} />
 }
 
 function useDirectory({model, page, id}: Props) {
@@ -103,7 +111,7 @@ function Song({item, rank, cover, expanded, selected, bound, play, select, toggl
           <ChevronDown size={18} />
         </button>
       </div>
-      {expanded && <div className={css.details}>{[item.title, artists, item.album, item.subtitle].filter(Boolean).join(' · ')}</div>}
+      {expanded && <div className={css.details}>{[item.title, item.artistCredit ?? names.join(' / '), item.album, item.subtitle].filter(Boolean).join(' · ')}</div>}
     </>
   )
 }
@@ -138,7 +146,7 @@ export function ContentList(props: Readonly<Props>) {
           if (('directory' in page.declaration || !page.runtime.tree.row(id)?.actions.press) && page.play(state!, key)) return
           void page.event(id, 'press', key, key)
         }}
-        select={page.canSelect ? () => setEditing(item) : undefined}
+        select={page.canSelect && !item.directory ? () => setEditing(item) : undefined}
         toggle={() => {
           page.remember('expanded', expanded === key ? undefined : key)
           setExpanded(page.memory.expanded)
@@ -171,7 +179,7 @@ export function ContentList(props: Readonly<Props>) {
       )}
       {model.component === 'TrackList' ? (
         <WindowedRows rows={rows} identity={identity} onRange={range}>
-          {(entry, index, measure) => <article {...measure}>{row(entry, model.props.ranked ? index + 1 : undefined)}</article>}
+          {(entry, index, measure) => <article {...measure}>{row(entry, model.props.ranked ? (entry.rank ?? index + 1) : undefined)}</article>}
         </WindowedRows>
       ) : null}
       {model.component === 'TrackRow' && item && row(item, model.props.rank)}

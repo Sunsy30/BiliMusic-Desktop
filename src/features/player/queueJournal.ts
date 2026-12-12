@@ -34,7 +34,7 @@ export const playbackIndex = new QueueIndex()
 // Persist media identities only. A resolver can recreate transient URLs and
 // page/session capabilities, which must never survive a process restart.
 function durable(_key: string, value: unknown) {
-  if (['password', 'cookie', 'token', 'authorization', 'accountSession', 'trackRef', 'viewHandle', 'playUrl', 'audioUrl', 'mediaUrl', 'artwork'].includes(_key)) return undefined
+  if (['password', 'cookie', 'token', 'authorization', 'accountSession', 'trackRef', 'viewHandle', 'playUrl', 'audioUrl', 'mediaUrl', 'artwork', 'artworkUrls'].includes(_key)) return undefined
   if (_key === 'coverUrl' && typeof value === 'string') return /^https?:\/\//.test(value) ? value.split(/[?#]/, 1)[0] : undefined
   if (_key === 'playback' && (value as {kind?: string} | undefined)?.kind === 'track') return undefined
   if (_key === 'status' && value === 'resolving') return 'pending'

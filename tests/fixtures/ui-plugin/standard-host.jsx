@@ -48,7 +48,7 @@ const registry = createContentRegistry(
       listRevision: 'v1',
       reread: false,
       total: 150,
-      items: Array.from({length: 150}, (_, i) => ({sourceEntryId: 'track-' + i, title: songs[i % 8], artists: i % 8 === 3 ? Array.from({length: 48}, (_, j) => '歌手 ' + j) : ['孙燕姿', '周杰伦', '蔡依林', '孙燕姿', '孙燕姿', '周杰伦', '孙燕姿', '周杰伦'].slice(i % 8, (i % 8) + 1), artwork: refs[i % 8]}))
+      items: Array.from({length: 150}, (_, i) => ({sourceEntryId: 'track-' + i, ...(i===3 && {artistCredit:'全部署名 · 终曲演唱者'}), ...([48,49,50].includes(i) && {rank:49}), title: songs[i % 8], artists: i % 8 === 3 ? Array.from({length: 48}, (_, j) => '歌手 ' + j) : ['孙燕姿', '周杰伦', '蔡依林', '孙燕姿', '孙燕姿', '周杰伦', '孙燕姿', '周杰伦'].slice(i % 8, (i % 8) + 1), artwork: refs[i % 8]}))
     }
   },
   () => 1

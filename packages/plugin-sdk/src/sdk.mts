@@ -23,7 +23,7 @@ export type ViewDeclaration =
     }
 export type BrowseRequest = {directory: string; sort?: string; filters?: Array<{key: string; value: string}>; listRevision?: string; cursor?: string; limit?: number; orderOffset?: number; entries?: Array<string>}
 export type ContentPlayback = {kind: 'source'; source: {provider: 'bilibili'; videoId: string; partId?: string; part?: number}} | {kind: 'track'; track: string} | {kind: 'resolve'; resolver: string} | {kind: 'match'; title: string; artists: Array<string>; durationMs?: number; album?: string}
-export type ContentEntry = {sourceEntryId: string; title: string; artists?: Array<string>; album?: string; artwork?: string; durationMs?: number; subtitle?: string; playback?: ContentPlayback; directory?: string}
+export type ContentEntry = {sourceEntryId: string; title: string; artists?: Array<string>; album?: string; artwork?: string; durationMs?: number; subtitle?: string; rank?: number; artistCredit?: string; artworkUrls?: Array<string>; playback?: ContentPlayback; directory?: string}
 export type BrowseResult = {directory: string; listRevision: string; items: Array<ContentEntry>; reread: boolean; next?: string; total?: number; continuous?: boolean; order?: {offset: number; ids: Array<string>; digest: string}}
 export type ResolveRequest = {directory: string; listRevision: string; sourceEntryId: string; purpose: 'play' | 'prefetch' | 'manual'}
 export type ResolveCandidate = {kind: 'source'; source: {provider: 'bilibili'; videoId: string; partId?: string; part?: number}} | {kind: 'track'; track: string}

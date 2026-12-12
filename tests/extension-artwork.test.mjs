@@ -161,3 +161,25 @@ test('remote artwork checks the owning page and scoped GET on issue and on read'
     owner.stop()
   }
 })
+
+test('content covers keep plugin and network scopes independent of the open view', () => {
+  const permissions = [{name: 'views.open'}, {name: 'http.request', scope: {allow: [{origin: 'https://images.example.com', pathPrefix: '/covers/', methods: ['GET']}]}}]
+  const owner = new PluginSession('owner', {id: 'author.owner'}, [...permissions, {name: 'extensions.provide', scope: {contracts: ['bilimusic.content.browse']}}])
+  const other = new PluginSession('other', {id: 'author.other'}, permissions)
+  const consumer = {kind: 'provider', id: 'songs', identity: 'entry-1'}
+  const url = 'https://images.example.com/covers/1.jpg'
+  try {
+    assert.throws(() => other.providerArtwork(url, consumer), {code: 'permission_denied'})
+    assert.throws(() => owner.providerArtwork(url.replace('covers', 'other'), consumer), {code: 'permission_denied'})
+    assert.throws(() => owner.providerArtwork(url, {...consumer, kind: 'page'}), {code: 'invalid_argument'})
+    const source = owner.providerArtwork(url, consumer)
+    owner.closeView('songs')
+    source.check()
+    owner.stop()
+    assert.equal(source.signal.aborted, true)
+    assert.throws(source.check, {code: 'cancelled'})
+  } finally {
+    other.stop()
+    owner.stop()
+  }
+})

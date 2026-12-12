@@ -13,6 +13,21 @@ export async function standard(page, out, id) {
     .first()
     .waitFor()
   await page.waitForFunction(() => window.views.stats().calls === 2)
+  const toggle = page.getByRole('button', {name: '展开 手牵手'}).first()
+  await toggle.click()
+  await page
+    .getByText(/全部署名 · 终曲演唱者/)
+    .first()
+    .waitFor()
+  await toggle.click()
+  await content.evaluate(el => {
+    el.scrollTop = 48 * 64
+  })
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('article span')).filter(el => el.textContent === '49').length === 3)
+  await content.evaluate(el => {
+    el.scrollTop = 0
+  })
+  await page.getByText('1', {exact: true}).first().waitFor()
   await first.click()
   await page.waitForFunction(() => window.lastSong === 'track-0')
   await content.evaluate(el => {

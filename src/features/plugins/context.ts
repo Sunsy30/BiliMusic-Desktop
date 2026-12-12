@@ -228,13 +228,23 @@ export class PluginSession {
     const source = this.artworkSource(ref, view)
     const resource = this.values.get(ref)!
     const lifetime = (resource.lifetime ??= new AbortController())
+    return this.pictureSource(ref, consumer, source, lifetime, () => this.values.get(ref)?.lifetime === lifetime)
+  }
+
+  providerArtwork(url: string, consumer: ArtworkConsumer): ArtworkSource {
+    if (consumer.kind !== 'provider') failure('invalid_argument', '封面仅限内容目录使用')
+    this.allow('extensions.provide', 'contracts', 'bilimusic.content.browse')
+    return this.pictureSource(url, consumer, {url, scope: artworkScope(this, url)}, this.abortController, () => true)
+  }
+
+  private pictureSource(ref: string, consumer: ArtworkConsumer, source: ReturnType<PluginSession['artworkSource']>, lifetime: AbortController, valid: () => boolean): ArtworkSource {
     const size = consumer.size ?? 'thumbnail'
     const raw = typeof source === 'string' ? source : source.url
     const url = typeof source === 'string' && !raw.startsWith('data:image/') ? artworkThumbnail(raw, size) : raw
     if (!url) failure('invalid_argument', '图片来源不可用')
     const check = () => {
       this.check()
-      if (lifetime.signal.aborted || this.values.get(ref)?.lifetime !== lifetime) failure('stale_context', '图片已失效')
+      if (lifetime.signal.aborted || !valid()) failure('stale_context', '图片已失效')
       if (typeof source !== 'string') artworkScope(this, raw)
     }
     return {

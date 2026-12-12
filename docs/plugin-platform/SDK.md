@@ -4,6 +4,8 @@
 
 ## 内容目录与按需解析
 
+内容行可用正整数 `rank` 保留并列名次，未提供时按列表顺序编号。长署名用 `artistCredit` 展开查看，搜索使用精简的 `artists`。公开图片可在 `artworkUrls` 中按优先级提交最多三个 HTTPS 地址。每个地址都要符合本插件的 GET 授权，宿主只为可见或邻近行请求，播放队列不保存地址。窗口内的图片句柄不能跨页使用。
+
 面向宿主提供列表时，在 `contributes.providers` 中声明 `bilimusic.content.browse` 版本 1，并在 `extensions.provide` 的 `scope.contracts` 中列出它。需要由来源解析播放目标时，另行声明和授权 `bilimusic.content.resolve` 版本 1。这两个契约限宿主消费。向其他插件提供数据时使用独立契约和对应授权。
 
 `browse` 接收 `BrowseRequest`，返回 `BrowseResult`。例如请求 `{"directory":"songs","limit":100}` 可以返回
