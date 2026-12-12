@@ -1,6 +1,6 @@
 import {deepEqual, doesNotThrow, ok, throws} from 'node:assert/strict'
 import test from 'node:test'
-import {HOST_CONTRACTS, validateArgs, validateManifest} from './contract.mjs'
+import {EVENTS, HOST_CONTRACTS, validateArgs, validateManifest} from './contract.mjs'
 
 const manifest = overrides => ({
   format: 'bmplugin/1', hostApiVersion: 1, id: 'author.tool', version: '1.0.0',
@@ -11,6 +11,10 @@ const withVersion = value => manifest({version: value})
 const withOrigins = origins => manifest({permissions: [{name: 'workspace.external', scope: {origins}}]})
 const extensionCall = provider => [{provider, contract: 'catalog.search', version: 1, method: 'search', input: null}]
 const label = length => 'a' + 'b'.repeat(length - 1)
+
+test('blob usage events stay behind the storage.blob permission', () => {
+  deepEqual(EVENTS['storage.changed'], 'storage.blob')
+})
 
 test('host contracts pin the standard provider contracts at version 1', () => {
   deepEqual({...HOST_CONTRACTS}, {

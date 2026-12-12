@@ -210,6 +210,27 @@ fn blob_wire_distinguishes_missing_null_and_revision() {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn blob_delete_reports_only_actual_removals_to_the_host() {
+    let root = std::env::temp_dir().join(format!("bilimusic-blob-ipc-{}", uuid::Uuid::new_v4()));
+    let storage = BlobStorage::at(&root);
+    storage.initialize().unwrap();
+    let apply = |input| {
+        run(
+            &storage,
+            "test.blob",
+            serde_json::from_value(input).unwrap(),
+        )
+        .unwrap()
+    };
+    apply(json!({"kind":"put","key":"art","bytes":"AQ=="}));
+    let delete = json!({"kind":"delete","key":"art"});
+    assert_eq!(apply(delete.clone()), Value::Bool(true));
+    assert_eq!(apply(delete), Value::Bool(false));
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 fn permission_denied() -> PluginFailure {
     PluginFailure::new("permission_denied", "插件未获授 Blob 存储权限")
 }
@@ -284,8 +305,11 @@ fn run(
         }
         BlobOperation::Delete { key, expected } => {
             let expected = expected.as_ref().map(|value| value.as_deref());
-            storage.delete(plugin, &key, expected).map_err(failure)?;
-            Ok(Value::Null)
+            // Only the host needs to distinguish an actual removal from a no-op.
+            storage
+                .delete(plugin, &key, expected)
+                .map(Value::Bool)
+                .map_err(failure)
         }
         BlobOperation::Usage => {
             let usage = storage.usage(plugin).map_err(failure)?;

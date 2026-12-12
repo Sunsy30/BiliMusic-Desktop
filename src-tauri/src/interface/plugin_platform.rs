@@ -1320,6 +1320,27 @@ pub(super) async fn call_provider(
     }
 }
 
+fn instance_event_allowed(event: &Value, grants: &[Grant]) -> bool {
+    match event.as_str() {
+        Some("settings.changed") => true,
+        Some("storage.changed") => grants.iter().any(|grant| grant.name == "storage.blob"),
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn blob_instance_events_require_storage_grant() {
+    let grants = [Grant {
+        name: "storage.blob".into(),
+        scope: None,
+    }];
+    assert!(instance_event_allowed(&json!("settings.changed"), &[]));
+    assert!(!instance_event_allowed(&json!("storage.changed"), &[]));
+    assert!(instance_event_allowed(&json!("storage.changed"), &grants));
+    assert!(!instance_event_allowed(&json!("tasks.changed"), &grants));
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_dispatch(
@@ -1337,12 +1358,14 @@ pub async fn extension_dispatch(
         return Err(PluginFailure::new("invalid_argument", "插件触发类型无效"));
     }
     let account = current_account(window.app_handle())?;
-    if let Some(expected) = expected_instance {
+    // A usage snapshot belongs to a live subscriber. Never start a new plugin for it.
+    if expected_instance.is_some() || (kind == "event" && payload["event"] == "storage.changed") {
+        let expected = expected_instance.ok_or_else(cancelled)?;
         let instance = host.page_owner(&expected).await?;
         if instance.owner.id != plugin_id
             || instance.owner.account() != account
             || kind != "event"
-            || payload["event"] != "settings.changed"
+            || !instance_event_allowed(&payload["event"], &instance.owner.grants)
             || !instance.owner.is_current(window.app_handle()).await?
         {
             return Err(cancelled());

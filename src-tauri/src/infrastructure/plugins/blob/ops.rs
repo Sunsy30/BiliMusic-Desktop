@@ -884,35 +884,24 @@ impl BlobStorage {
     }
 
     pub fn usage(&self, plugin_id: &str) -> Result<BlobUsage, BlobError> {
-        let connection = self.open()?;
-        let limit = quota_limit(&connection, plugin_id)?;
-        let used: u64 = connection
+        // Read all counters from one SQLite snapshot, even during concurrent writes.
+        self.open()?
             .query_row(
-                "SELECT coalesce(sum(size_bytes), 0) FROM blob_object WHERE plugin_id = ?1",
-                [plugin_id],
-                |row| row.get(0),
+                "SELECT coalesce((SELECT limit_bytes FROM blob_quota WHERE plugin_id = ?1), ?2),
+                        coalesce(sum(size_bytes), 0), count(*),
+                        (SELECT coalesce(sum(length), 0) FROM blob_chunk WHERE plugin_id = ?1)
+                 FROM blob_object WHERE plugin_id = ?1",
+                params![plugin_id, super::params::DEFAULT_QUOTA_BYTES],
+                |row| {
+                    Ok(BlobUsage {
+                        limit_bytes: row.get(0)?,
+                        used_bytes: row.get(1)?,
+                        object_count: row.get(2)?,
+                        physical_bytes: row.get(3)?,
+                    })
+                },
             )
-            .map_err(BlobError::Database)?;
-        let object_count: u64 = connection
-            .query_row(
-                "SELECT count(*) FROM blob_object WHERE plugin_id = ?1",
-                [plugin_id],
-                |row| row.get(0),
-            )
-            .map_err(BlobError::Database)?;
-        let physical_bytes: u64 = connection
-            .query_row(
-                "SELECT coalesce(sum(length), 0) FROM blob_chunk WHERE plugin_id = ?1",
-                [plugin_id],
-                |row| row.get(0),
-            )
-            .map_err(BlobError::Database)?;
-        Ok(BlobUsage {
-            limit_bytes: limit,
-            used_bytes: used,
-            object_count,
-            physical_bytes,
-        })
+            .map_err(BlobError::Database)
     }
 
     /// Sets the quota a user granted this plugin and immediately drops cache

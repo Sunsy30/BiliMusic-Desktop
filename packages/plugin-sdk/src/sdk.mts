@@ -274,6 +274,7 @@ export type BlobUpload = {id: string; offset: number}
 export type BlobLease = {id: string; sizeBytes: number; contentType?: string}
 export type BlobMeta = {key: string; sizeBytes: number; contentType?: string; revision: Revision; updatedAt: number}
 export type BlobUsage = {limitBytes: number; usedBytes: number; objectCount: number; physicalBytes: number}
+export type StorageChangedEvent = BlobUsage & {kind: 'write' | 'delete' | 'quota' | 'cleanup' | 'gc' | 'migration'}
 type BlobApi = {
   put: Async<[input: {key: string; bytes: Uint8Array; contentType?: string; cache?: boolean; expected?: Revision | null}], BlobMeta>
   createUpload: Async<[input: {key: string; sizeHint?: number; contentType?: string; cache?: boolean; expected?: Revision | null}], BlobUpload>
@@ -287,6 +288,7 @@ type BlobApi = {
   list: Async<[input?: {prefix?: string; cursor?: Cursor; limit?: number}], Page<BlobMeta>>
   delete: Async<[input: {key: string; expected?: Revision | null}], void>
   usage: Async<[], BlobUsage>
+  onChanged(handler: (event: StorageChangedEvent) => void | Promise<void>): Cleanup
 }
 export type Task = {id: string; command: string; args?: Json; atMs: number; repeatMs?: number}
 export type Provider = {provider: string; contract: string; version: number; id?: string; title?: string}
@@ -651,26 +653,28 @@ export function createSdk(transport: SdkTransport): {sdk: Sdk; dispatch: SdkDisp
       return local[method](...args)
     }
   }
-  for (const [namespace, api] of Object.entries(sdk)) {
-    if (Object.keys(EVENTS).some(name => name.startsWith(`${namespace}.`))) {
-      api.on = (event, handler) => {
-        const name = `${namespace}.${event as string}`
-        const group = checkSubscription(listeners, name, handler)
-        const registration: EventRegistration = {handler: handler as EventHandler}
-        if (!group.size) unsubscribe.set(name, transport.subscribe?.(name))
-        group.add(registration)
-        return () => {
-          if (!group.delete(registration)) return
-          if (group.size === 0) {
-            const dispose = unsubscribe.get(name)
-            unsubscribe.delete(name)
-            listeners.delete(name)
-            if (typeof dispose === 'function') dispose()
-          }
-        }
+  function subscribe(name: string, handler: unknown): Cleanup {
+    const group = checkSubscription(listeners, name, handler)
+    const registration: EventRegistration = {handler: handler as EventHandler}
+    if (!group.size) unsubscribe.set(name, transport.subscribe?.(name))
+    group.add(registration)
+    return () => {
+      if (!group.delete(registration)) return
+      if (group.size === 0) {
+        const dispose = unsubscribe.get(name)
+        unsubscribe.delete(name)
+        listeners.delete(name)
+        if (typeof dispose === 'function') dispose()
       }
     }
+  }
+
+  for (const [namespace, api] of Object.entries(sdk)) {
+    if (Object.keys(EVENTS).some(name => name.startsWith(`${namespace}.`))) {
+      api.on = (event, handler) => subscribe(`${namespace}.${event as string}`, handler)
+    }
     if (namespace === 'settings') api.onChanged = handler => api.on('changed', (event: unknown) => (handler as (value: unknown) => unknown)((event as {value: unknown}).value))
+    if (namespace === 'blob') api.onChanged = handler => subscribe('storage.changed', (event: unknown) => (handler as (value: unknown) => unknown)((event as {value: unknown}).value))
     Object.freeze(api)
   }
 

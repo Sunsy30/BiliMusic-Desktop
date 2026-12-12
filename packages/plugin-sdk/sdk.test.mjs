@@ -181,6 +181,19 @@ test('dispatches commands, views, subscriptions and extension providers per inst
   deepStrictEqual(released, ['player.trackChanged', 'extension/author.service@1'])
 })
 
+test('subscribes blob usage changes through storage.changed', async () => {
+  const released = []
+  const {sdk, dispatch, dispose} = createSdk({request: () => null, subscribe: name => () => released.push(name)})
+  const seen = []
+  const usage = {kind: 'write', limitBytes: 20, usedBytes: 3, objectCount: 1, physicalBytes: 3}
+  const off = sdk.blob.onChanged(event => seen.push(event))
+  await dispatch('event', {event: 'storage.changed', payload: {sequence: 1, atMs: 100, value: usage}})
+  deepStrictEqual(seen, [usage])
+  off()
+  deepStrictEqual(released, ['storage.changed'])
+  dispose()
+})
+
 test('nested local commands do not round-trip or inherit a user gesture', async () => {
   const attempts = []
   const {sdk, dispatch} = createSdk({

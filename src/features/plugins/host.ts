@@ -2,7 +2,7 @@ import {invoke} from '@tauri-apps/api/core'
 import {emit, listen} from '@tauri-apps/api/event'
 import {create} from 'zustand'
 import {EVENTS, FILE_CHUNK_BYTES, HOST_API_VERSION, HOST_CONTRACTS, PROTOCOL_VERSIONS, permissionsForCall, validateArgs} from '../../../packages/plugin-sdk/contract.mjs'
-import type {MethodName} from '../../../packages/plugin-sdk/sdk.mjs'
+import type {BlobUsage, MethodName} from '../../../packages/plugin-sdk/sdk.mjs'
 import {inDesktopShell} from '../../services/desktopApi'
 import {isAndroid, isIOS, isMobile, isOHOS} from '../../services/platform'
 import {isPluginActive, pluginCapability, readPluginSnapshot, supportsPluginPermission, usePluginStore} from '../../services/pluginRegistry'
@@ -85,6 +85,7 @@ function dispose(instance: string) {
   session.stop()
   sessions.delete(instance)
   subscriptions.delete(instance)
+  pendingStorage.delete(session)
   sequence.delete(instance)
   disposeHostedState(session, ports)
   useDesktopExtensions.setState(state => ({slots: Object.fromEntries(Object.entries(state.slots).filter(([key]) => !key.startsWith(`${session.manifest.id}:`)))}))
@@ -162,6 +163,7 @@ const platformHandlers: Record<string, Handler> = {
   '$unsubscribe'(session, call) {
     const name = string(call.args[0], 100)
     subscriptions.get(session.instance)?.delete(name)
+    if (name === 'storage.changed') pendingStorage.delete(session)
     if (name === 'host.permissionChanged') permissionListeners.delete(session.manifest.id)
     if (name === 'downloads.changed') refreshDownloadEvents()
     return null
@@ -180,8 +182,8 @@ const ports = {
   send(session: PluginSession, event: string, value: unknown) {
     if (subscriptions.get(session.instance)?.has(event)) {
       const payload = {event, payload: eventValue(session.instance, value)}
-      if (event === 'settings.changed') {
-        void invoke('extension_dispatch', {pluginId: session.manifest.id, kind: 'event', payload, expectedInstance: session.instance}).catch(() => undefined)
+      if (event === 'settings.changed' || event === 'storage.changed') {
+        return invoke<void>('extension_dispatch', {pluginId: session.manifest.id, kind: 'event', payload, expectedInstance: session.instance}).catch(() => undefined)
       } else {
         void dispatchExtension(session.manifest.id, 'event', payload)
       }
@@ -193,12 +195,43 @@ const ports = {
   installed: () => useDesktopExtensions.getState().extensions,
   isInstalled: (id: string) => useDesktopExtensions.getState().extensions.some(item => item.manifest.id === id)
 }
+type StorageChange = 'write' | 'delete'
+type StorageBatch = {next?: StorageChange}
+const pendingStorage = new WeakMap<PluginSession, StorageBatch>()
+
+// Keep at most one quota read and one pending change per subscriber. Unsubscribing
+// invalidates the batch even if the same instance subscribes again immediately.
+async function notifyStorageChanged(session: PluginSession, change: StorageChange) {
+  if (!subscriptions.get(session.instance)?.has('storage.changed')) return
+  const pending = pendingStorage.get(session)
+  if (pending) {
+    pending.next = change
+    return
+  }
+  const batch: StorageBatch = {next: change}
+  pendingStorage.set(session, batch)
+  while (batch.next && pendingStorage.get(session) === batch) {
+    const kind = batch.next
+    batch.next = undefined
+    try {
+      session.check()
+      const usage = await invoke<BlobUsage>('plugin_blob_quota', {id: session.manifest.id})
+      session.check()
+      if (batch.next || pendingStorage.get(session) !== batch) continue
+      await ports.send(session, 'storage.changed', {kind, ...usage})
+    } catch {
+      // A failed snapshot must not drop a change queued during the read.
+    }
+  }
+  if (pendingStorage.get(session) === batch) pendingStorage.delete(session)
+}
+
 export function notifyPluginSettingsChanged(plugin: string, snapshot: unknown) {
   const session = [...sessions.values()].find(item => item.manifest.id === plugin)
   if (!session) return
   try {
     session.check()
-    ports.send(session, 'settings.changed', snapshot)
+    void ports.send(session, 'settings.changed', snapshot)
   } catch (error) {
     if (!(error instanceof PluginCallError)) throw error
   }
@@ -241,8 +274,13 @@ async function request(call: Call) {
   const result = await handler(session, call)
   session.check()
   checkCall(call)
-  if (call.method === 'accounts.connect') ports.send(session, 'accounts.connectionChanged', result)
-  if (disconnected) ports.send(session, 'accounts.connectionChanged', disconnected)
+  if (call.method === 'accounts.connect') void ports.send(session, 'accounts.connectionChanged', result)
+  if (disconnected) void ports.send(session, 'accounts.connectionChanged', disconnected)
+  if (call.method === 'blob.put' || call.method === 'blob.finish') void notifyStorageChanged(session, 'write')
+  if (call.method === 'blob.delete') {
+    if (result === true) void notifyStorageChanged(session, 'delete')
+    return null
+  }
   return result ?? null
 }
 
@@ -300,7 +338,7 @@ export function pluginEvent(name: string, value: (session: PluginSession) => unk
       session.check()
       if (subscriptions.get(session.instance)?.has(name)) {
         const payload = value(session)
-        if (payload !== undefined) ports.send(session, name, payload)
+        if (payload !== undefined) void ports.send(session, name, payload)
       }
     } catch (error) {
       if (!(error instanceof PluginCallError)) throw error
