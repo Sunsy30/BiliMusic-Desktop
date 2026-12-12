@@ -5,6 +5,7 @@ import {mkdir, readFile, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {build} from 'esbuild'
 import {chromium} from 'playwright'
+import {verifyGeometry} from './ui/geometry.mjs'
 import {scenarios} from '../tests/fixtures/ui-plugin/content.mjs'
 
 const out = process.env.UI_RESULTS || 'artifacts/ui-plugin/views'
@@ -63,6 +64,8 @@ async function run(browser, trial) {
   await button.click()
   await dialog.waitFor()
   await page.waitForFunction(() => window.measurement.events.some(e => e.type === 'hide'))
+  await page.waitForFunction(() => document.querySelector('.collection-dialog-layer')?.checkVisibility({opacityProperty: true, visibilityProperty: true}))
+  await dialog.getByRole('button', {name: '搜索记录 1', exact: true}).click({trial: true})
   const geometry = await dialog.evaluate(measureDialog)
   if (!trial) await page.screenshot({path: join(out, 'recent-search.png')})
   // Isolate the cascade fault in this page only, then restore the actual rule.
@@ -76,7 +79,6 @@ async function run(browser, trial) {
     override.style.cssText = original
     return {top, height}
   })
-  await dialog.getByRole('button', {name: '搜索记录 1', exact: true}).click({trial: true})
   await page.evaluate(() => {
     window.measurement.mark('search-actionable')
     window.measurement.reset()
@@ -101,6 +103,7 @@ async function run(browser, trial) {
 await mkdir(out, {recursive: true})
 const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
 try {
+  if (!process.argv.includes('--record')) await verifyGeometry(browser, body, css, out)
   const runs = []
   for (let i = 0; i < 3; i++) runs.push(await run(browser, i))
   const report = {engine: browser.version(), viewport: mobile, resumeDelayMs: scenarios.resumeDelayMs, runs}
@@ -115,7 +118,7 @@ try {
     )
     if (!process.argv.includes('--record')) {
       assert.ok(geometry.top >= mobile.top - 1 && geometry.height <= mobile.height * 0.72 + 1)
-      assert.equal(uncovered, 0)
+      if (!process.argv.includes('--layout')) assert.equal(uncovered, 0)
     }
   }
 } finally {

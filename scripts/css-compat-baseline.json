@@ -192,23 +192,20 @@
     "src/features/search/search-history.css": {
       "chrome105": {
         "viewport-unit-variants": {
-          "count": 2
+          "count": 1
         }
       },
       "chrome66": {
-        "css-env-function": {
+        "css-math-functions": {
           "count": 1
         },
-        "css-math-functions": {
-          "count": 2
-        },
         "viewport-unit-variants": {
-          "count": 2
+          "count": 1
         }
       },
       "chrome91": {
         "viewport-unit-variants": {
-          "count": 2
+          "count": 1
         }
       },
       "safari13": {
@@ -216,7 +213,7 @@
           "count": 1
         },
         "viewport-unit-variants": {
-          "count": 2
+          "count": 1
         }
       }
     },
@@ -1241,7 +1238,7 @@
           "count": 2
         },
         "viewport-unit-variants": {
-          "count": 2
+          "count": 1
         }
       },
       "chrome66": {
@@ -1255,7 +1252,7 @@
           "count": 2
         },
         "css-matches-pseudo": {
-          "count": 16
+          "count": 14
         },
         "css-math-functions": {
           "count": 9
@@ -1270,7 +1267,7 @@
           "count": 17
         },
         "viewport-unit-variants": {
-          "count": 2
+          "count": 1
         }
       },
       "chrome91": {
@@ -1284,7 +1281,7 @@
           "count": 2
         },
         "viewport-unit-variants": {
-          "count": 2
+          "count": 1
         }
       },
       "safari13": {
@@ -1298,13 +1295,13 @@
           "count": 2
         },
         "css-matches-pseudo": {
-          "count": 16
+          "count": 14
         },
         "css-overflow-anchor": {
           "count": 1
         },
         "css-overscroll-behavior": {
-          "count": 2
+          "count": 1
         },
         "css-touch-action": {
           "count": 2
@@ -1316,7 +1313,7 @@
           "count": 17
         },
         "viewport-unit-variants": {
-          "count": 2
+          "count": 1
         }
       }
     },

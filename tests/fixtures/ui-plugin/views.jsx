@@ -77,7 +77,11 @@ window.measurement = {
 installOverlayBack()
 mark('open')
 const attach = beginEmbeddedView(view)
-createRoot(document.getElementById('root')).render(<Fixture />)
+createRoot(document.getElementById('root')).render(
+  <ViewportProvider>
+    <Fixture />
+  </ViewportProvider>
+)
 function waitForSkeleton() {
   const skeleton = document.querySelector('.embedded-extension-skeleton')
   if (!skeleton?.checkVisibility({opacityProperty: true, visibilityProperty: true}) || !skeleton.getBoundingClientRect().height) {
@@ -92,3 +96,6 @@ function waitForSkeleton() {
 }
 requestAnimationFrame(waitForSkeleton)
 requestAnimationFrame(sample)
+
+import {ViewportProvider} from '../../../src/shared/ViewportProvider'
+import '../../../src/shared/viewport.css'

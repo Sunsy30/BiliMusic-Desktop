@@ -1,6 +1,7 @@
-import {useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react'
+import {OverlayRoot} from '../../shared/Frames'
+import {useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode} from 'react'
 import {createPortal} from 'react-dom'
-import {lockAppForPortal} from '../../shared/overlayStack'
+import {useModalFocus} from '../../shared/useModalFocus'
 import {subscribeMediaQuery} from '../../shared/subscribeMediaQuery'
 import {useOverlayDismiss} from '../../shared/useOverlayDismiss'
 import {usePanelReveal} from '../../shared/usePanelReveal'
@@ -78,16 +79,7 @@ export function CommentsSurface({
   useOverlayDismiss(panel, open && !mobile, back)
   usePanelReveal(layer, open && mobile)
   usePanelReveal(panel, open && !mobile)
-  useEffect(() => {
-    if (!mobile || !open) return
-    const previous = document.activeElement as HTMLElement | null
-    const unlock = lockAppForPortal()
-    panel.current?.focus({preventScroll: true})
-    return () => {
-      unlock()
-      if (previous?.isConnected && !previous.closest('[inert]')) previous.focus({preventScroll: true})
-    }
-  }, [mobile, open])
+  useModalFocus(layer, mobile && open, panel)
 
   if (!mobile)
     return (
@@ -97,7 +89,8 @@ export function CommentsSurface({
     )
 
   return createPortal(
-    <div
+    <OverlayRoot
+      mode="comments"
       ref={layer}
       inert={!open || previewOpen}
       className="comments-sheet-overlay"
@@ -106,20 +99,6 @@ export function CommentsSurface({
       data-video={video && !expanded && !forceExpanded ? true : undefined}
       onClick={event => {
         if (event.target === event.currentTarget) back()
-      }}
-      onKeyDown={event => {
-        if (event.key !== 'Tab') return
-        const controls = Array.from(panel.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea, [contenteditable="true"], a[href], [tabindex="0"]') ?? []).filter(control => !control.closest('[inert]'))
-        if (!controls.length) return
-        const first = controls[0],
-          last = controls[controls.length - 1]
-        if (event.shiftKey && (document.activeElement === first || document.activeElement === panel.current)) {
-          event.preventDefault()
-          last.focus()
-        } else if (!event.shiftKey && document.activeElement === last) {
-          event.preventDefault()
-          first.focus()
-        }
       }}
     >
       <section
@@ -139,7 +118,7 @@ export function CommentsSurface({
         </button>
         {children}
       </section>
-    </div>,
+    </OverlayRoot>,
     document.body
   )
 }

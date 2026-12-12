@@ -1,3 +1,4 @@
+import './playlist-picker.css'
 import {accountQueryKey, accountKeyAt} from '../../services/queryKeys'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {Check, Library, Link2, ListPlus, LoaderCircle, Plus} from '../../shared/icons'

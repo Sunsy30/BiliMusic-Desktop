@@ -49,7 +49,7 @@ async function run() {
   if (cases.has('controls')) build('build:storybook')
   if (cases.has('history')) {
     // Capture the full cascade and delayed native handoff alongside the isolated story.
-    execFileSync(process.execPath, ['scripts/measure-plugin-views.mjs', '--record'], {stdio: 'inherit', env: {...process.env, UI_RESULTS: out}})
+    execFileSync(process.execPath, ['scripts/measure-plugin-views.mjs', '--layout'], {stdio: 'inherit', env: {...process.env, UI_RESULTS: out}})
   }
   if ([...cases].some(id => id !== 'inventory')) coverage.browser = await preview(cases, out)
   coverage.passed = true

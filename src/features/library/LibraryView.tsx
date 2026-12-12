@@ -356,6 +356,7 @@ export function LibraryView({
               }
               return (
                 <article
+                  data-row-id={track.id}
                   className={selection.selecting ? 'library-track selecting' : 'library-track playing-row'}
                   {...organizer.rowProps(track.id)}
                   data-offline-unavailable={unavailable || undefined}

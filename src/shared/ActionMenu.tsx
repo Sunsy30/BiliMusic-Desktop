@@ -1,4 +1,5 @@
-import {isTopOverlay, lockAppForPortal} from './overlayStack'
+import {viewportBounds} from './viewportRuntime'
+import {useModalFocus} from './useModalFocus'
 import {useOverlayDismiss} from './useOverlayDismiss'
 import {usePanelPresence} from './usePanelPresence'
 import {usePanelReveal} from './usePanelReveal'
@@ -68,46 +69,27 @@ export function ActionMenu({
     if (!element || !position || isSheet || floating) return
     const place = () => {
       if (matchTriggerWidth) element.style.minWidth = trigger.current ? `${trigger.current.getBoundingClientRect().width}px` : ''
+      const area = viewportBounds(8)
+      element.style.maxHeight = Math.max(0, Math.min(440, area.bottom - area.top)) + 'px'
+      element.style.maxWidth = Math.max(0, area.right - area.left) + 'px'
       const {width, height} = element.getBoundingClientRect()
-      const {style} = document.documentElement
-      const clearance = (side: 'top' | 'right' | 'bottom' | 'left') => {
-        const native = Number.parseFloat(style.getPropertyValue(`--native-safe-${side}`)) || 0
-        const tweak = Number.parseFloat(style.getPropertyValue(`--safe-tweak-${side}`)) || 0
-        return Math.max(8, native + tweak)
-      }
-      const maxTop = window.innerHeight - height - clearance('bottom')
+      const maxTop = area.bottom - height
       const above = position.anchorTop === undefined ? position.top : position.anchorTop - height - 6
       const top = position.top <= maxTop ? position.top : above
       const left = position.anchorTop === undefined ? position.left : position.left - width
-      element.style.left = `${Math.max(clearance('left'), Math.min(window.innerWidth - width - clearance('right'), left))}px`
-      element.style.top = `${Math.max(clearance('top'), Math.min(maxTop, top))}px`
+      element.style.left = `${Math.max(area.left, Math.min(area.right - width, left))}px`
+      element.style.top = `${Math.max(area.top, Math.min(maxTop, top))}px`
     }
     place()
     const observer = new ResizeObserver(place)
     observer.observe(element)
-    return () => observer.disconnect()
-  }, [position, isSheet, floating, matchTriggerWidth])
-  useEffect(() => {
-    if ((!isSheet && !floating) || !position) return
-    const unlock = lockAppForPortal()
-    const trap = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab' || !isTopOverlay(portal.current)) {
-        return
-      }
-      const buttons = [...menu.current!.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled)')]
-      const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
-      if ((event.shiftKey && index <= 0) || (!event.shiftKey && index === buttons.length - 1)) {
-        event.preventDefault()
-        buttons[event.shiftKey ? buttons.length - 1 : 0]?.focus()
-      }
-    }
-    document.addEventListener('keydown', trap)
+    window.addEventListener('bilimusic-viewport', place)
     return () => {
-      document.removeEventListener('keydown', trap)
-      unlock()
-      if (!trigger.current?.closest('[inert]')) trigger.current?.focus({preventScroll: true})
+      observer.disconnect()
+      window.removeEventListener('bilimusic-viewport', place)
     }
-  }, [isSheet, floating, !!position])
+  }, [position, isSheet, floating, matchTriggerWidth])
+  useModalFocus(portal, open && (isSheet || floating))
   useEffect(() => {
     if (!position) return
     const dismiss = (event: PointerEvent) => {

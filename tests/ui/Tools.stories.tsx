@@ -29,33 +29,35 @@ function Tools({state = 'ready', theme = 'dark'}: {state?: State; theme?: 'light
   }, [theme])
   const history = Array.from({length: 30}, (_, index) => ['孙燕姿', 'YOASOBI', '陈奕迅', '周杰伦'][index % 4] + ' · ' + (index + 1))
   return (
-    <section className="preview" aria-label="音乐库" data-state={state}>
-      <div className="library-list-toolbar library-list-toolbar-compact">
-        <Select
-          label="歌曲排序"
-          value={order}
-          disabled={locked}
-          options={[
-            {value: 'recent', label: '最近添加'},
-            {value: 'title', label: '按歌名'},
-            {value: 'artist', label: '按歌手'}
-          ]}
-          onChange={setOrder}
-        />
-        <div className="library-toolbar-icons">
-          <ListSearch query={query} count={1} onChange={setQuery} disabled={locked} />
+    <ViewportProvider>
+      <section className="preview" aria-label="音乐库" data-state={state}>
+        <div className="library-list-toolbar library-list-toolbar-compact">
+          <Select
+            label="歌曲排序"
+            value={order}
+            disabled={locked}
+            options={[
+              {value: 'recent', label: '最近添加'},
+              {value: 'title', label: '按歌名'},
+              {value: 'artist', label: '按歌手'}
+            ]}
+            onChange={setOrder}
+          />
+          <div className="library-toolbar-icons">
+            <ListSearch query={query} count={1} onChange={setQuery} disabled={locked} />
+          </div>
         </div>
-      </div>
-      {state === 'loading' && <div role="status" className="preview-loading" aria-label="正在加载" />}
-      {state === 'empty' && <p role="status">暂无搜索记录</p>}
-      {state === 'long' && <p className="preview-long">{'YOASOBI・群青 / '.repeat(12)}</p>}
-      {state === 'error' && !retry && (
-        <button className="ui-btn" onClick={() => setRetry(true)}>
-          重试
-        </button>
-      )}
-      {!cleared && (state === 'ready' || state === 'selected' || retry) && <SearchHistoryStrip history={history} clearing={false} onSearch={setQuery} onClear={async () => setCleared(true)} />}
-    </section>
+        {state === 'loading' && <div role="status" className="preview-loading" aria-label="正在加载" />}
+        {state === 'empty' && <p role="status">暂无搜索记录</p>}
+        {state === 'long' && <p className="preview-long">{'YOASOBI・群青 / '.repeat(12)}</p>}
+        {state === 'error' && !retry && (
+          <button className="ui-btn" onClick={() => setRetry(true)}>
+            重试
+          </button>
+        )}
+        {!cleared && (state === 'ready' || state === 'selected' || retry) && <SearchHistoryStrip history={history} clearing={false} onSearch={setQuery} onClear={async () => setCleared(true)} />}
+      </section>
+    </ViewportProvider>
   )
 }
 export default {title: 'Library/Tools', component: Tools, parameters: {layout: 'fullscreen'}}
@@ -68,3 +70,8 @@ export const Long = {args: {state: 'long'}}
 export const ErrorState = {args: {state: 'error'}}
 export const Disabled = {args: {state: 'disabled'}}
 export const Selected = {args: {state: 'selected'}}
+
+import '../../src/styles/safe-area.css'
+
+import {ViewportProvider} from '../../src/shared/ViewportProvider'
+import '../../src/shared/viewport.css'

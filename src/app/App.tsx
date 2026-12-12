@@ -1,3 +1,5 @@
+import {useModalFocus} from '../shared/useModalFocus'
+import {OverlayRoot} from '../shared/Frames'
 import {ConfirmRemovalDialog} from '../shared/ConfirmRemovalDialog'
 import {ThemeControlIcon} from '../shared/ThemeControlIcon'
 import {isTopOverlay} from '../shared/overlayStack'
@@ -285,6 +287,7 @@ export function App() {
   const miniChanging = useRef(false)
   const [creatingPlaylist, setCreatingPlaylist] = useState(false)
   const createDialog = useRef<HTMLDivElement>(null)
+  useModalFocus(createDialog, creatingPlaylist)
   useOverlayDismiss(createDialog, creatingPlaylist, () => setCreatingPlaylist(false))
   const [playlistName, setPlaylistName] = useState('')
   const [createLinked, setCreateLinked] = useState(false)
@@ -1533,7 +1536,7 @@ export function App() {
           />
         )}
         {creatingPlaylist && (
-          <div
+          <OverlayRoot
             ref={createDialog}
             className="dialog-backdrop"
             role="presentation"
@@ -1568,7 +1571,7 @@ export function App() {
               {createList.isError && <p className="inline-error">{commandErrorMessage(createList.error)}</p>}
               <button disabled={createList.isPending || !playlistName.trim()}>创建歌单</button>
             </form>
-          </div>
+          </OverlayRoot>
         )}
         <TrackActionsHost />
       </div>

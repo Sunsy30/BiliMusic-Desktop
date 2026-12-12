@@ -1,3 +1,5 @@
+import {useModalFocus} from '../../shared/useModalFocus'
+import {OverlayRoot} from '../../shared/Frames'
 import {useOverlayDismiss} from '../../shared/useOverlayDismiss'
 import {useMutation} from '@tanstack/react-query'
 import {Check, ChevronDown, Image as ImageIcon, LoaderCircle, RefreshCw, RotateCcw, Sparkles, X} from '../../shared/icons'
@@ -35,6 +37,7 @@ export function MetadataDialog({track, onClose, onSaved, renderDialog}: {readonl
   const [catalogOpen, setCatalogOpen] = useState(false)
   const compact = useCompactLayout()
   const dialog = useRef<HTMLDivElement>(null)
+  useModalFocus(dialog, !isMobile && !renderDialog)
   useOverlayDismiss(dialog, !isMobile && !renderDialog, onClose)
   const [catalogSource, setCatalogSource] = useState<CatalogSource>('auto')
   const editEpoch = useRef(accountEpoch()).current
@@ -278,7 +281,7 @@ export function MetadataDialog({track, onClose, onSaved, renderDialog}: {readonl
       </MobilePage>
     )
   return (
-    <div
+    <OverlayRoot
       ref={dialog}
       className="dialog-backdrop"
       role="presentation"
@@ -303,6 +306,6 @@ export function MetadataDialog({track, onClose, onSaved, renderDialog}: {readonl
           </button>
         </footer>
       </form>
-    </div>
+    </OverlayRoot>
   )
 }

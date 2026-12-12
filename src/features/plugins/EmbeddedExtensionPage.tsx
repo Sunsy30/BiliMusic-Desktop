@@ -1,3 +1,4 @@
+import {childViewport} from '../../shared/viewportRuntime'
 import {useLayoutEffect, useRef, useSyncExternalStore, type RefObject} from 'react'
 import {hasActiveOverlay, subscribeOverlayPresence} from '../../shared/overlayStack'
 import {subscribeMediaQuery} from '../../shared/subscribeMediaQuery'
@@ -32,7 +33,7 @@ export function EmbeddedExtensionPage({
     let unsubscribeResolution: (() => void) | undefined
     const panel = sidePanel?.current
     const update = (focus = false) => {
-      const rect = element.getBoundingClientRect()
+      const rect = childViewport(element.getBoundingClientRect())
       const panelLeft = panel?.getBoundingClientRect().left
       const scale = window.devicePixelRatio || 1
       const x = Math.ceil(rect.left * scale)
@@ -75,6 +76,7 @@ export function EmbeddedExtensionPage({
       panel.addEventListener('transitioncancel', trackPanel)
     }
     window.addEventListener('resize', schedule)
+    window.addEventListener('bilimusic-viewport', schedule)
     window.addEventListener('scroll', schedule, true)
     element.addEventListener('focus', focus)
     onResolution()
@@ -87,6 +89,7 @@ export function EmbeddedExtensionPage({
       panel?.removeEventListener('transitionend', trackPanel)
       panel?.removeEventListener('transitioncancel', trackPanel)
       window.removeEventListener('resize', schedule)
+      window.removeEventListener('bilimusic-viewport', schedule)
       window.removeEventListener('scroll', schedule, true)
       element.removeEventListener('focus', focus)
     }

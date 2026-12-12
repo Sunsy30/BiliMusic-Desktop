@@ -1,3 +1,5 @@
+import {useModalFocus} from '../../shared/useModalFocus'
+import {OverlayRoot} from '../../shared/Frames'
 import {DialogScrollRegion} from '../../shared/DialogScrollRegion'
 import {Fragment, useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode} from 'react'
 import {ChevronRight, Puzzle, X} from '../../shared/icons'
@@ -291,6 +293,7 @@ export function ExtensionTools() {
   const [palette, setPalette] = useState(false)
   const paletteLayer = useRef<HTMLDivElement>(null)
   const paletteOpen = palette && !prompt
+  useModalFocus(paletteLayer, paletteOpen)
   useOverlayDismiss(paletteLayer, paletteOpen, () => setPalette(false), true)
   useEffect(() => {
     if (!hasExtensionHost) return
@@ -323,7 +326,7 @@ export function ExtensionTools() {
     <>
       {prompt?.kind === 'netease-login' ? <NeteaseLoginDialog key={prompt.token} onAuthorized={prompt.finish} onClose={() => prompt.finish(null)} /> : prompt && <ExtensionPrompt key={prompt.token} prompt={prompt} />}
       {paletteOpen && (
-        <div ref={paletteLayer} className="extension-dialog-backdrop dialog-scroll-layer">
+        <OverlayRoot ref={paletteLayer} className="extension-dialog-backdrop dialog-scroll-layer">
           <section className="extension-dialog dialog-scroll-panel" role="dialog" aria-modal="true" aria-label="插件命令">
             <header className="extension-palette-heading">
               <h2>插件命令</h2>
@@ -335,7 +338,7 @@ export function ExtensionTools() {
               <ExtensionCommands placement="commandPalette" onInvoke={() => setPalette(false)} />
             </DialogScrollRegion>
           </section>
-        </div>
+        </OverlayRoot>
       )}
       {Boolean(sampling || progress.length || notices.length) && (
         <div className="extension-notices" role="status">
@@ -386,11 +389,12 @@ function ExtensionPrompt({prompt}: Readonly<{prompt: NonNullable<ReturnType<type
   const layer = useRef<HTMLDivElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
   const pickingFiles = prompt.kind === 'files'
+  useModalFocus(layer)
   useOverlayDismiss(layer, true, () => prompt.finish(null), true)
   const rawOptions: unknown[] = Array.isArray(prompt.options?.items) ? prompt.options.items : []
   const options = rawOptions.filter((item): item is {label: string; value: unknown} => typeof item === 'object' && item !== null && 'label' in item && typeof item.label === 'string' && 'value' in item)
   return (
-    <div ref={layer} className="extension-dialog-backdrop dialog-scroll-layer">
+    <OverlayRoot ref={layer} className="extension-dialog-backdrop dialog-scroll-layer">
       <form
         className="extension-dialog dialog-scroll-panel"
         role="dialog"
@@ -443,6 +447,6 @@ function ExtensionPrompt({prompt}: Readonly<{prompt: NonNullable<ReturnType<type
           )}
         </div>
       </form>
-    </div>
+    </OverlayRoot>
   )
 }

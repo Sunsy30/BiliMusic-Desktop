@@ -407,6 +407,7 @@
       "src/features/library/PlaylistDuplicates.tsx": "overlay",
       "src/features/library/PlaylistEntry.tsx": "overlay",
       "src/features/library/PlaylistPicker.tsx": "overlay",
+      "src/features/library/playlist-picker.css": "styles",
       "src/features/library/PlaylistsView.tsx": "component",
       "src/features/library/ReplacementDialog.tsx": "overlay",
       "src/features/library/SubscribedSeasonImport.tsx": "component",
@@ -450,7 +451,7 @@
       "src/features/lyrics/LyricMatchActions.tsx": "component",
       "src/features/lyrics/LyricsBackdrop.tsx": "component",
       "src/features/lyrics/LyricsBiasControl.tsx": "component",
-      "src/features/lyrics/LyricsChooser.tsx": "component",
+      "src/features/lyrics/LyricsChooser.tsx": "overlay",
       "src/features/lyrics/LyricsView.tsx": "overlay",
       "src/features/lyrics/MobilePlaybackRate.tsx": "overlay",
       "src/features/lyrics/PlaybackSettings.tsx": "component",
@@ -794,6 +795,7 @@
       "src/shared/DesktopTitleBar.tsx": "component",
       "src/shared/DialogScrollRegion.tsx": "component",
       "src/shared/FloatingListActions.tsx": "overlay",
+      "src/shared/Frames.tsx": "overlay",
       "src/shared/HighlightRing.tsx": "component",
       "src/shared/ListBackToTop.tsx": "overlay",
       "src/shared/ListSearch.tsx": "component",
@@ -817,6 +819,7 @@
       "src/shared/TouchOptions.tsx": "component",
       "src/shared/VideoAccessBadge.tsx": "component",
       "src/shared/VideoResultRow.tsx": "component",
+      "src/shared/ViewportProvider.tsx": "component",
       "src/shared/VisibilityControls.tsx": "component",
       "src/shared/WindowResizeHandles.tsx": "component",
       "src/shared/copyText.ts": "dynamic",
@@ -831,7 +834,9 @@
       "src/shared/useOrganizer.tsx": "component",
       "src/shared/usePanelReveal.ts": "dynamic",
       "src/shared/useVerticalDismiss.ts": "dynamic",
-      "src/shared/video-result.css": "styles"
+      "src/shared/video-result.css": "styles",
+      "src/shared/viewport.css": "styles",
+      "src/shared/viewportRuntime.ts": "dynamic"
     }
   },
   {
