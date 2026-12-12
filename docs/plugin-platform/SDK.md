@@ -322,7 +322,8 @@ B 站关联收藏夹遵循远程视频级规则，按 BV 去重，在 `applied[]
 | --- | --- | --- |
 | `storage.get(keys, options?)` / `storage.scan({prefix?, cursor?, partition?})` | 包读取自身命名空间的 `{key, value: Json, revision}` 或分页项。分区可按设备、当前应用账号或获准的连接 | 本插件；分区目标由宿主绑定 |
 | `storage.commit({partition?, set?, delete?, expected?})` | 批量比较版本后原子更新，返回新版本或冲突。更新包时可执行幂等迁移 | 本插件；配额及迁移失败回滚 |
-| `blob.put({key, bytes, contentType?, cache?, expected?})` / `blob.get({key, offset?, length?})` | 读写本插件私有的不透明字节。`put` 单次写入不超过 1 MiB，覆盖写产生新 revision；`get` 支持任意 offset/length，返回 `Uint8Array` 或 `null` | `storage.blob`，按插件隔离并受配额约束 |
+| `blob.put({key, bytes, contentType?, cache?, expected?})` / `blob.get({key, offset?, length?})` | 读写本插件私有的不透明字节。`put` 单次写入不超过 1 MiB，覆盖写产生新 revision；`get` 支持按 offset 和 length 读取，单次实际返回超过 1 MiB 时抛出 `storage_too_large`，大对象可用 `openRead` 和 `read` 分块读取。成功时返回 `Uint8Array` 或 `null` | `storage.blob`，按插件隔离并受配额约束 |
+| `blob.openRead({key})` / `blob.read({readId, offset, length?})` / `blob.closeRead({readId})` | 打开、读取与关闭读租约。`openRead` 固定打开时的 revision 并返回 `{id, sizeBytes, contentType?}`（key 不存在时返回 `null`）；租约期间覆盖或删除不影响已打开的读取，GC 也不会回收被租约固定的 chunk。`read` 支持任意 offset，单次最多返回 1 MiB，省略 `length` 读取下一块；租约空闲 2 分钟后释放，每插件最多同时打开 8 个 | `storage.blob` |
 | `blob.stat({key})` / `blob.list({prefix?, cursor?, limit?})` / `blob.delete({key, expected?})` / `blob.usage()` | 查询元数据、按键前缀分页、幂等删除，以及逻辑/物理用量。`expected` 不匹配返回 `blob_revision_conflict` | `storage.blob` |
 | `blob.createUpload({key, sizeHint?, contentType?, cache?, expected?})` / `blob.write({uploadId, offset, bytes})` / `blob.finish({uploadId})` | 流式写入大对象：`write` 的 `offset` 必须等于已接收字节数，重试同一 offset 会失败而不是重复写入；`finish` 逐块哈希落盘后一次性提交，中断或超额不产生对象。单次 `write` 不超过 1 MiB，未完成上传 24 h 后回收 | `storage.blob` |
 | `tasks.schedule({id, command, args?, atMs, repeatMs?})` | 安排声明的本插件命令，返回任务 ID；同 ID 更新同一任务。长任务用取消信号和存储保存可恢复进度 | `tasks.background`，按任务数量、频次和资源预算 |

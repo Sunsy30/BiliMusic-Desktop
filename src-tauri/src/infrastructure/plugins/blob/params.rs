@@ -55,3 +55,17 @@ pub(super) const GC_GRACE_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// How often the background sweep runs while the app is open.
 pub(super) const GC_INTERVAL_SECS: u64 = 60 * 60;
+
+/// Idle lifetime of a read lease. Every `read` refreshes it; `openRead`
+/// starts a new one. A lease only exists in the process that opened it, so a
+/// restart simply drops it instead of leaving a stale row behind.
+pub(super) const LEASE_IDLE_MS: u64 = 2 * 60 * 1000;
+
+/// Open read leases per plugin. Older leases are evicted first once a plugin
+/// reaches the ceiling, so a plugin that forgets `closeRead` cannot pin chunks
+/// forever.
+pub(super) const MAX_LEASES: usize = 8;
+
+/// Largest payload one `read` returns. Matches the write payload so a plugin
+/// can move one chunk per call in either direction.
+pub(super) const MAX_READ_BYTES: u64 = MAX_WRITE_BYTES;

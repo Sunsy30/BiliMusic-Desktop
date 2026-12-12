@@ -270,6 +270,8 @@ export type StorageItem = {key: string; value: Json; revision: Revision}
 /** `revision` is an opaque token: compare it for equality only, never order it. */
 /** An in-flight streamed upload; `offset` is the next required write offset. */
 export type BlobUpload = {id: string; offset: number}
+/** One open read: it pins the object at the revision that existed when `openRead` ran. */
+export type BlobLease = {id: string; sizeBytes: number; contentType?: string}
 export type BlobMeta = {key: string; sizeBytes: number; contentType?: string; revision: Revision; updatedAt: number}
 export type BlobUsage = {limitBytes: number; usedBytes: number; objectCount: number; physicalBytes: number}
 type BlobApi = {
@@ -278,6 +280,9 @@ type BlobApi = {
   write: Async<[input: {uploadId: string; offset: number; bytes: Uint8Array}], {offset: number}>
   finish: Async<[input: {uploadId: string}], BlobMeta>
   get: Async<[input: {key: string; offset?: number; length?: number}], Uint8Array | null>
+  openRead: Async<[input: {key: string}], BlobLease | null>
+  read: Async<[input: {readId: string; offset: number; length?: number}], Uint8Array>
+  closeRead: Async<[input: {readId: string}], void>
   stat: Async<[input: {key: string}], BlobMeta | null>
   list: Async<[input?: {prefix?: string; cursor?: Cursor; limit?: number}], Page<BlobMeta>>
   delete: Async<[input: {key: string; expected?: Revision | null}], void>

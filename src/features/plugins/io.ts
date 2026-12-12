@@ -615,6 +615,18 @@ export const ioHandlers: Record<string, Handler> = {
     if (input.length !== undefined) operation.length = integer(input.length, 1)
     return blobOperation(session, call, operation)
   },
+  'blob.openRead'(session, call) {
+    return blobOperation(session, call, {kind: 'openRead', key: string(record(call.args[0]).key, 256)})
+  },
+  'blob.read'(session, call) {
+    const input = record(call.args[0])
+    const operation: Record<string, unknown> = {kind: 'read', readId: string(input.readId, 512), offset: integer(input.offset)}
+    if (input.length !== undefined) operation.length = integer(input.length, 1, blobWriteLimit)
+    return blobOperation(session, call, operation)
+  },
+  'blob.closeRead'(session, call) {
+    return blobOperation(session, call, {kind: 'closeRead', readId: string(record(call.args[0]).readId, 512)})
+  },
   'blob.stat'(session, call) {
     return blobOperation(session, call, {kind: 'stat', key: string(record(call.args[0]).key, 256)})
   },
