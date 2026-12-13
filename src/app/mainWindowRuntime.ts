@@ -11,6 +11,7 @@ import {startMusicLexiconChecks} from '../services/musicLexicon'
 import {startFeedbackUpdateChecks} from '../services/feedbackUpdates'
 import {installPluginMaintenance} from '../services/pluginRegistry'
 import {installExtensionHost} from '../features/plugins/host'
+import {installMcpHostBridge} from '../features/mcp/hostBridge'
 import {installSafeAreaPlugins} from '../features/plugins/safeAreaRuntime'
 import {installLocalPlayback} from './localPlayback'
 
@@ -24,6 +25,7 @@ export function installMainWindowRuntime(client: QueryClient) {
     installSafeAreaPlugins(),
     installPluginMaintenance(),
     installExtensionHost(),
+    installMcpHostBridge(),
     startCloudSync(client),
     startAutomaticLyrics(),
     startListeningStatistics(),
