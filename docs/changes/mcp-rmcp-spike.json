@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "验证 rmcp Streamable HTTP 与运行时工具注册的构建矩阵。",
+  "detail": "spike 分支：固定 rmcp 3.12.1，直接实现 ServerHandler 完成运行时工具增删，并在 Windows、Android 与 OHOS 隔离探针上通过构建检查。"
+}

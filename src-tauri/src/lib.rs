@@ -2,6 +2,7 @@
 mod android_playback;
 #[cfg(all(test, desktop))]
 mod bindings;
+
 #[cfg(desktop)]
 mod desktop_media;
 mod domain;
@@ -12,6 +13,8 @@ mod infrastructure;
 mod interface;
 #[cfg(target_os = "ios")]
 mod ios_playback;
+#[cfg(test)]
+mod mcp_spike;
 #[cfg(desktop)]
 mod mini_player;
 #[cfg(any(target_os = "ios", target_os = "android", target_env = "ohos", test))]
