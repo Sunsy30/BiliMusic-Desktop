@@ -12,6 +12,7 @@ import {startFeedbackUpdateChecks} from '../services/feedbackUpdates'
 import {installPluginMaintenance} from '../services/pluginRegistry'
 import {installExtensionHost} from '../features/plugins/host'
 import {installMcpHostBridge} from '../features/mcp/hostBridge'
+import {installMcpServiceRestore} from '../services/mcp'
 import {installSafeAreaPlugins} from '../features/plugins/safeAreaRuntime'
 import {installLocalPlayback} from './localPlayback'
 
@@ -31,7 +32,8 @@ export function installMainWindowRuntime(client: QueryClient) {
     startListeningStatistics(),
     startPreloadingNextTrack(),
     startCreatorQueue(),
-    startFloatingLyrics()
+    startFloatingLyrics(),
+    installMcpServiceRestore()
   ]
   return () => {
     while (stop.length) stop.pop()?.()
