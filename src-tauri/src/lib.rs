@@ -505,6 +505,8 @@ pub fn run() {
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::mcp_host::mcp_complete,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::mcp_host::mcp_confirm,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_settings::plugin_settings,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_io::extension_read_file,

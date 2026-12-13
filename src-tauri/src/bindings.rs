@@ -309,6 +309,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::interface::mcp_host::mcp_stop,
             crate::interface::mcp_host::mcp_rotate_token,
             crate::interface::mcp_host::mcp_complete,
+            crate::interface::mcp_host::mcp_confirm,
             crate::interface::playback_queue::playback_queue_read,
             crate::interface::playback_queue::playback_queue_commit,
             crate::interface::queue_resolution::playback_queue_resolve,
