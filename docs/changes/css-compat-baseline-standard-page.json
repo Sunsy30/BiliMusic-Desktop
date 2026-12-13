@@ -1,0 +1,8 @@
+{
+  "kind": "internal",
+  "platforms": [
+    "all"
+  ],
+  "summary": "把标准页分组样式的 CSS 兼容性基线补齐。",
+  "detail": "1558c614 与 48581a8f 在 standard.module.css 新增 @container、color-mix 与 flexbox gap 用法，并让旧基线里的 4 条记录失效；重新生成 scripts/css-compat-baseline.json，check:css-compat 恢复通过。不改变运行行为。"
+}
