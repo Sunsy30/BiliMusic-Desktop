@@ -22,11 +22,13 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
+use tokio_util::sync::CancellationToken;
 
 #[path = "plugin_supervision.rs"]
 mod supervision;
 #[path = "plugin_themes.rs"]
 mod theme_resources;
+use super::mcp_host::McpGrants;
 use supervision::{DiagnosticSamples, Faults, StopReason, diagnostic_event};
 
 const RPC_EVENT: &str = "bilimusic-extension-request";
@@ -273,6 +275,7 @@ pub struct PluginHost {
     pub(super) bridge: Arc<FrontendBridge>,
     pub(super) pages: super::plugin_pages::PluginPages,
     tools: Arc<ToolRegistry>,
+    mcp_grants: Arc<McpGrants>,
 }
 
 impl PluginHost {
@@ -290,6 +293,11 @@ impl PluginHost {
         owner.active.store(false, Ordering::Release);
         self.tools.unregister_instance(&owner.id, &owner.instance);
         self.bridge.cancel(&owner.instance);
+    }
+
+    /// The running-instance grants snapshot the MCP policy layer reads.
+    pub(crate) fn mcp_grants(&self) -> Arc<McpGrants> {
+        self.mcp_grants.clone()
     }
 
     /// Drops every generation of a plugin before a fresh instance starts, so a
@@ -472,6 +480,49 @@ impl PluginHost {
             .ok_or_else(cancelled)
     }
 
+    /// Runs one MCP tool call in the plugin that owns it.
+    ///
+    /// The instance is resolved at call time and its generation is re-checked
+    /// right before dispatch and after the result, so a call that started
+    /// before a stop, update or account switch cannot reach or return from the
+    /// next generation. Cancellation returns immediately and the late plugin
+    /// result is dropped by the runtime.
+    pub(super) async fn invoke_tool(
+        &self,
+        app: &AppHandle,
+        plugin_id: &str,
+        name: &str,
+        input: Value,
+        cancellation: CancellationToken,
+    ) -> Result<Value, PluginFailure> {
+        let instance = {
+            let instances = self.instances.lock().await;
+            instances
+                .get(plugin_id)
+                .filter(|instance| {
+                    instance.owner.active.load(Ordering::Acquire) && instance.runtime.is_running()
+                })
+                .cloned()
+        }
+        .ok_or_else(|| PluginFailure::new("not_found", "插件实例未运行"))?;
+        if !instance.owner.is_current(app).await? {
+            return Err(PluginFailure::new("stale_context", "插件实例已失效"));
+        }
+        let owner = instance.owner.clone();
+        let result = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => {
+                return Err(PluginFailure::new("cancelled", "MCP 调用已取消"));
+            }
+            result = instance.runtime.invoke("tool", json!({"name": name, "input": input})) => result,
+        };
+        if owner.is_current(app).await? {
+            result
+        } else {
+            Err(PluginFailure::new("stale_context", "插件实例已失效"))
+        }
+    }
+
     async fn reconcile(
         &self,
         app: &AppHandle,
@@ -514,6 +565,7 @@ impl PluginHost {
     ) -> tauri::async_runtime::JoinHandle<()> {
         let owner = &instance.owner;
         self.deactivate_owner(owner);
+        self.mcp_grants.remove(&owner.id);
         self.pages.close_instance(&owner.instance);
         app.state::<PluginRegistry>().clear_verified_packages();
         instance.runtime.begin_deactivation(reason.as_str());
@@ -671,6 +723,7 @@ impl PluginHost {
         let digest = plugin.digest.clone();
         let manifest = serde_json::to_value(&plugin.manifest).map_err(|_| internal())?;
         let grants = plugin.grants.clone();
+        let granted: Vec<String> = grants.iter().map(|grant| grant.name.clone()).collect();
         let registry = app.state::<PluginRegistry>();
         let blob_identity = registry.blob_identity(&id);
         let authority_epoch = registry.executable_epoch_stamp();
@@ -808,6 +861,7 @@ impl PluginHost {
                     opened_pages: Mutex::default(),
                 });
                 instances.insert(id.clone(), instance.clone());
+                self.mcp_grants.set(&id, &granted);
                 let observed = instance.clone();
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {

@@ -14,6 +14,7 @@ use crate::{
     infrastructure::bmmcp::{
         policy::ToolExecutor,
         registry::{RegisteredTool, ToolOwner},
+        search::{TOOL_SEARCH_NAME, ToolSearch},
     },
     interface::mcp_builtin::BuiltinCaller,
     plugin_runtime::PluginFailure,
@@ -41,11 +42,20 @@ pub(crate) trait ToolCaller: Send + Sync + 'static {
 pub(crate) struct HostExecutor {
     caller: Arc<dyn ToolCaller>,
     builtins: Arc<dyn BuiltinCaller>,
+    search: Arc<ToolSearch>,
 }
 
 impl HostExecutor {
-    pub(crate) fn new(caller: Arc<dyn ToolCaller>, builtins: Arc<dyn BuiltinCaller>) -> Self {
-        Self { caller, builtins }
+    pub(crate) fn new(
+        caller: Arc<dyn ToolCaller>,
+        builtins: Arc<dyn BuiltinCaller>,
+        search: Arc<ToolSearch>,
+    ) -> Self {
+        Self {
+            caller,
+            builtins,
+            search,
+        }
     }
 }
 
@@ -57,14 +67,21 @@ impl ToolExecutor for HostExecutor {
         cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>> {
         Box::pin(async move {
+            let owner = tool.owner().clone();
+            let name = tool.name().to_owned();
+            // `bm.tool_search` reads the live registry, so it runs in the host
+            // instead of asking the window.
+            if owner == ToolOwner::Builtin && name == TOOL_SEARCH_NAME {
+                return self.search.execute(tool, arguments, cancellation).await;
+            }
             let input = arguments.map_or(Value::Null, Value::Object);
-            let result = match tool.owner() {
+            let result = match owner {
                 ToolOwner::Plugin { id: plugin_id, .. } => {
                     self.caller
-                        .call(plugin_id, tool.name(), input, cancellation)
+                        .call(&plugin_id, &name, input, cancellation)
                         .await
                 }
-                ToolOwner::Builtin => self.builtins.call(tool.name(), input, cancellation).await,
+                ToolOwner::Builtin => self.builtins.call(&name, input, cancellation).await,
             };
             match result {
                 Ok(value) => Ok(response(value)),
@@ -193,10 +210,33 @@ mod tests {
         result
     }
 
+    struct NoGrants;
+
+    impl crate::infrastructure::bmmcp::policy::GrantLookup for NoGrants {
+        fn enabled(&self, _plugin_id: &str) -> bool {
+            false
+        }
+
+        fn granted(&self, _plugin_id: &str, _permission: &str) -> bool {
+            false
+        }
+    }
+
+    fn executor(caller: Arc<Fake>, builtins: Arc<FakeBuiltins>) -> HostExecutor {
+        HostExecutor::new(
+            caller,
+            builtins,
+            Arc::new(ToolSearch::new(
+                Arc::new(ToolRegistry::new()),
+                Arc::new(NoGrants),
+            )),
+        )
+    }
+
     #[tokio::test]
     async fn routes_plugin_tools_to_their_owner() {
         let fake = Fake::new(Ok(json!({"items": [1, 2]})));
-        let executor = HostExecutor::new(fake.clone(), FakeBuiltins::unused());
+        let executor = executor(fake.clone(), FakeBuiltins::unused());
         let response = executor
             .execute(
                 plugin_tool(),
@@ -218,7 +258,7 @@ mod tests {
 
     #[tokio::test]
     async fn scalar_results_stay_text_only() {
-        let executor = HostExecutor::new(Fake::new(Ok(json!("done"))), FakeBuiltins::unused());
+        let executor = executor(Fake::new(Ok(json!("done"))), FakeBuiltins::unused());
         let response = executor
             .execute(plugin_tool(), None, CancellationToken::new())
             .await
@@ -230,7 +270,7 @@ mod tests {
 
     #[tokio::test]
     async fn plugin_failures_are_tool_level_errors() {
-        let executor = HostExecutor::new(
+        let executor = executor(
             Fake::new(Err(PluginFailure::new("busy", "插件执行队列已满"))),
             FakeBuiltins::unused(),
         );
@@ -245,7 +285,7 @@ mod tests {
     async fn builtin_tools_go_to_the_host_session() {
         let fake = Fake::new(Ok(Value::Null));
         let builtins = FakeBuiltins::new(Ok(json!({"status": "playing"})));
-        let executor = HostExecutor::new(fake.clone(), builtins.clone());
+        let executor = executor(fake.clone(), builtins.clone());
         let response = executor
             .execute(builtin_tool(), None, CancellationToken::new())
             .await
@@ -264,7 +304,7 @@ mod tests {
     #[tokio::test]
     async fn builtin_failures_are_tool_level_errors() {
         let builtins = FakeBuiltins::new(Err(PluginFailure::new("timeout", "窗口没有响应")));
-        let executor = HostExecutor::new(Fake::new(Ok(Value::Null)), builtins);
+        let executor = executor(Fake::new(Ok(Value::Null)), builtins);
         let response = executor
             .execute(builtin_tool(), None, CancellationToken::new())
             .await

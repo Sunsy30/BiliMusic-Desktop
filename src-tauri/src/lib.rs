@@ -167,6 +167,8 @@ pub fn run() {
             );
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_platform::PluginHost::default());
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            app.manage(interface::mcp_host::McpHost::new(app.handle())?);
             app.manage(interface::queue_resolution::Tasks::default());
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_blob::Blobs::new(
@@ -435,6 +437,16 @@ pub fn run() {
             interface::plugin_blob::plugin_blob_clear,
             interface::plugin_tools::plugin_tool,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::mcp_host::mcp_status,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::mcp_host::mcp_start,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::mcp_host::mcp_stop,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::mcp_host::mcp_rotate_token,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::mcp_host::mcp_complete,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_settings::plugin_settings,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_io::extension_read_file,
@@ -603,6 +615,14 @@ pub fn run() {
                     app.try_state::<infrastructure::diagnostics::Diagnostics>()
             {
                 diagnostics.flush_on_exit();
+            }
+            // Exit drains in-flight MCP calls and invalidates the token with
+            // the sessions (MCP-11).
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            if matches!(event, tauri::RunEvent::Exit)
+                && let Some(host) = app.try_state::<interface::mcp_host::McpHost>()
+            {
+                tauri::async_runtime::block_on(host.shutdown());
             }
             #[cfg(desktop)]
             if let tauri::RunEvent::ExitRequested { code, ref api, .. } = event {
