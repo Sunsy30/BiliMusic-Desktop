@@ -17,7 +17,8 @@ const installers = {
   listeningStatistics: 'startListeningStatistics',
   preloadNextTrack: 'startPreloadingNextTrack',
   creatorQueue: 'startCreatorQueue',
-  floatingLyricsRuntime: 'startFloatingLyrics'
+  floatingLyricsRuntime: 'startFloatingLyrics',
+  mcp: 'installMcpServiceRestore'
 }
 const output = await build({
   entryPoints: ['src/app/mainWindowRuntime.ts'],
