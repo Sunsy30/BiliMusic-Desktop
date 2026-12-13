@@ -1144,7 +1144,7 @@ export const PERMISSIONS = Object.freeze([
             .filter(Boolean),
         ...Object.values(PARAMETER_LEVEL_PERMISSIONS).flatMap(rules => rules.map(rule => rule.permission)),
         // The host owns the MCP listener, so plugins declare `mcp.serve` without
-        // calling a method of their own. The service lands with MCP-04.
+        // calling a method of their own.
         'mcp.serve'
     ])
 ].sort());

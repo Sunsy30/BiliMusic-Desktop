@@ -9,7 +9,10 @@
 
 use super::{
     policy::{GrantLookup, ToolExecutor},
-    registry::{MAX_PAGE_SIZE, RegisteredTool, ToolRegistry},
+    registry::{
+        MAX_PAGE_SIZE, RegisteredTool, ToolConfirm, ToolDescriptor, ToolRegistry,
+        ToolRegistryError, ToolRisk,
+    },
     transport::mcp_tool,
 };
 use rmcp::{
@@ -21,6 +24,34 @@ use std::{future::Future, pin::Pin, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 pub(crate) const TOOL_SEARCH_NAME: &str = "bm.tool_search";
+
+/// The descriptor `bm.tool_search` registers under. Read-only and free of
+/// permissions: it only ever returns tools the caller could already see.
+pub(crate) fn descriptor() -> ToolDescriptor {
+    ToolDescriptor {
+        name: TOOL_SEARCH_NAME.to_owned(),
+        title: Some("搜索工具".to_owned()),
+        description: "按关键词搜索当前可用的工具，返回与 tools/list 相同的描述符。".to_owned(),
+        input_schema: json!({
+            "type": "object",
+            "properties": {
+                "query": {"type": "string"},
+                "cursor": {"type": "string"},
+                "limit": {"type": "integer", "minimum": 1}
+            },
+            "additionalProperties": false
+        }),
+        output_schema: None,
+        risk: ToolRisk::Read,
+        confirm: ToolConfirm::Never,
+        required_permissions: Vec::new(),
+    }
+}
+
+/// Registers `bm.tool_search` in the host registry.
+pub(crate) fn register(registry: &ToolRegistry) -> Result<(), ToolRegistryError> {
+    registry.register_builtin(descriptor())
+}
 
 /// Executes `bm.tool_search` against the live registry.
 pub(crate) struct ToolSearch {
@@ -108,7 +139,7 @@ fn matches_query(tool: &RegisteredTool, needle: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::bmmcp::test_support::descriptor;
+    use crate::infrastructure::bmmcp::{registry::ToolOwner, test_support::descriptor};
 
     struct Grants {
         enabled: Vec<String>,
@@ -144,6 +175,23 @@ mod tests {
             .iter()
             .map(|tool| tool["name"].as_str().unwrap().to_owned())
             .collect()
+    }
+
+    #[test]
+    fn registers_once_as_a_read_only_builtin() {
+        let registry = ToolRegistry::new();
+        register(&registry).unwrap();
+        let tool = registry.get(TOOL_SEARCH_NAME).unwrap();
+        assert_eq!(tool.owner(), &ToolOwner::Builtin);
+        assert_eq!(tool.descriptor().risk, ToolRisk::Read);
+        assert_eq!(tool.descriptor().confirm, ToolConfirm::Never);
+        assert!(tool.descriptor().required_permissions.is_empty());
+        assert_eq!(
+            register(&registry),
+            Err(ToolRegistryError::Conflict {
+                name: TOOL_SEARCH_NAME.to_owned()
+            })
+        );
     }
 
     #[tokio::test]
