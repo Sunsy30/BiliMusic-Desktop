@@ -12,6 +12,7 @@ import {startFeedbackUpdateChecks} from '../services/feedbackUpdates'
 import {installPluginMaintenance} from '../services/pluginRegistry'
 import {installExtensionHost} from '../features/plugins/host'
 import {installMcpHostBridge} from '../features/mcp/hostBridge'
+import {installMcpConfirmBridge} from '../features/mcp/confirmBridge'
 import {installMcpServiceRestore} from '../services/mcp'
 import {installSafeAreaPlugins} from '../features/plugins/safeAreaRuntime'
 import {installLocalPlayback} from './localPlayback'
@@ -27,6 +28,7 @@ export function installMainWindowRuntime(client: QueryClient) {
     installPluginMaintenance(),
     installExtensionHost(),
     installMcpHostBridge(),
+    installMcpConfirmBridge(),
     startCloudSync(client),
     startAutomaticLyrics(),
     startListeningStatistics(),

@@ -49,6 +49,7 @@
     "controls": [
       "ActionMenu",
       "Artwork",
+      "CollectionDialog",
       "ListSkeleton",
       "OverlayRoot"
     ],
@@ -110,6 +111,8 @@
       "src/styles/tablet.css": "styles",
       "src/styles/theme.css": "styles",
       "src/styles/tray-player.css": "styles",
+      "src/features/mcp/McpConfirmDialog.tsx": "overlay",
+      "src/features/mcp/mcp-confirm.css": "styles",
       "src/features/plugins/ThemeBackdrop.tsx": "component",
       "src/styles/material-roles.css": "styles",
       "src/styles/theme-material.css": "styles"
