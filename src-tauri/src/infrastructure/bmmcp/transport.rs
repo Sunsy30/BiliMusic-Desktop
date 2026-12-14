@@ -179,7 +179,21 @@ mod tests {
         tools.register_builtin(descriptor("bm.wait")).unwrap();
         let waiting = Arc::new(Waiting::default());
         let harness = Harness::start_with(tools, waiting.clone()).await;
-        let call = harness.call(2, "tools/call", json!({"name":"bm.wait","arguments":{}}));
+        // A cancelled request may answer with only the SSE priming event:
+        // the cancellation notification can complete the request-wise stream
+        // before the handler's cancellation error is routed. Drain the body
+        // without requiring a JSON-RPC payload.
+        let call = async {
+            let request = json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "bm.wait", "arguments": {}}
+            });
+            let response = harness.request(request, None, None).await;
+            assert!(response.status().is_success(), "{response:?}");
+            let _ = response.text().await;
+        };
         let cancel = async {
             waiting.started.notified().await;
             let notification = json!({
