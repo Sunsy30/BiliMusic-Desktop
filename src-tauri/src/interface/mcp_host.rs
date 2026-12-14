@@ -156,7 +156,7 @@ impl Confirmer for HostConfirmer {
             "risk": request.risk,
             "owner": match &request.owner {
                 ToolOwner::Builtin => "builtin",
-                ToolOwner::Plugin(plugin_id) => plugin_id,
+                ToolOwner::Plugin { id: plugin_id, .. } => plugin_id,
             },
             "arguments": request.arguments,
         });
