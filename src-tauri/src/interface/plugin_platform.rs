@@ -98,6 +98,28 @@ fn is_interactive_wait(method: &str, may_show_prompt: bool) -> bool {
     may_show_prompt && INTERACTIVE_WAIT_METHODS.contains(&method)
 }
 
+/// Effective deadline for waiting on a frontend capability reply.
+///
+/// With a shared call budget, the local SDK safety limit is measured in the
+/// budget's active (unpaused) time, so an interactive wait pauses both the
+/// shared deadline and the 90s SDK limit; `MAX_INTERACTIVE_WAIT` still bounds
+/// the pause through `budget.next_deadline()`. Without a shared budget the
+/// local deadline is the absolute SDK limit clamped by the call deadline.
+fn frontend_wait_deadline(
+    budget: Option<&CallBudget>,
+    started_active: Option<Duration>,
+    local_limit: Duration,
+    fallback: tokio::time::Instant,
+) -> tokio::time::Instant {
+    match (budget, started_active) {
+        (Some(budget), Some(started)) => match budget.local_deadline(started, local_limit) {
+            Some(local) => budget.next_deadline().min(local),
+            None => budget.next_deadline(),
+        },
+        _ => fallback,
+    }
+}
+
 fn validate_request_id(request_id: &str) -> Result<(), PluginFailure> {
     if request_id.is_empty() || request_id.len() > 128 {
         return Err(PluginFailure::new("invalid_argument", "请求标识无效"));
@@ -470,12 +492,17 @@ impl FrontendBridge {
             Some(limit) => limit.min(tokio::time::Instant::now() + SDK_CALL_TIMEOUT),
             None => tokio::time::Instant::now() + SDK_CALL_TIMEOUT,
         };
+        // Capture after the pause guard so an interactive wait freezes the
+        // local SDK limit together with the shared budget.
+        let local_started = budget.as_ref().map(|budget| budget.active_started());
         let mut budget_changed = budget.as_ref().map(|budget| budget.subscribe());
         let result = loop {
-            let deadline = match budget.as_ref() {
-                Some(budget) => budget.next_deadline(),
-                None => timeout_deadline,
-            };
+            let deadline = frontend_wait_deadline(
+                budget.as_deref(),
+                local_started,
+                SDK_CALL_TIMEOUT,
+                timeout_deadline,
+            );
             tokio::select! {
                 biased;
                 _ = call.cancelled.changed() => return Err(cancelled()),
@@ -2855,6 +2882,57 @@ mod tests {
             crate::plugin_runtime::MAX_INTERACTIVE_WAIT,
             Duration::from_secs(300)
         );
+    }
+
+    #[tokio::test]
+    async fn frontend_wait_deadline_preserves_sdk_limit_and_pauses_with_budget() {
+        let slack = Duration::from_secs(1);
+        let budget = Arc::new(CallBudget::new(Duration::from_secs(600)));
+        let before = tokio::time::Instant::now();
+        let started = budget.active_started();
+        let deadline = frontend_wait_deadline(
+            Some(&budget),
+            Some(started),
+            SDK_CALL_TIMEOUT,
+            tokio::time::Instant::now(),
+        );
+        let after = tokio::time::Instant::now();
+        assert!(deadline + slack >= before + SDK_CALL_TIMEOUT);
+        assert!(deadline <= after + SDK_CALL_TIMEOUT + slack);
+        assert!(deadline < budget.next_deadline());
+
+        let pause = budget.pause_interactive();
+        let started_paused = budget.active_started();
+        let paused = frontend_wait_deadline(
+            Some(&budget),
+            Some(started_paused),
+            SDK_CALL_TIMEOUT,
+            tokio::time::Instant::now(),
+        );
+        assert_eq!(paused, budget.next_deadline());
+        assert!(paused > tokio::time::Instant::now() + SDK_CALL_TIMEOUT);
+        drop(pause);
+        let resumed_before = tokio::time::Instant::now();
+        let resumed = frontend_wait_deadline(
+            Some(&budget),
+            Some(started_paused),
+            SDK_CALL_TIMEOUT,
+            resumed_before,
+        );
+        let resumed_after = tokio::time::Instant::now();
+        assert!(resumed + slack >= resumed_before + SDK_CALL_TIMEOUT);
+        assert!(resumed <= resumed_after + SDK_CALL_TIMEOUT + slack);
+        assert!(resumed < budget.next_deadline());
+
+        let short = Arc::new(CallBudget::new(Duration::from_secs(5)));
+        let short_started = short.active_started();
+        let short_deadline = frontend_wait_deadline(
+            Some(&short),
+            Some(short_started),
+            SDK_CALL_TIMEOUT,
+            short.next_deadline(),
+        );
+        assert_eq!(short_deadline, short.next_deadline());
     }
 
     #[tokio::test]

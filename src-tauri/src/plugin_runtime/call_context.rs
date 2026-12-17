@@ -14,7 +14,9 @@ use tokio::sync::watch;
 /// Interaction waits pause the call's own deadline (for example an 8s provider
 /// budget), but they remain bounded by this independent cap so a call cannot
 /// escape its overall budget forever. The existing local limits (60s runtime
-/// operation, 90s SDK call, 15s timer) remain local safety slices.
+/// operation, 90s SDK call, 15s timer) remain local safety slices; the 60s
+/// runtime deadline and the 90s SDK call limit also pause with the budget
+/// during an interactive wait.
 pub(crate) const MAX_INTERACTIVE_WAIT: Duration = Duration::from_secs(300);
 
 /// Origin of an internal host call. `PageJob` remains documented only until
@@ -27,6 +29,8 @@ pub(crate) enum CallOrigin {
 }
 
 struct BudgetState {
+    /// Reference point for active (unpaused) elapsed time.
+    origin: tokio::time::Instant,
     /// Remaining budget frozen while paused, or the full budget before expiry.
     remaining: Duration,
     deadline: Option<tokio::time::Instant>,
@@ -48,6 +52,17 @@ impl BudgetState {
             self.deadline
                 .unwrap_or_else(|| tokio::time::Instant::now() + self.remaining)
         }
+    }
+
+    /// Wall time minus completed and ongoing interactive pauses.
+    fn active_elapsed(&self, now: tokio::time::Instant) -> Duration {
+        let paused = self.paused_total.saturating_add(
+            self.paused_at
+                .map(|paused_at| now.saturating_duration_since(paused_at))
+                .unwrap_or_default(),
+        );
+        now.saturating_duration_since(self.origin)
+            .saturating_sub(paused)
     }
 }
 
@@ -80,10 +95,12 @@ impl CallBudget {
 
     pub(crate) fn with_interactive_limit(remaining: Duration, interactive_limit: Duration) -> Self {
         let (changed, _) = watch::channel(0);
+        let now = tokio::time::Instant::now();
         Self {
             state: Mutex::new(BudgetState {
+                origin: now,
                 remaining,
-                deadline: Some(tokio::time::Instant::now() + remaining),
+                deadline: Some(now + remaining),
                 paused_at: None,
                 pause_depth: 0,
                 paused_total: Duration::ZERO,
@@ -115,6 +132,33 @@ impl CallBudget {
 
     pub(crate) fn is_expired(&self, now: tokio::time::Instant) -> bool {
         now >= self.next_deadline()
+    }
+
+    /// Captures the budget's active (unpaused) elapsed time so a local safety
+    /// limit can pause together with interactive waits.
+    pub(crate) fn active_started(&self) -> Duration {
+        let state = self.lock();
+        state.active_elapsed(tokio::time::Instant::now())
+    }
+
+    /// Deadline for a local safety limit started at `started_active`, measured
+    /// in the budget's active time. While the budget is paused the local limit
+    /// is paused too; only the interactive wait cap in `next_deadline` bounds
+    /// the wait.
+    pub(crate) fn local_deadline(
+        &self,
+        started_active: Duration,
+        limit: Duration,
+    ) -> Option<tokio::time::Instant> {
+        let state = self.lock();
+        if state.paused_at.is_some() {
+            return None;
+        }
+        let now = tokio::time::Instant::now();
+        let expired = started_active
+            .saturating_add(limit)
+            .saturating_sub(state.active_elapsed(now));
+        Some(now + expired)
     }
 
     /// Applies a local safety limit (for example `OPERATION_TIMEOUT`) to the
