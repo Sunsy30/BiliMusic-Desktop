@@ -22,7 +22,7 @@
 | 环境类型包 | `packages/plugin-platform` | `present`（`pr_220`），PR `#220`，维护者 Sunsy30 | 0.1.0，私有 workspace，宿主嵌入生成脚本，类型按入口引入。 |
 | #207 运行时修复 | #222 | `present`（`pr_222`） | SDK 分块解码与 worker 错误归因，真实 worker 和存储分别验证 1 MiB。 |
 | `@bilimusic/plugin-sdk` | `packages/plugin-sdk/package.json` | `1.7.0` | 导出 `.`、`./view`、`./contract`、`./theme`、`./permissions`、`./limits`。 |
-| `@bilimusic/plugin-ui` | `packages/plugin-ui/package.json` | `1.2.0` | 导出 `.`、`./preact`；与 SDK 和宿主渲染协议保持同一发布波次。 |
+| `@bilimusic/plugin-ui` | `packages/plugin-ui/package.json` | `1.3.0` | 导出 `.`、`./preact`；与 SDK 和宿主渲染协议保持同一发布波次。 |
 | `@bilimusic/plugin-tools` | `packages/plugin-tools/package.json` | `1.4.0` | 依赖的 `@bilimusic/plugin-sdk` 必须与 SDK 包版本完全一致；导出 `.`、`./core`。 |
 | 权限与限额契约 | `packages/plugin-sdk/permissions.json`、`packages/plugin-sdk/limits.json` | 由脚本计算 SHA-256 | 修改任一文件必须同步生成权限/限额与契约校验。 |
 | 目录与协议契约 | `scripts/plugins/catalog.mjs`、`scripts/plugins/schema.mjs`、`tests/fixtures/ui-plugin/protocols.json`、`tests/fixtures/refactor-samples.json` | 由脚本计算 SHA-256 | 安装器、CLI 与测试夹具共用同一目录/协议形状。 |
