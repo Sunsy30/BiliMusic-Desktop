@@ -210,6 +210,10 @@ pub fn diagnostics_record(
             }
             return Ok(());
         }
+        Area::Update => {
+            diagnostics.record(None, event);
+            return Ok(());
+        }
         Area::Startup | Area::Sync | Area::Download | Area::Plugin => return Err("诊断事件无效"),
         _ => Some(checked_profile(
             &database,

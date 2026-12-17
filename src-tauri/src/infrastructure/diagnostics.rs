@@ -26,6 +26,8 @@ pub enum Area {
     Download,
     Startup,
     Plugin,
+    /// Device-scoped check/download/install failures reported by the update flow.
+    Update,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -73,6 +75,10 @@ pub enum Step {
     PluginPageRestored,
     PluginDeactivate,
     PluginExit,
+    UpdateCheck,
+    UpdateDownload,
+    UpdateVerify,
+    UpdateInstall,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -248,6 +254,25 @@ impl Input {
         self.actual_quality = self.actual_quality.filter(|value| *value <= 40000);
         self.http = self.http.filter(|value| (100..=599).contains(value));
         self.elapsed_ms = self.elapsed_ms.filter(|value| *value <= MAX_AGE_MS);
+        let update_step = matches!(
+            self.step,
+            Step::UpdateCheck | Step::UpdateDownload | Step::UpdateVerify | Step::UpdateInstall
+        );
+        if update_step != (self.area == Area::Update) {
+            return None;
+        }
+        if update_step {
+            // Update failures are device-scoped and intentionally keep only
+            // the stage, safe code, elapsed time and transferred bytes. Future
+            // update details (channel, target version, HTTP status) belong here
+            // and in `safe_code`, without changing the area/step vocabulary.
+            return Some(Self {
+                code: self.code,
+                elapsed_ms: self.elapsed_ms,
+                bytes: self.bytes,
+                ..Self::new(&self.operation, self.area, self.step, self.outcome)
+            });
+        }
         let plugin_step = matches!(
             self.step,
             Step::PluginActivate
@@ -365,6 +390,11 @@ fn safe_code(value: &str) -> bool {
             | "plugin_limit_exceeded"
             | "plugin_failed"
             | "plugin_busy"
+            | "update_offline"
+            | "update_check_failed"
+            | "update_download_failed"
+            | "update_verify_failed"
+            | "update_install_failed"
     ) {
         return true;
     }
@@ -990,6 +1020,66 @@ mod tests {
             )
             .sanitized()
             .is_none()
+        );
+    }
+
+    #[test]
+    fn update_failures_keep_stage_code_and_device_scope() {
+        let mut input = Input::new(
+            &operation(),
+            Area::Update,
+            Step::UpdateDownload,
+            Outcome::Failed,
+        );
+        input.code = Some("update_download_failed".into());
+        input.bytes = Some(2048);
+        input.elapsed_ms = Some(320);
+        input.bvid = Some("BV1JX73ztEEo".into());
+        input.plugin_id = Some("author.tool".into());
+        let sanitized = input
+            .clone()
+            .sanitized()
+            .expect("update failures are journaled");
+        assert_eq!(sanitized.area, Area::Update);
+        assert_eq!(sanitized.step, Step::UpdateDownload);
+        assert_eq!(sanitized.code.as_deref(), Some("update_download_failed"));
+        assert_eq!(sanitized.bytes, Some(2048));
+        assert_eq!(sanitized.elapsed_ms, Some(320));
+        assert!(sanitized.bvid.is_none() && sanitized.plugin_id.is_none());
+
+        let mut arbitrary = Input::new(
+            &operation(),
+            Area::Update,
+            Step::UpdateCheck,
+            Outcome::Failed,
+        );
+        arbitrary.code = Some("https://secret.invalid/?token=abc".into());
+        assert!(arbitrary.sanitized().unwrap().code.is_none());
+
+        for step in [
+            Step::UpdateCheck,
+            Step::UpdateDownload,
+            Step::UpdateVerify,
+            Step::UpdateInstall,
+        ] {
+            let mut event = Input::new(&operation(), Area::Update, step, Outcome::Failed);
+            event.code = Some("update_verify_failed".into());
+            assert!(event.sanitized().is_some());
+        }
+        assert!(
+            Input::new(
+                &operation(),
+                Area::Playback,
+                Step::UpdateCheck,
+                Outcome::Failed
+            )
+            .sanitized()
+            .is_none()
+        );
+        assert!(
+            Input::new(&operation(), Area::Update, Step::Source, Outcome::Failed)
+                .sanitized()
+                .is_none()
         );
     }
 
