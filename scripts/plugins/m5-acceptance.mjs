@@ -15,12 +15,100 @@ import {buildPluginArchive, readPluginArchive, validateManifestObject} from '@bi
 import {validateArchitectureExceptions, verifyArchitectureGuards} from '../architecture-guards.mjs'
 import {rustTestArgs, rustTestEnv} from '../rust-test.mjs'
 import {buildCatalog} from './catalog.mjs'
-import {collectCompatMatrix, compareCompatLock, validateCompatMatrix, verifyCatalogAndInstallerMatrix} from './m5-compat-matrix.mjs'
+import {UPSTREAM_COMPONENTS, UPSTREAM_MERGE_COMMITS, UPSTREAM_PRS, collectCompatMatrix, compareCompatLock, validateCompatMatrix, verifyCatalogAndInstallerMatrix} from './m5-compat-matrix.mjs'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const SAMPLE_RELATIVE = 'packages/plugin-tools/examples/r18-independent-sample'
 const PENDING_GUIDE = 'docs/M5_ACCEPTANCE.md'
 const DEVICE_TARGETS = ['macOS', 'Windows', 'Linux', 'Android', 'iOS', 'Car/LargeScreen', 'HarmonyOS']
+const ISSUE_209_COMMENT_REFERENCE = Object.freeze({
+  issue: '#209',
+  commentId: '7773943286',
+  url: 'https://github.com/licpp/BiliMusic-Desktop/issues/209#issuecomment-7773943286',
+  measuredThisRound: false,
+  note: '引用该评论记录的原包 licpp.music-charts@0.2.4 与已有联调作为既有证据；本轮未重新获取原包或重做联调，不计入本轮实测。'
+})
+const PENDING_EXTERNAL_DEFINITIONS = Object.freeze([
+  {
+    key: 'independentDeveloperDrill',
+    id: 'independentDeveloperReplacementDrill',
+    status: 'pending',
+    guide: PENDING_GUIDE,
+    sample: SAMPLE_RELATIVE
+  },
+  {
+    key: 'realDeviceVerification',
+    id: 'multiPlatformRealDeviceAcceptance',
+    status: 'pending',
+    targets: [...DEVICE_TARGETS]
+  },
+  {
+    key: 'coldStartFirstFrameAndPersistentWorker',
+    id: 'coldStartFirstFrameAndPersistentWorker',
+    status: 'pending',
+    note: 'idleRegistryMicroBench 仅为 Node 侧宿主注册表/会话索引微基准，整机冷启动首帧与常驻原生进程 worker 仍需真机实测。'
+  },
+  {
+    key: 'officialReleaseComparison',
+    id: 'officialSignedReleaseComparison',
+    status: 'pending',
+    package: 'licpp.music-charts@0.2.4',
+    expectedSha256: '5823f7b2994804bc02909d10cb1bf93671177be981ca20ddc65590371f5d95ff',
+    reference: ISSUE_209_COMMENT_REFERENCE,
+    note: '需要外部官方真实签名原包在本地对照，本轮不以构造样本或既有评论记录替代实测；#209 issuecomment-7773943286 仅作引用证据。'
+  }
+])
+
+function buildPendingExternalChecks() {
+  const details = {}
+  const items = []
+  for (const {key, id, ...detail} of PENDING_EXTERNAL_DEFINITIONS) {
+    details[key] = detail
+    items.push({id, ...detail})
+  }
+  const statuses = new Set(Object.values(details).map(item => item.status))
+  const status = statuses.has('failed') ? 'failed' : statuses.has('pending') ? 'pending' : 'verified'
+  return {status, ...details, items}
+}
+
+function buildMergedEvidence(matrix) {
+  const upstream = matrix?.upstream ?? null
+  const componentKeys = [...new Set([...Object.keys(UPSTREAM_COMPONENTS), ...Object.keys(upstream ?? {})])]
+  const components = componentKeys.map(key => {
+    const entry = upstream?.[key] ?? null
+    return {key, pr: UPSTREAM_COMPONENTS[key] ?? entry?.pr ?? null, entry}
+  })
+  const prs = [...new Set([...UPSTREAM_PRS, ...components.map(component => component.pr).filter(Boolean)])]
+  const entries = prs.map(pr => {
+    const matched = components.filter(component => component.pr === pr)
+    const matrixStatus = matched.length > 0 && matched.every(component => component.entry?.status === 'present') ? 'present' : 'missing'
+    return {
+      pr,
+      mergeCommit: matched.find(component => typeof component.entry?.mergeCommit === 'string')?.entry.mergeCommit ?? UPSTREAM_MERGE_COMMITS[pr] ?? null,
+      status: matrixStatus === 'present' ? 'merged' : 'incomplete',
+      components: matched.map(component => component.key),
+      matrixStatus
+    }
+  })
+  const matrixStatus = entries.length > 0 && entries.every(entry => entry.matrixStatus === 'present') ? 'present' : 'incomplete'
+  const owner = matrix?.upstreamOwner ?? components.find(component => typeof component.entry?.owner === 'string')?.entry.owner ?? null
+  const note = matrixStatus === 'present'
+    ? '#220 与 #222 已合入且矩阵组件均为 present；#209 issuecomment-7773943286 记录的原包与已有联调仅作引用证据，本轮未重新实测。'
+    : '矩阵上游组件未全部为 present，合入证据不完整；#209 issuecomment-7773943286 记录的原包与已有联调仅作引用证据，本轮未重新实测。'
+  return {
+    status: matrixStatus === 'present' ? 'merged' : 'incomplete',
+    upstreamIntegration: {
+      status: matrixStatus === 'present' ? 'merged' : 'incomplete',
+      owner,
+      prs,
+      mergeCommits: Object.fromEntries(entries.map(entry => [entry.pr, entry.mergeCommit])),
+      matrixStatus,
+      note
+    },
+    entries,
+    references: [ISSUE_209_COMMENT_REFERENCE]
+  }
+}
 
 function compareText(left, right) {
   if (left < right) return -1
@@ -3701,46 +3789,24 @@ export async function runM5Acceptance(rootDir = ROOT, options = {}) {
       compatibilityRules: compatibilityMatrix.rules,
       idleRegistryMicroBench
     }
-    const pendingExternalChecks = {
-      status: 'pending',
-      independentDeveloperDrill: {
-        status: 'pending',
-        guide: PENDING_GUIDE,
-        sample: SAMPLE_RELATIVE
-      },
-      realDeviceVerification: {
-        status: 'pending',
-        targets: [...DEVICE_TARGETS]
-      },
-      coldStartFirstFrameAndPersistentWorker: {
-        status: 'pending',
-        note: 'idleRegistryMicroBench 仅为 Node 侧宿主注册表/会话索引微基准，整机冷启动首帧与常驻原生进程 worker 仍需真机实测。'
-      },
-      officialReleaseComparison: {
-        status: 'pending',
-        package: 'licpp.music-charts@0.2.4',
-        expectedSha256: '5823f7b2994804bc02909d10cb1bf93671177be981ca20ddc65590371f5d95ff',
-        note: '需要外部官方真实签名原包在本地对照，本轮不以构造样本替代。'
-      },
-      upstreamIntegration: {
-        status: 'pending',
-        owner: 'Sunsy30',
-        prs: ['#220', '#222'],
-        note: '上游 PR 合入后联调与重新冻结锁文件。'
-      }
-    }
-    pendingExternalChecks.items = [
-      {id: 'independentDeveloperReplacementDrill', status: 'pending', guide: PENDING_GUIDE, sample: SAMPLE_RELATIVE},
-      {id: 'multiPlatformRealDeviceAcceptance', status: 'pending', targets: [...DEVICE_TARGETS]},
-      {id: 'coldStartFirstFrameAndPersistentWorker', status: 'pending'},
-      {id: 'officialSignedReleaseComparison', status: 'pending', package: 'licpp.music-charts@0.2.4', expectedSha256: '5823f7b2994804bc02909d10cb1bf93671177be981ca20ddc65590371f5d95ff'},
-      {id: 'upstreamPrIntegration', status: 'pending', owner: 'Sunsy30', prs: ['#220', '#222']}
-    ]
+    const pendingExternalChecks = buildPendingExternalChecks()
+    const mergedEvidence = buildMergedEvidence(compatibilityMatrix.matrix)
     const nodeChecksPassed = Object.values({architectureZeroExceptions, compatibilityMatrix, lifecycleFiftyCycles, zeroLateCommits, idlePluginsStartupPerf, endToEndM1ToM5}).every(check => check?.passed === true) && rollbackDrill.nodePassed === true && ruleAndMicroBenchChecks.passed === true
     const rustHostTests = Array.isArray(rollbackDrill.rustHostTests) ? rollbackDrill.rustHostTests : []
     const nativeHostVerified = includeRustHostTests && rollbackDrill.rustHostVerification === 'passed' && rustHostTests.length === 3 && rustHostTests.every(test => test?.ran === true && test?.passed === true && test?.matchedTests >= 1 && test?.passedCount >= 1)
     const fullAcceptance = nodeChecksPassed && nativeHostVerified
     const ok = fullAcceptance === true
+    const currentVerification = {
+      status: includeRustHostTests ? (fullAcceptance ? 'passed' : 'failed') : (nodeChecksPassed ? 'passed' : 'failed'),
+      matrixValid: compatibilityMatrix.matrixValid === true,
+      compatibilityLockPassed: compatibilityMatrix.compatibilityLock?.passed === true,
+      cargoIsolationPassed: compatibilityMatrix.cargoIsolation?.passed === true,
+      architectureGuardsPassed: architectureZeroExceptions.guardOk === true,
+      nodeChecksPassed,
+      nativeHostVerified,
+      fullAcceptance,
+      ok
+    }
     return {
       schemaVersion: 1,
       task: 'R18',
@@ -3754,6 +3820,8 @@ export async function runM5Acceptance(rootDir = ROOT, options = {}) {
       ...automated,
       realHostChecks,
       ruleAndMicroBenchChecks,
+      mergedEvidence,
+      currentVerification,
       pendingExternalChecks,
       idleRegistryMicroBench,
       independentDeveloperDrill: pendingExternalChecks.independentDeveloperDrill,
@@ -3786,6 +3854,8 @@ async function runCli() {
     }
     console.log(`realHostChecks: ${report.realHostChecks.status}`)
     console.log(`ruleAndMicroBenchChecks: ${report.ruleAndMicroBenchChecks.status}`)
+    console.log(`mergedEvidence: ${report.mergedEvidence.status}`)
+    console.log(`currentVerification: ${report.currentVerification.status}`)
     console.log(`pendingExternalChecks: ${report.pendingExternalChecks.status}`)
     console.log(`independentDeveloperDrill: ${report.independentDeveloperDrill.status}`)
     console.log(`realDeviceVerification: ${report.realDeviceVerification.status}`)

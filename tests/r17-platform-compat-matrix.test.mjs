@@ -106,11 +106,14 @@ test('compatibility matrix reads aligned real versions, digests and is determini
   assert.equal(matrix.upstream.pluginPlatformCodec.status, 'present')
   assert.equal(matrix.upstream.pluginPlatformCodec.pr, '#220')
   assert.equal(matrix.upstream.pluginPlatformCodec.owner, 'Sunsy30')
+  assert.equal(matrix.upstream.pluginPlatformCodec.mergeCommit, '86a5d504')
   assert.equal(matrix.upstream.pluginPlatform.status, 'present')
   assert.equal(matrix.upstream.pluginPlatform.pr, '#220')
+  assert.equal(matrix.upstream.pluginPlatform.mergeCommit, '86a5d504')
   assert.equal(matrix.upstream.runtimeFix.status, 'present')
   assert.equal(matrix.upstream.runtimeFix.pr, '#222')
   assert.equal(matrix.upstream.runtimeFix.owner, 'Sunsy30')
+  assert.equal(matrix.upstream.runtimeFix.mergeCommit, '595ed3eb')
 
   const contractFiles = Object.keys(matrix.contracts.digests)
   assert.equal(contractFiles.length, 12)
@@ -137,6 +140,30 @@ test('compatibility matrix reads aligned real versions, digests and is determini
   const missingDigest = structuredClone(matrix)
   missingDigest.contracts.digests['packages/plugin-sdk/permissions.json'].sha256 = 'not-a-digest'
   assert.equal(validateCompatMatrix(missingDigest).ok, false)
+
+  const missingKey = structuredClone(matrix)
+  delete missingKey.contracts.digests['packages/plugin-sdk/limits.json']
+  const missingKeyValidation = validateCompatMatrix(missingKey)
+  assert.equal(missingKeyValidation.ok, false)
+  assert.ok(missingKeyValidation.problems.some(problem => problem.includes('is missing packages/plugin-sdk/limits.json')))
+
+  const extraKey = structuredClone(matrix)
+  extraKey.contracts.digests['tests/fixtures/unexpected.json'] = {sha256: 'a'.repeat(64), bytes: 1}
+  const extraKeyValidation = validateCompatMatrix(extraKey)
+  assert.equal(extraKeyValidation.ok, false)
+  assert.ok(extraKeyValidation.problems.some(problem => problem.includes('unexpected entry tests/fixtures/unexpected.json')))
+
+  const badStats = structuredClone(matrix)
+  badStats.contracts.digests['packages/plugin-sdk/limits.json'].bytes = 0
+  const badStatsValidation = validateCompatMatrix(badStats)
+  assert.equal(badStatsValidation.ok, false)
+  assert.ok(badStatsValidation.problems.some(problem => problem.includes('must record the file byte length')))
+
+  const extraField = structuredClone(matrix)
+  extraField.contracts.digests['packages/plugin-sdk/limits.json'].count = 1
+  const extraFieldValidation = validateCompatMatrix(extraField)
+  assert.equal(extraFieldValidation.ok, false)
+  assert.ok(extraFieldValidation.problems.some(problem => problem.includes('unexpected field count')))
 })
 
 test('Cargo platform-only dependencies stay inside their target cfg blocks', () => {
@@ -554,6 +581,24 @@ test('frozen compatibility lock detects any contract or version change with exac
   assert.equal(cleanComparison.ok, true)
   assert.deepEqual(cleanComparison.differences, [])
   assert.deepEqual(cleanComparison.problems, [])
+
+  const missingLockKey = structuredClone(lock)
+  delete missingLockKey.contracts.digests['packages/plugin-sdk/limits.json']
+  const missingLockComparison = compareCompatLock(matrix, missingLockKey)
+  assert.equal(missingLockComparison.ok, false)
+  assert.ok(missingLockComparison.differences.some(difference => difference.field === 'contracts.digests["packages/plugin-sdk/limits.json"]'))
+
+  const extraLockKey = structuredClone(lock)
+  extraLockKey.contracts.digests['tests/fixtures/unexpected.json'] = {sha256: 'b'.repeat(64), bytes: 2}
+  const extraLockComparison = compareCompatLock(matrix, extraLockKey)
+  assert.equal(extraLockComparison.ok, false)
+  assert.ok(extraLockComparison.differences.some(difference => difference.field === 'contracts.digests["tests/fixtures/unexpected.json"]'))
+
+  const driftedBytesLock = structuredClone(lock)
+  driftedBytesLock.contracts.digests['packages/plugin-sdk/limits.json'].bytes += 1
+  const driftedBytesComparison = compareCompatLock(matrix, driftedBytesLock)
+  assert.equal(driftedBytesComparison.ok, false)
+  assert.ok(driftedBytesComparison.differences.some(difference => difference.field === 'contracts.digests["packages/plugin-sdk/limits.json"].bytes'))
 
   const freezeCli = runCompatCli(['--freeze', 'generated-lock.json', '--root', directory, '--baseline', baselineSha])
   assert.equal(freezeCli.status, 0, freezeCli.stderr)
