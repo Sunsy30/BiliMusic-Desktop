@@ -237,6 +237,7 @@ test('bounded stores, privacy sentinels and storage/queue metrics are enforced l
   const sentinel = 'https://secret.example/account/private-token'
   handle.record({event: 'state', subject: 'plugin', parent: sentinel, edge: sentinel})
   handle.record({message: sentinel, event: 'state'})
+  assert.doesNotMatch(JSON.stringify(localOperationTimeline(handle.id)), /private-token/)
   for (let index = 0; index < 400; index++) handle.recordLocal({event: 'playback-progress', subject: 'player', value: index, unit: 'ms'})
   handle.recordLocal({event: 'storage', subject: 'storage', outcome: 'succeeded', durationMs: 4, bytes: 128, hit: 'local', roundTrips: 1})
   handle.recordLocal({event: 'queue', subject: 'queue', outcome: 'started', depth: 3, peak: 5})
@@ -255,7 +256,7 @@ test('bounded stores, privacy sentinels and storage/queue metrics are enforced l
   const snapshots = localOperationTimeline()
   assert.ok(snapshots.length <= 48)
   assert.equal(localOperationTimeline(handle.id).length, 0)
-  assert.equal(JSON.stringify(snapshots).includes(sentinel), false)
+  assert.doesNotMatch(JSON.stringify(snapshots), /private-token/)
   assert.equal(timelineNow() >= 0, true)
 })
 

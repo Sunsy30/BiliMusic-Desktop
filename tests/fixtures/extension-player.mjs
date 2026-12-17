@@ -1,6 +1,6 @@
 import {build} from 'esbuild'
 const stubs = {
-  '@tauri-apps/api/core': 'export const invoke = async (...args) => globalThis.extensionPlayerFixture.invoke(...args)',
+  '@tauri-apps/api/core': 'export const isTauri = () => false; export const invoke = async (...args) => globalThis.extensionPlayerFixture.invoke(...args)',
   '@tauri-apps/plugin-dialog': 'export const ask = () => false',
   '../../services/accountScope': 'export const accountEpoch = () => 0',
   '../../services/desktopApi': `
