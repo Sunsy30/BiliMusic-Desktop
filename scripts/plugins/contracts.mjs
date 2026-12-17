@@ -3,7 +3,7 @@
 export const minimumApp = '0.6.0'
 export const protocols = {'bilimusic.content.browse': 1, 'bilimusic.content.resolve': 1, 'standard-ui': 2, 'standard-navigation': 1, 'player.queue-entries': 1}
 export const limits = {pageEntries: 200, batchBytes: 65536, unacknowledged: 4, nodes: 4096, depth: 32, icons: 64, navigationDepth: 8, navigationBytes: 131072}
-export const standardUiFeatures = ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons']
+export const standardUiFeatures = ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input']
 // Theme mapping slots stay stable for extension icon themes; the host icon
 // reference whitelist excludes slots that only themes resolve.
 export const iconThemeSlots = [
@@ -166,6 +166,7 @@ const choice = (...values) => ({values})
 const list = (items, max, min = 0) => ({items, min, max})
 const object = (required, optional = {}) => ({required, optional})
 const union = (...variants) => ({variants})
+const refine = (shape, rule) => ({...shape, rule})
 const text = (max = 512, min = 1) => ({text: max, min})
 const count = (max = Number.MAX_SAFE_INTEGER, min = 0) => ({integer: max, min})
 const id = 'localId'
@@ -208,7 +209,30 @@ export const components = {
     )
   ),
   Button: component(object({label}, {icon: legacyIcon, disabled: flag, tone}), ['press']),
-  Input: component(object({label, value: text(4096, 0)}, {placeholder: label, disabled: flag, labelPosition: choice('hidden', 'above')}), ['input', 'submit']),
+  Input: component(
+    refine(
+      object(
+        {label, value: text(4096, 0)},
+        {
+          placeholder: label,
+          disabled: flag,
+          labelPosition: choice('hidden', 'above'),
+          resetKey: union(text(160, 1), count(2147483647, 0)),
+          maxLength: count(4096, 0),
+          clearable: flag,
+          leadingIcon: icon,
+          autofocus: flag,
+          description: label,
+          invalid: flag,
+          inputMode: choice('text', 'search', 'numeric'),
+          enterKeyHint: choice('search', 'go', 'send', 'done'),
+          autoComplete: choice('off', 'on')
+        }
+      ),
+      'inputLength'
+    ),
+    ['input', 'submit', 'clear']
+  ),
   Tabs: component(object({items: list(object({id, label}), 32, 1), selected: id}), ['change']),
   Skeleton: component(object({variant: skeleton}, {rows: count(20, 1)})),
   Artwork: component(object({artwork: ref, label}, {shape: choice('cover', 'avatar')})),
@@ -274,7 +298,31 @@ export const examples = {
     revision: 'v1',
     changes: [
       {kind: 'create', node: 1, value: {component: 'Button', props: {label: 'Play'}}},
-      {kind: 'insert', parent: 0, node: 1, index: 0}
+      {kind: 'insert', parent: 0, node: 1, index: 0},
+      {
+        kind: 'create',
+        node: 2,
+        value: {
+          component: 'Input',
+          props: {
+            label: '搜索歌曲',
+            value: '',
+            placeholder: '输入关键词',
+            labelPosition: 'hidden',
+            resetKey: 0,
+            maxLength: 64,
+            clearable: true,
+            leadingIcon: {kind: 'host', id: 'search'},
+            autofocus: true,
+            description: '输入关键词后按回车搜索',
+            invalid: false,
+            inputMode: 'search',
+            enterKeyHint: 'search',
+            autoComplete: 'off'
+          }
+        }
+      },
+      {kind: 'insert', parent: 0, node: 2, index: 1}
     ]
   },
   StandardReply: {kind: 'ack', page: 'page-1', sequence: 1, revision: 'v1'}

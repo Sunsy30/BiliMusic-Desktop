@@ -30,11 +30,13 @@ export default defineView((root, state) => {
 
 当前标准页上下文只提供受限元素树、同步渲染和微任务队列。`useState` 与 `useLayoutEffect` 当前可用；`useEffect` 以及各项计时器、异步状态能力尚未交付，依赖未发布的 `standard-ui.timers` 和 `standard-ui.async-state`。这两个 feature 当前不会出现在 `host.getInfo().features` 中，视图内不要调用 `useEffect` 或依赖计时器，也不要按原型协议预留调用。网络、存储、播放请求和其他异步逻辑放到业务入口，通过已授权的 SDK 能力完成，再把结果作为页面状态更新交给视图。
 
-运行前读取 `host.getInfo()` 的 `protocols`、`components` 与 `features`。当前已交付的粗粒度 feature 是 `standard-ui.layout`、`standard-ui.display` 和 `standard-ui.icons`；组件只有列在 `components` 中且清单白名单已声明时才可用，缺少所需项时提供回退。
+运行前读取 `host.getInfo()` 的 `protocols`、`components` 与 `features`。当前已交付的粗粒度 feature 是 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons` 和 `standard-ui.input`；组件只有列在 `components` 中且清单白名单已声明时才可用，缺少所需项时提供回退。`minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部组件和 feature；插件应按 `host.getInfo()` 检查能力并提供降级路径，不要预先提高 `minAppVersion` 到未发布的版本号。
 
 `Text` 支持 `display`、`heading`、`title`、`body`、`label`、`caption`、`eyebrow` 语义变体；日期可设置 `semantic: 'time'` 渲染为 `<time>`，并用 `accessibleLabel` 提供完整读法。`Surface` 的 `featured` 变体由宿主主题绘制强调渐变，扩展主题可由 material paint 覆盖，插件不能附加自定义样式。
 
 `Notice` 的非交互消息区（图标、`title`、`message`）使用 `role="status"`（polite live region），`tone` 只表达视觉语义；`children` 仍渲染在同一个 Notice 视觉容器中，但位于 `role="status"` 之外，可放置 `Button` 等交互控件而不会被并入状态播报。当前没有 `aria-live` 或 role 控制属性，每秒倒计时等高频变化不要放进 live region，静态说明或按业务阈值更新的文案才应放进 Notice 消息区，live 控制留待后续批次。`IconReference` 的宿主图标必须是 [PROTOCOLS.md](../../docs/plugin-platform/PROTOCOLS.md) 列出的 143 个可渲染槽位名（如 `calendar` 使用 `calendar-days`、`close` 使用 `x`、`down` 使用 `chevron-down`、`list` 使用 `list-music`、`more` 使用 `more-horizontal`），插件自定义图标使用 `kind: 'plugin'`；仅供主题映射的 9 个槽位（`folder-pattern-1`…`folder-pattern-8`、`theme-system`）保留在 `ICON_SLOTS` 中，但不属于宿主图标引用白名单。当前批次不提供 `Stack`/`Grid` 响应式隐藏或横向滚动语义，`Tabs` 也不提供横向滚动；这些布局语义留到后续 PR-3（Pressable/ListItem 与布局扩展），插件不能以自定义样式绕过。
+
+`Input` 是受控组件：`value` 由插件提供，本地草稿仅在编辑与输入法组合期间保留；外部 `value` 或 `resetKey`（1–160 字符字符串或 0–2147483647 整数，首次值只作基线）严格变化时同步，输入法组合期间延迟到 `compositionend` 并只发一次净值变化的 `input`。`maxLength` 为 0 时不设原生上限（仍受 4096 合同上限约束），正数由 SDK 与宿主共同校验，超限批次整体拒绝。`clearable` 由宿主渲染清空按钮并依次触发 `input('')` 与 `clear`；`leadingIcon` 为 `aria-hidden` 装饰；`description`、`invalid`、`labelPosition` 与 `autofocus` 由宿主处理可访问性与页面级首个可聚焦输入框（跳过 `Dialog` 子树并在存在标准 `Dialog` 时不聚焦背景）。页面历史现在不再保存输入草稿；离开后返回显示插件当前 `value`，需要保留输入内容时请把状态放在业务状态中通过 `value`/`resetKey` 回传。使用新属性或 `clear` 事件前检查 `standard-ui.input`。
 
 ## 在标准页中打开子页
 
@@ -46,4 +48,4 @@ onPress: id => ({action: 'detail', payload: {id}, ...(state.canPush && {navigati
 
 业务处理函数返回新的页面状态后，宿主才记录上一级。顶部返回、系统返回和侧滑返回会恢复之前的页面状态及列表位置，回到根页面再次返回才退出。视图的 `update` 要能根据收到的完整状态重绘。普通动作仍在当前页更新，返回空值或动作失败不会新建层级。未声明导航协议的旧宿主可沿用页面内的返回按钮。
 
-每个标准页最多保留 8 层历史，每层的状态和输入记录合计不超过 128 KiB。歌曲列表等大数据使用目录引用即可。
+每个标准页最多保留 8 层历史，每层的状态和页面记忆（展开项、选中项、滚动位置）合计不超过 128 KiB；输入框草稿不进入页面历史。歌曲列表等大数据使用目录引用即可。

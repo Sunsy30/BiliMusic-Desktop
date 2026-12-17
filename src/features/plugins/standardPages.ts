@@ -14,11 +14,15 @@ import {StandardSession} from './standardSession'
 type Direct = {id: string; title: string; directory: string; ranked: boolean; icon?: IconReference; skeleton?: 'list'; components?: never}
 type Declaration = Extract<ViewDeclaration, {renderer: 'standard'}> | Direct
 type Registry = ReturnType<typeof createContentRegistry>
-type ItemState = {expanded?: string; selected?: string; anchor?: number; input: Map<string, string>}
+type ItemState = {expanded?: string; selected?: string; anchor?: number}
 type Route = {state: unknown; memory: ItemState}
 const saved = new WeakMap<PluginSession, Map<string, Route>>()
 function copyMemory(memory: ItemState) {
-  return {...memory, input: new Map(memory.input)}
+  const copy: ItemState = {}
+  if (memory.expanded !== undefined) copy.expanded = memory.expanded
+  if (memory.selected !== undefined) copy.selected = memory.selected
+  if (memory.anchor !== undefined) copy.anchor = memory.anchor
+  return copy
 }
 const navigationEvents = new Set(['press', 'select', 'menu', 'selectVideo', 'submit', 'change'])
 type PageState = {loading: boolean; error: boolean; route: number}
@@ -57,7 +61,7 @@ export class StandardPage {
   readonly id = requireRandomUuid()
   readonly runtime: StandardSession
   readonly status = create<PageState>(() => ({loading: true, error: false, route: 0}))
-  memory: ItemState = {input: new Map()}
+  memory: ItemState = {}
   private readonly pageAbort = new AbortController()
   private readonly history: Route[] = []
   private pushing?: {from: Route; applying: boolean}
@@ -102,16 +106,6 @@ export class StandardPage {
   check() {
     this.session.check()
     if (!this.alive) failure('stale_context', '页面已关闭')
-  }
-  // Plain-JS renderers may allocate fresh node IDs when the parent is rebuilt.
-  inputKey(node: number, label: string) {
-    const tree = this.runtime.tree
-    const path: number[] = []
-    for (let row = tree.row(node); row; row = tree.row(row.parent)) {
-      const siblings = tree.row(row.parent)?.children ?? tree.roots
-      path.push(siblings.indexOf(row.id))
-    }
-    return JSON.stringify([label, path])
   }
   remember(key: 'expanded' | 'selected', value?: string) {
     this.memory[key] = value
@@ -165,6 +159,8 @@ export class StandardPage {
       case 'Artwork':
         this.session.artworkSource(node.props.artwork, this.id)
         return true
+      case 'Input':
+        return validIcon(this.owner, node.props.leadingIcon)
       case 'Button':
         return validIcon(this.owner, node.props.icon)
       case 'Menu':
@@ -198,7 +194,7 @@ export class StandardPage {
       if (revision !== this.version) return
       if (reset) {
         this.history.length = 0
-        this.commitRoute({state: initial, memory: {input: new Map()}})
+        this.commitRoute({state: initial, memory: {}})
       } else this.status.setState({loading: false, error: false})
     } catch {
       if (revision === this.version) this.fail()
@@ -220,7 +216,7 @@ export class StandardPage {
   }
   private parentRoute(): Route {
     const memory = copyMemory(this.memory)
-    const data = JSON.stringify([this.latest, {...memory, input: [...memory.input]}])
+    const data = JSON.stringify([this.latest, memory])
     if (this.history.length >= PROTOCOL_LIMITS.navigationDepth || new TextEncoder().encode(data).length > PROTOCOL_LIMITS.navigationBytes) {
       failure('limit_exceeded', '无法保存更多页面')
     }
@@ -288,7 +284,7 @@ export class StandardPage {
       if (!this.visible || revision !== this.version) return
       if (push) {
         this.history.push(push.from)
-        this.commitRoute({state, memory: {input: new Map()}})
+        this.commitRoute({state, memory: {}})
       } else this.latest = state
     } finally {
       if (this.pushing === push) this.pushing = undefined
@@ -317,7 +313,6 @@ export class StandardPage {
     store(pages().filter(item => item !== this))
     forgetEmbeddedView(this.session.instance, this.id)
     this.session.closeView(this.id)
-    this.memory.input.clear()
     this.history.length = 0
     this.pushing = undefined
     if ('directory' in this.declaration) this.runtime.tree.close()

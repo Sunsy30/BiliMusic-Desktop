@@ -198,7 +198,23 @@ export type TextProps = {
   accessibleLabel?: string
 }
 export type ButtonProps = {label: string; icon?: IconReference; disabled?: boolean; tone?: 'primary' | 'secondary' | 'accent' | 'danger'}
-export type InputProps = {label: string; value: string; placeholder?: string; disabled?: boolean; labelPosition?: 'hidden' | 'above'}
+export type InputProps = {
+  label: string
+  value: string
+  placeholder?: string
+  disabled?: boolean
+  labelPosition?: 'hidden' | 'above'
+  resetKey?: string | number
+  maxLength?: number
+  clearable?: boolean
+  leadingIcon?: IconReference
+  autofocus?: boolean
+  description?: string
+  invalid?: boolean
+  inputMode?: 'text' | 'search' | 'numeric'
+  enterKeyHint?: 'search' | 'go' | 'send' | 'done'
+  autoComplete?: 'off' | 'on'
+}
 export type TabsProps = {items: Array<{id: string; label: string}>; selected: string}
 export type SkeletonProps = {variant: 'list' | 'detail' | 'grid'; rows?: number}
 export type ArtworkProps = {artwork: string; label: string; shape?: 'cover' | 'avatar'}

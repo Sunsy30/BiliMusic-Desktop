@@ -3,7 +3,7 @@ export const bindings = {
     'Grid': { 'events': [], 'children': true },
     'Text': { 'events': [], 'children': false },
     'Button': { 'events': ['press'], 'children': false },
-    'Input': { 'events': ['input', 'submit'], 'children': false },
+    'Input': { 'events': ['input', 'submit', 'clear'], 'children': false },
     'Tabs': { 'events': ['change'], 'children': false },
     'Skeleton': { 'events': [], 'children': false },
     'Artwork': { 'events': [], 'children': false },

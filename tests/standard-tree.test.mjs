@@ -252,3 +252,68 @@ test('a rejected node keeps the specific plugin error instead of a generic failu
   assert.equal(tree.size, 3)
   await session.close()
 })
+test('controlled Input accepts reviewed properties and registers the clear event', async () => {
+  const ui = await defineView(root => {
+    const input = element('Input', {
+      label: '搜索',
+      value: '',
+      resetKey: 0,
+      maxLength: 4,
+      clearable: true,
+      leadingIcon: {kind: 'host', id: 'search'},
+      autofocus: true,
+      description: '按歌名搜索',
+      invalid: false,
+      inputMode: 'search',
+      enterKeyHint: 'search',
+      autoComplete: 'off',
+      onInput: value => 'input:' + value,
+      onSubmit: value => 'submit:' + value,
+      onClear: () => 'clear'
+    })
+    root.append(input)
+    return {update() {}}
+  })('page')
+  const tree = new StandardTree('page', () => true)
+  await pump(tree, ui, {kind: 'open'})
+  assert.deepEqual(Object.keys(tree.row(1).actions).sort(), ['clear', 'input', 'submit'])
+  assert.equal(tree.model(1).props.clearable, true)
+  assert.deepEqual(tree.model(1).props.leadingIcon, {kind: 'host', id: 'search'})
+  assert.equal((await ui(tree.action(1, 'input')('abc'))).result, 'input:abc')
+  assert.equal((await ui(tree.action(1, 'submit')('abc'))).result, 'submit:abc')
+  assert.equal((await ui(tree.action(1, 'clear')())).result, 'clear')
+})
+
+test('an overlong Input update rejects the whole batch and keeps the confirmed tree', () => {
+  const tree = new StandardTree('page', () => true)
+  const open = tree.receive({
+    full: true,
+    last: true,
+    batch: {
+      sequence: 1,
+      revision: '1',
+      page: 'page',
+      baseRevision: '0',
+      changes: [
+        {kind: 'create', node: 1, value: {component: 'Input', props: {label: '搜索', value: 'abc', maxLength: 4}}},
+        {kind: 'insert', node: 1, parent: 0, index: 0}
+      ]
+    }
+  })
+  assert.equal(open.kind, 'ack')
+  const previous = tree.model(1)
+  const rejected = tree.receive({
+    full: false,
+    last: true,
+    batch: {
+      sequence: 2,
+      revision: '2',
+      page: 'page',
+      baseRevision: '1',
+      changes: [{kind: 'update', node: 1, value: {component: 'Input', props: {label: '搜索', value: 'abcde', maxLength: 4}}}]
+    }
+  })
+  assert.equal(rejected.kind, 'resync')
+  assert.equal(tree.model(1), previous)
+  assert.equal(tree.model(1).props.value, 'abc')
+})

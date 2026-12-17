@@ -163,7 +163,23 @@ export type TextProps = {
   accessibleLabel?: string
 }
 export type ButtonProps = {label: string; icon?: IconReference; disabled?: boolean; tone?: 'primary' | 'secondary' | 'accent' | 'danger'}
-export type InputProps = {label: string; value: string; placeholder?: string; disabled?: boolean; labelPosition?: 'hidden' | 'above'}
+export type InputProps = {
+  label: string
+  value: string
+  placeholder?: string
+  disabled?: boolean
+  labelPosition?: 'hidden' | 'above'
+  resetKey?: string | number
+  maxLength?: number
+  clearable?: boolean
+  leadingIcon?: IconReference
+  autofocus?: boolean
+  description?: string
+  invalid?: boolean
+  inputMode?: 'text' | 'search' | 'numeric'
+  enterKeyHint?: 'search' | 'go' | 'send' | 'done'
+  autoComplete?: 'off' | 'on'
+}
 export type TabsProps = {items: Array<{id: string; label: string}>; selected: string}
 export type SkeletonProps = {variant: 'list' | 'detail' | 'grid'; rows?: number}
 export type ArtworkProps = {artwork: string; label: string; shape?: 'cover' | 'avatar'}
@@ -182,7 +198,7 @@ export type Models = {
   Grid: GridProps & {}
   Text: TextProps & {}
   Button: ButtonProps & {onPress?: (value: void) => unknown}
-  Input: InputProps & {onInput?: (value: string) => unknown; onSubmit?: (value: string) => unknown}
+  Input: InputProps & {onInput?: (value: string) => unknown; onSubmit?: (value: string) => unknown; onClear?: (value: void) => unknown}
   Tabs: TabsProps & {onChange?: (value: string) => unknown}
   Skeleton: SkeletonProps & {}
   Artwork: ArtworkProps & {}
@@ -202,7 +218,7 @@ export const bindings = {
   'Grid': {'events': [], 'children': true},
   'Text': {'events': [], 'children': false},
   'Button': {'events': ['press'], 'children': false},
-  'Input': {'events': ['input', 'submit'], 'children': false},
+  'Input': {'events': ['input', 'submit', 'clear'], 'children': false},
   'Tabs': {'events': ['change'], 'children': false},
   'Skeleton': {'events': [], 'children': false},
   'Artwork': {'events': [], 'children': false},

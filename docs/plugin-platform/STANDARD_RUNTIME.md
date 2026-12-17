@@ -36,7 +36,19 @@ export default preactView(({state}) => h(Stack, {gap: 'small'},
 
 当前标准页视图运行在只提供受限元素树、同步渲染和微任务队列的独立上下文中。`useState` 与 `useLayoutEffect` 当前可用；`useEffect` 当前不可用，计时器、异步状态和按页面调度的异步任务依赖尚未发布的 `standard-ui.timers` 与 `standard-ui.async-state`，当前视图内不可用。不要在视图代码中调用 `useEffect`、`setTimeout` 或依赖原型协议预留行为；把异步逻辑放在业务入口，通过已授权的 SDK 能力处理，再把结果作为页面状态经 `update` 或 `state` 传回。
 
-页面不应假定未列出的能力存在。打开页面前检查 `host.getInfo()` 的 `protocols['standard-ui']`、`components` 与 `features`；当前交付的粗粒度 feature 为 `standard-ui.layout`、`standard-ui.display` 与 `standard-ui.icons`。清单 `components` 白名单只能声明实际使用、且本次宿主 `components` 中包含的组件；旧宿主保留 `standard-ui: 1` 兼容，缺少新组件或 feature 时提供降级页面或自定义页。
+页面不应假定未列出的能力存在。打开页面前检查 `host.getInfo()` 的 `protocols['standard-ui']`、`components` 与 `features`；当前交付的粗粒度 feature 为 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons` 与 `standard-ui.input`，使用新 Input 属性或 `clear` 事件前须确认 `standard-ui.input`。清单 `minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部 feature 或组件：运行前必须按 `protocols['standard-ui']`、`components` 与 `features` 检查所需能力，缺少所需项时提供降级页面或自定义页，或把所需能力对应的首个应用版本写入 `minAppVersion`；插件不应预先提高 `minAppVersion` 到尚未发布的版本号，而应保留 feature 检查与降级路径。清单 `components` 白名单只能声明实际使用、且本次宿主 `components` 中包含的组件；旧宿主保留 `standard-ui: 1` 兼容，缺少新组件或 feature 时提供降级页面或自定义页。
+
+## 输入组件行为
+
+`Input` 使用插件权威的 `value`。宿主在编辑与输入法组合期间维护本地草稿，以保持输入流畅：
+
+- `value` 变化时同步到输入框并尽量保留光标与选区；相同值不移动选区，也不覆盖尚未确认的本地草稿。`resetKey` 支持 1–160 字符字符串或 0–2147483647 的整数，首次提供的值只作为基线；之后严格变化（含字符串与数字类型切换）会强制同步到当前 `value`，即使值相同也会把光标收回有效范围。
+- 输入法组合期间不派发 `input` 或 `submit`，也不把外部 `value`/`resetKey` 变化写入输入框；`compositionend` 后应用期间最新的外部值或重置，并在组合前后净值变化时只派发一次最终 `input`。Enter 在组合中、`isComposing` 或 keyCode 229 时不触发 `submit`。
+- `maxLength` 为 0 时不设置原生 `maxlength`，仍受 4096 字符合同上限约束；正数同时映射原生属性并作为 `value.length` 上限。SDK 与宿主共享同一校验，超限批次整体拒绝并保留上一确认树，渲染层不静默截断。
+- `clearable` 时，非禁用且草稿非空的输入框显示宿主清空按钮；触发后立即清空并聚焦输入框，依次派发 `input('')` 与 `clear`，只送达已注册的动作。`leadingIcon` 是 `aria-hidden` 装饰图标，不响应点击。
+- `description` 由宿主生成稳定 id 并通过 `aria-describedby` 关联；`invalid` 映射 `aria-invalid="true"` 与错误样式，不插入 `role="alert"`。`labelPosition: "above"` 使用关联的 `<label>`，隐藏标签时使用 `aria-label`。
+- `autofocus` 不暴露任意聚焦方法：页面可见且激活时，宿主按树遍历顺序聚焦首个可聚焦输入框；隐藏或未激活页面不抢焦点。扫描会跳过 `Dialog` 子树，且树中存在标准 `Dialog` 时不会自动聚焦背景控件。
+- 页面历史与草稿记忆不再保存输入框内容。离开再返回页面时，输入框显示插件当前 `value`；插件需要保留输入内容时，应把业务状态写入页面状态并通过 `value`/`resetKey` 回传。
 
 ## 传输与回收
 

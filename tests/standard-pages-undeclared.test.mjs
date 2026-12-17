@@ -5,7 +5,7 @@ import {create} from 'zustand'
 import {components, preactView} from '@bilimusic/plugin-ui/preact'
 import {loadComponent} from './helpers/component-fixture.mjs'
 
-const {Badge, Button, Divider, Icon, Menu, Notice, Stack, Surface, Text} = components
+const {Badge, Button, Divider, Icon, Input, Menu, Notice, Stack, Surface, Text} = components
 const view = preactView(() => h(Stack, null, h(Button, {label: '刷新'})))
 const pageId = '11111111-1111-4111-8111-111111111111'
 
@@ -115,16 +115,65 @@ test('new primitives remain subject to the manifest component whitelist', async 
   assert.equal(warn.mock.calls[0].arguments[1].component, 'Notice')
 })
 
-test('Notice, Badge and Icon accept declared plugin icons', async t => {
+test('Notice, Badge, Icon and Input accept declared plugin icons', async t => {
   const manifest = {id: 'test.standard', version: '1.0.0', contributes: {icons: [{id: 'mark'}]}}
   const owner = {manifest, iconDocuments: {mark: {}}}
-  const declared = preactView(() => h(Stack, {gap: 'small'}, h(Notice, {tone: 'info', icon: {kind: 'plugin', id: 'mark'}}), h(Badge, {label: '标', icon: {kind: 'plugin', id: 'mark'}}), h(Icon, {icon: {kind: 'plugin', id: 'mark'}})))
+  const declared = preactView(() => h(Stack, {gap: 'small'}, h(Notice, {tone: 'info', icon: {kind: 'plugin', id: 'mark'}}), h(Badge, {label: '标', icon: {kind: 'plugin', id: 'mark'}}), h(Icon, {icon: {kind: 'plugin', id: 'mark'}}), h(Input, {label: '搜索', value: '', leadingIcon: {kind: 'plugin', id: 'mark'}})))
   const ui = await declared(pageId, undefined)
-  const {page, messages} = await open(t, ['Stack', 'Notice', 'Badge', 'Icon'], {ui, manifest, owner})
+  const {page, messages} = await open(t, ['Stack', 'Notice', 'Badge', 'Icon', 'Input'], {ui, manifest, owner})
   assert.deepEqual(messages, ['open', 'ack'])
   assert.equal(page.status.getState().error, false)
   assert.equal(page.runtime.tree.failure, undefined)
 })
+
+test('controlled Input accepts reviewed properties and clear listeners at runtime', async t => {
+  const controlled = preactView(() =>
+    h(Input, {
+      label: '搜索',
+      value: '',
+      resetKey: 0,
+      maxLength: 32,
+      clearable: true,
+      leadingIcon: {kind: 'host', id: 'search'},
+      autofocus: true,
+      description: '按歌名搜索',
+      invalid: false,
+      inputMode: 'search',
+      enterKeyHint: 'search',
+      autoComplete: 'off',
+      onInput: value => value,
+      onSubmit: value => value,
+      onClear: () => true
+    })
+  )
+  const ui = await controlled(pageId, undefined)
+  const {page, messages} = await open(t, ['Input'], {ui})
+  assert.deepEqual(messages, ['open', 'ack'])
+  assert.equal(page.status.getState().error, false)
+  assert.equal(page.runtime.tree.failure, undefined)
+  assert.deepEqual(Object.keys(page.runtime.tree.row(1).actions).sort(), ['clear', 'input', 'submit'])
+})
+
+test('Input remains subject to the manifest component whitelist', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const undeclared = preactView(() => h(Input, {label: '搜索', value: ''}))
+  const ui = await undeclared(pageId, undefined)
+  const {page} = await open(t, ['Stack'], {ui})
+  assert.equal(page.status.getState().error, true)
+  assert.equal(page.runtime.tree.failure.code, 'invalid_argument')
+  assert.match(page.runtime.tree.failure.message, /组件 Input 未在 manifest\.components 中声明（视图 daily）/)
+  assert.equal(warn.mock.calls.length, 1)
+})
+
+for (const id of ['calendar', 'theme-system', 'folder-pattern-1']) {
+  test('Input rejects an invalid or theme-only host icon at runtime: ' + id, async t => {
+    const invalid = preactView(() => h(Input, {label: '搜索', value: '', leadingIcon: {kind: 'host', id}}))
+    const ui = await invalid(pageId, undefined)
+    const {page} = await open(t, ['Input'], {ui})
+    assert.equal(page.status.getState().error, true)
+    assert.equal(page.runtime.tree.failure.code, 'invalid_argument')
+  })
+}
 
 test('v1 buttons and menus keep working when the host no longer has a slot', async t => {
   const legacy = preactView(() => h(Stack, null, h(Button, {label: '日历', icon: {kind: 'host', id: 'calendar'}}), h(Menu, {label: '更多', items: [{id: 'old', label: '操作', icon: {kind: 'host', id: 'retired-slot'}}]})))
@@ -146,7 +195,8 @@ for (const id of ['calendar', 'theme-system', 'folder-pattern-1']) {
 for (const [name, render] of [
   ['Notice', () => h(Notice, {tone: 'warning', icon: {kind: 'plugin', id: 'missing'}})],
   ['Badge', () => h(Badge, {label: '新', icon: {kind: 'plugin', id: 'missing'}})],
-  ['Icon', () => h(Icon, {icon: {kind: 'plugin', id: 'missing'}})]
+  ['Icon', () => h(Icon, {icon: {kind: 'plugin', id: 'missing'}})],
+  ['Input', () => h(Input, {label: '搜索', value: '', leadingIcon: {kind: 'plugin', id: 'missing'}})]
 ]) {
   test(name + ' rejects an icon that the plugin did not declare', async t => {
     const manifest = {id: 'test.standard', version: '1.0.0', contributes: {icons: [{id: 'mark'}]}}
