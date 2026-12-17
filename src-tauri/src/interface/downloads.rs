@@ -6,6 +6,9 @@ use crate::infrastructure::repositories::downloads::{
 };
 use crate::infrastructure::repositories::library::{LibraryRepository, TrackRecord};
 use crate::infrastructure::repositories::loudness::LoudnessRepository;
+use crate::infrastructure::storage_governance::{
+    ReserveError, StorageErrorKind, StorageState, VolumeReservation, WriteClass, classify_io_error,
+};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::{Manager, State};
@@ -495,6 +498,10 @@ async fn run_download(
         crate::interface::media::profile(database)
     };
     let mut trace = Trace::for_profile(app, expected_profile, Area::Download);
+    let governance = app
+        .state::<crate::infrastructure::storage_governance::StorageState>()
+        .inner()
+        .clone();
     trace.event.bvid = Some(bvid.clone());
     trace.event.cid = u64::try_from(cid).ok();
     trace.event.requested_quality = audio_id;
@@ -593,6 +600,7 @@ async fn run_download(
         };
         let temporary = part_path(&directory, &download_id, false);
         let converted = part_path(&directory, &download_id, true);
+        let mut pending_publication: Option<PendingPublication> = None;
         let result = async {
             #[cfg(target_env = "ohos")]
             if let Some(path) = existing.as_deref() {
@@ -717,9 +725,19 @@ async fn run_download(
                 {
                     let _ = DownloadRepository::progress(&connection, &download_id, 0, total);
                 }
-                let mut file = tokio::fs::File::create(&temporary)
-                    .await
-                    .map_err(|error| TransferFailure::from_io(&error))?;
+                let known_total = total.is_some_and(|value| value > 0);
+                let mut reservation: Option<VolumeReservation> = if known_total {
+                    Some(
+                        governance
+                            .reserve(&temporary, total.unwrap_or(0) as u64, WriteClass::UserData)
+                            .map_err(|error| TransferFailure::from_reserve(&error))?,
+                    )
+                } else {
+                    None
+                };
+                let mut file = tokio::fs::File::create(&temporary).await.map_err(|error| {
+                    TransferFailure::from_io_at(&governance, &temporary, &error)
+                })?;
                 let mut received = 0_i64;
                 let mut last_reported = 0_i64;
                 while let Some(chunk) = job
@@ -728,9 +746,22 @@ async fn run_download(
                     .map_err(|_| TransferFailure::interrupted())?
                     .map_err(|error| TransferFailure::from_stream(&error))?
                 {
-                    file.write_all(&chunk)
-                        .await
-                        .map_err(|error| TransferFailure::from_io(&error))?;
+                    if reservation.is_none() {
+                        reservation = Some(
+                            governance
+                                .reserve(&temporary, chunk.len() as u64, WriteClass::UserData)
+                                .map_err(|error| TransferFailure::from_reserve(&error))?,
+                        );
+                    }
+                    file.write_all(&chunk).await.map_err(|error| {
+                        TransferFailure::from_io_at(&governance, &temporary, &error)
+                    })?;
+                    if let Some(current) = reservation.as_mut() {
+                        current.consume(chunk.len() as u64);
+                    }
+                    if !known_total {
+                        reservation = None;
+                    }
                     received += chunk.len() as i64;
                     if received - last_reported >= 512 * 1024 {
                         let connection = database.0.lock().map_err(|_| TransferFailure {
@@ -766,19 +797,28 @@ async fn run_download(
                         message: "音频下载不完整，请重新下载".into(),
                     });
                 }
-                file.flush()
-                    .await
-                    .map_err(|error| TransferFailure::from_io(&error))?;
+                file.flush().await.map_err(|error| {
+                    TransferFailure::from_io_at(&governance, &temporary, &error)
+                })?;
                 drop(file);
                 trace.event.bytes = Some(received as u64);
                 if format.extract_flac {
                     trace.emit(stage, Outcome::Succeeded, None);
                     stage = Step::Convert;
                     trace.emit(stage, Outcome::Started, None);
+                    let mut conversion = governance
+                        .reserve(&converted, received as u64, WriteClass::UserData)
+                        .map_err(|error| TransferFailure::from_reserve(&error))?;
                     let input = temporary.clone();
                     let output = converted.clone();
+                    let conversion_governance = governance.clone();
+                    let converted_path = converted.clone();
                     received = tokio::task::spawn_blocking(move || {
-                        crate::infrastructure::flac_export::export(&input, &output)
+                        let result = crate::infrastructure::flac_export::export(&input, &output);
+                        if let Err(error) = &result {
+                            conversion_governance.record_io_error(&converted_path, error);
+                        }
+                        result
                     })
                     .await
                     .map_err(|_| TransferFailure {
@@ -786,11 +826,24 @@ async fn run_download(
                         http_status: None,
                         message: "音频格式转换失败，请重试".into(),
                     })?
-                    .map_err(|_| TransferFailure {
-                        diagnostic_code: "convert_failed".into(),
-                        http_status: None,
-                        message: "音频格式转换失败，请重试".into(),
+                    .map_err(|error| {
+                        if matches!(
+                            classify_io_error(&error),
+                            StorageErrorKind::DiskFull
+                                | StorageErrorKind::QuotaExceeded
+                                | StorageErrorKind::PermissionDenied
+                                | StorageErrorKind::PathUnavailable
+                        ) {
+                            TransferFailure::from_io_at(&governance, &converted, &error)
+                        } else {
+                            TransferFailure {
+                                diagnostic_code: "convert_failed".into(),
+                                http_status: None,
+                                message: "音频格式转换失败，请重试".into(),
+                            }
+                        }
                     })? as i64;
+                    conversion.consume(received as u64);
                     write_download_tags(&converted, &format, &track, &title, &bvid, cid).await;
                 } else {
                     write_download_tags(&temporary, &format, &track, &title, &bvid, cid).await;
@@ -822,13 +875,14 @@ async fn run_download(
                     return Ok(None);
                 }
                 // Serialize publication with pause/cancel and account changes.
-                std::fs::rename(output, &target).map_err(CommandError::provider)?;
-                DownloadRepository::set_target(
+                pending_publication = Some(publish_download(
                     &connection,
+                    &governance,
                     &download_id,
-                    &target.to_string_lossy(),
-                )
-                .map_err(CommandError::database)?;
+                    output,
+                    &target,
+                    &database.1,
+                )?);
                 job.retire();
             }
             let received =
@@ -838,9 +892,12 @@ async fn run_download(
                 trace.emit(stage, Outcome::Succeeded, None);
                 stage = Step::Export;
                 trace.emit(stage, Outcome::Started, None);
-                tauri_plugin_android_player::save_download_replacing(app, &target)
-                    .await
-                    .map_err(CommandError::provider)?;
+                if let Err(error) =
+                    tauri_plugin_android_player::save_download_replacing(app, &target).await
+                {
+                    rollback_publication(&mut pending_publication);
+                    return Err(CommandError::provider(error));
+                }
             }
             Ok::<_, CommandError>(Some((received, loudness)))
         }
@@ -849,14 +906,21 @@ async fn run_download(
         let _ = tokio::fs::remove_file(&converted).await;
         let connection = database.0.lock().map_err(CommandError::database)?;
         job.retire();
-        super::account::check_account_session(&connection, &expected_account_session)?;
+        if let Err(error) =
+            super::account::check_account_session(&connection, &expected_account_session)
+        {
+            rollback_publication(&mut pending_publication);
+            return Err(error);
+        }
         match *job.signal.borrow() {
             DownloadControl::Pause => {
+                rollback_publication(&mut pending_publication);
                 DownloadRepository::pause(&connection, &download_id)
                     .map_err(CommandError::database)?;
                 return Ok(DownloadOutcome::Paused);
             }
             DownloadControl::Cancel => {
+                rollback_publication(&mut pending_publication);
                 remove_unfinished(&connection, &download_id)?;
                 return Ok(DownloadOutcome::Cancelled);
             }
@@ -867,8 +931,21 @@ async fn run_download(
                 trace.emit(stage, Outcome::Succeeded, None);
                 stage = Step::Database;
                 trace.emit(stage, Outcome::Started, None);
-                DownloadRepository::complete(&connection, &download_id, received)
-                    .map_err(CommandError::database)?;
+                if let Err(error) =
+                    DownloadRepository::complete(&connection, &download_id, received)
+                {
+                    rollback_publication(&mut pending_publication);
+                    if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+                        governance.invalidate(&database.1);
+                    }
+                    let _ = DownloadRepository::fail(
+                        &connection,
+                        &download_id,
+                        "保存下载记录失败，请重试",
+                    );
+                    return Err(CommandError::database(error));
+                }
+                commit_publication(&mut pending_publication, &governance);
                 if let Some(descriptor) = loudness.as_ref() {
                     let _ = LoudnessRepository::save_for_session(
                         &connection,
@@ -879,10 +956,12 @@ async fn run_download(
                 Ok(DownloadOutcome::Completed)
             }
             Ok(None) => {
+                rollback_publication(&mut pending_publication);
                 remove_unfinished(&connection, &download_id)?;
                 Ok(DownloadOutcome::Skipped)
             }
             Err(error) => {
+                rollback_publication(&mut pending_publication);
                 let _ = DownloadRepository::fail(&connection, &download_id, &error.message);
                 Err(error)
             }
@@ -936,6 +1015,266 @@ async fn run_download(
     operation
 }
 
+fn storage_failure(kind: StorageErrorKind) -> (&'static str, &'static str) {
+    match kind {
+        StorageErrorKind::DiskFull => ("storage_full", "设备存储空间不足，请清理后重试"),
+        StorageErrorKind::QuotaExceeded => {
+            ("storage_quota_exceeded", "设备存储配额不足，请清理后重试")
+        }
+        StorageErrorKind::PermissionDenied => (
+            "permission_denied",
+            "没有写入下载目录的权限，请重新选择目录",
+        ),
+        StorageErrorKind::PathUnavailable => ("path_unavailable", "下载目录不可用，请重新选择目录"),
+        StorageErrorKind::Other => ("write_failed", "保存下载文件失败，请检查存储空间后重试"),
+    }
+}
+
+fn storage_command_error(
+    governance: &StorageState,
+    path: &std::path::Path,
+    error: &std::io::Error,
+) -> CommandError {
+    let kind = governance.record_io_error(path, error);
+    let (code, message) = storage_failure(kind);
+    CommandError::new(code, message, true)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct FileIdentity {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    device: u64,
+    #[cfg(unix)]
+    inode: u64,
+    #[cfg(windows)]
+    volume_serial: Option<u32>,
+    #[cfg(windows)]
+    file_index: Option<u64>,
+}
+
+impl FileIdentity {
+    fn from_metadata(metadata: &std::fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            len: metadata.len(),
+            modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            device: metadata.dev(),
+            #[cfg(unix)]
+            inode: metadata.ino(),
+            #[cfg(windows)]
+            volume_serial: None,
+            #[cfg(windows)]
+            file_index: None,
+        }
+    }
+
+    fn of(path: &std::path::Path) -> std::io::Result<Self> {
+        let metadata = std::fs::symlink_metadata(path)?;
+        if !metadata.is_file() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "download path is not a regular file",
+            ));
+        }
+        let identity = Self::from_metadata(&metadata);
+        #[cfg(windows)]
+        let identity = {
+            let (volume_serial, file_index) = windows_file_identity(path)?;
+            Self {
+                volume_serial: Some(volume_serial),
+                file_index: Some(file_index),
+                ..identity
+            }
+        };
+        Ok(identity)
+    }
+
+    fn matches(&self, path: &std::path::Path) -> bool {
+        Self::of(path).is_ok_and(|current| current == *self)
+    }
+}
+
+#[cfg(windows)]
+fn windows_file_identity(path: &std::path::Path) -> std::io::Result<(u32, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let file = std::fs::File::open(path)?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the file handle stays open for the call and `info` is writable.
+    let result = unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) };
+    if let Err(error) = result {
+        let code = error.code().0 as u32;
+        let raw = if code & 0xffff_0000 == 0x8007_0000 {
+            (code & 0xffff) as i32
+        } else {
+            code as i32
+        };
+        return Err(std::io::Error::from_raw_os_error(raw));
+    }
+    let file_index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Ok((info.dwVolumeSerialNumber, file_index))
+}
+
+#[derive(Debug)]
+struct PendingPublication {
+    target: std::path::PathBuf,
+    backup: Option<(std::path::PathBuf, FileIdentity)>,
+    published: FileIdentity,
+}
+
+fn unique_backup_path(
+    directory: &std::path::Path,
+    download_id: &str,
+) -> std::io::Result<std::path::PathBuf> {
+    for _ in 0..16 {
+        let path = directory.join(format!(
+            ".download-{download_id}-{}.backup",
+            uuid::Uuid::new_v4()
+        ));
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(path),
+            Ok(_) => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(std::io::Error::new(
+        std::io::ErrorKind::AlreadyExists,
+        "无法分配下载备份文件",
+    ))
+}
+
+fn publish_download(
+    connection: &rusqlite::Connection,
+    governance: &StorageState,
+    download_id: &str,
+    output: &std::path::Path,
+    target: &std::path::Path,
+    database_path: &std::path::Path,
+) -> Result<PendingPublication, CommandError> {
+    let published = FileIdentity::of(output)
+        .map_err(|error| storage_command_error(governance, output, &error))?;
+    // Leftover backups from older attempts are never restored or deleted here:
+    // without a matching DB state we cannot tell whether the current target is
+    // a completed download or a file the user placed there, so keep both.
+    let target_identity = match std::fs::symlink_metadata(target) {
+        Ok(metadata) if metadata.is_file() => Some(
+            FileIdentity::of(target)
+                .map_err(|error| storage_command_error(governance, target, &error))?,
+        ),
+        Ok(_) => {
+            return Err(CommandError::new(
+                "write_failed",
+                "下载目标路径不是文件",
+                false,
+            ));
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(storage_command_error(governance, target, &error)),
+    };
+    let backup = if let Some(original) = target_identity {
+        let directory = target
+            .parent()
+            .ok_or_else(|| CommandError::new("write_failed", "下载目标路径无效", false))?;
+        let backup = unique_backup_path(directory, download_id)
+            .map_err(|error| storage_command_error(governance, target, &error))?;
+        std::fs::rename(target, &backup)
+            .map_err(|error| storage_command_error(governance, target, &error))?;
+        Some((backup, original))
+    } else {
+        None
+    };
+    if let Err(error) = std::fs::rename(output, target) {
+        if let Some((backup, backup_identity)) = backup.as_ref() {
+            restore_backup(target, backup, backup_identity);
+        }
+        return Err(storage_command_error(governance, target, &error));
+    }
+    if let Err(error) =
+        DownloadRepository::set_target(connection, download_id, &target.to_string_lossy())
+    {
+        let mut pending = Some(PendingPublication {
+            target: target.to_path_buf(),
+            backup,
+            published,
+        });
+        rollback_publication(&mut pending);
+        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+            governance.invalidate(database_path);
+            governance.invalidate(target);
+        }
+        return Err(CommandError::database(error));
+    }
+    Ok(PendingPublication {
+        target: target.to_path_buf(),
+        backup,
+        published,
+    })
+}
+
+fn restore_backup(
+    target: &std::path::Path,
+    backup: &std::path::Path,
+    backup_identity: &FileIdentity,
+) -> bool {
+    if !backup_identity.matches(backup) {
+        return false;
+    }
+    match std::fs::symlink_metadata(target) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return false,
+    }
+    std::fs::rename(backup, target).is_ok()
+}
+
+fn rollback_publication(pending: &mut Option<PendingPublication>) {
+    let Some(publication) = pending.take() else {
+        return;
+    };
+    let target_present = match std::fs::symlink_metadata(&publication.target) {
+        Ok(_) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+    };
+    if target_present {
+        if !publication.published.matches(&publication.target) {
+            // Another publication or the user replaced the target; keep both.
+            return;
+        }
+        match std::fs::remove_file(&publication.target) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return,
+        }
+    }
+    if let Some((backup, backup_identity)) = publication.backup.as_ref() {
+        restore_backup(&publication.target, backup, backup_identity);
+    }
+}
+
+fn commit_publication(pending: &mut Option<PendingPublication>, governance: &StorageState) {
+    let Some(publication) = pending.take() else {
+        return;
+    };
+    if let Some((backup, backup_identity)) = publication.backup.as_ref() {
+        if !backup_identity.matches(backup) {
+            return;
+        }
+        if let Err(error) = std::fs::remove_file(backup)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            governance.record_io_error(&publication.target, &error);
+        }
+    }
+}
+
 #[derive(Debug)]
 struct TransferFailure {
     diagnostic_code: String,
@@ -982,23 +1321,33 @@ impl TransferFailure {
         }
     }
 
-    fn from_io(error: &std::io::Error) -> Self {
-        match error.kind() {
-            std::io::ErrorKind::StorageFull => Self {
-                diagnostic_code: "storage_full".into(),
-                http_status: None,
-                message: "设备存储空间不足，请清理后重试".into(),
-            },
-            std::io::ErrorKind::PermissionDenied => Self {
-                diagnostic_code: "permission_denied".into(),
-                http_status: None,
-                message: "没有写入下载目录的权限，请重新选择目录".into(),
-            },
-            _ => Self {
-                diagnostic_code: "write_failed".into(),
-                http_status: None,
-                message: "保存下载文件失败，请检查存储空间后重试".into(),
-            },
+    fn from_reserve(error: &ReserveError) -> Self {
+        let (diagnostic_code, message) = match error {
+            ReserveError::Skipped { .. } | ReserveError::InsufficientSpace { .. } => {
+                storage_failure(StorageErrorKind::DiskFull)
+            }
+            ReserveError::PermissionDenied => storage_failure(StorageErrorKind::PermissionDenied),
+            ReserveError::QuotaExceeded => storage_failure(StorageErrorKind::QuotaExceeded),
+            ReserveError::PathUnavailable => storage_failure(StorageErrorKind::PathUnavailable),
+        };
+        Self {
+            diagnostic_code: diagnostic_code.into(),
+            http_status: None,
+            message: message.into(),
+        }
+    }
+
+    fn from_io_at(
+        governance: &StorageState,
+        path: &std::path::Path,
+        error: &std::io::Error,
+    ) -> Self {
+        let kind = governance.record_io_error(path, error);
+        let (diagnostic_code, message) = storage_failure(kind);
+        Self {
+            diagnostic_code: diagnostic_code.into(),
+            http_status: None,
+            message: message.into(),
         }
     }
 
@@ -1644,5 +1993,311 @@ mod export_tests {
             assert!(resolve(ids).is_err());
         }
         std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn publication_replaces_target_and_rolls_back_or_commits_overwrite() {
+        use super::{commit_publication, publish_download, rollback_publication};
+        use crate::infrastructure::storage_governance::StorageState;
+        let dir = std::env::temp_dir().join(format!("publish-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&connection).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO source_items(id,provider,bvid,cid) VALUES ('source','bilibili','BVtest',1);
+                 INSERT INTO tracks(id,source_item_id,title) VALUES ('track','source','Track');",
+            )
+            .unwrap();
+        let output = dir.join("output.m4a");
+        let target = dir.join("song.m4a");
+        let state = StorageState::default();
+        super::DownloadRepository::create(&connection, "dl", "track", &output.to_string_lossy())
+            .unwrap();
+        std::fs::write(&output, b"new").unwrap();
+        let published = publish_download(
+            &connection,
+            &state,
+            "dl",
+            &output,
+            &target,
+            std::path::Path::new(":memory:"),
+        )
+        .unwrap();
+        assert!(published.backup.is_none());
+        assert_eq!(published.target, target);
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert!(!output.exists());
+        let stored: String = connection
+            .query_row(
+                "SELECT target_path FROM downloads WHERE id='dl'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, target.to_string_lossy());
+
+        std::fs::write(&output, b"newer").unwrap();
+        let published = publish_download(
+            &connection,
+            &state,
+            "dl",
+            &output,
+            &target,
+            std::path::Path::new(":memory:"),
+        )
+        .unwrap();
+        let backup = published
+            .backup
+            .as_ref()
+            .map(|(path, _)| path.clone())
+            .unwrap();
+        assert_ne!(backup, dir.join(".download-dl.backup"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"newer");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"new");
+        let mut pending = Some(published);
+        rollback_publication(&mut pending);
+        assert!(pending.is_none());
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert!(!backup.exists());
+
+        std::fs::write(&output, b"final").unwrap();
+        let published = publish_download(
+            &connection,
+            &state,
+            "dl",
+            &output,
+            &target,
+            std::path::Path::new(":memory:"),
+        )
+        .unwrap();
+        let backup = published
+            .backup
+            .as_ref()
+            .map(|(path, _)| path.clone())
+            .unwrap();
+        assert_eq!(std::fs::read(&backup).unwrap(), b"new");
+        let mut pending = Some(published);
+        commit_publication(&mut pending, &state);
+        assert!(pending.is_none());
+        assert_eq!(std::fs::read(&target).unwrap(), b"final");
+        assert!(!backup.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_publication_preserves_existing_target() {
+        use super::publish_download;
+        use crate::infrastructure::storage_governance::StorageState;
+        let dir = std::env::temp_dir().join(format!("publish-fail-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&connection).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO source_items(id,provider,bvid,cid) VALUES ('source','bilibili','BVtest',1);
+                 INSERT INTO tracks(id,source_item_id,title) VALUES ('track','source','Track');",
+            )
+            .unwrap();
+        let output = dir.join("output.m4a");
+        let missing = dir.join("missing.m4a");
+        let target = dir.join("song.m4a");
+        let state = StorageState::default();
+        super::DownloadRepository::create(&connection, "dl", "track", &output.to_string_lossy())
+            .unwrap();
+        std::fs::write(&target, b"old").unwrap();
+
+        let error = publish_download(
+            &connection,
+            &state,
+            "dl",
+            &missing,
+            &target,
+            std::path::Path::new(":memory:"),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "path_unavailable");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert!(std::fs::read_dir(&dir).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".backup")
+        }));
+
+        std::fs::write(&output, b"new").unwrap();
+        connection.execute_batch("DROP TABLE downloads").unwrap();
+        let error = publish_download(
+            &connection,
+            &state,
+            "dl",
+            &output,
+            &target,
+            std::path::Path::new(":memory:"),
+        )
+        .unwrap_err();
+        assert_eq!(error.code, "database_error");
+        assert_eq!(std::fs::read(&target).unwrap(), b"old");
+        assert!(!output.exists());
+        assert!(std::fs::read_dir(&dir).unwrap().all(|entry| {
+            !entry
+                .unwrap()
+                .file_name()
+                .to_string_lossy()
+                .ends_with(".backup")
+        }));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn publication_keeps_legacy_leftovers_and_uses_a_unique_backup() {
+        use super::{commit_publication, publish_download};
+        use crate::infrastructure::storage_governance::StorageState;
+        let dir = std::env::temp_dir().join(format!("publish-legacy-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&connection).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO source_items(id,provider,bvid,cid) VALUES ('source','bilibili','BVtest',1);
+                 INSERT INTO tracks(id,source_item_id,title) VALUES ('track','source','Track');",
+            )
+            .unwrap();
+        let output = dir.join("output.m4a");
+        let target = dir.join("song.m4a");
+        let legacy = dir.join(".download-dl.backup");
+        let state = StorageState::default();
+        super::DownloadRepository::create(&connection, "dl", "track", &output.to_string_lossy())
+            .unwrap();
+        std::fs::write(&target, b"completed-or-user").unwrap();
+        std::fs::write(&legacy, b"legacy-leftover").unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"completed-or-user");
+        assert_eq!(std::fs::read(&legacy).unwrap(), b"legacy-leftover");
+
+        std::fs::write(&output, b"new").unwrap();
+        let mut pending = Some(
+            publish_download(
+                &connection,
+                &state,
+                "dl",
+                &output,
+                &target,
+                std::path::Path::new(":memory:"),
+            )
+            .unwrap(),
+        );
+        let backup = pending
+            .as_ref()
+            .unwrap()
+            .backup
+            .as_ref()
+            .map(|(path, _)| path.clone())
+            .unwrap();
+        assert_ne!(backup, legacy);
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"completed-or-user");
+        assert_eq!(std::fs::read(&legacy).unwrap(), b"legacy-leftover");
+        commit_publication(&mut pending, &state);
+        assert_eq!(std::fs::read(&target).unwrap(), b"new");
+        assert_eq!(std::fs::read(&legacy).unwrap(), b"legacy-leftover");
+        assert!(!backup.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn rollback_preserves_a_replacement_target_and_the_original_backup() {
+        use super::{publish_download, rollback_publication};
+        use crate::infrastructure::storage_governance::StorageState;
+        let dir = std::env::temp_dir().join(format!("publish-conflict-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&connection).unwrap();
+        connection
+            .execute_batch(
+                "INSERT INTO source_items(id,provider,bvid,cid) VALUES ('source','bilibili','BVtest',1);
+                 INSERT INTO tracks(id,source_item_id,title) VALUES ('track','source','Track');",
+            )
+            .unwrap();
+        let output = dir.join("output.m4a");
+        let target = dir.join("song.m4a");
+        let state = StorageState::default();
+        super::DownloadRepository::create(&connection, "dl", "track", &output.to_string_lossy())
+            .unwrap();
+        std::fs::write(&target, b"original").unwrap();
+        std::fs::write(&output, b"published").unwrap();
+        let mut pending = Some(
+            publish_download(
+                &connection,
+                &state,
+                "dl",
+                &output,
+                &target,
+                std::path::Path::new(":memory:"),
+            )
+            .unwrap(),
+        );
+        let backup = pending
+            .as_ref()
+            .unwrap()
+            .backup
+            .as_ref()
+            .map(|(path, _)| path.clone())
+            .unwrap();
+        let later = dir.join("later.tmp");
+        std::fs::write(&later, b"later").unwrap();
+        std::fs::remove_file(&target).unwrap();
+        std::fs::rename(&later, &target).unwrap();
+        rollback_publication(&mut pending);
+        assert!(pending.is_none());
+        assert_eq!(std::fs::read(&target).unwrap(), b"later");
+        assert_eq!(std::fs::read(&backup).unwrap(), b"original");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reserve_failures_distinguish_disk_quota_permission_and_path() {
+        use super::{ReserveError, TransferFailure};
+        use crate::infrastructure::media_proxy::UpstreamError;
+        let cases = [
+            (
+                ReserveError::Skipped {
+                    required: 1,
+                    available: None,
+                    volume_id: None,
+                },
+                "storage_full",
+            ),
+            (
+                ReserveError::InsufficientSpace {
+                    required: 1,
+                    available: Some(0),
+                    volume_id: Some("vol-a".into()),
+                },
+                "storage_full",
+            ),
+            (ReserveError::PermissionDenied, "permission_denied"),
+            (ReserveError::QuotaExceeded, "storage_quota_exceeded"),
+            (ReserveError::PathUnavailable, "path_unavailable"),
+        ];
+        for (error, code) in cases {
+            let failure = TransferFailure::from_reserve(&error);
+            assert_eq!(failure.diagnostic_code, code);
+            assert!(failure.http_status.is_none());
+        }
+        let state = StorageState::default();
+        let disk_full = TransferFailure::from_io_at(
+            &state,
+            std::path::Path::new("."),
+            &std::io::Error::new(std::io::ErrorKind::StorageFull, "full"),
+        );
+        assert_eq!(disk_full.diagnostic_code, "storage_full");
+        let remote_quota = TransferFailure::from_upstream(&UpstreamError {
+            status: Some(429),
+            timed_out: false,
+            message: "rate limited".into(),
+        });
+        assert_eq!(remote_quota.diagnostic_code, "http:429");
+        assert_eq!(remote_quota.http_status, Some(429));
     }
 }

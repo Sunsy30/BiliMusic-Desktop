@@ -72,6 +72,35 @@ pub fn classify_io_error(error: &io::Error) -> StorageErrorKind {
     StorageErrorKind::Other
 }
 
+/// Build an I/O error that keeps the same classification when it crosses a
+/// writer boundary (for example a storage budget denial or a SQLite failure).
+pub fn io_error_for(kind: StorageErrorKind) -> io::Error {
+    match kind {
+        StorageErrorKind::DiskFull => io::Error::new(io::ErrorKind::StorageFull, "disk full"),
+        StorageErrorKind::PermissionDenied => {
+            io::Error::new(io::ErrorKind::PermissionDenied, "permission denied")
+        }
+        StorageErrorKind::PathUnavailable => {
+            io::Error::new(io::ErrorKind::NotFound, "path unavailable")
+        }
+        StorageErrorKind::QuotaExceeded => {
+            #[cfg(unix)]
+            {
+                io::Error::from_raw_os_error(libc::EDQUOT)
+            }
+            #[cfg(windows)]
+            {
+                io::Error::from_raw_os_error(1295)
+            }
+            #[cfg(not(any(unix, windows)))]
+            {
+                io::Error::other("quota exceeded")
+            }
+        }
+        StorageErrorKind::Other => io::Error::other("storage error"),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
@@ -296,6 +325,23 @@ impl<V: Clone> TtlCache<V> {
         Ok(value)
     }
 
+    fn invalidate_key(&self, key: &str) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        entries.remove(key);
+    }
+
+    fn insert(&self, key: String, now: Instant, value: V) {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        entries.retain(|_, (at, _)| now.saturating_duration_since(*at) < self.ttl);
+        entries.insert(key, (now, value));
+    }
+
     #[cfg(test)]
     fn invalidate(&self) {
         let mut entries = self
@@ -320,20 +366,65 @@ impl VolumeSpaceCache {
         }
     }
 
-    pub fn probe(&self, path: &Path) -> Result<VolumeSpace, StorageErrorKind> {
-        // Windows expects a directory argument; download records point at
-        // files, so always probe the nearest existing directory ancestor.
+    #[cfg(test)]
+    fn probe(&self, path: &Path) -> Result<VolumeSpace, StorageErrorKind> {
+        self.probe_tracked(path, |_| 0, |_, _, _| {})
+    }
+
+    /// Like `probe`, but brackets a fresh platform query with the caller's
+    /// consumption accounting so a stale probe cannot drop concurrent writes.
+    pub(crate) fn probe_tracked<B, F>(
+        &self,
+        path: &Path,
+        begin: B,
+        finish: F,
+    ) -> Result<VolumeSpace, StorageErrorKind>
+    where
+        B: Fn(&str) -> u64,
+        F: Fn(&str, u64, &VolumeSpace),
+    {
         let directory =
             nearest_existing_directory(path).ok_or(StorageErrorKind::PathUnavailable)?;
         let key = volume_identity(directory)?;
-        self.inner
-            .get_or_try_compute(&key, Instant::now(), || query_volume(directory))
+        self.inner.get_or_try_compute(&key, Instant::now(), || {
+            let started = begin(&key);
+            let space = query_volume(directory)?;
+            finish(&key, started, &space);
+            Ok(space)
+        })
     }
 
-    /// Probes the volume containing `path`, whether it is a file or a path
-    /// that does not exist yet.
-    pub fn probe_nearest(&self, path: &Path) -> Result<VolumeSpace, StorageErrorKind> {
-        self.probe(path)
+    /// Drops a cached probe after the filesystem reported a write failure so
+    /// the next check observes the current free space.
+    pub fn invalidate(&self, path: &Path) {
+        let Some(directory) = nearest_existing_directory(path) else {
+            return;
+        };
+        if let Ok(key) = volume_identity(directory) {
+            self.inner.invalidate_key(&key);
+        }
+    }
+
+    /// Fresh platform query with the same consumption bracketing as
+    /// `probe_tracked`.
+    pub(crate) fn probe_fresh_tracked<B, F>(
+        &self,
+        path: &Path,
+        begin: B,
+        finish: F,
+    ) -> Result<VolumeSpace, StorageErrorKind>
+    where
+        B: Fn(&str) -> u64,
+        F: Fn(&str, u64, &VolumeSpace),
+    {
+        let directory =
+            nearest_existing_directory(path).ok_or(StorageErrorKind::PathUnavailable)?;
+        let key = volume_identity(directory)?;
+        let started = begin(&key);
+        let space = query_volume(directory)?;
+        finish(&key, started, &space);
+        self.inner.insert(key, Instant::now(), space.clone());
+        Ok(space)
     }
 }
 
@@ -556,17 +647,578 @@ pub struct StorageOverview {
     pub total_bytes: u64,
 }
 
+/// How urgently a writer needs volume space. Disposable work (prefetch and
+/// rebuildable caches) stops at the warning threshold; user data and plugin
+/// persistent data may use the warning band but never the danger reserve.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteClass {
+    Cache,
+    UserData,
+}
+
+impl WriteClass {
+    fn disposable(self) -> bool {
+        matches!(self, Self::Cache)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReserveError {
+    /// Disposable work was skipped because the volume is below its warning
+    /// threshold or the requested bytes do not fit.
+    Skipped {
+        required: u64,
+        available: Option<u64>,
+        volume_id: Option<String>,
+    },
+    /// User data or persistent plugin data cannot be written safely.
+    InsufficientSpace {
+        required: u64,
+        available: Option<u64>,
+        volume_id: Option<String>,
+    },
+    PermissionDenied,
+    QuotaExceeded,
+    PathUnavailable,
+}
+
+impl ReserveError {
+    pub fn kind(&self) -> StorageErrorKind {
+        match self {
+            Self::Skipped { .. } | Self::InsufficientSpace { .. } => StorageErrorKind::DiskFull,
+            Self::PermissionDenied => StorageErrorKind::PermissionDenied,
+            Self::QuotaExceeded => StorageErrorKind::QuotaExceeded,
+            Self::PathUnavailable => StorageErrorKind::PathUnavailable,
+        }
+    }
+}
+
+/// A cache that can give back rebuildable bytes for one volume. Implementors
+/// must only remove content that is rebuildable and has no active reader or
+/// lease; they must never touch user files or persistent plugin data.
+pub trait StorageReclaimer: Send + Sync {
+    fn storage_path(&self) -> Option<PathBuf>;
+    fn reclaim(&self, needed: u64) -> u64;
+}
+
+#[derive(Clone, Copy)]
+struct VolumeSnapshot {
+    total_bytes: u64,
+    available_bytes: u64,
+}
+
+struct SpaceCheck {
+    allowed: bool,
+    available: u64,
+    reserved: u64,
+    consumed: u64,
+    raw_available: u64,
+    total: u64,
+}
+
+struct VolumeLedger {
+    next_id: u64,
+    entries: HashMap<u64, u64>,
+    consumed_total: u64,
+    consumed_since_probe: u64,
+    snapshot: Option<VolumeSnapshot>,
+}
+
+impl Default for VolumeLedger {
+    fn default() -> Self {
+        Self {
+            next_id: 1,
+            entries: HashMap::new(),
+            consumed_total: 0,
+            consumed_since_probe: 0,
+            snapshot: None,
+        }
+    }
+}
+
+struct BudgetState {
+    volumes: HashMap<String, VolumeLedger>,
+}
+
+struct BudgetInner {
+    state: Mutex<BudgetState>,
+    reclaimers: Mutex<Vec<std::sync::Weak<dyn StorageReclaimer>>>,
+}
+
+impl Default for BudgetInner {
+    fn default() -> Self {
+        Self {
+            state: Mutex::new(BudgetState {
+                volumes: HashMap::new(),
+            }),
+            reclaimers: Mutex::new(Vec::new()),
+        }
+    }
+}
+
+impl BudgetInner {
+    fn lock(&self) -> std::sync::MutexGuard<'_, BudgetState> {
+        self.state.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn begin_probe(&self, volume_id: &str) -> u64 {
+        self.lock()
+            .volumes
+            .get(volume_id)
+            .map_or(0, |ledger| ledger.consumed_total)
+    }
+
+    fn consumed_totals(&self) -> HashMap<String, u64> {
+        self.lock()
+            .volumes
+            .iter()
+            .map(|(id, ledger)| (id.clone(), ledger.consumed_total))
+            .collect()
+    }
+
+    fn finish_probe(&self, volume_id: &str, started_total: u64, space: &VolumeSpace) {
+        let mut state = self.lock();
+        let ledger = state.volumes.entry(volume_id.to_owned()).or_default();
+        // Bytes consumed after this probe started may not be reflected in the
+        // probed free space, so keep them deducted even when a stale probe
+        // completes after newer consumption.
+        ledger.consumed_since_probe = ledger.consumed_total.saturating_sub(started_total);
+        ledger.snapshot = Some(VolumeSnapshot {
+            total_bytes: space.total_bytes,
+            available_bytes: space.available_bytes,
+        });
+    }
+}
+
+/// RAII reservation for bytes that are about to be written on one volume.
+/// Dropping it (including on cancellation, account change, rollback or error)
+/// releases every unconsumed byte. `consume` transfers bytes from the pending
+/// reservation into the volume's consumed ledger so a cached probe keeps
+/// deducting what was already written.
+pub struct VolumeReservation {
+    inner: Arc<BudgetInner>,
+    volume_id: String,
+    id: u64,
+    bytes: u64,
+}
+
+impl VolumeReservation {
+    pub fn consume(&mut self, written: u64) {
+        let written = written.min(self.bytes);
+        if written == 0 {
+            return;
+        }
+        self.bytes -= written;
+        let mut state = self.inner.lock();
+        if let Some(ledger) = state.volumes.get_mut(&self.volume_id) {
+            if let Some(entry) = ledger.entries.get_mut(&self.id) {
+                *entry = entry.saturating_sub(written);
+            }
+            ledger.consumed_total = ledger.consumed_total.saturating_add(written);
+            ledger.consumed_since_probe = ledger.consumed_since_probe.saturating_add(written);
+        }
+    }
+}
+
+impl Drop for VolumeReservation {
+    fn drop(&mut self) {
+        let mut state = self.inner.lock();
+        let remove_volume = if let Some(ledger) = state.volumes.get_mut(&self.volume_id) {
+            ledger.entries.remove(&self.id);
+            ledger.entries.is_empty() && ledger.consumed_total == 0
+        } else {
+            false
+        };
+        if remove_volume {
+            state.volumes.remove(&self.volume_id);
+        }
+    }
+}
+
+pub(crate) type ProbeFn = dyn Fn(&Path) -> Result<VolumeSpace, StorageErrorKind> + Send + Sync;
+
 #[derive(Clone)]
 pub struct StorageState {
     pub cache: VolumeSpaceCache,
     pub thresholds: StorageThresholds,
+    inner: Arc<BudgetInner>,
+    probe_override: Option<Arc<ProbeFn>>,
+}
+
+impl std::fmt::Debug for StorageState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StorageState")
+            .field("thresholds", &self.thresholds)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Default for StorageState {
     fn default() -> Self {
+        Self::new(
+            VolumeSpaceCache::new(VOLUME_CACHE_TTL),
+            StorageThresholds::default(),
+        )
+    }
+}
+
+impl StorageState {
+    pub fn new(cache: VolumeSpaceCache, thresholds: StorageThresholds) -> Self {
         Self {
-            cache: VolumeSpaceCache::new(VOLUME_CACHE_TTL),
-            thresholds: StorageThresholds::default(),
+            cache,
+            thresholds,
+            inner: Arc::new(BudgetInner::default()),
+            probe_override: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_probe(
+        cache: VolumeSpaceCache,
+        thresholds: StorageThresholds,
+        probe: Arc<ProbeFn>,
+    ) -> Self {
+        Self {
+            cache,
+            thresholds,
+            inner: Arc::new(BudgetInner::default()),
+            probe_override: Some(probe),
+        }
+    }
+
+    fn probe_override_tracked(
+        &self,
+        probe: &ProbeFn,
+        path: &Path,
+    ) -> Result<VolumeSpace, StorageErrorKind> {
+        let started = self.inner.consumed_totals();
+        let space = probe(path)?;
+        let start = started.get(&space.volume_id).copied().unwrap_or(0);
+        self.inner.finish_probe(&space.volume_id, start, &space);
+        Ok(space)
+    }
+
+    fn probe_path(&self, path: &Path) -> Result<VolumeSpace, StorageErrorKind> {
+        if let Some(probe) = &self.probe_override {
+            self.probe_override_tracked(probe.as_ref(), path)
+        } else {
+            self.cache.probe_tracked(
+                path,
+                |volume| self.inner.begin_probe(volume),
+                |volume, started, space| self.inner.finish_probe(volume, started, space),
+            )
+        }
+    }
+
+    fn probe_fresh_path(&self, path: &Path) -> Result<VolumeSpace, StorageErrorKind> {
+        if let Some(probe) = &self.probe_override {
+            self.probe_override_tracked(probe.as_ref(), path)
+        } else {
+            self.cache.probe_fresh_tracked(
+                path,
+                |volume| self.inner.begin_probe(volume),
+                |volume, started, space| self.inner.finish_probe(volume, started, space),
+            )
+        }
+    }
+
+    fn fallback_volume_id(path: &Path) -> String {
+        nearest_existing_directory(path)
+            .and_then(|directory| volume_identity(directory).ok())
+            .unwrap_or_else(|| format!("path:{}", path.display()))
+    }
+
+    #[cfg(test)]
+    fn reserved_bytes(&self, volume_id: &str) -> u64 {
+        self.inner
+            .lock()
+            .volumes
+            .get(volume_id)
+            .map_or(0, |ledger| ledger.entries.values().copied().sum())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn reserved_bytes_on(&self, path: &Path) -> u64 {
+        let volume_id = self
+            .probe_path(path)
+            .map(|space| space.volume_id)
+            .unwrap_or_else(|_| Self::fallback_volume_id(path));
+        self.reserved_bytes(&volume_id)
+    }
+
+    pub fn register_reclaimer(&self, reclaimer: Arc<dyn StorageReclaimer>) {
+        let mut reclaimers = self
+            .inner
+            .reclaimers
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        reclaimers.retain(|entry| entry.strong_count() > 0);
+        reclaimers.push(Arc::downgrade(&reclaimer));
+    }
+
+    /// Invalidate the cached probe for the volume containing `path`.
+    pub fn invalidate(&self, path: &Path) {
+        self.cache.invalidate(path);
+    }
+
+    /// Classify an I/O error and invalidate a stale probe when the filesystem
+    /// reports that the volume is full, so a later retry re-probes it.
+    pub fn record_io_error(&self, path: &Path, error: &io::Error) -> StorageErrorKind {
+        let kind = classify_io_error(error);
+        self.record_storage_error(path, kind);
+        kind
+    }
+
+    pub fn record_storage_error(&self, path: &Path, kind: StorageErrorKind) {
+        if kind == StorageErrorKind::DiskFull {
+            self.invalidate(path);
+        }
+    }
+
+    fn snapshot_allows(
+        thresholds: &StorageThresholds,
+        snapshot: VolumeSnapshot,
+        reserved: u64,
+        consumed: u64,
+        bytes: u64,
+        class: WriteClass,
+    ) -> bool {
+        // A zero total is an unknown capacity, not a zero-byte disk.
+        if snapshot.total_bytes == 0 {
+            return true;
+        }
+        let remaining = snapshot
+            .available_bytes
+            .saturating_sub(consumed)
+            .saturating_sub(reserved)
+            .saturating_sub(bytes);
+        let level = thresholds.level(snapshot.total_bytes, remaining);
+        if class.disposable() {
+            level == StorageLevel::Ok
+        } else {
+            level != StorageLevel::Danger
+        }
+    }
+
+    fn check_space(
+        &self,
+        volume_id: &str,
+        fallback: &VolumeSpace,
+        bytes: u64,
+        class: WriteClass,
+    ) -> SpaceCheck {
+        let state = self.inner.lock();
+        let ledger = state.volumes.get(volume_id);
+        let reserved = ledger.map_or(0, |ledger| ledger.entries.values().copied().sum());
+        let consumed = ledger.map_or(0, |ledger| ledger.consumed_since_probe);
+        let snapshot = ledger
+            .and_then(|ledger| ledger.snapshot)
+            .unwrap_or(VolumeSnapshot {
+                total_bytes: fallback.total_bytes,
+                available_bytes: fallback.available_bytes,
+            });
+        let available = snapshot
+            .available_bytes
+            .saturating_sub(consumed)
+            .saturating_sub(reserved);
+        SpaceCheck {
+            allowed: Self::snapshot_allows(
+                &self.thresholds,
+                snapshot,
+                reserved,
+                consumed,
+                bytes,
+                class,
+            ),
+            available,
+            reserved,
+            consumed,
+            raw_available: snapshot.available_bytes,
+            total: snapshot.total_bytes,
+        }
+    }
+
+    fn margin_for(&self, total_bytes: u64, class: WriteClass) -> u64 {
+        if class.disposable() {
+            self.thresholds.warning_bytes(total_bytes)
+        } else {
+            self.thresholds.danger_bytes(total_bytes)
+        }
+    }
+
+    fn reclaim_volume(&self, volume_id: &str, needed: u64) -> u64 {
+        if needed == 0 {
+            return 0;
+        }
+        let reclaimers: Vec<Arc<dyn StorageReclaimer>> = {
+            let mut registered = self
+                .inner
+                .reclaimers
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            let mut active = Vec::new();
+            registered.retain(|entry| {
+                if let Some(reclaimer) = entry.upgrade() {
+                    active.push(reclaimer);
+                    true
+                } else {
+                    false
+                }
+            });
+            active
+        };
+        let mut freed = 0u64;
+        for reclaimer in reclaimers {
+            if freed >= needed {
+                break;
+            }
+            let Some(path) = reclaimer.storage_path() else {
+                continue;
+            };
+            // Only ask a reclaimer that belongs to the same target volume.
+            let Some(space) = self.probe_path(&path).ok() else {
+                continue;
+            };
+            if space.volume_id != volume_id {
+                continue;
+            }
+            freed = freed.saturating_add(reclaimer.reclaim(needed - freed));
+        }
+        freed
+    }
+
+    /// Whether an ordinary prefetch may fetch and cache data now. Prefetch is
+    /// stopped at the warning threshold; manual playback still runs online.
+    pub fn prefetch_allowed(&self, path: &Path) -> bool {
+        match self.probe_path(path) {
+            Ok(space) => {
+                self.check_space(&space.volume_id, &space, 0, WriteClass::Cache)
+                    .allowed
+            }
+            // Unknown capacity is not treated as a zero-byte disk. Known
+            // failures still stop optional prefetch conservatively.
+            Err(StorageErrorKind::Other) => true,
+            Err(_) => false,
+        }
+    }
+
+    pub fn reserve(
+        &self,
+        path: &Path,
+        bytes: u64,
+        class: WriteClass,
+    ) -> Result<VolumeReservation, ReserveError> {
+        let space = self.probe_path(path);
+        let (volume_id, had_space) = match &space {
+            Ok(space) => (space.volume_id.clone(), true),
+            Err(StorageErrorKind::PermissionDenied) => {
+                return Err(ReserveError::PermissionDenied);
+            }
+            Err(StorageErrorKind::QuotaExceeded) => return Err(ReserveError::QuotaExceeded),
+            Err(StorageErrorKind::PathUnavailable) => return Err(ReserveError::PathUnavailable),
+            Err(StorageErrorKind::DiskFull) => {
+                return Err(self.denied(Self::fallback_volume_id(path), bytes, None, class));
+            }
+            Err(StorageErrorKind::Other) => (Self::fallback_volume_id(path), false),
+        };
+        if had_space {
+            let probed = space.as_ref().expect("checked ok");
+            let check = self.check_space(&volume_id, probed, bytes, class);
+            if !check.allowed {
+                // Rebuildable cache requests stop at the warning line and do
+                // not evict other caches for a prefetch.
+                if class.disposable() {
+                    return Err(self.denied(volume_id, bytes, Some(check.available), class));
+                }
+                let margin = self.margin_for(check.total, class);
+                let required_available = bytes
+                    .saturating_add(check.reserved)
+                    .saturating_add(check.consumed)
+                    .saturating_add(margin)
+                    .saturating_add(1);
+                let deficit = required_available.saturating_sub(check.raw_available);
+                self.reclaim_volume(&volume_id, deficit);
+                self.invalidate(path);
+                match self.probe_fresh_path(path) {
+                    Ok(fresh) if fresh.volume_id == volume_id => {
+                        let fresh_check = self.check_space(&volume_id, &fresh, bytes, class);
+                        if !fresh_check.allowed {
+                            return Err(self.denied(
+                                volume_id,
+                                bytes,
+                                Some(fresh_check.available),
+                                class,
+                            ));
+                        }
+                    }
+                    Ok(_) => {
+                        // The path moved to another volume after reclaim;
+                        // re-evaluate conservatively on the new volume.
+                        return Err(self.denied(volume_id, bytes, Some(check.available), class));
+                    }
+                    Err(_) => {
+                        // We knew this volume was below the safe threshold and
+                        // could not verify the result of reclaiming it.
+                        return Err(self.denied(volume_id, bytes, None, class));
+                    }
+                }
+            }
+        }
+        // Re-check and insert under the same lock so concurrent reservations
+        // and consumption cannot oversell the volume between probe and insert.
+        let mut state = self.inner.lock();
+        if had_space {
+            let probed = space.as_ref().expect("checked ok");
+            let ledger = state.volumes.get(&volume_id);
+            let reserved = ledger.map_or(0, |ledger| ledger.entries.values().copied().sum());
+            let consumed = ledger.map_or(0, |ledger| ledger.consumed_since_probe);
+            let snapshot = ledger
+                .and_then(|ledger| ledger.snapshot)
+                .unwrap_or(VolumeSnapshot {
+                    total_bytes: probed.total_bytes,
+                    available_bytes: probed.available_bytes,
+                });
+            if !Self::snapshot_allows(&self.thresholds, snapshot, reserved, consumed, bytes, class)
+            {
+                let available = snapshot
+                    .available_bytes
+                    .saturating_sub(consumed)
+                    .saturating_sub(reserved);
+                drop(state);
+                return Err(self.denied(volume_id, bytes, Some(available), class));
+            }
+        }
+        let ledger = state.volumes.entry(volume_id.clone()).or_default();
+        let id = ledger.next_id;
+        ledger.next_id = ledger.next_id.saturating_add(1);
+        ledger.entries.insert(id, bytes);
+        Ok(VolumeReservation {
+            inner: self.inner.clone(),
+            volume_id,
+            id,
+            bytes,
+        })
+    }
+
+    fn denied(
+        &self,
+        volume_id: String,
+        required: u64,
+        available: Option<u64>,
+        class: WriteClass,
+    ) -> ReserveError {
+        if class.disposable() {
+            ReserveError::Skipped {
+                required,
+                available,
+                volume_id: Some(volume_id),
+            }
+        } else {
+            ReserveError::InsufficientSpace {
+                required,
+                available,
+                volume_id: Some(volume_id),
+            }
         }
     }
 }
@@ -587,7 +1239,7 @@ fn consumer_paths(paths: &[PathBuf]) -> Vec<&Path> {
 
 impl StorageState {
     pub fn overview(&self, specs: Vec<ConsumerSpec>) -> StorageOverview {
-        self.overview_with(specs, |path| self.cache.probe_nearest(path))
+        self.overview_with(specs, |path| self.probe_path(path))
     }
 
     fn overview_with<P>(&self, specs: Vec<ConsumerSpec>, mut probe: P) -> StorageOverview
@@ -790,10 +1442,7 @@ mod tests {
         assert!(space.available_bytes <= space.total_bytes);
         assert!(!space.volume_id.is_empty());
         let nested = directory.0.join("missing").join("child");
-        assert_eq!(
-            cache.probe_nearest(&nested).unwrap().volume_id,
-            space.volume_id
-        );
+        assert_eq!(cache.probe(&nested).unwrap().volume_id, space.volume_id);
         let file = directory.0.join("download.bin");
         fs::write(&file, [0u8; 1]).unwrap();
         assert_eq!(cache.probe(&file).unwrap().volume_id, space.volume_id);
@@ -1024,6 +1673,435 @@ mod tests {
             assert!(!record.retention.is_empty());
             assert!(!record.release_condition.is_empty());
         }
+    }
+
+    fn small_thresholds() -> StorageThresholds {
+        StorageThresholds {
+            warning_min_bytes: 1_000,
+            warning_percent: 0,
+            warning_max_bytes: 1_000,
+            danger_min_bytes: 200,
+            danger_percent: 0,
+            danger_max_bytes: 200,
+        }
+    }
+
+    fn state_with_space(space: VolumeSpace) -> StorageState {
+        StorageState::with_probe(
+            VolumeSpaceCache::new(VOLUME_SPACE_TTL_FOR_TEST),
+            small_thresholds(),
+            Arc::new(move |_: &Path| Ok(space.clone())),
+        )
+    }
+
+    const VOLUME_SPACE_TTL_FOR_TEST: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn reservations_gate_disposable_and_user_data_at_distinct_thresholds() {
+        let total = 10_000;
+        let cache_edge = state_with_space(VolumeSpace {
+            total_bytes: total,
+            available_bytes: 1_100,
+            volume_id: "vol-a".into(),
+        });
+        assert!(matches!(
+            cache_edge.reserve(Path::new("/vol-a/cache"), 100, WriteClass::Cache),
+            Err(ReserveError::Skipped { .. })
+        ));
+        let cache_allowed = state_with_space(VolumeSpace {
+            total_bytes: total,
+            available_bytes: 1_101,
+            volume_id: "vol-a".into(),
+        });
+        assert!(
+            cache_allowed
+                .reserve(Path::new("/vol-a/cache"), 100, WriteClass::Cache)
+                .is_ok()
+        );
+
+        let data_edge = state_with_space(VolumeSpace {
+            total_bytes: total,
+            available_bytes: 300,
+            volume_id: "vol-a".into(),
+        });
+        assert!(matches!(
+            data_edge.reserve(Path::new("/vol-a/download"), 100, WriteClass::UserData),
+            Err(ReserveError::InsufficientSpace { .. })
+        ));
+        let data_allowed = state_with_space(VolumeSpace {
+            total_bytes: total,
+            available_bytes: 301,
+            volume_id: "vol-a".into(),
+        });
+        assert!(
+            data_allowed
+                .reserve(Path::new("/vol-a/download"), 100, WriteClass::UserData)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn unknown_capacity_is_not_a_zero_byte_disk() {
+        let state = state_with_space(VolumeSpace {
+            total_bytes: 0,
+            available_bytes: 0,
+            volume_id: "unknown".into(),
+        });
+        assert!(state.prefetch_allowed(Path::new("/unknown/cache")));
+        assert!(
+            state
+                .reserve(Path::new("/unknown/cache"), 512, WriteClass::Cache)
+                .is_ok()
+        );
+        assert!(
+            state
+                .reserve(Path::new("/unknown/download"), 512, WriteClass::UserData)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn concurrent_reservations_share_one_volume_and_release_on_drop() {
+        let state = state_with_space(VolumeSpace {
+            total_bytes: 10_000,
+            available_bytes: 500,
+            volume_id: "vol-a".into(),
+        });
+        let path = Path::new("/vol-a/download.part");
+        let mut first = state
+            .reserve(path, 250, WriteClass::UserData)
+            .expect("first reservation fits");
+        assert_eq!(state.reserved_bytes_on(path), 250);
+        assert!(matches!(
+            state.reserve(path, 250, WriteClass::UserData),
+            Err(ReserveError::InsufficientSpace { .. })
+        ));
+        first.consume(100);
+        assert_eq!(state.reserved_bytes_on(path), 150);
+        drop(first);
+        assert_eq!(state.reserved_bytes_on(path), 0);
+        assert!(state.reserve(path, 250, WriteClass::UserData).is_ok());
+    }
+
+    #[test]
+    fn different_volumes_do_not_share_reservations() {
+        let state = StorageState::with_probe(
+            VolumeSpaceCache::new(VOLUME_SPACE_TTL_FOR_TEST),
+            small_thresholds(),
+            Arc::new(|path: &Path| {
+                let volume_id = if path.to_string_lossy().contains("vol-b") {
+                    "vol-b"
+                } else {
+                    "vol-a"
+                };
+                Ok(VolumeSpace {
+                    total_bytes: 10_000,
+                    available_bytes: 500,
+                    volume_id: volume_id.into(),
+                })
+            }),
+        );
+        let a = state
+            .reserve(Path::new("/vol-a/download"), 250, WriteClass::UserData)
+            .unwrap();
+        let b = state
+            .reserve(Path::new("/vol-b/download"), 250, WriteClass::UserData)
+            .unwrap();
+        assert_eq!(state.reserved_bytes_on(Path::new("/vol-a/x")), 250);
+        assert_eq!(state.reserved_bytes_on(Path::new("/vol-b/x")), 250);
+        assert!(matches!(
+            state.reserve(Path::new("/vol-a/other"), 250, WriteClass::UserData),
+            Err(ReserveError::InsufficientSpace { .. })
+        ));
+        drop((a, b));
+        assert_eq!(state.reserved_bytes_on(Path::new("/vol-a/x")), 0);
+    }
+
+    #[test]
+    fn probe_errors_are_classified_and_other_errors_allow_unknown_capacity() {
+        for (kind, expected) in [
+            (
+                StorageErrorKind::PermissionDenied,
+                ReserveError::PermissionDenied,
+            ),
+            (StorageErrorKind::QuotaExceeded, ReserveError::QuotaExceeded),
+            (
+                StorageErrorKind::PathUnavailable,
+                ReserveError::PathUnavailable,
+            ),
+        ] {
+            let state = StorageState::with_probe(
+                VolumeSpaceCache::new(VOLUME_SPACE_TTL_FOR_TEST),
+                small_thresholds(),
+                Arc::new(move |_: &Path| Err(kind)),
+            );
+            assert_eq!(
+                state
+                    .reserve(Path::new("/any/path"), 10, WriteClass::UserData)
+                    .err(),
+                Some(expected)
+            );
+            assert!(!state.prefetch_allowed(Path::new("/any/path")));
+        }
+        let other = StorageState::with_probe(
+            VolumeSpaceCache::new(VOLUME_SPACE_TTL_FOR_TEST),
+            small_thresholds(),
+            Arc::new(|_: &Path| Err(StorageErrorKind::Other)),
+        );
+        assert!(
+            other
+                .reserve(Path::new("/unknown/path"), 10, WriteClass::UserData)
+                .is_ok()
+        );
+        assert!(other.prefetch_allowed(Path::new("/unknown/path")));
+    }
+
+    struct FakeReclaimer {
+        path: PathBuf,
+        calls: Arc<Mutex<Vec<u64>>>,
+        available: Arc<std::sync::atomic::AtomicU64>,
+        freed: u64,
+    }
+
+    impl StorageReclaimer for FakeReclaimer {
+        fn storage_path(&self) -> Option<PathBuf> {
+            Some(self.path.clone())
+        }
+
+        fn reclaim(&self, needed: u64) -> u64 {
+            self.calls
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .push(needed);
+            self.available
+                .fetch_add(self.freed, std::sync::atomic::Ordering::Relaxed);
+            self.freed
+        }
+    }
+
+    #[test]
+    fn insufficient_space_reclaims_only_reclaimers_on_the_same_volume_then_reprobes() {
+        let available = Arc::new(std::sync::atomic::AtomicU64::new(300));
+        let probe_available = available.clone();
+        let state = StorageState::with_probe(
+            VolumeSpaceCache::new(VOLUME_SPACE_TTL_FOR_TEST),
+            small_thresholds(),
+            Arc::new(move |path: &Path| {
+                Ok(VolumeSpace {
+                    total_bytes: 10_000,
+                    available_bytes: probe_available.load(std::sync::atomic::Ordering::Relaxed),
+                    volume_id: if path.to_string_lossy().contains("vol-b") {
+                        "vol-b".into()
+                    } else {
+                        "vol-a".into()
+                    },
+                })
+            }),
+        );
+        let same_calls = Arc::new(Mutex::new(Vec::new()));
+        let same_reclaimer = Arc::new(FakeReclaimer {
+            path: PathBuf::from("/vol-a/cache"),
+            calls: same_calls.clone(),
+            available: available.clone(),
+            freed: 1_000,
+        });
+        state.register_reclaimer(same_reclaimer.clone());
+        let other_calls = Arc::new(Mutex::new(Vec::new()));
+        let other_reclaimer = Arc::new(FakeReclaimer {
+            path: PathBuf::from("/vol-b/cache"),
+            calls: other_calls.clone(),
+            available: available.clone(),
+            freed: 5_000,
+        });
+        state.register_reclaimer(other_reclaimer.clone());
+        let reservation = state
+            .reserve(Path::new("/vol-a/download"), 500, WriteClass::UserData)
+            .expect("reclaiming same-volume cache makes room");
+        assert_eq!(reservation.bytes, 500);
+        assert_eq!(*same_calls.lock().unwrap(), vec![401]);
+        assert!(other_calls.lock().unwrap().is_empty());
+        assert_eq!(state.reserved_bytes_on(Path::new("/vol-a/download")), 500);
+    }
+
+    #[test]
+    fn io_error_recording_invalidates_the_volume_probe_for_disk_full() {
+        let directory = TempDir::new();
+        let cache = VolumeSpaceCache::new(Duration::from_secs(5));
+        let state = StorageState::new(cache.clone(), StorageThresholds::default());
+        cache.probe(&directory.0).unwrap();
+        assert!(!cache.inner.entries.lock().unwrap().is_empty());
+        let kind = state.record_io_error(
+            &directory.0,
+            &io::Error::new(io::ErrorKind::StorageFull, "full"),
+        );
+        assert_eq!(kind, StorageErrorKind::DiskFull);
+        assert!(cache.inner.entries.lock().unwrap().is_empty());
+        let denied = state.record_io_error(
+            &directory.0,
+            &io::Error::new(io::ErrorKind::PermissionDenied, "denied"),
+        );
+        assert_eq!(denied, StorageErrorKind::PermissionDenied);
+    }
+
+    #[test]
+    fn concurrent_reservations_cannot_oversell_the_volume() {
+        let state = state_with_space(VolumeSpace {
+            total_bytes: 10_000,
+            available_bytes: 500,
+            volume_id: "vol-a".into(),
+        });
+        let barrier = Arc::new(std::sync::Barrier::new(8));
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let state = state.clone();
+            let barrier = barrier.clone();
+            handles.push(std::thread::spawn(move || {
+                barrier.wait();
+                state
+                    .reserve(Path::new("/vol-a/chunk.part"), 250, WriteClass::UserData)
+                    .ok()
+            }));
+        }
+        let reservations: Vec<_> = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect();
+        assert_eq!(
+            reservations.iter().filter(|entry| entry.is_some()).count(),
+            1
+        );
+        assert_eq!(state.reserved_bytes_on(Path::new("/vol-a/x")), 250);
+        drop(reservations);
+        assert_eq!(state.reserved_bytes_on(Path::new("/vol-a/x")), 0);
+    }
+
+    #[test]
+    fn cache_requests_skip_at_warning_without_reclaiming_other_caches() {
+        let available = Arc::new(std::sync::atomic::AtomicU64::new(1_000));
+        let probe_available = available.clone();
+        let state = StorageState::with_probe(
+            VolumeSpaceCache::new(VOLUME_SPACE_TTL_FOR_TEST),
+            small_thresholds(),
+            Arc::new(move |_: &Path| {
+                Ok(VolumeSpace {
+                    total_bytes: 10_000,
+                    available_bytes: probe_available.load(std::sync::atomic::Ordering::Relaxed),
+                    volume_id: "vol-a".into(),
+                })
+            }),
+        );
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        state.register_reclaimer(Arc::new(FakeReclaimer {
+            path: PathBuf::from("/vol-a/cache"),
+            calls: calls.clone(),
+            available: available.clone(),
+            freed: 5_000,
+        }));
+        assert!(matches!(
+            state.reserve(Path::new("/vol-a/cache"), 100, WriteClass::Cache),
+            Err(ReserveError::Skipped { .. })
+        ));
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(state.reserved_bytes_on(Path::new("/vol-a/cache")), 0);
+    }
+
+    #[test]
+    fn consumed_bytes_keep_reducing_cached_available_until_fresh_probe() {
+        let directory = TempDir::new();
+        let cache = VolumeSpaceCache::new(VOLUME_SPACE_TTL_FOR_TEST);
+        let space = cache.probe(&directory.0).unwrap();
+        assert!(space.total_bytes > 0);
+        let available = space.available_bytes;
+        let window = (available / 100).max(1);
+        let first = (window * 9 / 10).max(1);
+        let second = (window / 5).max(1);
+        let thresholds = StorageThresholds {
+            warning_min_bytes: available.saturating_sub(window),
+            warning_percent: 0,
+            warning_max_bytes: u64::MAX,
+            danger_min_bytes: 0,
+            danger_percent: 0,
+            danger_max_bytes: 0,
+        };
+        let state = StorageState::new(cache.clone(), thresholds);
+        let path = directory.0.join("chunks");
+        let mut first_reservation = state
+            .reserve(&path, first, WriteClass::Cache)
+            .expect("first write fits above the warning reserve");
+        first_reservation.consume(first);
+        drop(first_reservation);
+        // The cached probe is still fresh, yet the consumed bytes must keep
+        // reducing the effective available space after the reservation drops.
+        assert!(matches!(
+            state.reserve(&path, second, WriteClass::Cache),
+            Err(ReserveError::Skipped { .. })
+        ));
+        // Disk-full invalidates the cached probe; the fresh probe re-baselines
+        // the consumed total and recovery succeeds without waiting for the TTL.
+        state.record_io_error(&path, &io::Error::new(io::ErrorKind::StorageFull, "full"));
+        let recovered = state
+            .reserve(&path, second, WriteClass::Cache)
+            .expect("fresh probe after invalidation restores the budget");
+        drop(recovered);
+        assert_eq!(state.reserved_bytes_on(&path), 0);
+    }
+
+    #[test]
+    fn stale_probe_completion_keeps_consumption_after_probe_start() {
+        let state = state_with_space(VolumeSpace {
+            total_bytes: 10_000,
+            available_bytes: 5_000,
+            volume_id: "vol-a".into(),
+        });
+        let path = Path::new("/vol-a/download");
+        let started = state.inner.begin_probe("vol-a");
+        let mut reservation = state.reserve(path, 1_000, WriteClass::UserData).unwrap();
+        reservation.consume(400);
+        drop(reservation);
+        let stale = VolumeSpace {
+            total_bytes: 10_000,
+            available_bytes: 5_000,
+            volume_id: "vol-a".into(),
+        };
+        state.inner.finish_probe("vol-a", started, &stale);
+        let consumed = state
+            .inner
+            .lock()
+            .volumes
+            .get("vol-a")
+            .unwrap()
+            .consumed_since_probe;
+        assert_eq!(consumed, 400);
+    }
+
+    #[test]
+    fn consumption_is_isolated_between_volumes() {
+        let state = StorageState::with_probe(
+            VolumeSpaceCache::new(VOLUME_SPACE_TTL_FOR_TEST),
+            small_thresholds(),
+            Arc::new(|path: &Path| {
+                let volume_id = if path.to_string_lossy().contains("vol-b") {
+                    "vol-b"
+                } else {
+                    "vol-a"
+                };
+                Ok(VolumeSpace {
+                    total_bytes: 10_000,
+                    available_bytes: 5_000,
+                    volume_id: volume_id.into(),
+                })
+            }),
+        );
+        let mut reservation = state
+            .reserve(Path::new("/vol-a/download"), 1_000, WriteClass::UserData)
+            .unwrap();
+        reservation.consume(400);
+        drop(reservation);
+        let b = state
+            .reserve(Path::new("/vol-b/download"), 1_000, WriteClass::UserData)
+            .unwrap();
+        assert_eq!(state.reserved_bytes_on(Path::new("/vol-b/download")), 1_000);
+        drop(b);
     }
 
     #[cfg(windows)]

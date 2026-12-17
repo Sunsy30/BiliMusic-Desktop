@@ -150,6 +150,9 @@ pub struct BlobStorage {
     /// process that opened them: they pin chunk hashes for `sweep` and carry
     /// no on-disk row, so a restart drops them without cleanup.
     leases: ops::LeaseRegistry,
+    /// Shared per-volume disk budget. Production wires the application state
+    /// here; unit tests get an isolated instance by default.
+    governance: crate::infrastructure::storage_governance::StorageState,
 }
 
 impl BlobStorage {
@@ -161,7 +164,16 @@ impl BlobStorage {
             root,
             state: Arc::new(state),
             leases: ops::LeaseRegistry::default(),
+            governance: crate::infrastructure::storage_governance::StorageState::default(),
         }
+    }
+
+    pub fn with_storage_state(
+        mut self,
+        governance: crate::infrastructure::storage_governance::StorageState,
+    ) -> Self {
+        self.governance = governance;
+        self
     }
 
     /// Creates the directory layout and the metadata database, then drops
