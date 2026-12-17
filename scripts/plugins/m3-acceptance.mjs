@@ -20,6 +20,8 @@ const PUBLISHED_BMPLUGIN = smoke ? undefined : resolve(input)
 const binPath = resolve(process.env.BILIMUSIC_WORKER || resolve(WORKTREE, 'src-tauri/target/debug/bilimusic-desktop' + (process.platform === 'win32' ? '.exe' : '')))
 if (!smoke && !existsSync(binPath)) throw new Error('Desktop worker not found: ' + binPath)
 const EXPECTED_PUBLISHED_SHA256 = '5823f7b2994804bc02909d10cb1bf93671177be981ca20ddc65590371f5d95ff'
+// Must match protocol::API_VERSION in src-tauri/src/plugin_runtime/protocol.rs.
+const WORKER_PROTOCOL_VERSION = 2
 
 process.chdir(WORKTREE)
 const {entryHandlers, EntryPlayer, PluginSession, createContentRegistry} = await buildPlayerFixture()
@@ -1088,7 +1090,7 @@ async function runRealDesktopWorkerBridgeAcceptance(warm) {
   registry.reconcile([{manifest, grants, digest: 'e'.repeat(64)}])
   try {
     stopHost = await installTestHost(undefined, {invoke, listeners, handlers: entryHandlers(registry)})
-    writeFrame({type: 'start', protocol: 1, activation: {reason: 'command'}, source: workerSource})
+    writeFrame({type: 'start', protocol: WORKER_PROTOCOL_VERSION, activation: {reason: 'command'}, source: workerSource})
     let ready
     while (true) {
       const frame = await readFrame()
@@ -1099,7 +1101,7 @@ async function runRealDesktopWorkerBridgeAcceptance(warm) {
         break
       }
     }
-    assert.deepEqual(ready, {type: 'ready', protocol: 1, outcome: {Ok: null}})
+    assert.deepEqual(ready, {type: 'ready', protocol: WORKER_PROTOCOL_VERSION, outcome: {Ok: null}})
 
     if (warm) await registry.forPlugin(manifest.id).open({directory: 'rank'}).ensure()
     const t0 = performance.now()
