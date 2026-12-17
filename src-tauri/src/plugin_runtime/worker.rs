@@ -193,11 +193,7 @@ impl HostInput {
         let _ = thread::Builder::new()
             .name("bilimusic-plugin-input".into())
             .spawn(move || {
-                loop {
-                    let frame = match protocol::read::<_, HostFrame>(&mut input) {
-                        Ok(Some(frame)) => frame,
-                        _ => break,
-                    };
+                while let Ok(Some(frame)) = protocol::read::<_, HostFrame>(&mut input) {
                     match &frame {
                         HostFrame::Invoke { id, .. } => {
                             if let Ok(mut tracked) = reader.lock()
@@ -421,16 +417,28 @@ struct Bridge<'js> {
     deactivate: Option<Function<'js>>,
 }
 
-fn finish<'js>(
-    ctx: &Ctx<'js>,
+struct FinishSession<'a, 'js, W> {
+    ctx: &'a Ctx<'js>,
+    bridge: &'a Bridge<'js>,
+    outbox: &'a RefCell<Outbox>,
+    budget: &'a Budget,
+    input: &'a HostInput,
+    output: &'a mut W,
+}
+
+fn finish<'js, W: Write>(
+    session: FinishSession<'_, 'js, W>,
     result: Promise<'js>,
-    bridge: &Bridge<'js>,
-    outbox: &RefCell<Outbox>,
-    budget: &Budget,
     current_id: Option<u64>,
-    input: &HostInput,
-    output: &mut impl Write,
 ) -> Result<Value, PluginFailure> {
+    let FinishSession {
+        ctx,
+        bridge,
+        outbox,
+        budget,
+        input,
+        output,
+    } = session;
     let mut job_failure: Option<PluginFailure> = None;
     loop {
         loop {
@@ -452,7 +460,7 @@ fn finish<'js>(
         }
         outbox
             .borrow_mut()
-            .flush(output)
+            .flush(&mut *output)
             .map_err(|_| PluginFailure::protocol())?;
         let pending = bridge
             .count
@@ -573,14 +581,16 @@ fn session<'js>(
     };
 
     let ready = finish(
-        &ctx,
+        FinishSession {
+            ctx: &ctx,
+            bridge: &bridge,
+            outbox: &outbox,
+            budget,
+            input: &input,
+            output: &mut output,
+        },
         startup,
-        &bridge,
-        &outbox,
-        budget,
         None,
-        &input,
-        &mut output,
     );
     let started = ready.is_ok();
     protocol::write(
@@ -595,8 +605,7 @@ fn session<'js>(
     }
 
     let mut last_id = 0;
-    loop {
-        let Some(frame) = input.recv()? else { break };
+    while let Some(frame) = input.recv()? {
         let (id, method, args) = match frame {
             HostFrame::Invoke { id, method, args } if id > last_id => (id, method, args),
             // Stale capability completions and duplicate/unknown cancellations
@@ -631,14 +640,16 @@ fn session<'js>(
             };
             let outcome = match result {
                 Ok(promise) => finish(
-                    &ctx,
+                    FinishSession {
+                        ctx: &ctx,
+                        bridge: &bridge,
+                        outbox: &outbox,
+                        budget,
+                        input: &input,
+                        output: &mut output,
+                    },
                     promise,
-                    &bridge,
-                    &outbox,
-                    budget,
                     Some(id),
-                    &input,
-                    &mut output,
                 ),
                 Err(_) => Err(budget.failure(&ctx)),
             };

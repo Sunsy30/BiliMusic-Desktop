@@ -188,7 +188,6 @@ impl CallBudget {
     }
 
     /// Pauses the call's deadline while the host waits for a real user action.
-    #[must_use]
     pub(crate) fn pause_interactive(self: &Arc<Self>) -> InteractivePause {
         let now = tokio::time::Instant::now();
         let mut state = self.lock();
