@@ -1,14 +1,15 @@
 import {PluginError} from '../../../packages/plugin-sdk/contract.mjs'
 import {orderDigest, type ContentBindings, type ContentDirectory, type FixedOrder, type Snapshot} from './content'
 import type {ContentEntry, ResolveCandidate} from '../../../packages/plugin-sdk/sdk.mjs'
-import type {Occurrence} from '../../domain/playbackQueue'
-import {newQueue} from '../../domain/playbackQueue'
+import type {Occurrence, PluginSourceBinding} from '../../domain/playbackQueue'
+import {newQueue, samePluginBinding} from '../../domain/playbackQueue'
 import {requireRandomUuid} from '../../shared/randomUuid'
 import type {QueueSourceAdapter} from '../player/entryPlayer'
 import type {Track} from '../../domain/track'
 type Owner = {
   plugin: string
   digest: string
+  binding?: PluginSourceBinding
   signal: AbortSignal
   bindings: ContentBindings
 }
@@ -27,6 +28,15 @@ function checkConsumer(signal: AbortSignal) {
 function checkOwner(owner: Owner, signal: AbortSignal) {
   checkConsumer(signal)
   if (owner.signal.aborted) stale('内容来源已失效')
+}
+function ownerBinding(owner: Owner): PluginSourceBinding {
+  const fallback: PluginSourceBinding = {plugin: owner.plugin, digest: owner.digest}
+  if (owner.binding) {
+    if (!samePluginBinding(owner.binding, fallback) || !owner.plugin || owner.plugin === 'builtin' || !owner.digest) stale('内容来源已失效')
+    return owner.binding
+  }
+  if (!owner.plugin || owner.plugin === 'builtin' || !owner.digest) stale('内容来源已失效')
+  return Object.freeze(fallback)
 }
 
 function latestPage(directory: ContentDirectory, snapshot: Snapshot): Snapshot {
@@ -63,6 +73,7 @@ export async function prepareSource(owner: Owner, directory: ContentDirectory, s
     latestPage(directory, current)
     loaded.set(selected, item)
   }
+  const binding = ownerBinding(owner)
   const choices = new Map(order.ids.map(key => [key, owner.bindings.get(current, key)]))
   const occurrence = (sourceEntryId: string): Occurrence => ({
     sourceEntryId,
@@ -75,8 +86,9 @@ export async function prepareSource(owner: Owner, directory: ContentDirectory, s
   })
   const adapter: QueueSourceAdapter = {
     signal: owner.signal,
-    origin: {plugin: owner.plugin, digest: owner.digest, query: directory.query, listRevision: current.revision, orderDigest: order.digest, continuous: current.continuous},
-    resolutionOwner: 'plugin',
+    origin: {kind: 'plugin', query: directory.query, listRevision: current.revision, orderDigest: order.digest, continuous: current.continuous},
+    binding,
+    matches: origin => origin.kind === 'plugin' && origin.query.directory === directory.query.directory,
     async details(ids, cancel) {
       checkOwner(owner, cancel)
       const missing = ids.filter(key => !loaded.has(key))

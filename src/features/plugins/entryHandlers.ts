@@ -7,7 +7,7 @@ import {orderDigest, type ContentDirectory, type DirectoryQuery, type FixedOrder
 import {usePlayerStore, entryPlayer, playbackIntent} from '../player/playerStore'
 import {playbackIndex} from '../player/queueJournal'
 import {rowLabel, visibleRows, type QueueSourceAdapter} from '../player/entryPlayer'
-import {newQueue, queueToken, type EntryQueue, type Occurrence, type QueueOrigin} from '../../domain/playbackQueue'
+import {newQueue, normalizePluginBinding, normalizeQueueSource, queueToken, samePluginBinding, type EntryQueue, type Occurrence, type PluginSourceBinding, type QueueOrigin} from '../../domain/playbackQueue'
 import {requireRandomUuid} from '../../shared/randomUuid'
 import {PluginError} from '../../../packages/plugin-sdk/contract.mjs'
 import type {ContentEntry, ResolveCandidate} from '../../../packages/plugin-sdk/sdk.mjs'
@@ -18,8 +18,7 @@ type SessionResolver = (plugin: string) => PluginSession | undefined
 type RecoveryRecord = {
   sourceId: string
   queueId: string
-  plugin: string
-  digest: string
+  binding: PluginSourceBinding
   accountSession: string
   query: DirectoryQuery
   listRevision: string
@@ -32,6 +31,25 @@ type RecoveryRecord = {
   loaded: Map<string, ContentEntry>
   admittedIds: string[]
   adapter?: QueueSourceAdapter
+}
+function recordOrigin(record: RecoveryRecord): QueueOrigin {
+  return {
+    kind: 'plugin',
+    query: record.query,
+    listRevision: record.listRevision,
+    orderDigest: record.orderDigest,
+    continuous: record.continuous
+  }
+}
+function adapterBinding(adapter: QueueSourceAdapter): PluginSourceBinding {
+  const explicit = normalizePluginBinding(adapter.binding)
+  if (explicit) return explicit
+  const normalized = normalizeQueueSource(adapter.origin)
+  if (normalized.origin.kind === 'plugin' && normalized.binding) return normalized.binding
+  failure('stale_context', '内容来源已失效')
+}
+function sourceMatches(origin: QueueOrigin, directory: string) {
+  return origin.kind === 'plugin' && origin.query.directory === directory
 }
 function position(session: PluginSession, q: EntryQueue) {
   const token = queueToken(q)
@@ -182,14 +200,7 @@ async function prepareWithSource(source: ContentSource, session: PluginSession |
 function pendingHydrationAdapter(record: RecoveryRecord, source: ContentSource, sessionFor?: SessionResolver, admission?: {ready: Promise<boolean>; signal: AbortSignal}) {
   // One task per authorized adapter. A regrant never joins the revoked generation.
   let inflight: Promise<QueueSourceAdapter> | undefined
-  const origin: QueueOrigin = {
-    plugin: record.plugin,
-    digest: record.digest,
-    query: record.query,
-    listRevision: record.listRevision,
-    orderDigest: record.orderDigest,
-    continuous: record.continuous
-  }
+  const origin: QueueOrigin = recordOrigin(record)
   async function ensureHydrated(cancel: AbortSignal, explicitSelection = false): Promise<QueueSourceAdapter> {
     // A cancelled RPC must not poison the row for a later user selection.
     // Wait outside the shared task so a new click cannot join a rejected wait.
@@ -221,7 +232,8 @@ function pendingHydrationAdapter(record: RecoveryRecord, source: ContentSource, 
   return {
     signal: source.signal,
     origin,
-    resolutionOwner: 'plugin',
+    binding: record.binding,
+    matches: candidate => sourceMatches(candidate, record.query.directory),
     hydrate: async (cancel, explicitSelection = false) => {
       await ensureHydrated(cancel, explicitSelection)
     },
@@ -261,7 +273,7 @@ function freshAdapter(record: RecoveryRecord, source: ContentSource, sessionFor?
   }
   const session = () => {
     if (!record.session.signal.aborted) return record.session
-    const live = sessionFor?.(record.plugin)
+    const live = sessionFor?.(record.binding.plugin)
     if (!live || live.signal.aborted) throw new PluginError('cancelled', '插件已停止')
     record.session = live
     return live
@@ -340,15 +352,9 @@ function freshAdapter(record: RecoveryRecord, source: ContentSource, sessionFor?
   }
   const adapter: QueueSourceAdapter = {
     signal: source.signal,
-    origin: {
-      plugin: record.plugin,
-      digest: record.digest,
-      query: record.query,
-      listRevision: record.listRevision,
-      orderDigest: record.orderDigest,
-      continuous: record.continuous
-    },
-    resolutionOwner: 'plugin',
+    origin: recordOrigin(record),
+    binding: record.binding,
+    matches: candidate => sourceMatches(candidate, record.query.directory),
     read: ref => session().read('track', ref),
     async details(ids, cancel) {
       check(cancel)
@@ -508,8 +514,7 @@ export function entryHandlers(registry: Registry, sessionFor?: SessionResolver):
     return {
       sourceId,
       queueId: options.queueId,
-      plugin: origin.plugin,
-      digest: origin.digest,
+      binding: adapterBinding(result.adapter),
       accountSession: result.accountSession,
       query,
       listRevision: origin.listRevision,
@@ -593,7 +598,7 @@ export function entryHandlers(registry: Registry, sessionFor?: SessionResolver):
         recovery.delete(sourceId)
         continue
       }
-      if (record.plugin !== source.plugin || record.digest !== source.digest) continue
+      if (!samePluginBinding(record.binding, source.binding)) continue
       try {
         entryPlayer.reattach(sourceId, record.hydrated ? freshAdapter(record, source, sessionFor) : pendingHydrationAdapter(record, source, sessionFor))
       } catch {
@@ -669,8 +674,7 @@ export function entryHandlers(registry: Registry, sessionFor?: SessionResolver):
     })
     const selectedRow = rows.find(row => row.sourceEntryId === id)!
     const origin: QueueOrigin = {
-      plugin: owner.plugin,
-      digest: owner.digest,
+      kind: 'plugin',
       query: directory.query,
       listRevision: shown?.revision ?? '',
       orderDigest: '',
@@ -680,8 +684,7 @@ export function entryHandlers(registry: Registry, sessionFor?: SessionResolver):
     const record: RecoveryRecord = {
       sourceId,
       queueId: seededQueue.queueId,
-      plugin: owner.plugin,
-      digest: owner.digest,
+      binding: owner.binding,
       accountSession: owner.accountSession,
       query: directory.query,
       listRevision: origin.listRevision,
@@ -737,8 +740,14 @@ export function entryHandlers(registry: Registry, sessionFor?: SessionResolver):
     const directory = owner.directories.get(snapshot.query)
     if (!q || !directory || snapshot !== directory.current) return
     const candidates = q.entries.filter(row => {
-      const source = row.sourceId && q.sources[row.sourceId]
-      return source && row.sourceEntryId === id && source.plugin === owner.plugin && source.digest === owner.digest && source.listRevision === snapshot.revision && source.query.directory === directory.query.directory
+      const raw = row.sourceId && q.sources[row.sourceId]
+      if (!raw || row.sourceEntryId !== id) return false
+      const normalized = normalizeQueueSource(raw)
+      const source = normalized.origin
+      if (!sourceMatches(source, directory.query.directory) || source.listRevision !== snapshot.revision) return false
+      const persisted = usePlayerStore.getState().queueSourceBindings
+      const binding = (row.sourceId && recovery.get(row.sourceId)?.binding) ?? (row.sourceId && entryPlayer.sourceBinding(row.sourceId)) ?? (row.sourceId && persisted?.[row.sourceId]) ?? normalized.binding
+      return !!binding && samePluginBinding(binding, owner.binding)
     })
     const row = candidates.find(r => r.queueEntryId === q.current) ?? candidates[0]
     if (row) entryPlayer.rebind(q.queueId, row.queueEntryId, track)

@@ -1,5 +1,5 @@
 import type {ContentEntry} from '../../../packages/plugin-sdk/sdk.mjs'
-import type {EntryQueue, Occurrence, QueueOrigin} from '../../domain/playbackQueue'
+import {normalizeQueueSource, normalizeQueueSources, type EntryQueue, type Occurrence, type QueueOrigin} from '../../domain/playbackQueue'
 import type {Track} from '../../domain/track'
 import type {QueueSourceAdapter} from './entryPlayer'
 import {buildListPlayback, type BuiltListPlayback, type ListPlaybackInput} from './listPlayback'
@@ -26,27 +26,39 @@ export function needsOccurrenceResolution(row: Occurrence): boolean {
 }
 
 export function defaultBuiltInOrigin(sourceId: string): QueueOrigin {
-  return {plugin: 'builtin', digest: 'builtin', query: {directory: sourceId}, listRevision: 'v1', orderDigest: sourceId}
+  return {kind: 'builtin', query: {directory: sourceId}, listRevision: 'v1', orderDigest: sourceId}
+}
+
+function snapshotOrigins(snapshot: CatalogSnapshotInput): Record<string, QueueOrigin> | undefined {
+  if (snapshot.origins) return normalizeQueueSources(snapshot.origins)
+  if (snapshot.sourceId === undefined) return undefined
+  let fallback = snapshot.origin
+  if (!fallback) fallback = snapshot.adapter?.origin
+  if (!fallback) fallback = defaultBuiltInOrigin(snapshot.sourceId)
+  return {[snapshot.sourceId]: normalizeQueueSource(fallback).origin}
 }
 
 export function admitCatalogSnapshot(snapshot: CatalogSnapshotInput, visible?: ListPlaybackInput['allowed']): BuiltListPlayback | null {
   const entries = snapshot.sourceId === undefined ? snapshot.entries : snapshot.entries.map(entry => (entry.sourceId === undefined ? {...entry, sourceId: snapshot.sourceId} : entry))
-  const origins = snapshot.origins ?? (snapshot.sourceId ? {[snapshot.sourceId]: snapshot.origin ?? snapshot.adapter?.origin ?? defaultBuiltInOrigin(snapshot.sourceId)} : undefined)
-  return buildListPlayback({...snapshot, entries, origins}, visible)
+  return buildListPlayback({...snapshot, entries, origins: snapshotOrigins(snapshot)}, visible)
 }
 
 export function isBuiltInResolution(q: EntryQueue, row: Occurrence, source?: QueueSourceAdapter): boolean {
-  return source?.resolutionOwner === 'builtin' || (row.sourceId !== undefined && q.sources[row.sourceId]?.plugin === 'builtin')
+  if (source?.origin) return normalizeQueueSource(source.origin).origin.kind === 'builtin'
+  if (row.sourceId === undefined) return false
+  return Object.hasOwn(q.sources, row.sourceId) && normalizeQueueSource(q.sources[row.sourceId]).origin.kind === 'builtin'
 }
 
 export function createBuiltInCatalogAdapter(options: BuiltInCatalogAdapterOptions = {}): QueueSourceAdapter {
   const signal = options.signal ?? new AbortController().signal
-  const origin = options.origin ?? defaultBuiltInOrigin('builtin')
+  const normalized = options.origin ? normalizeQueueSource(options.origin).origin : defaultBuiltInOrigin('builtin')
+  const rawOrigin = normalized.kind === 'builtin' ? normalized : {...normalized, kind: 'builtin' as const}
+  const origin: QueueOrigin = {...rawOrigin, query: rawOrigin.query, listRevision: rawOrigin.listRevision, orderDigest: rawOrigin.orderDigest}
   const readTrack = options.readTrack
   const adapter: QueueSourceAdapter = {
     signal,
     origin,
-    resolutionOwner: 'builtin',
+    matches: candidate => normalizeQueueSource(candidate).origin.kind === 'builtin',
     details: (ids, cancel) => (options.details ? options.details(ids, cancel) : Promise.resolve([])),
     resolve: (item, cancel) => {
       if (item.playback?.kind === 'track' && readTrack) return Promise.resolve(readTrack(item.playback.track))

@@ -1,5 +1,5 @@
 import {requireRandomUuid} from '../../shared/randomUuid'
-import {configureQueueIdGenerator, readyTracks, type EntryQueue} from '../../domain/playbackQueue'
+import {configureQueueIdGenerator, readyTracks, type EntryQueue, type PluginSourceBinding} from '../../domain/playbackQueue'
 import {EntryPlayer, type QueueSourceAdapter} from './entryPlayer'
 import type {CreatorVideoOrder} from '../../domain/bilibili'
 import {nextRequestedId, type PlayNextEntry} from '../../domain/playNext'
@@ -86,6 +86,7 @@ export type PlayerState = {
   editOccurrences: EntryPlayer['change']
   queueBase?: Track[]
   queueOrigins?: Record<string, VisibilityOrigin[]>
+  queueSourceBindings?: Record<string, PluginSourceBinding>
   shuffleState?: ShuffleState
   playNextEntries?: PlayNextEntry[]
   queueSource?: QueueSource
@@ -582,6 +583,7 @@ export function resetPlayerForAccount() {
     queue: [],
     queueBase: [],
     queueOrigins: {},
+    queueSourceBindings: undefined,
     queueSource: undefined,
     queueFeedback: undefined,
     queueOpen: false,
@@ -612,7 +614,7 @@ export function playbackClock() {
 
 type PlayerSnapshotDraft = Pick<
   PlayerState,
-  'queueId' | 'occurrences' | 'queueBase' | 'queueOrigins' | 'shuffleState' | 'current' | 'queue' | 'queueSource' | 'queueReversed' | 'progressSeconds' | 'durationSeconds' | 'volume' | 'muted' | 'lastAudibleVolume' | 'rate' | 'shuffled' | 'repeatMode' | 'resumeThresholdSeconds'
+  'queueId' | 'occurrences' | 'queueBase' | 'queueOrigins' | 'queueSourceBindings' | 'shuffleState' | 'current' | 'queue' | 'queueSource' | 'queueReversed' | 'progressSeconds' | 'durationSeconds' | 'volume' | 'muted' | 'lastAudibleVolume' | 'rate' | 'shuffled' | 'repeatMode' | 'resumeThresholdSeconds'
 > & {offlineQueue?: boolean}
 
 const {storage: playerStorage, flush: flushPlayerSnapshot, journal: queueJournal, ready: queueReady} = createPlayerSnapshotStorage<PlayerSnapshotDraft>()
@@ -829,6 +831,7 @@ async function applyOccurrenceListPlayback(access: PlayerStoreAccess, built: Bui
     queueSource: input.source && {...input.source},
     queueBase: readyAll,
     queueOrigins,
+    queueSourceBindings: undefined,
     shuffleState: undefined
   })
   if (mode === 'replace-queue') return
@@ -857,6 +860,7 @@ async function applyStandardListPlayback(access: PlayerStoreAccess, built: Built
     queueSource: input.source && {...input.source},
     queueBase,
     queueOrigins,
+    queueSourceBindings: undefined,
     ...(keepPlaying && changed ? {queueFeedback: {serial: ++queueFeedbackSerial, title: input.source?.title}} : {})
   })
   if (mode === 'replace-queue' || !selected) return
@@ -891,7 +895,7 @@ export const usePlayerStore = create<PlayerState>()(
         const selection = !originPlayback && !refreshing ? ++selectionRevision : undefined
         if (!originPlayback && !refreshing && get().occurrences) {
           entryPlayer.reset()
-          set({occurrences: undefined, queueId: requireRandomUuid(), queue: [], queueBase: [], queueSource: undefined, queueOrigins: {}})
+          set({occurrences: undefined, queueId: requireRandomUuid(), queue: [], queueBase: [], queueSource: undefined, queueSourceBindings: undefined, queueOrigins: {}})
         }
         if (!isMobile && desktopSleep.check()) return
         const visibilityEpoch = accountEpoch(),
@@ -1282,7 +1286,7 @@ export const usePlayerStore = create<PlayerState>()(
         entryPlayer.reset()
         ++queueIntent
         switchCollectionContext()
-        set({queueId: requireRandomUuid(), occurrences: undefined, queue: [], queueBase: [], queueOrigins: {}, playNextEntries: undefined, queueReversed: false, queueSource: undefined})
+        set({queueId: requireRandomUuid(), occurrences: undefined, queue: [], queueBase: [], queueOrigins: {}, queueSourceBindings: undefined, playNextEntries: undefined, queueReversed: false, queueSource: undefined})
       },
       reverseQueue: () => {
         if (get().occurrences) {
@@ -1592,11 +1596,12 @@ export const usePlayerStore = create<PlayerState>()(
           ...(retiredCurrent ? {progressSeconds: 0, durationSeconds: 0} : {})
         }
       },
-      partialize: ({queueId, occurrences, queueBase, queueOrigins, shuffleState, current, queue, queueSource, queueReversed, progressSeconds, durationSeconds, volume, muted, lastAudibleVolume, rate, shuffled, repeatMode, resumeThresholdSeconds}) => ({
+      partialize: ({queueId, occurrences, queueBase, queueOrigins, queueSourceBindings, shuffleState, current, queue, queueSource, queueReversed, progressSeconds, durationSeconds, volume, muted, lastAudibleVolume, rate, shuffled, repeatMode, resumeThresholdSeconds}) => ({
         queueId,
         occurrences,
         queueBase,
         queueOrigins,
+        queueSourceBindings,
         shuffleState: isMobile ? undefined : shuffleState,
         current,
         queue,
@@ -1622,6 +1627,17 @@ if (queueJournal)
     void usePlayerStore.persist.rehydrate()
   })
 
+function commitBindings(queue: EntryQueue, reset: boolean, inherited: Record<string, PluginSourceBinding> | undefined, attached: Record<string, PluginSourceBinding>) {
+  const bindings: Record<string, PluginSourceBinding> = {}
+  if (!queue.entries.length) return bindings
+  for (const [id, origin] of Object.entries(queue.sources)) {
+    if (origin.kind !== 'plugin') continue
+    const binding = attached[id] ?? (reset ? undefined : inherited?.[id])
+    if (binding) bindings[id] = binding
+  }
+  return bindings
+}
+
 export const entryPlayer: EntryPlayer = new EntryPlayer({
   read: usePlayerStore.getState,
   ahead: () => !!queueJournal && usePlayerStore.getState().status === 'playing',
@@ -1639,11 +1655,13 @@ export const entryPlayer: EntryPlayer = new EntryPlayer({
     const base = q.entries.flatMap(r => (r.track ? [r.track] : []))
     const unchanged = (items: Track[], old?: Track[]) => old && old.length === items.length && !items.some((track, i) => old[i] !== track)
     const queueSource = options.queueSource ?? (options.title ? {kind: 'recommendation' as const, title: options.title} : undefined)
+    const bindings = commitBindings(q, Boolean(options.reset), previous.queueSourceBindings, entryPlayer.sourceBindings(q.sources))
     usePlayerStore.setState({
       occurrences: q.entries.length ? q : undefined,
       queueId: q.entries.length ? q.queueId : requireRandomUuid(),
       queue: unchanged(tracks, previous.queue) ? previous.queue : tracks,
       queueBase: unchanged(base, previous.queueBase) ? previous.queueBase : base,
+      queueSourceBindings: Object.keys(bindings).length ? bindings : undefined,
       ...(options.reset || !q.entries.length ? {queueOrigins: {}, queueReversed: false, queueSource, playNextEntries: undefined, shuffleState: undefined} : {}),
       ...(options.reversed ? {queueReversed: !previous.queueReversed} : {}),
       ...(options.shuffle ? {shuffleState: options.shuffle} : {})

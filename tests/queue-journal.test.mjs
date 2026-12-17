@@ -183,6 +183,7 @@ test('journal restores mixed legacy sources and writes canonical envelopes witho
     builtin: {version: 1, origin: builtinOrigin},
     plugin: {version: 1, origin: pluginOrigin, binding: {plugin: 'acme.music', digest: 'a'.repeat(64)}}
   })
+  assert.equal('queueSourceBindings' in db.document, false)
   assert.doesNotMatch(JSON.stringify(db.document.sources.builtin), /plugin|digest/)
 
   db.document = {
