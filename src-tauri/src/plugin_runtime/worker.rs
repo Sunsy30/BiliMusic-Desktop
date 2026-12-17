@@ -1,7 +1,9 @@
 mod standard;
 use super::{
     PluginFailure,
-    protocol::{self, API_VERSION, FRAME_LIMIT, HostFrame, SOURCE_LIMIT, WorkerFrame},
+    protocol::{
+        self, API_VERSION, CancelReason, FRAME_LIMIT, HostFrame, SOURCE_LIMIT, WorkerFrame,
+    },
 };
 use rquickjs::context::MultiWith;
 use rquickjs::{
@@ -13,12 +15,15 @@ use rquickjs::{
 use serde_json::Value;
 use std::{
     cell::RefCell,
+    collections::HashMap,
     io::{self, Read, Write},
     rc::Rc,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -117,19 +122,165 @@ impl Outbox {
     }
 }
 
+struct InvocationState {
+    cancelled: AtomicBool,
+    reason: Mutex<Option<CancelReason>>,
+}
+
+impl InvocationState {
+    fn new() -> Self {
+        Self {
+            cancelled: AtomicBool::new(false),
+            reason: Mutex::new(None),
+        }
+    }
+
+    fn cancel(&self, reason: CancelReason) {
+        {
+            let mut slot = self
+                .reason
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if slot.is_none() {
+                *slot = Some(reason);
+            }
+        }
+        // Set the flag only after the reason is visible so interrupt handlers
+        // and failure attribution always observe a matching reason.
+        self.cancelled.store(true, Ordering::Release);
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+
+    fn reason(&self) -> Option<CancelReason> {
+        if !self.is_cancelled() {
+            return None;
+        }
+        *self
+            .reason
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+    }
+}
+
+fn cancel_failure(reason: CancelReason) -> PluginFailure {
+    match reason {
+        CancelReason::Cancelled => PluginFailure::new("cancelled", "插件操作已取消"),
+        CancelReason::Timeout => PluginFailure::new("timeout", "插件执行已超时"),
+    }
+}
+
+const MAX_TRACKED_INVOCATIONS: usize = 128;
+
+/// Single owner of the worker's host input stream after the startup frame.
+///
+/// The reader thread records `Cancel` flags/reasons before forwarding frames,
+/// so cancellation is visible to interpreter interrupt checks even while the
+/// main thread is busy in synchronous JavaScript. The frame queue is
+/// unbounded, so a full queue can never drop a cancellation or completion.
+struct HostInput {
+    frames: mpsc::Receiver<Option<HostFrame>>,
+    invocations: Arc<Mutex<HashMap<u64, Arc<InvocationState>>>>,
+}
+
+impl HostInput {
+    fn spawn(mut input: impl Read + Send + 'static) -> Self {
+        let (sender, frames) = mpsc::channel();
+        let invocations = Arc::new(Mutex::new(HashMap::new()));
+        let reader = Arc::clone(&invocations);
+        let _ = thread::Builder::new()
+            .name("bilimusic-plugin-input".into())
+            .spawn(move || {
+                loop {
+                    let frame = match protocol::read::<_, HostFrame>(&mut input) {
+                        Ok(Some(frame)) => frame,
+                        _ => break,
+                    };
+                    match &frame {
+                        HostFrame::Invoke { id, .. } => {
+                            if let Ok(mut tracked) = reader.lock()
+                                && tracked.len() < MAX_TRACKED_INVOCATIONS
+                            {
+                                tracked
+                                    .entry(*id)
+                                    .or_insert_with(|| Arc::new(InvocationState::new()));
+                            }
+                        }
+                        HostFrame::Cancel { id, reason } => {
+                            let state = reader
+                                .lock()
+                                .ok()
+                                .and_then(|tracked| tracked.get(id).cloned());
+                            if let Some(state) = state {
+                                state.cancel(*reason);
+                            }
+                        }
+                        HostFrame::Start { .. } | HostFrame::Complete { .. } => {}
+                    }
+                    if sender.send(Some(frame)).is_err() {
+                        break;
+                    }
+                }
+                let _ = sender.send(None);
+            });
+        Self {
+            frames,
+            invocations,
+        }
+    }
+
+    fn recv(&self) -> io::Result<Option<HostFrame>> {
+        self.frames
+            .recv()
+            .map_err(|_| io::Error::new(io::ErrorKind::UnexpectedEof, "worker input closed"))
+    }
+
+    fn invocation(&self, id: u64) -> Arc<InvocationState> {
+        self.invocations
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .entry(id)
+            .or_insert_with(|| Arc::new(InvocationState::new()))
+            .clone()
+    }
+
+    fn finish(&self, id: u64) {
+        self.invocations
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .remove(&id);
+    }
+}
+
 struct Budget {
     deadline: Arc<Mutex<Option<Instant>>>,
     expired: Arc<AtomicBool>,
+    forced: Arc<AtomicBool>,
+    instance_cancelled: Arc<AtomicBool>,
+    current: Arc<Mutex<Option<Arc<InvocationState>>>>,
 }
 
 impl Budget {
     fn install(runtime: &Runtime, cancelled: Arc<AtomicBool>) -> Self {
         let deadline = Arc::new(Mutex::new(None::<Instant>));
         let expired = Arc::new(AtomicBool::new(false));
+        let forced = Arc::new(AtomicBool::new(false));
+        let current = Arc::new(Mutex::new(None::<Arc<InvocationState>>));
         let clock = deadline.clone();
         let flag = expired.clone();
+        let forced_flag = forced.clone();
+        let active = current.clone();
+        let instance = cancelled.clone();
         runtime.set_interrupt_handler(Some(Box::new(move || {
-            let interrupted = cancelled.load(Ordering::Acquire)
+            let call_cancelled = active
+                .lock()
+                .ok()
+                .and_then(|slot| slot.clone())
+                .is_some_and(|state| state.is_cancelled());
+            let interrupted = instance.load(Ordering::Acquire)
+                || call_cancelled
                 || clock
                     .lock()
                     .ok()
@@ -137,10 +288,36 @@ impl Budget {
                     .is_some_and(|limit| Instant::now() >= limit);
             if interrupted {
                 flag.store(true, Ordering::Relaxed);
+                forced_flag.store(true, Ordering::Relaxed);
             }
             interrupted
         })));
-        Self { deadline, expired }
+        Self {
+            deadline,
+            expired,
+            forced,
+            instance_cancelled: cancelled,
+            current,
+        }
+    }
+
+    fn begin(&self, state: Arc<InvocationState>) {
+        *self
+            .current
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(state);
+        self.expired.store(false, Ordering::Relaxed);
+        self.forced.store(false, Ordering::Relaxed);
+    }
+
+    fn end(&self) {
+        *self
+            .current
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = None;
+        self.clear();
+        self.expired.store(false, Ordering::Relaxed);
+        self.forced.store(false, Ordering::Relaxed);
     }
 
     fn set(&self) {
@@ -152,7 +329,29 @@ impl Budget {
         *self.deadline.lock().expect("worker clock") = None;
     }
 
+    fn cancelled_reason(&self) -> Option<CancelReason> {
+        if self.instance_cancelled.load(Ordering::Acquire) {
+            return Some(CancelReason::Cancelled);
+        }
+        self.current
+            .lock()
+            .ok()
+            .and_then(|slot| slot.clone())
+            .and_then(|state| state.reason())
+    }
+
+    fn cancel_failure(&self) -> Option<PluginFailure> {
+        self.cancelled_reason().map(cancel_failure)
+    }
+
+    fn forced(&self) -> bool {
+        self.forced.load(Ordering::Relaxed)
+    }
+
     fn interrupted(&self) -> bool {
+        if self.cancelled_reason().is_some() {
+            return true;
+        }
         if self.expired.load(Ordering::Relaxed) {
             return true;
         }
@@ -169,6 +368,9 @@ impl Budget {
     }
 
     fn failure(&self, ctx: &Ctx<'_>) -> PluginFailure {
+        if let Some(failure) = self.cancel_failure() {
+            return failure;
+        }
         if self.interrupted() {
             return PluginFailure::new("timeout", "插件 JavaScript 执行超时");
         }
@@ -211,6 +413,7 @@ fn failure_from_exception(exception: JsValue<'_>) -> PluginFailure {
 
 struct Bridge<'js> {
     complete: Function<'js>,
+    cancel_pending: Function<'js>,
     count: Function<'js>,
     invoke: Function<'js>,
     serialize: Function<'js>,
@@ -224,7 +427,8 @@ fn finish<'js>(
     bridge: &Bridge<'js>,
     outbox: &RefCell<Outbox>,
     budget: &Budget,
-    input: &mut impl Read,
+    current_id: Option<u64>,
+    input: &HostInput,
     output: &mut impl Write,
 ) -> Result<Value, PluginFailure> {
     let mut job_failure: Option<PluginFailure> = None;
@@ -272,20 +476,35 @@ fn finish<'js>(
         }
 
         budget.clear();
-        let frame = protocol::read(input).map_err(|_| PluginFailure::protocol())?;
+        let frame = input.recv().map_err(|_| PluginFailure::protocol())?;
         budget.set();
-        let Some(HostFrame::Complete { id, outcome }) = frame else {
-            return Err(PluginFailure::protocol());
-        };
-        let encoded = match &outcome {
-            Ok(value) => serde_json::to_string(value),
-            Err(failure) => serde_json::to_string(failure),
+        match frame {
+            Some(HostFrame::Complete { id, outcome }) => {
+                let encoded = match &outcome {
+                    Ok(value) => serde_json::to_string(value),
+                    Err(failure) => serde_json::to_string(failure),
+                }
+                .map_err(|_| PluginFailure::protocol())?;
+                bridge
+                    .complete
+                    .call::<_, ()>((id, outcome.is_ok(), encoded))
+                    .map_err(|_| budget.failure(ctx))?;
+            }
+            Some(HostFrame::Cancel { id, reason }) if Some(id) == current_id => {
+                // Reject the invocation's pending host capabilities so the
+                // plugin can unwind normally; the matching Return is written
+                // after the JS jobs settle.
+                let failure = cancel_failure(reason);
+                bridge
+                    .cancel_pending
+                    .call::<_, ()>((failure.code, failure.message))
+                    .map_err(|_| budget.failure(ctx))?;
+            }
+            // Stale or duplicate cancellations for other invocations are
+            // idempotent; keep waiting for the current capability replies.
+            Some(HostFrame::Cancel { .. }) => {}
+            _ => return Err(PluginFailure::protocol()),
         }
-        .map_err(|_| PluginFailure::protocol())?;
-        bridge
-            .complete
-            .call::<_, ()>((id, outcome.is_ok(), encoded))
-            .map_err(|_| budget.failure(ctx))?;
     }
 }
 
@@ -295,7 +514,7 @@ fn session<'js>(
     activation: Value,
     preparing: bool,
     budget: &Budget,
-    mut input: impl Read,
+    input: HostInput,
     mut output: impl Write,
 ) -> io::Result<()> {
     let (ctx, ui) = contexts;
@@ -317,6 +536,7 @@ fn session<'js>(
         let activate = entry.get::<_, Function>("activate")?;
         let bridge = Bridge {
             complete: boot.get("complete")?,
+            cancel_pending: boot.get("cancelPending")?,
             count: boot.get("count")?,
             invoke: boot.get("invoke")?,
             serialize: boot.get("serialize")?,
@@ -358,7 +578,8 @@ fn session<'js>(
         &bridge,
         &outbox,
         budget,
-        &mut input,
+        None,
+        &input,
         &mut output,
     );
     let started = ready.is_ok();
@@ -374,11 +595,13 @@ fn session<'js>(
     }
 
     let mut last_id = 0;
-    while let Some(frame) = protocol::read(&mut input)? {
+    loop {
+        let Some(frame) = input.recv()? else { break };
         let (id, method, args) = match frame {
             HostFrame::Invoke { id, method, args } if id > last_id => (id, method, args),
-            // A previously cancelled capability can finish while the worker is idle.
-            HostFrame::Complete { .. } => continue,
+            // Stale capability completions and duplicate/unknown cancellations
+            // are ignored while the worker is idle.
+            HostFrame::Complete { .. } | HostFrame::Cancel { .. } => continue,
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -387,52 +610,62 @@ fn session<'js>(
             }
         };
         last_id = id;
+        budget.begin(input.invocation(id));
         budget.set();
-        if method == "$standard" {
+        let (outcome, forced) = if method == "$standard" {
             let outcome = pages.invoke(&ui, args, budget);
-            protocol::write(&mut output, &WorkerFrame::Return { id, outcome })?;
-            if budget.interrupted() {
-                break;
-            }
-            continue;
-        }
-        let result = if method == "deactivate" {
-            bridge
-                .shutdown
-                .call::<_, Promise>((bridge.deactivate.clone(), args.to_string()))
+            let outcome = match budget.cancel_failure() {
+                Some(failure) => Err(failure),
+                None => outcome,
+            };
+            (outcome, budget.forced())
         } else {
-            bridge
-                .invoke
-                .call::<_, Promise>((&method, args.to_string()))
+            let result = if method == "deactivate" {
+                bridge
+                    .shutdown
+                    .call::<_, Promise>((bridge.deactivate.clone(), args.to_string()))
+            } else {
+                bridge
+                    .invoke
+                    .call::<_, Promise>((&method, args.to_string()))
+            };
+            let outcome = match result {
+                Ok(promise) => finish(
+                    &ctx,
+                    promise,
+                    &bridge,
+                    &outbox,
+                    budget,
+                    Some(id),
+                    &input,
+                    &mut output,
+                ),
+                Err(_) => Err(budget.failure(&ctx)),
+            };
+            let outcome = match budget.cancel_failure() {
+                Some(failure) => Err(failure),
+                None => outcome,
+            };
+            (outcome, budget.forced())
         };
-        let outcome = match result {
-            Ok(promise) => finish(
-                &ctx,
-                promise,
-                &bridge,
-                &outbox,
-                budget,
-                &mut input,
-                &mut output,
-            ),
-            Err(_) => Err(budget.failure(&ctx)),
-        };
-        let interrupted = budget.interrupted();
+        budget.end();
+        input.finish(id);
         protocol::write(&mut output, &WorkerFrame::Return { id, outcome })?;
-        if interrupted || method == "deactivate" {
+        if forced || method == "deactivate" {
             break;
         }
     }
+
     Ok(())
 }
 
 #[cfg(any(desktop, test))]
-pub(super) fn run(input: impl Read, output: impl Write) -> io::Result<()> {
+pub(super) fn run(input: impl Read + Send + 'static, output: impl Write) -> io::Result<()> {
     run_cancellable(input, output, Arc::new(AtomicBool::new(false)))
 }
 
 pub(super) fn run_cancellable(
-    mut input: impl Read,
+    mut input: impl Read + Send + 'static,
     output: impl Write,
     cancelled: Arc<AtomicBool>,
 ) -> io::Result<()> {
@@ -469,6 +702,7 @@ pub(super) fn run_cancellable(
     runtime.set_max_stack_size(STACK_LIMIT);
     runtime.set_loader(BuiltinModules, BuiltinModules);
     let budget = Budget::install(&runtime, cancelled);
+    let input = HostInput::spawn(input);
     let context = Context::full(&runtime).map_err(to_io)?;
     let ui = Context::full(&runtime).map_err(to_io)?;
     (&context, &ui).with(|contexts| {
@@ -513,7 +747,7 @@ mod tests {
             protocol::write(&mut requests, frame).unwrap();
         }
         let mut responses = Vec::new();
-        run(requests.as_slice(), &mut responses).unwrap();
+        run(io::Cursor::new(requests), &mut responses).unwrap();
         let mut responses = responses.as_slice();
         std::iter::from_fn(|| protocol::read(&mut responses).unwrap()).collect()
     }
@@ -842,6 +1076,345 @@ mod tests {
         );
         assert!(
             matches!(&frames[..], [WorkerFrame::Ready { outcome: Ok(value), .. }] if value == &json!("ok"))
+        );
+    }
+    struct ChannelInput {
+        rx: mpsc::Receiver<Vec<u8>>,
+        pending: Vec<u8>,
+        offset: usize,
+    }
+
+    impl Read for ChannelInput {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            while self.offset >= self.pending.len() {
+                match self.rx.recv() {
+                    Ok(bytes) => {
+                        self.pending = bytes;
+                        self.offset = 0;
+                    }
+                    Err(_) => return Ok(0),
+                }
+            }
+            let count = out.len().min(self.pending.len() - self.offset);
+            out[..count].copy_from_slice(&self.pending[self.offset..self.offset + count]);
+            self.offset += count;
+            Ok(count)
+        }
+    }
+
+    struct ChannelOutput {
+        tx: mpsc::Sender<WorkerFrame>,
+        buffer: Vec<u8>,
+    }
+
+    impl Write for ChannelOutput {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            self.buffer.extend_from_slice(data);
+            loop {
+                if self.buffer.len() < 4 {
+                    return Ok(data.len());
+                }
+                let length = u32::from_be_bytes(self.buffer[..4].try_into().unwrap()) as usize;
+                if self.buffer.len() < 4 + length {
+                    return Ok(data.len());
+                }
+                let frame = serde_json::from_slice(&self.buffer[4..4 + length])
+                    .map_err(io::Error::other)?;
+                self.buffer.drain(..4 + length);
+                let _ = self.tx.send(frame);
+            }
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn send_host_frame(tx: &mpsc::Sender<Vec<u8>>, frame: &HostFrame) {
+        let mut bytes = Vec::new();
+        protocol::write(&mut bytes, frame).unwrap();
+        tx.send(bytes).unwrap();
+    }
+
+    fn next_worker_frame(rx: &mpsc::Receiver<WorkerFrame>) -> WorkerFrame {
+        rx.recv_timeout(Duration::from_secs(3))
+            .expect("worker did not emit an expected frame")
+    }
+
+    #[test]
+    fn handshake_rejects_protocol_mismatch() {
+        let mut requests = Vec::new();
+        protocol::write(
+            &mut requests,
+            &HostFrame::Start {
+                protocol: API_VERSION - 1,
+                source: "export function activate() {}".into(),
+                activation: json!({"reason": "command"}),
+                preparing: false,
+            },
+        )
+        .unwrap();
+        let mut responses = Vec::new();
+        let error = run(io::Cursor::new(requests), &mut responses).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        assert!(responses.is_empty());
+    }
+
+    #[test]
+    fn reader_records_first_cancel_reason_before_delivery() {
+        let mut requests = Vec::new();
+        protocol::write(
+            &mut requests,
+            &HostFrame::Invoke {
+                id: 7,
+                method: "command".into(),
+                args: json!({}),
+            },
+        )
+        .unwrap();
+        protocol::write(
+            &mut requests,
+            &HostFrame::Cancel {
+                id: 7,
+                reason: CancelReason::Cancelled,
+            },
+        )
+        .unwrap();
+        protocol::write(
+            &mut requests,
+            &HostFrame::Cancel {
+                id: 7,
+                reason: CancelReason::Timeout,
+            },
+        )
+        .unwrap();
+        protocol::write(
+            &mut requests,
+            &HostFrame::Cancel {
+                id: 99,
+                reason: CancelReason::Timeout,
+            },
+        )
+        .unwrap();
+        let input = HostInput::spawn(io::Cursor::new(requests));
+        assert!(matches!(
+            input.recv().unwrap(),
+            Some(HostFrame::Invoke { id: 7, .. })
+        ));
+        let state = input.invocation(7);
+        // The reader thread marks the invocation before forwarding Cancel.
+        assert_eq!(
+            input.recv().unwrap().map(|frame| matches!(
+                frame,
+                HostFrame::Cancel {
+                    id: 7,
+                    reason: CancelReason::Cancelled
+                }
+            )),
+            Some(true)
+        );
+        assert!(state.is_cancelled());
+        assert_eq!(state.reason(), Some(CancelReason::Cancelled));
+        assert!(matches!(
+            input.recv().unwrap(),
+            Some(HostFrame::Cancel {
+                id: 7,
+                reason: CancelReason::Timeout
+            })
+        ));
+        assert!(matches!(
+            input.recv().unwrap(),
+            Some(HostFrame::Cancel {
+                id: 99,
+                reason: CancelReason::Timeout
+            })
+        ));
+        assert!(input.recv().unwrap().is_none());
+        input.finish(7);
+    }
+
+    const CANCELLABLE_SOURCE: &str = r#"
+        export function activate(sdk) {
+            sdk.commands.bind('wait', async () => {
+                try {
+                    await sdk.host.getInfo();
+                    return 'completed';
+                } catch (error) {
+                    return `caught:${error.code}`;
+                }
+            });
+            sdk.commands.bind('after', async () => 'still-alive');
+        }
+    "#;
+
+    fn start_interactive_session(
+        source: &'static str,
+    ) -> (
+        mpsc::Sender<Vec<u8>>,
+        mpsc::Receiver<WorkerFrame>,
+        thread::JoinHandle<io::Result<()>>,
+    ) {
+        let (input_tx, input_rx) = mpsc::channel();
+        let (output_tx, output_rx) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            run(
+                ChannelInput {
+                    rx: input_rx,
+                    pending: Vec::new(),
+                    offset: 0,
+                },
+                ChannelOutput {
+                    tx: output_tx,
+                    buffer: Vec::new(),
+                },
+            )
+        });
+        send_host_frame(
+            &input_tx,
+            &HostFrame::Start {
+                protocol: API_VERSION,
+                source: source.into(),
+                activation: json!({"reason": "command"}),
+                preparing: false,
+            },
+        );
+        assert!(matches!(
+            next_worker_frame(&output_rx),
+            WorkerFrame::Ready { protocol, outcome: Ok(_) } if protocol == API_VERSION
+        ));
+        (input_tx, output_rx, worker)
+    }
+
+    #[test]
+    fn async_cancel_rejects_pending_calls_and_keeps_instance_usable() {
+        for (reason, expected) in [
+            (CancelReason::Cancelled, "cancelled"),
+            (CancelReason::Timeout, "timeout"),
+        ] {
+            let (input_tx, output_rx, worker) = start_interactive_session(CANCELLABLE_SOURCE);
+            send_host_frame(
+                &input_tx,
+                &HostFrame::Invoke {
+                    id: 1,
+                    method: "command".into(),
+                    args: json!({"id":"wait","args":null,"context":{}}),
+                },
+            );
+            let host_call = next_worker_frame(&output_rx);
+            let call_id = match host_call {
+                WorkerFrame::Call { id, ref method, .. } if method == "host.getInfo" => id,
+                other => panic!("unexpected frame: {other:?}"),
+            };
+            send_host_frame(&input_tx, &HostFrame::Cancel { id: 1, reason });
+            assert!(matches!(
+                next_worker_frame(&output_rx),
+                WorkerFrame::Cancel { id } if id == call_id
+            ));
+            let late_reason = match reason {
+                CancelReason::Cancelled => CancelReason::Timeout,
+                CancelReason::Timeout => CancelReason::Cancelled,
+            };
+            // Duplicate cancellations for the same or unknown ids are idempotent.
+            send_host_frame(
+                &input_tx,
+                &HostFrame::Cancel {
+                    id: 1,
+                    reason: late_reason,
+                },
+            );
+            send_host_frame(
+                &input_tx,
+                &HostFrame::Cancel {
+                    id: 99,
+                    reason: late_reason,
+                },
+            );
+            assert!(matches!(
+                next_worker_frame(&output_rx),
+                WorkerFrame::Return { id: 1, outcome: Err(failure) } if failure.code == expected
+            ));
+            send_host_frame(
+                &input_tx,
+                &HostFrame::Invoke {
+                    id: 2,
+                    method: "command".into(),
+                    args: json!({"id":"after","args":null,"context":{}}),
+                },
+            );
+            assert!(matches!(
+                next_worker_frame(&output_rx),
+                WorkerFrame::Return { id: 2, outcome: Ok(value) } if value == json!("still-alive")
+            ));
+            drop(input_tx);
+            worker
+                .join()
+                .expect("worker thread panicked")
+                .expect("worker session failed");
+        }
+    }
+
+    #[test]
+    fn forced_sync_interrupt_exits_session_and_stops_instance() {
+        let mut requests = Vec::new();
+        protocol::write(
+            &mut requests,
+            &HostFrame::Start {
+                protocol: API_VERSION,
+                source: r#"
+                    export function activate(sdk) {
+                        sdk.commands.bind('spin', () => { while (true) {} });
+                        sdk.commands.bind('after', async () => 'should-not-run');
+                    }
+                "#
+                .into(),
+                activation: json!({"reason": "command"}),
+                preparing: false,
+            },
+        )
+        .unwrap();
+        protocol::write(
+            &mut requests,
+            &HostFrame::Invoke {
+                id: 1,
+                method: "command".into(),
+                args: json!({"id":"spin","args":null,"context":{}}),
+            },
+        )
+        .unwrap();
+        protocol::write(
+            &mut requests,
+            &HostFrame::Cancel {
+                id: 1,
+                reason: CancelReason::Cancelled,
+            },
+        )
+        .unwrap();
+        protocol::write(
+            &mut requests,
+            &HostFrame::Invoke {
+                id: 2,
+                method: "command".into(),
+                args: json!({"id":"after","args":null,"context":{}}),
+            },
+        )
+        .unwrap();
+        let mut responses = Vec::new();
+        run(io::Cursor::new(requests), &mut responses).unwrap();
+        let mut stream = responses.as_slice();
+        let frames: Vec<WorkerFrame> =
+            std::iter::from_fn(|| protocol::read(&mut stream).unwrap()).collect();
+        assert!(
+            frames.iter().any(|frame| matches!(
+                frame,
+                WorkerFrame::Return { id: 1, outcome: Err(failure) } if failure.code == "cancelled"
+            )),
+            "{frames:?}"
+        );
+        assert!(
+            !frames
+                .iter()
+                .any(|frame| matches!(frame, WorkerFrame::Return { id: 2, .. })),
+            "{frames:?}"
         );
     }
 }

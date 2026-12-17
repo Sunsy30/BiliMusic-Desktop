@@ -9,8 +9,8 @@ use crate::{
         },
     },
     plugin_runtime::{
-        HostCallback, PageStage, PluginCall, PluginFailure, PluginRuntime, RuntimeObserver,
-        RuntimePhase,
+        CallBudget, CallContext, CallOrigin, CallTerminal, CancelToken, HostCallback, PageStage,
+        PluginCall, PluginFailure, PluginRuntime, RuntimeObserver, RuntimePhase,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -41,6 +41,27 @@ const SDK_CALL_TIMEOUT: Duration = Duration::from_secs(90);
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(8);
 const DISPATCH_MAX_TIMEOUT: Duration = Duration::from_secs(60);
 const CLOCK_RECHECK_INTERVAL: Duration = Duration::from_secs(5);
+/// Host capabilities that actually wait for user interaction (dialogs, pickers,
+/// confirmations, OS prompts) while `userInitiated` is set. Only these pause
+/// the call budget; interactive waits remain bounded by
+/// `MAX_INTERACTIVE_WAIT` in the runtime budget.
+const INTERACTIVE_WAIT_METHODS: &[&str] = &[
+    "workspace.prompt",
+    "workspace.open",
+    "workspace.showActions",
+    "library.choosePlaylist",
+    "library.commit",
+    "chapters.commit",
+    "downloads.request",
+    "downloads.manage",
+    "files.pick",
+    "clipboard.read",
+    "clipboard.write",
+    "audio.sample",
+    "accounts.connect",
+    "accounts.disconnect",
+    "host.requestPermission",
+];
 
 type Reply = Result<Value, PluginFailure>;
 
@@ -68,6 +89,13 @@ fn arbitrate_budget(
         Some(ms) => Ok(Duration::from_millis(ms).min(max_budget)),
         None => Ok(max_budget),
     }
+}
+
+/// User-interaction waits may pause the shared budget only for a whitelisted
+/// host capability invoked with `userInitiated`. Every other method keeps
+/// counting against the call deadline.
+fn is_interactive_wait(method: &str, may_show_prompt: bool) -> bool {
+    may_show_prompt && INTERACTIVE_WAIT_METHODS.contains(&method)
 }
 
 fn validate_request_id(request_id: &str) -> Result<(), PluginFailure> {
@@ -108,9 +136,15 @@ fn apply_provider_registration(
     Ok(())
 }
 
+struct DispatchEntry {
+    plugin: Option<String>,
+    cancel: CancelToken,
+    terminal: Arc<CallTerminal>,
+}
+
 #[derive(Default)]
 struct DispatchState {
-    active: HashMap<String, watch::Sender<bool>>,
+    active: HashMap<String, DispatchEntry>,
     pre_cancelled: std::collections::VecDeque<String>,
 }
 
@@ -122,12 +156,22 @@ struct DispatchCancellation {
 struct DispatchGuard {
     registry: Arc<DispatchCancellation>,
     request_id: String,
+    cancel: CancelToken,
+    terminal: Arc<CallTerminal>,
     cancelled: watch::Receiver<bool>,
 }
 
 impl DispatchGuard {
     async fn cancelled(&mut self) {
         let _ = self.cancelled.wait_for(|value| *value).await;
+    }
+
+    fn cancel_token(&self) -> CancelToken {
+        self.cancel.clone()
+    }
+
+    fn terminal(&self) -> Arc<CallTerminal> {
+        Arc::clone(&self.terminal)
     }
 }
 
@@ -140,7 +184,16 @@ impl Drop for DispatchGuard {
 }
 
 impl DispatchCancellation {
+    #[cfg(test)]
     fn register(self: &Arc<Self>, request_id: String) -> Result<DispatchGuard, PluginFailure> {
+        self.register_for(request_id, None)
+    }
+
+    fn register_for(
+        self: &Arc<Self>,
+        request_id: String,
+        plugin: Option<&str>,
+    ) -> Result<DispatchGuard, PluginFailure> {
         let mut state = self.state.lock().map_err(|_| internal())?;
         if let Some(index) = state.pre_cancelled.iter().position(|id| id == &request_id) {
             state.pre_cancelled.remove(index);
@@ -149,11 +202,22 @@ impl DispatchCancellation {
         if state.active.contains_key(&request_id) {
             return Err(PluginFailure::new("invalid_argument", "重复的请求标识"));
         }
-        let (sender, receiver) = watch::channel(false);
-        state.active.insert(request_id.clone(), sender);
+        let cancel = CancelToken::new();
+        let terminal = Arc::new(CallTerminal::new());
+        let receiver = cancel.subscribe();
+        state.active.insert(
+            request_id.clone(),
+            DispatchEntry {
+                plugin: plugin.map(str::to_owned),
+                cancel: cancel.clone(),
+                terminal: Arc::clone(&terminal),
+            },
+        );
         Ok(DispatchGuard {
             registry: Arc::clone(self),
             request_id,
+            cancel,
+            terminal,
             cancelled: receiver,
         })
     }
@@ -162,8 +226,11 @@ impl DispatchCancellation {
         let Ok(mut state) = self.state.lock() else {
             return false;
         };
-        if let Some(sender) = state.active.get(request_id) {
-            let _ = sender.send(true);
+        if let Some(entry) = state.active.get(request_id) {
+            entry
+                .terminal
+                .mark_cancel_requested(tokio::time::Instant::now());
+            entry.cancel.cancel();
             return true;
         }
         if !state.pre_cancelled.iter().any(|id| id == request_id) {
@@ -177,8 +244,21 @@ impl DispatchCancellation {
 
     fn cancel_all(&self) {
         if let Ok(state) = self.state.lock() {
-            for sender in state.active.values() {
-                let _ = sender.send(true);
+            let now = tokio::time::Instant::now();
+            for entry in state.active.values() {
+                entry.terminal.mark_cancel_requested(now);
+                entry.cancel.cancel();
+            }
+        }
+    }
+
+    fn invalidate_plugin(&self, plugin: &str, failure: PluginFailure) {
+        if let Ok(state) = self.state.lock() {
+            for entry in state.active.values() {
+                if entry.plugin.as_deref() == Some(plugin) {
+                    let _ = entry.terminal.invalidate(failure.clone());
+                    entry.cancel.cancel();
+                }
             }
         }
     }
@@ -189,6 +269,33 @@ impl DispatchCancellation {
             .lock()
             .map(|state| state.active.len())
             .unwrap_or(0)
+    }
+}
+
+fn request_context(
+    request_id: Option<String>,
+    origin: CallOrigin,
+    budget: Arc<CallBudget>,
+    guard: Option<&DispatchGuard>,
+    account: &str,
+    auth_version: Option<&str>,
+) -> CallContext {
+    let request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let context = CallContext::new(request_id, origin, budget)
+        .with_account(Some(account.to_owned()))
+        .with_grant_fingerprint(auth_version.map(str::to_owned));
+    match guard {
+        Some(guard) => context
+            .with_cancel(guard.cancel_token())
+            .with_terminal(guard.terminal()),
+        None => context,
+    }
+}
+
+async fn wait_cancelled(guard: &mut Option<DispatchGuard>) {
+    match guard {
+        Some(guard) => guard.cancelled().await,
+        None => std::future::pending::<()>().await,
     }
 }
 
@@ -275,31 +382,14 @@ impl FrontendBridge {
             return result;
         }
         let request = uuid::Uuid::new_v4().to_string();
-        let (reply, receiver) = oneshot::channel();
+        let (reply, mut receiver) = oneshot::channel();
         let context = call
             .context
             .get("context")
             .cloned()
             .unwrap_or_else(|| json!({}));
         let may_show_prompt = context.get("userInitiated").and_then(Value::as_bool) == Some(true)
-            && matches!(
-                call.method.as_str(),
-                "workspace.prompt"
-                    | "workspace.open"
-                    | "workspace.showActions"
-                    | "library.choosePlaylist"
-                    | "library.commit"
-                    | "chapters.commit"
-                    | "downloads.request"
-                    | "downloads.manage"
-                    | "files.pick"
-                    | "clipboard.read"
-                    | "clipboard.write"
-                    | "audio.sample"
-                    | "accounts.connect"
-                    | "accounts.disconnect"
-                    | "host.requestPermission"
-            );
+            && INTERACTIVE_WAIT_METHODS.contains(&call.method.as_str());
         {
             let mut pending = self.pending.lock().map_err(|_| internal())?;
             if pending
@@ -352,6 +442,8 @@ impl FrontendBridge {
             request: &request,
             instance: &owner.instance,
         };
+        let interactive = is_interactive_wait(&call.method, may_show_prompt);
+        let budget = call.budget.clone();
         app.emit_to(
             "main",
             RPC_EVENT,
@@ -368,17 +460,38 @@ impl FrontendBridge {
             }),
         )
         .map_err(|_| internal())?;
+        // Pause the shared host budget only while actually waiting for a
+        // user-facing host capability; network/storage/plugin work keeps
+        // counting against the same deadline.
+        let _pause = interactive
+            .then(|| budget.as_ref().map(|budget| budget.pause_interactive()))
+            .flatten();
         let timeout_deadline = match call.deadline {
             Some(limit) => limit.min(tokio::time::Instant::now() + SDK_CALL_TIMEOUT),
             None => tokio::time::Instant::now() + SDK_CALL_TIMEOUT,
         };
-        let result = tokio::select! {
-            biased;
-            _ = call.cancelled.changed() => return Err(cancelled()),
-            result = tokio::time::timeout_at(timeout_deadline, receiver) => {
-                result
-                    .map_err(|_| PluginFailure::new("timeout", "插件请求超时"))?
-                    .map_err(|_| cancelled())?
+        let mut budget_changed = budget.as_ref().map(|budget| budget.subscribe());
+        let result = loop {
+            let deadline = match budget.as_ref() {
+                Some(budget) => budget.next_deadline(),
+                None => timeout_deadline,
+            };
+            tokio::select! {
+                biased;
+                _ = call.cancelled.changed() => return Err(cancelled()),
+                _ = async {
+                    match budget_changed.as_mut() {
+                        Some(changed) => {
+                            let _ = changed.changed().await;
+                        }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => continue,
+                result = tokio::time::timeout_at(deadline, &mut receiver) => {
+                    break result
+                        .map_err(|_| PluginFailure::new("timeout", "插件请求超时"))?
+                        .map_err(|_| cancelled())?;
+                }
             }
         };
         if owner.is_current(app).await? {
@@ -681,6 +794,19 @@ impl PluginHost {
         reason: StopReason,
     ) -> tauri::async_runtime::JoinHandle<()> {
         let owner = &instance.owner;
+        let failure = match reason {
+            StopReason::Disabled | StopReason::Revoked | StopReason::SafeMode => {
+                PluginFailure::new("permission_denied", "插件已停用")
+            }
+            StopReason::Shutdown => PluginFailure::new("cancelled", "插件实例已停止"),
+            StopReason::Updated
+            | StopReason::PermissionChanged
+            | StopReason::AccountChanged
+            | StopReason::CatalogUnavailable => {
+                PluginFailure::new("stale_context", "插件运行上下文已变更")
+            }
+        };
+        self.dispatches.invalidate_plugin(&owner.id, failure);
         self.deactivate_owner(owner);
         self.pages.close_instance(&owner.instance);
         app.state::<PluginRegistry>().clear_verified_packages();
@@ -1588,13 +1714,12 @@ pub(super) async fn call_provider(
             "前台调用不能使用后台队列解析权限",
         ));
     }
-    let budget = arbitrate_budget(
+    let budget = Arc::new(CallBudget::new(arbitrate_budget(
         call_context
             .as_ref()
             .and_then(|context| context.remaining_ms),
         PROVIDER_TIMEOUT,
-    )?;
-    let deadline = tokio::time::Instant::now() + budget;
+    )?));
     apply_provider_registration(&mut payload, call_context.as_ref())?;
     if serde_json::to_vec(&payload).map_or(true, |bytes| bytes.len() > MAX_INPUT) {
         return Err(PluginFailure::new("limit_exceeded", "扩展接口参数过大"));
@@ -1654,9 +1779,27 @@ pub(super) async fn call_provider(
     }
     verify_executable_auth(auth_version.as_deref(), plugin)?;
     let mut cancel_guard = match request_id.clone() {
-        Some(request_id) => Some(host.dispatches.register(request_id)?),
+        Some(request_id) => Some(
+            host.dispatches
+                .register_for(request_id, Some(provider.as_str()))?,
+        ),
         None => None,
     };
+    let origin = if queue_resolution {
+        CallOrigin::QueueResolution
+    } else if caller.is_some() {
+        CallOrigin::ExtensionCall
+    } else {
+        CallOrigin::ForegroundContent
+    };
+    let invocation = request_context(
+        request_id.clone(),
+        origin,
+        Arc::clone(&budget),
+        cancel_guard.as_ref(),
+        &account,
+        auth_version.as_deref(),
+    );
     // A provider invocation never carries a user gesture or the caller's permissions.
     payload["context"] = match &caller {
         Some(caller) => json!({"fromExtension": caller.id}),
@@ -1667,73 +1810,84 @@ pub(super) async fn call_provider(
     if queue_resolution {
         activation["queueResolution"] = json!(true);
     }
-    let operation = async {
-        verify_executable_auth(auth_version.as_deref(), plugin)?;
-        if let Some(expected) = expected_instance.as_deref() {
-            let instances = host.instances.lock().await;
-            let live = instances.get(&plugin.manifest.id).is_some_and(|instance| {
-                instance.owner.instance == expected
-                    && instance.owner.id == plugin.manifest.id
-                    && instance.owner.account() == account.as_str()
-                    && instance.owner.is_active()
-                    && instance.runtime.is_running()
-            });
-            if !live {
-                return Err(stale_context());
+    let operation = {
+        let invocation = invocation.clone();
+        let request_id = request_id.clone();
+        let account = account.clone();
+        async move {
+            verify_executable_auth(auth_version.as_deref(), plugin)?;
+            if let Some(expected) = expected_instance.as_deref() {
+                let instances = host.instances.lock().await;
+                let live = instances.get(&plugin.manifest.id).is_some_and(|instance| {
+                    instance.owner.instance == expected
+                        && instance.owner.id == plugin.manifest.id
+                        && instance.owner.account() == account.as_str()
+                        && instance.owner.is_active()
+                        && instance.runtime.is_running()
+                });
+                if !live {
+                    return Err(stale_context());
+                }
             }
+            let instance = host.start(app, plugin, account.clone(), activation).await?;
+            invoke_authorized_instance(
+                &instance.owner,
+                &plugin.manifest.id,
+                &account,
+                expected_instance.as_deref(),
+                auth_version.as_deref(),
+                || async {
+                    if !instance.owner.is_current(app).await? {
+                        return Err(stale_context());
+                    }
+                    if let Some(expected) = expected_instance.as_deref() {
+                        let instances = host.instances.lock().await;
+                        let live = instances.get(&plugin.manifest.id).is_some_and(|current| {
+                            Arc::ptr_eq(current, &instance)
+                                && current.owner.instance == expected
+                                && current.runtime.is_running()
+                        });
+                        if !live {
+                            return Err(stale_context());
+                        }
+                    }
+                    let result = instance
+                        .runtime
+                        .invoke_with_context(
+                            "extension",
+                            payload,
+                            invocation.clone(),
+                            request_id.clone(),
+                        )
+                        .await?;
+                    if !instance.owner.is_current(app).await? {
+                        return Err(stale_context());
+                    }
+                    invocation.validate_binding(&account, auth_version.as_deref())?;
+                    if let Some(expected) = expected_instance.as_deref() {
+                        let instances = host.instances.lock().await;
+                        let live = instances.get(&plugin.manifest.id).is_some_and(|current| {
+                            Arc::ptr_eq(current, &instance) && current.owner.instance == expected
+                        });
+                        if !live {
+                            return Err(stale_context());
+                        }
+                    }
+                    verify_owner_dispatch(
+                        &instance.owner,
+                        &plugin.manifest.id,
+                        &account,
+                        None,
+                        auth_version.as_deref(),
+                    )?;
+                    if serde_json::to_vec(&result).map_or(true, |bytes| bytes.len() > MAX_OUTPUT) {
+                        return Err(PluginFailure::new("limit_exceeded", "扩展接口返回内容过大"));
+                    }
+                    Ok(result)
+                },
+            )
+            .await
         }
-        let instance = host.start(app, plugin, account.clone(), activation).await?;
-        invoke_authorized_instance(
-            &instance.owner,
-            &plugin.manifest.id,
-            &account,
-            expected_instance.as_deref(),
-            auth_version.as_deref(),
-            || async {
-                if !instance.owner.is_current(app).await? {
-                    return Err(stale_context());
-                }
-                if let Some(expected) = expected_instance.as_deref() {
-                    let instances = host.instances.lock().await;
-                    let live = instances.get(&plugin.manifest.id).is_some_and(|current| {
-                        Arc::ptr_eq(current, &instance)
-                            && current.owner.instance == expected
-                            && current.runtime.is_running()
-                    });
-                    if !live {
-                        return Err(stale_context());
-                    }
-                }
-                let result = instance
-                    .runtime
-                    .invoke_with_budget("extension", payload, Some(deadline), request_id.clone())
-                    .await?;
-                if !instance.owner.is_current(app).await? {
-                    return Err(stale_context());
-                }
-                if let Some(expected) = expected_instance.as_deref() {
-                    let instances = host.instances.lock().await;
-                    let live = instances.get(&plugin.manifest.id).is_some_and(|current| {
-                        Arc::ptr_eq(current, &instance) && current.owner.instance == expected
-                    });
-                    if !live {
-                        return Err(stale_context());
-                    }
-                }
-                verify_owner_dispatch(
-                    &instance.owner,
-                    &plugin.manifest.id,
-                    &account,
-                    None,
-                    auth_version.as_deref(),
-                )?;
-                if serde_json::to_vec(&result).map_or(true, |bytes| bytes.len() > MAX_OUTPUT) {
-                    return Err(PluginFailure::new("limit_exceeded", "扩展接口返回内容过大"));
-                }
-                Ok(result)
-            },
-        )
-        .await
     };
     let caller_stopped = async {
         let Some(request) = caller_request else {
@@ -1749,23 +1903,23 @@ pub(super) async fn call_provider(
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
     };
-    tokio::select! {
+    let result = tokio::select! {
         biased;
-        _ = async {
-            match &mut cancel_guard {
-                Some(guard) => guard.cancelled().await,
-                None => std::future::pending::<()>().await,
-            }
-        } => Err(cancelled()),
-        _ = caller_stopped => Err(cancelled()),
-        outcome = tokio::time::timeout_at(deadline, operation) => {
-            let result = outcome.map_err(|_| PluginFailure::new("timeout", "扩展接口响应超时"))??;
-            if let Some(request) = caller_request {
-                host.provider_caller(request, provider, &contract, &account)?;
-            }
-            Ok(result)
-        }
+        _ = wait_cancelled(&mut cancel_guard) => invocation
+            .terminal
+            .cancel(tokio::time::Instant::now(), &invocation.budget),
+        _ = caller_stopped => invocation
+            .terminal
+            .cancel(tokio::time::Instant::now(), &invocation.budget),
+        _ = invocation.budget.wait_expired() => invocation.terminal.deadline(&invocation.budget),
+        outcome = operation => outcome,
+    };
+    if result.is_ok()
+        && let Some(request) = caller_request
+    {
+        host.provider_caller(request, provider, &contract, &account)?;
     }
+    result
 }
 
 fn instance_event_allowed(event: &Value, grants: &[Grant]) -> bool {
@@ -1889,51 +2043,62 @@ pub async fn extension_dispatch(
         let request_id = call_context
             .as_ref()
             .and_then(|context| context.request_id.clone());
-        let deadline = match call_context.as_ref() {
-            Some(context) => Some(
-                tokio::time::Instant::now()
-                    + arbitrate_budget(context.remaining_ms, DISPATCH_MAX_TIMEOUT)?,
+        let auth_version = call_context
+            .as_ref()
+            .and_then(|context| context.auth_version.clone());
+        let budget = Arc::new(CallBudget::new(arbitrate_budget(
+            call_context
+                .as_ref()
+                .and_then(|context| context.remaining_ms),
+            DISPATCH_MAX_TIMEOUT,
+        )?));
+        let mut cancel_guard = match request_id.clone() {
+            Some(request_id) => Some(
+                host.dispatches
+                    .register_for(request_id, Some(plugin_id.as_str()))?,
             ),
             None => None,
         };
-        let mut cancel_guard = match request_id.clone() {
-            Some(request_id) => Some(host.dispatches.register(request_id)?),
-            None => None,
-        };
-        let operation = async {
-            let instance = host.page_owner(&expected).await?;
-            if instance.owner.id != plugin_id
-                || instance.owner.account() != account
-                || kind != "event"
-                || !instance_event_allowed(&payload["event"], &instance.owner.grants)
-                || !instance.owner.is_current(window.app_handle()).await?
-            {
-                return Err(cancelled());
-            }
-            match deadline {
-                Some(limit) => {
-                    instance
-                        .runtime
-                        .invoke_with_budget(&kind, payload, Some(limit), request_id.clone())
-                        .await
+        let invocation = request_context(
+            request_id.clone(),
+            CallOrigin::ForegroundContent,
+            Arc::clone(&budget),
+            cancel_guard.as_ref(),
+            &account,
+            auth_version.as_deref(),
+        );
+        let operation = {
+            let invocation = invocation.clone();
+            let request_id = request_id.clone();
+            let account = account.clone();
+            let kind = kind.clone();
+            let plugin_id = plugin_id.clone();
+            let payload = payload.clone();
+            async move {
+                let instance = host.page_owner(&expected).await?;
+                if instance.owner.id != plugin_id
+                    || instance.owner.account() != account
+                    || kind != "event"
+                    || !instance_event_allowed(&payload["event"], &instance.owner.grants)
+                    || !instance.owner.is_current(window.app_handle()).await?
+                {
+                    return Err(cancelled());
                 }
-                None => instance.runtime.invoke(&kind, payload).await,
+                let result = instance
+                    .runtime
+                    .invoke_with_context(&kind, payload, invocation.clone(), request_id)
+                    .await?;
+                invocation.validate_binding(&account, auth_version.as_deref())?;
+                Ok(result)
             }
         };
-        return match deadline {
-            Some(limit) => tokio::select! {
-                biased;
-                _ = async {
-                    match &mut cancel_guard {
-                        Some(guard) => guard.cancelled().await,
-                        None => std::future::pending::<()>().await,
-                    }
-                } => Err(cancelled()),
-                outcome = tokio::time::timeout_at(limit, operation) => {
-                    outcome.map_err(|_| PluginFailure::new("timeout", "插件执行已超时"))?
-                }
-            },
-            None => operation.await,
+        return tokio::select! {
+            biased;
+            _ = wait_cancelled(&mut cancel_guard) => invocation
+                .terminal
+                .cancel(tokio::time::Instant::now(), &invocation.budget),
+            _ = invocation.budget.wait_expired() => invocation.terminal.deadline(&invocation.budget),
+            outcome = operation => outcome,
         };
     }
     let task_account = payload
@@ -2011,61 +2176,69 @@ pub async fn extension_dispatch(
     let request_id = call_context
         .as_ref()
         .and_then(|context| context.request_id.clone());
-    let deadline = match call_context.as_ref() {
-        Some(context) => Some(
-            tokio::time::Instant::now()
-                + arbitrate_budget(context.remaining_ms, DISPATCH_MAX_TIMEOUT)?,
+    let auth_version = call_context
+        .as_ref()
+        .and_then(|context| context.auth_version.clone());
+    let budget = Arc::new(CallBudget::new(arbitrate_budget(
+        call_context
+            .as_ref()
+            .and_then(|context| context.remaining_ms),
+        DISPATCH_MAX_TIMEOUT,
+    )?));
+    let mut cancel_guard = match request_id.clone() {
+        Some(request_id) => Some(
+            host.dispatches
+                .register_for(request_id, Some(plugin_id.as_str()))?,
         ),
         None => None,
     };
-    let mut cancel_guard = match request_id.clone() {
-        Some(request_id) => Some(host.dispatches.register(request_id)?),
-        None => None,
-    };
-    let operation = async {
-        let instance = host
-            .start(window.app_handle(), &plugin, account, activation)
-            .await?;
-        if task_invocation {
-            let owner = &instance.owner;
-            if !scheduled_command_allowed(
-                owner.manifest["contributes"].get("commands"),
-                &owner.grants,
-                &command,
-            ) {
-                return Err(scope_error());
-            }
-            if !owner.is_current(window.app_handle()).await? {
-                return Err(cancelled());
-            }
-        }
-        match deadline {
-            Some(limit) => {
-                instance
-                    .runtime
-                    .invoke_with_budget(&kind, payload, Some(limit), request_id.clone())
-                    .await
-            }
-            None => instance.runtime.invoke(&kind, payload).await,
-        }
-    };
-    match deadline {
-        Some(limit) => tokio::select! {
-            biased;
-            _ = async {
-                match &mut cancel_guard {
-                    Some(guard) => guard.cancelled().await,
-                    None => std::future::pending::<()>().await,
+    let invocation = request_context(
+        request_id.clone(),
+        CallOrigin::ForegroundContent,
+        Arc::clone(&budget),
+        cancel_guard.as_ref(),
+        &account,
+        auth_version.as_deref(),
+    );
+    let operation = {
+        let invocation = invocation.clone();
+        let request_id = request_id.clone();
+        let account = account.clone();
+        let kind = kind.clone();
+        async move {
+            let instance = host
+                .start(window.app_handle(), &plugin, account.clone(), activation)
+                .await?;
+            if task_invocation {
+                let owner = &instance.owner;
+                if !scheduled_command_allowed(
+                    owner.manifest["contributes"].get("commands"),
+                    &owner.grants,
+                    &command,
+                ) {
+                    return Err(scope_error());
                 }
-            } => Err(cancelled()),
-            outcome = tokio::time::timeout_at(limit, operation) => {
-                outcome.map_err(|_| PluginFailure::new("timeout", "插件执行已超时"))?
+                if !owner.is_current(window.app_handle()).await? {
+                    return Err(cancelled());
+                }
             }
-        },
-        None => operation.await,
+            let result = instance
+                .runtime
+                .invoke_with_context(&kind, payload, invocation.clone(), request_id)
+                .await?;
+            invocation.validate_binding(&account, auth_version.as_deref())?;
+            Ok(result)
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = wait_cancelled(&mut cancel_guard) => invocation
+            .terminal
+            .cancel(tokio::time::Instant::now(), &invocation.budget),
+        _ = invocation.budget.wait_expired() => invocation.terminal.deadline(&invocation.budget),
+        outcome = operation => outcome,
     }
 }
-
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn extension_cancel(
@@ -2645,5 +2818,96 @@ mod tests {
             "digest-abc",
             &grants
         ));
+    }
+    #[test]
+    fn interactive_wait_whitelist_covers_each_user_wait_method() {
+        for method in [
+            "workspace.prompt",
+            "workspace.open",
+            "workspace.showActions",
+            "library.choosePlaylist",
+            "library.commit",
+            "chapters.commit",
+            "downloads.request",
+            "downloads.manage",
+            "files.pick",
+            "clipboard.read",
+            "clipboard.write",
+            "audio.sample",
+            "accounts.connect",
+            "accounts.disconnect",
+            "host.requestPermission",
+        ] {
+            assert!(is_interactive_wait(method, true), "{method}");
+            assert!(!is_interactive_wait(method, false), "{method}");
+        }
+        for method in [
+            "",
+            "host.getInfo",
+            "storage.get",
+            "http.request",
+            "player.playList",
+            "workspace.getAppearance",
+        ] {
+            assert!(!is_interactive_wait(method, true), "{method}");
+        }
+        assert_eq!(
+            crate::plugin_runtime::MAX_INTERACTIVE_WAIT,
+            Duration::from_secs(300)
+        );
+    }
+
+    #[tokio::test]
+    async fn dispatch_invalidation_targets_owning_plugin_and_marks_terminal() {
+        let registry = Arc::new(DispatchCancellation::default());
+        let mut first = registry
+            .register_for("req-a".into(), Some("author.a"))
+            .unwrap();
+        let second = registry
+            .register_for("req-b".into(), Some("author.b"))
+            .unwrap();
+        let anonymous = registry.register("req-none".into()).unwrap();
+        registry.invalidate_plugin(
+            "author.a",
+            PluginFailure::new("stale_context", "插件授权已变更"),
+        );
+        tokio::time::timeout(Duration::from_millis(200), first.cancelled())
+            .await
+            .unwrap();
+        assert_eq!(
+            first
+                .terminal()
+                .result()
+                .unwrap()
+                .unwrap_err()
+                .code
+                .as_str(),
+            "stale_context"
+        );
+        assert!(!second.cancel_token().is_cancelled());
+        assert!(second.terminal().result().is_none());
+        assert!(!anonymous.cancel_token().is_cancelled());
+        assert!(anonymous.terminal().result().is_none());
+        drop((first, second, anonymous));
+        assert_eq!(registry.active_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn dispatch_cancel_timestamp_classifies_against_effective_deadline() {
+        let registry = Arc::new(DispatchCancellation::default());
+        let guard = registry
+            .register_for("req-timestamp".into(), Some("author.a"))
+            .unwrap();
+        let budget = CallBudget::new(Duration::from_secs(5));
+        assert!(registry.cancel("req-timestamp"));
+        // Even if the terminal is classified later, the recorded cancel
+        // timestamp precedes the deadline.
+        let outcome = guard.terminal().cancel(
+            tokio::time::Instant::now() + Duration::from_secs(30),
+            &budget,
+        );
+        assert_eq!(outcome.unwrap_err().code, "cancelled");
+        assert!(!registry.cancel("req-unknown"));
+        drop(guard);
     }
 }

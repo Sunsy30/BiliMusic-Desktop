@@ -332,6 +332,7 @@ async fn notify_layout(
                 programmatic: false,
                 cancelled,
                 deadline: None,
+                budget: None,
             },
         )
         .await;
@@ -362,6 +363,7 @@ async fn page_artwork(
                     programmatic: false,
                     cancelled: scope.closed.subscribe(),
                     deadline: None,
+                    budget: None,
                 },
             )
             .await?;

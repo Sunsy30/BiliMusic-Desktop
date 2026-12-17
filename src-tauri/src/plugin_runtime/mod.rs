@@ -1,4 +1,5 @@
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+mod call_context;
 mod page;
 mod preparation;
 #[cfg(desktop)]
@@ -18,7 +19,10 @@ pub use page::{
 };
 pub use preparation::prepare_candidate;
 
-use protocol::{API_VERSION, HostFrame, SOURCE_LIMIT, WorkerFrame};
+#[cfg(test)]
+pub(crate) use call_context::MAX_INTERACTIVE_WAIT;
+pub(crate) use call_context::{CallBudget, CallContext, CallOrigin, CallTerminal, CancelToken};
+use protocol::{API_VERSION, CancelReason, HostFrame, SOURCE_LIMIT, WorkerFrame};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -88,6 +92,9 @@ pub struct PluginCall {
     pub programmatic: bool,
     pub cancelled: watch::Receiver<bool>,
     pub deadline: Option<tokio::time::Instant>,
+    /// Host-side budget shared with the owning invocation (interactive waits
+    /// pause this budget without sending extra worker frames).
+    pub(crate) budget: Option<Arc<CallBudget>>,
 }
 
 pub type HostCallback = Arc<
@@ -96,7 +103,7 @@ pub type HostCallback = Arc<
         + Sync,
 >;
 
-type Outcome = Result<Value, PluginFailure>;
+pub(crate) type Outcome = Result<Value, PluginFailure>;
 
 pub(crate) type RuntimeObserver =
     Arc<dyn Fn(&str, RuntimePhase, Duration, Option<&PluginFailure>) + Send + Sync>;
@@ -116,7 +123,7 @@ struct Execution {
     args: Value,
     completion: oneshot::Sender<Outcome>,
     queued_at: Instant,
-    deadline: Option<tokio::time::Instant>,
+    context: CallContext,
     operation_id: Option<String>,
 }
 
@@ -270,6 +277,14 @@ impl PluginRuntime {
                 last_call_id: 0,
                 observer: connection_observer,
             };
+            let startup_budget = Arc::new(CallBudget::from_deadline(
+                tokio::time::Instant::now() + OPERATION_TIMEOUT,
+            ));
+            let startup_context = CallContext::new(
+                activation_id.clone(),
+                CallOrigin::ForegroundContent,
+                startup_budget,
+            );
             let handshake = connection
                 .exchange(
                     HostFrame::Start {
@@ -282,7 +297,7 @@ impl PluginRuntime {
                     activation,
                     Completion::Startup(&mut stop_signal),
                     &activation_id,
-                    None,
+                    startup_context,
                 )
                 .await;
             let ready_result = handshake
@@ -304,7 +319,7 @@ impl PluginRuntime {
             if ready.send(ready_result).is_ok() && started && !preparing {
                 let mut next_id: u64 = 0;
                 while shutdown_signal.borrow().is_none() {
-                    let Some(mut task) = (tokio::select! {
+                    let Some(task) = (tokio::select! {
                         biased;
                         _ = stop_signal.changed() => None,
                         _ = shutdown_signal.changed() => None,
@@ -316,19 +331,21 @@ impl PluginRuntime {
                     if task.completion.is_closed() {
                         continue;
                     }
-                    if task
-                        .deadline
-                        .is_some_and(|limit| limit <= tokio::time::Instant::now())
-                    {
-                        let _ = task
-                            .completion
-                            .send(Err(PluginFailure::new("timeout", "插件执行已超时")));
+                    let now = tokio::time::Instant::now();
+                    if task.context.cancel.is_cancelled() {
+                        let outcome = task.context.terminal.cancel(now, &task.context.budget);
+                        let _ = task.completion.send(outcome);
+                        continue;
+                    }
+                    if task.context.budget.is_expired(now) {
+                        let outcome = task.context.terminal.deadline(&task.context.budget);
+                        let _ = task.completion.send(outcome);
                         continue;
                     }
                     next_id += 1;
                     let operation = task
                         .operation_id
-                        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                        .unwrap_or_else(|| task.context.request_id.clone());
                     connection.observe(&operation, RuntimePhase::Queue, task.queued_at, None);
                     let started_at = Instant::now();
                     let frame = HostFrame::Invoke {
@@ -336,6 +353,7 @@ impl PluginRuntime {
                         method: task.method.clone(),
                         args: task.args.clone(),
                     };
+                    let mut caller = Some(task.completion);
                     let result = connection
                         .exchange(
                             frame,
@@ -343,12 +361,12 @@ impl PluginRuntime {
                             task.args,
                             Completion::Invocation {
                                 id: next_id,
-                                caller: &mut task.completion,
+                                caller: &mut caller,
                                 stop: &mut stop_signal,
                                 shutdown: Some(&mut shutdown_signal),
                             },
                             &operation,
-                            task.deadline,
+                            task.context,
                         )
                         .await;
                     let failure = match &result {
@@ -358,10 +376,14 @@ impl PluginRuntime {
                     connection.observe(&operation, RuntimePhase::Execute, started_at, failure);
                     match result {
                         Ok(outcome) => {
-                            let _ = task.completion.send(outcome);
+                            if let Some(caller) = caller {
+                                let _ = caller.send(outcome);
+                            }
                         }
                         Err(failure) => {
-                            let _ = task.completion.send(Err(failure));
+                            if let Some(caller) = caller {
+                                let _ = caller.send(Err(failure));
+                            }
                             break;
                         }
                     }
@@ -373,37 +395,46 @@ impl PluginRuntime {
                     started_at,
                 }) = cleanup
                 {
-                    let (mut caller, result) = oneshot::channel();
+                    let (caller, result) = oneshot::channel();
+                    let mut caller = Some(caller);
                     let id = next_id + 1;
-                    let cleanup =
-                        if *stop_signal.borrow() || deadline <= tokio::time::Instant::now() {
-                            Err(PluginFailure::new("timeout", "插件停用已达到回收时限"))
-                        } else {
-                            tokio::time::timeout_at(
-                                deadline,
-                                connection.exchange(
-                                    HostFrame::Invoke {
-                                        id,
-                                        method: "deactivate".into(),
-                                        args: context.clone(),
-                                    },
-                                    "deactivate",
-                                    context,
-                                    Completion::Invocation {
-                                        id,
-                                        caller: &mut caller,
-                                        stop: &mut stop_signal,
-                                        shutdown: None,
-                                    },
-                                    &activation_id,
-                                    None,
-                                ),
-                            )
-                            .await
-                            .map_err(|_| PluginFailure::new("timeout", "插件停用已达到回收时限"))
-                            .and_then(|outcome| outcome)
-                            .and_then(|outcome| outcome)
-                        };
+                    let cleanup_now = tokio::time::Instant::now();
+                    let cleanup_budget = Arc::new(CallBudget::new(
+                        deadline.saturating_duration_since(cleanup_now),
+                    ));
+                    let cleanup_context = CallContext::new(
+                        activation_id.clone(),
+                        CallOrigin::ExtensionCall,
+                        cleanup_budget,
+                    );
+                    let cleanup = if *stop_signal.borrow() || deadline <= cleanup_now {
+                        Err(PluginFailure::new("timeout", "插件停用已达到回收时限"))
+                    } else {
+                        tokio::time::timeout_at(
+                            deadline,
+                            connection.exchange(
+                                HostFrame::Invoke {
+                                    id,
+                                    method: "deactivate".into(),
+                                    args: context.clone(),
+                                },
+                                "deactivate",
+                                context,
+                                Completion::Invocation {
+                                    id,
+                                    caller: &mut caller,
+                                    stop: &mut stop_signal,
+                                    shutdown: None,
+                                },
+                                &activation_id,
+                                cleanup_context,
+                            ),
+                        )
+                        .await
+                        .map_err(|_| PluginFailure::new("timeout", "插件停用已达到回收时限"))
+                        .and_then(|outcome| outcome)
+                        .and_then(|outcome| outcome)
+                    };
                     connection.observe(
                         &activation_id,
                         RuntimePhase::Deactivate,
@@ -449,8 +480,33 @@ impl PluginRuntime {
         deadline: Option<tokio::time::Instant>,
         operation_id: Option<String>,
     ) -> Outcome {
-        if deadline.is_some_and(|limit| limit <= tokio::time::Instant::now()) {
-            return Err(PluginFailure::new("timeout", "插件执行已超时"));
+        let now = tokio::time::Instant::now();
+        let limit = deadline.map_or(now + OPERATION_TIMEOUT, |limit| {
+            limit.min(now + OPERATION_TIMEOUT)
+        });
+        let budget = Arc::new(CallBudget::from_deadline(limit));
+        let request_id = operation_id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let context = CallContext::new(request_id, CallOrigin::ExtensionCall, budget);
+        self.invoke_with_context(method, args, context, operation_id)
+            .await
+    }
+
+    pub(crate) async fn invoke_with_context(
+        &self,
+        method: &str,
+        args: Value,
+        context: CallContext,
+        operation_id: Option<String>,
+    ) -> Outcome {
+        let now = tokio::time::Instant::now();
+        context.budget.cap_deadline(now + OPERATION_TIMEOUT);
+        if context.budget.is_expired(now) {
+            return context.terminal.deadline(&context.budget);
+        }
+        if context.cancel.is_cancelled() {
+            return context.terminal.cancel(now, &context.budget);
         }
         if self.shutdown.borrow().is_some() {
             return Err(PluginFailure::stopped());
@@ -471,7 +527,7 @@ impl PluginRuntime {
                 args,
                 completion,
                 queued_at,
-                deadline,
+                context,
                 operation_id,
             })
             .map_err(|failure| match failure {
@@ -557,18 +613,25 @@ enum Completion<'a> {
     Startup(&'a mut watch::Receiver<bool>),
     Invocation {
         id: u64,
-        caller: &'a mut oneshot::Sender<Outcome>,
+        caller: &'a mut Option<oneshot::Sender<Outcome>>,
         stop: &'a mut watch::Receiver<bool>,
         shutdown: Option<&'a mut watch::Receiver<Option<Deactivation>>>,
     },
 }
 
+#[derive(Clone, Copy)]
+enum External {
+    Stop,
+    CallerClosed,
+    Shutdown,
+}
+
 impl Completion<'_> {
-    async fn cancelled(&mut self, caller_pending: bool) -> bool {
+    async fn external(&mut self) -> External {
         match self {
             Self::Startup(stop) => {
-                let _ = stop.changed().await;
-                true
+                let _ = stop.wait_for(|value| *value).await;
+                External::Stop
             }
             Self::Invocation {
                 caller,
@@ -576,35 +639,54 @@ impl Completion<'_> {
                 shutdown,
                 ..
             } => tokio::select! {
-                _ = stop.changed() => true,
-                _ = caller.closed(), if caller_pending => false,
+                biased;
+                _ = stop.wait_for(|value| *value) => External::Stop,
                 _ = async {
-                    match shutdown {
-                        Some(shutdown) => { let _ = shutdown.wait_for(Option::is_some).await; }
+                    match caller.as_mut() {
+                        Some(sender) => sender.closed().await,
                         None => std::future::pending::<()>().await,
                     }
-                }, if caller_pending => false,
+                } => External::CallerClosed,
+                _ = async {
+                    match shutdown.as_mut() {
+                        Some(signal) => {
+                            let _ = signal.wait_for(Option::is_some).await;
+                        }
+                        None => std::future::pending::<()>().await,
+                    }
+                } => External::Shutdown,
             },
         }
     }
+
+    fn settle(&mut self, outcome: Outcome) {
+        if let Self::Invocation { caller, .. } = self
+            && let Some(sender) = caller.take()
+        {
+            let _ = sender.send(outcome);
+        }
+    }
+}
+
+enum ExchangeEvent {
+    External(External),
+    CancelSignal,
+    TerminalChanged,
+    BudgetChanged,
+    Timeout,
+    Drain,
+    Frame(Option<WorkerFrame>),
+    Work(Option<Result<(u64, Outcome), tokio::task::JoinError>>),
 }
 
 const CANCEL_DRAIN_TIMEOUT: Duration = Duration::from_millis(500);
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum InvocationAbort {
-    Active,
-    CallerCancelled,
-    TimedOut,
-}
-
-impl InvocationAbort {
-    fn error(self) -> PluginFailure {
-        match self {
-            Self::Active | Self::CallerCancelled => PluginFailure::stopped(),
-            Self::TimedOut => PluginFailure::new("timeout", "插件执行已超时"),
-        }
-    }
+fn cancel_failure(reason: CancelReason) -> PluginFailure {
+    let message = match reason {
+        CancelReason::Cancelled => "插件操作已取消",
+        CancelReason::Timeout => "插件执行已超时",
+    };
+    PluginFailure::new(reason.code(), message)
 }
 
 impl Connection {
@@ -623,11 +705,11 @@ impl Connection {
     async fn write(
         &mut self,
         frame: &HostFrame,
-        completion: &mut Completion<'_>,
+        stop: &mut watch::Receiver<bool>,
     ) -> Result<(), PluginFailure> {
         tokio::select! {
             biased;
-            _ = completion.cancelled(false) => Err(PluginFailure::stopped()),
+            _ = stop.wait_for(|value| *value) => Err(PluginFailure::stopped()),
             result = tokio::time::timeout(PIPE_WRITE_TIMEOUT, protocol::write_async(&mut self.stdin, frame)) => {
                 result.map_err(|_| PluginFailure::new("timeout", "插件进程未接收消息"))?
                     .map_err(|_| PluginFailure::protocol())
@@ -639,87 +721,166 @@ impl Connection {
         &mut self,
         frame: HostFrame,
         invocation: &str,
-        context: Value,
+        data: Value,
         mut completion: Completion<'_>,
         operation: &str,
-        deadline: Option<tokio::time::Instant>,
+        context: CallContext,
     ) -> Result<Outcome, PluginFailure> {
-        let effective_deadline = match deadline {
-            Some(limit) => limit.min(tokio::time::Instant::now() + OPERATION_TIMEOUT),
-            None => tokio::time::Instant::now() + OPERATION_TIMEOUT,
-        };
         let is_invocation = matches!(completion, Completion::Invocation { .. });
-        self.write(&frame, &mut completion).await?;
+        let invocation_id = match &completion {
+            Completion::Invocation { id, .. } => Some(*id),
+            Completion::Startup(_) => None,
+        };
+        let mut stop = match &completion {
+            Completion::Startup(stop) => (*stop).clone(),
+            Completion::Invocation { stop, .. } => (*stop).clone(),
+        };
+        let budget = context.budget.clone();
+        let terminal = context.terminal.clone();
+        let cancel = context.cancel.clone();
+        self.write(&frame, &mut stop).await?;
+
+        let mut timeout = Box::pin(tokio::time::sleep_until(budget.next_deadline()));
+        let mut drain = Box::pin(tokio::time::sleep_until(
+            tokio::time::Instant::now() + CANCEL_DRAIN_TIMEOUT,
+        ));
+        let mut budget_changed = budget.subscribe();
+        let mut cancel_changed = cancel.subscribe();
+        let mut terminal_changed = terminal.subscribe();
         let mut active = std::collections::HashMap::<u64, watch::Sender<bool>>::new();
         let mut work = JoinSet::new();
-        let mut abort = InvocationAbort::Active;
-        let timeout = tokio::time::sleep_until(effective_deadline);
-        tokio::pin!(timeout);
-        let drain = tokio::time::sleep_until(effective_deadline);
-        tokio::pin!(drain);
-        let outcome = loop {
-            tokio::select! {
+        let mut abort: Option<CancelReason> = None;
+
+        let result = loop {
+            let event = tokio::select! {
                 biased;
-                stop = completion.cancelled(abort == InvocationAbort::Active) => {
-                    if stop {
+                event = completion.external() => ExchangeEvent::External(event),
+                _ = cancel_changed.wait_for(|value| *value), if is_invocation && abort.is_none() => ExchangeEvent::CancelSignal,
+                _ = terminal_changed.changed(), if is_invocation && abort.is_none() => ExchangeEvent::TerminalChanged,
+                _ = budget_changed.changed(), if abort.is_none() => ExchangeEvent::BudgetChanged,
+                _ = &mut timeout, if abort.is_none() => ExchangeEvent::Timeout,
+                _ = &mut drain, if abort.is_some() => ExchangeEvent::Drain,
+                frame = self.incoming.recv() => ExchangeEvent::Frame(frame),
+                result = work.join_next(), if !work.is_empty() => ExchangeEvent::Work(result),
+            };
+            match event {
+                ExchangeEvent::External(External::Stop) => {
+                    break Err(PluginFailure::stopped());
+                }
+                ExchangeEvent::External(External::CallerClosed | External::Shutdown)
+                | ExchangeEvent::CancelSignal
+                | ExchangeEvent::TerminalChanged => {
+                    if abort.is_some() {
+                        continue;
+                    }
+                    if !is_invocation {
                         break Err(PluginFailure::stopped());
                     }
-                    abort = InvocationAbort::CallerCancelled;
+                    let outcome = match terminal.result() {
+                        Some(outcome) => outcome,
+                        None => terminal.cancel(tokio::time::Instant::now(), &budget),
+                    };
+                    completion.settle(outcome);
+                    let reason = terminal.cancel_reason().unwrap_or(CancelReason::Cancelled);
+                    abort = Some(reason);
                     for cancel in active.values() {
                         let _ = cancel.send(true);
+                    }
+                    if let Some(id) = invocation_id
+                        && let Err(error) = self
+                            .write(&HostFrame::Cancel { id, reason }, &mut stop)
+                            .await
+                    {
+                        break Err(error);
                     }
                     drain
                         .as_mut()
                         .reset(tokio::time::Instant::now() + CANCEL_DRAIN_TIMEOUT);
-                },
-                _ = &mut timeout, if abort == InvocationAbort::Active => {
+                }
+                ExchangeEvent::BudgetChanged => {
+                    timeout.as_mut().reset(budget.next_deadline());
+                }
+                ExchangeEvent::Timeout => {
                     if !is_invocation {
                         break Err(PluginFailure::new("timeout", "插件执行已超时"));
                     }
-                    abort = InvocationAbort::TimedOut;
+                    let outcome = terminal.deadline(&budget);
+                    completion.settle(outcome);
+                    let reason = terminal.cancel_reason().unwrap_or(CancelReason::Timeout);
+                    abort = Some(reason);
                     for cancel in active.values() {
                         let _ = cancel.send(true);
+                    }
+                    if let Some(id) = invocation_id
+                        && let Err(error) = self
+                            .write(&HostFrame::Cancel { id, reason }, &mut stop)
+                            .await
+                    {
+                        break Err(error);
                     }
                     drain
                         .as_mut()
                         .reset(tokio::time::Instant::now() + CANCEL_DRAIN_TIMEOUT);
-                },
-                _ = &mut drain, if abort != InvocationAbort::Active => {
-                    break Err(abort.error());
-                },
-                frame = self.incoming.recv() => match frame {
-                    Some(WorkerFrame::Call { id, method, args, programmatic }) => {
+                }
+                ExchangeEvent::Drain => {
+                    let reason = abort.unwrap_or(CancelReason::Timeout);
+                    break Err(cancel_failure(reason));
+                }
+                ExchangeEvent::Frame(frame) => match frame {
+                    Some(WorkerFrame::Call {
+                        id,
+                        method,
+                        args,
+                        programmatic,
+                    }) => {
                         if id <= self.last_call_id || !valid_method(&method) || args.len() > 32 {
                             break Err(PluginFailure::protocol());
                         }
                         self.last_call_id = id;
-                        if abort != InvocationAbort::Active {
-                            let outcome = Err(abort.error());
-                            if let Err(error) = self.write(&HostFrame::Complete { id, outcome }, &mut completion).await {
+                        if let Some(reason) = abort {
+                            let outcome = Err(cancel_failure(reason));
+                            if let Err(error) = self
+                                .write(&HostFrame::Complete { id, outcome }, &mut stop)
+                                .await
+                            {
                                 break Err(error);
                             }
                             continue;
                         }
                         if active.len() >= MAX_PARALLEL_CALLS {
-                            break Err(PluginFailure::new("limit_exceeded", "插件运行中的调用数量过多"));
+                            break Err(PluginFailure::new(
+                                "limit_exceeded",
+                                "插件运行中的调用数量过多",
+                            ));
                         }
                         let (cancel, mut cancelled) = watch::channel(false);
                         let host = self.host.clone();
                         let observer = self.observer.clone();
                         let operation = operation.to_owned();
-                        let mut trusted_context = context.clone();
-                        if programmatic
-                            && let Some(context) = trusted_context.as_object_mut() {
-                                context.insert("userInitiated".into(), Value::Bool(false));
-                                if let Some(nested) = context.get_mut("context").and_then(Value::as_object_mut) {
-                                    nested.insert("userInitiated".into(), Value::Bool(false));
-                                }
+                        let mut trusted_context = data.clone();
+                        if programmatic && let Some(context) = trusted_context.as_object_mut() {
+                            context.insert("userInitiated".into(), Value::Bool(false));
+                            if let Some(nested) =
+                                context.get_mut("context").and_then(Value::as_object_mut)
+                            {
+                                nested.insert("userInitiated".into(), Value::Bool(false));
                             }
-                        let call = PluginCall { method, args, invocation: invocation.to_owned(), context: trusted_context, programmatic, cancelled: cancelled.clone(), deadline: Some(effective_deadline) };
+                        }
+                        let call = PluginCall {
+                            method,
+                            args,
+                            invocation: invocation.to_owned(),
+                            context: trusted_context,
+                            programmatic,
+                            cancelled: cancelled.clone(),
+                            deadline: Some(budget.next_deadline()),
+                            budget: Some(budget.clone()),
+                        };
                         active.insert(id, cancel);
                         work.spawn(async move {
                             let started_at = Instant::now();
-                            let track = !call.method.starts_with('$') && call.invocation != "deactivate";
+                            let track =
+                                !call.method.starts_with('$') && call.invocation != "deactivate";
                             let outcome = tokio::select! {
                                 _ = cancelled.changed() => Err(PluginFailure::stopped()),
                                 outcome = async {
@@ -731,7 +892,12 @@ impl Connection {
                                 } => outcome,
                             };
                             if track && let Some(observer) = observer {
-                                observer(&operation, RuntimePhase::Capability, started_at.elapsed(), outcome.as_ref().err());
+                                observer(
+                                    &operation,
+                                    RuntimePhase::Capability,
+                                    started_at.elapsed(),
+                                    outcome.as_ref().err(),
+                                );
                             }
                             (id, outcome)
                         });
@@ -741,20 +907,35 @@ impl Connection {
                             let _ = cancel.send(true);
                         }
                     }
-                    Some(WorkerFrame::Ready { protocol: API_VERSION, outcome }) if matches!(completion, Completion::Startup(_)) => break Ok(outcome),
-                    Some(WorkerFrame::Return { id, outcome }) if matches!(completion, Completion::Invocation { id: expected, .. } if id == expected) => {
-                        break Ok(if abort != InvocationAbort::Active { Err(abort.error()) } else { outcome });
+                    Some(WorkerFrame::Ready {
+                        protocol: API_VERSION,
+                        outcome,
+                    }) if !is_invocation => break Ok(outcome),
+                    Some(WorkerFrame::Return { id, outcome }) if invocation_id == Some(id) => {
+                        if let Some(reason) = abort {
+                            // A late worker result is discarded once the host has
+                            // settled the caller.
+                            break Ok(Err(cancel_failure(reason)));
+                        }
+                        let final_outcome = terminal.commit(outcome);
+                        completion.settle(final_outcome.clone());
+                        break Ok(final_outcome);
                     }
                     Some(_) => break Err(PluginFailure::protocol()),
                     None => break Err(PluginFailure::disconnected()),
                 },
-                result = work.join_next(), if !work.is_empty() => {
-                    let Some(Ok((id, mut outcome))) = result else { break Err(PluginFailure::protocol()); };
+                ExchangeEvent::Work(result) => {
+                    let Some(Ok((id, mut outcome))) = result else {
+                        break Err(PluginFailure::protocol());
+                    };
                     active.remove(&id);
-                    if abort != InvocationAbort::Active {
-                        outcome = Err(abort.error());
+                    if let Some(reason) = abort {
+                        outcome = Err(cancel_failure(reason));
                     }
-                    if let Err(error) = self.write(&HostFrame::Complete { id, outcome }, &mut completion).await {
+                    if let Err(error) = self
+                        .write(&HostFrame::Complete { id, outcome }, &mut stop)
+                        .await
+                    {
                         break Err(error);
                     }
                 }
@@ -764,7 +945,11 @@ impl Connection {
             let _ = cancel.send(true);
         }
         work.abort_all();
-        outcome
+        match &result {
+            Ok(outcome) => completion.settle(outcome.clone()),
+            Err(failure) => completion.settle(Err(failure.clone())),
+        }
+        result
     }
 }
 
@@ -794,7 +979,7 @@ pub fn run_worker_if_requested() -> Option<i32> {
     {
         Some(
             if process_limits::apply()
-                .and_then(|()| worker::run(std::io::stdin().lock(), std::io::stdout().lock()))
+                .and_then(|()| worker::run(std::io::stdin(), std::io::stdout().lock()))
                 .is_ok()
             {
                 0
