@@ -1083,7 +1083,8 @@ impl FileIdentity {
         let identity = Self::from_metadata(&metadata);
         #[cfg(windows)]
         let identity = {
-            let (volume_serial, file_index) = windows_file_identity(path)?;
+            let (volume_serial, file_index) =
+                crate::infrastructure::storage_governance::windows_file_identity(path)?;
             Self {
                 volume_serial: Some(volume_serial),
                 file_index: Some(file_index),
@@ -1096,31 +1097,6 @@ impl FileIdentity {
     fn matches(&self, path: &std::path::Path) -> bool {
         Self::of(path).is_ok_and(|current| current == *self)
     }
-}
-
-#[cfg(windows)]
-fn windows_file_identity(path: &std::path::Path) -> std::io::Result<(u32, u64)> {
-    use std::os::windows::io::AsRawHandle;
-    use windows::Win32::Foundation::HANDLE;
-    use windows::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
-    };
-
-    let file = std::fs::File::open(path)?;
-    let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: the file handle stays open for the call and `info` is writable.
-    let result = unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) };
-    if let Err(error) = result {
-        let code = error.code().0 as u32;
-        let raw = if code & 0xffff_0000 == 0x8007_0000 {
-            (code & 0xffff) as i32
-        } else {
-            code as i32
-        };
-        return Err(std::io::Error::from_raw_os_error(raw));
-    }
-    let file_index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-    Ok((info.dwVolumeSerialNumber, file_index))
 }
 
 #[derive(Debug)]

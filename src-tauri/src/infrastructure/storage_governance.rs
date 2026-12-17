@@ -173,6 +173,31 @@ pub struct VolumeSpace {
 }
 
 #[cfg(windows)]
+pub(crate) fn windows_file_identity(path: &std::path::Path) -> std::io::Result<(u32, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
+    };
+
+    let file = std::fs::File::open(path)?;
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    // SAFETY: the file handle stays open for the call and `info` is writable.
+    let result = unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) };
+    if let Err(error) = result {
+        let code = error.code().0 as u32;
+        let raw = if code & 0xffff_0000 == 0x8007_0000 {
+            (code & 0xffff) as i32
+        } else {
+            code as i32
+        };
+        return Err(std::io::Error::from_raw_os_error(raw));
+    }
+    let file_index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Ok((info.dwVolumeSerialNumber, file_index))
+}
+
+#[cfg(windows)]
 fn volume_identity(path: &Path) -> Result<String, StorageErrorKind> {
     use std::path::{Component, Prefix};
     let Some(Component::Prefix(prefix)) = path.components().next() else {
