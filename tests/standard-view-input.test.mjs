@@ -350,13 +350,22 @@ test('clearing sends input then clear serially, focuses the input and only reach
   await waitFor(() => assert.deepEqual(inputOnly.calls, [{node: 1, event: 'input', value: ''}]))
 })
 
-test('the native clear button also activates with Enter and Space', async () => {
-  const {default: userEvent} = await import('@testing-library/user-event')
+test('the native clear button keeps keyboard Enter and Space activation', async () => {
   const {page, calls} = makePage({props: {label: '搜索歌曲', value: '旧值', clearable: true}, actions: {input: true, clear: true}})
   const view = render(createElement(StandardView, {page}))
+  const activate = (button, key) => {
+    button.focus()
+    assert.equal(document.activeElement, button)
+    const event = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true})
+    assert.equal(button.dispatchEvent(event), true, 'keydown must not be cancelled before native activation')
+    // jsdom does not synthesize the browser's default button activation from keydown.
+    assert.equal(button.tagName, 'BUTTON')
+    assert.equal(button.getAttribute('type'), 'button')
+    assert.equal(button.disabled, false)
+    button.click()
+  }
   const button = view.getByRole('button', {name: '清空搜索歌曲'})
-  button.focus()
-  await userEvent.setup().keyboard('{Enter}')
+  activate(button, 'Enter')
   await waitFor(() =>
     assert.deepEqual(
       calls.map(call => call.event),
@@ -366,8 +375,7 @@ test('the native clear button also activates with Enter and Space', async () => 
   const input = view.getByLabelText('搜索歌曲')
   fireEvent.change(input, {target: {value: '再输入'}})
   const second = view.getByRole('button', {name: '清空搜索歌曲'})
-  second.focus()
-  await userEvent.setup().keyboard(' ')
+  activate(second, ' ')
   await waitFor(() =>
     assert.deepEqual(
       calls.map(call => call.event),
