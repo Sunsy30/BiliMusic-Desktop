@@ -12,7 +12,7 @@ const {outputFiles} = await build({
   format: 'esm',
   write: false
 })
-const {createCallContext, deriveCallContext, InflightQueryPool, ContentBindings, ContentDirectory, createExtensionInvoker} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
+const {createCallContext, deriveCallContext, toWireCallContext, InflightQueryPool, ContentBindings, ContentDirectory, createExtensionInvoker} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 
 const baseRows = entries(12).map(({sourceEntryId, title, artist, artwork}) => ({
   sourceEntryId,
@@ -1574,4 +1574,91 @@ test('same-auth directories share snapshot reads and ContentBindings while prese
   const afterClose = await queueDir.resolve(pageSnap, 'find', lazyEntry, 'play')
   assert.deepEqual(afterClose, {kind: 'unavailable'})
   assert.throws(() => pageDir.current, {code: 'stale_context'})
+})
+
+test('call context origin and callerScope stay internal and are absent from wire fields', () => {
+  const foreground = createCallContext()
+  assert.equal(foreground.origin, 'foregroundContent')
+  assert.equal(foreground.callerScope, 'host')
+  const queue = createCallContext({authScope: 'queueResolution'})
+  assert.equal(queue.origin, 'queueResolution')
+  assert.equal(queue.callerScope, 'host')
+  assert.equal(queue.owner, 'queue')
+  const extensionA = createCallContext({
+    origin: 'extensionCall',
+    callerInstance: 'instance-a',
+    callerGeneration: 2,
+    accountSession: 'acct-1',
+    authVersion: 'digest-a'
+  })
+  const extensionB = createCallContext({
+    origin: 'extensionCall',
+    callerInstance: 'instance-b',
+    callerGeneration: 2,
+    accountSession: 'acct-1',
+    authVersion: 'digest-a'
+  })
+  assert.notEqual(extensionA.callerScope, 'host')
+  assert.notEqual(extensionA.callerScope, extensionB.callerScope)
+  const wire = toWireCallContext(extensionA)
+  assert.deepEqual(Object.keys(wire).sort(), ['authVersion', 'callerInstance', 'remainingMs', 'requestId', 'scope'])
+  for (const internal of ['origin', 'callerScope', 'callId', 'budgetMs', 'accountSession', 'deadlineMs', 'signal']) {
+    assert.equal(internal in wire, false, internal)
+  }
+})
+
+test('deriveCallContext inherits origin and recomputes callerScope when caller identity changes', () => {
+  const parent = createCallContext({origin: 'extensionCall', callerInstance: 'instance-a', accountSession: 'acct-1', authVersion: 'v1', budgetMs: 80, now: 1000})
+  const inherited = deriveCallContext(parent, {budgetMs: 40, now: 1000})
+  assert.equal(inherited.origin, 'extensionCall')
+  assert.equal(inherited.callerScope, parent.callerScope)
+  assert.equal(inherited.deadlineMs, 1040)
+  const switched = deriveCallContext(parent, {origin: 'foregroundContent'})
+  assert.equal(switched.origin, 'foregroundContent')
+  assert.equal(switched.callerScope, 'host')
+  const nested = deriveCallContext(parent, {callerInstance: 'instance-b'})
+  assert.equal(nested.origin, 'extensionCall')
+  assert.notEqual(nested.callerScope, parent.callerScope)
+  const explicit = deriveCallContext(parent, {callerScope: 'custom-caller'})
+  assert.equal(explicit.callerScope, 'custom-caller')
+  const queue = createCallContext({authScope: 'queueResolution'})
+  assert.equal(deriveCallContext(queue).origin, 'queueResolution')
+  assert.equal(deriveCallContext(queue).callerScope, 'host')
+})
+
+test('content sharing partitions in-flight reads by origin and callerScope', async () => {
+  const pool = new InflightQueryPool()
+  const {state, directory} = setup({pool, sourceOptions: {authScope: 'foreground', accountSession: 'acct-1', authVersion: 'v1'}})
+  const page = await directory.refresh({context: createCallContext({authScope: 'foreground', accountSession: 'acct-1', authVersion: 'v1'})})
+  const entry = page.items.get('item-1')
+  const pending = pendingMethod(state, 'resolve')
+  const base = {authScope: 'foreground', accountSession: 'acct-1', authVersion: 'v1'}
+  const foreground = createCallContext({...base, origin: 'foregroundContent'})
+  const queued = createCallContext({...base, origin: 'queueResolution'})
+  const first = directory.resolve(page, 'find', entry, 'play', {context: foreground})
+  const second = directory.resolve(page, 'find', entry, 'play', {context: queued})
+  assert.equal(pending.length, 2)
+  pending[0].resolve({kind: 'unavailable'})
+  pending[1].resolve({kind: 'unavailable'})
+  await Promise.all([first, second])
+
+  const pendingShared = pendingMethod(state, 'resolve')
+  const callerA = createCallContext({...base, origin: 'extensionCall', callerInstance: 'caller-a'})
+  const callerB = createCallContext({...base, origin: 'extensionCall', callerInstance: 'caller-b'})
+  const a = directory.resolve(page, 'find', entry, 'play', {context: callerA})
+  const b = directory.resolve(page, 'find', entry, 'play', {context: callerB})
+  assert.equal(pendingShared.length, 2)
+  pendingShared[0].resolve({kind: 'unavailable'})
+  pendingShared[1].resolve({kind: 'unavailable'})
+  await Promise.all([a, b])
+
+  const pendingSame = pendingMethod(state, 'resolve')
+  const sameA = createCallContext({...base, origin: 'extensionCall', callerInstance: 'caller-a'})
+  const sameB = createCallContext({...base, origin: 'extensionCall', callerInstance: 'caller-a'})
+  const s1 = directory.resolve(page, 'find', entry, 'play', {context: sameA})
+  const s2 = directory.resolve(page, 'find', entry, 'play', {context: sameB})
+  assert.equal(pendingSame.length, 1)
+  pendingSame[0].resolve({kind: 'unavailable'})
+  await Promise.all([s1, s2])
+  directory.close()
 })

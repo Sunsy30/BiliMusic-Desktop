@@ -1,6 +1,6 @@
 import {PluginError, PROTOCOL_LIMITS, validateProtocolPayload} from '../../../packages/plugin-sdk/contract.mjs'
 import type {BrowseRequest, BrowseResult, ContentEntry, ResolveCandidate, ResolveRequest, ResolveResult} from '../../../packages/plugin-sdk/sdk.mjs'
-import {canonicalKey, createCallContext, deriveCallContext, isCallContextExpired, linkAbortSignals, remainingBudgetMs, type PluginCallContext, type PluginCallOwner, type PluginCallScope} from './callContext'
+import {callerScopeFor, canonicalKey, createCallContext, deriveCallContext, isCallContextExpired, linkAbortSignals, remainingBudgetMs, type PluginCallContext, type PluginCallOwner, type PluginCallScope} from './callContext'
 import {InflightQueryPool} from './inflightQueries'
 
 export type DirectoryQuery = Pick<BrowseRequest, 'directory' | 'sort' | 'filters' | 'limit'>
@@ -175,7 +175,9 @@ export class ContentDirectory {
   }
   private scopePartition(context: PluginCallContext) {
     const auth = this.snapshotAuth(context)
-    return [this.source.key, auth.accountSession, auth.authScope, auth.authVersion]
+    const origin = context.origin ?? (auth.authScope === 'queueResolution' ? 'queueResolution' : 'foregroundContent')
+    const callerScope = callerScopeFor(origin, context)
+    return [this.source.key, auth.accountSession, auth.authScope, auth.authVersion, origin, callerScope]
   }
   private assertScopeBinding(context: PluginCallContext, lock: boolean) {
     if (context.authScope !== this.boundAuthScope) {
