@@ -192,12 +192,18 @@ test('M5 acceptance Node layer passes all seven automated checks and never claim
   assert.equal(report.pendingExternalChecks.officialReleaseComparison.reference.measuredThisRound, false)
   assert.match(report.pendingExternalChecks.officialReleaseComparison.reference.url, /issuecomment-7773943286/)
   assert.equal(report.pendingExternalChecks.upstreamIntegration, undefined)
-  assert.equal(report.pendingExternalChecks.items.some(item => item.id === 'upstreamPrIntegration'), false)
+  assert.equal(
+    report.pendingExternalChecks.items.some(item => item.id === 'upstreamPrIntegration'),
+    false
+  )
   assert.equal(report.mergedEvidence.status, 'merged')
-  assert.deepEqual(report.mergedEvidence.entries.map(entry => ({pr: entry.pr, mergeCommit: entry.mergeCommit, status: entry.status, matrixStatus: entry.matrixStatus})), [
-    {pr: '#220', mergeCommit: '86a5d504', status: 'merged', matrixStatus: 'present'},
-    {pr: '#222', mergeCommit: '595ed3eb', status: 'merged', matrixStatus: 'present'}
-  ])
+  assert.deepEqual(
+    report.mergedEvidence.entries.map(entry => ({pr: entry.pr, mergeCommit: entry.mergeCommit, status: entry.status, matrixStatus: entry.matrixStatus})),
+    [
+      {pr: '#220', mergeCommit: '86a5d504', status: 'merged', matrixStatus: 'present'},
+      {pr: '#222', mergeCommit: '595ed3eb', status: 'merged', matrixStatus: 'present'}
+    ]
+  )
   assert.deepEqual(report.mergedEvidence.entries[0].components, ['pluginPlatformCodec', 'pluginPlatform'])
   assert.deepEqual(report.mergedEvidence.entries[1].components, ['runtimeFix'])
   assert.equal(report.mergedEvidence.upstreamIntegration.status, 'merged')
@@ -213,7 +219,10 @@ test('M5 acceptance Node layer passes all seven automated checks and never claim
   assert.equal(report.currentVerification.fullAcceptance, false)
   assert.equal(report.currentVerification.ok, false)
   const pendingDetails = ['independentDeveloperDrill', 'realDeviceVerification', 'coldStartFirstFrameAndPersistentWorker', 'officialReleaseComparison']
-  assert.deepEqual(report.pendingExternalChecks.items.map(item => item.id), ['independentDeveloperReplacementDrill', 'multiPlatformRealDeviceAcceptance', 'coldStartFirstFrameAndPersistentWorker', 'officialSignedReleaseComparison'])
+  assert.deepEqual(
+    report.pendingExternalChecks.items.map(item => item.id),
+    ['independentDeveloperReplacementDrill', 'multiPlatformRealDeviceAcceptance', 'coldStartFirstFrameAndPersistentWorker', 'officialSignedReleaseComparison']
+  )
   for (const [index, key] of pendingDetails.entries()) {
     const {id, ...itemDetail} = report.pendingExternalChecks.items[index]
     assert.deepEqual(report.pendingExternalChecks[key], itemDetail, `${key} detail must match items entry`)

@@ -67,7 +67,7 @@ function buildPendingExternalChecks() {
     items.push({id, ...detail})
   }
   const statuses = new Set(Object.values(details).map(item => item.status))
-  const status = statuses.has('failed') ? 'failed' : statuses.has('pending') ? 'pending' : 'verified'
+  const status = ['failed', 'pending'].find(value => statuses.has(value)) ?? 'verified'
   return {status, ...details, items}
 }
 
@@ -92,9 +92,7 @@ function buildMergedEvidence(matrix) {
   })
   const matrixStatus = entries.length > 0 && entries.every(entry => entry.matrixStatus === 'present') ? 'present' : 'incomplete'
   const owner = matrix?.upstreamOwner ?? components.find(component => typeof component.entry?.owner === 'string')?.entry.owner ?? null
-  const note = matrixStatus === 'present'
-    ? '#220 与 #222 已合入且矩阵组件均为 present；#209 issuecomment-7773943286 记录的原包与已有联调仅作引用证据，本轮未重新实测。'
-    : '矩阵上游组件未全部为 present，合入证据不完整；#209 issuecomment-7773943286 记录的原包与已有联调仅作引用证据，本轮未重新实测。'
+  const note = matrixStatus === 'present' ? '#220 与 #222 已合入且矩阵组件均为 present；#209 issuecomment-7773943286 记录的原包与已有联调仅作引用证据，本轮未重新实测。' : '矩阵上游组件未全部为 present，合入证据不完整；#209 issuecomment-7773943286 记录的原包与已有联调仅作引用证据，本轮未重新实测。'
   return {
     status: matrixStatus === 'present' ? 'merged' : 'incomplete',
     upstreamIntegration: {
@@ -3796,8 +3794,9 @@ export async function runM5Acceptance(rootDir = ROOT, options = {}) {
     const nativeHostVerified = includeRustHostTests && rollbackDrill.rustHostVerification === 'passed' && rustHostTests.length === 3 && rustHostTests.every(test => test?.ran === true && test?.passed === true && test?.matchedTests >= 1 && test?.passedCount >= 1)
     const fullAcceptance = nodeChecksPassed && nativeHostVerified
     const ok = fullAcceptance === true
+    const verificationPassed = includeRustHostTests ? fullAcceptance : nodeChecksPassed
     const currentVerification = {
-      status: includeRustHostTests ? (fullAcceptance ? 'passed' : 'failed') : (nodeChecksPassed ? 'passed' : 'failed'),
+      status: verificationPassed ? 'passed' : 'failed',
       matrixValid: compatibilityMatrix.matrixValid === true,
       compatibilityLockPassed: compatibilityMatrix.compatibilityLock?.passed === true,
       cargoIsolationPassed: compatibilityMatrix.cargoIsolation?.passed === true,
