@@ -1,7 +1,11 @@
-use super::plugin_platform::{Instance, PluginHost, current_account, main_window};
+use super::plugin_platform::{
+    Instance, PluginHost, current_account, main_window, record_timeline, timeline_code,
+    timeline_enabled, timeline_outcome,
+};
 use crate::{
     infrastructure::{
         diagnostics::now_ms,
+        operation_timeline::TimelineRecord,
         plugins::{ExecutablePlugin, PluginRegistry},
     },
     plugin_runtime::{
@@ -396,6 +400,17 @@ async fn on_page(app: AppHandle, scope: Arc<PageScope>, call: PageRequest) -> Re
     let host = app.state::<PluginHost>();
     if call.method == "closed" {
         if let Some(closed) = host.pages.remove(&scope.handle) {
+            record_timeline(
+                &app,
+                TimelineRecord {
+                    key: &scope.handle,
+                    event: "page-destroy",
+                    subject: "page",
+                    outcome: "succeeded",
+                    plugin_id: Some(&scope.instance.owner.id),
+                    ..Default::default()
+                },
+            );
             notify_view(app, closed, "$viewClosed").await;
         }
         return Ok(Value::Null);
@@ -425,10 +440,12 @@ async fn on_page(app: AppHandle, scope: Arc<PageScope>, call: PageRequest) -> Re
         }
         ("request", [Value::String(action), payload]) if named(action) => {
             check_size(payload)?;
+            let timeline_started = timeline_enabled(&app).then(Instant::now);
+            let operation_id = timeline_started.map(|_| scope.handle.clone());
             let result = scope
                 .instance
                 .runtime
-                .invoke(
+                .invoke_with_budget(
                     "view",
                     json!({
                         "id": scope.id,
@@ -437,8 +454,47 @@ async fn on_page(app: AppHandle, scope: Arc<PageScope>, call: PageRequest) -> Re
                         "window": scope.handle,
                         "context": {"trigger": "view", "userInitiated": call.user_initiated, "actionAt": action_at, "view": scope.handle},
                     }),
+                    None,
+                    operation_id,
                 )
-                .await?;
+                .await;
+            if let Some(started) = timeline_started {
+                let elapsed = started.elapsed();
+                let bytes = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|value| serde_json::to_vec(value).ok())
+                    .map(|value| value.len() as u64);
+                record_timeline(
+                    &app,
+                    TimelineRecord {
+                        key: &scope.handle,
+                        event: "callback",
+                        subject: "page",
+                        outcome: timeline_outcome(result.as_ref().err()),
+                        code: result.as_ref().err().map(timeline_code),
+                        duration: Some(elapsed),
+                        bytes,
+                        plugin_id: Some(&scope.instance.owner.id),
+                        ..Default::default()
+                    },
+                );
+                if call.user_initiated {
+                    record_timeline(
+                        &app,
+                        TimelineRecord {
+                            key: &scope.handle,
+                            event: "interactive",
+                            subject: "page",
+                            outcome: "succeeded",
+                            duration: Some(elapsed),
+                            plugin_id: Some(&scope.instance.owner.id),
+                            ..Default::default()
+                        },
+                    );
+                }
+            }
+            let result = result?;
             scope.check(&app).await?;
             Ok(result)
         }
@@ -966,8 +1022,19 @@ pub async fn extension_close_view(
     view: String,
 ) -> Result<()> {
     main_window(&window)?;
-    host.pages.get(&instance, &view)?;
+    let scope = host.pages.get(&instance, &view)?;
     if let Some(closed) = host.pages.remove(&view) {
+        record_timeline(
+            window.app_handle(),
+            TimelineRecord {
+                key: &view,
+                event: "page-destroy",
+                subject: "page",
+                outcome: "succeeded",
+                plugin_id: Some(&scope.instance.owner.id),
+                ..Default::default()
+            },
+        );
         host.pages
             .remember(&closed, &window.state::<PluginRegistry>());
         // The owner may be waiting for this command's return inside its worker.

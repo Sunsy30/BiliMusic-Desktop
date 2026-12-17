@@ -46,6 +46,7 @@ import {demoTracks} from '../library/demoTracks'
 import {createDesktopSleepTimer, noSleep, type SleepState} from './desktopSleepTimer'
 import {isDetachedServiceStopped} from './contracts'
 import {createPlaybackHandoff, type PlaybackWatermark} from './playbackHandoff'
+import {beginOperationTimeline, clearOperationTimelines, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
 
 configureQueueIdGenerator(requireRandomUuid)
 
@@ -258,6 +259,111 @@ function trackNativeAdvance(task: Promise<unknown>) {
 }
 export const logicalPlaybackIdentity = () => `${logicalPlaybackVersion}:${isMobile ? nativeSession || '' : ''}`
 const startPlaybackDiagnosticTrace = (details: DiagnosticDetails, id?: string) => startDiagnosticTrace('playback', details, id, isPlaybackOffline)
+type PlayerTimelineSession = {
+  timeline: TimelineHandle
+  request: number
+  diagnosticId: string | undefined
+  trackId: string
+  epoch: number
+  nativeSession?: string
+  succeeded: boolean
+}
+let playerTimelineSession: PlayerTimelineSession | undefined
+let lastProgressRecordAt = Number.NEGATIVE_INFINITY
+const retiredNativeSessions = new Set<string>()
+
+function retireNativeSession(session: PlayerTimelineSession | undefined) {
+  if (!session?.nativeSession) return
+  retiredNativeSessions.add(session.nativeSession)
+  if (retiredNativeSessions.size > 32) {
+    const oldest = retiredNativeSessions.values().next().value
+    if (oldest) retiredNativeSessions.delete(oldest)
+  }
+}
+
+function playerCode(error: unknown): string {
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
+  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  if (code === 'stale_context') return 'stale_context'
+  if (code === 'permission_denied') return 'permission_denied'
+  if (code === 'limit_exceeded') return 'limit_exceeded'
+  if (code === 'busy') return 'busy'
+  if (code === 'invalid_argument') return 'invalid_argument'
+  return 'failed'
+}
+
+function playerOutcome(error: unknown): TimelineOutcome {
+  const code = playerCode(error)
+  if (code === 'cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  return 'failed'
+}
+
+function playerFailureEvent(outcome: TimelineOutcome): 'state' | 'timeout' | 'cancel' {
+  if (outcome === 'timeout') return 'timeout'
+  if (outcome === 'cancelled') return 'cancel'
+  return 'state'
+}
+
+function cancelPlayerTimeline(session: PlayerTimelineSession | undefined, event: 'cancel' | 'cleanup' = 'cancel') {
+  if (!session) return
+  session.timeline.recordLocal({event, subject: 'player', outcome: 'cancelled', code: 'cancelled', cancelled: true})
+  session.timeline.finish('cancelled')
+}
+
+function settlePlayerTimeline(session: PlayerTimelineSession | undefined) {
+  if (!session) return
+  if (session.succeeded) session.timeline.finish('succeeded')
+  else cancelPlayerTimeline(session)
+}
+
+function beginPlayerSession(timeline: TimelineHandle | undefined, request: number, diagnosticId: string | undefined, trackId: string) {
+  retireNativeSession(playerTimelineSession)
+  settlePlayerTimeline(playerTimelineSession)
+  lastProgressRecordAt = Number.NEGATIVE_INFINITY
+  playerTimelineSession = timeline ? {timeline, request, diagnosticId, trackId, epoch: accountEpoch(), succeeded: false} : undefined
+  return playerTimelineSession
+}
+
+function recordPlayerProgress(session: PlayerTimelineSession | undefined, seconds: number) {
+  if (!session || !session.timeline.active || session.epoch !== accountEpoch()) return
+  if (!Number.isFinite(seconds) || seconds < 0) return
+  const now = timelineNow()
+  if (now - lastProgressRecordAt < 500) return
+  lastProgressRecordAt = now
+  session.timeline.recordLocal({event: 'playback-progress', subject: 'player', outcome: 'succeeded', value: Math.round(seconds * 1000), unit: 'ms'})
+}
+
+function recordPlayerEvent(session: PlayerTimelineSession | undefined, event: 'state' | 'progress' | 'cancel' | 'timeout' | 'cleanup' | 'late', outcome: TimelineOutcome, started?: number, code?: string, cancelled = false) {
+  if (!session || !session.timeline.active || session.epoch !== accountEpoch()) return
+  session.timeline.recordLocal({
+    event,
+    subject: 'player',
+    outcome,
+    ...(code && {code}),
+    ...(cancelled && {cancelled: true}),
+    ...(started !== undefined && {durationMs: Math.max(0, timelineNow() - started)})
+  })
+}
+
+function currentDesktopSession() {
+  const session = playerTimelineSession
+  if (!session || session.epoch !== accountEpoch() || session.request !== playRequest || session.trackId !== loadedTrackId || !session.timeline.active) return undefined
+  return session
+}
+
+function currentNativeSession(state: IOSAudioState) {
+  const session = playerTimelineSession
+  if (!session || session.epoch !== accountEpoch() || !session.timeline.active) return undefined
+  if (state.id && state.id !== session.trackId) return undefined
+  const nativeSession = state.engineInstanceId && state.sessionId ? `${state.engineInstanceId}:${state.sessionId}` : undefined
+  if (nativeSession && retiredNativeSessions.has(nativeSession)) return undefined
+  if (session.nativeSession) return nativeSession === session.nativeSession ? session : undefined
+  if (!state.diagnosticId || state.diagnosticId !== session.diagnosticId) return undefined
+  if (nativeSession) session.nativeSession = nativeSession
+  return session
+}
 let playbackTrace: {id: string; trace: ReturnType<typeof startDiagnosticTrace>; firstData: boolean} | undefined
 function trackDiagnosticDetails(track: Track, source?: QueueSource): DiagnosticDetails {
   return {
@@ -547,6 +653,10 @@ async function ensurePlaying(explicit = true) {
 export function resetPlayerForAccount() {
   if (accountReset) return accountReset
   accountResetting = true
+  cancelPlayerTimeline(playerTimelineSession, 'cleanup')
+  playerTimelineSession = undefined
+  retiredNativeSessions.clear()
+  clearOperationTimelines()
   entryPlayer.reset()
   flushPlayerSnapshot()
   flushPosition()
@@ -664,6 +774,9 @@ function bindAudioEvents(element: HTMLAudioElement) {
   on('playing', () => {
     observeDesktopPosition(element)
     usePlayerStore.setState({status: 'playing', error: null})
+    const session = currentDesktopSession()
+    recordPlayerProgress(session, element.currentTime)
+    recordPlayerEvent(session, 'progress', 'succeeded')
   })
   on('pause', () => {
     const status = usePlayerStore.getState().status
@@ -677,6 +790,7 @@ function bindAudioEvents(element: HTMLAudioElement) {
     if (element.currentTime !== usePlayerStore.getState().progressSeconds) {
       usePlayerStore.setState({progressSeconds: element.currentTime})
     }
+    recordPlayerProgress(currentDesktopSession(), element.currentTime)
     if (maybeSkipTrackOutro(loadedTrackId, element.currentTime, duration, !element.paused)) return
     if (!desktopSleep.check()) maybeUpgradeDesktop()
   })
@@ -695,6 +809,9 @@ function bindAudioEvents(element: HTMLAudioElement) {
     if (loadedTrackId === null || loadedTrackId !== usePlayerStore.getState().current?.id) return
     if (audio?.error?.code === 2 && recoverPlayback({code: 'html_media:2', message: 'Network error'})) return
     const mediaCode = audio?.error?.code
+    const session = currentDesktopSession()
+    recordPlayerEvent(session, 'state', 'failed', undefined, 'failed')
+    if (session) session.timeline.finish('failed')
     usePlayerStore.setState({status: 'error', error: playbackIssue(mediaCode === 3 ? 'audio-decode' : 'audio-playback', null, mediaCode === 3 ? '音频解码失败，请尝试更换音质' : '音频流加载失败，请重试', `html_media:${mediaCode}`)})
   })
 }
@@ -928,6 +1045,7 @@ export const usePlayerStore = create<PlayerState>()(
           ++logicalPlaybackVersion
         }
         const request = ++playRequest,
+          previousRequest = request - 1,
           qualityIntent = sourceSwitchRequest,
           seekRevision = desktopSeekRevision
         markPlayIntentNow()
@@ -949,6 +1067,17 @@ export const usePlayerStore = create<PlayerState>()(
         }
         if (!refreshing) playbackTrace = undefined
         const trace = diagnosticTrace(track, previous.queueSource)
+        const existing = playerTimelineSession
+        const continuing = refreshing && existing && existing.timeline.active && existing.epoch === accountEpoch() && existing.request === previousRequest && existing.trackId === track.id && existing.diagnosticId === trace.operation ? existing : undefined
+        const session = continuing ?? beginPlayerSession(beginOperationTimeline('player'), request, trace.operation, track.id)
+        if (continuing) {
+          retireNativeSession(continuing)
+          continuing.request = request
+          continuing.nativeSession = undefined
+        }
+        const timeline = session?.timeline
+        const playStarted = timelineNow()
+        timeline?.recordLocal({event: 'dispatch', subject: 'player', outcome: 'started'})
         trace.update({source: undefined, codec: undefined, requestedQuality: undefined, actualQuality: undefined})
         trace.emit('resolve', 'started')
         set({current: track, status: 'resolving', progressSeconds: openingPosition, durationSeconds: track.durationSeconds, error: null, queueFeedback: undefined})
@@ -975,6 +1104,7 @@ export const usePlayerStore = create<PlayerState>()(
                 return
               }
               track = visible[0]
+              if (session) session.trackId = track.id
               trace.update(trackDiagnosticDetails(track, previous.queueSource))
               if (playbackTrace?.trace === trace) playbackTrace.id = track.id
               set({current: track, durationSeconds: track.durationSeconds, progressSeconds: 0})
@@ -1041,6 +1171,10 @@ export const usePlayerStore = create<PlayerState>()(
             initialPositionPending = position > 0
             const nativeTrack = isAndroid ? {...storedTrack, liked: get().current?.liked ?? storedTrack.liked} : storedTrack
             await playMobileAudio(nativeTrack, plan.url, position, effectiveVolume(get()), true, loadedCollectionRef, get().rate, false, plan.upgradeUrl, resumePolicy, gain, trace.operation, accountSession, plan.source)
+            if (session) {
+              recordPlayerEvent(session, 'state', 'succeeded', playStarted)
+              session.succeeded = true
+            }
             return
           }
           const element = playerAudio()
@@ -1069,10 +1203,19 @@ export const usePlayerStore = create<PlayerState>()(
           commitDesktopSeek(element)
           if (plan.upgradeUrl) pendingDesktopUpgrade = {url: plan.upgradeUrl, startAt: position + 0.75, request, qualityIntent}
           await element.play()
+          if (session) {
+            recordPlayerEvent(session, 'state', 'succeeded', playStarted)
+            session.succeeded = true
+          }
         } catch (error) {
           if (request !== playRequest) return
           // The media error event may already have reported the specific failure before play() rejected.
           if (!isMobile && stage === 'audio-start' && get().status === 'error') return
+          if (session) {
+            const outcome = playerOutcome(error)
+            recordPlayerEvent(session, playerFailureEvent(outcome), outcome, playStarted, playerCode(error), outcome === 'cancelled')
+            session.timeline.finish(outcome)
+          }
           const issue = playbackIssue(stage, error, '暂时无法播放这首歌，请重试')
           if (recordingTrack) trace.emit('track-record', 'failed', {code: issue.code})
           if (isExpiredPlaybackSource(error) && !get().occurrences) {
@@ -1997,6 +2140,7 @@ function onNativeState(state: IOSAudioState) {
   const fallbackPosition = newSession ? 0 : undefined
   const position = state.position !== undefined && Number.isFinite(state.position) ? state.position : fallbackPosition
   const resolvedDuration = state.duration || usePlayerStore.getState().durationSeconds || current.durationSeconds
+  if (position !== undefined && !state.stopped) recordPlayerProgress(currentNativeSession(state), position)
   usePlayerStore.setState({
     status: state.stopped && state.status === 'buffering' ? 'resolving' : state.status || 'paused',
     ...(position === undefined ? {} : {progressSeconds: position}),

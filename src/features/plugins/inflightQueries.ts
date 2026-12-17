@@ -1,5 +1,6 @@
 import {PluginError} from '../../../packages/plugin-sdk/contract.mjs'
 import {deriveCallContext, remainingBudgetMs, type PluginCallContext} from './callContext'
+import {operationTimelineForId, timelineNow, type TimelineOutcome} from '../../services/operationTimeline'
 
 export type InflightRunOptions = {
   key: string
@@ -35,6 +36,31 @@ type InflightEntry = {
 
 const MAX_TIMEOUT_DELAY_MS = 2_147_483_647
 
+function poolCode(error: unknown): string {
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
+  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  if (code === 'stale_context') return 'stale_context'
+  if (code === 'permission_denied') return 'permission_denied'
+  if (code === 'limit_exceeded') return 'limit_exceeded'
+  if (code === 'busy') return 'busy'
+  if (code === 'invalid_argument') return 'invalid_argument'
+  return 'failed'
+}
+
+function poolOutcome(error: unknown): TimelineOutcome {
+  const code = poolCode(error)
+  if (code === 'cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  return 'failed'
+}
+
+function poolFailureEvent(outcome: TimelineOutcome): 'content' | 'timeout' | 'cancel' {
+  if (outcome === 'timeout') return 'timeout'
+  if (outcome === 'cancelled') return 'cancel'
+  return 'content'
+}
+
 function clampDelay(ms: number): number {
   if (!Number.isFinite(ms) || ms <= 0) return 0
   return Math.min(MAX_TIMEOUT_DELAY_MS, Math.floor(ms))
@@ -42,9 +68,18 @@ function clampDelay(ms: number): number {
 
 export class InflightQueryPool {
   private readonly entries = new Map<string, InflightEntry>()
+  private peak = 0
 
   get size(): number {
     return this.entries.size
+  }
+
+  get maxSize(): number {
+    return this.peak
+  }
+
+  has(key: string): boolean {
+    return this.entries.has(key)
   }
 
   countByTag(tag: string): number {
@@ -61,17 +96,26 @@ export class InflightQueryPool {
 
   async run<T>(options: InflightRunOptions, execute: (signal: AbortSignal, context: PluginCallContext) => Promise<T>): Promise<T> {
     options.check?.()
+    const timeline = options.context.traceId ? operationTimelineForId(options.context.traceId) : undefined
     if (options.sourceSignal?.aborted) {
       options.check?.()
+      timeline?.record({event: 'cancel', subject: 'content', outcome: 'cancelled', code: 'stale_context', cancelled: true, hit: 'shared'})
       throw new PluginError('stale_context', '内容来源已失效')
     }
-    if (options.context.signal?.aborted) throw new PluginError('cancelled', '请求已取消')
+    if (options.context.signal?.aborted) {
+      timeline?.record({event: 'cancel', subject: 'content', outcome: 'cancelled', code: 'cancelled', cancelled: true, hit: 'shared'})
+      throw new PluginError('cancelled', '请求已取消')
+    }
     const now = options.now ?? Date.now
-    if (remainingBudgetMs(options.context, now()) <= 0) throw new PluginError('timeout', '请求已超时')
+    if (remainingBudgetMs(options.context, now()) <= 0) {
+      timeline?.record({event: 'timeout', subject: 'content', outcome: 'timeout', code: 'timeout', hit: 'shared'})
+      throw new PluginError('timeout', '请求已超时')
+    }
 
     const existing = this.entries.get(options.key)
     if (existing) {
       if (existing.deadlineMs <= now()) {
+        timeline?.record({event: 'timeout', subject: 'content', outcome: 'timeout', code: 'timeout', hit: 'shared'})
         this.failEntry(existing, new PluginError('timeout', '请求已超时'))
         throw new PluginError('timeout', '请求已超时')
       }
@@ -91,7 +135,7 @@ export class InflightQueryPool {
       }
       const {consumer, promise} = this.createConsumer<T>(existing, options.context, options.check, now, cancelExisting)
       existing.consumers.add(consumer)
-      return promise
+      return this.observe(promise, timeline, true)
     }
 
     const entry: InflightEntry = {
@@ -145,6 +189,7 @@ export class InflightQueryPool {
     const {consumer: firstConsumer, promise} = this.createConsumer<T>(entry, options.context, options.check, now, cancelConsumer)
     entry.consumers.add(firstConsumer)
     this.entries.set(entry.key, entry)
+    if (this.entries.size > this.peak) this.peak = this.entries.size
 
     const underlyingContext = deriveCallContext(options.context, {signal: entry.controller.signal, deadlineMs: entry.deadlineMs})
     const executeEntry = async () => {
@@ -156,7 +201,34 @@ export class InflightQueryPool {
       }
     }
     void executeEntry()
-    return promise
+    return this.observe(promise, timeline, false)
+  }
+
+  private observe<T>(promise: Promise<T>, timeline: ReturnType<typeof operationTimelineForId>, shared: boolean): Promise<T> {
+    if (!timeline) return promise
+    const started = timelineNow()
+    const hit = shared ? 'shared' : 'network'
+    const depth = Math.max(1, this.entries.size)
+    const peak = Math.max(this.peak, depth)
+    timeline.record({event: 'content', subject: 'content', outcome: 'started', hit})
+    const finish = (error?: unknown) => {
+      const durationMs = Math.max(0, timelineNow() - started)
+      const outcome = error === undefined ? 'succeeded' : poolOutcome(error)
+      const event = error === undefined ? 'content' : poolFailureEvent(outcome)
+      const failure = error === undefined ? {} : {code: poolCode(error), cancelled: outcome === 'cancelled'}
+      timeline.record({event, subject: 'content', outcome, hit, durationMs, ...failure})
+      timeline.record({event: 'queue', subject: 'queue', outcome, durationMs, depth, peak, ...failure})
+    }
+    return promise.then(
+      value => {
+        finish()
+        return value
+      },
+      error => {
+        finish(error)
+        throw error
+      }
+    )
   }
 
   private resolveEntry(entry: InflightEntry, value: unknown) {

@@ -1,3 +1,4 @@
+import {operationTimelineForId, timelineNow, type TimelineOutcome} from '../../services/operationTimeline'
 import {PluginError, HOST_CONTRACTS} from '../../../packages/plugin-sdk/contract.mjs'
 import type {ProviderDeclaration} from '../../../packages/plugin-sdk/sdk.mjs'
 import type {InstalledExtension} from './host'
@@ -12,6 +13,41 @@ const resolve = 'bilimusic.content.resolve'
 // Existing three-argument senders remain callable; the host adapter supplies
 // dispatchProviderExtension, which forwards the context to real cancellation.
 export type Dispatch = (plugin: string, kind: 'extension', payload: Record<string, unknown>, callContext?: PluginCallContext) => Promise<unknown>
+function contentCode(error: unknown): string {
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
+  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  if (code === 'stale_context') return 'stale_context'
+  if (code === 'permission_denied') return 'permission_denied'
+  if (code === 'limit_exceeded') return 'limit_exceeded'
+  if (code === 'busy') return 'busy'
+  if (code === 'invalid_argument') return 'invalid_argument'
+  return 'failed'
+}
+
+function contentOutcome(error: unknown): TimelineOutcome {
+  const code = contentCode(error)
+  if (code === 'cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  return 'failed'
+}
+
+function contentFailureEvent(outcome: TimelineOutcome): 'content' | 'timeout' | 'cancel' {
+  if (outcome === 'timeout') return 'timeout'
+  if (outcome === 'cancelled') return 'cancel'
+  return 'content'
+}
+
+function contentBytes(value: unknown): number | undefined {
+  try {
+    const encoded: unknown = JSON.stringify(value)
+    if (typeof encoded !== 'string') return undefined
+    return new TextEncoder().encode(encoded).length
+  } catch {
+    return undefined
+  }
+}
+
 function stale(): never {
   throw new PluginError('stale_context', '内容授权已更新')
 }
@@ -59,8 +95,22 @@ function makeSource(extension: InstalledExtension, provider: ProviderDeclaration
     const linked = callContext.signal === cancel ? {signal: callContext.signal, dispose: () => {}} : linkAbortSignals(callContext.signal, cancel)
     const dispatchContext = linked.signal && linked.signal !== callContext.signal ? {...callContext, signal: linked.signal} : callContext
     const {contract, id, version} = target
+    const timeline = callContext.traceId ? operationTimelineForId(callContext.traceId) : undefined
+    const started = timeline ? timelineNow() : 0
+    const requestId = dispatchContext.requestId
+    if (timeline) timeline.record({event: 'content', subject: 'content', outcome: 'started', pluginId: plugin, link: requestId, hit: 'network'})
     try {
-      return await send(plugin, 'extension', {contract, id, version, digest, method, input}, dispatchContext)
+      const result = await send(plugin, 'extension', {contract, id, version, digest, method, input}, dispatchContext)
+      if (timeline) {
+        timeline.record({event: 'content', subject: 'content', outcome: 'succeeded', pluginId: plugin, link: requestId, hit: 'network', durationMs: Math.max(0, timelineNow() - started), bytes: contentBytes(result), roundTrips: 1})
+      }
+      return result
+    } catch (error) {
+      if (timeline) {
+        const outcome = contentOutcome(error)
+        timeline.record({event: contentFailureEvent(outcome), subject: 'content', outcome, pluginId: plugin, link: requestId, hit: 'network', code: contentCode(error), cancelled: outcome === 'cancelled', durationMs: Math.max(0, timelineNow() - started), roundTrips: 1})
+      }
+      throw error
     } finally {
       linked.dispose()
     }

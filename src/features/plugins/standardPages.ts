@@ -10,6 +10,7 @@ import {PluginError} from '../../../packages/plugin-sdk/contract.mjs'
 import {failure, type PluginSession} from './context'
 import type {createContentRegistry} from './contentProviders'
 import {StandardSession} from './standardSession'
+import {operationTimelineForLocal} from '../../services/operationTimeline'
 
 type Direct = {id: string; title: string; directory: string; ranked: boolean; icon?: IconReference; skeleton?: 'list'; components?: never}
 type Declaration = Extract<ViewDeclaration, {renderer: 'standard'}> | Direct
@@ -307,6 +308,9 @@ export class StandardPage {
     this.alive = false
     this.pageAbort.abort()
     this.session.signal.removeEventListener('abort', this.dispose)
+    const timeline = operationTimelineForLocal(`view:${this.id}`)
+    timeline?.recordLocal({event: 'page-destroy', subject: 'page', outcome: 'succeeded', pluginId: this.session.manifest.id})
+    timeline?.finish('succeeded')
     if (retain && this.opened) {
       const records = saved.get(this.session) ?? new Map<string, Route>()
       // If a suspended view is evicted, retain a restorable root, never an orphan child.

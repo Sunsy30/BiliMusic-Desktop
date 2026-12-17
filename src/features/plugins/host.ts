@@ -1,4 +1,4 @@
-import {invoke} from '@tauri-apps/api/core'
+import {invoke, isTauri} from '@tauri-apps/api/core'
 import {emit, listen} from '@tauri-apps/api/event'
 import {create} from 'zustand'
 import {EVENTS, FILE_CHUNK_BYTES, HOST_API_VERSION, HOST_CONTRACTS, PROTOCOL_VERSIONS, permissionsForCall, validateRequest} from '../../../packages/plugin-sdk/contract.mjs'
@@ -12,7 +12,7 @@ import {STANDARD_COMPONENTS, STANDARD_UI_FEATURES} from '../../../packages/plugi
 import {entryHandlers} from './entryHandlers'
 import {createContentRegistry} from './contentProviders'
 import {createExtensionInvoker} from './hostDispatch'
-import type {PluginCallContext} from './callContext'
+import {createCallContext, type PluginCallContext} from './callContext'
 import {accountEpoch} from '../../services/accountScope'
 import {usePlayerStore} from '../player/playerStore'
 import {musicHandlers, playerSnapshot, trackInfo, type Handler} from './music'
@@ -28,6 +28,7 @@ import {isPureTheme, themeDeclarations} from './theme'
 import {holdSelection, type ExtensionSelection} from './selection'
 import {installDownloadEvents} from './downloadEvents'
 import {dismissEmbeddedView, forgetEmbeddedView} from './embeddedView'
+import {beginOperationTimeline, clearOperationTimelines, operationTimelineForContext, operationTimelineHasView, timelineNow, type TimelineHandle, type TimelineOutcome, type TimelineSubject} from '../../services/operationTimeline'
 
 export type SlotAction = {command: string; args?: unknown}
 export type SlotModel = {
@@ -275,24 +276,75 @@ function checkPermissions(session: PluginSession, call: Call) {
   }
 }
 
-async function request(call: Call) {
-  checkCall(call)
-  const handler = Object.hasOwn(handlers, call.method) && handlers[call.method]
-  if (!handler) return failure('unsupported', '当前环境未提供此插件接口')
+function timelineSubject(method: string): TimelineSubject {
+  if (method.startsWith('blob.') || method.startsWith('storage.')) return 'storage'
+  if (method.startsWith('player.')) return 'player'
+  if (method.startsWith('music.') || method.startsWith('library.')) return 'content'
+  return 'plugin'
+}
+
+function timelineCode(error: unknown): string {
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
+  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  if (code === 'stale_context') return 'stale_context'
+  if (code === 'permission_denied') return 'permission_denied'
+  if (code === 'limit_exceeded') return 'limit_exceeded'
+  if (code === 'busy') return 'busy'
+  if (code === 'plugin_worker_exit') return 'worker_exit'
+  if (code === 'invalid_argument') return 'invalid_argument'
+  return 'failed'
+}
+
+function timelineOutcome(error: unknown): TimelineOutcome {
+  const code = timelineCode(error)
+  if (code === 'cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  return 'failed'
+}
+
+function timelineFailureEvent(outcome: TimelineOutcome): 'reply' | 'timeout' | 'cancel' {
+  if (outcome === 'timeout') return 'timeout'
+  if (outcome === 'cancelled') return 'cancel'
+  return 'reply'
+}
+
+function timelineBytes(value: unknown): number | undefined {
+  try {
+    const encoded: unknown = JSON.stringify(value)
+    if (typeof encoded !== 'string') return undefined
+    return new TextEncoder().encode(encoded).length
+  } catch {
+    return undefined
+  }
+}
+
+function requestTimeline(call: Call, timeline: TimelineHandle | undefined, subject: TimelineSubject, native: boolean) {
+  if (!timeline) return undefined
+  timeline.link(call.request)
+  return native ? undefined : timeline
+}
+
+function recordRequestReply(timeline: TimelineHandle | undefined, call: Call, subject: TimelineSubject, started: number, result: unknown) {
+  timeline?.recordLocal({event: 'reply', subject, outcome: 'succeeded', durationMs: Math.max(0, timelineNow() - started), bytes: timelineBytes(result), roundTrips: 1, pluginId: call.plugin})
+}
+
+function recordRequestFailure(timeline: TimelineHandle | undefined, call: Call, subject: TimelineSubject, started: number, error: unknown) {
+  if (!timeline) return
+  const outcome = timelineOutcome(error)
+  timeline.recordLocal({event: timelineFailureEvent(outcome), subject, outcome, code: timelineCode(error), cancelled: outcome === 'cancelled', durationMs: Math.max(0, timelineNow() - started), roundTrips: 1, pluginId: call.plugin})
+}
+
+function sessionFor(call: Call) {
   let session = sessions.get(call.instance)
   if (!session) {
     session = new PluginSession(call.instance, call.manifest, call.grants)
     sessions.set(call.instance, session)
   }
-  session.check()
-  if (!call.method.startsWith('$')) {
-    validateRequest(call.method, call.args)
-    checkPermissions(session, call)
-  }
-  const disconnected = call.method === 'accounts.disconnect' ? disconnectedAccountView(session, call.args[0]) : undefined
-  const result = await handler(session, call)
-  session.check()
-  checkCall(call)
+  return session
+}
+
+function finishRequestResult(call: Call, session: PluginSession, result: unknown, disconnected: unknown) {
   if (call.method === 'accounts.connect') void ports.send(session, 'accounts.connectionChanged', result)
   if (disconnected) void ports.send(session, 'accounts.connectionChanged', disconnected)
   if (call.method === 'blob.put' || call.method === 'blob.finish') void notifyStorageChanged(session, 'write')
@@ -303,6 +355,38 @@ async function request(call: Call) {
   return result ?? null
 }
 
+async function request(call: Call) {
+  checkCall(call)
+  const timeline = operationTimelineForContext(call.context, call.request)
+  const started = timeline ? timelineNow() : 0
+  const subject = timelineSubject(call.method)
+  const native = typeof isTauri === 'function' && isTauri()
+  const activeTimeline = requestTimeline(call, timeline, subject, native)
+  if (activeTimeline) activeTimeline.recordLocal({event: 'host-call', subject, outcome: 'started', pluginId: call.plugin})
+  const handler = Object.hasOwn(handlers, call.method) && handlers[call.method]
+  if (!handler) {
+    activeTimeline?.recordLocal({event: 'reply', subject, outcome: 'failed', code: 'failed', durationMs: Math.max(0, timelineNow() - started), roundTrips: 1, pluginId: call.plugin})
+    return failure('unsupported', '当前环境未提供此插件接口')
+  }
+  const session = sessionFor(call)
+  try {
+    session.check()
+    if (!call.method.startsWith('$')) {
+      validateRequest(call.method, call.args)
+      checkPermissions(session, call)
+    }
+    const disconnected = call.method === 'accounts.disconnect' ? disconnectedAccountView(session, call.args[0]) : undefined
+    const result = await handler(session, call)
+    session.check()
+    checkCall(call)
+    recordRequestReply(activeTimeline, call, subject, started, result)
+    return finishRequestResult(call, session, result, disconnected)
+  } catch (error) {
+    recordRequestFailure(activeTimeline, call, subject, started, error)
+    throw error
+  }
+}
+
 export function executeExtension(plugin: string, action: SlotAction, selection?: ExtensionSelection, trigger: 'menu' | 'shortcut' = 'menu') {
   const actionAt = Date.now()
   const command = useDesktopExtensions
@@ -310,8 +394,9 @@ export function executeExtension(plugin: string, action: SlotAction, selection?:
     .extensions.find(item => item.manifest.id === plugin)
     ?.manifest.contributes?.commands?.find(item => item.id === action.command)
   if (!command) return Promise.resolve(undefined)
+  const timeline = beginOperationTimeline('plugin', {pluginId: plugin, actionAt})
   const selected = selection && holdSelection(plugin, selection)
-  return dispatchExtension(plugin, 'command', {id: action.command, args: action.args ?? null, context: {trigger, userInitiated: true, actionAt, selection: selected?.id}}).finally(() => selected?.release())
+  return dispatchExtension(plugin, 'command', {id: action.command, args: action.args ?? null, context: {trigger, userInitiated: true, actionAt, selection: selected?.id}}, timeline).finally(() => selected?.release())
 }
 
 export function extensionSlotVisibility(plugin: string, slot: string, visible: boolean) {
@@ -323,12 +408,37 @@ export function extensionSlotVisibility(plugin: string, slot: string, visible: b
   void dispatchExtension(plugin, 'event', {event: name, payload: eventValue(instance, value)})
 }
 
-async function dispatchExtension(plugin: string, kind: string, payload: Data) {
+function recordDispatchResult(timeline: TimelineHandle | undefined, plugin: string, request: string | undefined, started: number, outcome: TimelineOutcome, error?: unknown, bytes?: number) {
+  if (!timeline) return
+  const event = outcome === 'succeeded' ? 'reply' : timelineFailureEvent(outcome)
+  timeline.record({
+    event,
+    subject: 'plugin',
+    outcome,
+    ...(error !== undefined && {code: timelineCode(error)}),
+    ...(outcome === 'cancelled' && {cancelled: true}),
+    durationMs: Math.max(0, timelineNow() - started),
+    ...(bytes !== undefined && {bytes}),
+    roundTrips: 1,
+    pluginId: plugin,
+    ...(request && {link: request})
+  })
+  if (!operationTimelineHasView(timeline.id)) timeline.finish(outcome)
+}
+
+async function dispatchExtension(plugin: string, kind: string, payload: Data, timeline?: TimelineHandle) {
+  const started = timeline ? timelineNow() : 0
+  const context = timeline ? createCallContext({traceId: timeline.id}) : undefined
+  if (timeline) {
+    timeline.record({event: 'dispatch', subject: 'plugin', outcome: 'started', pluginId: plugin, ...(context && {link: context.requestId})})
+  }
   try {
-    const result = await invokeExtension(plugin, kind, payload)
+    const result = await invokeExtension(plugin, kind, payload, undefined, context)
+    recordDispatchResult(timeline, plugin, context?.requestId, started, 'succeeded', undefined, timelineBytes(result))
     if (useDesktopExtensions.getState().errors[plugin]) useDesktopExtensions.setState(state => ({errors: {...state.errors, [plugin]: undefined}}))
     return result
   } catch (error) {
+    recordDispatchResult(timeline, plugin, context?.requestId, started, timelineOutcome(error), error)
     const details = error && typeof error === 'object' && 'message' in error ? String(error.message) : '插件运行失败'
     useDesktopExtensions.setState(state => ({errors: {...state.errors, [plugin]: details}}))
     return undefined
@@ -525,6 +635,7 @@ export function installExtensionHost() {
     if (current.snapshot !== previous.snapshot) refresh()
   })
   const closeSessions = (reason: 'accountChanged' | 'shutdown') => {
+    clearOperationTimelines()
     contentProviders.clear()
     dismissEmbeddedView(false)
     suspendScheduledTasks()

@@ -116,6 +116,7 @@ pub fn run() {
             let diagnostics = Diagnostics::open(app_data.join("diagnostics-v1"));
             diagnostics.begin_startup();
             app.manage(diagnostics.clone());
+            app.manage(infrastructure::operation_timeline::OperationTimeline::default());
             let (database, boot_status) =
                 infrastructure::startup_recovery::open_database_with_recovery(app_data.clone())?;
             if boot_status.database_ok {
@@ -329,6 +330,11 @@ pub fn run() {
             interface::diagnostics::diagnostics_record,
             interface::diagnostics::diagnostics_recent,
             interface::diagnostics::diagnostics_clear,
+            interface::diagnostics::operation_timeline_set_enabled,
+            interface::diagnostics::operation_timeline_record,
+            interface::diagnostics::operation_timeline_finish,
+            interface::diagnostics::operation_timeline_snapshot,
+            interface::diagnostics::operation_timeline_clear,
             interface::diagnostics::diagnostics_ready,
             #[cfg(desktop)]
             interface::diagnostics::diagnostics_save_report,

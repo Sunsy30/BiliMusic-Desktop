@@ -3,6 +3,7 @@ import {useLayoutEffect, useRef, useSyncExternalStore, type RefObject} from 'rea
 import {hasActiveOverlay, subscribeOverlayPresence} from '../../shared/overlayStack'
 import {subscribeMediaQuery} from '../../shared/subscribeMediaQuery'
 import {dismissEmbeddedView, expireEmbeddedView, hideEmbeddedView, useEmbeddedExtensionView, layoutEmbeddedView, type EmbeddedExtensionView} from './embeddedView'
+import {observePageContent} from '../../services/operationTimeline'
 import './embedded-view.css'
 
 export function EmbeddedExtensionPage({
@@ -37,6 +38,14 @@ export function EmbeddedExtensionPage({
     return () => window.clearTimeout(timer)
   }, [handle, hidden, loading])
   useLayoutEffect(() => () => hideEmbeddedView({instance, view: handle, pending}), [instance, handle, pending])
+  useLayoutEffect(() => {
+    if (loading || hidden || pending || !revealed) return
+    const element = viewport.current
+    if (!element || !element.getClientRects().length) return
+    const rect = element.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    observePageContent(handle, view.decoration?.plugin)
+  }, [handle, hidden, loading, pending, revealed, view.decoration?.plugin])
 
   useLayoutEffect(() => {
     const element = viewport.current

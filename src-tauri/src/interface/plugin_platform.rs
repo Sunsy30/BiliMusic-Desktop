@@ -3,6 +3,7 @@ use crate::{
         bmmcp::registry::ToolRegistry,
         database::{Database, account_session},
         diagnostics::Step,
+        operation_timeline::{OperationTimeline, TimelineEvent, TimelineRecord},
         plugins::{
             ExecutablePlugin, Grant, PluginRegistry, blob::BlobIdentity,
             plugin_statistics_authorized, providers,
@@ -31,6 +32,119 @@ mod supervision;
 #[path = "plugin_themes.rs"]
 mod theme_resources;
 use supervision::{DiagnosticSamples, Faults, StopReason, diagnostic_event};
+
+fn timeline_subject(method: &str) -> &'static str {
+    if method.starts_with("blob.") || method.starts_with("storage.") {
+        "storage"
+    } else if method.starts_with("player.") {
+        "player"
+    } else if method.starts_with("music.") || method.starts_with("library.") {
+        "content"
+    } else {
+        "plugin"
+    }
+}
+
+pub(super) fn timeline_code(failure: &PluginFailure) -> &'static str {
+    match failure.code.as_str() {
+        "cancelled" | "user_cancelled" => "cancelled",
+        "timeout" => "timeout",
+        "stale_context" => "stale_context",
+        "permission_denied" => "permission_denied",
+        "limit_exceeded" => "limit_exceeded",
+        "busy" => "busy",
+        "plugin_worker_exit" => "worker_exit",
+        "invalid_argument" => "invalid_argument",
+        _ => "failed",
+    }
+}
+
+pub(super) fn timeline_outcome(failure: Option<&PluginFailure>) -> &'static str {
+    match failure.map(|error| error.code.as_str()) {
+        None => "succeeded",
+        Some("cancelled" | "user_cancelled") => "cancelled",
+        Some("timeout") => "timeout",
+        Some(_) => "failed",
+    }
+}
+
+pub(super) fn timeline_enabled(app: &AppHandle) -> bool {
+    app.try_state::<OperationTimeline>()
+        .is_some_and(|timeline| timeline.enabled())
+}
+
+pub(super) fn record_timeline(app: &AppHandle, record: TimelineRecord<'_>) {
+    let Some(timeline) = app.try_state::<OperationTimeline>() else {
+        return;
+    };
+    if !timeline.enabled() {
+        return;
+    }
+    let mut entry = TimelineEvent::native(
+        String::new(),
+        uuid::Uuid::new_v4().to_string(),
+        record.event,
+        timeline.now_ms(),
+        record.duration,
+    );
+    entry.subject = Some(record.subject.into());
+    entry.outcome = Some(record.outcome.into());
+    entry.code = record.code.map(str::to_owned);
+    entry.bytes = record.bytes;
+    entry.round_trips = record.round_trips;
+    entry.hit = record.hit.map(str::to_owned);
+    entry.depth = record.depth;
+    entry.plugin_id = record.plugin_id.map(str::to_owned);
+    timeline.record_native(record.key, entry);
+}
+
+pub(super) fn link_timeline(app: &AppHandle, trace: Option<&str>, key: &str) {
+    if let (Some(trace), Some(timeline)) = (trace, app.try_state::<OperationTimeline>()) {
+        timeline.link(trace, key);
+    }
+}
+
+const TIMELINE_ACTIVATION_KEY: &str = "$operationKey";
+
+fn mark_activation_key(app: &AppHandle, activation: &mut Value, key: Option<&str>) {
+    if !timeline_enabled(app) {
+        return;
+    }
+    if let (Some(key), Some(object)) = (key, activation.as_object_mut()) {
+        object.insert(
+            TIMELINE_ACTIVATION_KEY.into(),
+            Value::String(key.to_owned()),
+        );
+    }
+}
+
+fn take_activation_key(mut activation: Value) -> (Value, Option<String>) {
+    let key = activation
+        .as_object_mut()
+        .and_then(|object| object.remove(TIMELINE_ACTIVATION_KEY))
+        .and_then(|value| value.as_str().map(str::to_owned));
+    (activation, key)
+}
+
+/// Caller-observed wait for `host.start` (cold worker activation or reuse of a
+/// live instance), not a worker-side activation event.
+fn activation_wait_record<'a>(
+    key: &'a str,
+    plugin_id: &'a str,
+    started: Instant,
+    failure: Option<&PluginFailure>,
+) -> TimelineRecord<'a> {
+    TimelineRecord {
+        key,
+        event: "activate",
+        subject: "plugin",
+        outcome: timeline_outcome(failure),
+        code: failure.map(timeline_code),
+        duration: Some(started.elapsed()),
+        plugin_id: Some(plugin_id),
+        ..Default::default()
+    }
+}
 
 const RPC_EVENT: &str = "bilimusic-extension-request";
 const RPC_CANCELLED_EVENT: &str = "bilimusic-extension-request-cancelled";
@@ -321,6 +435,21 @@ impl FrontendBridge {
                 },
             );
         }
+        let timeline_started = timeline_enabled(app).then(Instant::now);
+        let subject = timeline_started.map(|_| timeline_subject(&call.method));
+        if let Some(subject) = subject {
+            record_timeline(
+                app,
+                TimelineRecord {
+                    key: &request,
+                    event: "host-call",
+                    subject,
+                    outcome: "started",
+                    plugin_id: Some(&owner.id),
+                    ..Default::default()
+                },
+            );
+        }
         struct RemovePending<'a> {
             bridge: &'a FrontendBridge,
             app: &'a AppHandle,
@@ -381,11 +510,34 @@ impl FrontendBridge {
                     .map_err(|_| cancelled())?
             }
         };
-        if owner.is_current(app).await? {
+        let finished = if owner.is_current(app).await? {
             result
         } else {
             Err(cancelled())
+        };
+        if let (Some(started), Some(subject)) = (timeline_started, subject) {
+            let bytes = finished
+                .as_ref()
+                .ok()
+                .and_then(|value| serde_json::to_vec(value).ok())
+                .map(|value| value.len() as u64);
+            record_timeline(
+                app,
+                TimelineRecord {
+                    key: &request,
+                    event: "reply",
+                    subject,
+                    outcome: timeline_outcome(finished.as_ref().err()),
+                    code: finished.as_ref().err().map(timeline_code),
+                    duration: Some(started.elapsed()),
+                    bytes,
+                    round_trips: Some(1),
+                    plugin_id: Some(&owner.id),
+                    ..Default::default()
+                },
+            );
         }
+        finished
     }
 
     fn cancel(&self, instance: &str) {
@@ -731,6 +883,28 @@ impl PluginHost {
     }
 
     async fn start(
+        &self,
+        app: &AppHandle,
+        plugin: &ExecutablePlugin,
+        account: String,
+        activation: Value,
+    ) -> Result<Arc<Instance>, PluginFailure> {
+        let (activation, timeline_key) = take_activation_key(activation);
+        let started = timeline_key
+            .as_deref()
+            .filter(|_| timeline_enabled(app))
+            .map(|_| Instant::now());
+        let result = self.start_inner(app, plugin, account, activation).await;
+        if let (Some(key), Some(started)) = (timeline_key.as_deref(), started) {
+            record_timeline(
+                app,
+                activation_wait_record(key, &plugin.manifest.id, started, result.as_ref().err()),
+            );
+        }
+        result
+    }
+
+    async fn start_inner(
         &self,
         app: &AppHandle,
         plugin: &ExecutablePlugin,
@@ -1664,6 +1838,11 @@ pub(super) async fn call_provider(
         None => json!({}),
     };
     let mut activation = json!({"reason":"provider"});
+    mark_activation_key(
+        app,
+        &mut activation,
+        request_id.as_deref().filter(|_| !queue_resolution),
+    );
     if queue_resolution {
         activation["queueResolution"] = json!(true);
     }
@@ -1875,6 +2054,12 @@ pub async fn extension_dispatch(
         .and_then(|context| context.request_id.as_deref())
     {
         validate_request_id(request_id)?;
+        if let Some(trace) = call_context
+            .as_ref()
+            .and_then(|context| context.trace_id.as_deref())
+        {
+            link_timeline(window.app_handle(), Some(trace), request_id);
+        }
     }
     let registry = window.state::<PluginRegistry>();
     if !matches!(kind.as_str(), "command" | "event" | "extension") {
@@ -2005,6 +2190,13 @@ pub async fn extension_dispatch(
         _ => "command",
     };
     let mut activation = json!({"reason": reason});
+    mark_activation_key(
+        window.app_handle(),
+        &mut activation,
+        call_context
+            .as_ref()
+            .and_then(|context| context.request_id.as_deref()),
+    );
     if let Some(event) = event.filter(|_| kind == "event") {
         activation["event"] = Value::String(event.to_owned());
     }
@@ -2076,6 +2268,17 @@ pub fn extension_cancel(
     main_window(&window)?;
     validate_request_id(&request_id)?;
     host.dispatches.cancel(&request_id);
+    record_timeline(
+        window.app_handle(),
+        TimelineRecord {
+            key: &request_id,
+            event: "cancel",
+            subject: "plugin",
+            outcome: "cancelled",
+            code: Some("cancelled"),
+            ..Default::default()
+        },
+    );
     Ok(())
 }
 
@@ -2282,6 +2485,45 @@ mod tests {
             arbitrate_budget(None, PROVIDER_TIMEOUT).unwrap(),
             PROVIDER_TIMEOUT
         );
+    }
+
+    #[test]
+    fn activation_wait_records_caller_wait_for_cold_hot_and_failure() {
+        let started = Instant::now();
+        let key = uuid::Uuid::new_v4().to_string();
+        for _ in 0..2 {
+            let record = activation_wait_record(&key, "sunsy30.know", started, None);
+            assert_eq!(record.key, key);
+            assert_eq!(record.event, "activate");
+            assert_eq!(record.subject, "plugin");
+            assert_eq!(record.outcome, "succeeded");
+            assert!(record.code.is_none());
+            assert!(record.duration.is_some());
+            assert_eq!(record.plugin_id, Some("sunsy30.know"));
+            assert!(record.hit.is_none());
+            assert!(record.round_trips.is_none());
+        }
+        let failure = PluginFailure::new("busy", "插件忙");
+        let failed = activation_wait_record(&key, "sunsy30.know", started, Some(&failure));
+        assert_eq!(failed.outcome, "failed");
+        assert_eq!(failed.code, Some("busy"));
+        assert!(failed.duration.is_some());
+        let cancelled = PluginFailure::new("cancelled", "已取消");
+        let stopped = activation_wait_record(&key, "sunsy30.know", started, Some(&cancelled));
+        assert_eq!(stopped.outcome, "cancelled");
+        assert_eq!(stopped.code, Some("cancelled"));
+    }
+
+    #[test]
+    fn activation_key_is_removed_before_reaching_worker() {
+        let key = uuid::Uuid::new_v4().to_string();
+        let activation = json!({"reason": "command", "$operationKey": key});
+        let (activation, extracted) = take_activation_key(activation);
+        assert_eq!(extracted.as_deref(), Some(key.as_str()));
+        assert_eq!(activation, json!({"reason": "command"}));
+        let (activation, missing) = take_activation_key(activation);
+        assert!(missing.is_none());
+        assert_eq!(activation, json!({"reason": "command"}));
     }
 
     #[test]

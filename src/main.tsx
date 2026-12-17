@@ -63,9 +63,17 @@ const stopTextScale = installTextScale()
 import.meta.hot?.dispose(stopTextScale)
 let stopRuntime: (() => void) | undefined
 let stopAuxiliaryIcons: (() => void) | undefined
+let stopTimelineConsole: (() => void) | undefined
+if (import.meta.env.DEV) {
+  void import('./services/operationTimelineConsole').then(module => {
+    stopTimelineConsole = module.installOperationTimelineConsole()
+    return stopTimelineConsole
+  })
+}
 import.meta.hot?.dispose(() => {
   stopAuxiliaryIcons?.()
   stopRuntime?.()
+  stopTimelineConsole?.()
 })
 
 async function mount() {
