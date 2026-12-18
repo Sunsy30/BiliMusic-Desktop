@@ -166,6 +166,13 @@ test('plugin host extension_active refresh, revocation, account switch and safe 
   globalThis.window = Object.assign(new EventTarget(), {matchMedia: () => ({matches: false, addEventListener() {}, removeEventListener() {}})})
   globalThis.document = new EventTarget()
   globalThis.localStorage = storage()
+  const installed = {package: {id: 'studio.split', version: '1.0.0'}, enabled: true, grants: [{name: 'player.control'}]}
+  snapshot = {...snapshot, installed: [installed]}
+  const update = rows => {
+    const previous = snapshot
+    snapshot = {...snapshot, installed: rows}
+    for (const listener of [...storeListeners]) listener({snapshot}, {snapshot: previous})
+  }
   const stop = host.installExtensionHost()
   t.after(async () => {
     stop()
@@ -191,11 +198,23 @@ test('plugin host extension_active refresh, revocation, account switch and safe 
   // Account switch: old selection and subscriptions are invalidated immediately, intent survives and is restored after refresh.
   const changes = []
   const unsubscribe = visual.subscribeVisualSelection((snapshot, change) => changes.push({snapshot, change}))
+  const invoke = runtime.invoke
+  const pending = Promise.withResolvers()
+  runtime.invoke = (command, args) => (command === 'extension_active' ? pending.promise : invoke(command, args))
+  update([installed])
+  await tick()
   runtime.epoch += 1
   globalThis.window.dispatchEvent(new Event('bilimusic-account-changing'))
   assert.equal(visual.getVisualSelection().entries.length, 0)
   assert.equal(changes.at(-1).change.kind, 'invalidate')
   assert.equal(visual.getVisualIntents().global.preset.ref, 'studio.split/presets/clear-dream')
+  pending.resolve(fixtureData.extensions)
+  await settle()
+  assert.equal(visual.getVisualSelection().entries.length, 0, 'late response cannot restore old account widgets')
+  runtime.invoke = invoke
+  update([installed])
+  await settle()
+  assert.equal(visual.getVisualSelection().entries.length, 0, 'store refresh during transition cannot restore widgets')
   globalThis.window.dispatchEvent(new Event('bilimusic-account-changed'))
   await settle()
   selection = visual.getVisualSelection()
@@ -214,6 +233,19 @@ test('plugin host extension_active refresh, revocation, account switch and safe 
   await settle()
   selection = visual.getVisualSelection()
   assert.equal(selection.byTarget.preset.reference, 'studio.split/presets/clear-dream')
+
+  for (const rows of [[{...installed, grants: []}], [{...installed, enabled: false}], []]) {
+    runtime.invoke = (command, args) => (command === 'extension_active' ? Promise.reject(new Error('IPC offline')) : invoke(command, args))
+    update(rows)
+    const dialActive = () => visual.getVisualSelection().entries.some(entry => entry.reference === 'studio.split/widgets/dial' && entry.kind === 'plugin')
+    assert.equal(dialActive(), false, 'stop before waiting for IPC')
+    await settle()
+    assert.equal(dialActive(), false, 'failed refresh must not restore the stale widget')
+    runtime.invoke = invoke
+    update([installed])
+    await settle()
+    assert.equal(dialActive(), true, 'valid refresh restores the preserved preference')
+  }
 
   // Permission revocation through extension_active drops only the affected visual contribution.
   runtime.activeExtensions = fixtureData.extensions.map(extension => (extension.manifest.id === 'studio.split' ? {...extension, grants: []} : extension))

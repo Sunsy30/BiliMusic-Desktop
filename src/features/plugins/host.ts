@@ -29,7 +29,7 @@ import {holdSelection, type ExtensionSelection} from './selection'
 import {installDownloadEvents} from './downloadEvents'
 import {dismissEmbeddedView, forgetEmbeddedView} from './embeddedView'
 import {beginOperationTimeline, clearOperationTimelines, operationTimelineForContext, operationTimelineHasView, timelineNow, type TimelineHandle, type TimelineOutcome, type TimelineSubject} from '../../services/operationTimeline'
-import {installVisualHost, invalidateVisualSession, refreshVisualExtensions} from '../visual/host'
+import {installVisualHost, invalidateVisualExtensions, invalidateVisualSession, refreshVisualExtensions} from '../visual/host'
 
 export type SlotAction = {command: string; args?: unknown}
 export type SlotModel = {
@@ -520,19 +520,29 @@ export function installExtensionHost() {
     }
   }
   const refresh = () => {
+    if (accountChanging || epoch !== physical) return
     const current = ++snapshot
+    const sessionEpoch = accountEpoch()
     const pluginSnapshot = usePluginStore.getState().snapshot
     const nextInstalled = new Map((pluginSnapshot?.installed ?? []).map(row => [row.package.id, JSON.stringify([row.enabled, row.revoked, row.compatible, row.trusted, row.package.version, row.authorityIssue ?? null, row.grants ?? null])]))
+    const invalidated = new Set<string>()
     for (const id of installedSnapshot.keys()) {
-      if (nextInstalled.get(id) !== installedSnapshot.get(id)) invalidateDeclaredPlugin(providerScope(ports), id)
+      if (nextInstalled.get(id) === installedSnapshot.get(id)) continue
+      invalidateDeclaredPlugin(providerScope(ports), id)
+      invalidated.add(id)
     }
+    // The store already knows about revocation even if extension_active stalls or fails.
+    for (const row of pluginSnapshot?.installed ?? []) {
+      if (!isPluginActive(row)) invalidated.add(row.package.id)
+    }
+    invalidateVisualExtensions(invalidated)
     installedSnapshot = nextInstalled
     const selection = pluginSnapshot?.selectedIconTheme
     const selected = selection && pluginSnapshot.installed.find(row => row.package.id === selection.plugin)
     icons.refresh(selection && selected && isPluginActive(selected) && selected.manifest?.contributes?.iconThemes?.some(theme => theme.id === selection.id) ? {...selection, version: selected.package.version} : undefined)
     void invoke<InstalledExtension[]>('extension_active')
       .then(extensions => {
-        if (current !== snapshot || epoch !== physical) return
+        if (current !== snapshot || epoch !== physical || accountChanging || sessionEpoch !== accountEpoch()) return
         const previous = useDesktopExtensions.getState().extensions
         if (!accountChanging) contentProviders.reconcile(extensions)
         useDesktopExtensions.setState({extensions})
@@ -657,6 +667,7 @@ export function installExtensionHost() {
   }
   const account = () => {
     accountChanging = true
+    snapshot += 1
     const current = accountEpoch()
     pluginEvent('accounts.sessionChanged', () => ({generation: current}))
     closeSessions('accountChanged')
