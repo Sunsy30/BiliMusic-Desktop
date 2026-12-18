@@ -121,6 +121,7 @@
       "src/features/player/CompactVolumeControl.tsx": "component",
       "src/features/player/VisualHostControl.tsx": "component",
       "src/features/visual/VisualLayoutView.tsx": "component",
+      "src/features/visual/VisualPlaybackProvider.tsx": "component",
       "src/features/visual/VisualWidgetRuntime.tsx": "component",
       "src/styles/visual-motion.css": "styles",
       "src/styles/visual-composition.css": "styles",
