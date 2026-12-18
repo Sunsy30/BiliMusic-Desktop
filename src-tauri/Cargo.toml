@@ -45,6 +45,7 @@ rmcp = { version = "=3.12.1", default-features = false, features = ["server", "m
 uuid = { version = "1", features = ["v4"] }
 quick-xml = "0.42"
 futures-util = "0.3"
+plugin-platform-codec = { path = "../crates/plugin-platform-codec" }
 rquickjs = { version = "0.15.0", features = ["loader"] }
 # The wrapper does not forward the multi-ctx feature.
 rquickjs-core = { version = "0.15.0", features = ["multi-ctx"] }

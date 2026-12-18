@@ -318,6 +318,10 @@ test('decodes byte payloads under bounded validation with exact padding rules', 
   const view = backing.subarray(1, 4)
   deepStrictEqual(decodeSdkValue(encodeSdkValue(view)), Uint8Array.of(1, 2, 3))
   deepStrictEqual(decodeSdkValue(encodeSdkValue({bytes: view})), {bytes: Uint8Array.of(1, 2, 3)})
+  // Legacy SDK decoding ignores unused trailing bits in the final quantum even
+  // though the strict Rust codec rejects these as non-canonical padding.
+  deepStrictEqual(decode('AB=='), Uint8Array.of(0))
+  deepStrictEqual(decode('AAB='), Uint8Array.of(0, 0))
   for (const invalid of ['TQ=', 'TQ===', 'TQ==TQ==', 'TQ=A', '=TQ=', '====', 'A===', 'ab!c', ' abc', null, 1, {}, []]) {
     throws(() => decode(invalid), {code: 'invalid_argument'})
   }

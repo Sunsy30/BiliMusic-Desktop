@@ -198,6 +198,7 @@ dependencies = [
  "napi-derive-ohos",
  "napi-ohos",
  "percent-encoding",
+ "plugin-platform-codec",
  "quick-xml",
  "reqwest 0.12.28",
  "ring",
@@ -3114,6 +3115,10 @@ dependencies = [
  "serde",
  "time",
 ]
+
+[[package]]
+name = "plugin-platform-codec"
+version = "0.1.0"
 
 [[package]]
 name = "png"

@@ -669,10 +669,27 @@ const base64Lookup = (() => {
   for (let index = 0; index < alphabet.length; index++) table[alphabet.charCodeAt(index)] = index
   return table
 })()
+let nativeBase64Mode = 0
+const nativeCodecBridge = (() => {
+  const root = globalThis as unknown as Record<string, unknown>
+  const bridge = root.__bilimusicPrivateNativeCodec as
+    | {
+        base64Encode(input: Uint8Array): string
+        base64Decode(input: string): Uint8Array | string
+      }
+    | undefined
+  if (!bridge) return undefined
+  delete root.__bilimusicPrivateNativeCodec
+  root.__bilimusicPrivateSdkCodecMode = (mask: number) => {
+    nativeBase64Mode = Number(mask) >>> 0
+  }
+  return bridge
+})()
 const own = (value: unknown, key: string): boolean => Object.prototype.hasOwnProperty.call(value, key)
 let sdkInstanceCounter = 0
 
 function encodeBytes(bytes: Uint8Array): string {
+  if (nativeCodecBridge && (nativeBase64Mode & 2) !== 0) return nativeCodecBridge.base64Encode(bytes)
   const chunks: string[] = []
   let chunk = ''
   for (let i = 0; i < bytes.length; i += 3) {
@@ -690,6 +707,11 @@ function encodeBytes(bytes: Uint8Array): string {
 function decodeBytes(encoded: unknown): Uint8Array {
   if (typeof encoded !== 'string' || encoded.length % 4 !== 0 || encoded.length > 24 * 1024 * 1024) {
     throw new PluginError('invalid_argument', 'Invalid SDK byte payload')
+  }
+  if (nativeCodecBridge && (nativeBase64Mode & 2) !== 0) {
+    const decoded = nativeCodecBridge.base64Decode(encoded)
+    if (typeof decoded === 'string') throw new PluginError('invalid_argument', 'Invalid SDK byte payload')
+    return decoded
   }
   let bodyLength = encoded.length
   let padding = 0

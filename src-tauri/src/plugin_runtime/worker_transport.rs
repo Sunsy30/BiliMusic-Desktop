@@ -32,6 +32,10 @@ impl WorkerTransport {
         command
             .arg(WORKER_ARG)
             .env_clear()
+            .env(
+                super::native_codec::ENV_MODE,
+                super::native_codec::mode_env_value(super::native_codec::host_mode()),
+            )
             .current_dir(std::env::temp_dir())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
