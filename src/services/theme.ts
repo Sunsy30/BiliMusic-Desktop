@@ -4,6 +4,7 @@ import {flushSync} from 'react-dom'
 import {create} from 'zustand'
 import {nextThemePreference, parseThemePreference, resolveTheme, THEME_STORAGE_KEY, type Theme, type ThemePreference} from '../domain/theme'
 import {subscribeMediaQuery} from '../shared/subscribeMediaQuery'
+import {coordinateVisualThemeTransition} from './visualPriority'
 import {isAndroid, isIOS, isOHOS} from './platform'
 
 export type {Theme, ThemePreference} from '../domain/theme'
@@ -119,6 +120,28 @@ function commitTheme(next: Theme, preference: ThemePreference, animate: boolean)
     clearTransitionArtifacts()
     applyTheme(next, preference)
     useThemeStore.setState({theme: next, preference})
+    return
+  }
+  const applyDirect = () => {
+    clearTransitionArtifacts()
+    applyTheme(next, preference)
+    useThemeStore.setState({theme: next, preference})
+  }
+  let outcome: 'handled' | 'busy' | 'unhandled' = 'unhandled'
+  try {
+    outcome = coordinateVisualThemeTransition({
+      target: next,
+      animate: true,
+      apply: applyDirect
+    })
+  } catch {
+    outcome = 'unhandled'
+  }
+  if (outcome === 'handled') return
+  if (outcome === 'busy') {
+    // Navigation owns the visual foreground. Apply the requested theme once
+    // without a second document snapshot transition.
+    applyDirect()
     return
   }
   const seq = ++activeTransitionSeq

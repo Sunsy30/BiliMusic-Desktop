@@ -230,14 +230,18 @@ function StandardCollectionDetail({
         </button>
       )}
       <header
+        data-visual-role="container"
+        data-visual-key={`video:${item.bvid}`}
         onContextMenu={event => {
           event.preventDefault()
           setContext({left: event.clientX, top: event.clientY, nonce: Date.now()})
         }}
       >
-        <Artwork src={detail?.coverUrl || item.coverUrl} />
+        <Artwork src={detail?.coverUrl || item.coverUrl} visualRole="artwork" visualKey={`video:${item.bvid}`} />
         <div>
-          <h2>{detail?.title || item.title || 'B 站合集'}</h2>
+          <h2 data-visual-role="title" data-visual-key={`video-title:${item.bvid}`}>
+            {detail?.title || item.title || 'B 站合集'}
+          </h2>
           <p>
             {detail?.uploaderName || item.uploaderName}
             {detail && (

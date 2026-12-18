@@ -4,8 +4,10 @@ import {useCollectionDrag} from '../collections/useCollectionDrag'
 import {useRowContextMenu, type MenuPosition} from '../../shared/useRowContextMenu'
 import type {Organizer} from '../../shared/useOrganizer'
 
+// eslint-disable-next-line sonarjs/cognitive-complexity -- Shared-element visual attributes add two bounded branches to the existing entry props.
 export function LibraryEntry({
   title,
+  visualKey,
   titleAdornment,
   subtitle,
   cover,
@@ -24,6 +26,7 @@ export function LibraryEntry({
   readonly style?: CSSProperties
   readonly className?: string
   readonly title: string
+  readonly visualKey?: string
   readonly titleAdornment?: ReactNode
   readonly subtitle: string
   readonly coverBadge?: 'folder' | 'linked'
@@ -46,6 +49,8 @@ export function LibraryEntry({
       data-material-role={sidebar ? undefined : 'surface'}
       data-surface={sidebar ? undefined : 'card'}
       className={`library-entry${sidebar ? ' library-entry-sidebar' : ''} ${className}`}
+      data-visual-role={visualKey ? 'container' : undefined}
+      data-visual-key={visualKey}
       style={style}
       {...order?.organizer.rowProps(order.id)}
       data-collection-folder={dropFolderId}
@@ -71,7 +76,7 @@ export function LibraryEntry({
           {coverBadge && <CoverBadge kind={coverBadge} />}
         </span>
         <span className="library-entry-copy">
-          <strong>
+          <strong data-visual-role={visualKey ? 'title' : undefined} data-visual-key={visualKey ? `${visualKey}:title` : undefined}>
             {title}
             {titleAdornment}
           </strong>

@@ -3,7 +3,23 @@ import {artworkQueue, type ArtworkSource} from './artworkQueue'
 import type {ReleaseArtwork} from './artworkCache'
 
 type Lease = {owner: string; url: string; release: ReleaseArtwork}
-export function ResourceArtwork({source, fallback, className = '', onError}: {readonly source: ArtworkSource; readonly fallback?: ReactNode; readonly className?: string; readonly onError?: () => void}) {
+export function ResourceArtwork({
+  source,
+  fallback,
+  className = '',
+  onError,
+  visualRole,
+  visualKey,
+  visualSession
+}: {
+  readonly source: ArtworkSource
+  readonly fallback?: ReactNode
+  readonly className?: string
+  readonly onError?: () => void
+  readonly visualRole?: 'artwork' | 'avatar' | 'title' | 'container'
+  readonly visualKey?: string
+  readonly visualSession?: string
+}) {
   const ref = useRef<HTMLSpanElement>(null)
   const shown = useRef<Lease | undefined>(undefined)
   const [url, setUrl] = useState<string>()
@@ -108,7 +124,7 @@ export function ResourceArtwork({source, fallback, className = '', onError}: {re
     }
   }, [source, onError])
   return (
-    <span className={`artwork ${className}`} ref={ref}>
+    <span className={`artwork ${className}`} ref={ref} data-visual-role={visualRole} data-visual-key={visualKey} data-visual-session={visualSession}>
       {url ? (
         <img
           key={url}
