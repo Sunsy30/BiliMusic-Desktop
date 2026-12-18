@@ -188,15 +188,15 @@ export declare const bindings: {
         readonly children: false;
     };
     readonly Button: {
-        readonly events: readonly ["press"];
+        readonly events: readonly ['press'];
         readonly children: false;
     };
     readonly Input: {
-        readonly events: readonly ["input", "submit", "clear"];
+        readonly events: readonly ['input', 'submit', 'clear'];
         readonly children: false;
     };
     readonly Tabs: {
-        readonly events: readonly ["change"];
+        readonly events: readonly ['change'];
         readonly children: false;
     };
     readonly Skeleton: {
@@ -208,26 +208,26 @@ export declare const bindings: {
         readonly children: false;
     };
     readonly TrackRow: {
-        readonly events: readonly ["press", "menu", "selectVideo"];
+        readonly events: readonly ['press', 'menu', 'selectVideo'];
         readonly children: false;
-        readonly capability: "bilimusic.content.browse";
+        readonly capability: 'bilimusic.content.browse';
     };
     readonly TrackList: {
-        readonly events: readonly ["range", "press", "menu", "selectVideo"];
+        readonly events: readonly ['range', 'press', 'menu', 'selectVideo'];
         readonly children: false;
-        readonly capability: "bilimusic.content.browse";
+        readonly capability: 'bilimusic.content.browse';
     };
     readonly VideoPicker: {
-        readonly events: readonly ["select", "cancel"];
+        readonly events: readonly ['select', 'cancel'];
         readonly children: false;
-        readonly capability: "catalog.search";
+        readonly capability: 'catalog.search';
     };
     readonly Menu: {
-        readonly events: readonly ["select"];
+        readonly events: readonly ['select'];
         readonly children: false;
     };
     readonly Status: {
-        readonly events: readonly ["retry", "refresh"];
+        readonly events: readonly ['retry', 'refresh'];
         readonly children: false;
     };
     readonly Divider: {
