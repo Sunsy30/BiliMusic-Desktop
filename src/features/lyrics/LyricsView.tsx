@@ -189,6 +189,7 @@ function lyricStageTypography(line: LyricStageLine | undefined, active: boolean,
 export function LyricsView({open = true, duplicatePreview, chapters, fullscreenRequested, setVideoFullscreen, inert = false, motionSurface, volumeAccessory: Accessory, onSwipeRelease, onMiniPlayer, onOpenSleepTimer, onClose, onFavorite, favoritePending, onOpenCollection, renderPresentation}: Props) {
   const [accessoryVisible, setAccessoryVisible] = useState(false)
   const [lyricsFocus, setLyricsFocus] = useState(false)
+  const accessoryMode = lyricsFocus ? 'lyrics' : 'cover'
   const compact = useCompactLayout()
   const tablet = useTabletWidth() && isMobile
   const dockLyrics = !isMobile || !compact || tablet
@@ -791,12 +792,6 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
   useLayoutEffect(() => {
     stageControllerRef.current?.setPlaying(stagePlaying)
   }, [stagePlaying])
-  useLayoutEffect(() => {
-    if (!open || !stageActive) return
-    // Paused seeks, buffering and rate changes update the timeline without a
-    // scheduler frame; repaint once from the latest media time.
-    stageControllerRef.current?.paint()
-  }, [open, stageActive, timeline])
   const timingPreview = timeline.source !== 'subtitles' && biasOpen && syncedLyrics
   const clickableLyrics = !timingPreview && timeline.timed
   const biasMs = timeline.biasMs
@@ -814,6 +809,12 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
     anchorRatioRef.current = effectiveAnchorRatio
   }, [effectiveAnchorRatio])
   const lyricRange = useLyricWindow(displayLines, timingPreview ? (hoveredLine ?? activeIndex) : activeIndex, browsingLyrics, scrollRef, compact ? 60 : 72, effectiveAnchorRatio, releaseFollowMotion)
+  useLayoutEffect(() => {
+    if (!open || !stageActive) return
+    // A paused seek or virtual-window remount has no animation frame to
+    // bind the newly committed line. Sample once at the current media time.
+    stageControllerRef.current?.paint()
+  }, [open, stageActive, timeline, lyricRange.start, lyricRange.end, activeIndex])
   const stageTypography = stageActive && stageTextActive ? (stageModel?.lines[activeIndex]?.typography ?? '') : 'none'
   const stageLayoutKey = stageActive ? `${stageSelection.layout}:${stageSelection.revision}:${stageTypography}` : ''
   const previousStageLayoutRef = useRef(stageLayoutKey)
@@ -1361,7 +1362,7 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
         </div>
       </header>
       <div className={videoFullscreen ? 'lyrics-album-pane video-fullscreen' : 'lyrics-album-pane'}>
-        <div className="lyrics-media" ref={artworkFit.stage} data-volume-accessory={mediaMode === 'cover' && Accessory && accessoryVisible ? (lyricsFocus ? 'lyrics' : 'cover') : undefined}>
+        <div className="lyrics-media" ref={artworkFit.stage} data-volume-accessory={mediaMode === 'cover' && Accessory && accessoryVisible ? accessoryMode : undefined}>
           {Accessory && mediaMode === 'cover' && <Accessory surface="compact-player" setLyrics={setLyricsFocus} onAvailable={setAccessoryVisible} />}
           <div ref={videoCover} style={artworkFit.style} className={mediaMode === 'video' ? 'lyrics-cover video-active' : 'lyrics-cover'} data-swipe-cover={swipeCover || undefined} data-media-mode={mediaMode} {...(swipeCover ? coverDrag : {})}>
             {videoUrl && mediaMode === 'video' && <SyncedVideo key={videoScope} onReload={reloadVideo} src={videoUrl} poster={coverUrl} track={current} codecs={videoSource?.codecs} diagnostic={videoSource?.diagnostic} active suspended={!open} onReady={markVideoReady} onFailed={failVideo} />}

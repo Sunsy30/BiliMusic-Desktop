@@ -574,6 +574,35 @@ async function stageFixture(preset, lines = wordsLines, playback = makePlayback(
   return {snapshot, selection, timeline, model, playback, loadedDocuments}
 }
 
+test('paused stage rebinds late and recycled lines without advancing the clock', async () => {
+  const scope = manualScope()
+  const scheduler = api.getSharedVisualScheduler(scope)
+  const {selection, model} = await stageFixture('studio.split/presets/clear-dream-stage')
+  const {root, decoration} = setupDom(wordsLines, {activeIndex: 0})
+  const controller = api.createLyricStageController({root, selection, model, scheduler, decorationRoot: decoration, scope})
+  const line = root.querySelector('[data-stage-line="0"]')
+  const parent = line.parentNode
+  const template = line.cloneNode(true)
+  const progress = node => node.querySelector('[data-stage-word="0"]').style.getPropertyValue('--word-progress')
+  line.remove()
+  controller.start()
+  try {
+    parent.appendChild(line)
+    controller.paint()
+    assert.equal(progress(line), '50.00%')
+    line.remove()
+    controller.paint()
+    assert.equal(progress(line), '')
+    parent.appendChild(template)
+    controller.paint()
+    assert.equal(progress(template), '50.00%')
+    assert.equal(scheduler.getStats().scheduledFrame, false)
+  } finally {
+    controller.destroy()
+  }
+  assert.equal(progress(template), '')
+})
+
 test('stage controller paints words, translation, path markers, particles and meter through one shared scheduler', async () => {
   const scope = manualScope()
   const scheduler = api.getSharedVisualScheduler(scope)

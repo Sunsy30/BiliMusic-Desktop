@@ -397,14 +397,13 @@ export class LyricStageController {
 
   private createPathLayer(document: Document, root: HTMLElement, compiled: CompiledEffect): void {
     if (!compiled.paths.size) return
-    const svgNamespace = 'http://www.w3.org/2000/svg'
-    const svg = document.createElementNS(svgNamespace, 'svg')
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     svg.setAttribute('class', 'lyric-stage-paths')
     svg.setAttribute('viewBox', '0 0 100 100')
     svg.setAttribute('preserveAspectRatio', 'none')
     svg.setAttribute('aria-hidden', 'true')
     for (const [id, path] of compiled.paths) {
-      const line = document.createElementNS(svgNamespace, 'path')
+      const line = document.createElementNS(svg.namespaceURI, 'path')
       line.setAttribute('class', 'lyric-stage-path-line')
       line.setAttribute('d', compiledPathCss(path))
       line.setAttribute('vector-effect', 'non-scaling-stroke')
@@ -509,11 +508,17 @@ export class LyricStageController {
   }
 
   private updateActiveLine(frame: LyricStageFrame): void {
+    if (!this.primaryExecution) return
     const previous = this.lastLineElement
-    if (frame.activeIndex !== this.lastActiveIndex || (previous && !previous.isConnected)) {
+    // A seek can precede the virtual list commit. Don't cache a lookup miss
+    // as a bound line, and don't keep nodes recycled into another window.
+    const sameLine = frame.activeIndex === this.lastActiveIndex
+    const bound = previous && this.root.contains(previous) && previous.dataset.stageLine === String(frame.activeIndex)
+    if (!sameLine || (frame.activeIndex >= 0 && (!bound || (this.wordElements[0] && !previous.contains(this.wordElements[0]))))) {
+      const next = frame.activeIndex >= 0 ? this.root.querySelector<HTMLElement>(`[data-stage-line="${frame.activeIndex}"]`) : null
+      if (!previous && !next) return
       this.restoreActiveLine()
       this.lastActiveIndex = frame.activeIndex
-      const next = frame.activeIndex >= 0 ? this.root.querySelector<HTMLElement>(`[data-stage-line="${frame.activeIndex}"]`) : null
       this.lastLineElement = next ?? undefined
       if (next) {
         if (this.primaryExecution && this.primaryCompiled && this.primaryHasLine) {

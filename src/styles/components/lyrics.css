@@ -336,3 +336,8 @@
   .lyrics-scroll[data-lyric-stage] .lyric-original[data-stage-typography="vertical"] { height:26vh;min-height:100px;max-height:220px; }
   .lyric-stage-meter { left:12px;bottom:12px;width:38px;height:8px; }
 }
+
+@media (max-width: 960px) {
+  /* Constrain decorative paths to the lyric row, clear of artwork and track controls. */
+  .mobile-player-surface.lyrics-immersive .lyrics-view > .lyric-stage-decoration { grid-area: 3 / 1; }
+}
