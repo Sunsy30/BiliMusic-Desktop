@@ -2,11 +2,14 @@ import {invoke, isTauri} from '@tauri-apps/api/core'
 import {create} from 'zustand'
 import {accountEpoch} from './accountScope'
 
-const readListeningScope = () => (isTauri() ? invoke<string>('listening_scope').catch(() => undefined) : Promise.resolve(undefined))
-
 const STORAGE_KEY = 'bilimusic-track-trim-v1'
 const DEFAULT_SCOPE = 'local'
+const UNKNOWN_SCOPE_PREFIX = 'unknown:'
 const MAX_ENTRIES_PER_SCOPE = 1000
+
+const readListeningScope = () => (isTauri() ? invoke<string>('listening_scope').catch(() => undefined) : Promise.resolve(DEFAULT_SCOPE))
+const unknownScope = (epoch: number) => `${UNKNOWN_SCOPE_PREFIX}${epoch}`
+const isUnknownScope = (scope: string) => scope.startsWith(UNKNOWN_SCOPE_PREFIX)
 export const MIN_PLAYABLE_SPAN_SECONDS = 5
 
 export type TrackTrim = {
@@ -66,7 +69,7 @@ function trimEntries(entries: Record<string, TrackTrim>) {
 }
 
 function writeScopeEntries(scope: string, entries: Record<string, TrackTrim>) {
-  if (typeof localStorage === 'undefined') return
+  if (isUnknownScope(scope) || typeof localStorage === 'undefined') return
   try {
     const all = readStoredScopes()
     const trimmed = trimEntries(entries)
@@ -79,6 +82,7 @@ function writeScopeEntries(scope: string, entries: Record<string, TrackTrim>) {
 }
 
 function loadScopeEntries(scope: string): Record<string, TrackTrim> {
+  if (isUnknownScope(scope)) return {}
   return readStoredScopes()[scope] ?? {}
 }
 
@@ -89,12 +93,40 @@ type TrackTrimStore = {
 }
 
 export const useTrackTrim = create<TrackTrimStore>(() => ({
-  scope: DEFAULT_SCOPE,
+  scope: isTauri() ? unknownScope(accountEpoch()) : DEFAULT_SCOPE,
   ready: !isTauri(),
   entries: isTauri() ? {} : loadScopeEntries(DEFAULT_SCOPE)
 }))
 
 let pendingActions: Array<{epoch: number; apply: (scope: string) => void}> = []
+let refreshTicket = 0
+let knownEpoch = -1
+
+function flushPending(epoch: number, scope: string) {
+  const queued = pendingActions
+  pendingActions = []
+  for (const item of queued) {
+    if (item.epoch === epoch) item.apply(scope)
+  }
+}
+
+function enterKnownScope(epoch: number, scope: string) {
+  const current = useTrackTrim.getState()
+  const alreadyApplied = knownEpoch === epoch && current.scope === scope && current.ready
+  knownEpoch = epoch
+  if (alreadyApplied) useTrackTrim.setState({ready: true})
+  else setTrackTrimScope(scope)
+  flushPending(epoch, scope)
+}
+
+function enterUnknownScope(epoch: number) {
+  if (knownEpoch === epoch) return
+  const scope = unknownScope(epoch)
+  const current = useTrackTrim.getState()
+  const entries = current.scope === scope ? current.entries : {}
+  useTrackTrim.setState({scope, ready: true, entries})
+  flushPending(epoch, scope)
+}
 
 function applySave(scope: string, trackId: string, intro: number, outro: number) {
   if (!trackId) return
@@ -121,14 +153,12 @@ export function setTrackTrimScope(scope: string) {
 
 export async function refreshTrackTrimScope() {
   const epoch = accountEpoch()
-  const resolved = (await readListeningScope()) || DEFAULT_SCOPE
-  if (epoch !== accountEpoch()) return
-  setTrackTrimScope(resolved)
-  const queued = pendingActions
-  pendingActions = []
-  for (const item of queued) {
-    if (item.epoch === epoch) item.apply(resolved)
-  }
+  const ticket = ++refreshTicket
+  const value = await readListeningScope()
+  if (epoch !== accountEpoch() || ticket !== refreshTicket) return
+  const resolved = typeof value === 'string' ? value.trim() : ''
+  if (resolved) enterKnownScope(epoch, resolved)
+  else enterUnknownScope(epoch)
 }
 
 export function getTrackTrim(trackId: string | undefined): TrackTrim | undefined {
@@ -180,8 +210,11 @@ export function formatTrackTrimSummary(trim: Pick<TrackTrim, 'introSeconds' | 'o
 }
 
 export function resetTrackTrimForAccount() {
+  refreshTicket++
+  knownEpoch = -1
   pendingActions = []
-  useTrackTrim.setState({ready: !isTauri(), entries: isTauri() ? {} : loadScopeEntries(DEFAULT_SCOPE)})
+  if (isTauri()) useTrackTrim.setState({scope: unknownScope(accountEpoch()), ready: false, entries: {}})
+  else useTrackTrim.setState({scope: DEFAULT_SCOPE, ready: true, entries: loadScopeEntries(DEFAULT_SCOPE)})
 }
 
 if (typeof window !== 'undefined') {
