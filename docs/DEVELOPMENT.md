@@ -246,7 +246,7 @@ pnpm run ohos:build    # 共用前端构建 + ARM64 HAP
 
 ### 测试与验收
 
-Node 主测试继续使用 `node:test`，默认入口是 `pnpm test`。`pnpm test` 与 `pnpm run test:plugin-tools` 会先重建插件 SDK 和工具链，方便单独执行；同时运行两套测试时，先执行 `pnpm run build:plugin-tools`，再运行 `pnpm run test:plugin-tools:built` 与 `pnpm run test:app:built`，`checks` 工作流即复用这一次构建。暂不整体迁移到 Vitest；如果后续组件测试需要稳定的 DOM、模块 mock 或覆盖率能力，再单独评估。
+应用测试开始从 `node:test` 迁到 Vitest + TypeScript：`tests/**/*.test.ts`/`.test.tsx` 由 `vitest.config.ts` 运行并纳入 `tsconfig.test.json`、`pnpm run typecheck` 与 `pnpm run build`，存量 `tests/*.test.mjs` 仍由 `node --test` 执行；过渡期 `pnpm test` 与 `pnpm run test:app:built` 会依次运行两套入口，也可用 `pnpm run test:vitest` 单独执行已迁移用例。插件工具包的 `.test.mts` 仍由自身 runner 执行，真实 Node/CLI/发布进程测试继续保留原生执行环境。新编写测试一律使用 TypeScript：普通单测用 `.test.ts`，组件用 `.test.tsx`，原生 Node/CLI 用例用 `.test.mts`；`pnpm run lint` 会拒绝新增 `.test.js`/`.test.mjs`/`.test.cjs`，存量 JS 测试白名单在 `scripts/test-language-allowlist.json`（只减不增，迁移或删除测试时同步移除条目）。
 
 - 条件执行使用 `test(..., {skip: ...})`，不要把测试注册包在外层条件里或提前 `return` 造成假通过。平台缺少权限位、符号链接、POSIX shell 等能力时显式跳过并写明平台原因；真实行为差异用分支断言或独立平台测试文件，保持跳过项在输出里可见。
 - 测试优先使用临时目录、局部依赖注入和 Node 内置工具：`path.posix` / `path.win32`、`pathToFileURL`、`fileURLToPath`（Python 使用 `PurePosixPath`）以及显式 UTF-8 读写，不依赖默认编码、POSIX shell 或真实用户主目录。需要构造磁盘满、写入失败等少见文件系统状态且能明显简化时，才在局部测试评估内存文件系统；文件锁、权限和符号链接仍用真实文件系统验证，不引入全局 fs 拦截或 `normalize-path` 试点。

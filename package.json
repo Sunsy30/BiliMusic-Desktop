@@ -13,9 +13,10 @@
     "check:release:car": "node scripts/android-large-screen.mjs --frontend-only",
     "check:ui": "node scripts/ui/check.mjs",
     "build": "node scripts/tasks/frontend.mjs build",
-    "typecheck": "node scripts/tasks/tsgo.mjs --noEmit",
+    "typecheck": "node scripts/tasks/tsgo.mjs --noEmit && node scripts/tasks/tsgo.mjs -p tsconfig.test.json --noEmit",
     "test": "node scripts/tasks/test.mjs unit",
-    "test:app:built": "node --test tests/*.test.mjs",
+    "test:app:built": "node scripts/tasks/test.mjs app",
+    "test:vitest": "node scripts/tasks/test.mjs vitest",
     "test:plugin-tools": "node scripts/tasks/test.mjs plugin-tools",
     "test:plugin-tools:built": "node --test packages/plugin-tools/*.test.mts",
     "build:plugin-sdk": "node scripts/tasks/build.mjs plugin-sdk",
@@ -138,7 +139,8 @@
     "tsgo": "npm:typescript@7.0.2",
     "typescript": "~5.9.2",
     "typescript-eslint": "^8.74.0",
-    "vite": "^7.1.7"
+    "vite": "^7.1.7",
+    "vitest": "4.1.12"
   },
   "packageManager": "pnpm@12.25.1"
 }

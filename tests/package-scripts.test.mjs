@@ -71,6 +71,7 @@ test('default lint and security scripts forward flags to the final task', async 
     await writeFile(join(root, 'package.json'), JSON.stringify({private: true, scripts}))
     await writeFile(join(root, 'stub.mjs'), 'if (process.argv.length !== 2) process.exit(1)')
     await writeFile(join(root, 'scripts/eslint-warning-budget.mjs'), "import {writeFileSync} from 'node:fs'\nwriteFileSync('flags.json',JSON.stringify(process.argv.slice(2)))")
+    await writeFile(join(root, 'scripts/check-test-language.mjs'), '')
     for (const [task, flag] of [
       ['lint', '--update'],
       ['security', '--help']
