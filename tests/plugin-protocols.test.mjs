@@ -20,7 +20,7 @@ test('generated request, result and UI fixtures reject undeclared fields', () =>
 test('standard UI v2 advertises only the delivered primitives and feature tokens', () => {
   assert.equal(protocols['standard-ui'], 2)
   assert.deepEqual(features, [...STANDARD_UI_FEATURES])
-  assert.deepEqual([...STANDARD_UI_FEATURES], ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons'])
+  assert.deepEqual([...STANDARD_UI_FEATURES], ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input'])
   assert.equal(HOST_ICON_SLOTS.length, 143)
   assert.equal(ICON_THEME_SLOTS.length, 152)
   for (const slot of ['calendar-days', 'x', 'chevron-down', 'list-music', 'more-horizontal']) assert.ok(HOST_ICON_SLOTS.includes(slot), slot)
@@ -32,7 +32,7 @@ test('standard UI v2 advertises only the delivered primitives and feature tokens
   for (const absent of ['standard-ui.timers', 'standard-ui.async-state']) {
     assert.equal(features.includes(absent), false)
   }
-  for (const name of ['Stack', 'Grid', 'Text', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon']) {
+  for (const name of ['Stack', 'Grid', 'Text', 'Input', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon']) {
     assert.equal(Object.hasOwn(STANDARD_COMPONENTS, name), true)
   }
   for (const name of ['Card', 'Sheet', 'Image', 'ListItem', 'MediaTile', 'Dialog']) {
@@ -43,6 +43,8 @@ test('standard UI v2 advertises only the delivered primitives and feature tokens
   assert.equal(STANDARD_COMPONENTS.Divider.children, false)
   assert.equal(STANDARD_COMPONENTS.Badge.children, false)
   assert.equal(STANDARD_COMPONENTS.Icon.children, false)
+  assert.equal(STANDARD_COMPONENTS.Input.children, false)
+  assert.deepEqual([...STANDARD_COMPONENTS.Input.events], ['input', 'submit', 'clear'])
 })
 
 test('standard UI layout, display and icon primitives validate their typed props', () => {
@@ -147,6 +149,71 @@ test('standard UI layout, display and icon primitives validate their typed props
   rejectNode('Icon', {icon: {kind: 'host', id: 'folder-pattern-1'}})
 })
 
+test('controlled Input validates every reviewed property and the shared maxLength bound', () => {
+  const input = props => validateProtocolPayload('StandardNode', {component: 'Input', props})
+  const rejectInput = props => assert.throws(() => input(props), invalid)
+  for (const props of [
+    {label: '搜索', value: ''},
+    {label: '搜索', value: '关键词', placeholder: '输入歌名', disabled: false, labelPosition: 'hidden'},
+    {
+      label: '搜索',
+      value: '关键词',
+      placeholder: '输入歌名',
+      disabled: false,
+      labelPosition: 'above',
+      resetKey: 'r1',
+      maxLength: 4096,
+      clearable: true,
+      leadingIcon: {kind: 'host', id: 'search'},
+      autofocus: true,
+      description: '按歌名搜索',
+      invalid: true,
+      inputMode: 'search',
+      enterKeyHint: 'search',
+      autoComplete: 'off',
+      draftOwner: 'plugin'
+    },
+    {label: '数量', value: '12', resetKey: 0, maxLength: 0, inputMode: 'numeric', enterKeyHint: 'go', autoComplete: 'on'},
+    {label: '关键词', value: 'abcd', resetKey: 2147483647, maxLength: 4, inputMode: 'text', enterKeyHint: 'send', clearable: false, invalid: false, autofocus: false},
+    {label: '搜索', value: '', resetKey: 'k'.repeat(160), leadingIcon: {kind: 'plugin', id: 'mark'}, enterKeyHint: 'done'},
+    {label: '搜索', value: 'x'.repeat(4096), maxLength: 4096},
+    {label: '搜索', value: 'x'.repeat(4096), maxLength: 0}
+  ]) {
+    assert.deepEqual(input(props), {component: 'Input', props})
+  }
+  for (const props of [
+    {label: '搜索', value: '', style: 'color:red'},
+    {label: '搜索', value: '', ariaLabel: '搜索'},
+    {label: '搜索', value: '', labelPosition: 'inline'},
+    {label: '搜索', value: '', draftOwner: 'browser'},
+    {label: '搜索', value: '', draftOwner: true},
+    {label: '搜索', value: '', resetKey: ''},
+    {label: '搜索', value: '', resetKey: 'k'.repeat(161)},
+    {label: '搜索', value: '', resetKey: -1},
+    {label: '搜索', value: '', resetKey: 1.5},
+    {label: '搜索', value: '', resetKey: 2147483648},
+    {label: '搜索', value: '', resetKey: true},
+    {label: '搜索', value: '', maxLength: -1},
+    {label: '搜索', value: '', maxLength: 4097},
+    {label: '搜索', value: '', maxLength: 2.5},
+    {label: '搜索', value: '', maxLength: '4'},
+    {label: '搜索', value: '', inputMode: 'decimal'},
+    {label: '搜索', value: '', enterKeyHint: 'next'},
+    {label: '搜索', value: '', autoComplete: 'email'},
+    {label: '搜索', value: '', description: ''},
+    {label: '搜索', value: '', description: '说'.repeat(513)},
+    {label: '搜索', value: '', leadingIcon: {kind: 'host'}},
+    {label: '搜索', value: '', leadingIcon: {kind: 'host', id: 'theme-system'}},
+    {label: '搜索', value: '', leadingIcon: {kind: 'host', id: 'not-a-slot'}},
+    {label: '搜索', value: '', leadingIcon: {kind: 'other', id: 'search'}},
+    {label: '搜索', value: 'x'.repeat(4097)},
+    {label: '搜索', value: '12345', maxLength: 4},
+    {label: '搜索', value: '关键词', maxLength: 2}
+  ]) {
+    rejectInput(props)
+  }
+})
+
 test('only host controlled sources, component properties and events cross the bridge', () => {
   const reject = (type, value) => assert.throws(() => validateProtocolPayload(type, value), invalid)
   reject('ResolveResult', {kind: 'source', source: {provider: 'bilibili', url: 'https://example.test/track'}})
@@ -155,7 +222,10 @@ test('only host controlled sources, component properties and events cross the br
   reject('StandardNode', {component: 'Text', props: {value: 'abc', style: 'color:red'}})
   reject('StandardNode', {component: 'Button', props: {label: 'abc', onClick: 'run()'}})
   validateProtocolPayload('StandardNode', {component: 'Input', props: {label: '搜索', value: '', labelPosition: 'above'}})
+  validateProtocolPayload('StandardNode', {component: 'Input', props: {label: '搜索', value: 'abc', maxLength: 3, clearable: true}})
+  reject('StandardNode', {component: 'Input', props: {label: '搜索', value: '', explicit: undefined}})
   reject('StandardNode', {component: 'Input', props: {label: '搜索', value: '', labelPosition: 'inline'}})
+  reject('StandardNode', {component: 'Input', props: {label: '搜索', value: 'abcd', maxLength: 3}})
   validateProtocolPayload('StandardNode', {component: 'Grid', props: {columns: 3}})
   validateProtocolPayload('StandardNode', {component: 'Grid', props: {minColumnWidth: 180}})
   reject('StandardNode', {component: 'Grid', props: {columns: 3, minColumnWidth: 180}})

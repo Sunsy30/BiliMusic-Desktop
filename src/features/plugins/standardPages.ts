@@ -21,7 +21,11 @@ type Route = {state: unknown; memory: ItemState}
 const saved = new WeakMap<PluginSession, Map<string, Route>>()
 const savedMemory = new WeakMap<PluginSession, {bytes: number; lease: MemoryLease}>()
 function copyMemory(memory: ItemState) {
-  return {...memory, input: new Map(memory.input)}
+  const copy: ItemState = {input: new Map(memory.input)}
+  if (memory.expanded !== undefined) copy.expanded = memory.expanded
+  if (memory.selected !== undefined) copy.selected = memory.selected
+  if (memory.anchor !== undefined) copy.anchor = memory.anchor
+  return copy
 }
 function itemMemoryBytes(memory: ItemState) {
   let bytes = (memory.expanded?.length ?? 0) * 2 + (memory.selected?.length ?? 0) * 2
@@ -177,6 +181,7 @@ export class StandardPage {
     if (!this.alive) failure('stale_context', '页面已关闭')
   }
   // Plain-JS renderers may allocate fresh node IDs when the parent is rebuilt.
+  // Legacy submit-only plugins keep using this structural key for route drafts.
   inputKey(node: number, label: string) {
     const tree = this.runtime.tree
     const path: number[] = []
@@ -239,6 +244,8 @@ export class StandardPage {
       case 'Artwork':
         this.session.artworkSource(node.props.artwork, this.id)
         return true
+      case 'Input':
+        return validIcon(this.owner, node.props.leadingIcon)
       case 'Button':
         return validIcon(this.owner, node.props.icon)
       case 'Menu':

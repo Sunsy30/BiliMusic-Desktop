@@ -47,6 +47,17 @@ export type InputProps = {
     placeholder?: string;
     disabled?: boolean;
     labelPosition?: 'hidden' | 'above';
+    draftOwner?: 'host' | 'plugin';
+    resetKey?: string | number;
+    maxLength?: number;
+    clearable?: boolean;
+    leadingIcon?: IconReference;
+    autofocus?: boolean;
+    description?: string;
+    invalid?: boolean;
+    inputMode?: 'text' | 'search' | 'numeric';
+    enterKeyHint?: 'search' | 'go' | 'send' | 'done';
+    autoComplete?: 'off' | 'on';
 };
 export type TabsProps = {
     items: Array<{
@@ -125,6 +136,7 @@ export type Models = {
     Input: InputProps & {
         onInput?: (value: string) => unknown;
         onSubmit?: (value: string) => unknown;
+        onClear?: (value: void) => unknown;
     };
     Tabs: TabsProps & {
         onChange?: (value: string) => unknown;
@@ -180,7 +192,7 @@ export declare const bindings: {
         readonly children: false;
     };
     readonly Input: {
-        readonly events: readonly ["input", "submit"];
+        readonly events: readonly ["input", "submit", "clear"];
         readonly children: false;
     };
     readonly Tabs: {

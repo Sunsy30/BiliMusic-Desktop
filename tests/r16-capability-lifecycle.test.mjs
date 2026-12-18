@@ -620,7 +620,7 @@ test('real host.getInfo and pluginCapability integration distinguish statistics.
     assert.deepEqual(denied.components, ['Stack', 'Grid', 'Text', 'Button', 'Input', 'Tabs', 'Skeleton', 'Artwork', 'TrackRow', 'TrackList', 'VideoPicker', 'Menu', 'Status', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon'])
     assert.deepEqual(
       denied.features.filter(feature => feature.startsWith('standard-ui.')),
-      ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons']
+      ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input']
     )
     assert.equal(denied.features.includes('standard-ui.timers'), false)
     assert.equal(denied.features.includes('standard-ui.async-state'), false)
