@@ -244,16 +244,46 @@
   font-size: var(--text-11);
 }
 
-.visual-volume-float {
+.mobile-player-surface .lyrics-media[data-volume-accessory] {
+  box-sizing: border-box;
+  padding-right: 92px;
+}
+
+.mobile-player-surface .lyrics-media > .visual-volume-control {
   position: absolute;
-  top: 74px;
-  right: 14px;
-  width: min(210px, calc(100% - 28px));
+  top: 50%;
+  right: 0;
+  transform: translateY(-50%);
+}
+
+.mobile-player-surface .lyrics-media > .visual-volume-control .visual-volume-heading {
+  display: none;
+}
+
+.mobile-player-surface .lyrics-media > .visual-volume-control .visual-volume-body {
+  margin-top: 0;
+}
+
+.mobile-player-surface .lyrics-media[data-volume-accessory="lyrics"] {
+  max-height: 82px;
+}
+
+.mobile-player-surface .lyrics-media[data-volume-accessory="lyrics"] .lyrics-cover {
+  visibility: hidden;
+}
+
+.mini-player[data-volume-expanded] {
+  align-content: start;
+}
+
+.mini-player[data-volume-expanded] .mini-volume-group {
+  position: static;
 }
 
 .mini-volume-accessory {
   position: absolute;
-  top: 56px;
-  right: 0;
-  width: min(240px, calc(100vw - 24px));
+  top: calc(50% + 30px);
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: min(320px, calc(100vw - 48px));
 }

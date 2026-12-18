@@ -10,6 +10,7 @@ export type VolumeDialControlProps = {
   readonly platforms?: readonly string[]
   readonly volume: number
   readonly onVolume: (value: number) => void
+  readonly onAvailable?: (available: boolean) => void
   readonly onAction?: (action: string, value?: string | number | boolean) => void
   readonly trust?: () => boolean
   readonly session?: () => string | number | undefined
@@ -41,7 +42,7 @@ function supportsTouchActionNone(): boolean {
   }
 }
 
-export function VolumeDialControl({widget, manifest, platforms, volume, onVolume, onAction, trust, session, onRejected, surface, compact = false, disabled = false, dialLabel, sliderLabel, showSlider = true}: VolumeDialControlProps) {
+export function VolumeDialControl({widget, manifest, platforms, volume, onVolume, onAction, onAvailable, trust, session, onRejected, surface, compact = false, disabled = false, dialLabel, sliderLabel, showSlider = true}: VolumeDialControlProps) {
   const dialElement = useRef<HTMLDivElement>(null)
   const sliderElement = useRef<HTMLDivElement>(null)
   const latest = useRef({volume, onVolume, onAction, trust, session, onRejected, disabled})
@@ -89,7 +90,9 @@ export function VolumeDialControl({widget, manifest, platforms, volume, onVolume
   const hasBar = Boolean(gestures.bar && model)
   useEffect(
     () => () => {
-      model?.destroy(false)
+      // StrictMode replays cleanup with the same memoized model. Release the
+      // gesture, scheduler and arbiter without permanently disabling the model.
+      model?.cancel(undefined, 'unmount')
     },
     [model]
   )
@@ -97,7 +100,14 @@ export function VolumeDialControl({widget, manifest, platforms, volume, onVolume
     if (disabled) model?.cancel(undefined, 'disabled')
   }, [disabled, model])
 
-  if (!model || (!hasDial && !hasBar)) return null
+  const available = hasDial || (hasBar && showSlider)
+  useEffect(() => {
+    if (!available || !onAvailable) return
+    onAvailable(true)
+    return () => onAvailable(false)
+  }, [available, onAvailable])
+
+  if (!model || !available) return null
 
   const percent = percentValue(volume, preview)
   const dialName = dialLabel ?? widget.accessibleName ?? '音量转盘'

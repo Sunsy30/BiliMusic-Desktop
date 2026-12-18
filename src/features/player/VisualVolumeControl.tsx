@@ -1,4 +1,4 @@
-import {useEffect, useLayoutEffect, useState} from 'react'
+import {useEffect, useLayoutEffect, useState, type Dispatch, type SetStateAction} from 'react'
 import {accountEpoch} from '../../services/accountScope'
 import {isVisualSelectionCurrent, subscribeVisualSelection} from '../visual/host'
 import {createVisualPresenter, type VisualPresenter, type VisualRoleMount} from '../visual/presentation'
@@ -8,7 +8,23 @@ import {visualExtensionForEntry, visualWidgetEntryMatches} from '../motion/visua
 import {usePlayerStore} from './playerStore'
 import {VolumeDialControl} from './VolumeDialControl'
 
+export type PlayerVolumeProps = {
+  readonly surface: 'compact-player' | 'mini-player'
+  readonly setLyrics: Dispatch<SetStateAction<boolean>>
+  readonly onAvailable: (available: boolean) => void
+  readonly disabled?: boolean
+}
+
+export function PlayerVolumeAccessory({surface, setLyrics, onAvailable, disabled}: PlayerVolumeProps) {
+  const dispatch = (action: string, value?: string | number | boolean) => {
+    if (action === 'display.next' || action === 'display.previous' || action === 'display.toggle') setLyrics(visible => !visible)
+    if (action === 'display.set' && (value === 'lyrics' || value === 'stage' || value === 'cover')) setLyrics(value !== 'cover')
+  }
+  return <VisualVolumeControl surface={surface} compact showSlider={surface === 'mini-player'} onAction={dispatch} onAvailable={onAvailable} disabled={disabled} />
+}
+
 export type VisualVolumeControlProps = {
+  readonly onAvailable?: (available: boolean) => void
   readonly surface: string
   readonly region?: string
   readonly compact?: boolean
@@ -37,7 +53,7 @@ function createWidgetBridge(target: string): WidgetBridge {
   return {target, presenter, mount}
 }
 
-export function VisualVolumeControl({surface, region, compact, disabled, showSlider, onAction}: VisualVolumeControlProps) {
+export function VisualVolumeControl({surface, region, compact, disabled, showSlider, onAction, onAvailable}: VisualVolumeControlProps) {
   const volume = usePlayerStore(state => state.volume)
   const setVolume = usePlayerStore(state => state.setVolume)
   const target = resolveTarget(region)
@@ -71,6 +87,7 @@ export function VisualVolumeControl({surface, region, compact, disabled, showSli
       platforms={[snapshot.platform]}
       volume={volume}
       onVolume={value => setVolume(value)}
+      onAvailable={onAvailable}
       onAction={onAction}
       trust={trusted}
       session={() => `${accountEpoch()}:${bridge.presenter.snapshot.revision}`}

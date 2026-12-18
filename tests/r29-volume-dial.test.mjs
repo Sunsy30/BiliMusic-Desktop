@@ -3,7 +3,7 @@ import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import test from 'node:test'
 import {build} from 'esbuild'
-import {createElement, useState} from 'react'
+import {createElement, StrictMode, useState} from 'react'
 import {loadComponent} from './helpers/component-bundle.mjs'
 import {installDom, removeDom} from './helpers/jsdom.mjs'
 
@@ -38,7 +38,7 @@ const api = (() => {
 const integrationBundle = await build({
   stdin: {
     contents: `
-      export {VisualVolumeControl} from './src/features/player/VisualVolumeControl'
+      export {PlayerVolumeAccessory} from './src/features/player/VisualVolumeControl'
       export * as visual from './src/features/visual/index'
       export * as account from './src/services/accountScope'
     `,
@@ -356,7 +356,7 @@ test('production drag nodes declare touch-action from capability detection and k
 })
 
 test('production VisualVolumeControl follows real R27 selection, current manifest/grants, grant revocation, account switch and extension revoke', async t => {
-  const {VisualVolumeControl, visual, account} = integration
+  const {PlayerVolumeAccessory, visual, account} = integration
   const values = new Map()
   const intents = {version: 1, regions: {'player.accessory': {kind: 'plugin', ref: 'studio.split/widgets/dial'}}}
   values.set('bilimusic.visual.intents.v1', JSON.stringify(intents))
@@ -385,9 +385,31 @@ test('production VisualVolumeControl follows real R27 selection, current manifes
     await visual.whenVisualSelectionSettled()
   }
   await refresh()
-  const view = render(createElement(VisualVolumeControl, {surface: 'compact-player'}))
+  function Player({surface}) {
+    const [lyrics, setLyrics] = useState(false)
+    const [available, onAvailable] = useState(false)
+    return createElement('section', {'data-lyrics': lyrics, 'data-available': available}, createElement(PlayerVolumeAccessory, {surface, setLyrics, onAvailable}))
+  }
+  const view = render(createElement(StrictMode, null, createElement(Player, {surface: 'compact-player'})))
   await waitFor(() => assert.equal(view.queryByRole('slider', {name: '音量转盘'}) !== null, true, 'volume dial should be visible'))
   const dial = view.getByRole('slider', {name: '音量转盘'})
+  const tap = () => {
+    dial.getBoundingClientRect = () => ({left: 0, top: 0, width: 64, height: 64})
+    for (const name of ['pointerdown', 'pointerup']) {
+      const event = new window.MouseEvent(name, {bubbles: true, button: 0, clientX: 32, clientY: 32})
+      Object.defineProperties(event, {isPrimary: {value: true}, pointerId: {value: 1}})
+      fireEvent(dial, event)
+    }
+  }
+  const surface = view.container.firstChild
+  assert.equal(surface.dataset.available, 'true')
+  tap()
+  assert.equal(surface.dataset.lyrics, 'true')
+  assert.equal(dial.getAttribute('aria-valuenow'), '50')
+  view.rerender(createElement(StrictMode, null, createElement(Player, {surface: 'mini-player'})))
+  tap()
+  assert.equal(surface.dataset.lyrics, 'false')
+  assert.ok(view.getByRole('slider', {name: '音量转盘滑杆'}))
   fireEvent.keyDown(dial, {key: 'ArrowRight'})
   await waitFor(() => assert.equal(view.getByRole('slider', {name: '音量转盘'}).getAttribute('aria-valuenow'), '51'))
 
@@ -398,6 +420,7 @@ test('production VisualVolumeControl follows real R27 selection, current manifes
     await visual.whenVisualSelectionSettled()
   })
   await waitFor(() => assert.equal(view.queryByRole('slider', {name: '音量转盘'}) === null, true, 'volume dial should be hidden'))
+  assert.equal(surface.dataset.available, 'false')
 
   await act(async () => {
     await visual.setVisualPreference({scope: 'region', target: 'region:player.accessory', choice: 'studio.split/widgets/dial'})
@@ -454,5 +477,6 @@ test('production VisualVolumeControl follows real R27 selection, current manifes
     await refresh()
   })
   await waitFor(() => assert.equal(view.queryByRole('slider', {name: '音量转盘'}) === null, true, 'volume dial should be hidden'))
+  assert.equal(surface.dataset.available, 'false')
   view.unmount()
 })

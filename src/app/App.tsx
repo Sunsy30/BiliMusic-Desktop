@@ -14,7 +14,7 @@ import {animatePage, usePageMotion} from '../shared/pageMotion'
 import {runVisualRouteTransition} from '../features/motion/routeTransition'
 import {beginNavigationGesture} from '../shared/navigationGestureHooks'
 import type {VisualNavigationIntent} from '../features/motion/navigationRuntime'
-import {VisualVolumeControl} from '../features/player/VisualVolumeControl'
+import {PlayerVolumeAccessory} from '../features/player/VisualVolumeControl'
 import {ListSkeleton} from '../shared/ListSkeleton'
 import {afterListMotion} from '../shared/navigationListMotion'
 import {ListActivity, useListDataDuringNavigation, useListReveal} from '../shared/useListMotion'
@@ -871,6 +871,7 @@ export function App() {
       fullscreenRequested={fullscreenLayout !== null}
       setVideoFullscreen={setVideoFullscreen}
       motionSurface={compactPlayer ? mobilePlayer.ref : undefined}
+      volumeAccessory={compactPlayer ? PlayerVolumeAccessory : undefined}
       onSwipeRelease={compactPlayer ? (offset, dismissed) => mobilePlayer.releaseDismiss(offset, dismissed) : undefined}
       inert={queueSheet && queueOpen}
       onMiniPlayer={miniPlayerSupported ? () => void changeMiniMode(true) : undefined}
@@ -1559,11 +1560,6 @@ export function App() {
           <div ref={mobilePlayer.ref} className="mobile-player-surface lyrics-immersive" inert={!lyricsOpen || (queueSheet && queueOpen)}>
             <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" />
             {renderLyrics()}
-            {compactPlayer && (
-              <div className="visual-volume-float">
-                <VisualVolumeControl surface="compact-player" compact />
-              </div>
-            )}
             {renderDock(true)}
           </div>
         )}
@@ -1652,16 +1648,7 @@ export function App() {
         )}
         <TrackActionsHost />
       </div>
-      {miniMode && (
-        <MiniPlayer
-          busy={miniBusy}
-          onRestore={(lyrics, queue) => void changeMiniMode(false, lyrics, queue)}
-          onFavorite={() => void toggleCurrentFavorite()}
-          favoritePending={favoritePending}
-          onError={cause => setActionError(commandErrorMessage(cause))}
-          volumeAccessory={<VisualVolumeControl surface="mini-player" compact />}
-        />
-      )}
+      {miniMode && <MiniPlayer busy={miniBusy} onRestore={(lyrics, queue) => void changeMiniMode(false, lyrics, queue)} onFavorite={() => void toggleCurrentFavorite()} favoritePending={favoritePending} onError={cause => setActionError(commandErrorMessage(cause))} volumeAccessory={PlayerVolumeAccessory} />}
       {miniMode && (actionError || playbackError) && (
         <div className="mini-player-error" role="alert">
           <span>{actionError || playbackError?.message}</span>
