@@ -1,10 +1,12 @@
 # M5 R18 独立替换样本、兼容审计与验收手册
 
-对应长期架构重构 M5 的 R18 最终交付演练。本轮交付独立替换样本、自动化 M5 验收与回退演练脚本（`scripts/plugins/m5-acceptance.mjs`）、兼容入口审计、操作手册、回归测试与变更记录，不修改任何外部兼容适配层，不扩张架构例外（M1..M5 例外均为 0），不代独立开发者执行替换演练，也不伪造真机验收结果。手册中的替换演练与真机验收当前均为 **PENDING**。
+对应长期架构重构 M5 的 R18 最终交付演练，以及 R19 对齐验收与架构守卫。本轮交付独立替换样本、自动化 M5 验收与回退演练脚本（`scripts/plugins/m5-acceptance.mjs`）、兼容入口审计、操作手册、回归测试与变更记录，不修改任何外部兼容适配层，不扩张架构例外（M1..M5 例外均为 0），不代独立开发者执行替换演练，也不伪造真机验收结果。手册中的替换演练与真机验收当前均为 **PENDING**。
+
+R19 对齐记录：#220（合入提交 `86a5d504`）与 #222（合入提交 `595ed3eb`）已合入，兼容矩阵中的上游组件均为 `present`；`#209` 的 [issuecomment-7773943286](https://github.com/licpp/BiliMusic-Desktop/issues/209#issuecomment-7773943286) 记录的原包 `licpp.music-charts@0.2.4` 与已有联调作为既有引用证据，本轮未重新获取原包或重做联调，不计入本轮实测。合入证据、当前校验与外部待验在报告中分别输出，不混用。
 
 ## 1. 候选基线信息
 
-以下版本取自当前仓库源码；提交 SHA 与六个契约文件的 SHA-256 不写死在本文，统一由 [m5-compat-matrix.mjs](../../scripts/plugins/m5-compat-matrix.mjs) 读取当前工作区实时计算：
+以下版本取自当前仓库源码；提交 SHA 与契约文件摘要不写死在本文，统一由 [m5-compat-matrix.mjs](../scripts/plugins/m5-compat-matrix.mjs) 读取当前工作区实时计算。冻结基线 `e36a7421` 原有的六项契约摘要保持原样（`permissions.json`、`limits.json`、`catalog.mjs`、`schema.mjs`、`protocols.json`、`refactor-samples.json`），#220 合入后当前矩阵为十二项，按实际键集合与冻结锁逐项比对，拒绝缺失、多余、值漂移与摘要统计错误。
 
 | 项目 | 来源 | 当前基线 |
 | --- | --- | --- |
@@ -24,7 +26,9 @@ node scripts/plugins/m5-compat-matrix.mjs --json
 node scripts/plugins/m5-compat-matrix.mjs --json --baseline <40 位提交 SHA>
 ```
 
-`contracts.digests` 固定包含六个契约文件，每项输出 `sha256` 与 `bytes`：
+`contracts.digests` 当前包含十二个契约与样本文件，每项输出 `sha256` 与 `bytes`。其中 `e36a7421` 冻结基线原有的六项保持原样，`#220` 合入后新增六项：
+
+历史六项（`e36a7421` 冻结，摘要不变）：
 
 1. `packages/plugin-sdk/permissions.json`
 2. `packages/plugin-sdk/limits.json`
@@ -33,17 +37,28 @@ node scripts/plugins/m5-compat-matrix.mjs --json --baseline <40 位提交 SHA>
 5. `tests/fixtures/ui-plugin/protocols.json`
 6. `tests/fixtures/refactor-samples.json`
 
-R17 矩阵记录的上游依赖仍为 `pending_upstream_pr`：`#220`（Rust 共享编解码 crate 与 `packages/plugin-platform`）与 `#222`（`#207` 运行时 blob/timeout 修复），R18 不重复实现。
+当前新增六项（`#220`，与历史六项合计十二项）：
+
+7. `crates/plugin-platform-codec/Cargo.toml`
+8. `packages/plugin-platform/platform.js`
+9. `packages/plugin-platform/fixtures/codec-conformance.json`
+10. `packages/plugin-platform/globals.d.mts`
+11. `packages/plugin-platform/logic.d.mts`
+12. `packages/plugin-platform/standard.d.mts`
+
+R17 矩阵记录的上游依赖 `#220`（Rust 共享编解码 crate 与 `packages/plugin-platform`，合入提交 `86a5d504`）与 `#222`（`#207` 运行时 blob/timeout 修复，合入提交 `595ed3eb`）均已合入且状态为 `present`；R18 与 R19 不重复实现。外部原包与既有联调引用 `#209` issuecomment-7773943286，本轮未重新实测。
 
 ## 1.1 验收证据分级（不得混淆）
 
-`node scripts/plugins/m5-acceptance.mjs --json` 的报告把证据明确拆成三类，分别输出 `realHostChecks`、`ruleAndMicroBenchChecks` 与 `pendingExternalChecks`：
+`node scripts/plugins/m5-acceptance.mjs --json` 的报告把合入证据、当前校验与外部待验分开，分别输出 `mergedEvidence`、`currentVerification` 与 `pendingExternalChecks`；自动化检查同时保留 `realHostChecks` 与 `ruleAndMicroBenchChecks` 分类：
 
 | 分类 | 含义 | 当前包含 |
 | --- | --- | --- |
+| `mergedEvidence` | 已合入的上游证据与外部既有引用 | `#220`（`86a5d504`）与 `#222`（`595ed3eb`）合入及矩阵 `present`；`#209` issuecomment-7773943286 记录的原包与已有联调仅作引用证据（`measuredThisRound: false`），不计入本轮实测 |
 | `realHostChecks` | 通过真实打包、解包加载、宿主处理器、插件运行时激活与真实产品/宿主逻辑得到的自动化结果 | 真实打包并由真实运行时执行 `activate(sdk)` 的样本（`browse`/`resolve` 注册、`commands.bind` 打开标准页、`ui.js` 工厂渲染、刷新、按钮经生产 `entryHandlers` 的 `player.playList` 进入同一个真实 `usePlayerStore`/`EntryPlayer` 队列、在该按钮创建队列上人工换源与 `engine.advance` 队列前后切换）、架构例外 0/0、真实 `src-tauri/Cargo.toml` 平台隔离、R17 冻结锁文件 `docs/plugin-platform/m5-compat-lock.json` 比对、真实签名目录与安装器选包/拒装及篡改拒绝、真实 50 轮资源释放、真实撤权/切号/升级/同名重注册零迟到提交、真实临时目录卸载回退（含真实 Rust `PluginRegistry` 用例）与 M1–M5 宿主闭环 |
 | `ruleAndMicroBenchChecks` | 规则级兼容校验与 Node 侧注册表/会话索引微基准 | 冻结矩阵规则校验、旧包/旧宿主兼容规则场景；`idleRegistryMicroBench`（与 `idlePluginsStartupPerf` 同源）**仅衡量 Node 侧宿主注册表与会话索引开销，不代表整机冷启动首帧或常驻原生进程 worker 达标** |
-| `pendingExternalChecks` | 必须在外部环境或真实设备完成、当前明确保持 `status: "pending"` 的项 | 另一位开发者独立替换演练（`docs/M5_ACCEPTANCE.md` 第 3 节）、多端真机验收、整机冷启动首帧与常驻原生 worker 实测、外部官方真实签名原包 `licpp.music-charts@0.2.4` 本地对照、Sunsy30 `#220`/`#222` 合入后联调 |
+| `currentVerification` | 本轮实际执行的当前校验汇总 | 矩阵校验、冻结锁比对、Cargo 平台隔离、架构守卫、`nodeChecksPassed`、`nativeHostVerified`、`fullAcceptance` 与 `ok`，与 `mergedEvidence` 和外部待验分开；`status` 在完整模式下按 `fullAcceptance` 判定（原生失败即为 `failed`），Node-only 模式按 `nodeChecksPassed` 判定 |
+| `pendingExternalChecks` | 必须在外部环境或真实设备完成、当前明确保持 `status: "pending"` 的项，明细与 `items` 由同一派生源生成 | 另一位开发者独立替换演练（`docs/M5_ACCEPTANCE.md` 第 3 节）、多端真机验收、整机冷启动首帧与常驻原生 worker 实测、外部官方真实签名原包 `licpp.music-charts@0.2.4` 本地对照（引用 `#209` issuecomment-7773943286 的原包与已有联调，但本轮未实测） |
 
 自动化脚本不会把 `pendingExternalChecks` 标记为通过，也不会用构造样本或 Node 微基准代替真机、整机性能或外部官方原包验证。R18 验收只替换音频设备输出、网络媒体回复、系统桥接和内容可见性空回复，已打开标准页的 session、内容注册表、事件上下文、`usePlayerStore`、`EntryPlayer` 与 `entryHandlers` 位于同一个打包模块；结果中的 `substitutionBoundary` 明列这些替身边界。`engine.advance` 只证明队列前后切换，不冒充真实锁屏或系统媒体键验收。
 
@@ -57,7 +72,7 @@ R17 矩阵记录的上游依赖仍为 `pending_upstream_pr`：`#220`（Rust 共�
 
 ## 2. 保留兼容适配层清单与移除条件
 
-对应 `scripts/architecture-baseline.mjs` 中 `compatibilityEntries()` 的全部 9 条条目。本轮逐项保留，不删除、不放宽架构守卫，也不减少对应测试。
+对应 `scripts/architecture-baseline.mjs` 中 `compatibilityEntries()` 的全部 9 条条目（当前基线 192 个状态写入者、9 条兼容入口）。本轮逐项保留，不删除、不放宽架构守卫，也不减少对应测试。
 
 | ID | 路径 | 领域 / 类型 | 保留原因 | 目标里程碑 / 任务 | 逐项移除条件 |
 | --- | --- | --- | --- | --- | --- |
@@ -83,7 +98,7 @@ R15 已将 `src/app/mainWindowRuntime.ts` 改为委托 `src/runtime/bootAssembly
 
 ### 3.1 前置准备
 
-1. 在工作区外克隆或复制冻结宿主检出，记录 `git rev-parse HEAD`，并运行 `node scripts/plugins/m5-compat-matrix.mjs --json` 保存输出（宿主版本、`hostApiVersion`、SDK/UI/Tools 版本与六个契约摘要）。演练期间宿主源码、SDK、UI、Tools、契约文件与原始签名包均不得修改。
+1. 在工作区外克隆或复制冻结宿主检出，记录 `git rev-parse HEAD`，并运行 `node scripts/plugins/m5-compat-matrix.mjs --json` 保存输出（宿主版本、`hostApiVersion`、SDK/UI/Tools 版本与当前十二项契约摘要；其中 `e36a7421` 冻结的六项保持原样，`#220` 新增六项）。演练期间宿主源码、SDK、UI、Tools、契约文件与原始签名包均不得修改。
 2. 准备冻结的真实签名原包 `licpp.music-charts@0.2.4`（来自官方 Release），独立计算并记录 SHA-256；与 `docs/M3_ACCEPTANCE.md` 记录的 `5823f7b2994804bc02909d10cb1bf93671177be981ca20ddc65590371f5d95ff` 核对一致后再使用。
 3. 构建公开工具链并确认 CLI 可用：`pnpm run build:plugin-tools`，确认 `packages/plugin-tools/dist/cli.mjs` 存在。使用 Node.js 22 或更新版本。
 4. 准备独立作者目录（如 `/tmp/r18-independent-author`）与临时构建输出目录（如 `/tmp/r18-sample-build`），不要把 `.bmplugin` 或依赖目录留在宿主工作区。
@@ -115,9 +130,9 @@ node packages/plugin-tools/dist/cli.mjs build /tmp/r18-independent-author --outp
 | 包边界 | 包内代码仅使用标准 JS 与公开 SDK/UI 约定，无私有模块导入 | 出现 `src/`、`src-tauri/`、`native/`、`platforms/` 导入或宿主内部路径 |
 | 换包生效 | 修改后的榜单、文案与候选源在冻结宿主中可见，且只有包内数据变化 | 修改未生效、需要改宿主才能生效或依赖未声明的宿主分支 |
 | 原包对照 | `licpp.music-charts@0.2.4` 原包 SHA 未变、可正常安装运行，与样本互不冲突 | 原包摘要被改、安装失败或原包行为回退 |
-| 与冻结基线一致 | 宿主流水中的版本、`HOST_API_VERSION` 与六个契约摘要与演练开始时记录一致 | 演练期间改了宿主、SDK、UI、Tools 或契约文件 |
+| 与冻结基线一致 | 宿主流水中的版本、`HOST_API_VERSION` 与当前十二项契约摘要（`e36a7421` 冻结的六项保持原样，`#220` 新增六项）与演练开始时记录一致 | 演练期间改了宿主、SDK、UI、Tools 或契约文件 |
 
-演练结束后在交付记录中填写执行人、日期、冻结提交 SHA、六项契约摘要、两份包 SHA-256、各平台实际结果与未覆盖项。未执行前状态保持 **PENDING**（对应报告中的 `pendingExternalChecks.independentDeveloperDrill` 与 `pendingExternalChecks.officialReleaseComparison`）。
+演练结束后在交付记录中填写执行人、日期、冻结提交 SHA、十二项契约摘要、两份包 SHA-256、各平台实际结果与未覆盖项。未执行前状态保持 **PENDING**（对应报告中的 `pendingExternalChecks.independentDeveloperDrill` 与 `pendingExternalChecks.officialReleaseComparison`）。`#209` issuecomment-7773943286 的原包与已有联调只作为既有引用证据，不能写成本轮实测或独立开发者签收。
 
 仓库内的 `tests/r18-independent-replacement.test.mjs` 会把样本复制到临时目录修改标题与候选 BV、在外部提供预期值，再执行打包 → 解包 → 激活 → 标准页点击播放，证明修改确实进入按钮创建的真实播放队列；它是仓库内部回归与故障注入自测（含产品 `player.playList` 抛错与无用户手势拒绝），**不计作另一位独立开发者的签收**，不改变上述 PENDING 状态。
 

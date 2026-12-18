@@ -187,8 +187,47 @@ test('M5 acceptance Node layer passes all seven automated checks and never claim
   assert.equal(report.pendingExternalChecks.coldStartFirstFrameAndPersistentWorker.status, 'pending')
   assert.equal(report.pendingExternalChecks.officialReleaseComparison.status, 'pending')
   assert.equal(report.pendingExternalChecks.officialReleaseComparison.package, 'licpp.music-charts@0.2.4')
-  assert.equal(report.pendingExternalChecks.upstreamIntegration.status, 'pending')
-  assert.deepEqual(report.pendingExternalChecks.upstreamIntegration.prs, ['#220', '#222'])
+  assert.equal(report.pendingExternalChecks.officialReleaseComparison.reference.issue, '#209')
+  assert.equal(report.pendingExternalChecks.officialReleaseComparison.reference.commentId, '7773943286')
+  assert.equal(report.pendingExternalChecks.officialReleaseComparison.reference.measuredThisRound, false)
+  assert.match(report.pendingExternalChecks.officialReleaseComparison.reference.url, /issuecomment-7773943286/)
+  assert.equal(report.pendingExternalChecks.upstreamIntegration, undefined)
+  assert.equal(
+    report.pendingExternalChecks.items.some(item => item.id === 'upstreamPrIntegration'),
+    false
+  )
+  assert.equal(report.mergedEvidence.status, 'merged')
+  assert.deepEqual(
+    report.mergedEvidence.entries.map(entry => ({pr: entry.pr, mergeCommit: entry.mergeCommit, status: entry.status, matrixStatus: entry.matrixStatus})),
+    [
+      {pr: '#220', mergeCommit: '86a5d504', status: 'merged', matrixStatus: 'present'},
+      {pr: '#222', mergeCommit: '595ed3eb', status: 'merged', matrixStatus: 'present'}
+    ]
+  )
+  assert.deepEqual(report.mergedEvidence.entries[0].components, ['pluginPlatformCodec', 'pluginPlatform'])
+  assert.deepEqual(report.mergedEvidence.entries[1].components, ['runtimeFix'])
+  assert.equal(report.mergedEvidence.upstreamIntegration.status, 'merged')
+  assert.deepEqual(report.mergedEvidence.upstreamIntegration.mergeCommits, {'#220': '86a5d504', '#222': '595ed3eb'})
+  assert.equal(report.mergedEvidence.references[0].commentId, '7773943286')
+  assert.equal(report.mergedEvidence.references[0].measuredThisRound, false)
+  assert.equal(report.currentVerification.status, 'passed')
+  assert.equal(report.currentVerification.matrixValid, true)
+  assert.equal(report.currentVerification.compatibilityLockPassed, true)
+  assert.equal(report.currentVerification.architectureGuardsPassed, true)
+  assert.equal(report.currentVerification.nodeChecksPassed, true)
+  assert.equal(report.currentVerification.nativeHostVerified, false)
+  assert.equal(report.currentVerification.fullAcceptance, false)
+  assert.equal(report.currentVerification.ok, false)
+  const pendingDetails = ['independentDeveloperDrill', 'realDeviceVerification', 'coldStartFirstFrameAndPersistentWorker', 'officialReleaseComparison']
+  assert.deepEqual(
+    report.pendingExternalChecks.items.map(item => item.id),
+    ['independentDeveloperReplacementDrill', 'multiPlatformRealDeviceAcceptance', 'coldStartFirstFrameAndPersistentWorker', 'officialSignedReleaseComparison']
+  )
+  for (const [index, key] of pendingDetails.entries()) {
+    const {id, ...itemDetail} = report.pendingExternalChecks.items[index]
+    assert.deepEqual(report.pendingExternalChecks[key], itemDetail, `${key} detail must match items entry`)
+    assert.ok(id)
+  }
   assert.deepEqual(report.independentDeveloperDrill, {
     status: 'pending',
     guide: 'docs/M5_ACCEPTANCE.md',
@@ -221,13 +260,22 @@ test('M5 acceptance Cargo failures report exit code 101 and zero matched tests w
   assert.equal(exit101Report.nodeChecksPassed, true)
   assert.equal(exit101Report.nativeHostVerified, false)
   assert.equal(exit101Report.fullAcceptance, false)
+  assert.equal(exit101Report.currentVerification.status, 'failed')
+  assert.equal(exit101Report.currentVerification.nativeHostVerified, false)
+  assert.equal(exit101Report.currentVerification.fullAcceptance, false)
+  assert.equal(exit101Report.currentVerification.ok, false)
   assert.equal(exit101Report.rollbackDrill.passed, false)
   assert.equal(exit101Report.rollbackDrill.rustHostVerification, 'failed')
   assert.equal(exit101Report.rollbackDrill.rustHostTests.length, 3)
   assert.ok(exit101Report.rollbackDrill.rustHostTests.every(test => test.status === 101 && test.signal === null && test.passed === false && test.stderrSummary.includes('review cargo exit 101')))
   const exit101Diagnostics = formatAcceptanceFailureDiagnostics(exit101Report)
+  assert.match(exit101Diagnostics, /^M5 acceptance failure diagnostics: ok=false nodeChecksPassed=true nativeHostVerified=false fullAcceptance=false/)
+  assert.match(exit101Diagnostics, /Failed checks \(1\):/)
+  assert.match(exit101Diagnostics, /Failed assertions \(1\):/)
   assert.match(exit101Diagnostics, /rollbackDrill/)
   for (const filter of filters) assert.ok(exit101Diagnostics.includes(filter), `diagnostics must include failing filter ${filter}`)
+  assert.match(exit101Diagnostics, /Failed Rust host tests \(3\/3\):/)
+  assert.match(exit101Diagnostics, /rollbackDrill\.rustHostVerification: failed/)
   assert.match(exit101Diagnostics, /status=101/)
   assert.match(exit101Diagnostics, /review cargo exit 101/)
 
@@ -242,10 +290,14 @@ test('M5 acceptance Cargo failures report exit code 101 and zero matched tests w
   assert.equal(zeroMatchedReport.nodeChecksPassed, true)
   assert.equal(zeroMatchedReport.nativeHostVerified, false)
   assert.equal(zeroMatchedReport.fullAcceptance, false)
+  assert.equal(zeroMatchedReport.currentVerification.status, 'failed')
+  assert.equal(zeroMatchedReport.currentVerification.nativeHostVerified, false)
+  assert.equal(zeroMatchedReport.currentVerification.ok, false)
   assert.equal(zeroMatchedReport.rollbackDrill.passed, false)
   assert.equal(zeroMatchedReport.rollbackDrill.rustHostVerification, 'failed')
   assert.ok(zeroMatchedReport.rollbackDrill.rustHostTests.every(test => test.status === 0 && test.passed === false && test.runningCount === 0 && test.passedCount === 0 && test.matchedTests === 0))
   const zeroMatchedDiagnostics = formatAcceptanceFailureDiagnostics(zeroMatchedReport)
+  assert.match(zeroMatchedDiagnostics, /Failed Rust host tests \(3\/3\):/)
   assert.match(zeroMatchedDiagnostics, /rollbackDrill/)
   for (const filter of filters) assert.ok(zeroMatchedDiagnostics.includes(filter), `diagnostics must include zero-match filter ${filter}`)
   assert.match(zeroMatchedDiagnostics, /matchedTests=0/)
@@ -263,10 +315,14 @@ test('M5 acceptance Cargo failures report exit code 101 and zero matched tests w
   assert.equal(timeoutReport.nodeChecksPassed, true)
   assert.equal(timeoutReport.nativeHostVerified, false)
   assert.equal(timeoutReport.fullAcceptance, false)
+  assert.equal(timeoutReport.currentVerification.status, 'failed')
+  assert.equal(timeoutReport.currentVerification.nativeHostVerified, false)
+  assert.equal(timeoutReport.currentVerification.ok, false)
   assert.equal(timeoutReport.rollbackDrill.passed, false)
   assert.equal(timeoutReport.rollbackDrill.rustHostVerification, 'failed')
   assert.ok(timeoutReport.rollbackDrill.rustHostTests.every(test => test.status === null && test.signal === 'SIGTERM' && test.error === 'spawnSync cargo ETIMEDOUT' && test.passed === false))
   const timeoutDiagnostics = formatAcceptanceFailureDiagnostics(timeoutReport)
+  assert.match(timeoutDiagnostics, /Failed Rust host tests \(3\/3\):/)
   assert.match(timeoutDiagnostics, /signal=SIGTERM/)
   assert.match(timeoutDiagnostics, /error=spawnSync cargo ETIMEDOUT/)
 })
