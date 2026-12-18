@@ -17,6 +17,7 @@ import {installOHOSWindowInsets} from './services/immersiveWindow'
 import {installOverlayBack} from './shared/overlayStack'
 import {installMobileKeyboard} from './shared/mobileKeyboard'
 import {installMobileGestures} from './shared/mobileGestures'
+import {installNavigationVisualRuntime} from './features/motion/navigationRuntime'
 import {TrayPlayer} from './features/player/TrayPlayer'
 import {ViewportProvider} from './shared/ViewportProvider'
 import './styles/global.css'
@@ -33,6 +34,8 @@ installMobileGestures()
 installListDivider()
 installMobileKeyboard()
 installOverlayBack()
+const visualNavigationRuntime = installNavigationVisualRuntime()
+import.meta.hot?.dispose(visualNavigationRuntime.stop)
 const windowLayoutReady = isOHOS ? installOHOSWindowInsets() : undefined
 
 const queryClient = new QueryClient({
@@ -150,6 +153,7 @@ import './styles/editor-polish.css'
 import './styles/list-toolbar.css'
 
 import './styles/interaction-motion.css'
+import './styles/visual-motion.css'
 import './styles/tablet.css'
 import './styles/controls.css'
 import './features/chapters/chapters.css'

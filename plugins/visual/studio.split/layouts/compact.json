@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "surface": "player",
+  "capabilities": [
+    "visual.layout"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "root": {
+    "type": "column",
+    "gap": "small",
+    "padding": "medium",
+    "children": [
+      {
+        "type": "region",
+        "id": "player.lyrics",
+        "accept": "text.line",
+        "grow": 1
+      },
+      {
+        "type": "region",
+        "id": "player.accessory",
+        "accept": "widget",
+        "optional": true
+      },
+      {
+        "type": "region",
+        "id": "player.primary",
+        "accept": "control",
+        "requiredAction": "playPause"
+      }
+    ]
+  }
+}

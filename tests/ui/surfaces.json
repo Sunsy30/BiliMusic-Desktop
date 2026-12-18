@@ -114,6 +114,11 @@
       "src/styles/theme.css": "styles",
       "src/styles/tray-player.css": "styles",
       "src/features/plugins/ThemeBackdrop.tsx": "component",
+      "src/features/motion/navigationRuntime.ts": "dynamic",
+      "src/features/motion/sharedElements.ts": "dynamic",
+      "src/features/player/VisualVolumeControl.tsx": "component",
+      "src/features/player/VolumeDialControl.tsx": "component",
+      "src/styles/visual-motion.css": "styles",
       "src/styles/material-roles.css": "styles",
       "src/styles/theme-material.css": "styles"
     },
@@ -132,7 +137,9 @@
     "behavior": "主窗口路由与快捷键",
     "regression": [
       "tests/main-window-runtime.test.mjs",
-      "tests/window-shortcuts.test.mjs"
+      "tests/window-shortcuts.test.mjs",
+      "tests/r29-runtime-shared.test.mjs",
+      "tests/r29-volume-dial.test.mjs"
     ]
   },
   {
@@ -533,7 +540,9 @@
     "behavior": "逐字播放和媒体背景跟随播放时钟",
     "regression": [
       "tests/lyrics-media-layout.test.mjs",
-      "tests/lyric-clock.test.mjs"
+      "tests/lyric-clock.test.mjs",
+      "tests/r30-lyric-stage.test.mjs",
+      "tests/r30-lyrics-entry.test.mjs"
     ]
   },
   {
@@ -756,7 +765,8 @@
       "src/features/plugins/embedded-view.css": "styles",
       "src/features/plugins/safe-area-controls.css": "styles",
       "src/features/plugins/theme.ts": "dynamic",
-      "src/features/plugins/ContentDetails.tsx": "component"
+      "src/features/plugins/ContentDetails.tsx": "component",
+      "src/features/visual/motion.ts": "dynamic"
     },
     "behavior": "授权由宿主管理，嵌入页单独转交可用区域",
     "regression": [

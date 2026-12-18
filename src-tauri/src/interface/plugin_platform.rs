@@ -2497,6 +2497,69 @@ pub async fn extension_theme(
     theme_resources::theme(&plugin, &theme_id).ok_or_else(missing)
 }
 
+#[derive(Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct VisualDocumentView {
+    digest: String,
+    category: String,
+    id: String,
+    document: Value,
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+#[allow(clippy::too_many_arguments)]
+pub async fn extension_visual_document(
+    window: WebviewWindow,
+    registry: State<'_, PluginRegistry>,
+    host: State<'_, PluginHost>,
+    plugin_id: String,
+    digest: String,
+    category: String,
+    id: String,
+    expected_account_session: String,
+) -> Result<VisualDocumentView, PluginFailure> {
+    main_window(&window)?;
+    if !matches!(
+        category.as_str(),
+        "layouts" | "widgets" | "effects" | "presets"
+    ) {
+        return Err(PluginFailure::new("invalid_argument", "无效的视觉贡献类型"));
+    }
+    if expected_account_session.is_empty() || digest.is_empty() || id.is_empty() {
+        return Err(PluginFailure::new(
+            "invalid_argument",
+            "视觉文档请求缺少必要参数",
+        ));
+    }
+    let account = current_account(window.app_handle())?;
+    if account != expected_account_session {
+        return Err(PluginFailure::new("stale_context", "账号会话已切换"));
+    }
+    let missing = || PluginFailure::new("not_found", "插件视觉贡献未启用或已不可用");
+    if host.safe_mode(window.app_handle())? {
+        return Err(missing());
+    }
+    let plugin = registry
+        .active_executable(&plugin_id)
+        .await
+        .ok_or_else(missing)?;
+    if plugin.digest != digest {
+        return Err(PluginFailure::new("stale_context", "插件已更新或已不可用"));
+    }
+    if host.safe_mode(window.app_handle())? || current_account(window.app_handle())? != account {
+        return Err(PluginFailure::new("stale_context", "插件会话已变化"));
+    }
+    let document = plugin.visual_document(&category, &id).ok_or_else(missing)?;
+    Ok(VisualDocumentView {
+        digest: plugin.digest,
+        category,
+        id,
+        document,
+    })
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_icon_theme(

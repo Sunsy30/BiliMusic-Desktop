@@ -13,7 +13,7 @@ import {classifyStandardPreactSpecifier, resolveStandardPreactRuntime, standardP
 export {sdkRoot}
 const {PLUGIN_VIEW_TARGETS, isPackagePath, validateManifest} = contract
 const entryExtensions = ['.ts', '.tsx', '.jsx', '.js', '.mjs']
-const packageDirectories = ['code', 'views', 'assets', 'themes', 'icons']
+const packageDirectories = ['code', 'views', 'assets', 'themes', 'icons', 'layouts', 'widgets', 'effects', 'presets']
 const outputName = (name: string): string => name.replace(/\.(?:ts|tsx|jsx|mjs)$/, '.js')
 const toolchainAnchor = fileURLToPath(new URL('../package.json', import.meta.url))
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`

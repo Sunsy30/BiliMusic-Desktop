@@ -12,6 +12,8 @@ cd BiliMusic-Desktop
 
 需要 Node.js 22+、Rust stable，以及对应平台的 Tauri 原生构建环境。
 
+类型检查与包构建使用 TypeScript 7（根 devDependency `tsgo`，统一经 `scripts/tasks/tsgo.mjs` 调用），可运行 `pnpm run typecheck`；ESLint、架构守卫与代码生成脚本继续使用 TypeScript 5.9。不要直接调用 `pnpm exec tsc` 或 `npx tsc`，以免命中冲突的 `.bin/tsc`。
+
 ```bash
 pnpm install --frozen-lockfile
 pnpm run tauri dev

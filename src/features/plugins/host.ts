@@ -29,6 +29,7 @@ import {holdSelection, type ExtensionSelection} from './selection'
 import {installDownloadEvents} from './downloadEvents'
 import {dismissEmbeddedView, forgetEmbeddedView} from './embeddedView'
 import {beginOperationTimeline, clearOperationTimelines, operationTimelineForContext, operationTimelineHasView, timelineNow, type TimelineHandle, type TimelineOutcome, type TimelineSubject} from '../../services/operationTimeline'
+import {installVisualHost, invalidateVisualExtensions, invalidateVisualSession, refreshVisualExtensions} from '../visual/host'
 
 export type SlotAction = {command: string; args?: unknown}
 export type SlotModel = {
@@ -481,6 +482,7 @@ export function pluginEvent(name: string, value: (session: PluginSession) => unk
 export function installExtensionHost() {
   if (!hasExtensionHost) return () => undefined
   const physical = ++epoch
+  const stopVisualHost = installVisualHost()
   const downloadEvents = installDownloadEvents(
     () => [...subscriptions.values()].some(events => events.has('downloads.changed')),
     (row, removed) => pluginEvent('downloads.changed', session => downloadInfo(session, row, removed))
@@ -518,19 +520,29 @@ export function installExtensionHost() {
     }
   }
   const refresh = () => {
+    if (accountChanging || epoch !== physical) return
     const current = ++snapshot
+    const sessionEpoch = accountEpoch()
     const pluginSnapshot = usePluginStore.getState().snapshot
     const nextInstalled = new Map((pluginSnapshot?.installed ?? []).map(row => [row.package.id, JSON.stringify([row.enabled, row.revoked, row.compatible, row.trusted, row.package.version, row.authorityIssue ?? null, row.grants ?? null])]))
+    const invalidated = new Set<string>()
     for (const id of installedSnapshot.keys()) {
-      if (nextInstalled.get(id) !== installedSnapshot.get(id)) invalidateDeclaredPlugin(providerScope(ports), id)
+      if (nextInstalled.get(id) === installedSnapshot.get(id)) continue
+      invalidateDeclaredPlugin(providerScope(ports), id)
+      invalidated.add(id)
     }
+    // The store already knows about revocation even if extension_active stalls or fails.
+    for (const row of pluginSnapshot?.installed ?? []) {
+      if (!isPluginActive(row)) invalidated.add(row.package.id)
+    }
+    invalidateVisualExtensions(invalidated)
     installedSnapshot = nextInstalled
     const selection = pluginSnapshot?.selectedIconTheme
     const selected = selection && pluginSnapshot.installed.find(row => row.package.id === selection.plugin)
     icons.refresh(selection && selected && isPluginActive(selected) && selected.manifest?.contributes?.iconThemes?.some(theme => theme.id === selection.id) ? {...selection, version: selected.package.version} : undefined)
     void invoke<InstalledExtension[]>('extension_active')
       .then(extensions => {
-        if (current !== snapshot || epoch !== physical) return
+        if (current !== snapshot || epoch !== physical || accountChanging || sessionEpoch !== accountEpoch()) return
         const previous = useDesktopExtensions.getState().extensions
         if (!accountChanging) contentProviders.reconcile(extensions)
         useDesktopExtensions.setState({extensions})
@@ -539,6 +551,7 @@ export function installExtensionHost() {
         appearanceReady = true
         themes.refresh()
         if (!accountChanging) reconcileScheduledTasks(extensions, taskPorts)
+        void refreshVisualExtensions(extensions, {platform: usePluginStore.getState().snapshot?.platform ?? pluginSnapshot?.platform})
         for (const extension of extensions) {
           const {id, permissions} = extension.manifest
           if (!permissionListeners.has(id)) continue
@@ -649,10 +662,12 @@ export function installExtensionHost() {
     for (const id of sessions.keys()) stopInstance(id)
     invalidateProviderScope(providerScope(ports))
     cancelled.clear()
+    if (reason === 'accountChanged') invalidateVisualSession('account_changed')
     void invoke('extension_stop_all', {reason}).catch(() => undefined)
   }
   const account = () => {
     accountChanging = true
+    snapshot += 1
     const current = accountEpoch()
     pluginEvent('accounts.sessionChanged', () => ({generation: current}))
     closeSessions('accountChanged')
@@ -682,6 +697,7 @@ export function installExtensionHost() {
   const refreshSafeMode = () => {
     contentProviders.clear()
     invalidateProviderScope(providerScope(ports))
+    invalidateVisualSession('safe_mode')
     icons.refresh()
     refresh()
   }
@@ -695,6 +711,7 @@ export function installExtensionHost() {
     epoch++
     window.removeEventListener('bilimusic-plugin-safe-mode-changed', refreshSafeMode)
     closeSessions('shutdown')
+    stopVisualHost()
     void listeners.then(items => items.forEach(unlisten => unlisten()))
     unsubscribe()
     disposePlayer()
