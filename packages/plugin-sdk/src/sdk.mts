@@ -259,6 +259,112 @@ export type StandardChange =
   | {kind: 'unlisten'; node: number; event: string}
 export type StandardBatch = {page: string; sequence: number; revision: string; baseRevision: string; changes: Array<StandardChange>}
 export type StandardReply = {kind: 'ack'; page: string; sequence: number; revision: string} | {kind: 'resync'; page: string; sequence: number; revision: string}
+export type VisualCategory = 'layouts' | 'widgets' | 'effects' | 'presets'
+export type VisualRole = 'navigation.stack' | 'navigation.tabs' | 'overlay' | 'player.surface' | 'artwork' | 'avatar' | 'title' | 'container' | 'text.line' | 'text.word' | 'text.translation' | 'background' | 'scene' | 'visualizer' | 'control' | 'indicator' | 'progress' | 'list.item' | 'widget' | 'plugin.surface'
+export type VisualIntent = 'back' | 'forward' | 'push' | 'pop' | 'tab' | 'open' | 'close' | 'enter' | 'exit' | 'highlight' | 'reveal' | 'select' | 'press' | 'hover' | 'focus' | 'progress' | 'theme' | 'visibility'
+export type VisualSurface = 'player' | 'lyrics' | 'immersive' | 'mini-player' | 'compact-player' | 'floating-lyrics' | 'large-screen' | 'queue' | 'navigation' | 'overlay' | 'plugin-page'
+export type VisualCapability =
+  | 'navigation.progress'
+  | 'navigation.tabs'
+  | 'overlay.progress'
+  | 'player.progress'
+  | 'artwork.snapshot'
+  | 'text.measure'
+  | 'lyrics.clock'
+  | 'lyrics.word'
+  | 'lyrics.translation'
+  | 'theme.materials'
+  | 'visual.keyframes'
+  | 'visual.paths'
+  | 'visual.masks'
+  | 'visual.states'
+  | 'visual.gestures'
+  | 'visual.layout'
+  | 'visual.widgets'
+  | 'visual.presets'
+  | 'input.pointer'
+  | 'input.gesture'
+  | 'input.keyboard'
+  | 'input.wheel'
+export type VisualDriver =
+  | 'navigation.progress'
+  | 'navigation.tabs'
+  | 'overlay.progress'
+  | 'artwork.snapshot'
+  | 'text.measure'
+  | 'player.surface'
+  | 'player.progress'
+  | 'player.clock'
+  | 'lyrics.clock'
+  | 'lyrics.line'
+  | 'lyrics.word'
+  | 'lyrics.translation'
+  | 'task.progress'
+  | 'list.visibility'
+  | 'control.press'
+  | 'control.value'
+  | 'theme.mode'
+  | 'gesture.angle'
+  | 'gesture.distance'
+  | 'gesture.value'
+  | 'host.clock'
+  | 'audio.bands'
+  | 'audio.energy'
+  | 'audio.peak'
+export type VisualProperty =
+  | 'opacity'
+  | 'scale'
+  | 'radiusPx'
+  | 'blurPx'
+  | 'translateX'
+  | 'translateY'
+  | 'translateZ'
+  | 'rotate'
+  | 'rotateX'
+  | 'rotateY'
+  | 'strokeWidth'
+  | 'clipProgress'
+  | 'progress'
+  | 'offsetDistance'
+  | 'brightness'
+  | 'saturation'
+  | 'value'
+  | 'color'
+  | 'fill'
+  | 'stroke'
+  | 'backgroundColor'
+  | 'borderColor'
+export type VisualEasing = 'linear' | 'ease' | 'ease-in' | 'ease-out' | 'ease-in-out' | 'step-start' | 'step-end' | 'cubic-out' | 'cubic-in-out' | 'back-out' | 'bounce-out' | 'elastic-out'
+export type VisualNodeOp = 'const' | 'param' | 'input' | 'add' | 'sub' | 'mul' | 'div' | 'min' | 'max' | 'sin' | 'cos' | 'abs' | 'floor' | 'round' | 'clamp' | 'range' | 'lerp' | 'mixColor' | 'seededRandom'
+export type VisualAction =
+  | 'display.next'
+  | 'display.previous'
+  | 'display.toggle'
+  | 'display.set'
+  | 'player.toggle'
+  | 'player.playPause'
+  | 'player.play'
+  | 'player.pause'
+  | 'player.next'
+  | 'player.previous'
+  | 'player.seek'
+  | 'player.setVolume'
+  | 'player.setSpeed'
+  | 'player.setMode'
+  | 'player.favorite'
+  | 'player.toggleFavorite'
+  | 'host.back'
+  | 'host.close'
+  | 'host.expand'
+  | 'host.collapse'
+  | 'host.openQueue'
+  | 'window.toggleFloating'
+export type VisualPathKind = 'line' | 'polyline' | 'arc' | 'circle' | 'ellipse' | 'rect' | 'cubic' | 'quadratic'
+export type VisualMaskKind = 'rect' | 'ellipse' | 'linear-gradient' | 'radial-gradient' | 'path'
+export type VisualGestureKind = 'rotation' | 'drag' | 'tap' | 'press' | 'wheel' | 'key'
+export type VisualGestureEvent = 'start' | 'update' | 'end' | 'cancel' | 'tap' | 'press'
+export type VisualStateEvent = 'pointer.down' | 'pointer.move' | 'pointer.up' | 'pointer.cancel' | 'key.down' | 'key.up' | 'focus' | 'blur' | 'gesture.start' | 'gesture.update' | 'gesture.end' | 'gesture.cancel' | 'gesture.tap' | 'timeout' | 'enter' | 'leave' | 'disabled' | 'enabled' | 'release'
+export type VisualParamType = 'number' | 'color' | 'boolean' | 'enum' | 'string'
 export type ProtocolPayloads = {
   IconReference: IconReference
   IconDeclaration: IconDeclaration
@@ -629,6 +735,8 @@ export type Placement = 'commandPalette' | 'player.toolbar' | 'track.context' | 
 export type ActivationEvent = 'player.trackChanged' | 'library.changed' | 'accounts.connectionChanged' | 'workspace.visibilityChanged'
 export type PermissionRequest = {name: PermissionName; required?: boolean; platforms?: Platform[]; scope?: Record<string, Json>}
 export type PluginDependency = {id: string; range: string; optional?: boolean; platforms?: Platform[]}
+export type VisualContribution = {id: string; title: string; entry: string}
+export type VisualDocument = Record<string, unknown>
 export interface PluginManifest {
   format: 'bmplugin/1'
   id: string
@@ -652,6 +760,10 @@ export interface PluginManifest {
     iconThemes?: {id: string; title: string; entry: string}[]
     themes?: {id: string; title: string; entry: string}[]
     activationEvents?: ActivationEvent[]
+    layouts?: VisualContribution[]
+    widgets?: VisualContribution[]
+    effects?: VisualContribution[]
+    presets?: VisualContribution[]
   }
 }
 

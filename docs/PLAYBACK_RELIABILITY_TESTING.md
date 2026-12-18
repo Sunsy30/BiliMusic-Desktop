@@ -60,7 +60,7 @@
 
 ```sh
 pnpm test
-pnpm exec tsc --noEmit
+pnpm run typecheck
 cargo test --manifest-path src-tauri/Cargo.toml --lib
 pnpm run ohos:check
 swiftc -frontend -parse native/ios-player/ios/Sources/PlayerPlugin.swift native/ios-player/ios/Sources/InterruptionResume.swift

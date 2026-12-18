@@ -352,6 +352,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[derive(Clone, serde::Serialize)]
     struct R25MatchSample {
         direction: String,
@@ -365,6 +366,7 @@ mod tests {
         peak_rss_bytes: u64,
     }
 
+    #[cfg(unix)]
     fn r25_rustc_version() -> String {
         std::process::Command::new("rustc")
             .arg("--version")
@@ -375,6 +377,7 @@ mod tests {
             .unwrap_or_else(|| "unknown".into())
     }
 
+    #[cfg(unix)]
     async fn r25_measure_match(
         arm: &str,
         ops: &[Value],
@@ -399,6 +402,7 @@ mod tests {
         (checked, duration_ns)
     }
 
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     #[ignore = "R25 matching benchmark; run with --ignored --nocapture"]
     async fn r25_matching_benchmark() {

@@ -1,0 +1,7 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "插件可声明纯 JSON 的布局、小组件、特效与预设，并在打包和安装时校验。",
+  "detail": "沿用 bmplugin/1 与 SDK v2，新增可选 layouts/widgets/effects/presets 与视觉文档闭集校验；旧包原样通过，补充两作者、角色、手势与正反例回归。",
+  "pr": 259
+}

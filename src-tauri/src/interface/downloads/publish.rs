@@ -1660,6 +1660,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
     #[test]
     fn attempt_cleanup_skips_a_replaced_staging_directory() {
         let dir = temp_dir("replaced");

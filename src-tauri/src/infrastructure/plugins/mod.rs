@@ -18,6 +18,7 @@ mod schema;
 mod service;
 mod settings;
 mod statistics;
+mod visual_generated;
 mod webview;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
