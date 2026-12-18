@@ -2,6 +2,7 @@ import {PluginError, PROTOCOL_LIMITS, validateProtocolPayload} from '../../../pa
 import type {BrowseRequest, BrowseResult, ContentEntry, ResolveCandidate, ResolveRequest, ResolveResult} from '../../../packages/plugin-sdk/sdk.mjs'
 import {canonicalKey, createCallContext, deriveCallContext, isCallContextExpired, linkAbortSignals, remainingBudgetMs, type PluginCallContext, type PluginCallOwner, type PluginCallScope} from './callContext'
 import {InflightQueryPool} from './inflightQueries'
+import {operationTimelineForId} from '../../services/operationTimeline'
 
 export type DirectoryQuery = Pick<BrowseRequest, 'directory' | 'sort' | 'filters' | 'limit'>
 export type RequestOptions = {signal?: AbortSignal; context?: PluginCallContext; timeoutMs?: number}
@@ -246,7 +247,12 @@ export class ContentDirectory {
     const {context, dispose} = this.resolveCallContext(opts)
     try {
       this.validateCall(opts, context)
-      if (this.state) return this.state
+      if (this.state) {
+        if (context.traceId) {
+          operationTimelineForId(context.traceId)?.recordLocal({event: 'content', subject: 'content', outcome: 'succeeded', hit: 'memory', value: this.state.items.size, unit: 'items', roundTrips: 0})
+        }
+        return this.state
+      }
       return await this.pool.run(
         {
           key: canonicalKey(['ensure', this.directoryTag, this.scopePartition(context), this.query, this.refreshEpoch]),

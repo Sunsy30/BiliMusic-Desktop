@@ -1,5 +1,6 @@
 import {invoke} from '@tauri-apps/api/core'
 import {create} from 'zustand'
+import type {TimelineHandle} from '../../services/operationTimeline'
 
 type Decoration = {plugin: string; icon: import('../../../packages/plugin-sdk/sdk.mjs').IconReference}
 type Presentation = {
@@ -34,13 +35,14 @@ let revealedView: string | undefined
 const pendingHandle = (revision: number) => `pending:${revision}`
 
 // The first visible frame and the native handle can arrive in either order.
-export function skeletonTiming(instance: string, started: number) {
+export function skeletonTiming(instance: string, started: number, timeline?: TimelineHandle) {
   let view: string | undefined
   let elapsedMs: number | undefined
   let sent = false
   function flush() {
     if (sent || !view || elapsedMs === undefined) return
     sent = true
+    timeline?.recordLocal({event: 'skeleton', subject: 'page', outcome: 'succeeded', durationMs: elapsedMs})
     void invoke('extension_view_skeleton', {instance, view, elapsedMs}).catch(() => undefined)
   }
   return {

@@ -1,4 +1,6 @@
+use super::{record_timeline, timeline_code, timeline_outcome};
 use crate::infrastructure::diagnostics::{Area, Diagnostics, Input, Outcome, Step};
+use crate::infrastructure::operation_timeline::TimelineRecord;
 use crate::plugin_runtime::PluginFailure;
 use std::{
     collections::{HashMap, VecDeque},
@@ -111,6 +113,52 @@ impl DiagnosticSamples {
     }
 }
 
+fn timeline_event(step: Step) -> (&'static str, &'static str) {
+    match step {
+        Step::PluginActivate => ("activate", "plugin"),
+        Step::PluginQueue => ("queue", "queue"),
+        Step::PluginExecute => ("execute", "plugin"),
+        Step::PluginCapability => ("capability", "plugin"),
+        Step::PluginRender => ("page-render", "page"),
+        Step::PluginPackageCheck => ("package-check", "plugin"),
+        Step::PluginPageSkeleton => ("skeleton", "page"),
+        Step::PluginPageCreated => ("page-created", "page"),
+        Step::PluginPageLoaded => ("page-loaded", "page"),
+        Step::PluginPagePainted => ("page-painted", "page"),
+        Step::PluginPageVisible => ("page-visible", "page"),
+        Step::PluginPagePresented => ("page-presented", "page"),
+        Step::PluginPageReopened => ("page-reopened", "page"),
+        Step::PluginPageRestored => ("page-restored", "page"),
+        Step::PluginDeactivate => ("deactivate", "plugin"),
+        Step::PluginExit => ("exit", "plugin"),
+        _ => ("state", "plugin"),
+    }
+}
+
+fn record_plugin_timeline(
+    app: &AppHandle,
+    operation: &str,
+    id: &str,
+    step: Step,
+    elapsed: Duration,
+    failure: Option<&PluginFailure>,
+) {
+    let (event, subject) = timeline_event(step);
+    record_timeline(
+        app,
+        TimelineRecord {
+            key: operation,
+            event,
+            subject,
+            outcome: timeline_outcome(failure),
+            code: failure.map(timeline_code),
+            duration: Some(elapsed),
+            plugin_id: Some(id),
+            ..Default::default()
+        },
+    );
+}
+
 pub(super) fn diagnostic_event(
     app: &AppHandle,
     operation: &str,
@@ -125,6 +173,7 @@ pub(super) fn diagnostic_event(
         Some("cancelled" | "user_cancelled" | "stale_context") => Outcome::Cancelled,
         Some(_) => Outcome::Failed,
     };
+    record_plugin_timeline(app, operation, id, step, elapsed, failure);
     let host = app.state::<super::PluginHost>();
     if !host.samples.lock().is_ok_and(|mut samples| {
         samples.allow(id, step, outcome == Outcome::Failed, Instant::now())

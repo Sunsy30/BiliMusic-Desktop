@@ -1,6 +1,6 @@
 import {invoke} from '@tauri-apps/api/core'
 import {create} from 'zustand'
-import type {Provider, SettingsSnapshot, SettingsUpdate} from '../../../packages/plugin-sdk/sdk.mjs'
+import type {Provider, SettingsSnapshot, SettingsUpdate, ViewDeclaration} from '../../../packages/plugin-sdk/sdk.mjs'
 import {listPlaylists, type Playlist} from '../../services/desktopApi'
 import {accountEpoch} from '../../services/accountScope'
 import {isLargeScreen, isMobile} from '../../services/platform'
@@ -19,6 +19,7 @@ import {extensionAppearance} from './theme'
 import {createTaskScheduler} from './tasks'
 import {openStandard, findStandard, discardStandard} from './standardPages'
 import {beginEmbeddedView, closeNativeView, forgetEmbeddedView, markEmbeddedViewShown, skeletonTiming, useEmbeddedExtensionView} from './embeddedView'
+import {beginOperationTimeline, operationTimelineForContext, operationTimelineForLocal, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
 
 type Prompt = {token: string; plugin: string; kind: string; title: string; detail: string; options?: Data; finish: (value: unknown) => void}
 type Progress = {token: string; plugin: string; title: string; detail: string; completed?: number; total?: number}
@@ -237,6 +238,61 @@ function openContent(session: PluginSession, id: string, initial: unknown, ports
   const directory = data.directory === undefined ? id : string(data.directory)
   return openStandard(session, {id, title: provider.title, directory, ranked: data.ranked === true}, {manifest: session.manifest}, ports.contentProviders, undefined)
 }
+function pageErrorOutcome(error: unknown): TimelineOutcome {
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
+  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  return 'failed'
+}
+
+function pageFailureEvent(outcome: TimelineOutcome): 'reply' | 'cancel' | 'timeout' {
+  if (outcome === 'timeout') return 'timeout'
+  if (outcome === 'cancelled') return 'cancel'
+  return 'reply'
+}
+
+function failPageTimeline(timeline: TimelineHandle | undefined, owned: boolean, pluginId: string, error: unknown, opened: number, ipc: boolean) {
+  if (!timeline) return
+  const outcome = pageErrorOutcome(error)
+  timeline.record({
+    event: pageFailureEvent(outcome),
+    subject: 'page',
+    outcome,
+    code: outcome,
+    cancelled: outcome === 'cancelled',
+    durationMs: Math.max(0, timelineNow() - opened),
+    ...(ipc && {roundTrips: 1}),
+    pluginId
+  })
+  if (owned) timeline.finish(outcome)
+}
+
+function completePageTimeline(timeline: TimelineHandle | undefined, pluginId: string, view: string, opened: number, ipc: boolean) {
+  if (!timeline) return
+  timeline.record({event: 'reply', subject: 'page', outcome: 'succeeded', durationMs: Math.max(0, timelineNow() - opened), ...(ipc && {roundTrips: 1}), pluginId})
+  timeline.link(`view:${view}`)
+}
+
+function openStandardPageView(session: PluginSession, call: Call, id: string, declaration: Extract<ViewDeclaration, {renderer: 'standard'}> | undefined, ports: Ports, pageTimeline: (retrying: boolean) => {timeline?: TimelineHandle; owned: boolean}) {
+  const {timeline, owned} = pageTimeline(false)
+  const opened = timeline ? timelineNow() : 0
+  if (timeline) timeline.record({event: 'dispatch', subject: 'page', outcome: 'started', missing: 'ipc-open-view', pluginId: session.manifest.id})
+  try {
+    let view: string
+    if (!declaration) view = openContent(session, id, call.args[1], ports)
+    else {
+      const owner = ports.installed().find(extension => extension.manifest.id === session.manifest.id)
+      if (!owner) failure('stale_context', '插件已停用')
+      view = openStandard(session, declaration, owner, ports.contentProviders, call.args[1])
+    }
+    completePageTimeline(timeline, session.manifest.id, view, opened, false)
+    return view
+  } catch (error) {
+    failPageTimeline(timeline, owned, session.manifest.id, error, opened, false)
+    throw error
+  }
+}
+
 export function createApplicationHandlers(ports: Ports): Record<string, Handler> {
   const handlers: Record<string, Handler> = {
     'workspace.getAppearance': appearance,
@@ -468,12 +524,26 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
       requireAction(call)
       const id = string(call.args[0], 64)
       const declaration = session.manifest.contributes?.views?.find(view => view.id === id)
-      if (!declaration) return openContent(session, id, call.args[1], ports)
-      if (declaration.renderer === 'standard') {
-        const owner = ports.installed().find(extension => extension.manifest.id === session.manifest.id)
-        if (!owner) failure('stale_context', '插件已停用')
-        return openStandard(session, declaration, owner, ports.contentProviders, call.args[1])
+      const now = Date.now()
+      const actionAt = call.context.actionAt
+      const valid = typeof actionAt === 'number' && actionAt > 0 && actionAt <= now && now - actionAt <= 60_000
+      const existing = operationTimelineForContext(call.context, call.request)
+      if (existing && !operationTimelineForLocal(`request:${call.request}`)) existing.link(call.request)
+      let activeTimeline: {timeline?: TimelineHandle; owned: boolean} | undefined
+      const pageTimeline = (retrying: boolean) => {
+        if (activeTimeline?.timeline?.active) return activeTimeline
+        if (existing?.active) {
+          activeTimeline = {timeline: existing, owned: false}
+          return activeTimeline
+        }
+        const timeline = beginOperationTimeline('page', {pluginId: session.manifest.id, ...(!retrying && valid ? {actionAt} : {}), click: false})
+        if (timeline && !retrying && typeof actionAt === 'number') {
+          timeline.record({event: 'bind', subject: 'page', outcome: 'unknown', missing: 'click-link', pluginId: session.manifest.id})
+        }
+        activeTimeline = {timeline, owned: true}
+        return activeTimeline
       }
+      if (!declaration || declaration.renderer === 'standard') return openStandardPageView(session, call, id, declaration, ports, pageTimeline)
       const decoration = declaration.icon ? {plugin: session.manifest.id, icon: declaration.icon} : undefined
       const embedded = declaration.presentation === 'page' || isMobile || isLargeScreen
       const instance = session.instance
@@ -483,29 +553,37 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
         const retry = async () => {
           await open(true)
         }
-        const now = Date.now()
-        const actionAt = call.context.actionAt
-        const valid = !retrying && typeof actionAt === 'number' && actionAt > 0 && actionAt <= now && now - actionAt <= 60_000
-        const started = valid ? actionAt : now
+        const started = valid && !retrying && typeof actionAt === 'number' ? actionAt : now
         const pendingAt = embedded ? started : undefined
-        const timing = embedded ? skeletonTiming(instance, started) : undefined
+        const {timeline, owned} = pageTimeline(retrying)
+        const opened = timeline ? timelineNow() : 0
+        if (timeline) timeline.record({event: 'dispatch', subject: 'page', outcome: 'started', pluginId: session.manifest.id})
+        const timing = embedded ? skeletonTiming(instance, started, timeline) : undefined
         const attach = embedded ? beginEmbeddedView({instance, title: declaration.title, decoration, skeleton: declaration.skeleton, retry, onSkeleton: timing ? () => timing.painted() : undefined}) : undefined
         let view: string
         try {
           view = await invoke<string>('extension_open_view', {instance, id, initialState, appearance: appearance(), pendingAt})
         } catch (error) {
+          failPageTimeline(timeline, owned, session.manifest.id, error, opened, true)
           attach?.cancel()
           throw error
         }
+        completePageTimeline(timeline, session.manifest.id, view, opened, true)
         try {
           session.check()
           if (!retrying) checkCall(call)
         } catch (error) {
+          timeline?.recordLocal({event: 'cancel', subject: 'page', outcome: 'cancelled', code: 'cancelled', cancelled: true, pluginId: session.manifest.id})
+          timeline?.finish('cancelled')
           attach?.cancel()
           closeNativeView({instance, view})
           throw error
         }
-        if (attach && !attach({instance, view, title: declaration.title})) failure('cancelled', '页面已切换')
+        if (attach && !attach({instance, view, title: declaration.title})) {
+          timeline?.recordLocal({event: 'cancel', subject: 'page', outcome: 'cancelled', code: 'cancelled', cancelled: true, pluginId: session.manifest.id})
+          timeline?.finish('cancelled')
+          failure('cancelled', '页面已切换')
+        }
         timing?.attached(view)
         return view
       }
@@ -540,7 +618,11 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
       return typeof source === 'string' && !source.startsWith('data:image/') ? (artworkThumbnail(source, size) ?? null) : source
     },
     '$viewClosed'(session, call) {
-      const view = string(record(call.args[0]).instance)
+      const payload = record(call.args[0])
+      const view = string(payload.instance)
+      const timeline = operationTimelineForLocal(`view:${view}`)
+      timeline?.recordLocal({event: 'page-destroy', subject: 'page', outcome: 'succeeded', pluginId: session.manifest.id})
+      timeline?.finish('succeeded')
       forgetEmbeddedView(session.instance, view)
       session.closeView(view)
       ports.send(session, 'views.closed', call.args[0])
@@ -550,7 +632,9 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
     },
     '$viewShown'(session, call) {
       const event = record(call.args[0])
-      markEmbeddedViewShown(string(event.instance), integer(event.revision, 1), session.instance)
+      const handle = string(event.instance)
+      markEmbeddedViewShown(handle, integer(event.revision, 1), session.instance)
+      operationTimelineForLocal(`view:${handle}`)?.recordLocal({event: 'page-visible', subject: 'page', outcome: 'succeeded', pluginId: session.manifest.id})
     },
     '$viewBack'(session, call) {
       const view = useEmbeddedExtensionView.getState().current

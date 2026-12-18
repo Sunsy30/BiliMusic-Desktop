@@ -1,12 +1,17 @@
-use super::plugin_platform::{PluginHost, main_window};
+use super::plugin_platform::{
+    PluginHost, main_window, record_timeline, timeline_code, timeline_enabled, timeline_outcome,
+};
 use crate::{
-    infrastructure::plugins::{
-        blob::{
-            BlobDiagnostics, BlobError, BlobIdentity, BlobLocation, BlobMigrationReport,
-            BlobMigrationTarget, BlobSettingsOverview, BlobStorage, BlobUploadRequest, BlobUsage,
-            BlobWrite, TARGET_TOKEN_TTL_MS, now_ms, sweep_interval,
+    infrastructure::{
+        operation_timeline::TimelineRecord,
+        plugins::{
+            blob::{
+                BlobDiagnostics, BlobError, BlobIdentity, BlobLocation, BlobMigrationReport,
+                BlobMigrationTarget, BlobSettingsOverview, BlobStorage, BlobUploadRequest,
+                BlobUsage, BlobWrite, TARGET_TOKEN_TTL_MS, now_ms, sweep_interval,
+            },
+            valid_plugin_id,
         },
-        valid_plugin_id,
     },
     plugin_runtime::PluginFailure,
 };
@@ -14,6 +19,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Mutex;
+use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 /// Largest payload accepted by `put`. Mirrors `params::MAX_WRITE_BYTES`; the
@@ -299,6 +305,23 @@ pub enum BlobOperation {
     CloseRead {
         read_id: String,
     },
+}
+
+fn input_bytes(operation: &BlobOperation) -> Option<u64> {
+    match operation {
+        BlobOperation::Put { bytes, .. } | BlobOperation::WriteUpload { bytes, .. } => {
+            Some((bytes.len() as u64 * 3) / 4)
+        }
+        _ => None,
+    }
+}
+
+fn output_bytes(result: &Result<Value, PluginFailure>) -> Option<u64> {
+    result
+        .as_ref()
+        .ok()
+        .and_then(|value| value.get("$bytes").and_then(Value::as_str))
+        .map(|encoded| (encoded.len() as u64 * 3) / 4)
 }
 
 impl BlobOperation {
@@ -785,8 +808,30 @@ pub async fn plugin_blob(
         return Err(permission_denied());
     }
     let plugin = owner.id.clone();
-    let storage = blobs.storage()?;
-    run(&storage, &plugin, owner.blob_identity(), operation)
+    let started = timeline_enabled(window.app_handle()).then(Instant::now);
+    let request_bytes = started.and_then(|_| input_bytes(&operation));
+    let result = blobs
+        .storage()
+        .and_then(|storage| run(&storage, &plugin, owner.blob_identity(), operation));
+    if let Some(started) = started {
+        let elapsed = started.elapsed();
+        record_timeline(
+            window.app_handle(),
+            TimelineRecord {
+                key: &request,
+                event: "storage",
+                subject: "storage",
+                outcome: timeline_outcome(result.as_ref().err()),
+                code: result.as_ref().err().map(timeline_code),
+                duration: Some(elapsed),
+                bytes: output_bytes(&result).or(request_bytes),
+                hit: Some("local"),
+                plugin_id: Some(&plugin),
+                ..Default::default()
+            },
+        );
+    }
+    result
 }
 
 /// Current Blob location for the settings page. Reading does not initialize

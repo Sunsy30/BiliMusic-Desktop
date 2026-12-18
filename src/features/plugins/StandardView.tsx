@@ -7,6 +7,7 @@ import {ResourceIcon} from '../../shared/icons'
 import {useStickyState} from '../../shared/useStickyState'
 import {isDetailHeader, useStandardPages, type StandardPage} from './standardPages'
 import {ContentList} from './ContentList'
+import {observePageContent, observePageInteractive, operationTimelineEnabled} from '../../services/operationTimeline'
 import type {IconReference, StandardNode} from '../../../packages/plugin-sdk/sdk.mjs'
 import css from './standard.module.css'
 
@@ -439,6 +440,18 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
   useStickyState(stickyRef, active && stickyCount > 0)
   const stickyRoots = stickyCount > 0 ? roots.slice(0, stickyCount) : []
   const bodyRoots = stickyCount > 0 ? roots.slice(stickyCount) : roots
+  const reportContent = useCallback(() => {
+    if (!operationTimelineEnabled()) return
+    const pluginId = page.owner?.manifest?.id
+    observePageContent(page.id, pluginId)
+    const target = host.current
+    const control = target?.querySelector('button:not([disabled]), input:not([disabled]), [role="button"]:not([aria-disabled="true"]), [data-material-role="control"]:not([aria-disabled="true"])')
+    if (control && !control.closest('[aria-label="加载中"], [role="status"]')) observePageInteractive(page.id, pluginId)
+  }, [page])
+  useLayoutEffect(() => {
+    if (loading || error) return
+    if (!('directory' in page.declaration) && roots.length > 0) reportContent()
+  }, [error, loading, page, reportContent, roots])
   useLayoutEffect(() => {
     const target = host.current
     if (!target) return
@@ -473,7 +486,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
           </button>
         </div>
       )}
-      {'directory' in page.declaration && <ContentList page={page} id={0} model={{component: 'TrackList', props: {snapshot: page.declaration.directory, ranked: page.declaration.ranked}}} />}
+      {'directory' in page.declaration && <ContentList page={page} id={0} model={{component: 'TrackList', props: {snapshot: page.declaration.directory, ranked: page.declaration.ranked}}} onContent={reportContent} />}
       {stickyRoots.length > 0 && (
         <div ref={stickyRef} className={'standard-sticky-header ' + css.stickyHeader}>
           {stickyRoots.map(id => (

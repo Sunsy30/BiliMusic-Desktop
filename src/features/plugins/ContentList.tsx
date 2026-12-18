@@ -1,5 +1,5 @@
 import {playbackClick} from '../../shared/playbackClick'
-import {useSyncExternalStore, useState, useCallback, useEffect, useMemo, useRef, type ReactNode} from 'react'
+import {useSyncExternalStore, useState, useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode} from 'react'
 import type {StandardNode, ContentEntry} from '../../../packages/plugin-sdk/sdk.mjs'
 import {WindowedRows} from '../../shared/WindowedRows'
 import {ListSkeleton} from '../../shared/ListSkeleton'
@@ -8,13 +8,14 @@ import {artworkQueue} from '../../shared/artworkQueue'
 import {ChevronDown, ChevronRight, ListVideo, Music2, Check} from '../../shared/icons'
 import {ReplacementDialog, ReplacementSearch, type VideoPickerProps} from '../library/ReplacementDialog'
 import type {Snapshot} from './content'
-import {linkAbortSignals} from './callContext'
+import {linkAbortSignals, createCallContext} from './callContext'
 import type {StandardPage} from './standardPages'
 import {ContentDetails} from './ContentDetails'
+import {operationTimelineForLocal} from '../../services/operationTimeline'
 import css from './standard.module.css'
 
 type Model = Extract<StandardNode, {component: 'VideoPicker' | 'TrackList' | 'TrackRow'}>
-type Props = {page: StandardPage; id: number; model: Model}
+type Props = {page: StandardPage; id: number; model: Model; onContent?: () => void}
 const identity = (item: ContentEntry) => item.sourceEntryId
 function Cover({entry, page, snapshot}: Readonly<{entry: ContentEntry; page: StandardPage; snapshot: Snapshot}>) {
   const sources = useMemo(() => {
@@ -39,6 +40,23 @@ function Cover({entry, page, snapshot}: Readonly<{entry: ContentEntry; page: Sta
   return <Artwork className={css.cover} resource={sources[index]} fallback={<Music2 />} onError={next} />
 }
 
+function directoryRequestOptions(page: StandardPage, signal: AbortSignal | undefined) {
+  const timeline = operationTimelineForLocal(`view:${page.id}`)
+  if (!timeline) return {signal}
+  const source = page.source
+  return {
+    signal,
+    context: createCallContext({
+      traceId: timeline.id,
+      signal,
+      accountSession: source.accountSession,
+      authScope: 'foreground',
+      authVersion: source.digest,
+      owner: 'host'
+    })
+  }
+}
+
 function useDirectory({model, page, id}: Props) {
   const directory = useMemo(() => page.source.open({directory: model.props.snapshot}), [model.props.snapshot, page])
   const state = useSyncExternalStore(directory.subscribe, () => directory.current)
@@ -61,8 +79,9 @@ function useDirectory({model, page, id}: Props) {
       inFlight.current = true
       try {
         const signal = pageAbortRef.current?.signal
-        if (more) await directory.more(more, {signal})
-        else await directory.ensure({signal})
+        const options = directoryRequestOptions(page, signal)
+        if (more) await directory.more(more, options)
+        else await directory.ensure(options)
         page.check()
         setError(false)
       } catch {
@@ -145,12 +164,15 @@ function Song({hostPlayback, hasMenu, owner, item, rank, cover, expanded, select
 }
 
 export function ContentList(props: Readonly<Props>) {
-  const {model, page, id} = props
+  const {model, page, id, onContent} = props
   const {state, error, load, range} = useDirectory(props)
   const [expanded, setExpanded] = useState(page.memory.expanded)
   const [selected, setSelected] = useState(page.memory.selected)
   const [editing, setEditing] = useState<ContentEntry>()
   const rows = useMemo(() => (state ? Array.from(state.items.values()) : []), [state])
+  useLayoutEffect(() => {
+    if (state && onContent) onContent()
+  }, [onContent, state])
   if (!state && !error) return <ListSkeleton label="正在加载歌曲" immediate />
   if (!state)
     return (

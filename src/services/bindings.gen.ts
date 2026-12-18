@@ -277,6 +277,11 @@ export const commands = {
 	diagnosticsReady: (options?: InvokeOptions) => __TAURI_INVOKE<void>("diagnostics_ready", undefined, options),
 	diagnosticsRecent: (expectedAccountSession: string, operation: string | null, area: Area | null, options?: InvokeOptions) => __TAURI_INVOKE<Record_Serialize[]>("diagnostics_recent", { expectedAccountSession, operation, area }, options),
 	diagnosticsRecord: (expectedAccountSession: string | null, event: Input_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("diagnostics_record", { expectedAccountSession, event }, options),
+	operationTimelineSetEnabled: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("operation_timeline_set_enabled", { enabled }, options),
+	operationTimelineRecord: (event: TimelineInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("operation_timeline_record", { event }, options),
+	operationTimelineFinish: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("operation_timeline_finish", { id }, options),
+	operationTimelineSnapshot: (id: string | null, options?: InvokeOptions) => __TAURI_INVOKE<TimelineView_Serialize[]>("operation_timeline_snapshot", { id }, options),
+	operationTimelineClear: (options?: InvokeOptions) => __TAURI_INVOKE<null>("operation_timeline_clear", undefined, options),
 	diagnosticsSaveReport: (expectedAccountSession: string, operation: string | null, area: Area | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("diagnostics_save_report", { expectedAccountSession, operation, area }, options),
 	localPlaylistPick: (options?: InvokeOptions) => __TAURI_INVOKE<ExternalPlaylist_Serialize | null>("local_playlist_pick", undefined, options),
 	appDownloadUpdate: (requestId: string, onProgress: Channel<UpdateProgress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<null>("app_download_update", { requestId, onProgress }, options),
@@ -805,6 +810,8 @@ export type CheckResult_Serialize = {
 export type ClipboardAction = "read" | "write";
 
 export type ClipboardKind = "text" | "image";
+
+export type Clock = "web" | "native";
 
 export type Collection = Collection_Serialize | Collection_Deserialize;
 
@@ -3334,6 +3341,124 @@ export type ThemeView = {
 	id: string,
 	document: Value,
 	assets: { [key in string]: string },
+};
+
+export type TimelineEvent = TimelineEvent_Serialize | TimelineEvent_Deserialize;
+
+export type TimelineEvent_Deserialize = {
+	timeline: string,
+	id: string,
+	event: string,
+	clock: Clock,
+	atMs: number | null,
+	durationMs?: number | null,
+	parent?: string | null,
+	edge?: string | null,
+	missing?: string | null,
+	subject?: string | null,
+	outcome?: string | null,
+	code?: string | null,
+	depth?: number | null,
+	peak?: number | null,
+	roundTrips?: number | null,
+	bytes?: number | null,
+	hit?: string | null,
+	unit?: string | null,
+	value?: number | null,
+	cancelled?: boolean | null,
+	pluginId?: string | null,
+};
+
+export type TimelineEvent_Serialize = {
+	timeline: string,
+	id: string,
+	event: string,
+	clock: Clock,
+	atMs: number | null,
+	durationMs?: number | null,
+	parent?: string,
+	edge?: string,
+	missing?: string,
+	subject?: string,
+	outcome?: string,
+	code?: string,
+	depth?: number,
+	peak?: number,
+	roundTrips?: number,
+	bytes?: number,
+	hit?: string,
+	unit?: string,
+	value?: number | null,
+	cancelled?: boolean,
+	pluginId?: string,
+};
+
+export type TimelineInput = TimelineInput_Serialize | TimelineInput_Deserialize;
+
+export type TimelineInput_Deserialize = {
+	timeline: string,
+	id: string,
+	event: string,
+	atMs: number | null,
+	durationMs?: number | null,
+	parent?: string | null,
+	edge?: string | null,
+	missing?: string | null,
+	subject?: string | null,
+	outcome?: string | null,
+	code?: string | null,
+	depth?: number | null,
+	peak?: number | null,
+	roundTrips?: number | null,
+	bytes?: number | null,
+	hit?: string | null,
+	unit?: string | null,
+	value?: number | null,
+	cancelled?: boolean | null,
+	pluginId?: string | null,
+	/**  Existing local request/page identifier mapped to this temporary timeline. */
+	link?: string | null,
+};
+
+export type TimelineInput_Serialize = {
+	timeline: string,
+	id: string,
+	event: string,
+	atMs: number | null,
+	durationMs: number | null,
+	parent: string | null,
+	edge: string | null,
+	missing: string | null,
+	subject: string | null,
+	outcome: string | null,
+	code: string | null,
+	depth: number | null,
+	peak: number | null,
+	roundTrips: number | null,
+	bytes: number | null,
+	hit: string | null,
+	unit: string | null,
+	value: number | null,
+	cancelled: boolean | null,
+	pluginId: string | null,
+	/**  Existing local request/page identifier mapped to this temporary timeline. */
+	link: string | null,
+};
+
+export type TimelineView = TimelineView_Serialize | TimelineView_Deserialize;
+
+export type TimelineView_Deserialize = {
+	timeline: string,
+	events: TimelineEvent_Deserialize[],
+	summary: Value,
+	missingEdges: string[],
+};
+
+export type TimelineView_Serialize = {
+	timeline: string,
+	events: TimelineEvent_Serialize[],
+	summary: Value,
+	missingEdges: string[],
 };
 
 /**  When the host asks the user before a call (D-22). */
