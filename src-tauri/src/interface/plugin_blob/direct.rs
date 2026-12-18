@@ -223,10 +223,11 @@ pub(super) fn parse_direct_call(method: &str, args: &[Value]) -> Result<BlobCall
 
 fn deadline_expired(call: &PluginCall) -> bool {
     let now = tokio::time::Instant::now();
-    call.budget
-        .as_ref()
-        .is_some_and(|budget| budget.is_expired(now))
-        || call.deadline.is_some_and(|deadline| now >= deadline)
+    // The dispatch snapshot cannot track pauses or later caps on a shared budget.
+    match &call.budget {
+        Some(budget) => budget.is_expired(now),
+        None => call.deadline.is_some_and(|deadline| now >= deadline),
+    }
 }
 
 async fn verify_async(
@@ -317,4 +318,46 @@ pub(super) fn adapter() -> DirectAdapter {
             Box::pin(async move { handle(app, owner, call, lease).await })
         }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin_runtime::CallBudget;
+    use std::time::Duration;
+    use tokio::time::Instant;
+
+    #[test]
+    fn direct_deadline_follows_live_budget_across_interactive_waits() {
+        let budget = Arc::new(CallBudget::new(Duration::from_secs(60)));
+        // Model the original deadline passing while a sibling prompt is visible.
+        // No sleeps: the old snapshot is already due, the shared budget is live.
+        let mut call = PluginCall {
+            method: "blob.write".into(),
+            args: Vec::new(),
+            invocation: "command".into(),
+            operation: "upload".into(),
+            context: Value::Null,
+            programmatic: false,
+            cancelled: tokio::sync::watch::channel(false).1,
+            deadline: Some(Instant::now()),
+            budget: Some(Arc::clone(&budget)),
+        };
+        let prompt = budget.pause_interactive();
+        assert!(!deadline_expired(&call));
+        drop(prompt);
+        assert!(!deadline_expired(&call));
+
+        // A later snapshot must not extend the host's actual budget either.
+        call.deadline = Some(Instant::now() + Duration::from_secs(60));
+        budget.cap_deadline(Instant::now());
+        assert!(deadline_expired(&call));
+
+        call.budget = None;
+        assert!(!deadline_expired(&call));
+        call.deadline = Some(Instant::now());
+        assert!(deadline_expired(&call));
+        call.deadline = None;
+        assert!(!deadline_expired(&call));
+    }
 }
