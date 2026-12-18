@@ -56,11 +56,11 @@ node packages/plugin-tools/dist/cli.mjs validate ../navo.glass
 node packages/plugin-tools/dist/cli.mjs dev ../navo.glass
 ```
 
-**使用 npm 工具**。也可以在主题项目目录运行以下命令。CLI 1.4.0 自带配套的 SDK 1.6.0。纯 JSON 主题不用单独安装 SDK。
+**使用 npm 工具**。也可以在主题项目目录运行以下命令。CLI 1.5.0 自带配套的 SDK 1.8.0。纯 JSON 主题不用单独安装 SDK。
 
 ```sh
-npx --yes @bilimusic/plugin-tools@1.4.0 validate .
-npx --yes @bilimusic/plugin-tools@1.4.0 dev .
+npx --yes @bilimusic/plugin-tools@1.5.0 validate .
+npx --yes @bilimusic/plugin-tools@1.5.0 dev .
 ```
 
 保持 `dev` 运行，在另一个终端进入宿主源码根目录，执行 CLI 打印的对应系统的完整命令。首次从本地开发目录安装并启用插件，再到外观设置中选用主题。保持开发会话开启，修改主题文件可触发重载。
