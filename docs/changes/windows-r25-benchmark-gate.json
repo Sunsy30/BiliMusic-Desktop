@@ -1,0 +1,5 @@
+{
+  "kind": "internal",
+  "platforms": ["windows", "windows-arm64"],
+  "summary": "修复 Windows Rust 测试编译、clippy 与目录替换用例：仅在 Unix 编译依赖峰值 RSS 探测的 R25 基准和测试队列计数，并仅为 Unix 保留重命名打开中暂存目录的清理用例。"
+}
