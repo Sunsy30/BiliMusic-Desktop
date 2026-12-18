@@ -2034,6 +2034,10 @@ function onNativeState(state: IOSAudioState) {
     }
     return
   }
+  if (state.track?.queueEntryId) {
+    const player = usePlayerStore.getState()
+    if (state.track.queueId !== player.occurrences?.queueId || entryPlayer.resolving) return
+  }
   if (!playbackHandoff.shouldAcceptNativeSnapshot(state, {playRequest})) return
   playbackHandoff.completeAdvance()
   lastNativeState = state
@@ -2046,7 +2050,6 @@ function onNativeState(state: IOSAudioState) {
   const newSession = session !== undefined && session !== nativeSession
   if (state.track?.queueEntryId) {
     const player = usePlayerStore.getState()
-    if (state.track.queueId !== player.occurrences?.queueId || entryPlayer.resolving) return
     if (player.status === 'resolving' && (!player.current || !isLoadedTrack(player.current.id)) && player.occurrences?.current !== state.track.queueEntryId) return
     if (state.track.bindingStatus !== 'ready') {
       if (state.status === 'buffering') usePlayerStore.setState({status: 'buffering'})
