@@ -4,6 +4,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use tauri::{Manager, WebviewWindow};
 
+#[cfg(desktop)]
+use crate::floating_lyrics::PLUGIN_WINDOW_LABEL_PREFIX;
+#[cfg(desktop)]
+use crate::interface::plugin_window::with_registered_window;
+
 pub(crate) const DRAWING_BUDGET_PHONE: u64 = 32 * 1024 * 1024;
 pub(crate) const DRAWING_BUDGET_DESKTOP: u64 = 64 * 1024 * 1024;
 
@@ -232,6 +237,35 @@ fn validate_request(session: &str, sequence: u64) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(desktop)]
+fn lease_plugin_window(
+    app: &tauri::AppHandle,
+    label: &str,
+    session: &str,
+    sequence: u64,
+    bytes: u64,
+) -> Result<DrawingBudgetReply, String> {
+    for _ in 0..3 {
+        let epoch = WINDOW_CLEANUP_EPOCH.load(Ordering::Acquire);
+        if app.get_webview_window(label).is_none() {
+            return Err("窗口已关闭".into());
+        }
+        let leased = with_registered_window(app, label, || {
+            let mut budget = budget_guard();
+            if WINDOW_CLEANUP_EPOCH.load(Ordering::Acquire) != epoch {
+                return None;
+            }
+            Some(budget.lease(label, session, sequence, bytes))
+        });
+        match leased {
+            None => return Err("窗口已关闭".into()),
+            Some(Some(reply)) => return Ok(reply),
+            Some(None) => continue,
+        }
+    }
+    Err("窗口状态已变化".into())
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn drawing_budget_lease(
@@ -242,9 +276,14 @@ pub fn drawing_budget_lease(
 ) -> Result<DrawingBudgetReply, String> {
     validate_request(&session, sequence)?;
     let label = window.label().to_owned();
+    let app = window.app_handle();
+    #[cfg(desktop)]
+    if label.starts_with(PLUGIN_WINDOW_LABEL_PREFIX) {
+        return lease_plugin_window(app, &label, &session, sequence, bytes);
+    }
     for _ in 0..3 {
         let epoch = WINDOW_CLEANUP_EPOCH.load(Ordering::Acquire);
-        if window.app_handle().get_webview_window(&label).is_none() {
+        if app.get_webview_window(&label).is_none() {
             return Err("窗口已关闭".into());
         }
         let mut budget = budget_guard();

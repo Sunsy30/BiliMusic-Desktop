@@ -91,6 +91,12 @@ const require = createRequire(import.meta.url)
 const {createElement} = require('react')
 const {act, cleanup, render, waitFor} = require('@testing-library/react')
 
+const emitEvent = (name, payload) => {
+  const listener = observed.listeners.get(name)
+  assert.ok(listener, `window listens to ${name}`)
+  listener({payload})
+}
+
 test.afterEach(cleanup)
 test.after(() => bootstrap.window.close())
 
@@ -303,11 +309,6 @@ test('plugin window reuses the R30 lyric stage for two authors, samples host anc
   }
   const view = render(createElement(api.PluginLyricsWindow))
   const document = bootstrap.window.document
-  const emit = (name, payload) => {
-    const listener = observed.listeners.get(name)
-    assert.ok(listener, `window listens to ${name}`)
-    listener({payload})
-  }
   try {
     await waitFor(() => assert.ok(document.querySelector('.floating-lyrics-window[data-lyric-stage="active"]')))
     assert.equal(document.querySelector('.floating-lyrics-window')?.getAttribute('data-lyric-layout'), 'horizontal')
@@ -331,34 +332,34 @@ test('plugin window reuses the R30 lyric stage for two authors, samples host anc
 
     // Host anchors move the window; the plugin does not send another frame.
     await act(async () => {
-      emit('plugin-window-clock', clock({sequence: 2, position: 1.75}))
+      emitEvent('plugin-window-clock', clock({sequence: 2, position: 1.75}))
       await new Promise(resolve => setImmediate(resolve))
     })
     assert.equal(document.querySelector('.lyric-original[data-stage-active] [data-stage-word="0"]').style.getPropertyValue('--word-progress'), '100.00%')
     assert.equal(document.querySelector('.lyric-original[data-stage-active] [data-stage-word="1"]').style.getPropertyValue('--word-progress'), '50.00%')
     // A stale sequence is ignored.
     await act(async () => {
-      emit('plugin-window-clock', clock({sequence: 1, position: 0.1}))
+      emitEvent('plugin-window-clock', clock({sequence: 1, position: 0.1}))
       await new Promise(resolve => setImmediate(resolve))
     })
     assert.equal(document.querySelector('.lyric-original[data-stage-active] [data-stage-word="1"]').style.getPropertyValue('--word-progress'), '50.00%')
     // Pause/seek followed by local playback sampling advances from the last host anchor.
     await act(async () => {
-      emit('plugin-window-clock', clock({sequence: 3, position: 1.75, playing: true}))
+      emitEvent('plugin-window-clock', clock({sequence: 3, position: 1.75, playing: true}))
       await new Promise(resolve => setTimeout(resolve, 30))
-      emit('plugin-window-clock', clock({sequence: 4, position: 1.81, playing: true}))
+      emitEvent('plugin-window-clock', clock({sequence: 4, position: 1.81, playing: true}))
       await new Promise(resolve => setTimeout(resolve, 90))
     })
     assert.ok(parseFloat(document.querySelector('.lyric-original[data-stage-active] [data-stage-word="1"]').style.getPropertyValue('--word-progress')) > 50)
     await act(async () => {
-      emit('plugin-window-clock', clock({sequence: 5, position: 1.8, playing: false}))
+      emitEvent('plugin-window-clock', clock({sequence: 5, position: 1.8, playing: false}))
       await new Promise(resolve => setImmediate(resolve))
     })
     assert.equal(document.querySelector('.lyric-original[data-stage-active] [data-stage-word="1"]').style.getPropertyValue('--word-progress'), '60.00%')
 
     // A second author's path layout arrives through the same host stage channel.
     await act(async () => {
-      emit(
+      emitEvent(
         'plugin-window-stage',
         stagePayload(
           [
@@ -377,7 +378,7 @@ test('plugin window reuses the R30 lyric stage for two authors, samples host anc
 
     // Clearing the stage falls back to the original floating lyrics surface.
     await act(async () => {
-      emit('plugin-window-stage', null)
+      emitEvent('plugin-window-stage', null)
       await new Promise(resolve => setImmediate(resolve))
     })
     await waitFor(() => assert.equal(document.querySelector('.floating-lyrics-window')?.hasAttribute('data-lyric-stage'), false))
@@ -386,9 +387,9 @@ test('plugin window reuses the R30 lyric stage for two authors, samples host anc
 
     // Reduced motion and malformed payloads never activate the stage.
     await act(async () => {
-      emit('plugin-window-stage', stagePayload([{target: 'region:player.lyrics', plugin: 'luna.type', id: 'bilingual-stagger'}], {revision: 3, reducedMotion: true}))
-      emit('plugin-window-stage', {...stage, revision: 4, extra: 'https://example.com'})
-      emit('plugin-window-frame', frame({theme: 'light'}))
+      emitEvent('plugin-window-stage', stagePayload([{target: 'region:player.lyrics', plugin: 'luna.type', id: 'bilingual-stagger'}], {revision: 3, reducedMotion: true}))
+      emitEvent('plugin-window-stage', {...stage, revision: 4, extra: 'https://example.com'})
+      emitEvent('plugin-window-frame', frame({theme: 'light'}))
       await new Promise(resolve => setImmediate(resolve))
     })
     assert.equal(document.querySelector('.floating-lyrics-window')?.hasAttribute('data-lyric-stage'), false)
@@ -418,5 +419,81 @@ test('opening and closing the plugin window fifty times releases listeners, stag
     assert.equal(document.querySelectorAll('.lyric-original[data-stage-active]').length, 0)
     assert.equal(scheduler.getStats().subscribers, 0)
     assert.equal(scheduler.getStats().scheduledFrame, false)
+  }
+})
+
+test('late snapshots and out-of-order stage or clock events cannot overwrite newer state', async () => {
+  let resolveSnapshot
+  observed.snapshot = null
+  observed.listeners.clear()
+  observed.invoke = []
+  observed.handler = command => {
+    if (command === 'plugin_window_snapshot') return new Promise(resolve => (resolveSnapshot = resolve))
+    return null
+  }
+  const view = render(createElement(api.PluginLyricsWindow))
+  const document = bootstrap.window.document
+  const newerStage = stagePayload(
+    [
+      {target: 'region:lyrics.path', plugin: 'luna.type', id: 'curve-lyrics'},
+      {target: 'region:lyrics.background', plugin: 'river.motion', id: 'stardust'}
+    ],
+    {revision: 2}
+  )
+  const olderStage = stagePayload([{target: 'region:player.lyrics', plugin: 'luna.type', id: 'bilingual-stagger'}], {revision: 1})
+  try {
+    await waitFor(() => assert.ok(resolveSnapshot && observed.listeners.size >= 3))
+    await act(async () => {
+      // A clock can arrive before the frame; an older clock must not replace it in the meantime.
+      emitEvent('plugin-window-clock', clock({sequence: 2, position: 1.75, playing: false}))
+      emitEvent('plugin-window-clock', clock({sequence: 1, position: 0.1, playing: false}))
+      emitEvent('plugin-window-frame', frame({position: 0.1}))
+      emitEvent('plugin-window-stage', newerStage)
+      emitEvent('plugin-window-stage', olderStage)
+      await new Promise(resolve => setImmediate(resolve))
+    })
+    await waitFor(() => assert.equal(document.querySelector('.floating-lyrics-window')?.getAttribute('data-lyric-layout'), 'path'))
+    assert.equal(document.querySelector('.lyric-original[data-stage-active] [data-stage-word="1"]')?.style.getPropertyValue('--word-progress'), '50.00%')
+
+    await act(async () => {
+      resolveSnapshot({...frame({position: 0.1}), stage: olderStage, clock: clock({sequence: 1, position: 0.1, playing: false})})
+      await new Promise(resolve => setImmediate(resolve))
+    })
+    assert.equal(document.querySelector('.floating-lyrics-window')?.getAttribute('data-lyric-layout'), 'path')
+    assert.equal(document.querySelector('.lyric-original[data-stage-active] [data-stage-word="1"]')?.style.getPropertyValue('--word-progress'), '50.00%')
+  } finally {
+    view.unmount()
+  }
+})
+
+test('a late snapshot after unmount does not mount windows, stages or scheduler leases', async () => {
+  let resolveSnapshot
+  observed.snapshot = null
+  observed.listeners.clear()
+  observed.invoke = []
+  observed.handler = command => {
+    if (command === 'plugin_window_snapshot') return new Promise(resolve => (resolveSnapshot = resolve))
+    return null
+  }
+  const view = render(createElement(api.PluginLyricsWindow))
+  const document = bootstrap.window.document
+  try {
+    await waitFor(() => assert.ok(resolveSnapshot && observed.listeners.size >= 3))
+    view.unmount()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(observed.listeners.size, 0)
+    await act(async () => {
+      resolveSnapshot({
+        ...frame(),
+        stage: stagePayload([{target: 'region:player.lyrics', plugin: 'luna.type', id: 'bilingual-stagger'}]),
+        clock: clock()
+      })
+      await new Promise(resolve => setImmediate(resolve))
+    })
+    assert.equal(document.querySelectorAll('.floating-lyrics-window').length, 0)
+    assert.equal(document.querySelectorAll('.lyric-stage-decoration').length, 0)
+    assert.equal(api.getSharedVisualScheduler().getStats().subscribers, 0)
+  } finally {
+    if (document.querySelectorAll('.floating-lyrics-window').length) view.unmount()
   }
 })

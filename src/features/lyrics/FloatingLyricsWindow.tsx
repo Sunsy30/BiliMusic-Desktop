@@ -129,7 +129,8 @@ function usePluginWindowStream(onFrame: (value: FloatingFrame) => void) {
   const hostClock = useRef<ReturnType<typeof validateWindowClock>>(null)
   const lyricClock = useRef(createLyricClock())
   const playback = useRef({playing: false, rate: 1, durationSeconds: 0})
-  const sequence = useRef({id: '', session: '', value: -1})
+  const latestClockSequence = useRef(-1)
+  const appliedHostClock = useRef<ReturnType<typeof validateWindowClock>>(null)
   const getPositionSeconds = useCallback(() => Math.max(0, lyricClock.current.position(performance.now())), [])
   const getDurationSeconds = useCallback(() => playback.current.durationSeconds, [])
   const getRate = useCallback(() => playback.current.rate, [])
@@ -143,15 +144,15 @@ function usePluginWindowStream(onFrame: (value: FloatingFrame) => void) {
       seenStage = false,
       seenClock = false,
       tick = 0,
-      index = -2
+      index = -2,
+      stageRevision = -1
     const readTime = () => Math.max(0, lyricClock.current.position(performance.now())) * 1000 - (current.current?.biasMs || 0)
     const applyClock = (immediate: boolean) => {
       const nextFrame = current.current,
         nextHost = hostClock.current
       if (nextHost && nextFrame && nextHost.id === nextFrame.id) {
-        const previous = sequence.current
-        if (previous.id === nextHost.id && previous.session === nextHost.session && nextHost.sequence <= previous.value) return
-        sequence.current = {id: nextHost.id, session: nextHost.session, value: nextHost.sequence}
+        if (appliedHostClock.current === nextHost) return
+        appliedHostClock.current = nextHost
         playback.current = {playing: nextHost.playing, rate: nextHost.rate, durationSeconds: nextHost.durationSeconds}
         lyricClock.current.update(
           {
@@ -165,6 +166,7 @@ function usePluginWindowStream(onFrame: (value: FloatingFrame) => void) {
           Date.now()
         )
       } else if (nextFrame) {
+        appliedHostClock.current = null
         const rate = Number.isFinite(nextFrame.rate) && nextFrame.rate > 0 ? nextFrame.rate : 1
         playback.current = {playing: Boolean(nextFrame.playing), rate, durationSeconds: nextHost?.id === nextFrame.id ? nextHost.durationSeconds : 0}
         lyricClock.current.update(
@@ -201,16 +203,21 @@ function usePluginWindowStream(onFrame: (value: FloatingFrame) => void) {
     const receiveStage = (value: unknown) => {
       if (!alive) return
       if (value == null) {
+        stageRevision = -1
         setStage(null)
         return
       }
       const parsed = validateWindowStagePayload(value)
-      if (parsed) setStage(parsed)
+      if (parsed && parsed.revision >= stageRevision) {
+        stageRevision = parsed.revision
+        setStage(parsed)
+      }
     }
     const receiveClock = (value: unknown) => {
       if (!alive) return
       const next = validateWindowClock(value)
-      if (!next) return
+      if (!next || next.sequence <= latestClockSequence.current) return
+      latestClockSequence.current = next.sequence
       hostClock.current = next
       applyClock(true)
     }

@@ -16,14 +16,16 @@ export type PluginWindowHostOptions = {
   readonly onClock?: (clock: PluginWindowClock) => void
 }
 
+let hostClockSequence = 0
+
 /** Publish sparse host anchors only while a plugin window is present. */
 export function startPluginWindowHost(options: PluginWindowHostOptions = {}) {
   if (!isTauri() || typeof window === 'undefined') return () => undefined
   let disposed = false
   let active = false
-  let sequence = 0
   let timer: ReturnType<typeof window.setInterval> | undefined
   let listening = true
+  let activityEvents = 0
   const stopListeners: (() => void)[] = []
   const publishStage = (snapshot = getVisualSelection()) => {
     if (disposed || !active) return
@@ -44,10 +46,10 @@ export function startPluginWindowHost(options: PluginWindowHostOptions = {}) {
         capturedAt: Date.now(),
         durationSeconds: state.durationSeconds
       },
-      sequence + 1
+      hostClockSequence + 1
     )
     if (!clock) return
-    sequence += 1
+    hostClockSequence += 1
     options.onClock?.(clock)
     void invoke(CLOCK_COMMAND, {clock}).catch(() => undefined)
   }
@@ -63,6 +65,7 @@ export function startPluginWindowHost(options: PluginWindowHostOptions = {}) {
   const setActive = (next: boolean) => {
     if (disposed || next === active) return
     active = next
+    if (!active) hostClockSequence = 0
     if (active) {
       publishStage()
       publishClock()
@@ -77,25 +80,37 @@ export function startPluginWindowHost(options: PluginWindowHostOptions = {}) {
     syncTimer()
   })
   const stopVisual = subscribeVisualSelection(snapshot => publishStage(snapshot))
-  void listen<boolean>(PLUGIN_WINDOW_ACTIVITY_EVENT, event => {
-    if (!disposed) setActive(Boolean(event.payload))
+  const listenerReady = listen<boolean>(PLUGIN_WINDOW_ACTIVITY_EVENT, event => {
+    if (disposed) return
+    activityEvents += 1
+    setActive(Boolean(event.payload))
   })
     .then(stop => {
-      if (listening) stopListeners.push(stop)
-      else stop()
-      return undefined
+      if (disposed || !listening) {
+        stop()
+        return false
+      }
+      stopListeners.push(stop)
+      return true
     })
-    .catch(() => undefined)
-  void invoke<boolean>(ACTIVITY_COMMAND)
-    .then(value => {
-      if (!disposed && typeof value === 'boolean') setActive(value)
-      return undefined
-    })
-    .catch(() => undefined)
+    .catch(() => false)
+  const initialize = async () => {
+    const ready = await listenerReady
+    if (!ready || disposed) return
+    const observedEvents = activityEvents
+    try {
+      const value = await invoke<boolean>(ACTIVITY_COMMAND)
+      if (!disposed && activityEvents === observedEvents && typeof value === 'boolean') setActive(value)
+    } catch {
+      /* The initial query is advisory; activity events remain authoritative. */
+    }
+  }
+  void initialize()
   return () => {
     if (disposed) return
     disposed = true
     listening = false
+    if (!active) hostClockSequence = 0
     active = false
     stopPlayer()
     stopVisual()
