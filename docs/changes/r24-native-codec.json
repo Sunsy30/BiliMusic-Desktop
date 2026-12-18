@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "接入原生 UTF-8 与 Base64 编解码桥，默认关闭并保留纯 JS 回退与请求级固定实现。",
+  "detail": "为本地依赖 plugin-platform-codec 声明 0.1.0 版本（#255）。新增QuickJS 逻辑与标准页上下文私有纯计算桥和独立宿主开关（BILIMUSIC_PLUGIN_NATIVE_CODEC 默认关闭，可按 text/base64 分别启用）。桌面 worker 启动时在 env_clear 后由宿主通过受控环境显式传递启动掩码，嵌入 worker 在同进程采样宿主状态；每次调用由宿主采样一次并随 HostFrame::Invoke 的私有可选 u8 掩码下发（0 省略、serde default 兼容旧帧，协议版本、调用上下文和取消语义未变），插件 args 无法影响开关，运行中的请求固定原实现不中断。桥只在平台/SDK 初始化时短暂注入并由模块消费后删除，宿主再次清理私有全局，确保插件入口与标准页源码执行前绑定已移除。原生缓冲按 48 MiB 上限计量并分块检查取消/超时，输出与 JS 语义一致且失败不重试 JS。保留 #220 严格 Base64 库（仍拒绝 AB==/AAB= 等非规范填充），SDK 桥恢复旧 JS 兼容语义，仅在 SDK 桥内部规范化末尾无效位后走严格解码，非法内嵌填充仍被拒绝，并区分严格库夹具与兼容 SDK 正例。更新 OHOS overlay 的 crates 链接与两端 Cargo.lock、生成物和 M5 兼容摘要锁。新增共享 75 样本双上下文对照（含严格库与 SDK 兼容样本区分）、真实帧掩码切换与 legacy 帧回归、大块视图/1 MiB 子进程回归、能力独立切换与旧请求不中断测试，以及可重复的 QuickJS 双上下文 1 MiB JS/原生交替基准入口（ignored test 输出 JSON）。公开 SDK 契约、签名包与 worker 协议 v2 未改动。"
+}

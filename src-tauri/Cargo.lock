@@ -348,6 +348,7 @@ dependencies = [
  "objc2",
  "objc2-core-foundation",
  "percent-encoding",
+ "plugin-platform-codec",
  "quick-xml 0.42.0",
  "reqwest 0.12.28",
  "ring",
@@ -3533,6 +3534,10 @@ dependencies = [
  "serde",
  "time",
 ]
+
+[[package]]
+name = "plugin-platform-codec"
+version = "0.1.0"
 
 [[package]]
 name = "png"

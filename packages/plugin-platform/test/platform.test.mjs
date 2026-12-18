@@ -377,3 +377,61 @@ test('TextDecoder properties, defaults and ArrayBuffer inputs', () => {
     streamFalse: 'ab'
   })
 })
+
+test('optional host codec bridge is consumed, hidden and selected by the host hook', () => {
+  const calls = []
+  const context = createContext({})
+  context.__bilimusicPrivateNativeCodec = {
+    textEncode(value) {
+      calls.push(['encode', value])
+      return Uint8Array.of(1, 2, 3)
+    },
+    textEncodeInto(value, capacity) {
+      calls.push(['encodeInto', value, capacity])
+      return [1, 2, Uint8Array.of(4, 5)]
+    },
+    textDecode(bytes, fatal, ignoreBOM) {
+      calls.push(['decode', Array.from(bytes), fatal, ignoreBOM])
+      return 'native'
+    }
+  }
+  runInContext(source, context)
+  assert.equal(context.__bilimusicPrivateNativeCodec, undefined)
+  const hook = context.__bilimusicPrivateTextCodecMode
+  assert.equal(typeof hook, 'function')
+  runInContext('delete globalThis.__bilimusicPrivateTextCodecMode', context)
+  const fallback = evaluate(context, `Array.from(new TextEncoder().encode('a'))`)
+  assert.deepEqual(fallback, [97])
+  assert.deepEqual(calls, [])
+  hook(1)
+  const result = evaluate(
+    context,
+    `(() => {
+      const encoder = new TextEncoder()
+      const destination = Uint8Array.of(9, 9, 9)
+      const into = encoder.encodeInto('ab', destination)
+      const decoder = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true})
+      return {
+        encoded: Array.from(encoder.encode('x')),
+        into,
+        destination: Array.from(destination),
+        decoded: decoder.decode(Uint8Array.of(7, 8)),
+        bridgeVisible: typeof __bilimusicPrivateNativeCodec,
+        hookVisible: typeof __bilimusicPrivateTextCodecMode
+      }
+    })()`
+  )
+  assert.deepEqual(result, {
+    encoded: [1, 2, 3],
+    into: {read: 1, written: 2},
+    destination: [4, 5, 9],
+    decoded: 'native',
+    bridgeVisible: 'undefined',
+    hookVisible: 'undefined'
+  })
+  assert.deepEqual(calls, [
+    ['encodeInto', 'ab', 3],
+    ['encode', 'x'],
+    ['decode', [7, 8], true, true]
+  ])
+})

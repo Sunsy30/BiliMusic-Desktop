@@ -11,14 +11,21 @@ struct Worker(Child);
 
 impl Worker {
     fn launch() -> (Self, ChildStdin, ChildStdout) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_bilimusic-desktop"))
+        Self::launch_with(&[])
+    }
+
+    fn launch_with(env: &[(&str, &std::ffi::OsStr)]) -> (Self, ChildStdin, ChildStdout) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bilimusic-desktop"));
+        command
             .arg("--bilimusic-plugin-worker")
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::null());
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        let mut child = command.spawn().unwrap();
         let input = child.stdin.take().unwrap();
         let output = child.stdout.take().unwrap();
         (Self(child), input, output)
@@ -762,4 +769,93 @@ async fn real_desktop_worker_caller_cancel_cancels_active_host_call_and_keeps_ru
     assert!(runtime.is_running());
     runtime.stop();
     runtime.closed().await;
+}
+
+#[test]
+fn real_desktop_worker_uses_private_codec_mask_and_legacy_frames() {
+    let source = r#"
+        import {encodeSdkValue, decodeSdkValue} from '@bilimusic/plugin-sdk'
+        if (typeof __bilimusicPrivateNativeCodec !== 'undefined') throw new Error('bridge visible')
+        if (typeof __bilimusicPrivateSdkCodecMode !== 'undefined') throw new Error('sdk hook visible')
+        if (typeof __bilimusicPrivateTextCodecMode !== 'undefined') throw new Error('text hook visible')
+        function run() {
+            const size = 1024 * 1024
+            const bytes = new Uint8Array(size)
+            for (let index = 0; index < bytes.length; index++) bytes[index] = (index * 17 + 3) & 255
+            const wire = encodeSdkValue(bytes)
+            const decoded = decodeSdkValue(wire)
+            let mismatch = 0
+            for (let index = 0; index < decoded.length; index++) {
+                if (decoded[index] !== bytes[index]) mismatch++
+            }
+            return {
+                length: decoded.length,
+                mismatch,
+                text: new TextDecoder().decode(new TextEncoder().encode('多端 🐈\ud800')),
+                compat: Array.from(decodeSdkValue({$bytes: 'AAB='})),
+                encoded: wire.$bytes.length
+            }
+        }
+        const startup = run()
+        export function activate(sdk) {
+            sdk.commands.bind('run', () => startup)
+        }
+    "#;
+    let key = "BILIMUSIC_PLUGIN_NATIVE_CODEC";
+    let mode = std::ffi::OsStr::new("text,base64");
+    let (_worker, mut input, mut output) = Worker::launch_with(&[(key, mode)]);
+    write_frame(
+        &mut input,
+        json!({
+            "type": "start", "protocol": 2, "activation": {"reason": "command"},
+            "source": source,
+        }),
+    );
+    assert_eq!(
+        read_frame(&mut output),
+        json!({"type":"ready","protocol":2,"outcome":{"Ok":null}})
+    );
+    let result = json!({
+        "length": 1024 * 1024,
+        "mismatch": 0,
+        "text": "多端 🐈\u{fffd}",
+        "compat": [0, 0],
+        "encoded": 1398104
+    });
+    for (id, frame) in [
+        (
+            1,
+            json!({
+                "type":"invoke", "id":1, "method":"command", "native_codec":3,
+                "args":{"id":"run", "args":null, "context":{"trigger":"menu"}}
+            }),
+        ),
+        (
+            2,
+            json!({
+                "type":"invoke", "id":2, "method":"command",
+                "args":{"id":"run", "args":null, "context":{"trigger":"menu"}}
+            }),
+        ),
+        (
+            3,
+            json!({
+                "type":"invoke", "id":3, "method":"command", "native_codec":1,
+                "args":{"id":"run", "args":null, "context":{"trigger":"menu"}}
+            }),
+        ),
+        (
+            4,
+            json!({
+                "type":"invoke", "id":4, "method":"command", "native_codec":2,
+                "args":{"id":"run", "args":null, "context":{"trigger":"menu"}}
+            }),
+        ),
+    ] {
+        write_frame(&mut input, frame);
+        let response = read_frame(&mut output);
+        assert_eq!(response["type"], "return", "{response}");
+        assert_eq!(response["id"], id);
+        assert_eq!(response["outcome"]["Ok"], result, "{response}");
+    }
 }

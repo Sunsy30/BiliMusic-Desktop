@@ -7,9 +7,23 @@ const base64Lookup = (() => {
         table[alphabet.charCodeAt(index)] = index;
     return table;
 })();
+let nativeBase64Mode = 0;
+const nativeCodecBridge = (() => {
+    const root = globalThis;
+    const bridge = root.__bilimusicPrivateNativeCodec;
+    if (!bridge)
+        return undefined;
+    delete root.__bilimusicPrivateNativeCodec;
+    root.__bilimusicPrivateSdkCodecMode = (mask) => {
+        nativeBase64Mode = Number(mask) >>> 0;
+    };
+    return bridge;
+})();
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 let sdkInstanceCounter = 0;
 function encodeBytes(bytes) {
+    if (nativeCodecBridge && (nativeBase64Mode & 2) !== 0)
+        return nativeCodecBridge.base64Encode(bytes);
     const chunks = [];
     let chunk = '';
     for (let i = 0; i < bytes.length; i += 3) {
@@ -26,6 +40,12 @@ function encodeBytes(bytes) {
 function decodeBytes(encoded) {
     if (typeof encoded !== 'string' || encoded.length % 4 !== 0 || encoded.length > 24 * 1024 * 1024) {
         throw new PluginError('invalid_argument', 'Invalid SDK byte payload');
+    }
+    if (nativeCodecBridge && (nativeBase64Mode & 2) !== 0) {
+        const decoded = nativeCodecBridge.base64Decode(encoded);
+        if (typeof decoded === 'string')
+            throw new PluginError('invalid_argument', 'Invalid SDK byte payload');
+        return decoded;
     }
     let bodyLength = encoded.length;
     let padding = 0;

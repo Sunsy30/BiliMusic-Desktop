@@ -1,5 +1,6 @@
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
 mod call_context;
+mod native_codec;
 mod page;
 mod preparation;
 #[cfg(desktop)]
@@ -8,6 +9,9 @@ mod protocol;
 mod worker;
 mod worker_transport;
 
+pub use native_codec::{
+    native_codec_enabled, set_native_codec_capabilities, set_native_codec_enabled,
+};
 #[cfg(target_os = "android")]
 pub(crate) use page::android::{init as init_android_pages, supported as android_pages_supported};
 #[cfg(target_env = "ohos")]
@@ -357,6 +361,7 @@ impl PluginRuntime {
                         id: next_id,
                         method: task.method.clone(),
                         args: task.args.clone(),
+                        native_codec: native_codec::host_mode(),
                     };
                     let mut caller = Some(task.completion);
                     let result = connection
@@ -422,6 +427,7 @@ impl PluginRuntime {
                                     id,
                                     method: "deactivate".into(),
                                     args: context.clone(),
+                                    native_codec: native_codec::host_mode(),
                                 },
                                 "deactivate",
                                 context,

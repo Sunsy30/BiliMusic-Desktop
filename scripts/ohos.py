@@ -117,6 +117,7 @@ def overlay():
     link(ROOT / 'src', APP.parent / 'src')
     link(ROOT / 'packages/plugin-platform', APP.parent / 'packages/plugin-platform')
     link(ROOT / 'packages/plugin-sdk', APP.parent / 'packages/plugin-sdk')
+    link(ROOT / 'crates/plugin-platform-codec', APP.parent / 'crates/plugin-platform-codec')
     link(BASE / 'frontend', APP.parent / 'dist')
     manifest = (ROOT / 'src-tauri/Cargo.toml').read_text(encoding='utf-8')
     # Preserve all common dependencies from the authoritative manifest. Platform

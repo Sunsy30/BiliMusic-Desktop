@@ -1,3 +1,4 @@
+mod codec;
 mod standard;
 use super::{
     PluginFailure,
@@ -14,7 +15,7 @@ use rquickjs::{
 };
 use serde_json::Value;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     io::{self, Read, Write},
     rc::Rc,
@@ -518,27 +519,39 @@ fn finish<'js, W: Write>(
 
 fn session<'js>(
     contexts: (Ctx<'js>, Ctx<'js>),
-    source: String,
-    activation: Value,
-    preparing: bool,
+    startup: Startup,
     budget: &Budget,
     input: HostInput,
     mut output: impl Write,
+    stats: Arc<codec::NativeCodecStats>,
+    startup_mode: u8,
 ) -> io::Result<()> {
+    let Startup {
+        source,
+        activation,
+        preparing,
+    } = startup;
     let (ctx, ui) = contexts;
-    let mut pages = standard::Pages::default();
+    let codec_mode = Rc::new(Cell::new(startup_mode));
+    let mut pages = standard::Pages::new(Rc::clone(&codec_mode), Arc::clone(&stats));
     let outbox = Rc::new(RefCell::new(Outbox::default()));
     budget.set();
+    let control = codec::CodecControl::from_budget(budget);
     let setup = (|| {
         let pending = outbox.clone();
         ctx.globals().set(
             "__bilimusicRuntimeSend",
             Func::from(move |frame: String| pending.borrow_mut().push(frame)),
         )?;
-        ctx.eval::<(), _>(super::PLATFORM_SOURCE)?;
+        codec::install(&ctx, control.clone(), Arc::clone(&stats))?;
+        let text_hook = codec::install_text_hook(&ctx)?;
+        codec::apply_mode(std::slice::from_ref(&text_hook), startup_mode)?;
+        codec::install(&ctx, control.clone(), Arc::clone(&stats))?;
         let (boot, promise) =
             Module::declare(ctx.clone(), BOOT, include_str!("bootstrap.mjs"))?.eval()?;
         promise.finish::<()>()?;
+        let sdk_hook = codec::capture_sdk_hook(&ctx)?;
+        codec::apply_mode(std::slice::from_ref(&sdk_hook), startup_mode)?;
         let (entry, promise) = Module::declare(ctx.clone(), ENTRY, source)?.eval()?;
         promise.finish::<()>()?;
         let activate = entry.get::<_, Function>("activate")?;
@@ -564,10 +577,10 @@ fn session<'js>(
             let begin = boot.get::<_, Function>("begin")?;
             begin.call::<_, Promise>((activate, activation.to_string()))?
         };
-        Ok::<_, Error>((bridge, startup))
+        Ok::<_, Error>((bridge, startup, text_hook, sdk_hook))
     })();
 
-    let (bridge, startup) = match setup {
+    let (bridge, startup, text_hook, sdk_hook) = match setup {
         Ok(setup) => setup,
         Err(_) => {
             return protocol::write(
@@ -606,8 +619,18 @@ fn session<'js>(
 
     let mut last_id = 0;
     while let Some(frame) = input.recv()? {
-        let (id, method, args) = match frame {
-            HostFrame::Invoke { id, method, args } if id > last_id => (id, method, args),
+        let (id, method, args, mode) = match frame {
+            HostFrame::Invoke {
+                id,
+                method,
+                args,
+                native_codec,
+            } if id > last_id => (
+                id,
+                method,
+                args,
+                super::native_codec::normalize_mode(native_codec),
+            ),
             // Stale capability completions and duplicate/unknown cancellations
             // are ignored while the worker is idle.
             HostFrame::Complete { .. } | HostFrame::Cancel { .. } => continue,
@@ -621,7 +644,13 @@ fn session<'js>(
         last_id = id;
         budget.begin(input.invocation(id));
         budget.set();
-        let (outcome, forced) = if method == "$standard" {
+        codec_mode.set(mode);
+        let mode_failure = codec::apply_mode(&[text_hook.clone(), sdk_hook.clone()], mode)
+            .err()
+            .map(|_| budget.failure(&ctx));
+        let (outcome, forced) = if let Some(failure) = mode_failure {
+            (Err(failure), budget.forced())
+        } else if method == "$standard" {
             let outcome = pages.invoke(&ui, args, budget);
             let outcome = match budget.cancel_failure() {
                 Some(failure) => Err(failure),
@@ -672,20 +701,43 @@ fn session<'js>(
 
 #[cfg(any(desktop, test))]
 pub(super) fn run(input: impl Read + Send + 'static, output: impl Write) -> io::Result<()> {
-    run_cancellable(input, output, Arc::new(AtomicBool::new(false)))
+    run_with(
+        input,
+        output,
+        Arc::new(AtomicBool::new(false)),
+        super::native_codec::env_mode(),
+        Arc::new(codec::NativeCodecStats::default()),
+    )
 }
 
+#[cfg(all(unix, any(mobile, test)))]
 pub(super) fn run_cancellable(
-    mut input: impl Read + Send + 'static,
+    input: impl Read + Send + 'static,
     output: impl Write,
     cancelled: Arc<AtomicBool>,
 ) -> io::Result<()> {
+    run_with(
+        input,
+        output,
+        cancelled,
+        super::native_codec::host_mode(),
+        Arc::new(codec::NativeCodecStats::default()),
+    )
+}
+
+struct Startup {
+    source: String,
+    activation: Value,
+    preparing: bool,
+}
+
+fn read_startup(input: &mut impl Read) -> io::Result<Startup> {
     let Some(HostFrame::Start {
         protocol: API_VERSION,
         source,
         activation,
         preparing,
-    }) = protocol::read(&mut input)?
+    }) = protocol::read(input)?
     else {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -707,19 +759,93 @@ pub(super) fn run_cancellable(
             ),
         ));
     }
+    Ok(Startup {
+        source,
+        activation,
+        preparing,
+    })
+}
+
+fn create_runtime(cancelled: Arc<AtomicBool>) -> io::Result<(Runtime, Budget)> {
     let to_io = |_| io::Error::other("cannot initialize plug-in runtime");
     let runtime = Runtime::new().map_err(to_io)?;
     runtime.set_memory_limit(HEAP_LIMIT);
     runtime.set_max_stack_size(STACK_LIMIT);
     runtime.set_loader(BuiltinModules, BuiltinModules);
     let budget = Budget::install(&runtime, cancelled);
+    Ok((runtime, budget))
+}
+
+fn run_with(
+    mut input: impl Read + Send + 'static,
+    output: impl Write,
+    cancelled: Arc<AtomicBool>,
+    startup_mode: u8,
+    stats: Arc<codec::NativeCodecStats>,
+) -> io::Result<()> {
+    let startup = read_startup(&mut input)?;
+    let startup_mode = super::native_codec::normalize_mode(startup_mode);
+    let (runtime, budget) = create_runtime(cancelled)?;
     let input = HostInput::spawn(input);
+    let to_io = |_| io::Error::other("cannot initialize plug-in runtime");
     let context = Context::full(&runtime).map_err(to_io)?;
     let ui = Context::full(&runtime).map_err(to_io)?;
     (&context, &ui).with(|contexts| {
         session(
-            contexts, source, activation, preparing, &budget, input, output,
+            contexts,
+            startup,
+            &budget,
+            input,
+            output,
+            stats,
+            startup_mode,
         )
+    })
+}
+
+#[cfg(test)]
+struct WorkerMemoryUsage {
+    malloc_size: i64,
+    memory_used_size: i64,
+    malloc_count: i64,
+    str_size: i64,
+    obj_size: i64,
+}
+
+#[cfg(test)]
+fn run_measured(
+    mut input: impl Read + Send + 'static,
+    output: impl Write,
+    cancelled: Arc<AtomicBool>,
+    startup_mode: u8,
+    stats: Arc<codec::NativeCodecStats>,
+) -> io::Result<WorkerMemoryUsage> {
+    let startup = read_startup(&mut input)?;
+    let startup_mode = super::native_codec::normalize_mode(startup_mode);
+    let (runtime, budget) = create_runtime(cancelled)?;
+    let input = HostInput::spawn(input);
+    let to_io = |_| io::Error::other("cannot initialize plug-in runtime");
+    let context = Context::full(&runtime).map_err(to_io)?;
+    let ui = Context::full(&runtime).map_err(to_io)?;
+    let result = (&context, &ui).with(|contexts| {
+        session(
+            contexts,
+            startup,
+            &budget,
+            input,
+            output,
+            stats,
+            startup_mode,
+        )
+    });
+    let usage = runtime.memory_usage();
+    result?;
+    Ok(WorkerMemoryUsage {
+        malloc_size: usage.malloc_size,
+        memory_used_size: usage.memory_used_size,
+        malloc_count: usage.malloc_count,
+        str_size: usage.str_size,
+        obj_size: usage.obj_size,
     })
 }
 
@@ -774,6 +900,7 @@ mod tests {
             id,
             method: "$standard".to_owned(),
             args,
+            native_codec: 0,
         };
         let frames = execute(
             "export function activate(){return [typeof window,typeof document]} export function deactivate(){return typeof document}",
@@ -791,6 +918,7 @@ mod tests {
                     id: 4,
                     method: "deactivate".into(),
                     args: Value::Null,
+                    native_codec: 0,
                 },
             ],
         );
@@ -858,6 +986,7 @@ mod tests {
                 id: index as u64 + 1,
                 method: "$standard".to_owned(),
                 args,
+                native_codec: 0,
             }
         })
         .collect::<Vec<_>>();
@@ -923,6 +1052,7 @@ mod tests {
                 id: 1,
                 method: "deactivate".into(),
                 args: args.clone(),
+                native_codec: 0,
             }],
         );
         assert!(matches!(
@@ -1180,6 +1310,7 @@ mod tests {
                 id: 7,
                 method: "command".into(),
                 args: json!({}),
+                native_codec: 0,
             },
         )
         .unwrap();
@@ -1309,6 +1440,7 @@ mod tests {
                     id: 1,
                     method: "command".into(),
                     args: json!({"id":"wait","args":null,"context":{}}),
+                    native_codec: 0,
                 },
             );
             let host_call = next_worker_frame(&output_rx);
@@ -1350,6 +1482,7 @@ mod tests {
                     id: 2,
                     method: "command".into(),
                     args: json!({"id":"after","args":null,"context":{}}),
+                    native_codec: 0,
                 },
             );
             assert!(matches!(
@@ -1361,6 +1494,834 @@ mod tests {
                 .join()
                 .expect("worker thread panicked")
                 .expect("worker session failed");
+        }
+    }
+
+    const CODEC_FIXTURE: &str =
+        include_str!("../../../packages/plugin-platform/fixtures/codec-conformance.json");
+
+    fn codec_source() -> &'static str {
+        r#"
+            import {encodeSdkValue, decodeSdkValue} from '@bilimusic/plugin-sdk'
+            if (typeof __bilimusicPrivateNativeCodec !== 'undefined') throw new Error('entry bridge visible')
+            if (typeof __bilimusicPrivateSdkCodecMode !== 'undefined') throw new Error('entry sdk hook visible')
+            if (typeof __bilimusicPrivateTextCodecMode !== 'undefined') throw new Error('entry text hook visible')
+            const fromUtf16 = units => units.map(unit => String.fromCharCode(unit)).join('')
+            const utf16 = text => Array.from({length: text.length}, (_, index) => text.charCodeAt(index))
+            const sdkCompatBase64 = {'AAB=': [0, 0], 'AB==': [0]}
+            export function activate(sdk, context) {
+                const failures = []
+                if (typeof __bilimusicPrivateNativeCodec !== 'undefined') failures.push(['host-bridge-visible'])
+                if (typeof __bilimusicPrivateSdkCodecMode !== 'undefined') failures.push(['sdk-hook-visible'])
+                if (typeof __bilimusicPrivateTextCodecMode !== 'undefined') failures.push(['text-hook-visible'])
+                const results = []
+                for (const [index, entry] of context.fixture.cases.entries()) {
+                    let result
+                    if (entry.api === 'TextEncoder.encode') {
+                        const bytes = new TextEncoder().encode(fromUtf16(entry.input.utf16))
+                        result = {ok: true, bytes: Array.from(bytes)}
+                        if (JSON.stringify(result.bytes) !== JSON.stringify(entry.expected.bytes)) failures.push([index, entry.id, 'bytes'])
+                    } else if (entry.api === 'TextEncoder.encodeInto') {
+                        const destination = Uint8Array.from(entry.input.destination)
+                        const output = new TextEncoder().encodeInto(fromUtf16(entry.input.utf16), destination)
+                        result = {ok: true, read: output.read, written: output.written, destination: Array.from(destination)}
+                        if (result.read !== entry.expected.read || result.written !== entry.expected.written || JSON.stringify(result.destination) !== JSON.stringify(entry.expected.destination)) failures.push([index, entry.id, 'encodeInto'])
+                    } else if (entry.api === 'TextDecoder.decode') {
+                        const {label = 'utf-8', fatal = false, ignoreBOM = false, stream = false, viewOffset, viewLength, bytes} = entry.input
+                        const raw = Uint8Array.from(bytes)
+                        const input = viewOffset === undefined ? raw : new Uint8Array(raw.buffer, viewOffset, viewLength)
+                        try {
+                            const decoder = new TextDecoder(label, {fatal, ignoreBOM})
+                            const output = stream ? decoder.decode(input, {stream: true}) : decoder.decode(input)
+                            result = {ok: true, utf16: utf16(output)}
+                            if (JSON.stringify(result.utf16) !== JSON.stringify(entry.expected.utf16)) failures.push([index, entry.id, 'utf16'])
+                        } catch (error) {
+                            result = {ok: false, error: error.name, message: String(error.message)}
+                            if (result.error !== entry.expected.error) failures.push([index, entry.id, 'error'])
+                        }
+                    } else if (entry.api === 'base64.encode') {
+                        const wire = encodeSdkValue(Uint8Array.from(entry.input.bytes))
+                        result = {ok: true, text: wire.$bytes}
+                        if (result.text !== entry.expected.text) failures.push([index, entry.id, 'text'])
+                    } else if (entry.api === 'base64.decode') {
+                        const nonCanonical = entry.expected.errorKind === 'base64_non_canonical_padding'
+                        const compat = Object.prototype.hasOwnProperty.call(sdkCompatBase64, entry.input.text) ? sdkCompatBase64[entry.input.text] : undefined
+                        if (nonCanonical && compat === undefined) failures.push([index, entry.id, 'missing-compat-sample'])
+                        try {
+                            const bytes = decodeSdkValue({$bytes: entry.input.text})
+                            if (!(bytes instanceof Uint8Array)) throw new Error('not Uint8Array')
+                            result = {ok: true, bytes: Array.from(bytes)}
+                            const expectedBytes = nonCanonical ? compat : entry.expected.bytes
+                            if (JSON.stringify(result.bytes) !== JSON.stringify(expectedBytes)) failures.push([index, entry.id, 'decode'])
+                        } catch (error) {
+                            result = {ok: false, code: error.code, message: String(error.message)}
+                            if (nonCanonical || entry.expected.error !== 'invalid_argument' || result.code !== 'invalid_argument') failures.push([index, entry.id, 'decode-error'])
+                        }
+                    } else {
+                        failures.push([index, entry.id, 'unknown-api'])
+                    }
+                    results.push(result)
+                }
+                return {results, failures}
+            }
+        "#
+    }
+
+    fn codec_activation() -> Value {
+        let fixture: Value = serde_json::from_str(CODEC_FIXTURE).unwrap();
+        json!({"fixture": fixture})
+    }
+
+    fn run_codec_with_mode(
+        source: &str,
+        activation: Value,
+        mode: u8,
+    ) -> (Value, codec::NativeCodecSnapshot) {
+        let stats = Arc::new(codec::NativeCodecStats::default());
+        let mut requests = Vec::new();
+        protocol::write(
+            &mut requests,
+            &HostFrame::Start {
+                protocol: API_VERSION,
+                source: source.into(),
+                activation,
+                preparing: false,
+            },
+        )
+        .unwrap();
+        let mut responses = Vec::new();
+        run_with(
+            io::Cursor::new(requests),
+            &mut responses,
+            Arc::new(AtomicBool::new(false)),
+            mode,
+            Arc::clone(&stats),
+        )
+        .unwrap();
+        let mut responses = responses.as_slice();
+        let frames: Vec<WorkerFrame> =
+            std::iter::from_fn(|| protocol::read(&mut responses).unwrap()).collect();
+        match frames.as_slice() {
+            [
+                WorkerFrame::Ready {
+                    outcome: Ok(value), ..
+                },
+            ] => (value.clone(), stats.snapshot()),
+            other => panic!("unexpected worker frames: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn native_codec_matches_js_and_shared_fixture_in_logic_context() {
+        for input in ["AAB=", "AB=="] {
+            assert_eq!(
+                plugin_platform_codec::base64::decode(input)
+                    .unwrap_err()
+                    .kind(),
+                "base64_non_canonical_padding",
+                "strict library must keep rejecting {input:?}"
+            );
+        }
+        let activation = codec_activation();
+        let (js, js_stats) = run_codec_with_mode(codec_source(), activation.clone(), 0);
+        let (native, native_stats) = run_codec_with_mode(codec_source(), activation, 3);
+        assert_eq!(js_stats.calls, 0);
+        assert_eq!(native_stats.text_calls, 48);
+        assert_eq!(native_stats.base64_calls, 23);
+        assert!(native_stats.peak_bytes > 0);
+        assert_eq!(js["failures"], json!([]), "{js}");
+        assert_eq!(native["failures"], json!([]), "{native}");
+        assert_eq!(native["results"], js["results"]);
+        assert_eq!(native["results"].as_array().unwrap().len(), 75);
+    }
+
+    #[test]
+    fn native_text_codec_matches_js_and_shared_fixture_in_standard_context() {
+        let source = r#"
+            if (typeof __bilimusicPrivateNativeCodec !== 'undefined') throw new Error('entry bridge visible')
+            if (typeof __bilimusicPrivateTextCodecMode !== 'undefined') throw new Error('entry hook visible')
+            if (typeof __bilimusicPrivateSdkCodecMode !== 'undefined') throw new Error('entry sdk hook visible')
+            const fromUtf16 = units => units.map(unit => String.fromCharCode(unit)).join('')
+            const utf16 = text => Array.from({length: text.length}, (_, index) => text.charCodeAt(index))
+            export default async function(page, state) {
+                if (typeof __bilimusicPrivateNativeCodec !== 'undefined') throw new Error('bridge visible')
+                if (typeof __bilimusicPrivateTextCodecMode !== 'undefined') throw new Error('hook visible')
+                if (typeof __bilimusicPrivateSdkCodecMode !== 'undefined') throw new Error('sdk hook visible')
+                const encoder = new TextEncoder()
+                const decoder = new TextDecoder()
+                const destination = Uint8Array.from(state.destination)
+                const into = encoder.encodeInto(fromUtf16(state.units), destination)
+                return async msg => ({
+                    bytes: Array.from(encoder.encode(fromUtf16(state.units))),
+                    into: {read: into.read, written: into.written, destination: Array.from(destination)},
+                    decoded: utf16(decoder.decode(Uint8Array.from(state.bytes))),
+                    decodeTarget: utf16(decoder.decode(Uint8Array.from(state.decodeBytes)))
+                })
+            }
+        "#;
+        let args = json!({
+            "page": "codec-page",
+            "entry": "code/codec.js",
+            "source": source,
+            "message": {
+                "kind": "open",
+                "value": {
+                    "units": [97, 128, 2048, 0xd800, 0xdc00, 0xdc00],
+                    "destination": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                    "bytes": [0xef, 0xbb, 0xbf, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x90, 0x88],
+                    "decodeBytes": [0x61, 0xc3, 0xa9, 0xed, 0xa0, 0x80]
+                }
+            }
+        });
+        let run = |mode| {
+            let worker = ObservedWorker::start("export function activate(){}", 0);
+            worker.invoke_raw(1, "$standard", args.clone(), mode);
+            let value = match next_worker_frame(&worker.output) {
+                WorkerFrame::Return {
+                    outcome: Ok(value), ..
+                } => value,
+                other => panic!("unexpected standard frames: {other:?}"),
+            };
+            let stats = worker.stats.snapshot();
+            worker.finish();
+            (value, stats)
+        };
+        let (js, js_stats) = run(0);
+        let (native, native_stats) = run(1);
+        assert_eq!(js_stats.calls, 0);
+        assert_eq!(native_stats.text_calls, 4);
+        assert!(native_stats.peak_bytes > 0);
+        assert_eq!(native, js);
+        assert_eq!(native["decoded"], json!([0x20ac, 0xd83d, 0xdc08]));
+        assert_eq!(
+            native["decodeTarget"],
+            json!([97, 0xe9, 0xfffd, 0xfffd, 0xfffd])
+        );
+    }
+
+    #[test]
+    fn native_codec_round_trips_views_and_keeps_legacy_sdk_base64_padding() {
+        let source = r#"
+            import {encodeSdkValue, decodeSdkValue} from '@bilimusic/plugin-sdk'
+            export function activate() {
+                const size = 64 * 1024
+                const backing = new Uint8Array(size + 4)
+                for (let index = 0; index < backing.length; index++) backing[index] = (index * 31 + 7) & 255
+                const view = backing.subarray(2, size + 2)
+                const wire = encodeSdkValue(view)
+                const decoded = decodeSdkValue(wire)
+                let mismatch = 0
+                for (let index = 0; index < decoded.length; index++) {
+                    if (decoded[index] !== view[index]) mismatch++
+                }
+                const decodeCompat = text => {
+                    try {
+                        return {ok: true, bytes: Array.from(decodeSdkValue({$bytes: text}))}
+                    } catch (error) {
+                        return {ok: false, code: error.code}
+                    }
+                }
+                return {
+                    length: decoded.length,
+                    mismatch,
+                    twoPad: decodeCompat('AB=='),
+                    onePad: decodeCompat('AAB='),
+                    embedded: decodeCompat('TQ=A'),
+                    interior: decodeCompat('AA==AAAA'),
+                    leading: decodeCompat('=AAA'),
+                    prefix: wire.$bytes.slice(0, 8),
+                    suffix: wire.$bytes.slice(-4)
+                }
+            }
+        "#;
+        let activation = json!({"reason": "command"});
+        let (js, js_stats) = run_codec_with_mode(source, activation.clone(), 0);
+        let (native, native_stats) = run_codec_with_mode(source, activation, 3);
+        assert_eq!(js_stats.calls, 0);
+        assert_eq!(native_stats.base64_calls, 7);
+        assert!(native_stats.peak_bytes >= 64 * 1024);
+        assert_eq!(native, js);
+        assert_eq!(native["length"], 64 * 1024);
+        assert_eq!(native["mismatch"], 0);
+        assert_eq!(native["twoPad"], json!({"ok": true, "bytes": [0]}));
+        assert_eq!(native["onePad"], json!({"ok": true, "bytes": [0, 0]}));
+        assert_eq!(
+            native["embedded"],
+            json!({"ok": false, "code": "invalid_argument"})
+        );
+        assert_eq!(
+            native["interior"],
+            json!({"ok": false, "code": "invalid_argument"})
+        );
+        assert_eq!(
+            native["leading"],
+            json!({"ok": false, "code": "invalid_argument"})
+        );
+    }
+
+    struct ObservedWorker {
+        stats: Arc<codec::NativeCodecStats>,
+        input: mpsc::Sender<Vec<u8>>,
+        output: mpsc::Receiver<WorkerFrame>,
+        thread: thread::JoinHandle<io::Result<()>>,
+    }
+
+    impl ObservedWorker {
+        fn start(source: &str, initial_mode: u8) -> Self {
+            let stats = Arc::new(codec::NativeCodecStats::default());
+            let (input_tx, input_rx) = mpsc::channel();
+            let (output_tx, output_rx) = mpsc::channel();
+            let worker_stats = Arc::clone(&stats);
+            let worker = thread::spawn(move || {
+                run_with(
+                    ChannelInput {
+                        rx: input_rx,
+                        pending: Vec::new(),
+                        offset: 0,
+                    },
+                    ChannelOutput {
+                        tx: output_tx,
+                        buffer: Vec::new(),
+                    },
+                    Arc::new(AtomicBool::new(false)),
+                    initial_mode,
+                    worker_stats,
+                )
+            });
+            send_host_frame(
+                &input_tx,
+                &HostFrame::Start {
+                    protocol: API_VERSION,
+                    source: source.into(),
+                    activation: json!({"reason": "command"}),
+                    preparing: false,
+                },
+            );
+            assert!(matches!(
+                next_worker_frame(&output_rx),
+                WorkerFrame::Ready { protocol, outcome: Ok(_) } if protocol == API_VERSION
+            ));
+            Self {
+                stats,
+                input: input_tx,
+                output: output_rx,
+                thread: worker,
+            }
+        }
+
+        fn invoke(&self, id: u64, command: &str, native_codec: u8) {
+            self.invoke_raw(
+                id,
+                "command",
+                json!({"id": command, "args": null, "context": {}}),
+                native_codec,
+            );
+        }
+
+        fn invoke_raw(&self, id: u64, method: &str, args: Value, native_codec: u8) {
+            send_host_frame(
+                &self.input,
+                &HostFrame::Invoke {
+                    id,
+                    method: method.into(),
+                    args,
+                    native_codec,
+                },
+            );
+        }
+
+        fn finish(self) {
+            drop(self.input);
+            self.thread.join().unwrap().unwrap();
+        }
+    }
+
+    #[test]
+    fn native_codec_switch_is_fixed_per_request_and_capabilities_are_independent() {
+        let source = r#"
+            import {encodeSdkValue, decodeSdkValue} from '@bilimusic/plugin-sdk'
+            export function activate(sdk) {
+                sdk.commands.bind('text', () => Array.from(new TextEncoder().encode('多端 🐈\ud800')))
+                sdk.commands.bind('base64', () => {
+                    const wire = encodeSdkValue(Uint8Array.of(1, 2, 3))
+                    return [wire.$bytes, Array.from(decodeSdkValue(wire))]
+                })
+                sdk.commands.bind('delayed', async () => {
+                    await sdk.host.getInfo()
+                    return Array.from(new TextEncoder().encode('old-request-🐈'))
+                })
+            }
+        "#;
+        let worker = ObservedWorker::start(source, 0);
+        worker.invoke(1, "text", 0);
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return {
+                id: 1,
+                outcome: Ok(_)
+            }
+        ));
+        assert_eq!(worker.stats.snapshot().text_calls, 0);
+        assert_eq!(worker.stats.snapshot().base64_calls, 0);
+
+        worker.invoke(2, "text", 1);
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return {
+                id: 2,
+                outcome: Ok(_)
+            }
+        ));
+        let after_text = worker.stats.snapshot();
+        assert_eq!(after_text.text_calls, 1);
+        assert_eq!(after_text.base64_calls, 0);
+
+        worker.invoke(3, "base64", 2);
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return {
+                id: 3,
+                outcome: Ok(_)
+            }
+        ));
+        let after_base64 = worker.stats.snapshot();
+        assert_eq!(after_base64.text_calls, 1);
+        assert_eq!(after_base64.base64_calls, 2);
+
+        // An in-flight request keeps the implementation captured when it began.
+        worker.invoke(4, "delayed", 1);
+        let call = match next_worker_frame(&worker.output) {
+            WorkerFrame::Call { id, method, .. } if method == "host.getInfo" => id,
+            other => panic!("unexpected frame: {other:?}"),
+        };
+        send_host_frame(
+            &worker.input,
+            &HostFrame::Complete {
+                id: call,
+                outcome: Ok(json!({"hostApiVersion": 2})),
+            },
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return {
+                id: 4,
+                outcome: Ok(_)
+            }
+        ));
+        let after_inflight = worker.stats.snapshot();
+        assert_eq!(after_inflight.text_calls, 2);
+        assert_eq!(after_inflight.base64_calls, 2);
+        assert!(after_inflight.peak_bytes > 0);
+
+        worker.invoke(5, "text", 0);
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return {
+                id: 5,
+                outcome: Ok(_)
+            }
+        ));
+        assert_eq!(worker.stats.snapshot().text_calls, 2);
+        worker.finish();
+    }
+
+    struct BenchWorker {
+        stats: Arc<codec::NativeCodecStats>,
+        mode: u8,
+        input: mpsc::Sender<Vec<u8>>,
+        output: mpsc::Receiver<WorkerFrame>,
+        thread: thread::JoinHandle<io::Result<WorkerMemoryUsage>>,
+    }
+
+    impl BenchWorker {
+        fn start(source: &str, activation: Value, mode: u8) -> Self {
+            let stats = Arc::new(codec::NativeCodecStats::default());
+            let (input_tx, input_rx) = mpsc::channel();
+            let (output_tx, output_rx) = mpsc::channel();
+            let worker_stats = Arc::clone(&stats);
+            let thread = thread::spawn(move || {
+                run_measured(
+                    ChannelInput {
+                        rx: input_rx,
+                        pending: Vec::new(),
+                        offset: 0,
+                    },
+                    ChannelOutput {
+                        tx: output_tx,
+                        buffer: Vec::new(),
+                    },
+                    Arc::new(AtomicBool::new(false)),
+                    mode,
+                    worker_stats,
+                )
+            });
+            send_host_frame(
+                &input_tx,
+                &HostFrame::Start {
+                    protocol: API_VERSION,
+                    source: source.into(),
+                    activation,
+                    preparing: false,
+                },
+            );
+            assert!(matches!(
+                next_worker_frame(&output_rx),
+                WorkerFrame::Ready { protocol, outcome: Ok(_) } if protocol == API_VERSION
+            ));
+            Self {
+                stats,
+                mode,
+                input: input_tx,
+                output: output_rx,
+                thread,
+            }
+        }
+
+        fn call(&self, id: u64, method: &str, args: Value) -> (Value, Option<String>) {
+            send_host_frame(
+                &self.input,
+                &HostFrame::Invoke {
+                    id,
+                    method: method.into(),
+                    args,
+                    native_codec: self.mode,
+                },
+            );
+            loop {
+                match next_worker_frame(&self.output) {
+                    WorkerFrame::Call { id: call_id, .. } => {
+                        send_host_frame(
+                            &self.input,
+                            &HostFrame::Complete {
+                                id: call_id,
+                                outcome: Ok(Value::Null),
+                            },
+                        );
+                    }
+                    WorkerFrame::Return {
+                        id: return_id,
+                        outcome,
+                    } if return_id == id => {
+                        return match outcome {
+                            Ok(value) => (value, None),
+                            Err(failure) => (
+                                Value::Null,
+                                Some(format!("{}: {}", failure.code, failure.message)),
+                            ),
+                        };
+                    }
+                    other => return (Value::Null, Some(format!("unexpected frame: {other:?}"))),
+                }
+            }
+        }
+
+        fn finish(self) -> io::Result<WorkerMemoryUsage> {
+            drop(self.input);
+            self.thread.join().unwrap()
+        }
+    }
+
+    const LOGIC_BENCH_SOURCE: &str = r#"
+        import {encodeSdkValue, decodeSdkValue} from '@bilimusic/plugin-sdk'
+        const SIZE = 1024 * 1024
+        const pattern = new Uint8Array(1024)
+        for (let index = 0; index < pattern.length; index++) pattern[index] = (index * 31 + 7) & 255
+        const backing = new Uint8Array(SIZE + 4)
+        for (let offset = 0; offset < backing.length; offset += 1024) {
+            const length = Math.min(1024, backing.length - offset)
+            backing.set(pattern.subarray(0, length), offset)
+        }
+        const view = backing.subarray(2, SIZE + 2)
+        let kept = null
+        export function activate(sdk) {
+            sdk.commands.bind('timed', () => {
+                const wire = encodeSdkValue(view).$bytes
+                const decoded = decodeSdkValue({$bytes: wire})
+                kept = {wire, decoded}
+                return {
+                    encodedLength: wire.length,
+                    decodedLength: decoded.length,
+                    first: decoded[0],
+                    last: decoded[decoded.length - 1],
+                    wirePrefix: wire.slice(0, 8),
+                    wireSuffix: wire.slice(-4)
+                }
+            })
+            sdk.commands.bind('verify', () => {
+                if (!kept || kept.decoded.length !== view.length) return {failed: true}
+                let mismatched = 0
+                for (let index = 0; index < view.length; index++) {
+                    if (kept.decoded[index] !== view[index]) mismatched++
+                }
+                return {failed: mismatched !== 0, mismatched}
+            })
+        }
+    "#;
+
+    const STANDARD_BENCH_SIZE: usize = 256 * 1024;
+
+    const STANDARD_BENCH_SOURCE: &str = r#"
+        const SIZE = 256 * 1024
+        const text = 'a'.repeat(SIZE)
+        const bytes = new Uint8Array(SIZE)
+        bytes.fill(0x61)
+        let kept = null
+        export default async function(page, initial) {
+            return async msg => {
+                if (msg.kind === 'open') return {ready: true}
+                if (msg.kind === 'state' && msg.action === 'timed') {
+                    const encoded = new TextEncoder().encode(text)
+                    const decoded = new TextDecoder().decode(bytes)
+                    kept = {encoded, decoded}
+                    return {
+                        encodedLength: encoded.length,
+                        decodedLength: decoded.length,
+                        equal: decoded === text,
+                        first: encoded[0],
+                        last: encoded[encoded.length - 1]
+                    }
+                }
+                if (msg.kind === 'state' && msg.action === 'verify') {
+                    if (!kept || kept.encoded.length !== SIZE || kept.decoded !== text) {
+                        return {failed: true}
+                    }
+                    let sample = true
+                    for (let index = 0; index < kept.encoded.length; index += 65537) {
+                        if (kept.encoded[index] !== 0x61) sample = false
+                    }
+                    return {failed: !sample}
+                }
+                return null
+            }
+        }
+    "#;
+
+    fn logic_run(
+        mode: u8,
+    ) -> (
+        Option<f64>,
+        Option<String>,
+        WorkerMemoryUsage,
+        codec::NativeCodecSnapshot,
+        Value,
+    ) {
+        let worker = BenchWorker::start(LOGIC_BENCH_SOURCE, json!({"reason": "command"}), mode);
+        let started = std::time::Instant::now();
+        let (value, error) = worker.call(
+            1,
+            "command",
+            json!({"id": "timed", "args": null, "context": {}}),
+        );
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let (verified, verify_error) = worker.call(
+            2,
+            "command",
+            json!({"id": "verify", "args": null, "context": {}}),
+        );
+        let stats = worker.stats.snapshot();
+        let memory = worker.finish().unwrap();
+        let error = error.or(verify_error).or_else(|| {
+            (verified["failed"] == json!(true)).then(|| format!("verify failed: {verified}"))
+        });
+        (Some(elapsed), error, memory, stats, value)
+    }
+
+    fn standard_run(
+        mode: u8,
+    ) -> (
+        Option<f64>,
+        Option<String>,
+        WorkerMemoryUsage,
+        codec::NativeCodecSnapshot,
+        Value,
+    ) {
+        let worker = BenchWorker::start(
+            "export function activate(){}",
+            json!({"reason": "standard"}),
+            mode,
+        );
+        let open_args = json!({
+            "page": "bench",
+            "entry": "code/bench.js",
+            "source": STANDARD_BENCH_SOURCE,
+            "message": {"kind": "open", "value": null}
+        });
+        let (_, open_error) = worker.call(1, "$standard", open_args);
+        let started = std::time::Instant::now();
+        let (value, error) = worker.call(
+            2,
+            "$standard",
+            json!({"page": "bench", "message": {"kind": "state", "action": "timed"}}),
+        );
+        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+        let (verified, verify_error) = worker.call(
+            3,
+            "$standard",
+            json!({"page": "bench", "message": {"kind": "state", "action": "verify"}}),
+        );
+        let stats = worker.stats.snapshot();
+        let memory = worker.finish().unwrap();
+        let error = open_error.or(error).or(verify_error).or_else(|| {
+            (verified["failed"] == json!(true)).then(|| format!("verify failed: {verified}"))
+        });
+        (Some(elapsed), error, memory, stats, value)
+    }
+
+    fn bench_baseline(context: &str) -> WorkerMemoryUsage {
+        match context {
+            "logic" => {
+                let worker =
+                    BenchWorker::start(LOGIC_BENCH_SOURCE, json!({"reason": "command"}), 0);
+                worker.finish().unwrap()
+            }
+            "standard" => {
+                let worker = BenchWorker::start(
+                    "export function activate(){}",
+                    json!({"reason": "standard"}),
+                    0,
+                );
+                let (_, error) = worker.call(
+                    1,
+                    "$standard",
+                    json!({
+                        "page": "bench",
+                        "entry": "code/bench.js",
+                        "source": STANDARD_BENCH_SOURCE,
+                        "message": {"kind": "open", "value": null}
+                    }),
+                );
+                assert!(error.is_none(), "{error:?}");
+                worker.finish().unwrap()
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn percentile(values: &[f64], percent: usize) -> f64 {
+        let mut sorted = values.to_vec();
+        sorted.sort_by(|left, right| left.total_cmp(right));
+        let rank = ((percent * sorted.len()).div_ceil(100)).max(1);
+        sorted[rank.min(sorted.len()) - 1]
+    }
+
+    #[test]
+    #[ignore = "manual QuickJS codec benchmark; set BILIMUSIC_CODEC_BENCH_OUT to write JSON"]
+    fn measure_native_codec_against_js_in_quickjs_contexts() {
+        let phases = [
+            ("A0", 0u8),
+            ("B", 3),
+            ("A1", 0),
+            ("B0", 3),
+            ("A", 0),
+            ("B1", 3),
+        ];
+        let mut report = serde_json::Map::new();
+        report.insert("schema".into(), json!("m7-r24-codec-bench/1"));
+        report.insert(
+            "environment".into(),
+            json!({
+                "os": std::env::consts::OS,
+                "arch": std::env::consts::ARCH,
+                "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
+                "package_version": env!("CARGO_PKG_VERSION"),
+                "logic_input_bytes": 1024 * 1024,
+                "standard_input_bytes": STANDARD_BENCH_SIZE,
+                "quickjs_heap_limit_bytes": HEAP_LIMIT,
+                "native_buffer_limit_bytes": 48 * 1024 * 1024,
+                "rss_note": "use external /usr/bin/time -l around this ignored test for process peak RSS",
+            }),
+        );
+        let expected_encoded = plugin_platform_codec::base64::encoded_len(1024 * 1024).unwrap();
+        let mut contexts = serde_json::Map::new();
+        for context in ["logic", "standard"] {
+            let baseline = bench_baseline(context);
+            let mut runs = Vec::new();
+            for (phase, mode) in phases {
+                for iteration in 1..=30 {
+                    let (elapsed, mut error, memory, stats, value) = if context == "logic" {
+                        logic_run(mode)
+                    } else {
+                        standard_run(mode)
+                    };
+                    let failed = if context == "logic" {
+                        value["encodedLength"].as_u64() != Some(expected_encoded as u64)
+                            || value["decodedLength"].as_u64() != Some((1024 * 1024) as u64)
+                            || value["first"].as_u64() != Some(69)
+                            || value["last"].as_u64()
+                                != Some(((1024 * 1024 + 1) * 31 + 7) as u64 & 255)
+                    } else {
+                        value["encodedLength"].as_u64() != Some(STANDARD_BENCH_SIZE as u64)
+                            || value["decodedLength"].as_u64() != Some(STANDARD_BENCH_SIZE as u64)
+                            || value["equal"] != json!(true)
+                            || value["first"].as_u64() != Some(97)
+                            || value["last"].as_u64() != Some(97)
+                    };
+                    if failed && error.is_none() {
+                        error = Some(format!("unexpected result: {value}"));
+                    }
+                    runs.push(json!({
+                        "context": context,
+                        "phase": phase,
+                        "mode": if mode == 0 { "js" } else { "native" },
+                        "iteration": iteration,
+                        "elapsed_ms": elapsed,
+                        "failed": error.is_some(),
+                        "error": error,
+                        "js_heap_used_bytes": memory.memory_used_size,
+                        "js_heap_malloc_bytes": memory.malloc_size,
+                        "js_heap_string_bytes": memory.str_size,
+                        "js_heap_object_bytes": memory.obj_size,
+                        "js_malloc_count": memory.malloc_count,
+                        "js_heap_delta_bytes": memory.memory_used_size - baseline.memory_used_size,
+                        "native_buffer_peak_bytes": stats.peak_bytes,
+                        "native_buffer_active_bytes": stats.active_bytes,
+                        "native_buffer_total_bytes": stats.total_bytes,
+                        "native_buffer_allocations": stats.calls,
+                        "native_text_calls": stats.text_calls,
+                        "native_base64_calls": stats.base64_calls,
+                    }));
+                }
+            }
+            let mut summaries = serde_json::Map::new();
+            for (mode, label) in [("js", "js"), ("native", "native")] {
+                let timings: Vec<f64> = runs
+                    .iter()
+                    .filter(|run| run["mode"] == mode && run["elapsed_ms"].is_f64())
+                    .filter_map(|run| run["elapsed_ms"].as_f64())
+                    .collect();
+                let failures = runs
+                    .iter()
+                    .filter(|run| run["mode"] == mode && run["failed"] == true)
+                    .count();
+                summaries.insert(
+                    label.into(),
+                    json!({
+                        "count": timings.len(),
+                        "failures": failures,
+                        "p50_ms": percentile(&timings, 50),
+                        "p95_ms": percentile(&timings, 95),
+                        "min_ms": timings.iter().copied().fold(f64::INFINITY, f64::min),
+                        "max_ms": timings.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+                    }),
+                );
+            }
+            contexts.insert(
+                context.into(),
+                json!({
+                    "input_bytes": if context == "logic" { 1024 * 1024 } else { STANDARD_BENCH_SIZE },
+                    "baseline_js_heap_used_bytes": baseline.memory_used_size,
+                    "baseline_js_heap_malloc_bytes": baseline.malloc_size,
+                    "runs": runs,
+                    "summary": summaries,
+                }),
+            );
+        }
+        report.insert("contexts".into(), Value::Object(contexts));
+        let text = serde_json::to_string_pretty(&Value::Object(report)).unwrap();
+        if let Some(path) = std::env::var_os("BILIMUSIC_CODEC_BENCH_OUT") {
+            std::fs::write(path, &text).unwrap();
+        } else {
+            println!("{text}");
         }
     }
 
@@ -1389,6 +2350,7 @@ mod tests {
                 id: 1,
                 method: "command".into(),
                 args: json!({"id":"spin","args":null,"context":{}}),
+                native_codec: 0,
             },
         )
         .unwrap();
@@ -1406,6 +2368,7 @@ mod tests {
                 id: 2,
                 method: "command".into(),
                 args: json!({"id":"after","args":null,"context":{}}),
+                native_codec: 0,
             },
         )
         .unwrap();
