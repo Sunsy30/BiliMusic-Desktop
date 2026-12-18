@@ -98,6 +98,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             // request-object command below.
             crate::interface::downloads::download_track_v2,
             crate::interface::downloads::downloads_list,
+            crate::interface::drawing_budget::drawing_budget_lease,
             crate::interface::downloads::mobile_download_directory,
             crate::interface::media::bili_creator_catalog,
             crate::interface::media::bili_creator_catalog_v2,

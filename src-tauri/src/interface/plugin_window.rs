@@ -198,12 +198,44 @@ impl WindowsState {
         self.records.insert(record.handle.clone(), record);
     }
 
-    fn remove_handle(&mut self, handle: &str) -> Option<WindowRecord> {
+    fn remove_handle_with(
+        &mut self,
+        handle: &str,
+        mut release: impl FnMut(&str),
+    ) -> Option<WindowRecord> {
         let record = self.records.remove(handle)?;
         if self.labels.get(&record.label) == Some(&record.handle) {
             self.labels.remove(&record.label);
         }
+        // Keep budget release ordered under the records lock: a late lease
+        // validation cannot observe the record after its budget was reclaimed.
+        release(&record.label);
         Some(record)
+    }
+
+    fn remove_handle(&mut self, handle: &str) -> Option<WindowRecord> {
+        self.remove_handle_with(handle, super::drawing_budget::release_window)
+    }
+
+    fn remove_matching_with(
+        &mut self,
+        mut matches: impl FnMut(&WindowRecord) -> bool,
+        mut release: impl FnMut(&str),
+    ) -> Vec<WindowRecord> {
+        let handles: Vec<String> = self
+            .records
+            .values()
+            .filter(|record| matches(record))
+            .map(|record| record.handle.clone())
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|handle| self.remove_handle_with(&handle, &mut release))
+            .collect()
+    }
+
+    fn remove_matching(&mut self, matches: impl FnMut(&WindowRecord) -> bool) -> Vec<WindowRecord> {
+        self.remove_matching_with(matches, super::drawing_budget::release_window)
     }
 
     fn remove_label(&mut self, label: &str) -> Option<WindowRecord> {
@@ -222,6 +254,45 @@ struct StoredStage {
 struct HostPresentation {
     stage: Option<StoredStage>,
     clock: Option<Value>,
+    clock_sequence: u64,
+    stage_generation: u64,
+}
+
+impl HostPresentation {
+    fn next_stage_generation(&mut self) -> u64 {
+        self.stage_generation = self.stage_generation.wrapping_add(1);
+        self.stage_generation
+    }
+
+    fn commit_stage(&mut self, generation: u64, stage: Option<StoredStage>) -> bool {
+        if self.stage_generation != generation {
+            return false;
+        }
+        self.stage = stage;
+        true
+    }
+
+    fn clear_stage(&mut self) {
+        self.stage = None;
+        self.next_stage_generation();
+    }
+
+    fn clear(&mut self) {
+        self.stage = None;
+        self.clock = None;
+        self.clock_sequence = 0;
+        self.next_stage_generation();
+    }
+
+    fn accept_clock(&mut self, clock: Value) -> bool {
+        let sequence = clock.get("sequence").and_then(Value::as_u64).unwrap_or(0);
+        if sequence <= self.clock_sequence {
+            return false;
+        }
+        self.clock_sequence = sequence;
+        self.clock = Some(clock);
+        true
+    }
 }
 
 pub struct PluginWindows {
@@ -277,8 +348,7 @@ impl PluginWindows {
 
     fn clear_host(&self) {
         if let Ok(mut host) = self.host.lock() {
-            host.stage = None;
-            host.clock = None;
+            host.clear();
         }
     }
 
@@ -292,18 +362,7 @@ impl PluginWindows {
         let removed: Vec<WindowRecord> = self
             .state
             .lock()
-            .map(|mut state| {
-                let handles: Vec<String> = state
-                    .records
-                    .values()
-                    .filter(|record| record.instance == instance)
-                    .map(|record| record.handle.clone())
-                    .collect();
-                handles
-                    .into_iter()
-                    .filter_map(|handle| state.remove_handle(&handle))
-                    .collect()
-            })
+            .map(|mut state| state.remove_matching(|record| record.instance == instance))
             .unwrap_or_default();
         if removed.is_empty() {
             return;
@@ -327,6 +386,9 @@ impl PluginWindows {
                     if matches {
                         host.stage = None;
                     }
+                    // Invalidate an in-flight stage resolution too, so a stage
+                    // prepared before revocation cannot land afterwards.
+                    host.next_stage_generation();
                     matches
                 })
                 .unwrap_or(false);
@@ -340,18 +402,7 @@ impl PluginWindows {
         let removed: Vec<WindowRecord> = self
             .state
             .lock()
-            .map(|mut state| {
-                let handles: Vec<String> = state
-                    .records
-                    .values()
-                    .filter(|record| record.plugin_id == plugin_id)
-                    .map(|record| record.handle.clone())
-                    .collect();
-                handles
-                    .into_iter()
-                    .filter_map(|handle| state.remove_handle(&handle))
-                    .collect()
-            })
+            .map(|mut state| state.remove_matching(|record| record.plugin_id == plugin_id))
             .unwrap_or_default();
         for record in removed {
             close_label(app, &record.label);
@@ -360,6 +411,22 @@ impl PluginWindows {
         self.wake.notify_one();
         self.clear_host_if_empty();
         notify_activity(app, self.has_records());
+    }
+
+    fn with_registered_window<R>(&self, label: &str, action: impl FnOnce() -> R) -> Option<R> {
+        let inner = self.state.lock().ok()?;
+        let handle = inner.labels.get(label)?;
+        if !inner
+            .records
+            .get(handle)
+            .is_some_and(|record| record.label == label)
+        {
+            return None;
+        }
+        // The records lock stays held while the short synchronous callback
+        // acquires the drawing budget lock, fixing lock order as
+        // records -> budget without calling Tauri inside either lock.
+        Some(action())
     }
 }
 
@@ -405,6 +472,15 @@ fn close_label(app: &AppHandle, label: &str) {
     if let Some(window) = app.get_webview_window(label) {
         let _ = window.close();
     }
+}
+
+pub(crate) fn with_registered_window<R>(
+    app: &AppHandle,
+    label: &str,
+    action: impl FnOnce() -> R,
+) -> Option<R> {
+    app.try_state::<PluginWindows>()?
+        .with_registered_window(label, action)
 }
 
 pub(crate) fn release_instance(app: &AppHandle, instance: &str) {
@@ -1906,7 +1982,7 @@ async fn create_window(
     let width = requested.map_or(SETTLE_WIDTH, |geometry| geometry.width);
     let height = requested.map_or(SETTLE_HEIGHT, |geometry| geometry.height);
     let position = requested.map(|geometry| (geometry.x, geometry.y));
-    let (window, applied_geometry) = create_plugin_lyrics_window(
+    let (window, applied_geometry) = match create_plugin_lyrics_window(
         app,
         &label,
         width,
@@ -1915,8 +1991,13 @@ async fn create_window(
         input.always_on_top,
         input.click_through,
         input.transparent,
-    )
-    .map_err(|_| internal())?;
+    ) {
+        Ok(window) => window,
+        Err(_) => {
+            super::drawing_budget::release_window(&label);
+            return Err(internal());
+        }
+    };
     let light = false;
     let frame = json!({
         "id": "",
@@ -1963,6 +2044,7 @@ async fn create_window(
             || inner.records.len() >= MAX_WINDOWS
         {
             drop(inner);
+            super::drawing_budget::release_window(&label);
             close_label(app, &label);
             return Err(crate::plugin_runtime::PluginFailure::new(
                 "conflict",
@@ -2270,28 +2352,59 @@ pub async fn plugin_window_host_stage(
 ) -> Result<(), crate::plugin_runtime::PluginFailure> {
     main_window(&window)?;
     let app = window.app_handle();
-    let stored = if stage.is_null() {
-        None
-    } else {
-        let input = parse_stage_request(&stage)?;
-        match resolve_stage_request(&registry, input).await {
-            Ok(stored) => Some(stored),
-            Err(error) => {
-                if let Ok(mut host) = state.host.lock() {
-                    host.stage = None;
-                }
-                emit_stage(app, &state, Value::Null);
-                return Err(error);
-            }
+    if stage.is_null() {
+        {
+            let _records = state.state.lock().map_err(|_| internal())?;
+            state.host.lock().map_err(|_| internal())?.clear_stage();
         }
+        emit_stage(app, &state, Value::Null);
+        return Ok(());
+    }
+    let input = parse_stage_request(&stage)?;
+    let generation = {
+        let records = state.state.lock().map_err(|_| internal())?;
+        if records.records.is_empty() {
+            return Ok(());
+        }
+        state
+            .host
+            .lock()
+            .map_err(|_| internal())?
+            .next_stage_generation()
     };
-    let payload = stored
-        .as_ref()
-        .map(|item| item.payload.clone())
-        .unwrap_or(Value::Null);
-    state.host.lock().map_err(|_| internal())?.stage = stored;
-    emit_stage(app, &state, payload);
-    Ok(())
+    match resolve_stage_request(&registry, input).await {
+        Ok(stored) => {
+            let payload = stored.payload.clone();
+            let committed = {
+                let records = state.state.lock().map_err(|_| internal())?;
+                !records.records.is_empty()
+                    && state
+                        .host
+                        .lock()
+                        .map_err(|_| internal())?
+                        .commit_stage(generation, Some(stored))
+            };
+            if committed {
+                emit_stage(app, &state, payload);
+            }
+            Ok(())
+        }
+        Err(error) => {
+            let committed = {
+                let records = state.state.lock().map_err(|_| internal())?;
+                !records.records.is_empty()
+                    && state
+                        .host
+                        .lock()
+                        .map_err(|_| internal())?
+                        .commit_stage(generation, None)
+            };
+            if committed {
+                emit_stage(app, &state, Value::Null);
+            }
+            Err(error)
+        }
+    }
 }
 
 #[tauri::command]
@@ -2303,8 +2416,18 @@ pub fn plugin_window_host_clock(
 ) -> Result<(), crate::plugin_runtime::PluginFailure> {
     main_window(&window)?;
     let parsed = parse_clock_input(&clock)?;
-    state.host.lock().map_err(|_| internal())?.clock = Some(parsed.clone());
-    emit_clock(window.app_handle(), &state, parsed);
+    let accepted = {
+        let records = state.state.lock().map_err(|_| internal())?;
+        !records.records.is_empty()
+            && state
+                .host
+                .lock()
+                .map_err(|_| internal())?
+                .accept_clock(parsed.clone())
+    };
+    if accepted {
+        emit_clock(window.app_handle(), &state, parsed);
+    }
     Ok(())
 }
 
@@ -2380,7 +2503,7 @@ pub async fn plugin_window_snapshot(
                 Some(stored.payload)
             } else {
                 if let Ok(mut host) = state.host.lock() {
-                    host.stage = None;
+                    host.clear_stage();
                 }
                 emit_stage(&app, &state, Value::Null);
                 None
@@ -2797,6 +2920,249 @@ mod tests {
         ] {
             assert!(parse_clock_input(&invalid).is_err());
         }
+    }
+
+    #[test]
+    fn host_presentation_keeps_latest_stage_and_clock_under_reordering() {
+        let mut host = HostPresentation::default();
+        let first = host.next_stage_generation();
+        let second = host.next_stage_generation();
+        assert!(!host.commit_stage(
+            first,
+            Some(StoredStage {
+                payload: json!({"revision": 1}),
+                plugins: vec![],
+            })
+        ));
+        assert!(host.commit_stage(
+            second,
+            Some(StoredStage {
+                payload: json!({"revision": 2}),
+                plugins: vec![],
+            })
+        ));
+        assert_eq!(host.stage.as_ref().unwrap().payload["revision"], json!(2));
+        let pending = host.next_stage_generation();
+        host.clear_stage();
+        assert!(host.stage.is_none());
+        assert!(!host.commit_stage(
+            pending,
+            Some(StoredStage {
+                payload: json!({"revision": 1}),
+                plugins: vec![],
+            })
+        ));
+        assert!(host.stage.is_none());
+
+        let clock = |sequence: u64| {
+            json!({
+                "id": "track-1",
+                "session": "session-1",
+                "sequence": sequence,
+                "position": 1.0,
+                "playing": true,
+                "rate": 1.0,
+                "capturedAt": 1_700_000_000_000u64,
+                "durationSeconds": 100.0,
+            })
+        };
+        assert!(host.accept_clock(clock(5)));
+        assert!(!host.accept_clock(clock(4)));
+        assert!(!host.accept_clock(clock(5)));
+        assert!(host.accept_clock(clock(6)));
+        assert!(!host.accept_clock(clock(5)));
+        assert_eq!(host.clock.as_ref().unwrap()["sequence"], json!(6));
+        host.clear();
+        assert!(host.clock.is_none());
+        assert!(host.accept_clock(clock(1)));
+        assert_eq!(host.clock.as_ref().unwrap()["sequence"], json!(1));
+    }
+
+    #[test]
+    fn registered_window_budget_lifecycle_reclaims_and_rejects_late_first_lease() {
+        use super::super::drawing_budget::{DRAWING_BUDGET_DESKTOP, DrawingBudget};
+        const MIB: u64 = 1024 * 1024;
+
+        fn record(handle: &str, label: &str, instance: &str, plugin_id: &str) -> WindowRecord {
+            WindowRecord {
+                handle: handle.into(),
+                label: label.into(),
+                instance: instance.into(),
+                plugin_id: plugin_id.into(),
+                version: "1.0.0".into(),
+                digest: "digest".into(),
+                account: "account-a".into(),
+                grants: vec![Grant {
+                    name: PERMISSION.into(),
+                    scope: None,
+                }],
+                expires_at_ms: u64::MAX,
+                frame: Value::Null,
+                light: false,
+                always_on_top: true,
+                click_through: false,
+                transparent: true,
+                geometry: PluginWindowGeometry {
+                    x: 0,
+                    y: 0,
+                    width: 720,
+                    height: 176,
+                },
+                last_update_ms: None,
+            }
+        }
+
+        fn lease(
+            state: &PluginWindows,
+            budget: &mut DrawingBudget,
+            label: &str,
+            session: &str,
+            bytes: u64,
+        ) -> Option<crate::interface::drawing_budget::DrawingBudgetReply> {
+            state.with_registered_window(label, || budget.lease(label, session, 1, bytes))
+        }
+
+        let mut budget = DrawingBudget::new(DRAWING_BUDGET_DESKTOP);
+        let state = PluginWindows::default();
+        {
+            let mut inner = state.state.lock().unwrap();
+            inner.insert(record(
+                "h-instance",
+                "plugin-lyrics-instance",
+                "instance-a",
+                "author.a",
+            ));
+            inner.insert(record(
+                "h-plugin",
+                "plugin-lyrics-plugin",
+                "instance-b",
+                "author.b",
+            ));
+            inner.insert(record(
+                "h-close",
+                "plugin-lyrics-close",
+                "instance-c",
+                "author.c",
+            ));
+        }
+        assert!(
+            lease(
+                &state,
+                &mut budget,
+                "plugin-lyrics-instance",
+                "session-instance",
+                24 * MIB,
+            )
+            .is_some_and(|reply| reply.applied)
+        );
+        assert!(
+            lease(
+                &state,
+                &mut budget,
+                "plugin-lyrics-plugin",
+                "session-plugin",
+                20 * MIB,
+            )
+            .is_some_and(|reply| reply.applied)
+        );
+        assert!(
+            lease(
+                &state,
+                &mut budget,
+                "plugin-lyrics-close",
+                "session-close",
+                20 * MIB,
+            )
+            .is_some_and(|reply| reply.applied)
+        );
+        assert_eq!(budget.total_bytes(), 64 * MIB);
+
+        // release_instance
+        let removed = state.state.lock().unwrap().remove_matching_with(
+            |record| record.instance == "instance-a",
+            |label| {
+                budget.release_window(label);
+            },
+        );
+        assert_eq!(removed.len(), 1);
+        assert_eq!(budget.total_bytes(), 40 * MIB);
+        assert!(
+            lease(
+                &state,
+                &mut budget,
+                "plugin-lyrics-instance",
+                "session-instance",
+                24 * MIB,
+            )
+            .is_none()
+        );
+        assert!(
+            budget
+                .lease("plugin-lyrics-instance", "session-instance", 2, MIB)
+                .revoked
+        );
+
+        // release_plugin
+        let removed = state.state.lock().unwrap().remove_matching_with(
+            |record| record.plugin_id == "author.b",
+            |label| {
+                budget.release_window(label);
+            },
+        );
+        assert_eq!(removed.len(), 1);
+        assert_eq!(budget.total_bytes(), 20 * MIB);
+        assert!(
+            lease(
+                &state,
+                &mut budget,
+                "plugin-lyrics-plugin",
+                "session-plugin",
+                20 * MIB,
+            )
+            .is_none()
+        );
+        assert!(
+            budget
+                .lease("plugin-lyrics-plugin", "session-plugin", 2, MIB)
+                .revoked
+        );
+
+        // close / expiry / Destroyed handle removal
+        let removed = state
+            .state
+            .lock()
+            .unwrap()
+            .remove_handle_with("h-close", |label| {
+                budget.release_window(label);
+            });
+        assert_eq!(
+            removed.map(|record| record.label),
+            Some(String::from("plugin-lyrics-close"))
+        );
+        assert_eq!(budget.total_bytes(), 0);
+        assert!(
+            lease(
+                &state,
+                &mut budget,
+                "plugin-lyrics-close",
+                "session-close",
+                20 * MIB,
+            )
+            .is_none()
+        );
+        assert!(
+            lease(
+                &state,
+                &mut budget,
+                "plugin-lyrics-unregistered",
+                "late-session",
+                MIB,
+            )
+            .is_none()
+        );
+        assert_eq!(budget.total_bytes(), 0);
+        assert!(state.state.lock().unwrap().records.is_empty());
+        assert!(state.state.lock().unwrap().labels.is_empty());
     }
 
     #[test]

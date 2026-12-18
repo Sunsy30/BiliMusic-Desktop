@@ -10,9 +10,28 @@ const require = createRequire(import.meta.url)
 const {cleanup, fireEvent, render, waitFor, within} = await import('@testing-library/react')
 const React = require('react')
 
-globalThis.__r33Player = {
-  state: {
-    current: {id: 'track:1', title: '清梦测试曲', artist: '测试歌手', coverUrl: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>', liked: false},
+const previewTrack = {
+  id: 'track:1',
+  title: '清梦测试曲',
+  artist: '测试歌手',
+  coverUrl: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>',
+  liked: false,
+  durationSeconds: 120
+}
+const nextPreviewTrack = {
+  id: 'track:2',
+  title: '下一首测试曲',
+  artist: '测试歌手',
+  coverUrl: 'data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>',
+  liked: false,
+  durationSeconds: 180
+}
+function resetPlayer() {
+  globalThis.__r33Player.calls = []
+  globalThis.__r33Player.favoriteEvents = 0
+  globalThis.__r33Player.state = {
+    current: {...previewTrack},
+    queue: [{...previewTrack}, {...nextPreviewTrack}],
     status: 'playing',
     progressSeconds: 12,
     durationSeconds: 120,
@@ -21,10 +40,50 @@ globalThis.__r33Player = {
     queueOpen: false,
     shuffled: false,
     repeatMode: 'off',
-    rate: 1
-  },
-  hooks: []
+    rate: 1,
+    resumeThresholdSeconds: 30,
+    toggle: async () => {
+      globalThis.__r33Player.calls.push(['toggle'])
+      globalThis.__r33Player.state.status = globalThis.__r33Player.state.status === 'playing' ? 'paused' : 'playing'
+    },
+    previous: async () => {
+      globalThis.__r33Player.calls.push(['previous'])
+    },
+    next: async () => {
+      globalThis.__r33Player.calls.push(['next'])
+    },
+    seek: seconds => {
+      globalThis.__r33Player.calls.push(['seek', seconds])
+      globalThis.__r33Player.state.progressSeconds = seconds
+    },
+    setVolume: value => {
+      globalThis.__r33Player.calls.push(['setVolume', value])
+      globalThis.__r33Player.state.volume = value
+    },
+    toggleQueue: () => {
+      globalThis.__r33Player.calls.push(['toggleQueue'])
+      globalThis.__r33Player.state.queueOpen = !globalThis.__r33Player.state.queueOpen
+    },
+    cyclePlaybackMode: () => {
+      globalThis.__r33Player.calls.push(['cyclePlaybackMode'])
+      const state = globalThis.__r33Player.state
+      if (state.shuffled) Object.assign(state, {shuffled: false, repeatMode: 'off'})
+      else if (state.repeatMode === 'off') state.repeatMode = 'all'
+      else if (state.repeatMode === 'all') state.repeatMode = 'one'
+      else Object.assign(state, {shuffled: true, repeatMode: 'all'})
+    }
+  }
 }
+globalThis.__r33Player = {
+  state: {},
+  hooks: [],
+  calls: [],
+  favoriteEvents: 0
+}
+resetPlayer()
+window.addEventListener('bilimusic-favorite-toggle', () => {
+  globalThis.__r33Player.favoriteEvents++
+})
 const playerCode = `
   export const usePlayerStore = selector => {
     globalThis.__r33Player.hooks.push(selector)
@@ -52,6 +111,7 @@ const bundle = await build({
     contents: `
       export {CompositionEditor, CompositionEditorDialog} from './src/features/settings/PlayerCompositionSettings'
       export * as visual from './src/features/visual/index'
+      export {VisualLayoutView} from './src/features/visual/VisualLayoutView'
     `,
     resolveDir: process.cwd()
   },
@@ -270,4 +330,144 @@ test('composition editor selects, previews and overrides the readonly floating l
   assert.equal(api.visual.getVisualSelection().byTarget['layout:floating-lyrics'].reference, 'clear.dream/layouts/floating')
   assert.equal(api.visual.getVisualSelection().byTarget['region:lyrics.accessory'].reference, 'clear.dream/widgets/lyrics-badge')
   await new Promise(resolve => setTimeout(resolve, 20))
+})
+
+function realPlayerSnapshot() {
+  return JSON.parse(JSON.stringify(globalThis.__r33Player.state, (key, value) => (typeof value === 'function' ? undefined : value)))
+}
+
+function mousePointer(name, clientX, clientY) {
+  const event = new window.MouseEvent(name, {bubbles: true, cancelable: true, button: 0, clientX, clientY})
+  Object.defineProperties(event, {
+    isPrimary: {value: true},
+    pointerId: {value: 1},
+    pointerType: {value: 'mouse'}
+  })
+  return event
+}
+
+test('composition editor previews playback, seek, volume and favorite without touching the real player', async t => {
+  resetPlayer()
+  const host = await setupHost()
+  t.after(() => {
+    host.stop()
+    host.stopComposition()
+  })
+  const hooksBefore = globalThis.__r33Player.hooks.length
+  const view = render(React.createElement(api.CompositionEditor))
+  await waitFor(() => assert.ok(view.container.querySelector('.composition-preview-surface [data-region="player.title"]')))
+  const preview = () => view.container.querySelector('.composition-preview-surface')
+  const title = () => preview().querySelector('.visual-host-title strong')?.textContent
+  assert.equal(title(), '清梦测试曲')
+  assert.equal(globalThis.__r33Player.hooks.length, hooksBefore, 'preview does not subscribe to the real player store')
+  const before = realPlayerSnapshot()
+  const realCallsBefore = globalThis.__r33Player.calls.length
+
+  fireEvent.click(preview().querySelector('[data-focus="visual:play"]'))
+  await waitFor(() => assert.equal(preview().querySelector('[data-focus="visual:play"]')?.getAttribute('aria-label'), '播放'))
+  fireEvent.click(preview().querySelector('[data-focus="visual:next"]'))
+  await waitFor(() => assert.equal(title(), '下一首测试曲'))
+  fireEvent.click(preview().querySelector('[data-focus="visual:previous"]'))
+  await waitFor(() => assert.equal(title(), '清梦测试曲'))
+
+  const progress = preview().querySelector('input[aria-label="播放进度"]')
+  progress.getBoundingClientRect = () => ({left: 0, top: 0, width: 100, height: 20, right: 100, bottom: 20})
+  progress.setPointerCapture = () => undefined
+  fireEvent(progress, mousePointer('pointerdown', 10, 10))
+  fireEvent(progress, mousePointer('pointermove', 60, 10))
+  fireEvent(progress, mousePointer('pointerup', 60, 10))
+  await waitFor(() => assert.equal(Number(progress.value), 72))
+
+  const dial = preview().querySelector('[data-focus="volume-dial"]')
+  assert.ok(dial)
+  fireEvent.keyDown(dial, {key: 'ArrowRight'})
+  await waitFor(() => assert.equal(preview().querySelector('[data-focus="volume-dial"]')?.getAttribute('aria-valuenow'), '51'))
+  dial.getBoundingClientRect = () => ({left: 0, top: 0, width: 200, height: 200, right: 200, bottom: 200})
+  fireEvent(dial, mousePointer('pointerdown', 200, 100))
+  fireEvent(dial, mousePointer('pointermove', 100, 200))
+  fireEvent(dial, mousePointer('pointerup', 100, 200))
+  await waitFor(() => assert.ok(Number(preview().querySelector('[data-focus="volume-dial"]')?.getAttribute('aria-valuenow')) > 51))
+
+  const favorite = preview().querySelector('[data-focus="visual:favorite"]')
+  assert.equal(favorite.getAttribute('aria-pressed'), 'false')
+  fireEvent.click(favorite)
+  await waitFor(() => assert.equal(preview().querySelector('[data-focus="visual:favorite"]')?.getAttribute('aria-pressed'), 'true'))
+  assert.equal(globalThis.__r33Player.hooks.length, hooksBefore)
+  assert.equal(globalThis.__r33Player.calls.length, realCallsBefore)
+  assert.equal(globalThis.__r33Player.favoriteEvents, 0)
+  assert.deepEqual(realPlayerSnapshot(), before)
+
+  fireEvent.click(view.getByRole('button', {name: '放弃更改'}))
+  assert.deepEqual(realPlayerSnapshot(), before)
+  assert.equal(globalThis.__r33Player.calls.length, realCallsBefore)
+  await new Promise(resolve => setTimeout(resolve, 20))
+})
+
+test('preview layout boundary isolates safety rail and nested component controls', async () => {
+  resetPlayer()
+  const layout = api.visual.compileVisualLayout({
+    schema: 1,
+    surface: 'player',
+    capabilities: ['visual.layout'],
+    root: {
+      type: 'column',
+      children: [
+        {type: 'component', ref: 'host/controls/playPause'},
+        {type: 'region', id: 'player.accessory', accept: 'widget', optional: true}
+      ]
+    }
+  }).layout
+  const nestedWidget = {
+    schema: 1,
+    capabilities: ['visual.widgets', 'visual.layout'],
+    platforms: ['macos'],
+    accessibleName: '嵌套控件',
+    root: {type: 'column', children: [{type: 'component', ref: 'host/controls/next'}]}
+  }
+  const widgetEntry = {target: 'region:player.accessory', kind: 'plugin', source: 'preset', reference: 'nested/widgets/controls', plugin: 'nested', category: 'widgets', id: 'controls', title: '嵌套控件', digest: 'nested-digest', document: nestedWidget}
+  const snapshot = {
+    revision: 1,
+    platform: 'macos',
+    device: 'phone',
+    reducedMotion: false,
+    intents: {version: 1, regions: {}, devices: {}, global: {}},
+    entries: [widgetEntry],
+    byTarget: {[widgetEntry.target]: widgetEntry},
+    conflicts: []
+  }
+  const hooksBefore = globalThis.__r33Player.hooks.length
+  const view = render(
+    React.createElement(api.VisualLayoutView, {
+      snapshot,
+      layout,
+      layoutRef: 'nested/layouts/player',
+      surface: 'compact-player',
+      params: {},
+      preview: true,
+      previewWidth: 390
+    })
+  )
+  const before = realPlayerSnapshot()
+  const realCallsBefore = globalThis.__r33Player.calls.length
+  const root = view.container.querySelector('.visual-layout-surface')
+  assert.equal(globalThis.__r33Player.hooks.length, hooksBefore)
+  fireEvent.click(root.querySelector('.visual-layout-component [data-focus="visual:play"]'))
+  fireEvent.click(root.querySelector('.visual-widget-standard [data-focus="visual:next"]'))
+  fireEvent.click(root.querySelector('.visual-layout-safety-controls [data-focus="visual:previous"]'))
+  fireEvent.click(root.querySelector('.visual-layout-safety-controls [data-focus="visual:next"]'))
+  fireEvent.click(root.querySelector('.visual-layout-safety-controls [data-focus="visual:favorite"]'))
+  const safetySeek = root.querySelector('.visual-layout-safety-controls input[aria-label="播放进度"]')
+  const safetyVolume = root.querySelector('.visual-layout-safety-controls input[aria-label="音量"]')
+  assert.ok(safetySeek)
+  assert.ok(safetyVolume)
+  fireEvent.change(safetySeek, {target: {value: '75'}})
+  fireEvent.change(safetyVolume, {target: {value: '0.8'}})
+  assert.equal(safetySeek.value, '75')
+  assert.equal(safetyVolume.value, '0.8')
+  await waitFor(() => assert.equal(view.container.querySelector('.visual-widget-standard [data-focus="visual:next"]')?.closest('.visual-widget-standard') !== null, true))
+  assert.equal(globalThis.__r33Player.hooks.length, hooksBefore)
+  assert.equal(globalThis.__r33Player.calls.length, realCallsBefore)
+  assert.equal(globalThis.__r33Player.favoriteEvents, 0)
+  assert.deepEqual(realPlayerSnapshot(), before)
+  view.unmount()
 })

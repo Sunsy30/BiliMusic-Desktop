@@ -1,7 +1,7 @@
 import {visualExtensionForEntry} from '../motion/visualBridge'
 import type {VisualEffectiveEntry, VisualSelectionSnapshot} from './rules'
 import {compileVisualWidget, validateVisualAction, type VisualManifestLike} from './compiler'
-import {usePlayerStore} from '../player/playerStore'
+import type {VisualPlaybackController, VisualPlaybackMode} from './visualPlayback'
 
 export type VisualWidgetActionValue = string | number | boolean | undefined
 
@@ -13,82 +13,60 @@ export type VisualWidgetActionCallbacks = {
   readonly onFavorite?: () => void
 }
 
-type PlayerStore = ReturnType<typeof usePlayerStore.getState>
-
 const DISPLAY_ACTIONS = new Set(['display.next', 'display.previous', 'display.toggle'])
 const DISPLAY_MODES = new Set(['lyrics', 'stage', 'cover'])
 const PLAY_CONTROLS = new Set(['player.toggle', 'player.playPause'])
 const FAVORITE_ACTIONS = new Set(['player.favorite', 'player.toggleFavorite'])
 const BACK_ACTIONS = new Set(['host.back', 'host.close', 'host.collapse'])
+const PLAYBACK_MODES = new Set<string>(['ordered', 'repeat', 'single', 'shuffle'])
 
-function cycleToMode(store: PlayerStore, value: string) {
-  for (let step = 0; step < 4; step++) {
-    if (currentModeLabel(store) === value) break
-    store.cyclePlaybackMode()
-  }
+function seekToRatio(playback: VisualPlaybackController, value: VisualWidgetActionValue) {
+  const duration = playback.state.durationSeconds
+  if (typeof value !== 'number' || duration <= 0) return
+  playback.actions.seek(Math.max(0, Math.min(duration, value * duration)))
 }
 
-function currentModeLabel(store: PlayerStore) {
-  if (store.shuffled) return 'shuffle'
-  if (store.repeatMode === 'one') return 'single'
-  if (store.repeatMode === 'all') return 'repeat'
-  return 'ordered'
-}
-
-function seekToRatio(store: PlayerStore, value: VisualWidgetActionValue) {
-  if (typeof value !== 'number' || store.durationSeconds <= 0) return
-  store.seek(Math.max(0, Math.min(store.durationSeconds, value * store.durationSeconds)))
-}
-
-function toggleFavorite(store: PlayerStore, callbacks: VisualWidgetActionCallbacks) {
-  if (callbacks.onFavorite) {
-    callbacks.onFavorite()
-    return
-  }
-  if (typeof window !== 'undefined' && store.current) window.dispatchEvent(new CustomEvent('bilimusic-favorite-toggle', {detail: store.current.id}))
-}
-
-function dispatchPlayerAction(store: PlayerStore, action: string, value: VisualWidgetActionValue, callbacks: VisualWidgetActionCallbacks): boolean {
+function dispatchPlayerAction(playback: VisualPlaybackController, action: string, value: VisualWidgetActionValue): boolean {
   if (action === 'player.setVolume' && typeof value === 'number') {
-    store.setVolume(value)
+    playback.actions.setVolume(value)
     return true
   }
   if (PLAY_CONTROLS.has(action)) {
-    void store.toggle()
+    playback.actions.toggle()
     return true
   }
   if (action === 'player.play') {
-    if (store.status !== 'playing') void store.toggle()
+    if (playback.state.status !== 'playing') playback.actions.toggle()
     return true
   }
   if (action === 'player.pause') {
-    if (store.status === 'playing') void store.toggle()
+    if (playback.state.status === 'playing') playback.actions.toggle()
     return true
   }
   if (action === 'player.next') {
-    void store.next()
+    playback.actions.next()
     return true
   }
   if (action === 'player.previous') {
-    void store.previous()
+    playback.actions.previous()
     return true
   }
   if (action === 'player.seek') {
-    seekToRatio(store, value)
+    seekToRatio(playback, value)
     return true
   }
-  if (action === 'player.setMode' && typeof value === 'string') {
-    cycleToMode(store, value)
+  if (action === 'player.setMode' && typeof value === 'string' && PLAYBACK_MODES.has(value)) {
+    playback.actions.setPlaybackMode(value as VisualPlaybackMode)
     return true
   }
   if (FAVORITE_ACTIONS.has(action)) {
-    toggleFavorite(store, callbacks)
+    playback.actions.toggleFavorite()
     return true
   }
   return false
 }
 
-function dispatchHostAction(store: PlayerStore, action: string, callbacks: VisualWidgetActionCallbacks): boolean {
+function dispatchHostAction(playback: VisualPlaybackController, action: string, callbacks: VisualWidgetActionCallbacks): boolean {
   if (BACK_ACTIONS.has(action)) {
     ;(callbacks.onBack ?? callbacks.onExpand)?.()
     return true
@@ -98,15 +76,13 @@ function dispatchHostAction(store: PlayerStore, action: string, callbacks: Visua
     return true
   }
   if (action === 'host.openQueue') {
-    if (callbacks.onQueue) callbacks.onQueue()
-    else store.toggleQueue()
+    playback.actions.toggleQueue()
     return true
   }
   return false
 }
 
-export function dispatchVisualWidgetAction(action: string, value: VisualWidgetActionValue, callbacks: VisualWidgetActionCallbacks = {}) {
-  const store = usePlayerStore.getState()
+export function dispatchVisualWidgetAction(action: string, value: VisualWidgetActionValue, playback: VisualPlaybackController, callbacks: VisualWidgetActionCallbacks = {}) {
   if (DISPLAY_ACTIONS.has(action)) {
     callbacks.onDisplayToggle?.()
     return
@@ -115,8 +91,8 @@ export function dispatchVisualWidgetAction(action: string, value: VisualWidgetAc
     if (typeof value === 'string' && DISPLAY_MODES.has(value)) callbacks.onDisplayToggle?.()
     return
   }
-  if (dispatchPlayerAction(store, action, value, callbacks)) return
-  dispatchHostAction(store, action, callbacks)
+  if (dispatchPlayerAction(playback, action, value)) return
+  dispatchHostAction(playback, action, callbacks)
 }
 
 export type VisualWidgetRuntimeProps = {

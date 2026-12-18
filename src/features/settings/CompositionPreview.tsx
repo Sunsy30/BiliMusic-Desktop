@@ -4,6 +4,7 @@ import {VisualLayoutView} from '../visual/VisualLayoutView'
 import {getVisualLayoutOverride, resolveEffectiveVisualParams, resolveVisualLayout, type VisualCatalogListing, type VisualCompositionState, type VisualSelectionSnapshot} from '../visual/index'
 import {FloatingLyricsLayoutPreview} from '../lyrics/FloatingLyricsLayoutView'
 import {buildFloatingLayoutModel, FLOATING_LAYOUT_SURFACE} from '../lyrics/floatingLyricsLayout'
+import {usePreviewVisualPlayback} from '../visual/visualPlayback'
 import {previewExtensionManifest, previewWidthFor} from './compositionEditorData'
 
 export type CompositionPreviewProps = {
@@ -16,6 +17,7 @@ export type CompositionPreviewProps = {
 }
 
 export function CompositionPreview({snapshot, state, device, catalog, target, lyrics}: CompositionPreviewProps) {
+  const playback = usePreviewVisualPlayback()
   const surface = target.slice('layout:'.length)
   const width = previewWidthFor(device, surface)
   if (surface === FLOATING_LAYOUT_SURFACE) {
@@ -63,6 +65,7 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
         override={override?.layoutRef === resolution.entry.reference ? override : undefined}
         previewWidth={width}
         preview
+        playback={playback}
         previewManifestFor={entry => previewExtensionManifest(entry, catalog)}
         callbacks={{onBack: () => undefined, onExpand: () => undefined}}
         lyrics={lyrics}

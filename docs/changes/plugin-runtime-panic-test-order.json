@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "修正插件运行时 panic 队列回归测试的入队顺序同步，避免并发任务抢先完成。",
+  "detail": "worker_task_panic_closes_queue_and_releases_waiters 在阻塞任务期间先等待 panic 命令进入队列，再入队 interactive 命令，随后才释放阻塞任务；保留两个等待者收到 stale_context 的断言，不依赖延时碰运气。"
+}

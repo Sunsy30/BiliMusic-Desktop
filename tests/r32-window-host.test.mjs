@@ -7,6 +7,10 @@ const state = {
   active: false,
   invokes: [],
   listeners: new Map(),
+  pendingListen: [],
+  pendingActivity: [],
+  deferListen: false,
+  deferActivity: false,
   playerListeners: new Set(),
   visualListeners: new Set(),
   timers: new Map(),
@@ -51,6 +55,12 @@ const state = {
     conflicts: []
   }
 }
+const initialPlayer = {...state.player}
+const initialSelection = {
+  ...state.selection,
+  entries: state.selection.entries.map(entry => ({...entry})),
+  intents: {version: 1, regions: {}, devices: {}, global: {}}
+}
 globalThis.__r32Host = state
 globalThis.window = {
   setInterval(callback, ms) {
@@ -85,8 +95,8 @@ const bundle = await build({
         builder.onResolve({filter: /^\.\.\/visual\/host$/}, () => ({path: 'visual', namespace: 'r32host'}))
         builder.onLoad({filter: /.*/, namespace: 'r32host'}, args => {
           const code = {
-            core: `export const isTauri=()=>true;export const invoke=async(command,args)=>{globalThis.__r32Host.invokes.push({command,args});if(command==='plugin_window_activity')return globalThis.__r32Host.active;return null};`,
-            event: `export const listen=async(name,callback)=>{globalThis.__r32Host.listeners.set(name,callback);return()=>{if(globalThis.__r32Host.listeners.get(name)===callback)globalThis.__r32Host.listeners.delete(name)}};`,
+            core: `export const isTauri=()=>true;export const invoke=(command,args)=>{const host=globalThis.__r32Host;host.invokes.push({command,args});if(command==='plugin_window_activity'){if(host.deferActivity)return new Promise((resolve,reject)=>host.pendingActivity.push({resolve,reject}));return Promise.resolve(host.active)}return Promise.resolve(null)};`,
+            event: `export const listen=(name,callback)=>{const host=globalThis.__r32Host;const stop=()=>{if(host.listeners.get(name)===callback)host.listeners.delete(name)};if(host.deferListen){return new Promise(resolve=>host.pendingListen.push({name,callback,resolve:()=>{host.listeners.set(name,callback);resolve(stop)}}))}host.listeners.set(name,callback);return Promise.resolve(stop)};`,
             stage: `export const resolveLyricStage=snapshot=>({snapshot,revision:snapshot.revision,effects:[],reducedMotion:snapshot.reducedMotion,layout:'horizontal',pathAvailable:false,errors:[]});`,
             shell: `export const getPlayerReadonlyState=()=>globalThis.__r32Host.player;export const subscribePlayerReadonly=listener=>{const set=globalThis.__r32Host.playerListeners;set.add(listener);return()=>set.delete(listener)};`,
             store: `export const logicalPlaybackIdentity=()=>globalThis.__r32Host.player.session;export const playbackClock=()=>globalThis.__r32Host.player.clock ?? globalThis.__r32Host.player.progressSeconds;`,
@@ -122,6 +132,22 @@ const selectionChanged = snapshot => {
 test.after(() => {
   delete globalThis.window
   delete globalThis.__r32Host
+})
+
+test.beforeEach(() => {
+  state.active = false
+  state.invokes.length = 0
+  state.listeners.clear()
+  state.pendingListen.length = 0
+  state.pendingActivity.length = 0
+  state.deferListen = false
+  state.deferActivity = false
+  state.playerListeners.clear()
+  state.visualListeners.clear()
+  state.timers.clear()
+  state.nextTimer = 1
+  state.player = {...initialPlayer}
+  state.selection = {...initialSelection, entries: initialSelection.entries.map(entry => ({...entry})), intents: {version: 1, regions: {}, devices: {}, global: {}}}
 })
 
 test('host publisher sends sparse stage and clock anchors only while a plugin window is active', async () => {
@@ -190,6 +216,123 @@ test('host publisher sends sparse stage and clock anchors only while a plugin wi
   stop()
   assert.equal(state.playerListeners.size, 0)
   assert.equal(state.visualListeners.size, 0)
+  assert.equal(state.listeners.size, 0)
+  assert.equal(state.timers.size, 0)
+})
+
+test('a late initial activity query cannot deactivate an open window', async () => {
+  state.deferActivity = true
+  const stop = api.startPluginWindowHost()
+  await flush()
+  assert.equal(calls('plugin_window_activity').length, 1)
+  assert.equal(state.pendingActivity.length, 1)
+  const listener = state.listeners.get('plugin-window-activity')
+  assert.ok(listener)
+
+  listener({payload: true})
+  await flush()
+  assert.equal(state.timers.size, 1, 'opening starts the active clock')
+  assert.equal(calls('plugin_window_host_stage').length, 1)
+  assert.equal(calls('plugin_window_host_clock').length, 1)
+
+  state.pendingActivity.shift().resolve(false)
+  await flush()
+  assert.equal(state.timers.size, 1, 'stale false must not stop the active clock')
+  assert.equal(calls('plugin_window_host_clock').length, 1)
+  const tick = [...state.timers.values()][0].callback
+  playerChanged({clock: 12.25})
+  tick()
+  await flush()
+  assert.equal(calls('plugin_window_host_clock').length, 2)
+  assert.equal(calls('plugin_window_host_clock')[1].args.clock.position, 12.25)
+
+  listener({payload: false})
+  await flush()
+  assert.equal(state.timers.size, 0)
+  stop()
+  assert.equal(state.listeners.size, 0)
+  assert.equal(state.playerListeners.size, 0)
+  assert.equal(state.visualListeners.size, 0)
+})
+
+test('a late initial activity query cannot activate a closed window', async () => {
+  state.deferActivity = true
+  const stop = api.startPluginWindowHost()
+  await flush()
+  const initial = state.pendingActivity.shift()
+  const listener = state.listeners.get('plugin-window-activity')
+  assert.ok(initial)
+  assert.ok(listener)
+
+  listener({payload: false})
+  await flush()
+  initial.resolve(true)
+  await flush()
+  assert.equal(state.timers.size, 0, 'stale true must not start a closed window clock')
+  assert.equal(calls('plugin_window_host_stage').length, 0)
+  assert.equal(calls('plugin_window_host_clock').length, 0)
+  playerChanged({clock: 12.25})
+  selectionChanged({...state.selection, revision: 5})
+  await flush()
+  assert.equal(calls('plugin_window_host_stage').length, 0)
+  assert.equal(calls('plugin_window_host_clock').length, 0)
+  stop()
+})
+
+test('late listener and query callbacks after destroy do not leak or publish', async () => {
+  state.deferListen = true
+  const stop = api.startPluginWindowHost()
+  await flush()
+  assert.equal(state.listeners.size, 0)
+  assert.equal(calls('plugin_window_activity').length, 0, 'initial query waits until the listener is ready')
+  stop()
+  assert.equal(state.pendingListen.length, 1)
+  state.pendingListen.shift().resolve()
+  await flush()
+  assert.equal(state.listeners.size, 0, 'late listener registration is released immediately')
+  assert.equal(calls('plugin_window_activity').length, 0)
+  assert.equal(state.timers.size, 0)
+
+  state.deferListen = false
+  state.deferActivity = true
+  const second = api.startPluginWindowHost()
+  await flush()
+  assert.equal(state.listeners.size, 1)
+  assert.equal(state.pendingActivity.length, 1)
+  second()
+  assert.equal(state.listeners.size, 0)
+  assert.equal(state.playerListeners.size, 0)
+  assert.equal(state.visualListeners.size, 0)
+  state.pendingActivity.shift().resolve(true)
+  await flush()
+  assert.equal(state.timers.size, 0)
+  assert.equal(calls('plugin_window_host_stage').length, 0)
+  assert.equal(calls('plugin_window_host_clock').length, 0)
+})
+
+test('restarting the host controller keeps clock anchors ahead of the old sequence', async () => {
+  const first = api.startPluginWindowHost()
+  await flush()
+  state.listeners.get('plugin-window-activity')?.({payload: true})
+  await flush()
+  assert.equal(calls('plugin_window_host_clock').length, 1)
+  assert.equal(calls('plugin_window_host_clock')[0].args.clock.sequence, 1)
+  first()
+  assert.equal(state.listeners.size, 0)
+
+  state.invokes.length = 0
+  const second = api.startPluginWindowHost()
+  await flush()
+  const listener = state.listeners.get('plugin-window-activity')
+  assert.ok(listener)
+  listener({payload: true})
+  await flush()
+  assert.equal(calls('plugin_window_host_clock').length, 1)
+  assert.equal(calls('plugin_window_host_clock')[0].args.clock.sequence, 2, 'new controller is not blocked by the old watermark')
+
+  listener({payload: false})
+  await flush()
+  second()
   assert.equal(state.listeners.size, 0)
   assert.equal(state.timers.size, 0)
 })
