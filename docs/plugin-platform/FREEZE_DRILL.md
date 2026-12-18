@@ -80,9 +80,15 @@ node scripts/plugins/freeze34-chrome.mjs --packages /tmp/bilimusic-freeze34/pack
 node scripts/plugins/freeze34.mjs --update-samples --out-dir /tmp/bilimusic-freeze34
 ```
 
-构建完成后，脚本读取 `.bmplugin` 归档并交给生产宿主解析/采样，执行三作者混搭、换歌词保持布局与按钮、停用一个小部件、缺依赖导入、升级失败回退、返回回拖取消/确认、输入回放以及生产 `usePlayerStore`/`entryPlayer` 的开场场景。全部完成后再次计算冻结摘要，若原始摘要发生变化则失败。
+构建完成后，脚本读取 `.bmplugin` 归档并交给生产宿主解析/采样，执行三作者混搭、换歌词保持布局与按钮、停用一个小部件、缺依赖导入、返回回拖取消/确认、输入回放以及生产 `usePlayerStore`/`entryPlayer` 的开场场景。升级失败回退分为相互独立的两段证据：
 
-报告输出在 `--out-dir`（未指定时为系统临时目录）下：`freeze34.json`；Chrome 脚本输出同目录的 `freeze34-chrome.json` 与 `freeze34-*.png`（八个效果、六套预设、三作者混搭、浅色大字体、减少动态效果、平板与车机/桌面宽度、插件主题）。Chrome 预览夹具在临时目录生成并在结束后清理，不写入工作树。路径参数均可用环境变量 `BILIMUSIC_REPO`、`BILIMUSIC_MARKET_REPO` 提供。
+- **CLI 拒绝**：把 `aurora.light` 副本升到 1.0.2 并写入非法视觉文档 schema，真实 CLI `validate` 非零退出；记录错误文本，不把 CLI 拒绝当作宿主回退。
+- **宿主回退**：脚本用真实 CLI 构建通过校验的 `clear.dream` 1.0.1，并在隔离目录启动生产 Rust `PluginRegistry`，通过签名目录和本机 HTTP 源实际安装并启用 `luna.type`、`river.motion`、`studio.split`、`clear.dream` 1.0.0、`aurora.light`。随后让 1.0.1 在宿主升级写入包文件时失败（`PluginError::Storage`），核对失败版本已进入宿主的下载校验阶段、活动状态未变；重新创建宿主实例并刷新资料库后，核对 `clear.dream` 仍为 1.0.0 摘要、启用状态、`player.control` 授权以及基于宿主活动扩展解析的预设/布局/歌词/小组件搭配，其他四个包保持原摘要、启用状态和授权；移除写入阻塞后再次执行同一升级，核对摘要切到 1.0.1、`previousVersion` 为 1.0.0 且授权保留，证明测试确实走过版本切换。
+- **独立作者换包**：仍为人工复核项，报告单独标记 `pending-manual`，不与自动 CLI 拒绝或宿主回退证据混记。
+
+全部完成后再次计算冻结摘要，若原始摘要发生变化则失败。
+
+报告输出在 `--out-dir`（未指定时为系统临时目录）下：`freeze34.json`，其中 `evidence.cliUpgradeRejection`、`evidence.hostUpgradeRollback` 与 `evidence.independentAuthorPackageSwap` 分开记录，`failures.upgradeFailureRollback` 保留同一组明细；Chrome 脚本输出同目录的 `freeze34-chrome.json` 与 `freeze34-*.png`（八个效果、六套预设、三作者混搭、浅色大字体、减少动态效果、平板与车机/桌面宽度、插件主题）。宿主回退检查通过 `cargo test --lib r34_freeze_host_upgrade_drill` 执行生产宿主用例，冻结前后宿主源码摘要仍由脚本复核。Chrome 预览夹具在临时目录生成并在结束后清理，不写入工作树。路径参数均可用环境变量 `BILIMUSIC_REPO`、`BILIMUSIC_MARKET_REPO` 提供。
 
 ## 回退与待验
 

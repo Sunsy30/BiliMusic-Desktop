@@ -16,6 +16,7 @@ import {createRequire} from 'node:module'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {isDeepStrictEqual} from 'node:util'
 import {cleanEnvironment, createDefaultOutputDir, parseFlags, readJson, relativeLabel, sha256} from './freeze34-common.mjs'
+import {rustTestArgs, rustTestEnv} from '../rust-test.mjs'
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const parsed = parseFlags(process.argv.slice(2))
@@ -595,55 +596,202 @@ async function checkMissingDependency(api, payloads) {
   return result
 }
 
+async function verifyHostVisualCombination(api, host) {
+  const digests = new Map(host.reopen.extensions.map(extension => [extension.manifest.id, extension.digest]))
+  const world = {
+    extensions: host.reopen.extensions.map(extension => structuredClone(extension)),
+    documents: new Map(Object.entries(host.reopen.visualDocuments).map(([reference, item]) => [reference, {digest: item.digest, document: structuredClone(item.document)}]))
+  }
+  const stop = await installArchiveHost(api, world)
+  try {
+    await api.visual.setVisualPreference({scope: 'global', target: 'preset', choice: 'clear.dream/presets/player'})
+    await api.visual.setVisualPreference({scope: 'region', target: 'region:player.accessory', choice: 'studio.split/widgets/dial'})
+    await api.visual.whenVisualSelectionSettled()
+    const combined = api.visual.getVisualSelection()
+    const layout = combined.byTarget['layout:player']
+    const lyrics = combined.byTarget['region:player.lyrics']
+    const accessory = combined.byTarget['region:player.accessory']
+    if (combined.preset?.reference !== 'clear.dream/presets/player' || combined.preset?.digest !== digests.get('clear.dream')) throw new Error('Host reopen preset resolution failed')
+    if (layout?.reference !== 'clear.dream/layouts/player' || layout.digest !== digests.get('clear.dream')) throw new Error('Host reopen layout resolution failed')
+    if (lyrics?.plugin !== 'luna.type' || lyrics.digest !== digests.get('luna.type')) throw new Error('Host reopen lyrics resolution failed')
+    if (accessory?.reference !== 'studio.split/widgets/dial' || accessory.digest !== digests.get('studio.split')) throw new Error('Host reopen widget resolution failed')
+    const plugins = [layout.plugin, lyrics.plugin, accessory.plugin]
+    if (new Set(plugins).size !== 3) throw new Error(`Host reopen combination did not resolve three plugins: ${plugins.join(',')}`)
+    await api.visual.setVisualPreference({scope: 'region', target: 'region:player.lyrics', choice: 'aurora.light/effects/arc-word'})
+    await api.visual.whenVisualSelectionSettled()
+    const swapped = api.visual.getVisualSelection()
+    const nextLyrics = swapped.byTarget['region:player.lyrics']
+    const nextLayout = swapped.byTarget['layout:player']
+    const nextAccessory = swapped.byTarget['region:player.accessory']
+    if (nextLyrics?.reference !== 'aurora.light/effects/arc-word' || nextLyrics.digest !== digests.get('aurora.light')) throw new Error('Host reopen effect override failed')
+    if (nextLayout?.reference !== 'clear.dream/layouts/player' || nextLayout.digest !== digests.get('clear.dream')) throw new Error('Host reopen effect override changed layout')
+    if (nextAccessory?.reference !== 'studio.split/widgets/dial' || nextAccessory.digest !== digests.get('studio.split')) throw new Error('Host reopen effect override changed widget')
+    return {
+      resolvedFromHostState: true,
+      preset: combined.preset.reference,
+      layout: {reference: layout.reference, digest: layout.digest},
+      lyrics: {reference: lyrics.reference, digest: lyrics.digest},
+      accessory: {reference: accessory.reference, digest: accessory.digest},
+      threeAuthorPlugins: plugins,
+      lyricsSwap: {
+        lyrics: {reference: nextLyrics.reference, digest: nextLyrics.digest},
+        keptLayout: {reference: nextLayout.reference, digest: nextLayout.digest},
+        keptAccessory: {reference: nextAccessory.reference, digest: nextAccessory.digest}
+      }
+    }
+  } finally {
+    stop()
+  }
+}
+
+async function checkCliUpgradeRejection(context, tempUpgrade) {
+  const {repo: repoRoot, cli: cliPath} = context
+  const brokenSource = path.join(repoRoot, 'plugins/visual-r34/authors/aurora.light')
+  const brokenDir = path.join(tempUpgrade, 'aurora.light-broken')
+  await fsp.cp(brokenSource, brokenDir, {recursive: true})
+  const brokenManifest = await readJson(path.join(brokenDir, 'manifest.json'))
+  brokenManifest.version = '1.0.2'
+  await fsp.writeFile(path.join(brokenDir, 'manifest.json'), `${JSON.stringify(brokenManifest, null, 2)}\n`)
+  const brokenEffect = await readJson(path.join(brokenDir, 'effects/arc-word.json'))
+  brokenEffect.schema = 2
+  await fsp.writeFile(path.join(brokenDir, 'effects/arc-word.json'), `${JSON.stringify(brokenEffect, null, 2)}\n`)
+  const broken = spawnSync(process.execPath, [cliPath, 'validate', brokenDir], {encoding: 'utf8', cwd: repoRoot, env: cleanEnvironment()})
+  if (broken.status === 0) throw new Error('Broken upgrade was not rejected')
+  return {
+    scope: 'cli-only',
+    package: 'aurora.light',
+    version: '1.0.2',
+    rejectedByCli: true,
+    exitStatus: broken.status,
+    error: (broken.stderr || broken.stdout).trim().split('\n')[0],
+    failure: 'invalid visual document schema',
+    hostUpgradeEntered: false
+  }
+}
+
+async function buildHostUpgradeInput(context, tempUpgrade) {
+  const {repo: repoRoot, cli: cliPath, packagesReport, payloads, outDir} = context
+  const upgradeId = 'clear.dream'
+  const v1Report = packagesReport.find(item => item.id === upgradeId)
+  if (!v1Report) throw new Error(`Missing built package report for ${upgradeId}`)
+  const v2Dir = path.join(tempUpgrade, `${upgradeId}-1.0.1`)
+  await fsp.cp(path.join(repoRoot, 'plugins/visual', upgradeId), v2Dir, {recursive: true})
+  const v2Manifest = await readJson(path.join(v2Dir, 'manifest.json'))
+  v2Manifest.version = '1.0.1'
+  await fsp.writeFile(path.join(v2Dir, 'manifest.json'), `${JSON.stringify(v2Manifest, null, 2)}\n`)
+  const v2Validate = runNode(cliPath, ['validate', v2Dir]).trim()
+  if (!v2Validate.includes(`${upgradeId} 1.0.1 valid`)) throw new Error(`Unexpected v2 validate output for ${upgradeId}: ${v2Validate}`)
+  const v2File = path.join(tempUpgrade, `${upgradeId}-1.0.1.bmplugin`)
+  const v2Build = JSON.parse(runNode(cliPath, ['build', v2Dir, '--output', v2File]))
+  if (v2Build.sha256 === v1Report.sha256) throw new Error('Upgrade package unexpectedly identical')
+  if (sha256(await fsp.readFile(v2File)) !== v2Build.sha256) throw new Error('Upgrade package digest mismatch')
+  const installedIds = ['luna.type', 'river.motion', 'studio.split', upgradeId, 'aurora.light']
+  const hostPackages = []
+  for (const id of installedIds) {
+    const report = packagesReport.find(item => item.id === id)
+    const payload = payloads.get(id)
+    if (!report || !payload) throw new Error(`Missing built package payload for ${id}`)
+    hostPackages.push({file: path.resolve(outDir, report.package), grants: payload.grants, install: true})
+  }
+  hostPackages.push({file: v2File, grants: payloads.get(upgradeId).grants, install: false})
+  const hostRoot = path.join(tempUpgrade, 'host-data')
+  const hostInput = path.join(tempUpgrade, 'host-input.json')
+  const hostOutput = path.join(tempUpgrade, 'host-result.json')
+  await fsp.writeFile(hostInput, `${JSON.stringify({packages: hostPackages, upgradeId}, null, 2)}\n`)
+  return {upgradeId, v1Report, v2Build, installedIds, hostRoot, hostInput, hostOutput}
+}
+
+function runHostUpgradeTest(repoRoot, input) {
+  const hostTestCommand = rustTestArgs(['r34_freeze_host_upgrade_drill', '--', '--nocapture'])
+  const cargo = spawnSync('cargo', hostTestCommand, {
+    encoding: 'utf8',
+    cwd: repoRoot,
+    maxBuffer: 64 * 1024 * 1024,
+    env: rustTestEnv({
+      ...cleanEnvironment(),
+      BILIMUSIC_R34_HOST_DRILL_INPUT: input.hostInput,
+      BILIMUSIC_R34_HOST_DRILL_OUTPUT: input.hostOutput,
+      BILIMUSIC_R34_HOST_ROOT: input.hostRoot
+    })
+  })
+  const outputText = `${cargo.stdout ?? ''}\n${cargo.stderr ?? ''}`
+  if (cargo.status !== 0) throw new Error(`Production host upgrade drill failed (${cargo.status}): ${outputText.trim().split('\n').slice(-40).join('\n')}`)
+  if (!/test result: ok\. 1 passed; 0 failed/u.test(outputText)) throw new Error(`Production host upgrade drill did not execute exactly one passing test: ${outputText.trim().split('\n').slice(-20).join('\n')}`)
+  return {hostTestCommand, source: 'cli'}
+}
+
+function assertHostUpgradeInputs(host, input, context) {
+  const {payloads, packagesReport} = context
+  const {upgradeId, v1Report, v2Build, installedIds} = input
+  const expectedGrants = JSON.stringify(payloads.get(upgradeId).grants)
+  if (host.schema !== 1 || host.packageId !== upgradeId || host.source !== 'cli' || host.isolatedDirectory !== true) throw new Error('Host upgrade drill metadata mismatch')
+  if (host.before?.activeDigest !== v1Report.sha256 || host.before?.enabled !== true || host.before?.trusted !== true) throw new Error('Host v1 installation state mismatch')
+  if (JSON.stringify(host.before?.activeGrants) !== expectedGrants) throw new Error('Host v1 grants mismatch')
+  if (host.failure?.version !== '1.0.1' || host.failure?.digest !== v2Build.sha256 || host.failure?.error !== 'Storage' || host.failure?.candidateDownloaded !== true || host.failure?.stateUnchanged !== true) throw new Error('Host failed upgrade evidence mismatch')
+  if (host.reopen?.registryReopened !== true || host.reopen?.otherPluginsUnchanged !== true) throw new Error('Host reopen evidence mismatch')
+  const reopenedRecord = host.reopen.active
+  if (reopenedRecord?.activeDigest !== v1Report.sha256 || reopenedRecord?.version !== '1.0.0' || reopenedRecord?.enabled !== true || reopenedRecord?.trusted !== true) throw new Error('Host reopened v1 state mismatch')
+  if (JSON.stringify(reopenedRecord?.activeGrants) !== expectedGrants) throw new Error('Host reopened v1 grants mismatch')
+  for (const id of installedIds) {
+    const report = packagesReport.find(item => item.id === id)
+    const record = host.reopen.installed?.[id]
+    if (!report || !record || record.activeDigest !== report.sha256 || record.enabled !== true || record.trusted !== true) throw new Error(`Host reopened state mismatch for ${id}`)
+  }
+  if (host.success?.version !== '1.0.1' || host.success?.digest !== v2Build.sha256 || host.success?.activeSwitched !== true || host.success?.previousVersion !== '1.0.0' || host.success?.otherPluginsUnchanged !== true) throw new Error('Host successful upgrade evidence mismatch')
+  if (host.success?.record?.activeDigest !== v2Build.sha256 || host.success?.record?.enabled !== true || host.success?.record?.version !== '1.0.1' || JSON.stringify(host.success?.record?.grants) !== expectedGrants) throw new Error('Host successful upgrade record mismatch')
+}
+
 async function checkUpgradeFailure(context) {
-  const {api, packagesReport, repoRoot, cliPath, tempRoot} = context
+  const {api, tempRoot, repo: repoRoot} = context
   const tempUpgrade = await fsp.mkdtemp(path.join(tempRoot, 'upgrade-'))
   try {
-    const sourceDir = path.join(repoRoot, 'plugins/visual-r34/authors/aurora.light')
-    const v2Dir = path.join(tempUpgrade, 'aurora.light')
-    await fsp.cp(sourceDir, v2Dir, {recursive: true})
-    const manifest = await readJson(path.join(v2Dir, 'manifest.json'))
-    manifest.version = '1.0.1'
-    await fsp.writeFile(path.join(v2Dir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`)
-    const v2File = path.join(tempUpgrade, 'aurora.light-1.0.1.bmplugin')
-    const v2Build = JSON.parse(runNode(cliPath, ['build', v2Dir, '--output', v2File]))
-    const v1Report = packagesReport.find(item => item.id === 'aurora.light')
-    if (v2Build.sha256 === v1Report.sha256) throw new Error('Upgrade package unexpectedly identical')
-    const brokenDir = path.join(tempUpgrade, 'aurora.light-broken')
-    await fsp.cp(sourceDir, brokenDir, {recursive: true})
-    const brokenManifest = await readJson(path.join(brokenDir, 'manifest.json'))
-    brokenManifest.version = '1.0.2'
-    await fsp.writeFile(path.join(brokenDir, 'manifest.json'), `${JSON.stringify(brokenManifest, null, 2)}\n`)
-    const brokenEffect = await readJson(path.join(brokenDir, 'effects/arc-word.json'))
-    brokenEffect.schema = 2
-    await fsp.writeFile(path.join(brokenDir, 'effects/arc-word.json'), `${JSON.stringify(brokenEffect, null, 2)}\n`)
-    const broken = spawnSync(process.execPath, [cliPath, 'validate', brokenDir], {encoding: 'utf8', cwd: repoRoot, env: cleanEnvironment()})
-    if (broken.status === 0) throw new Error('Broken upgrade was not rejected')
-    await api.visual.setVisualPreference({scope: 'region', target: 'region:lyrics.path', choice: 'aurora.light/effects/arc-word'})
-    await api.visual.whenVisualSelectionSettled()
-    const still = api.visual.getVisualSelection()
-    if (still.byTarget['region:lyrics.path'].digest !== v1Report.sha256) throw new Error('Rollback did not retain v1 package')
-    const result = {
-      upgradeSha256: v2Build.sha256,
-      v1Sha256: v1Report.sha256,
-      rejectedError: (broken.stderr || broken.stdout).trim().split('\n')[0],
-      retainedV1: true
+    const cliRejection = await checkCliUpgradeRejection(context, tempUpgrade)
+    const input = await buildHostUpgradeInput(context, tempUpgrade)
+    const execution = runHostUpgradeTest(repoRoot, input)
+    const host = await readJson(input.hostOutput)
+    assertHostUpgradeInputs(host, input, context)
+    const visualCombination = await verifyHostVisualCombination(api, host)
+    return {
+      cliRejection,
+      hostUpgradeRollback: {
+        isolatedDirectory: true,
+        package: input.upgradeId,
+        before: host.before,
+        failure: host.failure,
+        reopen: {
+          registryReopened: true,
+          active: host.reopen.active,
+          installed: host.reopen.installed,
+          otherPluginsUnchanged: host.reopen.otherPluginsUnchanged,
+          extensionDigests: host.reopen.extensions.map(extension => ({id: extension.manifest.id, version: extension.manifest.version, digest: extension.digest, grants: extension.grants})),
+          visualDocumentCount: Object.keys(host.reopen.visualDocuments).length
+        },
+        success: host.success,
+        visualCombination,
+        execution: {
+          command: `cargo ${execution.hostTestCommand.join(' ')}`,
+          matchedTests: 1,
+          passed: true,
+          source: execution.source
+        }
+      },
+      independentAuthorPackageSwap: {
+        status: 'pending-manual',
+        evidence: null,
+        boundary: 'Automated R34 packages come from repository author projects and are not an independent external author swap sign-off; keep separate from CLI rejection and host rollback evidence.'
+      }
     }
-    await api.visual.clearVisualPreference({scope: 'region', target: 'region:lyrics.path'})
-    await api.visual.whenVisualSelectionSettled()
-    return result
   } finally {
     await fsp.rm(tempUpgrade, {recursive: true, force: true})
   }
 }
 
 async function runFailureChecks(context) {
-  const {api, payloads, packagesReport, repo, cli, tempRoot} = context
+  const {api, payloads} = context
   const failures = {}
   Object.assign(failures, await checkThreeAuthorMix(api))
   failures.disableSingleWidget = await checkDisabledWidget(api, payloads)
   failures.missingDependency = await checkMissingDependency(api, payloads)
-  failures.upgradeFailureRollback = await checkUpgradeFailure({api, packagesReport, repoRoot: repo, cliPath: cli, tempRoot})
   return failures
 }
 
@@ -659,6 +807,7 @@ async function runVisualDrill(context) {
   } finally {
     stop()
   }
+  result.failures.upgradeFailureRollback = await checkUpgradeFailure(context)
   return result
 }
 
@@ -1026,6 +1175,7 @@ function createReport() {
     effects: [],
     presets: [],
     failures: {},
+    evidence: {},
     opening: {},
     replay: {},
     chrome: null,
@@ -1080,10 +1230,16 @@ async function main() {
     })
     report.packages = packages.report
     const visualApi = await buildVisualBundle(workTemp)
-    const visualResult = await runVisualDrill({api: visualApi, payloads: packages.payloads, packagesReport: packages.report, repo, cli, tempRoot: workTemp})
+    const visualResult = await runVisualDrill({api: visualApi, payloads: packages.payloads, packagesReport: packages.report, repo, cli, tempRoot: workTemp, outDir})
     report.effects = visualResult.effects
     report.presets = visualResult.presets
     report.failures = visualResult.failures
+    const upgradeEvidence = visualResult.failures.upgradeFailureRollback ?? {}
+    report.evidence = {
+      cliUpgradeRejection: upgradeEvidence.cliRejection ?? null,
+      hostUpgradeRollback: upgradeEvidence.hostUpgradeRollback ?? null,
+      independentAuthorPackageSwap: upgradeEvidence.independentAuthorPackageSwap ?? null
+    }
     const dom = await installDomFromRepo()
     try {
       const replayFixture = await readJson(path.join(repo, 'plugins/visual-r34/replay/turntable-input.json'))
