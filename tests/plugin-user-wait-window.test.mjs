@@ -32,7 +32,7 @@ const store = {
   }
 }
 const stubs = {
-  '@tauri-apps/api/core': 'export const invoke = (...args) => globalThis.userWaitTest.invoke(...args)',
+  '@tauri-apps/api/core': 'export const isTauri = () => false; export const invoke = (...args) => globalThis.userWaitTest.invoke(...args)',
   '@tauri-apps/plugin-dialog': 'export const ask = (...args) => globalThis.userWaitTest.ask(...args)',
   'zustand': 'export const create = init => { let state = init(); return {getState: () => state, setState: patch => { state = {...state, ...patch} }} }',
   '../../../packages/plugin-sdk/contract.mjs':
