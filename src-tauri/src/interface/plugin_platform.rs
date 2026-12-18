@@ -310,6 +310,161 @@ struct DispatchEntry {
     cancel: CancelToken,
     terminal: Arc<CallTerminal>,
 }
+const MAX_WAIT_EDGES: usize = 256;
+const MAX_WAIT_TARGETS_PER_TASK: usize = 32;
+
+/// Real in-flight invocation waiting on another serial plugin instance.
+/// Both the caller task and target use host-owned instance generation IDs.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct WaitTask {
+    instance: String,
+    task: String,
+}
+
+#[derive(Default)]
+struct WaitState {
+    edges: HashMap<WaitTask, Vec<String>>,
+    running: HashMap<String, WaitTask>,
+}
+
+/// Bounded wait-for registry used only by cross-plugin provider calls, never by
+/// ordinary local calls. Edges live exactly while the forwarding call waits.
+#[derive(Default)]
+struct WaitRegistry {
+    state: Mutex<WaitState>,
+}
+
+struct WaitGuard {
+    registry: Arc<WaitRegistry>,
+    task: WaitTask,
+    target: String,
+}
+
+impl Drop for WaitGuard {
+    fn drop(&mut self) {
+        let Ok(mut state) = self.registry.state.lock() else {
+            return;
+        };
+        let remove_task = if let Some(targets) = state.edges.get_mut(&self.task) {
+            if let Some(index) = targets.iter().position(|target| target == &self.target) {
+                targets.remove(index);
+            }
+            targets.is_empty()
+        } else {
+            false
+        };
+        if remove_task {
+            state.edges.remove(&self.task);
+        }
+        if !state.edges.contains_key(&self.task)
+            && state.running.get(&self.task.instance) == Some(&self.task)
+        {
+            state.running.remove(&self.task.instance);
+        }
+    }
+}
+
+impl WaitRegistry {
+    fn wait(self: &Arc<Self>, task: WaitTask, target: &str) -> Result<WaitGuard, PluginFailure> {
+        let target = target.to_owned();
+        let mut state = self.state.lock().map_err(|_| internal())?;
+        if task.instance == target {
+            return Err(PluginFailure::new("conflict", "插件调用形成循环等待"));
+        }
+        let total_edges: usize = state.edges.values().map(Vec::len).sum();
+        let task_edges = state.edges.get(&task).map_or(0, Vec::len);
+        if task.instance.is_empty()
+            || task.task.is_empty()
+            || total_edges >= MAX_WAIT_EDGES
+            || task_edges >= MAX_WAIT_TARGETS_PER_TASK
+        {
+            return Err(PluginFailure::new("busy", "插件等待关系已满"));
+        }
+        if let Some(running) = state.running.get(&task.instance)
+            && running != &task
+        {
+            return Err(PluginFailure::new(
+                "conflict",
+                "插件实例同时存在其他在途调用",
+            ));
+        }
+        // Follow the serial owner of each target instance back toward the
+        // caller. Only active wait edges form a path; idle/queued instances stop
+        // the walk. The bounded table itself bounds the traversal.
+        let mut pending = std::collections::VecDeque::from([target.clone()]);
+        let mut seen_instances = std::collections::HashSet::new();
+        let mut seen_tasks = std::collections::HashSet::new();
+        while let Some(instance) = pending.pop_front() {
+            if instance == task.instance {
+                return Err(PluginFailure::new("conflict", "插件调用形成循环等待"));
+            }
+            if !seen_instances.insert(instance.clone()) {
+                continue;
+            }
+            let Some(running) = state.running.get(&instance).cloned() else {
+                continue;
+            };
+            if running == task {
+                return Err(PluginFailure::new("conflict", "插件调用形成循环等待"));
+            }
+            if seen_tasks.insert(running.clone())
+                && let Some(targets) = state.edges.get(&running)
+            {
+                pending.extend(targets.iter().cloned());
+            }
+        }
+        state
+            .edges
+            .entry(task.clone())
+            .or_default()
+            .push(target.clone());
+        state.running.insert(task.instance.clone(), task.clone());
+        Ok(WaitGuard {
+            registry: Arc::clone(self),
+            task,
+            target,
+        })
+    }
+
+    fn clear_instance(&self, instance: &str) {
+        if let Ok(mut state) = self.state.lock() {
+            state.edges.retain(|task, targets| {
+                if task.instance == instance {
+                    return false;
+                }
+                targets.retain(|target| target != instance);
+                !targets.is_empty()
+            });
+            let active: std::collections::HashSet<WaitTask> = state.edges.keys().cloned().collect();
+            state.running.retain(|key, task| {
+                key != instance
+                    && task.instance != instance
+                    && key == &task.instance
+                    && active.contains(task)
+            });
+        }
+    }
+
+    fn clear_all(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.edges.clear();
+            state.running.clear();
+        }
+    }
+
+    #[cfg(test)]
+    fn counts(&self) -> (usize, usize) {
+        self.state
+            .lock()
+            .map(|state| {
+                (
+                    state.edges.values().map(Vec::len).sum(),
+                    state.running.len(),
+                )
+            })
+            .unwrap_or((0, 0))
+    }
+}
 
 #[derive(Default)]
 struct DispatchState {
@@ -471,6 +626,8 @@ async fn wait_cancelled(guard: &mut Option<DispatchGuard>) {
 struct PendingCall {
     owner: Arc<Owner>,
     method: String,
+    /// Runtime invocation operation identifier for this in-flight task.
+    task: String,
     reply: oneshot::Sender<Reply>,
     /// One-time claim for legacy IPC commands that mutate storage. A claimed
     /// request cannot execute a second time, so a retried invoke never writes
@@ -773,6 +930,7 @@ impl FrontendBridge {
                 PendingCall {
                     owner: owner.clone(),
                     method: call.method.clone(),
+                    task: call.operation.clone(),
                     reply,
                     claimed: false,
                     cancelled: call.cancelled.clone(),
@@ -1013,11 +1171,17 @@ pub struct PluginHost {
     faults: Mutex<Faults>,
     samples: Mutex<DiagnosticSamples>,
     pub(super) bridge: Arc<FrontendBridge>,
+    waits: Arc<WaitRegistry>,
     pub(super) pages: super::plugin_pages::PluginPages,
     tools: Arc<ToolRegistry>,
     dispatches: Arc<DispatchCancellation>,
     #[cfg(test)]
     reuse_metrics: ReuseMetrics,
+}
+
+struct ProviderCaller {
+    owner: Arc<Owner>,
+    task: WaitTask,
 }
 
 impl PluginHost {
@@ -1035,6 +1199,7 @@ impl PluginHost {
         owner.active.store(false, Ordering::Release);
         self.tools.unregister_instance(&owner.id, &owner.instance);
         self.bridge.cancel(&owner.instance);
+        self.waits.clear_instance(&owner.instance);
     }
 
     /// Drops every generation of a plugin before a fresh instance starts, so a
@@ -1120,6 +1285,7 @@ impl PluginHost {
 
     fn invalidate(&self) {
         self.dispatches.cancel_all();
+        self.waits.clear_all();
         self.generation
             .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
@@ -1240,7 +1406,7 @@ impl PluginHost {
         provider: &str,
         contract: &str,
         account: &str,
-    ) -> Result<Arc<Owner>, PluginFailure> {
+    ) -> Result<ProviderCaller, PluginFailure> {
         let pending = self.bridge.pending.lock().map_err(|_| internal())?;
         let call = pending
             .calls
@@ -1262,7 +1428,13 @@ impl PluginHost {
         {
             return Err(PluginFailure::new("permission_denied", "超出调用授权范围"));
         }
-        Ok(call.owner.clone())
+        Ok(ProviderCaller {
+            owner: call.owner.clone(),
+            task: WaitTask {
+                instance: call.owner.instance.clone(),
+                task: call.task.clone(),
+            },
+        })
     }
 
     pub(super) fn prompted_owner(
@@ -2544,7 +2716,7 @@ pub(super) async fn call_provider(
     );
     // A provider invocation never carries a user gesture or the caller's permissions.
     payload["context"] = match &caller {
-        Some(caller) => json!({"fromExtension": caller.id}),
+        Some(caller) => json!({"fromExtension": caller.owner.id}),
         None if queue_resolution => json!({"queueResolution":true}),
         None => json!({}),
     };
@@ -2598,6 +2770,13 @@ pub(super) async fn call_provider(
                             return Err(stale_context());
                         }
                     }
+                    let _wait = match &caller {
+                        Some(caller) => Some(
+                            host.waits
+                                .wait(caller.task.clone(), &instance.owner.instance)?,
+                        ),
+                        None => None,
+                    };
                     let result = instance
                         .runtime
                         .invoke_with_context(
@@ -3655,6 +3834,7 @@ mod tests {
             PendingCall {
                 owner: Arc::new(owner(instance)),
                 method: method.to_owned(),
+                task: format!("task-{instance}-{method}"),
                 reply,
                 claimed: false,
                 cancelled,
@@ -3753,6 +3933,7 @@ mod tests {
             PendingCall {
                 owner: pending_owner.clone(),
                 method: "blob.write".into(),
+                task: "task".into(),
                 reply,
                 claimed: false,
                 cancelled,
@@ -3804,6 +3985,7 @@ mod tests {
             PendingCall {
                 owner: pending_owner.clone(),
                 method: "blob.write".into(),
+                task: "task".into(),
                 reply,
                 claimed: false,
                 cancelled,
@@ -3846,6 +4028,7 @@ mod tests {
             PendingCall {
                 owner: pending_owner.clone(),
                 method: "blob.write".into(),
+                task: "task".into(),
                 reply,
                 claimed: false,
                 cancelled,
@@ -3873,6 +4056,7 @@ mod tests {
             PendingCall {
                 owner: pending_owner,
                 method: "blob.write".into(),
+                task: "task".into(),
                 reply,
                 claimed: false,
                 cancelled,
@@ -4228,6 +4412,368 @@ mod tests {
         assert_eq!(outcome.unwrap_err().code, "cancelled");
         assert!(!registry.cancel("req-unknown"));
         drop(guard);
+    }
+
+    #[test]
+    fn scheduled_commands_require_declared_scoped_task_grant() {
+        let manifest = json!({
+            "contributes": {
+                "commands": [
+                    {"id": "sync"},
+                    {"id": "other"}
+                ]
+            }
+        });
+        let commands = manifest["contributes"].get("commands");
+        let grants = [Grant {
+            name: "tasks.background".into(),
+            scope: Some(json!({"commands": ["sync"]})),
+        }];
+        assert!(scheduled_command_allowed(commands, &grants, "sync"));
+        assert!(!scheduled_command_allowed(commands, &grants, "other"));
+        assert!(!scheduled_command_allowed(commands, &grants, "undeclared"));
+        assert!(!scheduled_command_allowed(commands, &[], "sync"));
+        let no_task_grant = [Grant {
+            name: "library.read".into(),
+            scope: None,
+        }];
+        assert!(!scheduled_command_allowed(commands, &no_task_grant, "sync"));
+        let mut outside_scope = grants.clone();
+        outside_scope[0].scope = Some(json!({"commands": ["other"]}));
+        assert!(!scheduled_command_allowed(commands, &outside_scope, "sync"));
+    }
+
+    #[test]
+    fn wait_registry_clear_instance_releases_orphaned_running_entries() {
+        let registry = Arc::new(WaitRegistry::default());
+        let caller = WaitTask {
+            instance: "instance-a".into(),
+            task: "task-a".into(),
+        };
+        let target = WaitTask {
+            instance: "instance-b".into(),
+            task: "task-b".into(),
+        };
+        let caller_guard = registry.wait(caller, "instance-b").unwrap();
+        let target_guard = registry.wait(target, "instance-c").unwrap();
+        assert_eq!(registry.counts(), (2, 2));
+        registry.clear_instance("instance-b");
+        assert_eq!(registry.counts(), (0, 0));
+        drop(target_guard);
+        drop(caller_guard);
+        assert_eq!(registry.counts(), (0, 0));
+    }
+
+    #[cfg(unix)]
+    struct R25WaitHostConfig {
+        owner: Arc<Owner>,
+        waits: Arc<WaitRegistry>,
+        target_runtime: Arc<std::sync::OnceLock<Arc<crate::plugin_runtime::PluginRuntime>>>,
+        target_instance: Arc<std::sync::OnceLock<String>>,
+        target_grants: Vec<Grant>,
+        target_provider: &'static str,
+        barrier: Arc<tokio::sync::Barrier>,
+        barrier_enabled: Arc<AtomicBool>,
+        enforce_cycle: Arc<AtomicBool>,
+    }
+
+    #[cfg(unix)]
+    fn r25_wait_host(config: R25WaitHostConfig) -> HostCallback {
+        let R25WaitHostConfig {
+            owner,
+            waits,
+            target_runtime,
+            target_instance,
+            target_grants,
+            target_provider,
+            barrier,
+            barrier_enabled,
+            enforce_cycle,
+        } = config;
+        const CONTRACT: &str = "r25.echo";
+        Arc::new(move |call: PluginCall| {
+            let owner = owner.clone();
+            let waits = waits.clone();
+            let target_runtime = target_runtime.clone();
+            let target_instance = target_instance.clone();
+            let target_grants = target_grants.clone();
+            let barrier = barrier.clone();
+            let barrier_enabled = barrier_enabled.clone();
+            let enforce_cycle = enforce_cycle.clone();
+            Box::pin(async move {
+                if call.method.starts_with('$') {
+                    return Ok(Value::Null);
+                }
+                if call.method != "extensions.call" {
+                    return Err(PluginFailure::new("unsupported", "unexpected host call"));
+                }
+                // Mirrors production provider_caller: nested provider calls and
+                // self calls are rejected before any wait relation is recorded.
+                if call.invocation == "extension" {
+                    return Err(PluginFailure::new("conflict", "插件不能递归调用扩展接口"));
+                }
+                let request = call
+                    .args
+                    .first()
+                    .and_then(Value::as_object)
+                    .ok_or_else(|| PluginFailure::new("invalid_argument", "invalid call"))?;
+                let provider = request
+                    .get("provider")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| PluginFailure::new("invalid_argument", "missing provider"))?;
+                let contract = request
+                    .get("contract")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| PluginFailure::new("invalid_argument", "missing contract"))?;
+                if provider == owner.id || provider != target_provider {
+                    return Err(PluginFailure::new("conflict", "插件不能递归调用扩展接口"));
+                }
+                if contract != CONTRACT
+                    || !providers::permits(
+                        &owner.grants,
+                        "extensions.call",
+                        contract,
+                        Some(provider),
+                    )
+                    || !providers::permits(&target_grants, "extensions.provide", contract, None)
+                {
+                    return Err(PluginFailure::new("permission_denied", "超出调用授权范围"));
+                }
+                if barrier_enabled.load(Ordering::Acquire) {
+                    barrier.wait().await;
+                }
+                let runtime = target_runtime
+                    .get()
+                    .cloned()
+                    .ok_or_else(|| PluginFailure::new("internal", "target runtime missing"))?;
+                let target = target_instance
+                    .get()
+                    .cloned()
+                    .ok_or_else(|| PluginFailure::new("internal", "target instance missing"))?;
+                let _wait = if enforce_cycle.load(Ordering::Acquire) {
+                    Some(waits.wait(
+                        WaitTask {
+                            instance: owner.instance.clone(),
+                            task: call.operation.clone(),
+                        },
+                        &target,
+                    )?)
+                } else {
+                    None
+                };
+                let payload = json!({
+                    "contract": contract,
+                    "version": request.get("version").cloned().unwrap_or(json!(1)),
+                    "id": request.get("id").cloned().unwrap_or(Value::Null),
+                    "method": request.get("method").cloned().unwrap_or(Value::Null),
+                    "input": request.get("input").cloned().unwrap_or(Value::Null),
+                    "context": {"fromExtension": owner.id},
+                });
+                let context = CallContext::new(
+                    format!("r25-target-{}", call.operation),
+                    CallOrigin::ExtensionCall,
+                    Arc::new(CallBudget::new(Duration::from_secs(3))),
+                );
+                runtime
+                    .invoke_with_context(
+                        "extension",
+                        payload,
+                        context,
+                        Some(format!("r25-target-op-{}", call.operation)),
+                    )
+                    .await
+            })
+        })
+    }
+
+    #[cfg(unix)]
+    async fn r25_run_command(
+        runtime: Arc<crate::plugin_runtime::PluginRuntime>,
+        provider: &str,
+        id: &str,
+        budget_ms: u64,
+    ) -> Result<Value, PluginFailure> {
+        runtime
+            .invoke_with_context(
+                "command",
+                json!({"id": "start", "args": {"provider": provider}, "context": {}}),
+                CallContext::new(
+                    id.to_owned(),
+                    CallOrigin::ExtensionCall,
+                    Arc::new(CallBudget::new(Duration::from_millis(budget_ms))),
+                ),
+                Some(id.to_owned()),
+            )
+            .await
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn r25_two_independent_commands_waiting_on_each_other_conflict_and_recover() {
+        const SOURCE: &str = r#"
+            export function activate(sdk) {
+                sdk.extensions.provide({id: 'echo', contract: 'r25.echo', version: 1}, async () => 42);
+                sdk.commands.bind('start', async args => {
+                    return await sdk.extensions.call({
+                        provider: args.provider,
+                        contract: 'r25.echo',
+                        version: 1,
+                        id: 'echo',
+                        method: 'echo',
+                        input: {}
+                    });
+                });
+            }
+        "#;
+        let grants_for = |provider: &str| {
+            vec![
+                Grant {
+                    name: "extensions.call".into(),
+                    scope: Some(json!({"contracts": ["r25.echo"], "providers": [provider]})),
+                },
+                Grant {
+                    name: "extensions.provide".into(),
+                    scope: Some(json!({"contracts": ["r25.echo"]})),
+                },
+            ]
+        };
+        let manifest = json!({"contributes": {"providers": [{"id": "echo", "title": "Echo", "contract": "r25.echo", "version": 1}]}});
+        let mut owner_a = Owner::test_fixture(
+            "demo.a",
+            "1.0.0",
+            &"a".repeat(64),
+            "current",
+            grants_for("demo.b"),
+            1,
+            u64::MAX,
+        );
+        owner_a.manifest = manifest.clone();
+        let mut owner_b = Owner::test_fixture(
+            "demo.b",
+            "1.0.0",
+            &"b".repeat(64),
+            "current",
+            grants_for("demo.a"),
+            1,
+            u64::MAX,
+        );
+        owner_b.manifest = manifest;
+        let owner_a = Arc::new(owner_a);
+        let owner_b = Arc::new(owner_b);
+        let instance_a = owner_a.instance.clone();
+        let instance_b = owner_b.instance.clone();
+        let waits = Arc::new(WaitRegistry::default());
+        let slot_a: Arc<std::sync::OnceLock<Arc<crate::plugin_runtime::PluginRuntime>>> =
+            Arc::new(std::sync::OnceLock::new());
+        let slot_b: Arc<std::sync::OnceLock<Arc<crate::plugin_runtime::PluginRuntime>>> =
+            Arc::new(std::sync::OnceLock::new());
+        let target_a: Arc<std::sync::OnceLock<String>> = Arc::new(std::sync::OnceLock::new());
+        let target_b: Arc<std::sync::OnceLock<String>> = Arc::new(std::sync::OnceLock::new());
+        target_a.set(instance_a.clone()).ok();
+        target_b.set(instance_b.clone()).ok();
+        let barrier = Arc::new(tokio::sync::Barrier::new(2));
+        let barrier_enabled = Arc::new(AtomicBool::new(true));
+        let enforce_cycle = Arc::new(AtomicBool::new(false));
+        let host_a = r25_wait_host(R25WaitHostConfig {
+            owner: owner_a.clone(),
+            waits: waits.clone(),
+            target_runtime: slot_b.clone(),
+            target_instance: target_b.clone(),
+            target_grants: owner_b.grants.clone(),
+            target_provider: "demo.b",
+            barrier: barrier.clone(),
+            barrier_enabled: barrier_enabled.clone(),
+            enforce_cycle: enforce_cycle.clone(),
+        });
+        let host_b = r25_wait_host(R25WaitHostConfig {
+            owner: owner_b.clone(),
+            waits: waits.clone(),
+            target_runtime: slot_a.clone(),
+            target_instance: target_a.clone(),
+            target_grants: owner_a.grants.clone(),
+            target_provider: "demo.a",
+            barrier: barrier.clone(),
+            barrier_enabled: barrier_enabled.clone(),
+            enforce_cycle: enforce_cycle.clone(),
+        });
+        let runtime_a = Arc::new(
+            crate::plugin_runtime::start_embedded_for_test(
+                SOURCE.into(),
+                json!({"reason": "command"}),
+                host_a,
+            )
+            .await
+            .unwrap(),
+        );
+        let runtime_b = Arc::new(
+            crate::plugin_runtime::start_embedded_for_test(
+                SOURCE.into(),
+                json!({"reason": "command"}),
+                host_b,
+            )
+            .await
+            .unwrap(),
+        );
+        slot_a.set(runtime_a.clone()).ok();
+        slot_b.set(runtime_b.clone()).ok();
+        // Unrepaired baseline: the same two independent commands reach the
+        // forwarding barrier, wait behind each other's serial command, and both
+        // hit their call budget without any cycle detection.
+        let (base_a, base_b) = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(
+                r25_run_command(runtime_a.clone(), "demo.b", "r25-base-a", 150),
+                r25_run_command(runtime_b.clone(), "demo.a", "r25-base-b", 150),
+            )
+        })
+        .await
+        .expect("unrepaired cycle must rely on caller budgets");
+        assert_eq!(base_a.unwrap_err().code, "timeout");
+        assert_eq!(base_b.unwrap_err().code, "timeout");
+        assert_eq!(waits.counts(), (0, 0));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        enforce_cycle.store(true, Ordering::Release);
+        let (a, b) = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::join!(
+                r25_run_command(runtime_a.clone(), "demo.b", "r25-command-a", 3000),
+                r25_run_command(runtime_b.clone(), "demo.a", "r25-command-b", 3000),
+            )
+        })
+        .await
+        .expect("independent wait cycle must be rejected before the outer timeout");
+        let (a, b) = (a, b);
+        let (value, conflict) = match (a, b) {
+            (Ok(value), Err(error)) | (Err(error), Ok(value)) => (value, error),
+            (Ok(left), Ok(right)) => panic!("expected one conflict, got {left} and {right}"),
+            (Err(left), Err(right)) => {
+                panic!("expected one success, got {} and {}", left.code, right.code)
+            }
+        };
+        assert_eq!(value, json!(42));
+        assert_eq!(conflict.code, "conflict");
+        assert_eq!(
+            waits.counts(),
+            (0, 0),
+            "wait edges and running tasks must be released on success and conflict"
+        );
+        // After the cycle is broken, a normal one-way provider call still works.
+        barrier_enabled.store(false, Ordering::Release);
+        let single = runtime_a
+            .invoke_with_context(
+                "command",
+                json!({"id": "start", "args": {"provider": "demo.b"}, "context": {}}),
+                CallContext::new(
+                    "r25-single".to_owned(),
+                    CallOrigin::ExtensionCall,
+                    Arc::new(CallBudget::new(Duration::from_secs(3))),
+                ),
+                Some("r25-single".to_owned()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(single, json!(42));
+        assert_eq!(waits.counts(), (0, 0));
+        runtime_a.stop();
+        runtime_b.stop();
     }
 
     struct R22Registry {

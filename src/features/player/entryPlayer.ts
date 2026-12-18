@@ -33,6 +33,11 @@ function adapterBinding(adapter: QueueSourceAdapter): PluginSourceBinding | unde
 function adapterOrigin(adapter: QueueSourceAdapter): QueueOrigin {
   return normalizeQueueSource(adapter.origin).origin
 }
+function needsProviderResolution(row: Occurrence): boolean {
+  if (row.track) return false
+  if (!row.content) return true
+  return row.content.playback?.kind === 'resolve'
+}
 function acceptsBinding(kind: QueueOrigin['kind'], stored: PluginSourceBinding | undefined, recorded: PluginSourceBinding | undefined, incoming: PluginSourceBinding | undefined): boolean {
   if (kind === 'builtin') return !incoming
   if (!incoming) return false
@@ -153,6 +158,16 @@ export class EntryPlayer {
   }
   sourceBinding(id: string): PluginSourceBinding | undefined {
     return this.bindings.get(id)
+  }
+  private providerBinding(row: Occurrence): PluginSourceBinding | undefined {
+    if (!needsProviderResolution(row)) return undefined
+    const sourceId = row.sourceId
+    if (!sourceId) return undefined
+    const source = this.sources.get(sourceId)
+    if (!source || normalizeQueueSource(source.origin).origin.kind !== 'plugin') return undefined
+    const binding = adapterBinding(source) ?? normalizePluginBinding(this.bindings.get(sourceId))
+    if (!binding || binding.plugin === 'builtin' || !binding.digest) return undefined
+    return binding
   }
   sourceBindings(sources: EntryQueue['sources'] = this.queue?.sources ?? {}): Record<string, PluginSourceBinding> {
     const bindings: Record<string, PluginSourceBinding> = {}
@@ -401,7 +416,8 @@ export class EntryPlayer {
         if (!active || active.queueId !== q.queueId || active.current === row.queueEntryId || this.ports.offline() || !answer.track) return
         const next = replaceOccurrence(active, row.queueEntryId, row.bindingVersion, {track: answer.track, content: row.content ?? answer.content, status: 'ready'})
         if (next !== active) this.commit(next)
-      }
+      },
+      row => this.providerBinding(row)
     )
   }
   private async bind(q: EntryQueue, row: Occurrence, signal: AbortSignal) {
@@ -410,7 +426,7 @@ export class EntryPlayer {
       return row.track
     }
     if (this.ports.offline()) throw new Error('当前歌曲没有离线资源')
-    const task = this.matches.get(row, cancel => this.match(q, row, cancel))
+    const task = this.matches.get(row, cancel => this.match(q, row, cancel), this.providerBinding(row))
     const answer = await task.result
     const active = this.queue
     if (signal.aborted || active?.queueId !== q.queueId || active.current !== row.queueEntryId) return

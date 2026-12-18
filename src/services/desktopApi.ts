@@ -23,13 +23,10 @@ export {getVideoParts} from './videoPages'
 import {toTrack} from './collectionTrack'
 import type {Track} from '../domain/track'
 import {attachSupplementalLyrics, candidateLines} from '../domain/lrc'
-import {rankCatalogCandidates, rankLyricCandidates} from './musicMatchRanking'
 import {lookupSongs} from './songLookup'
-import {songTextIdentity} from '../domain/songIdentity'
 import {fromStoredTrack, toTrackInput} from './trackSerialization'
 import {getLyricMatchVersion, prepareRecommendationBindings, replacePlaylistTrackVideo, saveManualLyricsWithMetadata, updateTrackMetadata} from './trackMetadataCommands'
 export {fromStoredTrack, toTrackInput} from './trackSerialization'
-export {recognizeTitleOnServer} from './musicLexicon'
 
 export type DesktopCommandError = {code: string; message: string; retryable: boolean}
 export const FAVORITES_PLAYLIST_ID = 'system:favorites'
@@ -55,12 +52,14 @@ export async function loadRecognitionUploaderAffinities(): Promise<ReadonlyMap<s
         epoch,
         expires: Infinity,
         request: invoke<UploaderAffinity[]>('plugin:song-recognition|recognition_uploader_affinities', {expectedSession: session})
-          .then(rows => {
+          .then(async rows => {
             const affinities = new Map<string, number>()
+            const needsName = rows.some(({uploaderName, musicPlays}) => musicPlays > 0 && uploaderName)
+            const songTextIdentity = needsName ? (await import('../domain/songIdentity')).songTextIdentity : undefined
             for (const {uploaderId, uploaderName, musicPlays} of rows) {
               if (!Number.isFinite(musicPlays) || musicPlays <= 0) continue
               if (uploaderId > 0) affinities.set(`id:${uploaderId}`, musicPlays)
-              const name = songTextIdentity(uploaderName)
+              const name = songTextIdentity?.(uploaderName) ?? ''
               if (name) affinities.set(`name:${name}`, Math.max(affinities.get(`name:${name}`) ?? 0, musicPlays))
             }
             return affinities
@@ -210,6 +209,7 @@ export async function searchLyrics(title: string, artist?: string, forceRefresh 
     item => `${item.provider}:${item.id}`,
     () => epoch === accountEpoch()
   )
+  const {rankLyricCandidates} = await import('./musicMatchRanking')
   return {warning: result.warning, candidates: rankLyricCandidates(result.items, title, artist, recognition?.durationSeconds, result.queries, result.verifiedQuery), ...(result.verifiedQuery && {verifiedQuery: result.verifiedQuery})}
 }
 
@@ -355,6 +355,7 @@ export async function searchMetadataCatalog(title: string, artist: string, sourc
     item => `${item.source}:${item.trackId}`,
     () => epoch === accountEpoch()
   )
+  const {rankCatalogCandidates} = await import('./musicMatchRanking')
   return rankCatalogCandidates(result.items, title, artist, result.queries, result.verifiedQuery)
 }
 export async function listDownloads(): Promise<DownloadRecord[]> {
