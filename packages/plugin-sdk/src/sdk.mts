@@ -931,13 +931,14 @@ const isCallOptions = (value: unknown): value is CallOptions => {
 type CommandCallback = (data: unknown, context: unknown) => unknown
 type ViewHandlers = Record<string, (payload: unknown, window: unknown) => unknown>
 type ExtensionProvider = (request: unknown) => unknown
+type ExtensionBinding = {callback: ExtensionProvider; token: string; sequence: number}
 
 export function createSdk(transport: SdkTransport): {sdk: Sdk; dispatch: SdkDispatch; dispose: Cleanup} {
   if (typeof transport?.request !== 'function') throw new TypeError('SDK transport requires a request function')
   const sdk: Record<string, Record<string, (...args: unknown[]) => unknown>> = Object.create(null)
   const commands = new Map<string, CommandCallback>()
   const views = new Map<string, ViewHandlers>()
-  const extensionBindings = new Map<string, {callback: ExtensionProvider; token: string; sequence: number}>()
+  const extensionBindings = new Map<string, ExtensionBinding>()
   const extensionSequences = new Map<string, number>()
   const extensionCleanup = new Map<string, Cleanup>()
   const instanceNonce = `${++sdkInstanceCounter}-${Date.now().toString(36)}`
@@ -1069,11 +1070,12 @@ export function createSdk(transport: SdkTransport): {sdk: Sdk; dispatch: SdkDisp
     Object.freeze(api)
   }
 
-  function resolveExtensionBinding(message: Record<string, unknown>) {
+  function resolveExtensionBinding(message: Record<string, unknown>, expectedBinding?: ExtensionBinding) {
     const id = `${message.contract}@${message.version}`
     const binding = extensionBindings.get(id)
     const expected = message.$registration
     if (expected !== undefined && expected !== null && typeof expected !== 'string') throw new PluginError('invalid_argument', 'Invalid plugin registration identity')
+    if (expectedBinding && binding !== expectedBinding) throw new PluginError('stale_context', 'Plugin extension provider is no longer current')
     if (!binding) {
       if (typeof expected === 'string') throw new PluginError('stale_context', 'Plugin extension provider is no longer current')
       throw new PluginError('not_found', 'Plugin extension provider is not registered')
@@ -1102,7 +1104,9 @@ export function createSdk(transport: SdkTransport): {sdk: Sdk; dispatch: SdkDisp
       }
       case 'extension': {
         const binding = resolveExtensionBinding(message)
-        return encodeSdkValue(await binding.callback({method: message.method, input: message.input}))
+        const result = await binding.callback({method: message.method, input: message.input})
+        resolveExtensionBinding(message, binding)
+        return encodeSdkValue(result)
       }
       case 'event': {
         const callbacks = listeners.get(message.event as string) ?? []
