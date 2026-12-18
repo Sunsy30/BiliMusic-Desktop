@@ -540,7 +540,9 @@
     "behavior": "逐字播放和媒体背景跟随播放时钟",
     "regression": [
       "tests/lyrics-media-layout.test.mjs",
-      "tests/lyric-clock.test.mjs"
+      "tests/lyric-clock.test.mjs",
+      "tests/r30-lyric-stage.test.mjs",
+      "tests/r30-lyrics-entry.test.mjs"
     ]
   },
   {

@@ -21,6 +21,16 @@
         "id": "depth",
         "title": "景深返回",
         "entry": "effects/depth.json"
+      },
+      {
+        "id": "rowboat-path",
+        "title": "行舟路径",
+        "entry": "effects/rowboat-path.json"
+      },
+      {
+        "id": "stardust",
+        "title": "星尘粒子与仪表",
+        "entry": "effects/stardust.json"
       }
     ]
   }

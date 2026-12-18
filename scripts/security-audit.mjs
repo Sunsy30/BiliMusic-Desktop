@@ -123,7 +123,10 @@ export function sourceIssues(file, text) {
     for (const [pattern, what] of SINKS) {
       if (pattern.test(line)) found.push(`${file}:${number}: ${what}`)
     }
-    for (const match of line.matchAll(/\bhttp:\/\/([^\s"'`)<]+)/g)) {
+    // Only the literal SVG namespace argument is non-network. Still scan
+    // every other URL on the same line, including requests to www.w3.org.
+    const network = line.replace(/\bdocument\.createElementNS\(\s*(['"])http:\/\/www\.w3\.org\/2000\/svg\1\s*,/g, ' ')
+    for (const match of network.matchAll(/\bhttp:\/\/([^\s"'`)<]+)/g)) {
       const host = match[1].split(/[/:]/)[0]
       if (!LOCAL_HOSTS.has(host) && !LOCAL_HOSTS.has(host.toLowerCase())) {
         found.push(`${file}:${number}: plain-HTTP origin ${host}`)

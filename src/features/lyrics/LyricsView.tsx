@@ -72,7 +72,9 @@ import {LyricsBiasControl} from './LyricsBiasControl'
 import {useAutoLyricAlignment} from './useAutoLyricAlignment'
 import {createLyricSpringController, lyricAnchorRatio, lyricInterludeState, lyricLineVisual, lyricScrollTarget} from './appleLyricMotion'
 import {useLyricWindow} from './useLyricWindow'
-import {createLyricPresentationActions, resolveLyricTimeline, useLyricPlaybackSnapshot, type LyricPresentationModel, type LyricPresentationRenderer} from './lyricPresentation'
+import {createLyricPresentationActions, resolveLyricTimeline, useLyricPlaybackSnapshot, type LyricPresentationModel, type LyricPresentationRenderer, type ResolvedLyricTimeline} from './lyricPresentation'
+import {createLyricStageModel, type LyricStageCluster, type LyricStageLine} from './lyricStage'
+import {createLyricStageController, useLyricStageSelection, type LyricStageController} from './lyricStageRuntime'
 
 const danmakuDensityLabels = ['1/8', '1/4', '1/2', '全屏']
 
@@ -118,9 +120,76 @@ function LyricInterlude({lines, biasMs}: {readonly lines: readonly LyricLine[]; 
   )
 }
 
+function StageClusterText({clusters, word}: {readonly clusters: readonly LyricStageCluster[]; readonly word?: number}) {
+  return (
+    <>
+      {clusters.map(cluster => (
+        <span key={cluster.index} className="lyric-cluster" data-stage-cluster="" {...(word === undefined ? {} : {'data-stage-word': word})}>
+          {cluster.text}
+        </span>
+      ))}
+    </>
+  )
+}
+
+function StageLineContent({line, pathMode}: {readonly line: LyricStageLine; readonly pathMode: boolean}) {
+  if (pathMode) {
+    if (line.words?.length) {
+      return (
+        <>
+          {line.words.flatMap(word =>
+            word.clusters.map(cluster => (
+              <span key={`${word.index}:${cluster.index}`} className="lyric-cluster stage-cluster" data-stage-cluster="" data-stage-word={word.index}>
+                {cluster.text}
+              </span>
+            ))
+          )}
+        </>
+      )
+    }
+    return (
+      <>
+        {line.clusters.map(cluster => (
+          <span key={cluster.index} className="lyric-cluster stage-cluster" data-stage-cluster="" data-stage-word={0}>
+            {cluster.text}
+          </span>
+        ))}
+      </>
+    )
+  }
+  if (line.words?.length) {
+    return (
+      <>
+        {line.words.map(word => (
+          <span key={word.index} className="lyric-word stage-word" data-stage-word={word.index}>
+            <StageClusterText clusters={word.clusters} />
+          </span>
+        ))}
+      </>
+    )
+  }
+  return (
+    <span className="lyric-word stage-word" data-stage-word={0}>
+      <StageClusterText clusters={line.clusters} />
+    </span>
+  )
+}
+
+function lyricStageState(active: boolean, reducedMotion: boolean): 'active' | 'reduced' | undefined {
+  if (!active) return undefined
+  return reducedMotion ? 'reduced' : 'active'
+}
+
+function lyricStageTypography(line: LyricStageLine | undefined, active: boolean, layout: string) {
+  if (!line) return undefined
+  if (layout === 'path' && !active && line.typography === 'path') return 'horizontal'
+  return line.typography
+}
+
 export function LyricsView({open = true, duplicatePreview, chapters, fullscreenRequested, setVideoFullscreen, inert = false, motionSurface, volumeAccessory: Accessory, onSwipeRelease, onMiniPlayer, onOpenSleepTimer, onClose, onFavorite, favoritePending, onOpenCollection, renderPresentation}: Props) {
   const [accessoryVisible, setAccessoryVisible] = useState(false)
   const [lyricsFocus, setLyricsFocus] = useState(false)
+  const accessoryMode = lyricsFocus ? 'lyrics' : 'cover'
   const compact = useCompactLayout()
   const tablet = useTabletWidth() && isMobile
   const dockLyrics = !isMobile || !compact || tablet
@@ -180,6 +249,9 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
   const subtitles = useBiliSubtitles()
   const [error, setError] = useState('')
   const lineRefs = useRef(new Map<number, HTMLParagraphElement>())
+  const stageDecorationRef = useRef<HTMLDivElement>(null)
+  const stageControllerRef = useRef<LyricStageController | null>(null)
+  const [stageFailedRevision, setStageFailedRevision] = useState<number | null>(null)
   const getLine = (index: number) => lineRefs.current.get(index)
   const scrollRef = useRef<HTMLDivElement>(null)
   const scrollContentRef = useRef<HTMLDivElement>(null)
@@ -663,6 +735,63 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
     setSupplementPreference(next)
     localStorage.setItem('lyrics-supplement', next)
   }
+  const stageSelection = useLyricStageSelection()
+  const stageEntriesActive = stageSelection.effects.length > 0 && !stageSelection.reducedMotion
+  const stageActive = stageEntriesActive && stageFailedRevision !== stageSelection.revision
+  const latestStageTimelineRef = useRef(timeline)
+  useLayoutEffect(() => {
+    latestStageTimelineRef.current = timeline
+  }, [timeline])
+  const stageModel = useMemo(() => {
+    if (!stageActive) return undefined
+    const liveTimeline: ResolvedLyricTimeline = {
+      ...timeline,
+      get playback() {
+        return latestStageTimelineRef.current.playback
+      },
+      get timeMsAt() {
+        return latestStageTimelineRef.current.timeMsAt
+      },
+      get lineIndexAt() {
+        return latestStageTimelineRef.current.lineIndexAt
+      }
+    }
+    return createLyricStageModel(liveTimeline, supplementMode, {layout: stageSelection.layout})
+    // The live playback getters keep per-frame time out of the controller lifecycle.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stageActive, timeline.lines, timeline.biasMs, timeline.timed, timeline.holdUntilNext, timeline.source, timeline.activeChapterIndex, supplementMode, stageSelection.layout])
+  const stageTextActive = Boolean(stageModel && stageSelection.primary)
+  const stageState = lyricStageState(stageActive, stageSelection.reducedMotion)
+  useLayoutEffect(() => {
+    const root = scrollRef.current
+    if (!open || !stageActive || !stageModel || !root) {
+      stageControllerRef.current = null
+      return
+    }
+    const controller = createLyricStageController({
+      root,
+      selection: stageSelection,
+      model: stageModel,
+      reducedMotion: stageSelection.reducedMotion,
+      decorationRoot: stageSelection.reducedMotion ? null : stageDecorationRef.current
+    })
+    if (!controller.isAvailable) {
+      controller.destroy()
+      stageControllerRef.current = null
+      setStageFailedRevision(stageSelection.revision)
+      return
+    }
+    stageControllerRef.current = controller
+    controller.start()
+    return () => {
+      if (stageControllerRef.current === controller) stageControllerRef.current = null
+      controller.destroy()
+    }
+  }, [open, stageActive, stageSelection, stageModel])
+  const stagePlaying = timeline.playback.status === 'playing' && timeline.playback.playing
+  useLayoutEffect(() => {
+    stageControllerRef.current?.setPlaying(stagePlaying)
+  }, [stagePlaying])
   const timingPreview = timeline.source !== 'subtitles' && biasOpen && syncedLyrics
   const clickableLyrics = !timingPreview && timeline.timed
   const biasMs = timeline.biasMs
@@ -674,7 +803,21 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
   const activeIndex = timeline.timed ? clockIndex : -1
   const displayTitle = timeline.title
   const displayArtist = timeline.artist
-  const lyricRange = useLyricWindow(displayLines, timingPreview ? (hoveredLine ?? activeIndex) : activeIndex, browsingLyrics, scrollRef, compact ? 60 : 72, anchorRatio, releaseFollowMotion)
+  const tallStageLayout = stageActive && stageSelection.layout !== 'horizontal'
+  const effectiveAnchorRatio = tallStageLayout ? 0.5 : anchorRatio
+  useLayoutEffect(() => {
+    anchorRatioRef.current = effectiveAnchorRatio
+  }, [effectiveAnchorRatio])
+  const lyricRange = useLyricWindow(displayLines, timingPreview ? (hoveredLine ?? activeIndex) : activeIndex, browsingLyrics, scrollRef, compact ? 60 : 72, effectiveAnchorRatio, releaseFollowMotion)
+  useLayoutEffect(() => {
+    if (!open || !stageActive) return
+    // A paused seek or virtual-window remount has no animation frame to
+    // bind the newly committed line. Sample once at the current media time.
+    stageControllerRef.current?.paint()
+  }, [open, stageActive, timeline, lyricRange.start, lyricRange.end, activeIndex])
+  const stageTypography = stageActive && stageTextActive ? (stageModel?.lines[activeIndex]?.typography ?? '') : 'none'
+  const stageLayoutKey = stageActive ? `${stageSelection.layout}:${stageSelection.revision}:${stageTypography}` : ''
+  const previousStageLayoutRef = useRef(stageLayoutKey)
   const browseTarget = lyricRange.windowed ? lyricRange.browseIndex : browseIndex
   const updateBrowseLine = () => {
     const scroll = scrollRef.current
@@ -745,7 +888,7 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
     observer.observe(scroll, {box: 'border-box'})
     syncSpacers()
     return () => observer.disconnect()
-  }, [current?.id, anchorRatio])
+  }, [current?.id, anchorRatio, effectiveAnchorRatio])
   useLayoutEffect(() => {
     if (!open || browsingLyrics || (timingPreview && hoveredLine !== null)) return
     const scroll = scrollRef.current,
@@ -753,20 +896,22 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
     if (!scroll || !content) return
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
     const seekChangedLine = seekCenter.current && activeIndex !== prevActiveRef.current
+    const stageLayoutChanged = previousStageLayoutRef.current !== stageLayoutKey
+    previousStageLayoutRef.current = stageLayoutKey
     // The viewport follows the song, so it must stay animated even when the
     // platform asks for reduced motion (Windows "best performance" reports
     // `reduce`; snapping there was feedback 8f2fba6a). Reduced motion only
     // drops the decorative per-line cascade; lyrics.css drops the rest.
-    const instant = instantCenter.current || seekChangedLine || biasOpen
+    const instant = instantCenter.current || seekChangedLine || biasOpen || stageLayoutChanged
     if (seekChangedLine) seekCenter.current = false
     const line = getLine(activeIndex)
     if (line) {
-      const target = lyricScrollTarget(content.offsetTop + line.offsetTop, line.offsetHeight, scroll.clientHeight, anchorRatio)
+      const target = lyricScrollTarget(content.offsetTop + line.offsetTop, line.offsetHeight, scroll.clientHeight, effectiveAnchorRatio)
       const currentTime = displayLines[activeIndex].timeMs
       const previousTime = displayLines[activeIndex - 1]?.timeMs ?? -Infinity
       const nextTime = displayLines[activeIndex + 1]?.timeMs ?? Infinity
       const intervalMs = Math.min(currentTime - previousTime, nextTime - currentTime) / usePlayerStore.getState().rate
-      const distant = lyricRange.windowed && Math.abs(target - scroll.scrollTop) > scroll.clientHeight * 3
+      const distant = tallStageLayout || (lyricRange.windowed && Math.abs(target - scroll.scrollTop) > scroll.clientHeight * 3)
       springRef.current?.animate(scroll, content, target, getLine, activeIndex, prevActiveRef.current, instant || distant, intervalMs, reduced || isOHOS)
       prevActiveRef.current = activeIndex
       instantCenter.current = false
@@ -775,7 +920,7 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
       prevActiveRef.current = -1
       instantCenter.current = false
     }
-  }, [open, activeIndex, browsingLyrics, timingPreview, hoveredLine === null, biasMs, displayLines, supplementMode, foregroundRevision, anchorRatio, biasOpen])
+  }, [open, activeIndex, browsingLyrics, timingPreview, hoveredLine === null, biasMs, displayLines, supplementMode, foregroundRevision, effectiveAnchorRatio, biasOpen, stageLayoutKey, tallStageLayout])
 
   function adjustBias(delta: number) {
     if (chapter) {
@@ -1014,7 +1159,8 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
   )
 
   return (
-    <section ref={panel} className="lyrics-view" inert={!open || inert}>
+    <section ref={panel} className="lyrics-view" inert={!open || inert} data-lyric-stage={stageState} data-lyric-layout={stageActive ? stageSelection.layout : undefined}>
+      {stageActive && !stageSelection.reducedMotion && <div ref={stageDecorationRef} className="lyric-stage-decoration" aria-hidden="true" />}
       {dockLyrics &&
         dockActions &&
         createPortal(
@@ -1216,7 +1362,7 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
         </div>
       </header>
       <div className={videoFullscreen ? 'lyrics-album-pane video-fullscreen' : 'lyrics-album-pane'}>
-        <div className="lyrics-media" ref={artworkFit.stage} data-volume-accessory={mediaMode === 'cover' && Accessory && accessoryVisible ? (lyricsFocus ? 'lyrics' : 'cover') : undefined}>
+        <div className="lyrics-media" ref={artworkFit.stage} data-volume-accessory={mediaMode === 'cover' && Accessory && accessoryVisible ? accessoryMode : undefined}>
           {Accessory && mediaMode === 'cover' && <Accessory surface="compact-player" setLyrics={setLyricsFocus} onAvailable={setAccessoryVisible} />}
           <div ref={videoCover} style={artworkFit.style} className={mediaMode === 'video' ? 'lyrics-cover video-active' : 'lyrics-cover'} data-swipe-cover={swipeCover || undefined} data-media-mode={mediaMode} {...(swipeCover ? coverDrag : {})}>
             {videoUrl && mediaMode === 'video' && <SyncedVideo key={videoScope} onReload={reloadVideo} src={videoUrl} poster={coverUrl} track={current} codecs={videoSource?.codecs} diagnostic={videoSource?.diagnostic} active suspended={!open} onReady={markVideoReady} onFailed={failVideo} />}
@@ -1347,6 +1493,8 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
         onScroll={open && browsingLyrics ? updateBrowseLine : undefined}
         onPointerLeave={() => setHoveredLine(null)}
         className={`lyrics-scroll${timingPreview ? ' lyrics-timing-preview' : ''}`}
+        data-lyric-stage={stageState}
+        data-lyric-layout={stageActive ? stageSelection.layout : undefined}
         data-browsing={browsingLyrics || undefined}
         style={lyricRange.windowed ? ({'--lyric-window-top': `${lyricRange.topSpacerPx}px`, '--lyric-window-bottom': `${lyricRange.bottomSpacerPx}px`} as CSSProperties) : undefined}
         aria-live={lyricRange.windowed ? undefined : 'polite'}
@@ -1368,6 +1516,9 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
                   const visual = lyricLineVisual(index, activeIndex, browsingLyrics || timingPreview)
                   const showInterlude = interludeBefore === index && index > activeIndex
                   const active = index === activeIndex
+                  const stageLine = stageTextActive ? stageModel?.lines[index] : undefined
+                  const pathMode = Boolean(stageLine && active && stageSelection.layout === 'path' && stageLine.typography === 'path')
+                  const renderedTypography = lyricStageTypography(stageLine, active, stageSelection.layout)
                   const lineInteraction =
                     timingPreview || clickableLyrics
                       ? {
@@ -1414,10 +1565,21 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
                         {...lineInteraction}
                       >
                         <span className="lyric-line-body">
-                          <span className="lyric-original">
-                            <WordLyric line={line} active={active} timeMs={active ? (liveClock?.() ?? lyricTimeMs) : 0} clock={active ? liveClock : undefined} stableLayout />
+                          <span
+                            className="lyric-original"
+                            data-stage-line={stageTextActive ? index : undefined}
+                            data-stage-active={stageTextActive && active ? '' : undefined}
+                            data-stage-typography={stageTextActive ? renderedTypography : undefined}
+                            data-stage-long={stageTextActive && stageLine?.longLine ? '' : undefined}
+                            data-stage-mixed={stageTextActive && stageLine?.mixed ? '' : undefined}
+                          >
+                            {stageTextActive && stageLine ? <StageLineContent line={stageLine} pathMode={pathMode} /> : <WordLyric line={line} active={active} timeMs={active ? (liveClock?.() ?? lyricTimeMs) : 0} clock={active ? liveClock : undefined} stableLayout />}
                           </span>
-                          {supplementMode !== 'off' && line[supplementMode] && <span className="lyric-secondary">{line[supplementMode]}</span>}
+                          {supplementMode !== 'off' && line[supplementMode] && (
+                            <span className="lyric-secondary" data-stage-translation={stageTextActive ? index : undefined}>
+                              {line[supplementMode]}
+                            </span>
+                          )}
                         </span>
                         {browsingLyrics && clickableLyrics && browseTarget === index && (
                           <button
