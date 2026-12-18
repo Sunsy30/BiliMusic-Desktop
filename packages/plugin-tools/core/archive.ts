@@ -2,8 +2,9 @@ import {inflateRawSync} from 'node:zlib'
 import type {PluginManifest} from '@bilimusic/plugin-sdk'
 import type {ThemeAssetKind} from '@bilimusic/plugin-sdk/theme'
 import {contract, limits, theme} from './sdk-source.js'
+import {validateVisualPackage} from './visual-graph.js'
 
-const {isPackagePath, manifestResources, validateManifest} = contract
+const {isPackagePath, manifestResources, validateManifest, validateVisualDocument, VISUAL} = contract
 const {ICON_THEME_LIMIT, THEME_ASSET_SLOTS, THEME_LIMITS, validateIconThemeDocument, parseThemeDocument, checkMaterialVersion, validThemeAsset} = theme
 
 /** Hard limits applied to plugin archives, generated from packages/plugin-sdk/limits.json. */
@@ -39,7 +40,7 @@ function check(condition: unknown, message: string): asserts condition {
 }
 
 function pathAllowed(name: string): boolean {
-  return isPackagePath(name) && (name === 'manifest.json' || (/^(?:code|views|assets|themes|icons)\//.test(name) && !/\.(?:bmplugin|zip)$/i.test(name)))
+  return isPackagePath(name) && (name === 'manifest.json' || (/^(?:code|views|assets|themes|icons|layouts|widgets|effects|presets)\//.test(name) && !/\.(?:bmplugin|zip)$/i.test(name)))
 }
 
 function verifyPaths(files: ReadonlyMap<string, Uint8Array>): void {
@@ -100,6 +101,28 @@ function verifyEntrySource(files: ReadonlyMap<string, Uint8Array>, entry: string
   }
 }
 
+function verifyVisualContributions(files: ReadonlyMap<string, Uint8Array>, manifest: PluginManifest): void {
+  const layouts = new Map<string, unknown>()
+  const widgets = new Map<string, unknown>()
+  for (const category of ['layouts', 'widgets', 'effects', 'presets'] as const) {
+    for (const contribution of manifest.contributes?.[category] ?? []) {
+      const source = files.get(contribution.entry)
+      check(source !== undefined, `Missing plugin package resource: ${contribution.entry}`)
+      check(source.length <= VISUAL.limits.documentBytes, `Visual document exceeds its size limit: ${contribution.entry}`)
+      let document: unknown
+      try {
+        document = JSON.parse(textDecoder.decode(source))
+      } catch {
+        throw new Error(`Invalid visual JSON document: ${contribution.entry}`)
+      }
+      validateVisualDocument(manifest, category, document)
+      if (category === 'layouts') layouts.set(contribution.id, document)
+      else if (category === 'widgets') widgets.set(contribution.id, document)
+    }
+  }
+  validateVisualPackage(manifest, layouts, widgets)
+}
+
 function verifyFiles(files: ReadonlyMap<string, Uint8Array>, onTheme?: (entry: string, doc: ReturnType<typeof verifyTheme>) => void): PluginManifest {
   verifyPaths(files)
   const bytes = files.get('manifest.json')
@@ -123,6 +146,7 @@ function verifyFiles(files: ReadonlyMap<string, Uint8Array>, onTheme?: (entry: s
     onTheme?.(entry, document)
   }
   for (const iconTheme of manifest.contributes?.iconThemes ?? []) verifyIconTheme(files, iconTheme.entry)
+  verifyVisualContributions(files, manifest)
   return manifest
 }
 

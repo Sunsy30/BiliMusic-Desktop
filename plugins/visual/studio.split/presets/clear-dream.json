@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "layout": "studio.split/layouts/compact",
+  "bindings": {
+    "player.lyrics": "luna.type/effects/word-highlight",
+    "player.primary": "host/controls/playPause",
+    "player.accessory": "studio.split/widgets/dial",
+    "navigation.stack.back": "river.motion/effects/depth"
+  },
+  "params": {
+    "accent": "#51dbea",
+    "density": 0.6
+  },
+  "capabilities": [
+    "visual.presets"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ]
+}

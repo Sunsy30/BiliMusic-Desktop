@@ -80,7 +80,7 @@
 
 ## 本次验证
 
-执行：`node --test tests/external-song-match.test.mjs`、`npx tsc --noEmit`。
+执行：`node --test tests/external-song-match.test.mjs`、`pnpm run typecheck`。
 
 - 32 项构造场景验证：包括原唱、Live、翻唱、伴奏、Remix、重制、语言、加速版、短曲名、英文单词边界、HTML 实体、多歌手、未知时长、未知分 P、父标题污染、同 BV 不同 CID、候选歧义及详情请求上限。
 - 2 项真实接口快照验证：同一个 B 站视频与网易云 5 条歌曲记录的交叉检查。四条普通版本记录为建议自动选择；一条明确的 Remastered 2022 记录转人工确认。**这是一个视频样本，并非五首独立歌曲。**

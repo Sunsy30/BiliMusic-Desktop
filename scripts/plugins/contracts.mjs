@@ -401,3 +401,904 @@ const cases = [
 ]
 export const manifestCases = cases.map(([id, views, base = {}, rest = {}, error = null, legacyHostIcon]) => ({id, manifest: {...manifest, ...base, contributes: {views, ...rest}}, error, legacyHostIcon}))
 export const resources = {'code/main.js': 'export function activate() {}', 'code/ui.js': 'export function render() {}', 'views/home.html': '<main></main>', 'icons/list.json': JSON.stringify({format: 'vector-v1', icons: {bars: ['M0 0L5 5']}})}
+
+// Visual contribution contract (R26 / #205). Every document is closed JSON:
+// the catalog below is the single source for the SDK constants, Rust checks,
+// CLI archive validation and shared positive/negative fixtures.
+const visualPlatforms = ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony']
+const everyPlatform = [...visualPlatforms]
+const numericProperty = (unit, min, max) => ({kind: 'number', unit, min, max})
+const colorProperty = {kind: 'color', unit: 'color'}
+const role = (family, inputs, properties) => ({family, inputs, properties})
+const textTransforms = ['opacity', 'color', 'fill', 'stroke', 'strokeWidth', 'scale', 'translateX', 'translateY', 'rotate', 'clipProgress', 'progress']
+const action = (permission = null, param = null, capability = null) => ({permission, param, capability})
+const numberParam = (min, max, {unit = 'ratio', step} = {}) => ({type: 'number', min, max, unit, ...(step === undefined ? {} : {step})})
+const enumParam = (...values) => ({type: 'enum', values})
+
+export const visual = {
+  schema: 1,
+  minimumApp: '0.6.0',
+  limits: {
+    manifestEntries: 50,
+    documentBytes: 65536,
+    tracks: 64,
+    keyframes: 128,
+    nodes: 256,
+    depth: 12,
+    params: 64,
+    paths: 64,
+    pathPoints: 64,
+    masks: 32,
+    gradientStops: 8,
+    states: 32,
+    transitions: 128,
+    gestures: 16,
+    bindings: 16,
+    layoutNodes: 256,
+    breakpoints: 6,
+    variants: 12,
+    presetEntries: 64
+  },
+  categories: ['layouts', 'widgets', 'effects', 'presets'],
+  platforms: everyPlatform,
+  roles: {
+    'navigation.stack': role('navigation', ['progress', 'intent', 'axis', 'direction', 'settle'], ['opacity', 'scale', 'translateX', 'translateY', 'translateZ', 'clipProgress', 'radiusPx', 'blurPx']),
+    'navigation.tabs': role('navigation', ['progress', 'intent', 'direction', 'settle'], ['opacity', 'scale', 'translateX', 'translateY', 'clipProgress', 'color']),
+    overlay: role('overlay', ['progress', 'intent', 'settle'], ['opacity', 'scale', 'translateY', 'blurPx', 'clipProgress', 'color']),
+    'player.surface': role('surface', ['progress', 'intent', 'axis', 'settle'], ['opacity', 'scale', 'translateY', 'translateZ', 'radiusPx', 'clipProgress', 'blurPx']),
+    artwork: role('shared', ['progress', 'fromRect', 'toRect', 'clip', 'radius'], ['opacity', 'scale', 'translateX', 'translateY', 'radiusPx', 'clipProgress']),
+    avatar: role('shared', ['progress', 'fromRect', 'toRect', 'clip', 'radius'], ['opacity', 'scale', 'translateX', 'translateY', 'radiusPx', 'clipProgress']),
+    title: role('shared', ['progress', 'fromRect', 'toRect', 'measure'], ['opacity', 'scale', 'translateX', 'translateY', 'color']),
+    container: role('shared', ['progress', 'fromRect', 'toRect', 'clip', 'radius'], ['opacity', 'scale', 'translateX', 'translateY', 'radiusPx', 'clipProgress', 'backgroundColor']),
+    'text.line': role('text', ['line.progress', 'index', 'measure', 'visibility'], textTransforms),
+    'text.word': role('text', ['word.progress', 'line.progress', 'index', 'measure'], textTransforms),
+    'text.translation': role('text', ['line.progress', 'index', 'measure', 'visibility'], textTransforms),
+    background: role('scene', ['clock', 'theme', 'artwork', 'bands', 'energy', 'peak'], ['opacity', 'scale', 'rotate', 'blurPx', 'color', 'brightness', 'saturation']),
+    scene: role('scene', ['clock', 'theme', 'artwork', 'bands', 'energy', 'peak'], ['opacity', 'scale', 'translateX', 'translateY', 'rotate', 'blurPx', 'brightness', 'saturation']),
+    visualizer: role('scene', ['clock', 'bands', 'energy', 'peak'], ['opacity', 'scale', 'translateY', 'rotate', 'value', 'color', 'brightness']),
+    control: role('control', ['pressed', 'focused', 'selected', 'visible'], ['opacity', 'scale', 'radiusPx', 'translateY', 'color', 'backgroundColor']),
+    indicator: role('control', ['pressed', 'focused', 'selected', 'task.progress', 'visible'], ['opacity', 'scale', 'translateX', 'progress', 'color', 'backgroundColor']),
+    progress: role('control', ['task.progress', 'value', 'visible'], ['opacity', 'scale', 'clipProgress', 'progress', 'color', 'backgroundColor']),
+    'list.item': role('list', ['visibility', 'selected', 'pressed', 'index'], ['opacity', 'scale', 'translateX', 'translateY', 'clipProgress', 'radiusPx', 'backgroundColor']),
+    widget: role('widget', ['state', 'param', 'signal', 'press', 'focus'], ['opacity', 'scale', 'rotate', 'translateX', 'translateY', 'radiusPx', 'color', 'backgroundColor']),
+    'plugin.surface': role('plugin', ['state', 'param', 'signal', 'visibility'], ['opacity', 'scale', 'translateX', 'translateY', 'radiusPx', 'color'])
+  },
+  intents: ['back', 'forward', 'push', 'pop', 'tab', 'open', 'close', 'enter', 'exit', 'highlight', 'reveal', 'select', 'press', 'hover', 'focus', 'progress', 'theme', 'visibility'],
+  surfaces: ['player', 'lyrics', 'immersive', 'mini-player', 'compact-player', 'floating-lyrics', 'large-screen', 'queue', 'navigation', 'overlay', 'plugin-page'],
+  inputs: [
+    {id: 'navigation.progress', unit: 'ratio', capability: 'navigation.progress'},
+    {id: 'navigation.tabs', unit: 'ratio', capability: 'navigation.tabs'},
+    {id: 'overlay.progress', unit: 'ratio', capability: 'overlay.progress'},
+    {id: 'artwork.snapshot', unit: 'ratio', capability: 'artwork.snapshot'},
+    {id: 'text.measure', unit: 'ratio', capability: 'text.measure'},
+    {id: 'player.surface', unit: 'ratio', capability: 'player.progress'},
+    {id: 'player.progress', unit: 'ratio', capability: 'player.progress'},
+    {id: 'player.clock', unit: 'ms', capability: 'player.progress'},
+    {id: 'lyrics.clock', unit: 'ms', capability: 'lyrics.clock'},
+    {id: 'lyrics.line', unit: 'ratio', capability: 'text.measure'},
+    {id: 'lyrics.word', unit: 'ratio', capability: 'lyrics.word'},
+    {id: 'lyrics.translation', unit: 'ratio', capability: 'lyrics.translation'},
+    {id: 'task.progress', unit: 'ratio', capability: 'visual.keyframes'},
+    {id: 'list.visibility', unit: 'ratio', capability: 'visual.keyframes'},
+    {id: 'control.press', unit: 'ratio', capability: 'input.pointer'},
+    {id: 'control.value', unit: 'ratio', capability: 'input.pointer'},
+    {id: 'theme.mode', unit: 'ratio', capability: 'theme.materials'},
+    {id: 'gesture.angle', unit: 'deg', capability: 'input.gesture'},
+    {id: 'gesture.distance', unit: 'px', capability: 'input.gesture'},
+    {id: 'gesture.value', unit: 'ratio', capability: 'input.gesture'},
+    {id: 'host.clock', unit: 'ms', capability: 'visual.keyframes'},
+    {id: 'audio.bands', unit: 'ratio', capability: 'audio.bands'},
+    {id: 'audio.energy', unit: 'ratio', capability: 'audio.energy'},
+    {id: 'audio.peak', unit: 'ratio', capability: 'audio.peak'}
+  ],
+  drivers: [
+    'navigation.progress',
+    'navigation.tabs',
+    'overlay.progress',
+    'artwork.snapshot',
+    'text.measure',
+    'player.surface',
+    'player.progress',
+    'player.clock',
+    'lyrics.clock',
+    'lyrics.line',
+    'lyrics.word',
+    'lyrics.translation',
+    'task.progress',
+    'list.visibility',
+    'control.press',
+    'control.value',
+    'theme.mode',
+    'gesture.angle',
+    'gesture.distance',
+    'gesture.value',
+    'host.clock',
+    'audio.bands',
+    'audio.energy',
+    'audio.peak'
+  ],
+  properties: {
+    opacity: numericProperty('ratio', 0, 1),
+    scale: numericProperty('ratio', 0, 10),
+    radiusPx: numericProperty('px', 0, 4096),
+    blurPx: numericProperty('px', 0, 256),
+    translateX: numericProperty('px', -10000, 10000),
+    translateY: numericProperty('px', -10000, 10000),
+    translateZ: numericProperty('px', -10000, 10000),
+    rotate: numericProperty('deg', -3600, 3600),
+    rotateX: numericProperty('deg', -3600, 3600),
+    rotateY: numericProperty('deg', -3600, 3600),
+    strokeWidth: numericProperty('px', 0, 256),
+    clipProgress: numericProperty('ratio', 0, 1),
+    progress: numericProperty('ratio', 0, 1),
+    offsetDistance: numericProperty('ratio', 0, 1),
+    brightness: numericProperty('ratio', 0, 4),
+    saturation: numericProperty('ratio', 0, 4),
+    value: numericProperty('ratio', -1000000, 1000000),
+    color: colorProperty,
+    fill: colorProperty,
+    stroke: colorProperty,
+    backgroundColor: colorProperty,
+    borderColor: colorProperty
+  },
+  easings: ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out', 'step-start', 'step-end', 'cubic-out', 'cubic-in-out', 'back-out', 'bounce-out', 'elastic-out'],
+  nodeOps: ['const', 'param', 'input', 'add', 'sub', 'mul', 'div', 'min', 'max', 'sin', 'cos', 'abs', 'floor', 'round', 'clamp', 'range', 'lerp', 'mixColor', 'seededRandom'],
+  capabilities: {
+    'navigation.progress': everyPlatform,
+    'navigation.tabs': everyPlatform,
+    'overlay.progress': everyPlatform,
+    'player.progress': everyPlatform,
+    'artwork.snapshot': everyPlatform,
+    'text.measure': everyPlatform,
+    'lyrics.clock': everyPlatform,
+    'lyrics.word': everyPlatform,
+    'lyrics.translation': everyPlatform,
+    'theme.materials': everyPlatform,
+    'visual.keyframes': everyPlatform,
+    'visual.paths': everyPlatform,
+    'visual.masks': everyPlatform,
+    'visual.states': everyPlatform,
+    'visual.gestures': everyPlatform,
+    'visual.layout': everyPlatform,
+    'visual.widgets': everyPlatform,
+    'visual.presets': everyPlatform,
+    'input.pointer': everyPlatform,
+    'input.gesture': everyPlatform,
+    'input.keyboard': everyPlatform,
+    'input.wheel': ['macos', 'windows', 'linux', 'ios', 'android', 'harmony']
+  },
+  unsupportedCapabilities: ['audio.bands', 'audio.energy', 'audio.peak', 'render.waapi', 'render.canvas2d', 'render.webgl2', 'render.worker', 'platform.snapshot', 'platform.native-window', 'window.floating', 'render.shader'],
+  actions: {
+    'display.next': action(),
+    'display.previous': action(),
+    'display.toggle': action(),
+    'display.set': action(null, enumParam('lyrics', 'cover', 'stage')),
+    'player.toggle': action('player.control'),
+    'player.playPause': action('player.control'),
+    'player.play': action('player.control'),
+    'player.pause': action('player.control'),
+    'player.next': action('player.control'),
+    'player.previous': action('player.control'),
+    'player.seek': action('player.control', numberParam(0, 1, {step: 0.001})),
+    'player.setVolume': action('player.control', numberParam(0, 1, {step: 0.01})),
+    'player.setSpeed': action('player.control', numberParam(0.25, 4, {step: 0.05})),
+    'player.setMode': action('player.control', enumParam('ordered', 'repeat', 'single', 'shuffle')),
+    'player.favorite': action('library.write', {type: 'boolean'}),
+    'player.toggleFavorite': action('library.write', {type: 'boolean'}),
+    'host.back': action(),
+    'host.close': action(),
+    'host.expand': action(),
+    'host.collapse': action(),
+    'host.openQueue': action(),
+    'window.toggleFloating': action(null, {type: 'boolean'}, 'window.floating')
+  },
+  hostControls: ['playPause', 'play', 'pause', 'previous', 'next', 'seek', 'volume', 'queue', 'favorite', 'lyrics', 'mode', 'speed', 'back', 'close', 'expand', 'collapse', 'cover', 'title', 'duration'],
+  hostRefCategories: ['controls'],
+  gestureKinds: ['rotation', 'drag', 'tap', 'press', 'wheel', 'key'],
+  gestureAxes: ['x', 'y', 'angle', 'radial'],
+  gestureEvents: ['start', 'update', 'end', 'cancel', 'tap', 'press'],
+  gestureInputs: ['value', 'delta', 'progress', 'angle', 'distance', 'velocity', 'step'],
+  stateEvents: ['pointer.down', 'pointer.move', 'pointer.up', 'pointer.cancel', 'key.down', 'key.up', 'focus', 'blur', 'gesture.start', 'gesture.update', 'gesture.end', 'gesture.cancel', 'gesture.tap', 'timeout', 'enter', 'leave', 'disabled', 'enabled', 'release'],
+  layoutNodeTypes: ['row', 'column', 'stack', 'grid', 'absolute', 'region', 'component', 'widget', 'space', 'canvas'],
+  pathKinds: ['line', 'polyline', 'arc', 'circle', 'ellipse', 'rect', 'cubic', 'quadratic'],
+  maskKinds: ['rect', 'ellipse', 'linear-gradient', 'radial-gradient', 'path'],
+  paramTypes: ['number', 'color', 'boolean', 'enum', 'string'],
+  paramUnits: ['ratio', 'px', 'deg', 'ms', 'none'],
+  sensitiveTokens: ['account', 'uid', 'token', 'secret', 'password', 'cookie', 'credential', 'authorization', 'session', 'file', 'path', 'url', 'origin', 'query', 'permission', 'grant', 'html', 'script', 'css', 'selector']
+}
+
+const fullPlatforms = [...visualPlatforms]
+
+const riverManifest = {
+  format: 'bmplugin/1',
+  id: 'river.motion',
+  version: '1.0.0',
+  hostApiVersion: 2,
+  minAppVersion: '0.6.0',
+  platforms: fullPlatforms,
+  entry: null,
+  permissions: [],
+  contributes: {
+    effects: [{id: 'depth', title: '景深返回', entry: 'effects/depth.json'}]
+  }
+}
+
+const riverDepth = {
+  schema: 1,
+  match: {role: 'navigation.stack', intent: 'back'},
+  driver: 'navigation.progress',
+  capabilities: ['navigation.progress', 'visual.keyframes'],
+  platforms: fullPlatforms,
+  tracks: [
+    {
+      target: 'destination.content',
+      property: 'scale',
+      keys: [
+        [0, 0.96],
+        [1, 1]
+      ],
+      easing: 'ease-out'
+    },
+    {
+      target: 'destination.scrim',
+      property: 'opacity',
+      keys: [
+        [0, 0.14],
+        [1, 0]
+      ]
+    },
+    {
+      target: 'source.decoration',
+      property: 'radiusPx',
+      keys: [
+        [0, 0],
+        [0.3, 18],
+        [1, 18]
+      ]
+    }
+  ],
+  fallback: 'host'
+}
+
+const lunaManifest = {
+  format: 'bmplugin/1',
+  id: 'luna.type',
+  version: '1.0.0',
+  hostApiVersion: 2,
+  minAppVersion: '0.6.0',
+  platforms: fullPlatforms,
+  entry: null,
+  permissions: [],
+  contributes: {
+    effects: [{id: 'word-highlight', title: '逐字高亮', entry: 'effects/word-highlight.json'}]
+  }
+}
+
+const lunaHighlight = {
+  schema: 1,
+  match: {role: 'text.word', intent: 'highlight'},
+  driver: 'lyrics.word',
+  capabilities: ['lyrics.word', 'lyrics.clock', 'visual.keyframes'],
+  platforms: fullPlatforms,
+  params: [{id: 'accent', type: 'color', default: '#51dbea', label: '高亮颜色'}],
+  tracks: [
+    {
+      target: 'text.word',
+      property: 'color',
+      keys: [
+        [0, '#82909e'],
+        [1, '#51dbea']
+      ],
+      easing: 'ease-out'
+    },
+    {
+      target: 'text.word',
+      property: 'scale',
+      keys: [
+        [0, 1],
+        [1, 1.06]
+      ],
+      easing: 'ease-out'
+    },
+    {
+      target: 'text.translation',
+      property: 'opacity',
+      keys: [
+        [0, 0],
+        [1, 1]
+      ]
+    }
+  ],
+  fallback: 'host'
+}
+
+const studioManifest = {
+  format: 'bmplugin/1',
+  id: 'studio.split',
+  version: '1.0.0',
+  hostApiVersion: 2,
+  minAppVersion: '0.6.0',
+  platforms: fullPlatforms,
+  entry: null,
+  permissions: [{name: 'player.control'}],
+  dependencies: [
+    {id: 'river.motion', range: '>=1.0.0'},
+    {id: 'luna.type', range: '>=1.0.0'}
+  ],
+  contributes: {
+    layouts: [{id: 'compact', title: '紧凑播放页', entry: 'layouts/compact.json'}],
+    widgets: [{id: 'dial', title: '音量转盘', entry: 'widgets/dial.json'}],
+    presets: [{id: 'clear-dream', title: '满船清梦', entry: 'presets/clear-dream.json'}]
+  }
+}
+
+const studioLayout = {
+  schema: 1,
+  surface: 'player',
+  capabilities: ['visual.layout'],
+  platforms: fullPlatforms,
+  root: {
+    type: 'column',
+    gap: 'small',
+    padding: 'medium',
+    children: [
+      {type: 'region', id: 'player.lyrics', accept: 'text.line', grow: 1},
+      {type: 'region', id: 'player.accessory', accept: 'widget', optional: true},
+      {type: 'region', id: 'player.primary', accept: 'control', requiredAction: 'playPause'}
+    ]
+  }
+}
+
+const studioWidget = {
+  schema: 1,
+  surfaces: ['compact-player', 'mini-player'],
+  regions: ['compact.controls', 'mini-player.expanded'],
+  minSize: {width: 72, height: 72},
+  idealSize: {width: 96, height: 96},
+  focusable: true,
+  accessibleName: '音量转盘',
+  capabilities: ['visual.widgets', 'visual.layout', 'visual.gestures', 'input.gesture', 'input.pointer'],
+  platforms: fullPlatforms,
+  root: {
+    type: 'column',
+    gap: 'small',
+    children: [
+      {type: 'component', ref: 'host/controls/playPause'},
+      {type: 'space', grow: 1}
+    ]
+  },
+  gestures: [
+    {
+      id: 'dial',
+      kind: 'rotation',
+      axis: 'angle',
+      deadzone: 0.04,
+      thresholdPx: 6,
+      continuous: true,
+      bindings: [
+        {event: 'update', action: 'player.setVolume', mapping: {input: 'angle', inMin: -180, inMax: 180, outMin: 0, outMax: 1, clamp: true, step: 0.01}},
+        {event: 'tap', action: 'display.next'}
+      ]
+    },
+    {
+      id: 'volume-bar',
+      kind: 'drag',
+      axis: 'x',
+      thresholdPx: 8,
+      bindings: [{event: 'end', action: 'player.setVolume', mapping: {input: 'progress', inMin: 0, inMax: 1, outMin: 0, outMax: 1, clamp: true, step: 0.01}}]
+    }
+  ]
+}
+
+const studioPreset = {
+  schema: 1,
+  layout: 'studio.split/layouts/compact',
+  bindings: {
+    'player.lyrics': 'luna.type/effects/word-highlight',
+    'player.primary': 'host/controls/playPause',
+    'player.accessory': 'studio.split/widgets/dial',
+    'navigation.stack.back': 'river.motion/effects/depth'
+  },
+  params: {accent: '#51dbea', density: 0.6},
+  capabilities: ['visual.presets'],
+  platforms: fullPlatforms
+}
+
+export const visualSamples = {
+  river: {manifest: riverManifest, files: {'effects/depth.json': riverDepth}},
+  luna: {manifest: lunaManifest, files: {'effects/word-highlight.json': lunaHighlight}},
+  studio: {manifest: studioManifest, files: {'layouts/compact.json': studioLayout, 'widgets/dial.json': studioWidget, 'presets/clear-dream.json': studioPreset}}
+}
+
+function visualArchiveCase({id, sample, category, document, ...options}) {
+  const source = visualSamples[sample]
+  const manifest = structuredClone(options.manifest ?? source.manifest)
+  const files = Object.fromEntries(Object.entries(source.files).map(([path, value]) => [path, structuredClone(value)]))
+  const declaration = manifest.contributes[category].find(item => item.id === options.contribution)
+  const path = options.path ?? declaration.entry
+  files[path] = structuredClone(document)
+  if (options.dropFile) delete files[options.dropFile]
+  if (options.patch) options.patch(manifest, files)
+  return {id, category, manifest, files, error: options.error ?? null}
+}
+
+const clone = value => structuredClone(value)
+const baseDepth = clone(riverDepth)
+delete baseDepth.capabilities
+const baseHighlight = clone(lunaHighlight)
+delete baseHighlight.capabilities
+const baseWidget = clone(studioWidget)
+delete baseWidget.capabilities
+const baseLayout = clone(studioLayout)
+delete baseLayout.capabilities
+const basePreset = clone(studioPreset)
+delete basePreset.capabilities
+
+const roleDriver = name => {
+  if (name === 'text.word' || name === 'text.line' || name === 'text.translation') return 'lyrics.line'
+  if (name.startsWith('navigation')) return 'navigation.progress'
+  if (name.startsWith('overlay')) return 'overlay.progress'
+  if (name.startsWith('player.')) return 'player.surface'
+  if (name === 'artwork' || name === 'avatar') return 'artwork.snapshot'
+  if (name === 'list.item') return 'list.visibility'
+  if (name === 'control' || name === 'indicator' || name === 'progress') return 'control.value'
+  if (name === 'widget' || name === 'plugin.surface') return 'gesture.value'
+  if (name === 'background' || name === 'scene' || name === 'visualizer') return 'host.clock'
+  if (name === 'title' || name === 'container') return 'host.clock'
+  return 'host.clock'
+}
+const cleanRoleSamples = Object.keys(visual.roles).map((name, index) => {
+  const driver = roleDriver(name)
+  const inputCapability = visual.inputs.find(input => input.id === driver).capability
+  const property = visual.roles[name].properties.find(item => visual.properties[item].kind === 'number' && visual.properties[item].unit !== 'px' && visual.properties[item].unit !== 'deg') ?? visual.roles[name].properties.find(item => visual.properties[item].kind === 'color') ?? 'opacity'
+  const spec = visual.properties[property]
+  const value = spec.kind === 'color' ? '#51dbea' : Math.max(spec.min, Math.min(spec.max, 0.5))
+  let end = '#ffffff'
+  if (spec.kind !== 'color') {
+    const step = spec.max > value ? 0.1 : 0
+    end = Math.max(spec.min, Math.min(spec.max, value + step))
+  }
+  return visualArchiveCase({
+    id: 'role-' + name,
+    sample: 'river',
+    category: 'effects',
+    document: {
+      schema: 1,
+      match: {role: name},
+      driver,
+      capabilities: [...new Set([inputCapability, 'visual.keyframes'])],
+      platforms: fullPlatforms,
+      tracks: [
+        {
+          target: name,
+          property,
+          keys: [
+            [0, value],
+            [1, end]
+          ]
+        }
+      ],
+      fallback: 'host'
+    },
+    contribution: 'depth',
+    path: `effects/role-${index}.json`,
+    patch(manifest) {
+      manifest.contributes.effects = [{id: 'role-' + index, title: '角色样本', entry: `effects/role-${index}.json`}]
+    }
+  })
+})
+
+const featureSample = visualArchiveCase({
+  id: 'features-nodes-paths-masks-states',
+  sample: 'river',
+  category: 'effects',
+  document: {
+    schema: 1,
+    match: {role: 'navigation.stack', intent: 'back'},
+    driver: 'navigation.progress',
+    capabilities: ['navigation.progress', 'visual.keyframes', 'visual.paths', 'visual.masks', 'visual.states'],
+    platforms: fullPlatforms,
+    params: [
+      {id: 'strength', type: 'number', default: 0.5, min: 0, max: 1, step: 0.01, unit: 'ratio', label: '强度'},
+      {id: 'ink', type: 'color', default: '#51dbea'},
+      {id: 'enabled', type: 'boolean', default: true},
+      {id: 'mode', type: 'enum', default: 'soft', values: ['soft', 'sharp']},
+      {id: 'label', type: 'string', default: '返回', maxLength: 32}
+    ],
+    nodes: [
+      {id: 'progress', op: 'input', name: 'navigation.progress'},
+      {id: 'clamped', op: 'clamp', inputs: ['progress'], min: 0, max: 1},
+      {id: 'eased', op: 'mul', inputs: ['clamped', 'clamped']},
+      {id: 'offset', op: 'range', inputs: ['eased'], min: 0, max: 1, outMin: 0, outMax: 24},
+      {id: 'wave', op: 'sin', inputs: ['eased']},
+      {id: 'amount', op: 'param', name: 'strength'},
+      {id: 'mixed', op: 'add', inputs: ['offset', 'amount']},
+      {id: 'tone', op: 'mixColor', inputs: ['mixed', 'wave', 'amount']},
+      {id: 'seed', op: 'seededRandom', seed: 7}
+    ],
+    paths: [
+      {id: 'line', kind: 'line', from: [0, 0], to: [1, 1]},
+      {id: 'curve', kind: 'cubic', from: [0, 1], control1: [0.25, 0], control2: [0.75, 0], to: [1, 1]},
+      {id: 'arc', kind: 'arc', center: [0.5, 0.5], radius: 0.4, startAngle: -90, endAngle: 90}
+    ],
+    masks: [
+      {
+        id: 'wipe',
+        kind: 'linear-gradient',
+        from: [0, 0],
+        to: [1, 0],
+        stops: [
+          {at: 0, color: '#000000ff'},
+          {at: 1, color: '#00000000'}
+        ]
+      },
+      {id: 'shape', kind: 'path', path: 'curve', fillRule: 'nonzero'}
+    ],
+    states: {
+      initial: 'idle',
+      states: ['idle', 'pressed', 'released'],
+      transitions: [
+        {from: 'idle', to: 'pressed', on: 'pointer.down'},
+        {from: 'pressed', to: 'released', on: 'pointer.up'},
+        {from: 'released', to: 'idle', on: 'release'}
+      ]
+    },
+    tracks: [
+      {
+        target: 'destination.content',
+        property: 'scale',
+        keys: [
+          [0, 0.96],
+          [1, 1]
+        ],
+        easing: 'ease-out'
+      },
+      {
+        target: 'node.clamped',
+        property: 'value',
+        keys: [
+          [0, 0],
+          [1, 1]
+        ]
+      },
+      {
+        target: 'path.curve',
+        property: 'offsetDistance',
+        keys: [
+          [0, 0],
+          [1, 1]
+        ]
+      },
+      {
+        target: 'mask.wipe',
+        property: 'progress',
+        keys: [
+          [0, 0],
+          [1, 1]
+        ]
+      }
+    ],
+    fallback: 'host'
+  },
+  contribution: 'depth'
+})
+
+export const visualCases = [
+  ...cleanRoleSamples,
+  featureSample,
+  visualArchiveCase({id: 'depth-derived-capabilities', sample: 'river', category: 'effects', document: baseDepth, contribution: 'depth'}),
+  visualArchiveCase({id: 'highlight-derived-capabilities', sample: 'luna', category: 'effects', document: baseHighlight, contribution: 'word-highlight'}),
+  visualArchiveCase({id: 'layout-derived-capabilities', sample: 'studio', category: 'layouts', document: baseLayout, contribution: 'compact'}),
+  visualArchiveCase({id: 'widget-derived-capabilities', sample: 'studio', category: 'widgets', document: baseWidget, contribution: 'dial'}),
+  visualArchiveCase({id: 'preset-derived-capabilities', sample: 'studio', category: 'presets', document: basePreset, contribution: 'clear-dream'}),
+  visualArchiveCase({id: 'derived-unsupported-capability', sample: 'river', category: 'effects', document: {...baseDepth, driver: 'audio.bands', tracks: []}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'depth-duplicate-sample', sample: 'river', category: 'effects', document: clone(riverDepth), contribution: 'depth'}),
+  visualArchiveCase({id: 'highlight-duplicate-sample', sample: 'luna', category: 'effects', document: clone(lunaHighlight), contribution: 'word-highlight'}),
+  visualArchiveCase({id: 'layout-sample', sample: 'studio', category: 'layouts', document: clone(studioLayout), contribution: 'compact'}),
+  visualArchiveCase({id: 'widget-sample', sample: 'studio', category: 'widgets', document: clone(studioWidget), contribution: 'dial'}),
+  visualArchiveCase({id: 'preset-sample', sample: 'studio', category: 'presets', document: clone(studioPreset), contribution: 'clear-dream'}),
+  visualArchiveCase({id: 'unknown-field', sample: 'river', category: 'effects', document: {...baseDepth, style: 'opacity:0'}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'wrong-schema', sample: 'river', category: 'effects', document: {...baseDepth, schema: 2}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'unknown-role', sample: 'river', category: 'effects', document: {...baseDepth, match: {role: 'cassette'}}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'unknown-intent', sample: 'river', category: 'effects', document: {...baseDepth, match: {role: 'navigation.stack', intent: 'teleport'}}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'unknown-driver', sample: 'river', category: 'effects', document: {...baseDepth, driver: 'page.timeline'}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'missing-capability', sample: 'river', category: 'effects', document: {...baseDepth, capabilities: ['navigation.progress']}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'unknown-capability', sample: 'river', category: 'effects', document: {...baseDepth, capabilities: ['navigation.progress', 'visual.keyframes', 'render.shader']}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'unsupported-capability', sample: 'river', category: 'effects', document: {...baseDepth, capabilities: ['navigation.progress', 'visual.keyframes', 'audio.bands']}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'platform-capability', sample: 'river', category: 'effects', document: {...baseDepth, capabilities: ['visual.keyframes', 'input.wheel']}, contribution: 'depth', error: 'invalid_argument', platforms: ['car'], manifest: {...clone(riverManifest), platforms: ['car']}}),
+  visualArchiveCase({id: 'document-platform-outside-manifest', sample: 'river', category: 'effects', document: {...baseDepth, platforms: ['windows']}, contribution: 'depth', error: 'invalid_argument', manifest: {...clone(riverManifest), platforms: ['ios']}}),
+  visualArchiveCase({
+    id: 'unknown-property',
+    sample: 'river',
+    category: 'effects',
+    document: {
+      ...baseDepth,
+      tracks: [
+        {
+          target: 'destination.content',
+          property: 'zIndex',
+          keys: [
+            [0, 0],
+            [1, 1]
+          ]
+        }
+      ]
+    },
+    contribution: 'depth',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'unknown-target',
+    sample: 'river',
+    category: 'effects',
+    document: {
+      ...baseDepth,
+      tracks: [
+        {
+          target: '../../style',
+          property: 'opacity',
+          keys: [
+            [0, 0],
+            [1, 1]
+          ]
+        }
+      ]
+    },
+    contribution: 'depth',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'over-tracks',
+    sample: 'river',
+    category: 'effects',
+    document: {
+      ...baseDepth,
+      tracks: Array.from({length: 65}, () => ({
+        target: 'destination.content',
+        property: 'opacity',
+        keys: [
+          [0, 0],
+          [1, 1]
+        ]
+      }))
+    },
+    contribution: 'depth',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({id: 'over-keyframes', sample: 'river', category: 'effects', document: {...baseDepth, tracks: [{target: 'destination.content', property: 'opacity', keys: Array.from({length: 129}, (_, i) => [i / 128, 0.5])}]}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({
+    id: 'keyframe-order',
+    sample: 'river',
+    category: 'effects',
+    document: {
+      ...baseDepth,
+      tracks: [
+        {
+          target: 'destination.content',
+          property: 'opacity',
+          keys: [
+            [0.5, 0],
+            [0.2, 1]
+          ]
+        }
+      ]
+    },
+    contribution: 'depth',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'keyframe-range',
+    sample: 'river',
+    category: 'effects',
+    document: {
+      ...baseDepth,
+      tracks: [
+        {
+          target: 'destination.content',
+          property: 'opacity',
+          keys: [
+            [0, 0],
+            [1, 2]
+          ]
+        }
+      ]
+    },
+    contribution: 'depth',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'non-finite-number',
+    sample: 'river',
+    category: 'effects',
+    document: {
+      ...baseDepth,
+      tracks: [
+        {
+          target: 'destination.content',
+          property: 'opacity',
+          keys: [
+            [0, 0],
+            [1, 1e308 * 1e308]
+          ]
+        }
+      ]
+    },
+    contribution: 'depth',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'node-cycle',
+    sample: 'river',
+    category: 'effects',
+    document: {
+      ...baseDepth,
+      capabilities: ['navigation.progress', 'visual.keyframes'],
+      nodes: [
+        {id: 'a', op: 'add', inputs: ['b', 'b']},
+        {id: 'b', op: 'add', inputs: ['a', 'a']}
+      ]
+    },
+    contribution: 'depth',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({id: 'node-unknown-ref', sample: 'river', category: 'effects', document: {...baseDepth, nodes: [{id: 'a', op: 'sin', inputs: ['missing']}]}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'node-over-limit', sample: 'river', category: 'effects', document: {...baseDepth, nodes: Array.from({length: 257}, (_, index) => ({id: `n${index}`, op: 'const', value: 0}))}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'node-depth-limit', sample: 'river', category: 'effects', document: {...baseDepth, nodes: Array.from({length: 13}, (_, index) => (index === 0 ? {id: 'n0', op: 'const', value: 0} : {id: `n${index}`, op: 'sin', inputs: [`n${index - 1}`]}))}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'node-unknown-op', sample: 'river', category: 'effects', document: {...baseDepth, nodes: [{id: 'a', op: 'eval', value: 'alert(1)'}]}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'node-unknown-param', sample: 'river', category: 'effects', document: {...baseDepth, nodes: [{id: 'a', op: 'param', name: 'missing'}]}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'path-bad-kind', sample: 'river', category: 'effects', document: {...baseDepth, paths: [{id: 'p', kind: 'bezier', from: [0, 0], to: [1, 1]}]}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'path-bad-points', sample: 'river', category: 'effects', document: {...baseDepth, paths: [{id: 'p', kind: 'polyline', points: [[0, 0]]}]}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'mask-unknown-path', sample: 'river', category: 'effects', document: {...baseDepth, masks: [{id: 'm', kind: 'path', path: 'missing'}]}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'mask-bad-stop', sample: 'river', category: 'effects', document: {...baseDepth, masks: [{id: 'm', kind: 'linear-gradient', from: [0, 0], to: [1, 0], stops: [{at: 0, color: '#000'}]}]}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'state-unknown-target', sample: 'river', category: 'effects', document: {...baseDepth, states: {initial: 'idle', states: ['idle'], transitions: [{from: 'idle', to: 'pressed', on: 'pointer.down'}]}}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'state-unknown-event', sample: 'river', category: 'effects', document: {...baseDepth, states: {initial: 'idle', states: ['idle', 'pressed'], transitions: [{from: 'idle', to: 'pressed', on: 'command.execute'}]}}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'state-command-action', sample: 'river', category: 'effects', document: {...baseDepth, states: {initial: 'idle', states: ['idle', 'pressed'], transitions: [{from: 'idle', to: 'pressed', on: 'pointer.down', action: 'player.play'}]}}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'param-bad-default', sample: 'river', category: 'effects', document: {...baseDepth, params: [{id: 'strength', type: 'number', default: 2, min: 0, max: 1}]}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({
+    id: 'param-duplicate',
+    sample: 'river',
+    category: 'effects',
+    document: {
+      ...baseDepth,
+      params: [
+        {id: 'x', type: 'number', default: 0},
+        {id: 'x', type: 'number', default: 1}
+      ]
+    },
+    contribution: 'depth',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'widget-unknown-action',
+    sample: 'studio',
+    category: 'widgets',
+    document: {...baseWidget, capabilities: ['visual.widgets', 'visual.layout', 'visual.gestures', 'input.gesture', 'input.pointer'], gestures: [{id: 'g', kind: 'tap', bindings: [{event: 'tap', action: 'player.destroy'}]}]},
+    contribution: 'dial',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'widget-missing-permission',
+    sample: 'studio',
+    category: 'widgets',
+    document: {...clone(studioWidget), gestures: [{id: 'g', kind: 'rotation', axis: 'angle', bindings: [{event: 'update', action: 'player.setVolume', mapping: {input: 'angle', inMin: -180, inMax: 180, outMin: 0, outMax: 1}}]}]},
+    contribution: 'dial',
+    error: 'invalid_argument',
+    manifest: {...clone(studioManifest), permissions: []}
+  }),
+  visualArchiveCase({
+    id: 'widget-out-of-range-action',
+    sample: 'studio',
+    category: 'widgets',
+    document: {...clone(studioWidget), gestures: [{id: 'g', kind: 'drag', axis: 'x', bindings: [{event: 'update', action: 'player.setVolume', mapping: {input: 'progress', inMin: 0, inMax: 1, outMin: 0, outMax: 2}}]}]},
+    contribution: 'dial',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({id: 'widget-unknown-surface', sample: 'studio', category: 'widgets', document: {...baseWidget, capabilities: ['visual.widgets', 'visual.layout', 'visual.gestures', 'input.gesture', 'input.pointer'], surfaces: ['hologram']}, contribution: 'dial', error: 'invalid_argument'}),
+  visualArchiveCase({
+    id: 'widget-bad-gesture',
+    sample: 'studio',
+    category: 'widgets',
+    document: {...baseWidget, capabilities: ['visual.widgets', 'visual.layout', 'visual.gestures', 'input.gesture', 'input.pointer'], gestures: [{id: 'g', kind: 'rotate-forever', bindings: [{event: 'tap', action: 'display.next'}]}]},
+    contribution: 'dial',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'widget-bad-binding-event',
+    sample: 'studio',
+    category: 'widgets',
+    document: {...baseWidget, capabilities: ['visual.widgets', 'visual.layout', 'visual.gestures', 'input.gesture', 'input.pointer'], gestures: [{id: 'g', kind: 'tap', bindings: [{event: 'explode', action: 'display.next'}]}]},
+    contribution: 'dial',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({id: 'widget-missing-gesture-capability', sample: 'studio', category: 'widgets', document: {...baseWidget, capabilities: ['visual.widgets', 'visual.layout', 'input.gesture', 'input.pointer']}, contribution: 'dial', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'layout-unknown-surface', sample: 'studio', category: 'layouts', document: {...baseLayout, capabilities: ['visual.layout'], surface: 'shader'}, contribution: 'compact', error: 'invalid_argument'}),
+  visualArchiveCase({
+    id: 'layout-depth-limit',
+    sample: 'studio',
+    category: 'layouts',
+    document: {
+      ...baseLayout,
+      capabilities: ['visual.layout'],
+      root: (() => {
+        let node = {type: 'space'}
+        for (let i = 0; i < 13; i++) node = {type: 'column', children: [node]}
+        return node
+      })()
+    },
+    contribution: 'compact',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-duplicate-region',
+    sample: 'studio',
+    category: 'layouts',
+    document: {
+      ...baseLayout,
+      capabilities: ['visual.layout'],
+      root: {
+        type: 'column',
+        children: [
+          {type: 'region', id: 'same', accept: 'text.line'},
+          {type: 'region', id: 'same', accept: 'control'}
+        ]
+      }
+    },
+    contribution: 'compact',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({id: 'layout-unknown-action', sample: 'studio', category: 'layouts', document: {...baseLayout, capabilities: ['visual.layout'], root: {type: 'region', id: 'p', accept: 'control', requiredAction: 'destroyAll'}}, contribution: 'compact', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'layout-unknown-ref', sample: 'studio', category: 'layouts', document: {...baseLayout, capabilities: ['visual.layout'], root: {type: 'component', ref: 'other.author/widgets/unknown'}}, contribution: 'compact', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'preset-unauthorized-ref', sample: 'studio', category: 'presets', document: {...basePreset, capabilities: ['visual.presets'], bindings: {'player.lyrics': 'other.author/effects/arc'}}, contribution: 'clear-dream', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'preset-private-host-ref', sample: 'studio', category: 'presets', document: {...basePreset, capabilities: ['visual.presets'], bindings: {'player.primary': 'host/private/internal'}}, contribution: 'clear-dream', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'preset-unknown-host-control', sample: 'studio', category: 'presets', document: {...basePreset, capabilities: ['visual.presets'], bindings: {'player.primary': 'host/controls/secret'}}, contribution: 'clear-dream', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'preset-dangling-own-ref', sample: 'studio', category: 'presets', document: {...basePreset, capabilities: ['visual.presets'], bindings: {'player.lyrics': 'studio.split/effects/missing'}}, contribution: 'clear-dream', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'preset-sensitive-param-key', sample: 'studio', category: 'presets', document: {...basePreset, capabilities: ['visual.presets'], params: {accountToken: 'x'}}, contribution: 'clear-dream', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'preset-url-param', sample: 'studio', category: 'presets', document: {...basePreset, capabilities: ['visual.presets'], params: {accent: 'https://example.com/a'}}, contribution: 'clear-dream', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'preset-bad-layout-category', sample: 'studio', category: 'presets', document: {...basePreset, capabilities: ['visual.presets'], layout: 'luna.type/effects/word-highlight'}, contribution: 'clear-dream', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'manifest-entry-missing', sample: 'river', category: 'effects', document: baseDepth, contribution: 'depth', error: 'invalid_argument', dropFile: 'effects/depth.json'}),
+  visualArchiveCase({id: 'manifest-entry-too-large', sample: 'river', category: 'effects', document: {...baseDepth, padding: 'x'.repeat(70000)}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({
+    id: 'manifest-path-traversal',
+    sample: 'river',
+    category: 'effects',
+    document: baseDepth,
+    contribution: 'depth',
+    error: 'invalid_argument',
+    patch(manifest, files) {
+      const doc = files['effects/depth.json']
+      delete files['effects/depth.json']
+      manifest.contributes.effects[0].entry = 'effects/../depth.json'
+      files['depth.json'] = doc
+    }
+  }),
+  visualArchiveCase({
+    id: 'manifest-wrong-root',
+    sample: 'river',
+    category: 'effects',
+    document: baseDepth,
+    contribution: 'depth',
+    error: 'invalid_argument',
+    patch(manifest, files) {
+      const doc = files['effects/depth.json']
+      delete files['effects/depth.json']
+      manifest.contributes.effects[0].entry = 'layouts/depth.json'
+      files['layouts/depth.json'] = doc
+    }
+  }),
+  visualArchiveCase({
+    id: 'manifest-non-json-entry',
+    sample: 'river',
+    category: 'effects',
+    document: baseDepth,
+    contribution: 'depth',
+    error: 'invalid_argument',
+    patch(manifest, files) {
+      const doc = files['effects/depth.json']
+      delete files['effects/depth.json']
+      manifest.contributes.effects[0].entry = 'effects/depth.txt'
+      files['effects/depth.txt'] = doc
+    }
+  })
+]
+
+export const visualMetadata = visual

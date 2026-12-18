@@ -1,0 +1,101 @@
+{
+  "schema": 1,
+  "surfaces": [
+    "compact-player",
+    "mini-player"
+  ],
+  "regions": [
+    "compact.controls",
+    "mini-player.expanded"
+  ],
+  "minSize": {
+    "width": 72,
+    "height": 72
+  },
+  "idealSize": {
+    "width": 96,
+    "height": 96
+  },
+  "focusable": true,
+  "accessibleName": "音量转盘",
+  "capabilities": [
+    "visual.widgets",
+    "visual.layout",
+    "visual.gestures",
+    "input.gesture",
+    "input.pointer"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "root": {
+    "type": "column",
+    "gap": "small",
+    "children": [
+      {
+        "type": "component",
+        "ref": "host/controls/playPause"
+      },
+      {
+        "type": "space",
+        "grow": 1
+      }
+    ]
+  },
+  "gestures": [
+    {
+      "id": "dial",
+      "kind": "rotation",
+      "axis": "angle",
+      "deadzone": 0.04,
+      "thresholdPx": 6,
+      "continuous": true,
+      "bindings": [
+        {
+          "event": "update",
+          "action": "player.setVolume",
+          "mapping": {
+            "input": "angle",
+            "inMin": -180,
+            "inMax": 180,
+            "outMin": 0,
+            "outMax": 1,
+            "clamp": true,
+            "step": 0.01
+          }
+        },
+        {
+          "event": "tap",
+          "action": "display.next"
+        }
+      ]
+    },
+    {
+      "id": "volume-bar",
+      "kind": "drag",
+      "axis": "x",
+      "thresholdPx": 8,
+      "bindings": [
+        {
+          "event": "end",
+          "action": "player.setVolume",
+          "mapping": {
+            "input": "progress",
+            "inMin": 0,
+            "inMax": 1,
+            "outMin": 0,
+            "outMax": 1,
+            "clamp": true,
+            "step": 0.01
+          }
+        }
+      ]
+    }
+  ]
+}

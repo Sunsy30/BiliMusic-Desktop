@@ -219,6 +219,7 @@ export const commands = {
 	extensionStopAll: (reason: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_stop_all", { reason }, options),
 	extensionTaskScope: (options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_task_scope", undefined, options),
 	extensionTheme: (pluginId: string, version: string, themeId: string, options?: InvokeOptions) => __TAURI_INVOKE<ThemeView>("extension_theme", { pluginId, version, themeId }, options),
+	extensionVisualDocument: (pluginId: string, digest: string, category: string, id: string, expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<VisualDocumentView>("extension_visual_document", { pluginId, digest, category, id, expectedAccountSession }, options),
 	extensionCloseView: (instance: string, view: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_close_view", { instance, view }, options),
 	extensionViewSkeleton: (instance: string, view: string, elapsedMs: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_view_skeleton", { instance, view, elapsedMs }, options),
 	extensionLayoutView: (instance: string, view: string, layout: ViewLayout_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_layout_view", { instance, view, layout }, options),
@@ -3774,6 +3775,13 @@ export type ViewLayout_Serialize = {
 	clipRight: number | null,
 	focus: boolean,
 	motion: PageMotion | null,
+};
+
+export type VisualDocumentView = {
+	digest: string,
+	category: string,
+	id: string,
+	document: Value,
 };
 
 export type WindowCloseBehavior = "ask" | "tray" | "exit";

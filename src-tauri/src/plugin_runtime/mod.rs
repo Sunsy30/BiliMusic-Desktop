@@ -631,7 +631,7 @@ impl PluginRuntime {
         self.queue.closed().await;
     }
 
-    #[cfg(test)]
+    #[cfg(all(unix, test))]
     pub(crate) fn queued_len(&self) -> usize {
         self.queue.len()
     }
