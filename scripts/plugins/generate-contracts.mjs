@@ -1,6 +1,6 @@
 import {readFile, writeFile} from 'node:fs/promises'
 import {format} from 'oxfmt'
-import {minimumApp, protocols, limits, shapes, components, examples, manifestCases, resources, standardUiFeatures, hostIconSlots, iconThemeSlots} from './contracts.mjs'
+import {minimumApp, protocols, limits, shapes, components, examples, manifestCases, resources, standardUiFeatures, hostIconSlots, iconThemeSlots, visual, visualSamples, visualCases} from './contracts.mjs'
 
 const check = process.argv.includes('--check')
 const config = JSON.parse(await readFile('.oxfmtrc.json', 'utf8'))
@@ -57,6 +57,25 @@ for (const [name, shape] of Object.entries(shapes)) {
 }
 const metadata = Object.fromEntries(Object.entries(components).map(([key, {events, children, capability}]) => [key, {events, children, capability}]))
 const names = [...known]
+const visualUnion = values => values.map(json).join(' | ')
+types.push(
+  'export type VisualCategory = ' + visualUnion(visual.categories),
+  'export type VisualRole = ' + visualUnion(Object.keys(visual.roles)),
+  'export type VisualIntent = ' + visualUnion(visual.intents),
+  'export type VisualSurface = ' + visualUnion(visual.surfaces),
+  'export type VisualCapability = ' + visualUnion(Object.keys(visual.capabilities)),
+  'export type VisualDriver = ' + visualUnion(visual.drivers),
+  'export type VisualProperty = ' + visualUnion(Object.keys(visual.properties)),
+  'export type VisualEasing = ' + visualUnion(visual.easings),
+  'export type VisualNodeOp = ' + visualUnion(visual.nodeOps),
+  'export type VisualAction = ' + visualUnion(Object.keys(visual.actions)),
+  'export type VisualPathKind = ' + visualUnion(visual.pathKinds),
+  'export type VisualMaskKind = ' + visualUnion(visual.maskKinds),
+  'export type VisualGestureKind = ' + visualUnion(visual.gestureKinds),
+  'export type VisualGestureEvent = ' + visualUnion(visual.gestureEvents),
+  'export type VisualStateEvent = ' + visualUnion(visual.stateEvents),
+  'export type VisualParamType = ' + visualUnion(visual.paramTypes)
+)
 types.push('export type ProtocolPayloads = {' + names.map(name => name + ':' + name).join(',') + '}')
 checks.push('const protocolChecks: Record<keyof ProtocolPayloads, Check> = {' + names.map(name => name + ':check' + name).join(',') + '}')
 checks.push('export const PROTOCOL_MIN_APP = ' + json(minimumApp))
@@ -66,6 +85,7 @@ checks.push('export const STANDARD_UI_FEATURES = Object.freeze(' + json(standard
 checks.push('export const ICON_THEME_SLOTS = Object.freeze(' + json(iconThemeSlots) + ' as const)')
 checks.push('export const HOST_ICON_SLOTS = Object.freeze(' + json(hostIconSlots) + ' as const)')
 checks.push('export const STANDARD_COMPONENTS = Object.freeze(' + json(metadata) + ' as const)')
+checks.push('export const VISUAL = ' + json(visual) + ' as const')
 
 async function save(file, source) {
   const current = await readFile(file, 'utf8').catch(error => {
@@ -134,8 +154,10 @@ const rust = [
   ''
 ]
 await save('src-tauri/src/infrastructure/plugins/contracts_generated.rs', rust.join('\n'))
+const visualRust = ['// ' + header, 'pub(super) const VISUAL_JSON: &str = r##"' + json(visual) + '"##;', '']
+await save('src-tauri/src/infrastructure/plugins/visual_generated.rs', visualRust.join('\n'))
 // One case per line keeps the diff local when a manifest changes.
-const fixtures = {minimumApp, protocols, limits, components: metadata, features: standardUiFeatures, examples, resources}
+const fixtures = {minimumApp, protocols, limits, components: metadata, features: standardUiFeatures, examples, resources, visual: {metadata: visual, samples: visualSamples, cases: visualCases}}
 const cases = manifestCases.map(value => '    ' + json(value)).join(',\n')
 const fixtureText = JSON.stringify(fixtures, null, 2).slice(0, -2) + ',\n  "manifestCases": [\n' + cases + '\n  ]\n}\n'
 await save('tests/fixtures/ui-plugin/protocols.json', fixtureText)
@@ -200,6 +222,32 @@ const docs = [
   '## 传输上限',
   '',
   ...Object.entries(limits).map(([key, value]) => '- ' + key + '　' + value),
+  '',
+  '## 视觉贡献（schema 1）',
+  '',
+  '视觉贡献沿用 `bmplugin/1` 与宿主 API v2，`contributes.layouts/widgets/effects/presets` 每项为 `{id, title, entry}`，入口为该类别目录下的纯 JSON 文档。旧插件包不受影响；视觉数据包可以使用 `entry: null` 且无需权限。',
+  '',
+  ...Object.entries(visual.limits).map(([key, value]) => '- `' + key + '`　' + value),
+  '',
+  '角色：' +
+    Object.keys(visual.roles)
+      .map(value => '`' + value + '`')
+      .join('、') +
+    '。',
+  '',
+  '可用能力（包校验阶段）：' +
+    Object.keys(visual.capabilities)
+      .map(value => '`' + value + '`')
+      .join('、') +
+    '。未实现能力（不得声明）：' +
+    visual.unsupportedCapabilities.map(value => '`' + value + '`').join('、') +
+    '。',
+  '',
+  '手势动作（需声明对应权限）：' +
+    Object.entries(visual.actions)
+      .map(([key, value]) => '`' + key + '`' + (value.permission ? '（' + value.permission + '）' : ''))
+      .join('、') +
+    '。',
   '',
   '## 消息类型',
   '',

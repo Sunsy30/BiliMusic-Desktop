@@ -108,6 +108,36 @@
 - navigationDepth　8
 - navigationBytes　131072
 
+## 视觉贡献（schema 1）
+
+视觉贡献沿用 `bmplugin/1` 与宿主 API v2，`contributes.layouts/widgets/effects/presets` 每项为 `{id, title, entry}`，入口为该类别目录下的纯 JSON 文档。旧插件包不受影响；视觉数据包可以使用 `entry: null` 且无需权限。
+
+- `manifestEntries`　50
+- `documentBytes`　65536
+- `tracks`　64
+- `keyframes`　128
+- `nodes`　256
+- `depth`　12
+- `params`　64
+- `paths`　64
+- `pathPoints`　64
+- `masks`　32
+- `gradientStops`　8
+- `states`　32
+- `transitions`　128
+- `gestures`　16
+- `bindings`　16
+- `layoutNodes`　256
+- `breakpoints`　6
+- `variants`　12
+- `presetEntries`　64
+
+角色：`navigation.stack`、`navigation.tabs`、`overlay`、`player.surface`、`artwork`、`avatar`、`title`、`container`、`text.line`、`text.word`、`text.translation`、`background`、`scene`、`visualizer`、`control`、`indicator`、`progress`、`list.item`、`widget`、`plugin.surface`。
+
+可用能力（包校验阶段）：`navigation.progress`、`navigation.tabs`、`overlay.progress`、`player.progress`、`artwork.snapshot`、`text.measure`、`lyrics.clock`、`lyrics.word`、`lyrics.translation`、`theme.materials`、`visual.keyframes`、`visual.paths`、`visual.masks`、`visual.states`、`visual.gestures`、`visual.layout`、`visual.widgets`、`visual.presets`、`input.pointer`、`input.gesture`、`input.keyboard`、`input.wheel`。未实现能力（不得声明）：`audio.bands`、`audio.energy`、`audio.peak`、`render.waapi`、`render.canvas2d`、`render.webgl2`、`render.worker`、`platform.snapshot`、`platform.native-window`、`window.floating`、`render.shader`。
+
+手势动作（需声明对应权限）：`display.next`、`display.previous`、`display.toggle`、`display.set`、`player.toggle`（player.control）、`player.playPause`（player.control）、`player.play`（player.control）、`player.pause`（player.control）、`player.next`（player.control）、`player.previous`（player.control）、`player.seek`（player.control）、`player.setVolume`（player.control）、`player.setSpeed`（player.control）、`player.setMode`（player.control）、`player.favorite`（library.write）、`player.toggleFavorite`（library.write）、`host.back`、`host.close`、`host.expand`、`host.collapse`、`host.openQueue`、`window.toggleFloating`。
+
 ## 消息类型
 
 ```ts
@@ -148,4 +178,20 @@ export type StandardNode = {component:"Stack",props:StackProps} | {component:"Gr
 export type StandardChange = {kind:"create",node:number,value:StandardNode} | {kind:"insert",parent:number,node:number,index:number} | {kind:"move",parent:number,node:number,index:number} | {kind:"remove",node:number} | {kind:"text",node:number,value:string} | {kind:"update",node:number,value:StandardNode} | {kind:"listen",node:number,event:string,action:string} | {kind:"unlisten",node:number,event:string}
 export type StandardBatch = {page:string,sequence:number,revision:string,baseRevision:string,changes:Array<StandardChange>}
 export type StandardReply = {kind:"ack",page:string,sequence:number,revision:string} | {kind:"resync",page:string,sequence:number,revision:string}
+export type VisualCategory = "layouts" | "widgets" | "effects" | "presets"
+export type VisualRole = "navigation.stack" | "navigation.tabs" | "overlay" | "player.surface" | "artwork" | "avatar" | "title" | "container" | "text.line" | "text.word" | "text.translation" | "background" | "scene" | "visualizer" | "control" | "indicator" | "progress" | "list.item" | "widget" | "plugin.surface"
+export type VisualIntent = "back" | "forward" | "push" | "pop" | "tab" | "open" | "close" | "enter" | "exit" | "highlight" | "reveal" | "select" | "press" | "hover" | "focus" | "progress" | "theme" | "visibility"
+export type VisualSurface = "player" | "lyrics" | "immersive" | "mini-player" | "compact-player" | "floating-lyrics" | "large-screen" | "queue" | "navigation" | "overlay" | "plugin-page"
+export type VisualCapability = "navigation.progress" | "navigation.tabs" | "overlay.progress" | "player.progress" | "artwork.snapshot" | "text.measure" | "lyrics.clock" | "lyrics.word" | "lyrics.translation" | "theme.materials" | "visual.keyframes" | "visual.paths" | "visual.masks" | "visual.states" | "visual.gestures" | "visual.layout" | "visual.widgets" | "visual.presets" | "input.pointer" | "input.gesture" | "input.keyboard" | "input.wheel"
+export type VisualDriver = "navigation.progress" | "navigation.tabs" | "overlay.progress" | "artwork.snapshot" | "text.measure" | "player.surface" | "player.progress" | "player.clock" | "lyrics.clock" | "lyrics.line" | "lyrics.word" | "lyrics.translation" | "task.progress" | "list.visibility" | "control.press" | "control.value" | "theme.mode" | "gesture.angle" | "gesture.distance" | "gesture.value" | "host.clock" | "audio.bands" | "audio.energy" | "audio.peak"
+export type VisualProperty = "opacity" | "scale" | "radiusPx" | "blurPx" | "translateX" | "translateY" | "translateZ" | "rotate" | "rotateX" | "rotateY" | "strokeWidth" | "clipProgress" | "progress" | "offsetDistance" | "brightness" | "saturation" | "value" | "color" | "fill" | "stroke" | "backgroundColor" | "borderColor"
+export type VisualEasing = "linear" | "ease" | "ease-in" | "ease-out" | "ease-in-out" | "step-start" | "step-end" | "cubic-out" | "cubic-in-out" | "back-out" | "bounce-out" | "elastic-out"
+export type VisualNodeOp = "const" | "param" | "input" | "add" | "sub" | "mul" | "div" | "min" | "max" | "sin" | "cos" | "abs" | "floor" | "round" | "clamp" | "range" | "lerp" | "mixColor" | "seededRandom"
+export type VisualAction = "display.next" | "display.previous" | "display.toggle" | "display.set" | "player.toggle" | "player.playPause" | "player.play" | "player.pause" | "player.next" | "player.previous" | "player.seek" | "player.setVolume" | "player.setSpeed" | "player.setMode" | "player.favorite" | "player.toggleFavorite" | "host.back" | "host.close" | "host.expand" | "host.collapse" | "host.openQueue" | "window.toggleFloating"
+export type VisualPathKind = "line" | "polyline" | "arc" | "circle" | "ellipse" | "rect" | "cubic" | "quadratic"
+export type VisualMaskKind = "rect" | "ellipse" | "linear-gradient" | "radial-gradient" | "path"
+export type VisualGestureKind = "rotation" | "drag" | "tap" | "press" | "wheel" | "key"
+export type VisualGestureEvent = "start" | "update" | "end" | "cancel" | "tap" | "press"
+export type VisualStateEvent = "pointer.down" | "pointer.move" | "pointer.up" | "pointer.cancel" | "key.down" | "key.up" | "focus" | "blur" | "gesture.start" | "gesture.update" | "gesture.end" | "gesture.cancel" | "gesture.tap" | "timeout" | "enter" | "leave" | "disabled" | "enabled" | "release"
+export type VisualParamType = "number" | "color" | "boolean" | "enum" | "string"
 ```

@@ -11,7 +11,7 @@ import {contract, sdkRoot} from '../dist/sdk-source.js'
 export {sdkRoot}
 const {PLUGIN_VIEW_TARGETS, isPackagePath, validateManifest} = contract
 const entryExtensions = ['.ts', '.tsx', '.jsx', '.js', '.mjs']
-const packageDirectories = ['code', 'views', 'assets', 'themes', 'icons']
+const packageDirectories = ['code', 'views', 'assets', 'themes', 'icons', 'layouts', 'widgets', 'effects', 'presets']
 const outputName = (name: string): string => name.replace(/\.(?:ts|tsx|jsx|mjs)$/, '.js')
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`
 

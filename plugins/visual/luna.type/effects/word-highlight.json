@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "match": {
+    "role": "text.word",
+    "intent": "highlight"
+  },
+  "driver": "lyrics.word",
+  "capabilities": [
+    "lyrics.word",
+    "lyrics.clock",
+    "visual.keyframes"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "params": [
+    {
+      "id": "accent",
+      "type": "color",
+      "default": "#51dbea",
+      "label": "高亮颜色"
+    }
+  ],
+  "tracks": [
+    {
+      "target": "text.word",
+      "property": "color",
+      "keys": [
+        [
+          0,
+          "#82909e"
+        ],
+        [
+          1,
+          "#51dbea"
+        ]
+      ],
+      "easing": "ease-out"
+    },
+    {
+      "target": "text.word",
+      "property": "scale",
+      "keys": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          1.06
+        ]
+      ],
+      "easing": "ease-out"
+    },
+    {
+      "target": "text.translation",
+      "property": "opacity",
+      "keys": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ]
+    }
+  ],
+  "fallback": "host"
+}
