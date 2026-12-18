@@ -4,6 +4,7 @@ import type {StandardAction} from '../../../packages/plugin-ui/index.mjs'
 import {PROTOCOL_LIMITS} from '../../../packages/plugin-sdk/contract.mjs'
 import type {ViewDeclaration, StandardNode, IconReference} from '../../../packages/plugin-sdk/sdk.mjs'
 import type {IconOwner} from '../../shared/icons'
+import {memoryAvailable, reserveMemory, serializedMemoryBytes, type MemoryLease} from '../../shared/memoryBudget'
 import {requireRandomUuid} from '../../shared/randomUuid'
 import {beginEmbeddedView, forgetEmbeddedView, useEmbeddedExtensionView} from './embeddedView'
 import {PluginError} from '../../../packages/plugin-sdk/contract.mjs'
@@ -18,8 +19,67 @@ type Registry = ReturnType<typeof createContentRegistry>
 type ItemState = {expanded?: string; selected?: string; anchor?: number; input: Map<string, string>}
 type Route = {state: unknown; memory: ItemState}
 const saved = new WeakMap<PluginSession, Map<string, Route>>()
+const savedMemory = new WeakMap<PluginSession, {bytes: number; lease: MemoryLease}>()
 function copyMemory(memory: ItemState) {
   return {...memory, input: new Map(memory.input)}
+}
+function itemMemoryBytes(memory: ItemState) {
+  let bytes = (memory.expanded?.length ?? 0) * 2 + (memory.selected?.length ?? 0) * 2
+  if ('input' in memory && memory.input instanceof Map) {
+    for (const [key, value] of memory.input) bytes += (key.length + value.length) * 2
+  }
+  return bytes
+}
+function routeMemoryBytes(route: Route) {
+  return serializedMemoryBytes(route.state) + itemMemoryBytes(route.memory)
+}
+function accountSaved(session: PluginSession, delta: number) {
+  const current = savedMemory.get(session)
+  const bytes = Math.max(0, (current?.bytes ?? 0) + delta)
+  if (!bytes) {
+    current?.lease.release()
+    savedMemory.delete(session)
+    return
+  }
+  if (current) {
+    current.bytes = bytes
+    current.lease.set(bytes)
+  } else savedMemory.set(session, {bytes, lease: reserveMemory('page', bytes)})
+}
+function removeSavedRoute(session: PluginSession, id: string) {
+  const records = saved.get(session)
+  const route = records?.get(id)
+  if (!records || !route) return
+  records.delete(id)
+  accountSaved(session, -routeMemoryBytes(route))
+  if (!records.size) saved.delete(session)
+}
+function saveRoute(session: PluginSession, id: string, route: Route) {
+  const records = saved.get(session) ?? new Map<string, Route>()
+  const previous = records.get(id)
+  if (previous) {
+    records.delete(id)
+    accountSaved(session, -routeMemoryBytes(previous))
+  }
+  const bytes = routeMemoryBytes(route)
+  while (bytes > memoryAvailable('page') && records.size) {
+    const first = records.keys().next().value
+    if (first === undefined) break
+    const removed = records.get(first)!
+    records.delete(first)
+    accountSaved(session, -routeMemoryBytes(removed))
+  }
+  if (bytes > memoryAvailable('page')) return
+  records.set(id, route)
+  saved.set(session, records)
+  accountSaved(session, bytes)
+  while (records.size > 12) {
+    const first = records.keys().next().value
+    if (first === undefined) break
+    const removed = records.get(first)!
+    records.delete(first)
+    accountSaved(session, -routeMemoryBytes(removed))
+  }
 }
 const navigationEvents = new Set(['press', 'select', 'menu', 'selectVideo', 'submit', 'change'])
 type PageState = {loading: boolean; error: boolean; route: number}
@@ -70,6 +130,7 @@ export class StandardPage {
   private version = 0
   private latest: unknown
   private undeclared = new Set<string>()
+  private routeMemory?: MemoryLease
   constructor(
     readonly session: PluginSession,
     readonly declaration: Declaration,
@@ -80,7 +141,7 @@ export class StandardPage {
     if (prior) {
       this.memory = prior.memory
       this.latest = prior.state
-      saved.get(session)?.delete(declaration.id)
+      removeSavedRoute(session, declaration.id)
     }
     session.signal.addEventListener('abort', this.dispose, {once: true})
     this.runtime = new StandardSession(
@@ -89,6 +150,17 @@ export class StandardPage {
       message => this.call(message),
       () => this.check()
     )
+    this.accountRoutes()
+  }
+  private accountRoutes() {
+    const bytes = serializedMemoryBytes(this.latest) + this.history.reduce((total, route) => total + routeMemoryBytes(route), 0) + (this.pushing ? routeMemoryBytes(this.pushing.from) : 0) + itemMemoryBytes(this.memory)
+    if (!bytes) {
+      this.routeMemory?.release()
+      this.routeMemory = undefined
+      return
+    }
+    if (this.routeMemory) this.routeMemory.set(bytes)
+    else this.routeMemory = reserveMemory('page', bytes)
   }
   private dispose = () => this.destroy()
   get signal() {
@@ -116,6 +188,7 @@ export class StandardPage {
   }
   remember(key: 'expanded' | 'selected', value?: string) {
     this.memory[key] = value
+    this.accountRoutes()
   }
   get hasParent() {
     return this.history.length > 0
@@ -191,6 +264,7 @@ export class StandardPage {
     this.restoring = undefined
     if (initial !== undefined) this.latest = initial
     this.initial = this.latest
+    this.accountRoutes()
     try {
       if (!this.opened) await this.runtime.open(this.initial)
       else if (initial !== undefined) await this.runtime.update(initial)
@@ -230,6 +304,7 @@ export class StandardPage {
   private commitRoute(route: Route) {
     this.latest = route.state
     this.memory = route.memory
+    this.accountRoutes()
     this.status.setState(previous => ({route: previous.route + 1, loading: false, error: false}))
   }
   private async restore(route: Route) {
@@ -242,6 +317,7 @@ export class StandardPage {
     } catch {
       if (this.alive && this.version === revision) {
         this.history.push(route)
+        this.accountRoutes()
         this.fail()
       }
     } finally {
@@ -252,6 +328,7 @@ export class StandardPage {
     if (!this.visible) return false
     const pending = this.pushing
     this.pushing = undefined
+    this.accountRoutes()
     if (pending) {
       // A cancelled dispatch must not enter the child later. If the UI update
       // already began, the session serializes restoration after its final ack.
@@ -260,6 +337,7 @@ export class StandardPage {
       return true
     }
     const previous = this.history.pop()
+    this.accountRoutes()
     if (!previous) return false
     void this.restore(previous)
     return true
@@ -281,6 +359,7 @@ export class StandardPage {
     this.check()
     const push = request.navigation === 'push' && navigationEvents.has(event) ? {from: this.parentRoute(), applying: false} : undefined
     if (push) this.pushing = push
+    this.accountRoutes()
     try {
       const state = await this.call({kind: 'dispatch', action: request.action, payload: 'payload' in request ? request.payload : null, event, entry})
       if (state == null || !this.visible || revision !== this.version) return
@@ -288,11 +367,15 @@ export class StandardPage {
       await this.runtime.update(state)
       if (!this.visible || revision !== this.version) return
       if (push) {
+        this.pushing = undefined
         this.history.push(push.from)
         this.commitRoute({state, memory: {input: new Map()}})
       } else this.latest = state
     } finally {
-      if (this.pushing === push) this.pushing = undefined
+      if (this.pushing === push) {
+        this.pushing = undefined
+        if (this.alive) this.accountRoutes()
+      }
     }
   }
   suspend = () => {
@@ -300,6 +383,7 @@ export class StandardPage {
     if (this.pushing?.applying) void this.restore(this.pushing.from)
     else if (!this.restoring) ++this.version
     this.pushing = undefined
+    this.accountRoutes()
     const hidden = pages().filter(page => !page.active)
     for (const old of hidden.slice(2)) old.destroy(true)
   }
@@ -311,21 +395,20 @@ export class StandardPage {
     const timeline = operationTimelineForLocal(`view:${this.id}`)
     timeline?.recordLocal({event: 'page-destroy', subject: 'page', outcome: 'succeeded', pluginId: this.session.manifest.id})
     timeline?.finish('succeeded')
-    if (retain && this.opened) {
-      const records = saved.get(this.session) ?? new Map<string, Route>()
-      // If a suspended view is evicted, retain a restorable root, never an orphan child.
-      records.set(this.declaration.id, this.history[0] ?? {memory: copyMemory(this.memory), state: this.latest})
-      if (records.size > 12) records.delete(records.keys().next().value!)
-      saved.set(this.session, records)
-    }
+    // If a suspended view is evicted, retain a restorable root, never an orphan child.
+    const retained = retain && this.opened ? (this.history[0] ?? {memory: copyMemory(this.memory), state: this.latest}) : undefined
     store(pages().filter(item => item !== this))
     forgetEmbeddedView(this.session.instance, this.id)
     this.session.closeView(this.id)
     this.memory.input.clear()
     this.history.length = 0
     this.pushing = undefined
+    this.latest = undefined
+    this.routeMemory?.release()
+    this.routeMemory = undefined
     if ('directory' in this.declaration) this.runtime.tree.close()
     else void this.runtime.close().catch(() => undefined)
+    if (retained) saveRoute(this.session, this.declaration.id, retained)
   }
 }
 
@@ -333,7 +416,14 @@ export function findStandard(session: PluginSession, id: unknown) {
   return pages().find(page => page.session === session && page.id === id)
 }
 export function discardStandard(session: PluginSession) {
-  saved.delete(session)
+  const records = saved.get(session)
+  if (records) {
+    for (const route of records.values()) accountSaved(session, -routeMemoryBytes(route))
+    saved.delete(session)
+  }
+  const total = savedMemory.get(session)
+  total?.lease.release()
+  savedMemory.delete(session)
   for (const page of pages()) if (page.session === session) page.destroy()
 }
 

@@ -1,4 +1,5 @@
 import type {ArtworkSource} from './artworkQueue'
+import {memoryAvailable, reserveMemory} from './memoryBudget'
 
 export type Decoded = {url: string; cost: number; dispose: () => void}
 export type ReleaseArtwork = (discard?: boolean) => void
@@ -8,6 +9,7 @@ type Entry = {
   owner: string
   refs: number
   expires: number
+  memory: ReturnType<typeof reserveMemory>
   evict: () => void
 }
 const instanceLimit = 16 * 1024 * 1024
@@ -27,10 +29,18 @@ export function createArtworkCache() {
   const idle = new Set<Entry>()
   const retained = new Map<string, number>()
   let bytes = 0
+  let peak = 0
 
   function lookup(source: ArtworkSource) {
     const entry = images.get(artworkKey(source))
     return entry && !source.signal.aborted && (entry.refs || entry.expires > Date.now()) ? entry : undefined
+  }
+
+  function evictIdle(done: () => boolean, eligible: (entry: Entry) => boolean) {
+    for (const cached of idle) {
+      if (done()) return
+      if (eligible(cached)) cached.evict()
+    }
   }
 
   function store(source: ArtworkSource, image: Decoded) {
@@ -40,21 +50,28 @@ export function createArtworkCache() {
     // Active rows always take precedence. Never evict an unrelated instance
     // just to fit a plugin which already exhausted its individual allowance.
     if (image.cost > instanceLimit) throw new Error('artwork memory limit')
-    for (const cached of idle) {
-      if (charge() <= instanceLimit) break
-      if (cached.owner === owner) cached.evict()
-    }
+    evictIdle(
+      () => charge() <= instanceLimit,
+      cached => cached.owner === owner
+    )
     if (charge() > instanceLimit) throw new Error('artwork memory limit')
-    for (const cached of idle) {
-      if (bytes + image.cost <= hostLimit) break
-      cached.evict()
-    }
+    evictIdle(
+      () => bytes + image.cost <= hostLimit,
+      () => true
+    )
     if (bytes + image.cost > hostLimit) throw new Error('artwork memory limit')
+    evictIdle(
+      () => memoryAvailable('decoded') >= image.cost,
+      () => true
+    )
+    if (memoryAvailable('decoded') < image.cost) throw new Error('artwork memory limit')
     images.get(key)?.evict()
+    const memory = reserveMemory('decoded', image.cost)
     const entry: Entry = {
       key,
       owner,
       image,
+      memory,
       refs: 0,
       expires: Date.now() + 600_000,
       evict() {
@@ -66,6 +83,7 @@ export function createArtworkCache() {
         if (balance > 0) retained.set(owner, balance)
         else retained.delete(owner)
         bytes -= image.cost
+        memory.release()
         image.dispose()
       }
     }
@@ -73,6 +91,7 @@ export function createArtworkCache() {
     source.signal.addEventListener('abort', entry.evict, {once: true})
     retained.set(owner, charge())
     bytes += image.cost
+    if (bytes > peak) peak = bytes
     return entry
   }
 
@@ -91,5 +110,5 @@ export function createArtworkCache() {
       }
     }
   }
-  return {lookup, store, borrow, stats: () => ({bytes, idle: idle.size})}
+  return {lookup, store, borrow, stats: () => ({bytes, peak, entries: images.size, idle: idle.size})}
 }

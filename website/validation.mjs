@@ -64,9 +64,7 @@ const updateFailures = new Map([
 ])
 
 function validUpdateFailure(step, outcome, details) {
-  return outcome === 'failed' && updateFailures.has(step) &&
-    (details.code === 'update_offline' || details.code === updateFailures.get(step)) &&
-    Object.keys(details).every(key => key === 'code' || ((key === 'elapsedMs' || key === 'bytes') && optionalDiagnosticFields[key](details[key])))
+  return outcome === 'failed' && updateFailures.has(step) && (details.code === 'update_offline' || details.code === updateFailures.get(step)) && Object.keys(details).every(key => key === 'code' || ((key === 'elapsedMs' || key === 'bytes') && optionalDiagnosticFields[key](details[key])))
 }
 
 const diagnosticAreas = new Set(['playback', 'video', 'sync', 'download', 'startup', 'plugin'])

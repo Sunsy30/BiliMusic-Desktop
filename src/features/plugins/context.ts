@@ -2,6 +2,7 @@ import {ask} from '@tauri-apps/plugin-dialog'
 import {invoke} from '@tauri-apps/api/core'
 import {accountEpoch} from '../../services/accountScope'
 import type {ArtworkSource} from '../../shared/artworkQueue'
+import {memoryAvailable, reserveMemory, type MemoryLease} from '../../shared/memoryBudget'
 import {artworkThumbnail} from '../../shared/artworkThumbnail'
 import {requireRandomUuid} from '../../shared/randomUuid'
 import type {PluginPlatform} from '../../services/pluginRegistry'
@@ -116,6 +117,7 @@ type Resource = {
   name?: string
   view?: string
   artworkBytes: number
+  memory?: MemoryLease
   release?: () => void
 }
 
@@ -190,16 +192,31 @@ export class PluginSession {
     // Charge the maximum UTF-16 storage cost, even on engines that compact ASCII.
     const artworkBytes = kind === 'artwork' && typeof value === 'string' ? value.length * 2 : 0
     const additionalBytes = artworkBytes - (previous?.artworkBytes ?? 0)
-    if (hostArtworkBytes + additionalBytes > artworkLimits.host || this.artworkBytes + additionalBytes > artworkLimits.instance || (view && (this.viewArtworkBytes.get(view) ?? 0) + additionalBytes > artworkLimits.view)) {
+    const overPageBudget = additionalBytes > 0 && memoryAvailable('page') < additionalBytes
+    if (hostArtworkBytes + additionalBytes > artworkLimits.host || this.artworkBytes + additionalBytes > artworkLimits.instance || (view && (this.viewArtworkBytes.get(view) ?? 0) + additionalBytes > artworkLimits.view) || overPageBudget) {
       failure('limit_exceeded', '插件图片资源已达到内存限额')
     }
     const handle = existing ?? requireRandomUuid()
     if (previous && previous.value !== value) previous.lifetime?.abort()
     const lifetime = previous?.value === value ? previous?.lifetime : undefined
-    this.values.set(handle, {kind, value, name, view, artworkBytes, release, lifetime})
+    const memory = this.leaseArtworkMemory(previous, artworkBytes, additionalBytes)
+    this.values.set(handle, {kind, value, name, view, artworkBytes, release, lifetime, memory})
     this.accountArtwork(additionalBytes, view)
     if (name) this.handles.set(name, handle)
     return handle
+  }
+
+  private leaseArtworkMemory(previous: Resource | undefined, artworkBytes: number, additionalBytes: number) {
+    const memory = previous?.memory
+    if (artworkBytes === 0) {
+      memory?.release()
+      return undefined
+    }
+    if (!memory || additionalBytes !== 0) {
+      memory?.release()
+      return reserveMemory('page', artworkBytes)
+    }
+    return memory
   }
 
   private accountArtwork(bytes: number, view?: string) {
@@ -303,6 +320,7 @@ export class PluginSession {
     if (entry.name && this.handles.get(entry.name) === handle) this.handles.delete(entry.name)
     if (entry.view) this.viewHandles.get(entry.view)?.delete(handle)
     this.accountArtwork(-entry.artworkBytes, entry.view)
+    entry.memory?.release()
     entry.release?.()
   }
 

@@ -134,16 +134,20 @@ pub fn run() {
             app.manage(interface::playback::LoudnessSession::default());
             app.manage(interface::downloads::ActiveDownloads::default());
             app.manage(sync::SyncState::default());
-            app.manage(infrastructure::storage_governance::StorageState::default());
-            let blobs =
-                infrastructure::plugins::blob::BlobStorage::at(app_data.join("plugin-blobs"));
+            let storage_state = infrastructure::storage_governance::StorageState::default();
+            app.manage(storage_state.clone());
+            let blobs = std::sync::Arc::new(
+                infrastructure::plugins::blob::BlobStorage::at(app_data.join("plugin-blobs"))
+                    .with_storage_state(storage_state.clone()),
+            );
+            storage_state.register_reclaimer(blobs.clone());
             app.manage(
                 infrastructure::plugins::PluginRegistry::new(
                     app_data.join("plugins-v1"),
                     app.package_info().version.clone(),
                     &app.config().identifier,
                 )
-                .with_private_blobs(blobs.clone()),
+                .with_private_blobs((*blobs).clone()),
             );
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_platform::PluginHost::default());

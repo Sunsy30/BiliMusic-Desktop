@@ -312,7 +312,7 @@ fn fragment(
     Ok(out)
 }
 /// Only supports a single unencrypted FLAC audio track. File buffers stay bounded.
-pub fn export(source: &Path, target: &Path) -> io::Result<u64> {
+pub fn export(source: &Path, mut output: File) -> io::Result<u64> {
     let mut input = File::open(source)?;
     let length = input.metadata()?.len();
     let mut pos = 0;
@@ -404,7 +404,6 @@ pub fn export(source: &Path, target: &Path) -> io::Result<u64> {
             return Err(invalid());
         }
     }
-    let mut output = File::create(target)?;
     output.write_all(b"fLaC")?;
     output.write_all(&meta)?;
     let mut written = 4 + meta.len() as u64;
@@ -506,7 +505,13 @@ mod tests {
             args.push(path(name));
             run(args);
             let result = dir.join(format!("{name}.flac"));
-            export(&dir.join(name), &result).unwrap();
+            let output = std::fs::OpenOptions::new()
+                .read(true)
+                .write(true)
+                .create_new(true)
+                .open(&result)
+                .unwrap();
+            export(&dir.join(name), output).unwrap();
             assert_eq!(&std::fs::read(&result).unwrap()[..4], b"fLaC");
             assert_eq!(hash(result.to_str().unwrap().into()), expected);
         }
