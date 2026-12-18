@@ -681,7 +681,7 @@
     "behavior": "播放进度和音量保留连续拖动，队列按播放会话更新",
     "regression": [
       "tests/window-shortcuts.test.mjs",
-      "tests/player-control-races.test.mjs"
+      "tests/player-control-races.test.ts"
     ]
   },
   {
