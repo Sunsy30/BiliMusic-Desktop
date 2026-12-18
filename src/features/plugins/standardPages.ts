@@ -25,7 +25,9 @@ function copyMemory(memory: ItemState) {
 }
 function itemMemoryBytes(memory: ItemState) {
   let bytes = (memory.expanded?.length ?? 0) * 2 + (memory.selected?.length ?? 0) * 2
-  for (const [key, value] of memory.input) bytes += (key.length + value.length) * 2
+  if ('input' in memory && memory.input instanceof Map) {
+    for (const [key, value] of memory.input) bytes += (key.length + value.length) * 2
+  }
   return bytes
 }
 function routeMemoryBytes(route: Route) {
@@ -368,14 +370,11 @@ export class StandardPage {
         this.pushing = undefined
         this.history.push(push.from)
         this.commitRoute({state, memory: {input: new Map()}})
-      } else {
-        this.latest = state
-        this.accountRoutes()
-      }
+      } else this.latest = state
     } finally {
       if (this.pushing === push) {
         this.pushing = undefined
-        this.accountRoutes()
+        if (this.alive) this.accountRoutes()
       }
     }
   }
