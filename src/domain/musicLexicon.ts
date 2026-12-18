@@ -19,8 +19,11 @@ type SongTerminal = {norm: string; ascii: boolean; short: boolean; generic: bool
 type Span = {start: number; end: number}
 type SongSpan = Span & SongTerminal
 
-const simplify = Converter({from: 't', to: 'cn'})
-const normalize = (text: string) => simplify(text.normalize('NFKC').toLowerCase())
+let simplify: ReturnType<typeof Converter> | undefined
+function normalize(text: string) {
+  simplify ??= Converter({from: 't', to: 'cn'})
+  return simplify(text.normalize('NFKC').toLowerCase())
+}
 const compact = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, '')
 const key = (text: string) => compact(normalize(text))
 const asciiWord = /[a-z0-9_]/i

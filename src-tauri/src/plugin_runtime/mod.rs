@@ -6,6 +6,7 @@ mod preparation;
 #[cfg(desktop)]
 mod process_limits;
 mod protocol;
+mod schedule;
 mod worker;
 mod worker_transport;
 
@@ -22,6 +23,7 @@ pub use page::{
     PageStageCallback, PluginPage,
 };
 pub use preparation::prepare_candidate;
+use schedule::{ExecutionQueue, QueuePushError};
 
 #[cfg(test)]
 pub(crate) use call_context::MAX_INTERACTIVE_WAIT;
@@ -136,8 +138,18 @@ struct Execution {
     operation_id: Option<String>,
 }
 
+/// Closes the runtime queue when the worker task exits for any reason,
+/// including a panic that skips the normal shutdown path.
+struct QueueCloseGuard(Arc<ExecutionQueue>);
+
+impl Drop for QueueCloseGuard {
+    fn drop(&mut self) {
+        self.0.close();
+    }
+}
+
 pub struct PluginRuntime {
-    queue: mpsc::Sender<Execution>,
+    queue: Arc<ExecutionQueue>,
     stop: watch::Sender<bool>,
     shutdown: watch::Sender<Option<Deactivation>>,
     observer: Option<RuntimeObserver>,
@@ -263,7 +275,8 @@ impl PluginRuntime {
                 ),
             ));
         }
-        let (outbound, mut queue) = mpsc::channel::<Execution>(EXECUTIONS_QUEUED);
+        let queue = Arc::new(ExecutionQueue::new(EXECUTIONS_QUEUED));
+        let inbound = Arc::clone(&queue);
         let (stop, mut stop_signal) = watch::channel(false);
         let (shutdown, mut shutdown_signal) = watch::channel(None::<Deactivation>);
         let (ready, ready_signal) = oneshot::channel();
@@ -278,6 +291,12 @@ impl PluginRuntime {
 
         let connection_observer = observer.clone();
         tokio::spawn(async move {
+            let _queue_close_guard = QueueCloseGuard(Arc::clone(&inbound));
+            #[cfg(test)]
+            let r25_panic_worker = activation
+                .get("r25PanicOnWorkerInvoke")
+                .and_then(Value::as_bool)
+                == Some(true);
             let activation_id = uuid::Uuid::new_v4().to_string();
             let mut connection = Connection {
                 stdin,
@@ -333,10 +352,18 @@ impl PluginRuntime {
                         _ = stop_signal.changed() => None,
                         _ = shutdown_signal.changed() => None,
                         _ = transport.wait() => None,
-                        next = queue.recv() => next,
+                        next = inbound.recv() => next,
                     }) else {
                         break;
                     };
+                    #[cfg(test)]
+                    if r25_panic_worker
+                        && task.method == "command"
+                        && task.args.get("id").and_then(Value::as_str)
+                            == Some("__r25_test_worker_panic__")
+                    {
+                        panic!("injected plugin worker task failure");
+                    }
                     if task.completion.is_closed() {
                         continue;
                     }
@@ -464,12 +491,13 @@ impl PluginRuntime {
                     );
                 }
             }
+            inbound.close();
             reader.abort();
             transport.stop().await;
         });
 
         let runtime = Self {
-            queue: outbound,
+            queue,
             stop,
             shutdown,
             observer,
@@ -533,7 +561,7 @@ impl PluginRuntime {
         let diagnostic_id = operation_id.clone();
         let sent = self
             .queue
-            .try_send(Execution {
+            .try_push(Execution {
                 method: method.to_owned(),
                 args,
                 completion,
@@ -542,10 +570,8 @@ impl PluginRuntime {
                 operation_id,
             })
             .map_err(|failure| match failure {
-                mpsc::error::TrySendError::Full(_) => {
-                    PluginFailure::new("busy", "插件执行队列已满")
-                }
-                mpsc::error::TrySendError::Closed(_) => PluginFailure::disconnected(),
+                QueuePushError::Full => PluginFailure::new("busy", "插件执行队列已满"),
+                QueuePushError::Closed => PluginFailure::disconnected(),
             });
         if let Err(error) = &sent
             && let Some(observer) = &self.observer
@@ -603,6 +629,11 @@ impl PluginRuntime {
 
     pub async fn closed(&self) {
         self.queue.closed().await;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn queued_len(&self) -> usize {
+        self.queue.len()
     }
 }
 
@@ -728,6 +759,7 @@ impl Connection {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn exchange(
         &mut self,
         frame: HostFrame,
@@ -1335,5 +1367,385 @@ mod tests {
         .unwrap();
         assert_eq!(third_res, json!("second-done"));
         runtime.stop();
+    }
+
+    const SCHEDULER_SOURCE: &str = r#"
+        export function activate(sdk) {
+            sdk.commands.bind('slow', async () => {
+                await sdk.host.getInfo();
+                return 'slow-done';
+            });
+            sdk.commands.bind('interactive', async () => {
+                await sdk.host.getInfo();
+                return 'interactive-done';
+            });
+            sdk.commands.bind('schedule', async () => {
+                await sdk.tasks.schedule({
+                    id: 'task-1',
+                    command: 'background',
+                    atMs: 1000
+                });
+                return 'scheduled';
+            });
+            sdk.commands.bind('cancel', async () => {
+                await sdk.tasks.cancel('task-1');
+                return 'cancelled';
+            });
+            sdk.commands.bind('background', async () => {
+                await sdk.host.getInfo();
+                return 'background-done';
+            });
+        }
+    "#;
+
+    fn test_context(id: &str) -> CallContext {
+        CallContext::new(
+            id.to_owned(),
+            CallOrigin::ExtensionCall,
+            Arc::new(CallBudget::new(Duration::from_secs(10))),
+        )
+    }
+
+    fn test_command_payload(id: &str, trigger: &str, user_initiated: bool) -> Value {
+        json!({
+            "id": id,
+            "args": null,
+            "context": {"trigger": trigger, "userInitiated": user_initiated}
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn real_schedule_then_cancel_commands_keep_fifo_state_order() {
+        let (started_tx, mut started_rx) = mpsc::unbounded_channel::<()>();
+        let release = Arc::new(Notify::new());
+        let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let tasks = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let host: HostCallback = {
+            let release = release.clone();
+            let calls = calls.clone();
+            let tasks = tasks.clone();
+            Arc::new(move |call: PluginCall| {
+                let started = started_tx.clone();
+                let release = release.clone();
+                let calls = calls.clone();
+                let tasks = tasks.clone();
+                Box::pin(async move {
+                    calls.lock().unwrap().push(call.method.clone());
+                    match call.method.as_str() {
+                        "host.getInfo" => {
+                            let _ = started.send(());
+                            release.notified().await;
+                            Ok(json!({"platform": "test"}))
+                        }
+                        "tasks.schedule" => {
+                            let task = call.args.first().cloned().unwrap_or(Value::Null);
+                            let id = task["id"].as_str().unwrap_or_default().to_owned();
+                            tasks.lock().unwrap().push(task);
+                            Ok(json!(id))
+                        }
+                        "tasks.cancel" => {
+                            let id = call
+                                .args
+                                .first()
+                                .and_then(Value::as_str)
+                                .unwrap_or_default();
+                            tasks
+                                .lock()
+                                .unwrap()
+                                .retain(|task| task["id"].as_str() != Some(id));
+                            Ok(Value::Null)
+                        }
+                        _ => Err(PluginFailure::new("unsupported", "unexpected host call")),
+                    }
+                })
+            })
+        };
+        let runtime = Arc::new(
+            start_embedded_for_test(SCHEDULER_SOURCE.into(), json!({"reason": "command"}), host)
+                .await
+                .unwrap(),
+        );
+        let slow_runtime = runtime.clone();
+        let slow = tokio::spawn(async move {
+            slow_runtime
+                .invoke_with_context(
+                    "command",
+                    test_command_payload("slow", "menu", true),
+                    test_context("slow"),
+                    Some("slow-op".into()),
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(2), started_rx.recv())
+            .await
+            .unwrap()
+            .expect("slow invocation started");
+        // A scheduled command that writes task state queues first; an interactive command
+        // that cancels its task queues second. Strict FIFO must keep
+        // schedule -> cancel so the final task state is cancelled/empty. The
+        // former priority queue let the interactive cancel overtake schedule.
+        let schedule_runtime = runtime.clone();
+        let schedule = tokio::spawn(async move {
+            schedule_runtime
+                .invoke_with_context(
+                    "command",
+                    test_command_payload("schedule", "schedule", false),
+                    test_context("schedule"),
+                    Some("schedule-op".into()),
+                )
+                .await
+        });
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while runtime.queued_len() < 1 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "schedule command was not queued"
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let cancel_runtime = runtime.clone();
+        let cancel = tokio::spawn(async move {
+            cancel_runtime
+                .invoke_with_context(
+                    "command",
+                    test_command_payload("cancel", "menu", true),
+                    test_context("cancel"),
+                    Some("cancel-op".into()),
+                )
+                .await
+        });
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while runtime.queued_len() < 2 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "cancel command was not queued"
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        // Neither queued command may re-enter the serial QuickJS instance while
+        // the first invocation is still active.
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        assert_eq!(*calls.lock().unwrap(), ["host.getInfo"]);
+        release.notify_one();
+        assert_eq!(slow.await.unwrap().unwrap(), json!("slow-done"));
+        assert_eq!(schedule.await.unwrap().unwrap(), json!("scheduled"));
+        assert_eq!(cancel.await.unwrap().unwrap(), json!("cancelled"));
+        assert_eq!(
+            *calls.lock().unwrap(),
+            ["host.getInfo", "tasks.schedule", "tasks.cancel"]
+        );
+        assert!(tasks.lock().unwrap().is_empty());
+        assert_eq!(runtime.queued_len(), 0);
+        runtime.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn overload_returns_busy_prunes_cancelled_waiters_and_recovers() {
+        let (started_tx, mut started_rx) = mpsc::unbounded_channel::<()>();
+        let release = Arc::new(Notify::new());
+        let first = Arc::new(AtomicBool::new(true));
+        let host: HostCallback = {
+            let first = first.clone();
+            let release_for_host = release.clone();
+            Arc::new(move |call: PluginCall| {
+                let started_tx = started_tx.clone();
+                let release = release_for_host.clone();
+                let first = first.clone();
+                Box::pin(async move {
+                    if call.method != "host.getInfo" {
+                        return Err(PluginFailure::new("unsupported", "unexpected host call"));
+                    }
+                    if first.swap(false, Ordering::SeqCst) {
+                        let _ = started_tx.send(());
+                        release.notified().await;
+                    }
+                    Ok(json!({"platform": "test"}))
+                })
+            })
+        };
+        let runtime = Arc::new(
+            start_embedded_for_test(SCHEDULER_SOURCE.into(), json!({"reason": "command"}), host)
+                .await
+                .unwrap(),
+        );
+        let slow_runtime = runtime.clone();
+        let slow = tokio::spawn(async move {
+            slow_runtime
+                .invoke_with_context(
+                    "command",
+                    test_command_payload("slow", "menu", true),
+                    test_context("slow"),
+                    Some("slow-op".into()),
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(2), started_rx.recv())
+            .await
+            .unwrap()
+            .expect("slow invocation started");
+        let mut queued = Vec::new();
+        for index in 0..EXECUTIONS_QUEUED {
+            let runtime = runtime.clone();
+            queued.push(tokio::spawn(async move {
+                runtime
+                    .invoke_with_context(
+                        "command",
+                        test_command_payload("interactive", "menu", true),
+                        test_context(&format!("queued-{index}")),
+                        Some(format!("queued-op-{index}")),
+                    )
+                    .await
+            }));
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while runtime.queued_len() < EXECUTIONS_QUEUED {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "queue did not fill to its bound"
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        let busy = runtime
+            .invoke_with_context(
+                "command",
+                test_command_payload("interactive", "menu", true),
+                test_context("overflow"),
+                Some("overflow-op".into()),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(busy.code, "busy");
+        // Dropping a waiting caller must reclaim its slot before dequeue so
+        // overload recovery does not depend on the running invocation finishing.
+        queued.pop().unwrap().abort();
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        let reclaimed_runtime = runtime.clone();
+        let reclaimed = tokio::spawn(async move {
+            reclaimed_runtime
+                .invoke_with_context(
+                    "command",
+                    test_command_payload("interactive", "menu", true),
+                    test_context("reclaimed"),
+                    Some("reclaimed-op".into()),
+                )
+                .await
+        });
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        release.notify_one();
+        assert_eq!(slow.await.unwrap().unwrap(), json!("slow-done"));
+        assert_eq!(reclaimed.await.unwrap().unwrap(), json!("interactive-done"));
+        for handle in queued {
+            assert_eq!(handle.await.unwrap().unwrap(), json!("interactive-done"));
+        }
+        let recovered = runtime
+            .invoke_with_context(
+                "command",
+                test_command_payload("interactive", "menu", true),
+                test_context("recovered"),
+                Some("recovered-op".into()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(recovered, json!("interactive-done"));
+        assert_eq!(runtime.queued_len(), 0);
+        runtime.stop();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn worker_task_panic_closes_queue_and_releases_waiters() {
+        let (started_tx, mut started_rx) = mpsc::unbounded_channel::<()>();
+        let release = Arc::new(Notify::new());
+        let first = Arc::new(AtomicBool::new(true));
+        let host: HostCallback = {
+            let first = first.clone();
+            let release = release.clone();
+            Arc::new(move |call: PluginCall| {
+                let started_tx = started_tx.clone();
+                let release = release.clone();
+                let first = first.clone();
+                Box::pin(async move {
+                    if call.method != "host.getInfo" {
+                        return Err(PluginFailure::new("unsupported", "unexpected host call"));
+                    }
+                    if first.swap(false, Ordering::SeqCst) {
+                        let _ = started_tx.send(());
+                        release.notified().await;
+                    }
+                    Ok(json!({"platform": "test"}))
+                })
+            })
+        };
+        let runtime = Arc::new(
+            start_embedded_for_test(
+                SCHEDULER_SOURCE.into(),
+                json!({"reason": "command", "r25PanicOnWorkerInvoke": true}),
+                host,
+            )
+            .await
+            .unwrap(),
+        );
+        let slow_runtime = runtime.clone();
+        let slow = tokio::spawn(async move {
+            slow_runtime
+                .invoke_with_context(
+                    "command",
+                    test_command_payload("slow", "menu", true),
+                    test_context("slow"),
+                    Some("slow-op".into()),
+                )
+                .await
+        });
+        tokio::time::timeout(Duration::from_secs(2), started_rx.recv())
+            .await
+            .unwrap()
+            .expect("slow invocation started");
+        let mut queued = Vec::new();
+        for (id, command_id) in [
+            ("queued-1", "__r25_test_worker_panic__"),
+            ("queued-2", "interactive"),
+        ] {
+            let runtime = runtime.clone();
+            queued.push(tokio::spawn(async move {
+                runtime
+                    .invoke_with_context(
+                        "command",
+                        test_command_payload(command_id, "menu", true),
+                        test_context(id),
+                        Some(id.to_owned()),
+                    )
+                    .await
+            }));
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while runtime.queued_len() < 2 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "queued invocations were not accepted"
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        release.notify_one();
+        assert_eq!(slow.await.unwrap().unwrap(), json!("slow-done"));
+        for handle in queued {
+            let error = handle.await.unwrap().unwrap_err();
+            assert_eq!(error.code, "stale_context");
+        }
+        tokio::time::timeout(Duration::from_millis(500), runtime.closed())
+            .await
+            .expect("worker panic must close the queue");
+        assert!(!runtime.is_running());
+        assert_eq!(
+            runtime
+                .invoke_with_context(
+                    "command",
+                    test_command_payload("interactive", "menu", true),
+                    test_context("after-panic"),
+                    Some("after-panic-op".into()),
+                )
+                .await
+                .unwrap_err()
+                .code,
+            "stale_context"
+        );
     }
 }
