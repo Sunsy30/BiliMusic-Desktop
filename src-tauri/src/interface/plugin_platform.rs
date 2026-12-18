@@ -17,6 +17,8 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+#[cfg(test)]
+use std::sync::atomic::AtomicUsize;
 use std::{
     collections::HashMap,
     sync::{
@@ -747,6 +749,38 @@ pub(super) struct Instance {
     pub(super) opened_pages: Mutex<std::collections::HashSet<String>>,
 }
 
+#[cfg(test)]
+#[derive(Default)]
+struct ReuseMetrics {
+    source_copies: AtomicUsize,
+    reuse_hits: AtomicUsize,
+    fast_reuses: AtomicUsize,
+    reuse_rejections: AtomicUsize,
+}
+
+struct PreparedActivation {
+    version: String,
+    digest: String,
+    manifest: Value,
+    grants: Vec<Grant>,
+    blob_identity: Option<BlobIdentity>,
+    authority_epoch: u64,
+    authority_expires_at: u64,
+    source: String,
+}
+
+enum ActivationPlan {
+    Reuse(Arc<Instance>),
+    Start(PreparedActivation),
+}
+
+struct ActivationTarget<'a> {
+    plugin: &'a ExecutablePlugin,
+    account: &'a str,
+    generation: u64,
+    registry: &'a PluginRegistry,
+}
+
 #[derive(Default)]
 pub struct PluginHost {
     instances: AsyncMutex<HashMap<String, Arc<Instance>>>,
@@ -761,6 +795,8 @@ pub struct PluginHost {
     pub(super) pages: super::plugin_pages::PluginPages,
     tools: Arc<ToolRegistry>,
     dispatches: Arc<DispatchCancellation>,
+    #[cfg(test)]
+    reuse_metrics: ReuseMetrics,
 }
 
 impl PluginHost {
@@ -1165,18 +1201,19 @@ impl PluginHost {
             .await
     }
 
-    async fn start_active(
+    fn check_activation_identity(
         &self,
-        app: &AppHandle,
         plugin: &ExecutablePlugin,
         account: &str,
-        activation: Value,
         generation: u64,
-    ) -> Result<Arc<Instance>, PluginFailure> {
+        registry: &PluginRegistry,
+        read_account: impl Fn() -> Result<String, PluginFailure>,
+        read_safe_mode: impl Fn() -> Result<bool, PluginFailure>,
+    ) -> Result<(), PluginFailure> {
         if generation != *self.generation.borrow()
-            || current_account(app)? != account
-            || self.safe_mode(app)?
-            || !app.state::<PluginRegistry>().executable_release_authorized(
+            || read_account()? != account
+            || read_safe_mode()?
+            || !registry.executable_release_authorized(
                 &plugin.manifest.id,
                 &plugin.manifest.version.to_string(),
                 &plugin.digest,
@@ -1184,19 +1221,50 @@ impl PluginHost {
         {
             return Err(cancelled());
         }
-        let id = plugin.manifest.id.clone();
-        if self.cooling_down(&id, &plugin.digest)? {
+        if self.cooling_down(&plugin.manifest.id, &plugin.digest)? {
             return Err(PluginFailure::new(
                 "plugin_cooldown",
                 "此插件多次异常退出，请稍后重试或恢复上一版本",
             ));
         }
+        Ok(())
+    }
+
+    fn reusable_instance(
+        &self,
+        instances: &HashMap<String, Arc<Instance>>,
+        plugin: &ExecutablePlugin,
+        account: &str,
+        registry: &PluginRegistry,
+    ) -> Option<Arc<Instance>> {
+        let current = instances.get(&plugin.manifest.id)?;
+        if current.runtime.is_running()
+            && current.owner.matches_plugin(plugin)
+            && current.owner.authority_active_in(registry)
+            && current.owner.account() == account
+        {
+            #[cfg(test)]
+            self.reuse_metrics.reuse_hits.fetch_add(1, Ordering::AcqRel);
+            Some(current.clone())
+        } else {
+            #[cfg(test)]
+            self.reuse_metrics
+                .reuse_rejections
+                .fetch_add(1, Ordering::AcqRel);
+            None
+        }
+    }
+
+    fn prepare_activation(
+        &self,
+        plugin: &ExecutablePlugin,
+        registry: &PluginRegistry,
+    ) -> Result<PreparedActivation, PluginFailure> {
         let version = plugin.manifest.version.to_string();
         let digest = plugin.digest.clone();
         let manifest = serde_json::to_value(&plugin.manifest).map_err(|_| internal())?;
         let grants = plugin.grants.clone();
-        let registry = app.state::<PluginRegistry>();
-        let blob_identity = registry.blob_identity(&id);
+        let blob_identity = registry.blob_identity(&plugin.manifest.id);
         let authority_epoch = registry.executable_epoch_stamp();
         let authority_expires_at = registry
             .executable_catalog_expires_at()
@@ -1210,28 +1278,140 @@ impl PluginHost {
             .and_then(|bytes| std::str::from_utf8(bytes).ok())
             .ok_or_else(|| PluginFailure::new("invalid_argument", "插件入口无效"))?
             .to_owned();
+        #[cfg(test)]
+        self.reuse_metrics
+            .source_copies
+            .fetch_add(1, Ordering::AcqRel);
+        Ok(PreparedActivation {
+            version,
+            digest,
+            manifest,
+            grants,
+            blob_identity,
+            authority_epoch,
+            authority_expires_at,
+            source,
+        })
+    }
+
+    async fn plan_activation(
+        &self,
+        target: ActivationTarget<'_>,
+        read_account: impl Fn() -> Result<String, PluginFailure>,
+        read_safe_mode: impl Fn() -> Result<bool, PluginFailure>,
+        stop_stale: impl Fn(&Arc<Instance>, StopReason),
+    ) -> Result<ActivationPlan, PluginFailure> {
+        let ActivationTarget {
+            plugin,
+            account,
+            generation,
+            registry,
+        } = target;
+        self.check_activation_identity(
+            plugin,
+            account,
+            generation,
+            registry,
+            &read_account,
+            &read_safe_mode,
+        )?;
+        let accelerate = matches!(registry.page_acceleration(None), Ok(true));
+        if accelerate {
+            let hit = {
+                let instances = self.instances.lock().await;
+                // Identity, authority and cooldown may change while waiting for
+                // the instance map; never reuse on checks made before the lock.
+                self.check_activation_identity(
+                    plugin,
+                    account,
+                    generation,
+                    registry,
+                    &read_account,
+                    &read_safe_mode,
+                )?;
+                self.reusable_instance(&instances, plugin, account, registry)
+            };
+            if let Some(instance) = hit {
+                #[cfg(test)]
+                self.reuse_metrics
+                    .fast_reuses
+                    .fetch_add(1, Ordering::AcqRel);
+                return Ok(ActivationPlan::Reuse(instance));
+            }
+        }
+        let id = plugin.manifest.id.clone();
+        let prepared = self.prepare_activation(plugin, registry)?;
         {
             let mut instances = self.instances.lock().await;
+            if accelerate {
+                self.check_activation_identity(
+                    plugin,
+                    account,
+                    generation,
+                    registry,
+                    &read_account,
+                    &read_safe_mode,
+                )?;
+            }
             if let Some(current) = instances.get(&id) {
-                if current.runtime.is_running()
-                    && current.owner.matches_plugin(plugin)
-                    && current.owner.authority_active(app)
-                    && current.owner.account == account
+                if let Some(instance) =
+                    self.reusable_instance(&instances, plugin, account, registry)
                 {
-                    return Ok(current.clone());
+                    return Ok(ActivationPlan::Reuse(instance));
                 }
-                let reason = if current.owner.account != account {
+                let reason = if current.owner.account() != account {
                     StopReason::AccountChanged
                 } else if current.owner.digest != plugin.digest {
                     StopReason::Updated
                 } else {
                     StopReason::PermissionChanged
                 };
-                self.stop_instance(app, current, reason);
+                stop_stale(current, reason);
                 instances.remove(&id);
             }
         }
         self.release_stale_tools(&id);
+        Ok(ActivationPlan::Start(prepared))
+    }
+
+    async fn start_active(
+        &self,
+        app: &AppHandle,
+        plugin: &ExecutablePlugin,
+        account: &str,
+        activation: Value,
+        generation: u64,
+    ) -> Result<Arc<Instance>, PluginFailure> {
+        let registry = app.state::<PluginRegistry>();
+        let plan = self
+            .plan_activation(
+                ActivationTarget {
+                    plugin,
+                    account,
+                    generation,
+                    registry: &registry,
+                },
+                || current_account(app),
+                || self.safe_mode(app),
+                |current, reason| {
+                    self.stop_instance(app, current, reason);
+                },
+            )
+            .await?;
+        let PreparedActivation {
+            version,
+            digest,
+            manifest,
+            grants,
+            blob_identity,
+            authority_epoch,
+            authority_expires_at,
+            source,
+        } = match plan {
+            ActivationPlan::Reuse(instance) => return Ok(instance),
+            ActivationPlan::Start(prepared) => prepared,
+        };
+        let id = plugin.manifest.id.clone();
         let owner = Arc::new(Owner {
             id: id.clone(),
             version: version.clone(),
@@ -1372,13 +1552,16 @@ impl Owner {
         self.active.load(Ordering::Acquire)
     }
 
-    pub(super) fn authority_active(&self, app: &AppHandle) -> bool {
-        let registry = app.state::<PluginRegistry>();
+    pub(super) fn authority_active_in(&self, registry: &PluginRegistry) -> bool {
         self.active.load(Ordering::Acquire)
             && self.authority_epoch == registry.executable_epoch_stamp()
             && registry.executable_authority_time().is_some_and(|now| {
                 now < Duration::from_secs(self.authority_expires_at.load(Ordering::Acquire))
             })
+    }
+
+    pub(super) fn authority_active(&self, app: &AppHandle) -> bool {
+        self.authority_active_in(&app.state::<PluginRegistry>())
     }
 
     pub(super) fn report_page(
@@ -1478,6 +1661,7 @@ impl Owner {
     pub(super) fn matches_plugin(&self, plugin: &ExecutablePlugin) -> bool {
         self.active.load(Ordering::Acquire)
             && self.id == plugin.manifest.id
+            && self.version == plugin.manifest.version.to_string()
             && self.digest == plugin.digest
             && self.grants == plugin.grants
     }
@@ -1492,6 +1676,33 @@ impl Owner {
             .await
             && self.authority_active(app)
             && current_account(app)? == self.account)
+    }
+}
+
+#[cfg(test)]
+impl Owner {
+    pub(super) fn test_fixture(
+        id: &str,
+        version: &str,
+        digest: &str,
+        account: &str,
+        grants: Vec<Grant>,
+        authority_epoch: u64,
+        authority_expires_at: u64,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            version: version.into(),
+            digest: digest.into(),
+            instance: uuid::Uuid::new_v4().to_string(),
+            account: account.into(),
+            manifest: json!({}),
+            grants,
+            blob_identity: None,
+            active: AtomicBool::new(true),
+            authority_expires_at: AtomicU64::new(authority_expires_at),
+            authority_epoch,
+        }
     }
 }
 
@@ -3401,5 +3612,838 @@ mod tests {
         assert_eq!(outcome.unwrap_err().code, "cancelled");
         assert!(!registry.cancel("req-unknown"));
         drop(guard);
+    }
+
+    struct R22Registry {
+        path: std::path::PathBuf,
+        registry: PluginRegistry,
+    }
+
+    impl R22Registry {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("bilimusic-r22-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&path).unwrap();
+            let registry =
+                PluginRegistry::new(path.clone(), semver::Version::new(0, 6, 2), "app.resonance");
+            Self { path, registry }
+        }
+    }
+
+    impl Drop for R22Registry {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    fn r22_expiry() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 3600
+    }
+
+    fn r22_plugin(digest: &str, grants: Vec<Grant>, source: &str) -> ExecutablePlugin {
+        ExecutablePlugin::test_fixture(
+            "demo.r22",
+            semver::Version::new(1, 0, 0),
+            digest,
+            grants,
+            source,
+        )
+    }
+
+    fn r22_owner(plugin: &ExecutablePlugin, account: &str, epoch: u64, expires_at: u64) -> Owner {
+        Owner::test_fixture(
+            &plugin.manifest.id,
+            &plugin.manifest.version.to_string(),
+            &plugin.digest,
+            account,
+            plugin.grants.clone(),
+            epoch,
+            expires_at,
+        )
+    }
+
+    #[cfg(unix)]
+    fn r22_host_callback() -> HostCallback {
+        Arc::new(|_call| Box::pin(async { Ok(Value::Null) }))
+    }
+
+    #[cfg(unix)]
+    async fn r22_running_instance(owner: Owner, source: &str) -> Arc<Instance> {
+        let runtime = crate::plugin_runtime::start_embedded_for_test(
+            source.to_owned(),
+            json!({"reason": "test"}),
+            r22_host_callback(),
+        )
+        .await
+        .expect("embedded plugin runtime");
+        Arc::new(Instance {
+            owner: Arc::new(owner),
+            runtime,
+            opened_pages: Mutex::default(),
+        })
+    }
+
+    #[cfg(unix)]
+    async fn r22_ready(source: &str) -> (PluginHost, R22Registry, ExecutablePlugin, Arc<Instance>) {
+        let registry = R22Registry::new();
+        let plugin = r22_plugin(&"a".repeat(64), Vec::new(), source);
+        let expires = r22_expiry();
+        registry.registry.test_set_desktop_catalog(&plugin, expires);
+        let epoch = registry.registry.executable_epoch_stamp();
+        let owner = r22_owner(&plugin, "current", epoch, expires);
+        let instance = r22_running_instance(owner, source).await;
+        let host = PluginHost::default();
+        host.instances
+            .lock()
+            .await
+            .insert(plugin.manifest.id.clone(), instance.clone());
+        (host, registry, plugin, instance)
+    }
+
+    #[cfg(unix)]
+    async fn r22_stop(instance: &Arc<Instance>) {
+        instance.runtime.stop();
+        let _ = tokio::time::timeout(Duration::from_millis(500), instance.runtime.closed()).await;
+    }
+
+    #[test]
+    fn owner_matches_plugin_and_authority_checks_cover_version_grants_epoch_and_expiry() {
+        let registry = R22Registry::new();
+        let plugin = r22_plugin(
+            &"a".repeat(64),
+            vec![Grant {
+                name: "views.open".into(),
+                scope: None,
+            }],
+            "export function activate() {}",
+        );
+        let expires = r22_expiry();
+        registry.registry.test_set_desktop_catalog(&plugin, expires);
+        let epoch = registry.registry.executable_epoch_stamp();
+        let owner = r22_owner(&plugin, "current", epoch, expires);
+        assert!(owner.matches_plugin(&plugin));
+        assert!(owner.authority_active_in(&registry.registry));
+
+        let mut changed = plugin.clone();
+        changed.manifest.version = semver::Version::new(2, 0, 0);
+        assert!(!owner.matches_plugin(&changed));
+        let mut changed = plugin.clone();
+        changed.digest = "b".repeat(64);
+        assert!(!owner.matches_plugin(&changed));
+        let mut changed = plugin.clone();
+        changed.grants = Vec::new();
+        assert!(!owner.matches_plugin(&changed));
+
+        registry.registry.test_bump_authority_epoch();
+        assert!(!owner.authority_active_in(&registry.registry));
+        let new_epoch = registry.registry.executable_epoch_stamp();
+        let expired = r22_owner(&plugin, "current", new_epoch, 1);
+        assert!(!expired.authority_active_in(&registry.registry));
+        let live = r22_owner(&plugin, "current", new_epoch, expires);
+        assert!(live.authority_active_in(&registry.registry));
+        let inactive = r22_owner(&plugin, "current", new_epoch, expires);
+        inactive.active.store(false, Ordering::Release);
+        assert!(!inactive.matches_plugin(&plugin));
+        assert!(!inactive.authority_active_in(&registry.registry));
+    }
+
+    #[tokio::test]
+    async fn activation_identity_checks_reject_stale_generation_account_safe_mode_authority_and_cooldown()
+     {
+        let registry = R22Registry::new();
+        let plugin = r22_plugin(&"a".repeat(64), Vec::new(), "export function activate() {}");
+        let expires = r22_expiry();
+        registry.registry.test_set_desktop_catalog(&plugin, expires);
+        let host = PluginHost::default();
+        let generation = *host.generation.borrow();
+        let no_stop = |_: &Arc<Instance>, _: StopReason| panic!("must not stop");
+        let cancelled = |result: Result<ActivationPlan, PluginFailure>| match result {
+            Err(error) => error.code,
+            Ok(_) => panic!("expected rejection"),
+        };
+        assert_eq!(
+            cancelled(
+                host.plan_activation(
+                    ActivationTarget {
+                        plugin: &plugin,
+                        account: "current",
+                        generation: generation + 1,
+                        registry: &registry.registry,
+                    },
+                    || Ok("current".into()),
+                    || Ok(false),
+                    no_stop,
+                )
+                .await,
+            ),
+            "cancelled"
+        );
+        assert_eq!(
+            cancelled(
+                host.plan_activation(
+                    ActivationTarget {
+                        plugin: &plugin,
+                        account: "current",
+                        generation,
+                        registry: &registry.registry,
+                    },
+                    || Ok("other".into()),
+                    || Ok(false),
+                    no_stop,
+                )
+                .await,
+            ),
+            "cancelled"
+        );
+        assert_eq!(
+            cancelled(
+                host.plan_activation(
+                    ActivationTarget {
+                        plugin: &plugin,
+                        account: "current",
+                        generation,
+                        registry: &registry.registry,
+                    },
+                    || Ok("current".into()),
+                    || Ok(true),
+                    no_stop,
+                )
+                .await,
+            ),
+            "cancelled"
+        );
+        registry.registry.test_clear_desktop_catalog();
+        assert_eq!(
+            cancelled(
+                host.plan_activation(
+                    ActivationTarget {
+                        plugin: &plugin,
+                        account: "current",
+                        generation,
+                        registry: &registry.registry,
+                    },
+                    || Ok("current".into()),
+                    || Ok(false),
+                    no_stop,
+                )
+                .await,
+            ),
+            "cancelled"
+        );
+        registry.registry.test_set_desktop_catalog(&plugin, expires);
+        for _ in 0..3 {
+            host.record_fault(&plugin.manifest.id, &plugin.digest);
+        }
+        assert_eq!(
+            cancelled(
+                host.plan_activation(
+                    ActivationTarget {
+                        plugin: &plugin,
+                        account: "current",
+                        generation,
+                        registry: &registry.registry,
+                    },
+                    || Ok("current".into()),
+                    || Ok(false),
+                    no_stop,
+                )
+                .await,
+            ),
+            "plugin_cooldown"
+        );
+        assert_eq!(host.reuse_metrics.source_copies.load(Ordering::Acquire), 0);
+        assert_eq!(host.reuse_metrics.reuse_hits.load(Ordering::Acquire), 0);
+        assert_eq!(host.reuse_metrics.fast_reuses.load(Ordering::Acquire), 0);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn active_instance_hit_skips_source_copy_and_manifest_work() {
+        const SOURCE: &str = "export function activate() {}";
+        let (host, registry, plugin, instance) = r22_ready(SOURCE).await;
+        let generation = *host.generation.borrow();
+        let plan = host
+            .plan_activation(
+                ActivationTarget {
+                    plugin: &plugin,
+                    account: "current",
+                    generation,
+                    registry: &registry.registry,
+                },
+                || Ok("current".into()),
+                || Ok(false),
+                |_, _| panic!("a valid hit must not stop the instance"),
+            )
+            .await
+            .unwrap();
+        match plan {
+            ActivationPlan::Reuse(reused) => {
+                assert!(Arc::ptr_eq(&reused, &instance));
+                assert_eq!(reused.owner.instance, instance.owner.instance);
+            }
+            ActivationPlan::Start(_) => panic!("expected active instance reuse"),
+        }
+        assert_eq!(host.reuse_metrics.source_copies.load(Ordering::Acquire), 0);
+        assert_eq!(host.reuse_metrics.reuse_hits.load(Ordering::Acquire), 1);
+        assert_eq!(host.reuse_metrics.fast_reuses.load(Ordering::Acquire), 1);
+        assert_eq!(
+            host.reuse_metrics.reuse_rejections.load(Ordering::Acquire),
+            0
+        );
+        assert!(instance.runtime.is_running());
+        assert!(Arc::ptr_eq(
+            host.instances
+                .lock()
+                .await
+                .get(&plugin.manifest.id)
+                .unwrap(),
+            &instance
+        ));
+        r22_stop(&instance).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn disabling_acceleration_restores_copy_before_reuse_order() {
+        const SOURCE: &str = "export function activate() {}";
+        let (host, registry, plugin, instance) = r22_ready(SOURCE).await;
+        let generation = *host.generation.borrow();
+        assert!(!registry.registry.page_acceleration(Some(false)).unwrap());
+        let plan = host
+            .plan_activation(
+                ActivationTarget {
+                    plugin: &plugin,
+                    account: "current",
+                    generation,
+                    registry: &registry.registry,
+                },
+                || Ok("current".into()),
+                || Ok(false),
+                |_, _| panic!("a valid slow-path hit must not stop the instance"),
+            )
+            .await
+            .unwrap();
+        match plan {
+            ActivationPlan::Reuse(reused) => assert!(Arc::ptr_eq(&reused, &instance)),
+            ActivationPlan::Start(_) => panic!("expected original slow-path reuse"),
+        }
+        assert_eq!(host.reuse_metrics.source_copies.load(Ordering::Acquire), 1);
+        assert_eq!(host.reuse_metrics.fast_reuses.load(Ordering::Acquire), 0);
+        assert_eq!(host.reuse_metrics.reuse_hits.load(Ordering::Acquire), 1);
+
+        assert!(registry.registry.page_acceleration(Some(true)).unwrap());
+        let plan = host
+            .plan_activation(
+                ActivationTarget {
+                    plugin: &plugin,
+                    account: "current",
+                    generation,
+                    registry: &registry.registry,
+                },
+                || Ok("current".into()),
+                || Ok(false),
+                |_, _| panic!("a valid hit must not stop the instance"),
+            )
+            .await
+            .unwrap();
+        match plan {
+            ActivationPlan::Reuse(reused) => assert!(Arc::ptr_eq(&reused, &instance)),
+            ActivationPlan::Start(_) => panic!("expected fast-path reuse after re-enable"),
+        }
+        assert_eq!(host.reuse_metrics.source_copies.load(Ordering::Acquire), 1);
+        assert_eq!(host.reuse_metrics.fast_reuses.load(Ordering::Acquire), 1);
+        assert_eq!(host.reuse_metrics.reuse_hits.load(Ordering::Acquire), 2);
+        r22_stop(&instance).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stale_or_cross_identity_instances_are_never_reused() {
+        const SOURCE: &str = "export function activate() {}";
+        enum Stale {
+            Account,
+            Digest,
+            Version,
+            Grants,
+            Inactive,
+            Epoch,
+            Expired,
+            Stopped,
+        }
+        for case in [
+            Stale::Account,
+            Stale::Digest,
+            Stale::Version,
+            Stale::Grants,
+            Stale::Inactive,
+            Stale::Epoch,
+            Stale::Expired,
+            Stale::Stopped,
+        ] {
+            let name = match case {
+                Stale::Account => "account",
+                Stale::Digest => "digest",
+                Stale::Version => "version",
+                Stale::Grants => "grants",
+                Stale::Inactive => "inactive",
+                Stale::Epoch => "epoch",
+                Stale::Expired => "expired",
+                Stale::Stopped => "stopped",
+            };
+            let registry = R22Registry::new();
+            let digest = "a".repeat(64);
+            let grants = vec![Grant {
+                name: "views.open".into(),
+                scope: None,
+            }];
+            let plugin = r22_plugin(&digest, grants.clone(), SOURCE);
+            let expires = r22_expiry();
+            registry.registry.test_set_desktop_catalog(&plugin, expires);
+            let epoch = registry.registry.executable_epoch_stamp();
+            let owner = match case {
+                Stale::Account => r22_owner(&plugin, "other", epoch, expires),
+                Stale::Digest => Owner::test_fixture(
+                    &plugin.manifest.id,
+                    &plugin.manifest.version.to_string(),
+                    &"b".repeat(64),
+                    "current",
+                    grants.clone(),
+                    epoch,
+                    expires,
+                ),
+                Stale::Version => Owner::test_fixture(
+                    &plugin.manifest.id,
+                    "0.9.0",
+                    &plugin.digest,
+                    "current",
+                    grants.clone(),
+                    epoch,
+                    expires,
+                ),
+                Stale::Grants => Owner::test_fixture(
+                    &plugin.manifest.id,
+                    &plugin.manifest.version.to_string(),
+                    &plugin.digest,
+                    "current",
+                    Vec::new(),
+                    epoch,
+                    expires,
+                ),
+                Stale::Inactive => {
+                    let owner = r22_owner(&plugin, "current", epoch, expires);
+                    owner.active.store(false, Ordering::Release);
+                    owner
+                }
+                Stale::Epoch => r22_owner(&plugin, "current", epoch + 1, expires),
+                Stale::Expired => r22_owner(&plugin, "current", epoch, 1),
+                Stale::Stopped => r22_owner(&plugin, "current", epoch, expires),
+            };
+            let instance = r22_running_instance(owner, SOURCE).await;
+            let host = PluginHost::default();
+            host.instances
+                .lock()
+                .await
+                .insert(plugin.manifest.id.clone(), instance.clone());
+            if matches!(case, Stale::Stopped) {
+                r22_stop(&instance).await;
+            }
+            let generation = *host.generation.borrow();
+            let stopped = Mutex::new(None);
+            let plan = host
+                .plan_activation(
+                    ActivationTarget {
+                        plugin: &plugin,
+                        account: "current",
+                        generation,
+                        registry: &registry.registry,
+                    },
+                    || Ok("current".into()),
+                    || Ok(false),
+                    |current, reason| {
+                        *stopped.lock().unwrap() = Some(reason.as_str());
+                        host.deactivate_owner(&current.owner);
+                        host.pages.close_instance(&current.owner.instance);
+                        current.runtime.begin_deactivation(reason.as_str());
+                    },
+                )
+                .await
+                .unwrap();
+            match plan {
+                ActivationPlan::Start(prepared) => {
+                    assert_eq!(prepared.digest, plugin.digest, "{name}");
+                    assert_eq!(prepared.source, SOURCE, "{name}");
+                }
+                ActivationPlan::Reuse(_) => panic!("cross-identity case {name} reused"),
+            }
+            assert_eq!(
+                host.reuse_metrics.reuse_hits.load(Ordering::Acquire),
+                0,
+                "{name}"
+            );
+            assert_eq!(
+                host.reuse_metrics.fast_reuses.load(Ordering::Acquire),
+                0,
+                "{name}"
+            );
+            assert!(
+                host.reuse_metrics.reuse_rejections.load(Ordering::Acquire) >= 1,
+                "{name}"
+            );
+            assert_eq!(
+                host.reuse_metrics.source_copies.load(Ordering::Acquire),
+                1,
+                "{name}"
+            );
+            assert!(
+                host.instances
+                    .lock()
+                    .await
+                    .get(&plugin.manifest.id)
+                    .is_none()
+            );
+            assert!(!instance.owner.is_active(), "{name}");
+            assert!(stopped.lock().unwrap().is_some(), "{name}");
+            r22_stop(&instance).await;
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn fast_reuse_rechecks_identity_after_waiting_for_instance_lock() {
+        const SOURCE: &str = "export function activate() {}";
+        let (host, registry, plugin, instance) = r22_ready(SOURCE).await;
+        let generation = *host.generation.borrow();
+
+        let reads = AtomicUsize::new(0);
+        let read_account = || {
+            if reads.fetch_add(1, Ordering::AcqRel) == 0 {
+                Ok("current".to_string())
+            } else {
+                Ok("other".to_string())
+            }
+        };
+        let guard = host.instances.lock().await;
+        let mut future = Box::pin(host.plan_activation(
+            ActivationTarget {
+                plugin: &plugin,
+                account: "current",
+                generation,
+                registry: &registry.registry,
+            },
+            &read_account,
+            || Ok(false),
+            |_, _| panic!("must not stop on stale identity"),
+        ));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut future)
+                .await
+                .is_err()
+        );
+        assert_eq!(reads.load(Ordering::Acquire), 1);
+        drop(guard);
+        match future.await {
+            Err(error) => assert_eq!(error.code, "cancelled"),
+            Ok(_) => panic!("stale account after lock wait must not reuse"),
+        }
+        assert_eq!(reads.load(Ordering::Acquire), 2);
+        assert_eq!(host.reuse_metrics.fast_reuses.load(Ordering::Acquire), 0);
+        assert_eq!(host.reuse_metrics.reuse_hits.load(Ordering::Acquire), 0);
+
+        let reads = AtomicUsize::new(0);
+        let read_account = || {
+            reads.fetch_add(1, Ordering::AcqRel);
+            Ok("current".to_string())
+        };
+        let guard = host.instances.lock().await;
+        let mut future = Box::pin(host.plan_activation(
+            ActivationTarget {
+                plugin: &plugin,
+                account: "current",
+                generation,
+                registry: &registry.registry,
+            },
+            &read_account,
+            || Ok(false),
+            |_, _| panic!("must not stop on stale generation"),
+        ));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut future)
+                .await
+                .is_err()
+        );
+        host.invalidate();
+        drop(guard);
+        match future.await {
+            Err(error) => assert_eq!(error.code, "cancelled"),
+            Ok(_) => panic!("stale generation after lock wait must not reuse"),
+        }
+        assert_eq!(reads.load(Ordering::Acquire), 1);
+        assert_eq!(host.reuse_metrics.fast_reuses.load(Ordering::Acquire), 0);
+        assert_eq!(host.reuse_metrics.reuse_hits.load(Ordering::Acquire), 0);
+        r22_stop(&instance).await;
+    }
+
+    #[cfg(unix)]
+    #[derive(Clone, serde::Serialize)]
+    struct R22Sample {
+        direction: String,
+        iteration: usize,
+        order: usize,
+        arm: String,
+        duration_ns: u64,
+        ok: bool,
+        error: Option<String>,
+        source_copies: usize,
+        reuse_hit: bool,
+        peak_rss_bytes: u64,
+    }
+
+    #[cfg(unix)]
+    use crate::infrastructure::storage_governance::test_peak_rss_bytes as r22_peak_rss_bytes;
+
+    #[cfg(unix)]
+    fn r22_rustc_version() -> String {
+        std::process::Command::new("rustc")
+            .arg("--version")
+            .output()
+            .ok()
+            .filter(|output| output.status.success())
+            .map(|output| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+            .unwrap_or_else(|| "unknown".into())
+    }
+
+    #[cfg(unix)]
+    struct R22Fixture<'a> {
+        host: &'a PluginHost,
+        registry: &'a PluginRegistry,
+        plugin: &'a ExecutablePlugin,
+        instance: &'a Arc<Instance>,
+        generation: u64,
+    }
+
+    #[cfg(unix)]
+    struct R22Case<'a> {
+        direction: &'a str,
+        iteration: usize,
+        order: usize,
+        arm: &'a str,
+    }
+
+    #[cfg(unix)]
+    async fn r22_measure(fixture: &R22Fixture<'_>, case: &R22Case<'_>) -> R22Sample {
+        let R22Fixture {
+            host,
+            registry,
+            plugin,
+            instance,
+            generation,
+        } = *fixture;
+        let R22Case {
+            direction,
+            iteration,
+            order,
+            arm,
+        } = *case;
+        let enabled = arm == "B";
+        assert_eq!(
+            registry.page_acceleration(Some(enabled)).unwrap(),
+            enabled,
+            "switch acceleration outside the timed region"
+        );
+        let copies_before = host.reuse_metrics.source_copies.load(Ordering::Acquire);
+        let hits_before = host.reuse_metrics.reuse_hits.load(Ordering::Acquire);
+        let started = Instant::now();
+        let result = host
+            .plan_activation(
+                ActivationTarget {
+                    plugin,
+                    account: "current",
+                    generation,
+                    registry,
+                },
+                || Ok("current".into()),
+                || Ok(false),
+                |_, _| {},
+            )
+            .await;
+        let duration_ns = started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+        let copies_after = host.reuse_metrics.source_copies.load(Ordering::Acquire);
+        let hits_after = host.reuse_metrics.reuse_hits.load(Ordering::Acquire);
+        let reuse_hit = hits_after > hits_before;
+        let (ok, error) = match result {
+            Ok(ActivationPlan::Reuse(reused)) if Arc::ptr_eq(&reused, instance) => (true, None),
+            Ok(ActivationPlan::Reuse(_)) => (false, Some("reused different instance".into())),
+            Ok(ActivationPlan::Start(_)) => (false, Some("unexpected start".into())),
+            Err(error) => (false, Some(error.code)),
+        };
+        R22Sample {
+            direction: direction.into(),
+            iteration,
+            order,
+            arm: arm.into(),
+            duration_ns,
+            ok,
+            error,
+            source_copies: copies_after - copies_before,
+            reuse_hit,
+            peak_rss_bytes: r22_peak_rss_bytes(),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "R22 benchmark; run with --ignored --nocapture"]
+    async fn r22_fast_reuse_benchmark() {
+        const ROUNDS: usize = 30;
+        let source = {
+            let mut source = String::with_capacity(256 * 1024 + 64);
+            source.push_str("/*");
+            source.push_str(&"r22-source-padding;".repeat(256 * 1024 / 19));
+            source.push_str("*/\nexport function activate() {}\n");
+            source
+        };
+        let registry_holder = R22Registry::new();
+        let plugin = r22_plugin(&"a".repeat(64), Vec::new(), &source);
+        let expires = r22_expiry();
+        registry_holder
+            .registry
+            .test_set_desktop_catalog(&plugin, expires);
+        let epoch = registry_holder.registry.executable_epoch_stamp();
+        let owner = r22_owner(&plugin, "current", epoch, expires);
+        let instance = r22_running_instance(owner, &source).await;
+        let host = PluginHost::default();
+        host.instances
+            .lock()
+            .await
+            .insert(plugin.manifest.id.clone(), instance.clone());
+        let generation = *host.generation.borrow();
+
+        let fixture = R22Fixture {
+            host: &host,
+            registry: &registry_holder.registry,
+            plugin: &plugin,
+            instance: &instance,
+            generation,
+        };
+        let mut samples = Vec::new();
+        for direction in ["forward", "reverse"] {
+            for iteration in 0..ROUNDS {
+                let arms = if direction == "forward" {
+                    ["A0", "B", "A1"]
+                } else {
+                    ["A1", "B", "A0"]
+                };
+                for (order, arm) in arms.into_iter().enumerate() {
+                    let case = R22Case {
+                        direction,
+                        iteration,
+                        order,
+                        arm,
+                    };
+                    samples.push(r22_measure(&fixture, &case).await);
+                }
+            }
+        }
+
+        let mut summary = serde_json::Map::new();
+        let mut failures = 0usize;
+        for arm in ["A0", "B", "A1"] {
+            let arm_samples: Vec<&R22Sample> =
+                samples.iter().filter(|sample| sample.arm == arm).collect();
+            let mut durations: Vec<u64> = arm_samples
+                .iter()
+                .filter(|sample| sample.ok)
+                .map(|sample| sample.duration_ns)
+                .collect();
+            durations.sort_unstable();
+            let arm_failures = arm_samples.iter().filter(|sample| !sample.ok).count();
+            failures += arm_failures;
+            let percentile = |quantile: f64| -> Option<f64> {
+                if durations.is_empty() {
+                    return None;
+                }
+                let index = ((durations.len() as f64 - 1.0) * quantile).round() as usize;
+                Some(durations[index] as f64 / 1_000_000.0)
+            };
+            summary.insert(
+                arm.to_owned(),
+                json!({
+                    "samples": arm_samples.len(),
+                    "failures": arm_failures,
+                    "source_copies_total": arm_samples.iter().map(|sample| sample.source_copies).sum::<usize>(),
+                    "reuse_hits": arm_samples.iter().filter(|sample| sample.reuse_hit).count(),
+                    "duration_ms": {
+                        "min": durations.first().map(|value| *value as f64 / 1_000_000.0),
+                        "p50": percentile(0.5),
+                        "p95": percentile(0.95),
+                        "max": durations.last().map(|value| *value as f64 / 1_000_000.0),
+                    },
+                    "peak_rss_bytes": arm_samples.iter().map(|sample| sample.peak_rss_bytes).max().unwrap_or(0),
+                }),
+            );
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let environment = json!({
+            "os": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "profile": if cfg!(debug_assertions) { "debug" } else { "release" },
+            "rustc": r22_rustc_version(),
+            "source_bytes": source.len(),
+            "manifest_bytes": serde_json::to_vec(&plugin.manifest).map(|bytes| bytes.len()).unwrap_or(0),
+            "iterations_per_arm_per_direction": ROUNDS,
+            "directions": ["A0/B/A1", "A1/B/A0"],
+            "arms": {
+                "A0": "page_acceleration disabled (original order: prepare source before instance hit)",
+                "B": "page_acceleration enabled (fast reuse before manifest serialization and source copy)",
+                "A1": "page_acceleration disabled (same baseline as A0, interleaved after B)",
+            },
+            "process_peak_rss_bytes": r22_peak_rss_bytes(),
+            "note": "Measures production PluginHost::plan_activation with real PluginRegistry, Owner, ExecutablePlugin and embedded QuickJS PluginRuntime; excludes Tauri AppHandle account/safe-mode state access, worker startup and full desktop/device UI path.",
+        });
+        let report = json!({
+            "benchmark": "r22-fast-reuse",
+            "generated_at_unix": now,
+            "environment": environment,
+            "summary": &summary,
+            "samples": &samples,
+        });
+        let output_dir = std::env::var_os("BILIMUSIC_R22_BENCH_DIR")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::temp_dir().join("bilimusic-r22-bench"));
+        std::fs::create_dir_all(&output_dir).unwrap();
+        std::fs::write(
+            output_dir.join("R22-bench.json"),
+            serde_json::to_vec_pretty(&report).unwrap(),
+        )
+        .unwrap();
+        let mut csv = String::from(
+            "direction,iteration,order,arm,duration_ns,ok,error,source_copies,reuse_hit,peak_rss_bytes\n",
+        );
+        for sample in &samples {
+            csv.push_str(&format!(
+                "{},{},{},{},{},{},{},{},{},{}\n",
+                sample.direction,
+                sample.iteration,
+                sample.order,
+                sample.arm,
+                sample.duration_ns,
+                sample.ok,
+                sample.error.as_deref().unwrap_or(""),
+                sample.source_copies,
+                sample.reuse_hit,
+                sample.peak_rss_bytes
+            ));
+        }
+        std::fs::write(output_dir.join("R22-bench.csv"), csv).unwrap();
+        println!("R22 benchmark output: {}", output_dir.display());
+        println!("{}", serde_json::to_string_pretty(&summary).unwrap());
+        r22_stop(&instance).await;
+        assert_eq!(failures, 0, "R22 benchmark recorded failures");
     }
 }

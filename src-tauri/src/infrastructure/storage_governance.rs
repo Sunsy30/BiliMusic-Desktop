@@ -172,6 +172,23 @@ pub struct VolumeSpace {
     pub volume_id: String,
 }
 
+#[cfg(all(unix, test))]
+pub(crate) fn test_peak_rss_bytes() -> u64 {
+    // SAFETY: rusage is a zero-initializable C output struct, live for the synchronous call.
+    let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } == 0 {
+        #[cfg(target_os = "macos")]
+        {
+            return usage.ru_maxrss.max(0) as u64;
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            return usage.ru_maxrss.max(0) as u64 * 1024;
+        }
+    }
+    0
+}
+
 #[cfg(windows)]
 pub(crate) fn windows_file_identity(file: &std::fs::File) -> std::io::Result<(u32, u64)> {
     use std::os::windows::io::AsRawHandle;

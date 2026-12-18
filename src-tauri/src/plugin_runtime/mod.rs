@@ -995,7 +995,7 @@ pub fn run_worker_if_requested() -> Option<i32> {
 }
 
 #[cfg(all(unix, test))]
-async fn start_embedded_for_test(
+pub(crate) async fn start_embedded_for_test(
     source: String,
     activation: Value,
     host: HostCallback,

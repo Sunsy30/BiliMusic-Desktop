@@ -226,6 +226,80 @@ impl ExecutablePlugin {
     }
 }
 
+#[cfg(test)]
+impl ExecutablePlugin {
+    pub(crate) fn test_fixture(
+        id: &str,
+        version: Version,
+        digest: &str,
+        grants: Vec<Grant>,
+        source: &str,
+    ) -> Self {
+        let manifest = ExecutableManifest {
+            format: BMPLUGIN.into(),
+            id: id.into(),
+            version,
+            host_api_version: 1,
+            min_app_version: Version::new(0, 4, 7),
+            platforms: vec![
+                Platform::Macos,
+                Platform::Windows,
+                Platform::Linux,
+                Platform::Android,
+                Platform::Ios,
+                Platform::Car,
+                Platform::Harmony,
+            ],
+            min_web_view: None,
+            entry: Some("code/main.js".into()),
+            permissions: Vec::new(),
+            dependencies: Vec::new(),
+            contributes: BTreeMap::new(),
+        };
+        let mut resources = BTreeMap::new();
+        resources.insert("code/main.js".into(), source.as_bytes().to_vec());
+        Self {
+            manifest,
+            digest: digest.into(),
+            grants,
+            resources: Arc::new(resources),
+        }
+    }
+}
+
+#[cfg(test)]
+impl DesktopCatalog {
+    pub(crate) fn test_fixture(plugin: &ExecutablePlugin, expires_at: u64) -> Self {
+        serde_json::from_value(serde_json::json!({
+            "schemaVersion": 4,
+            "revision": 1,
+            "expiresAt": expires_at,
+            "authors": [{"id": "test", "name": "Test", "description": "Test"}],
+            "plugins": [{
+                "id": plugin.manifest.id,
+                "name": "Test",
+                "description": "Test",
+                "author": "test",
+                "category": "test",
+                "keywords": [],
+                "releases": [{
+                    "format": BMPLUGIN,
+                    "hostApiVersion": plugin.manifest.host_api_version,
+                    "version": plugin.manifest.version,
+                    "minAppVersion": plugin.manifest.min_app_version,
+                    "platforms": plugin.manifest.platforms,
+                    "permissions": plugin.manifest.permissions,
+                    "changelog": ["test"],
+                    "sha256": plugin.digest,
+                    "size": 1
+                }]
+            }],
+            "revoked": []
+        }))
+        .expect("valid test desktop catalog")
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
