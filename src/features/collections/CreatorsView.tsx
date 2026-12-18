@@ -130,8 +130,9 @@ function CreatorEntry({item, onOpen, sidebar = false, folders = [], editable = f
       title={item.note || display.title}
       subtitle={subtitle}
       sidebar={sidebar}
+      visualKey={`creator:${item.bvid.slice(3)}`}
       coverClassName="creator-avatar-cover"
-      cover={<Artwork src={display.coverUrl} fallback={<UserRound size={22} />} />}
+      cover={<Artwork src={display.coverUrl} fallback={<UserRound size={22} />} visualRole="avatar" visualKey={`creator:${item.bvid.slice(3)}`} />}
       onOpen={() => onOpen(display)}
       menu={position => (
         <>
@@ -459,11 +460,13 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
 
   return (
     <section className="creator-page">
-      <header className="creator-row creator-header">
+      <header className="creator-row creator-header" data-visual-role="container" data-visual-key={`creator:${mid}`}>
         <div className="creator-open">
-          <Artwork src={profile.data?.data.card?.face || item.coverUrl} />
+          <Artwork src={profile.data?.data.card?.face || item.coverUrl} visualRole="avatar" visualKey={`creator:${mid}`} />
           <div>
-            <h2>{profile.data?.data.card?.name || item.title || `UP 主 ${mid}`}</h2>
+            <h2 data-visual-role="title" data-visual-key={`creator:${mid}:title`}>
+              {profile.data?.data.card?.name || item.title || `UP 主 ${mid}`}
+            </h2>
             {followers !== undefined && <small>{formatAudienceCount(followers)} 粉丝</small>}
           </div>
         </div>

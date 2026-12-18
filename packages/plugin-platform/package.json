@@ -36,7 +36,7 @@
   "scripts": {
     "build": "node scripts/generate.mjs",
     "check:generated": "node scripts/generate.mjs --check",
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "node ../../scripts/tasks/tsgo.mjs -p tsconfig.json --noEmit",
     "test": "node --test test/*.test.mjs"
   }
 }

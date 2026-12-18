@@ -2,6 +2,7 @@ import {useLayoutEffect, useRef} from 'react'
 import {slideNavigation, type SlideTiming} from '../../shared/slideNavigation'
 import {usePanelPresence} from '../../shared/usePanelPresence'
 import {holdListUpdates} from '../../shared/navigationListMotion'
+import {beginNavigationGesture} from '../../shared/navigationGestureHooks'
 
 const playerTiming: SlideTiming = {duration: 320, easing: 'cubic-bezier(.28,.32,.32,1)', axis: 'y'}
 const tabletTiming: SlideTiming = {duration: 200, easing: 'ease-out', axis: 'y'}
@@ -13,9 +14,30 @@ export function useMobilePlayerSurface(enabled: boolean, open: boolean, tablet: 
   const dismissOffset = useRef<number | undefined>(undefined)
   const animation = useRef<Animation | undefined>(undefined)
 
-  function animateTo(element: HTMLDivElement, destination: number, from: number | string, opacity?: SlideTiming['opacity']) {
+  function animateTo(element: HTMLDivElement, destination: number, from: number | string, opacity?: SlideTiming['opacity'], opening = true) {
     const releaseLists = holdListUpdates()
     animation.current?.cancel()
+    const reduced = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const session = beginNavigationGesture({
+      kind: 'player',
+      intent: opening ? 'open' : 'close',
+      role: 'player.surface',
+      interactive: false,
+      shared: false,
+      source: element,
+      target: element,
+      targetContent: element.querySelector<HTMLElement>('.lyrics-view, .player-dock') ?? undefined,
+      sourceDecoration: element.querySelector<HTMLElement>('.player-dock') ?? undefined,
+      reducedMotion: reduced,
+      durationMs: timing.duration
+    })
+    if (session) {
+      session.markCommitted()
+      session.settle(true, {durationMs: timing.duration, easing: 'cubic-out', release: false})
+    }
+    const releaseSession = () => {
+      if (session && !session.released) session.release({restoreFocus: false, restoreScroll: false})
+    }
     element.style.setProperty('--player-offset', `${destination}px`)
     if (opacity) element.style.setProperty('--player-opacity', String(opacity.to))
     else element.style.removeProperty('--player-opacity')
@@ -23,8 +45,16 @@ export function useMobilePlayerSurface(enabled: boolean, open: boolean, tablet: 
     animation.current = slideNavigation(element, from, destination, {...timing, opacity}, () => {
       element.removeAttribute('data-player-moving')
     })
-    if (animation.current) void animation.current.finished.then(releaseLists, releaseLists)
-    else releaseLists()
+    if (animation.current) {
+      const release = () => {
+        releaseSession()
+        releaseLists()
+      }
+      void animation.current.finished.then(release, release)
+    } else {
+      releaseSession()
+      releaseLists()
+    }
   }
 
   useLayoutEffect(() => {
@@ -39,12 +69,18 @@ export function useMobilePlayerSurface(enabled: boolean, open: boolean, tablet: 
     if (tablet) {
       const firstFrame = !element.style.getPropertyValue('--player-offset')
       const destination = open ? 0 : (offset ?? 0)
-      animateTo(element, destination, offset ?? (firstFrame ? 0 : style.transform), {
-        from: firstFrame ? 0 : Number(style.opacity),
-        to: open ? 1 : 0
-      })
+      animateTo(
+        element,
+        destination,
+        offset ?? (firstFrame ? 0 : style.transform),
+        {
+          from: firstFrame ? 0 : Number(style.opacity),
+          to: open ? 1 : 0
+        },
+        open
+      )
     } else {
-      animateTo(element, open ? 0 : element.clientHeight, offset ?? style.transform)
+      animateTo(element, open ? 0 : element.clientHeight, offset ?? style.transform, undefined, open)
     }
   }, [enabled, open, present, tablet])
 

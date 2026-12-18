@@ -40,7 +40,7 @@ import {TrackLyricsDialog} from './TrackLyricsDialog'
 import {useArtworkFit} from './useArtworkFit'
 import {AiSubtitleIcon} from './AiSubtitleIcon'
 import {createPortal, flushSync} from 'react-dom'
-import {Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject} from 'react'
+import {Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type RefObject} from 'react'
 import type {KeyboardEvent as ReactKeyboardEvent} from 'react'
 import {ArrowLeft, ChevronDown, Download, Gauge, Image, LoaderCircle, Maximize2, MessageCircle, Minimize2, Pencil, RefreshCw, SlidersHorizontal, TvMinimalPlay, FolderPlus, ChevronRight, ListVideo, Settings2, Captions, PictureInPicture2, Play, Pause} from '../../shared/icons'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
@@ -86,6 +86,7 @@ type Props = {
   readonly setVideoFullscreen: (enabled: boolean) => void
   readonly inert?: boolean
   readonly motionSurface?: RefObject<HTMLElement | null>
+  readonly volumeAccessory?: ComponentType<import('../player/VisualVolumeControl').PlayerVolumeProps>
   readonly onSwipeRelease?: (offset: number, dismissed: boolean) => void
   readonly onMiniPlayer?: () => void
   readonly onOpenSleepTimer: () => void
@@ -185,7 +186,9 @@ function lyricStageTypography(line: LyricStageLine | undefined, active: boolean,
   return line.typography
 }
 
-export function LyricsView({open = true, duplicatePreview, chapters, fullscreenRequested, setVideoFullscreen, inert = false, motionSurface, onSwipeRelease, onMiniPlayer, onOpenSleepTimer, onClose, onFavorite, favoritePending, onOpenCollection, renderPresentation}: Props) {
+export function LyricsView({open = true, duplicatePreview, chapters, fullscreenRequested, setVideoFullscreen, inert = false, motionSurface, volumeAccessory: Accessory, onSwipeRelease, onMiniPlayer, onOpenSleepTimer, onClose, onFavorite, favoritePending, onOpenCollection, renderPresentation}: Props) {
+  const [accessoryVisible, setAccessoryVisible] = useState(false)
+  const [lyricsFocus, setLyricsFocus] = useState(false)
   const compact = useCompactLayout()
   const tablet = useTabletWidth() && isMobile
   const dockLyrics = !isMobile || !compact || tablet
@@ -1358,7 +1361,8 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
         </div>
       </header>
       <div className={videoFullscreen ? 'lyrics-album-pane video-fullscreen' : 'lyrics-album-pane'}>
-        <div className="lyrics-media" ref={artworkFit.stage}>
+        <div className="lyrics-media" ref={artworkFit.stage} data-volume-accessory={mediaMode === 'cover' && Accessory && accessoryVisible ? (lyricsFocus ? 'lyrics' : 'cover') : undefined}>
+          {Accessory && mediaMode === 'cover' && <Accessory surface="compact-player" setLyrics={setLyricsFocus} onAvailable={setAccessoryVisible} />}
           <div ref={videoCover} style={artworkFit.style} className={mediaMode === 'video' ? 'lyrics-cover video-active' : 'lyrics-cover'} data-swipe-cover={swipeCover || undefined} data-media-mode={mediaMode} {...(swipeCover ? coverDrag : {})}>
             {videoUrl && mediaMode === 'video' && <SyncedVideo key={videoScope} onReload={reloadVideo} src={videoUrl} poster={coverUrl} track={current} codecs={videoSource?.codecs} diagnostic={videoSource?.diagnostic} active suspended={!open} onReady={markVideoReady} onFailed={failVideo} />}
             {mediaMode === 'video' ? (

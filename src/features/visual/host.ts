@@ -675,6 +675,12 @@ function requestedDevice(contextInput: VisualHostContextInput, platform: string)
   return defaultDevice(platform)
 }
 
+export function invalidateVisualExtensions(ids: ReadonlySet<string>) {
+  if (!ids.size) return
+  const remaining = state.extensions.filter(extension => !ids.has(extension.manifest.id))
+  if (remaining.length !== state.extensions.length) void refreshVisualExtensions(remaining)
+}
+
 export function invalidateVisualSession(reason: string) {
   ensureInitialized()
   state.sessionEpoch = accountEpoch()
