@@ -1,9 +1,12 @@
 use super::repositories::auth::AuthRepository;
+use super::repositories::downloads::DownloadRepository;
 use rusqlite::Connection;
 use std::io::ErrorKind;
 use std::sync::Mutex;
 
 pub struct Database(pub Mutex<Connection>, pub std::path::PathBuf);
+
+pub(crate) const INTERRUPTED_DOWNLOAD_MESSAGE: &str = "上次下载被中断，可以重新下载";
 
 pub fn account_session(c: &Connection) -> rusqlite::Result<String> {
     c.execute_batch("CREATE TEMP TABLE IF NOT EXISTS account_session(token TEXT NOT NULL); INSERT INTO account_session SELECT lower(hex(randomblob(16))) WHERE NOT EXISTS(SELECT 1 FROM account_session);")?;
@@ -25,7 +28,7 @@ impl Database {
             connection = Connection::open(&path)?;
             super::migrations::migrate(&connection)?;
         }
-        connection.execute("UPDATE downloads SET status='failed',error_message='上次下载被中断，可以重新下载' WHERE status IN ('queued','downloading')", [])?;
+        DownloadRepository::fail_interrupted(&connection, INTERRUPTED_DOWNLOAD_MESSAGE)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -82,6 +85,11 @@ impl Database {
         let path = profile_path(&self.1, &profile);
         let next = Connection::open(&path).map_err(|e| e.to_string())?;
         super::migrations::migrate(&next).map_err(|e| e.to_string())?;
+        // Switching profiles replaces the temporary account session, so any
+        // `queued`/`downloading` row in the target profile cannot have a live
+        // instance anymore; let re-entry retry or remove it like startup does.
+        DownloadRepository::fail_interrupted(&next, INTERRUPTED_DOWNLOAD_MESSAGE)
+            .map_err(|e| e.to_string())?;
         crate::sync::storage::init(&next)?;
         #[cfg(unix)]
         {
@@ -276,6 +284,96 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&marker).unwrap(), "");
         assert!(!pending.exists());
         drop(profile);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reentering_a_profile_fails_interrupted_downloads_without_touching_other_profiles() {
+        let dir =
+            std::env::temp_dir().join(format!("bilimusic-profile-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let db = Database::open_at(dir.clone()).unwrap();
+        db.switch(Some(42), Some("SESSDATA=a")).unwrap();
+        {
+            let c = db.0.lock().unwrap();
+            c.execute_batch(
+                "INSERT INTO source_items(id,provider,bvid,cid) VALUES ('source-42','bilibili','BV42',1);
+                 INSERT INTO tracks(id,source_item_id,title) VALUES ('track-42','source-42','Track');
+                 INSERT INTO downloads(id,track_id,target_path,status,received_bytes,error_message) VALUES
+                   ('a-downloading','track-42','/tmp/a.part','downloading',128,NULL),
+                   ('a-queued','track-42','/tmp/b.part','queued',0,NULL),
+                   ('a-paused','track-42','/tmp/c.part','paused',64,NULL),
+                   ('a-completed','track-42','/tmp/d.m4a','completed',100,NULL);",
+            )
+            .unwrap();
+        }
+        db.switch(Some(43), Some("SESSDATA=b")).unwrap();
+        {
+            let c = db.0.lock().unwrap();
+            c.execute_batch(
+                "INSERT INTO source_items(id,provider,bvid,cid) VALUES ('source-43','bilibili','BV43',1);
+                 INSERT INTO tracks(id,source_item_id,title) VALUES ('track-43','source-43','Track B');
+                 INSERT INTO downloads(id,track_id,target_path,status) VALUES
+                   ('b-downloading','track-43','/tmp/b.part','downloading');",
+            )
+            .unwrap();
+            assert_eq!(
+                c.query_row(
+                    "SELECT status FROM downloads WHERE id='b-downloading'",
+                    [],
+                    |row| row.get::<_, String>(0)
+                )
+                .unwrap(),
+                "downloading"
+            );
+        }
+        db.switch(Some(42), Some("SESSDATA=a")).unwrap();
+        {
+            let c = db.0.lock().unwrap();
+            let status = |id: &str| {
+                c.query_row(
+                    "SELECT status,error_message FROM downloads WHERE id=?1",
+                    [id],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+                )
+                .unwrap()
+            };
+            assert_eq!(
+                status("a-downloading"),
+                ("failed".into(), Some(INTERRUPTED_DOWNLOAD_MESSAGE.into()))
+            );
+            assert_eq!(
+                status("a-queued"),
+                ("failed".into(), Some(INTERRUPTED_DOWNLOAD_MESSAGE.into()))
+            );
+            assert_eq!(status("a-paused"), ("paused".into(), None));
+            assert_eq!(status("a-completed"), ("completed".into(), None));
+        }
+        {
+            let other = Connection::open(profile_path(&dir, "43")).unwrap();
+            let b = other
+                .query_row(
+                    "SELECT status FROM downloads WHERE id='b-downloading'",
+                    [],
+                    |row| row.get::<_, String>(0),
+                )
+                .unwrap();
+            assert_eq!(b, "downloading");
+        }
+        db.switch(Some(43), Some("SESSDATA=b")).unwrap();
+        {
+            let c = db.0.lock().unwrap();
+            assert_eq!(
+                c.query_row(
+                    "SELECT status,error_message FROM downloads WHERE id='b-downloading'",
+                    [],
+                    |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+                )
+                .unwrap(),
+                ("failed".into(), Some(INTERRUPTED_DOWNLOAD_MESSAGE.into()))
+            );
+        }
+        drop(db);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
