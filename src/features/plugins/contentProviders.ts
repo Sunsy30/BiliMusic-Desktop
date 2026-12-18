@@ -1,3 +1,4 @@
+import {operationTimelineForId, timelineNow, type TimelineOutcome} from '../../services/operationTimeline'
 import {PluginError, HOST_CONTRACTS} from '../../../packages/plugin-sdk/contract.mjs'
 import type {ProviderDeclaration} from '../../../packages/plugin-sdk/sdk.mjs'
 import type {InstalledExtension} from './host'
@@ -5,6 +6,7 @@ import {createCallContext, linkAbortSignals, type PluginCallContext} from './cal
 import {InflightQueryPool} from './inflightQueries'
 import {ContentBindings, ContentDirectory, type DirectoryQuery, type DirectorySource} from './content'
 import type {Grant} from './context'
+import type {PluginSourceBinding} from '../../domain/playbackQueue'
 
 const browse = 'bilimusic.content.browse'
 const resolve = 'bilimusic.content.resolve'
@@ -12,6 +14,41 @@ const resolve = 'bilimusic.content.resolve'
 // Existing three-argument senders remain callable; the host adapter supplies
 // dispatchProviderExtension, which forwards the context to real cancellation.
 export type Dispatch = (plugin: string, kind: 'extension', payload: Record<string, unknown>, callContext?: PluginCallContext) => Promise<unknown>
+function contentCode(error: unknown): string {
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
+  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  if (code === 'stale_context') return 'stale_context'
+  if (code === 'permission_denied') return 'permission_denied'
+  if (code === 'limit_exceeded') return 'limit_exceeded'
+  if (code === 'busy') return 'busy'
+  if (code === 'invalid_argument') return 'invalid_argument'
+  return 'failed'
+}
+
+function contentOutcome(error: unknown): TimelineOutcome {
+  const code = contentCode(error)
+  if (code === 'cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  return 'failed'
+}
+
+function contentFailureEvent(outcome: TimelineOutcome): 'content' | 'timeout' | 'cancel' {
+  if (outcome === 'timeout') return 'timeout'
+  if (outcome === 'cancelled') return 'cancel'
+  return 'content'
+}
+
+function contentBytes(value: unknown): number | undefined {
+  try {
+    const encoded: unknown = JSON.stringify(value)
+    if (typeof encoded !== 'string') return undefined
+    return new TextEncoder().encode(encoded).length
+  } catch {
+    return undefined
+  }
+}
+
 function stale(): never {
   throw new PluginError('stale_context', '内容授权已更新')
 }
@@ -29,7 +66,19 @@ function declaration(extension: InstalledExtension, contract: string) {
 function denied(): never {
   throw new PluginError('permission_denied', '此来源未授权')
 }
-export type ContentSource = {key: string; plugin: string; digest: string; readonly accountSession: string; readonly grants: Grant[]; signal: AbortSignal; directories: Map<string, ContentDirectory>; bindings: ContentBindings; open: (query: DirectoryQuery) => ContentDirectory; close: () => void}
+export type ContentSource = {
+  key: string
+  plugin: string
+  digest: string
+  readonly binding: PluginSourceBinding
+  readonly accountSession: string
+  readonly grants: Grant[]
+  signal: AbortSignal
+  directories: Map<string, ContentDirectory>
+  bindings: ContentBindings
+  open: (query: DirectoryQuery) => ContentDirectory
+  close: () => void
+}
 function makeSource(extension: InstalledExtension, provider: ProviderDeclaration, key: string, send: Dispatch, valid: () => boolean, account: number, digest: string): ContentSource {
   const controller = new AbortController()
   const {signal} = controller
@@ -41,6 +90,7 @@ function makeSource(extension: InstalledExtension, provider: ProviderDeclaration
   // per-consumer cancellation and snapshot isolation using the shared pool.
   const pool = new InflightQueryPool()
   const accountSession = String(account)
+  const binding: PluginSourceBinding = Object.freeze({plugin, digest})
   function check() {
     if (signal.aborted || !valid()) stale()
   }
@@ -59,8 +109,22 @@ function makeSource(extension: InstalledExtension, provider: ProviderDeclaration
     const linked = callContext.signal === cancel ? {signal: callContext.signal, dispose: () => {}} : linkAbortSignals(callContext.signal, cancel)
     const dispatchContext = linked.signal && linked.signal !== callContext.signal ? {...callContext, signal: linked.signal} : callContext
     const {contract, id, version} = target
+    const timeline = callContext.traceId ? operationTimelineForId(callContext.traceId) : undefined
+    const started = timeline ? timelineNow() : 0
+    const requestId = dispatchContext.requestId
+    if (timeline) timeline.record({event: 'content', subject: 'content', outcome: 'started', pluginId: plugin, link: requestId, hit: 'network'})
     try {
-      return await send(plugin, 'extension', {contract, id, version, digest, method, input}, dispatchContext)
+      const result = await send(plugin, 'extension', {contract, id, version, digest, method, input}, dispatchContext)
+      if (timeline) {
+        timeline.record({event: 'content', subject: 'content', outcome: 'succeeded', pluginId: plugin, link: requestId, hit: 'network', durationMs: Math.max(0, timelineNow() - started), bytes: contentBytes(result), roundTrips: 1})
+      }
+      return result
+    } catch (error) {
+      if (timeline) {
+        const outcome = contentOutcome(error)
+        timeline.record({event: contentFailureEvent(outcome), subject: 'content', outcome, pluginId: plugin, link: requestId, hit: 'network', code: contentCode(error), cancelled: outcome === 'cancelled', durationMs: Math.max(0, timelineNow() - started), roundTrips: 1})
+      }
+      throw error
     } finally {
       linked.dispose()
     }
@@ -96,7 +160,7 @@ function makeSource(extension: InstalledExtension, provider: ProviderDeclaration
     directories.clear()
     bindings.clear()
   }
-  return {key, plugin, digest, accountSession, grants: extension.grants, signal, directories, bindings, open, close}
+  return {key, plugin, digest, binding, accountSession, grants: extension.grants, signal, directories, bindings, open, close}
 }
 
 export function createContentRegistry(send: Dispatch, epoch: () => number) {

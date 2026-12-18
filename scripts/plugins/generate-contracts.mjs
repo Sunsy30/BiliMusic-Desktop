@@ -175,7 +175,7 @@ const docs = [
   '- `Surface.variant: "featured"` 映射到宿主主题的强调表面：默认使用主题 `--brand-accent` 与 `--panel-raised` 绘制渐变和描边，扩展主题可通过 `surface-featured` material paint 覆盖。插件只声明语义变体，不能附带自定义样式。',
   '- `Notice` 的 `role="status"`（polite live region）只包裹非交互消息区（图标、`title`、`message`）；`children` 仍渲染在同一视觉容器内，但位于 live region 之外，允许放置 `Button` 等交互控件且不会被读屏并入状态播报。`tone` 只表达视觉语义，不按 tone 推断 `alert` 或 `note`；当前不提供 `aria-live`/role 控制属性。每秒倒计时等高频变化不要放进 live region，静态说明或按业务阈值更新的文案才应使用 Notice 消息区，需要紧急播报或 live 控制时由后续批次提供显式属性。',
   '- `Notice`、`Badge`、`Icon` 的图标引用须指向宿主图标槽位白名单或插件已声明的图标；`Icon` 未提供 `label` 时按装饰性图标输出。',
-  '- `Input` 采用受控值语义：`value` 是插件权威值，宿主保留本地草稿以维持输入流畅；插件更新 `value` 或改变 `resetKey` 时宿主同步显示值。离开并返回页面后不再恢复未提交草稿，插件需把业务状态通过 `value`/`resetKey` 回传。',
+  '- `Input` 采用受控值语义：`value` 是插件权威值，宿主保留本地草稿以维持输入流畅；插件更新 `value` 或改变 `resetKey` 时宿主同步显示值。`draftOwner` 缺省为 `host`，兼容旧版只处理 `submit` 的插件：宿主继续按结构路径在页面历史与路由往返中保存并恢复未提交草稿。需要接管输入状态的插件显式设置 `draftOwner: "plugin"`，此时宿主不保存或恢复跨页面草稿，由插件通过页面状态与 `value`/`resetKey` 维护。',
   '- `Input.maxLength` 大于 0 时，SDK 与宿主使用同一校验器拒绝 `value.length > maxLength` 的节点（`0` 表示仅受 4096 合同上限约束），整批更新失败并保留上一确认树，渲染层不静默截断。`Input.leadingIcon` 与 `Notice`/`Badge` 使用相同的图标白名单与归属校验，渲染为 `aria-hidden` 装饰图标。',
   "- IME 组合输入期间宿主不派发 `input`/`submit`，在 `compositionend` 后仅在净值变化时派发一次 `input`；无组合输入的普通编辑即时派发 `input`。清空按钮触发时依次派发 `input('')` 与 `clear`（`clear` 无载荷）。",
   '- `Input.description` 由宿主生成 id 关联 `aria-describedby`，`invalid` 映射 `aria-invalid="true"` 与错误样式，不插入 `role="alert"`。`autofocus` 仅在页面可见且激活时聚焦树遍历顺序中首个可聚焦输入框，并跳过 `Dialog` 子树；使用新属性或 `clear` 事件前检查 `standard-ui.input`。',

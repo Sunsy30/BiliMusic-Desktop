@@ -11,6 +11,7 @@ pub mod migrations;
 pub mod music_lexicon;
 pub(crate) mod offline_media;
 pub(crate) mod offline_subtitles;
+pub mod operation_timeline;
 pub mod playback_cache;
 pub mod plugins;
 pub mod providers;

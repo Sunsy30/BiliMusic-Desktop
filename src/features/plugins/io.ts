@@ -1,4 +1,4 @@
-import {invoke} from '@tauri-apps/api/core'
+import {invoke, isTauri} from '@tauri-apps/api/core'
 import {open, save} from '@tauri-apps/plugin-dialog'
 import {getAccountProfile, getTrackPlaybackPlan} from '../../services/desktopApi'
 import {legacyPluginRows} from '../../services/pluginPrivateStorage'
@@ -14,6 +14,7 @@ import {rememberExternalSongs} from './externalEvidence'
 import {applicationRoutes, dataAt, localReadArguments, projectReadOnlyData, validateRemoteRead} from './serviceRoutes'
 import {requestNeteaseLogin, requestPluginFiles, requestServiceSecret, showAudioSampling} from './workspace'
 import {fileExtensions, matchesExtension} from './fileTypes'
+import {operationTimelineForContext, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
 
 type Bytes = {$bytes: string}
 type FileRef = {mode: 'read'; name: string; read(offset: number, length: number, signal: AbortSignal): Promise<Bytes>} | {mode: 'write'; path: string; chunks: string[]; size: number; committing?: boolean; committed?: boolean}
@@ -390,6 +391,48 @@ type StorageOperation = {kind: 'get'; keys: unknown} | {kind: 'scan'; prefix: un
 
 const blobWriteLimit = 1024 * 1024
 
+function storageCode(error: unknown): string {
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
+  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  if (code === 'stale_context') return 'stale_context'
+  if (code === 'permission_denied') return 'permission_denied'
+  if (code === 'limit_exceeded') return 'limit_exceeded'
+  if (code === 'busy') return 'busy'
+  if (code === 'invalid_argument') return 'invalid_argument'
+  return 'failed'
+}
+
+function storageOutcome(error: unknown): TimelineOutcome {
+  const code = storageCode(error)
+  if (code === 'cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  return 'failed'
+}
+
+function storageFailureEvent(outcome: TimelineOutcome): 'storage' | 'timeout' | 'cancel' {
+  if (outcome === 'timeout') return 'timeout'
+  if (outcome === 'cancelled') return 'cancel'
+  return 'storage'
+}
+
+function operationBytes(value: unknown): number | undefined {
+  try {
+    const encoded: unknown = JSON.stringify(value)
+    if (typeof encoded !== 'string') return undefined
+    return new TextEncoder().encode(encoded).length
+  } catch {
+    return undefined
+  }
+}
+
+function storageEvent(timeline: TimelineHandle | undefined, subject: 'storage', event: 'storage' | 'cancel' | 'timeout', outcome: TimelineOutcome, started: number, bytes: number | undefined, code?: string, local = false) {
+  if (!timeline) return
+  const input = {event, subject, outcome, ...(code && {code}), ...(outcome === 'cancelled' && {cancelled: true}), durationMs: Math.max(0, timelineNow() - started), bytes, roundTrips: 1, hit: 'local' as const}
+  if (local) timeline.recordLocal(input)
+  else timeline.record(input)
+}
+
 async function toolOperation(session: PluginSession, call: Call, operation: Record<string, unknown>) {
   session.check()
   checkCall(call)
@@ -402,10 +445,24 @@ async function toolOperation(session: PluginSession, call: Call, operation: Reco
 async function blobOperation(session: PluginSession, call: Call, operation: Record<string, unknown>) {
   session.check()
   checkCall(call)
-  const result = await invoke('plugin_blob', {request: call.request, operation})
-  session.check()
-  checkCall(call)
-  return result
+  const timeline = operationTimelineForContext(call.context, call.request)
+  if (timeline) timeline.link(call.request)
+  const native = typeof isTauri === 'function' && isTauri()
+  const started = timeline && !native ? timelineNow() : 0
+  const bytes = typeof operation.bytes === 'string' ? Math.floor((operation.bytes.length * 3) / 4) : undefined
+  try {
+    const result = await invoke('plugin_blob', {request: call.request, operation})
+    session.check()
+    checkCall(call)
+    if (timeline && !native) storageEvent(timeline, 'storage', 'storage', 'succeeded', started, operationBytes(result) ?? bytes, undefined, true)
+    return result
+  } catch (error) {
+    if (timeline && !native) {
+      const outcome = storageOutcome(error)
+      storageEvent(timeline, 'storage', storageFailureEvent(outcome), outcome, started, bytes, storageCode(error), true)
+    }
+    throw error
+  }
 }
 
 function blobExpected(value: unknown) {
@@ -414,14 +471,25 @@ function blobExpected(value: unknown) {
 }
 
 async function storageOperation(session: PluginSession, call: Call, rawPartition: unknown, operation: StorageOperation) {
-  const partition = await partitionKey(session, rawPartition)
-  session.check()
-  checkCall(call)
-  const legacy = legacyPluginRows(session.manifest.id, partition)
-  const result = await invoke('plugin_storage', {request: call.request, partition, operation, legacy})
-  session.check()
-  checkCall(call)
-  return result
+  const timeline = operationTimelineForContext(call.context, call.request)
+  if (timeline) timeline.link(call.request)
+  const started = timeline ? timelineNow() : 0
+  const requestBytes = timeline ? operationBytes(operation) : undefined
+  try {
+    const partition = await partitionKey(session, rawPartition)
+    session.check()
+    checkCall(call)
+    const legacy = legacyPluginRows(session.manifest.id, partition)
+    const result = await invoke('plugin_storage', {request: call.request, partition, operation, legacy})
+    session.check()
+    checkCall(call)
+    storageEvent(timeline, 'storage', 'storage', 'succeeded', started, operationBytes(result) ?? requestBytes, undefined, true)
+    return result
+  } catch (error) {
+    const outcome = storageOutcome(error)
+    storageEvent(timeline, 'storage', storageFailureEvent(outcome), outcome, started, requestBytes, storageCode(error), true)
+    throw error
+  }
 }
 
 export const ioHandlers: Record<string, Handler> = {

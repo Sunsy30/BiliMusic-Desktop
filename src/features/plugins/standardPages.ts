@@ -10,15 +10,16 @@ import {PluginError} from '../../../packages/plugin-sdk/contract.mjs'
 import {failure, type PluginSession} from './context'
 import type {createContentRegistry} from './contentProviders'
 import {StandardSession} from './standardSession'
+import {operationTimelineForLocal} from '../../services/operationTimeline'
 
 type Direct = {id: string; title: string; directory: string; ranked: boolean; icon?: IconReference; skeleton?: 'list'; components?: never}
 type Declaration = Extract<ViewDeclaration, {renderer: 'standard'}> | Direct
 type Registry = ReturnType<typeof createContentRegistry>
-type ItemState = {expanded?: string; selected?: string; anchor?: number}
+type ItemState = {expanded?: string; selected?: string; anchor?: number; input: Map<string, string>}
 type Route = {state: unknown; memory: ItemState}
 const saved = new WeakMap<PluginSession, Map<string, Route>>()
 function copyMemory(memory: ItemState) {
-  const copy: ItemState = {}
+  const copy: ItemState = {input: new Map(memory.input)}
   if (memory.expanded !== undefined) copy.expanded = memory.expanded
   if (memory.selected !== undefined) copy.selected = memory.selected
   if (memory.anchor !== undefined) copy.anchor = memory.anchor
@@ -61,7 +62,7 @@ export class StandardPage {
   readonly id = requireRandomUuid()
   readonly runtime: StandardSession
   readonly status = create<PageState>(() => ({loading: true, error: false, route: 0}))
-  memory: ItemState = {}
+  memory: ItemState = {input: new Map()}
   private readonly pageAbort = new AbortController()
   private readonly history: Route[] = []
   private pushing?: {from: Route; applying: boolean}
@@ -106,6 +107,17 @@ export class StandardPage {
   check() {
     this.session.check()
     if (!this.alive) failure('stale_context', '页面已关闭')
+  }
+  // Plain-JS renderers may allocate fresh node IDs when the parent is rebuilt.
+  // Legacy submit-only plugins keep using this structural key for route drafts.
+  inputKey(node: number, label: string) {
+    const tree = this.runtime.tree
+    const path: number[] = []
+    for (let row = tree.row(node); row; row = tree.row(row.parent)) {
+      const siblings = tree.row(row.parent)?.children ?? tree.roots
+      path.push(siblings.indexOf(row.id))
+    }
+    return JSON.stringify([label, path])
   }
   remember(key: 'expanded' | 'selected', value?: string) {
     this.memory[key] = value
@@ -194,7 +206,7 @@ export class StandardPage {
       if (revision !== this.version) return
       if (reset) {
         this.history.length = 0
-        this.commitRoute({state: initial, memory: {}})
+        this.commitRoute({state: initial, memory: {input: new Map()}})
       } else this.status.setState({loading: false, error: false})
     } catch {
       if (revision === this.version) this.fail()
@@ -216,7 +228,7 @@ export class StandardPage {
   }
   private parentRoute(): Route {
     const memory = copyMemory(this.memory)
-    const data = JSON.stringify([this.latest, memory])
+    const data = JSON.stringify([this.latest, {...memory, input: [...memory.input]}])
     if (this.history.length >= PROTOCOL_LIMITS.navigationDepth || new TextEncoder().encode(data).length > PROTOCOL_LIMITS.navigationBytes) {
       failure('limit_exceeded', '无法保存更多页面')
     }
@@ -284,7 +296,7 @@ export class StandardPage {
       if (!this.visible || revision !== this.version) return
       if (push) {
         this.history.push(push.from)
-        this.commitRoute({state, memory: {}})
+        this.commitRoute({state, memory: {input: new Map()}})
       } else this.latest = state
     } finally {
       if (this.pushing === push) this.pushing = undefined
@@ -303,6 +315,9 @@ export class StandardPage {
     this.alive = false
     this.pageAbort.abort()
     this.session.signal.removeEventListener('abort', this.dispose)
+    const timeline = operationTimelineForLocal(`view:${this.id}`)
+    timeline?.recordLocal({event: 'page-destroy', subject: 'page', outcome: 'succeeded', pluginId: this.session.manifest.id})
+    timeline?.finish('succeeded')
     if (retain && this.opened) {
       const records = saved.get(this.session) ?? new Map<string, Route>()
       // If a suspended view is evicted, retain a restorable root, never an orphan child.
@@ -313,6 +328,7 @@ export class StandardPage {
     store(pages().filter(item => item !== this))
     forgetEmbeddedView(this.session.instance, this.id)
     this.session.closeView(this.id)
+    this.memory.input.clear()
     this.history.length = 0
     this.pushing = undefined
     if ('directory' in this.declaration) this.runtime.tree.close()

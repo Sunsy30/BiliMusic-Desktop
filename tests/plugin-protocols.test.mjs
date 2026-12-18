@@ -170,7 +170,8 @@ test('controlled Input validates every reviewed property and the shared maxLengt
       invalid: true,
       inputMode: 'search',
       enterKeyHint: 'search',
-      autoComplete: 'off'
+      autoComplete: 'off',
+      draftOwner: 'plugin'
     },
     {label: '数量', value: '12', resetKey: 0, maxLength: 0, inputMode: 'numeric', enterKeyHint: 'go', autoComplete: 'on'},
     {label: '关键词', value: 'abcd', resetKey: 2147483647, maxLength: 4, inputMode: 'text', enterKeyHint: 'send', clearable: false, invalid: false, autofocus: false},
@@ -184,6 +185,8 @@ test('controlled Input validates every reviewed property and the shared maxLengt
     {label: '搜索', value: '', style: 'color:red'},
     {label: '搜索', value: '', ariaLabel: '搜索'},
     {label: '搜索', value: '', labelPosition: 'inline'},
+    {label: '搜索', value: '', draftOwner: 'browser'},
+    {label: '搜索', value: '', draftOwner: true},
     {label: '搜索', value: '', resetKey: ''},
     {label: '搜索', value: '', resetKey: 'k'.repeat(161)},
     {label: '搜索', value: '', resetKey: -1},

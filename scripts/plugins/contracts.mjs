@@ -217,6 +217,7 @@ export const components = {
           placeholder: label,
           disabled: flag,
           labelPosition: choice('hidden', 'above'),
+          draftOwner: choice('host', 'plugin'),
           resetKey: union(text(160, 1), count(2147483647, 0)),
           maxLength: count(4096, 0),
           clearable: flag,

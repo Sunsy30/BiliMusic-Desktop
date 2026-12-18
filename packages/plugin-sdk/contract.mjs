@@ -183,6 +183,7 @@ const checkInputProps = inputLength(object({ label: text(512, 1), value: text(40
     placeholder: text(512, 1),
     disabled: bool,
     labelPosition: one('hidden', 'above'),
+    draftOwner: one('host', 'plugin'),
     resetKey: any(text(160, 1), integer(0, 2147483647)),
     maxLength: integer(0, 4096),
     clearable: bool,

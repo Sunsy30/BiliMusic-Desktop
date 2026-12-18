@@ -1,0 +1,1 @@
+{"kind":"internal","platforms":["all"],"summary":"将插件 UI 包升级至 1.3.0，提供标准界面组件。","detail":"同步兼容矩阵和验收文档，供插件使用 Surface、Notice、Badge、Icon 和 Divider。关联 #238、#242。"}

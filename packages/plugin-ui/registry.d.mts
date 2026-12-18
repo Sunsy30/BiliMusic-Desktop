@@ -47,6 +47,7 @@ export type InputProps = {
     placeholder?: string;
     disabled?: boolean;
     labelPosition?: 'hidden' | 'above';
+    draftOwner?: 'host' | 'plugin';
     resetKey?: string | number;
     maxLength?: number;
     clearable?: boolean;

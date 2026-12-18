@@ -21,9 +21,9 @@
 | Rust 共享编解码 crate | `crates/plugin-platform-codec` | `present`（`pr_220`），PR `#220`，维护者 Sunsy30 | 0.1.0，锁定 Cargo 清单与共享样本，独立验证编解码行为。 |
 | 环境类型包 | `packages/plugin-platform` | `present`（`pr_220`），PR `#220`，维护者 Sunsy30 | 0.1.0，私有 workspace，宿主嵌入生成脚本，类型按入口引入。 |
 | #207 运行时修复 | #222 | `present`（`pr_222`） | SDK 分块解码与 worker 错误归因，真实 worker 和存储分别验证 1 MiB。 |
-| `@bilimusic/plugin-sdk` | `packages/plugin-sdk/package.json` | `1.7.0` | 导出 `.`、`./view`、`./contract`、`./theme`、`./permissions`、`./limits`。 |
-| `@bilimusic/plugin-ui` | `packages/plugin-ui/package.json` | `1.2.0` | 导出 `.`、`./preact`；与 SDK 和宿主渲染协议保持同一发布波次。 |
-| `@bilimusic/plugin-tools` | `packages/plugin-tools/package.json` | `1.4.0` | 依赖的 `@bilimusic/plugin-sdk` 必须与 SDK 包版本完全一致；导出 `.`、`./core`。 |
+| `@bilimusic/plugin-sdk` | `packages/plugin-sdk/package.json` | `1.8.0` | 导出 `.`、`./view`、`./contract`、`./theme`、`./permissions`、`./limits`。 |
+| `@bilimusic/plugin-ui` | `packages/plugin-ui/package.json` | `1.3.0` | 导出 `.`、`./preact`；与 SDK 和宿主渲染协议保持同一发布波次。 |
+| `@bilimusic/plugin-tools` | `packages/plugin-tools/package.json` | `1.5.0` | 依赖的 `@bilimusic/plugin-sdk` 必须与 SDK 包版本完全一致；导出 `.`、`./core`。 |
 | 权限与限额契约 | `packages/plugin-sdk/permissions.json`、`packages/plugin-sdk/limits.json` | 由脚本计算 SHA-256 | 修改任一文件必须同步生成权限/限额与契约校验。 |
 | 目录与协议契约 | `scripts/plugins/catalog.mjs`、`scripts/plugins/schema.mjs`、`tests/fixtures/ui-plugin/protocols.json`、`tests/fixtures/refactor-samples.json` | 由脚本计算 SHA-256 | 安装器、CLI 与测试夹具共用同一目录/协议形状。 |
 | 安装器兼容校验 | `src-tauri/src/infrastructure/plugins/executable_package.rs`、桌面安装链 | `bmplugin/1`、宿主 API v1/v2 | 多版本目录按平台、最低应用版本、页面引擎和必需能力回退；可选能力缺失允许安装；未知必需权限拒绝。 |
@@ -80,7 +80,7 @@ node scripts/plugins/m5-compat-matrix.mjs --check
 node scripts/plugins/m5-compat-matrix.mjs --check --lock <lock.json>
 ```
 
-冻结清单锁定 `host.packageVersion`、`host.cargoPackageVersion`、`host.hostApiVersion`、四个插件包的版本 / 导出表 / 依赖、十二个契约与样本文件的真实 `sha256` 与 `bytes`，以及传入外部输入时可选的外部签名目录文件摘要与签名包摘要。`--check` 逐项比对实时计算结果，任一条目（哪怕改动 1 个字节的契约/样本文件或只修改包版本号）都会失败并输出 `字段: expected ..., actual ...` 差异。脚本导出 `createCompatLock(matrix)` 与 `compareCompatLock(matrix, lock)` 供回归测试和后续 R18 复用；`--root <dir>` 可指向临时副本做隔离验证。
+冻结清单锁定 `host.packageVersion`、`host.cargoPackageVersion`、`host.hostApiVersion`、四个插件包的版本 / 导出表 / 依赖、十二个契约与样本文件的真实 `sha256` 与 `bytes`，以及传入外部输入时可选的外部签名目录文件摘要与签名包摘要。其中 `e36a7421` 基线冻结的六项契约摘要保持原样（`packages/plugin-sdk/permissions.json`、`packages/plugin-sdk/limits.json`、`scripts/plugins/catalog.mjs`、`scripts/plugins/schema.mjs`、`tests/fixtures/ui-plugin/protocols.json`、`tests/fixtures/refactor-samples.json`），`#220` 合入后矩阵扩展到十二项。校验按实际键集合比对，拒绝缺失、多余、值漂移与摘要统计错误：`--check` 逐项比对实时计算结果，任一条目（哪怕改动 1 个字节的契约/样本文件或只修改包版本号）都会失败并输出 `字段: expected ..., actual ...` 差异。脚本导出 `createCompatLock(matrix)` 与 `compareCompatLock(matrix, lock)` 供回归测试和后续复用；`--root <dir>` 可指向临时副本做隔离验证。
 
 ## 签名目录与实包校验
 
@@ -96,7 +96,7 @@ node scripts/plugins/m5-compat-matrix.mjs --check \
 - **真实签名原包**：读取并校验 `.bmplugin` 归档、`packages/plugin-sdk/contract.mjs` 的 `validateManifest`，与目录中发布条目的 `sha256` / `size` 及 `verifyExecutableManifest` 交叉核对。
 - **新旧宿主选包**：加载真实 `src/services/pluginRegistry.ts` 的 `pluginReleases` / `pluginCapability` / `supportsPluginPermission`，验证旧包（`minAppVersion: 0.6.0`）在新宿主（`0.6.2`）可选、旧宿主（`0.5.0` 或仅旧权限集）回退兼容旧版或拒绝更高版本/未支持必需权限、新包在新宿主可选、必需能力缺失拒装、可选能力缺失降级不阻断。
 - **篡改拒绝**：签名目录或包内容篡改 1 个字节均严格拒装；函数同时主动执行 1 字节篡改自检并写入报告。
-- **待外部实物的边界**：未传入官方线上实包 `licpp.music-charts@0.2.4`（期望 SHA-256 `5823f7b2994804bc02909d10cb1bf93671177be981ca20ddc65590371f5d95ff`）时，报告将该外部实物对照项明确标为 `status: "pending"` 并提示通过 `--package <path>` 传入本地文件；测试构造的签名样本只用于验证流程，不会被当作外部官方真包通过。
+- **待外部实物的边界**：未传入官方线上实包 `licpp.music-charts@0.2.4`（期望 SHA-256 `5823f7b2994804bc02909d10cb1bf93671177be981ca20ddc65590371f5d95ff`）时，报告将该外部实物对照项明确标为 `status: "pending"` 并提示通过 `--package <path>` 传入本地文件；测试构造的签名样本只用于验证流程，不会被当作外部官方真包通过。`#209` 的 [issuecomment-7773943286](https://github.com/licpp/BiliMusic-Desktop/issues/209#issuecomment-7773943286) 记录的原包与已有联调仅作为引用证据，本轮未重新实测。
 
 `--freeze` 与 `--catalog` / `--package` / `--public-key` 同时使用时，会把已校验的外部目录文件摘要与签名包摘要写入锁文件的 `external` 条目；`--check` 携带相同外部输入时同时比对这部分摘要。
 

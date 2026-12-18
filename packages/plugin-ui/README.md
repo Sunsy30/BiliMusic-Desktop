@@ -36,7 +36,7 @@ export default defineView((root, state) => {
 
 `Notice` 的非交互消息区（图标、`title`、`message`）使用 `role="status"`（polite live region），`tone` 只表达视觉语义；`children` 仍渲染在同一个 Notice 视觉容器中，但位于 `role="status"` 之外，可放置 `Button` 等交互控件而不会被并入状态播报。当前没有 `aria-live` 或 role 控制属性，每秒倒计时等高频变化不要放进 live region，静态说明或按业务阈值更新的文案才应放进 Notice 消息区，live 控制留待后续批次。`IconReference` 的宿主图标必须是 [PROTOCOLS.md](../../docs/plugin-platform/PROTOCOLS.md) 列出的 143 个可渲染槽位名（如 `calendar` 使用 `calendar-days`、`close` 使用 `x`、`down` 使用 `chevron-down`、`list` 使用 `list-music`、`more` 使用 `more-horizontal`），插件自定义图标使用 `kind: 'plugin'`；仅供主题映射的 9 个槽位（`folder-pattern-1`…`folder-pattern-8`、`theme-system`）保留在 `ICON_SLOTS` 中，但不属于宿主图标引用白名单。当前批次不提供 `Stack`/`Grid` 响应式隐藏或横向滚动语义，`Tabs` 也不提供横向滚动；这些布局语义留到后续 PR-3（Pressable/ListItem 与布局扩展），插件不能以自定义样式绕过。
 
-`Input` 是受控组件：`value` 由插件提供，本地草稿仅在编辑与输入法组合期间保留；外部 `value` 或 `resetKey`（1–160 字符字符串或 0–2147483647 整数，首次值只作基线）严格变化时同步，输入法组合期间延迟到 `compositionend` 并只发一次净值变化的 `input`。`maxLength` 为 0 时不设原生上限（仍受 4096 合同上限约束），正数由 SDK 与宿主共同校验，超限批次整体拒绝。`clearable` 由宿主渲染清空按钮并依次触发 `input('')` 与 `clear`；`leadingIcon` 为 `aria-hidden` 装饰；`description`、`invalid`、`labelPosition` 与 `autofocus` 由宿主处理可访问性与页面级首个可聚焦输入框（跳过 `Dialog` 子树并在存在标准 `Dialog` 时不聚焦背景）。页面历史现在不再保存输入草稿；离开后返回显示插件当前 `value`，需要保留输入内容时请把状态放在业务状态中通过 `value`/`resetKey` 回传。使用新属性或 `clear` 事件前检查 `standard-ui.input`。
+`Input` 是受控组件：`value` 由插件提供，本地草稿仅在编辑与输入法组合期间保留；外部 `value` 或 `resetKey`（1–160 字符字符串或 0–2147483647 整数，首次值只作基线）严格变化时同步，输入法组合期间延迟到 `compositionend` 并只发一次净值变化的 `input`。`maxLength` 为 0 时不设原生上限（仍受 4096 合同上限约束），正数由 SDK 与宿主共同校验，超限批次整体拒绝。`clearable` 由宿主渲染清空按钮并依次触发 `input('')` 与 `clear`；`leadingIcon` 为 `aria-hidden` 装饰；`description`、`invalid`、`labelPosition` 与 `autofocus` 由宿主处理可访问性与页面级首个可聚焦输入框（跳过 `Dialog` 子树并在存在标准 `Dialog` 时不聚焦背景）。`draftOwner` 缺省为 `host`，仅作为旧版只处理 `submit` 插件的兼容路径：宿主按结构路径在页面路由往返恢复草稿。需要接管输入状态的插件请设置 `draftOwner: 'plugin'`，此时宿主不保存或恢复跨页面草稿，离开后返回显示插件当前 `value`；需要保留输入内容时请把状态放在业务状态中通过 `value`/`resetKey` 回传。使用 `draftOwner`、其他新属性或 `clear` 事件前检查 `standard-ui.input`。
 
 ## 在标准页中打开子页
 
@@ -48,4 +48,4 @@ onPress: id => ({action: 'detail', payload: {id}, ...(state.canPush && {navigati
 
 业务处理函数返回新的页面状态后，宿主才记录上一级。顶部返回、系统返回和侧滑返回会恢复之前的页面状态及列表位置，回到根页面再次返回才退出。视图的 `update` 要能根据收到的完整状态重绘。普通动作仍在当前页更新，返回空值或动作失败不会新建层级。未声明导航协议的旧宿主可沿用页面内的返回按钮。
 
-每个标准页最多保留 8 层历史，每层的状态和页面记忆（展开项、选中项、滚动位置）合计不超过 128 KiB；输入框草稿不进入页面历史。歌曲列表等大数据使用目录引用即可。
+每个标准页最多保留 8 层历史，每层的状态和页面记忆（展开项、选中项、滚动位置）合计不超过 128 KiB；只有未设置 `draftOwner: 'plugin'` 的旧版插件输入草稿进入页面记忆。歌曲列表等大数据使用目录引用即可。

@@ -222,6 +222,82 @@ mod tests {
         }
     }
     #[test]
+    fn source_envelopes_round_trip_and_preserve_legacy_reads() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let session = account_session(&c).unwrap();
+        let envelope = json!({
+            "version": 1,
+            "origin": {"kind": "builtin", "query": {"directory": "songs"}, "listRevision": "v1", "orderDigest": "songs"}
+        });
+        let legacy = json!({"plugin": "demo.music", "digest": "a".repeat(64), "query": {"directory": "music"}, "listRevision": "v1", "orderDigest": "g"});
+        let document = json!({
+            "queueId": "q-envelope",
+            "revision": 1,
+            "managed": true,
+            "sources": {"builtin": envelope, "legacy": legacy},
+            "entries": [{"queueEntryId": "q1", "sourceEntryId": "s1", "sourceId": "builtin", "bindingVersion": 1, "status": "ready", "track": {"id": "same"}}]
+        });
+        let stamp = commit(
+            &mut c,
+            &session,
+            Commit {
+                expected: None,
+                document: Some(document),
+                checkpoint: json!({"current": "q1"}),
+                legacy: None,
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let saved = read(&c, false).unwrap();
+        assert_eq!(saved["document"]["sources"]["builtin"], envelope);
+        assert_eq!(saved["document"]["sources"]["legacy"], legacy);
+        // A stale write still preserves native bindings while replacing sources atomically.
+        let updated = json!({
+            "queueId": "q-envelope",
+            "revision": 2,
+            "managed": true,
+            "sources": {"builtin": {"version": 1, "origin": {"kind": "builtin", "query": {"directory": "songs"}, "listRevision": "v2", "orderDigest": "songs"}}},
+            "entries": [{"queueEntryId": "q1", "sourceEntryId": "s1", "sourceId": "builtin", "bindingVersion": 0, "status": "pending"}]
+        });
+        assert!(
+            commit(
+                &mut c,
+                &session,
+                Commit {
+                    expected: Some(stamp),
+                    document: Some(updated),
+                    checkpoint: json!({"current": "q1"}),
+                    legacy: None,
+                }
+            )
+            .unwrap()
+            .is_some()
+        );
+        let after = read(&c, false).unwrap();
+        assert_eq!(
+            after["document"]["sources"]["builtin"]["origin"]["listRevision"],
+            "v2"
+        );
+        assert_eq!(after["document"]["entries"][0]["status"], "ready");
+        // Wrong expected stamp leaves both sources and head untouched.
+        assert!(
+            commit(
+                &mut c,
+                &session,
+                Commit {
+                    expected: Some("old".into()),
+                    document: Some(json!({"queueId":"q2","revision":1,"sources":{},"entries":[]})),
+                    checkpoint: json!({}),
+                    legacy: None,
+                }
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(read(&c, false).unwrap(), after);
+    }
+    #[test]
     fn repeated_sources_restart_conflict_rollback_and_session_switch() {
         let mut c = Connection::open_in_memory().unwrap();
         c.execute_batch("PRAGMA foreign_keys=ON").unwrap();

@@ -7,6 +7,7 @@ import {ResourceIcon} from '../../shared/icons'
 import {useStickyState} from '../../shared/useStickyState'
 import {isDetailHeader, useStandardPages, type StandardPage} from './standardPages'
 import {ContentList} from './ContentList'
+import {observePageContent, observePageInteractive, operationTimelineEnabled} from '../../services/operationTimeline'
 import type {IconReference, StandardNode} from '../../../packages/plugin-sdk/sdk.mjs'
 import css from './standard.module.css'
 
@@ -194,10 +195,18 @@ function focusPageAutofocus(host: HTMLElement, tree: StandardPage['runtime']['tr
 
 function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; id: number; focus: string; props: InputModel}>) {
   const above = props.labelPosition === 'above'
+  // Legacy submit-only plugins rely on the host restoring their draft across
+  // page navigation. Plugins that explicitly own input state opt out.
+  const draftKey = props.draftOwner === 'plugin' ? undefined : page.inputKey(id, props.label)
+  const draftMap = draftKey === undefined ? undefined : page.memory.input
+  const remembered = draftKey === undefined ? undefined : draftMap?.get(draftKey)
   const inputRef = useRef<HTMLInputElement>(null)
-  const [initialValue] = useState(props.value)
-  const draftRef = useRef(props.value)
-  const [hasContent, setHasContent] = useState(props.value.length > 0)
+  const [initialValue] = useState(() => remembered ?? props.value)
+  const draftRef = useRef(initialValue)
+  const [hasContent, setHasContent] = useState(initialValue.length > 0)
+  const rememberDraft = (value: string) => {
+    if (draftKey !== undefined) draftMap?.set(draftKey, value)
+  }
   const composingRef = useRef(false)
   const pendingSyncRef = useRef(false)
   const pendingValueRef = useRef(props.value)
@@ -234,7 +243,8 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
     draftRef.current = props.value
     setHasContent(props.value.length > 0)
     writeInputValue(input, props.value)
-  }, [props.value, props.resetKey])
+    if (draftKey !== undefined) draftMap?.set(draftKey, props.value)
+  }, [draftKey, draftMap, props.value, props.resetKey])
 
   const emit = (event: string, data?: unknown) => void page.event(id, event, data)
   const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -242,6 +252,7 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
     if (composingRef.current) {
       draftRef.current = next
       setHasContent(next.length > 0)
+      rememberDraft(next)
       return
     }
     const skip = skipNextInputRef.current
@@ -250,6 +261,7 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
       if (next === skip) {
         draftRef.current = next
         setHasContent(next.length > 0)
+        rememberDraft(next)
         return
       }
     }
@@ -259,6 +271,7 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
     }
     draftRef.current = next
     setHasContent(next.length > 0)
+    rememberDraft(next)
     emit('input', next)
   }
   const startComposition = () => {
@@ -280,6 +293,7 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
       const targetValue = pendingValueRef.current
       draftRef.current = targetValue
       setHasContent(targetValue.length > 0)
+      rememberDraft(targetValue)
       if (input) writeInputValue(input, targetValue)
       skipNextInputRef.current = targetValue
       if (targetValue !== startValue) emit('input', targetValue)
@@ -288,12 +302,14 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
     if (!inputValueAllowed(finalValue, props)) {
       draftRef.current = startValue
       setHasContent(startValue.length > 0)
+      rememberDraft(startValue)
       if (input) writeInputValue(input, startValue)
       skipNextInputRef.current = startValue
       return
     }
     draftRef.current = finalValue
     setHasContent(finalValue.length > 0)
+    rememberDraft(finalValue)
     skipNextInputRef.current = finalValue
     if (finalValue !== startValue) emit('input', finalValue)
   }
@@ -316,6 +332,7 @@ function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; i
     skipNextInputRef.current = ''
     draftRef.current = ''
     setHasContent(false)
+    rememberDraft('')
     writeInputValue(input, '')
     input.focus({preventScroll: true})
     void (async () => {
@@ -657,6 +674,18 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     attempt()
     return tree.subscribe('commit', attempt)
   }, [active, hidden, loading, page, roots, route, tree])
+  const reportContent = useCallback(() => {
+    if (!operationTimelineEnabled()) return
+    const pluginId = page.owner?.manifest?.id
+    observePageContent(page.id, pluginId)
+    const target = host.current
+    const control = target?.querySelector('button:not([disabled]), input:not([disabled]), [role="button"]:not([aria-disabled="true"]), [data-material-role="control"]:not([aria-disabled="true"])')
+    if (control && !control.closest('[aria-label="加载中"], [role="status"]')) observePageInteractive(page.id, pluginId)
+  }, [page])
+  useLayoutEffect(() => {
+    if (loading || error) return
+    if (!('directory' in page.declaration) && roots.length > 0) reportContent()
+  }, [error, loading, page, reportContent, roots])
   useLayoutEffect(() => {
     const target = host.current
     if (!target) return
@@ -691,7 +720,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
           </button>
         </div>
       )}
-      {'directory' in page.declaration && <ContentList page={page} id={0} model={{component: 'TrackList', props: {snapshot: page.declaration.directory, ranked: page.declaration.ranked}}} />}
+      {'directory' in page.declaration && <ContentList page={page} id={0} model={{component: 'TrackList', props: {snapshot: page.declaration.directory, ranked: page.declaration.ranked}}} onContent={reportContent} />}
       {stickyRoots.length > 0 && (
         <div ref={stickyRef} className={'standard-sticky-header ' + css.stickyHeader}>
           {stickyRoots.map(id => (

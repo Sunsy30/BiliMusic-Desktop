@@ -60,7 +60,8 @@ function makePage(config = {}) {
     id: config.pageId ?? 'page-test',
     owner: config.owner ?? {manifest: {id: 'test.ui', contributes: {icons: [{id: 'mark'}]}}, iconDocuments: {mark: {}}},
     declaration: {id: 'input', title: '输入测试', renderer: 'standard', registration: 'view'},
-    memory: {},
+    memory: config.memory ?? {input: new Map()},
+    inputKey: (node, label) => JSON.stringify([label, node]),
     get visible() {
       return visible
     },
@@ -105,6 +106,43 @@ test('the default keeps the label accessible without rendering it', () => {
   assert.equal(within(view.container).queryByText('搜索歌曲'), null)
   assert.equal(input.getAttribute('aria-label'), '搜索歌曲')
   assert.ok(view.container.querySelector('[data-back-to-top="true"]'))
+})
+
+test('legacy submit-only pages keep their half-typed draft across navigation', () => {
+  const memory = {input: new Map()}
+  const first = makePage({props: {label: '重命名', value: '原名'}, actions: {submit: true}, memory})
+  const view = render(createElement(StandardView, {page: first.page}))
+  const input = view.getByLabelText('重命名')
+  fireEvent.change(input, {target: {value: '半截草稿'}})
+  assert.deepEqual(first.calls, [], 'a submit-only plugin receives no input action')
+  assert.equal(memory.input.get(first.page.inputKey(1, '重命名')), '半截草稿')
+  view.unmount()
+
+  const returned = makePage({props: {label: '重命名', value: '原名'}, actions: {submit: true}, memory})
+  const returnedView = render(createElement(StandardView, {page: returned.page}))
+  const returnedInput = returnedView.getByLabelText('重命名')
+  assert.equal(returnedInput.value, '半截草稿', 'returning to the page restores the legacy draft')
+  fireEvent.keyDown(returnedInput, {key: 'Enter'})
+  assert.deepEqual(returned.calls, [{node: 1, event: 'submit', value: '半截草稿'}])
+})
+
+test('a plugin that owns input state clears the field without restoring a legacy draft', () => {
+  const memory = {input: new Map()}
+  const {page, setProps} = makePage({props: {label: '重命名', value: '', draftOwner: 'plugin'}, actions: {input: true, clear: true}, memory})
+  const view = render(createElement(StandardView, {page}))
+  const input = view.getByLabelText('重命名')
+  fireEvent.change(input, {target: {value: '临时草稿'}})
+  assert.equal(memory.input.size, 0, 'the host does not keep a legacy draft for plugin-managed input')
+  act(() => setProps({value: '临时草稿'}))
+  assert.equal(input.value, '临时草稿')
+  act(() => setProps({value: ''}))
+  assert.equal(input.value, '', 'the plugin can actively clear the authoritative value')
+  view.unmount()
+
+  const returned = makePage({props: {label: '重命名', value: '', draftOwner: 'plugin'}, actions: {input: true, clear: true}, memory})
+  const returnedView = render(createElement(StandardView, {page: returned.page}))
+  assert.equal(returnedView.getByLabelText('重命名').value, '')
+  assert.equal(memory.input.size, 0)
 })
 
 test('controlled value updates sync the DOM while preserving selection and local drafts', () => {

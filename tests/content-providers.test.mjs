@@ -287,6 +287,10 @@ test('reconcile revokes old source handles and drops late results without touchi
   const freshA = host('demo.a')
   assert.notEqual(freshA, sourceA)
   assert.equal(freshA.signal.aborted, false)
+  assert.deepEqual(sourceA.binding, {plugin: 'demo.a', digest: 'a'.repeat(64)})
+  assert.deepEqual(freshA.binding, {plugin: 'demo.a', digest: 'c'.repeat(64)})
+  assert.equal(Object.isFrozen(sourceA.binding), true)
+  assert.equal(Object.isFrozen(freshA.binding), true)
   const freshList = freshA.open({directory: 'music'})
   const freshPage = await freshList.refresh()
   assert.equal(freshPage.revision, 'v1')
@@ -317,6 +321,9 @@ test('upgrading a source closes its old handles and in-flight dispatch while new
   assert.throws(() => list.current, {code: 'stale_context'})
   const newSource = host('demo.music')
   assert.notEqual(newSource, oldSource)
+  assert.deepEqual(oldSource.binding, {plugin: 'demo.music', digest: 'a'.repeat(64)})
+  assert.deepEqual(newSource.binding, {plugin: 'demo.music', digest: 'd'.repeat(64)})
+  assert.equal(Object.isFrozen(newSource.binding), true)
   const {list: newList, order: newOrder} = await openList(newSource)
   const freshBaseline = calls.length
   assert.deepEqual(await newList.entries(newOrder, [ids[2]], new AbortController().signal), [rows[2]])
@@ -464,13 +471,16 @@ test('sourceQueue continuous more rejects cancellation and revocation without re
   const prepared = await prepareSource(owner, list, first, ids[1], new AbortController().signal, async () => undefined)
   const initialOrigin = prepared.adapter.origin
   assert.deepEqual(initialOrigin, {
-    plugin: 'demo.music',
-    digest: source.digest,
+    kind: 'plugin',
     query: {directory: 'music', limit: 2},
     listRevision: 'v1',
     orderDigest: digestOf([ids[0], ids[1]]),
     continuous: true
   })
+  assert.equal('plugin' in initialOrigin, false)
+  assert.equal('digest' in initialOrigin, false)
+  assert.deepEqual(prepared.adapter.binding, {plugin: 'demo.music', digest: source.digest})
+  assert.equal(Object.isFrozen(prepared.adapter.binding), true)
   const baseline = calls.length
   await assert.rejects(prepared.adapter.more(AbortSignal.abort()), {code: 'cancelled'})
   assert.equal(calls.length, baseline)
@@ -495,6 +505,8 @@ test('sourceQueue continuous more rejects cancellation and revocation without re
     [rows[2].title, rows[3].title]
   )
   assert.equal(prepared.adapter.origin.orderDigest, digestOf([ids[0], ids[1], ids[2], ids[3]]))
+  assert.equal(prepared.adapter.origin.kind, 'plugin')
+  assert.deepEqual(prepared.adapter.binding, {plugin: 'demo.music', digest: source.digest})
   assert.notEqual(list.current, first)
   const updatedOrigin = prepared.adapter.origin
   const staleCancel = new AbortController()
@@ -802,10 +814,14 @@ test('sourceQueue occurrences follow the fixed R07 pending-order and manual-bind
   source.bindings.set(first, ids[1], manual)
   const nextId = pendingEntriesOrderSample.input.nextId
   const prepared = await prepareSource(owner, list, first, ids[1], new AbortController().signal, async () => undefined, nextId)
-  assert.equal(prepared.adapter.resolutionOwner, 'plugin')
-  assert.equal(prepared.adapter.origin.plugin, 'demo.music')
+  assert.equal(prepared.adapter.resolutionOwner, undefined)
+  assert.equal(prepared.adapter.origin.kind, 'plugin')
+  assert.equal('plugin' in prepared.adapter.origin, false)
+  assert.equal('digest' in prepared.adapter.origin, false)
+  assert.deepEqual(prepared.adapter.binding, {plugin: 'demo.music', digest: source.digest})
   assert.equal(isBuiltInResolution(prepared.queue, prepared.queue.entries[0], prepared.adapter), false)
-  assert.equal(isBuiltInResolution(prepared.queue, prepared.queue.entries[0], {...prepared.adapter, resolutionOwner: 'builtin'}), true)
+  // The old compatibility flag must not override the canonical origin kind.
+  assert.equal(isBuiltInResolution(prepared.queue, prepared.queue.entries[0], {...prepared.adapter, resolutionOwner: 'builtin'}), false)
   assert.equal(prepared.id, 'pending-1')
   assert.deepEqual(
     prepared.queue.entries.map(entry => entry.sourceEntryId),

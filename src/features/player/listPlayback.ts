@@ -1,7 +1,7 @@
 import {visibleCheckpoint} from '../../domain/contentVisibility'
 import type {Track} from '../../domain/track'
 import type {ContentEntry} from '../../../packages/plugin-sdk/sdk.mjs'
-import {newQueue, type EntryQueue, type Occurrence, type QueueIdGenerator} from '../../domain/playbackQueue'
+import {newQueue, normalizeQueueSources, type EntryQueue, type Occurrence, type QueueIdGenerator} from '../../domain/playbackQueue'
 import {requireRandomUuid} from '../../shared/randomUuid'
 import {replaceSeasonEntry} from './seasonQueue'
 import type {QueueSource} from './playerStore'
@@ -225,7 +225,7 @@ export function buildListPlayback(input: ListPlaybackInput, visible?: ListPlayba
   const mode = input.mode ?? 'play'
   const nextId = input.nextId ?? requireRandomUuid
   const occurrences = input.entries.map(entry => buildOccurrence(entry, input, nextId, visible))
-  const queue = newQueue(occurrences, undefined, input.origins ?? {}, nextId)
+  const queue = newQueue(occurrences, undefined, input.origins ? normalizeQueueSources(input.origins) : {}, nextId)
   const selection = resolveSelection(occurrences, input.selection ?? {kind: 'first'}, input, mode)
   if (!selection) return null
   queue.current = mode === 'replace-queue' ? undefined : selection.selectedEntry?.queueEntryId

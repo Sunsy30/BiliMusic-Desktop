@@ -383,7 +383,7 @@ importers:
   packages/plugin-tools:
     dependencies:
       '@bilimusic/plugin-sdk':
-        specifier: 1.7.0
+        specifier: 1.8.0
         version: link:../plugin-sdk
       '@iconify/utils':
         specifier: 3.1.7

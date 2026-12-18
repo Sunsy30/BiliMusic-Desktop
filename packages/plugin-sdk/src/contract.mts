@@ -400,6 +400,7 @@ const checkInputProps: Check = inputLength(
       placeholder: text(512, 1),
       disabled: bool,
       labelPosition: one('hidden', 'above'),
+      draftOwner: one('host', 'plugin'),
       resetKey: any(text(160, 1), integer(0, 2147483647)),
       maxLength: integer(0, 4096),
       clearable: bool,

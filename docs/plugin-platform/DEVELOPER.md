@@ -6,12 +6,12 @@
 
 ## 选择插件形态
 
-| 要做的功能 | 作者提供的内容 |
-| --- | --- |
-| 成套主题 | 配色、字体、图标和背景声明，以及包内资源。仅含主题贡献的包可以使用 `entry: null`。 |
-| 查看器、编辑器或计算工具 | 清单入口、JS 处理程序和自定义页面。自己的算法、组件和界面依赖随包提供。 |
-| 内容来源或定期查询 | 插件定义刷新规则、上游响应解析、缓存和页面。宿主提供任务、网络、账号和入库操作。 |
-| 文件或音频处理 | 插件调用经用户授权的选取、导出、解码和短时采样能力，自己处理数据、展示或保存结果。 |
+| 要做的功能               | 作者提供的内容                                                                     |
+| ------------------------ | ---------------------------------------------------------------------------------- |
+| 成套主题                 | 配色、字体、图标和背景声明，以及包内资源。仅含主题贡献的包可以使用 `entry: null`。 |
+| 查看器、编辑器或计算工具 | 清单入口、JS 处理程序和自定义页面。自己的算法、组件和界面依赖随包提供。            |
+| 内容来源或定期查询       | 插件定义刷新规则、上游响应解析、缓存和页面。宿主提供任务、网络、账号和入库操作。   |
+| 文件或音频处理           | 插件调用经用户授权的选取、导出、解码和短时采样能力，自己处理数据、展示或保存结果。 |
 
 作者通过公开的 `@bilimusic/plugin-sdk` 与宿主交互。Vite 适配器和官方 CLI 均支持 TypeScript、TSX、JSX 和 npm 依赖。代码入口和页面入口分别编译，包内清单引用生成的 JavaScript，页面使用 `@bilimusic/plugin-sdk/view` 的视图消息连接本插件的逻辑进程。 [SDK 接口契约](SDK.md)
 
@@ -23,20 +23,20 @@
 
 下列入口面向 0.6.0 开发版，使用宿主 API v2、SDK 和 CLI 1.2.0、标准页 UI 包 1.0.0。开发时可用本地构建的 tarball。发布前保留旧版本，市场按客户端版本、平台和 WebView 能力选择兼容包。应用和工具包分别发布。
 
-| 需求 | 清单和入口 | 运行方式 |
-| --- | --- | --- |
-| 展示目录和歌曲 | 在 `contributes.providers` 注册 `{"id":"songs","title":"歌曲","contract":"bilimusic.content.browse","version":1}`，声明 `extensions.provide` 的 `scope.contracts` 包含该契约，并声明 `views.open` 的 `scope.renderers` 为 `["standard"]` | 在命令中调用 `sdk.views.open('songs')`。宿主提供列表，可省去页面文件。 |
-| 标准页 | 在 `contributes.views` 注册下文的 home，声明 `views.open` 的 `scope.renderers` 为 `["standard"]` | 业务入口调用 `sdk.views.open('home', {title: '刷新'})`。标准页用宿主控件，业务入口通过 `sdk.views.handle('home', {refresh: () => ({title: '已刷新'})})` 回传数据。 |
-| 自定义网页 | 视图使用 `entry: "views/home.html"`，页面引入 `@bilimusic/plugin-sdk/view` | 自行处理 DOM，页面从 `view.getContext()` 读取状态。仅用旧网页时可保留原清单。 |
-| 混合入口 | 同时声明上述两种视图，ID 不同，`scope.renderers` 填 `["standard","webview"]` | 标准页的 `fallback` 指向同包的自定义页 ID。用 `minWebView` 描述网页的引擎要求。 |
+| 需求           | 清单和入口                                                                                                                                                                                                                               | 运行方式                                                                                                                                                           |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 展示目录和歌曲 | 在 `contributes.providers` 注册 `{"id":"songs","title":"歌曲","contract":"bilimusic.content.browse","version":1}`，声明 `extensions.provide` 的 `scope.contracts` 包含该契约，并声明 `views.open` 的 `scope.renderers` 为 `["standard"]` | 在命令中调用 `sdk.views.open('songs')`。宿主提供列表，可省去页面文件。                                                                                             |
+| 标准页         | 在 `contributes.views` 注册下文的 home，声明 `views.open` 的 `scope.renderers` 为 `["standard"]`                                                                                                                                         | 业务入口调用 `sdk.views.open('home', {title: '刷新'})`。标准页用宿主控件，业务入口通过 `sdk.views.handle('home', {refresh: () => ({title: '已刷新'})})` 回传数据。 |
+| 自定义网页     | 视图使用 `entry: "views/home.html"`，页面引入 `@bilimusic/plugin-sdk/view`                                                                                                                                                               | 自行处理 DOM，页面从 `view.getContext()` 读取状态。仅用旧网页时可保留原清单。                                                                                      |
+| 混合入口       | 同时声明上述两种视图，ID 不同，`scope.renderers` 填 `["standard","webview"]`                                                                                                                                                             | 标准页的 `fallback` 指向同包的自定义页 ID。用 `minWebView` 描述网页的引擎要求。                                                                                    |
 
 标准页清单片段与[官网的六个示例](https://bilimusic.cn/plugins#examples)一起由独立工程测试。
 
 ```json
-{"id":"home","title":"首页","presentation":"page","renderer":"standard","registration":"home","uiEntry":"code/ui.js","components":["Button"]}
+{"id": "home", "title": "首页", "presentation": "page", "renderer": "standard", "registration": "home", "uiEntry": "code/ui.js", "components": ["Button"]}
 ```
 
-标准页优先选 Preact，`create-bmplugin` 默认的 `standard-preact` 模板即生成标准页；Svelte、React、Vue 模板使用各自的自定义页（WebView），可直接在浏览器预览。标准页只访问受限元素树。需要完整浏览器 API 时选择自定义页。标准页仅把 `preact` 核心交给宿主加载，JSX 运行时和其他依赖跟随 UI 入口打包。当前上下文可用 `useState` 与 `useLayoutEffect`；`useEffect`、计时器和异步状态依赖尚未发布的 `standard-ui.timers` 和 `standard-ui.async-state`，当前不可用，异步逻辑应放在业务入口并通过 SDK 授权调用后回传页面状态。运行前按 `host.getInfo()` 的 `protocols`、`components` 与 `features` 检查可用能力，当前交付 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons` 和 `standard-ui.input`。`minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部组件和 feature，缺少所需项时应提供降级页面或自定义页；不要预先提高 `minAppVersion` 到未发布的版本号。`Input` 使用插件权威的 `value` 与 `resetKey`，页面历史不保存输入草稿，需要保留输入内容时将其放入页面状态回传。业务入口单独打包，负责通过 SDK 发起授权调用。
+标准页优先选 Preact，`create-bmplugin` 默认的 `standard-preact` 模板即生成标准页；Svelte、React、Vue 模板使用各自的自定义页（WebView），可直接在浏览器预览。标准页只访问受限元素树。需要完整浏览器 API 时选择自定义页。标准页仅把 `preact` 核心交给宿主加载，JSX 运行时和其他依赖跟随 UI 入口打包。当前上下文可用 `useState` 与 `useLayoutEffect`；`useEffect`、计时器和异步状态依赖尚未发布的 `standard-ui.timers` 和 `standard-ui.async-state`，当前不可用，异步逻辑应放在业务入口并通过 SDK 授权调用后回传页面状态。运行前按 `host.getInfo()` 的 `protocols`、`components` 与 `features` 检查可用能力，当前交付 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons` 和 `standard-ui.input`。`minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部组件和 feature，缺少所需项时应提供降级页面或自定义页；不要预先提高 `minAppVersion` 到未发布的版本号。`Input` 使用插件权威的 `value` 与 `resetKey`；需要接管输入状态时设置 `draftOwner: 'plugin'`，宿主不再跨页面保存输入草稿，需要保留输入内容时将其放入页面状态回传；缺省 `draftOwner: 'host'` 仅兼容旧版只处理提交的插件。业务入口单独打包，负责通过 SDK 发起授权调用。
 
 目录中的每次出现都有稳定的 `sourceEntryId`。顺序、过滤条件或成员变化时更新 `listRevision`。整列播放前检查 `player.queue-entries` 和 `player.control`，按实际播放来源声明搜索或解析权限。权限不足时仍可浏览。发现页入口和命令均可使用 `{"kind":"plugin","id":"chart"}`，对应的 `icons/list.json` 可以写成 `{"format":"vector-v1","icons":{"bars":["M4 20V12H7V20Z","M10 20V4H13V20Z","M16 20V8H19V20Z"]}}`。资源解析限定在所属插件及安装版本中。详见[协议与上限](PROTOCOLS.md)和[列表播放](SDK.md)。
 

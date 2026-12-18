@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "对齐 R19 验收证据与架构守卫：区分上游合入、当前校验和外部待验，并加固矩阵摘要与锁比对。",
+  "detail": "M5 验收报告新增 mergedEvidence 与 currentVerification，将 #220（86a5d504）、#222（595ed3eb）合入及矩阵 present 与外部待验分开；pendingExternalChecks 的明细与 items 由单一派生源生成，引用 #209 issuecomment-7773943286 的原包与已有联调但不计为本轮实测；Node-only 模式继续 ok=false，完整模式仍要求三条真实 Rust 回退宿主测试。矩阵上游组件记录合入提交，校验按实际键集合与冻结锁比对，拒绝契约摘要缺失、多余、字段/字节统计错误与值漂移，e36a7421 冻结的六项摘要保持不变。架构基线维持 192 个状态写入者与 9 条兼容入口，不放宽例外；补充生产守卫负例回归与文档说明。"
+}

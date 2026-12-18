@@ -867,3 +867,22 @@ test('R07: only temporary exclusions return when the offline library reconnects'
     [a.id, c.id, a.id]
   )
 })
+
+test('list playback normalizes legacy origins into canonical builtin and plugin sources', () => {
+  const built = buildListPlayback({
+    entries: [
+      {sourceEntryId: 'b', sourceId: 'builtin', track: row(1)},
+      {sourceEntryId: 'p', sourceId: 'plugin', track: row(2)}
+    ],
+    selection: {kind: 'track', trackId: row(1).id},
+    origins: {
+      builtin: {plugin: 'builtin', digest: 'builtin', query: {directory: 'songs'}, listRevision: 'v1', orderDigest: 'songs'},
+      plugin: {plugin: 'acme.music', digest: 'a'.repeat(64), query: {directory: 'music'}, listRevision: 'r1', orderDigest: 'd'}
+    }
+  })
+  assert.ok(built)
+  assert.deepEqual(built.queue.sources.builtin, {kind: 'builtin', query: {directory: 'songs'}, listRevision: 'v1', orderDigest: 'songs'})
+  assert.deepEqual(built.queue.sources.plugin, {kind: 'plugin', query: {directory: 'music'}, listRevision: 'r1', orderDigest: 'd'})
+  assert.equal('plugin' in built.queue.sources.builtin, false)
+  assert.equal('digest' in built.queue.sources.plugin, false)
+})

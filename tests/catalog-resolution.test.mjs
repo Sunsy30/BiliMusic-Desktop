@@ -316,6 +316,127 @@ test('built-in and fixed-response adapters produce identical catalog playback an
   assert.deepEqual(builtin.final.played, ['bilibili:BV_DUP_A:1', 'bilibili:BV_MANUAL:1', 'bilibili:BV_REF:1', 'bilibili:BV_PENDING:1', 'bilibili:BV_DETAILS:1', 'bilibili:BV_DUP_A:1'])
 })
 
+test('built-in catalog origins use canonical kind and persist canonical envelopes without pseudo plugin fields', async t => {
+  const prior = globalThis.isTauri
+  t.after(() => {
+    if (prior === undefined) delete globalThis.isTauri
+    else globalThis.isTauri = prior
+  })
+  globalThis.isTauri = true
+  const db = {session: 'builtin'}
+  const documents = []
+  const ipc = {
+    invoke: async (cmd, input) => {
+      if (cmd === 'playback_queue_read') return structuredClone(db)
+      if (cmd === 'playback_queue_commit') {
+        if (input.change.document) {
+          documents.push(structuredClone(input.change.document))
+          db.document = structuredClone(input.change.document)
+        }
+        db.checkpoint = structuredClone(input.change.checkpoint)
+        return 'stamp'
+      }
+      if (cmd === 'playback_queue_resolve') throw Error('built-in sources never resolve natively')
+      return undefined
+    }
+  }
+  const {store, module: active} = setupDesktop(ipc)
+  await setImmediate()
+  const origin = active.defaultBuiltInOrigin('catalog')
+  assert.deepEqual(origin, {kind: 'builtin', query: {directory: 'catalog'}, listRevision: 'v1', orderDigest: 'catalog'})
+  assert.equal('plugin' in origin, false)
+  assert.equal('digest' in origin, false)
+  const ready = storeTrack('bilibili:BV_READY:1', 'BV_READY', 1)
+  const pending = storeTrack('bilibili:BV_PENDING:1', 'BV_PENDING', 1)
+  const adapter = active.createBuiltInCatalogAdapter({origin, resolve: async item => (item.sourceEntryId === 'pending' ? pending : undefined), readTrack: ref => (ref === 'ready-ref' ? ready : undefined)})
+  assert.deepEqual(adapter.origin, origin)
+  assert.equal('resolutionOwner' in adapter, false)
+  assert.equal(adapter.binding, undefined)
+  assert.equal(adapter.matches?.(origin), true)
+  const legacyAdapter = active.createBuiltInCatalogAdapter({
+    origin: {plugin: 'builtin', digest: 'builtin', query: {directory: 'catalog'}, listRevision: 'v1', orderDigest: 'catalog'}
+  })
+  assert.deepEqual(legacyAdapter.origin, origin)
+  assert.equal(legacyAdapter.matches?.(legacyAdapter.origin), true)
+  assert.equal(adapter.matches?.({kind: 'plugin', query: {directory: 'catalog'}, listRevision: 'v1', orderDigest: 'd'}), false)
+  await store.getState().admitCatalogPlayback({
+    entries: [
+      {sourceEntryId: 'pending', content: {sourceEntryId: 'pending', title: 'Pending'}},
+      {sourceEntryId: 'ready-ref', content: {sourceEntryId: 'ready-ref', title: 'Ready', playback: {kind: 'track', track: 'ready-ref'}}}
+    ],
+    sourceId: 'catalog',
+    adapter
+  })
+  await setImmediate()
+  await setImmediate()
+  const state = store.getState()
+  assert.equal(state.current?.id, pending.id)
+  const runtime = state.occurrences.sources.catalog
+  assert.deepEqual(runtime, origin)
+  assert.equal('plugin' in runtime, false)
+  assert.equal('digest' in runtime, false)
+  assert.equal(active.isBuiltInResolution(state.occurrences, state.occurrences.entries[0], adapter), true)
+  const persisted = documents.find(doc => doc?.sources?.catalog)?.sources.catalog
+  assert.deepEqual(persisted, {version: 1, origin})
+  assert.doesNotMatch(JSON.stringify(persisted), /plugin|digest|binding/)
+})
+
+test('plugin journal bindings survive unrelated queue edits before reattach', async t => {
+  const prior = globalThis.isTauri
+  t.after(() => {
+    if (prior === undefined) delete globalThis.isTauri
+    else globalThis.isTauri = prior
+  })
+  globalThis.isTauri = true
+  const pluginOrigin = {kind: 'plugin', query: {directory: 'music'}, listRevision: 'r1', orderDigest: 'd'}
+  const binding = {plugin: 'acme.music', digest: 'a'.repeat(64)}
+  const first = storeTrack('plugin:first', 'BV_PLUGIN_A', 1)
+  const second = storeTrack('plugin:second', 'BV_PLUGIN_B', 2)
+  const db = {
+    session: 'bound',
+    stamp: 's-old',
+    document: {
+      queueId: 'q-plugin',
+      revision: 1,
+      managed: true,
+      sources: {source: {version: 1, origin: pluginOrigin, binding}},
+      entries: [
+        {queueEntryId: 'row-1', sourceEntryId: 'e1', sourceId: 'source', bindingVersion: 0, status: 'ready', track: first},
+        {queueEntryId: 'row-2', sourceEntryId: 'e2', sourceId: 'source', bindingVersion: 0, status: 'ready', track: second}
+      ]
+    },
+    checkpoint: {current: 'row-1', progressSeconds: 12}
+  }
+  const documents = []
+  const ipc = {
+    invoke: async (cmd, input) => {
+      if (cmd === 'playback_queue_read') return structuredClone(db)
+      if (cmd === 'playback_queue_commit') {
+        if (input.change.document) {
+          documents.push(structuredClone(input.change.document))
+          db.document = structuredClone(input.change.document)
+        }
+        db.checkpoint = structuredClone(input.change.checkpoint)
+        return 'stamp-next'
+      }
+      if (cmd === 'playback_queue_resolve') throw Error('plugin source was not reattached')
+      return undefined
+    }
+  }
+  const {store, module: active} = setupDesktop(ipc)
+  await setImmediate()
+  assert.deepEqual(store.getState().queueSourceBindings, {source: binding})
+  assert.equal(active.entryPlayer.sourceBinding('source'), undefined)
+  store.getState().removeQueueRows(['row-2'])
+  await setImmediate()
+  await setImmediate()
+  assert.deepEqual(store.getState().queueSourceBindings, {source: binding})
+  const written = documents.at(-1)
+  assert.ok(written)
+  assert.deepEqual(written.sources.source, {version: 1, origin: pluginOrigin, binding})
+  assert.equal('queueSourceBindings' in written, false)
+})
+
 test('an existing track reference reads directly without resolving or searching', async () => {
   for (const kind of ['builtin', 'fixed']) {
     const refTrack = storeTrack('bilibili:BV_REF:1', 'BV_REF', 1)

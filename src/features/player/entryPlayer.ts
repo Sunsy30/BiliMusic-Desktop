@@ -1,7 +1,7 @@
 import type {NativeAudioState} from './contracts'
 import type {ContentEntry} from '../../../packages/plugin-sdk/sdk.mjs'
 import {PluginError} from '../../../packages/plugin-sdk/contract.mjs'
-import {editEntries, queueToken, replaceOccurrence, trackOccurrence, type EntryQueue, type Occurrence, type QueueOrigin} from '../../domain/playbackQueue'
+import {editEntries, normalizePluginBinding, normalizeQueueSource, queueToken, replaceOccurrence, samePluginBinding, trackOccurrence, type EntryQueue, type Occurrence, type PluginSourceBinding, type QueueOrigin} from '../../domain/playbackQueue'
 import type {Track} from '../../domain/track'
 import type {ShuffleState} from '../../domain/shuffle'
 import {Matches, OrderWindow, rowKey, type State, type Resolved, type ResolveTask} from './queueSchedule'
@@ -13,11 +13,31 @@ export type QueueSourceAdapter = {
   read?: (ref: string) => Track
   signal: AbortSignal
   origin: QueueOrigin
+  // Plugin package identity is private to plugin adapters. Built-in adapters
+  // omit it; matching is decided by origin.kind and this optional binding.
+  binding?: PluginSourceBinding
+  matches?: (origin: QueueOrigin) => boolean
+  // Transitional compatibility only; resolution ownership comes from origin.kind.
   resolutionOwner?: 'builtin' | 'plugin'
   hydrate?: (signal: AbortSignal, explicitSelection?: boolean) => Promise<void>
   details: (ids: string[], signal: AbortSignal) => Promise<ContentEntry[]>
   resolve: (item: ContentEntry, signal: AbortSignal) => Promise<Track | undefined>
   more?: (signal: AbortSignal) => Promise<Occurrence[]>
+}
+function adapterBinding(adapter: QueueSourceAdapter): PluginSourceBinding | undefined {
+  const explicit = normalizePluginBinding(adapter.binding)
+  if (explicit) return explicit
+  const normalized = normalizeQueueSource(adapter.origin)
+  return normalized.origin.kind === 'plugin' ? normalized.binding : undefined
+}
+function adapterOrigin(adapter: QueueSourceAdapter): QueueOrigin {
+  return normalizeQueueSource(adapter.origin).origin
+}
+function acceptsBinding(kind: QueueOrigin['kind'], stored: PluginSourceBinding | undefined, recorded: PluginSourceBinding | undefined, incoming: PluginSourceBinding | undefined): boolean {
+  if (kind === 'builtin') return !incoming
+  if (!incoming) return false
+  if (stored && !samePluginBinding(stored, incoming)) return false
+  return !recorded || samePluginBinding(recorded, incoming)
 }
 type PlaybackStart = Pick<BuiltListPlayback, 'startAt' | 'resumeCheckpoint'>
 type SourceSeed = {removedCounts: Map<string, number>; reversed: boolean}
@@ -48,6 +68,7 @@ function readDirectTrack(content: ContentEntry | undefined, source: QueueSourceA
 }
 export class EntryPlayer {
   private readonly sources = new Map<string, QueueSourceAdapter>()
+  private readonly bindings = new Map<string, PluginSourceBinding>()
   private readonly loading = new Set<string>()
   private action?: AbortController
   private metadata = new AbortController()
@@ -120,16 +141,35 @@ export class EntryPlayer {
     this.metadata.abort()
     this.metadata = new AbortController()
     this.sources.clear()
+    this.bindings.clear()
     this.seeds.clear()
     this.loading.clear()
     this.order.reset()
   }
+  private rememberBinding(id: string, source: QueueSourceAdapter) {
+    const binding = adapterBinding(source)
+    if (binding && normalizeQueueSource(source.origin).origin.kind === 'plugin') this.bindings.set(id, binding)
+    else this.bindings.delete(id)
+  }
+  sourceBinding(id: string): PluginSourceBinding | undefined {
+    return this.bindings.get(id)
+  }
+  sourceBindings(sources: EntryQueue['sources'] = this.queue?.sources ?? {}): Record<string, PluginSourceBinding> {
+    const bindings: Record<string, PluginSourceBinding> = {}
+    for (const id of Object.keys(sources)) {
+      const binding = this.bindings.get(id)
+      if (binding) bindings[id] = binding
+    }
+    return bindings
+  }
   attach(id: string, source: QueueSourceAdapter) {
     this.sources.set(id, source)
+    this.rememberBinding(id, source)
     if (source.hydrate && !this.seeds.has(id)) this.seeds.set(id, {removedCounts: new Map(), reversed: false})
   }
   private commit(queue: EntryQueue, options: Install = {}) {
     for (const id of this.sources.keys()) if (!Object.prototype.hasOwnProperty.call(queue.sources, id)) this.sources.delete(id)
+    for (const id of this.bindings.keys()) if (!Object.prototype.hasOwnProperty.call(queue.sources, id)) this.bindings.delete(id)
     for (const id of this.seeds.keys()) if (!Object.prototype.hasOwnProperty.call(queue.sources, id)) this.seeds.delete(id)
     this.ports.commit(queue, options)
     if (!options.reset) this.schedule()
@@ -543,11 +583,12 @@ export class EntryPlayer {
     const entryIds = new Set(entries.map(row => row.queueEntryId))
     const requested = active.requested?.filter(id => entryIds.has(id))
     this.sources.set(sourceId, adapter)
+    this.rememberBinding(sourceId, adapter)
     this.order.reset()
     this.commit({
       ...active,
       entries,
-      sources: {...active.sources, [sourceId]: adapter.origin},
+      sources: {...active.sources, [sourceId]: adapterOrigin(adapter)},
       current: preservedCurrent,
       ...(requested === undefined ? {} : {requested}),
       revision: active.revision + 1
@@ -571,11 +612,19 @@ export class EntryPlayer {
   }
   reattach(sourceId: string, adapter: QueueSourceAdapter): boolean {
     const q = this.queue
-    const origin = q?.sources[sourceId]
-    if (!q || !origin || origin.plugin !== adapter.origin.plugin || origin.digest !== adapter.origin.digest) return false
+    const raw = q?.sources[sourceId]
+    if (!q || !raw) return false
+    const origin = normalizeQueueSource(raw)
+    const incomingOrigin = normalizeQueueSource(adapter.origin)
+    if (adapter.matches) {
+      if (!adapter.matches(origin.origin)) return false
+    } else if (incomingOrigin.origin.kind !== origin.origin.kind) return false
+    const stored = this.bindings.get(sourceId) ?? (origin.origin.kind === 'plugin' ? origin.binding : undefined)
+    if (!acceptsBinding(origin.origin.kind, stored, origin.binding, adapterBinding(adapter))) return false
     const prior = this.sources.get(sourceId)
     if (prior && !prior.signal.aborted) return false
     this.sources.set(sourceId, adapter)
+    this.rememberBinding(sourceId, adapter)
     this.schedule()
     return true
   }
@@ -587,7 +636,7 @@ export class EntryPlayer {
     const active = this.queue
     if (!id || !active?.sources[id] || active.queueId !== q.queueId || !extra.length || source.signal.aborted) return
     const rows = extra.map(row => (row.sourceId === id ? row : {...row, sourceId: id}))
-    this.change({kind: 'insert', where: 'last', rows, sources: {[id]: source.origin}})
+    this.change({kind: 'insert', where: 'last', rows, sources: {[id]: adapterOrigin(source)}})
   }
   private async extendTail(q: EntryQueue) {
     if (q.current !== q.entries.at(-1)?.queueEntryId || this.ports.read().repeatMode === 'one') return true

@@ -14,7 +14,16 @@ import {readPluginArchive} from '../../packages/plugin-tools/dist/archive.js'
 
 const ROOT = fileURLToPath(new URL('../../', import.meta.url))
 const UPSTREAM_OWNER = 'Sunsy30'
-const UPSTREAM_PRS = ['#220', '#222']
+export const UPSTREAM_COMPONENTS = Object.freeze({
+  pluginPlatformCodec: '#220',
+  pluginPlatform: '#220',
+  runtimeFix: '#222'
+})
+export const UPSTREAM_PRS = Object.freeze([...new Set(Object.values(UPSTREAM_COMPONENTS))])
+export const UPSTREAM_MERGE_COMMITS = Object.freeze({
+  '#220': '86a5d504',
+  '#222': '595ed3eb'
+})
 const CONTRACT_FILES = [
   'packages/plugin-sdk/permissions.json',
   'packages/plugin-sdk/limits.json',
@@ -989,6 +998,7 @@ function upstreamComponent(rootDir, path, pr, integration) {
     marker: `pr_${pr.slice(1)}`,
     pr,
     owner: UPSTREAM_OWNER,
+    mergeCommit: UPSTREAM_MERGE_COMMITS[pr] ?? null,
     integration
   }
 }
@@ -1035,6 +1045,7 @@ export function collectCompatMatrix(rootDir = ROOT, options = {}) {
         marker: 'pr_222',
         pr: '#222',
         owner: UPSTREAM_OWNER,
+        mergeCommit: UPSTREAM_MERGE_COMMITS['#222'],
         integration: 'P0 blob/timeout 修复；1 MiB Blob 分块校验与 worker 错误归因'
       }
     },
@@ -1146,12 +1157,7 @@ function validateHost(matrix, problems) {
 
 function validateUpstream(matrix, problems) {
   const upstream = matrix.upstream ?? {}
-  const requirements = [
-    ['pluginPlatformCodec', '#220'],
-    ['pluginPlatform', '#220'],
-    ['runtimeFix', '#222']
-  ]
-  for (const [key, pr] of requirements) {
+  for (const [key, pr] of Object.entries(UPSTREAM_COMPONENTS)) {
     const entry = upstream[key]
     if (!entry) {
       problems.push(`upstream.${key} is required`)
@@ -1162,6 +1168,7 @@ function validateUpstream(matrix, problems) {
     const marker = `pr_${pr.slice(1)}`
     if (entry.marker !== marker) problems.push(`upstream.${key}.marker must be ${marker}`)
     if (entry.owner !== UPSTREAM_OWNER) problems.push(`upstream.${key}.owner must be ${UPSTREAM_OWNER}`)
+    if (entry.mergeCommit !== UPSTREAM_MERGE_COMMITS[pr]) problems.push(`upstream.${key}.mergeCommit must be ${UPSTREAM_MERGE_COMMITS[pr]}`)
   }
 }
 
@@ -1189,14 +1196,35 @@ function validatePackages(matrix, problems) {
 
 function validateDigests(matrix, problems) {
   const digests = matrix.contracts?.digests
-  if (!digests || typeof digests !== 'object') {
+  if (!digests || typeof digests !== 'object' || Array.isArray(digests)) {
     problems.push('contracts.digests is required')
     return
   }
+  const expectedFiles = new Set(CONTRACT_FILES)
+  const actualFiles = Object.keys(digests)
   for (const file of CONTRACT_FILES) {
-    const digest = digests[file]?.sha256
+    if (!Object.hasOwn(digests, file)) problems.push(`contracts.digests is missing ${file}`)
+  }
+  for (const file of actualFiles) {
+    if (!expectedFiles.has(file)) problems.push(`contracts.digests has unexpected entry ${file}`)
+  }
+  validateDigestEntries(digests, problems)
+}
+
+function validateDigestEntries(digests, problems) {
+  for (const file of CONTRACT_FILES) {
+    if (!Object.hasOwn(digests, file)) continue
+    const entry = digests[file]
+    if (!isPlainObject(entry)) {
+      problems.push(`contracts.digests[${file}] must be an object`)
+      continue
+    }
+    const digest = entry.sha256
     if (typeof digest !== 'string' || !/^[0-9a-f]{64}$/.test(digest)) problems.push(`contracts.digests[${file}] must be a 64-character SHA-256 digest`)
-    if (!Number.isInteger(digests[file]?.bytes) || digests[file].bytes <= 0) problems.push(`contracts.digests[${file}] must record the file byte length`)
+    if (!Number.isInteger(entry.bytes) || entry.bytes <= 0) problems.push(`contracts.digests[${file}] must record the file byte length`)
+    for (const key of Object.keys(entry)) {
+      if (key !== 'sha256' && key !== 'bytes') problems.push(`contracts.digests[${file}] has unexpected field ${key}`)
+    }
   }
 }
 

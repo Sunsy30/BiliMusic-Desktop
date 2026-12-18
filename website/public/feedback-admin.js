@@ -1,4 +1,4 @@
-import {feedbackAdminApi as api, feedbackLink, feedbackImagePath, feedbackPlatform, formatFeedbackMarkdown, compareMessages, statuses, resolutionLabels, categories, environmentLabels, diagnosticAreas, diagnosticOutcomes, diagnosticFields} from './feedback-markdown.js?v=1'
+import {feedbackAdminApi as api, feedbackLink, feedbackImagePath, feedbackPlatform, formatFeedbackMarkdown, compareMessages, statuses, resolutionLabels, categories, environmentLabels, diagnosticAreas, diagnosticOutcomes, diagnosticFields} from './feedback-markdown.js?v=2'
 
 const recordLink = (id = '') => feedbackLink(location.origin, id)
 const $ = selector => document.querySelector(selector)

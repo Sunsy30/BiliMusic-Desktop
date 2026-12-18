@@ -257,6 +257,7 @@ test('controlled Input accepts reviewed properties and registers the clear event
     const input = element('Input', {
       label: '搜索',
       value: '',
+      draftOwner: 'plugin',
       resetKey: 0,
       maxLength: 4,
       clearable: true,
@@ -278,6 +279,7 @@ test('controlled Input accepts reviewed properties and registers the clear event
   await pump(tree, ui, {kind: 'open'})
   assert.deepEqual(Object.keys(tree.row(1).actions).sort(), ['clear', 'input', 'submit'])
   assert.equal(tree.model(1).props.clearable, true)
+  assert.equal(tree.model(1).props.draftOwner, 'plugin')
   assert.deepEqual(tree.model(1).props.leadingIcon, {kind: 'host', id: 'search'})
   assert.equal((await ui(tree.action(1, 'input')('abc'))).result, 'input:abc')
   assert.equal((await ui(tree.action(1, 'submit')('abc'))).result, 'submit:abc')
