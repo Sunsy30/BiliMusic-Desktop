@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "match": {
+    "role": "text.word",
+    "intent": "highlight",
+    "region": "lyrics.bilingual"
+  },
+  "driver": "lyrics.word",
+  "capabilities": [
+    "lyrics.word",
+    "visual.keyframes"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "tracks": [
+    {
+      "target": "text.word",
+      "property": "color",
+      "keys": [
+        [0, "#82909e"],
+        [1, "#51dbea"]
+      ],
+      "easing": "ease-out"
+    },
+    {
+      "target": "text.word",
+      "property": "scale",
+      "keys": [
+        [0, 1],
+        [1, 1.06]
+      ],
+      "easing": "ease-out"
+    },
+    {
+      "target": "text.translation",
+      "property": "opacity",
+      "keys": [
+        [0, 0.16],
+        [0.7, 1],
+        [1, 1]
+      ],
+      "easing": "ease-out",
+      "offset": 0.12
+    },
+    {
+      "target": "text.translation",
+      "property": "translateY",
+      "keys": [
+        [0, 4],
+        [0.7, 0],
+        [1, 0]
+      ],
+      "easing": "ease-out",
+      "offset": 0.12
+    }
+  ],
+  "fallback": "host"
+}
