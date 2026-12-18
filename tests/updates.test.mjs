@@ -213,3 +213,52 @@ test('a matching iOS build is current even when the catalog says a package is av
   const app = setup(async () => ({version, platform: 'ios', currentBuild: 3, build: 3, available: true}))
   assert.equal((await app.checkForUpdate()).status, 'current')
 })
+
+test('update failures record device-scoped diagnostics with stable stages and codes', async () => {
+  const diagnostics = []
+  let mode = 'check'
+  let app
+  app = setup(async (cmd, args) => {
+    if (cmd === 'diagnostics_record') {
+      diagnostics.push(args)
+      return
+    }
+    if (cmd === 'app_check_update') {
+      if (mode === 'check') throw Error('检查失败 secret-url')
+      return newer
+    }
+    if (cmd === 'app_download_update') {
+      if (mode === 'download') throw Error('连接下载源失败 secret-url')
+      if (mode === 'verify') {
+        app.f.progress({phase: 'verifying', received: 100, total: 100})
+        throw Error('签名校验失败 secret-url')
+      }
+      return
+    }
+    if (cmd === 'app_install_update') throw Error('安装更新失败 secret-url')
+  })
+
+  await app.checkUpdates()
+  mode = 'download'
+  await app.checkUpdates()
+  await app.downloadUpdate()
+  mode = 'verify'
+  await app.downloadUpdate()
+  mode = 'ok'
+  await app.checkUpdates()
+  await app.downloadUpdate()
+  await app.installUpdate()
+  await new Promise(setImmediate)
+
+  assert.deepEqual(
+    diagnostics.map(({event, expectedAccountSession}) => [event.step, event.code, event.area, event.outcome, expectedAccountSession]),
+    [
+      ['update-check', 'update_check_failed', 'update', 'failed', null],
+      ['update-download', 'update_download_failed', 'update', 'failed', null],
+      ['update-verify', 'update_verify_failed', 'update', 'failed', null],
+      ['update-install', 'update_install_failed', 'update', 'failed', null]
+    ]
+  )
+  assert.equal(new Set(diagnostics.map(({event}) => event.operation)).size, 4)
+  assert.ok(diagnostics.every(({event}) => !JSON.stringify(event).includes('secret-url')))
+})

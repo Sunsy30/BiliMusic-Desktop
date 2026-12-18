@@ -56,6 +56,19 @@ function feedbackEnvironment(input) {
   return environment
 }
 
+const updateFailures = new Map([
+  ['update-check', 'update_check_failed'],
+  ['update-download', 'update_download_failed'],
+  ['update-verify', 'update_verify_failed'],
+  ['update-install', 'update_install_failed']
+])
+
+function validUpdateFailure(step, outcome, details) {
+  return outcome === 'failed' && updateFailures.has(step) &&
+    (details.code === 'update_offline' || details.code === updateFailures.get(step)) &&
+    Object.keys(details).every(key => key === 'code' || ((key === 'elapsedMs' || key === 'bytes') && optionalDiagnosticFields[key](details[key])))
+}
+
 const diagnosticAreas = new Set(['playback', 'video', 'sync', 'download', 'startup', 'plugin'])
 const diagnosticSteps = new Set([
   'resolve',
@@ -266,8 +279,13 @@ export function feedbackDiagnostic(diagnostic) {
     const {at, build, event} = record
     if (!safeInteger(at, 1, previous) || !isBuild(build) || !isObject(event)) throw error
     const {operation: eventOperation, area, step, outcome, ...details} = event
+    if (eventOperation !== operation) throw error
+    if (area === 'update') {
+      if (!validUpdateFailure(step, outcome, details)) throw error
+      previous = at
+      continue
+    }
     if (
-      eventOperation !== operation ||
       !diagnosticAreas.has(area) ||
       !diagnosticSteps.has(step) ||
       !diagnosticOutcomes.has(outcome) ||

@@ -17,7 +17,7 @@ export const environmentLabels = {
   apiLevel: '系统 API',
   largeScreen: '应用形态'
 }
-export const diagnosticAreas = {playback: '播放', video: '视频', sync: '同步', download: '下载', startup: '启动', plugin: '插件'}
+export const diagnosticAreas = {playback: '播放', video: '视频', sync: '同步', download: '下载', startup: '启动', plugin: '插件', update: '更新'}
 export const diagnosticOutcomes = {started: '开始', succeeded: '成功', failed: '失败', skipped: '跳过', cancelled: '取消'}
 export const diagnosticFields = {
   code: '错误码',

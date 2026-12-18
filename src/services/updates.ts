@@ -2,6 +2,7 @@ import {Channel, invoke, isTauri} from '@tauri-apps/api/core'
 import {create} from 'zustand'
 import {version} from '../../package.json'
 import {compareVersions} from '../shared/version'
+import {reportUpdateFailure} from './updateDiagnostics'
 
 export const currentRelease = version
 const downloadPage = 'https://bilimusic.cn/#download'
@@ -12,6 +13,8 @@ export type UpdateProgress = {phase: 'downloading' | 'verifying' | 'ready'; rece
 type Phase = 'idle' | 'checking' | 'downloading' | 'verifying' | 'ready' | 'installing'
 type UpdateState = {phase: Phase; result?: UpdateCheck; error: string; notice: string; received: number; total?: number}
 const errorText = (cause: unknown) => (cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : cause && typeof cause === 'object' && 'message' in cause && typeof cause.message === 'string' ? cause.message : '更新失败，请稍后重试')
+const updateOffline = () => typeof navigator !== 'undefined' && navigator.onLine === false
+const failureCode = (onlineCode: 'update_check_failed' | 'update_download_failed' | 'update_verify_failed' | 'update_install_failed') => (updateOffline() ? 'update_offline' : onlineCode)
 
 export async function checkForUpdate(): Promise<UpdateCheck> {
   if (!isTauri()) throw new Error('请在 BiliMusic 应用中检查更新')
@@ -35,8 +38,9 @@ let lastSuccess = 0
 const busy = (phase: Phase) => phase !== 'idle' && phase !== 'ready'
 export async function checkUpdates() {
   if (useUpdateStore.getState().phase !== 'idle') return
-  const token = ++operation
-  lastAttempt = Date.now()
+  const token = ++operation,
+    started = Date.now()
+  lastAttempt = started
   useUpdateStore.setState({phase: 'checking', error: '', notice: ''})
   try {
     const result = await checkForUpdate()
@@ -44,6 +48,7 @@ export async function checkUpdates() {
     lastSuccess = Date.now()
     useUpdateStore.setState({result, phase: 'idle'})
   } catch (cause) {
+    reportUpdateFailure('update-check', failureCode('update_check_failed'), {elapsedMs: Date.now() - started})
     if (token === operation) useUpdateStore.setState({phase: 'idle', error: errorText(cause)})
   }
 }
@@ -51,17 +56,23 @@ export async function downloadUpdate() {
   const state = useUpdateStore.getState()
   if (state.phase !== 'idle' || state.result?.status !== 'available' || !state.result.installable || !state.result.requestId) return
   const token = ++operation,
-    requestId = state.result.requestId
+    requestId = state.result.requestId,
+    started = Date.now()
+  let verifying = false
   useUpdateStore.setState({phase: 'downloading', error: '', notice: '', received: 0, total: state.result.size})
   const onProgress = new Channel<UpdateProgress>()
   onProgress.onmessage = progress => {
-    if (token !== operation || !busy(useUpdateStore.getState().phase) || progress.phase === 'ready') return
+    if (token !== operation || !busy(useUpdateStore.getState().phase)) return
+    if (progress.phase === 'verifying') verifying = true
+    if (progress.phase === 'ready') return
     useUpdateStore.setState({phase: progress.phase, received: progress.received, total: progress.total})
   }
   try {
     await invoke('app_download_update', {requestId, onProgress})
     if (token === operation) useUpdateStore.setState({phase: 'ready'})
   } catch (cause) {
+    const verificationFailure = verifying || /校验|签名/.test(errorText(cause))
+    reportUpdateFailure(verificationFailure ? 'update-verify' : 'update-download', failureCode(verificationFailure ? 'update_verify_failed' : 'update_download_failed'), {elapsedMs: Date.now() - started, bytes: useUpdateStore.getState().received})
     if (token === operation) useUpdateStore.setState({phase: 'idle', error: errorText(cause)})
   }
 }
@@ -85,7 +96,8 @@ export async function confirmUpdate(confirmed: UpdateCheck) {
 export async function installUpdate(prepareLocalState: () => Promise<void>) {
   const state = useUpdateStore.getState()
   if (state.phase !== 'ready' || !state.result?.requestId) return
-  const token = ++operation
+  const token = ++operation,
+    started = Date.now()
   useUpdateStore.setState({phase: 'installing', error: '', notice: ''})
   try {
     // Save the local queue and position before a desktop installer restarts the process.
@@ -93,6 +105,7 @@ export async function installUpdate(prepareLocalState: () => Promise<void>) {
     const status = await invoke<string>('app_install_update', {requestId: state.result.requestId})
     if (token === operation) useUpdateStore.setState({phase: 'ready', notice: status === 'permission-required' ? '请允许安装应用，返回后点击安装更新' : '已打开系统安装器，请完成安装'})
   } catch (cause) {
+    reportUpdateFailure('update-install', failureCode('update_install_failed'), {elapsedMs: Date.now() - started})
     if (token === operation) useUpdateStore.setState({phase: 'ready', error: errorText(cause)})
   }
 }
