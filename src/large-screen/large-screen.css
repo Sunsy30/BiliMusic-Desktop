@@ -796,10 +796,10 @@ html[data-layout="large"],html[data-layout="large"] body,html[data-layout="large
 .large-dialog[data-scroll="body"]{display:flex;flex-direction:column;overflow:hidden}
 .large-dialog[data-scroll="body"]>header{flex:none}
 .large-dialog[data-scroll="body"]>.dialog-scroll-body{flex:1 1 auto;min-height:0;overscroll-behavior:contain}
-.large-dialog[data-scroll="body"]>.dialog-scroll-footer{flex:none;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.large-dialog[data-scroll="body"]>.dialog-scroll-footer{flex:none;display:flex;flex-wrap:wrap;justify-content:flex-end;margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
 .large-dialog-heading{display:grid;gap:4px;min-width:0}
 .large-dialog-heading h2{margin:0}
 .large-dialog .standard-dialog-content{display:grid;gap:var(--space-md,12px);min-width:0;align-content:start}
 .large-dialog .standard-dialog-description{margin:0;color:var(--muted);font-size:var(--text-rem-0-9);line-height:1.6;overflow-wrap:anywhere}
-.large-dialog .standard-dialog-footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:18px}
-.large-dialog .standard-dialog-footer > button{min-height:var(--large-target,44px)}
+.large-dialog .standard-dialog-footer{display:flex;flex-wrap:wrap;justify-content:flex-end;margin-top:18px}
+.large-dialog .standard-dialog-footer > button{min-height:var(--large-target,44px);margin-left:8px}

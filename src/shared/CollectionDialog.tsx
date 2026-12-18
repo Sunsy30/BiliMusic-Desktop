@@ -44,66 +44,6 @@ function panelClassNames(className: string, sheet: boolean, scrollLayer: boolean
   return ['collection-dialog', className, sheet && 'collection-dialog-mobile-sheet', scrollLayer && 'dialog-scroll-panel'].filter(Boolean).join(' ')
 }
 
-function dialogBody({
-  title,
-  children,
-  footer,
-  hasFooter,
-  scrollLayout,
-  bodyScroll,
-  scroll
-}: {
-  readonly title: string
-  readonly children: ReactNode
-  readonly footer: ReactNode
-  readonly hasFooter: boolean
-  readonly scrollLayout?: DialogScrollLayout
-  readonly bodyScroll: boolean
-  readonly scroll?: DialogScroll
-}): ReactNode {
-  if (scrollLayout) {
-    return (
-      <>
-        <DialogScrollRegion label={scrollLayout.label} initialFocus>
-          {children}
-        </DialogScrollRegion>
-        <footer className="dialog-scroll-footer">{scrollLayout.footer}</footer>
-      </>
-    )
-  }
-  if (bodyScroll) {
-    return (
-      <>
-        <DialogScrollRegion label={title + '内容'} initialFocus={false} className="standard-dialog-scroll">
-          <div className="standard-dialog-content" data-standard-dialog-content="">
-            {children}
-          </div>
-        </DialogScrollRegion>
-        {hasFooter && (
-          <footer className="dialog-scroll-footer standard-dialog-footer" data-standard-dialog-footer="">
-            {footer}
-          </footer>
-        )}
-      </>
-    )
-  }
-  if (hasFooter || scroll === 'panel') {
-    return (
-      <>
-        <div className="standard-dialog-content" data-standard-dialog-content="">
-          {children}
-        </div>
-        {hasFooter && (
-          <footer className="standard-dialog-footer" data-standard-dialog-footer="">
-            {footer}
-          </footer>
-        )}
-      </>
-    )
-  }
-  return <>{children}</>
-}
-
 export function CollectionDialog({
   title,
   description,
@@ -268,4 +208,64 @@ export function CollectionDialog({
     </OverlayRoot>,
     document.body
   )
+}
+
+function dialogBody({
+  title,
+  children,
+  footer,
+  hasFooter,
+  scrollLayout,
+  bodyScroll,
+  scroll
+}: {
+  readonly title: string
+  readonly children: ReactNode
+  readonly footer: ReactNode
+  readonly hasFooter: boolean
+  readonly scrollLayout?: DialogScrollLayout
+  readonly bodyScroll: boolean
+  readonly scroll?: DialogScroll
+}): ReactNode {
+  if (scrollLayout) {
+    return (
+      <>
+        <DialogScrollRegion label={scrollLayout.label} initialFocus>
+          {children}
+        </DialogScrollRegion>
+        <footer className="dialog-scroll-footer">{scrollLayout.footer}</footer>
+      </>
+    )
+  }
+  if (bodyScroll) {
+    return (
+      <>
+        <DialogScrollRegion label={title + '内容'} initialFocus={false} className="standard-dialog-scroll">
+          <div className="standard-dialog-content" data-standard-dialog-content="">
+            {children}
+          </div>
+        </DialogScrollRegion>
+        {hasFooter && (
+          <footer className="dialog-scroll-footer standard-dialog-footer" data-standard-dialog-footer="">
+            {footer}
+          </footer>
+        )}
+      </>
+    )
+  }
+  if (hasFooter || scroll === 'panel') {
+    return (
+      <>
+        <div className="standard-dialog-content" data-standard-dialog-content="">
+          {children}
+        </div>
+        {hasFooter && (
+          <footer className="standard-dialog-footer" data-standard-dialog-footer="">
+            {footer}
+          </footer>
+        )}
+      </>
+    )
+  }
+  return <>{children}</>
 }

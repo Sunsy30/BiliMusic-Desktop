@@ -3,6 +3,7 @@ import {CollectionDialog} from '../../shared/CollectionDialog'
 import {type SharedDialogProps, type SharedDialogRenderer} from '../../shared/SharedDialog'
 import {useSharedDialogRenderer} from '../../shared/sharedDialogContext'
 import type {StandardPage} from './standardPages'
+import css from './standard.module.css'
 
 type DialogTree = StandardPage['runtime']['tree']
 
@@ -126,7 +127,7 @@ export function StandardDialog({page, id, active, renderNode, fallbackFocus, res
     onClose: requestDismiss,
     onRequestClose: requestDismiss,
     children: content,
-    className: 'standard-dialog',
+    className: `standard-dialog ${css.dialogScope}`,
     presentation: modelProps.presentation ?? 'auto',
     dismissible,
     scroll: modelProps.scroll ?? 'body',
