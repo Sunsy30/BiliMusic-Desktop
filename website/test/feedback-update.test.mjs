@@ -20,8 +20,5 @@ test('accepts device update failures and offline reports in every stage', () => 
 })
 
 test('rejects invalid update diagnostics without expanding other areas', () => {
-  for (const fields of [
-    {step: 'play'}, {code: 'update_verify_failed'}, {outcome: 'success'}, {area: 'playback', step: 'play'},
-    {bvid: 'BV1234567890'}, {url: 'https://example.com'}, {bytes: -1}, {elapsedMs: 'raw'}, {code: 'raw'}
-  ]) assert.throws(() => feedbackDiagnostic(attachment(fields)), /诊断附件无效/)
+  for (const fields of [{step: 'play'}, {code: 'update_verify_failed'}, {outcome: 'success'}, {area: 'playback', step: 'play'}, {bvid: 'BV1234567890'}, {url: 'https://example.com'}, {bytes: -1}, {elapsedMs: 'raw'}, {code: 'raw'}]) assert.throws(() => feedbackDiagnostic(attachment(fields)), /诊断附件无效/)
 })

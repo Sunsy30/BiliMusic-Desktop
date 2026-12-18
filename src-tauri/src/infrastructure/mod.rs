@@ -1,3 +1,4 @@
+pub(crate) mod atomic_file;
 pub(crate) mod audio_tags;
 pub(crate) mod bmmcp;
 pub mod database;

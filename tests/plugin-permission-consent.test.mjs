@@ -165,6 +165,66 @@ test('a cancelled or superseded optional permission cannot be granted', async ()
   assert.deepEqual(calls[0], {command: 'plugin_executable_grant', args: {id, grant: {name: artwork.name, scope: artwork.scope}}})
 })
 
+test('grantPermission reports a user-wait window only while its consent dialog is shown', async () => {
+  const {store} = fixture([])
+  const events = []
+  const wait = {
+    async open() {
+      events.push(`open:${store.getState().permissionConsent?.action ?? 'none'}`)
+    },
+    async close() {
+      events.push(`close:${store.getState().permissionConsent?.action ?? 'none'}`)
+    }
+  }
+  const pending = store.getState().grantPermission(id, artwork, undefined, wait)
+  assert.deepEqual(events, ['open:grant'])
+  assert.equal(store.getState().permissionConsent.action, 'grant')
+  store.getState().permissionConsent.finish(true)
+  assert.equal(await pending, true)
+  assert.deepEqual(events, ['open:grant', 'close:none'])
+})
+
+test('grantPermission skips the wait window when its consent dialog cannot be shown', async () => {
+  const {store} = fixture([])
+  let opened = 0
+  const wait = {
+    async open() {
+      opened += 1
+    },
+    async close() {}
+  }
+  store.setState({busy: 'install'})
+  assert.equal(await store.getState().grantPermission(id, artwork, undefined, wait), false)
+  store.setState({busy: undefined})
+  const existing = store.getState().grantPermission(id, artwork)
+  assert.equal(store.getState().permissionConsent.action, 'grant')
+  assert.equal(await store.getState().grantPermission(id, artwork, undefined, wait), false)
+  assert.equal(opened, 0)
+  store.getState().permissionConsent.finish(false)
+  assert.equal(await existing, false)
+  const controller = new AbortController()
+  controller.abort()
+  assert.equal(await store.getState().grantPermission(id, artwork, controller.signal, wait), false)
+  assert.equal(opened, 0)
+})
+
+test('a failed wait report closes the permission consent dialog', async () => {
+  const {store, calls} = fixture([])
+  let closed = 0
+  const wait = {
+    async open() {
+      throw Object.assign(new Error('插件请求超时'), {code: 'timeout'})
+    },
+    async close() {
+      closed += 1
+    }
+  }
+  assert.equal(await store.getState().grantPermission(id, artwork, undefined, wait), false)
+  assert.equal(store.getState().permissionConsent, undefined)
+  assert.equal(closed, 1)
+  assert.deepEqual(calls, [])
+})
+
 test('scope descriptions explain known operations and keep exact third-party ranges visible', () => {
   assert.deepEqual(describePluginPermissionScope({providers: ['netease'], actions: ['play', 'library.custom']}), [
     {label: '服务', value: '网易云音乐'},

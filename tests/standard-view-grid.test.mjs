@@ -32,8 +32,7 @@ function page(props) {
   return {
     id: 1,
     declaration: {id: 'grid', title: '网格测试', renderer: 'standard', registration: 'view'},
-    inputKey: id => id,
-    memory: {input: new Map()},
+    memory: {},
     status: () => ({loading: false, error: false}),
     event: async () => {},
     runtime: {

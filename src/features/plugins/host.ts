@@ -22,7 +22,7 @@ import {appearance, createApplicationHandlers, disposeHostedState, reconcileSche
 import {declaredProviderRecords, invalidateDeclaredPlugin, invalidateProviderScope, providerScope} from './providerGenerations'
 import {notificationHandlers} from './notifications'
 import {requestSystemNotificationPermission, systemNotificationPermission} from '../../services/systemNotifications'
-import {checkCall, failure, PluginCallError, PluginSession, record, requireAction, string, type Call, type Data, type Grant, type PluginManifest} from './context'
+import {checkCall, createUserWaitWindow, failure, PluginCallError, PluginSession, record, requireAction, string, whileWaitingForUser, type Call, type Data, type Grant, type PluginManifest} from './context'
 import {installExtensionAppearance} from './appearanceRuntime'
 import {isPureTheme, themeDeclarations} from './theme'
 import {holdSelection, type ExtensionSelection} from './selection'
@@ -137,11 +137,17 @@ export const platformHandlers: Record<string, Handler> = {
     const platform = snapshot?.platform
     if (!permission || (permission.platforms && (!platform || !permission.platforms.includes(platform)))) return 'denied'
     if (!supportsPluginPermission(snapshot, name, session.manifest)) return 'denied'
-    const systemGranted = async () => name !== 'notifications.send' || (await requestSystemNotificationPermission()) === 'granted'
+    const systemGranted = async () => {
+      if (name !== 'notifications.send') return true
+      const status = await systemNotificationPermission()
+      if (status === 'granted') return true
+      if (status !== 'prompt') return false
+      return (await whileWaitingForUser(call, () => requestSystemNotificationPermission())) === 'granted'
+    }
     if (session.grants.some(entry => entry.name === name)) return (await systemGranted()) ? 'granted' : 'denied'
     await invoke('extension_focus_main', {request: call.request})
     checkCall(call)
-    const granted = await usePluginStore.getState().grantPermission(session.manifest.id, permission, call.signal)
+    const granted = await usePluginStore.getState().grantPermission(session.manifest.id, permission, call.signal, createUserWaitWindow(call))
     return granted && (await systemGranted()) ? 'granted' : 'denied'
   },
   'views.publishSlot'(session, call) {

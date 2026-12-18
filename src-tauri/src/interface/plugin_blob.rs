@@ -29,7 +29,7 @@ const MAX_PUT_BYTES: usize = 1024 * 1024;
 /// Device-scoped Blob root, created on first use so installations without a
 /// Blob-using plugin never open SQLite or create `plugin-blobs/`.
 pub struct Blobs {
-    storage: BlobStorage,
+    storage: std::sync::Arc<BlobStorage>,
     app: AppHandle,
     ready: Mutex<bool>,
     /// Folder returned by the native picker, waiting for the confirmation
@@ -48,7 +48,7 @@ struct PendingTarget {
 }
 
 impl Blobs {
-    pub fn new(storage: BlobStorage, app: AppHandle) -> Self {
+    pub fn new(storage: std::sync::Arc<BlobStorage>, app: AppHandle) -> Self {
         Self {
             storage,
             app,
@@ -197,11 +197,11 @@ impl Blobs {
     fn storage(&self) -> Result<BlobStorage, PluginFailure> {
         let mut ready = self.ready.lock().map_err(|_| failure(BlobError::Invalid))?;
         if *ready {
-            return Ok(self.storage.clone());
+            return Ok((*self.storage).clone());
         }
         self.storage.initialize().map_err(failure)?;
         *ready = true;
-        let opened = self.storage.clone();
+        let opened = (*self.storage).clone();
         let sweeper = opened.clone();
         let events = self.app.clone();
         tauri::async_runtime::spawn(async move {
@@ -372,9 +372,31 @@ fn failure(error: BlobError) -> PluginFailure {
             "permission_denied",
             "此插件 ID 的 Blob 数据属于其他发布者，请在设置中清理后再使用",
         ),
-        BlobError::Io(_) | BlobError::Database(_) => {
-            PluginFailure::new("internal", "Blob 存储暂时不可用")
+        BlobError::Io(ref error) => {
+            match crate::infrastructure::storage_governance::classify_io_error(error) {
+                crate::infrastructure::storage_governance::StorageErrorKind::DiskFull => {
+                    PluginFailure::new("storage_insufficient_space", "设备存储空间不足")
+                }
+                crate::infrastructure::storage_governance::StorageErrorKind::QuotaExceeded => {
+                    PluginFailure::new("storage_insufficient_space", "设备存储配额不足")
+                }
+                crate::infrastructure::storage_governance::StorageErrorKind::PermissionDenied => {
+                    PluginFailure::new("permission_denied", "没有写入 Plugin Blob 存储位置的权限")
+                }
+                crate::infrastructure::storage_governance::StorageErrorKind::PathUnavailable => {
+                    PluginFailure::new("storage_unavailable", "Plugin Blob 存储位置不可用")
+                }
+                crate::infrastructure::storage_governance::StorageErrorKind::Other => {
+                    PluginFailure::new("internal", "Blob 存储暂时不可用")
+                }
+            }
         }
+        BlobError::Database(ref error)
+            if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) =>
+        {
+            PluginFailure::new("storage_insufficient_space", "设备存储空间不足")
+        }
+        BlobError::Database(_) => PluginFailure::new("internal", "Blob 存储暂时不可用"),
     }
 }
 
@@ -883,4 +905,48 @@ pub async fn plugin_blob_delete_previous_root(
 pub async fn plugin_blob_reset_root(window: WebviewWindow) -> Result<BlobLocation, PluginFailure> {
     main_window(&window)?;
     window.state::<Blobs>().reset_root()
+}
+
+#[cfg(test)]
+#[test]
+fn blob_failures_distinguish_device_storage_quota_and_permissions() {
+    use crate::infrastructure::storage_governance::{StorageErrorKind, io_error_for};
+    let code = |error| failure(error).code;
+    assert_eq!(
+        code(BlobError::Io(io_error_for(StorageErrorKind::DiskFull))),
+        "storage_insufficient_space"
+    );
+    assert_eq!(
+        code(BlobError::Io(io_error_for(StorageErrorKind::QuotaExceeded))),
+        "storage_insufficient_space"
+    );
+    assert_eq!(
+        code(BlobError::Io(io_error_for(
+            StorageErrorKind::PermissionDenied
+        ))),
+        "permission_denied"
+    );
+    assert_eq!(
+        code(BlobError::Io(io_error_for(
+            StorageErrorKind::PathUnavailable
+        ))),
+        "storage_unavailable"
+    );
+    assert_eq!(
+        code(BlobError::Io(io_error_for(StorageErrorKind::Other))),
+        "internal"
+    );
+    assert_eq!(code(BlobError::Full), "storage_full");
+    let disk_full = rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL),
+        Some("database or disk is full".into()),
+    );
+    assert_eq!(
+        code(BlobError::Database(disk_full)),
+        "storage_insufficient_space"
+    );
+    assert_eq!(
+        code(BlobError::Database(rusqlite::Error::InvalidQuery)),
+        "internal"
+    );
 }

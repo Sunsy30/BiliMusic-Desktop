@@ -5,6 +5,8 @@ export const MAX_PROVIDER_BUDGET_MS = 8_000
 
 export type PluginCallScope = 'foreground' | 'queueResolution'
 export type PluginCallOwner = 'page' | 'queue' | 'host'
+/** Internal origin dimension used for local sharing partition and caller attribution. */
+export type PluginCallOrigin = 'foregroundContent' | 'queueResolution' | 'extensionCall'
 export type WireCallContext = {
   requestId: string
   remainingMs: number
@@ -28,6 +30,8 @@ export type PluginCallContext = {
   readonly registrationId?: string
   readonly expectedRegistration?: string
   readonly owner: PluginCallOwner
+  readonly origin?: PluginCallOrigin
+  readonly callerScope?: string
   readonly deadlineMs: number
   readonly signal?: AbortSignal
 }
@@ -43,10 +47,31 @@ export type CreateCallContextOptions = {
   registrationId?: string
   expectedRegistration?: string
   owner?: PluginCallOwner
+  origin?: PluginCallOrigin
+  callerScope?: string
   budgetMs?: number
   deadlineMs?: number
   signal?: AbortSignal
   now?: number
+}
+
+export type CallContextCallerIdentity = {
+  callerScope?: string
+  callerInstance?: string
+  callerGeneration?: number
+  accountSession?: string
+  authVersion?: string
+}
+
+/**
+ * Local sharing partition for the caller. Host calls share `host`; plugin
+ * callers are scoped by their available instance/generation/session/grant
+ * identity so different callers never share an in-flight result.
+ */
+export function callerScopeFor(origin: PluginCallOrigin, identity: CallContextCallerIdentity = {}): string {
+  if (identity.callerScope !== undefined) return identity.callerScope
+  if (origin !== 'extensionCall') return 'host'
+  return JSON.stringify([identity.callerInstance ?? 'extension', identity.callerGeneration ?? null, identity.accountSession ?? null, identity.authVersion ?? null])
 }
 
 export function createCallContext(options: CreateCallContextOptions = {}): PluginCallContext {
@@ -54,6 +79,8 @@ export function createCallContext(options: CreateCallContextOptions = {}): Plugi
   const owner = options.owner ?? (authScope === 'queueResolution' ? 'queue' : 'host')
   const now = options.now ?? Date.now()
   const deadlineMs = options.deadlineMs !== undefined ? Math.floor(options.deadlineMs) : now + Math.max(0, Math.floor(options.budgetMs ?? DEFAULT_PROVIDER_BUDGET_MS))
+  const origin = options.origin ?? (authScope === 'queueResolution' ? 'queueResolution' : 'foregroundContent')
+  const callerScope = callerScopeFor(origin, options)
   return Object.freeze({
     requestId: options.requestId ?? requireRandomUuid(),
     ...(options.traceId !== undefined && {traceId: options.traceId}),
@@ -66,9 +93,21 @@ export function createCallContext(options: CreateCallContextOptions = {}): Plugi
     ...(options.registrationId !== undefined && {registrationId: options.registrationId}),
     ...(options.expectedRegistration !== undefined && {expectedRegistration: options.expectedRegistration}),
     owner,
+    origin,
+    callerScope,
     deadlineMs,
     ...(options.signal !== undefined && {signal: options.signal})
   })
+}
+
+function callerIdentityChanged(parent: PluginCallContext, overrides: Partial<CreateCallContextOptions>): boolean {
+  return (
+    (overrides.origin !== undefined && overrides.origin !== parent.origin) ||
+    (overrides.callerInstance !== undefined && overrides.callerInstance !== parent.callerInstance) ||
+    (overrides.callerGeneration !== undefined && overrides.callerGeneration !== parent.callerGeneration) ||
+    (overrides.accountSession !== undefined && overrides.accountSession !== parent.accountSession) ||
+    (overrides.authVersion !== undefined && overrides.authVersion !== parent.authVersion)
+  )
 }
 
 export function deriveCallContext(parent: PluginCallContext, overrides: Partial<CreateCallContextOptions> = {}): PluginCallContext {
@@ -87,6 +126,10 @@ export function deriveCallContext(parent: PluginCallContext, overrides: Partial<
   const registrationId = overrides.registrationId ?? parent.registrationId
   const expectedRegistration = overrides.expectedRegistration ?? parent.expectedRegistration
   const owner = overrides.owner ?? parent.owner
+  const origin = overrides.origin ?? parent.origin ?? (authScope === 'queueResolution' ? 'queueResolution' : 'foregroundContent')
+  const identity = {callerInstance, callerGeneration, accountSession, authVersion}
+  const keepParentScope = parent.callerScope !== undefined && !callerIdentityChanged(parent, overrides)
+  const callerScope = overrides.callerScope ?? (keepParentScope ? parent.callerScope : callerScopeFor(origin, identity))
   const signal = overrides && 'signal' in overrides ? overrides.signal : parent.signal
   return Object.freeze({
     requestId: overrides.requestId ?? requireRandomUuid(),
@@ -100,6 +143,8 @@ export function deriveCallContext(parent: PluginCallContext, overrides: Partial<
     ...(registrationId !== undefined && {registrationId}),
     ...(expectedRegistration !== undefined && {expectedRegistration}),
     owner,
+    origin,
+    callerScope,
     deadlineMs,
     ...(signal !== undefined && {signal})
   })

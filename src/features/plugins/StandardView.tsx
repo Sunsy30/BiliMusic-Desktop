@@ -1,4 +1,4 @@
-import {Activity, memo, useCallback, useSyncExternalStore, useRef, useLayoutEffect, useState, type CSSProperties, type ReactNode} from 'react'
+import {Activity, memo, useCallback, useSyncExternalStore, useRef, useLayoutEffect, useState, type ChangeEvent, type CompositionEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode} from 'react'
 import {ActionMenu} from '../../shared/ActionMenu'
 import {ListBackToTop} from '../../shared/ListBackToTop'
 import {ListSkeleton} from '../../shared/ListSkeleton'
@@ -138,45 +138,263 @@ function ExpandableText({value, tone, lines, variant, weight, align, nowrap, hea
   return headingLevel ? <div className={css.expandable}>{body}</div> : <span className={css.expandable}>{body}</span>
 }
 
-function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; id: number; focus: string; props: {label: string; value: string; placeholder?: string; disabled?: boolean; labelPosition?: 'hidden' | 'above'}}>) {
-  const key = page.inputKey(id, props.label)
-  const above = props.labelPosition === 'above'
-  const inputRef = useRef<HTMLInputElement>(null)
-  const lastProp = useRef(props.value)
-  useLayoutEffect(() => {
-    if (lastProp.current === props.value) return
-    lastProp.current = props.value
-    if (inputRef.current && inputRef.current.value !== props.value) {
-      inputRef.current.value = props.value
+type InputModel = PropsOf<'Input'>
+const clearIcon: IconReference = {kind: 'host', id: 'x'}
+function inputLengthLimit(props: InputModel) {
+  return props.maxLength && props.maxLength > 0 ? props.maxLength : 4096
+}
+function inputValueAllowed(value: string, props: InputModel) {
+  return value.length <= inputLengthLimit(props)
+}
+function writeInputValue(input: HTMLInputElement, value: string) {
+  if (input.value === value) return
+  const start = typeof input.selectionStart === 'number' ? input.selectionStart : null
+  const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : null
+  input.value = value
+  if (start !== null && end !== null) {
+    const length = value.length
+    input.setSelectionRange(Math.min(start, length), Math.min(end, length))
+  }
+}
+function focusableInput(input: HTMLInputElement) {
+  if (input.disabled || input.hidden) return false
+  for (let node: HTMLElement | null = input; node; node = node.parentElement) {
+    if (node.hidden || node.hasAttribute('inert') || node.getAttribute('aria-hidden') === 'true') return false
+    if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') continue
+    const style = window.getComputedStyle(node)
+    if (style.display === 'none' || style.visibility === 'hidden') return false
+  }
+  return true
+}
+function focusPageAutofocus(host: HTMLElement, tree: StandardPage['runtime']['tree']) {
+  const candidates: number[] = []
+  let blocked = false
+  const visit = (id: number) => {
+    if (blocked) return
+    const model = tree.model(id)
+    if (!model) return
+    if ((model.component as string) === 'Dialog') {
+      blocked = true
+      return
     }
-    page.memory.input.set(key, props.value)
-  }, [key, page.memory.input, props.value])
+    const row = tree.row(id)
+    if (model.component === 'Input' && model.props.autofocus && !model.props.disabled) candidates.push(id)
+    if (!row) return
+    for (const child of row.children) visit(child)
+  }
+  for (const id of tree.roots) visit(id)
+  if (blocked) return false
+  for (const id of candidates) {
+    const input = host.querySelector<HTMLInputElement>(`input[data-focus="standard-${id}"]`)
+    if (!input || !focusableInput(input)) continue
+    input.focus({preventScroll: true})
+    if (document.activeElement === input) return true
+  }
+  return false
+}
+
+function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; id: number; focus: string; props: InputModel}>) {
+  const above = props.labelPosition === 'above'
+  // Legacy submit-only plugins rely on the host restoring their draft across
+  // page navigation. Plugins that explicitly own input state opt out.
+  const draftKey = props.draftOwner === 'plugin' ? undefined : page.inputKey(id, props.label)
+  const draftMap = draftKey === undefined ? undefined : page.memory.input
+  const remembered = draftKey === undefined ? undefined : draftMap?.get(draftKey)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [initialValue] = useState(() => remembered ?? props.value)
+  const draftRef = useRef(initialValue)
+  const [hasContent, setHasContent] = useState(initialValue.length > 0)
+  const rememberDraft = (value: string) => {
+    if (draftKey !== undefined) draftMap?.set(draftKey, value)
+  }
+  const composingRef = useRef(false)
+  const pendingSyncRef = useRef(false)
+  const pendingValueRef = useRef(props.value)
+  const pendingResetRef = useRef(false)
+  const lastValueRef = useRef(props.value)
+  const hasResetKeyRef = useRef(props.resetKey !== undefined)
+  const lastResetKeyRef = useRef(props.resetKey)
+  const compositionStartRef = useRef(props.value)
+  const skipNextInputRef = useRef<string | null>(null)
+  const clearingRef = useRef(false)
+
+  useLayoutEffect(() => {
+    const input = inputRef.current
+    if (!input) return
+    const valueChanged = lastValueRef.current !== props.value
+    let reset = false
+    if (props.resetKey !== undefined) {
+      if (!hasResetKeyRef.current) {
+        hasResetKeyRef.current = true
+        lastResetKeyRef.current = props.resetKey
+      } else if (lastResetKeyRef.current !== props.resetKey) {
+        lastResetKeyRef.current = props.resetKey
+        reset = true
+      }
+    }
+    lastValueRef.current = props.value
+    if (!valueChanged && !reset) return
+    if (composingRef.current) {
+      pendingSyncRef.current = true
+      pendingValueRef.current = props.value
+      if (reset) pendingResetRef.current = true
+      return
+    }
+    draftRef.current = props.value
+    setHasContent(props.value.length > 0)
+    writeInputValue(input, props.value)
+    if (draftKey !== undefined) draftMap?.set(draftKey, props.value)
+  }, [draftKey, draftMap, props.value, props.resetKey])
+
   const emit = (event: string, data?: unknown) => void page.event(id, event, data)
-  const input = (
-    <input
-      ref={inputRef}
-      className={css.input}
-      data-material-role="control"
-      aria-label={above ? undefined : props.label}
-      data-focus={focus}
-      disabled={props.disabled}
-      placeholder={props.placeholder}
-      defaultValue={page.memory.input.get(key) ?? props.value}
-      onChange={event => {
-        page.memory.input.set(key, event.target.value)
-        emit('input', event.target.value)
-      }}
-      onKeyDown={event => {
-        if (event.key === 'Enter' && !event.nativeEvent.isComposing) emit('submit', event.currentTarget.value)
-      }}
-    />
-  )
-  if (!above) return input
+  const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const next = event.target.value
+    if (composingRef.current) {
+      draftRef.current = next
+      setHasContent(next.length > 0)
+      rememberDraft(next)
+      return
+    }
+    const skip = skipNextInputRef.current
+    if (skip !== null) {
+      skipNextInputRef.current = null
+      if (next === skip) {
+        draftRef.current = next
+        setHasContent(next.length > 0)
+        rememberDraft(next)
+        return
+      }
+    }
+    if (!inputValueAllowed(next, props)) {
+      if (inputRef.current) writeInputValue(inputRef.current, draftRef.current)
+      return
+    }
+    draftRef.current = next
+    setHasContent(next.length > 0)
+    rememberDraft(next)
+    emit('input', next)
+  }
+  const startComposition = () => {
+    composingRef.current = true
+    compositionStartRef.current = inputRef.current?.value ?? draftRef.current
+    pendingSyncRef.current = false
+    pendingResetRef.current = false
+    skipNextInputRef.current = null
+  }
+  const endComposition = (event: CompositionEvent<HTMLInputElement>) => {
+    if (!composingRef.current) return
+    composingRef.current = false
+    const input = inputRef.current
+    const finalValue = input?.value ?? event.currentTarget.value
+    const startValue = compositionStartRef.current
+    if (pendingSyncRef.current) {
+      pendingSyncRef.current = false
+      pendingResetRef.current = false
+      const targetValue = pendingValueRef.current
+      draftRef.current = targetValue
+      setHasContent(targetValue.length > 0)
+      rememberDraft(targetValue)
+      if (input) writeInputValue(input, targetValue)
+      skipNextInputRef.current = targetValue
+      if (targetValue !== startValue) emit('input', targetValue)
+      return
+    }
+    if (!inputValueAllowed(finalValue, props)) {
+      draftRef.current = startValue
+      setHasContent(startValue.length > 0)
+      rememberDraft(startValue)
+      if (input) writeInputValue(input, startValue)
+      skipNextInputRef.current = startValue
+      return
+    }
+    draftRef.current = finalValue
+    setHasContent(finalValue.length > 0)
+    rememberDraft(finalValue)
+    skipNextInputRef.current = finalValue
+    if (finalValue !== startValue) emit('input', finalValue)
+  }
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') return
+    const native = event.nativeEvent as unknown as {isComposing?: boolean; keyCode?: number}
+    if (native.isComposing || native.keyCode === 229 || composingRef.current) return
+    if (props.disabled) return
+    const value = inputRef.current?.value ?? draftRef.current
+    if (!inputValueAllowed(value, props)) return
+    emit('submit', value)
+  }
+  const clearInput = () => {
+    const input = inputRef.current
+    if (!input || props.disabled || clearingRef.current) return
+    clearingRef.current = true
+    composingRef.current = false
+    pendingSyncRef.current = false
+    pendingResetRef.current = false
+    skipNextInputRef.current = ''
+    draftRef.current = ''
+    setHasContent(false)
+    rememberDraft('')
+    writeInputValue(input, '')
+    input.focus({preventScroll: true})
+    void (async () => {
+      try {
+        await page.event(id, 'input', '')
+        await page.event(id, 'clear')
+      } finally {
+        clearingRef.current = false
+      }
+    })()
+  }
+
+  const inputId = `${page.id}-input-${id}`
+  const descriptionId = props.description ? `${inputId}-desc` : undefined
+  const showClear = Boolean(props.clearable && !props.disabled && hasContent)
   return (
-    <label className={css.field}>
-      <span className={css.fieldLabel}>{props.label}</span>
-      {input}
-    </label>
+    <div className={css.field} data-label-position={props.labelPosition ?? 'hidden'} data-invalid={props.invalid || undefined}>
+      {above && (
+        <label className={css.fieldLabel} htmlFor={inputId}>
+          {props.label}
+        </label>
+      )}
+      <div className={css.inputRow}>
+        {props.leadingIcon && (
+          <span className={css.inputLeading} aria-hidden="true">
+            <ResourceIcon owner={page.owner} icon={props.leadingIcon} size={18} />
+          </span>
+        )}
+        <input
+          ref={inputRef}
+          id={inputId}
+          className={css.input}
+          data-material-role="control"
+          data-focus={focus}
+          data-dialog-autofocus={props.autofocus && !props.disabled ? '' : undefined}
+          aria-label={above ? undefined : props.label}
+          aria-invalid={props.invalid ? 'true' : undefined}
+          aria-describedby={descriptionId}
+          disabled={props.disabled}
+          placeholder={props.placeholder}
+          inputMode={props.inputMode}
+          enterKeyHint={props.enterKeyHint}
+          autoComplete={props.autoComplete}
+          maxLength={props.maxLength && props.maxLength > 0 ? props.maxLength : undefined}
+          defaultValue={initialValue}
+          onChange={handleChange}
+          onCompositionStart={startComposition}
+          onCompositionEnd={endComposition}
+          onKeyDown={handleKeyDown}
+        />
+        {showClear && (
+          <button type="button" className={css.inputClear} data-focus={focus + '-clear'} aria-label={'清空' + props.label} onClick={clearInput}>
+            <ResourceIcon owner={page.owner} icon={clearIcon} size={16} />
+          </button>
+        )}
+      </div>
+      {props.description && (
+        <span id={descriptionId} className={css.fieldDescription}>
+          {props.description}
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -440,6 +658,22 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
   useStickyState(stickyRef, active && stickyCount > 0)
   const stickyRoots = stickyCount > 0 ? roots.slice(0, stickyCount) : []
   const bodyRoots = stickyCount > 0 ? roots.slice(stickyCount) : roots
+  const autofocusApplied = useRef(false)
+  const hidden = page.visible === false
+  useLayoutEffect(() => {
+    autofocusApplied.current = false
+  }, [active, route])
+  useLayoutEffect(() => {
+    if (!active || loading || hidden) return
+    const target = host.current
+    if (!target) return
+    const attempt = () => {
+      if (autofocusApplied.current || page.visible === false) return
+      if (focusPageAutofocus(target, tree)) autofocusApplied.current = true
+    }
+    attempt()
+    return tree.subscribe('commit', attempt)
+  }, [active, hidden, loading, page, roots, route, tree])
   const reportContent = useCallback(() => {
     if (!operationTimelineEnabled()) return
     const pluginId = page.owner?.manifest?.id

@@ -12,7 +12,8 @@
 use lofty::config::WriteOptions;
 use lofty::picture::{Picture, PictureType};
 use lofty::tag::{Accessor, Tag, TagExt, TagType};
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::{self, Seek, SeekFrom, Write};
 
 /// Cover bytes fetched from the track metadata before the download finishes.
 pub struct Cover {
@@ -28,18 +29,19 @@ pub struct TrackTags {
     pub cover: Option<Cover>,
 }
 
-/// Writes `tags` into the file at `path`, which carries `extension`.
+/// Writes `tags` into a fresh target file, leaving `source` untouched.
 ///
-/// The extension is explicit because the write happens on a temporary
-/// `.part` file whose own extension says nothing about the container.
-/// Returns `Ok(false)` when the container has no tag this app writes.
-///
-/// The rewrite is applied to a staged copy that is read back and only then
-/// swapped in. `lofty` edits the container in place, so a failure halfway
-/// through would otherwise leave a truncated `.part` file that the download
-/// still renames over its target. When this returns an error the original file
-/// is untouched, and a download without tags stays usable.
-pub fn write(path: &Path, extension: &str, tags: &TrackTags) -> Result<bool, String> {
+/// The caller creates `target` exclusively (`create_new`) and owns it. The
+/// source bytes are copied into `target`, tagged in place through the target
+/// handle, and read back from that same handle before this reports success.
+/// `Ok(false)` means the container has no tag this app writes and `target` is
+/// left empty.
+pub fn write(
+    source: &mut File,
+    target: &mut File,
+    extension: &str,
+    tags: &TrackTags,
+) -> Result<bool, String> {
     let Some(tag_type) = tag_type_for(extension) else {
         return Ok(false);
     };
@@ -62,32 +64,34 @@ pub fn write(path: &Path, extension: &str, tags: &TrackTags) -> Result<bool, Str
             tag.push_picture(picture);
         }
     }
-    let staged = staged_path(path);
-    let result = (|| -> Result<(), String> {
-        std::fs::copy(path, &staged).map_err(|error| error.to_string())?;
-        tag.save_to_path(&staged, WriteOptions::default())
-            .map_err(|error| error.to_string())?;
-        verify(&staged, tag_type, tags)?;
-        replace(path, &staged)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&staged);
-    }
-    result.map(|()| true)
-}
-
-/// Sibling path the tagged copy is assembled in before it replaces the original.
-fn staged_path(path: &Path) -> PathBuf {
-    sibling(path, ".tagging")
+    source
+        .seek(SeekFrom::Start(0))
+        .map_err(|error| error.to_string())?;
+    target
+        .seek(SeekFrom::Start(0))
+        .map_err(|error| error.to_string())?;
+    io::copy(source, target).map_err(|error| error.to_string())?;
+    target.flush().map_err(|error| error.to_string())?;
+    target
+        .seek(SeekFrom::Start(0))
+        .map_err(|error| error.to_string())?;
+    tag.save_to(&mut *target, WriteOptions::default())
+        .map_err(|error| error.to_string())?;
+    target.flush().map_err(|error| error.to_string())?;
+    target.sync_all().map_err(|error| error.to_string())?;
+    verify(target, tag_type, tags)?;
+    Ok(true)
 }
 
 /// Reads the rewritten file back so a container the writer damaged is never
-/// swapped in as if it were valid.
-fn verify(path: &Path, tag_type: TagType, expected: &TrackTags) -> Result<(), String> {
+/// used as the publication source.
+fn verify(file: &mut File, tag_type: TagType, expected: &TrackTags) -> Result<(), String> {
     use lofty::file::TaggedFileExt;
     use lofty::probe::Probe;
-    let file = Probe::open(path)
-        .map_err(|error| error.to_string())?
+    file.seek(SeekFrom::Start(0))
+        .map_err(|error| error.to_string())?;
+    let reader = std::io::BufReader::new(&mut *file);
+    let file = Probe::new(reader)
         .guess_file_type()
         .map_err(|error| error.to_string())?
         .read()
@@ -111,31 +115,6 @@ fn verify(path: &Path, tag_type: TagType, expected: &TrackTags) -> Result<(), St
         return Err("标签写入后专辑不一致".to_owned());
     }
     Ok(())
-}
-
-/// Swaps the verified copy in. Windows cannot rename over an existing file, so
-/// the original is parked first and restored if the swap fails.
-fn replace(path: &Path, staged: &Path) -> Result<(), String> {
-    let backup = sibling(path, ".tagging-backup");
-    std::fs::rename(path, &backup).map_err(|error| error.to_string())?;
-    match std::fs::rename(staged, path) {
-        Ok(()) => {
-            let _ = std::fs::remove_file(&backup);
-            Ok(())
-        }
-        Err(error) => {
-            let _ = std::fs::rename(&backup, path);
-            Err(error.to_string())
-        }
-    }
-}
-
-/// Appends `suffix` to the file name, keeping it next to the original so the
-/// renames stay on one filesystem.
-fn sibling(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_owned();
-    name.push(suffix);
-    PathBuf::from(name)
 }
 
 /// Whether a downloaded container gets an embedded tag at all.
@@ -184,28 +163,47 @@ mod tests {
         }
     }
 
+    fn create_target(path: &std::path::Path) -> File {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(path)
+            .unwrap()
+    }
+
     #[test]
     fn skipped_containers_keep_the_downloaded_bytes() {
-        let path =
-            std::env::temp_dir().join(format!("bilimusic-tags-{}.aac", uuid::Uuid::new_v4()));
-        std::fs::write(&path, b"raw audio bytes").unwrap();
-        let written = write(&path, "aac", &tags("歌名")).unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("bilimusic-tags-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let source_path = directory.join("sample.aac");
+        let target_path = directory.join("tagged.aac");
+        std::fs::write(&source_path, b"raw audio bytes").unwrap();
+        let mut source = File::open(&source_path).unwrap();
+        let mut target = create_target(&target_path);
+        let written = write(&mut source, &mut target, "aac", &tags("歌名")).unwrap();
         assert!(!written);
-        assert_eq!(std::fs::read(&path).unwrap(), b"raw audio bytes");
-        let _ = std::fs::remove_file(&path);
+        assert_eq!(std::fs::read(&source_path).unwrap(), b"raw audio bytes");
+        assert_eq!(target.metadata().unwrap().len(), 0);
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
     fn failed_rewrite_keeps_the_downloaded_bytes() {
-        let path =
-            std::env::temp_dir().join(format!("bilimusic-tags-{}.m4a", uuid::Uuid::new_v4()));
+        let directory =
+            std::env::temp_dir().join(format!("bilimusic-tags-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let source_path = directory.join("sample.m4a");
+        let target_path = directory.join("tagged.m4a");
         let original = b"not an mp4 container".to_vec();
-        std::fs::write(&path, &original).unwrap();
-        let error = write(&path, "m4a", &tags("歌名")).unwrap_err();
+        std::fs::write(&source_path, &original).unwrap();
+        let mut source = File::open(&source_path).unwrap();
+        let mut target = create_target(&target_path);
+        let error = write(&mut source, &mut target, "m4a", &tags("歌名")).unwrap_err();
         assert!(!error.is_empty());
-        assert_eq!(std::fs::read(&path).unwrap(), original);
-        assert!(!staged_path(&path).exists());
-        let _ = std::fs::remove_file(&path);
+        assert_eq!(std::fs::read(&source_path).unwrap(), original);
+        let _ = std::fs::remove_dir_all(&directory);
     }
 
     #[test]
@@ -246,11 +244,15 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("bilimusic-tags-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&directory).unwrap();
-        let path = directory.join("sample.flac");
-        std::fs::write(&path, minimal_flac()).unwrap();
+        let source_path = directory.join("sample.flac");
+        let target_path = directory.join("tagged.flac");
+        std::fs::write(&source_path, minimal_flac()).unwrap();
+        let mut source = File::open(&source_path).unwrap();
+        let mut target = create_target(&target_path);
 
         let written = write(
-            &path,
+            &mut source,
+            &mut target,
             "flac",
             &TrackTags {
                 title: "  晴天  ".into(),
@@ -262,8 +264,14 @@ mod tests {
         )
         .unwrap();
         assert!(written);
+        assert_eq!(std::fs::read(&source_path).unwrap(), minimal_flac());
 
-        let tagged = Probe::open(&path).unwrap().read().unwrap();
+        let tagged = Probe::open(&target_path)
+            .unwrap()
+            .guess_file_type()
+            .unwrap()
+            .read()
+            .unwrap();
         let tag = tagged.primary_tag().expect("tag");
         assert_eq!(tag.title().as_deref(), Some("晴天"));
         assert_eq!(tag.artist().as_deref(), Some("周杰伦"));
@@ -312,8 +320,12 @@ mod tests {
                 String::from_utf8_lossy(&output.stderr)
             );
             let extension = path.extension().unwrap().to_str().unwrap();
+            let target_path = directory.join(format!("{name}.tagged"));
+            let mut source = File::open(&path).unwrap();
+            let mut target = create_target(&target_path);
             let written = write(
-                &path,
+                &mut source,
+                &mut target,
                 extension,
                 &TrackTags {
                     title: "晴天".into(),
@@ -326,7 +338,12 @@ mod tests {
             .unwrap();
             assert!(written, "{name}");
 
-            let tagged = Probe::open(&path).unwrap().read().unwrap();
+            let tagged = Probe::open(&target_path)
+                .unwrap()
+                .guess_file_type()
+                .unwrap()
+                .read()
+                .unwrap();
             let tag = tagged.primary_tag().expect(name);
             assert_eq!(tag.title().as_deref(), Some("晴天"), "{name}");
             assert_eq!(tag.artist().as_deref(), Some("周杰伦"), "{name}");

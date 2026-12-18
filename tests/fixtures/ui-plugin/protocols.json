@@ -39,7 +39,8 @@
     "Input": {
       "events": [
         "input",
-        "submit"
+        "submit",
+        "clear"
       ],
       "children": false
     },
@@ -121,7 +122,8 @@
   "features": [
     "standard-ui.layout",
     "standard-ui.display",
-    "standard-ui.icons"
+    "standard-ui.icons",
+    "standard-ui.input"
   ],
   "examples": {
     "BrowseRequest": {
@@ -212,6 +214,38 @@
           "parent": 0,
           "node": 1,
           "index": 0
+        },
+        {
+          "kind": "create",
+          "node": 2,
+          "value": {
+            "component": "Input",
+            "props": {
+              "label": "搜索歌曲",
+              "value": "",
+              "placeholder": "输入关键词",
+              "labelPosition": "hidden",
+              "resetKey": 0,
+              "maxLength": 64,
+              "clearable": true,
+              "leadingIcon": {
+                "kind": "host",
+                "id": "search"
+              },
+              "autofocus": true,
+              "description": "输入关键词后按回车搜索",
+              "invalid": false,
+              "inputMode": "search",
+              "enterKeyHint": "search",
+              "autoComplete": "off"
+            }
+          }
+        },
+        {
+          "kind": "insert",
+          "parent": 0,
+          "node": 2,
+          "index": 1
         }
       ]
     },

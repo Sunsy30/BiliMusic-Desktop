@@ -2,14 +2,15 @@ import {ROOT_ID, type RemoteMutationRecord, type RemoteElementSerialization, MUT
 import {RemoteReceiver, type RemoteReceiverElement} from '@remote-dom/core/receivers'
 import {PluginError, STANDARD_COMPONENTS, PROTOCOL_LIMITS, validateProtocolPayload} from '../../../packages/plugin-sdk/contract.mjs'
 import type {StandardBatch, StandardChange, StandardNode, StandardReply} from '../../../packages/plugin-sdk/sdk.mjs'
+import {memoryAvailable, reserveMemory, serializedMemoryBytes, type MemoryLease} from '../../shared/memoryBudget'
 
 export type Permission = (value: StandardNode) => boolean
-type Row = {id: number; parent: number; children: number[]; value: StandardNode; actions: Record<string, string>}
-type Forest = {rows: Map<number, Row>; roots: number[]}
+type Row = {id: number; parent: number; children: number[]; value: StandardNode; actions: Record<string, string>; bytes: number}
+type Forest = {rows: Map<number, Row>; roots: number[]; bytes: number}
 type Packet = {batch: StandardBatch; full: boolean; last: boolean}
 type Subscription = () => void
 function empty(): Forest {
-  return {rows: new Map(), roots: []}
+  return {rows: new Map(), roots: [], bytes: 0}
 }
 function reject(): never {
   throw new PluginError('invalid_argument', '标准页面更新无效')
@@ -42,7 +43,7 @@ class Transaction {
     base: Forest,
     private readonly allowed: Permission
   ) {
-    this.graph = full ? empty() : {rows: new Map(base.rows), roots: base.roots}
+    this.graph = full ? empty() : {rows: new Map(base.rows), roots: base.roots, bytes: base.bytes}
   }
   private get(id: number) {
     return this.graph.rows.get(id) ?? reject()
@@ -83,7 +84,9 @@ class Transaction {
     const pending = [id]
     while (pending.length) {
       const current = pending.pop()!
-      pending.push(...this.get(current).children)
+      const row = this.get(current)
+      pending.push(...row.children)
+      this.graph.bytes -= row.bytes
       this.graph.rows.delete(current)
       this.dirty.add(current)
     }
@@ -104,7 +107,9 @@ class Transaction {
     const {kind, node} = change
     if (kind === 'create') {
       if (!this.allowed(change.value) || this.graph.rows.size >= PROTOCOL_LIMITS.nodes || this.graph.rows.has(node)) reject()
-      this.graph.rows.set(node, {id: node, parent: -1, children: [], value: change.value, actions: {}})
+      const bytes = serializedMemoryBytes(change.value)
+      this.graph.rows.set(node, {id: node, parent: -1, children: [], value: change.value, actions: {}, bytes})
+      this.graph.bytes += bytes
       this.dirty.add(node)
       return
     }
@@ -133,7 +138,10 @@ class Transaction {
         const value = textUpdate(row.value, change)
 
         if (value.component !== row.value.component || !this.allowed(value)) reject()
+        const bytes = serializedMemoryBytes(value)
+        this.graph.bytes += bytes - row.bytes
         row.value = value
+        row.bytes = bytes
         this.changes.push([update, key(node), 'model', value])
         break
       }
@@ -171,6 +179,8 @@ export class StandardTree {
   private recovery = false
   private generation = 0
   private rejection?: PluginError
+  private bytes = 0
+  private memory?: MemoryLease
   constructor(
     readonly page: string,
     private readonly allowed: Permission
@@ -180,6 +190,18 @@ export class StandardTree {
   }
   get size() {
     return this.graph.rows.size
+  }
+  get memoryBytes() {
+    return this.bytes
+  }
+  private accountMemory() {
+    if (!this.bytes) {
+      this.memory?.release()
+      this.memory = undefined
+      return
+    }
+    if (this.memory) this.memory.set(this.bytes)
+    else this.memory = reserveMemory('page', this.bytes)
   }
   get listeners() {
     return this.subscriptions.size
@@ -214,9 +236,14 @@ export class StandardTree {
   }
   private commit(transaction: Transaction) {
     transaction.check()
+    const nextBytes = transaction.graph.bytes
+    const delta = nextBytes - this.bytes
+    if (delta > 0 && memoryAvailable('page') < delta) throw new PluginError('limit_exceeded', '页面内存超出预算')
     const next = transaction.full ? new RemoteReceiver() : this.receiver
     next.connection.mutate(transaction.changes)
     this.graph = transaction.graph
+    this.bytes = nextBytes
+    this.accountMemory()
     this.receiver = next
     this.pending = undefined
     this.failures = 0
@@ -274,5 +301,8 @@ export class StandardTree {
     this.subscriptions.clear()
     this.receiver = new RemoteReceiver()
     this.graph = empty()
+    this.bytes = 0
+    this.memory?.release()
+    this.memory = undefined
   }
 }

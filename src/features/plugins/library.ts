@@ -8,7 +8,7 @@ import {usePlayerStore} from '../player/playerStore'
 import {candidateLines} from '../../domain/lrc'
 import type {Track} from '../../domain/track'
 import type {LyricCandidate, LyricLine, Playlist} from '../../services/desktopApi'
-import {checkCall, confirm, failure, integer, list, page, record, requireAction, string, type Call, type Data, type PluginSession} from './context'
+import {checkCall, confirm, failure, integer, list, page, record, requireAction, string, whileWaitingForUser, type Call, type Data, type PluginSession} from './context'
 import {lyricLine, trackInfo, type Handler} from './music'
 import {issueTrackRevision, prepareEnrichment, readTrackRevision} from './externalEvidence'
 import {resolveSelection} from './selection'
@@ -497,7 +497,7 @@ export const libraryHandlers: Record<string, Handler> = {
     if (!target.tracks) failure('invalid_argument', '请先解析并选择视频分 P')
     const tracks = list(target.tracks, MUSIC_LIMITS.downloads).map(ref => session.read<Track>('track', ref))
     await confirm(session, call, `下载 ${tracks.length} 首歌曲`)
-    const directory = await open({directory: true, multiple: false, title: '选择下载目录'})
+    const directory = await whileWaitingForUser(call, () => open({directory: true, multiple: false, title: '选择下载目录'}))
     if (!directory) failure('user_cancelled', '已取消下载')
     checkCall(call)
     const items: string[] = []

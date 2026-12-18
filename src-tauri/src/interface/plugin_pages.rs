@@ -336,6 +336,7 @@ async fn notify_layout(
                 programmatic: false,
                 cancelled,
                 deadline: None,
+                budget: None,
             },
         )
         .await;
@@ -366,6 +367,7 @@ async fn page_artwork(
                     programmatic: false,
                     cancelled: scope.closed.subscribe(),
                     deadline: None,
+                    budget: None,
                 },
             )
             .await?;
@@ -558,7 +560,12 @@ async fn host_artwork(
         None
     };
     if let Ok(dir) = app.path().app_cache_dir() {
-        host.pages.artwork.configure(dir);
+        host.pages.artwork.configure(
+            dir,
+            app.state::<crate::infrastructure::storage_governance::StorageState>()
+                .inner()
+                .clone(),
+        );
     }
     let page = PageArtwork::new(
         host.pages.artwork.clone(),
@@ -823,7 +830,12 @@ pub async fn extension_open_view(
         *guard = None;
     }
     if let Ok(dir) = app.path().app_cache_dir() {
-        host.pages.artwork.configure(dir);
+        host.pages.artwork.configure(
+            dir,
+            app.state::<crate::infrastructure::storage_governance::StorageState>()
+                .inner()
+                .clone(),
+        );
     }
     let scope = Arc::new(PageScope {
         id,

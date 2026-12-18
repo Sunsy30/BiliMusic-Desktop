@@ -210,6 +210,7 @@ export const commands = {
 	extensionDispatch: (pluginId: string, kind: string, payload: Value, expectedInstance: string | null, callerRequest: string | null, callContext: DispatchCallContext_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_dispatch", { pluginId, kind, payload, expectedInstance, callerRequest, callContext }, options),
 	extensionCancel: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_cancel", { requestId }, options),
 	extensionFocusMain: (request: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_focus_main", { request }, options),
+	extensionUserWait: (request: string, waiting: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_user_wait", { request, waiting }, options),
 	extensionIconTheme: (pluginId: string, version: string, themeId: string, preview: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_icon_theme", { pluginId, version, themeId, preview }, options),
 	extensionRetryRuntime: (pluginId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_retry_runtime", { pluginId }, options),
 	extensionRuntimeStatus: (pluginId: string, options?: InvokeOptions) => __TAURI_INVOKE<RuntimeStatus>("extension_runtime_status", { pluginId }, options),

@@ -166,8 +166,12 @@ impl Default for ArtworkBroker {
 }
 
 impl ArtworkBroker {
-    pub(super) fn configure(&self, dir: std::path::PathBuf) {
-        self.disk.configure(dir);
+    pub(super) fn configure(
+        &self,
+        dir: std::path::PathBuf,
+        governance: crate::infrastructure::storage_governance::StorageState,
+    ) {
+        self.disk.configure(dir, governance);
     }
     pub(super) fn retire(&self, instance: &str) {
         if let Ok(mut usage) = self.usage.lock()

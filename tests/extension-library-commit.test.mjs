@@ -74,7 +74,7 @@ function fixture(grants, native) {
     },
     invoke(name, args) {
       requests.push({name, args})
-      if (name === 'extension_focus_main') return
+      if (name === 'extension_focus_main' || name === 'extension_user_wait') return
       if (name === 'extension_library_commit') return native(args)
       assert.fail(`Unexpected native call: ${name}`)
     }
@@ -119,7 +119,7 @@ test('a library batch confirms the actual targets and uses one native transactio
   assert.match(env.prompts[0], /Source song、Evening/)
   assert.deepEqual(
     env.requests.map(item => item.name),
-    ['extension_focus_main', 'extension_library_commit']
+    ['extension_focus_main', 'extension_user_wait', 'extension_user_wait', 'extension_library_commit']
   )
   assert.deepEqual(
     result.applied.map(item => item.index),

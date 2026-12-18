@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["all"],
+  "summary": "标准页输入组件改为受控值与输入法保护，支持清空按钮、长度限制和更完整的表单辅助功能。",
+  "detail": "新增 standard-ui.input 能力标识及 Input 的 draftOwner、resetKey、maxLength、clearable、leadingIcon、autofocus、description、invalid、inputMode、enterKeyHint、autoComplete 属性和 clear 事件；输入法组合期间不误派发 input 或 submit，清空依次派发 input('') 与 clear，maxLength 与 4096 上限由 SDK 和宿主共享校验。Input 采用受控值语义；draftOwner 缺省为 host，兼容旧版只处理 submit 的插件并在页面路由往返中恢复草稿；明确接管输入状态的插件设置 draftOwner 为 plugin，宿主不再保存或恢复跨页面草稿，由插件通过 value/resetKey 维护。"
+}
