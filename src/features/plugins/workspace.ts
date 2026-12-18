@@ -82,22 +82,25 @@ async function prompt(session: PluginSession, call: Call, data: Data) {
   checkCall(call)
   if (useExtensionTools.getState().prompt) failure('conflict', '请先结束当前插件对话框')
   const token = requireRandomUuid()
-  return whileWaitingForUser(
-    call,
-    () =>
-      new Promise<unknown>(resolve => {
-        const cancel = () => finish(null)
-        const unsubscribe = session.onStop(cancel)
-        call.signal.addEventListener('abort', cancel, {once: true})
-        function finish(value: unknown) {
-          unsubscribe()
-          call.signal.removeEventListener('abort', cancel)
-          if (useExtensionTools.getState().prompt?.token === token) useExtensionTools.setState({prompt: undefined})
-          resolve(value)
-        }
-        useExtensionTools.setState({prompt: {token, plugin: session.manifest.id, kind: string(data.kind), title: string(data.title), detail: typeof data.detail === 'string' ? data.detail : '', options: data.options ? record(data.options) : undefined, finish}})
-      })
-  )
+  let settle: (value: unknown) => void = () => {}
+  const pending = new Promise<unknown>(resolve => {
+    settle = resolve
+  })
+  const before = () => {
+    let unsubscribe = () => {}
+    const cancel = () => finish(null)
+    function finish(value: unknown) {
+      unsubscribe()
+      call.signal.removeEventListener('abort', cancel)
+      if (useExtensionTools.getState().prompt?.token === token) useExtensionTools.setState({prompt: undefined})
+      settle(value)
+    }
+    unsubscribe = session.onStop(cancel)
+    call.signal.addEventListener('abort', cancel, {once: true})
+    useExtensionTools.setState({prompt: {token, plugin: session.manifest.id, kind: string(data.kind), title: string(data.title), detail: typeof data.detail === 'string' ? data.detail : '', options: data.options ? record(data.options) : undefined, finish}})
+    return () => finish(null)
+  }
+  return whileWaitingForUser(call, () => pending, before)
 }
 
 export const requestServiceSecret = (session: PluginSession, call: Call, title: string, detail: string) => prompt(session, call, {kind: 'secret', title, detail})

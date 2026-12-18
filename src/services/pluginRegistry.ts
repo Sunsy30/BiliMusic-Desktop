@@ -278,7 +278,7 @@ export function markPluginUpdatesSeen(displayed: PluginUpdates, pluginId?: strin
   }
 }
 
-type PermissionConsentWait = <T>(action: () => Promise<T>) => Promise<T>
+type PermissionConsentWait = {open: () => Promise<void>; close: () => Promise<void>}
 
 type PluginState = {
   updates: PluginUpdates
@@ -328,7 +328,7 @@ export function pluginPermissionLabel(permission: PluginPermission | PluginPermi
   return permissionLabels[name] ?? name
 }
 
-function requestPermissionConsent(request: Omit<PluginPermissionConsent, 'finish'>, signal?: AbortSignal) {
+function requestPermissionConsent(request: Omit<PluginPermissionConsent, 'finish'>, signal?: AbortSignal, wait?: PermissionConsentWait) {
   const state = usePluginStore.getState()
   if (state.busy || state.permissionConsent || signal?.aborted) return Promise.resolve(undefined)
 
@@ -339,10 +339,13 @@ function requestPermissionConsent(request: Omit<PluginPermissionConsent, 'finish
       if (usePluginStore.getState().permissionConsent !== pending) return
       signal?.removeEventListener('abort', cancel)
       usePluginStore.setState({permissionConsent: undefined})
-      resolve(accepted ? new Set(request.permissions.filter(permission => request.action === 'grant' || permission.required !== false || !omitted.includes(permission.name)).map(permission => permission.name)) : undefined)
+      const result = accepted ? new Set(request.permissions.filter(permission => request.action === 'grant' || permission.required !== false || !omitted.includes(permission.name)).map(permission => permission.name)) : undefined
+      if (wait) void wait.close().finally(() => resolve(result))
+      else resolve(result)
     }
     signal?.addEventListener('abort', cancel, {once: true})
     usePluginStore.setState({permissionConsent: pending})
+    if (wait) void wait.open().catch(() => finish(false))
   })
 }
 
@@ -596,8 +599,7 @@ export const usePluginStore = create<PluginState>(() => ({
     const release = installed?.entry.releases.find(item => item.version === installed.package.version)
     const name = installed?.entry.name ?? id
     if (!native || !supportsPluginPermission(snapshot, permission.name, release)) return false
-    const consent = () => requestPermissionConsent({name, action: 'grant', permissions: [permission]}, signal)
-    if (!(wait ? await wait(consent) : await consent()) || signal?.aborted) return false
+    if (!(await requestPermissionConsent({name, action: 'grant', permissions: [permission]}, signal, wait)) || signal?.aborted) return false
     return run('plugin_executable_grant', id, {id, grant: {name: permission.name, scope: permission.scope}})
   },
   revokePermission: (id, name) => run('plugin_executable_revoke', id, {id, name}),

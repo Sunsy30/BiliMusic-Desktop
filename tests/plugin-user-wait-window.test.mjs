@@ -6,6 +6,9 @@ import {build} from 'esbuild'
 const events = []
 let askResult = true
 let askGate
+let systemNotification = 'granted'
+let requestedNotification = 'granted'
+let notificationRequests = 0
 const invoke = async (command, args) => {
   events.push(command === 'extension_user_wait' ? `${command}:${args.waiting}` : command)
   return null
@@ -21,14 +24,12 @@ const store = {
   snapshot: {platform: 'macos'},
   grantPermission: async (_id, _permission, _signal, wait) => {
     events.push('grant:start')
-    const consent = async () => {
-      events.push('consent:open')
-      events.push('consent:close')
-      return true
-    }
-    const granted = wait ? await wait(consent) : await consent()
+    if (wait) await wait.open()
+    events.push('consent:open')
+    events.push('consent:close')
+    if (wait) await wait.close()
     events.push('grant:native')
-    return granted
+    return true
   }
 }
 const stubs = {
@@ -43,7 +44,7 @@ const stubs = {
   '../../services/pluginRegistry': 'export const usePluginStore = globalThis.userWaitTest.store; export const isPluginActive = () => true; export const pluginCapability = () => ({available: true}); export const readPluginSnapshot = () => ({installed: []}); export const supportsPluginPermission = () => true',
   '../../services/extensionIconTheme': 'export const createExtensionIconTheme = () => ({refresh() {}}); export const ICON_THEME_CHANGED = "icon-theme"; export const useExtensionIconTheme = {getState: () => ({}), subscribe: () => () => {}}',
   '../../services/accountScope': 'export const accountEpoch = () => 0',
-  '../../services/systemNotifications': 'export const requestSystemNotificationPermission = async () => "granted"; export const systemNotificationPermission = async () => "granted"',
+  '../../services/systemNotifications': 'export const requestSystemNotificationPermission = (...args) => globalThis.userWaitTest.requestSystemNotificationPermission(...args); export const systemNotificationPermission = (...args) => globalThis.userWaitTest.systemNotificationPermission(...args)',
   '../../services/pluginPrivateStorage': 'export const legacyPluginStorage = () => undefined',
   '../../services/recommendations': 'export const listRecommendationSources = async () => []',
   '../../shared/artworkThumbnail': 'export const artworkThumbnail = () => null',
@@ -84,13 +85,22 @@ const bundle = await build({
     }
   ]
 })
-globalThis.userWaitTest = {invoke, ask, store}
+globalThis.userWaitTest = {
+  invoke,
+  ask,
+  store,
+  systemNotificationPermission: async () => systemNotification,
+  requestSystemNotificationPermission: async () => {
+    notificationRequests += 1
+    return requestedNotification
+  }
+}
 const module = {exports: {}}
 new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(createRequire(import.meta.url), module, module.exports)
 const {platformHandlers, confirm, whileWaitingForUser} = module.exports
 
-function permissionSession(grants = []) {
-  const permission = {name: 'http.request'}
+function permissionSession(grants = [], name = 'http.request') {
+  const permission = {name}
   return {
     grants,
     manifest: {id: 'author.wait', permissions: [permission]},
@@ -98,14 +108,17 @@ function permissionSession(grants = []) {
   }
 }
 
-function permissionCall(userInitiated = true) {
-  return {request: 'request-1', args: ['http.request'], context: {userInitiated}, signal: new AbortController().signal}
+function permissionCall(userInitiated = true, name = 'http.request') {
+  return {request: 'request-1', args: [name], context: {userInitiated}, signal: new AbortController().signal}
 }
 
 test.beforeEach(() => {
   events.length = 0
   askResult = true
   askGate = undefined
+  systemNotification = 'granted'
+  requestedNotification = 'granted'
+  notificationRequests = 0
 })
 
 test('confirm reports the dialog window only while the native confirmation is visible', async () => {
@@ -140,4 +153,21 @@ test('an already granted permission shows no dialog and starts no wait window', 
   const result = await platformHandlers['host.requestPermission'](permissionSession([{name: 'http.request'}]), permissionCall())
   assert.equal(result, 'granted')
   assert.deepEqual(events, [])
+})
+
+test('an unsupported notification permission shows no prompt and reports no wait window', async () => {
+  systemNotification = 'unsupported'
+  const result = await platformHandlers['host.requestPermission'](permissionSession([{name: 'notifications.send'}], 'notifications.send'), permissionCall(true, 'notifications.send'))
+  assert.equal(result, 'denied')
+  assert.equal(notificationRequests, 0)
+  assert.deepEqual(events, [])
+})
+
+test('a system notification permission prompt reports only the OS dialog window', async () => {
+  systemNotification = 'prompt'
+  requestedNotification = 'granted'
+  const result = await platformHandlers['host.requestPermission'](permissionSession([{name: 'notifications.send'}], 'notifications.send'), permissionCall(true, 'notifications.send'))
+  assert.equal(result, 'granted')
+  assert.equal(notificationRequests, 1)
+  assert.deepEqual(events, ['extension_user_wait:true', 'extension_user_wait:false'])
 })
