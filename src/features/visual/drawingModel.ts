@@ -1,6 +1,7 @@
 import type {CompiledDrawing, CompiledDrawingLayer, CompiledPath, VisualDrawingBackend} from './compiler'
 import {timeAudioFeatures, type AudioFeatureSnapshot} from './audio'
 import {tryParseVisualColor, type VisualRgba, type VisualSchedulerScope, type VisualTargetAdapter} from './motion'
+import {createDrawingBudgetHostTransport, createDrawingBudgetSessionId, type DrawingBudgetHostReply, type DrawingBudgetHostTransport} from './drawingBudgetHost'
 import {MEMORY_LIMITS, memoryAvailable, reserveMemory, type MemoryLease} from '../../shared/memoryBudget'
 
 export type DrawingBackendName = Exclude<VisualDrawingBackend, 'auto'>
@@ -287,17 +288,48 @@ function bytesOf(value: number): number {
 }
 
 function effectiveBudget(budgetBytes: number): number {
-  const requested = Math.max(0, Math.floor(Number.isFinite(budgetBytes) ? budgetBytes : 0))
-  return Math.min(requested, MEMORY_LIMITS.draw)
+  return Math.max(0, Math.floor(Number.isFinite(budgetBytes) ? budgetBytes : 0))
+}
+
+export type DrawingBudgetLedgerHostStats = {
+  readonly limit: number
+  readonly total: number
+  readonly peak: number
+  readonly granted: number
+}
+
+export type DrawingBudgetLedgerOptions = {
+  readonly host?: DrawingBudgetHostTransport
 }
 
 export class DrawingBudgetLedger {
-  readonly budgetBytes: number
+  private readonly requestedBudget: number
+  private readonly host: DrawingBudgetHostTransport | undefined
+  private readonly hostSession = createDrawingBudgetSessionId()
+  private readonly ownerVersions = new Map<string, number>()
   private readonly leases = new Map<string, MemoryLease>()
   private totalBytes = 0
+  private hostLimit: number | undefined
+  private hostSequence = 0
+  private hostObservedSequence = 0
+  private hostTotal = 0
+  private hostPeak = 0
+  private hostGranted = 0
+  private hostPending = 0
+  private hostReconcileQueued = false
+  private hostQueue: Promise<void> = Promise.resolve()
 
-  constructor(budgetBytes: number) {
-    this.budgetBytes = effectiveBudget(budgetBytes)
+  constructor(budgetBytes: number, options: DrawingBudgetLedgerOptions = {}) {
+    this.requestedBudget = effectiveBudget(budgetBytes)
+    this.host = options.host
+  }
+
+  get budgetBytes(): number {
+    return this.hostLimit === undefined ? this.requestedBudget : Math.min(this.requestedBudget, this.hostLimit)
+  }
+
+  get hosted(): boolean {
+    return this.host !== undefined
   }
 
   total(): number {
@@ -317,7 +349,7 @@ export class DrawingBudgetLedger {
     if (lease) previous = lease.bytes
     if (this.totalBytes - previous + next > this.budgetBytes) return false
     const delta = next - previous
-    if (delta > 0 && memoryAvailable('draw') < delta) return false
+    if (delta > 0 && memoryAvailable('draw', this.budgetBytes) < delta) return false
     if (next === 0) {
       this.dropLease(owner, lease, previous)
       return true
@@ -332,6 +364,91 @@ export class DrawingBudgetLedger {
     return this.reserve(owner, bytes)
   }
 
+  async reserveHosted(owner: string, bytes: number): Promise<boolean> {
+    const host = this.host
+    if (!host) return this.reserve(owner, bytes)
+    const next = bytesOf(bytes)
+    if (next === 0) {
+      this.release(owner)
+      return true
+    }
+    const capturedVersion = this.ownerVersions.get(owner) ?? 0
+    this.hostPending++
+    const task = this.hostQueue.then(async () => {
+      const lease = this.leases.get(owner)
+      const previous = lease ? lease.bytes : 0
+      const desired = this.totalBytes - previous + next
+      if (desired > this.budgetBytes) return false
+      if ((this.ownerVersions.get(owner) ?? 0) !== capturedVersion) return false
+      if (next > previous && memoryAvailable('draw', this.budgetBytes) < next - previous) return false
+      const sequence = ++this.hostSequence
+      let reply: DrawingBudgetHostReply
+      try {
+        reply = await host({session: this.hostSession, sequence, bytes: desired})
+      } catch {
+        return false
+      }
+      this.observeHostReply(reply)
+      if (reply.revoked || reply.stale || reply.sequence !== sequence || !reply.applied || reply.grantedBytes < desired) return false
+      if ((this.ownerVersions.get(owner) ?? 0) !== capturedVersion) return false
+      const current = this.leases.get(owner)
+      const currentPrevious = current ? current.bytes : 0
+      if (current) current.set(next)
+      else this.leases.set(owner, reserveMemory('draw', next))
+      this.totalBytes = this.totalBytes - currentPrevious + next
+      return true
+    })
+    const settled = task.catch(() => false)
+    this.hostQueue = settled
+      .then(
+        () => undefined,
+        () => undefined
+      )
+      .finally(() => {
+        this.hostPending = Math.max(0, this.hostPending - 1)
+      })
+    return settled
+  }
+
+  async updateHosted(owner: string, bytes: number): Promise<boolean> {
+    return this.reserveHosted(owner, bytes)
+  }
+
+  private observeHostReply(reply: DrawingBudgetHostReply): void {
+    if (reply.revoked) this.hostGranted = 0
+    if (!Number.isFinite(reply.sequence) || reply.sequence < this.hostObservedSequence) return
+    if (!Number.isFinite(reply.limitBytes) || reply.limitBytes < 0) return
+    this.hostObservedSequence = Math.floor(reply.sequence)
+    this.hostLimit = Math.floor(reply.limitBytes)
+    this.hostTotal = Math.max(0, Math.floor(Number.isFinite(reply.totalBytes) ? reply.totalBytes : 0))
+    this.hostPeak = Math.max(0, Math.floor(Number.isFinite(reply.peakBytes) ? reply.peakBytes : 0))
+    if (!reply.revoked) {
+      this.hostGranted = Math.max(0, Math.floor(Number.isFinite(reply.grantedBytes) ? reply.grantedBytes : 0))
+    }
+  }
+
+  private scheduleHostReconcile(): void {
+    const host = this.host
+    if (!host || this.hostReconcileQueued) return
+    this.hostReconcileQueued = true
+    const task = this.hostQueue.then(() => this.reconcileHost(host))
+    this.hostQueue = task.then(
+      () => undefined,
+      () => undefined
+    )
+  }
+
+  private async reconcileHost(host: DrawingBudgetHostTransport): Promise<void> {
+    this.hostReconcileQueued = false
+    const sequence = ++this.hostSequence
+    try {
+      const reply = await host({session: this.hostSession, sequence, bytes: this.totalBytes})
+      this.observeHostReply(reply)
+    } catch {
+      // The host Destroyed/Exit cleanup still releases the window lease.
+    }
+  }
+
   private dropLease(owner: string, lease: MemoryLease | undefined, previous: number): void {
     if (!lease) return
     lease.release()
@@ -340,26 +457,46 @@ export class DrawingBudgetLedger {
   }
 
   release(owner: string): void {
+    if (this.host) this.ownerVersions.set(owner, (this.ownerVersions.get(owner) ?? 0) + 1)
     const lease = this.leases.get(owner)
-    if (!lease) return
-    const previous = lease.bytes
-    this.dropLease(owner, lease, previous)
+    if (lease) {
+      const previous = lease.bytes
+      this.dropLease(owner, lease, previous)
+    }
+    if (this.host && (lease !== undefined || this.hostPending > 0)) this.scheduleHostReconcile()
   }
 
-  stats(): {readonly total: number; readonly budget: number; readonly owners: number; readonly entries: readonly (readonly [string, number])[]} {
+  stats(): {
+    readonly total: number
+    readonly budget: number
+    readonly owners: number
+    readonly entries: readonly (readonly [string, number])[]
+    readonly host?: DrawingBudgetLedgerHostStats
+  } {
     const entries: (readonly [string, number])[] = []
     for (const [owner, lease] of this.leases) entries.push([owner, lease.bytes])
-    return Object.freeze({total: this.totalBytes, budget: this.budgetBytes, owners: this.leases.size, entries: Object.freeze(entries)})
+    const base = {total: this.totalBytes, budget: this.budgetBytes, owners: this.leases.size, entries: Object.freeze(entries)}
+    if (!this.host) return Object.freeze(base)
+    return Object.freeze({
+      ...base,
+      host: Object.freeze({
+        limit: this.hostLimit ?? this.requestedBudget,
+        total: this.hostTotal,
+        peak: this.hostPeak,
+        granted: this.hostGranted
+      })
+    })
   }
 }
 
 const sharedLedgers = new Map<number, DrawingBudgetLedger>()
 
-export function getSharedDrawingBudgetLedger(budgetBytes: number): DrawingBudgetLedger {
+export function getSharedDrawingBudgetLedger(budgetBytes: number, options: DrawingBudgetLedgerOptions = {}): DrawingBudgetLedger {
   const key = effectiveBudget(budgetBytes)
   let ledger = sharedLedgers.get(key)
   if (!ledger) {
-    ledger = new DrawingBudgetLedger(key)
+    const host = options.host ?? createDrawingBudgetHostTransport()
+    ledger = new DrawingBudgetLedger(key, host ? {host} : undefined)
     sharedLedgers.set(key, ledger)
   }
   return ledger

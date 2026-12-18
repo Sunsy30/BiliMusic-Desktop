@@ -354,6 +354,7 @@ pub fn run() {
             interface::diagnostics::operation_timeline_snapshot,
             interface::diagnostics::operation_timeline_clear,
             interface::diagnostics::diagnostics_ready,
+            interface::drawing_budget::drawing_budget_lease,
             #[cfg(desktop)]
             interface::diagnostics::diagnostics_save_report,
             interface::commands::app_check_update,
@@ -623,6 +624,9 @@ pub fn run() {
             interface::downloads::download_track,
         ])
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                interface::drawing_budget::release_window(window.label());
+            }
             #[cfg(desktop)]
             if window.label() == "main"
                 && matches!(event, tauri::WindowEvent::Focused(true))
@@ -655,11 +659,13 @@ pub fn run() {
             {
                 registry.recheck_desktop_authority();
             }
-            if matches!(event, tauri::RunEvent::Exit)
-                && let Some(diagnostics) =
+            if matches!(event, tauri::RunEvent::Exit) {
+                interface::drawing_budget::release_all_windows();
+                if let Some(diagnostics) =
                     app.try_state::<infrastructure::diagnostics::Diagnostics>()
-            {
-                diagnostics.flush_on_exit();
+                {
+                    diagnostics.flush_on_exit();
+                }
             }
             #[cfg(desktop)]
             if let tauri::RunEvent::ExitRequested { code, ref api, .. } = event {

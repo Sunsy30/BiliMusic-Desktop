@@ -845,8 +845,9 @@ test('audio hub invalidates on track switch, closes when hidden and never sample
 test('drawing stage uses the shared draw memory lease and releases it on failure, suspension and late async init', async () => {
   const compiled = api.compileVisualEffect(waveDocument, {manifest: waveManifest})
   const baseline = api.memorySnapshot().draw
-  assert.equal(api.getSharedDrawingBudgetLedger(api.MEMORY_LIMITS.draw * 2), api.getSharedDrawingBudgetLedger(api.MEMORY_LIMITS.draw))
-  assert.ok(api.getSharedDrawingBudgetLedger(api.DRAWING_MEMORY_BUDGET.desktop).budgetBytes <= api.MEMORY_LIMITS.draw)
+  assert.notEqual(api.getSharedDrawingBudgetLedger(api.DRAWING_MEMORY_BUDGET.desktop), api.getSharedDrawingBudgetLedger(api.MEMORY_LIMITS.draw))
+  assert.equal(api.getSharedDrawingBudgetLedger(api.DRAWING_MEMORY_BUDGET.desktop).budgetBytes, api.DRAWING_MEMORY_BUDGET.desktop)
+  assert.equal(api.getSharedDrawingBudgetLedger(api.MEMORY_LIMITS.draw).budgetBytes, api.MEMORY_LIMITS.draw)
 
   const {decoration} = setupDom()
   const fake = fakeRendererFactory()
@@ -948,6 +949,7 @@ test('drawing stage uses the shared draw memory lease and releases it on failure
       root: decoration,
       drawing: compiled.drawing,
       paths: compiled.paths,
+      ledger: new api.DrawingBudgetLedger(api.MEMORY_LIMITS.draw),
       width: 640,
       height: 360,
       dpr: 1,

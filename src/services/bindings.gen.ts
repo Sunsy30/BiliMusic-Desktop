@@ -100,6 +100,7 @@ export const commands = {
 	downloadRemoveMany: (downloadIds: string[], expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<DownloadRemovalResult>("download_remove_many", { downloadIds, expectedAccountSession }, options),
 	downloadTrackV2: (request: DownloadTrackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("download_track_v2", { request }, options),
 	downloadsList: (options?: InvokeOptions) => __TAURI_INVOKE<DownloadRecord_Serialize[]>("downloads_list", undefined, options),
+	drawingBudgetLease: (session: string, sequence: number, bytes: number, options?: InvokeOptions) => __TAURI_INVOKE<DrawingBudgetReply>("drawing_budget_lease", { session, sequence, bytes }, options),
 	mobileDownloadDirectory: (options?: InvokeOptions) => __TAURI_INVOKE<string>("mobile_download_directory", undefined, options),
 	/**
 	 *  Deprecated flat-argument form of [`bili_creator_catalog_v2`], kept for
@@ -1317,6 +1318,17 @@ export type DownloadTrackRequest_Serialize = {
 	skipExisting: boolean | null,
 	audioId: number | null,
 	exportFormat: string | null,
+};
+
+export type DrawingBudgetReply = {
+	sequence: number,
+	grantedBytes: number,
+	limitBytes: number,
+	totalBytes: number,
+	peakBytes: number,
+	applied: boolean,
+	stale: boolean,
+	revoked: boolean,
 };
 
 export type Engine = "web-audio" | "web-video" | "android-media-player" | "android-exoplayer" | "av-player" | "ohos-avplayer" | "webview2" | "wk-webview";
