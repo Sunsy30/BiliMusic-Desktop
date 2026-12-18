@@ -42,7 +42,7 @@
     "preact": "11.3.0"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node ../../scripts/tasks/tsgo.mjs -p tsconfig.json",
     "prepack": "pnpm run build"
   }
 }

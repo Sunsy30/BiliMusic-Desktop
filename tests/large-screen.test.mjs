@@ -500,7 +500,7 @@ test('the isolated car build carries and builds the same plugin packages as the 
   const {commands} = await import('../scripts/tasks/frontend.mjs')
   const buildSteps = command => command.split(' && ').filter(step => step.startsWith('pnpm run build:plugin-'))
   const required = buildSteps(commands.build.join(' && '))
-  assert.deepEqual(buildSteps(commands['build-large-screen'].join(' && ').split('tsc --noEmit')[0]), required)
+  assert.deepEqual(buildSteps(commands['build-large-screen'].join(' && ')), required)
   assert.ok(snapshot.includes("'packages'"), 'copy the workspace, including Rust-only plugin dependencies')
   assert.ok(required.includes('pnpm run build:plugin-sdk'))
   assert.ok(required.includes('pnpm run build:plugin-ui'))
