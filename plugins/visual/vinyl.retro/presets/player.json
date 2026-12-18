@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "layout": "vinyl.retro/layouts/player",
+  "bindings": {
+    "player.primary": "host/controls/playPause",
+    "player.accessory": "vinyl.retro/widgets/turntable"
+  },
+  "params": {
+    "accent": "#e0b36a",
+    "accent_alt": "#b9824e",
+    "face": "#17120f",
+    "face_alt": "#4b3527",
+    "rim": "#8a6244",
+    "ink": "#f4e6d4",
+    "glow": 0.1,
+    "rim_width": 4,
+    "ticks": 12,
+    "grooves": 1,
+    "sparkle": 0,
+    "show_cover": true,
+    "caption": "SIDE A",
+    "blur": 0,
+    "surface_alpha": 0.8
+  },
+  "capabilities": [
+    "visual.presets"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ]
+}

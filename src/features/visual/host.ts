@@ -13,6 +13,7 @@ import {
   resolveVisualSelection,
   visualIntentPluginReferences,
   withVisualPreference,
+  type VisualCatalog,
   type VisualCategory,
   type VisualChoice,
   type VisualContributionRecord,
@@ -798,6 +799,142 @@ export async function resetVisualPreferences(): Promise<VisualSelectionSnapshot>
   persistIntents()
   state.generation += 1
   return schedulePrepare('preference')
+}
+
+export type VisualUnavailableContribution = {
+  readonly reference: string
+  readonly plugin: string
+  readonly category: VisualCategory
+  readonly id: string
+  readonly title: string
+  readonly reason: VisualUnavailableReason
+}
+
+export type VisualCatalogListing = {
+  readonly available: readonly VisualContributionRecord[]
+  readonly unavailable: readonly VisualUnavailableContribution[]
+}
+
+type DeclaredCatalogItem = {
+  readonly reference: string
+  readonly plugin: string
+  readonly category: VisualCategory
+  readonly id: string
+  readonly title: string
+  readonly extension: VisualExtension
+  readonly parsed: Extract<ReturnType<typeof parseVisualReference>, {readonly kind: 'plugin'}>
+  reason?: VisualUnavailableReason
+}
+
+const CATALOG_CATEGORIES: readonly VisualCategory[] = ['layouts', 'widgets', 'effects', 'presets']
+const CATALOG_CATEGORY_RANK: Record<VisualCategory, number> = {layouts: 0, widgets: 1, effects: 2, presets: 3}
+
+function declaredCatalogItem(extension: VisualExtension, category: VisualCategory, rawItem: unknown, platform: string): DeclaredCatalogItem | undefined {
+  const item = rawItem && typeof rawItem === 'object' && !Array.isArray(rawItem) ? (rawItem as Readonly<Record<string, unknown>>) : undefined
+  if (!item || typeof item.id !== 'string') return undefined
+  const id = item.id
+  const reference = `${extension.manifest.id}/${category}/${id}`
+  const parsed = parseVisualReference(reference)
+  if (!parsed || parsed.kind !== 'plugin') return undefined
+  const title = typeof item.title === 'string' ? item.title : id
+  const platforms = extension.manifest.platforms
+  const excluded = Array.isArray(platforms) && !platforms.includes(platform)
+  return {
+    reference,
+    plugin: extension.manifest.id,
+    category,
+    id,
+    title,
+    extension,
+    parsed,
+    ...(excluded ? {reason: 'platform_excluded' as const} : {})
+  }
+}
+
+function declaredCatalogItems(extensions: readonly VisualExtension[], platform: string): DeclaredCatalogItem[] {
+  const result: DeclaredCatalogItem[] = []
+  for (const extension of extensions) {
+    for (const category of CATALOG_CATEGORIES) {
+      const rawItems: readonly unknown[] = Array.isArray(extension.manifest.contributes?.[category]) ? (extension.manifest.contributes?.[category] as readonly unknown[]) : []
+      for (const rawItem of rawItems) {
+        const declared = declaredCatalogItem(extension, category, rawItem, platform)
+        if (declared) result.push(declared)
+      }
+    }
+  }
+  return result
+}
+
+function catalogLoadReason(error: unknown): VisualUnavailableReason {
+  const code = errorCode(error)
+  if (code === 'stale_context') return 'load_failed'
+  return (code as VisualUnavailableReason) || 'load_failed'
+}
+
+async function loadDeclaredDocuments(items: readonly DeclaredCatalogItem[], generation: number, session: number, epoch: number, documents: Map<string, VisualDocumentInput>) {
+  for (const item of items) {
+    if (item.reason) continue
+    try {
+      const loaded = await loadSelectionDocument(item.extension, item.parsed, generation, session, epoch)
+      if (loaded) documents.set(item.reference, loaded)
+      else item.reason = 'not_found'
+    } catch (error) {
+      if (!stillCurrent(generation, session, epoch)) throw error
+      item.reason = catalogLoadReason(error)
+    }
+  }
+}
+
+function catalogResult(item: DeclaredCatalogItem, catalog: VisualCatalog, documents: Map<string, VisualDocumentInput>): {readonly record?: VisualContributionRecord; readonly unavailable?: VisualUnavailableContribution} {
+  if (!documents.has(item.reference)) {
+    return {unavailable: {reference: item.reference, plugin: item.plugin, category: item.category, id: item.id, title: item.title, reason: item.reason ?? 'not_found'}}
+  }
+  const assessment = catalog.assess(item.reference)
+  if (assessment.ok) return {record: assessment.record}
+  return {unavailable: {reference: item.reference, plugin: item.plugin, category: item.category, id: item.id, title: item.title, reason: assessment.reason}}
+}
+
+function sortCatalogItems<T extends {readonly category: VisualCategory; readonly title: string; readonly reference: string}>(items: T[]): T[] {
+  return items.sort((left, right) => {
+    const rank = CATALOG_CATEGORY_RANK[left.category] - CATALOG_CATEGORY_RANK[right.category]
+    if (rank) return rank
+    const title = compareText(left.title, right.title)
+    return title || compareText(left.reference, right.reference)
+  })
+}
+
+/** Read-only catalog for the composition editor. Documents are still fetched through
+ * the same digest/account-session loader as selection; this never changes intents,
+ * grants or the current selection snapshot. */
+export async function listVisualContributions(contextInput: VisualHostContextInput = {}): Promise<VisualCatalogListing> {
+  ensureInitialized()
+  syncSessionEpoch()
+  const platform = typeof contextInput.platform === 'string' && contextInput.platform ? contextInput.platform : state.platform
+  const device = requestedDevice(contextInput, platform)
+  const reducedMotion = typeof contextInput.reducedMotion === 'boolean' ? contextInput.reducedMotion : (state.reducedMotionOverride ?? state.reducedMotionMedia)
+  const protectedTargets = contextInput.protectedTargets !== undefined ? normalizeProtectedTargets(contextInput.protectedTargets) : state.protectedTargets
+  const generation = state.generation
+  const session = state.session
+  const epoch = accountEpoch()
+  const extensions = state.extensions
+  const items = declaredCatalogItems(extensions, platform)
+  const documents = new Map<string, VisualDocumentInput>()
+  await loadDeclaredDocuments(items, generation, session, epoch, documents)
+  if (!stillCurrent(generation, session, epoch)) throw Object.assign(new Error('Visual catalog context changed'), {code: 'stale_context'})
+  const catalog = buildVisualCatalog({extensions, documents, context: {platform, device, reducedMotion, protectedTargets}})
+  const available: VisualContributionRecord[] = []
+  const unavailable: VisualUnavailableContribution[] = []
+  for (const item of items) {
+    const result = catalogResult(item, catalog, documents)
+    if (result.record) available.push(result.record)
+    else if (result.unavailable) unavailable.push(result.unavailable)
+  }
+  return {available: sortCatalogItems(available), unavailable: sortCatalogItems(unavailable)}
+}
+
+export function getVisualExtensions(): readonly VisualExtension[] {
+  ensureInitialized()
+  return state.extensions
 }
 
 export type {VisualChoice, VisualEffectiveEntry, VisualSelectionSnapshot, VisualSource, VisualUnavailableReason}

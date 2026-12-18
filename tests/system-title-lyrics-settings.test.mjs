@@ -24,7 +24,8 @@ const stubComponents = [
   'PluginBlobSettings',
   'PluginThemeSetting',
   'LocalDataSettings',
-  'AutoMatchLinkedSetting'
+  'AutoMatchLinkedSetting',
+  'PlayerCompositionSettings'
 ]
 const mocks = {
   platform: `export const isIOS=globalThis.titleLyricsTestPlatform==='ios';export const isAndroid=globalThis.titleLyricsTestPlatform==='android';export const isOHOS=globalThis.titleLyricsTestPlatform==='ohos';export const isMobile=isIOS||isAndroid||isOHOS;export const isLargeScreen=false;export const supportsSafeAreaTweak=isAndroid||isOHOS;`,

@@ -164,5 +164,6 @@ import './styles/desktop-titlebar.css'
 import './styles/extension-theme.css'
 import './styles/theme-material.css'
 import './styles/material-roles.css'
+import './styles/visual-composition.css'
 
 import './shared/viewport.css'

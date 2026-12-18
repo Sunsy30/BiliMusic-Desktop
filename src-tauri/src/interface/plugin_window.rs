@@ -36,6 +36,10 @@ const MIN_UPDATE_INTERVAL_MS: u64 = 200;
 const MAX_STAGE_BYTES: usize = 512 * 1024;
 const MAX_STAGE_ENTRIES: usize = 16;
 const MAX_STAGE_EXTENSIONS: usize = 16;
+const MAX_LAYOUT_WIDGETS: usize = 8;
+const MAX_LAYOUT_NODES: usize = 256;
+const MAX_LAYOUT_DEPTH: usize = 12;
+const MAX_LAYOUT_BREAKPOINTS: usize = 6;
 const MAX_CLOCK_TEXT: usize = 256;
 const FRAME_EVENT: &str = "plugin-window-frame";
 const STAGE_EVENT: &str = "plugin-window-stage";
@@ -850,6 +854,7 @@ struct StageRequestInput {
     reduced_motion: bool,
     entries: Vec<StageEntryInput>,
     params: Option<Map<String, Value>>,
+    layout: Option<StageLayoutInput>,
 }
 
 #[derive(Deserialize)]
@@ -863,6 +868,40 @@ struct StageEntryInput {
     id: String,
     digest: String,
     title: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StageLayoutInput {
+    target: String,
+    source: String,
+    reference: String,
+    plugin: String,
+    id: String,
+    digest: String,
+    title: Option<String>,
+    #[serde(rename = "override")]
+    override_root: Option<Value>,
+    #[serde(default)]
+    widgets: Vec<StageWidgetInput>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StageWidgetInput {
+    target: String,
+    source: String,
+    reference: String,
+    plugin: String,
+    id: String,
+    digest: String,
+    title: Option<String>,
+}
+
+#[derive(Default)]
+struct LayoutSanitizeState {
+    count: usize,
+    ids: HashSet<String>,
 }
 
 #[derive(Deserialize)]
@@ -963,6 +1002,449 @@ fn valid_params(params: &Map<String, Value>) -> bool {
         })
 }
 
+fn valid_region_id(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value.split('.').count() <= 3
+        && value.split('.').all(local_id)
+}
+
+fn stage_widget_target(value: &str) -> bool {
+    value.strip_prefix("region:").is_some_and(valid_region_id)
+}
+
+fn layout_region_role(accept: &Value) -> Option<&'static str> {
+    let roles: Vec<&str> = match accept {
+        Value::String(role) => vec![role.as_str()],
+        Value::Array(list) if (1..=8).contains(&list.len()) => {
+            let mut roles = Vec::with_capacity(list.len());
+            let mut seen = HashSet::new();
+            for entry in list {
+                let role = entry.as_str()?;
+                if !seen.insert(role) {
+                    return None;
+                }
+                roles.push(role);
+            }
+            roles
+        }
+        _ => return None,
+    };
+    let mut category: Option<&'static str> = None;
+    for role in roles {
+        let next = match role {
+            "title" => "title",
+            "text.line" | "text.word" => "lyrics",
+            "text.translation" => "translation",
+            "background" | "scene" | "visualizer" => "decoration",
+            "widget" => "widget",
+            _ => return None,
+        };
+        if category.is_some_and(|existing| existing != next) {
+            return None;
+        }
+        category = Some(next);
+    }
+    category
+}
+
+fn normalize_layout_accept(accept: &Value) -> Option<Value> {
+    layout_region_role(accept)?;
+    match accept {
+        Value::String(role) => Some(Value::String(role.clone())),
+        Value::Array(list) => {
+            let roles = list
+                .iter()
+                .map(|entry| entry.as_str().map(str::to_owned))
+                .collect::<Option<Vec<_>>>()?;
+            Some(Value::Array(roles.into_iter().map(Value::String).collect()))
+        }
+        _ => None,
+    }
+}
+
+fn layout_allowed_key(node_type: &str, key: &str) -> bool {
+    if matches!(
+        key,
+        "type"
+            | "id"
+            | "grow"
+            | "width"
+            | "height"
+            | "minWidth"
+            | "maxWidth"
+            | "minHeight"
+            | "maxHeight"
+            | "safeArea"
+            | "clip"
+    ) {
+        return true;
+    }
+    match node_type {
+        "row" | "column" | "stack" | "grid" => matches!(
+            key,
+            "gap"
+                | "padding"
+                | "align"
+                | "justify"
+                | "wrap"
+                | "columns"
+                | "minColumnWidth"
+                | "children"
+        ),
+        "absolute" => matches!(key, "anchor" | "children"),
+        "canvas" => key == "children",
+        "region" => matches!(key, "accept" | "optional"),
+        _ => false,
+    }
+}
+
+fn layout_integer(value: &Value, min: i64, max: i64) -> Option<i64> {
+    let number = value.as_f64()?;
+    if !number.is_finite() || number.fract() != 0.0 || number < min as f64 || number > max as f64 {
+        return None;
+    }
+    Some(number as i64)
+}
+
+fn layout_spacing(value: &Value) -> bool {
+    match value {
+        Value::String(name) => matches!(name.as_str(), "none" | "small" | "medium" | "large"),
+        Value::Number(number) => number
+            .as_f64()
+            .is_some_and(|value| value.is_finite() && (0.0..=256.0).contains(&value)),
+        _ => false,
+    }
+}
+
+fn sanitize_layout_node(
+    value: &Value,
+    allow_widget_region: bool,
+    state: &mut LayoutSanitizeState,
+    depth: usize,
+) -> Option<Value> {
+    if depth > MAX_LAYOUT_DEPTH {
+        return None;
+    }
+    let raw = value.as_object()?;
+    state.count += 1;
+    if state.count > MAX_LAYOUT_NODES {
+        return None;
+    }
+    if raw
+        .keys()
+        .any(|key| matches!(key.as_str(), "__proto__" | "constructor" | "prototype"))
+    {
+        return None;
+    }
+    let node_type = raw.get("type")?.as_str()?;
+    if !matches!(
+        node_type,
+        "row" | "column" | "stack" | "grid" | "absolute" | "canvas" | "space" | "region"
+    ) {
+        return None;
+    }
+    if raw
+        .keys()
+        .any(|key| !layout_allowed_key(node_type, key.as_str()))
+    {
+        return None;
+    }
+    let mut output = Map::new();
+    output.insert("type".into(), Value::String(node_type.to_owned()));
+    if let Some(id) = raw.get("id") {
+        let id = id.as_str()?;
+        if !valid_region_id(id) || !state.ids.insert(id.to_owned()) {
+            return None;
+        }
+        output.insert("id".into(), Value::String(id.to_owned()));
+    }
+    if let Some(grow) = raw.get("grow") {
+        let value = grow.as_f64()?;
+        if !value.is_finite() || !(0.0..=12.0).contains(&value) {
+            return None;
+        }
+        output.insert("grow".into(), grow.clone());
+    }
+    for key in [
+        "width",
+        "height",
+        "minWidth",
+        "maxWidth",
+        "minHeight",
+        "maxHeight",
+    ] {
+        if let Some(value) = raw.get(key) {
+            layout_integer(value, 0, 10_000)?;
+            output.insert(key.into(), value.clone());
+        }
+    }
+    let min_width = output.get("minWidth").and_then(Value::as_f64);
+    let max_width = output.get("maxWidth").and_then(Value::as_f64);
+    if min_width.zip(max_width).is_some_and(|(min, max)| min > max) {
+        return None;
+    }
+    let min_height = output.get("minHeight").and_then(Value::as_f64);
+    let max_height = output.get("maxHeight").and_then(Value::as_f64);
+    if min_height
+        .zip(max_height)
+        .is_some_and(|(min, max)| min > max)
+    {
+        return None;
+    }
+    for key in ["safeArea", "clip"] {
+        if let Some(value) = raw.get(key) {
+            if !value.is_boolean() {
+                return None;
+            }
+            output.insert(key.into(), value.clone());
+        }
+    }
+    if node_type == "region" {
+        let role = layout_region_role(raw.get("accept")?)?;
+        if role == "widget" && !allow_widget_region {
+            return None;
+        }
+        raw.get("id").and_then(Value::as_str)?;
+        output.insert(
+            "accept".into(),
+            normalize_layout_accept(raw.get("accept")?)?,
+        );
+        if let Some(optional) = raw.get("optional") {
+            if !optional.is_boolean() {
+                return None;
+            }
+            output.insert("optional".into(), optional.clone());
+        }
+        return Some(Value::Object(output));
+    }
+    if node_type == "space" {
+        return Some(Value::Object(output));
+    }
+    if node_type == "absolute" {
+        if let Some(anchor) = raw.get("anchor") {
+            let anchor = anchor.as_str()?;
+            if !matches!(
+                anchor,
+                "top-left"
+                    | "top"
+                    | "top-right"
+                    | "left"
+                    | "center"
+                    | "right"
+                    | "bottom-left"
+                    | "bottom"
+                    | "bottom-right"
+            ) {
+                return None;
+            }
+            output.insert("anchor".into(), Value::String(anchor.to_owned()));
+        }
+    } else if node_type != "canvas" {
+        for key in ["gap", "padding"] {
+            if let Some(value) = raw.get(key) {
+                if !layout_spacing(value) {
+                    return None;
+                }
+                output.insert(key.into(), value.clone());
+            }
+        }
+        if let Some(align) = raw.get("align") {
+            let align = align.as_str()?;
+            if !matches!(align, "start" | "center" | "end" | "stretch") {
+                return None;
+            }
+            output.insert("align".into(), Value::String(align.to_owned()));
+        }
+        if let Some(justify) = raw.get("justify") {
+            let justify = justify.as_str()?;
+            if !matches!(justify, "start" | "center" | "end" | "between") {
+                return None;
+            }
+            output.insert("justify".into(), Value::String(justify.to_owned()));
+        }
+        if let Some(wrap) = raw.get("wrap") {
+            if !wrap.is_boolean() {
+                return None;
+            }
+            output.insert("wrap".into(), wrap.clone());
+        }
+        if let Some(columns) = raw.get("columns") {
+            layout_integer(columns, 1, 12)?;
+            output.insert("columns".into(), columns.clone());
+        }
+        if let Some(width) = raw.get("minColumnWidth") {
+            layout_integer(width, 80, 600)?;
+            output.insert("minColumnWidth".into(), width.clone());
+        }
+    }
+    let mut children = Vec::new();
+    if let Some(raw_children) = raw.get("children") {
+        let list = raw_children.as_array()?;
+        if list.len() > MAX_LAYOUT_NODES {
+            return None;
+        }
+        for child in list {
+            children.push(sanitize_layout_node(
+                child,
+                allow_widget_region,
+                state,
+                depth + 1,
+            )?);
+        }
+    }
+    output.insert("children".into(), Value::Array(children));
+    Some(Value::Object(output))
+}
+
+fn sanitize_layout_breakpoints(
+    value: Option<&Value>,
+    allow_widget_region: bool,
+    state: &mut LayoutSanitizeState,
+) -> Result<Option<Value>, crate::plugin_runtime::PluginFailure> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    let list = value
+        .as_array()
+        .ok_or_else(|| invalid("窗口布局断点无效"))?;
+    if list.is_empty() || list.len() > MAX_LAYOUT_BREAKPOINTS {
+        return Err(invalid("窗口布局断点无效"));
+    }
+    let mut widths = HashSet::new();
+    let mut output = Vec::with_capacity(list.len());
+    for entry in list {
+        let raw = entry
+            .as_object()
+            .ok_or_else(|| invalid("窗口布局断点无效"))?;
+        if raw
+            .keys()
+            .any(|key| !matches!(key.as_str(), "minWidth" | "maxWidth" | "root"))
+        {
+            return Err(invalid("窗口布局断点无效"));
+        }
+        let min_width = raw
+            .get("minWidth")
+            .and_then(|value| layout_integer(value, 0, 10_000))
+            .ok_or_else(|| invalid("窗口布局断点无效"))?;
+        if !widths.insert(min_width) {
+            return Err(invalid("窗口布局断点无效"));
+        }
+        let mut point = Map::new();
+        point.insert("minWidth".into(), json!(min_width));
+        if let Some(max_width) = raw.get("maxWidth") {
+            let max_width = layout_integer(max_width, min_width, 10_000)
+                .ok_or_else(|| invalid("窗口布局断点无效"))?;
+            point.insert("maxWidth".into(), json!(max_width));
+        }
+        let root = raw
+            .get("root")
+            .and_then(|root| sanitize_layout_node(root, allow_widget_region, state, 1))
+            .ok_or_else(|| invalid("窗口布局断点无效"))?;
+        point.insert("root".into(), root);
+        output.push(Value::Object(point));
+    }
+    Ok(Some(Value::Array(output)))
+}
+
+fn collect_layout_regions(
+    value: &Value,
+    regions: &mut HashMap<String, &'static str>,
+) -> Result<(), crate::plugin_runtime::PluginFailure> {
+    let raw = value.as_object().ok_or_else(|| invalid("窗口布局无效"))?;
+    if raw.get("type").and_then(Value::as_str) == Some("region") {
+        let id = raw
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("窗口布局区域无效"))?;
+        let role = raw
+            .get("accept")
+            .and_then(layout_region_role)
+            .ok_or_else(|| invalid("窗口布局区域无效"))?;
+        if regions.insert(id.to_owned(), role).is_some() {
+            return Err(invalid("窗口布局区域重复"));
+        }
+    }
+    if let Some(children) = raw.get("children").and_then(Value::as_array) {
+        for child in children {
+            collect_layout_regions(child, regions)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_stage_layout_input(
+    layout: &StageLayoutInput,
+) -> Result<(), crate::plugin_runtime::PluginFailure> {
+    if layout.target != "layout:floating-lyrics"
+        || !valid_stage_source(&layout.source)
+        || !plugin_id(&layout.plugin)
+        || !local_id(&layout.id)
+        || !(1..=128).contains(&layout.digest.len())
+        || layout.digest.contains('\0')
+        || layout.reference != format!("{}/layouts/{}", layout.plugin, layout.id)
+        || layout
+            .title
+            .as_deref()
+            .is_some_and(|title| title.contains('\0') || utf16_len(title) > 200)
+        || layout.widgets.len() > MAX_LAYOUT_WIDGETS
+    {
+        return Err(invalid("窗口布局无效"));
+    }
+    let mut targets = HashSet::new();
+    for widget in &layout.widgets {
+        if !stage_widget_target(&widget.target)
+            || !valid_stage_source(&widget.source)
+            || !plugin_id(&widget.plugin)
+            || !local_id(&widget.id)
+            || !(1..=128).contains(&widget.digest.len())
+            || widget.digest.contains('\0')
+            || widget.reference != format!("{}/widgets/{}", widget.plugin, widget.id)
+            || widget
+                .title
+                .as_deref()
+                .is_some_and(|title| title.contains('\0') || utf16_len(title) > 200)
+            || !targets.insert(widget.target.as_str())
+        {
+            return Err(invalid("窗口小组件无效"));
+        }
+    }
+    if let Some(root) = &layout.override_root {
+        let mut state = LayoutSanitizeState::default();
+        sanitize_layout_node(root, true, &mut state, 1).ok_or_else(|| invalid("窗口布局无效"))?;
+    }
+    Ok(())
+}
+
+fn document_surface_allows(document: &Value, surface: &str) -> bool {
+    document
+        .get("surface")
+        .and_then(Value::as_str)
+        .is_some_and(|value| value == surface)
+        || document
+            .get("surfaces")
+            .and_then(Value::as_array)
+            .is_some_and(|list| list.iter().any(|value| value.as_str() == Some(surface)))
+}
+
+fn add_stage_plugin(
+    plugins: &mut Vec<(String, String, Vec<Grant>)>,
+    id: &str,
+    digest: &str,
+    grants: &[Grant],
+) -> Result<(), crate::plugin_runtime::PluginFailure> {
+    if let Some((_, existing_digest, existing_grants)) =
+        plugins.iter().find(|(plugin_id, _, _)| plugin_id == id)
+    {
+        if existing_digest != digest || existing_grants.as_slice() != grants {
+            return Err(stale_window());
+        }
+        return Ok(());
+    }
+    plugins.push((id.to_owned(), digest.to_owned(), grants.to_vec()));
+    Ok(())
+}
+
 fn parse_stage_request(
     value: &Value,
 ) -> Result<StageRequestInput, crate::plugin_runtime::PluginFailure> {
@@ -1010,6 +1492,9 @@ fn parse_stage_request(
             return Err(invalid("窗口舞台效果无效"));
         }
     }
+    if let Some(layout) = &input.layout {
+        validate_stage_layout_input(layout)?;
+    }
     Ok(input)
 }
 
@@ -1051,6 +1536,132 @@ fn document_platform_allows(document: &Value, platform: &str) -> bool {
             .any(|value| value.as_str() == Some(platform)),
         Some(_) => false,
     }
+}
+
+async fn resolve_layout_request(
+    registry: &PluginRegistry,
+    input: &StageLayoutInput,
+    platform: Platform,
+    platform_name: &str,
+    plugins: &mut Vec<(String, String, Vec<Grant>)>,
+) -> Result<Value, crate::plugin_runtime::PluginFailure> {
+    let plugin = registry
+        .active_executable(&input.plugin)
+        .await
+        .ok_or_else(stale_window)?;
+    if plugin.digest != input.digest || !plugin.manifest.platforms.contains(&platform) {
+        return Err(stale_window());
+    }
+    let document = plugin
+        .visual_document("layouts", &input.id)
+        .ok_or_else(stale_window)?;
+    if document.get("schema").and_then(Value::as_u64) != Some(1)
+        || document.get("surface").and_then(Value::as_str) != Some("floating-lyrics")
+        || !document_platform_allows(&document, platform_name)
+    {
+        return Err(stale_window());
+    }
+    add_stage_plugin(plugins, &plugin.manifest.id, &plugin.digest, &plugin.grants)?;
+    let mut state = LayoutSanitizeState::default();
+    let (root, breakpoints) = if let Some(override_root) = input.override_root.as_ref() {
+        let root = sanitize_layout_node(override_root, true, &mut state, 1)
+            .ok_or_else(|| invalid("窗口布局无效"))?;
+        (root, None)
+    } else {
+        let document_root = document
+            .get("root")
+            .ok_or_else(|| invalid("窗口布局无效"))?;
+        let root = sanitize_layout_node(document_root, true, &mut state, 1)
+            .ok_or_else(|| invalid("窗口布局无效"))?;
+        let breakpoints =
+            sanitize_layout_breakpoints(document.get("breakpoints"), true, &mut state)?;
+        (root, breakpoints)
+    };
+    let mut regions = HashMap::new();
+    collect_layout_regions(&root, &mut regions)?;
+    if let Some(list) = breakpoints.as_ref().and_then(Value::as_array) {
+        for point in list {
+            if let Some(point_root) = point.get("root") {
+                collect_layout_regions(point_root, &mut regions)?;
+            }
+        }
+    }
+    if regions.is_empty() {
+        return Err(invalid("窗口布局没有只读展示区域"));
+    }
+    let mut widgets = Vec::new();
+    for widget in &input.widgets {
+        let Some(region_id) = widget.target.strip_prefix("region:") else {
+            return Err(invalid("窗口小组件区域无效"));
+        };
+        if regions.get(region_id).copied() != Some("widget") {
+            return Err(invalid("窗口小组件区域无效"));
+        }
+        let Some(widget_plugin) = registry.active_executable(&widget.plugin).await else {
+            continue;
+        };
+        if widget_plugin.digest != widget.digest
+            || !widget_plugin.manifest.platforms.contains(&platform)
+        {
+            continue;
+        }
+        let Some(document) = widget_plugin.visual_document("widgets", &widget.id) else {
+            continue;
+        };
+        if document.get("schema").and_then(Value::as_u64) != Some(1)
+            || !document_surface_allows(&document, "floating-lyrics")
+            || !document_platform_allows(&document, platform_name)
+        {
+            continue;
+        }
+        let Some(accessible_name) = document.get("accessibleName").and_then(Value::as_str) else {
+            continue;
+        };
+        if accessible_name.is_empty()
+            || accessible_name.contains('\0')
+            || utf16_len(accessible_name) > 160
+        {
+            continue;
+        }
+        let Some(widget_root) = document.get("root") else {
+            continue;
+        };
+        let mut widget_state = LayoutSanitizeState::default();
+        let Some(widget_root) = sanitize_layout_node(widget_root, false, &mut widget_state, 1)
+        else {
+            continue;
+        };
+        add_stage_plugin(
+            plugins,
+            &widget_plugin.manifest.id,
+            &widget_plugin.digest,
+            &widget_plugin.grants,
+        )?;
+        widgets.push(json!({
+            "target": widget.target,
+            "source": widget.source,
+            "reference": widget.reference,
+            "plugin": widget_plugin.manifest.id,
+            "id": widget.id,
+            "digest": widget_plugin.digest,
+            "accessibleName": accessible_name,
+            "root": widget_root,
+        }));
+    }
+    let mut layout = json!({
+        "target": "layout:floating-lyrics",
+        "source": input.source,
+        "reference": input.reference,
+        "plugin": plugin.manifest.id,
+        "id": input.id,
+        "digest": plugin.digest,
+        "root": root,
+        "widgets": widgets,
+    });
+    if let Some(breakpoints) = breakpoints {
+        layout["breakpoints"] = breakpoints;
+    }
+    Ok(layout)
 }
 
 async fn resolve_stage_request(
@@ -1127,6 +1738,11 @@ async fn resolve_stage_request(
             entries.push(value);
         }
     }
+    let layout_payload = if let Some(layout) = input.layout.as_ref() {
+        Some(resolve_layout_request(registry, layout, platform, platform_name, &mut plugins).await?)
+    } else {
+        None
+    };
     if extensions.len() > MAX_STAGE_EXTENSIONS {
         return Err(crate::plugin_runtime::PluginFailure::new(
             "limit_exceeded",
@@ -1141,6 +1757,9 @@ async fn resolve_stage_request(
         "entries": entries,
         "extensions": extensions,
     });
+    if let Some(layout) = layout_payload {
+        payload["layout"] = layout;
+    }
     if let Some(params) = input.params
         && !params.is_empty()
     {
@@ -2037,6 +2656,121 @@ mod tests {
         ] {
             assert!(parse_stage_request(&invalid).is_err());
         }
+    }
+
+    #[test]
+    fn stage_request_accepts_only_readonly_floating_layouts() {
+        let platform = platform_label(platform()).to_owned();
+        let layout_root = json!({
+            "type": "column",
+            "gap": "small",
+            "children": [
+                {"type": "region", "id": "lyrics.title", "accept": "title"},
+                {"type": "region", "id": "lyrics.content", "accept": ["text.line", "text.word"]},
+                {"type": "region", "id": "lyrics.translation", "accept": "text.translation", "optional": true},
+                {"type": "region", "id": "lyrics.background", "accept": ["background", "scene", "visualizer"], "optional": true},
+                {"type": "region", "id": "lyrics.accessory", "accept": "widget", "optional": true}
+            ]
+        });
+        let valid = json!({
+            "revision": 3,
+            "platform": platform,
+            "device": "desktop",
+            "reducedMotion": false,
+            "entries": [],
+            "layout": {
+                "target": "layout:floating-lyrics",
+                "source": "global",
+                "reference": "test.layout/layouts/floating",
+                "plugin": "test.layout",
+                "id": "floating",
+                "digest": "digest-a",
+                "widgets": [{
+                    "target": "region:lyrics.accessory",
+                    "source": "preset",
+                    "reference": "test.layout/widgets/lyrics-badge",
+                    "plugin": "test.layout",
+                    "id": "lyrics-badge",
+                    "digest": "digest-a"
+                }],
+                "override": layout_root
+            }
+        });
+        let parsed = parse_stage_request(&valid).unwrap();
+        assert_eq!(parsed.layout.unwrap().widgets.len(), 1);
+        let mut state = LayoutSanitizeState::default();
+        let sanitized = sanitize_layout_node(&layout_root, true, &mut state, 1).unwrap();
+        assert_eq!(sanitized["children"][4]["accept"], json!("widget"));
+        assert_eq!(
+            sanitized["children"][1]["accept"],
+            json!(["text.line", "text.word"])
+        );
+
+        let control_root = json!({"type": "column", "children": [{"type": "region", "id": "lyrics.control", "accept": "control"}]});
+        let required_root = json!({"type": "column", "children": [{"type": "region", "id": "lyrics.control", "accept": "title", "requiredAction": "playPause"}]});
+        let component_root = json!({"type": "column", "children": [{"type": "component", "ref": "host/controls/playPause"}]});
+        let dom_root = json!({"type": "column", "children": [{"type": "region", "id": "lyrics.title", "accept": "title", "html": "<div>unsafe</div>", "style": "position:fixed"}]});
+        let action_root = json!({"type": "column", "children": [{"type": "region", "id": "lyrics.title", "accept": "title", "action": "player.toggle"}]});
+        let widget_root = json!({"type": "column", "children": [{"type": "region", "id": "lyrics.accessory", "accept": "widget"}]});
+        for invalid_root in [
+            control_root,
+            required_root,
+            component_root,
+            dom_root,
+            action_root,
+        ] {
+            let invalid = json!({
+                "revision": 3,
+                "platform": platform,
+                "device": "desktop",
+                "reducedMotion": false,
+                "entries": [],
+                "layout": {
+                    "target": "layout:floating-lyrics",
+                    "source": "global",
+                    "reference": "test.layout/layouts/floating",
+                    "plugin": "test.layout",
+                    "id": "floating",
+                    "digest": "digest-a",
+                    "widgets": [],
+                    "override": invalid_root
+                }
+            });
+            assert!(parse_stage_request(&invalid).is_err());
+        }
+        for invalid in [
+            json!({"target": "layout:player", "source": "global", "reference": "test.layout/layouts/player", "plugin": "test.layout", "id": "player", "digest": "d", "widgets": []}),
+            json!({"target": "layout:floating-lyrics", "source": "global", "reference": "test.layout/layouts/floating", "plugin": "test.layout", "id": "floating", "digest": "d", "html": "<div>unsafe</div>", "widgets": []}),
+            json!({"target": "layout:floating-lyrics", "source": "global", "reference": "test.layout/layouts/floating", "plugin": "test.layout", "id": "floating", "digest": "d", "gestures": [{"action": "player.toggle"}], "widgets": []}),
+            json!({"target": "layout:floating-lyrics", "source": "global", "reference": "test.layout/layouts/floating", "plugin": "test.layout", "id": "floating", "digest": "d", "widgets": [{"target": "region:lyrics.accessory", "source": "preset", "reference": "test.layout/widgets/lyrics-badge", "plugin": "test.layout", "id": "lyrics-badge", "digest": "d", "script": "alert(1)"}]}),
+            json!({"target": "layout:floating-lyrics", "source": "global", "reference": "test.layout/layouts/floating", "plugin": "test.layout", "id": "floating", "digest": "d", "widgets": [{"target": "region:lyrics.accessory", "source": "preset", "reference": "test.layout/widgets/lyrics-badge", "plugin": "test.layout", "id": "lyrics-badge", "digest": "d"}, {"target": "region:lyrics.accessory", "source": "preset", "reference": "test.layout/widgets/lyrics-badge", "plugin": "test.layout", "id": "lyrics-badge", "digest": "d"}]}),
+        ] {
+            let invalid = json!({
+                "revision": 3,
+                "platform": platform,
+                "device": "desktop",
+                "reducedMotion": false,
+                "entries": [],
+                "layout": invalid
+            });
+            assert!(parse_stage_request(&invalid).is_err());
+        }
+        assert!(
+            sanitize_layout_node(&widget_root, false, &mut LayoutSanitizeState::default(), 1)
+                .is_none()
+        );
+        assert!(document_surface_allows(
+            &json!({"surface": "floating-lyrics"}),
+            "floating-lyrics"
+        ));
+        assert!(document_surface_allows(
+            &json!({"surfaces": ["floating-lyrics"]}),
+            "floating-lyrics"
+        ));
+        assert!(!document_surface_allows(
+            &json!({"surfaces": ["mini-player"]}),
+            "floating-lyrics"
+        ));
     }
 
     #[test]

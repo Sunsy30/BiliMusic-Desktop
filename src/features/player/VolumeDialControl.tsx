@@ -2,7 +2,9 @@
 import {useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent} from 'react'
 import type {CompiledWidget, VisualManifestLike} from '../visual/compiler'
 import {Volume2} from '../../shared/icons'
+import {Artwork} from '../../shared/Artwork'
 import {createVisualVolumeModel, findVolumeGestures, type VolumeGeometry, type VolumeGestureKind} from './visualVolumeModel'
+import {turntableAppearance, turntableSkinStyle, turntableSparkles} from './turntableAppearance'
 
 export type VolumeDialControlProps = {
   readonly widget: CompiledWidget
@@ -21,6 +23,8 @@ export type VolumeDialControlProps = {
   readonly dialLabel?: string
   readonly sliderLabel?: string
   readonly showSlider?: boolean
+  readonly paramOverrides?: Readonly<Record<string, unknown>>
+  readonly artwork?: string
 }
 
 function percentValue(volume: number, preview: number | undefined): number {
@@ -42,7 +46,7 @@ function supportsTouchActionNone(): boolean {
   }
 }
 
-export function VolumeDialControl({widget, manifest, platforms, volume, onVolume, onAction, onAvailable, trust, session, onRejected, surface, compact = false, disabled = false, dialLabel, sliderLabel, showSlider = true}: VolumeDialControlProps) {
+export function VolumeDialControl({widget, manifest, platforms, volume, onVolume, onAction, onAvailable, trust, session, onRejected, surface, compact = false, disabled = false, dialLabel, sliderLabel, showSlider = true, paramOverrides, artwork}: VolumeDialControlProps) {
   const dialElement = useRef<HTMLDivElement>(null)
   const sliderElement = useRef<HTMLDivElement>(null)
   const latest = useRef({volume, onVolume, onAction, trust, session, onRejected, disabled})
@@ -86,6 +90,9 @@ export function VolumeDialControl({widget, manifest, platforms, volume, onVolume
   }, [widget, manifest, platformList])
   const model = models?.model
   const gestures = useMemo(() => findVolumeGestures(widget), [widget])
+  const appearance = useMemo(() => turntableAppearance(widget, paramOverrides), [widget, paramOverrides])
+  const sparkles = useMemo(() => turntableSparkles(appearance.sparkle), [appearance.sparkle])
+  const ticks = useMemo(() => Array.from({length: appearance.ticks}, (_, index) => (360 / Math.max(1, appearance.ticks)) * index), [appearance.ticks])
   const hasDial = Boolean(gestures.dial && model)
   const hasBar = Boolean(gestures.bar && model)
   useEffect(
@@ -162,10 +169,10 @@ export function VolumeDialControl({widget, manifest, platforms, volume, onVolume
     event.stopPropagation()
     model.step(kind, direction, times)
   }
-  const progressStyle = {'--volume-progress': `${percent}%`} as CSSProperties
+  const progressStyle = {...turntableSkinStyle(appearance), '--volume-progress': `${percent}%`} as CSSProperties
   const touchActionStyle = supportsTouchActionNone() ? ({touchAction: 'none'} as CSSProperties) : undefined
   return (
-    <section className={`visual-volume-control${compact ? ' visual-volume-compact' : ''}`} data-visual-volume-widget="" data-surface={surface} aria-label={widget.accessibleName} style={progressStyle}>
+    <section className={`visual-volume-control visual-turntable${compact ? ' visual-volume-compact' : ''}`} data-visual-volume-widget="" data-turntable="" data-show-cover={appearance.showCover && artwork ? 'true' : undefined} data-surface={surface} aria-label={widget.accessibleName} style={progressStyle}>
       <header className="visual-volume-heading">
         <span>{widget.accessibleName || '音量'}</span>
         <small>{percent}%</small>
@@ -193,9 +200,29 @@ export function VolumeDialControl({widget, manifest, platforms, volume, onVolume
             onKeyDown={onKey('dial')}
           >
             <span className="visual-volume-dial-ring" aria-hidden="true" />
-            <span className="visual-volume-dial-center">
-              <Volume2 size={18} />
-              <strong>{percent}%</strong>
+            {appearance.rimWidth > 0 && <span className="visual-turntable-rim" aria-hidden="true" />}
+            {appearance.grooves > 0 && <span className="visual-turntable-grooves" aria-hidden="true" />}
+            {ticks.length > 0 && (
+              <span className="visual-turntable-ticks" aria-hidden="true">
+                {ticks.map((angle, index) => (
+                  <i key={index} style={{transform: `rotate(${angle}deg)`}} />
+                ))}
+              </span>
+            )}
+            {sparkles.length > 0 && (
+              <span className="visual-turntable-sparkles" aria-hidden="true">
+                {sparkles.map((sparkle, index) => (
+                  <i key={index} style={{left: `${sparkle.left}%`, top: `${sparkle.top}%`, width: `${sparkle.size}px`, height: `${sparkle.size}px`, opacity: sparkle.opacity, animationDelay: `${sparkle.delay}ms`}} />
+                ))}
+              </span>
+            )}
+            <span className="visual-volume-dial-center visual-turntable-center">
+              {appearance.showCover && artwork ? <Artwork src={artwork} className="visual-turntable-cover" /> : null}
+              <span className="visual-turntable-readout">
+                {!(appearance.showCover && artwork) && <Volume2 size={18} aria-hidden="true" />}
+                <strong>{percent}%</strong>
+              </span>
+              {appearance.caption && <small className="visual-turntable-caption">{appearance.caption}</small>}
             </span>
           </div>
         )}

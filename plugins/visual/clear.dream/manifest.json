@@ -1,0 +1,75 @@
+{
+  "format": "bmplugin/1",
+  "id": "clear.dream",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.0",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "entry": null,
+  "permissions": [
+    {
+      "name": "player.control"
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "luna.type",
+      "range": ">=1.0.0"
+    },
+    {
+      "id": "river.motion",
+      "range": ">=1.0.0"
+    }
+  ],
+  "contributes": {
+    "layouts": [
+      {
+        "id": "player",
+        "title": "清梦行舟",
+        "entry": "layouts/player.json"
+      },
+      {
+        "id": "lyrics",
+        "title": "清梦行舟 · 歌词页",
+        "entry": "layouts/lyrics.json"
+      },
+      {
+        "id": "mini-player",
+        "title": "清梦行舟 · 迷你展开",
+        "entry": "layouts/mini-player.json"
+      },
+      {
+        "id": "floating",
+        "title": "清梦行舟 · 独立歌词窗",
+        "entry": "layouts/floating.json"
+      }
+    ],
+    "widgets": [
+      {
+        "id": "turntable",
+        "title": "清梦转盘",
+        "entry": "widgets/turntable.json"
+      },
+      {
+        "id": "lyrics-badge",
+        "title": "歌词徽标",
+        "entry": "widgets/lyrics-badge.json"
+      }
+    ],
+    "presets": [
+      {
+        "id": "player",
+        "title": "满船清梦",
+        "entry": "presets/player.json"
+      }
+    ]
+  }
+}
