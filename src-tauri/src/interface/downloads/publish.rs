@@ -9,6 +9,7 @@
 use super::super::account::check_account_session;
 use super::super::error::CommandError;
 use super::{ActiveDownload, DownloadControl};
+use crate::infrastructure::file_identity::FileIdentity;
 use crate::infrastructure::repositories::downloads::DownloadRepository;
 use crate::infrastructure::storage_governance::StorageState;
 use std::io;
@@ -412,84 +413,6 @@ impl PreparedSource {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct FileIdentity {
-    len: u64,
-    modified: Option<std::time::SystemTime>,
-    #[cfg(unix)]
-    device: u64,
-    #[cfg(unix)]
-    inode: u64,
-    #[cfg(windows)]
-    volume_serial: Option<u32>,
-    #[cfg(windows)]
-    file_index: Option<u64>,
-}
-
-impl FileIdentity {
-    fn from_metadata(metadata: &std::fs::Metadata) -> Self {
-        #[cfg(unix)]
-        use std::os::unix::fs::MetadataExt;
-        Self {
-            len: metadata.len(),
-            modified: metadata.modified().ok(),
-            #[cfg(unix)]
-            device: metadata.dev(),
-            #[cfg(unix)]
-            inode: metadata.ino(),
-            #[cfg(windows)]
-            volume_serial: None,
-            #[cfg(windows)]
-            file_index: None,
-        }
-    }
-
-    fn from_handle(file: &std::fs::File) -> io::Result<Self> {
-        let metadata = file.metadata()?;
-        if !metadata.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "download staging path is not a regular file",
-            ));
-        }
-        let identity = Self::from_metadata(&metadata);
-        #[cfg(windows)]
-        let identity = {
-            let (volume_serial, file_index) =
-                crate::infrastructure::storage_governance::windows_file_identity(file)?;
-            Self {
-                volume_serial: Some(volume_serial),
-                file_index: Some(file_index),
-                ..identity
-            }
-        };
-        Ok(identity)
-    }
-
-    fn of_path(path: &Path) -> io::Result<Self> {
-        let metadata = std::fs::symlink_metadata(path)?;
-        if !metadata.is_file() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "download path is not a regular file",
-            ));
-        }
-        let identity = Self::from_metadata(&metadata);
-        #[cfg(windows)]
-        let identity = {
-            let file = std::fs::File::open(path)?;
-            let (volume_serial, file_index) =
-                crate::infrastructure::storage_governance::windows_file_identity(&file)?;
-            Self {
-                volume_serial: Some(volume_serial),
-                file_index: Some(file_index),
-                ..identity
-            }
-        };
-        Ok(identity)
-    }
-}
-
 pub(super) fn path_exists(path: &Path) -> io::Result<bool> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -546,7 +469,7 @@ pub(super) fn publish_completed_download<H: PublishHooks>(
             true,
         ));
     }
-    let received = i64::try_from(source.identity.len)
+    let received = i64::try_from(source.identity.len())
         .map_err(|_| CommandError::new("write_failed", "下载文件过大", false))?;
 
     let mut target = None;
@@ -584,11 +507,13 @@ pub(super) fn publish_completed_download<H: PublishHooks>(
 
         // Finish every SQL statement that can fail with DiskFull before the
         // atomic publish. The whole transaction still commits only afterwards.
+        let file_identity = source.identity.fingerprint();
         let written = DownloadRepository::write_completed_row(
             &tx,
             download_id,
             &candidate.to_string_lossy(),
             received,
+            &file_identity,
         )
         .map_err(|error| database_failure(governance, database_path, directory, error))?;
         if !written {
