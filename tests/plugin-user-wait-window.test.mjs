@@ -37,7 +37,7 @@ const stubs = {
   '@tauri-apps/plugin-dialog': 'export const ask = (...args) => globalThis.userWaitTest.ask(...args)',
   'zustand': 'export const create = init => { let state = init(); return {getState: () => state, setState: patch => { state = {...state, ...patch} }} }',
   '../../../packages/plugin-sdk/contract.mjs':
-    'export const EVENTS = {}; export const FILE_CHUNK_BYTES = 65536; export const HOST_API_VERSION = 2; export const HOST_CONTRACTS = {}; export const PROTOCOL_VERSIONS = {}; export const permissionsForCall = () => []; export const validateRequest = () => true; export const STANDARD_COMPONENTS = {}; export const STANDARD_UI_FEATURES = []',
+    'export const EVENTS = {}; export const FILE_CHUNK_BYTES = 65536; export const HOST_API_VERSION = 2; export const HOST_CONTRACTS = {}; export const PROTOCOL_VERSIONS = {}; export const permissionsForCall = () => []; export const validateRequest = () => true; export const STANDARD_COMPONENTS = {}; export const STANDARD_UI_FEATURES = []; export const VISUAL = {schema: 1, limits: {depth: 12}, surfaces: [], hostControls: [], unsupportedCapabilities: [], capabilities: {}, inputs: [], actions: {}}; export const validateVisualDocument = () => undefined',
   '../../services/desktopApi': 'export const inDesktopShell = false',
   '../../services/hostCapabilities': 'export const networkServeCapability = undefined',
   '../../services/platform': 'export const isAndroid = false; export const isIOS = false; export const isMobile = false; export const isOHOS = false',

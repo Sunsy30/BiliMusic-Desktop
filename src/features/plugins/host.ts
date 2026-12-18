@@ -29,6 +29,7 @@ import {holdSelection, type ExtensionSelection} from './selection'
 import {installDownloadEvents} from './downloadEvents'
 import {dismissEmbeddedView, forgetEmbeddedView} from './embeddedView'
 import {beginOperationTimeline, clearOperationTimelines, operationTimelineForContext, operationTimelineHasView, timelineNow, type TimelineHandle, type TimelineOutcome, type TimelineSubject} from '../../services/operationTimeline'
+import {installVisualHost, invalidateVisualSession, refreshVisualExtensions} from '../visual/host'
 
 export type SlotAction = {command: string; args?: unknown}
 export type SlotModel = {
@@ -481,6 +482,7 @@ export function pluginEvent(name: string, value: (session: PluginSession) => unk
 export function installExtensionHost() {
   if (!hasExtensionHost) return () => undefined
   const physical = ++epoch
+  const stopVisualHost = installVisualHost()
   const downloadEvents = installDownloadEvents(
     () => [...subscriptions.values()].some(events => events.has('downloads.changed')),
     (row, removed) => pluginEvent('downloads.changed', session => downloadInfo(session, row, removed))
@@ -539,6 +541,7 @@ export function installExtensionHost() {
         appearanceReady = true
         themes.refresh()
         if (!accountChanging) reconcileScheduledTasks(extensions, taskPorts)
+        void refreshVisualExtensions(extensions, {platform: usePluginStore.getState().snapshot?.platform ?? pluginSnapshot?.platform})
         for (const extension of extensions) {
           const {id, permissions} = extension.manifest
           if (!permissionListeners.has(id)) continue
@@ -649,6 +652,7 @@ export function installExtensionHost() {
     for (const id of sessions.keys()) stopInstance(id)
     invalidateProviderScope(providerScope(ports))
     cancelled.clear()
+    if (reason === 'accountChanged') invalidateVisualSession('account_changed')
     void invoke('extension_stop_all', {reason}).catch(() => undefined)
   }
   const account = () => {
@@ -682,6 +686,7 @@ export function installExtensionHost() {
   const refreshSafeMode = () => {
     contentProviders.clear()
     invalidateProviderScope(providerScope(ports))
+    invalidateVisualSession('safe_mode')
     icons.refresh()
     refresh()
   }
@@ -695,6 +700,7 @@ export function installExtensionHost() {
     epoch++
     window.removeEventListener('bilimusic-plugin-safe-mode-changed', refreshSafeMode)
     closeSessions('shutdown')
+    stopVisualHost()
     void listeners.then(items => items.forEach(unlisten => unlisten()))
     unsubscribe()
     disposePlayer()
