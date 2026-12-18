@@ -1034,7 +1034,7 @@ mod benchmark {
                 "S": "BlobStorage service only (no JSON/base64/authorization wrapper)",
             },
             "process_peak_rss_bytes": r23_peak_rss_bytes(),
-            "note": "Measures the production Rust shared Blob authorization case over real temporary BlobStorage (1 MiB chunk read/write). Service arm calls BlobStorage directly; legacy arm converts deserialized BlobOperation and base64 to the shared case; direct arm parses the production direct $bytes args and runs the same shared case. Excludes Tauri IPC, WebView host.ts/io.ts forwarding, frontend base64 decode/re-encode, subprocess/embedded worker JSON frames and SDK encode/decode, and real UI rendering; the separate plugin_worker integration test covers the real worker protocol chain.",
+            "note": "Measures the production Rust shared Blob authorization case over real temporary BlobStorage (1 MiB chunk read/write). Service arm calls BlobStorage directly; legacy arm converts deserialized BlobOperation and base64 to the shared case; direct arm parses the production direct $bytes args and runs the same shared case. Excludes Tauri IPC, frontend host.ts/io.ts forwarding, frontend base64 decode/re-encode, subprocess/embedded worker JSON frames and SDK encode/decode, and real UI rendering; the separate plugin_worker integration test covers the real worker protocol chain.",
         });
         let report = json!({
             "benchmark": "r23-blob-direct",
