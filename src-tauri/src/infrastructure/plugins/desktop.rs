@@ -32,6 +32,23 @@ struct VerifiedEntry {
 }
 
 impl PluginRegistry {
+    #[cfg(test)]
+    pub(crate) fn test_set_desktop_catalog(&self, plugin: &ExecutablePlugin, expires_at: u64) {
+        *self.desktop_test_catalog.lock().expect("test catalog lock") =
+            Some(DesktopCatalog::test_fixture(plugin, expires_at));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_clear_desktop_catalog(&self) {
+        *self.desktop_test_catalog.lock().expect("test catalog lock") = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_bump_authority_epoch(&self) {
+        self.desktop_epoch_changes
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    }
+
     pub(crate) fn clear_verified_packages(&self) {
         if let Ok(mut cache) = self.verified_packages.lock() {
             cache.entries.clear();

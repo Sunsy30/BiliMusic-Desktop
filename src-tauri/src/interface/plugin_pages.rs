@@ -1162,4 +1162,88 @@ mod tests {
         assert_eq!(timing.mark(PageStage::Created), Some(created));
         assert!(timing.mark(PageStage::Loaded).unwrap() >= created);
     }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn page_position_resume_follows_acceleration_and_purges_on_low_memory() {
+        let registry_path =
+            std::env::temp_dir().join(format!("bilimusic-r22-pages-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&registry_path).unwrap();
+        let registry = PluginRegistry::new(
+            registry_path.clone(),
+            semver::Version::new(0, 6, 2),
+            "app.resonance",
+        );
+        let owner = Arc::new(crate::interface::plugin_platform::Owner::test_fixture(
+            "demo.r22",
+            "1.0.0",
+            &"a".repeat(64),
+            "current",
+            Vec::new(),
+            0,
+            u64::MAX,
+        ));
+        let runtime = crate::plugin_runtime::start_embedded_for_test(
+            "export function activate() {}".to_owned(),
+            json!({"reason": "test"}),
+            Arc::new(|_| Box::pin(async { Ok(Value::Null) })),
+        )
+        .await
+        .unwrap();
+        let instance = Arc::new(Instance {
+            owner: owner.clone(),
+            runtime,
+            opened_pages: Mutex::default(),
+        });
+        let pages = PluginPages::default();
+        let make_scope = |handle: &str, position: Value| {
+            Arc::new(PageScope {
+                id: "browse".into(),
+                handle: handle.into(),
+                artwork: PageArtwork::new(pages.artwork.clone(), &owner.instance, handle),
+                instance: instance.clone(),
+                account: "current".into(),
+                context: Mutex::new(json!({"initialState": {"query": "x"}, "position": position})),
+                page: Mutex::new(None),
+                closed: watch::channel(false).0,
+                timing: PageTiming::new(Instant::now()),
+            })
+        };
+        let scope = make_scope("view-1", json!({"scrollTop": 420}));
+        pages.insert(scope.clone()).unwrap();
+        pages.remember(&scope, &registry);
+        {
+            let resume = pages.resume.lock().unwrap();
+            let saved = resume
+                .as_ref()
+                .expect("resume saved when acceleration is enabled");
+            assert!(saved.matches(&owner.instance, "browse", &json!({"query": "x"})));
+            assert_eq!(saved.state, json!({"scrollTop": 420}));
+        }
+        pages.purge_positions();
+        assert!(pages.resume.lock().unwrap().is_none());
+        let context = scope.context.lock().unwrap().clone();
+        assert!(context.get("position").is_none());
+        assert_eq!(context["initialState"], json!({"query": "x"}));
+
+        let disabled = make_scope("view-2", json!({"scrollTop": 99}));
+        pages.insert(disabled.clone()).unwrap();
+        registry.page_acceleration(Some(false)).unwrap();
+        pages.remember(&disabled, &registry);
+        assert!(pages.resume.lock().unwrap().is_none());
+
+        registry.page_acceleration(Some(true)).unwrap();
+        let closing = make_scope("view-3", json!({"scrollTop": 7}));
+        pages.insert(closing.clone()).unwrap();
+        pages.remember(&closing, &registry);
+        assert!(pages.resume.lock().unwrap().is_some());
+        pages.close_instance(&owner.instance);
+        assert!(pages.resume.lock().unwrap().is_none());
+        assert!(pages.scopes.lock().unwrap().is_empty());
+        assert!(pages.transfers.lock().unwrap().is_empty());
+
+        instance.runtime.stop();
+        let _ = tokio::time::timeout(Duration::from_millis(500), instance.runtime.closed()).await;
+        let _ = std::fs::remove_dir_all(&registry_path);
+    }
 }
