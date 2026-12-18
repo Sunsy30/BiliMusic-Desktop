@@ -11,6 +11,7 @@ import path from 'node:path'
 import {createRequire} from 'node:module'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {createDefaultOutputDir, parseFlags, sha256} from './freeze34-common.mjs'
+import {DRAWING_BUDGET_LIMITS, createDrawingBudgetHost, verifyDrawingBudgetHostContract} from './freeze34-drawing-budget.mjs'
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const parsed = parseFlags(process.argv.slice(2))
@@ -154,6 +155,13 @@ if (theme === 'plugin') {
   for (const [key, value] of Object.entries(vars)) rootElement.style.setProperty(key, value)
 }
 window.__FREEZE34__ = {scene, effect: effectKey, preset: presetId, theme, platform, device, motion: reducedMotion ? 'reduce' : 'normal', ready: false, errors: [], result: {}}
+function drawingBudgetSnapshot() {
+  return window.__FREEZE34_MOCK__?.drawingBudgetSnapshot?.() ?? null
+}
+function markReady() {
+  window.__FREEZE34__.result.drawingBudget = drawingBudgetSnapshot()
+  window.__FREEZE34__.ready = true
+}
 
 const coverSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6fe3ef"/><stop offset=".52" stop-color="#4e6be0"/><stop offset="1" stop-color="#ff9a6a"/></linearGradient></defs><rect width="320" height="320" fill="url(#g)"/><circle cx="236" cy="74" r="48" fill="#fff" fill-opacity=".2"/><path d="M0 236C72 190 132 268 202 224s94-26 118-4v100H0Z" fill="#09141f" fill-opacity=".34"/><path d="M28 156c48-28 88-28 128 0s88 28 136 0" fill="none" stroke="#fff" stroke-opacity=".36" stroke-width="3"/></svg>'
 const cover = 'data:image/svg+xml;utf8,' + encodeURIComponent(coverSvg)
@@ -308,6 +316,7 @@ function StageView({timeMs = 720, embedded = false}) {
     }
     const timer = setTimeout(() => {
       if (controller) {
+        for (let index = 0; index < 10; index++) controller.paint(timeMs)
         const stats = controller.stats()
         window.__FREEZE34__.result.stage.available = controller.isAvailable
         window.__FREEZE34__.result.stage.frames = stats.frames
@@ -316,7 +325,7 @@ function StageView({timeMs = 720, embedded = false}) {
         window.__FREEZE34__.result.stage.paths = decorationRef.current ? [...decorationRef.current.querySelectorAll('[data-stage-path]')].map(item => item.getAttribute('data-stage-path')) : []
         window.__FREEZE34__.result.stage.canvas = Boolean(decorationRef.current && decorationRef.current.querySelector('canvas'))
       }
-      window.__FREEZE34__.ready = true
+      markReady()
     }, scene === 'lyric' && (effectKey === 'vinyl-stage' || effectKey === 'bands-backdrop') ? 800 : 260)
     return () => {
       clearTimeout(timer)
@@ -386,7 +395,7 @@ function NavigationScene() {
     }
     window.__FREEZE34__.session = session
     window.__FREEZE34__.controller = controller
-    window.__FREEZE34__.ready = true
+    markReady()
     return () => {
       if (!session.released) session.cancel({durationMs: 0})
       controller.dispose()
@@ -448,7 +457,7 @@ function CoverScene() {
       }
       window.__FREEZE34__.session = session
       window.__FREEZE34__.controller = controller
-      window.__FREEZE34__.ready = true
+      markReady()
     }, 160)
     return () => {
       cancelled = true
@@ -513,7 +522,7 @@ function DownloadScene() {
           markerRect: markerRect ? {x: markerRect.x, y: markerRect.y, width: markerRect.width, height: markerRect.height} : null,
           animations: progress && typeof progress.getAnimations === 'function' ? progress.getAnimations().length : 0
         }
-        window.__FREEZE34__.ready = true
+        markReady()
       }
     }, 80)
     return () => clearInterval(timer)
@@ -576,7 +585,7 @@ async function bootstrap() {
     createRoot(document.getElementById('root')).render(<App />)
   } catch (error) {
     window.__FREEZE34__.errors.push(error && error.stack ? error.stack : String(error))
-    window.__FREEZE34__.ready = true
+    markReady()
     console.error(error)
   }
 }
@@ -629,11 +638,19 @@ function tauriInitScript(records) {
   return `
     (() => {
       const records = ${JSON.stringify(records)};
+      const createDrawingBudgetHost = ${createDrawingBudgetHost.toString()};
+      const verifyDrawingBudgetHostContract = ${verifyDrawingBudgetHostContract.toString()};
+      const drawingBudgetLimitBytes = ${DRAWING_BUDGET_LIMITS.desktop};
+      const drawingBudgetHost = createDrawingBudgetHost({limitBytes: drawingBudgetLimitBytes});
+      const invokeCounts = {};
+      const metadata = {currentWindow: {label: 'main'}, currentWebview: {label: 'main', windowLabel: 'main'}};
       window.isTauri = true;
       window.__TAURI_INTERNALS__ = {
-        metadata: {currentWindow: {label: 'main'}, currentWebview: {label: 'main', windowLabel: 'main'}},
+        metadata,
         transformCallback: callback => { const id = Math.floor(Math.random() * 1e9); window['_' + id] = callback; return id; },
         invoke: async (command, args) => {
+          invokeCounts[command] = (invokeCounts[command] || 0) + 1;
+          if (command === 'drawing_budget_lease') return drawingBudgetHost.lease(metadata.currentWindow.label, args || {});
           if (command === 'account_session') return 'freeze34-session';
           if (command === 'downloads_list') return structuredClone(records);
           if (command === 'offline_playable_tracks' || command === 'library_tracks' || command === 'playlists_list' || command === 'collections_list' || command === 'collection_snapshots') return [];
@@ -642,6 +659,11 @@ function tauriInitScript(records) {
           if (command === 'plugin:event|emit_to') return null;
           return null;
         }
+      };
+      window.__FREEZE34_MOCK__ = {
+        drawingBudgetLimitBytes,
+        drawingBudgetSnapshot: () => ({...drawingBudgetHost.inspect(), invokeCounts: {...invokeCounts}}),
+        verifyDrawingBudgetHost: () => verifyDrawingBudgetHostContract(createDrawingBudgetHost, drawingBudgetLimitBytes)
       };
     })();
   `
@@ -731,11 +753,45 @@ function validateDownloadCapture(result) {
   return undefined
 }
 
+function validateDrawingLease(snapshot, limit) {
+  const calls = snapshot?.calls ?? []
+  if (!calls.length) return 'drawing budget lease was never requested'
+  if (calls.some(call => call.error != null || !call.reply)) return 'drawing budget lease had a failed request'
+  if (calls.some(call => call.reply.stale || call.reply.revoked)) return 'drawing budget lease had stale or revoked reply'
+  if (calls.length !== 1) return `drawing budget lease expected one request for a static stage, got ${calls.length}`
+  const call = calls[0]
+  if (call.bytes <= 0 || !call.reply.applied || call.reply.sequence !== call.sequence || call.reply.grantedBytes !== call.bytes || call.reply.limitBytes !== limit) return `drawing budget lease reply mismatch: ${JSON.stringify(call.reply)}`
+  if (call.reply.totalBytes > limit || call.reply.peakBytes > limit) return 'drawing budget lease exceeded host quota'
+  if (snapshot.invokeCounts?.drawing_budget_lease !== calls.length) return 'drawing budget invoke count mismatch'
+  return undefined
+}
+
+function validateDrawingHost(result, active, limit) {
+  const hostStats = active.ledger?.host
+  if (!hostStats) return 'drawing ledger did not use browser host lease'
+  if (hostStats.limit !== limit) return `drawing host limit mismatch: ${hostStats.limit}`
+  if (hostStats.granted <= 0 || hostStats.granted !== active.ledger.total) return `drawing host grant mismatch: ${hostStats.granted}/${active.ledger.total}`
+  if (hostStats.total !== active.ledger.total) return `drawing host total mismatch: ${hostStats.total}/${active.ledger.total}`
+  if (hostStats.total < hostStats.granted || hostStats.total > limit) return `drawing host total out of budget: ${hostStats.total}`
+  const snapshot = result.drawingBudget
+  if (!snapshot || snapshot.limitBytes !== limit) return 'drawing budget host snapshot missing'
+  if (snapshot.totalBytes !== hostStats.total || snapshot.peakBytes < snapshot.totalBytes || snapshot.peakBytes > limit) return `drawing budget host totals invalid: ${snapshot.totalBytes}/${snapshot.peakBytes}`
+  return validateDrawingLease(snapshot, limit)
+}
+
+function validateDrawingCapture(result) {
+  const active = result.stage.drawing?.find(item => item.activeBackend === 'canvas2d')
+  if (!result.stage.canvas || !active) return 'drawing effect did not render canvas2d'
+  const frames = result.stage.frames ?? 0
+  if (frames < 10) return `drawing stage rendered too few frames: ${frames}`
+  return validateDrawingHost(result, active, DRAWING_BUDGET_LIMITS.desktop)
+}
+
 function validateStageCapture(result, reference, kind) {
   if (!result.stage?.effects?.includes(reference)) return `stage effect missing: ${result.stage?.effects}`
   if (!result.stage.available) return 'stage effect unavailable'
   if (kind === 'path' && (result.stage.layout !== 'path' || !result.stage.paths?.includes('arc'))) return 'arc-word did not use path layout'
-  if (kind === 'drawing' && (!result.stage.canvas || !result.stage.drawing?.some(item => item.activeBackend === 'canvas2d'))) return 'drawing effect did not render canvas2d'
+  if (kind === 'drawing') return validateDrawingCapture(result)
   return undefined
 }
 
@@ -759,7 +815,11 @@ function validateMixCapture(result, query) {
   return undefined
 }
 
-function validateCapture(query, result) {
+function validateCapture(query, result, drawingBudgetProbe) {
+  if (!drawingBudgetProbe?.ok) {
+    const failed = drawingBudgetProbe?.checks?.filter(item => !item.passed).map(item => item.name) ?? ['missing-probe']
+    return `drawing budget mock probe failed: ${failed.join(', ')}`
+  }
   if (query.scene === 'lyric' || query.scene === 'nav' || query.scene === 'cover' || query.scene === 'download') return validateEffectCapture(result, query)
   if (query.scene === 'preset') {
     const expected = PRESET_BY_DESIGN[query.preset]
@@ -801,9 +861,11 @@ async function capture(context) {
     const state = await page.evaluate(() => ({
       result: window.__FREEZE34__.result,
       errors: window.__FREEZE34__.errors,
-      viewport: {width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight}
+      viewport: {width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth, scrollHeight: document.documentElement.scrollHeight},
+      drawingBudget: window.__FREEZE34_MOCK__?.drawingBudgetSnapshot?.() ?? null,
+      drawingBudgetProbe: window.__FREEZE34_MOCK__?.verifyDrawingBudgetHost?.() ?? null
     }))
-    const invalid = validateCapture(query, state.result)
+    const invalid = validateCapture(query, state.result, state.drawingBudgetProbe)
     if (invalid) throw new Error(`${name}: ${invalid}`)
     await page.screenshot({path: file, fullPage: false, animations: 'disabled'})
     const info = await fsp.stat(file)
