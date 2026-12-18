@@ -7,13 +7,17 @@
 // skip the sidecar instead of leaving an invisible copy behind.
 #![cfg_attr(any(target_os = "ios", target_env = "ohos"), allow(dead_code))]
 
-use super::database::{self, Database};
+use super::database;
+#[cfg(not(any(target_os = "ios", target_env = "ohos")))]
+use super::database::Database;
 use super::repositories::downloads::{DownloadRepository, download_file_available};
 use super::repositories::lyrics::LyricsRepository;
 use rusqlite::OptionalExtension;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+#[cfg(not(any(target_os = "ios", target_env = "ohos")))]
+use tauri::Manager;
 
 /// .../晴天-BV1irysz4E1k-43773659713-HiRes.m4a -> the same stem with ".lrc".
 pub fn path_for(audio: &Path) -> PathBuf {
@@ -28,24 +32,11 @@ pub fn write(audio: &Path, raw_text: &str) -> Result<Option<PathBuf>, String> {
         return Ok(None);
     }
     let path = path_for(audio);
-    let mut file = match std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-    {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return Ok(None),
-        Err(error) => return Err(format!("写入同名歌词失败: {error}")),
-    };
-    if let Err(error) = file
-        .write_all(raw_text.as_bytes())
-        .and_then(|()| file.flush())
-    {
-        // Never unlink by path here: a concurrent writer or the user may have
-        // taken over the name after our exclusive create.
-        return Err(format!("写入同名歌词失败: {error}"));
+    match super::atomic_file::write_new(&path, |file| file.write_all(raw_text.as_bytes())) {
+        Ok(()) => Ok(Some(path)),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+        Err(error) => Err(format!("写入同名歌词失败: {error}")),
     }
-    Ok(Some(path))
 }
 
 /// Sync core behind export(): the finished download audio path plus the lyric

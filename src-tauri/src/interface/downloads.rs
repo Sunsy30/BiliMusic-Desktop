@@ -149,21 +149,26 @@ async fn export_harmony_music(
 
 #[cfg(any(target_env = "ohos", test))]
 fn copy_public_download(source: &std::path::Path, root: &std::path::Path) -> std::io::Result<()> {
-    use std::fs::{File, OpenOptions};
-    use std::io::{Error, ErrorKind, Read};
+    use std::fs::File;
+    use std::io::{Error, ErrorKind, Read, Seek};
     let mut input = File::open(source)?;
     let name = source.file_name().ok_or(ErrorKind::InvalidInput)?;
     let mut path = root.join(name);
     for index in 1..=1000 {
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut output) => {
-                // The public name may already refer to another file on failure.
-                return std::io::copy(&mut input, &mut output).and_then(|_| output.sync_all());
+        match crate::infrastructure::atomic_file::write_new(&path, |output| {
+            input.rewind()?;
+            let len = input.metadata()?.len();
+            if std::io::copy(&mut input, output)? != len {
+                return Err(ErrorKind::UnexpectedEof.into());
             }
+            Ok(())
+        }) {
+            Ok(()) => return Ok(()),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 // A repeated export is a no-op only when the bytes actually match.
                 let meta = path.symlink_metadata()?;
                 if meta.is_file() && meta.len() == input.metadata()?.len() {
+                    input.rewind()?;
                     let mut current = File::open(&path)?;
                     let mut left = vec![0; 65536];
                     let mut right = vec![0; 65536];
@@ -173,7 +178,6 @@ fn copy_public_download(source: &std::path::Path, root: &std::path::Path) -> std
                             return Ok(());
                         }
                         if current.read_exact(&mut right[..n]).is_err() || left[..n] != right[..n] {
-                            input = File::open(source)?;
                             break;
                         }
                     }
@@ -889,24 +893,24 @@ async fn run_download(
                         })? as i64;
                     conversion.consume(received as u64);
                     write_download_tags(
+                        &governance,
                         attempt_dir,
                         &converted,
                         &format,
                         &track,
                         &title,
-                        &bvid,
-                        cid,
+                        (&bvid, cid),
                     )
                     .await
                 } else {
                     write_download_tags(
+                        &governance,
                         attempt_dir,
                         &temporary,
                         &format,
                         &track,
                         &title,
-                        &bvid,
-                        cid,
+                        (&bvid, cid),
                     )
                     .await
                 };
@@ -1405,13 +1409,13 @@ pub async fn download_track(
 /// `audio_tags`. A successful tag write returns the independent verified file
 /// as the publication source.
 async fn write_download_tags(
+    governance: &StorageState,
     attempt: &publish::AttemptDir,
     path: &std::path::Path,
     format: &DownloadMediaFormat,
     track: &TrackRecord,
     title: &str,
-    bvid: &str,
-    cid: i64,
+    (bvid, cid): (&str, i64),
 ) -> std::path::PathBuf {
     let original = path.to_path_buf();
     if format.embedded_flac || !crate::infrastructure::audio_tags::supported(format.extension) {
@@ -1428,6 +1432,13 @@ async fn write_download_tags(
     let Ok(mut source) = attempt.open_registered(&original) else {
         return original;
     };
+    let Ok(metadata) = source.metadata() else {
+        return original;
+    };
+    // Tags are optional. Do not evict cache entries or use the warning reserve.
+    let Some(mut reservation) = reserve_tag_copy(governance, path, metadata.len(), &tags) else {
+        return original;
+    };
     let Ok(target) = attempt.create_tagged() else {
         return original;
     };
@@ -1435,7 +1446,17 @@ async fn write_download_tags(
     let mut target_file = target.into_file();
     let extension = format.extension;
     let outcome = tokio::task::spawn_blocking(move || {
-        crate::infrastructure::audio_tags::write(&mut source, &mut target_file, extension, &tags)
+        let result = crate::infrastructure::audio_tags::write(
+            &mut source,
+            &mut target_file,
+            extension,
+            &tags,
+        );
+        // Even a failed encoder can leave bytes until the attempt is cleaned up.
+        if let Ok(metadata) = target_file.metadata() {
+            reservation.consume(metadata.len());
+        }
+        result
     })
     .await;
     if matches!(outcome, Ok(Ok(true))) {
@@ -1443,6 +1464,31 @@ async fn write_download_tags(
     } else {
         original
     }
+}
+
+fn reserve_tag_copy(
+    governance: &StorageState,
+    path: &std::path::Path,
+    source_len: u64,
+    tags: &crate::infrastructure::audio_tags::TrackTags,
+) -> Option<VolumeReservation> {
+    let text = [
+        Some(tags.title.as_str()),
+        tags.artist.as_deref(),
+        tags.album.as_deref(),
+        tags.comment.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::len)
+    .sum::<usize>();
+    let cover = tags.cover.as_ref().map_or(0, |image| image.data.len());
+    // Include text encoding, embedded artwork and container padding.
+    let bytes = source_len
+        .checked_add(cover as u64)?
+        .checked_add((text as u64).checked_mul(2)?)?
+        .checked_add(64 * 1024)?;
+    governance.reserve(path, bytes, WriteClass::Cache).ok()
 }
 
 // Covers are optional decoration, so a slow or oversized image must not delay
@@ -1954,6 +2000,43 @@ mod tests {
 #[cfg(test)]
 mod export_tests {
     use super::*;
+
+    #[test]
+    fn download_tags_share_disk_budget_and_skip_when_tight() {
+        use crate::infrastructure::audio_tags::{Cover, TrackTags};
+        use crate::infrastructure::storage_governance::{
+            StorageThresholds, VolumeSpace, VolumeSpaceCache,
+        };
+        let mib = 1024 * 1024;
+        let state = StorageState::with_probe(
+            VolumeSpaceCache::new(std::time::Duration::from_secs(5)),
+            StorageThresholds::default(),
+            std::sync::Arc::new(move |_| {
+                Ok(VolumeSpace {
+                    total_bytes: 4096 * mib,
+                    available_bytes: (1024 + 502) * mib,
+                    volume_id: "test".into(),
+                })
+            }),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let mut tags = TrackTags {
+            title: "song".into(),
+            artist: None,
+            album: None,
+            comment: None,
+            cover: None,
+        };
+        let first = reserve_tag_copy(&state, path, 500 * mib, &tags).unwrap();
+        assert!(reserve_tag_copy(&state, path, 2 * mib, &tags).is_none());
+        drop(first);
+        tags.cover = Some(Cover {
+            data: vec![0; (2 * mib) as usize],
+        });
+        assert!(reserve_tag_copy(&state, path, 500 * mib, &tags).is_none());
+        assert!(reserve_tag_copy(&state, path, 499 * mib, &tags).is_some());
+    }
 
     #[test]
     fn harmony_export_preserves_files_and_reuses_identical_copies() {

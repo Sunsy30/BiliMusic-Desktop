@@ -3,7 +3,7 @@
 //! Shared download directories do not give persistent ownership identity to
 //! files. Existing targets (and paths referenced by old records) are therefore
 //! never replaced, renamed, backed up or removed here: a new download publishes
-//! an immutable version beside them using an atomic no-replace link from the
+//! an immutable version beside them using an atomic no-replace operation from the
 //! attempt's private staging directory.
 
 use super::super::account::check_account_session;
@@ -343,8 +343,8 @@ impl Drop for AttemptDir {
 }
 
 pub(super) trait PublishHooks {
-    /// Deterministic injection point just before the atomic link attempt.
-    fn before_link(&self, _candidate: &Path) -> Result<(), CommandError> {
+    /// Deterministic injection point just before the atomic publication attempt.
+    fn before_publish(&self, _candidate: &Path) -> Result<(), CommandError> {
         Ok(())
     }
 
@@ -594,8 +594,8 @@ pub(super) fn publish_completed_download<H: PublishHooks>(
         if !written {
             return Err(CommandError::validation("下载任务已失效"));
         }
-        hooks.before_link(&candidate)?;
-        match std::fs::hard_link(&source.path, &candidate) {
+        hooks.before_publish(&candidate)?;
+        match crate::infrastructure::atomic_file::publish(&source.path, &candidate) {
             Ok(()) => {
                 target = Some(candidate);
                 break;
@@ -1012,13 +1012,13 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
-    struct CreateBeforeLink {
+    struct CreateBeforePublish {
         candidate: PathBuf,
         created: AtomicBool,
     }
 
-    impl PublishHooks for CreateBeforeLink {
-        fn before_link(&self, candidate: &Path) -> Result<(), CommandError> {
+    impl PublishHooks for CreateBeforePublish {
+        fn before_publish(&self, candidate: &Path) -> Result<(), CommandError> {
             if candidate == self.candidate && !self.created.swap(true, Ordering::SeqCst) {
                 let mut file = std::fs::OpenOptions::new()
                     .write(true)
@@ -1039,7 +1039,7 @@ mod tests {
         let active = ActiveDownloads::default();
         start_download(&connection, "new", &dir);
         let (attempt, source) = write_attempt_source(&dir, b"downloaded");
-        let hooks = CreateBeforeLink {
+        let hooks = CreateBeforePublish {
             candidate: dir.join(name(0)),
             created: AtomicBool::new(false),
         };

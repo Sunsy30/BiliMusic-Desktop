@@ -126,7 +126,7 @@ def overlay():
     common = re.sub(r'^\[dev-dependencies\][^\n]*\n.*?(?=^\[|\Z)', '', common, flags=re.M | re.S)
     common = re.sub(r'^tauri-plugin-(dialog|notification|opener) = .*\n', '', common, flags=re.M)
     common = common.replace('features = ["macos-private-api"]', 'features = []')
-    plugins = [re.search(rf'^{name} = .+$', rest, re.M) for name in ('rquickjs', 'image', 'percent-encoding')]
+    plugins = [re.search(rf'^{name} = .+$', rest, re.M) for name in ('rquickjs', 'image', 'percent-encoding', 'libc')]
     if not all(plugins):
         raise RuntimeError('The shared manifest lacks dependencies of the OHOS plugin host')
     profiles = '[profile.release]' + rest.split('[profile.release]', 1)[1].split('[patch.crates-io]', 1)[0]

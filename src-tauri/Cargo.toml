@@ -19,6 +19,7 @@ test-platform-adapter = []
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+tempfile = { version = "3.27", default-features = false }
 md5 = "0.7"
 httpdate = "1"
 base64 = "0.22"
