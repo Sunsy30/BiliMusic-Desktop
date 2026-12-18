@@ -4,6 +4,7 @@ pub(crate) mod bmmcp;
 pub mod database;
 pub mod diagnostics;
 pub mod feedback;
+pub(crate) mod file_identity;
 mod fragmented_mp4;
 mod legacy_avc;
 pub(crate) mod lyric_sidecar;

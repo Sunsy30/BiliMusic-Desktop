@@ -28,6 +28,7 @@ impl Database {
             connection = Connection::open(&path)?;
             super::migrations::migrate(&connection)?;
         }
+        super::repositories::downloads::DownloadRepository::recover_removals(&connection);
         DownloadRepository::fail_interrupted(&connection, INTERRUPTED_DOWNLOAD_MESSAGE)?;
         #[cfg(unix)]
         {
@@ -114,6 +115,7 @@ impl Database {
                 .map_err(|restore| format!("{error}，恢复账号凭据失败：{restore}"))?;
             return Err(error.to_string());
         }
+        super::repositories::downloads::DownloadRepository::recover_removals(&next);
         *current = next;
         Ok(())
     }
