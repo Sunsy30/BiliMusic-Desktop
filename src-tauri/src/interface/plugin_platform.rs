@@ -774,6 +774,13 @@ enum ActivationPlan {
     Start(PreparedActivation),
 }
 
+struct ActivationTarget<'a> {
+    plugin: &'a ExecutablePlugin,
+    account: &'a str,
+    generation: u64,
+    registry: &'a PluginRegistry,
+}
+
 #[derive(Default)]
 pub struct PluginHost {
     instances: AsyncMutex<HashMap<String, Arc<Instance>>>,
@@ -1289,14 +1296,17 @@ impl PluginHost {
 
     async fn plan_activation(
         &self,
-        plugin: &ExecutablePlugin,
-        account: &str,
-        generation: u64,
-        registry: &PluginRegistry,
+        target: ActivationTarget<'_>,
         read_account: impl Fn() -> Result<String, PluginFailure>,
         read_safe_mode: impl Fn() -> Result<bool, PluginFailure>,
         stop_stale: impl Fn(&Arc<Instance>, StopReason),
     ) -> Result<ActivationPlan, PluginFailure> {
+        let ActivationTarget {
+            plugin,
+            account,
+            generation,
+            registry,
+        } = target;
         self.check_activation_identity(
             plugin,
             account,
@@ -1375,10 +1385,12 @@ impl PluginHost {
         let registry = app.state::<PluginRegistry>();
         let plan = self
             .plan_activation(
-                plugin,
-                account,
-                generation,
-                &registry,
+                ActivationTarget {
+                    plugin,
+                    account,
+                    generation,
+                    registry: &registry,
+                },
                 || current_account(app),
                 || self.safe_mode(app),
                 |current, reason| {
@@ -3755,10 +3767,12 @@ mod tests {
         assert_eq!(
             cancelled(
                 host.plan_activation(
-                    &plugin,
-                    "current",
-                    generation + 1,
-                    &registry.registry,
+                    ActivationTarget {
+                        plugin: &plugin,
+                        account: "current",
+                        generation: generation + 1,
+                        registry: &registry.registry,
+                    },
                     || Ok("current".into()),
                     || Ok(false),
                     no_stop,
@@ -3770,10 +3784,12 @@ mod tests {
         assert_eq!(
             cancelled(
                 host.plan_activation(
-                    &plugin,
-                    "current",
-                    generation,
-                    &registry.registry,
+                    ActivationTarget {
+                        plugin: &plugin,
+                        account: "current",
+                        generation,
+                        registry: &registry.registry,
+                    },
                     || Ok("other".into()),
                     || Ok(false),
                     no_stop,
@@ -3785,10 +3801,12 @@ mod tests {
         assert_eq!(
             cancelled(
                 host.plan_activation(
-                    &plugin,
-                    "current",
-                    generation,
-                    &registry.registry,
+                    ActivationTarget {
+                        plugin: &plugin,
+                        account: "current",
+                        generation,
+                        registry: &registry.registry,
+                    },
                     || Ok("current".into()),
                     || Ok(true),
                     no_stop,
@@ -3801,10 +3819,12 @@ mod tests {
         assert_eq!(
             cancelled(
                 host.plan_activation(
-                    &plugin,
-                    "current",
-                    generation,
-                    &registry.registry,
+                    ActivationTarget {
+                        plugin: &plugin,
+                        account: "current",
+                        generation,
+                        registry: &registry.registry,
+                    },
                     || Ok("current".into()),
                     || Ok(false),
                     no_stop,
@@ -3820,10 +3840,12 @@ mod tests {
         assert_eq!(
             cancelled(
                 host.plan_activation(
-                    &plugin,
-                    "current",
-                    generation,
-                    &registry.registry,
+                    ActivationTarget {
+                        plugin: &plugin,
+                        account: "current",
+                        generation,
+                        registry: &registry.registry,
+                    },
                     || Ok("current".into()),
                     || Ok(false),
                     no_stop,
@@ -3845,10 +3867,12 @@ mod tests {
         let generation = *host.generation.borrow();
         let plan = host
             .plan_activation(
-                &plugin,
-                "current",
-                generation,
-                &registry.registry,
+                ActivationTarget {
+                    plugin: &plugin,
+                    account: "current",
+                    generation,
+                    registry: &registry.registry,
+                },
                 || Ok("current".into()),
                 || Ok(false),
                 |_, _| panic!("a valid hit must not stop the instance"),
@@ -3890,10 +3914,12 @@ mod tests {
         assert!(!registry.registry.page_acceleration(Some(false)).unwrap());
         let plan = host
             .plan_activation(
-                &plugin,
-                "current",
-                generation,
-                &registry.registry,
+                ActivationTarget {
+                    plugin: &plugin,
+                    account: "current",
+                    generation,
+                    registry: &registry.registry,
+                },
                 || Ok("current".into()),
                 || Ok(false),
                 |_, _| panic!("a valid slow-path hit must not stop the instance"),
@@ -3911,10 +3937,12 @@ mod tests {
         assert!(registry.registry.page_acceleration(Some(true)).unwrap());
         let plan = host
             .plan_activation(
-                &plugin,
-                "current",
-                generation,
-                &registry.registry,
+                ActivationTarget {
+                    plugin: &plugin,
+                    account: "current",
+                    generation,
+                    registry: &registry.registry,
+                },
                 || Ok("current".into()),
                 || Ok(false),
                 |_, _| panic!("a valid hit must not stop the instance"),
@@ -4026,10 +4054,12 @@ mod tests {
             let stopped = Mutex::new(None);
             let plan = host
                 .plan_activation(
-                    &plugin,
-                    "current",
-                    generation,
-                    &registry.registry,
+                    ActivationTarget {
+                        plugin: &plugin,
+                        account: "current",
+                        generation,
+                        registry: &registry.registry,
+                    },
                     || Ok("current".into()),
                     || Ok(false),
                     |current, reason| {
@@ -4097,10 +4127,12 @@ mod tests {
         };
         let guard = host.instances.lock().await;
         let mut future = Box::pin(host.plan_activation(
-            &plugin,
-            "current",
-            generation,
-            &registry.registry,
+            ActivationTarget {
+                plugin: &plugin,
+                account: "current",
+                generation,
+                registry: &registry.registry,
+            },
             &read_account,
             || Ok(false),
             |_, _| panic!("must not stop on stale identity"),
@@ -4127,10 +4159,12 @@ mod tests {
         };
         let guard = host.instances.lock().await;
         let mut future = Box::pin(host.plan_activation(
-            &plugin,
-            "current",
-            generation,
-            &registry.registry,
+            ActivationTarget {
+                plugin: &plugin,
+                account: "current",
+                generation,
+                registry: &registry.registry,
+            },
             &read_account,
             || Ok(false),
             |_, _| panic!("must not stop on stale generation"),
@@ -4182,17 +4216,37 @@ mod tests {
     }
 
     #[cfg(unix)]
-    async fn r22_measure(
-        host: &PluginHost,
-        registry: &PluginRegistry,
-        plugin: &ExecutablePlugin,
-        instance: &Arc<Instance>,
+    struct R22Fixture<'a> {
+        host: &'a PluginHost,
+        registry: &'a PluginRegistry,
+        plugin: &'a ExecutablePlugin,
+        instance: &'a Arc<Instance>,
         generation: u64,
-        direction: &str,
+    }
+
+    #[cfg(unix)]
+    struct R22Case<'a> {
+        direction: &'a str,
         iteration: usize,
         order: usize,
-        arm: &str,
-    ) -> R22Sample {
+        arm: &'a str,
+    }
+
+    #[cfg(unix)]
+    async fn r22_measure(fixture: &R22Fixture<'_>, case: &R22Case<'_>) -> R22Sample {
+        let R22Fixture {
+            host,
+            registry,
+            plugin,
+            instance,
+            generation,
+        } = *fixture;
+        let R22Case {
+            direction,
+            iteration,
+            order,
+            arm,
+        } = *case;
         let enabled = arm == "B";
         assert_eq!(
             registry.page_acceleration(Some(enabled)).unwrap(),
@@ -4204,10 +4258,12 @@ mod tests {
         let started = Instant::now();
         let result = host
             .plan_activation(
-                plugin,
-                "current",
-                generation,
-                registry,
+                ActivationTarget {
+                    plugin,
+                    account: "current",
+                    generation,
+                    registry,
+                },
                 || Ok("current".into()),
                 || Ok(false),
                 |_, _| {},
@@ -4265,6 +4321,13 @@ mod tests {
             .insert(plugin.manifest.id.clone(), instance.clone());
         let generation = *host.generation.borrow();
 
+        let fixture = R22Fixture {
+            host: &host,
+            registry: &registry_holder.registry,
+            plugin: &plugin,
+            instance: &instance,
+            generation,
+        };
         let mut samples = Vec::new();
         for direction in ["forward", "reverse"] {
             for iteration in 0..ROUNDS {
@@ -4274,20 +4337,13 @@ mod tests {
                     ["A1", "B", "A0"]
                 };
                 for (order, arm) in arms.into_iter().enumerate() {
-                    samples.push(
-                        r22_measure(
-                            &host,
-                            &registry_holder.registry,
-                            &plugin,
-                            &instance,
-                            generation,
-                            direction,
-                            iteration,
-                            order,
-                            arm,
-                        )
-                        .await,
-                    );
+                    let case = R22Case {
+                        direction,
+                        iteration,
+                        order,
+                        arm,
+                    };
+                    samples.push(r22_measure(&fixture, &case).await);
                 }
             }
         }
