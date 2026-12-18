@@ -577,6 +577,33 @@ test('base renderer writes bounded styles, isolates single-writer conflicts, res
   assert.equal(scheduler.getStats().pendingCoalesced, 0)
 })
 
+test('WAAPI holds partial and single-key tracks at their boundaries just like the base sampler', () => {
+  for (const keys of [
+    [
+      [0.25, 0.2],
+      [0.75, 0.8]
+    ],
+    [[0.5, 0.4]],
+    [[0, 0.3]],
+    [[1, 0.6]]
+  ]) {
+    const compiled = api.compileVisualDocument(riverManifest, 'effects', {...depthDocument, tracks: [{...depthDocument.tracks[1], keys}]})
+    const log = []
+    const scrim = fakeElement({animate: fakeAnimationFactory(log)})
+    scrim.style.setProperty('opacity', '1')
+    const executor = api.createVisualEffectExecutor(compiled, {mode: 'auto', reducedMotion: false, scheduler: schedulerFor(manualScope()), targets: {'destination.scrim': scrim}})
+    executor.seek(0.5)
+    const frames = log[0].keyframes
+    assert.deepEqual([frames[0].offset, frames.at(-1).offset], [0, 1])
+    assert.deepEqual(
+      frames.map(frame => Number(frame.opacity)),
+      frames.map(frame => api.sampleCompiledTrack(compiled.tracks[0], frame.offset))
+    )
+    executor.release()
+    assert.equal(scrim.style.getPropertyValue('opacity'), '1')
+  }
+})
+
 test('WAAPI renderer seeks, plays, falls back to base transforms and cleans up', async () => {
   const depth = api.compileVisualDocument(riverManifest, 'effects', depthDocument)
   const log = []

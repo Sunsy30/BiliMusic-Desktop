@@ -151,7 +151,11 @@ function createWaapiKeyframes(track: CompiledTrack): VisualKeyframe[] | undefine
     else if (keyName !== converted.key) return undefined
     const frame: VisualKeyframe = {offset: key.time, [converted.key]: converted.value}
     if (index < track.keys.length - 1) frame.easing = segmentEasing
+    // WAAPI fills missing endpoints with the underlying style. Match the
+    // sampler by holding the nearest authored value instead, even for a single key.
+    if (index === 0 && key.time > 0) frames.push({offset: 0, [converted.key]: converted.value})
     frames.push(frame)
+    if (index === track.keys.length - 1 && key.time < 1) frames.push({offset: 1, [converted.key]: converted.value})
   }
   return frames
 }
