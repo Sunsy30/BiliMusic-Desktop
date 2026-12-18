@@ -319,11 +319,15 @@
     ],
     "files": {
       "src/features/lyrics/FloatingCenteredLines.tsx": "component",
-      "src/features/lyrics/FloatingLyricsWindow.tsx": "component"
+      "src/features/lyrics/FloatingLyricsWindow.tsx": "component",
+      "src/features/lyrics/PluginLyricsStage.tsx": "component",
+      "src/features/lyrics/lyricStageContent.tsx": "component"
     },
     "behavior": "独立透明歌词窗保留拖动、锁定和透传",
     "regression": [
-      "tests/floating-lyrics-window.test.mjs"
+      "tests/floating-lyrics-window.test.mjs",
+      "tests/r32-window-host.test.mjs",
+      "tests/r32-window-stage.test.mjs"
     ]
   },
   {

@@ -4,6 +4,8 @@
 
 签名目录说明某个包可以在哪些平台运行、会申请什么能力。用户的授权、当前账号及设备提供的能力由本机宿主实时判断。平台、签名、授权和调用上下文全部满足时，插件才可以执行相应操作。
 
+桌面独立歌词窗口使用 `window.floating` 权限，仅对 macOS、Windows、Linux 生效。作者可在清单中按平台声明可选能力，运行时通过 `host.getInfo().capabilities['window.floating']` 与能力特性标识判断可用性和授权状态。窗口、展示区域、系统能力与平台适配由宿主管理；插件只持有绑定当前实例、账号、包摘要、授权版本与有效期的句柄。独立窗的歌词舞台效果和时间锚点只由主窗口宿主发布并经原生层复核活动插件包，撤权、停用、授权变更、升级或切换账号会立即关闭旧窗口并清除效果引用，原悬浮歌词与应用内歌词继续可用。
+
 ## 按调用参数判权
 
 开发工具可从 `@bilimusic/plugin-sdk/contract` 导入 `validateArgs` 和 `permissionsForCall`。先校验参数，再查询这次调用需要的权限。固定权限保留在 `METHODS[method].permission`，附加条件通过 `PARAMETER_LEVEL_PERMISSIONS` 导出。路径从第一个参数开始，遇到数组时逐项检查。`@bilimusic/plugin-sdk/permissions` 中的 `STANDALONE_PERMISSIONS` 列出未作为方法固定权限的名称。

@@ -193,6 +193,35 @@
       "snapshot": "snapshot-1",
       "where": "next"
     },
+    "WindowOpenInput": {
+      "area": "floating-lyrics",
+      "position": {
+        "x": 120,
+        "y": 120,
+        "width": 720,
+        "height": 176
+      },
+      "alwaysOnTop": true,
+      "clickThrough": false,
+      "transparent": true
+    },
+    "WindowFrame": {
+      "id": "track-1",
+      "title": "Song",
+      "artist": "Singer",
+      "lines": [
+        {
+          "timeMs": 0,
+          "endTimeMs": 2000,
+          "text": "Hello"
+        }
+      ],
+      "position": 0,
+      "rate": 1,
+      "playing": true,
+      "biasMs": 0,
+      "theme": "dark"
+    },
     "StandardBatch": {
       "page": "page-1",
       "sequence": 1,

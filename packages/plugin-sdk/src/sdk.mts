@@ -259,6 +259,27 @@ export type StandardChange =
   | {kind: 'unlisten'; node: number; event: string}
 export type StandardBatch = {page: string; sequence: number; revision: string; baseRevision: string; changes: Array<StandardChange>}
 export type StandardReply = {kind: 'ack'; page: string; sequence: number; revision: string} | {kind: 'resync'; page: string; sequence: number; revision: string}
+export type WindowRect = {x: number; y: number; width?: number; height?: number}
+export type WindowLineWord = {text: string; startTimeMs: number; endTimeMs: number}
+export type WindowLine = {timeMs: number; text: string; endTimeMs?: number; translation?: string; words?: Array<WindowLineWord>}
+export type WindowFrame = {
+  lines: Array<WindowLine>
+  position: number
+  id?: string
+  title?: string
+  artist?: string
+  rate?: number
+  playing?: boolean
+  biasMs?: number
+  theme?: 'light' | 'dark'
+  fontSize?: number
+  activeColor?: string
+  inactiveColor?: string
+  alignment?: 'edges' | 'center'
+  language?: 'original' | 'translation' | 'bilingual'
+  subtitles?: boolean
+}
+export type WindowOpenInput = {area: 'floating-lyrics'; position?: WindowRect; alwaysOnTop?: boolean; clickThrough?: boolean; transparent?: boolean}
 export type VisualCategory = 'layouts' | 'widgets' | 'effects' | 'presets'
 export type VisualRole = 'navigation.stack' | 'navigation.tabs' | 'overlay' | 'player.surface' | 'artwork' | 'avatar' | 'title' | 'container' | 'text.line' | 'text.word' | 'text.translation' | 'background' | 'scene' | 'visualizer' | 'control' | 'indicator' | 'progress' | 'list.item' | 'widget' | 'plugin.surface'
 export type VisualIntent = 'back' | 'forward' | 'push' | 'pop' | 'tab' | 'open' | 'close' | 'enter' | 'exit' | 'highlight' | 'reveal' | 'select' | 'press' | 'hover' | 'focus' | 'progress' | 'theme' | 'visibility'
@@ -409,6 +430,11 @@ export type ProtocolPayloads = {
   StandardChange: StandardChange
   StandardBatch: StandardBatch
   StandardReply: StandardReply
+  WindowRect: WindowRect
+  WindowLineWord: WindowLineWord
+  WindowLine: WindowLine
+  WindowFrame: WindowFrame
+  WindowOpenInput: WindowOpenInput
 }
 // </generated-contracts>
 
@@ -733,6 +759,15 @@ export interface Sdk {
   readonly mcp: {
     registerTool(descriptor: ToolDescriptor, handler: ToolHandler): Promise<{name: string}>
     unregisterTool: Async<[name: string], void>
+  }
+  readonly window: {
+    create: Async<[input: WindowOpenInput], Handle>
+    update: Async<[handle: Handle, frame: WindowFrame], void>
+    setAlwaysOnTop: Async<[handle: Handle, enabled: boolean], void>
+    setClickThrough: Async<[handle: Handle, enabled: boolean], void>
+    setPosition: Async<[handle: Handle, position: WindowRect], void>
+    setTransparent: Async<[handle: Handle, enabled: boolean], void>
+    close: Async<[handle: Handle], void>
   }
 }
 
