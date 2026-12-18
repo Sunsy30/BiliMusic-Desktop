@@ -1,0 +1,223 @@
+/* eslint-disable react-hooks/refs -- Gesture model callbacks read the latest props through a stable ref. */
+import {useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent} from 'react'
+import type {CompiledWidget, VisualManifestLike} from '../visual/compiler'
+import {Volume2} from '../../shared/icons'
+import {createVisualVolumeModel, findVolumeGestures, type VolumeGeometry, type VolumeGestureKind} from './visualVolumeModel'
+
+export type VolumeDialControlProps = {
+  readonly widget: CompiledWidget
+  readonly manifest?: VisualManifestLike
+  readonly platforms?: readonly string[]
+  readonly volume: number
+  readonly onVolume: (value: number) => void
+  readonly onAction?: (action: string, value?: string | number | boolean) => void
+  readonly trust?: () => boolean
+  readonly session?: () => string | number | undefined
+  readonly onRejected?: (result: {readonly action: string; readonly reason: string; readonly message: string}) => void
+  readonly surface?: string
+  readonly compact?: boolean
+  readonly disabled?: boolean
+  readonly dialLabel?: string
+  readonly sliderLabel?: string
+  readonly showSlider?: boolean
+}
+
+function percentValue(volume: number, preview: number | undefined): number {
+  const value = typeof preview === 'number' && Number.isFinite(preview) ? preview : volume
+  return Math.max(0, Math.min(100, Math.round((Number.isFinite(value) ? value : 0) * 100)))
+}
+
+function boundedVolume(value: number): number {
+  if (!Number.isFinite(value)) return 0
+  return Math.max(0, Math.min(1, value))
+}
+
+function supportsTouchActionNone(): boolean {
+  if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function') return false
+  try {
+    return CSS.supports('touch-action', 'none')
+  } catch {
+    return false
+  }
+}
+
+export function VolumeDialControl({widget, manifest, platforms, volume, onVolume, onAction, trust, session, onRejected, surface, compact = false, disabled = false, dialLabel, sliderLabel, showSlider = true}: VolumeDialControlProps) {
+  const dialElement = useRef<HTMLDivElement>(null)
+  const sliderElement = useRef<HTMLDivElement>(null)
+  const latest = useRef({volume, onVolume, onAction, trust, session, onRejected, disabled})
+  latest.current = {volume, onVolume, onAction, trust, session, onRejected, disabled}
+  const [preview, setPreview] = useState<number | undefined>()
+  const [dragPointer, setDragPointer] = useState<{readonly kind: VolumeGestureKind; readonly pointerId: number} | undefined>()
+  const platformKey = platforms?.join(',') ?? ''
+  const platformList = useMemo(() => (platformKey ? platformKey.split(',') : undefined), [platformKey])
+  const models = useMemo(() => {
+    const gestures = findVolumeGestures(widget)
+    if (!gestures.dial && !gestures.bar) return undefined
+    return {
+      model: createVisualVolumeModel({
+        widget,
+        manifest,
+        platforms: platformList,
+        getVolume: () => boundedVolume(latest.current.volume),
+        onVolume: value => latest.current.onVolume(value),
+        onAction: (action, value) => latest.current.onAction?.(action, value),
+        trust: () => !latest.current.disabled && (latest.current.trust?.() ?? true),
+        session: () => latest.current.session?.(),
+        onRejected: result => latest.current.onRejected?.(result),
+        onCancel: () => {
+          setPreview(undefined)
+          setDragPointer(undefined)
+        },
+        dialGeometry: (): VolumeGeometry | undefined => {
+          const element = dialElement.current
+          if (!element) return undefined
+          const rect = element.getBoundingClientRect()
+          return {left: rect.left, top: rect.top, width: rect.width, height: rect.height, center: {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2}, radius: Math.min(rect.width, rect.height) / 2}
+        },
+        barGeometry: (): VolumeGeometry | undefined => {
+          const element = sliderElement.current
+          if (!element) return undefined
+          const rect = element.getBoundingClientRect()
+          return {left: rect.left, top: rect.top, width: rect.width, height: rect.height}
+        }
+      })
+    }
+  }, [widget, manifest, platformList])
+  const model = models?.model
+  const gestures = useMemo(() => findVolumeGestures(widget), [widget])
+  const hasDial = Boolean(gestures.dial && model)
+  const hasBar = Boolean(gestures.bar && model)
+  useEffect(
+    () => () => {
+      model?.destroy(false)
+    },
+    [model]
+  )
+  useEffect(() => {
+    if (disabled) model?.cancel(undefined, 'disabled')
+  }, [disabled, model])
+
+  if (!model || (!hasDial && !hasBar)) return null
+
+  const percent = percentValue(volume, preview)
+  const dialName = dialLabel ?? widget.accessibleName ?? '音量转盘'
+  const barName = sliderLabel ?? (widget.accessibleName ? `${widget.accessibleName}滑杆` : '音量滑杆')
+  const pointerTime = (event: PointerEvent<HTMLElement>) => (Number.isFinite(event.timeStamp) ? event.timeStamp : performance.now())
+
+  const start = (kind: VolumeGestureKind, event: PointerEvent<HTMLElement>) => {
+    if (disabled || !event.isPrimary || event.button !== 0) return
+    event.preventDefault()
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId)
+    } catch {
+      // Pointer capture is optional in test DOMs.
+    }
+    const started = model.begin(kind, {x: event.clientX, y: event.clientY, time: pointerTime(event)})
+    if (!started) return
+    setDragPointer({kind, pointerId: event.pointerId})
+    setPreview(model.preview)
+  }
+  const move = (kind: VolumeGestureKind, event: PointerEvent<HTMLElement>) => {
+    if (dragPointer?.kind !== kind || dragPointer.pointerId !== event.pointerId) return
+    const next = model.move(kind, {x: event.clientX, y: event.clientY, time: pointerTime(event)})
+    if (next !== undefined) setPreview(next)
+  }
+  const finish = (kind: VolumeGestureKind, event: PointerEvent<HTMLElement>, cancelled: boolean) => {
+    if (dragPointer?.kind !== kind || dragPointer.pointerId !== event.pointerId) return
+    if (cancelled) model.cancel(kind, 'pointer-cancel')
+    else model.end(kind, {x: event.clientX, y: event.clientY, time: pointerTime(event)})
+    setDragPointer(undefined)
+    setPreview(undefined)
+  }
+  const onKey = (kind: VolumeGestureKind) => (event: KeyboardEvent<HTMLElement>) => {
+    if (disabled) return
+    const current = boundedVolume(volume)
+    const step = 0.01
+    let direction: -1 | 1 | undefined
+    let times = 1
+    if (event.key === 'ArrowRight' || event.key === 'ArrowUp') direction = 1
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowDown') direction = -1
+    else if (event.key === 'PageUp') direction = 1
+    else if (event.key === 'PageDown') direction = -1
+    else if (event.key === 'Home') {
+      direction = -1
+      times = Math.max(1, Math.ceil(current / step))
+    } else if (event.key === 'End') {
+      direction = 1
+      times = Math.max(1, Math.ceil((1 - current) / step))
+    }
+    if (!direction) return
+    if (event.key === 'PageUp' || event.key === 'PageDown') times = 5
+    event.preventDefault()
+    event.stopPropagation()
+    model.step(kind, direction, times)
+  }
+  const progressStyle = {'--volume-progress': `${percent}%`} as CSSProperties
+  const touchActionStyle = supportsTouchActionNone() ? ({touchAction: 'none'} as CSSProperties) : undefined
+  return (
+    <section className={`visual-volume-control${compact ? ' visual-volume-compact' : ''}`} data-visual-volume-widget="" data-surface={surface} aria-label={widget.accessibleName} style={progressStyle}>
+      <header className="visual-volume-heading">
+        <span>{widget.accessibleName || '音量'}</span>
+        <small>{percent}%</small>
+      </header>
+      <div className="visual-volume-body">
+        {hasDial && (
+          <div
+            ref={dialElement}
+            className="visual-volume-dial"
+            role="slider"
+            tabIndex={disabled ? -1 : 0}
+            data-focus="volume-dial"
+            aria-label={dialName}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent}
+            aria-valuetext={`${percent}%`}
+            aria-disabled={disabled || undefined}
+            style={touchActionStyle}
+            onPointerDown={event => start('dial', event)}
+            onPointerMove={event => move('dial', event)}
+            onPointerUp={event => finish('dial', event, false)}
+            onPointerCancel={event => finish('dial', event, true)}
+            onLostPointerCapture={event => finish('dial', event, true)}
+            onKeyDown={onKey('dial')}
+          >
+            <span className="visual-volume-dial-ring" aria-hidden="true" />
+            <span className="visual-volume-dial-center">
+              <Volume2 size={18} />
+              <strong>{percent}%</strong>
+            </span>
+          </div>
+        )}
+        {hasBar && showSlider && (
+          <div
+            ref={sliderElement}
+            className="visual-volume-slider"
+            role="slider"
+            tabIndex={disabled ? -1 : 0}
+            data-focus="volume-slider"
+            aria-label={barName}
+            aria-orientation="horizontal"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent}
+            aria-valuetext={`${percent}%`}
+            aria-disabled={disabled || undefined}
+            style={touchActionStyle}
+            onPointerDown={event => start('bar', event)}
+            onPointerMove={event => move('bar', event)}
+            onPointerUp={event => finish('bar', event, false)}
+            onPointerCancel={event => finish('bar', event, true)}
+            onLostPointerCapture={event => finish('bar', event, true)}
+            onKeyDown={onKey('bar')}
+          >
+            <span className="visual-volume-slider-track" aria-hidden="true">
+              <span className="visual-volume-slider-fill" />
+              <span className="visual-volume-slider-thumb" />
+            </span>
+          </div>
+        )}
+      </div>
+    </section>
+  )
+}

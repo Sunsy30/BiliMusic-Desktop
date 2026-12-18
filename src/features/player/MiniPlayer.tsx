@@ -1,7 +1,7 @@
 import {playbackClick} from '../../shared/playbackClick'
 import {usePlayingChapter} from '../chapters/playingChapter'
 import {EntryList} from './EntryList'
-import {useEffect, useRef, useState} from 'react'
+import {useEffect, useRef, useState, type ReactNode} from 'react'
 import {getCurrentWindow} from '@tauri-apps/api/window'
 import {Captions, Heart, ListMusic, Maximize2, Pause, Play, SkipBack, SkipForward, Volume2, X} from '../../shared/icons'
 import {inDesktopShell} from '../../services/desktopApi'
@@ -15,8 +15,15 @@ import {useBiliSubtitles, useStoredPlaybackLyrics} from '../lyrics/useBiliSubtit
 import {usePlayerStore} from './playerStore'
 import {useVolumeWheel} from './useVolumeWheel'
 
-type Props = {readonly busy: boolean; readonly onRestore: (lyrics?: boolean, queue?: boolean) => void; readonly onFavorite: () => void; readonly favoritePending: boolean; readonly onError: (cause: unknown) => void}
-export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onError}: Props) {
+type Props = {
+  readonly busy: boolean
+  readonly onRestore: (lyrics?: boolean, queue?: boolean) => void
+  readonly onFavorite: () => void
+  readonly favoritePending: boolean
+  readonly onError: (cause: unknown) => void
+  readonly volumeAccessory?: ReactNode
+}
+export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onError, volumeAccessory}: Props) {
   const current = usePlayerStore(state => state.current)
   const chapter = usePlayingChapter()
   const status = usePlayerStore(state => state.status)
@@ -84,7 +91,7 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
         </button>
       </div>
       <button className="mini-artwork-button" title="切换歌词显示" aria-label="切换歌词显示" disabled={!current || busy} onClick={() => setLyricsVisible(value => !value)}>
-        <Artwork src={current?.coverUrl} adaptAspect />
+        <Artwork src={current?.coverUrl} adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
       </button>
       <div className="mini-player-info" data-tauri-drag-region>
         <MarqueeText text={chapter?.title || current?.title || 'BiliMusic'} title />
@@ -119,6 +126,7 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
               <small>{Math.round(volume * 100)}%</small>
             </div>
           )}
+          {volumeOpen && volumeAccessory && <div className="mini-volume-accessory">{volumeAccessory}</div>}
         </div>
       </div>
       <MiniProgress />

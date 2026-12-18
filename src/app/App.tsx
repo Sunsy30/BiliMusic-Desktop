@@ -11,6 +11,10 @@ import {usePanelPresence} from '../shared/usePanelPresence'
 import {usePanelReveal} from '../shared/usePanelReveal'
 import {useMobilePlayerSurface} from '../features/player/useMobilePlayerSurface'
 import {animatePage, usePageMotion} from '../shared/pageMotion'
+import {runVisualRouteTransition} from '../features/motion/routeTransition'
+import {beginNavigationGesture} from '../shared/navigationGestureHooks'
+import type {VisualNavigationIntent} from '../features/motion/navigationRuntime'
+import {VisualVolumeControl} from '../features/player/VisualVolumeControl'
 import {ListSkeleton} from '../shared/ListSkeleton'
 import {afterListMotion} from '../shared/navigationListMotion'
 import {ListActivity, useListDataDuringNavigation, useListReveal} from '../shared/useListMotion'
@@ -173,10 +177,16 @@ export function App() {
   })
   useEffect(() => () => cancelCollectionScroll.current?.(), [])
   const [activeNav, setBaseNav] = useState('此刻')
-  const setActiveNav = useCallback((nav: string) => {
-    dismissEmbeddedView(false)
-    setBaseNav(nav)
+  const navigateStage = useCallback((intent: VisualNavigationIntent, update: () => void, shared = true) => {
+    runVisualRouteTransition({intent, update, sourceRoot: () => stageFrame.current, targetRoot: () => stageFrame.current, shared})
   }, [])
+  const setActiveNav = useCallback(
+    (nav: string, intent: VisualNavigationIntent = 'push') => {
+      dismissEmbeddedView(false)
+      navigateStage(intent, () => setBaseNav(nav))
+    },
+    [navigateStage]
+  )
   const [lyricsOpen, setLyricsOpen] = useState(false)
   const [searchFocused, setSearchFocused] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
@@ -194,19 +204,23 @@ export function App() {
     } else {
       collectionHistory.current = [{item: null, scroll: collectionHistory.current[0]?.scroll ?? scroll, lyrics: false, search: collectionSearch, preview: collectionHistory.current[0]?.preview ?? stagePreview()}]
     }
-    if (origin === 'lyrics') setLyricsOpen(false)
-    setSelectedCollection(item)
-    setCollectionResume(resume)
-    setCollectionSearch('')
-    scrollCollection(0)
+    navigateStage('push', () => {
+      if (origin === 'lyrics') setLyricsOpen(false)
+      setSelectedCollection(item)
+      setCollectionResume(resume)
+      setCollectionSearch('')
+      scrollCollection(0)
+    })
   }
   const closeCollection = () => {
     const origin = collectionHistory.current.pop()
-    setSelectedCollection(origin?.item ?? null)
-    setCollectionResume(undefined)
-    setCollectionSearch(origin?.search ?? '')
-    if (origin?.lyrics && usePlayerStore.getState().current) setLyricsOpen(true)
-    scrollCollection(origin?.scroll ?? 0)
+    navigateStage('back', () => {
+      setSelectedCollection(origin?.item ?? null)
+      setCollectionResume(undefined)
+      setCollectionSearch(origin?.search ?? '')
+      if (origin?.lyrics && usePlayerStore.getState().current) setLyricsOpen(true)
+      scrollCollection(origin?.scroll ?? 0)
+    })
   }
   useEffect(() => {
     const clear = () => {
@@ -275,6 +289,31 @@ export function App() {
   const desktopLyrics = !isMobile && immersivePresent
   const desktopLyricsSurface = useRef<HTMLDivElement>(null)
   usePanelReveal(desktopLyricsSurface, lyricsOpen && !miniMode)
+  const desktopLyricsVisualOpen = useRef(false)
+  useEffect(() => {
+    const open = lyricsOpen && !compactPlayer && !miniMode
+    if (desktopLyricsVisualOpen.current === open) return
+    desktopLyricsVisualOpen.current = open
+    if (compactPlayer || miniMode) return
+    const element = desktopLyricsSurface.current
+    if (!element) return
+    const session = beginNavigationGesture({
+      kind: 'player',
+      intent: open ? 'open' : 'close',
+      role: 'player.surface',
+      interactive: false,
+      shared: false,
+      source: element,
+      target: element,
+      targetContent: element.querySelector<HTMLElement>('.lyrics-view') ?? undefined,
+      sourceDecoration: element.querySelector<HTMLElement>('.player-dock') ?? undefined,
+      reducedMotion: typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      durationMs: 210
+    })
+    if (!session) return
+    session.markCommitted()
+    session.settle(true, {durationMs: 210, easing: 'cubic-out', release: true, restoreFocus: false, restoreScroll: false})
+  }, [lyricsOpen, compactPlayer, miniMode])
   const lyricsTrigger = useRef<HTMLElement>(null)
   const showLyrics = (trigger: HTMLElement, restoreFocus = true) => {
     lyricsTrigger.current = restoreFocus ? trigger : null
@@ -415,13 +454,19 @@ export function App() {
       const origin = activeNav === '探索' ? (compact ? '此刻' : '收藏库') : activeNav
       libraryReturn.current = {nav: origin, preview: stagePreview()}
     }
-    setActiveNav(nav)
-    scrollCollection(0)
+    navigateStage('push', () => {
+      dismissEmbeddedView(false)
+      setBaseNav(nav)
+      scrollCollection(0)
+    })
   }
   const closeLibraryPage = () => {
     const origin = libraryReturn.current
     libraryReturn.current = null
-    setActiveNav(origin?.nav || (compact ? '此刻' : '收藏库'))
+    navigateStage('back', () => {
+      dismissEmbeddedView(false)
+      setBaseNav(origin?.nav || (compact ? '此刻' : '收藏库'))
+    })
   }
   const openPlaylist = (id: string) => openLibraryPage(`playlist:${id}`)
   const openFolder = (id: string) => openLibraryPage(`collections:${id}`)
@@ -575,17 +620,22 @@ export function App() {
     }
   }
 
-  const openSearch = (value?: string, keepInputFocus = false) => {
-    resetCollection()
-    setActiveNav('探索')
-    setLyricsOpen(false)
+  const openSearch = (value?: string, keepInputFocus = false, intent: VisualNavigationIntent = 'push') => {
     if (value !== undefined) {
       if (!value.trim()) searchReturn.current = undefined
       else if (searchActive && !submittedQuery) searchReturn.current = stagePreview()
-      setQuery(value)
-      setSubmittedQuery(value.trim())
-      setSearchFocused(keepInputFocus)
     }
+    navigateStage(intent, () => {
+      resetCollection()
+      dismissEmbeddedView(false)
+      setBaseNav('探索')
+      setLyricsOpen(false)
+      if (value !== undefined) {
+        setQuery(value)
+        setSubmittedQuery(value.trim())
+        setSearchFocused(keepInputFocus)
+      }
+    })
   }
   useEffect(() => {
     const navigate = (event: Event) => {
@@ -615,7 +665,7 @@ export function App() {
     pluginListReturn.current = {preview: stagePreview(), scroll: pluginScroll.current?.scrollTop ?? 0, focusId: origin.id}
     setActiveNav(`plugin:${id}`)
   }
-  const closeExtensionsPage = () => setActiveNav(pluginId ? '插件' : '我的')
+  const closeExtensionsPage = () => setActiveNav(pluginId ? '插件' : '我的', 'back')
   const runSearch = (value: string) => {
     const normalized = value.trim()
     if (!normalized) {
@@ -772,7 +822,7 @@ export function App() {
       }
       if (embeddedActive) {
         event.preventDefault()
-        backEmbeddedView(true)
+        navigateStage('back', () => backEmbeddedView(true))
         return
       }
       if (libraryDetail) {
@@ -799,12 +849,12 @@ export function App() {
       }
       if (activeNav === '探索' && submittedQuery) {
         event.preventDefault()
-        openSearch('')
+        openSearch('', false, 'back')
         return
       }
       if (activeNav !== '此刻') {
         event.preventDefault()
-        setActiveNav('此刻')
+        setActiveNav('此刻', 'back')
       }
     }
     window.addEventListener('bilimusic-back', back)
@@ -859,7 +909,7 @@ export function App() {
       >
         {!(wideTabletDock && showCollapse) && (
           <>
-            <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect />
+            <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
             <span className="dock-track-copy">
               <strong>{chapters.song?.title || current?.title || '尚未播放'}</strong>
               <small>{current ? playingArtist : '从音乐库选择歌曲'}</small>
@@ -991,7 +1041,7 @@ export function App() {
                       openSearch()
                       return
                     }
-                    setActiveNav(label)
+                    setActiveNav(label, 'tab')
                     if (label === '我的' && syncAttention) {
                       revealSync()
                     }
@@ -1104,7 +1154,7 @@ export function App() {
           <div ref={stageFrame} className="stage-route-frame" data-edge-track>
             {embeddedActive && embeddedView ? (
               <header className="topbar recommendation-topbar">
-                <button type="button" aria-label="返回上一页" onClick={() => backEmbeddedView(true)}>
+                <button type="button" aria-label="返回上一页" onClick={() => navigateStage('back', () => backEmbeddedView(true))}>
                   <ArrowLeft size={19} />
                 </button>
                 <h1 className="embedded-extension-heading">
@@ -1137,7 +1187,7 @@ export function App() {
                       type="button"
                       disabled={!selectedCollection && !libraryDetail && activeNav === '此刻'}
                       aria-label={libraryDetail || selectedCollection || (searchActive && submittedQuery) ? '返回上一页' : '返回主页'}
-                      onClick={selectedCollection ? closeCollection : libraryDetail ? closeLibraryPage : searchActive && submittedQuery ? () => openSearch('') : () => setActiveNav('此刻')}
+                      onClick={selectedCollection ? closeCollection : libraryDetail ? closeLibraryPage : searchActive && submittedQuery ? () => openSearch('', false, 'back') : () => setActiveNav('此刻', 'back')}
                     >
                       <ArrowLeft size={18} />
                     </button>
@@ -1155,7 +1205,7 @@ export function App() {
                       onFocus={() => {
                         setSearchFocused(true)
                         resetCollection()
-                        setActiveNav('探索')
+                        setActiveNav('探索', 'tab')
                       }}
                       onBlur={() => setSearchFocused(false)}
                       onChange={value => {
@@ -1253,7 +1303,9 @@ export function App() {
                 <div className="hero-copy">
                   <div className="hero-summary">
                     <span className="eyebrow coral">{current ? 'NOW PLAYING' : 'YOUR MUSIC SPACE'}</span>
-                    <h2>{chapters.song?.title || current?.title || '你的音乐，从这里开始'}</h2>
+                    <h2 data-visual-role="title" data-visual-key={current ? `track-title:${current.id}` : undefined}>
+                      {chapters.song?.title || current?.title || '你的音乐，从这里开始'}
+                    </h2>
                     <p>{current ? playingSummary : '搜索 B 站音乐，收藏喜欢的分 P，整理自己的歌单。'}</p>
                   </div>
                   <button
@@ -1271,7 +1323,7 @@ export function App() {
                 </div>
                 {current && (
                   <button className="hero-cover-button" onClick={event => showLyrics(event.currentTarget, !compactPlayer || event.detail === 0)} aria-label="查看当前歌曲歌词">
-                    <Artwork src={current.coverUrl} adaptAspect />
+                    <Artwork src={current.coverUrl} adaptAspect visualRole="artwork" visualKey={`track:${current.id}`} />
                   </button>
                 )}
               </section>
@@ -1349,6 +1401,8 @@ export function App() {
                           return (
                             <div
                               className="track-row playing-row"
+                              data-visual-role="container"
+                              data-visual-key={`track-row:${track.id}`}
                               data-offline-unavailable={offlineUnavailable(track, offline) || undefined}
                               data-current-row={isCurrent ? track.id : undefined}
                               role="row"
@@ -1374,9 +1428,11 @@ export function App() {
                               </button>
                               <span className="track-title">
                                 <button className="home-cover-button" disabled={offlineUnavailable(track, offline)} onClick={playbackClick(() => void usePlayerStore.getState().playFromList(homeTracks.data || [], track.id), 'button')} aria-label={`播放 ${track.title} 封面`}>
-                                  <Artwork variant="thumbnail" src={track.coverUrl} className="mini-cover" adaptAspect />
+                                  <Artwork variant="thumbnail" src={track.coverUrl} className="mini-cover" adaptAspect visualRole="artwork" visualKey={`track:${track.id}`} />
                                 </button>
-                                <strong>{track.title}</strong>
+                                <strong data-visual-role="title" data-visual-key={`track-title:${track.id}`}>
+                                  {track.title}
+                                </strong>
                               </span>
                               <span>{track.artist || '歌手未知'}</span>
                               <span>{track.album || '专辑未知'}</span>
@@ -1472,7 +1528,7 @@ export function App() {
             </div>
           </header>
           <div className="now-card" data-material-role="surface" data-surface="featured">
-            <Artwork src={current?.coverUrl} className="now-art" />
+            <Artwork src={current?.coverUrl} className="now-art" visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
             <div className="now-meta">
               <div>
                 <strong>{chapters.song?.title || current?.title || '尚未播放'}</strong>
@@ -1503,6 +1559,11 @@ export function App() {
           <div ref={mobilePlayer.ref} className="mobile-player-surface lyrics-immersive" inert={!lyricsOpen || (queueSheet && queueOpen)}>
             <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" />
             {renderLyrics()}
+            {compactPlayer && (
+              <div className="visual-volume-float">
+                <VisualVolumeControl surface="compact-player" compact />
+              </div>
+            )}
             {renderDock(true)}
           </div>
         )}
@@ -1591,7 +1652,16 @@ export function App() {
         )}
         <TrackActionsHost />
       </div>
-      {miniMode && <MiniPlayer busy={miniBusy} onRestore={(lyrics, queue) => void changeMiniMode(false, lyrics, queue)} onFavorite={() => void toggleCurrentFavorite()} favoritePending={favoritePending} onError={cause => setActionError(commandErrorMessage(cause))} />}
+      {miniMode && (
+        <MiniPlayer
+          busy={miniBusy}
+          onRestore={(lyrics, queue) => void changeMiniMode(false, lyrics, queue)}
+          onFavorite={() => void toggleCurrentFavorite()}
+          favoritePending={favoritePending}
+          onError={cause => setActionError(commandErrorMessage(cause))}
+          volumeAccessory={<VisualVolumeControl surface="mini-player" compact />}
+        />
+      )}
       {miniMode && (actionError || playbackError) && (
         <div className="mini-player-error" role="alert">
           <span>{actionError || playbackError?.message}</span>

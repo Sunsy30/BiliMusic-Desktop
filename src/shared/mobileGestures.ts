@@ -7,6 +7,8 @@ import {stopPageMotion} from './pageMotion'
 import {revealLeft, slideNavigation, transformX} from './slideNavigation'
 import {holdListUpdates} from './navigationListMotion'
 import {isNativeTextInteraction} from './nativeTextEditing'
+import {beginNavigationGesture, hasNavigationGestureHooks, navigationPointerTarget} from './navigationGestureHooks'
+import type {VisualNavigationSession} from '../features/motion/navigationRuntime'
 
 const directControls = '[data-touch-picker],[data-order-editor],[data-swipe-cover],input,select,[role="slider"],.track-select,[data-mini-dock],.dock-track-group,.queue-sheet-handle,.queue-drag-handle,.order-drag-handle,.lyrics-close,.comments-sheet-handle,.collection-sheet-handle,.touch-sheet-handle,video'
 
@@ -44,6 +46,50 @@ type NavigationDrag = {
   frame?: number
   preview?: HTMLElement
   indicator?: {element: HTMLElement; base: number; step: number}
+  session?: VisualNavigationSession
+}
+
+// eslint-disable-next-line sonarjs/cognitive-complexity -- The bounded mapping from host drag targets to navigation descriptors stays in one place.
+function beginDragVisualSession({owner, track, preview, width, back}: {owner: HTMLElement; track: HTMLElement; preview?: HTMLElement; width: number; back: boolean}): VisualNavigationSession | undefined {
+  if (!hasNavigationGestureHooks() || !owner.isConnected || width <= 0) return undefined
+  const portal = back && owner.hasAttribute('data-mobile-page')
+  const doc = owner.ownerDocument
+  if (!doc || typeof doc.getElementById !== 'function') return undefined
+  const root = doc.getElementById('root') ?? doc.body
+  const pane = track.querySelector<HTMLElement>('.swipe-pane[data-swipe-position="0"]') ?? track
+  let scrim: HTMLElement | undefined
+  const sibling = owner.previousElementSibling
+  if (back && sibling && sibling.classList.contains('mobile-page-scrim')) scrim = sibling as HTMLElement
+  let targetRoot: HTMLElement = track
+  if (back) targetRoot = portal ? root : (preview ?? root)
+  let kind: 'portal' | 'route' | 'tab' = 'tab'
+  if (back) kind = portal ? 'portal' : 'route'
+  let target: HTMLElement = root
+  if (back) target = portal ? root : (preview ?? root)
+  return beginNavigationGesture({
+    kind,
+    intent: back ? 'back' : 'tab',
+    role: back ? 'navigation.stack' : 'navigation.tabs',
+    interactive: true,
+    shared: back,
+    source: owner,
+    target,
+    sourceRoot: back ? track : pane,
+    targetRoot,
+    trigger: navigationPointerTarget(),
+    ...(scrim ? {scrim} : {}),
+    reducedMotion: doc.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+  })
+}
+
+function settleDragVisualSession(session: VisualNavigationSession | undefined, commit: boolean, durationMs: number) {
+  if (!session || session.released) return
+  const bounded = Math.max(0, Math.min(450, Number.isFinite(durationMs) ? durationMs : 300))
+  session.settle(commit, {durationMs: bounded, easing: 'cubic-out', release: false, restoreFocus: !commit, restoreScroll: !commit})
+}
+
+function timingDuration(timing: number | {readonly duration: number}): number {
+  return typeof timing === 'number' ? timing : timing.duration
 }
 
 function swipeDirection(back: boolean, offset: number, fallback?: '' | 'next' | 'previous'): '' | 'next' | 'previous' {
@@ -93,6 +139,7 @@ export function installMobileGestures() {
     if (frame !== undefined) cancelAnimationFrame(frame)
     const interrupt = () => {
       motion?.cancel()
+      drag.session?.cancel({durationMs: 0, restoreFocus: true, restoreScroll: true})
       reset()
     }
     const reset = () => {
@@ -110,8 +157,13 @@ export function installMobileGestures() {
     // A portal keeps its current transform and finishes its own exit.
     const portal = back && owner.hasAttribute('data-mobile-page')
     if (portal && direction) {
-      dispatchBack({element: owner, timing: edgeBackTiming(width - paintedOffset, width, velocity)})
+      const timing = edgeBackTiming(width - paintedOffset, width, velocity)
+      dispatchBack({element: owner, timing})
       if (owner.hasAttribute('data-page-closing') || !owner.isConnected) {
+        if (drag.session) {
+          drag.session.markCommitted()
+          drag.session.settle(true, {durationMs: timingDuration(timing), easing: 'cubic-out', release: true})
+        }
         endSwipe(drag)
         drag.releaseLists()
         return
@@ -121,6 +173,7 @@ export function installMobileGestures() {
     const commitBack = back && !portal && direction
     const advance = commitTab || commitBack
     if (!advance && !paintedOffset) {
+      drag.session?.cancel({durationMs: 0, restoreFocus: true, restoreScroll: true})
       reset()
       drag.releaseLists()
       return
@@ -142,12 +195,19 @@ export function installMobileGestures() {
           to: indicatorPosition(drag, end)
         }
     const timing = back ? edgeBackTiming(end - paintedOffset, width, velocity) : advance ? 205 : 175
+    const session = drag.session
+    if (session) settleDragVisualSession(session, Boolean(advance), timingDuration(timing))
     const motion = slideNavigation(
       track,
       base + paintedOffset,
       base + end,
       timing,
       () => {
+        if (session) {
+          session.seek(advance ? 1 : 0)
+          if (advance) session.markCommitted()
+          session.release({restoreFocus: !advance, restoreScroll: !advance})
+        }
         if (commitBack && owner.dataset.stageRoute === route)
           flushSync(() => {
             dispatchBack()
@@ -225,7 +285,8 @@ export function installMobileGestures() {
         // Keep the app wallpaper visible through both routes. Clip only the
         // previous page's content to the strip uncovered by the foreground.
         const preview = back && track !== owner ? (owner.querySelector<HTMLElement>(':scope > .stage-back-preview') ?? undefined) : undefined
-        press.dragging = {owner, track, back, width, preview, base: -index * width, offset: 0, paintedOffset: 0, releaseLists: holdListUpdates(), indicator: indicator && step ? {element: indicator, base: index * step, step} : undefined}
+        const session = beginDragVisualSession({owner, track, preview, width, back})
+        press.dragging = {owner, track, back, width, preview, base: -index * width, offset: 0, paintedOffset: 0, releaseLists: holdListUpdates(), indicator: indicator && step ? {element: indicator, base: index * step, step} : undefined, ...(session ? {session} : {})}
       }
       if (event.cancelable) event.preventDefault()
       const drag = press.dragging
@@ -244,6 +305,7 @@ export function installMobileGestures() {
         drag.frame = undefined
         drag.paintedOffset = drag.offset
         beginSwipe(drag)
+        drag.session?.pushProgress(Math.max(0, Math.min(1, Math.abs(drag.offset) / drag.width)))
         const nextDir = swipeDirection(back, drag.offset, drag.dragDirection)
         if (!owner.hasAttribute('data-navigation-drag') || drag.dragDirection !== nextDir) {
           drag.dragDirection = nextDir
