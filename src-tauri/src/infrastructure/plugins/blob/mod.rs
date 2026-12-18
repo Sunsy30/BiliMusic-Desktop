@@ -71,6 +71,20 @@ pub enum BlobError {
     /// settings page to clear, but this instance must not read or overwrite it.
     #[error("Blob 数据属于其他发布者")]
     IdentityMismatch,
+    /// A host-side authorization, cancellation or deadline check failed while
+    /// the operation waited for its storage lock. The mapped failure code is
+    /// preserved for the plugin bridge.
+    #[error("Blob 操作已中止")]
+    Aborted(BlobAbort),
+}
+
+/// Reason a guarded Blob operation stopped before committing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlobAbort {
+    Cancelled,
+    Timeout,
+    StaleContext,
+    PermissionDenied,
 }
 
 /// The publisher half of the installation identity. `key_id` is recorded with
@@ -268,6 +282,11 @@ impl BlobStorage {
         } else {
             Ok(())
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_expire_leases(&self, now: u64) {
+        self.leases.expire(now);
     }
 
     /// SQLite serializes metadata, but file changes span both sides of a

@@ -101,6 +101,21 @@ pub(super) fn record_timeline(app: &AppHandle, record: TimelineRecord<'_>) {
     timeline.record_native(record.key, entry);
 }
 
+/// Reply size for R20 without reserializing large binary envelopes. A Blob
+/// read returns exactly `{"$bytes":"<base64>"}`, whose serialized JSON size
+/// is the ASCII payload length plus the fixed envelope.
+fn timeline_reply_bytes(value: &Value) -> Option<u64> {
+    if let Some(object) = value.as_object()
+        && object.len() == 1
+        && let Some(encoded) = object.get("$bytes").and_then(Value::as_str)
+    {
+        return Some(encoded.len() as u64 + 13);
+    }
+    serde_json::to_vec(value)
+        .ok()
+        .map(|bytes| bytes.len() as u64)
+}
+
 pub(super) fn link_timeline(app: &AppHandle, trace: Option<&str>, key: &str) {
     if let (Some(trace), Some(timeline)) = (trace, app.try_state::<OperationTimeline>()) {
         timeline.link(trace, key);
@@ -212,6 +227,21 @@ fn arbitrate_budget(
 /// user-facing prompt and report a user-wait window to the host.
 fn may_show_user_prompt(method: &str, user_initiated: bool) -> bool {
     user_initiated && INTERACTIVE_WAIT_METHODS.contains(&method)
+}
+
+fn is_queue_resolution(call: &PluginCall) -> bool {
+    (call.invocation == "extension" && call.context["context"]["queueResolution"] == true)
+        || (call.invocation == "activate" && call.context["queueResolution"] == true)
+}
+
+/// Whether a runtime host call comes from an ordinary logical plugin
+/// invocation, rather than queue resolution, preparation or deactivation.
+pub(super) fn normal_logical_context(call: &PluginCall) -> bool {
+    matches!(
+        call.invocation.as_str(),
+        "command" | "view" | "event" | "extension" | "tool" | "activate"
+    ) && !call.method.starts_with('$')
+        && !is_queue_resolution(call)
 }
 
 /// Effective deadline for waiting on a frontend capability reply.
@@ -442,6 +472,13 @@ struct PendingCall {
     owner: Arc<Owner>,
     method: String,
     reply: oneshot::Sender<Reply>,
+    /// One-time claim for legacy IPC commands that mutate storage. A claimed
+    /// request cannot execute a second time, so a retried invoke never writes
+    /// twice.
+    claimed: bool,
+    /// Real cancellation signal owned by the runtime invocation. Legacy IPC
+    /// commands re-check it while waiting for storage locks and before commit.
+    cancelled: watch::Receiver<bool>,
     may_show_prompt: bool,
     from_provider: bool,
     budget: Option<Arc<CallBudget>>,
@@ -452,11 +489,161 @@ struct PendingCall {
 }
 
 #[derive(Default)]
+struct PendingState {
+    calls: HashMap<String, PendingCall>,
+    direct: HashMap<String, usize>,
+}
+
+impl PendingState {
+    fn in_flight(&self, instance: &str) -> usize {
+        self.calls
+            .values()
+            .filter(|call| call.owner.instance == instance)
+            .count()
+            + self.direct.get(instance).copied().unwrap_or(0)
+    }
+
+    fn check_capacity(&self, instance: &str) -> Result<(), PluginFailure> {
+        if self.in_flight(instance) >= MAX_PENDING {
+            return Err(PluginFailure::new("limit_exceeded", "插件请求过多"));
+        }
+        Ok(())
+    }
+}
+
+/// RAII slot for one in-flight direct capability call. It shares the
+/// per-instance limit with legacy pending calls and releases on completion,
+/// error, cancellation, timeout or task drop. Direct calls never enter the
+/// pending request map, so the legacy IPC command cannot claim them.
+pub(super) struct DirectLease {
+    pending: Arc<Mutex<PendingState>>,
+    instance: String,
+}
+
+impl Drop for DirectLease {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.pending.lock() {
+            let release = state
+                .direct
+                .get(&self.instance)
+                .is_some_and(|count| *count <= 1);
+            if release {
+                state.direct.remove(&self.instance);
+            } else if let Some(count) = state.direct.get_mut(&self.instance) {
+                *count -= 1;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct PendingOwnerState {
+    pub(super) claimed_current: bool,
+    pub(super) cancelled: bool,
+    pub(super) budget_expired: bool,
+}
+
+pub(super) type DirectResponse =
+    std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, PluginFailure>> + Send>>;
+type DirectHandler =
+    Arc<dyn Fn(AppHandle, Arc<Owner>, PluginCall, DirectLease) -> DirectResponse + Send + Sync>;
+
+/// A registered direct capability handler. The method list lives with the
+/// owning module so the public bridge does not grow method-name branches.
+pub(super) struct DirectAdapter {
+    methods: &'static [&'static str],
+    handler: DirectHandler,
+}
+
+impl DirectAdapter {
+    pub(super) fn new(methods: &'static [&'static str], handler: DirectHandler) -> Self {
+        Self { methods, handler }
+    }
+
+    fn handles(&self, method: &str) -> bool {
+        self.methods.contains(&method)
+    }
+
+    fn call(
+        &self,
+        app: AppHandle,
+        owner: Arc<Owner>,
+        call: PluginCall,
+        lease: DirectLease,
+    ) -> DirectResponse {
+        (self.handler)(app, owner, call, lease)
+    }
+}
+
+struct DirectRegistry {
+    adapters: Vec<DirectAdapter>,
+}
+
+impl Default for DirectRegistry {
+    fn default() -> Self {
+        Self {
+            adapters: vec![super::plugin_blob::direct_adapter()],
+        }
+    }
+}
+
+impl DirectRegistry {
+    fn find(&self, method: &str) -> Option<&DirectAdapter> {
+        self.adapters.iter().find(|adapter| adapter.handles(method))
+    }
+}
+
+/// Host-only debug switch for the Blob direct path. It is read from the host
+/// process at startup, defaults to off, and is sampled once per new request;
+/// plugins and frontend payloads cannot modify it.
+const BLOB_DIRECT_DEBUG_ENV: &str = "BILIMUSIC_DEBUG_BLOB_DIRECT";
+
+fn blob_direct_debug_from_env() -> bool {
+    std::env::var_os(BLOB_DIRECT_DEBUG_ENV).is_some_and(|value| value == "1")
+}
+
 pub(super) struct FrontendBridge {
-    pending: Mutex<HashMap<String, PendingCall>>,
+    pending: Arc<Mutex<PendingState>>,
+    direct: DirectRegistry,
+    blob_direct_debug: AtomicBool,
+}
+
+impl Default for FrontendBridge {
+    fn default() -> Self {
+        Self {
+            pending: Arc::new(Mutex::new(PendingState::default())),
+            direct: DirectRegistry::default(),
+            blob_direct_debug: AtomicBool::new(blob_direct_debug_from_env()),
+        }
+    }
 }
 
 impl FrontendBridge {
+    #[cfg(test)]
+    pub(super) fn set_blob_direct_debug(&self, enabled: bool) {
+        self.blob_direct_debug.store(enabled, Ordering::Release);
+    }
+
+    pub(super) fn blob_direct_debug(&self) -> bool {
+        self.blob_direct_debug.load(Ordering::Acquire)
+    }
+
+    fn direct_adapter(&self, call: &PluginCall) -> Option<&DirectAdapter> {
+        (self.blob_direct_debug() && normal_logical_context(call))
+            .then(|| self.direct.find(&call.method))
+            .flatten()
+    }
+
+    fn reserve_direct(&self, instance: &str) -> Result<DirectLease, PluginFailure> {
+        let mut state = self.pending.lock().map_err(|_| internal())?;
+        state.check_capacity(instance)?;
+        *state.direct.entry(instance.to_owned()).or_insert(0) += 1;
+        Ok(DirectLease {
+            pending: Arc::clone(&self.pending),
+            instance: instance.to_owned(),
+        })
+    }
+
     pub(super) async fn call(
         &self,
         app: &AppHandle,
@@ -466,9 +653,7 @@ impl FrontendBridge {
         if *call.cancelled.borrow() || !owner.is_current(app).await? {
             return Err(cancelled());
         }
-        if (call.invocation == "extension" && call.context["context"]["queueResolution"] == true)
-            || (call.invocation == "activate" && call.context["queueResolution"] == true)
-        {
+        if is_queue_resolution(&call) {
             if call.invocation == "extension"
                 && call.context["contract"] == "bilimusic.content.browse"
                 && call.method == "http.request"
@@ -525,6 +710,49 @@ impl FrontendBridge {
             }
             return result;
         }
+        // Sample the host-only debug switch once per new request. Once a
+        // direct adapter is selected, its error is returned to the worker
+        // unchanged; a failed direct call is never replayed over the bridge.
+        if let Some(adapter) = self.direct_adapter(&call) {
+            let lease = self.reserve_direct(&owner.instance)?;
+            let started = timeline_enabled(app).then(Instant::now);
+            let key = call.operation.clone();
+            let subject = timeline_subject(&call.method);
+            let plugin_id = owner.id.clone();
+            if started.is_some() {
+                record_timeline(
+                    app,
+                    TimelineRecord {
+                        key: &key,
+                        event: "host-call",
+                        subject,
+                        outcome: "started",
+                        plugin_id: Some(&plugin_id),
+                        ..Default::default()
+                    },
+                );
+            }
+            let result = adapter.call(app.clone(), owner.clone(), call, lease).await;
+            if let Some(started) = started {
+                let bytes = result.as_ref().ok().and_then(timeline_reply_bytes);
+                record_timeline(
+                    app,
+                    TimelineRecord {
+                        key: &key,
+                        event: "reply",
+                        subject,
+                        outcome: timeline_outcome(result.as_ref().err()),
+                        code: result.as_ref().err().map(timeline_code),
+                        duration: Some(started.elapsed()),
+                        bytes,
+                        round_trips: Some(1),
+                        plugin_id: Some(&plugin_id),
+                        ..Default::default()
+                    },
+                );
+            }
+            return result;
+        }
         let request = uuid::Uuid::new_v4().to_string();
         let (reply, mut receiver) = oneshot::channel();
         let context = call
@@ -539,20 +767,15 @@ impl FrontendBridge {
         let budget = call.budget.clone();
         {
             let mut pending = self.pending.lock().map_err(|_| internal())?;
-            if pending
-                .values()
-                .filter(|p| p.owner.instance == owner.instance)
-                .count()
-                >= MAX_PENDING
-            {
-                return Err(PluginFailure::new("limit_exceeded", "插件请求过多"));
-            }
-            pending.insert(
+            pending.check_capacity(&owner.instance)?;
+            pending.calls.insert(
                 request.clone(),
                 PendingCall {
                     owner: owner.clone(),
                     method: call.method.clone(),
                     reply,
+                    claimed: false,
+                    cancelled: call.cancelled.clone(),
                     may_show_prompt,
                     from_provider: call.invocation == "extension",
                     budget: budget.clone(),
@@ -587,7 +810,7 @@ impl FrontendBridge {
                     .bridge
                     .pending
                     .lock()
-                    .is_ok_and(|mut pending| pending.remove(self.request).is_some());
+                    .is_ok_and(|mut pending| pending.calls.remove(self.request).is_some());
                 if removed {
                     let _ = self.app.emit_to(
                         "main",
@@ -662,11 +885,7 @@ impl FrontendBridge {
             Err(cancelled())
         };
         if let (Some(started), Some(subject)) = (timeline_started, subject) {
-            let bytes = finished
-                .as_ref()
-                .ok()
-                .and_then(|value| serde_json::to_vec(value).ok())
-                .map(|value| value.len() as u64);
+            let bytes = finished.as_ref().ok().and_then(timeline_reply_bytes);
             record_timeline(
                 app,
                 TimelineRecord {
@@ -688,7 +907,7 @@ impl FrontendBridge {
 
     fn set_user_wait(&self, request: &str, waiting: bool) -> Result<(), PluginFailure> {
         let mut pending = self.pending.lock().map_err(|_| internal())?;
-        let call = pending.get_mut(request).ok_or_else(cancelled)?;
+        let call = pending.calls.get_mut(request).ok_or_else(cancelled)?;
         if !call.may_show_prompt {
             return Err(PluginFailure::new(
                 "permission_denied",
@@ -713,7 +932,9 @@ impl FrontendBridge {
 
     fn cancel(&self, instance: &str) {
         if let Ok(mut pending) = self.pending.lock() {
-            pending.retain(|_, call| call.owner.instance != instance);
+            pending
+                .calls
+                .retain(|_, call| call.owner.instance != instance);
         }
     }
 }
@@ -927,12 +1148,90 @@ impl PluginHost {
             .pending
             .lock()
             .map_err(|_| internal())?
+            .calls
             .get(request)
             .filter(|pending| {
                 pending.method == method && pending.owner.active.load(Ordering::Acquire)
             })
             .map(|pending| pending.owner.clone())
             .ok_or_else(cancelled)
+    }
+
+    /// Claims a pending request for a state-changing legacy IPC command. The
+    /// same request and method can execute at most once even if the frontend
+    /// retries the invoke before the completion arrives.
+    pub(super) fn claim_pending_owner(
+        &self,
+        request: &str,
+        method: &str,
+    ) -> Result<Arc<Owner>, PluginFailure> {
+        let mut pending = self.bridge.pending.lock().map_err(|_| internal())?;
+        let call = pending.calls.get_mut(request).ok_or_else(cancelled)?;
+        if call.method != method
+            || !call.owner.active.load(Ordering::Acquire)
+            || call.claimed
+            || *call.cancelled.borrow()
+        {
+            return Err(cancelled());
+        }
+        if call
+            .budget
+            .as_ref()
+            .is_some_and(|budget| budget.is_expired(tokio::time::Instant::now()))
+        {
+            return Err(PluginFailure::new("timeout", "插件请求超时"));
+        }
+        call.claimed = true;
+        Ok(call.owner.clone())
+    }
+
+    /// Snapshots claim, real cancellation and budget state for a claimed
+    /// legacy Blob command. The pending lock is released before the budget
+    /// lock is taken so the lock order stays one-way.
+    pub(super) fn pending_owner_state(
+        &self,
+        request: &str,
+        method: &str,
+        owner: &Arc<Owner>,
+    ) -> PendingOwnerState {
+        let snapshot = self
+            .bridge
+            .pending
+            .lock()
+            .map(|pending| {
+                pending.calls.get(request).map(|call| {
+                    let claimed_current = call.method == method
+                        && call.claimed
+                        && call.owner.active.load(Ordering::Acquire)
+                        && Arc::ptr_eq(&call.owner, owner);
+                    (
+                        claimed_current,
+                        *call.cancelled.borrow(),
+                        call.budget.clone(),
+                    )
+                })
+            })
+            .ok()
+            .flatten();
+        let Some((claimed_current, cancelled, budget)) = snapshot else {
+            return PendingOwnerState::default();
+        };
+        PendingOwnerState {
+            claimed_current,
+            cancelled,
+            budget_expired: budget
+                .is_some_and(|budget| budget.is_expired(tokio::time::Instant::now())),
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_blob_direct_debug(&self, enabled: bool) {
+        self.bridge.set_blob_direct_debug(enabled);
+    }
+
+    #[cfg(test)]
+    pub(super) fn blob_direct_debug(&self) -> bool {
+        self.bridge.blob_direct_debug()
     }
 
     fn provider_caller(
@@ -944,6 +1243,7 @@ impl PluginHost {
     ) -> Result<Arc<Owner>, PluginFailure> {
         let pending = self.bridge.pending.lock().map_err(|_| internal())?;
         let call = pending
+            .calls
             .get(request)
             .filter(|call| {
                 call.method == "extensions.call" && call.owner.active.load(Ordering::Acquire)
@@ -974,6 +1274,7 @@ impl PluginHost {
             .pending
             .lock()
             .map_err(|_| internal())?
+            .calls
             .get(request)
             .filter(|pending| {
                 pending.may_show_prompt
@@ -2737,6 +3038,7 @@ pub fn extension_complete(
         .pending
         .lock()
         .map_err(|_| internal())?
+        .calls
         .remove(&request)
         .ok_or_else(cancelled)?;
     let reply = match error {
@@ -2772,6 +3074,7 @@ pub fn extension_focus_main(
         .pending
         .lock()
         .map_err(|_| internal())?
+        .calls
         .get(&request)
         .is_some_and(|pending| pending.may_show_prompt);
     if !show {
@@ -3347,11 +3650,14 @@ mod tests {
         budget: Option<Arc<CallBudget>>,
     ) -> (PendingCall, oneshot::Receiver<Reply>) {
         let (reply, receiver) = oneshot::channel();
+        let (_cancel, cancelled) = watch::channel(false);
         (
             PendingCall {
                 owner: Arc::new(owner(instance)),
                 method: method.to_owned(),
                 reply,
+                claimed: false,
+                cancelled,
                 may_show_prompt,
                 from_provider: false,
                 budget,
@@ -3359,6 +3665,292 @@ mod tests {
             },
             receiver,
         )
+    }
+
+    fn plugin_call(invocation: &str, method: &str, context: Value) -> PluginCall {
+        let (_cancel, cancelled) = watch::channel(false);
+        PluginCall {
+            method: method.into(),
+            args: vec![json!({})],
+            invocation: invocation.into(),
+            operation: uuid::Uuid::new_v4().to_string(),
+            context,
+            programmatic: false,
+            cancelled,
+            deadline: None,
+            budget: None,
+        }
+    }
+
+    #[test]
+    fn blob_direct_selection_is_opt_in_and_limited_to_normal_chunk_contexts() {
+        let host = PluginHost::default();
+        let bridge = &host.bridge;
+        assert!(!host.blob_direct_debug(), "host debug switch defaults off");
+        let read = plugin_call(
+            "command",
+            "blob.read",
+            json!({"context": {"trigger": "menu"}}),
+        );
+        let write = plugin_call("view", "blob.write", json!({}));
+        assert!(bridge.direct_adapter(&read).is_none());
+        host.set_blob_direct_debug(true);
+        assert!(host.blob_direct_debug());
+        assert!(bridge.direct_adapter(&read).is_some());
+        assert!(bridge.direct_adapter(&write).is_some());
+        for (invocation, method, context) in [
+            ("event", "blob.read", json!({})),
+            (
+                "extension",
+                "blob.write",
+                json!({"context": {"fromExtension": "author.caller"}}),
+            ),
+            ("tool", "blob.read", json!({})),
+            ("activate", "blob.write", json!({"reason": "command"})),
+        ] {
+            assert!(
+                bridge
+                    .direct_adapter(&plugin_call(invocation, method, context))
+                    .is_some(),
+                "{invocation} {method}"
+            );
+        }
+        for (invocation, method, context) in [
+            ("command", "blob.finish", json!({})),
+            ("command", "blob.put", json!({})),
+            ("command", "blob.createUpload", json!({})),
+            ("command", "blob.delete", json!({})),
+            ("command", "blob.openRead", json!({})),
+            (
+                "extension",
+                "blob.read",
+                json!({"context": {"queueResolution": true}}),
+            ),
+            ("activate", "blob.read", json!({"queueResolution": true})),
+            ("prepare", "blob.read", json!({})),
+            ("deactivate", "blob.read", json!({})),
+            ("command", "$artwork", json!({})),
+        ] {
+            assert!(
+                bridge
+                    .direct_adapter(&plugin_call(invocation, method, context))
+                    .is_none(),
+                "{invocation} {method}"
+            );
+        }
+        host.set_blob_direct_debug(false);
+        assert!(bridge.direct_adapter(&read).is_none());
+    }
+
+    #[test]
+    fn legacy_pending_blob_claim_is_one_time_and_rechecks_owner_and_budget() {
+        let host = PluginHost::default();
+        let pending_owner = Arc::new(owner("one"));
+        let (reply, _receiver) = oneshot::channel();
+        let (_cancel, cancelled) = watch::channel(false);
+        host.bridge.pending.lock().unwrap().calls.insert(
+            "req".into(),
+            PendingCall {
+                owner: pending_owner.clone(),
+                method: "blob.write".into(),
+                reply,
+                claimed: false,
+                cancelled,
+                may_show_prompt: false,
+                from_provider: false,
+                budget: Some(Arc::new(CallBudget::new(Duration::from_secs(5)))),
+                user_wait: None,
+            },
+        );
+        assert_eq!(
+            host.claim_pending_owner("req", "blob.read")
+                .err()
+                .unwrap()
+                .code,
+            "cancelled"
+        );
+        let claimed = host.claim_pending_owner("req", "blob.write").unwrap();
+        assert!(Arc::ptr_eq(&claimed, &pending_owner));
+        assert!(
+            host.bridge
+                .pending
+                .lock()
+                .unwrap()
+                .calls
+                .contains_key("req")
+        );
+        assert_eq!(
+            host.claim_pending_owner("req", "blob.write")
+                .err()
+                .unwrap()
+                .code,
+            "cancelled"
+        );
+        let status = host.pending_owner_state("req", "blob.write", &pending_owner);
+        assert!(status.claimed_current);
+        assert!(!status.cancelled);
+        assert!(!status.budget_expired);
+        let replacement = Arc::new(owner("one"));
+        assert!(
+            !host
+                .pending_owner_state("req", "blob.write", &replacement)
+                .claimed_current
+        );
+
+        let (reply, _receiver) = oneshot::channel();
+        let (_cancel, cancelled) = watch::channel(false);
+        host.bridge.pending.lock().unwrap().calls.insert(
+            "late".into(),
+            PendingCall {
+                owner: pending_owner.clone(),
+                method: "blob.write".into(),
+                reply,
+                claimed: false,
+                cancelled,
+                may_show_prompt: false,
+                from_provider: false,
+                budget: Some(Arc::new(CallBudget::new(Duration::ZERO))),
+                user_wait: None,
+            },
+        );
+        assert_eq!(
+            host.claim_pending_owner("late", "blob.write")
+                .err()
+                .unwrap()
+                .code,
+            "timeout"
+        );
+        host.bridge.pending.lock().unwrap().calls.remove("req");
+        assert!(
+            !host
+                .pending_owner_state("req", "blob.write", &pending_owner)
+                .claimed_current
+        );
+        assert_eq!(
+            host.claim_pending_owner("req", "blob.write")
+                .err()
+                .unwrap()
+                .code,
+            "cancelled"
+        );
+    }
+
+    #[test]
+    fn legacy_pending_blob_claim_observes_real_cancellation_signal() {
+        let host = PluginHost::default();
+        let pending_owner = Arc::new(owner("cancel"));
+        let (reply, _receiver) = oneshot::channel();
+        let (cancel, cancelled) = watch::channel(false);
+        host.bridge.pending.lock().unwrap().calls.insert(
+            "req".into(),
+            PendingCall {
+                owner: pending_owner.clone(),
+                method: "blob.write".into(),
+                reply,
+                claimed: false,
+                cancelled,
+                may_show_prompt: false,
+                from_provider: false,
+                budget: Some(Arc::new(CallBudget::new(Duration::from_secs(5)))),
+                user_wait: None,
+            },
+        );
+        let claimed = host.claim_pending_owner("req", "blob.write").unwrap();
+        assert!(
+            !host
+                .pending_owner_state("req", "blob.write", &claimed)
+                .cancelled
+        );
+        cancel.send(true).unwrap();
+        let status = host.pending_owner_state("req", "blob.write", &claimed);
+        assert!(status.claimed_current);
+        assert!(status.cancelled);
+
+        let (reply, _receiver) = oneshot::channel();
+        let (_cancel, cancelled) = watch::channel(true);
+        host.bridge.pending.lock().unwrap().calls.insert(
+            "cancelled-before-claim".into(),
+            PendingCall {
+                owner: pending_owner,
+                method: "blob.write".into(),
+                reply,
+                claimed: false,
+                cancelled,
+                may_show_prompt: false,
+                from_provider: false,
+                budget: None,
+                user_wait: None,
+            },
+        );
+        assert_eq!(
+            host.claim_pending_owner("cancelled-before-claim", "blob.write")
+                .err()
+                .unwrap()
+                .code,
+            "cancelled"
+        );
+        assert!(
+            !host
+                .bridge
+                .pending
+                .lock()
+                .unwrap()
+                .calls
+                .get("cancelled-before-claim")
+                .unwrap()
+                .claimed
+        );
+    }
+
+    #[test]
+    fn direct_slots_share_the_instance_limit_and_release_on_drop() {
+        let host = PluginHost::default();
+        let bridge = &host.bridge;
+        let mut leases = Vec::new();
+        for _ in 0..MAX_PENDING {
+            leases.push(bridge.reserve_direct("shared").unwrap());
+        }
+        assert_eq!(
+            bridge.reserve_direct("shared").err().unwrap().code,
+            "limit_exceeded"
+        );
+        assert_eq!(
+            bridge
+                .pending
+                .lock()
+                .unwrap()
+                .check_capacity("shared")
+                .unwrap_err()
+                .code,
+            "limit_exceeded"
+        );
+        let other = bridge.reserve_direct("other").unwrap();
+        bridge.pending.lock().unwrap().calls.insert(
+            "legacy".into(),
+            pending_call("shared", "blob.read", false, None).0,
+        );
+        assert_eq!(
+            bridge.reserve_direct("shared").err().unwrap().code,
+            "limit_exceeded"
+        );
+        leases.pop();
+        assert!(bridge.reserve_direct("shared").is_err());
+        bridge.pending.lock().unwrap().calls.remove("legacy");
+        leases.push(bridge.reserve_direct("shared").unwrap());
+        assert_eq!(
+            host.claim_pending_owner("not-a-direct-request", "blob.write")
+                .err()
+                .unwrap()
+                .code,
+            "cancelled"
+        );
+        drop(leases);
+        drop(other);
+        assert_eq!(
+            bridge.pending.lock().unwrap().direct.get("shared").copied(),
+            None
+        );
+        assert!(bridge.reserve_direct("shared").is_ok());
     }
 
     #[test]
@@ -3407,7 +3999,12 @@ mod tests {
         ));
         let bridge = FrontendBridge::default();
         let (call, _receiver) = pending_call("a", "audio.sample", true, Some(budget.clone()));
-        bridge.pending.lock().unwrap().insert("req".into(), call);
+        bridge
+            .pending
+            .lock()
+            .unwrap()
+            .calls
+            .insert("req".into(), call);
         // `userInitiated` + a whitelisted method alone must not pause anything:
         // until the frontend reports an actual wait window, the budget runs.
         assert_eq!(budget.pause_depth(), 0);
@@ -3423,6 +4020,7 @@ mod tests {
             .pending
             .lock()
             .unwrap()
+            .calls
             .insert("silent".into(), silent);
         assert_eq!(
             bridge.set_user_wait("silent", true).unwrap_err().code,
@@ -3439,7 +4037,12 @@ mod tests {
         ));
         let bridge = FrontendBridge::default();
         let (call, _receiver) = pending_call("a", "audio.sample", true, Some(budget.clone()));
-        bridge.pending.lock().unwrap().insert("req".into(), call);
+        bridge
+            .pending
+            .lock()
+            .unwrap()
+            .calls
+            .insert("req".into(), call);
 
         bridge.set_user_wait("req", true).unwrap();
         bridge.set_user_wait("req", true).unwrap();
@@ -3469,7 +4072,12 @@ mod tests {
         ));
         let bridge = FrontendBridge::default();
         let (call, _receiver) = pending_call("a", "workspace.prompt", true, Some(capped.clone()));
-        bridge.pending.lock().unwrap().insert("capped".into(), call);
+        bridge
+            .pending
+            .lock()
+            .unwrap()
+            .calls
+            .insert("capped".into(), call);
         bridge.set_user_wait("capped", true).unwrap();
         tokio::time::timeout(Duration::from_millis(220), capped.wait_expired())
             .await
@@ -3484,10 +4092,17 @@ mod tests {
             .pending
             .lock()
             .unwrap()
+            .calls
             .insert("released".into(), call);
         bridge.set_user_wait("released", true).unwrap();
         assert_eq!(released.pause_depth(), 1);
-        let pending = bridge.pending.lock().unwrap().remove("released").unwrap();
+        let pending = bridge
+            .pending
+            .lock()
+            .unwrap()
+            .calls
+            .remove("released")
+            .unwrap();
         drop(pending);
         assert_eq!(released.pause_depth(), 0);
 
@@ -3501,6 +4116,7 @@ mod tests {
             .pending
             .lock()
             .unwrap()
+            .calls
             .insert("expired".into(), call);
         assert_eq!(
             bridge.set_user_wait("expired", true).unwrap_err().code,

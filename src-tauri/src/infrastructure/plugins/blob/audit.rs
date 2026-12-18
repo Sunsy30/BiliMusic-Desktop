@@ -11,7 +11,7 @@
 //! behind, and a reader never sees a row that retention already dropped.
 
 use super::{
-    BlobError, BlobStorage, now_ms,
+    BlobAbort, BlobError, BlobStorage, now_ms,
     params::{AUDIT_MAX_ROWS, AUDIT_RETENTION_MS},
 };
 use rusqlite::{Connection, params};
@@ -143,6 +143,10 @@ pub(super) fn error_code(error: &BlobError) -> &'static str {
         BlobError::InsufficientSpace { .. } => "storage_insufficient_space",
         BlobError::Unsupported => "storage_unsupported",
         BlobError::IdentityMismatch => "permission_denied",
+        BlobError::Aborted(BlobAbort::Cancelled) => "cancelled",
+        BlobError::Aborted(BlobAbort::Timeout) => "timeout",
+        BlobError::Aborted(BlobAbort::StaleContext) => "stale_context",
+        BlobError::Aborted(BlobAbort::PermissionDenied) => "permission_denied",
     }
 }
 
