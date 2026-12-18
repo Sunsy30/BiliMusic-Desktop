@@ -49,6 +49,21 @@
         "id": "clear-dream",
         "title": "满船清梦",
         "entry": "presets/clear-dream.json"
+      },
+      {
+        "id": "clear-dream-stage",
+        "title": "满船清梦 · 歌词舞台",
+        "entry": "presets/clear-dream-stage.json"
+      },
+      {
+        "id": "clear-dream-vertical",
+        "title": "满船清梦 · 竖排",
+        "entry": "presets/clear-dream-vertical.json"
+      },
+      {
+        "id": "clear-dream-path",
+        "title": "满船清梦 · 路径排字",
+        "entry": "presets/clear-dream-path.json"
       }
     ]
   }
