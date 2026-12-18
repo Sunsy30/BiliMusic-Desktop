@@ -22,7 +22,7 @@
 .collection-entries{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
 .collections-sidebar .collection-entries{gap:2px}
 .collection-bookmark.saved{color:var(--brand-accent)}.collection-empty{padding:24px 4px;color:var(--muted);line-height:1.8;font-size:var(--text-13)}
-.collection-dialog-layer{z-index:260;padding:20px;background:#030c1466;backdrop-filter:blur(8px)}
+.collection-dialog-layer{z-index:var(--layer-collection-dialog,260);padding:20px;background:#030c1466;backdrop-filter:blur(8px)}
 .collection-dialog{--list-scroll-inset:20px;width:min(420px,100%);max-height:80dvh;overflow:auto;padding:var(--list-scroll-inset) 20px 20px;border:1px solid var(--line);border-radius:18px;background:var(--panel);color:var(--ink);box-shadow:0 16px 70px #0002}
 .collection-dialog header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}.collection-dialog h3{margin:0;font-size:var(--text-17)}.collection-dialog p{color:var(--muted);overflow-wrap:anywhere;font-size:var(--text-13);line-height:1.7}
 .sync-track-repair-list { list-style:none; margin:12px 0 0; padding:0; max-height:40dvh; overflow:auto; overscroll-behavior:contain; }
@@ -437,4 +437,24 @@
 
 @media(max-width:960px) {
  .collection-unified-toolbar .collection-list-actions .action-menu-trigger { flex:0 0 var(--control-touch);width:var(--control-touch);min-width:var(--control-touch);height:var(--control-touch);min-height:var(--control-touch);padding:0; }
+}
+
+
+/* Standard UI Dialog / DialogFooter host shell. Layer values keep plugin
+   dialogs above page content and below trusted host layers registered via
+   --layer-trusted-dialog. */
+.standard-dialog-layer{z-index:var(--layer-standard-dialog,380)}
+.standard-dialog-heading{display:grid;gap:4px;min-width:0}
+.standard-dialog-heading h3{margin:0}
+.collection-dialog .standard-dialog-description,.large-dialog .standard-dialog-description{margin:0;color:var(--muted);font-size:var(--text-12);line-height:1.6;overflow-wrap:anywhere}
+.standard-dialog-content{display:grid;gap:var(--space-md,12px);min-width:0;align-content:start}
+.standard-dialog-footer{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.standard-dialog-footer > button{min-height:44px;margin-left:0}
+.dialog-backdrop.standard-dialog-layer[data-ui-layer="sheet"]{padding:0;place-items:end center}
+.standard-dialog-layer[data-ui-layer="sheet"] > .collection-dialog{width:min(520px,100%);max-height:85dvh;border-radius:22px 22px 0 0;padding-bottom:calc(20px + var(--safe-area-bottom,var(--native-safe-bottom,env(safe-area-inset-bottom,0px))))}
+.standard-dialog-layer.standard-dialog-force-dialog > .collection-dialog{max-width:520px}
+@media(max-width:960px){
+  .dialog-backdrop.standard-dialog-layer.standard-dialog-force-dialog{padding:12px;place-items:center}
+  .standard-dialog-layer.standard-dialog-force-dialog > .collection-dialog{width:min(520px,100%);border-radius:18px;padding-bottom:calc(20px + var(--safe-area-bottom,var(--native-safe-bottom,env(safe-area-inset-bottom,0px))))}
+  .standard-dialog-layer[data-ui-layer="sheet"] > .collection-dialog{width:100%}
 }

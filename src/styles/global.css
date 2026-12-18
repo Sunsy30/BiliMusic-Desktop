@@ -10,6 +10,9 @@
   --control-touch: 44px;
   --layer-toolbar: 2;
   --layer-heading: 3;
+  --layer-collection-dialog: 260;
+  --layer-standard-dialog: 380;
+  --layer-trusted-dialog: 400;
   --motion-feedback: 140ms;
   --motion-panel: 180ms;
   --type-body: var(--text-14);

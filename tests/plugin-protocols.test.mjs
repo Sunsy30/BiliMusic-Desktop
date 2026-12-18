@@ -20,7 +20,7 @@ test('generated request, result and UI fixtures reject undeclared fields', () =>
 test('standard UI v2 advertises only the delivered primitives and feature tokens', () => {
   assert.equal(protocols['standard-ui'], 2)
   assert.deepEqual(features, [...STANDARD_UI_FEATURES])
-  assert.deepEqual([...STANDARD_UI_FEATURES], ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input'])
+  assert.deepEqual([...STANDARD_UI_FEATURES], ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay'])
   assert.equal(HOST_ICON_SLOTS.length, 143)
   assert.equal(ICON_THEME_SLOTS.length, 152)
   for (const slot of ['calendar-days', 'x', 'chevron-down', 'list-music', 'more-horizontal']) assert.ok(HOST_ICON_SLOTS.includes(slot), slot)
@@ -32,10 +32,10 @@ test('standard UI v2 advertises only the delivered primitives and feature tokens
   for (const absent of ['standard-ui.timers', 'standard-ui.async-state']) {
     assert.equal(features.includes(absent), false)
   }
-  for (const name of ['Stack', 'Grid', 'Text', 'Input', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon']) {
+  for (const name of ['Stack', 'Grid', 'Text', 'Input', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon', 'Dialog', 'DialogFooter']) {
     assert.equal(Object.hasOwn(STANDARD_COMPONENTS, name), true)
   }
-  for (const name of ['Card', 'Sheet', 'Image', 'ListItem', 'MediaTile', 'Dialog']) {
+  for (const name of ['Card', 'Sheet', 'Image', 'ListItem', 'MediaTile']) {
     assert.equal(Object.hasOwn(STANDARD_COMPONENTS, name), false)
   }
   assert.equal(STANDARD_COMPONENTS.Surface.children, true)
@@ -45,6 +45,37 @@ test('standard UI v2 advertises only the delivered primitives and feature tokens
   assert.equal(STANDARD_COMPONENTS.Icon.children, false)
   assert.equal(STANDARD_COMPONENTS.Input.children, false)
   assert.deepEqual([...STANDARD_COMPONENTS.Input.events], ['input', 'submit', 'clear'])
+  assert.equal(STANDARD_COMPONENTS.Dialog.children, true)
+  assert.equal(STANDARD_COMPONENTS.DialogFooter.children, true)
+  assert.deepEqual([...STANDARD_COMPONENTS.Dialog.events], ['dismiss'])
+  assert.deepEqual([...STANDARD_COMPONENTS.DialogFooter.events], [])
+})
+
+test('Dialog and DialogFooter validate their reviewed props and expose only the void dismiss event', () => {
+  const node = (component, props) => validateProtocolPayload('StandardNode', {component, props})
+  const reject = (component, props) => assert.throws(() => node(component, props), invalid)
+  for (const props of [
+    {title: '编辑队列'},
+    {title: '确认删除', description: '删除后无法恢复', presentation: 'auto', dismissible: true, scroll: 'body'},
+    {title: '详情', presentation: 'dialog', dismissible: false, scroll: 'panel'},
+    {title: '筛选', presentation: 'sheet', description: '选择要显示的歌曲'},
+    {title: 'x'.repeat(512), description: 'y'.repeat(512)}
+  ])
+    node('Dialog', props)
+  node('DialogFooter', {})
+  reject('Dialog', {})
+  reject('Dialog', {title: ''})
+  reject('Dialog', {title: 'x'.repeat(513)})
+  reject('Dialog', {title: '确认', description: ''})
+  reject('Dialog', {title: '确认', description: 'x'.repeat(513)})
+  reject('Dialog', {title: '确认', presentation: 'popover'})
+  reject('Dialog', {title: '确认', dismissible: 'yes'})
+  reject('Dialog', {title: '确认', scroll: 'content'})
+  for (const field of ['trusted', 'zIndex', 'portal', 'className', 'style', 'raise', 'width', 'unknown']) {
+    reject('Dialog', {title: '确认', [field]: true})
+  }
+  reject('DialogFooter', {unknown: true})
+  reject('DialogFooter', {children: []})
 })
 
 test('standard UI layout, display and icon primitives validate their typed props', () => {

@@ -8,8 +8,7 @@ type HostComponent<K extends keyof Models> = ComponentType<Models[K]> & {display
 // tools normalize component references from it, and it must survive minification
 // and evaluation by a bundler that does not preserve function names.
 function hostComponent<K extends keyof Models>(name: K): HostComponent<K> {
-  const component = (({children, ...model}: Models[K] & {children?: ComponentChildren}) =>
-    h('bm-' + name.toLowerCase(), {model}, children)) as unknown as HostComponent<K>
+  const component = (({children, ...model}: Models[K] & {children?: ComponentChildren}) => h('bm-' + name.toLowerCase(), {model}, children)) as unknown as HostComponent<K>
   component.displayName = name
   Object.defineProperty(component, Symbol.for('bilimusic.host-component'), {value: name})
   return component
@@ -33,6 +32,8 @@ export const Surface = hostComponent('Surface')
 export const Notice = hostComponent('Notice')
 export const Badge = hostComponent('Badge')
 export const Icon = hostComponent('Icon')
+export const Dialog = hostComponent('Dialog')
+export const DialogFooter = hostComponent('DialogFooter')
 
 export const components: {[K in keyof Models]: ComponentType<Models[K]>} = {
   Stack,
@@ -52,7 +53,9 @@ export const components: {[K in keyof Models]: ComponentType<Models[K]>} = {
   Surface,
   Notice,
   Badge,
-  Icon
+  Icon,
+  Dialog,
+  DialogFooter
 }
 
 export function preactView<T>(App: ComponentType<{state: T}>): View<T> {

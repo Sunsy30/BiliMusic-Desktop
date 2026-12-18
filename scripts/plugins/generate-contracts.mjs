@@ -28,7 +28,8 @@ function emitType(shape) {
   if (shape.text) return 'string'
   if (shape.integer) return 'number'
   if (shape.items) return 'Array<' + emit(shape.items, true) + '>'
-  return '{' + [fields(shape.required, true), fields(shape.optional, true, true)].filter(Boolean).join(',') + '}'
+  const members = [fields(shape.required, true), fields(shape.optional, true, true)].filter(Boolean).join(',')
+  return members ? '{' + members + '}' : 'Record<string, never>'
 }
 function emitCheck(shape) {
   if (shape.values) return 'one(' + shape.values.map(json).join(',') + ')'
@@ -103,7 +104,8 @@ const events = {
   selectVideo: 'string',
   cancel: 'void',
   retry: 'void',
-  refresh: 'void'
+  refresh: 'void',
+  dismiss: 'void'
 }
 const models = Object.entries(components).map(([name, schema]) => {
   const actions = schema.events.map(event => {
@@ -179,6 +181,8 @@ const docs = [
   '- `Input.maxLength` 大于 0 时，SDK 与宿主使用同一校验器拒绝 `value.length > maxLength` 的节点（`0` 表示仅受 4096 合同上限约束），整批更新失败并保留上一确认树，渲染层不静默截断。`Input.leadingIcon` 与 `Notice`/`Badge` 使用相同的图标白名单与归属校验，渲染为 `aria-hidden` 装饰图标。',
   "- IME 组合输入期间宿主不派发 `input`/`submit`，在 `compositionend` 后仅在净值变化时派发一次 `input`；无组合输入的普通编辑即时派发 `input`。清空按钮触发时依次派发 `input('')` 与 `clear`（`clear` 无载荷）。",
   '- `Input.description` 由宿主生成 id 关联 `aria-describedby`，`invalid` 映射 `aria-invalid="true"` 与错误样式，不插入 `role="alert"`。`autofocus` 仅在页面可见且激活时聚焦树遍历顺序中首个可聚焦输入框，并跳过 `Dialog` 子树；使用新属性或 `clear` 事件前检查 `standard-ui.input`。',
+  '- `Dialog` 由节点存在控制打开与关闭：宿主不自行删除节点，统一通过关闭按钮、Esc/系统返回、遮罩点击与移动端下滑/把手请求 `dismiss`，插件动作返回新树移除节点后才关闭；请求在途时合并重复请求，不保留宿主关闭计时。`dismissible: false` 时隐藏关闭按钮与把手，并拦截全部关闭路径，不派发 `dismiss`、不穿透背景。`presentation: "auto"` 在桌面为对话框、紧凑布局为 sheet；`"dialog"` 强制对话框；`"sheet"` 在移动端为 sheet，在车机/大屏确定性降级为对话框。`scroll: "body"` 固定标题与 footer、内容区滚动，`"panel"` 整个面板滚动。标题与可选 `description` 分别关联 `aria-labelledby`/`aria-describedby`。每个标准页最多一个 `Dialog`，且只能作为根的直接子节点；插件不能设置 `trusted`、`zIndex`、`portal`、样式或任意 ARIA 属性，标准 Dialog 永不标记为宿主信任层。使用前检查 `standard-ui.overlay`。',
+  '- `DialogFooter` 无属性、不产生事件，只能作为 `Dialog` 的直接子节点且每个 `Dialog` 最多一个；要求至少一个子节点，子树首版只允许 `Button` 与 `Stack`，且至少包含一个 `Button`（状态文案放在 Dialog 内容区）。`Dialog` 与 `DialogFooter` 都必须在 manifest `components` 中显式声明；只声明 `Dialog` 而使用 `DialogFooter` 会在树校验中被拒绝。插件不能添加独立 `Sheet`（由 `Dialog.presentation` 表达）；`Dialog` 的初始焦点依次为首个可见可聚焦的 `Input.autofocus`、首个启用的内容或页脚交互控件、关闭按钮、面板容器；页面级 `Input.autofocus` 跳过 `Dialog` 子树。',
   '- 当前批次不提供 `Stack`/`Grid` 响应式隐藏或横向滚动语义；`Tabs` 仅按宿主默认换行布局，不提供横向滚动或 `SourceTabs` 溢出语义。插件不能通过自定义样式绕过，响应式隐藏与紧凑布局留到后续 PR-3（Pressable/ListItem 与布局扩展）定义。',
   '',
   '## 宿主图标槽位白名单',

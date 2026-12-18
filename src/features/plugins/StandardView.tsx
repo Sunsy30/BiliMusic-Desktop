@@ -7,6 +7,7 @@ import {ResourceIcon} from '../../shared/icons'
 import {useStickyState} from '../../shared/useStickyState'
 import {isDetailHeader, useStandardPages, type StandardPage} from './standardPages'
 import {ContentList} from './ContentList'
+import {StandardDialog} from './StandardDialog'
 import {observePageContent, observePageInteractive, operationTimelineEnabled} from '../../services/operationTimeline'
 import type {IconReference, StandardNode} from '../../../packages/plugin-sdk/sdk.mjs'
 import css from './standard.module.css'
@@ -496,6 +497,9 @@ function Frame({page, id}: Readonly<Target>) {
   const emit = (event: string, data?: unknown) => void page.event(id, event, data)
   const focus = 'standard-' + id
   switch (value.component) {
+    case 'Dialog':
+    case 'DialogFooter':
+      return null
     case 'Stack':
       return (
         <StackView props={value.props}>
@@ -660,6 +664,34 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
   const bodyRoots = stickyCount > 0 ? roots.slice(stickyCount) : roots
   const autofocusApplied = useRef(false)
   const hidden = page.visible === false
+  const dialogId = roots.find(id => tree.model(id)?.component === 'Dialog')
+  const restoreAllowed = useRef(false)
+  useLayoutEffect(() => {
+    restoreAllowed.current = active && !hidden
+    return () => {
+      restoreAllowed.current = false
+    }
+  }, [active, hidden])
+  const renderNode = useCallback((id: number) => <NodeView page={page} id={id} />, [page])
+  const fallbackFocus = useCallback(() => {
+    if (page.visible === false) return null
+    if (host.current?.isConnected) return host.current
+    if (typeof document === 'undefined') return null
+    return Array.from(document.querySelectorAll<HTMLElement>('[data-standard-page]')).find(element => element.dataset.standardPage === page.id) ?? null
+  }, [page])
+  const dialogOpen = active && !hidden && dialogId !== undefined
+  const dialogWasOpen = useRef(false)
+  useLayoutEffect(() => {
+    const wasOpen = dialogWasOpen.current
+    dialogWasOpen.current = dialogOpen
+    if (!wasOpen || dialogOpen || !active || hidden) return
+    const activeElement = document.activeElement as HTMLElement | null
+    if (activeElement && activeElement !== document.body && activeElement !== document.documentElement && activeElement.isConnected) return
+    const target = fallbackFocus()
+    if (!target?.isConnected || target.closest('[inert]')) return
+    if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1
+    target.focus({preventScroll: true})
+  }, [active, dialogOpen, fallbackFocus, hidden])
   useLayoutEffect(() => {
     autofocusApplied.current = false
   }, [active, route])
@@ -669,6 +701,10 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     if (!target) return
     const attempt = () => {
       if (autofocusApplied.current || page.visible === false) return
+      if (tree.roots.some(id => tree.model(id)?.component === 'Dialog')) {
+        autofocusApplied.current = true
+        return
+      }
       if (focusPageAutofocus(target, tree)) autofocusApplied.current = true
     }
     attempt()
@@ -710,7 +746,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     }
   }, [page, loading, route])
   return (
-    <div className={'stage-scroll ' + css.page} ref={host} data-material-role="canvas" data-detail-header={detail || undefined} data-virtual-scroll="" aria-label={page.declaration.title} aria-busy={loading}>
+    <div className={'stage-scroll ' + css.page} ref={host} data-standard-page={page.id} data-material-role="canvas" data-detail-header={detail || undefined} data-virtual-scroll="" aria-label={page.declaration.title} aria-busy={loading}>
       {loading && <Skeleton variant={page.declaration.skeleton} />}
       {error && (
         <div className={css.status} role="alert">
@@ -731,6 +767,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
       {bodyRoots.map(id => (
         <NodeView key={route + '-' + id} page={page} id={id} />
       ))}
+      {active && !hidden && dialogId !== undefined && <StandardDialog key={dialogId} page={page} id={dialogId} active={active} renderNode={renderNode} fallbackFocus={fallbackFocus} restoreAllowed={restoreAllowed} />}
       {active && !loading && (roots.length > 0 || 'directory' in page.declaration) && <ListBackToTop />}
     </div>
   )

@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "新增标准 UI 对话框与页脚组件，支持受控关闭、滚动模式、大屏适配与焦点恢复。",
+  "detail": "标准视图合同新增 Dialog 与 DialogFooter、dismiss 事件和 standard-ui.overlay 功能标识。Dialog 以节点存在控制开关，关闭按钮、遮罩、返回键与移动端下滑统一派发 dismiss 并在动作结束前去重；dismissible=false 隐藏关闭入口并拦截全部关闭路径。支持 description 关联说明、body/panel 滚动、auto/dialog/sheet 呈现，车机与大屏通过 LargeDialog 渲染并将 sheet 降级为对话框。标准对话框不启用宿主信任层，按内容交互控件、关闭按钮与面板顺序设置初始焦点，关闭后恢复触发器，页面隐藏或卸载时不恢复。共享 CollectionDialog、SharedDialog 与 LargeDialog 仅扩展向后兼容的可选参数，保留既有调用方行为。"
+}

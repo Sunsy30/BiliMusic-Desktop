@@ -20,6 +20,8 @@ pub(super) const COMPONENTS: &[&str] = &[
     "Notice",
     "Badge",
     "Icon",
+    "Dialog",
+    "DialogFooter",
 ];
 pub(super) const CONTENT_CONTRACTS: &[(&str, u64)] = &[
     ("bilimusic.content.browse", 1),

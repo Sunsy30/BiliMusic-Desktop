@@ -27,6 +27,8 @@ export const Surface = hostComponent('Surface');
 export const Notice = hostComponent('Notice');
 export const Badge = hostComponent('Badge');
 export const Icon = hostComponent('Icon');
+export const Dialog = hostComponent('Dialog');
+export const DialogFooter = hostComponent('DialogFooter');
 export const components = {
     Stack,
     Grid,
@@ -45,7 +47,9 @@ export const components = {
     Surface,
     Notice,
     Badge,
-    Icon
+    Icon,
+    Dialog,
+    DialogFooter
 };
 export function preactView(App) {
     return defineView((root, initial) => {
