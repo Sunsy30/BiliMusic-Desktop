@@ -114,6 +114,9 @@ export class DrawingStageSession {
   private reservedToken: number | undefined
   private currentBackend: DrawingBackendName | undefined
   private lastFailure: string | undefined
+  private hostResizeActive = false
+  private hostResizeGeneration = 0
+  private hostQualitySerial = 0
 
   constructor(options: DrawingStageSessionOptions) {
     this.options = options
@@ -237,6 +240,53 @@ export class DrawingStageSession {
     return true
   }
 
+  private async reserveBackendHosted(backend: DrawingBackendName, token: number): Promise<boolean> {
+    if (await this.ledger.reserveHosted(this.ownerId, this.estimate(backend))) {
+      if (!this.canContinue(token)) {
+        this.ledger.release(this.ownerId)
+        return false
+      }
+      this.reservedToken = token
+      return true
+    }
+    if (!this.canContinue(token)) return false
+    return this.fitBudgetHosted(backend, token)
+  }
+
+  private async reserveActivationHosted(backend: DrawingBackendName, token: number): Promise<boolean> {
+    const reserved = await this.reserveBackendHosted(backend, token)
+    if (!reserved) return false
+    if (this.canContinue(token)) return true
+    if (this.reservedToken === token) this.releaseAttempt(token)
+    return false
+  }
+
+  private reserveActivationLocal(backend: DrawingBackendName, token: number): boolean {
+    const reserved = this.reserveBackend(backend, token)
+    if (reserved && !this.canContinue(token)) {
+      if (this.reservedToken === token) this.releaseAttempt(token)
+      return false
+    }
+    return reserved
+  }
+
+  private async fitBudgetHosted(backend: DrawingBackendName, token: number): Promise<boolean> {
+    let level = this.governor.qualityLevel
+    while (level < 3) {
+      if (!this.canContinue(token)) return false
+      this.governor.degrade()
+      level = this.governor.qualityLevel
+      if (!(await this.ledger.reserveHosted(this.ownerId, this.estimate(backend, level)))) continue
+      if (!this.canContinue(token)) {
+        this.ledger.release(this.ownerId)
+        return false
+      }
+      this.reservedToken = token
+      return true
+    }
+    return false
+  }
+
   private releaseAttempt(token: number): void {
     if (this.reservedToken !== token) return
     this.reservedToken = undefined
@@ -297,7 +347,11 @@ export class DrawingStageSession {
         this.recordFallback(backend, 'no_gpu')
         continue
       }
-      if (!this.reserveBackend(backend, token)) {
+      let reserved: boolean
+      if (this.ledger.hosted) reserved = await this.reserveActivationHosted(backend, token)
+      else reserved = this.reserveActivationLocal(backend, token)
+      if (!this.canContinue(token)) return
+      if (!reserved) {
         this.recordFallback(backend, 'memory_budget')
         break
       }
@@ -356,6 +410,9 @@ export class DrawingStageSession {
   }
 
   private disposeRenderer(): void {
+    this.hostResizeGeneration++
+    this.hostResizeActive = false
+    this.hostQualitySerial++
     const renderer = this.renderer
     this.renderer = undefined
     if (renderer) {
@@ -379,17 +436,48 @@ export class DrawingStageSession {
     if (this.container.childNodes.length) this.container.replaceChildren()
   }
 
-  private ensureSize(renderer: DrawingRenderer): void {
-    if (!this.canvas) return
+  private ensureSize(renderer: DrawingRenderer): boolean {
+    if (!this.canvas) return true
     const {width, height} = this.pixelSize()
-    if (this.canvas.width === width && this.canvas.height === height) return
+    if (this.canvas.width === width && this.canvas.height === height) return true
     const bytes = this.estimate(renderer.backend)
+    if (this.ledger.hosted) {
+      if (this.hostResizeActive) return false
+      this.hostResizeActive = true
+      const generation = ++this.hostResizeGeneration
+      const token = this.token
+      void this.updateHostedSize(renderer, bytes, width, height, token, generation)
+      return false
+    }
     if (!this.ledger.update(this.ownerId, bytes)) {
       this.degrade()
-      return
+      return true
     }
     this.bytes = this.ledger.ownerBytes(this.ownerId)
     renderer.resize({width, height, qualityLevel: this.governor.qualityLevel})
+    return true
+  }
+
+  private async updateHostedSize(renderer: DrawingRenderer, bytes: number, width: number, height: number, token: number, generation: number): Promise<void> {
+    try {
+      const ok = await this.ledger.updateHosted(this.ownerId, bytes)
+      if (generation !== this.hostResizeGeneration) return
+      this.hostResizeActive = false
+      if (!this.canContinue(token) || this.renderer !== renderer || !this.canvas) {
+        if (ok && this.reservedToken === token) this.releaseAttempt(token)
+        return
+      }
+      if (!ok) {
+        this.degrade()
+        return
+      }
+      this.bytes = this.ledger.ownerBytes(this.ownerId)
+      renderer.resize({width, height, qualityLevel: this.governor.qualityLevel})
+    } catch {
+      if (generation !== this.hostResizeGeneration) return
+      this.hostResizeActive = false
+      if (this.canContinue(token) && this.renderer === renderer) this.degrade()
+    }
   }
 
   private canRenderWith(renderer: DrawingRenderer): boolean {
@@ -427,7 +515,7 @@ export class DrawingStageSession {
     if (!renderer || !this.canvas) return
     const started = this.now()
     try {
-      this.ensureSize(renderer)
+      if (!this.ensureSize(renderer)) return
       if (!this.canRenderWith(renderer)) return
       const canvas = this.canvas
       if (!canvas) return
@@ -459,6 +547,10 @@ export class DrawingStageSession {
   }
 
   private applyQuality(): void {
+    if (this.ledger.hosted) {
+      void this.applyQualityHosted(this.token)
+      return
+    }
     const renderer = this.renderer
     if (this.governor.qualityLevel >= 4 || !renderer || !this.canvas) {
       this.fallbackToDom('frame_budget')
@@ -466,6 +558,33 @@ export class DrawingStageSession {
     }
     const backend = renderer.backend
     if (!this.reserveBackend(backend, this.token)) {
+      this.fallbackToDom('memory_budget')
+      return
+    }
+    const level = this.governor.qualityLevel
+    if (level >= 4) {
+      this.fallbackToDom('frame_budget')
+      return
+    }
+    this.bytes = this.ledger.ownerBytes(this.ownerId)
+    const {width, height} = this.pixelSize()
+    renderer.resize({width, height, qualityLevel: level})
+  }
+
+  private async applyQualityHosted(token: number): Promise<void> {
+    const renderer = this.renderer
+    if (!this.canContinue(token) || this.governor.qualityLevel >= 4 || !renderer || !this.canvas) {
+      if (this.canContinue(token)) this.fallbackToDom('frame_budget')
+      return
+    }
+    const serial = ++this.hostQualitySerial
+    const ok = await this.reserveBackendHosted(renderer.backend, token)
+    if (serial !== this.hostQualitySerial) return
+    if (!this.canContinue(token) || this.renderer !== renderer) {
+      if (ok && this.reservedToken === token) this.releaseAttempt(token)
+      return
+    }
+    if (!ok) {
       this.fallbackToDom('memory_budget')
       return
     }
