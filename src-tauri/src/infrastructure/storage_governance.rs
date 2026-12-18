@@ -173,16 +173,15 @@ pub struct VolumeSpace {
 }
 
 #[cfg(windows)]
-pub(crate) fn windows_file_identity(path: &std::path::Path) -> std::io::Result<(u32, u64)> {
+pub(crate) fn windows_file_identity(file: &std::fs::File) -> std::io::Result<(u32, u64)> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, GetFileInformationByHandle,
     };
 
-    let file = std::fs::File::open(path)?;
     let mut info = BY_HANDLE_FILE_INFORMATION::default();
-    // SAFETY: the file handle stays open for the call and `info` is writable.
+    // SAFETY: the caller's file handle stays open for the call and `info` is writable.
     let result = unsafe { GetFileInformationByHandle(HANDLE(file.as_raw_handle()), &mut info) };
     if let Err(error) = result {
         let code = error.code().0 as u32;
