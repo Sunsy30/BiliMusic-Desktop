@@ -349,6 +349,8 @@ export function createNavigationVisualController(options: NavigationVisualRuntim
     let commitCallbackCalled = false
     let executor: VisualEffectExecutor | undefined
     let decorationExecutor: VisualEffectExecutor | undefined
+    let artworkMount: VisualRoleMount | undefined
+    let artworkExecutor: VisualEffectExecutor | undefined
     let compiled: CompiledEffect | undefined
     let effectEntry: VisualEffectiveEntry | undefined
     let primaryMount: VisualRoleMount | undefined
@@ -405,6 +407,7 @@ export function createNavigationVisualController(options: NavigationVisualRuntim
       const value = reducedMotion()
       primaryMount?.executor?.setReducedMotion(value)
       decorationMount?.executor?.setReducedMotion(value)
+      artworkExecutor?.setReducedMotion(value)
     }
 
     const resolveBindings = (descriptorValue: VisualNavigationDescriptor, tracks: readonly CompiledTrack[]): Map<string, VisualTargetBinding> => {
@@ -523,6 +526,34 @@ export function createNavigationVisualController(options: NavigationVisualRuntim
       }
     }
 
+    const ensureArtworkMount = () => {
+      if (released || artworkMount || !flight || flight.pairs.length === 0) return
+      const target = visualNavigationTarget({role: 'artwork', intent: currentDescriptor.intent})
+      if (!target) return
+      const mount = presenter.mount({
+        target,
+        role: 'artwork',
+        durationMs: normalizedDuration(),
+        mode: currentDescriptor.mode ?? 'auto',
+        onError: reportPresentationFailure
+      })
+      const candidate = mount.compiled?.kind === 'effect' ? mount.compiled : undefined
+      if (!candidate) {
+        mount.dispose()
+        return
+      }
+      const bindings = flight.bindEffect(candidate)
+      if (Object.keys(bindings).length === 0) {
+        mount.dispose()
+        return
+      }
+      artworkMount = mount
+      mount.setTargets(bindings)
+      artworkExecutor = mount.executor
+      artworkExecutor?.seek(progress)
+      applyMountReducedMotion()
+    }
+
     const attachSharedTarget = (root: ParentNode | undefined, trigger?: Element | null): SharedElementFlight | undefined => {
       if (released || sharedAborted || !doc || !currentDescriptor.shared) return undefined
       ensureSharedCapture()
@@ -551,6 +582,7 @@ export function createNavigationVisualController(options: NavigationVisualRuntim
         if (next.pairs.length > 0) {
           metrics.sharedFlightCount++
           next.seek(progress)
+          ensureArtworkMount()
         }
         emit(session, 'shared-attached')
       } catch (error) {
@@ -567,6 +599,7 @@ export function createNavigationVisualController(options: NavigationVisualRuntim
         try {
           executor?.seek(progress)
           if (decorationExecutor && decorationExecutor !== executor) decorationExecutor.seek(decorativeProgress(progress, currentDescriptor.decorationRate))
+          artworkExecutor?.seek(progress)
           flight?.seek(progress)
         } catch (error) {
           reportError(error, 'seek')
@@ -622,13 +655,16 @@ export function createNavigationVisualController(options: NavigationVisualRuntim
       try {
         primaryMount?.dispose()
         decorationMount?.dispose()
+        artworkMount?.dispose()
       } catch (error) {
         reportError(error, 'release-executor')
       }
       primaryMount = undefined
       decorationMount = undefined
+      artworkMount = undefined
       executor = undefined
       decorationExecutor = undefined
+      artworkExecutor = undefined
       scrimElement?.remove()
       scrimElement = undefined
       navigationLayer?.remove()
@@ -751,10 +787,12 @@ export function createNavigationVisualController(options: NavigationVisualRuntim
         if (root && currentDescriptor.shared && !flight) attachSharedTarget(root, currentDescriptor.trigger)
       }
       if (!mountsInitialized || (primaryMount && !compiled)) createMounts()
-      if (!compiled) return
-      const bindings = resolveBindings(currentDescriptor, compiled.tracks)
-      applyMountBindings(bindings)
-      refreshExecutorRefs()
+      if (compiled) {
+        const bindings = resolveBindings(currentDescriptor, compiled.tracks)
+        applyMountBindings(bindings)
+        refreshExecutorRefs()
+      }
+      ensureArtworkMount()
       applyProgress(progress, 'direct')
     }
 

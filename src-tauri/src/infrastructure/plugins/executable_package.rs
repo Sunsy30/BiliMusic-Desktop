@@ -1,4 +1,6 @@
 mod declarations;
+#[cfg(test)]
+mod r34_parity;
 mod visual;
 use super::limits_generated;
 use super::permissions_generated::{PERMISSIONS, static_platform_permission};

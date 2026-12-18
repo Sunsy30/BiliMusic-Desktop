@@ -296,11 +296,13 @@
       "src/features/downloads/DownloadDialog.tsx": "overlay",
       "src/features/downloads/DownloadRemoval.tsx": "component",
       "src/features/downloads/DownloadsView.tsx": "overlay",
-      "src/features/downloads/download-removal.css": "styles"
+      "src/features/downloads/download-removal.css": "styles",
+      "src/features/visual/VisualTaskProgress.tsx": "component"
     },
     "behavior": "下载任务分组和批量选择",
     "regression": [
-      "tests/downloads-queue-toolbar.test.mjs"
+      "tests/downloads-queue-toolbar.test.mjs",
+      "tests/r34-freeze-drill.test.mjs"
     ]
   },
   {
@@ -720,8 +722,11 @@
       "packages/plugin-tools/examples/audio-waveform/views/waveform/style.css": "styles",
       "packages/plugin-tools/examples/file-converter/views/converter/index.html": "entry",
       "packages/plugin-tools/examples/file-converter/views/converter/style.css": "styles",
+      "packages/plugin-tools/templates/preview/index.html": "entry",
+      "packages/plugin-tools/templates/preview/preview.css": "styles",
       "packages/plugin-tools/templates/views/editor/index.html": "entry",
       "packages/plugin-tools/templates/views/editor/style.css": "styles",
+      "packages/plugin-tools/templates/visual-vite/index.html": "entry",
       "plugins/desktop/bilimusic.daily/views/index.html": "entry",
       "plugins/desktop/bilimusic.daily/views/style.css": "styles",
       "plugins/desktop/bilimusic.feed/views/index.html": "entry",

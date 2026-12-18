@@ -1,0 +1,37 @@
+{
+  "format": "bmplugin/1",
+  "id": "tide.flight",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.0",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "entry": null,
+  "permissions": [],
+  "contributes": {
+    "effects": [
+      {
+        "id": "bands-backdrop",
+        "title": "频段背景",
+        "entry": "effects/bands-backdrop.json"
+      },
+      {
+        "id": "cover-arc",
+        "title": "封面弧线飞行",
+        "entry": "effects/cover-arc.json"
+      },
+      {
+        "id": "download-gleam",
+        "title": "下载掠光",
+        "entry": "effects/download-gleam.json"
+      }
+    ]
+  }
+}

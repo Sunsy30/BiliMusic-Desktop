@@ -24,11 +24,15 @@
       "peerDependencies": {}
     },
     "@bilimusic/plugin-sdk": {
-      "version": "1.8.0",
+      "version": "1.9.0",
       "exports": {
         ".": {
           "types": "./sdk.d.mts",
           "default": "./sdk.mjs"
+        },
+        "./authoring": {
+          "types": "./authoring.d.mts",
+          "default": "./authoring.mjs"
         },
         "./contract": {
           "types": "./contract.d.mts",
@@ -49,22 +53,30 @@
         "./view": {
           "types": "./view.d.mts",
           "default": "./view.mjs"
+        },
+        "./visual": {
+          "types": "./visual.d.mts",
+          "default": "./visual.mjs"
         }
       },
       "dependencies": {},
       "peerDependencies": {}
     },
     "@bilimusic/plugin-tools": {
-      "version": "1.6.0",
+      "version": "1.7.0",
       "exports": {
         ".": "./dist/cli.mjs",
         "./core": {
           "types": "./dist/index.d.ts",
           "default": "./dist/index.js"
+        },
+        "./vite": {
+          "types": "./dist/vite.d.mts",
+          "default": "./dist/vite.mjs"
         }
       },
       "dependencies": {
-        "@bilimusic/plugin-sdk": "1.8.0",
+        "@bilimusic/plugin-sdk": "1.9.0",
         "@iconify/utils": "3.1.7",
         "esbuild": "0.28.2",
         "preact": "11.3.0",

@@ -1,0 +1,12 @@
+{
+  "schema": 1,
+  "match": {"role": "text.line", "intent": "progress"},
+  "driver": "lyrics.line",
+  "capabilities": ["visual.keyframes", "text.measure"],
+  "platforms": ["macos", "windows", "linux", "ios", "android", "car", "harmony"],
+  "tracks": [
+    {"target": "text.line", "property": "opacity", "keys": [[0, 0.2], [1, 1]], "easing": "cubic-out"},
+    {"target": "text.line", "property": "translateY", "keys": [[0, 16], [1, 0]], "easing": "cubic-out"}
+  ],
+  "fallback": "host"
+}
