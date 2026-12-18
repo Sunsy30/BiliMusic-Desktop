@@ -66,3 +66,5 @@ export {
   type VisualTransitionConflict,
   type VisualUnavailableReason
 } from './rules'
+
+export {createVisualPresenter, type VisualMountStatus, type VisualPresentationBudget, type VisualPresentationFailure, type VisualPresentationPhase, type VisualPresentationStats, type VisualPresenter, type VisualPresenterOptions, type VisualRoleMount, type VisualRoleMountOptions} from './presentation'

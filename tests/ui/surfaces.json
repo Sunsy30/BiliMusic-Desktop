@@ -756,7 +756,8 @@
       "src/features/plugins/embedded-view.css": "styles",
       "src/features/plugins/safe-area-controls.css": "styles",
       "src/features/plugins/theme.ts": "dynamic",
-      "src/features/plugins/ContentDetails.tsx": "component"
+      "src/features/plugins/ContentDetails.tsx": "component",
+      "src/features/visual/motion.ts": "dynamic"
     },
     "behavior": "授权由宿主管理，嵌入页单独转交可用区域",
     "regression": [
