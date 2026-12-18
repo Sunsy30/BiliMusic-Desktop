@@ -1932,7 +1932,7 @@ mod tests {
         }
         let mut manifest = json!({
             "format": "bmplugin/1",
-            "id": "studio.split",
+            "id": "unit-test.visual-fixture",
             "version": "1.0.0",
             "hostApiVersion": 2,
             "minAppVersion": "0.6.0",
@@ -2012,7 +2012,7 @@ mod tests {
             } else {
                 format!("fan{}", level - 1)
             };
-            let reference = format!("studio.split/widgets/{previous}");
+            let reference = format!("unit-test.visual-fixture/widgets/{previous}");
             widgets.push((
                 format!("fan{level}"),
                 json!({
@@ -2031,18 +2031,18 @@ mod tests {
     fn visual_graph_rejects_cycles_and_expansion_overruns_like_sdk() {
         let self_loop = visual_widget_files(vec![(
             "self".to_owned(),
-            json!({"type": "widget", "ref": "studio.split/widgets/self"}),
+            json!({"type": "widget", "ref": "unit-test.visual-fixture/widgets/self"}),
         )]);
         assert!(!verify_visual(&visual_manifest(&["self"], &[]), &self_loop));
 
         let double_loop = visual_widget_files(vec![
             (
                 "first".to_owned(),
-                json!({"type": "widget", "ref": "studio.split/widgets/second"}),
+                json!({"type": "widget", "ref": "unit-test.visual-fixture/widgets/second"}),
             ),
             (
                 "second".to_owned(),
-                json!({"type": "component", "ref": "studio.split/widgets/first"}),
+                json!({"type": "component", "ref": "unit-test.visual-fixture/widgets/first"}),
             ),
         ]);
         assert!(!verify_visual(
@@ -2064,7 +2064,7 @@ mod tests {
         ));
 
         let wide_children: Vec<Value> =
-            vec![json!({"type": "component", "ref": "studio.split/widgets/base"}); 127];
+            vec![json!({"type": "component", "ref": "unit-test.visual-fixture/widgets/base"}); 127];
         let reused = visual_widget_files(vec![
             ("base".to_owned(), json!({"type": "space"})),
             (
@@ -2079,8 +2079,8 @@ mod tests {
                 json!({
                     "type": "row",
                     "children": [
-                        {"type": "component", "ref": "studio.split/widgets/wide"},
-                        {"type": "widget", "ref": "studio.split/widgets/wide"}
+                        {"type": "component", "ref": "unit-test.visual-fixture/widgets/wide"},
+                        {"type": "widget", "ref": "unit-test.visual-fixture/widgets/wide"}
                     ]
                 }),
             ),
@@ -2094,7 +2094,7 @@ mod tests {
         for index in 1..12 {
             chain.push((
                 format!("w{index}"),
-                json!({"type": "widget", "ref": format!("studio.split/widgets/w{}", index + 1)}),
+                json!({"type": "widget", "ref": format!("unit-test.visual-fixture/widgets/w{}", index + 1)}),
             ));
         }
         chain.push(("w12".to_owned(), json!({"type": "space"})));
@@ -2108,7 +2108,7 @@ mod tests {
         for index in 1..13 {
             deep.push((
                 format!("w{index}"),
-                json!({"type": "widget", "ref": format!("studio.split/widgets/w{}", index + 1)}),
+                json!({"type": "widget", "ref": format!("unit-test.visual-fixture/widgets/w{}", index + 1)}),
             ));
         }
         deep.push(("w13".to_owned(), json!({"type": "space"})));
@@ -2122,7 +2122,7 @@ mod tests {
     #[test]
     fn visual_expansion_limits_layout_breakpoints_and_keeps_external_refs_as_leaves() {
         let children: Vec<Value> = (0..127)
-            .map(|_| json!({"type": "component", "ref": "studio.split/widgets/base"}))
+            .map(|_| json!({"type": "component", "ref": "unit-test.visual-fixture/widgets/base"}))
             .collect();
         let widgets = vec![
             ("base".to_owned(), json!({"type": "space"})),
@@ -2135,7 +2135,7 @@ mod tests {
         files.push((
             "layouts/exact.json".to_owned(),
             visual_layout_file(
-                json!({"type": "component", "ref": "studio.split/widgets/block"}),
+                json!({"type": "component", "ref": "unit-test.visual-fixture/widgets/block"}),
                 None,
             ),
         ));
@@ -2147,7 +2147,7 @@ mod tests {
         files.push((
             "layouts/over.json".to_owned(),
             visual_layout_file(
-                json!({"type": "component", "ref": "studio.split/widgets/block"}),
+                json!({"type": "component", "ref": "unit-test.visual-fixture/widgets/block"}),
                 Some(json!([{"minWidth": 0, "root": {"type": "space"}}])),
             ),
         ));
@@ -2160,7 +2160,7 @@ mod tests {
         for index in 1..12 {
             host_chain.push((
                 format!("w{index}"),
-                json!({"type": "widget", "ref": format!("studio.split/widgets/w{}", index + 1)}),
+                json!({"type": "widget", "ref": format!("unit-test.visual-fixture/widgets/w{}", index + 1)}),
             ));
         }
         host_chain.push((
