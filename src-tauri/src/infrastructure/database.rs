@@ -25,6 +25,7 @@ impl Database {
             connection = Connection::open(&path)?;
             super::migrations::migrate(&connection)?;
         }
+        super::repositories::downloads::DownloadRepository::recover_removals(&connection);
         connection.execute("UPDATE downloads SET status='failed',error_message='上次下载被中断，可以重新下载' WHERE status IN ('queued','downloading')", [])?;
         #[cfg(unix)]
         {
@@ -106,6 +107,7 @@ impl Database {
                 .map_err(|restore| format!("{error}，恢复账号凭据失败：{restore}"))?;
             return Err(error.to_string());
         }
+        super::repositories::downloads::DownloadRepository::recover_removals(&next);
         *current = next;
         Ok(())
     }
