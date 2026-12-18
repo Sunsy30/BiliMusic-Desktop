@@ -129,6 +129,17 @@ export function complete(id, succeeded, payload) {
   else task.reject(Object.assign(error(value.code, value.message), value))
 }
 
+export function cancelPending(code, message) {
+  for (const id of [...pending.keys()]) {
+    const task = pending.get(id)
+    if (!task) continue
+    pending.delete(id)
+    task.cleanup()
+    transmit('cancel', id)
+    task.reject(error(code, message))
+  }
+}
+
 export function count() {
   return pending.size
 }

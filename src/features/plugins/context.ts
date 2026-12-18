@@ -372,11 +372,88 @@ export function requireAction(call: Call) {
   if (call.context.userInitiated !== true) failure('permission_denied', '需要在使用此插件时主动触发操作')
 }
 
+export type UserWaitWindow = {
+  /** Reports that visible UI is waiting for the user. Call after the UI is mounted. */
+  open: () => Promise<void>
+  /** Ends the wait window. Safe to call without `open` and after completion/cancellation. */
+  close: () => Promise<void>
+}
+
+/**
+ * Explicit user-wait window for flows that establish UI state synchronously
+ * before reporting to the host, such as the permission consent store.
+ */
+export function createUserWaitWindow(call: Call): UserWaitWindow {
+  let started: Promise<void> | undefined
+  let reported = false
+  let ended = false
+  return {
+    open() {
+      if (ended || started) return started ?? Promise.resolve()
+      started =
+        call.context.userInitiated !== true
+          ? Promise.resolve()
+          : (async () => {
+              await invoke('extension_user_wait', {request: call.request, waiting: true})
+              reported = true
+            })()
+      return started
+    },
+    async close() {
+      if (ended) return
+      ended = true
+      if (!started) return
+      try {
+        await started
+      } catch {
+        return
+      }
+      if (!reported) return
+      try {
+        await invoke('extension_user_wait', {request: call.request, waiting: false})
+      } catch {
+        // Completion or cancellation already dropped the pending call and its pause.
+      }
+    }
+  }
+}
+
+/**
+ * Reports a real user-interaction window to the host so it can pause the call
+ * budget only while a confirmation dialog or prompt is visible. `before` runs
+ * synchronously before the wait is reported so callers can reserve UI state
+ * atomically and return a cleanup used when the wait cannot start. `action`
+ * must resolve as soon as the user confirms, cancels, or the dialog closes; all
+ * processing after that resumes counting against the budget.
+ */
+export async function whileWaitingForUser<T>(call: Call, action: () => Promise<T>, before?: () => () => void): Promise<T> {
+  const cleanup = before?.()
+  if (call.context.userInitiated !== true) {
+    try {
+      return await action()
+    } catch (error) {
+      cleanup?.()
+      throw error
+    }
+  }
+  const wait = createUserWaitWindow(call)
+  let started = false
+  try {
+    await wait.open()
+    checkCall(call)
+    started = true
+    return await action()
+  } finally {
+    if (!started) cleanup?.()
+    await wait.close()
+  }
+}
+
 export async function confirm(session: PluginSession, call: Call, detail: string) {
   requireAction(call)
   await invoke('extension_focus_main', {request: call.request})
   checkCall(call)
-  if (!(await ask(`插件 ${session.manifest.id} 请求${detail}。`, {title: 'BiliMusic 插件权限', kind: 'warning'}))) failure('user_cancelled', '操作已取消')
+  if (!(await whileWaitingForUser(call, () => ask(`插件 ${session.manifest.id} 请求${detail}。`, {title: 'BiliMusic 插件权限', kind: 'warning'})))) failure('user_cancelled', '操作已取消')
   checkCall(call)
   session.check()
 }

@@ -18,6 +18,16 @@ const stubs = {
     export const integer = value => value
     export const confirm = null
     export const page = null
+    export const whileWaitingForUser = async (_call, action, before) => {
+      const cleanup = before?.()
+      try {
+        return await action()
+      } catch (error) {
+        cleanup?.()
+        throw error
+      }
+    }
+    export const createUserWaitWindow = () => ({open: async () => {}, close: async () => {}})
   `
 }
 const {outputFiles} = await build({

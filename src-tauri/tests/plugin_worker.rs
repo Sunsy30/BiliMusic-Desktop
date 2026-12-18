@@ -57,13 +57,13 @@ fn real_app_worker_runs_code_and_exchanges_scoped_calls_over_pipes() {
     write_frame(
         &mut input,
         json!({
-            "type": "start", "protocol": 1, "activation": {"reason": "command"},
+            "type": "start", "protocol": 2, "activation": {"reason": "command"},
             "source": "export function activate(sdk) { sdk.commands.bind('transform', async (args) => ({title: args.title.toUpperCase(), version: (await sdk.host.getInfo()).hostApiVersion})) }",
         }),
     );
     assert_eq!(
         read_frame(&mut output),
-        json!({"type":"ready","protocol":1,"outcome":{"Ok":null}})
+        json!({"type":"ready","protocol":2,"outcome":{"Ok":null}})
     );
     write_frame(
         &mut input,
@@ -92,7 +92,7 @@ fn real_app_worker_reads_one_mebibyte_blob_through_sdk() {
     write_frame(
         &mut input,
         json!({
-            "type": "start", "protocol": 1, "activation": {"reason": "command"},
+            "type": "start", "protocol": 2, "activation": {"reason": "command"},
             "source": r#"
                 export function activate(sdk) {
                     sdk.commands.bind('read-big', async () => {
@@ -109,7 +109,7 @@ fn real_app_worker_reads_one_mebibyte_blob_through_sdk() {
     );
     assert_eq!(
         read_frame(&mut output),
-        json!({"type":"ready","protocol":1,"outcome":{"Ok":null}})
+        json!({"type":"ready","protocol":2,"outcome":{"Ok":null}})
     );
     write_frame(
         &mut input,
@@ -145,7 +145,7 @@ fn real_app_worker_interrupts_one_plugin_without_affecting_another() {
     write_frame(
         &mut input,
         json!({
-            "type":"start", "protocol":1, "activation":{"reason":"event"},
+            "type":"start", "protocol":2, "activation":{"reason":"event"},
             "source":"export function activate() { while (true) {} }"
         }),
     );
@@ -153,7 +153,7 @@ fn real_app_worker_interrupts_one_plugin_without_affecting_another() {
     write_frame(
         &mut second_input,
         json!({
-            "type":"start", "protocol":1, "activation":{"reason":"command"},
+            "type":"start", "protocol":2, "activation":{"reason":"command"},
             "source":"export function activate() { return new TextDecoder().decode(new TextEncoder().encode('多端 🐈')) }"
         }),
     );
@@ -167,7 +167,7 @@ fn real_app_worker_encodes_long_strings_into_a_subarray() {
     write_frame(
         &mut input,
         json!({
-            "type":"start", "protocol":1, "activation":{"reason":"command"},
+            "type":"start", "protocol":2, "activation":{"reason":"command"},
             "source": r#"
                 export function activate() {
                     const text = 'a'.repeat(64) + '🐈';
@@ -193,7 +193,7 @@ fn real_app_worker_prepares_storage_without_activating_or_entering_live_mode() {
         &mut input,
         json!({
             "type": "start",
-            "protocol": 1,
+            "protocol": 2,
             "preparing": true,
             "activation": {"previousVersion": "1.0.0", "version": "1.1.0"},
             "source": r#"
@@ -215,7 +215,7 @@ fn real_app_worker_prepares_storage_without_activating_or_entering_live_mode() {
     );
     assert_eq!(
         read_frame(&mut output),
-        json!({"type":"ready","protocol":1,"outcome":{"Ok":null}})
+        json!({"type":"ready","protocol":2,"outcome":{"Ok":null}})
     );
     drop(input);
     assert_eq!(output.read(&mut [0_u8; 1]).unwrap(), 0);
@@ -585,4 +585,181 @@ async fn real_desktop_worker_reclaims_unrecoverable_hung_invocation_after_timeou
         .await
         .unwrap();
     assert!(!runtime.is_running());
+}
+
+#[test]
+fn real_app_worker_async_cancel_rejects_pending_host_call_and_keeps_instance() {
+    let (_worker, mut input, mut output) = Worker::launch();
+    write_frame(
+        &mut input,
+        json!({
+            "type": "start", "protocol": 2, "activation": {"reason": "command"},
+            "source": r#"
+                export function activate(sdk) {
+                    sdk.commands.bind('wait', async () => {
+                        try {
+                            await sdk.host.getInfo();
+                            return 'completed';
+                        } catch (error) {
+                            return `caught:${error.code}`;
+                        }
+                    });
+                    sdk.commands.bind('after', async () => 'still-alive');
+                }
+            "#,
+        }),
+    );
+    assert_eq!(
+        read_frame(&mut output),
+        json!({"type":"ready","protocol":2,"outcome":{"Ok":null}})
+    );
+    write_frame(
+        &mut input,
+        json!({
+            "type": "invoke", "id": 1, "method": "command",
+            "args": {"id": "wait", "args": null, "context": {"trigger": "menu"}}
+        }),
+    );
+    let call = read_frame(&mut output);
+    assert_eq!(call["type"], "call");
+    assert_eq!(call["method"], "host.getInfo");
+    let host_call = call["id"].clone();
+    write_frame(
+        &mut input,
+        json!({"type": "cancel", "id": 1, "reason": "cancelled"}),
+    );
+    let cancelled = read_frame(&mut output);
+    assert_eq!(cancelled["type"], "cancel");
+    assert_eq!(cancelled["id"], host_call);
+    let returned = read_frame(&mut output);
+    assert_eq!(returned["type"], "return");
+    assert_eq!(returned["id"], 1);
+    assert_eq!(returned["outcome"]["Err"]["code"], "cancelled");
+    // Duplicate and unknown cancellations are ignored while the instance stays up.
+    write_frame(
+        &mut input,
+        json!({"type": "cancel", "id": 1, "reason": "timeout"}),
+    );
+    write_frame(
+        &mut input,
+        json!({"type": "cancel", "id": 99, "reason": "timeout"}),
+    );
+    write_frame(
+        &mut input,
+        json!({
+            "type": "invoke", "id": 2, "method": "command",
+            "args": {"id": "after", "args": null, "context": {"trigger": "menu"}}
+        }),
+    );
+    let after = read_frame(&mut output);
+    assert_eq!(
+        after,
+        json!({"type":"return","id":2,"outcome":{"Ok":"still-alive"}})
+    );
+}
+
+#[tokio::test]
+async fn real_desktop_worker_caller_cancel_cancels_active_host_call_and_keeps_runtime() {
+    use bilimusic_lib::plugin_runtime::{HostCallback, PluginCall, PluginFailure, PluginRuntime};
+    use std::{
+        path::Path,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
+    };
+
+    const SOURCE: &str = r#"
+        export function activate(sdk) {
+            sdk.commands.bind('wait', async () => {
+                try {
+                    await sdk.host.getInfo();
+                    return 'completed';
+                } catch (error) {
+                    return `caught:${error.code}`;
+                }
+            });
+            sdk.commands.bind('after', async () => 'still-alive');
+        }
+    "#;
+
+    let (started_tx, mut started_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let host_cancelled = Arc::new(AtomicBool::new(false));
+    let host: HostCallback = {
+        let host_cancelled = Arc::clone(&host_cancelled);
+        Arc::new(move |call: PluginCall| {
+            let started_tx = started_tx.clone();
+            let host_cancelled = Arc::clone(&host_cancelled);
+            Box::pin(async move {
+                struct CancelDrop {
+                    signal: tokio::sync::watch::Receiver<bool>,
+                    flag: Arc<AtomicBool>,
+                }
+                impl Drop for CancelDrop {
+                    fn drop(&mut self) {
+                        if *self.signal.borrow() {
+                            self.flag.store(true, Ordering::SeqCst);
+                        }
+                    }
+                }
+                let mut cancel_signal = call.cancelled.clone();
+                let _cancel_drop = CancelDrop {
+                    signal: cancel_signal.clone(),
+                    flag: Arc::clone(&host_cancelled),
+                };
+                match call.method.as_str() {
+                    "host.getInfo" => {
+                        let _ = started_tx.send(());
+                        let _ = cancel_signal.wait_for(|value| *value).await;
+                        Err(PluginFailure::new("cancelled", "downstream cancelled"))
+                    }
+                    _ => Err(PluginFailure::new("unsupported", "unexpected host call")),
+                }
+            })
+        })
+    };
+
+    let runtime = PluginRuntime::start_with_executable(
+        Path::new(env!("CARGO_BIN_EXE_bilimusic-desktop")),
+        SOURCE.into(),
+        json!({"reason": "command"}),
+        host,
+    )
+    .await
+    .unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut call = Box::pin(runtime.invoke_with_budget(
+        "command",
+        json!({"id": "wait", "args": null, "context": {"trigger": "menu"}}),
+        Some(deadline),
+        Some("req-cancel".into()),
+    ));
+    tokio::select! {
+        result = &mut call => panic!("call finished before host call: {result:?}"),
+        started = started_rx.recv() => assert!(started.is_some()),
+    }
+    drop(call);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !host_cancelled.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let after = tokio::time::timeout(
+        Duration::from_secs(2),
+        runtime.invoke(
+            "command",
+            json!({"id": "after", "args": null, "context": {"trigger": "menu"}}),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(after, json!("still-alive"));
+    assert!(runtime.is_running());
+    runtime.stop();
+    runtime.closed().await;
 }
