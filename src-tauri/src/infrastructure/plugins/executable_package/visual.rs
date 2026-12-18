@@ -737,9 +737,7 @@ fn masks(value: Option<&Value>, path_ids: &BTreeSet<String>) -> Option<BTreeSet<
 }
 
 fn drawing_limit(name: &str) -> usize {
-    visual()["drawing"]["limits"][name]
-        .as_u64()
-        .unwrap_or(0) as usize
+    visual()["drawing"]["limits"][name].as_u64().unwrap_or(0) as usize
 }
 
 fn drawing_target(value: &Value, paths: &BTreeSet<String>) -> Option<()> {
@@ -758,7 +756,11 @@ fn drawing_target(value: &Value, paths: &BTreeSet<String>) -> Option<()> {
     if prefix == "path" {
         return paths.contains(id).then_some(());
     }
-    matches!(prefix, "source" | "destination" | "target" | "region" | "self").then_some(())
+    matches!(
+        prefix,
+        "source" | "destination" | "target" | "region" | "self"
+    )
+    .then_some(())
 }
 
 fn drawing(
@@ -797,7 +799,15 @@ fn drawing(
         let (required_fields, optional_fields): (Vec<&str>, Vec<&str>) = match kind {
             "rect" => (
                 vec!["id", "kind", "x", "y", "width", "height"],
-                vec!["target", "color", "opacity", "z", "radius", "stroke", "strokeWidth"],
+                vec![
+                    "target",
+                    "color",
+                    "opacity",
+                    "z",
+                    "radius",
+                    "stroke",
+                    "strokeWidth",
+                ],
             ),
             "ellipse" => (
                 vec!["id", "kind", "x", "y", "width", "height"],
