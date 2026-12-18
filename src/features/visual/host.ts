@@ -709,6 +709,12 @@ export function getVisualSelection(): VisualSelectionSnapshot {
   return state.current
 }
 
+export function getVisualExtension(pluginId: string, digest?: string): VisualExtension | undefined {
+  ensureInitialized()
+  if (!pluginId) return undefined
+  return state.extensions.find(extension => extension.manifest.id === pluginId && (digest === undefined || extensionDigest(extension) === digest))
+}
+
 export function isVisualSelectionCurrent(snapshot: VisualSelectionSnapshot | undefined) {
   ensureInitialized()
   syncSessionEpoch()
