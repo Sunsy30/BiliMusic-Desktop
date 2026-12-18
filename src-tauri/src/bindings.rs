@@ -193,6 +193,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::interface::plugin_platform::extension_stop_all,
             crate::interface::plugin_platform::extension_task_scope,
             crate::interface::plugin_platform::extension_theme,
+            crate::interface::plugin_platform::extension_visual_document,
             crate::interface::plugin_pages::extension_close_view,
             crate::interface::plugin_pages::extension_view_skeleton,
             crate::interface::plugin_pages::extension_layout_view,
