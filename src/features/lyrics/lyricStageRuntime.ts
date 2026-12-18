@@ -6,6 +6,8 @@ import {compiledPathCss, getSharedVisualScheduler, sampleCompiledPath, sampleCom
 import type {VisualRenderMode} from '../visual/executor'
 import {createVisualPresenter, getVisualSelection, subscribeVisualSelection, type VisualPresenter, type VisualRoleMount, type VisualSelectionSnapshot} from '../visual'
 import type {VisualEffectiveEntry} from '../visual/rules'
+import {audioInputValues, getSharedAudioFeatures, type AudioFeatureConsumer, type AudioFeatureHub, type AudioFeatureSnapshot} from '../visual/audio'
+import {createDrawingTargetAdapter, drawingTargets as drawingLayerTargets, DrawingStageSession, type DrawingBudgetLedger, type DrawingRendererFactory, type DrawingStageStats} from '../visual/drawing'
 import {createLyricStageModel, layoutClustersOnPath, sampleLyricBlockProgress, stageDriverProgress, type LyricStageCluster, type LyricStageFrame, type LyricStageLayoutMode, type LyricStageModel} from './lyricStage'
 
 export type LyricStageEffectSlot = {
@@ -34,6 +36,8 @@ export type LyricStageControllerStats = {
   readonly waapiAnimations: number
   readonly waapiFallbacks: number
   readonly scheduler: ReturnType<VisualFrameScheduler['getStats']>
+  readonly drawing: readonly DrawingStageStats[]
+  readonly audio: ReturnType<AudioFeatureHub['stats']>
   readonly errors: readonly string[]
 }
 
@@ -265,6 +269,28 @@ type EffectExecution = {
   readonly mount: VisualRoleMount
   readonly compiled: CompiledEffect
   readonly markers: PathMarker[]
+  domReady: boolean
+  bridge?: DrawingStageSession
+}
+
+type AudioNeeds = {
+  readonly needed: boolean
+  readonly bands: boolean
+  readonly energy: boolean
+  readonly peak: boolean
+}
+
+type StageDrawingOptions = {
+  readonly width?: number
+  readonly height?: number
+  readonly dpr?: number
+  readonly ledger?: DrawingBudgetLedger
+  readonly probeGpu?: () => boolean
+  readonly loadRenderer?: DrawingRendererFactory
+  readonly memoryBudgetBytes?: number
+  readonly frameBudgetMs?: number
+  readonly qualityWindowMs?: number
+  readonly now?: () => number
 }
 
 export type LyricStageControllerOptions = {
@@ -277,8 +303,26 @@ export type LyricStageControllerOptions = {
   readonly mode?: VisualRenderMode
   readonly now?: () => number
   readonly decorationRoot?: HTMLElement | null
+  readonly audioHub?: AudioFeatureHub
+  readonly drawing?: StageDrawingOptions
   readonly onError?: (error: unknown) => void
   readonly onFrame?: (frame: LyricStageFrame, sampleMs: number) => void
+}
+
+function effectAudioNeeds(compiled: CompiledEffect): AudioNeeds {
+  let bands = compiled.drawing?.hasBars === true
+  let energy = false
+  let peak = false
+  if (compiled.driver === 'audio.bands') bands = true
+  else if (compiled.driver === 'audio.energy') energy = true
+  else if (compiled.driver === 'audio.peak') peak = true
+  for (const node of compiled.nodes) {
+    if (node.op !== 'input') continue
+    if (node.name === 'audio.bands') bands = true
+    else if (node.name === 'audio.energy') energy = true
+    else if (node.name === 'audio.peak') peak = true
+  }
+  return {needed: bands || energy || peak, bands, energy, peak}
 }
 
 function percentile(samples: readonly number[], ratio: number): number {
@@ -322,6 +366,17 @@ export class LyricStageController {
   private readonly paintSamples: number[] = []
   private readonly errors: string[] = []
   private available = false
+  private readonly audioHub: AudioFeatureHub
+  private audioConsumer?: AudioFeatureConsumer
+  private audioNeeds: AudioNeeds = {needed: false, bands: false, energy: false, peak: false}
+  private readonly drawingOptions: StageDrawingOptions
+  private readonly visibilityDocument: Document
+  private readonly onVisibilityChange: () => void
+  private hidden = false
+  private painting = false
+  private repaintAfterFallback = false
+  private paintSerial = 0
+  private lastFrame?: LyricStageFrame
 
   constructor(options: LyricStageControllerOptions) {
     this.root = options.root
@@ -333,6 +388,15 @@ export class LyricStageController {
     this.now = options.now ?? (() => this.scheduler.now())
     this.onError = options.onError
     this.onFrame = options.onFrame
+    this.audioHub = options.audioHub ?? getSharedAudioFeatures()
+    this.drawingOptions = options.drawing ?? {}
+    this.visibilityDocument = this.root.ownerDocument
+    this.hidden = this.visibilityDocument?.visibilityState === 'hidden'
+    this.onVisibilityChange = () => {
+      const hidden = this.visibilityDocument?.visibilityState === 'hidden'
+      this.setHidden(hidden)
+    }
+    this.visibilityDocument?.addEventListener?.('visibilitychange', this.onVisibilityChange)
     this.presenter = createVisualPresenter({
       ...(options.scope ? {scope: options.scope} : {}),
       ...(options.scheduler ? {scheduler: options.scheduler} : {}),
@@ -413,45 +477,105 @@ export class LyricStageController {
     root.appendChild(svg)
   }
 
-  private setupExecutions(options: LyricStageControllerOptions): void {
+  private setupDomExecution(execution: EffectExecution): void {
+    if (execution.domReady) return
+    execution.domReady = true
     const document = this.root.ownerDocument
+    const decorationRoot = this.decorationRoot
+    if (!decorationRoot) return
+    const {compiled} = execution
+    this.createPathLayer(document, decorationRoot, compiled)
+    const targets: Record<string, VisualTargetBinding> = {}
+    for (const target of uniqueTargets(compiled)) {
+      const tracks = tracksForTarget(compiled, target)
+      if (target.startsWith('path.')) {
+        const id = target.slice('path.'.length)
+        const path = compiled.paths.get(id)
+        if (!path) continue
+        const outer = document.createElement('div')
+        outer.className = 'lyric-stage-path-marker'
+        outer.setAttribute('data-stage-path', id)
+        const body = document.createElement('div')
+        body.className = 'lyric-stage-path-marker-body'
+        body.setAttribute('data-stage-target', target)
+        outer.appendChild(body)
+        decorationRoot.appendChild(outer)
+        const marker: PathMarker = {outer, path}
+        execution.markers.push(marker)
+        targets[target] = bindingFor(body, tracks, this.tracker)
+        continue
+      }
+      const element = this.createTargetElement(document, target)
+      decorationRoot.appendChild(element)
+      targets[target] = bindingFor(element, tracks, this.tracker)
+    }
+    if (Object.keys(targets).length) execution.mount.setTargets(targets)
+  }
+
+  private onDrawingFallback(execution: EffectExecution, reason: string): void {
+    if (this.destroyed) return
+    this.setupDomExecution(execution)
+    if (this.errors.length < 16) this.errors.push(`drawing:${reason}`)
+    if (this.started && !this.hidden) {
+      if (this.painting) this.repaintAfterFallback = true
+      else this.paint()
+    }
+  }
+
+  private setupExecutions(options: LyricStageControllerOptions): void {
     const decorationRoot = this.ensureDecorationRoot(options.decorationRoot)
+    let audioNeeds: AudioNeeds = {needed: false, bands: false, energy: false, peak: false}
     for (const slot of this.selection.effects) {
       const isPrimary = slot.primary
       if (!isPrimary && this.reducedMotion) continue
       const mount = this.presenter.mount({target: slot.target})
       const compiled = mount.compiled?.kind === 'effect' ? mount.compiled : undefined
       if (!compiled) continue
-      const targets: Record<string, VisualTargetBinding> = {}
-      const execution: EffectExecution = {slot, mount, compiled, markers: []}
-      if (decorationRoot) {
-        this.createPathLayer(document, decorationRoot, compiled)
+      const execution: EffectExecution = {slot, mount, compiled, markers: [], domReady: false}
+      const needs = effectAudioNeeds(compiled)
+      audioNeeds = {
+        needed: audioNeeds.needed || needs.needed,
+        bands: audioNeeds.bands || needs.bands,
+        energy: audioNeeds.energy || needs.energy,
+        peak: audioNeeds.peak || needs.peak
       }
-      for (const target of uniqueTargets(compiled)) {
-        const tracks = tracksForTarget(compiled, target)
-        if (target.startsWith('path.')) {
-          const id = target.slice('path.'.length)
-          const path = compiled.paths.get(id)
-          if (!path || !decorationRoot) continue
-          const outer = document.createElement('div')
-          outer.className = 'lyric-stage-path-marker'
-          outer.setAttribute('data-stage-path', id)
-          const body = document.createElement('div')
-          body.className = 'lyric-stage-path-marker-body'
-          body.setAttribute('data-stage-target', target)
-          outer.appendChild(body)
-          decorationRoot.appendChild(outer)
-          const marker: PathMarker = {outer, path}
-          execution.markers.push(marker)
-          targets[target] = bindingFor(body, tracks, this.tracker)
-          continue
+      if (compiled.drawing && decorationRoot) {
+        const drawing = this.drawingOptions
+        const bridge = new DrawingStageSession({
+          root: decorationRoot,
+          drawing: compiled.drawing,
+          paths: compiled.paths,
+          device: this.selection.snapshot.device,
+          platform: this.selection.snapshot.platform,
+          ...(options.scope ? {scope: options.scope} : {}),
+          ...(drawing.width === undefined ? {} : {width: drawing.width}),
+          ...(drawing.height === undefined ? {} : {height: drawing.height}),
+          ...(drawing.dpr === undefined ? {} : {dpr: drawing.dpr}),
+          ...(drawing.ledger === undefined ? {} : {ledger: drawing.ledger}),
+          ...(drawing.probeGpu === undefined ? {} : {probeGpu: drawing.probeGpu}),
+          ...(drawing.loadRenderer === undefined ? {} : {loadRenderer: drawing.loadRenderer}),
+          ...(drawing.memoryBudgetBytes === undefined ? {} : {memoryBudgetBytes: drawing.memoryBudgetBytes}),
+          ...(drawing.frameBudgetMs === undefined ? {} : {frameBudgetMs: drawing.frameBudgetMs}),
+          ...(drawing.qualityWindowMs === undefined ? {} : {qualityWindowMs: drawing.qualityWindowMs}),
+          ...(drawing.now === undefined ? {} : {now: drawing.now}),
+          onFallback: reason => this.onDrawingFallback(execution, reason),
+          onBackend: (backend, reason) => {
+            if (!reason && !this.destroyed && !this.hidden) this.paint()
+            if (reason && this.errors.length < 16) this.errors.push(`drawing:${backend}:${reason}`)
+          }
+        })
+        execution.bridge = bridge
+        const targets: Record<string, VisualTargetBinding> = {}
+        const targetNames = new Set<string>([...drawingLayerTargets(compiled.drawing), ...uniqueTargets(compiled)])
+        for (const target of targetNames) {
+          if (isTextTarget(target)) continue
+          targets[target] = createDrawingTargetAdapter(target, bridge.targetStates)
         }
-        if (!decorationRoot) continue
-        const element = this.createTargetElement(document, target)
-        decorationRoot.appendChild(element)
-        targets[target] = bindingFor(element, tracks, this.tracker)
+        if (Object.keys(targets).length) mount.setTargets(targets)
+        void bridge.start().catch(() => this.onDrawingFallback(execution, 'start_failed'))
+      } else {
+        this.setupDomExecution(execution)
       }
-      if (Object.keys(targets).length) mount.setTargets(targets)
       this.executions.push(execution)
       if (isPrimary) {
         this.primaryExecution = execution
@@ -462,6 +586,8 @@ export class LyricStageController {
         this.primaryHasTranslation = Boolean(tracksForTarget(compiled, 'text.translation').length)
       }
     }
+    this.audioNeeds = audioNeeds
+    if (audioNeeds.needed) this.audioConsumer = this.audioHub.createConsumer()
     this.available = this.selection.primary ? Boolean(this.primaryExecution?.compiled) : this.executions.length > 0
   }
 
@@ -592,19 +718,75 @@ export class LyricStageController {
   }
 
   paint(timeMs?: number): LyricStageFrame {
+    return this.paintWithClock(timeMs, this.now(), `paint:${++this.paintSerial}`)
+  }
+
+  private paintScheduled(frameMs: number): void {
+    if (this.destroyed || this.hidden) return
+    this.paintWithClock(undefined, frameMs, `frame:${frameMs}`)
+  }
+
+  private paintWithClock(timeMs: number | undefined, frameMs: number, frameKey: string): LyricStageFrame {
+    if (this.hidden) return this.lastFrame ?? sampleLyricBlockProgress(this.model, timeMs)
+    this.painting = true
+    try {
+      return this.paintFrame(timeMs, frameMs, frameKey)
+    } finally {
+      this.painting = false
+      if (this.repaintAfterFallback && !this.destroyed && !this.hidden) {
+        this.repaintAfterFallback = false
+        this.paint()
+      }
+    }
+  }
+
+  private paintFrame(timeMs: number | undefined, frameMs: number, frameKey: string): LyricStageFrame {
     const started = this.now()
-    const frame = sampleLyricBlockProgress(this.model, timeMs)
+    let frame = sampleLyricBlockProgress(this.model, timeMs)
+    let snapshot: AudioFeatureSnapshot | null = null
+    if (this.audioNeeds.needed && this.audioConsumer) {
+      snapshot = this.audioConsumer.sample(
+        {
+          visible: true,
+          playing: frame.playing,
+          positionMs: frame.positionMs,
+          rate: frame.rate,
+          needsBands: this.audioNeeds.bands,
+          needsEnergy: this.audioNeeds.energy,
+          needsPeak: this.audioNeeds.peak,
+          allowAnalysis: true
+        },
+        frameMs,
+        frameKey
+      )
+      const inputs = {...frame.inputs, ...audioInputValues(snapshot)}
+      frame = {...frame, inputs}
+    }
+    this.lastFrame = frame
     this.updateActiveLine(frame)
+    const renderDrawing = (execution: EffectExecution) => {
+      const bridge = execution.bridge
+      if (!bridge || execution.domReady || !bridge.isActive) return
+      bridge.render({
+        timeMs: frame.timeMs,
+        positionMs: frame.positionMs,
+        playing: frame.playing,
+        progress: frame.songProgress,
+        audio: snapshot
+      })
+    }
     if (this.primaryExecution && this.primaryCompiled) {
       const driver = this.primaryCompiled.driver
       const progress = driver === 'lyrics.line' || driver === 'lyrics.word' || driver === 'lyrics.translation' || driver === 'lyrics.clock' ? frame.lineProgress : stageDriverProgress(driver, frame)
       this.primaryExecution.mount.executor?.seek(progress, {inputs: frame.inputs})
+      renderDrawing(this.primaryExecution)
       this.paintWords(frame)
     }
     for (const execution of this.executions) {
       if (execution === this.primaryExecution) continue
       const progress = stageDriverProgress(execution.compiled.driver, frame)
       execution.mount.executor?.seek(progress, {inputs: frame.inputs})
+      renderDrawing(execution)
     }
     this.updateMarkers(frame)
     const elapsed = Math.max(0, this.now() - started)
@@ -621,11 +803,17 @@ export class LyricStageController {
     return frame
   }
 
+  private subscribeLoop(): void {
+    if (this.unsubscribe || this.hidden || !this.playing()) return
+    this.unsubscribe = this.scheduler.subscribe(frameMs => this.paintScheduled(frameMs), {autoFrame: true})
+  }
+
   start(): void {
     if (this.destroyed || this.started) return
     this.started = true
+    if (this.hidden) return
     this.paint()
-    if (this.playing()) this.unsubscribe = this.scheduler.subscribe(() => this.paint(), {autoFrame: true})
+    this.subscribeLoop()
   }
 
   private playing(): boolean {
@@ -634,15 +822,31 @@ export class LyricStageController {
   }
 
   setPlaying(playing: boolean): void {
-    if (this.destroyed || !this.started) return
+    if (this.destroyed || !this.started || this.hidden) return
     if (playing && !this.unsubscribe) {
       this.paint()
-      this.unsubscribe = this.scheduler.subscribe(() => this.paint(), {autoFrame: true})
+      this.subscribeLoop()
     } else if (!playing && this.unsubscribe) {
       this.unsubscribe()
       this.unsubscribe = undefined
       this.paint()
     }
+  }
+
+  private setHidden(hidden: boolean): void {
+    if (this.destroyed || hidden === this.hidden) return
+    this.hidden = hidden
+    if (hidden) {
+      this.unsubscribe?.()
+      this.unsubscribe = undefined
+      for (const execution of this.executions) execution.bridge?.suspend()
+      if (this.audioConsumer && this.audioNeeds.needed) this.audioConsumer.sample({visible: false, playing: false, positionMs: 0, rate: 1, allowAnalysis: false})
+      return
+    }
+    for (const execution of this.executions) execution.bridge?.resume()
+    if (!this.started) return
+    this.paint()
+    this.subscribeLoop()
   }
 
   stop(): void {
@@ -655,6 +859,10 @@ export class LyricStageController {
     if (this.destroyed) return
     this.destroyed = true
     this.stop()
+    this.visibilityDocument?.removeEventListener?.('visibilitychange', this.onVisibilityChange)
+    this.audioConsumer?.dispose()
+    this.audioConsumer = undefined
+    for (const execution of this.executions) execution.bridge?.destroy()
     this.restoreActiveLine()
     this.lastLineElement = undefined
     this.presenter.destroy()
@@ -687,6 +895,8 @@ export class LyricStageController {
       waapiAnimations,
       waapiFallbacks,
       scheduler: this.scheduler.getStats(),
+      drawing: Object.freeze(this.executions.flatMap(execution => (execution.bridge ? [execution.bridge.stats()] : []))),
+      audio: this.audioHub.stats(),
       errors: Object.freeze([...this.errors])
     })
   }

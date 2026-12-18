@@ -398,6 +398,18 @@ function addEffectFeatureCapabilities(document: Record<string, unknown>, require
   if (isPlainRecord(document.states)) required.add('visual.states')
 }
 
+function addDrawingCapabilities(document: Record<string, unknown>, required: Set<string>) {
+  const drawing = document.drawing
+  if (!isPlainRecord(drawing)) return
+  const backend = drawing.backend
+  if (backend === 'canvas2d' || backend === 'auto') required.add('render.canvas2d')
+  else if (backend === 'pixi' || backend === 'three') required.add('render.webgl2')
+  if (!Array.isArray(drawing.layers)) return
+  for (const layer of drawing.layers) {
+    if (isPlainRecord(layer) && layer.kind === 'bars') required.add('audio.bands')
+  }
+}
+
 function addEffectCapabilities(document: Record<string, unknown>, required: Set<string>) {
   required.add('visual.keyframes')
   if (typeof document.driver === 'string') {
@@ -406,6 +418,7 @@ function addEffectCapabilities(document: Record<string, unknown>, required: Set<
   }
   addNodeCapabilities(document, required)
   addEffectFeatureCapabilities(document, required)
+  addDrawingCapabilities(document, required)
   addGestureCapabilities(document, required)
 }
 

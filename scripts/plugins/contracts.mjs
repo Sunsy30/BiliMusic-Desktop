@@ -542,9 +542,20 @@ export const visual = {
     'input.pointer': everyPlatform,
     'input.gesture': everyPlatform,
     'input.keyboard': everyPlatform,
-    'input.wheel': ['macos', 'windows', 'linux', 'ios', 'android', 'harmony']
+    'input.wheel': ['macos', 'windows', 'linux', 'ios', 'android', 'harmony'],
+    'audio.bands': everyPlatform,
+    'audio.energy': everyPlatform,
+    'audio.peak': everyPlatform,
+    'render.waapi': everyPlatform,
+    'render.canvas2d': everyPlatform,
+    'render.webgl2': everyPlatform
   },
-  unsupportedCapabilities: ['audio.bands', 'audio.energy', 'audio.peak', 'render.waapi', 'render.canvas2d', 'render.webgl2', 'render.worker', 'platform.snapshot', 'platform.native-window', 'window.floating', 'render.shader'],
+  unsupportedCapabilities: ['render.worker', 'platform.snapshot', 'platform.native-window', 'window.floating', 'render.shader'],
+  drawing: {
+    backends: ['auto', 'canvas2d', 'pixi', 'three'],
+    layerKinds: ['rect', 'ellipse', 'path', 'bars', 'particles'],
+    limits: {layers: 32, instances: 256, bars: 64}
+  },
   actions: {
     'display.next': action(),
     'display.previous': action(),
@@ -781,10 +792,95 @@ const studioPreset = {
   platforms: fullPlatforms
 }
 
+const waveManifest = {
+  format: 'bmplugin/1',
+  id: 'wave.stage',
+  version: '1.0.0',
+  hostApiVersion: 2,
+  minAppVersion: '0.6.0',
+  platforms: fullPlatforms,
+  entry: null,
+  permissions: [],
+  contributes: {
+    effects: [{id: 'spectrum-backdrop', title: '频段背景', entry: 'effects/spectrum-backdrop.json'}]
+  }
+}
+
+const waveDrawing = {
+  schema: 1,
+  match: {role: 'background', intent: 'highlight', region: 'lyrics.background'},
+  driver: 'audio.bands',
+  capabilities: ['audio.bands', 'audio.energy', 'audio.peak', 'visual.keyframes', 'visual.paths', 'render.webgl2'],
+  platforms: fullPlatforms,
+  paths: [
+    {
+      id: 'wave',
+      kind: 'polyline',
+      points: [
+        [0, 80],
+        [25, 55],
+        [50, 85],
+        [75, 45],
+        [100, 70]
+      ]
+    }
+  ],
+  drawing: {
+    backend: 'pixi',
+    layers: [
+      {id: 'backdrop', kind: 'rect', target: 'background', x: 0, y: 0, width: 100, height: 100, color: '#0f1c2e', opacity: 0.6},
+      {id: 'bars', kind: 'bars', target: 'visualizer', x: 12, y: 62, width: 76, height: 26, count: 16, color: '#51dbea', gap: 0.18},
+      {id: 'wave', kind: 'path', target: 'path.wave', path: 'wave', color: '#9fe8f2', strokeWidth: 1.5},
+      {id: 'dust', kind: 'particles', target: 'self.dust', x: 0, y: 0, width: 100, height: 100, count: 24, seed: 7, color: '#b8f4ff', size: 1.2}
+    ]
+  },
+  tracks: [
+    {
+      target: 'background',
+      property: 'opacity',
+      keys: [
+        [0, 0.5],
+        [1, 0.8]
+      ],
+      easing: 'ease-in-out'
+    },
+    {
+      target: 'visualizer',
+      property: 'value',
+      keys: [
+        [0, 0.8],
+        [1, 1]
+      ]
+    },
+    {
+      target: 'path.wave',
+      property: 'opacity',
+      keys: [
+        [0, 0.5],
+        [0.5, 1],
+        [1, 0.5]
+      ],
+      easing: 'ease-in-out'
+    },
+    {
+      target: 'self.dust',
+      property: 'opacity',
+      keys: [
+        [0, 0.4],
+        [0.5, 0.9],
+        [1, 0.4]
+      ],
+      easing: 'ease-in-out'
+    }
+  ],
+  fallback: 'host'
+}
+
 export const visualSamples = {
   river: {manifest: riverManifest, files: {'effects/depth.json': riverDepth}},
   luna: {manifest: lunaManifest, files: {'effects/word-highlight.json': lunaHighlight}},
-  studio: {manifest: studioManifest, files: {'layouts/compact.json': studioLayout, 'widgets/dial.json': studioWidget, 'presets/clear-dream.json': studioPreset}}
+  studio: {manifest: studioManifest, files: {'layouts/compact.json': studioLayout, 'widgets/dial.json': studioWidget, 'presets/clear-dream.json': studioPreset}},
+  wave: {manifest: waveManifest, files: {'effects/spectrum-backdrop.json': waveDrawing}}
 }
 
 function visualArchiveCase({id, sample, category, document, ...options}) {
@@ -968,7 +1064,15 @@ export const visualCases = [
   visualArchiveCase({id: 'layout-derived-capabilities', sample: 'studio', category: 'layouts', document: baseLayout, contribution: 'compact'}),
   visualArchiveCase({id: 'widget-derived-capabilities', sample: 'studio', category: 'widgets', document: baseWidget, contribution: 'dial'}),
   visualArchiveCase({id: 'preset-derived-capabilities', sample: 'studio', category: 'presets', document: basePreset, contribution: 'clear-dream'}),
-  visualArchiveCase({id: 'derived-unsupported-capability', sample: 'river', category: 'effects', document: {...baseDepth, driver: 'audio.bands', tracks: []}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'audio-time-fallback', sample: 'wave', category: 'effects', document: clone(waveDrawing), contribution: 'spectrum-backdrop'}),
+  visualArchiveCase({id: 'drawing-canvas2d', sample: 'wave', category: 'effects', document: {...clone(waveDrawing), capabilities: ['audio.bands', 'visual.keyframes', 'visual.paths', 'render.canvas2d'], drawing: {...clone(waveDrawing.drawing), backend: 'canvas2d'}}, contribution: 'spectrum-backdrop'}),
+  visualArchiveCase({id: 'drawing-three', sample: 'wave', category: 'effects', document: {...clone(waveDrawing), drawing: {...clone(waveDrawing.drawing), backend: 'three'}}, contribution: 'spectrum-backdrop'}),
+  visualArchiveCase({id: 'drawing-missing-webgl-capability', sample: 'wave', category: 'effects', document: {...clone(waveDrawing), capabilities: ['audio.bands', 'visual.keyframes', 'visual.paths', 'render.canvas2d']}, contribution: 'spectrum-backdrop', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'drawing-unknown-backend', sample: 'wave', category: 'effects', document: {...clone(waveDrawing), drawing: {...clone(waveDrawing.drawing), backend: 'webgpu'}}, contribution: 'spectrum-backdrop', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'drawing-oversized-instances', sample: 'wave', category: 'effects', document: {...clone(waveDrawing), drawing: {...clone(waveDrawing.drawing), layers: [{...clone(waveDrawing.drawing.layers[3]), count: 257}]}}, contribution: 'spectrum-backdrop', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'drawing-unknown-path', sample: 'wave', category: 'effects', document: {...clone(waveDrawing), drawing: {...clone(waveDrawing.drawing), layers: [{...clone(waveDrawing.drawing.layers[2]), path: 'missing'}]}}, contribution: 'spectrum-backdrop', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'drawing-duplicate-layer', sample: 'wave', category: 'effects', document: {...clone(waveDrawing), drawing: {...clone(waveDrawing.drawing), layers: [clone(waveDrawing.drawing.layers[0]), clone(waveDrawing.drawing.layers[0])]}}, contribution: 'spectrum-backdrop', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'drawing-bars-without-audio', sample: 'wave', category: 'effects', document: {...clone(waveDrawing), capabilities: ['visual.keyframes', 'visual.paths', 'render.webgl2']}, contribution: 'spectrum-backdrop', error: 'invalid_argument'}),
   visualArchiveCase({id: 'depth-duplicate-sample', sample: 'river', category: 'effects', document: clone(riverDepth), contribution: 'depth'}),
   visualArchiveCase({id: 'highlight-duplicate-sample', sample: 'luna', category: 'effects', document: clone(lunaHighlight), contribution: 'word-highlight'}),
   visualArchiveCase({id: 'layout-sample', sample: 'studio', category: 'layouts', document: clone(studioLayout), contribution: 'compact'}),
@@ -981,7 +1085,7 @@ export const visualCases = [
   visualArchiveCase({id: 'unknown-driver', sample: 'river', category: 'effects', document: {...baseDepth, driver: 'page.timeline'}, contribution: 'depth', error: 'invalid_argument'}),
   visualArchiveCase({id: 'missing-capability', sample: 'river', category: 'effects', document: {...baseDepth, capabilities: ['navigation.progress']}, contribution: 'depth', error: 'invalid_argument'}),
   visualArchiveCase({id: 'unknown-capability', sample: 'river', category: 'effects', document: {...baseDepth, capabilities: ['navigation.progress', 'visual.keyframes', 'render.shader']}, contribution: 'depth', error: 'invalid_argument'}),
-  visualArchiveCase({id: 'unsupported-capability', sample: 'river', category: 'effects', document: {...baseDepth, capabilities: ['navigation.progress', 'visual.keyframes', 'audio.bands']}, contribution: 'depth', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'unsupported-capability', sample: 'river', category: 'effects', document: {...baseDepth, capabilities: ['navigation.progress', 'visual.keyframes', 'render.worker']}, contribution: 'depth', error: 'invalid_argument'}),
   visualArchiveCase({id: 'platform-capability', sample: 'river', category: 'effects', document: {...baseDepth, capabilities: ['visual.keyframes', 'input.wheel']}, contribution: 'depth', error: 'invalid_argument', platforms: ['car'], manifest: {...clone(riverManifest), platforms: ['car']}}),
   visualArchiveCase({id: 'document-platform-outside-manifest', sample: 'river', category: 'effects', document: {...baseDepth, platforms: ['windows']}, contribution: 'depth', error: 'invalid_argument', manifest: {...clone(riverManifest), platforms: ['ios']}}),
   visualArchiveCase({
