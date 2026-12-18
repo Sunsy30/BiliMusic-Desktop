@@ -1,7 +1,6 @@
 import {useMemo, useState, type CSSProperties, type ReactNode} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {RotateCcw, SlidersHorizontal} from '../../shared/icons'
-import {usePlayerStore} from '../player/playerStore'
 import {VisualHostControl, VisualHostProgress, VisualHostVolume, type VisualHostCallbacks} from '../player/VisualHostControl'
 import {findVolumeGestures} from '../player/visualVolumeModel'
 import {VisualWidgetRuntime} from './VisualWidgetRuntime'
@@ -10,6 +9,8 @@ import type {VisualManifestLike} from './compiler'
 import {cloneLayoutTree, layoutRegionTarget, normalizeVisualLayoutTree, selectLayoutRoot, visualLayoutTokens, type VisualLayoutDocument, type VisualLayoutNode} from './layout'
 import {acceptRoles, hasRegionRole, hostControlOf, isContainerType, isWidgetEntry, nodeStyle, regionControlFor, safetyStatus} from './layoutViewHelpers'
 import {useSafeArea, useViewportWidth} from './layoutViewHooks'
+import {VisualPlaybackProvider} from './VisualPlaybackProvider'
+import {useLiveVisualPlayback, usePreviewVisualPlayback, useVisualPlayback, type VisualPlaybackController} from './visualPlayback'
 import type {VisualEffectiveEntry, VisualSelectionSnapshot} from './rules'
 
 // Compatibility re-export for existing R33 imports; layout.ts and visual/index.ts remain the primary entry points.
@@ -30,6 +31,7 @@ export type VisualLayoutViewProps = {
   readonly previewManifestFor?: (entry: VisualEffectiveEntry) => VisualManifestLike | undefined
   readonly preview?: boolean
   readonly previewWidth?: number
+  readonly playback?: VisualPlaybackController
   readonly className?: string
 }
 
@@ -48,7 +50,7 @@ type LayoutRenderContext = {
 const EMPTY_RESULT: RenderResult = {content: null, empty: true}
 
 function CompactCoverDisplay({showCover = true, showTitle = true}: Readonly<{showCover?: boolean; showTitle?: boolean}>) {
-  const current = usePlayerStore(state => state.current)
+  const current = useVisualPlayback().state.current
   if (!showCover && !showTitle) return <div className="visual-cover-display" aria-label="封面显示中" />
   return (
     <div className="visual-cover-display">
@@ -215,7 +217,7 @@ function displayContentFor(displayMode: 'lyrics' | 'cover', lyrics: ReactNode, s
   return content
 }
 
-export function VisualLayoutView({snapshot, layout, layoutRef, surface, params = {}, override, lyrics, callbacks = {}, onCustomize, onReset, previewManifestFor, preview = false, previewWidth, className}: VisualLayoutViewProps) {
+function VisualLayoutViewBody({snapshot, layout, layoutRef, surface, params = {}, override, lyrics, callbacks = {}, onCustomize, onReset, previewManifestFor, preview = false, previewWidth, className}: VisualLayoutViewProps) {
   const viewportWidth = useViewportWidth()
   const safeArea = useSafeArea()
   const width = previewWidth ?? viewportWidth
@@ -223,14 +225,14 @@ export function VisualLayoutView({snapshot, layout, layoutRef, surface, params =
   const selected = useMemo(() => selectLayoutRoot(layout, width), [layout, width])
   const root = useMemo(() => (override && override.layoutRef === layoutRef ? cloneLayoutTree(override.root) : selected), [override, layoutRef, selected])
   const tokens = useMemo(() => visualLayoutTokens(params), [params])
-  const mergedCallbacks: VisualHostCallbacks = useMemo(
-    () => ({
-      ...callbacks,
+  const mergedCallbacks: VisualHostCallbacks = useMemo(() => {
+    const base = preview ? {...callbacks, onBack: undefined, onExpand: undefined, onQueue: undefined, onFavorite: undefined} : callbacks
+    return {
+      ...base,
       displayMode,
       onDisplayToggle: () => setDisplayMode(mode => (mode === 'lyrics' ? 'cover' : 'lyrics'))
-    }),
-    [callbacks, displayMode]
-  )
+    }
+  }, [callbacks, displayMode, preview])
   const widgetCallbacks: VisualWidgetActionCallbacks = useMemo(
     () => ({
       onDisplayToggle: mergedCallbacks.onDisplayToggle,
@@ -292,4 +294,34 @@ export function VisualLayoutView({snapshot, layout, layoutRef, surface, params =
       </div>
     </div>
   )
+}
+
+function LiveVisualLayoutView(props: VisualLayoutViewProps) {
+  const playback = useLiveVisualPlayback(props.callbacks)
+  return (
+    <VisualPlaybackProvider playback={playback}>
+      <VisualLayoutViewBody {...props} />
+    </VisualPlaybackProvider>
+  )
+}
+
+function LocalPreviewVisualLayoutView(props: VisualLayoutViewProps) {
+  const playback = usePreviewVisualPlayback()
+  return (
+    <VisualPlaybackProvider playback={playback}>
+      <VisualLayoutViewBody {...props} />
+    </VisualPlaybackProvider>
+  )
+}
+
+export function VisualLayoutView(props: VisualLayoutViewProps) {
+  if (props.playback) {
+    return (
+      <VisualPlaybackProvider playback={props.playback}>
+        <VisualLayoutViewBody {...props} />
+      </VisualPlaybackProvider>
+    )
+  }
+  if (props.preview) return <LocalPreviewVisualLayoutView {...props} />
+  return <LiveVisualLayoutView {...props} />
 }
