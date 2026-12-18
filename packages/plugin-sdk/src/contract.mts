@@ -821,6 +821,197 @@ export const STANDARD_COMPONENTS = Object.freeze({
   'Badge': {'events': [], 'children': false},
   'Icon': {'events': [], 'children': false}
 } as const)
+export const VISUAL = {
+  'schema': 1,
+  'minimumApp': '0.6.0',
+  'limits': {
+    'manifestEntries': 50,
+    'documentBytes': 65536,
+    'tracks': 64,
+    'keyframes': 128,
+    'nodes': 256,
+    'depth': 12,
+    'params': 64,
+    'paths': 64,
+    'pathPoints': 64,
+    'masks': 32,
+    'gradientStops': 8,
+    'states': 32,
+    'transitions': 128,
+    'gestures': 16,
+    'bindings': 16,
+    'layoutNodes': 256,
+    'breakpoints': 6,
+    'variants': 12,
+    'presetEntries': 64
+  },
+  'categories': ['layouts', 'widgets', 'effects', 'presets'],
+  'platforms': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+  'roles': {
+    'navigation.stack': {'family': 'navigation', 'inputs': ['progress', 'intent', 'axis', 'direction', 'settle'], 'properties': ['opacity', 'scale', 'translateX', 'translateY', 'translateZ', 'clipProgress', 'radiusPx', 'blurPx']},
+    'navigation.tabs': {'family': 'navigation', 'inputs': ['progress', 'intent', 'direction', 'settle'], 'properties': ['opacity', 'scale', 'translateX', 'translateY', 'clipProgress', 'color']},
+    'overlay': {'family': 'overlay', 'inputs': ['progress', 'intent', 'settle'], 'properties': ['opacity', 'scale', 'translateY', 'blurPx', 'clipProgress', 'color']},
+    'player.surface': {'family': 'surface', 'inputs': ['progress', 'intent', 'axis', 'settle'], 'properties': ['opacity', 'scale', 'translateY', 'translateZ', 'radiusPx', 'clipProgress', 'blurPx']},
+    'artwork': {'family': 'shared', 'inputs': ['progress', 'fromRect', 'toRect', 'clip', 'radius'], 'properties': ['opacity', 'scale', 'translateX', 'translateY', 'radiusPx', 'clipProgress']},
+    'avatar': {'family': 'shared', 'inputs': ['progress', 'fromRect', 'toRect', 'clip', 'radius'], 'properties': ['opacity', 'scale', 'translateX', 'translateY', 'radiusPx', 'clipProgress']},
+    'title': {'family': 'shared', 'inputs': ['progress', 'fromRect', 'toRect', 'measure'], 'properties': ['opacity', 'scale', 'translateX', 'translateY', 'color']},
+    'container': {'family': 'shared', 'inputs': ['progress', 'fromRect', 'toRect', 'clip', 'radius'], 'properties': ['opacity', 'scale', 'translateX', 'translateY', 'radiusPx', 'clipProgress', 'backgroundColor']},
+    'text.line': {'family': 'text', 'inputs': ['line.progress', 'index', 'measure', 'visibility'], 'properties': ['opacity', 'color', 'fill', 'stroke', 'strokeWidth', 'scale', 'translateX', 'translateY', 'rotate', 'clipProgress', 'progress']},
+    'text.word': {'family': 'text', 'inputs': ['word.progress', 'line.progress', 'index', 'measure'], 'properties': ['opacity', 'color', 'fill', 'stroke', 'strokeWidth', 'scale', 'translateX', 'translateY', 'rotate', 'clipProgress', 'progress']},
+    'text.translation': {'family': 'text', 'inputs': ['line.progress', 'index', 'measure', 'visibility'], 'properties': ['opacity', 'color', 'fill', 'stroke', 'strokeWidth', 'scale', 'translateX', 'translateY', 'rotate', 'clipProgress', 'progress']},
+    'background': {'family': 'scene', 'inputs': ['clock', 'theme', 'artwork', 'bands', 'energy', 'peak'], 'properties': ['opacity', 'scale', 'rotate', 'blurPx', 'color', 'brightness', 'saturation']},
+    'scene': {'family': 'scene', 'inputs': ['clock', 'theme', 'artwork', 'bands', 'energy', 'peak'], 'properties': ['opacity', 'scale', 'translateX', 'translateY', 'rotate', 'blurPx', 'brightness', 'saturation']},
+    'visualizer': {'family': 'scene', 'inputs': ['clock', 'bands', 'energy', 'peak'], 'properties': ['opacity', 'scale', 'translateY', 'rotate', 'value', 'color', 'brightness']},
+    'control': {'family': 'control', 'inputs': ['pressed', 'focused', 'selected', 'visible'], 'properties': ['opacity', 'scale', 'radiusPx', 'translateY', 'color', 'backgroundColor']},
+    'indicator': {'family': 'control', 'inputs': ['pressed', 'focused', 'selected', 'task.progress', 'visible'], 'properties': ['opacity', 'scale', 'translateX', 'progress', 'color', 'backgroundColor']},
+    'progress': {'family': 'control', 'inputs': ['task.progress', 'value', 'visible'], 'properties': ['opacity', 'scale', 'clipProgress', 'progress', 'color', 'backgroundColor']},
+    'list.item': {'family': 'list', 'inputs': ['visibility', 'selected', 'pressed', 'index'], 'properties': ['opacity', 'scale', 'translateX', 'translateY', 'clipProgress', 'radiusPx', 'backgroundColor']},
+    'widget': {'family': 'widget', 'inputs': ['state', 'param', 'signal', 'press', 'focus'], 'properties': ['opacity', 'scale', 'rotate', 'translateX', 'translateY', 'radiusPx', 'color', 'backgroundColor']},
+    'plugin.surface': {'family': 'plugin', 'inputs': ['state', 'param', 'signal', 'visibility'], 'properties': ['opacity', 'scale', 'translateX', 'translateY', 'radiusPx', 'color']}
+  },
+  'intents': ['back', 'forward', 'push', 'pop', 'tab', 'open', 'close', 'enter', 'exit', 'highlight', 'reveal', 'select', 'press', 'hover', 'focus', 'progress', 'theme', 'visibility'],
+  'surfaces': ['player', 'lyrics', 'immersive', 'mini-player', 'compact-player', 'floating-lyrics', 'large-screen', 'queue', 'navigation', 'overlay', 'plugin-page'],
+  'inputs': [
+    {'id': 'navigation.progress', 'unit': 'ratio', 'capability': 'navigation.progress'},
+    {'id': 'navigation.tabs', 'unit': 'ratio', 'capability': 'navigation.tabs'},
+    {'id': 'overlay.progress', 'unit': 'ratio', 'capability': 'overlay.progress'},
+    {'id': 'artwork.snapshot', 'unit': 'ratio', 'capability': 'artwork.snapshot'},
+    {'id': 'text.measure', 'unit': 'ratio', 'capability': 'text.measure'},
+    {'id': 'player.surface', 'unit': 'ratio', 'capability': 'player.progress'},
+    {'id': 'player.progress', 'unit': 'ratio', 'capability': 'player.progress'},
+    {'id': 'player.clock', 'unit': 'ms', 'capability': 'player.progress'},
+    {'id': 'lyrics.clock', 'unit': 'ms', 'capability': 'lyrics.clock'},
+    {'id': 'lyrics.line', 'unit': 'ratio', 'capability': 'text.measure'},
+    {'id': 'lyrics.word', 'unit': 'ratio', 'capability': 'lyrics.word'},
+    {'id': 'lyrics.translation', 'unit': 'ratio', 'capability': 'lyrics.translation'},
+    {'id': 'task.progress', 'unit': 'ratio', 'capability': 'visual.keyframes'},
+    {'id': 'list.visibility', 'unit': 'ratio', 'capability': 'visual.keyframes'},
+    {'id': 'control.press', 'unit': 'ratio', 'capability': 'input.pointer'},
+    {'id': 'control.value', 'unit': 'ratio', 'capability': 'input.pointer'},
+    {'id': 'theme.mode', 'unit': 'ratio', 'capability': 'theme.materials'},
+    {'id': 'gesture.angle', 'unit': 'deg', 'capability': 'input.gesture'},
+    {'id': 'gesture.distance', 'unit': 'px', 'capability': 'input.gesture'},
+    {'id': 'gesture.value', 'unit': 'ratio', 'capability': 'input.gesture'},
+    {'id': 'host.clock', 'unit': 'ms', 'capability': 'visual.keyframes'},
+    {'id': 'audio.bands', 'unit': 'ratio', 'capability': 'audio.bands'},
+    {'id': 'audio.energy', 'unit': 'ratio', 'capability': 'audio.energy'},
+    {'id': 'audio.peak', 'unit': 'ratio', 'capability': 'audio.peak'}
+  ],
+  'drivers': [
+    'navigation.progress',
+    'navigation.tabs',
+    'overlay.progress',
+    'artwork.snapshot',
+    'text.measure',
+    'player.surface',
+    'player.progress',
+    'player.clock',
+    'lyrics.clock',
+    'lyrics.line',
+    'lyrics.word',
+    'lyrics.translation',
+    'task.progress',
+    'list.visibility',
+    'control.press',
+    'control.value',
+    'theme.mode',
+    'gesture.angle',
+    'gesture.distance',
+    'gesture.value',
+    'host.clock',
+    'audio.bands',
+    'audio.energy',
+    'audio.peak'
+  ],
+  'properties': {
+    'opacity': {'kind': 'number', 'unit': 'ratio', 'min': 0, 'max': 1},
+    'scale': {'kind': 'number', 'unit': 'ratio', 'min': 0, 'max': 10},
+    'radiusPx': {'kind': 'number', 'unit': 'px', 'min': 0, 'max': 4096},
+    'blurPx': {'kind': 'number', 'unit': 'px', 'min': 0, 'max': 256},
+    'translateX': {'kind': 'number', 'unit': 'px', 'min': -10000, 'max': 10000},
+    'translateY': {'kind': 'number', 'unit': 'px', 'min': -10000, 'max': 10000},
+    'translateZ': {'kind': 'number', 'unit': 'px', 'min': -10000, 'max': 10000},
+    'rotate': {'kind': 'number', 'unit': 'deg', 'min': -3600, 'max': 3600},
+    'rotateX': {'kind': 'number', 'unit': 'deg', 'min': -3600, 'max': 3600},
+    'rotateY': {'kind': 'number', 'unit': 'deg', 'min': -3600, 'max': 3600},
+    'strokeWidth': {'kind': 'number', 'unit': 'px', 'min': 0, 'max': 256},
+    'clipProgress': {'kind': 'number', 'unit': 'ratio', 'min': 0, 'max': 1},
+    'progress': {'kind': 'number', 'unit': 'ratio', 'min': 0, 'max': 1},
+    'offsetDistance': {'kind': 'number', 'unit': 'ratio', 'min': 0, 'max': 1},
+    'brightness': {'kind': 'number', 'unit': 'ratio', 'min': 0, 'max': 4},
+    'saturation': {'kind': 'number', 'unit': 'ratio', 'min': 0, 'max': 4},
+    'value': {'kind': 'number', 'unit': 'ratio', 'min': -1000000, 'max': 1000000},
+    'color': {'kind': 'color', 'unit': 'color'},
+    'fill': {'kind': 'color', 'unit': 'color'},
+    'stroke': {'kind': 'color', 'unit': 'color'},
+    'backgroundColor': {'kind': 'color', 'unit': 'color'},
+    'borderColor': {'kind': 'color', 'unit': 'color'}
+  },
+  'easings': ['linear', 'ease', 'ease-in', 'ease-out', 'ease-in-out', 'step-start', 'step-end', 'cubic-out', 'cubic-in-out', 'back-out', 'bounce-out', 'elastic-out'],
+  'nodeOps': ['const', 'param', 'input', 'add', 'sub', 'mul', 'div', 'min', 'max', 'sin', 'cos', 'abs', 'floor', 'round', 'clamp', 'range', 'lerp', 'mixColor', 'seededRandom'],
+  'capabilities': {
+    'navigation.progress': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'navigation.tabs': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'overlay.progress': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'player.progress': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'artwork.snapshot': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'text.measure': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'lyrics.clock': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'lyrics.word': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'lyrics.translation': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'theme.materials': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'visual.keyframes': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'visual.paths': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'visual.masks': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'visual.states': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'visual.gestures': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'visual.layout': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'visual.widgets': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'visual.presets': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'input.pointer': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'input.gesture': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'input.keyboard': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+    'input.wheel': ['macos', 'windows', 'linux', 'ios', 'android', 'harmony']
+  },
+  'unsupportedCapabilities': ['audio.bands', 'audio.energy', 'audio.peak', 'render.waapi', 'render.canvas2d', 'render.webgl2', 'render.worker', 'platform.snapshot', 'platform.native-window', 'window.floating', 'render.shader'],
+  'actions': {
+    'display.next': {'permission': null, 'param': null, 'capability': null},
+    'display.previous': {'permission': null, 'param': null, 'capability': null},
+    'display.toggle': {'permission': null, 'param': null, 'capability': null},
+    'display.set': {'permission': null, 'param': {'type': 'enum', 'values': ['lyrics', 'cover', 'stage']}, 'capability': null},
+    'player.toggle': {'permission': 'player.control', 'param': null, 'capability': null},
+    'player.playPause': {'permission': 'player.control', 'param': null, 'capability': null},
+    'player.play': {'permission': 'player.control', 'param': null, 'capability': null},
+    'player.pause': {'permission': 'player.control', 'param': null, 'capability': null},
+    'player.next': {'permission': 'player.control', 'param': null, 'capability': null},
+    'player.previous': {'permission': 'player.control', 'param': null, 'capability': null},
+    'player.seek': {'permission': 'player.control', 'param': {'type': 'number', 'min': 0, 'max': 1, 'unit': 'ratio', 'step': 0.001}, 'capability': null},
+    'player.setVolume': {'permission': 'player.control', 'param': {'type': 'number', 'min': 0, 'max': 1, 'unit': 'ratio', 'step': 0.01}, 'capability': null},
+    'player.setSpeed': {'permission': 'player.control', 'param': {'type': 'number', 'min': 0.25, 'max': 4, 'unit': 'ratio', 'step': 0.05}, 'capability': null},
+    'player.setMode': {'permission': 'player.control', 'param': {'type': 'enum', 'values': ['ordered', 'repeat', 'single', 'shuffle']}, 'capability': null},
+    'player.favorite': {'permission': 'library.write', 'param': {'type': 'boolean'}, 'capability': null},
+    'player.toggleFavorite': {'permission': 'library.write', 'param': {'type': 'boolean'}, 'capability': null},
+    'host.back': {'permission': null, 'param': null, 'capability': null},
+    'host.close': {'permission': null, 'param': null, 'capability': null},
+    'host.expand': {'permission': null, 'param': null, 'capability': null},
+    'host.collapse': {'permission': null, 'param': null, 'capability': null},
+    'host.openQueue': {'permission': null, 'param': null, 'capability': null},
+    'window.toggleFloating': {'permission': null, 'param': {'type': 'boolean'}, 'capability': 'window.floating'}
+  },
+  'hostControls': ['playPause', 'play', 'pause', 'previous', 'next', 'seek', 'volume', 'queue', 'favorite', 'lyrics', 'mode', 'speed', 'back', 'close', 'expand', 'collapse', 'cover', 'title', 'duration'],
+  'hostRefCategories': ['controls'],
+  'gestureKinds': ['rotation', 'drag', 'tap', 'press', 'wheel', 'key'],
+  'gestureAxes': ['x', 'y', 'angle', 'radial'],
+  'gestureEvents': ['start', 'update', 'end', 'cancel', 'tap', 'press'],
+  'gestureInputs': ['value', 'delta', 'progress', 'angle', 'distance', 'velocity', 'step'],
+  'stateEvents': ['pointer.down', 'pointer.move', 'pointer.up', 'pointer.cancel', 'key.down', 'key.up', 'focus', 'blur', 'gesture.start', 'gesture.update', 'gesture.end', 'gesture.cancel', 'gesture.tap', 'timeout', 'enter', 'leave', 'disabled', 'enabled', 'release'],
+  'layoutNodeTypes': ['row', 'column', 'stack', 'grid', 'absolute', 'region', 'component', 'widget', 'space', 'canvas'],
+  'pathKinds': ['line', 'polyline', 'arc', 'circle', 'ellipse', 'rect', 'cubic', 'quadratic'],
+  'maskKinds': ['rect', 'ellipse', 'linear-gradient', 'radial-gradient', 'path'],
+  'paramTypes': ['number', 'color', 'boolean', 'enum', 'string'],
+  'paramUnits': ['ratio', 'px', 'deg', 'ms', 'none'],
+  'sensitiveTokens': ['account', 'uid', 'token', 'secret', 'password', 'cookie', 'credential', 'authorization', 'session', 'file', 'path', 'url', 'origin', 'query', 'permission', 'grant', 'html', 'script', 'css', 'selector']
+} as const
 // </generated-contracts>
 
 // QuickJS has no browser TextEncoder. Measure the JSON actually sent over
@@ -1266,7 +1457,11 @@ const contributions = object(
     iconThemes: array(object({...titled, entry: value => isPackagePath(value) && /^(?:themes|icons)\//.test(value) && value.endsWith('.json')}), 25),
     themes: array(object({...titled, entry: value => resource(value) && value.endsWith('.json')}), 25),
     activationEvents: array(activation, 4),
-    deviceLayout: object({safeArea: object({title: value => text(160)(value) && /\P{White_Space}/u.test(value as string)})})
+    deviceLayout: object({safeArea: object({title: value => text(160)(value) && /\P{White_Space}/u.test(value as string)})}),
+    layouts: array(visualDeclaration('layouts'), 50),
+    widgets: array(visualDeclaration('widgets'), 50),
+    effects: array(visualDeclaration('effects'), 50),
+    presets: array(visualDeclaration('presets'), 50)
   }
 )
 const dependencyComponent = /^(?:0|[1-9]\d{0,8}|[*xX])$/
@@ -1298,7 +1493,7 @@ const manifestShape = object(
 type Contributes = NonNullable<PluginManifest['contributes']>
 type PermissionRequest = PluginManifest['permissions'][number]
 
-const contributionSections = (contributes: Contributes) => [contributes.commands, contributes.views, contributes.slots, contributes.settings, contributes.themes, contributes.providers, contributes.iconThemes, contributes.icons]
+const contributionSections = (contributes: Contributes) => [contributes.commands, contributes.views, contributes.slots, contributes.settings, contributes.themes, contributes.providers, contributes.iconThemes, contributes.icons, contributes.layouts, contributes.widgets, contributes.effects, contributes.presets]
 
 function assertWebViewRequirement(manifest: PluginManifest, platforms: Platform[], permissions: PermissionRequest[], contributes: Contributes): void {
   if (manifest.minWebView !== undefined && (!contributes.views?.some(view => view.renderer !== 'standard') || !validMinimumWebView(manifest.minWebView, platforms, permissions))) {
@@ -1394,7 +1589,8 @@ function assertProtocolDeclarations(manifest: PluginManifest, contributes: Contr
   const iconRefs = [...views, ...slots, ...(contributes.commands ?? [])].map(item => item.icon).filter(icon => icon !== undefined && typeof icon !== 'string')
   const contracts = providers.filter(provider => provider.contract === 'bilimusic.content.browse' || provider.contract === 'bilimusic.content.resolve')
   const hasScope = assertViewRenderers(manifest, views)
-  if (!hasScope && !icons.length && !iconRefs.length && !contracts.length && !views.some(view => view.renderer || view.skeleton)) return
+  const hasVisual = ['layouts', 'widgets', 'effects', 'presets'].some(key => Boolean((contributes as Record<string, unknown>)[key] && ((contributes as Record<string, unknown>)[key] as unknown[]).length))
+  if (!hasScope && !icons.length && !iconRefs.length && !contracts.length && !hasVisual && !views.some(view => view.renderer || view.skeleton)) return
   const [major, minor, patch] = manifest.minAppVersion.split('.').map(Number)
   const [a, b, c] = PROTOCOL_MIN_APP.split('.').map(Number)
   if (manifest.hostApiVersion !== 2 || major < a || (major === a && (minor < b || (minor === b && patch < c)))) {
@@ -1412,6 +1608,1159 @@ function assertProtocolDeclarations(manifest: PluginManifest, contributes: Contr
     }
     registrations.add(view.registration)
   }
+}
+
+// Visual contribution validation (R26). The metadata comes from
+// scripts/plugins/contracts.mjs through the generated VISUAL constant so the
+// SDK, CLI, Rust host and shared fixtures use the same closed catalog.
+type VisualCategory = 'layouts' | 'widgets' | 'effects' | 'presets'
+type VisualRecord = Record<string, unknown>
+type VisualBounds = {min?: number; max?: number}
+type VisualCounts = {min: number; max: number}
+type VisualTextLimit = number | {max: number; min?: number}
+type VisualParamDefinition = {type: string; min?: number; max?: number; step?: number; values?: string[]}
+type VisualActionParamMeta = {type: string; min?: number; max?: number; step?: number; unit?: string; values?: readonly string[]}
+type VisualActionMeta = {permission: string | null; param: VisualActionParamMeta | null; capability?: string | null}
+type VisualScalar = number | boolean | string
+type VisualTreeState = {count: number; ids: Set<string>; regions: Set<string>}
+type VisualTreeContext = {manifest: PluginManifest; state: VisualTreeState; depth: number}
+type VisualTrackPools = {nodes: Set<string>; paths: Set<string>; masks: Set<string>}
+type VisualDocumentContext = {
+  manifest: PluginManifest
+  category: VisualCategory
+  item: VisualRecord
+  platforms: string[]
+  required: Set<string>
+}
+
+const visualCategorySet = new Set<string>(VISUAL.categories)
+const visualRoleSet = new Set<string>(Object.keys(VISUAL.roles))
+const visualIntentSet = new Set<string>(VISUAL.intents)
+const visualSurfaceSet = new Set<string>(VISUAL.surfaces)
+const visualPlatformSet = new Set<string>(VISUAL.platforms)
+const visualPropertyMap = new Map<string, {kind: string; min: number; max: number}>(Object.entries(VISUAL.properties).map(([key, value]) => [key, value as {kind: string; min: number; max: number}]))
+const visualPropertySet = new Set<string>(visualPropertyMap.keys())
+const visualInputMap = new Map<string, {capability: string}>(VISUAL.inputs.map(item => [item.id, item as {capability: string}]))
+const visualDriverSet = new Set<string>(VISUAL.drivers)
+const visualCapabilityMap = new Map<string, readonly string[]>(Object.entries(VISUAL.capabilities).map(([key, value]) => [key, value as readonly string[]]))
+const visualUnsupportedSet = new Set<string>(VISUAL.unsupportedCapabilities)
+const visualActionMap = new Map<string, VisualActionMeta>(Object.entries(VISUAL.actions).map(([key, value]) => [key, value as VisualActionMeta]))
+const visualHostControlSet = new Set<string>(VISUAL.hostControls)
+const visualHostCategorySet = new Set<string>(VISUAL.hostRefCategories)
+const visualEasingSet = new Set<string>(VISUAL.easings)
+const visualNodeOpSet = new Set<string>(VISUAL.nodeOps)
+const visualParamTypeSet = new Set<string>(VISUAL.paramTypes)
+const visualParamUnitSet = new Set<string>(VISUAL.paramUnits)
+const visualGestureKindSet = new Set<string>(VISUAL.gestureKinds)
+const visualGestureAxisSet = new Set<string>(VISUAL.gestureAxes)
+const visualGestureEventSet = new Set<string>(VISUAL.gestureEvents)
+const visualGestureInputSet = new Set<string>(VISUAL.gestureInputs)
+const visualStateEventSet = new Set<string>(VISUAL.stateEvents)
+const visualLayoutNodeSet = new Set<string>(VISUAL.layoutNodeTypes)
+const visualPathKindSet = new Set<string>(VISUAL.pathKinds)
+const visualMaskKindSet = new Set<string>(VISUAL.maskKinds)
+const visualSensitiveTokens = VISUAL.sensitiveTokens as readonly string[]
+const visualColorPattern = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
+const visualPlatformsAll = [...(VISUAL.platforms as readonly string[])]
+const visualLowercase = 'abcdefghijklmnopqrstuvwxyz'
+const visualAlphanumeric = visualLowercase + '0123456789'
+const visualWordCharacters = visualAlphanumeric + '_-'
+const visualPluginCharacters = visualAlphanumeric + '-'
+
+function visualInvalid(field: string, message = 'Invalid visual contribution'): never {
+  throw new PluginError('invalid_argument', message, {field})
+}
+
+function visualEntryPath(category: VisualCategory, value: unknown): boolean {
+  if (typeof value !== 'string' || value.length <= category.length + 5 || value.length > 240 || !isPackagePath(value)) return false
+  return value.startsWith(category + '/') && value.endsWith('.json')
+}
+
+function visualDeclaration(category: VisualCategory) {
+  return object({id: localId, title: text(160), entry: value => visualEntryPath(category, value)})
+}
+
+function visualRecord(value: unknown, field: string, fields: {required: readonly string[]; optional?: readonly string[]}): VisualRecord {
+  if (!plain(value)) visualInvalid(field)
+  const {required, optional = []} = fields
+  for (const key of required) if (!own(value, key)) visualInvalid(field + '.' + key)
+  for (const key of Object.keys(value)) {
+    if (!required.includes(key) && !optional.includes(key)) visualInvalid(field + '.' + key, 'Unexpected visual field')
+  }
+  return value as VisualRecord
+}
+
+function visualNumber(value: unknown, field: string, bounds: VisualBounds = {}): number {
+  const min = bounds.min ?? -Number.MAX_SAFE_INTEGER
+  const max = bounds.max ?? Number.MAX_SAFE_INTEGER
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < min || value > max) visualInvalid(field)
+  return value
+}
+
+function visualInteger(value: unknown, field: string, bounds: VisualBounds = {}): number {
+  const min = bounds.min ?? 0
+  const max = bounds.max ?? Number.MAX_SAFE_INTEGER
+  if (!Number.isSafeInteger(value) || (value as number) < min || (value as number) > max) visualInvalid(field)
+  return value as number
+}
+
+function visualText(value: unknown, field: string, limit: VisualTextLimit): string {
+  const max = typeof limit === 'number' ? limit : limit.max
+  const min = typeof limit === 'number' ? 1 : (limit.min ?? 1)
+  if (typeof value !== 'string' || value.length < min || value.length > max || value.includes('\0')) visualInvalid(field)
+  return value
+}
+
+function visualBoolean(value: unknown, field: string): boolean {
+  if (typeof value !== 'boolean') visualInvalid(field)
+  return value
+}
+
+function visualChoice(value: unknown, field: string, values: readonly string[] | Set<string>): string {
+  if (typeof value !== 'string' || !(values instanceof Set ? values.has(value) : values.includes(value))) visualInvalid(field)
+  return value
+}
+
+function visualArray(value: unknown, field: string, limit: number | VisualCounts): unknown[] {
+  const min = typeof limit === 'number' ? 0 : limit.min
+  const max = typeof limit === 'number' ? limit : limit.max
+  if (!Array.isArray(value) || value.length < min || value.length > max) visualInvalid(field)
+  return value
+}
+
+function visualLocalId(value: unknown, field: string): string {
+  if (!localId(value)) visualInvalid(field)
+  return value as string
+}
+
+function visualRegionSegment(segment: string): boolean {
+  if (segment.length < 1 || segment.length > 64 || !visualLowercase.includes(segment[0])) return false
+  for (let index = 1; index < segment.length; index++) {
+    if (!visualWordCharacters.includes(segment[index])) return false
+  }
+  return true
+}
+
+function visualRegionId(value: unknown, field: string): string {
+  if (typeof value !== 'string' || value.length > 128) visualInvalid(field)
+  const segments = value.split('.')
+  if (segments.length > 3 || !segments.every(visualRegionSegment)) visualInvalid(field)
+  return value
+}
+
+function visualPluginSegment(segment: string): boolean {
+  if (segment.length < 1 || segment.length > 48 || !visualLowercase.includes(segment[0])) return false
+  if (segment.length === 1) return true
+  if (!visualAlphanumeric.includes(segment[segment.length - 1])) return false
+  for (let index = 1; index < segment.length - 1; index++) {
+    if (!visualPluginCharacters.includes(segment[index])) return false
+  }
+  return true
+}
+
+function visualPluginName(value: string): boolean {
+  const segments = value.split('.')
+  return segments.length === 2 && segments.every(visualPluginSegment)
+}
+
+function visualColor(value: unknown, field: string): string {
+  if (typeof value !== 'string' || !visualColorPattern.test(value)) visualInvalid(field)
+  return value
+}
+
+function visualPoint(value: unknown, field: string): [number, number] {
+  const point = visualArray(value, field, {min: 2, max: 2})
+  return [visualNumber(point[0], field + '[0]', {min: -10000, max: 10000}), visualNumber(point[1], field + '[1]', {min: -10000, max: 10000})]
+}
+
+function visualPlatforms(manifest: PluginManifest, value: unknown, field: string): string[] {
+  if (value === undefined) return Array.isArray(manifest.platforms) ? [...manifest.platforms] : []
+  const list = visualArray(value, field, {min: 1, max: visualPlatformsAll.length})
+  const seen = new Set<string>()
+  const result = list.map((item, index) => {
+    const platform = visualChoice(item, field + '[' + index + ']', visualPlatformSet)
+    if (seen.has(platform)) visualInvalid(field + '[' + index + ']')
+    seen.add(platform)
+    if (!manifest.platforms?.includes(platform as never)) visualInvalid(field + '[' + index + ']')
+    return platform
+  })
+  return result
+}
+
+function visualCapabilities(value: unknown, field: string, options: {platforms: string[]; declared: Set<string>}): void {
+  const list = visualArray(value, field, 32)
+  for (let index = 0; index < list.length; index++) {
+    const name = visualText(list[index], field + '[' + index + ']', 64)
+    if (options.declared.has(name)) visualInvalid(field + '[' + index + ']')
+    options.declared.add(name)
+    if (visualUnsupportedSet.has(name) || !visualCapabilityMap.has(name)) visualInvalid(field + '[' + index + ']', 'Unsupported visual capability')
+    const supported = visualCapabilityMap.get(name) as readonly string[]
+    if (!options.platforms.every(platform => supported.includes(platform))) visualInvalid(field + '[' + index + ']', 'Capability is not supported on this platform')
+  }
+}
+
+function visualRequireCapabilities(declared: Set<string>, required: Set<string>, field: string) {
+  for (const name of required) {
+    if (!declared.has(name)) visualInvalid(field, 'Missing required capability: ' + name)
+  }
+}
+
+function visualScalarKey(key: string, field: string): void {
+  if (!localId(key)) visualInvalid(field)
+  const lowerKey = key.toLowerCase()
+  if (visualSensitiveTokens.some(token => lowerKey.includes(token))) visualInvalid(field, 'Private parameter name')
+}
+
+function visualScalarValue(entry: unknown, field: string): VisualScalar {
+  if (typeof entry === 'number') {
+    if (!Number.isFinite(entry)) visualInvalid(field)
+    return entry
+  }
+  if (typeof entry === 'boolean') return entry
+  if (typeof entry === 'string') {
+    if (entry.length > 160 || /\p{Cc}/u.test(entry) || entry.includes('://') || entry.includes('..') || /[\\/:<>{}]/u.test(entry)) visualInvalid(field, 'Invalid public parameter value')
+    return entry
+  }
+  visualInvalid(field)
+}
+
+function visualScalarMap(value: unknown, field: string, limit: number): Record<string, VisualScalar> {
+  if (!plain(value)) visualInvalid(field)
+  const entries = Object.entries(value)
+  if (entries.length > limit) visualInvalid(field)
+  const result: Record<string, VisualScalar> = {}
+  for (const [key, entry] of entries) {
+    const at = field + '.' + key
+    visualScalarKey(key, at)
+    result[key] = visualScalarValue(entry, at)
+  }
+  return result
+}
+
+function visualOptionalNumber(value: unknown, field: string, bounds: VisualBounds): number | undefined {
+  if (value === undefined) return undefined
+  return visualNumber(value, field, bounds)
+}
+
+function visualNumberParamDefault(value: unknown, field: string, bounds: VisualBounds): void {
+  const fallback = visualNumber(value, field, {min: -1e9, max: 1e9})
+  if ((bounds.min !== undefined && fallback < bounds.min) || (bounds.max !== undefined && fallback > bounds.max)) visualInvalid(field)
+}
+
+function visualNumberParam(item: VisualRecord, at: string, def: VisualParamDefinition): void {
+  if (item.values !== undefined || item.maxLength !== undefined) visualInvalid(at)
+  const min = visualOptionalNumber(item.min, at + '.min', {min: -1e9, max: 1e9})
+  const max = visualOptionalNumber(item.max, at + '.max', {min: -1e9, max: 1e9})
+  if (min !== undefined && max !== undefined && min > max) visualInvalid(at)
+  if (item.step !== undefined) visualNumber(item.step, at + '.step', {min: 1e-9, max: 1e9})
+  if (item.unit !== undefined) visualChoice(item.unit, at + '.unit', visualParamUnitSet)
+  if (item.default !== undefined) visualNumberParamDefault(item.default, at + '.default', {min, max})
+  if (min !== undefined) def.min = min
+  if (max !== undefined) def.max = max
+  if (item.step !== undefined) def.step = item.step as number
+}
+
+function visualColorParam(item: VisualRecord, at: string): void {
+  if (item.min !== undefined || item.max !== undefined || item.step !== undefined || item.unit !== undefined || item.values !== undefined || item.maxLength !== undefined) visualInvalid(at)
+  if (item.default !== undefined) visualColor(item.default, at + '.default')
+}
+
+function visualBooleanParam(item: VisualRecord, at: string): void {
+  if (item.min !== undefined || item.max !== undefined || item.step !== undefined || item.unit !== undefined || item.values !== undefined || item.maxLength !== undefined) visualInvalid(at)
+  if (item.default !== undefined) visualBoolean(item.default, at + '.default')
+}
+
+function visualEnumParam(item: VisualRecord, at: string, def: VisualParamDefinition): void {
+  if (item.min !== undefined || item.max !== undefined || item.step !== undefined || item.unit !== undefined || item.maxLength !== undefined) visualInvalid(at)
+  const values = visualArray(item.values, at + '.values', {min: 1, max: 32}).map((entry, position) => visualText(entry, at + '.values[' + position + ']', 64))
+  if (new Set(values).size !== values.length) visualInvalid(at + '.values')
+  if (item.default !== undefined && !values.includes(visualText(item.default, at + '.default', 64))) visualInvalid(at + '.default')
+  def.values = values
+}
+
+function visualStringParam(item: VisualRecord, at: string): void {
+  if (item.min !== undefined || item.max !== undefined || item.step !== undefined || item.unit !== undefined || item.values !== undefined) visualInvalid(at)
+  const maxLength = item.maxLength === undefined ? 4096 : visualInteger(item.maxLength, at + '.maxLength', {min: 1, max: 4096})
+  if (item.default !== undefined) visualText(item.default, at + '.default', {max: maxLength, min: 0})
+}
+
+function visualParamDefinition(item: VisualRecord, type: string, at: string): VisualParamDefinition {
+  const def: VisualParamDefinition = {type}
+  if (type === 'number') visualNumberParam(item, at, def)
+  else if (type === 'color') visualColorParam(item, at)
+  else if (type === 'boolean') visualBooleanParam(item, at)
+  else if (type === 'enum') visualEnumParam(item, at, def)
+  else visualStringParam(item, at)
+  return def
+}
+
+function visualParams(value: unknown, field: string): Map<string, VisualParamDefinition> {
+  const result = new Map<string, VisualParamDefinition>()
+  if (value === undefined) return result
+  const list = visualArray(value, field, VISUAL.limits.params)
+  for (let index = 0; index < list.length; index++) {
+    const at = field + '[' + index + ']'
+    const item = visualRecord(list[index], at, {
+      required: ['id', 'type'],
+      optional: ['default', 'min', 'max', 'step', 'unit', 'values', 'label', 'maxLength']
+    })
+    const id = visualLocalId(item.id, at + '.id')
+    if (result.has(id)) visualInvalid(at + '.id')
+    const type = visualChoice(item.type, at + '.type', visualParamTypeSet)
+    if (item.label !== undefined) visualText(item.label, at + '.label', 160)
+    result.set(id, visualParamDefinition(item, type, at))
+  }
+  return result
+}
+
+const visualNodeFields: Record<string, string[]> = {
+  const: ['id', 'op', 'value'],
+  param: ['id', 'op', 'name'],
+  input: ['id', 'op', 'name'],
+  clamp: ['id', 'op', 'inputs', 'min', 'max'],
+  range: ['id', 'op', 'inputs', 'min', 'max', 'outMin', 'outMax'],
+  seededRandom: ['id', 'op', 'seed']
+}
+
+const visualNodeArities: Record<string, number> = {
+  sin: 1,
+  cos: 1,
+  abs: 1,
+  floor: 1,
+  round: 1,
+  lerp: 3,
+  mixColor: 3
+}
+
+function visualNodeInputs(value: unknown, field: string, counts: VisualCounts): string[] {
+  const inputs = visualArray(value, field, counts)
+  return inputs.map((entry, position) => visualLocalId(entry, field + '[' + position + ']'))
+}
+
+function visualNodeConst(node: VisualRecord, at: string): string[] {
+  const constant = node.value
+  if (typeof constant === 'number') visualNumber(constant, at + '.value')
+  else if (typeof constant === 'string') visualColor(constant, at + '.value')
+  else visualInvalid(at + '.value')
+  return []
+}
+
+function visualNodeParam(node: VisualRecord, at: string, params: Map<string, {type: string}>): string[] {
+  const name = visualLocalId(node.name, at + '.name')
+  if (!params.has(name)) visualInvalid(at + '.name')
+  return []
+}
+
+function visualNodeInput(node: VisualRecord, at: string, required: Set<string>): string[] {
+  const name = visualText(node.name, at + '.name', 64)
+  const input = visualInputMap.get(name)
+  if (!input) visualInvalid(at + '.name')
+  required.add(input.capability)
+  return []
+}
+
+function visualNodeSeed(node: VisualRecord, at: string): string[] {
+  visualInteger(node.seed, at + '.seed', {min: 0, max: 2147483647})
+  return []
+}
+
+function visualNodeClamp(node: VisualRecord, at: string): string[] {
+  const inputs = visualNodeInputs(node.inputs, at + '.inputs', {min: 1, max: 1})
+  const min = visualNumber(node.min, at + '.min', {min: -1e9, max: 1e9})
+  const max = visualNumber(node.max, at + '.max', {min: -1e9, max: 1e9})
+  if (min > max) visualInvalid(at)
+  return inputs
+}
+
+function visualNodeRange(node: VisualRecord, at: string): string[] {
+  const inputs = visualNodeInputs(node.inputs, at + '.inputs', {min: 1, max: 1})
+  visualNumber(node.min, at + '.min', {min: -1e9, max: 1e9})
+  visualNumber(node.max, at + '.max', {min: -1e9, max: 1e9})
+  visualNumber(node.outMin, at + '.outMin', {min: -1e9, max: 1e9})
+  visualNumber(node.outMax, at + '.outMax', {min: -1e9, max: 1e9})
+  return inputs
+}
+
+function visualNodeOperation(node: VisualRecord, at: string, op: string): string[] {
+  const arity = visualNodeArities[op] ?? 2
+  return visualNodeInputs(node.inputs, at + '.inputs', {min: arity, max: arity})
+}
+
+function visualNodeDefinition(node: VisualRecord, op: string, context: {at: string; params: Map<string, {type: string}>; required: Set<string>}): string[] {
+  if (op === 'const') return visualNodeConst(node, context.at)
+  if (op === 'param') return visualNodeParam(node, context.at, context.params)
+  if (op === 'input') return visualNodeInput(node, context.at, context.required)
+  if (op === 'seededRandom') return visualNodeSeed(node, context.at)
+  if (op === 'clamp') return visualNodeClamp(node, context.at)
+  if (op === 'range') return visualNodeRange(node, context.at)
+  return visualNodeOperation(node, context.at, op)
+}
+
+function visualNodeReferences(definitions: Map<string, string[]>, field: string): void {
+  for (const inputs of definitions.values()) {
+    for (const input of inputs) if (!definitions.has(input)) visualInvalid(field, 'Unknown visual node reference')
+  }
+}
+
+function visualNodeDepth(definitions: Map<string, string[]>, field: string): void {
+  const status = new Map<string, number>()
+  const depth = new Map<string, number>()
+  const visit = (id: string): number => {
+    const current = status.get(id)
+    if (current === 1) visualInvalid(field, 'Visual node reference cycle')
+    if (current === 2) return depth.get(id) as number
+    status.set(id, 1)
+    let value = 1
+    for (const input of definitions.get(id) as string[]) value = Math.max(value, visit(input) + 1)
+    if (value > VISUAL.limits.depth) visualInvalid(field, 'Visual node depth limit exceeded')
+    status.set(id, 2)
+    depth.set(id, value)
+    return value
+  }
+  for (const id of definitions.keys()) visit(id)
+}
+
+function visualNodeList(value: unknown, field: string, options: {params: Map<string, {type: string}>; required: Set<string>}): Set<string> {
+  const ids = new Set<string>()
+  if (value === undefined) return ids
+  const list = visualArray(value, field, VISUAL.limits.nodes)
+  const definitions = new Map<string, string[]>()
+  for (let index = 0; index < list.length; index++) {
+    const at = field + '[' + index + ']'
+    if (!plain(list[index])) visualInvalid(at)
+    const raw = list[index] as VisualRecord
+    const op = visualChoice(raw.op, at + '.op', visualNodeOpSet)
+    const requiredFields = visualNodeFields[op] ?? ['id', 'op', 'inputs']
+    const node = visualRecord(raw, at, {required: requiredFields})
+    const id = visualLocalId(node.id, at + '.id')
+    if (ids.has(id)) visualInvalid(at + '.id')
+    ids.add(id)
+    definitions.set(id, visualNodeDefinition(node, op, {at, params: options.params, required: options.required}))
+  }
+  visualNodeReferences(definitions, field)
+  visualNodeDepth(definitions, field)
+  return ids
+}
+
+const visualPathFields: Record<string, string[]> = {
+  line: ['from', 'to'],
+  polyline: ['points'],
+  arc: ['center', 'radius', 'startAngle', 'endAngle'],
+  circle: ['center', 'radius'],
+  ellipse: ['center', 'radiusX', 'radiusY'],
+  rect: ['x', 'y', 'width', 'height'],
+  cubic: ['from', 'control1', 'control2', 'to'],
+  quadratic: ['from', 'control', 'to']
+}
+
+function visualPathLine(item: VisualRecord, at: string): void {
+  visualPoint(item.from, at + '.from')
+  visualPoint(item.to, at + '.to')
+}
+
+function visualPathPolyline(item: VisualRecord, at: string): void {
+  visualArray(item.points, at + '.points', {min: 2, max: VISUAL.limits.pathPoints}).forEach((point, position) => visualPoint(point, at + '.points[' + position + ']'))
+}
+
+function visualPathArc(item: VisualRecord, at: string): void {
+  visualPoint(item.center, at + '.center')
+  visualNumber(item.radius, at + '.radius', {min: 0, max: 10000})
+  visualNumber(item.startAngle, at + '.startAngle', {min: -3600, max: 3600})
+  visualNumber(item.endAngle, at + '.endAngle', {min: -3600, max: 3600})
+  if (item.clockwise !== undefined) visualBoolean(item.clockwise, at + '.clockwise')
+}
+
+function visualPathCircle(item: VisualRecord, at: string): void {
+  visualPoint(item.center, at + '.center')
+  visualNumber(item.radius, at + '.radius', {min: 0, max: 10000})
+}
+
+function visualPathEllipse(item: VisualRecord, at: string): void {
+  visualPoint(item.center, at + '.center')
+  visualNumber(item.radiusX, at + '.radiusX', {min: 0, max: 10000})
+  visualNumber(item.radiusY, at + '.radiusY', {min: 0, max: 10000})
+}
+
+function visualPathRect(item: VisualRecord, at: string): void {
+  visualNumber(item.x, at + '.x', {min: -10000, max: 10000})
+  visualNumber(item.y, at + '.y', {min: -10000, max: 10000})
+  visualNumber(item.width, at + '.width', {min: 0, max: 10000})
+  visualNumber(item.height, at + '.height', {min: 0, max: 10000})
+}
+
+function visualPathCubic(item: VisualRecord, at: string): void {
+  visualPoint(item.from, at + '.from')
+  visualPoint(item.control1, at + '.control1')
+  visualPoint(item.control2, at + '.control2')
+  visualPoint(item.to, at + '.to')
+}
+
+function visualPathQuadratic(item: VisualRecord, at: string): void {
+  visualPoint(item.from, at + '.from')
+  visualPoint(item.control, at + '.control')
+  visualPoint(item.to, at + '.to')
+}
+
+const visualPathValidators: Record<string, (item: VisualRecord, at: string) => void> = {
+  line: visualPathLine,
+  polyline: visualPathPolyline,
+  arc: visualPathArc,
+  circle: visualPathCircle,
+  ellipse: visualPathEllipse,
+  rect: visualPathRect,
+  cubic: visualPathCubic,
+  quadratic: visualPathQuadratic
+}
+
+function visualPaths(value: unknown, field: string): Set<string> {
+  const ids = new Set<string>()
+  if (value === undefined) return ids
+  const list = visualArray(value, field, VISUAL.limits.paths)
+  for (let index = 0; index < list.length; index++) {
+    const at = field + '[' + index + ']'
+    if (!plain(list[index])) visualInvalid(at)
+    const raw = list[index] as VisualRecord
+    const kind = visualChoice(raw.kind, at + '.kind', visualPathKindSet)
+    const required = ['id', 'kind', ...visualPathFields[kind]]
+    const item = visualRecord(raw, at, {required, optional: kind === 'arc' ? ['clockwise'] : []})
+    const id = visualLocalId(item.id, at + '.id')
+    if (ids.has(id)) visualInvalid(at + '.id')
+    ids.add(id)
+    visualPathValidators[kind](item, at)
+  }
+  return ids
+}
+
+function visualStops(value: unknown, field: string): void {
+  const stops = visualArray(value, field, {min: 2, max: VISUAL.limits.gradientStops})
+  let previous = -Infinity
+  stops.forEach((entry, index) => {
+    const at = field + '[' + index + ']'
+    const stop = visualRecord(entry, at, {required: ['at', 'color']})
+    const offset = visualNumber(stop.at, at + '.at', {min: 0, max: 1})
+    if (offset < previous) visualInvalid(at + '.at')
+    previous = offset
+    visualColor(stop.color, at + '.color')
+  })
+}
+
+const visualMaskFields: Record<string, string[]> = {
+  rect: ['id', 'kind', 'x', 'y', 'width', 'height'],
+  ellipse: ['id', 'kind', 'x', 'y', 'width', 'height'],
+  path: ['id', 'kind', 'path'],
+  'linear-gradient': ['id', 'kind', 'from', 'to', 'stops'],
+  'radial-gradient': ['id', 'kind', 'center', 'radius', 'stops']
+}
+
+function visualMaskPath(item: VisualRecord, at: string, pathIds: Set<string>): void {
+  const path = visualLocalId(item.path, at + '.path')
+  if (!pathIds.has(path)) visualInvalid(at + '.path')
+  if (item.fillRule !== undefined) visualChoice(item.fillRule, at + '.fillRule', ['nonzero', 'evenodd'])
+}
+
+function visualMaskLinearGradient(item: VisualRecord, at: string): void {
+  visualPoint(item.from, at + '.from')
+  visualPoint(item.to, at + '.to')
+  visualStops(item.stops, at + '.stops')
+}
+
+function visualMaskRadialGradient(item: VisualRecord, at: string): void {
+  visualPoint(item.center, at + '.center')
+  visualNumber(item.radius, at + '.radius', {min: 0, max: 10000})
+  visualStops(item.stops, at + '.stops')
+}
+
+const visualMaskValidators: Record<string, (item: VisualRecord, at: string, pathIds: Set<string>) => void> = {
+  rect: visualPathRect,
+  ellipse: visualPathRect,
+  path: visualMaskPath,
+  'linear-gradient': visualMaskLinearGradient,
+  'radial-gradient': visualMaskRadialGradient
+}
+
+function visualMasks(value: unknown, field: string, pathIds: Set<string>): Set<string> {
+  const ids = new Set<string>()
+  if (value === undefined) return ids
+  const list = visualArray(value, field, VISUAL.limits.masks)
+  for (let index = 0; index < list.length; index++) {
+    const at = field + '[' + index + ']'
+    if (!plain(list[index])) visualInvalid(at)
+    const raw = list[index] as VisualRecord
+    const kind = visualChoice(raw.kind, at + '.kind', visualMaskKindSet)
+    const item = visualRecord(raw, at, {
+      required: visualMaskFields[kind],
+      optional: kind === 'path' ? ['fillRule'] : []
+    })
+    const id = visualLocalId(item.id, at + '.id')
+    if (ids.has(id)) visualInvalid(at + '.id')
+    ids.add(id)
+    visualMaskValidators[kind](item, at, pathIds)
+  }
+  return ids
+}
+
+function visualStates(value: unknown, field: string, required: Set<string>): void {
+  if (value === undefined) return
+  const item = visualRecord(value, field, {required: ['initial', 'states', 'transitions']})
+  const initial = visualLocalId(item.initial, field + '.initial')
+  const names = visualArray(item.states, field + '.states', {min: 1, max: VISUAL.limits.states}).map((entry, index) => visualLocalId(entry, field + '.states[' + index + ']'))
+  if (new Set(names).size !== names.length || !names.includes(initial)) visualInvalid(field + '.states')
+  const transitions = visualArray(item.transitions, field + '.transitions', VISUAL.limits.transitions)
+  transitions.forEach((entry, index) => {
+    const at = field + '.transitions[' + index + ']'
+    const transition = visualRecord(entry, at, {required: ['from', 'to', 'on']})
+    for (const key of ['from', 'to'] as const) {
+      const name = visualLocalId(transition[key], at + '.' + key)
+      if (!names.includes(name)) visualInvalid(at + '.' + key)
+    }
+    visualChoice(transition.on, at + '.on', visualStateEventSet)
+  })
+  required.add('visual.states')
+}
+
+function visualActionParams(meta: VisualActionParamMeta, value: unknown, field: string) {
+  if (meta.type === 'number') {
+    const number = visualNumber(value, field)
+    if ((meta.min !== undefined && number < meta.min) || (meta.max !== undefined && number > meta.max)) visualInvalid(field)
+  } else if (meta.type === 'enum') {
+    if (typeof value !== 'string' || !meta.values?.includes(value)) visualInvalid(field)
+  } else if (meta.type === 'boolean') {
+    visualBoolean(value, field)
+  } else visualInvalid(field)
+}
+
+const visualGestureCapabilities: Record<string, string> = {
+  rotation: 'input.gesture',
+  drag: 'input.gesture',
+  tap: 'input.pointer',
+  press: 'input.pointer',
+  wheel: 'input.wheel',
+  key: 'input.keyboard'
+}
+
+function visualGestureCapability(kind: string): string {
+  return visualGestureCapabilities[kind] ?? 'input.gesture'
+}
+
+function visualGestureDetails(gesture: VisualRecord, field: string): void {
+  if (gesture.axis !== undefined) visualChoice(gesture.axis, field + '.axis', visualGestureAxisSet)
+  if (gesture.deadzone !== undefined) visualNumber(gesture.deadzone, field + '.deadzone', {min: 0, max: 0.5})
+  if (gesture.thresholdPx !== undefined) visualNumber(gesture.thresholdPx, field + '.thresholdPx', {min: 0, max: 512})
+  if (gesture.continuous !== undefined) visualBoolean(gesture.continuous, field + '.continuous')
+}
+
+function visualActionPermission(options: {manifest: PluginManifest; platforms: string[]; name: string; field: string}): void {
+  const permission = options.manifest.permissions?.find(entry => entry.name === options.name && entry.required !== false)
+  if (!permission) visualInvalid(options.field, 'Action permission is not declared')
+  if (permission.platforms && !options.platforms.every(platform => permission.platforms?.includes(platform as never))) visualInvalid(options.field, 'Action permission is not available on this platform')
+}
+
+function visualMappingRange(value: number, bounds: VisualBounds, field: string): void {
+  if ((bounds.min !== undefined && value < bounds.min) || (bounds.max !== undefined && value > bounds.max)) visualInvalid(field, 'Action parameter is out of range')
+}
+
+function visualGestureMapping(value: unknown, field: string, bounds: VisualBounds): void {
+  const mapping = visualRecord(value, field, {
+    required: ['input', 'inMin', 'inMax', 'outMin', 'outMax'],
+    optional: ['clamp', 'deadzone', 'step']
+  })
+  visualChoice(mapping.input, field + '.input', visualGestureInputSet)
+  const inMin = visualNumber(mapping.inMin, field + '.inMin')
+  const inMax = visualNumber(mapping.inMax, field + '.inMax')
+  if (inMin >= inMax) visualInvalid(field)
+  const outMin = visualNumber(mapping.outMin, field + '.outMin')
+  const outMax = visualNumber(mapping.outMax, field + '.outMax')
+  visualMappingRange(outMin, bounds, field)
+  visualMappingRange(outMax, bounds, field)
+  if (mapping.clamp !== undefined) visualBoolean(mapping.clamp, field + '.clamp')
+  if (mapping.deadzone !== undefined) visualNumber(mapping.deadzone, field + '.deadzone', {min: 0, max: 0.5})
+  if (mapping.step !== undefined) visualNumber(mapping.step, field + '.step', {min: 1e-9, max: 1e9})
+}
+
+function visualGestureActionValue(binding: VisualRecord, field: string, meta: VisualActionMeta): void {
+  const hasMapping = binding.mapping !== undefined
+  const hasValue = binding.value !== undefined
+  if (!meta.param) {
+    if (hasMapping || hasValue) visualInvalid(field)
+    return
+  }
+  if (hasMapping && hasValue) visualInvalid(field)
+  if (hasMapping) {
+    if (meta.param.type !== 'number') visualInvalid(field + '.mapping')
+    visualGestureMapping(binding.mapping, field + '.mapping', meta.param)
+    return
+  }
+  if (hasValue) {
+    visualActionParams(meta.param, binding.value, field + '.value')
+    return
+  }
+  visualInvalid(field, 'Visual action requires a parameter')
+}
+
+function visualGestureBinding(value: unknown, field: string, options: {manifest: PluginManifest; platforms: string[]; required: Set<string>}): void {
+  const binding = visualRecord(value, field, {required: ['event', 'action'], optional: ['mapping', 'value']})
+  visualChoice(binding.event, field + '.event', visualGestureEventSet)
+  const actionName = visualText(binding.action, field + '.action', 96)
+  const meta = visualActionMap.get(actionName)
+  if (!meta) visualInvalid(field + '.action', 'Unknown visual action')
+  if (meta.capability) options.required.add(meta.capability)
+  if (meta.permission) visualActionPermission({manifest: options.manifest, platforms: options.platforms, name: meta.permission, field: field + '.action'})
+  visualGestureActionValue(binding, field, meta)
+}
+
+function visualGesture(value: unknown, field: string, options: {ids: Set<string>; manifest: PluginManifest; platforms: string[]; required: Set<string>}): void {
+  const gesture = visualRecord(value, field, {
+    required: ['id', 'kind', 'bindings'],
+    optional: ['axis', 'deadzone', 'thresholdPx', 'continuous']
+  })
+  const id = visualLocalId(gesture.id, field + '.id')
+  if (options.ids.has(id)) visualInvalid(field + '.id')
+  options.ids.add(id)
+  const kind = visualChoice(gesture.kind, field + '.kind', visualGestureKindSet)
+  visualGestureDetails(gesture, field)
+  options.required.add('visual.gestures')
+  options.required.add(visualGestureCapability(kind))
+  const bindings = visualArray(gesture.bindings, field + '.bindings', {min: 1, max: VISUAL.limits.bindings})
+  for (let index = 0; index < bindings.length; index++) {
+    visualGestureBinding(bindings[index], field + '.bindings[' + index + ']', {
+      manifest: options.manifest,
+      platforms: options.platforms,
+      required: options.required
+    })
+  }
+}
+
+function visualGestures(value: unknown, field: string, options: {manifest: PluginManifest; platforms: string[]; required: Set<string>}): void {
+  if (value === undefined) return
+  const list = visualArray(value, field, VISUAL.limits.gestures)
+  const ids = new Set<string>()
+  for (let index = 0; index < list.length; index++) {
+    visualGesture(list[index], field + '[' + index + ']', {
+      ids,
+      manifest: options.manifest,
+      platforms: options.platforms,
+      required: options.required
+    })
+  }
+}
+
+function visualRef(value: unknown, field: string, options: {manifest: PluginManifest; categories: readonly string[]; allowHost?: boolean}): void {
+  const textValue = visualText(value, field, 200)
+  const parts = textValue.split('/')
+  if (parts.length !== 3) visualInvalid(field)
+  const [namespace, category, id] = parts
+  const allowHost = options.allowHost ?? true
+  if (namespace === 'host') {
+    if (!allowHost || !visualHostCategorySet.has(category) || !visualHostControlSet.has(id)) visualInvalid(field, 'Unknown host visual reference')
+    return
+  }
+  if (!localId(id) || !visualPluginName(namespace) || !visualCategorySet.has(category)) visualInvalid(field)
+  if (!options.categories.includes(category)) visualInvalid(field)
+  if (namespace === options.manifest.id) {
+    const section = (options.manifest.contributes as Record<string, unknown> | undefined)?.[category]
+    const declared = Array.isArray(section) && section.some(item => plain(item) && item.id === id)
+    if (!declared) visualInvalid(field, 'Unresolved local visual reference')
+    return
+  }
+  if (!options.manifest.dependencies?.some(dependency => dependency.id === namespace)) visualInvalid(field, 'Undeclared visual dependency')
+}
+
+const visualTreeGeometry = ['id', 'grow', 'width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'safeArea', 'clip']
+const visualTreeContainer = ['gap', 'padding', 'align', 'justify', 'wrap', 'columns', 'minColumnWidth', 'children']
+const visualTreeAllowed: Record<string, string[]> = {
+  row: ['type', ...visualTreeGeometry, ...visualTreeContainer],
+  column: ['type', ...visualTreeGeometry, ...visualTreeContainer],
+  stack: ['type', ...visualTreeGeometry, ...visualTreeContainer],
+  grid: ['type', ...visualTreeGeometry, ...visualTreeContainer],
+  absolute: ['type', ...visualTreeGeometry, 'children', 'anchor'],
+  region: ['type', ...visualTreeGeometry, 'accept', 'optional', 'requiredAction', 'children'],
+  component: ['type', ...visualTreeGeometry, 'ref', 'params'],
+  widget: ['type', ...visualTreeGeometry, 'ref', 'params'],
+  space: ['type', ...visualTreeGeometry],
+  canvas: ['type', ...visualTreeGeometry, 'children']
+}
+const visualTreeAlwaysChildren = new Set(['row', 'column', 'stack', 'grid', 'absolute'])
+const visualTreeOptionalChildren = new Set(['component', 'widget', 'region', 'canvas'])
+
+function visualTreeRequired(type: string): string[] {
+  if (type === 'region') return ['type', 'id', 'accept']
+  if (type === 'component' || type === 'widget') return ['type', 'ref']
+  return ['type']
+}
+
+function visualTreeNodeId(node: VisualRecord, field: string, options: {state: VisualTreeState; type: string}): void {
+  if (node.id === undefined) return
+  const id = visualRegionId(node.id, field + '.id')
+  if (options.state.ids.has(id)) visualInvalid(field + '.id')
+  options.state.ids.add(id)
+  if (options.type === 'region') {
+    if (options.state.regions.has(id)) visualInvalid(field + '.id')
+    options.state.regions.add(id)
+  }
+}
+
+function visualTreeSize(node: VisualRecord, field: string): void {
+  if (node.grow !== undefined) visualNumber(node.grow, field + '.grow', {min: 0, max: 12})
+  for (const key of ['width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight'] as const) {
+    if (node[key] !== undefined) visualInteger(node[key], field + '.' + key, {min: 0, max: 10000})
+  }
+  if (typeof node.minWidth === 'number' && typeof node.maxWidth === 'number' && node.minWidth > node.maxWidth) visualInvalid(field)
+  if (typeof node.minHeight === 'number' && typeof node.maxHeight === 'number' && node.minHeight > node.maxHeight) visualInvalid(field)
+  if (node.safeArea !== undefined) visualBoolean(node.safeArea, field + '.safeArea')
+  if (node.clip !== undefined) visualBoolean(node.clip, field + '.clip')
+}
+
+function visualSpacing(value: unknown, field: string): void {
+  if (typeof value === 'string') visualChoice(value, field, ['none', 'small', 'medium', 'large'])
+  else visualNumber(value, field, {min: 0, max: 256})
+}
+
+function visualTreeLayout(node: VisualRecord, type: string, field: string): void {
+  if (node.gap !== undefined) visualSpacing(node.gap, field + '.gap')
+  if (node.padding !== undefined) visualSpacing(node.padding, field + '.padding')
+  if (node.align !== undefined) visualChoice(node.align, field + '.align', ['start', 'center', 'end', 'stretch'])
+  if (node.justify !== undefined) visualChoice(node.justify, field + '.justify', ['start', 'center', 'end', 'between'])
+  if (node.wrap !== undefined) visualBoolean(node.wrap, field + '.wrap')
+  if (node.columns !== undefined) visualInteger(node.columns, field + '.columns', {min: 1, max: 12})
+  if (node.minColumnWidth !== undefined) visualInteger(node.minColumnWidth, field + '.minColumnWidth', {min: 80, max: 600})
+  if (type === 'absolute' && node.anchor !== undefined) visualChoice(node.anchor, field + '.anchor', ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'])
+}
+
+function visualTreeRegion(node: VisualRecord, field: string): void {
+  if (typeof node.accept === 'string') visualChoice(node.accept, field + '.accept', visualRoleSet)
+  else {
+    const accepts = visualArray(node.accept, field + '.accept', {min: 1, max: 8})
+    const seen = new Set<string>()
+    accepts.forEach((entry, index) => {
+      const roleName = visualChoice(entry, field + '.accept[' + index + ']', visualRoleSet)
+      if (seen.has(roleName)) visualInvalid(field + '.accept')
+      seen.add(roleName)
+    })
+  }
+  if (node.optional !== undefined) visualBoolean(node.optional, field + '.optional')
+  if (node.requiredAction !== undefined) visualChoice(node.requiredAction, field + '.requiredAction', visualHostControlSet)
+}
+
+function visualTreeComponent(node: VisualRecord, field: string, manifest: PluginManifest): void {
+  visualRef(node.ref, field + '.ref', {manifest, categories: ['widgets', 'effects']})
+  if (node.params !== undefined) visualScalarMap(node.params, field + '.params', VISUAL.limits.presetEntries)
+}
+
+function visualTreeNeedsChildren(type: string, node: VisualRecord): boolean {
+  if (visualTreeAlwaysChildren.has(type)) return true
+  return visualTreeOptionalChildren.has(type) && node.children !== undefined
+}
+
+function visualTreeChildren(value: unknown, field: string, context: VisualTreeContext): void {
+  const children = visualArray(value, field, VISUAL.limits.layoutNodes)
+  children.forEach((child, index) => visualTree(child, field + '[' + index + ']', {...context, depth: context.depth + 1}))
+}
+
+function visualTree(value: unknown, field: string, context: VisualTreeContext): void {
+  if (context.depth > VISUAL.limits.depth) visualInvalid(field, 'Visual tree depth limit exceeded')
+  context.state.count++
+  if (context.state.count > VISUAL.limits.layoutNodes) visualInvalid(field, 'Visual layout node limit exceeded')
+  if (!plain(value)) visualInvalid(field)
+  const raw = value as VisualRecord
+  const type = visualChoice(raw.type, field + '.type', visualLayoutNodeSet)
+  const required = visualTreeRequired(type)
+  const node = visualRecord(raw, field, {
+    required,
+    optional: visualTreeAllowed[type].filter(key => !required.includes(key))
+  })
+  visualTreeNodeId(node, field, {state: context.state, type})
+  visualTreeSize(node, field)
+  visualTreeLayout(node, type, field)
+  if (type === 'region') visualTreeRegion(node, field)
+  if (type === 'component' || type === 'widget') visualTreeComponent(node, field, context.manifest)
+  if (visualTreeNeedsChildren(type, node)) visualTreeChildren(node.children, field + '.children', context)
+}
+
+const visualTrackSourcePrefixes = new Set(['source', 'destination', 'target', 'region', 'self'])
+const visualTrackPoolFields: Record<string, keyof VisualTrackPools> = {node: 'nodes', path: 'paths', mask: 'masks'}
+
+function visualTrackTarget(value: unknown, field: string, pools: VisualTrackPools): void {
+  const target = visualText(value, field, 96)
+  const segments = target.split('.')
+  if (segments.length > 3 || !segments.every(segment => localId(segment))) visualInvalid(field)
+  if (visualRoleSet.has(target)) return
+  if (segments.length !== 2) visualInvalid(field)
+  const [prefix, id] = segments
+  if (visualTrackSourcePrefixes.has(prefix)) return
+  const pool = visualTrackPoolFields[prefix] as keyof VisualTrackPools | undefined
+  if (!pool || !pools[pool].has(id)) visualInvalid(field)
+}
+
+function visualTrackKeys(value: unknown, field: string, spec: {kind: string; min: number; max: number}): void {
+  const keys = visualArray(value, field, {min: 1, max: VISUAL.limits.keyframes})
+  let previous = -Infinity
+  keys.forEach((entry, position) => {
+    const at = field + '[' + position + ']'
+    const pair = visualArray(entry, at, {min: 2, max: 2})
+    const time = visualNumber(pair[0], at + '[0]', {min: 0, max: 1})
+    if (time < previous) visualInvalid(at + '[0]')
+    previous = time
+    if (spec.kind === 'color') visualColor(pair[1], at + '[1]')
+    else visualNumber(pair[1], at + '[1]', {min: spec.min, max: spec.max})
+  })
+}
+
+function visualTrackOptions(track: VisualRecord, at: string, trackIds: Set<string>): void {
+  if (track.id !== undefined) {
+    const id = visualLocalId(track.id, at + '.id')
+    if (trackIds.has(id)) visualInvalid(at + '.id')
+    trackIds.add(id)
+  }
+  if (track.easing !== undefined) visualChoice(track.easing, at + '.easing', visualEasingSet)
+  if (track.mode !== undefined) visualChoice(track.mode, at + '.mode', ['continuous', 'discrete'])
+  if (track.offset !== undefined) visualNumber(track.offset, at + '.offset', {min: -1, max: 1})
+  if (track.stagger !== undefined) visualNumber(track.stagger, at + '.stagger', {min: -1, max: 1})
+  if (track.repeat !== undefined) visualInteger(track.repeat, at + '.repeat', {min: 0, max: 1000})
+  if (track.direction !== undefined) visualChoice(track.direction, at + '.direction', ['forward', 'reverse', 'alternate'])
+}
+
+function visualTracks(value: unknown, field: string, options: {required: Set<string>} & VisualTrackPools): void {
+  const list = visualArray(value, field, VISUAL.limits.tracks)
+  if (list.length) options.required.add('visual.keyframes')
+  const trackIds = new Set<string>()
+  for (let index = 0; index < list.length; index++) {
+    const at = field + '[' + index + ']'
+    const track = visualRecord(list[index], at, {
+      required: ['target', 'property', 'keys'],
+      optional: ['id', 'easing', 'mode', 'offset', 'stagger', 'repeat', 'direction']
+    })
+    visualTrackTarget(track.target, at + '.target', options)
+    const property = visualChoice(track.property, at + '.property', visualPropertySet)
+    const spec = visualPropertyMap.get(property) as {kind: string; min: number; max: number}
+    visualTrackKeys(track.keys, at + '.keys', spec)
+    visualTrackOptions(track, at, trackIds)
+  }
+}
+
+const visualDocumentFields: Record<VisualCategory, {required: string[]; optional: string[]}> = {
+  effects: {
+    required: ['schema', 'match', 'driver', 'tracks'],
+    optional: ['capabilities', 'platforms', 'params', 'nodes', 'paths', 'masks', 'states', 'gestures', 'fallback']
+  },
+  widgets: {
+    required: ['schema', 'accessibleName', 'root'],
+    optional: ['capabilities', 'platforms', 'surface', 'surfaces', 'regions', 'minSize', 'idealSize', 'focusable', 'params', 'gestures']
+  },
+  layouts: {
+    required: ['schema', 'surface', 'root'],
+    optional: ['capabilities', 'platforms', 'breakpoints']
+  },
+  presets: {
+    required: ['schema'],
+    optional: ['capabilities', 'platforms', 'layout', 'bindings', 'params', 'variants']
+  }
+}
+
+function visualEffectMatch(value: unknown, field: string): void {
+  const match = visualRecord(value, field, {required: ['role'], optional: ['intent', 'surface', 'region']})
+  visualChoice(match.role, field + '.role', visualRoleSet)
+  if (match.intent !== undefined) visualChoice(match.intent, field + '.intent', visualIntentSet)
+  if (match.surface !== undefined) visualChoice(match.surface, field + '.surface', visualSurfaceSet)
+  if (match.region !== undefined) visualRegionId(match.region, field + '.region')
+}
+
+function visualEffectDriver(value: unknown, field: string, required: Set<string>): void {
+  const driver = visualChoice(value, field, visualDriverSet)
+  const input = visualInputMap.get(driver)
+  if (!input) visualInvalid(field)
+  required.add(input.capability)
+}
+
+function visualValidateEffects(context: VisualDocumentContext): void {
+  const {item, category, manifest, platforms, required} = context
+  required.add('visual.keyframes')
+  visualEffectMatch(item.match, category + '.match')
+  visualEffectDriver(item.driver, category + '.driver', required)
+  if (item.fallback !== undefined) visualChoice(item.fallback, category + '.fallback', ['host', 'none'])
+  const params = visualParams(item.params, category + '.params')
+  const nodes = visualNodeList(item.nodes, category + '.nodes', {params, required})
+  const paths = visualPaths(item.paths, category + '.paths')
+  if (paths.size) required.add('visual.paths')
+  const masks = visualMasks(item.masks, category + '.masks', paths)
+  if (masks.size) required.add('visual.masks')
+  visualStates(item.states, category + '.states', required)
+  if (item.tracks === undefined) visualInvalid(category + '.tracks')
+  visualTracks(item.tracks, category + '.tracks', {required, nodes, paths, masks})
+  visualGestures(item.gestures, category + '.gestures', {manifest, platforms, required})
+}
+
+function visualWidgetSurfaces(surface: unknown, surfaces: unknown, category: string): void {
+  const result: string[] = []
+  if (surface !== undefined) result.push(visualChoice(surface, category + '.surface', visualSurfaceSet))
+  if (surfaces !== undefined) {
+    const list = visualArray(surfaces, category + '.surfaces', {min: 1, max: visualSurfaceSet.size})
+    const seen = new Set<string>()
+    list.forEach((entry, index) => {
+      const value = visualChoice(entry, category + '.surfaces[' + index + ']', visualSurfaceSet)
+      if (seen.has(value)) visualInvalid(category + '.surfaces')
+      seen.add(value)
+      result.push(value)
+    })
+  }
+  if (!result.length || new Set(result).size !== result.length) visualInvalid(category + '.surface')
+}
+
+function visualWidgetRegions(value: unknown, category: string): void {
+  if (value === undefined) return
+  const seen = new Set<string>()
+  visualArray(value, category + '.regions', {min: 1, max: 16}).forEach((entry, index) => {
+    const region = visualRegionId(entry, category + '.regions[' + index + ']')
+    if (seen.has(region)) visualInvalid(category + '.regions')
+    seen.add(region)
+  })
+}
+
+function visualWidgetSize(value: unknown, field: string): {width: number; height: number} {
+  const box = visualRecord(value, field, {required: ['width', 'height']})
+  return {
+    width: visualInteger(box.width, field + '.width', {min: 1, max: 4096}),
+    height: visualInteger(box.height, field + '.height', {min: 1, max: 4096})
+  }
+}
+
+function visualWidgetSizes(item: VisualRecord, category: string): void {
+  const min = item.minSize === undefined ? undefined : visualWidgetSize(item.minSize, category + '.minSize')
+  const ideal = item.idealSize === undefined ? undefined : visualWidgetSize(item.idealSize, category + '.idealSize')
+  if (min && ideal && (ideal.width < min.width || ideal.height < min.height)) visualInvalid(category + '.idealSize')
+}
+
+function visualValidateWidgets(context: VisualDocumentContext): void {
+  const {item, category, manifest, platforms, required} = context
+  required.add('visual.widgets')
+  required.add('visual.layout')
+  visualWidgetSurfaces(item.surface, item.surfaces, category)
+  visualWidgetRegions(item.regions, category)
+  visualWidgetSizes(item, category)
+  if (item.focusable !== undefined) visualBoolean(item.focusable, category + '.focusable')
+  visualText(item.accessibleName, category + '.accessibleName', 160)
+  visualParams(item.params, category + '.params')
+  const state: VisualTreeState = {count: 0, ids: new Set<string>(), regions: new Set<string>()}
+  visualTree(item.root, category + '.root', {manifest, state, depth: 1})
+  visualGestures(item.gestures, category + '.gestures', {manifest, platforms, required})
+}
+
+function visualLayoutBreakpoints(value: unknown, category: string, options: {manifest: PluginManifest; state: VisualTreeState}): void {
+  if (value === undefined) return
+  const seen = new Set<number>()
+  visualArray(value, category + '.breakpoints', {min: 1, max: VISUAL.limits.breakpoints}).forEach((entry, index) => {
+    const at = category + '.breakpoints[' + index + ']'
+    const point = visualRecord(entry, at, {required: ['minWidth', 'root'], optional: ['maxWidth']})
+    const minWidth = visualInteger(point.minWidth, at + '.minWidth', {min: 0, max: 10000})
+    if (seen.has(minWidth)) visualInvalid(at + '.minWidth')
+    seen.add(minWidth)
+    if (point.maxWidth !== undefined && visualInteger(point.maxWidth, at + '.maxWidth', {min: minWidth, max: 10000}) < minWidth) visualInvalid(at + '.maxWidth')
+    visualTree(point.root, at + '.root', {manifest: options.manifest, state: options.state, depth: 1})
+  })
+}
+
+function visualValidateLayouts(context: VisualDocumentContext): void {
+  const {item, category, manifest, required} = context
+  required.add('visual.layout')
+  visualChoice(item.surface, category + '.surface', visualSurfaceSet)
+  const state: VisualTreeState = {count: 0, ids: new Set<string>(), regions: new Set<string>()}
+  visualTree(item.root, category + '.root', {manifest, state, depth: 1})
+  visualLayoutBreakpoints(item.breakpoints, category, {manifest, state})
+}
+
+function visualPresetLayout(value: unknown, field: string, manifest: PluginManifest): boolean {
+  if (value === undefined) return false
+  visualRef(value, field, {manifest, categories: ['layouts']})
+  return true
+}
+
+function visualPresetBindings(value: unknown, field: string, manifest: PluginManifest): boolean {
+  if (!plain(value)) visualInvalid(field)
+  const entries = Object.entries(value)
+  if (entries.length > VISUAL.limits.presetEntries) visualInvalid(field)
+  for (const [region, ref] of entries) {
+    visualRegionId(region, field)
+    visualRef(ref, field + '.' + region, {manifest, categories: ['effects', 'widgets']})
+  }
+  return entries.length > 0
+}
+
+function visualVariantPlatforms(value: unknown, field: string, manifest: PluginManifest): void {
+  const platforms = visualArray(value, field, {min: 1, max: visualPlatformsAll.length})
+  const seen = new Set<string>()
+  platforms.forEach((platform, position) => {
+    const name = visualChoice(platform, field + '[' + position + ']', visualPlatformSet)
+    if (seen.has(name) || !manifest.platforms?.includes(name as never)) visualInvalid(field)
+    seen.add(name)
+  })
+}
+
+function visualVariant(value: unknown, field: string, manifest: PluginManifest): void {
+  const variant = visualRecord(value, field, {required: ['platforms'], optional: ['layout', 'bindings', 'params']})
+  visualVariantPlatforms(variant.platforms, field + '.platforms', manifest)
+  let selection = visualPresetLayout(variant.layout, field + '.layout', manifest)
+  if (variant.bindings !== undefined && visualPresetBindings(variant.bindings, field + '.bindings', manifest)) selection = true
+  if (variant.params !== undefined) {
+    visualScalarMap(variant.params, field + '.params', VISUAL.limits.presetEntries)
+    selection = true
+  }
+  if (!selection) visualInvalid(field)
+}
+
+function visualPresetVariants(value: unknown, category: string, manifest: PluginManifest): void {
+  if (value === undefined) return
+  visualArray(value, category + '.variants', {min: 1, max: VISUAL.limits.variants}).forEach((entry, index) => {
+    visualVariant(entry, category + '.variants[' + index + ']', manifest)
+  })
+}
+
+function visualValidatePresets(context: VisualDocumentContext): void {
+  const {item, category, manifest, required} = context
+  required.add('visual.presets')
+  let hasSelection = visualPresetLayout(item.layout, category + '.layout', manifest)
+  if (item.bindings !== undefined && visualPresetBindings(item.bindings, category + '.bindings', manifest)) hasSelection = true
+  if (item.params !== undefined) visualScalarMap(item.params, category + '.params', VISUAL.limits.presetEntries)
+  visualPresetVariants(item.variants, category, manifest)
+  if (item.variants !== undefined) hasSelection = true
+  if (!hasSelection) visualInvalid(category)
+}
+
+function visualValidateCategory(context: VisualDocumentContext): void {
+  if (context.category === 'effects') visualValidateEffects(context)
+  else if (context.category === 'widgets') visualValidateWidgets(context)
+  else if (context.category === 'layouts') visualValidateLayouts(context)
+  else visualValidatePresets(context)
+}
+
+function visualValidateRequiredCapabilities(required: Set<string>, platforms: string[], field: string): void {
+  for (const name of required) {
+    const supported = visualCapabilityMap.get(name)
+    if (!supported || visualUnsupportedSet.has(name) || !platforms.every(platform => supported.includes(platform))) visualInvalid(field, 'Missing required capability: ' + name)
+  }
+}
+
+export function validateVisualDocument(manifest: PluginManifest, category: VisualCategory, document: unknown): unknown {
+  if (!visualCategorySet.has(category)) visualInvalid('category')
+  if (!plain(document)) visualInvalid(category)
+  let serialized: string
+  try {
+    serialized = JSON.stringify(document)
+  } catch {
+    visualInvalid(category)
+  }
+  if (new TextEncoder().encode(serialized).length > VISUAL.limits.documentBytes) visualInvalid(category, 'Visual document exceeds its size limit')
+  const raw = document as VisualRecord
+  const item = visualRecord(raw, category, visualDocumentFields[category])
+  if (item.schema !== VISUAL.schema) visualInvalid(category + '.schema')
+  const effectivePlatforms = visualPlatforms(manifest, item.platforms, category + '.platforms')
+  if (!effectivePlatforms.length) visualInvalid(category + '.platforms')
+  const declaredCapabilities = new Set<string>()
+  const declaresCapabilities = item.capabilities !== undefined
+  if (declaresCapabilities) visualCapabilities(item.capabilities, category + '.capabilities', {platforms: effectivePlatforms, declared: declaredCapabilities})
+  const requiredCapabilities = new Set<string>()
+  visualValidateCategory({manifest, category, item, platforms: effectivePlatforms, required: requiredCapabilities})
+  visualValidateRequiredCapabilities(requiredCapabilities, effectivePlatforms, category + '.capabilities')
+  if (declaresCapabilities) visualRequireCapabilities(declaredCapabilities, requiredCapabilities, category + '.capabilities')
+  return document
 }
 
 function assertConfiguration(manifest: PluginManifest, contributes: Contributes): void {
@@ -1471,7 +2820,11 @@ export function manifestResources(manifest: PluginManifest): string[] {
         ...(contributes.views || []).map(item => (item.renderer === 'standard' ? item.uiEntry : item.entry)),
         ...(contributes.icons || []).map(item => item.entry),
         ...(contributes.themes || []).map(item => item.entry),
-        ...(contributes.iconThemes || []).map(item => item.entry)
+        ...(contributes.iconThemes || []).map(item => item.entry),
+        ...(contributes.layouts || []).map(item => item.entry),
+        ...(contributes.widgets || []).map(item => item.entry),
+        ...(contributes.effects || []).map(item => item.entry),
+        ...(contributes.presets || []).map(item => item.entry)
       ].filter(Boolean)
     )
   ] as string[]

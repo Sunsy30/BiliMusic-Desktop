@@ -1,4 +1,5 @@
 mod declarations;
+mod visual;
 use super::limits_generated;
 use super::permissions_generated::{PERMISSIONS, static_platform_permission};
 use super::schema::{self, Author, Platform, Revocation};
@@ -223,6 +224,17 @@ impl ExecutablePlugin {
 
     pub fn asset(&self, path: &str) -> Option<&[u8]> {
         self.resources.get(path).map(Vec::as_slice)
+    }
+
+    /// Returns a validated visual contribution document for later runtime
+    /// consumers. Package installation already verified the closed schema.
+    pub fn visual_document(&self, category: &str, id: &str) -> Option<Value> {
+        let entries = self.manifest.contributes.get(category)?.as_array()?;
+        let entry = entries
+            .iter()
+            .find(|item| item.get("id").and_then(Value::as_str) == Some(id))?;
+        let path = entry.get("entry").and_then(Value::as_str)?;
+        serde_json::from_slice(self.asset(path)?).ok()
     }
 }
 
@@ -734,6 +746,10 @@ pub(super) fn verify_executable(
                     | "activationEvents"
                     | "providers"
                     | "deviceLayout"
+                    | "layouts"
+                    | "widgets"
+                    | "effects"
+                    | "presets"
             )
         })
         || !manifest
@@ -773,6 +789,7 @@ pub(super) fn verify_executable(
         return None;
     }
     declarations::validate(&manifest, &resources)?;
+    visual::validate(&manifest, &resources)?;
     if let Some(entries) = manifest.contributes.get("themes")
         && !entries.as_array()?.iter().all(|entry| {
             entry
@@ -906,10 +923,20 @@ fn package_path(path: &str) -> bool {
     if path == "manifest.json" {
         return true;
     }
-    if !path
-        .split_once('/')
-        .is_some_and(|(root, _)| matches!(root, "code" | "views" | "assets" | "themes" | "icons"))
-        || path.len() > 240
+    if !path.split_once('/').is_some_and(|(root, _)| {
+        matches!(
+            root,
+            "code"
+                | "views"
+                | "assets"
+                | "themes"
+                | "icons"
+                | "layouts"
+                | "widgets"
+                | "effects"
+                | "presets"
+        )
+    }) || path.len() > 240
         || path.to_ascii_lowercase().ends_with(".bmplugin")
     {
         return false;

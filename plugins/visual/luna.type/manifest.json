@@ -1,0 +1,27 @@
+{
+  "format": "bmplugin/1",
+  "id": "luna.type",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.0",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "entry": null,
+  "permissions": [],
+  "contributes": {
+    "effects": [
+      {
+        "id": "word-highlight",
+        "title": "逐字高亮",
+        "entry": "effects/word-highlight.json"
+      }
+    ]
+  }
+}
