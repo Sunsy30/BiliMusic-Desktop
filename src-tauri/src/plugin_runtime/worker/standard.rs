@@ -1,14 +1,37 @@
 use super::{
     Budget, Ctx, Function, Module, PluginFailure, Promise, Value,
+    codec::{self, CodecControl, NativeCodecStats},
     protocol::{SOURCE_LIMIT, StandardInvocation, UI_LIMIT},
 };
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
 
-#[derive(Default)]
 pub(super) struct Pages<'js> {
     factories: HashMap<String, Function<'js>>,
     instances: HashMap<String, Function<'js>>,
+    mode: Rc<Cell<u8>>,
+    stats: Arc<NativeCodecStats>,
+    text_mode: Option<Function<'js>>,
     initialized: bool,
+}
+
+impl<'js> Pages<'js> {
+    pub(super) fn new(mode: Rc<Cell<u8>>, stats: Arc<NativeCodecStats>) -> Self {
+        Self {
+            factories: HashMap::new(),
+            instances: HashMap::new(),
+            mode,
+            stats,
+            text_mode: None,
+            initialized: false,
+        }
+    }
+
+    fn apply_mode(&self) -> rquickjs::Result<()> {
+        if let Some(hook) = &self.text_mode {
+            hook.call::<_, ()>((u32::from(self.mode.get()),))?;
+        }
+        Ok(())
+    }
 }
 
 fn stale() -> PluginFailure {
@@ -35,9 +58,15 @@ impl<'js> Pages<'js> {
             return Ok(cached.clone());
         }
         if !self.initialized {
-            ctx.eval::<(), _>(super::super::PLATFORM_SOURCE)
-                .map_err(|_| budget.failure(ctx))?;
+            codec::install(
+                ctx,
+                CodecControl::from_budget(budget),
+                Arc::clone(&self.stats),
+            )
+            .map_err(|_| budget.failure(ctx))?;
+            self.text_mode = codec::install_text_hook(ctx).map_err(|_| budget.failure(ctx))?;
             self.initialized = true;
+            self.apply_mode().map_err(|_| budget.failure(ctx))?;
         }
         let (entry, ready) = Module::declare(ctx.clone(), path.clone(), code)
             .and_then(|module| module.eval())
@@ -56,6 +85,7 @@ impl<'js> Pages<'js> {
         input: Value,
         budget: &Budget,
     ) -> Result<Value, PluginFailure> {
+        self.apply_mode().map_err(|_| budget.failure(ctx))?;
         let StandardInvocation {
             page,
             entry,

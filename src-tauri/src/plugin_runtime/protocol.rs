@@ -34,6 +34,8 @@ pub(super) enum HostFrame {
         id: u64,
         method: String,
         args: Value,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        native_codec: u8,
     },
     Complete {
         id: u64,
@@ -43,6 +45,10 @@ pub(super) enum HostFrame {
         id: u64,
         reason: CancelReason,
     },
+}
+
+fn is_zero(value: &u8) -> bool {
+    *value == 0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -204,5 +210,48 @@ mod tests {
         framed.extend_from_slice(invalid);
         let mut stream = framed.as_slice();
         assert!(read::<_, HostFrame>(&mut stream).is_err());
+    }
+
+    #[test]
+    fn invoke_native_codec_mask_is_private_optional_and_legacy_compatible() {
+        let legacy: HostFrame =
+            serde_json::from_str(r#"{"type":"invoke","id":3,"method":"command","args":null}"#)
+                .unwrap();
+        assert!(matches!(
+            legacy,
+            HostFrame::Invoke {
+                id: 3,
+                native_codec: 0,
+                ..
+            }
+        ));
+
+        let disabled = HostFrame::Invoke {
+            id: 4,
+            method: "command".into(),
+            args: Value::Null,
+            native_codec: 0,
+        };
+        let encoded = serde_json::to_string(&disabled).unwrap();
+        assert!(!encoded.contains("native_codec"), "{encoded}");
+
+        let enabled = HostFrame::Invoke {
+            id: 5,
+            method: "command".into(),
+            args: Value::Null,
+            native_codec: 3,
+        };
+        let encoded = serde_json::to_string(&enabled).unwrap();
+        assert!(encoded.contains(r#""native_codec":3"#), "{encoded}");
+        let decoded: HostFrame = serde_json::from_str(&encoded).unwrap();
+        assert!(matches!(
+            decoded,
+            HostFrame::Invoke {
+                id: 5,
+                native_codec: 3,
+                ..
+            }
+        ));
+        assert_eq!(API_VERSION, 2);
     }
 }

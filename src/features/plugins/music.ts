@@ -5,8 +5,6 @@ import {MUSIC_LIMITS} from '../../../packages/plugin-sdk/contract.mjs'
 import {adoptSeasonQueue, logicalPlaybackIdentity, playbackIntent, playbackRates, seasonPlaybackQueue, updatePlaybackQueue, usePlayerStore} from '../player/playerStore'
 import {getVideoParts, loadRecognitionUploaderAffinities, searchLyrics, searchMetadataCatalog} from '../../services/desktopApi'
 import {isUnavailableBiliVideo} from '../../services/biliRequestStatus'
-import {findImportCandidates, searchReplacementVideos} from '../../services/playlistImport'
-import {rankImportSongCandidates} from '../../services/externalSongMatch'
 import {candidateLines} from '../../domain/lrc'
 import {applyEnrichment, issueEnrichment, resolveEnrichment} from './externalEvidence'
 import {toTrack} from '../../services/collectionTrack'
@@ -131,6 +129,9 @@ async function materializeWith(grants: readonly Grant[], check: () => void, inpu
   check()
   if (signal.aborted) return
   const {title, artists, album, durationMs} = input
+  const {findImportCandidates} = await import('../../services/playlistImport')
+  check()
+  if (signal.aborted) return
   const choices = await findImportCandidates({sourceId: title, title, artists, album, durationSeconds: durationMs === undefined ? undefined : durationMs / 1000}, signal, undefined, {uploaderAffinities})
   check()
   return signal.aborted ? undefined : choices[0]?.track
@@ -422,6 +423,7 @@ export const musicHandlers: Record<string, Handler> = {
     if (input.kind === 'video') {
       session.allow('catalog.search', 'providers', 'bilibili')
       const current = input.cursor ? integer(Number(string(input.cursor)), 1, 1000) : 1
+      const {searchReplacementVideos} = await import('../../services/playlistImport')
       const results = await searchReplacementVideos(string(input.query), current, session.signal)
       session.check()
       return {
@@ -496,6 +498,8 @@ export const musicHandlers: Record<string, Handler> = {
     const durationSeconds = identity.durationMs === undefined ? undefined : identity.durationMs / 1000
     const importSong = {sourceId, title: identity.title, artists: identity.artists, album: identity.album, durationSeconds}
     const rankingOptions = {uploaderAffinities: await loadRecognitionUploaderAffinities()}
+    session.check()
+    const [{findImportCandidates}, {rankImportSongCandidates}] = await Promise.all([import('../../services/playlistImport'), import('../../services/externalSongMatch')])
     session.check()
     const choices = await findImportCandidates(importSong, session.signal, undefined, rankingOptions)
     session.check()

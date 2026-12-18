@@ -3,6 +3,30 @@
 // the shared TypeScript global declarations; do not add host capabilities here.
 // The logic realm has no browser globals. These primitives operate on local data only.
 
+/** @internal Optional host-installed pure codec bridge; removed before plugin code runs. */
+const nativeCodecBridge = (() => {
+  const root = globalThis as unknown as Record<string, unknown>
+  const bridge = root.__bilimusicPrivateNativeCodec as
+    | {
+        textEncode(input: string): Uint8Array
+        textEncodeInto(input: string, capacity: number): [number, number, Uint8Array]
+        textDecode(input: Uint8Array, fatal: boolean, ignoreBOM: boolean): string
+      }
+    | undefined
+  if (!bridge) return undefined
+  delete root.__bilimusicPrivateNativeCodec
+  return bridge
+})()
+
+/** @internal Native text capability selection, updated by the host per request. */
+let nativeTextMode = 0
+
+/** @internal Host-only hook captured and deleted by the host; omitted from declarations. */
+function setNativeTextMode(mask: number): void {
+  nativeTextMode = Number(mask) >>> 0
+}
+if (nativeCodecBridge) (globalThis as unknown as Record<string, unknown>).__bilimusicPrivateTextCodecMode = setNativeTextMode
+
 /**
  * Minimal `AbortSignal` implementation exposed to the plugin sandbox.
  *
@@ -110,8 +134,10 @@ class TextEncoder {
    * returned as a new `Uint8Array`.
    */
   encode(input: string = ''): Uint8Array {
+    const text = String(input)
+    if (nativeCodecBridge && (nativeTextMode & 1) !== 0) return nativeCodecBridge.textEncode(text)
     const bytes: number[] = []
-    for (const character of String(input)) {
+    for (const character of text) {
       let value = character.codePointAt(0)!
       if (value >= 0xd800 && value <= 0xdfff) value = 0xfffd
       if (value < 0x80) bytes.push(value)
@@ -129,6 +155,11 @@ class TextEncoder {
   encodeInto(source: string, destination: Uint8Array): {read: number; written: number} {
     if (!(destination instanceof Uint8Array)) throw new TypeError('destination must be a Uint8Array')
     const text = String(source)
+    if (nativeCodecBridge && (nativeTextMode & 1) !== 0) {
+      const [read, written, bytes] = nativeCodecBridge.textEncodeInto(text, destination.length)
+      if (written > 0) destination.set(bytes)
+      return {read, written}
+    }
     let read = 0
     let written = 0
     for (const character of text) {
@@ -183,6 +214,7 @@ class TextDecoder {
   decode(input: ArrayBufferView | ArrayBuffer = new Uint8Array(), options?: {stream?: false}): string {
     if (options?.stream) throw new TypeError('Streaming text decoding is unavailable')
     const bytes = ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : new Uint8Array(input as ArrayBuffer)
+    if (nativeCodecBridge && (nativeTextMode & 1) !== 0) return nativeCodecBridge.textDecode(bytes, this.fatal, this.ignoreBOM)
     const text: string[] = []
     const replace = () => {
       if (this.fatal) throw new TypeError('Invalid UTF-8 input')

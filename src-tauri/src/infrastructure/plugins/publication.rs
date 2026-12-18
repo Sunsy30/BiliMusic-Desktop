@@ -283,6 +283,15 @@ impl PluginRegistry {
 
 impl PluginRegistry {
     pub(super) fn cached_desktop_catalog(&self) -> Option<DesktopCatalog> {
+        #[cfg(test)]
+        if let Some(catalog) = self
+            .desktop_test_catalog
+            .lock()
+            .ok()
+            .and_then(|catalog| catalog.clone())
+        {
+            return Some(catalog);
+        }
         if self.uses_desktop_v4() {
             return self.cached_desktop_v4();
         }

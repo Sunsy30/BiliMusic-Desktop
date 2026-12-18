@@ -1,6 +1,10 @@
 import {Converter} from 'opencc-js/t2cn'
 import {analyzeTitleQuotes, findLexiconArtists, lookupHotSongArtist, matchLexiconArtist, matchTitleEntitiesByGraph, stripNestedWorkTitle} from './musicLexicon'
-const simplified = Converter({from: 't', to: 'cn'})
+let simplified: ReturnType<typeof Converter> | undefined
+function simplify(text: string) {
+  simplified ??= Converter({from: 't', to: 'cn'})
+  return simplified(text)
+}
 export type ExternalSong = {title: string; artists: string[]; aliases?: string[]; durationSeconds?: number}
 
 /** Shared song text recognition. No network, UI, account or persistence policy. */
@@ -48,7 +52,7 @@ export function decodeSongText(text: string): string {
 export const readableSongText = (text: string) => decodeSongText(text).toLowerCase()
 
 export function songWords(text: string): string {
-  return simplified(readableSongText(text))
+  return simplify(readableSongText(text))
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim()
     .replace(/\s+/g, ' ')

@@ -17,7 +17,7 @@ use super::params::{
     UPLOAD_TTL_MS,
 };
 use super::{
-    BlobError, BlobStorage,
+    BlobAbort, BlobError, BlobStorage,
     audit::{self, BlobAuditEntry},
     tree,
 };
@@ -689,6 +689,19 @@ impl BlobStorage {
         offset: u64,
         bytes: &[u8],
     ) -> Result<u64, BlobError> {
+        self.write_upload_guarded(plugin_id, upload_id, offset, bytes, || Ok(()))
+    }
+
+    /// Appends one block after re-checking caller authority while holding the
+    /// operation lock and immediately before committing the metadata update.
+    pub fn write_upload_guarded(
+        &self,
+        plugin_id: &str,
+        upload_id: &str,
+        offset: u64,
+        bytes: &[u8],
+        guard: impl Fn() -> Result<(), BlobAbort>,
+    ) -> Result<u64, BlobError> {
         if bytes.len() as u64 > MAX_WRITE_BYTES {
             return Err(BlobError::TooLarge);
         }
@@ -721,10 +734,12 @@ impl BlobStorage {
         };
         let mut reservation = self.reserve_space(&upload_root, bytes.len() as u64, class)?;
         let _activity = self.activity()?;
+        guard().map_err(BlobError::Aborted)?;
         let mut connection = self.open()?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|error| self.record_db_error(error))?;
+        guard().map_err(BlobError::Aborted)?;
         let row: Option<(u64, i64)> = transaction
             .query_row(
                 "SELECT written_bytes, cache FROM blob_upload
@@ -777,6 +792,7 @@ impl BlobStorage {
         file.seek(SeekFrom::Start(written))
             .map_err(|error| self.io_error(&self.upload_root(), error))?;
         let append = (|| {
+            guard().map_err(BlobError::Aborted)?;
             #[cfg(test)]
             faults::short_write(faults::Point::UploadWrite, &mut file, bytes)
                 .map_err(|error| self.io_error(&self.upload_root(), error))?;
@@ -797,6 +813,10 @@ impl BlobStorage {
             // refuses truncation, the next retry will reconcile the length.
             let _ = file.set_len(written);
             return Err(error);
+        }
+        if let Err(abort) = guard() {
+            let _ = file.set_len(written);
+            return Err(BlobError::Aborted(abort));
         }
         transaction
             .commit()
@@ -1004,7 +1024,21 @@ impl BlobStorage {
         offset: u64,
         length: Option<u64>,
     ) -> Result<Vec<u8>, BlobError> {
+        self.read_lease_guarded(plugin_id, read_id, offset, length, || Ok(()))
+    }
+
+    /// Reads from a pinned manifest after re-checking caller authority while
+    /// holding the operation lock.
+    pub fn read_lease_guarded(
+        &self,
+        plugin_id: &str,
+        read_id: &str,
+        offset: u64,
+        length: Option<u64>,
+        guard: impl Fn() -> Result<(), BlobAbort>,
+    ) -> Result<Vec<u8>, BlobError> {
         let _activity = self.activity()?;
+        guard().map_err(BlobError::Aborted)?;
         if length.is_some_and(|length| length > MAX_READ_BYTES) {
             return Err(BlobError::TooLarge);
         }
@@ -1016,7 +1050,9 @@ impl BlobStorage {
         }
         let length = length.unwrap_or(MAX_READ_BYTES);
         let end = offset.saturating_add(length).min(size);
-        self.read_range(plugin_id, &chunks, offset, end)
+        let bytes = self.read_range(plugin_id, &chunks, offset, end)?;
+        guard().map_err(BlobError::Aborted)?;
+        Ok(bytes)
     }
 
     pub fn close_read(&self, plugin_id: &str, read_id: &str) -> Result<(), BlobError> {

@@ -191,6 +191,8 @@ pub struct PluginRegistry {
     desktop_epoch_changes: std::sync::atomic::AtomicU64,
     desktop_memory_fence: std::sync::Mutex<Option<(u64, bool)>>,
     verified_packages: std::sync::Mutex<desktop::VerifiedPackages>,
+    #[cfg(test)]
+    desktop_test_catalog: std::sync::Mutex<Option<executable_package::DesktopCatalog>>,
     desktop_clock: desktop_trust::TrustClock,
     recovery_key: Option<[u8; 32]>,
     origins: Vec<Url>,
@@ -308,6 +310,8 @@ impl PluginRegistry {
             desktop_epoch_changes: std::sync::atomic::AtomicU64::new(0),
             desktop_memory_fence: std::sync::Mutex::new(None),
             verified_packages: std::sync::Mutex::default(),
+            #[cfg(test)]
+            desktop_test_catalog: std::sync::Mutex::new(None),
             desktop_clock: desktop_trust::TrustClock::default(),
             recovery_key: None,
             origins,
