@@ -31,7 +31,7 @@
     "@remote-dom/polyfill": "1.7.0"
   },
   "peerDependencies": {
-    "preact": "^11.0.0"
+    "preact": "11.3.0"
   },
   "peerDependenciesMeta": {
     "preact": {

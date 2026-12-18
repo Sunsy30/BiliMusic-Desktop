@@ -1,5 +1,7 @@
 # BiliMusic Plugin Tools
 
+1.6.0 构建标准页时只外置宿主提供的裸 `preact`，`preact/hooks`、`preact/jsx-runtime` 与 `preact/jsx-dev-runtime` 由工具链按固定 11.3.0 打入 UI 入口。作者项目须在 `package.json` 任一依赖区精确声明 `preact: "11.3.0"`，已安装副本须为 11.3.0；`preact/compat` 等其他 `preact/*` 子路径在构建期以 `standard_preact_subpath` 拒绝。纯逻辑和自定义 WebView 项目不受影响。详见[标准页运行时](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/STANDARD_RUNTIME.md#标准页运行时版本与导入限制)。
+
 1.4.0 使用 SDK 1.6.0 校验材质配方、角色绑定和玻璃效果。`bilimusic-plugin validate` 会分别报告浅色、深色在常规、Android 和静态模式下的材质结果。参见[在开发宿主中调试](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/THEME_MATERIALS.md#在开发宿主中调试)。
 
 1.3.0 使用 SDK 1.5.0 校验主题材质配置，可构建带有材质声明的纯主题包。参见[主题材质与迁移示例](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/THEME_MATERIALS.md)。
@@ -45,6 +47,8 @@ import {buildPluginArchive, readPluginArchive, validateManifestObject} from '@bi
 该入口附带 TypeScript 类型声明、声明映射和 source map；实现由 `tsc` 从 `core/*.ts` 与 `src/*.mts` 构建到 `dist/`，CLI 入口为 `dist/cli.mjs`。
 
 市场图片用 `validateMarketplaceAssets(projectDirectory, id)` 发现并校验 `marketplace/icon.*` 与最多 8 张 `marketplace/screenshots/*`（单图 ≤3 MiB），返回可直接加入 registry 提交的二进制文件。把结果传给 `publishArtifact` 的 `options.marketplace` 后，图片与写有 `icon`/`screenshots` 的 `plugin.json` 一起提交；dry-run 只打印图片大小预览。
+
+标准页的 Preact 版本固定规则也由 core 共享给 CLI 与适配器：`STANDARD_PREACT_VERSION`、`STANDARD_PREACT_ERRORS`、`resolveStandardPreactRuntime`、`validateAuthorPreactProject`、`classifyStandardPreactSpecifier`、`standardPreactSubpathMessage` 与 `StandardPreactError`。错误码为 `standard_preact_declaration`（声明不是精确 `"11.3.0"`）、`standard_preact_installed`（已安装版本不是 11.3.0）、`standard_preact_subpath`（导入了未支持的 `preact/*` 子路径）和 `standard_preact_runtime`（工具链无法解析固定版本运行时）。
 
 权限契约由 `core/permissions.ts` 只读转发 SDK 的 `permissions.mjs`：`PERMISSIONS`、`INTRODUCED_IN`、`platformRules` 及 `PermissionName` 等类型从 core 导出，不生成第二份定义。
 

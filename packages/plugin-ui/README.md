@@ -26,7 +26,9 @@ export default defineView((root, state) => {
 })
 ```
 
-清单中的 `renderer` 设为 `standard`，`uiEntry` 指向编译出的 `code/ui.js`，组件列表包含 `Button`。打包时标准页只保留对 `preact` 核心模块的引用。宿主在独立上下文提供 Preact 11.3.0，JSX 运行时和其他依赖随视图一起编译。
+清单中的 `renderer` 设为 `standard`，`uiEntry` 指向编译出的 `code/ui.js`，组件列表包含 `Button`。打包时标准页只保留对宿主提供的裸 `preact` 核心模块的引用；`preact/hooks`、`preact/jsx-runtime` 与 `preact/jsx-dev-runtime` 由 `@bilimusic/plugin-tools` 按其自身依赖的固定 11.3.0 打入视图，其他依赖随视图一起编译。宿主在独立上下文提供 Preact 11.3.0。
+
+包在 `peerDependencies` 中把 `preact` 精确声明为 `"11.3.0"`，并保留 `peerDependenciesMeta.preact.optional: true`：未使用标准页的消费者不会被强制安装 Preact；使用标准页的作者项目须在 `package.json` 任一依赖区精确声明 `preact: "11.3.0"`，已安装副本也须为 11.3.0，否则构建会以 `standard_preact_declaration` 或 `standard_preact_installed` 拒绝，其他 `preact/*` 子路径以 `standard_preact_subpath` 拒绝。详见[标准页运行时](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/STANDARD_RUNTIME.md#标准页运行时版本与导入限制)。
 
 当前标准页上下文只提供受限元素树、同步渲染和微任务队列。`useState` 与 `useLayoutEffect` 当前可用；`useEffect` 以及各项计时器、异步状态能力尚未交付，依赖未发布的 `standard-ui.timers` 和 `standard-ui.async-state`。这两个 feature 当前不会出现在 `host.getInfo().features` 中，视图内不要调用 `useEffect` 或依赖计时器，也不要按原型协议预留调用。网络、存储、播放请求和其他异步逻辑放到业务入口，通过已授权的 SDK 能力完成，再把结果作为页面状态更新交给视图。
 

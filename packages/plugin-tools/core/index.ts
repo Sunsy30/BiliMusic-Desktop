@@ -13,5 +13,7 @@ export type {PermissionName, PermissionPlatform, PermissionRisk, PlatformRule} f
 export {publishArtifact} from './publish.js'
 export type {AssetFetcher, PublishArtifactInput, PublishDependencies, PublishOptions, PublishResult} from './publish.js'
 export {mergeRelease, openSubmission} from './submission.js'
+export {classifyStandardPreactSpecifier, resolveStandardPreactRuntime, standardPreactSubpathMessage, STANDARD_PREACT_ERRORS, STANDARD_PREACT_RUNTIME_SUBPATHS, STANDARD_PREACT_VERSION, StandardPreactError, validateAuthorPreactProject} from './standard-preact.js'
 export type {CommandOptions, CommandRunner, SubmissionBaseline} from './submission.js'
+export type {StandardPreactErrorCode, StandardPreactIssue, StandardPreactRuntime, StandardPreactRuntimeSubpath, StandardPreactSpecifier, StandardPreactValidation} from './standard-preact.js'
 export type {PluginRelease, RegistryAuthor, RegistryPlugin} from './types.js'
