@@ -130,7 +130,7 @@ function fixture({mobile = false, files = [], readTypes, audioTypes = ['flac']} 
       context: {userInitiated: true},
       signal
     })
-  return {audio, state, sample, invocations, grants}
+  return {audio, state, sample, invocations, grants, session, invokeNative: native.invoke}
 }
 
 test('audio probe and sampling enforce the decode scope before touching file bytes', async () => {
@@ -140,6 +140,27 @@ test('audio probe and sampling enforce the decode scope before touching file byt
   assert.deepEqual(invocations, [])
   const probe = await audio('audio.probe', {file: 'allowed.FLAC'})
   assert.deepEqual(probe, {durationMs: 100, channels: 1, sampleRate: 16000})
+})
+
+test('sampling ends the confirmation wait before reading the file and decoding PCM', async () => {
+  const {audio, state, sample, invocations, session, invokeNative} = fixture()
+  let decodeSawWaitClosed = false
+  state.decode = async () => {
+    decodeSawWaitClosed = invocations.filter(item => item.command === 'extension_user_wait').at(-1)?.args.waiting === false
+    return sample
+  }
+  const file = session.viewHandle({}, 'file', {
+    name: 'allowed.FLAC',
+    mode: 'read',
+    read: (offset, length) => invokeNative('extension_read_file', {path: '/fixture/allowed.FLAC', offset, length})
+  })
+  const result = await audio('audio.sample', {source: 'file', file, durationMs: 80})
+  assert.equal(result.encoding, 'pcm-s16le')
+  assert.equal(decodeSawWaitClosed, true)
+  assert.deepEqual(
+    invocations.map(item => (item.command === 'extension_user_wait' ? `${item.command}:${item.args.waiting}` : item.command)),
+    ['extension_focus_main', 'extension_user_wait:true', 'extension_user_wait:false', 'extension_read_file']
+  )
 })
 
 test('mobile file selection keeps a scoped handle and reads bounded bytes without a native path', async () => {

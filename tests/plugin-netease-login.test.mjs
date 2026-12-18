@@ -20,8 +20,8 @@ function fixture(allowed = ['netease']) {
   const commands = []
   const stubs = {
     '@tauri-apps/api/core': {
-      invoke: async command => {
-        commands.push(command)
+      invoke: async (command, args) => {
+        commands.push(command === 'extension_user_wait' ? `${command}:${args.waiting}` : command)
       }
     },
     '@tauri-apps/plugin-dialog': {ask: () => assert.fail('used a native permission dialog')},
@@ -51,24 +51,26 @@ function fixture(allowed = ['netease']) {
 test('connecting NetEase waits for the host login dialog and publishes only a connection reference', async () => {
   const {commands, connect, prompt} = fixture()
   const request = connect()
-  await Promise.resolve()
-  assert.deepEqual(commands, ['extension_focus_main'])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(commands, ['extension_focus_main', 'extension_user_wait:true'])
   assert.equal(prompt().kind, 'netease-login')
   prompt().finish({id: 'user-id', name: '测试账号', credentialToken: 'private-credential'})
   const connection = await request
   assert.deepEqual(connection, {ref: connection.ref, label: '测试账号', provider: 'netease', state: 'connected'})
   assert.ok(connection.ref)
   assert.equal(prompt(), undefined)
+  assert.deepEqual(commands, ['extension_focus_main', 'extension_user_wait:true', 'extension_user_wait:false'])
 })
 
 test('cancelling a NetEase login clears the in-app dialog', async () => {
-  const {connect, controller, prompt} = fixture()
+  const {commands, connect, controller, prompt} = fixture()
   const request = connect()
-  await Promise.resolve()
+  await new Promise(resolve => setImmediate(resolve))
   assert.equal(prompt().kind, 'netease-login')
   controller.abort()
   await assert.rejects(request, {code: 'cancelled'})
   assert.equal(prompt(), undefined)
+  assert.deepEqual(commands, ['extension_focus_main', 'extension_user_wait:true', 'extension_user_wait:false'])
 })
 
 test('out-of-scope and programmatic account requests cannot display the login dialog', async () => {

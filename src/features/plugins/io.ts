@@ -8,7 +8,7 @@ import {isLargeScreen, isMobile} from '../../services/platform'
 import type {RecommendationSource} from '../../domain/recommendation'
 import type {Track} from '../../domain/track'
 import {FILE_CHUNK_BYTES} from '../../../packages/plugin-sdk/contract.mjs'
-import {checkCall, confirm, failure, integer, list, PluginCallError, record, requireAction, string, type Call, type PluginSession} from './context'
+import {checkCall, confirm, failure, integer, list, PluginCallError, record, requireAction, string, whileWaitingForUser, type Call, type PluginSession} from './context'
 import type {Handler} from './music'
 import {rememberExternalSongs} from './externalEvidence'
 import {applicationRoutes, dataAt, localReadArguments, projectReadOnlyData, validateRemoteRead} from './serviceRoutes'
@@ -97,7 +97,7 @@ async function pickFiles(session: PluginSession, call: Call) {
   const options = {title: `为 ${session.manifest.id} ${mode === 'read' ? '选择文件' : '导出文件'}`, filters}
   await invoke('extension_focus_main', {request: call.request})
   checkCall(call)
-  const selected = mode === 'read' ? await open({...options, multiple: input.multiple === true}) : await save({...options, defaultPath: typeof input.suggestedName === 'string' ? basename(input.suggestedName) : undefined})
+  const selected = await whileWaitingForUser(call, () => (mode === 'read' ? open({...options, multiple: input.multiple === true}) : save({...options, defaultPath: typeof input.suggestedName === 'string' ? basename(input.suggestedName) : undefined})))
   session.check()
   checkCall(call)
   if (!selected) failure('user_cancelled', '已取消文件操作')
@@ -253,7 +253,7 @@ async function capture(session: PluginSession, duration: number, call: Call) {
   let context: AudioContext | undefined
   try {
     if (!audioCaptureAvailable()) failure('unsupported', '当前环境无法采样麦克风')
-    stream = await microphone(call)
+    stream = await whileWaitingForUser(call, () => microphone(call))
     session.check()
     checkCall(call)
     context = new AudioContext()

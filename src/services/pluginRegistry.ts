@@ -278,6 +278,8 @@ export function markPluginUpdatesSeen(displayed: PluginUpdates, pluginId?: strin
   }
 }
 
+type PermissionConsentWait = <T>(action: () => Promise<T>) => Promise<T>
+
 type PluginState = {
   updates: PluginUpdates
   seen: PluginUpdates
@@ -297,7 +299,7 @@ type PluginState = {
   resetTheme: () => Promise<boolean>
   selectIconTheme: (selection: IconThemeSelection | null) => Promise<boolean>
   uninstall: (id: string, retainPrivate?: boolean) => Promise<boolean>
-  grantPermission: (id: string, permission: PluginPermissionRequest, signal?: AbortSignal) => Promise<boolean>
+  grantPermission: (id: string, permission: PluginPermissionRequest, signal?: AbortSignal, wait?: PermissionConsentWait) => Promise<boolean>
   revokePermission: (id: string, name: string) => Promise<boolean>
   rollback: (id: string, revision: string) => Promise<boolean>
   rate: (id: string, score: number) => Promise<void>
@@ -588,12 +590,14 @@ export const usePluginStore = create<PluginState>(() => ({
     if (removed && !retainPrivate) clearLegacyPluginStorage(id)
     return removed
   },
-  async grantPermission(id, permission, signal) {
+  async grantPermission(id, permission, signal, wait) {
     const {snapshot} = usePluginStore.getState()
     const installed = snapshot?.installed.find(item => item.package.id === id)
     const release = installed?.entry.releases.find(item => item.version === installed.package.version)
     const name = installed?.entry.name ?? id
-    if (!native || !supportsPluginPermission(snapshot, permission.name, release) || !(await requestPermissionConsent({name, action: 'grant', permissions: [permission]}, signal)) || signal?.aborted) return false
+    if (!native || !supportsPluginPermission(snapshot, permission.name, release)) return false
+    const consent = () => requestPermissionConsent({name, action: 'grant', permissions: [permission]}, signal)
+    if (!(wait ? await wait(consent) : await consent()) || signal?.aborted) return false
     return run('plugin_executable_grant', id, {id, grant: {name: permission.name, scope: permission.scope}})
   },
   revokePermission: (id, name) => run('plugin_executable_revoke', id, {id, name}),

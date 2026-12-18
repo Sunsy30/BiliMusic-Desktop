@@ -12,11 +12,14 @@ use tokio::sync::watch;
 /// Longest cumulative time user-interaction waits may pause a call budget.
 ///
 /// Interaction waits pause the call's own deadline (for example an 8s provider
-/// budget), but they remain bounded by this independent cap so a call cannot
+/// budget) only while the host holds an active user-wait window reported by the
+/// frontend (a confirmation dialog or prompt is visible). The frontend resumes
+/// the window as soon as the user confirms or cancels; all later processing is
+/// counted again. Waits stay bounded by this independent cap so a call cannot
 /// escape its overall budget forever. The existing local limits (60s runtime
 /// operation, 90s SDK call, 15s timer) remain local safety slices; the 60s
-/// runtime deadline and the 90s SDK call limit also pause with the budget
-/// during an interactive wait.
+/// runtime deadline and the 90s SDK call limit pause only during that same
+/// user-wait window.
 pub(crate) const MAX_INTERACTIVE_WAIT: Duration = Duration::from_secs(300);
 
 /// Origin of an internal host call. `PageJob` remains documented only until
@@ -267,17 +270,17 @@ impl CallBudget {
     }
 
     #[cfg(test)]
-    pub(super) fn pause_depth(&self) -> u32 {
+    pub(crate) fn pause_depth(&self) -> u32 {
         self.lock().pause_depth
     }
 
     #[cfg(test)]
-    pub(super) fn interactive_waited(&self) -> Duration {
+    pub(crate) fn interactive_waited(&self) -> Duration {
         self.lock().interactive_waited
     }
 
     #[cfg(test)]
-    pub(super) fn paused_total(&self) -> Duration {
+    pub(crate) fn paused_total(&self) -> Duration {
         self.lock().paused_total
     }
 }

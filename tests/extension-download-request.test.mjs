@@ -18,6 +18,7 @@ const stubs = {
     export const integer = value => value
     export const confirm = null
     export const page = null
+    export const whileWaitingForUser = async (_call, action) => action()
   `
 }
 const {outputFiles} = await build({

@@ -9,8 +9,9 @@ use crate::{
         },
     },
     plugin_runtime::{
-        CallBudget, CallContext, CallOrigin, CallTerminal, CancelToken, HostCallback, PageStage,
-        PluginCall, PluginFailure, PluginRuntime, RuntimeObserver, RuntimePhase,
+        CallBudget, CallContext, CallOrigin, CallTerminal, CancelToken, HostCallback,
+        InteractivePause, PageStage, PluginCall, PluginFailure, PluginRuntime, RuntimeObserver,
+        RuntimePhase,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -41,10 +42,10 @@ const SDK_CALL_TIMEOUT: Duration = Duration::from_secs(90);
 const PROVIDER_TIMEOUT: Duration = Duration::from_secs(8);
 const DISPATCH_MAX_TIMEOUT: Duration = Duration::from_secs(60);
 const CLOCK_RECHECK_INTERVAL: Duration = Duration::from_secs(5);
-/// Host capabilities that actually wait for user interaction (dialogs, pickers,
-/// confirmations, OS prompts) while `userInitiated` is set. Only these pause
-/// the call budget; interactive waits remain bounded by
-/// `MAX_INTERACTIVE_WAIT` in the runtime budget.
+/// Host capabilities that may show a user-facing confirmation, prompt, picker
+/// or OS dialog while `userInitiated` is set. Membership only permits the
+/// request to report a real user-wait window and focus the main window; the
+/// call budget pauses only while the frontend holds such a window open.
 const INTERACTIVE_WAIT_METHODS: &[&str] = &[
     "workspace.prompt",
     "workspace.open",
@@ -91,20 +92,20 @@ fn arbitrate_budget(
     }
 }
 
-/// User-interaction waits may pause the shared budget only for a whitelisted
-/// host capability invoked with `userInitiated`. Every other method keeps
-/// counting against the call deadline.
-fn is_interactive_wait(method: &str, may_show_prompt: bool) -> bool {
-    may_show_prompt && INTERACTIVE_WAIT_METHODS.contains(&method)
+/// Whether a host capability invoked with `userInitiated` may display a
+/// user-facing prompt and report a user-wait window to the host.
+fn may_show_user_prompt(method: &str, user_initiated: bool) -> bool {
+    user_initiated && INTERACTIVE_WAIT_METHODS.contains(&method)
 }
 
 /// Effective deadline for waiting on a frontend capability reply.
 ///
 /// With a shared call budget, the local SDK safety limit is measured in the
-/// budget's active (unpaused) time, so an interactive wait pauses both the
-/// shared deadline and the 90s SDK limit; `MAX_INTERACTIVE_WAIT` still bounds
-/// the pause through `budget.next_deadline()`. Without a shared budget the
-/// local deadline is the absolute SDK limit clamped by the call deadline.
+/// budget's active (unpaused) time. While the frontend reports an active
+/// user-wait window, both the shared deadline and the 90s SDK limit pause and
+/// `MAX_INTERACTIVE_WAIT` bounds the pause through `budget.next_deadline()`;
+/// outside that window all processing keeps counting. Without a shared budget
+/// the local deadline is the absolute SDK limit clamped by the call deadline.
 fn frontend_wait_deadline(
     budget: Option<&CallBudget>,
     started_active: Option<Duration>,
@@ -327,6 +328,11 @@ struct PendingCall {
     reply: oneshot::Sender<Reply>,
     may_show_prompt: bool,
     from_provider: bool,
+    budget: Option<Arc<CallBudget>>,
+    /// Held only while the frontend reports a visible confirmation dialog or
+    /// prompt for this request. Dropping it (user decision, completion or
+    /// cancellation) resumes the call budget immediately.
+    user_wait: Option<InteractivePause>,
 }
 
 #[derive(Default)]
@@ -410,8 +416,11 @@ impl FrontendBridge {
             .get("context")
             .cloned()
             .unwrap_or_else(|| json!({}));
-        let may_show_prompt = context.get("userInitiated").and_then(Value::as_bool) == Some(true)
-            && INTERACTIVE_WAIT_METHODS.contains(&call.method.as_str());
+        let may_show_prompt = may_show_user_prompt(
+            &call.method,
+            context.get("userInitiated").and_then(Value::as_bool) == Some(true),
+        );
+        let budget = call.budget.clone();
         {
             let mut pending = self.pending.lock().map_err(|_| internal())?;
             if pending
@@ -430,6 +439,8 @@ impl FrontendBridge {
                     reply,
                     may_show_prompt,
                     from_provider: call.invocation == "extension",
+                    budget: budget.clone(),
+                    user_wait: None,
                 },
             );
         }
@@ -464,8 +475,6 @@ impl FrontendBridge {
             request: &request,
             instance: &owner.instance,
         };
-        let interactive = is_interactive_wait(&call.method, may_show_prompt);
-        let budget = call.budget.clone();
         app.emit_to(
             "main",
             RPC_EVENT,
@@ -482,18 +491,13 @@ impl FrontendBridge {
             }),
         )
         .map_err(|_| internal())?;
-        // Pause the shared host budget only while actually waiting for a
-        // user-facing host capability; network/storage/plugin work keeps
-        // counting against the same deadline.
-        let _pause = interactive
-            .then(|| budget.as_ref().map(|budget| budget.pause_interactive()))
-            .flatten();
+        // The budget starts unpaused. Only an explicit wait window from the
+        // frontend (confirmation/prompt visible) pauses it; the rest of the
+        // RPC and its local SDK limit keep counting normally.
         let timeout_deadline = match call.deadline {
             Some(limit) => limit.min(tokio::time::Instant::now() + SDK_CALL_TIMEOUT),
             None => tokio::time::Instant::now() + SDK_CALL_TIMEOUT,
         };
-        // Capture after the pause guard so an interactive wait freezes the
-        // local SDK limit together with the shared budget.
         let local_started = budget.as_ref().map(|budget| budget.active_started());
         let mut budget_changed = budget.as_ref().map(|budget| budget.subscribe());
         let result = loop {
@@ -526,6 +530,31 @@ impl FrontendBridge {
         } else {
             Err(cancelled())
         }
+    }
+
+    fn set_user_wait(&self, request: &str, waiting: bool) -> Result<(), PluginFailure> {
+        let mut pending = self.pending.lock().map_err(|_| internal())?;
+        let call = pending.get_mut(request).ok_or_else(cancelled)?;
+        if !call.may_show_prompt {
+            return Err(PluginFailure::new(
+                "permission_denied",
+                "当前请求不能等待用户操作",
+            ));
+        }
+        if waiting {
+            if call.user_wait.is_some() {
+                return Ok(());
+            }
+            if let Some(budget) = call.budget.as_ref() {
+                if budget.is_expired(tokio::time::Instant::now()) {
+                    return Err(PluginFailure::new("timeout", "插件请求超时"));
+                }
+                call.user_wait = Some(budget.pause_interactive());
+            }
+        } else if let Some(pause) = call.user_wait.take() {
+            drop(pause);
+        }
+        Ok(())
     }
 
     fn cancel(&self, instance: &str) {
@@ -2306,6 +2335,18 @@ pub fn extension_complete(
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
+pub fn extension_user_wait(
+    window: WebviewWindow,
+    host: State<'_, PluginHost>,
+    request: String,
+    waiting: bool,
+) -> Result<(), PluginFailure> {
+    main_window(&window)?;
+    host.bridge.set_user_wait(&request, waiting)
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub fn extension_focus_main(
     window: WebviewWindow,
     host: State<'_, PluginHost>,
@@ -2846,8 +2887,29 @@ mod tests {
             &grants
         ));
     }
+    fn pending_call(
+        instance: &str,
+        method: &str,
+        may_show_prompt: bool,
+        budget: Option<Arc<CallBudget>>,
+    ) -> (PendingCall, oneshot::Receiver<Reply>) {
+        let (reply, receiver) = oneshot::channel();
+        (
+            PendingCall {
+                owner: Arc::new(owner(instance)),
+                method: method.to_owned(),
+                reply,
+                may_show_prompt,
+                from_provider: false,
+                budget,
+                user_wait: None,
+            },
+            receiver,
+        )
+    }
+
     #[test]
-    fn interactive_wait_whitelist_covers_each_user_wait_method() {
+    fn user_wait_whitelist_covers_each_prompt_method() {
         for method in [
             "workspace.prompt",
             "workspace.open",
@@ -2865,8 +2927,8 @@ mod tests {
             "accounts.disconnect",
             "host.requestPermission",
         ] {
-            assert!(is_interactive_wait(method, true), "{method}");
-            assert!(!is_interactive_wait(method, false), "{method}");
+            assert!(may_show_user_prompt(method, true), "{method}");
+            assert!(!may_show_user_prompt(method, false), "{method}");
         }
         for method in [
             "",
@@ -2876,12 +2938,122 @@ mod tests {
             "player.playList",
             "workspace.getAppearance",
         ] {
-            assert!(!is_interactive_wait(method, true), "{method}");
+            assert!(!may_show_user_prompt(method, true), "{method}");
         }
         assert_eq!(
             crate::plugin_runtime::MAX_INTERACTIVE_WAIT,
             Duration::from_secs(300)
         );
+    }
+
+    #[tokio::test]
+    async fn pending_call_without_a_visible_prompt_is_not_exempt_from_the_budget() {
+        let budget = Arc::new(CallBudget::with_interactive_limit(
+            Duration::from_millis(60),
+            Duration::from_secs(1),
+        ));
+        let bridge = FrontendBridge::default();
+        let (call, _receiver) = pending_call("a", "audio.sample", true, Some(budget.clone()));
+        bridge.pending.lock().unwrap().insert("req".into(), call);
+        // `userInitiated` + a whitelisted method alone must not pause anything:
+        // until the frontend reports an actual wait window, the budget runs.
+        assert_eq!(budget.pause_depth(), 0);
+        assert_eq!(budget.interactive_waited(), Duration::ZERO);
+        tokio::time::timeout(Duration::from_millis(240), budget.wait_expired())
+            .await
+            .expect("budget should expire without a user-wait window");
+
+        // A request that never qualified for prompts cannot start a wait.
+        let (silent, _silent_receiver) =
+            pending_call("b", "host.getInfo", false, Some(budget.clone()));
+        bridge
+            .pending
+            .lock()
+            .unwrap()
+            .insert("silent".into(), silent);
+        assert_eq!(
+            bridge.set_user_wait("silent", true).unwrap_err().code,
+            "permission_denied"
+        );
+        assert_eq!(budget.pause_depth(), 0);
+    }
+
+    #[tokio::test]
+    async fn user_wait_pauses_only_while_the_prompt_is_visible_and_processing_counts_after() {
+        let budget = Arc::new(CallBudget::with_interactive_limit(
+            Duration::from_millis(80),
+            Duration::from_secs(2),
+        ));
+        let bridge = FrontendBridge::default();
+        let (call, _receiver) = pending_call("a", "audio.sample", true, Some(budget.clone()));
+        bridge.pending.lock().unwrap().insert("req".into(), call);
+
+        bridge.set_user_wait("req", true).unwrap();
+        bridge.set_user_wait("req", true).unwrap();
+        assert_eq!(budget.pause_depth(), 1);
+        tokio::time::timeout(Duration::from_millis(130), budget.wait_expired())
+            .await
+            .expect_err("visible confirmation should pause the budget");
+
+        bridge.set_user_wait("req", false).unwrap();
+        assert_eq!(budget.pause_depth(), 0);
+        let resumed = tokio::time::Instant::now();
+        tokio::time::timeout(Duration::from_millis(240), budget.wait_expired())
+            .await
+            .expect("post-confirm processing must consume the remaining budget");
+        assert!(
+            resumed.elapsed() >= Duration::from_millis(40),
+            "post-confirm processing time was not counted"
+        );
+        assert!(budget.interactive_waited() >= Duration::from_millis(100));
+    }
+
+    #[tokio::test]
+    async fn user_wait_is_bounded_by_the_cap_and_released_when_the_pending_call_ends() {
+        let capped = Arc::new(CallBudget::with_interactive_limit(
+            Duration::from_millis(500),
+            Duration::from_millis(40),
+        ));
+        let bridge = FrontendBridge::default();
+        let (call, _receiver) = pending_call("a", "workspace.prompt", true, Some(capped.clone()));
+        bridge.pending.lock().unwrap().insert("capped".into(), call);
+        bridge.set_user_wait("capped", true).unwrap();
+        tokio::time::timeout(Duration::from_millis(220), capped.wait_expired())
+            .await
+            .expect("user wait must still expire at MAX_INTERACTIVE_WAIT");
+
+        let released = Arc::new(CallBudget::with_interactive_limit(
+            Duration::from_millis(80),
+            Duration::from_secs(2),
+        ));
+        let (call, _receiver) = pending_call("b", "audio.sample", true, Some(released.clone()));
+        bridge
+            .pending
+            .lock()
+            .unwrap()
+            .insert("released".into(), call);
+        bridge.set_user_wait("released", true).unwrap();
+        assert_eq!(released.pause_depth(), 1);
+        let pending = bridge.pending.lock().unwrap().remove("released").unwrap();
+        drop(pending);
+        assert_eq!(released.pause_depth(), 0);
+
+        // A budget that already expired cannot be revived by a late wait.
+        let expired = Arc::new(CallBudget::with_interactive_limit(
+            Duration::ZERO,
+            Duration::from_secs(1),
+        ));
+        let (call, _receiver) = pending_call("c", "audio.sample", true, Some(expired.clone()));
+        bridge
+            .pending
+            .lock()
+            .unwrap()
+            .insert("expired".into(), call);
+        assert_eq!(
+            bridge.set_user_wait("expired", true).unwrap_err().code,
+            "timeout"
+        );
+        assert_eq!(expired.pause_depth(), 0);
     }
 
     #[tokio::test]

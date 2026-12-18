@@ -21,7 +21,9 @@ pub use preparation::prepare_candidate;
 
 #[cfg(test)]
 pub(crate) use call_context::MAX_INTERACTIVE_WAIT;
-pub(crate) use call_context::{CallBudget, CallContext, CallOrigin, CallTerminal, CancelToken};
+pub(crate) use call_context::{
+    CallBudget, CallContext, CallOrigin, CallTerminal, CancelToken, InteractivePause,
+};
 use protocol::{API_VERSION, CancelReason, HostFrame, SOURCE_LIMIT, WorkerFrame};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

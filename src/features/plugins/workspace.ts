@@ -12,7 +12,7 @@ import {createCallContext, type PluginCallContext} from './callContext'
 import {assessCapabilityAccess, executeWithCapabilityGuard, selectCapabilityProvider, sortCapabilityProviders} from '../../domain/capabilitySelection'
 import {declaredProviderRecords, dynamicProviderRecords, invalidateDeclaredPlugin, liveProviderRecord, providerBinding, providerScope, providesContract, registerDynamicProvider, removeDynamicProvider, removeDynamicSession, type ProviderBinding, type ProviderRecord} from './providerGenerations'
 import {MUSIC_LIMITS} from '../../../packages/plugin-sdk/contract.mjs'
-import {artworkScope, checkCall, failure, confirm, integer, list, page, record, requireAction, string, type Call, type Data, type Grant, type PluginManifest, type PluginSession} from './context'
+import {artworkScope, checkCall, failure, confirm, integer, list, page, record, requireAction, string, whileWaitingForUser, type Call, type Data, type Grant, type PluginManifest, type PluginSession} from './context'
 import {musicHandlers, queueNextFromWorkspace, type Handler} from './music'
 import {libraryHandlers, playlistInfo, pluginPlaylistTracks} from './library'
 import {extensionAppearance} from './theme'
@@ -80,21 +80,24 @@ async function prompt(session: PluginSession, call: Call, data: Data) {
   session.check()
   await invoke('extension_focus_main', {request: call.request})
   checkCall(call)
-  const old = useExtensionTools.getState().prompt
-  if (old) failure('conflict', '请先结束当前插件对话框')
+  if (useExtensionTools.getState().prompt) failure('conflict', '请先结束当前插件对话框')
   const token = requireRandomUuid()
-  return new Promise<unknown>(resolve => {
-    const cancel = () => finish(null)
-    const unsubscribe = session.onStop(cancel)
-    call.signal.addEventListener('abort', cancel, {once: true})
-    function finish(value: unknown) {
-      unsubscribe()
-      call.signal.removeEventListener('abort', cancel)
-      if (useExtensionTools.getState().prompt?.token === token) useExtensionTools.setState({prompt: undefined})
-      resolve(value)
-    }
-    useExtensionTools.setState({prompt: {token, plugin: session.manifest.id, kind: string(data.kind), title: string(data.title), detail: typeof data.detail === 'string' ? data.detail : '', options: data.options ? record(data.options) : undefined, finish}})
-  })
+  return whileWaitingForUser(
+    call,
+    () =>
+      new Promise<unknown>(resolve => {
+        const cancel = () => finish(null)
+        const unsubscribe = session.onStop(cancel)
+        call.signal.addEventListener('abort', cancel, {once: true})
+        function finish(value: unknown) {
+          unsubscribe()
+          call.signal.removeEventListener('abort', cancel)
+          if (useExtensionTools.getState().prompt?.token === token) useExtensionTools.setState({prompt: undefined})
+          resolve(value)
+        }
+        useExtensionTools.setState({prompt: {token, plugin: session.manifest.id, kind: string(data.kind), title: string(data.title), detail: typeof data.detail === 'string' ? data.detail : '', options: data.options ? record(data.options) : undefined, finish}})
+      })
+  )
 }
 
 export const requestServiceSecret = (session: PluginSession, call: Call, title: string, detail: string) => prompt(session, call, {kind: 'secret', title, detail})

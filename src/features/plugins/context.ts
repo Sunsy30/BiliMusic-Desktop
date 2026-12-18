@@ -354,11 +354,32 @@ export function requireAction(call: Call) {
   if (call.context.userInitiated !== true) failure('permission_denied', '需要在使用此插件时主动触发操作')
 }
 
+/**
+ * Reports a real user-interaction window to the host so it can pause the call
+ * budget only while a confirmation dialog or prompt is visible. `action` must
+ * resolve as soon as the user confirms, cancels, or the dialog closes; all
+ * processing after that resumes counting against the budget.
+ */
+export async function whileWaitingForUser<T>(call: Call, action: () => Promise<T>): Promise<T> {
+  if (call.context.userInitiated !== true) return action()
+  await invoke('extension_user_wait', {request: call.request, waiting: true})
+  try {
+    checkCall(call)
+    return await action()
+  } finally {
+    try {
+      await invoke('extension_user_wait', {request: call.request, waiting: false})
+    } catch {
+      // Completion or cancellation already dropped the pending call and its pause.
+    }
+  }
+}
+
 export async function confirm(session: PluginSession, call: Call, detail: string) {
   requireAction(call)
   await invoke('extension_focus_main', {request: call.request})
   checkCall(call)
-  if (!(await ask(`插件 ${session.manifest.id} 请求${detail}。`, {title: 'BiliMusic 插件权限', kind: 'warning'}))) failure('user_cancelled', '操作已取消')
+  if (!(await whileWaitingForUser(call, () => ask(`插件 ${session.manifest.id} 请求${detail}。`, {title: 'BiliMusic 插件权限', kind: 'warning'})))) failure('user_cancelled', '操作已取消')
   checkCall(call)
   session.check()
 }
