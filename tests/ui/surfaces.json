@@ -114,6 +114,11 @@
       "src/styles/theme.css": "styles",
       "src/styles/tray-player.css": "styles",
       "src/features/plugins/ThemeBackdrop.tsx": "component",
+      "src/features/motion/navigationRuntime.ts": "dynamic",
+      "src/features/motion/sharedElements.ts": "dynamic",
+      "src/features/player/VisualVolumeControl.tsx": "component",
+      "src/features/player/VolumeDialControl.tsx": "component",
+      "src/styles/visual-motion.css": "styles",
       "src/styles/material-roles.css": "styles",
       "src/styles/theme-material.css": "styles"
     },
@@ -132,7 +137,9 @@
     "behavior": "主窗口路由与快捷键",
     "regression": [
       "tests/main-window-runtime.test.mjs",
-      "tests/window-shortcuts.test.mjs"
+      "tests/window-shortcuts.test.mjs",
+      "tests/r29-runtime-shared.test.mjs",
+      "tests/r29-volume-dial.test.mjs"
     ]
   },
   {

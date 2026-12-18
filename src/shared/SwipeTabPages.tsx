@@ -5,6 +5,7 @@ import {ListSkeleton} from './ListSkeleton'
 import {ListActivity} from './useListMotion'
 import {usePageMotion} from './pageMotion'
 import {SegmentedTabs, type TabOption} from './SegmentedTabs'
+import {beginNavigationGesture} from './navigationGestureHooks'
 
 export function SwipeTabPages<T extends string>({
   tabs,
@@ -50,6 +51,31 @@ export function SwipeTabPages<T extends string>({
     const node = viewport.current
     node?.dispatchEvent(new Event('bilimusic-tab-swipe-interrupt'))
     node?.setAttribute('data-animate-tab-tap', '')
+    const session = beginNavigationGesture({
+      kind: 'tab',
+      intent: 'tab',
+      role: 'navigation.tabs',
+      interactive: false,
+      shared: false,
+      source: panel.current,
+      target: panel.current,
+      sourceRoot: viewport.current,
+      targetRoot: viewport.current,
+      reducedMotion: typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      durationMs: 175
+    })
+    if (session) {
+      try {
+        flushSync(() => onChange(next))
+      } catch (error) {
+        session.cancel({durationMs: 0})
+        throw error
+      }
+      session.refreshTargets({sourceRoot: viewport.current, targetRoot: viewport.current})
+      session.markCommitted()
+      session.settle(true, {durationMs: 175, easing: 'cubic-out', release: true, restoreFocus: false, restoreScroll: false})
+      return
+    }
     onChange(next)
   }
   const controls = <SegmentedTabs tabs={tabs} value={value} onChange={choose} idPrefix={idPrefix} panelId={panelId} label={label} className={className} />

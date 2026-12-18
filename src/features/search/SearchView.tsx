@@ -333,6 +333,7 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
                 <>
                   <VideoResultRow
                     playback
+                    visualKey={item.bvid}
                     title={item.title || item.bvid}
                     coverUrl={item.coverUrl}
                     durationSeconds={item.durationSeconds}

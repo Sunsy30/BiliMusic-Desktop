@@ -12,6 +12,7 @@ import {formatDuration} from './time'
 
 export function VideoResultRow({
   title,
+  visualKey,
   ariaLabel,
   focusId,
   coverUrl,
@@ -31,6 +32,7 @@ export function VideoResultRow({
   actions
 }: {
   readonly title: string
+  readonly visualKey?: string
   readonly ariaLabel?: string
   readonly focusId?: string
   readonly coverUrl?: string
@@ -51,10 +53,10 @@ export function VideoResultRow({
 }) {
   const showStats = playCount !== undefined || Boolean(publishedAt)
   return (
-    <div className="video-result-row playing-row" data-current-row={currentId}>
+    <div className="video-result-row playing-row" data-current-row={currentId} data-visual-role={visualKey ? 'container' : undefined} data-visual-key={visualKey ? `video:${visualKey}` : undefined}>
       <button type="button" className="video-result-play" aria-label={ariaLabel} aria-current={currentId ? 'true' : undefined} data-focus={focusId} disabled={disabled} onContextMenu={onContextMenu} onClick={playback ? playbackClick(onClick, '.video-result-cover') : onClick}>
         <span className="video-result-cover">
-          <Artwork variant="thumbnail" src={coverUrl} elementRef={coverRef} />
+          <Artwork variant="thumbnail" src={coverUrl} elementRef={coverRef} visualRole={visualKey ? 'artwork' : undefined} visualKey={visualKey ? `video:${visualKey}` : undefined} />
           {durationSeconds !== undefined && durationSeconds > 0 && <span className="video-result-duration">{formatDuration(durationSeconds)}</span>}
           <span className="video-result-play-icon" aria-hidden="true">
             <Play size={17} fill="currentColor" />
@@ -64,7 +66,9 @@ export function VideoResultRow({
           <VideoAccessBadge access={access} onCover />
         </span>
         <span className="video-result-copy">
-          <strong title={title}>{title}</strong>
+          <strong title={title} data-visual-role={visualKey ? 'title' : undefined} data-visual-key={visualKey ? `video-title:${visualKey}` : undefined}>
+            {title}
+          </strong>
           {(uploaderName || showStats) && (
             <span className="video-result-meta">
               {uploaderName && (
