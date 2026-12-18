@@ -1,3 +1,4 @@
+mod removal;
 use super::library::{LibraryRepository, TrackRecord};
 use crate::infrastructure::file_identity::FileIdentity;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -870,6 +871,35 @@ impl DownloadRepository {
     }
 
     pub fn remove(connection: &Connection, id: &str) -> Result<(), RemoveDownloadError> {
+        Self::remove_with_hook(connection, id, || {})
+    }
+
+    fn remove_with_hook(
+        connection: &Connection,
+        id: &str,
+        before_commit: impl FnOnce(),
+    ) -> Result<(), RemoveDownloadError> {
+        removal::finish(connection, id)?;
+        let token = removal::prepare(connection, id)?;
+        let result = Self::remove_record(connection, id, &token, before_commit);
+        // SQLite rolls back before we consult the durable intent. Use the same
+        // recovery path on a failed commit, a successful commit and restart.
+        removal::finish(connection, id)?;
+        result
+    }
+
+    pub(crate) fn recover_removals(connection: &Connection) {
+        if removal::recover(connection).is_err() {
+            eprintln!("Download cleanup pending; retrying next time this profile opens");
+        }
+    }
+
+    fn remove_record(
+        connection: &Connection,
+        id: &str,
+        token: &str,
+        before_commit: impl FnOnce(),
+    ) -> Result<(), RemoveDownloadError> {
         let tx = connection.unchecked_transaction()?;
         let Some((path, status, track_id, file_identity)) = tx
             .query_row(
@@ -901,76 +931,18 @@ impl DownloadRepository {
         if status != "completed" || busy {
             return Err(RemoveDownloadError::InProgress);
         }
-        // Only a file whose current identity matches the completed record may
-        // be removed. A replacement at the same path, a symlink/directory, or
-        // a legacy row without an identity is preserved while its record is
-        // still deleted. An unreadable target remains a removable-record error.
-        let stored_identity = file_identity;
-        let remove_file = match stored_identity.as_deref() {
-            Some(stored) => match FileIdentity::of_path(Path::new(&path)) {
-                Ok(current) => current.fingerprint() == stored,
-                Err(error)
-                    if matches!(
-                        error.kind(),
-                        std::io::ErrorKind::NotFound | std::io::ErrorKind::InvalidInput
-                    ) =>
-                {
-                    false
-                }
-                Err(_) => return Err(RemoveDownloadError::FileUnavailable),
-            },
-            None => match std::fs::symlink_metadata(&path) {
-                Ok(_) => false,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-                Err(_) => return Err(RemoveDownloadError::FileUnavailable),
-            },
-        };
         let candidates = super::track_cleanup::track_ids(
             &tx,
             "DELETE FROM downloads WHERE target_path=?1 AND status='completed' RETURNING track_id",
             [&path],
         )?;
         super::track_cleanup::collect_unreferenced(&tx, &candidates)?;
-        let mut quarantined = None;
-        if remove_file {
-            let target = Path::new(&path);
-            if target.file_name().is_none() {
-                return Err(RemoveDownloadError::FileUnavailable);
-            }
-            // Move the matched file out of the user-visible path before commit.
-            // A failed commit renames it back; a successful commit then removes
-            // the private copy. A sibling `.lrc` is never touched.
-            let hidden =
-                target.with_file_name(format!(".bilimusic-remove-{}.tmp", uuid::Uuid::new_v4()));
-            match std::fs::rename(target, &hidden) {
-                Ok(()) => {
-                    let stored = stored_identity.as_deref().unwrap_or_default();
-                    let moved_matches = FileIdentity::of_path(&hidden)
-                        .is_ok_and(|current| current.fingerprint() == stored);
-                    if moved_matches {
-                        quarantined = Some(hidden);
-                    } else if std::fs::rename(&hidden, target).is_err() {
-                        return Err(RemoveDownloadError::FileUnavailable);
-                    }
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => return Err(RemoveDownloadError::FileUnavailable),
-            }
+        if let Some(identity) = file_identity {
+            removal::stage(&tx, id, token, &path, &identity)?;
         }
-        match tx.commit() {
-            Ok(()) => {
-                if let Some(hidden) = quarantined {
-                    let _ = std::fs::remove_file(hidden);
-                }
-                Ok(())
-            }
-            Err(error) => {
-                if let Some(hidden) = quarantined {
-                    let _ = std::fs::rename(&hidden, Path::new(&path));
-                }
-                Err(RemoveDownloadError::Database(error))
-            }
-        }
+        before_commit();
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn list(connection: &Connection) -> rusqlite::Result<Vec<DownloadRecord>> {

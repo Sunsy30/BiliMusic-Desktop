@@ -204,22 +204,21 @@ pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
     if version < 21 {
         c.execute_batch("PRAGMA user_version=21;")?;
     }
-    if newest < 22 && version < 22 {
+    if newest < 22 || version < 22 {
         let has_identity: bool = c.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('downloads') WHERE name='file_identity')",
             [],
             |r| r.get(0),
         )?;
         if !has_identity {
-            c.execute_batch(include_str!(
-                "../../migrations/0022_download_file_identity.sql"
-            ))?;
+            c.execute_batch("ALTER TABLE downloads ADD COLUMN file_identity TEXT;")?;
         }
+        c.execute_batch(include_str!(
+            "../../migrations/0022_download_file_identity.sql"
+        ))?;
         c.execute_batch(
             "INSERT OR IGNORE INTO schema_migrations(version) VALUES(22); PRAGMA user_version=22;",
         )?;
-    } else if version < 22 {
-        c.execute_batch("PRAGMA user_version=22;")?;
     }
     tx.commit()
 }
@@ -227,6 +226,35 @@ pub fn migrate(c: &Connection) -> rusqlite::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v21_upgrade_never_adopts_existing_files_and_can_reopen() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        c.execute_batch("DROP TABLE download_removals;
+            ALTER TABLE downloads DROP COLUMN file_identity;
+            DELETE FROM schema_migrations WHERE version=22;
+            PRAGMA user_version=21;
+            INSERT INTO source_items(id,provider,bvid,cid) VALUES ('source','bilibili','BVTEST00001',1);
+            INSERT INTO tracks(id,source_item_id,title) VALUES ('track','source','歌曲');
+            INSERT INTO downloads(id,track_id,target_path,status) VALUES('old','track','demo.m4a','completed');").unwrap();
+        migrate(&c).unwrap();
+        migrate(&c).unwrap();
+        assert!(
+            c.query_row(
+                "SELECT file_identity IS NULL FROM downloads WHERE id='old'",
+                [],
+                |row| row.get::<_, bool>(0)
+            )
+            .unwrap()
+        );
+        assert_eq!(
+            c.query_row("SELECT COUNT(*) FROM download_removals", [], |row| row
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
 
     #[test]
     fn v20_upgrade_keeps_saved_chapters_and_reopens_song_bindings() {
