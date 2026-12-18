@@ -616,6 +616,8 @@ test('revocation returns unresolved rows to pending, keeps manual playback, and 
 
   // Revoke the whole source while the selected row is resolving.
   const initialSource = harness.registry.forPlugin(harness.extension.manifest.id)
+  assert.deepEqual(initialSource.binding, {plugin: 'acme.music', digest: 'a'.repeat(64)})
+  assert.equal(Object.isFrozen(initialSource.binding), true)
   harness.registry.reconcile([])
   assert.equal(initialSource.signal.aborted, true)
   assert.throws(() => harness.registry.forPlugin(harness.extension.manifest.id), {code: 'permission_denied'})
@@ -647,6 +649,7 @@ test('revocation returns unresolved rows to pending, keeps manual playback, and 
   assert.equal(harness.session.signal.aborted, true)
   harness.registry.reconcile([harness.extension])
   const restoredSource = harness.registry.forPlugin(harness.extension.manifest.id)
+  assert.deepEqual(restoredSource.binding, initialSource.binding)
   assert.equal(restoredSource.signal.aborted, false)
   assert.equal(restoredSource.directories.size, 0)
   const restoredRow = harness.engine.queue.entries.find(row => row.sourceEntryId === rows[3].sourceEntryId)
@@ -712,6 +715,8 @@ test('account switch never reattaches an Account A queue to an Account B source'
   harness.registry.reconcile([harness.extension])
   const accountB = harness.registry.forPlugin(harness.extension.manifest.id)
   assert.equal(accountB.accountSession, '1')
+  assert.deepEqual(accountB.binding, {plugin: 'acme.music', digest: 'a'.repeat(64)})
+  assert.equal(Object.isFrozen(accountB.binding), true)
   assert.equal(accountB.directories.size, 0)
   resolveGate.resolve()
   await tick()
@@ -1076,10 +1081,10 @@ test('admitEntryQueue bumps selectionRevision so older async applyListPlayback a
     const newTrack = storeTrack('new-b', 2)
     const pending = kind === 'applyListPlayback' ? store.getState().applyListPlayback({entries: [{sourceEntryId: oldTrack.id, track: oldTrack}], source: {kind: 'playlist', title: 'Old'}}) : store.getState().playFromList([oldTrack], oldTrack.id, {kind: 'playlist', title: 'Old'})
     await tick()
-    const origin = {plugin: 'test.music', digest: 'a'.repeat(64), query: {directory: 'songs'}, listRevision: '1', orderDigest: 'b'.repeat(64)}
+    const origin = {kind: 'plugin', query: {directory: 'songs'}, listRevision: '1', orderDigest: 'b'.repeat(64)}
     const controller = new AbortController()
     const queue = module.newQueue([module.trackOccurrence(newTrack, 'entry-b')], 'entry-b', {source: origin})
-    const adapter = {signal: controller.signal, origin, resolutionOwner: 'plugin', details: async () => [], resolve: async () => undefined}
+    const adapter = {signal: controller.signal, origin, binding: {plugin: 'test.music', digest: 'a'.repeat(64)}, details: async () => [], resolve: async () => undefined}
     assert.equal(store.getState().admitEntryQueue({queue, title: 'New', sourceId: 'source', adapter, selectNow: false}), true)
     module.useContentVisibility.setState({session: 'test-session', rules: []})
     gate.resolve()
@@ -1477,7 +1482,8 @@ function journalTransport(state) {
     }
     if (command === 'playback_queue_resolve') {
       const row = state.doc.entries.find(item => item.queueEntryId === args.target.entryId)
-      const revision = state.doc.sources[row.sourceId].listRevision
+      const source = state.doc.sources[row.sourceId]
+      const revision = source.origin?.listRevision ?? source.listRevision
       state.resolutions.push({revision, hasContent: Boolean(row.content), count: state.doc.entries.length})
       if (!row.content && revision !== 'r1') throw Object.assign(new Error('listRevision mismatch'), {code: 'stale_context'})
       return {track: manualTrack}
@@ -1532,7 +1538,14 @@ function assertJournalRecovery(run) {
   assert.equal(run.state.resolutions[0].count, 6)
   const hydrated = run.state.docs.find(doc => doc?.entries?.length === 6)
   assert.ok(hydrated)
-  assert.equal(hydrated.sources[hydrated.entries[0].sourceId].listRevision, 'r1')
+  const persisted = hydrated.sources[hydrated.entries[0].sourceId]
+  assert.equal(persisted.version, 1)
+  assert.equal(persisted.origin.kind, 'plugin')
+  assert.equal(persisted.origin.listRevision, 'r1')
+  assert.equal('plugin' in persisted.origin, false)
+  assert.equal('digest' in persisted.origin, false)
+  assert.equal(persisted.binding.plugin, 'acme.music')
+  assert.equal(persisted.binding.digest, 'a'.repeat(64))
   assert.equal(run.harness.store.getState().current?.id, manualTrack.id)
   assert.equal(run.harness.store.getState().status, 'playing')
   assertClean(run.harness)

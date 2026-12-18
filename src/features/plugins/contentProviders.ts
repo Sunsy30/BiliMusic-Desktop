@@ -5,6 +5,7 @@ import {createCallContext, linkAbortSignals, type PluginCallContext} from './cal
 import {InflightQueryPool} from './inflightQueries'
 import {ContentBindings, ContentDirectory, type DirectoryQuery, type DirectorySource} from './content'
 import type {Grant} from './context'
+import type {PluginSourceBinding} from '../../domain/playbackQueue'
 
 const browse = 'bilimusic.content.browse'
 const resolve = 'bilimusic.content.resolve'
@@ -29,7 +30,19 @@ function declaration(extension: InstalledExtension, contract: string) {
 function denied(): never {
   throw new PluginError('permission_denied', '此来源未授权')
 }
-export type ContentSource = {key: string; plugin: string; digest: string; readonly accountSession: string; readonly grants: Grant[]; signal: AbortSignal; directories: Map<string, ContentDirectory>; bindings: ContentBindings; open: (query: DirectoryQuery) => ContentDirectory; close: () => void}
+export type ContentSource = {
+  key: string
+  plugin: string
+  digest: string
+  readonly binding: PluginSourceBinding
+  readonly accountSession: string
+  readonly grants: Grant[]
+  signal: AbortSignal
+  directories: Map<string, ContentDirectory>
+  bindings: ContentBindings
+  open: (query: DirectoryQuery) => ContentDirectory
+  close: () => void
+}
 function makeSource(extension: InstalledExtension, provider: ProviderDeclaration, key: string, send: Dispatch, valid: () => boolean, account: number, digest: string): ContentSource {
   const controller = new AbortController()
   const {signal} = controller
@@ -41,6 +54,7 @@ function makeSource(extension: InstalledExtension, provider: ProviderDeclaration
   // per-consumer cancellation and snapshot isolation using the shared pool.
   const pool = new InflightQueryPool()
   const accountSession = String(account)
+  const binding: PluginSourceBinding = Object.freeze({plugin, digest})
   function check() {
     if (signal.aborted || !valid()) stale()
   }
@@ -96,7 +110,7 @@ function makeSource(extension: InstalledExtension, provider: ProviderDeclaration
     directories.clear()
     bindings.clear()
   }
-  return {key, plugin, digest, accountSession, grants: extension.grants, signal, directories, bindings, open, close}
+  return {key, plugin, digest, binding, accountSession, grants: extension.grants, signal, directories, bindings, open, close}
 }
 
 export function createContentRegistry(send: Dispatch, epoch: () => number) {
