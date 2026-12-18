@@ -90,6 +90,9 @@ pub struct PluginCall {
     pub args: Vec<Value>,
     /// Set from the host's invocation, independently of any worker-sent fields.
     pub invocation: String,
+    /// Host invocation key used only to link native timeline events. It is
+    /// never serialized to the worker or exposed to plugin code.
+    pub operation: String,
     pub context: Value,
     pub programmatic: bool,
     pub cancelled: watch::Receiver<bool>,
@@ -872,6 +875,7 @@ impl Connection {
                             method,
                             args,
                             invocation: invocation.to_owned(),
+                            operation: operation.clone(),
                             context: trusted_context,
                             programmatic,
                             cancelled: cancelled.clone(),

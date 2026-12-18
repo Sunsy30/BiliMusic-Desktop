@@ -1,14 +1,17 @@
 use super::plugin_platform::{
-    PluginHost, main_window, record_timeline, timeline_code, timeline_enabled, timeline_outcome,
+    Owner, PluginHost, current_account, main_window, normal_logical_context, record_timeline,
+    timeline_code, timeline_enabled, timeline_outcome,
 };
 use crate::{
     infrastructure::{
         operation_timeline::TimelineRecord,
         plugins::{
+            Grant, PluginRegistry,
             blob::{
-                BlobDiagnostics, BlobError, BlobIdentity, BlobLocation, BlobMigrationReport,
-                BlobMigrationTarget, BlobSettingsOverview, BlobStorage, BlobUploadRequest,
-                BlobUsage, BlobWrite, TARGET_TOKEN_TTL_MS, now_ms, sweep_interval,
+                BlobAbort, BlobDiagnostics, BlobError, BlobIdentity, BlobLocation,
+                BlobMigrationReport, BlobMigrationTarget, BlobSettingsOverview, BlobStorage,
+                BlobUploadRequest, BlobUsage, BlobWrite, TARGET_TOKEN_TTL_MS, now_ms,
+                sweep_interval,
             },
             valid_plugin_id,
         },
@@ -18,9 +21,16 @@ use crate::{
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::sync::Mutex;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+
+mod direct;
+#[cfg(test)]
+mod tests;
 
 /// Largest payload accepted by `put`. Mirrors `params::MAX_WRITE_BYTES`; the
 /// base64 text is that size plus its expansion and the JSON envelope.
@@ -220,6 +230,50 @@ impl Blobs {
     }
 }
 
+pub(super) fn direct_adapter() -> super::plugin_platform::DirectAdapter {
+    direct::adapter()
+}
+
+/// Signals a blocking Blob task that its waiting caller was dropped. Storage
+/// guards observe this flag and abort before commit.
+pub(super) struct DropAbort(Arc<AtomicBool>);
+
+impl Drop for DropAbort {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+async fn verify_owner_live(app: &AppHandle, owner: &Owner) -> Result<(), PluginFailure> {
+    if !owner.is_active() {
+        return Err(PluginFailure::new("cancelled", "插件操作已取消"));
+    }
+    let (_, grants) = owner.storage_identity();
+    if !grants.iter().any(|grant| grant.name == "storage.blob") {
+        return Err(permission_denied());
+    }
+    if !owner.is_current(app).await? {
+        return Err(PluginFailure::new(
+            "stale_context",
+            "插件、权限或实例已切换",
+        ));
+    }
+    Ok(())
+}
+
+pub(super) fn sync_owner_authority(
+    app: &AppHandle,
+    owner: &Owner,
+) -> Result<(bool, bool), PluginFailure> {
+    let (digest, _) = owner.storage_identity();
+    let registry = app.state::<PluginRegistry>();
+    let authorized = owner.authority_active(app)
+        && registry.executable_release_authorized(&owner.id, &owner.version, digest)
+        && !registry.executable_revoked(&owner.id, &owner.version);
+    let account_matches = current_account(app)? == owner.account();
+    Ok((authorized, account_matches))
+}
+
 // Serde normally collapses an omitted field and an explicit JSON null.
 // The latter is the create-only precondition, even for an empty object.
 fn expected_revision<'de, D: serde::Deserializer<'de>>(
@@ -372,6 +426,14 @@ fn failure(error: BlobError) -> PluginFailure {
             "permission_denied",
             "此插件 ID 的 Blob 数据属于其他发布者，请在设置中清理后再使用",
         ),
+        BlobError::Aborted(BlobAbort::Cancelled) => {
+            PluginFailure::new("cancelled", "插件操作已取消")
+        }
+        BlobError::Aborted(BlobAbort::Timeout) => PluginFailure::new("timeout", "插件请求超时"),
+        BlobError::Aborted(BlobAbort::StaleContext) => {
+            PluginFailure::new("stale_context", "插件、权限或实例已切换")
+        }
+        BlobError::Aborted(BlobAbort::PermissionDenied) => permission_denied(),
         BlobError::Io(ref error) => {
             match crate::infrastructure::storage_governance::classify_io_error(error) {
                 crate::infrastructure::storage_governance::StorageErrorKind::DiskFull => {
@@ -567,23 +629,199 @@ fn permission_denied() -> PluginFailure {
     PluginFailure::new("permission_denied", "插件未获授 Blob 存储权限")
 }
 
-fn run(
+fn abort_of(failure: &PluginFailure) -> BlobAbort {
+    match failure.code.as_str() {
+        "cancelled" | "user_cancelled" => BlobAbort::Cancelled,
+        "timeout" => BlobAbort::Timeout,
+        "permission_denied" => BlobAbort::PermissionDenied,
+        _ => BlobAbort::StaleContext,
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct BlobPrincipal<'a> {
+    pub(super) plugin_id: &'a str,
+    pub(super) grants: &'a [Grant],
+    pub(super) blob_identity: Option<&'a BlobIdentity>,
+}
+
+impl<'a> BlobPrincipal<'a> {
+    pub(super) fn from_owner(owner: &'a Owner) -> Self {
+        let (_, grants) = owner.storage_identity();
+        Self {
+            plugin_id: &owner.id,
+            grants,
+            blob_identity: owner.blob_identity(),
+        }
+    }
+}
+
+/// Shared authorization decision used before and during a Blob operation.
+#[derive(Clone, Copy)]
+pub(super) struct BlobAuthCheck {
+    pub(super) active: bool,
+    pub(super) granted: bool,
+    pub(super) authorized: bool,
+    pub(super) account_matches: bool,
+    pub(super) call_current: bool,
+    pub(super) cancelled: bool,
+    pub(super) expired: bool,
+}
+
+impl BlobAuthCheck {
+    pub(super) fn verify(self) -> Result<(), PluginFailure> {
+        if !self.active || !self.call_current || self.cancelled {
+            return Err(PluginFailure::new("cancelled", "插件操作已取消"));
+        }
+        if self.expired {
+            return Err(PluginFailure::new("timeout", "插件请求超时"));
+        }
+        if !self.granted {
+            return Err(permission_denied());
+        }
+        if !self.authorized || !self.account_matches {
+            return Err(PluginFailure::new(
+                "stale_context",
+                "插件、权限或实例已切换",
+            ));
+        }
+        Ok(())
+    }
+}
+
+pub(super) enum BlobCall {
+    Read {
+        read_id: String,
+        offset: u64,
+        length: Option<u64>,
+    },
+    WriteUpload {
+        upload_id: String,
+        offset: u64,
+        bytes: Vec<u8>,
+    },
+    Wire(BlobOperation),
+}
+
+impl BlobCall {
+    fn from_operation(operation: BlobOperation) -> Result<Self, PluginFailure> {
+        match operation {
+            BlobOperation::Read {
+                read_id,
+                offset,
+                length,
+            } => Ok(Self::Read {
+                read_id,
+                offset,
+                length,
+            }),
+            BlobOperation::WriteUpload {
+                upload_id,
+                offset,
+                bytes,
+            } => {
+                let bytes = STANDARD
+                    .decode(bytes.as_bytes())
+                    .map_err(|_| failure(BlobError::Invalid))?;
+                if bytes.len() > MAX_PUT_BYTES {
+                    return Err(failure(BlobError::TooLarge));
+                }
+                Ok(Self::WriteUpload {
+                    upload_id,
+                    offset,
+                    bytes,
+                })
+            }
+            other => Ok(Self::Wire(other)),
+        }
+    }
+
+    fn input_bytes(&self) -> Option<u64> {
+        match self {
+            Self::Read { .. } => None,
+            Self::WriteUpload { bytes, .. } => Some(bytes.len() as u64),
+            Self::Wire(operation) => input_bytes(operation),
+        }
+    }
+}
+
+/// Runs one validated Blob request through the shared authorization case.
+///
+/// `verify` is evaluated before the operation, after the storage lock is
+/// acquired and before a chunk read/write commits, and once more before the
+/// result is delivered. The same function serves the legacy IPC entry and the
+/// runtime direct path.
+pub(super) fn execute_authorized(
+    storage: &BlobStorage,
+    principal: BlobPrincipal<'_>,
+    call: BlobCall,
+    verify: impl Fn() -> Result<(), PluginFailure>,
+    timeline: Option<(&AppHandle, &str)>,
+) -> Result<Value, PluginFailure> {
+    let started = timeline.and_then(|(app, _)| timeline_enabled(app).then(Instant::now));
+    let request_bytes = started.and_then(|_| call.input_bytes());
+    let result = (|| {
+        verify()?;
+        if !principal
+            .grants
+            .iter()
+            .any(|grant| grant.name == "storage.blob")
+        {
+            return Err(permission_denied());
+        }
+        let guard = || verify().map_err(|error| abort_of(&error));
+        let result = run_call(
+            storage,
+            principal.plugin_id,
+            principal.blob_identity,
+            call,
+            &guard,
+        )?;
+        verify()?;
+        Ok(result)
+    })();
+    if let (Some(started), Some((app, key))) = (started, timeline) {
+        record_timeline(
+            app,
+            TimelineRecord {
+                key,
+                event: "storage",
+                subject: "storage",
+                outcome: timeline_outcome(result.as_ref().err()),
+                code: result.as_ref().err().map(timeline_code),
+                duration: Some(started.elapsed()),
+                bytes: output_bytes(&result).or(request_bytes),
+                hit: Some("local"),
+                plugin_id: Some(principal.plugin_id),
+                ..Default::default()
+            },
+        );
+    }
+    result
+}
+
+fn run_call(
     storage: &BlobStorage,
     plugin: &str,
     identity: Option<&BlobIdentity>,
-    operation: BlobOperation,
+    call: BlobCall,
+    guard: &dyn Fn() -> Result<(), BlobAbort>,
 ) -> Result<Value, PluginFailure> {
     // Retained data recorded under another publisher stays on disk for the
     // settings page, but this instance may not read or overwrite it. A
     // mutation also claims legacy rows that predate publisher isolation.
-    let mutating = matches!(
-        &operation,
-        BlobOperation::Put { .. }
-            | BlobOperation::Delete { .. }
-            | BlobOperation::CreateUpload { .. }
-            | BlobOperation::WriteUpload { .. }
-            | BlobOperation::FinishUpload { .. }
-    );
+    let mutating = match &call {
+        BlobCall::Read { .. } => false,
+        BlobCall::WriteUpload { .. } => true,
+        BlobCall::Wire(operation) => matches!(
+            operation,
+            BlobOperation::Put { .. }
+                | BlobOperation::Delete { .. }
+                | BlobOperation::CreateUpload { .. }
+                | BlobOperation::WriteUpload { .. }
+                | BlobOperation::FinishUpload { .. }
+        ),
+    };
     if mutating {
         storage.mount_for_write(plugin, identity).map_err(failure)?;
     } else {
@@ -591,6 +829,50 @@ fn run(
     }
     let publisher = identity.map(|identity| identity.publisher.as_str());
     let key_id = identity.and_then(|identity| identity.key_id.as_deref());
+    match call {
+        BlobCall::Read {
+            read_id,
+            offset,
+            length,
+        } => {
+            let bytes = storage
+                .read_lease_guarded(plugin, &read_id, offset, length, guard)
+                .map_err(failure)?;
+            Ok(json!({"$bytes": STANDARD.encode(bytes)}))
+        }
+        BlobCall::WriteUpload {
+            upload_id,
+            offset,
+            bytes,
+        } => {
+            let offset = storage
+                .write_upload_guarded(plugin, &upload_id, offset, &bytes, guard)
+                .map_err(failure)?;
+            Ok(json!({"offset": offset}))
+        }
+        BlobCall::Wire(operation) => run_wire(storage, plugin, publisher, key_id, operation, guard),
+    }
+}
+
+#[cfg(test)]
+fn run(
+    storage: &BlobStorage,
+    plugin: &str,
+    identity: Option<&BlobIdentity>,
+    operation: BlobOperation,
+) -> Result<Value, PluginFailure> {
+    let call = BlobCall::from_operation(operation)?;
+    run_call(storage, plugin, identity, call, &|| Ok(()))
+}
+
+fn run_wire(
+    storage: &BlobStorage,
+    plugin: &str,
+    publisher: Option<&str>,
+    key_id: Option<&str>,
+    operation: BlobOperation,
+    guard: &dyn Fn() -> Result<(), BlobAbort>,
+) -> Result<Value, PluginFailure> {
     match operation {
         BlobOperation::Put {
             key,
@@ -700,7 +982,7 @@ fn run(
                 return Err(failure(BlobError::TooLarge));
             }
             let offset = storage
-                .write_upload(plugin, &upload_id, offset, &bytes)
+                .write_upload_guarded(plugin, &upload_id, offset, &bytes, guard)
                 .map_err(failure)?;
             Ok(json!({"offset": offset}))
         }
@@ -720,7 +1002,7 @@ fn run(
             length,
         } => {
             let bytes = storage
-                .read_lease(plugin, &read_id, offset, length)
+                .read_lease_guarded(plugin, &read_id, offset, length, guard)
                 .map_err(failure)?;
             Ok(json!({"$bytes": STANDARD.encode(bytes)}))
         }
@@ -822,37 +1104,47 @@ pub async fn plugin_blob(
 ) -> Result<Value, PluginFailure> {
     main_window(&window)?;
     let host = window.state::<PluginHost>();
-    let blobs = window.state::<Blobs>();
     let method = operation.method();
-    let owner = host.pending_owner(&request, method)?;
-    let (_, grants) = owner.storage_identity();
-    if !grants.iter().any(|grant| grant.name == "storage.blob") {
-        return Err(permission_denied());
-    }
-    let plugin = owner.id.clone();
-    let started = timeline_enabled(window.app_handle()).then(Instant::now);
-    let request_bytes = started.and_then(|_| input_bytes(&operation));
-    let result = blobs
-        .storage()
-        .and_then(|storage| run(&storage, &plugin, owner.blob_identity(), operation));
-    if let Some(started) = started {
-        let elapsed = started.elapsed();
-        record_timeline(
-            window.app_handle(),
-            TimelineRecord {
-                key: &request,
-                event: "storage",
-                subject: "storage",
-                outcome: timeline_outcome(result.as_ref().err()),
-                code: result.as_ref().err().map(timeline_code),
-                duration: Some(elapsed),
-                bytes: output_bytes(&result).or(request_bytes),
-                hit: Some("local"),
-                plugin_id: Some(&plugin),
-                ..Default::default()
-            },
-        );
-    }
+    let owner = host.claim_pending_owner(&request, method)?;
+    let app = window.app_handle();
+    verify_owner_live(app, &owner).await?;
+    let abort = Arc::new(AtomicBool::new(false));
+    let abort_on_drop = DropAbort(abort.clone());
+    let task_app = app.clone();
+    let task_owner = owner.clone();
+    let task_request = request.clone();
+    let task = tauri::async_runtime::spawn_blocking(move || {
+        let host = task_app.state::<PluginHost>();
+        let verify = || {
+            let (authorized, account_matches) = sync_owner_authority(&task_app, &task_owner)?;
+            let status = host.pending_owner_state(&task_request, method, &task_owner);
+            let (_, grants) = task_owner.storage_identity();
+            BlobAuthCheck {
+                active: task_owner.is_active(),
+                granted: grants.iter().any(|grant| grant.name == "storage.blob"),
+                authorized,
+                account_matches,
+                call_current: status.claimed_current,
+                cancelled: status.cancelled || abort.load(Ordering::Acquire),
+                expired: status.budget_expired,
+            }
+            .verify()
+        };
+        verify()?;
+        let call = BlobCall::from_operation(operation)?;
+        let storage = task_app.state::<Blobs>().storage()?;
+        execute_authorized(
+            &storage,
+            BlobPrincipal::from_owner(&task_owner),
+            call,
+            verify,
+            Some((&task_app, &task_request)),
+        )
+    });
+    let result = task
+        .await
+        .map_err(|_| PluginFailure::new("internal", "插件宿主暂时不可用"))?;
+    drop(abort_on_drop);
     result
 }
 
