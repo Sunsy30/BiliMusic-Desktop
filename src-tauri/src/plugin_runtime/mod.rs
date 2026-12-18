@@ -627,6 +627,16 @@ impl PluginRuntime {
         !*self.stop.borrow() && self.shutdown.borrow().is_none() && !self.queue.is_closed()
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_fixture_running() -> Self {
+        Self {
+            queue: Arc::new(ExecutionQueue::new(1)),
+            stop: watch::channel(false).0,
+            shutdown: watch::channel::<Option<Deactivation>>(None).0,
+            observer: None,
+        }
+    }
+
     pub async fn closed(&self) {
         self.queue.closed().await;
     }
