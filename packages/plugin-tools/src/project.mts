@@ -3,16 +3,19 @@ import {createHash} from 'node:crypto'
 import {constants} from 'node:fs'
 import {lstat, mkdir, open, readFile, readdir, writeFile} from 'node:fs/promises'
 import {dirname, join, resolve} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import type {PluginManifest} from '@bilimusic/plugin-sdk'
-import {build, type Plugin} from 'esbuild'
+import {build, type BuildOptions as EsbuildOptions, type Metafile, type Plugin} from 'esbuild'
 import {buildPluginArchive, LIMITS, readPluginArchive} from '../dist/archive.js'
 import {contract, sdkRoot} from '../dist/sdk-source.js'
+import {classifyStandardPreactSpecifier, resolveStandardPreactRuntime, standardPreactSubpathMessage, STANDARD_PREACT_ERRORS, StandardPreactError, validateAuthorPreactProject, type StandardPreactRuntime, type StandardPreactRuntimeSubpath} from '../dist/standard-preact.js'
 
 export {sdkRoot}
 const {PLUGIN_VIEW_TARGETS, isPackagePath, validateManifest} = contract
 const entryExtensions = ['.ts', '.tsx', '.jsx', '.js', '.mjs']
 const packageDirectories = ['code', 'views', 'assets', 'themes', 'icons', 'layouts', 'widgets', 'effects', 'presets']
 const outputName = (name: string): string => name.replace(/\.(?:ts|tsx|jsx|mjs)$/, '.js')
+const toolchainAnchor = fileURLToPath(new URL('../package.json', import.meta.url))
 const json = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`
 
 async function fileMetadata(path: string) {
@@ -44,20 +47,60 @@ async function projectFiles(directory: string): Promise<string[]> {
   return files
 }
 
-const isolateView: Plugin = {
-  name: 'bilimusic-standard-boundary',
-  setup(api) {
-    // Only the exact core module is supplied by the standard UI runtime.
-    api.onResolve({filter: /^preact$/}, ({path}) => ({path, external: true}))
-    api.onResolve({filter: /^(?:node:|@bilimusic\/plugin-sdk(?:\/|$))/}, ({path}) => ({errors: [{text: 'Standard UI cannot import ' + path + '; send an action to the logic entry'}]}))
+function isolateStandardView(runtime: StandardPreactRuntime): Plugin {
+  const runtimeEntries: Record<StandardPreactRuntimeSubpath, string> = {
+    'preact/hooks': runtime.hooks,
+    'preact/jsx-runtime': runtime.jsxRuntime,
+    'preact/jsx-dev-runtime': runtime.jsxDevRuntime
+  }
+  return {
+    name: 'bilimusic-standard-boundary',
+    setup(api) {
+      // Only the exact core module is supplied by the host; hooks and JSX
+      // runtimes come from the toolchain's pinned Preact, never the author's.
+      api.onResolve({filter: /^preact(?:\/|$)/}, ({path}) => {
+        const specifier = classifyStandardPreactSpecifier(path)
+        if (specifier.kind === 'external') return {path: specifier.specifier, external: true}
+        if (specifier.kind === 'runtime') return {path: runtimeEntries[specifier.specifier]}
+        return {errors: [{text: standardPreactSubpathMessage(path)}]}
+      })
+      api.onResolve({filter: /^(?:node:|@bilimusic\/plugin-sdk(?:\/|$))/}, ({path}) => ({errors: [{text: 'Standard UI cannot import ' + path + '; send an action to the logic entry'}]}))
+    }
   }
 }
 
-async function bundle(directory: string, relative: string, kind: 'logic' | 'standard' | 'webview', viewTargets: readonly string[]): Promise<Buffer> {
+interface BundleInput {
+  directory: string
+  relative: string
+  kind: 'logic' | 'standard' | 'webview'
+  viewTargets: readonly string[]
+  runtime?: StandardPreactRuntime
+}
+
+function standardBuildError(error: unknown): StandardPreactError | undefined {
+  const failure = error as {errors?: {text?: unknown}[]}
+  if (!Array.isArray(failure?.errors)) return undefined
+  const message = failure.errors.map(item => (typeof item?.text === 'string' ? item.text : '')).find(text => text.startsWith('Standard UI cannot import "') && text.endsWith('(bundled by the toolchain)'))
+  return message ? new StandardPreactError(STANDARD_PREACT_ERRORS.subpath, message) : undefined
+}
+
+function buildPlugins(kind: BundleInput['kind'], runtime?: StandardPreactRuntime): Plugin[] {
+  if (runtime) return [isolateStandardView(runtime)]
+  if (kind !== 'webview') return []
+  return [
+    {
+      name: 'bilimusic-public-sdk',
+      setup(api) {
+        api.onResolve({filter: /^@bilimusic\/plugin-sdk(?:\/view)?$/}, ({path}) => ({path: join(sdkRoot, path.endsWith('/view') ? 'view.mjs' : 'sdk.mjs')}))
+      }
+    }
+  ]
+}
+
+function buildOptions({directory, relative, kind, viewTargets, runtime}: BundleInput): EsbuildOptions {
   const logic = kind === 'logic'
   const standard = kind === 'standard'
-  const isolated = standard ? [isolateView] : []
-  const {outputFiles = [], metafile} = await build({
+  return {
     metafile: standard,
     ...(standard ? {jsx: 'automatic', jsxImportSource: 'preact', conditions: ['browser', 'import'], define: {'process.env.NODE_ENV': '"production"'}} : {}),
     absWorkingDir: directory,
@@ -73,24 +116,73 @@ async function bundle(directory: string, relative: string, kind: 'logic' | 'stan
     write: false,
     logLevel: 'silent',
     external: logic ? ['@bilimusic/plugin-sdk'] : [],
-    plugins:
-      kind !== 'webview'
-        ? isolated
-        : [
-            {
-              name: 'bilimusic-public-sdk',
-              setup(api) {
-                api.onResolve({filter: /^@bilimusic\/plugin-sdk(?:\/view)?$/}, ({path}) => ({path: join(sdkRoot, path.endsWith('/view') ? 'view.mjs' : 'sdk.mjs')}))
-              }
-            }
-          ]
-  })
+    plugins: buildPlugins(kind, runtime)
+  }
+}
+
+async function runBundle(input: BundleInput) {
+  try {
+    return await build(buildOptions(input))
+  } catch (error) {
+    const subpath = input.kind === 'standard' ? standardBuildError(error) : undefined
+    if (subpath) throw subpath
+    throw error
+  }
+}
+
+function assertStandardImports(outputs: Metafile['outputs'][string][]): void {
+  for (const output of outputs) {
+    for (const imported of output.imports ?? []) {
+      if (imported.path === 'preact') {
+        if (!imported.external) throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: preact core is not a host import')
+        continue
+      }
+      if (imported.external || imported.path.startsWith('preact/')) {
+        throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: unsupported runtime import layout')
+      }
+    }
+  }
+}
+
+function assertNoToolchainPath(source: string, runtime: StandardPreactRuntime): void {
+  // The pinned runtime is bundled into the view. A path from the build
+  // machine would make the signed bytes depend on the toolchain location.
+  for (const file of [runtime.packageRoot, runtime.core, runtime.hooks, runtime.jsxRuntime, runtime.jsxDevRuntime]) {
+    if (source.includes(file)) throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: toolchain path leaked into output')
+  }
+}
+
+async function bundle(input: BundleInput): Promise<Buffer> {
+  const {relative, kind, runtime} = input
+  if (kind === 'standard' && !runtime) throw new Error('Standard UI runtime is required')
+  const {outputFiles = [], metafile} = await runBundle(input)
   const code = outputFiles.filter(file => file.path.endsWith('.js'))
   if (code.length !== 1 || outputFiles.length !== 1) {
     throw new Error(`Build ${relative} as one JS module; use dedicated package resources for styles and images`)
   }
-  if (standard && !Object.values(metafile?.outputs ?? {}).some(o => o.exports.includes('default'))) throw new Error('Standard UI must export a default view: ' + relative)
+  const outputs = Object.values(metafile?.outputs ?? {})
+  if (kind === 'standard' && !outputs.some(o => o.exports.includes('default'))) throw new Error('Standard UI must export a default view: ' + relative)
+  if (runtime) {
+    assertStandardImports(outputs)
+    assertNoToolchainPath(Buffer.from(code[0].contents).toString('utf8'), runtime)
+  }
   return Buffer.from(code[0].contents)
+}
+
+async function readAuthorPackageJson(directory: string): Promise<unknown> {
+  try {
+    return JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    return undefined
+  }
+}
+
+async function prepareStandardRuntime(directory: string, manifest: PluginManifest, entries: Map<string, Uint8Array>): Promise<StandardPreactRuntime | undefined> {
+  if (!(manifest.contributes?.views ?? []).some(view => 'uiEntry' in view && !entries.has(view.uiEntry))) return undefined
+  const validation = await validateAuthorPreactProject(directory, await readAuthorPackageJson(directory))
+  if (!validation.ok) throw new StandardPreactError(validation.issue.code, validation.issue.message)
+  return resolveStandardPreactRuntime(toolchainAnchor)
 }
 
 async function readManifestFile(path: string): Promise<string> {
@@ -154,11 +246,13 @@ export async function buildProject(root: string, {version, write = true, output}
     entries.set(name, content)
   }
 
+  const standardRuntime = await prepareStandardRuntime(directory, manifest, entries)
+
   const jsFile = (name: string): boolean => entryExtensions.some(ext => name.endsWith(ext))
   async function compile(entry: string, kind: 'logic' | 'standard') {
     const candidates = sourceFiles.filter(name => jsFile(name) && outputName(name) === entry)
     if (candidates.length !== 1) throw new Error('Provide exactly one source file for ' + entry)
-    add(entry, await bundle(directory, candidates[0], kind, viewTargets))
+    add(entry, await bundle({directory, relative: candidates[0], kind, viewTargets, runtime: kind === 'standard' ? standardRuntime : undefined}))
   }
   if (manifest.entry) await compile(manifest.entry, 'logic')
   for (const view of manifest.contributes?.views ?? []) {
@@ -166,7 +260,7 @@ export async function buildProject(root: string, {version, write = true, output}
   }
   for (const name of sourceFiles) {
     if (name.startsWith('code/')) continue
-    if (name.startsWith('views/') && jsFile(name)) add(outputName(name), await bundle(directory, name, 'webview', viewTargets))
+    if (name.startsWith('views/') && jsFile(name)) add(outputName(name), await bundle({directory, relative: name, kind: 'webview', viewTargets}))
     else add(name, await readFile(join(directory, name)))
   }
 

@@ -11,6 +11,14 @@ export default preactView(({state}) => h(Stack, {gap: 'small'}, h(Text, {value: 
 
 组件也可从 `components` 聚合读取。命名导出带有规范名 `displayName` 和 `Symbol.for('bilimusic.host-component')` 标记，构建期收集清单时不要依赖 `Function.name`。导入模块本身不创建 DOM，首次 `element()`/`defineView()` 时才注册 Remote DOM 自定义元素。
 
+## 标准页运行时版本与导入限制
+
+- 宿主只提供裸 `preact` 核心（11.3.0）。工具链 `@bilimusic/plugin-tools` 从自身依赖锚点解析固定 11.3.0，并把 `preact/hooks`、`preact/jsx-runtime`、`preact/jsx-dev-runtime` 的运行时代码打入 UI 入口；这两个 JSX 子路径在 11.3.0 指向同一个实现文件。它们不会从作者项目安装的 Preact 读取。标准页产物只保留对裸 `preact` 的宿主外置导入，其他依赖继续随视图打包。
+- 构建含标准 `uiEntry` 的页面时，可以不声明 Preact。若 `package.json` 的 `dependencies`、`devDependencies`、`peerDependencies` 或 `optionalDependencies` 中声明了 `preact`，每处版本都须精确写成 `"11.3.0"`。`^`、`~`、`*`、`latest`、`workspace:*`、`catalog:`、组合范围和其他版本都会以 `standard_preact_declaration` 在构建期被拒绝；声明了精确版本但未安装允许构建。
+- 若从作者项目根可以解析到已安装的 `preact`，其 `package.json` 版本必须是 `11.3.0`，否则构建以 `standard_preact_installed` 拒绝并提示安装 `preact@11.3.0`。未声明且未安装、未声明但已安装精确 11.3.0 均允许。声明检查先于已安装检查，因此声明错误时优先报告 `standard_preact_declaration`。
+- 标准页只允许从 `preact`（由宿主提供）以及 `preact/hooks`、`preact/jsx-runtime`、`preact/jsx-dev-runtime`（由工具链打入）导入。`preact/compat`、`preact/debug`、`preact/devtools`、`preact/test-utils`、`preact/compat/client` 等其他 `preact/*` 子路径一律在构建期以 `standard_preact_subpath` 拒绝，不会被打进产物。工具链自身无法解析固定版本的运行时或文件布局不一致时报告 `standard_preact_runtime`。
+- 这些检查只应用于存在标准 `uiEntry` 的构建；纯逻辑项目、自定义 WebView 页面以及纯声明主题/图标包保持原有依赖规则。已经发布并签名的旧插件包加载行为不变。`@bilimusic/plugin-ui` 的 `peerDependencies.preact` 精确为 `"11.3.0"` 且保持可选（`peerDependenciesMeta.preact.optional: true`），未使用标准页的消费者无需安装。
+
 其他框架通过 `defineView((root, initial) => ({update, close}))` 挂载。`element('Text', {value: '标题'})` 创建节点，更新 `element.model` 修改数据。组合组件在插件侧展开，每次调用结束后只发送最终属性和结构变化。节点与事件定义由 `pnpm run plugins:contracts` 从组件表生成。
 
 视图声明里的 `components` 是组件白名单。省略该字段时，宿主跳过这项检查。使用未声明的组件会导致整次更新被拒绝，页面显示“页面更新失败”。

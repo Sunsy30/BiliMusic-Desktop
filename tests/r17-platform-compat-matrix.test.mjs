@@ -632,7 +632,8 @@ test('frozen compatibility lock detects any contract or version change with exac
   const pluginUiPath = join(directory, 'packages/plugin-ui/package.json')
   const pluginUi = JSON.parse(readFileSync(pluginUiPath, 'utf8'))
   const originalUi = readFileSync(pluginUiPath)
-  pluginUi.version = '1.3.1'
+  const originalVersion = pluginUi.version
+  pluginUi.version = '99.0.0'
   writeFileSync(pluginUiPath, `${JSON.stringify(pluginUi, null, 2)}\n`)
   const versionMatrix = collectCompatMatrix(directory, {baselineSha})
   assert.equal(validateCompatMatrix(versionMatrix).ok, true)
@@ -640,11 +641,11 @@ test('frozen compatibility lock detects any contract or version change with exac
   assert.equal(versionComparison.ok, false)
   const versionDifference = versionComparison.differences.find(difference => difference.field === 'packages["@bilimusic/plugin-ui"].version')
   assert.ok(versionDifference)
-  assert.equal(versionDifference.expected, '1.3.0')
-  assert.equal(versionDifference.actual, '1.3.1')
+  assert.equal(versionDifference.expected, originalVersion)
+  assert.equal(versionDifference.actual, pluginUi.version)
   const versionCli = runCompatCli(['--check', '--root', directory, '--lock', lockPath, '--baseline', baselineSha])
   assert.notEqual(versionCli.status, 0)
-  assert.match(versionCli.stderr, /packages\["@bilimusic\/plugin-ui"\]\.version: expected "1\.3\.0", actual "1\.3\.1"/)
+  assert.ok(versionCli.stderr.includes(`packages["@bilimusic/plugin-ui"].version: expected "${originalVersion}", actual "${pluginUi.version}"`))
   writeFileSync(pluginUiPath, originalUi)
 })
 

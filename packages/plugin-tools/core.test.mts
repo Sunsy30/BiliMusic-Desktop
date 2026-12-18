@@ -28,12 +28,12 @@ test('importing the shared core does not load esbuild', () => {
       if (specifier === 'esbuild') loaded = true
       return next(specifier, context)
     }})
-    await import(${JSON.stringify(entry)})
-    process.stdout.write(String(loaded))
+    const core = await import(${JSON.stringify(entry)})
+    process.stdout.write([loaded, typeof core.resolveStandardPreactRuntime, typeof core.validateAuthorPreactProject, core.STANDARD_PREACT_VERSION].join('|'))
   `
   const result = spawnSync(process.execPath, ['--input-type=module', '-e', script], {encoding: 'utf8'})
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(result.stdout.trim(), 'false')
+  assert.equal(result.stdout.trim(), 'false|function|function|11.3.0')
 })
 
 test('openSubmission sends binary marketplace images unchanged and JSON as pretty text', async () => {
@@ -67,6 +67,9 @@ test('the core subpath exports built JavaScript with declarations', async () => 
   const declaration = await readFile(new URL('dist/index.d.ts', root), 'utf8')
   assert.match(declaration, /buildPluginArchive/)
   assert.match(declaration, /publishArtifact/)
+  assert.match(declaration, /resolveStandardPreactRuntime/)
+  assert.match(declaration, /validateAuthorPreactProject/)
+  assert.match(declaration, /STANDARD_PREACT_VERSION/)
 })
 
 type CliCall = {args: string[]; stdin?: string}

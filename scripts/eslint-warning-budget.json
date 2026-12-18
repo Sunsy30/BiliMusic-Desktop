@@ -1,5 +1,5 @@
 {
-  "@typescript-eslint/max-params": 16,
+  "@typescript-eslint/max-params": 15,
   "max-params": 77,
   "promise/always-return": 83,
   "react-hooks/exhaustive-deps": 44,

@@ -2343,13 +2343,36 @@ fn parse_danmaku(xml: &str) -> Vec<DanmakuItem> {
 }
 
 fn normalize_url(value: &str) -> String {
-    if value.starts_with("//") {
+    let upgraded = if value.starts_with("//") {
         format!("https:{value}")
     } else if let Some(path) = value.strip_prefix("http://") {
         format!("https://{path}")
     } else {
         value.to_owned()
+    };
+    normalize_bilibili_cover(&upgraded).unwrap_or(upgraded)
+}
+
+fn normalize_bilibili_cover(value: &str) -> Option<String> {
+    let rest = value.strip_prefix("https://")?;
+    let (host, path) = rest.split_once('/')?;
+    let host_lower = host.to_ascii_lowercase();
+    let number = host_lower.strip_prefix('i')?.strip_suffix(".hdslb.com")?;
+    if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
     }
+    let path_end = path.find(['?', '#']).unwrap_or(path.len());
+    let path = &path[..path_end];
+    let image = path.split_once('@').map_or(path, |(image, _)| image);
+    let file = image.strip_prefix("bfs/")?;
+    let lower = file.to_ascii_lowercase();
+    let extension = [".jpg", ".jpeg", ".png", ".webp"]
+        .into_iter()
+        .find(|extension| lower.ends_with(*extension))?;
+    if file.len() <= extension.len() {
+        return None;
+    }
+    Some(format!("https://{host}/bfs/{file}"))
 }
 
 fn parse_duration(value: &str) -> u64 {
@@ -2403,6 +2426,76 @@ fn suggestion_words(value: &serde_json::Value) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn normalize_url_strips_bilibili_cover_variants_after_scheme_upgrade() {
+        use super::normalize_url;
+
+        for (input, expected) in [
+            (
+                "//i0.hdslb.com/bfs/archive/cover.jpg",
+                "https://i0.hdslb.com/bfs/archive/cover.jpg",
+            ),
+            (
+                "http://i1.hdslb.com/bfs/archive/cover.PNG",
+                "https://i1.hdslb.com/bfs/archive/cover.PNG",
+            ),
+            (
+                "https://i2.hdslb.com/bfs/archive/cover.jpg?x-oss-process=image/resize,w_200",
+                "https://i2.hdslb.com/bfs/archive/cover.jpg",
+            ),
+            (
+                "https://i2.hdslb.com/bfs/archive/cover.jpg@100w_100h",
+                "https://i2.hdslb.com/bfs/archive/cover.jpg",
+            ),
+            (
+                "https://i0.hdslb.com/bfs/archive/cover.jpg@100w_100h.webp?x-oss-process=image/resize#preview",
+                "https://i0.hdslb.com/bfs/archive/cover.jpg",
+            ),
+            (
+                "https://i0.hdslb.com/bfs/archive/cover.jpg#preview",
+                "https://i0.hdslb.com/bfs/archive/cover.jpg",
+            ),
+            (
+                "//i3.hdslb.com/bfs/archive/cover.webp?x=1",
+                "https://i3.hdslb.com/bfs/archive/cover.webp",
+            ),
+            (
+                "http://i4.hdslb.com/bfs/archive/cover.jpeg@100w_100h",
+                "https://i4.hdslb.com/bfs/archive/cover.jpeg",
+            ),
+            (
+                "https://i0.hdslb.com/bfs/archive/cover.jpg",
+                "https://i0.hdslb.com/bfs/archive/cover.jpg",
+            ),
+        ] {
+            assert_eq!(normalize_url(input), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn normalize_url_keeps_other_or_invalid_urls_unchanged() {
+        use super::normalize_url;
+
+        for input in [
+            "",
+            "not a url",
+            "https://example.test/cover.jpg?x-oss-process=image/resize",
+            "//example.test/cover.jpg",
+            "https://i0.hdslb.com/bfs/archive/cover?x=1",
+            "https://i0.hdslb.com/bfs/.jpg?x=1",
+            "https://i0.hdslb.com/not-bfs/cover.jpg?x=1",
+            "https://i0.hdslb.com:443/bfs/archive/cover.jpg?x=1",
+            "https://i.hdslb.com/bfs/archive/cover.jpg?x=1",
+            "https://evil.hdslb.com/bfs/archive/cover.jpg?x=1",
+        ] {
+            let expected = match input {
+                "//example.test/cover.jpg" => "https://example.test/cover.jpg",
+                _ => input,
+            };
+            assert_eq!(normalize_url(input), expected, "{input}");
+        }
+    }
+
     #[tokio::test]
     async fn search_exposes_review_counts_from_the_existing_response() {
         use axum::{Json, Router, routing::get};
