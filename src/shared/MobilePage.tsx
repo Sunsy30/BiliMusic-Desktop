@@ -11,6 +11,8 @@ import {slideNavigation, type SlideTiming} from './slideNavigation'
 import {edgeBackTiming} from './gestureRelease'
 import {ListActivity} from './useListMotion'
 import {holdListUpdates} from './navigationListMotion'
+import {activeNavigationGesture, beginNavigationGesture} from './navigationGestureHooks'
+import type {VisualNavigationSession} from '../features/motion/navigationRuntime'
 
 export const PageBackdrop = createContext<ReactNode>(null)
 const pages: HTMLElement[] = []
@@ -28,6 +30,15 @@ export function MobilePage({title, onBack, actions, children, scrollContent = tr
   const layer = useRef<HTMLElement>(null)
   const back = useRef(onBack)
   back.current = onBack
+  const closeSession = useRef<VisualNavigationSession | undefined>(undefined)
+  useLayoutEffect(
+    () => () => {
+      const session = closeSession.current
+      closeSession.current = undefined
+      if (session && !session.released) session.release({restoreFocus: false, restoreScroll: false})
+    },
+    []
+  )
   const close = (timing?: SlideTiming) => {
     const page = layer.current
     if (!page || page.hasAttribute('data-page-closing')) return
@@ -40,9 +51,55 @@ export function MobilePage({title, onBack, actions, children, scrollContent = tr
     flushSync(() => setClosing(true))
     const releaseLists = holdListUpdates()
     const exitDistance = Math.max(page.clientWidth, window.innerWidth - page.getBoundingClientRect().left)
-    const animation = slideNavigation(page, position, exitDistance, timing ?? edgeBackTiming(exitDistance, exitDistance), () => flushSync(() => back.current()))
-    if (animation) void animation.finished.then(releaseLists, releaseLists)
-    else releaseLists()
+    const exitTiming = timing ?? edgeBackTiming(exitDistance, exitDistance)
+    const doc = page.ownerDocument
+    const root = doc.getElementById('root') ?? doc.body
+    const scrim = Array.from(doc.querySelectorAll<HTMLElement>('.mobile-page-scrim')).find(element => element.nextElementSibling === page)
+    const active = activeNavigationGesture()
+    const reuse = active && !active.released && active.descriptor.kind === 'portal' && active.descriptor.intent === 'back' && active.descriptor.source === page
+    const session = reuse
+      ? active
+      : beginNavigationGesture({
+          kind: 'portal',
+          intent: 'back',
+          role: 'navigation.stack',
+          interactive: false,
+          shared: true,
+          source: page,
+          target: root,
+          sourceRoot: page,
+          targetRoot: root,
+          ...(scrim ? {scrim} : {}),
+          reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+          durationMs: exitTiming.duration
+        })
+    if (session && !reuse) {
+      closeSession.current = session
+      session.settle(true, {durationMs: exitTiming.duration, easing: 'cubic-out', release: false})
+    }
+    const releaseSession = () => {
+      if (!session) return
+      if (closeSession.current === session) closeSession.current = undefined
+      if (!session.released) session.release({restoreFocus: false, restoreScroll: false})
+    }
+    const animation = slideNavigation(page, position, exitDistance, exitTiming, () => {
+      if (session && !session.released) {
+        session.seek(1)
+        session.markCommitted()
+      }
+      flushSync(() => back.current())
+      releaseSession()
+    })
+    if (animation) {
+      const release = () => {
+        releaseSession()
+        releaseLists()
+      }
+      void animation.finished.then(release, release)
+    } else {
+      releaseSession()
+      releaseLists()
+    }
   }
   useOverlayDismiss(layer, true, close, true)
   useLayoutEffect(() => {

@@ -30,6 +30,10 @@ test('capabilities are limited to reviewed permission namespaces', () => {
 })
 
 test('renderer injection sinks and plain-HTTP origins are reported', () => {
+  const svg = "document.createElementNS('http://www.w3.org/2000/svg', 'svg')"
+  assert.deepEqual(sourceIssues('src/a.ts', svg), [])
+  assert.deepEqual(sourceIssues('src/a.ts', svg + '; fetch("http://www.w3.org/2000/svg")'), ['src/a.ts:1: plain-HTTP origin www.w3.org'])
+  assert.equal(sourceIssues('src/a.ts', svg.replace('/svg', '/svg/extra')).length, 1)
   assert.deepEqual(sourceIssues('src/clean.tsx', 'const view = <div>{title}</div>'), [])
   assert.match(sourceIssues('src/a.tsx', 'return <div dangerouslySetInnerHTML={{__html: html}} />').join('\n'), /dangerouslySetInnerHTML/)
   assert.match(sourceIssues('src/a.ts', 'element.innerHTML = value').join('\n'), /HTML string assignment/)
