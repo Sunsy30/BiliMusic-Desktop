@@ -57,7 +57,7 @@ const stubs = {
   './library': 'export const downloadInfo = () => ({}); export const libraryHandlers = {}; export const playlistInfo = () => ({})',
   './io': 'export const audioCaptureAvailable = () => true; export const disconnectedAccountView = () => ({}); export const ioHandlers = {}',
   './workspace': 'export const appearance = {}; export const createApplicationHandlers = () => ({}); export const disposeHostedState = () => {}; export const reconcileScheduledTasks = () => {}; export const suspendScheduledTasks = () => {}',
-  './providerGenerations': 'export const declaredProviderRecords = () => []; export const invalidateDeclaredPlugin = () => {}; export const invalidateProviderScope = () => {}; export const providerScope = () => ({})',
+  './providerGenerations': "export const declaredProviderRecords = () => []; export const invalidateDeclaredPlugin = () => {}; export const invalidateProviderScope = () => {}; export const providerScope = () => ({}); export const providerBinding = () => ({kind: 'initial'})",
   './notifications': 'export const notificationHandlers = {}',
   './appearanceRuntime': 'export const installExtensionAppearance = () => ({stop() {}, refresh() {}})',
   './theme': 'export const isPureTheme = () => false; export const themeDeclarations = () => ({})',

@@ -6,13 +6,21 @@ import {accountEpoch} from '../../services/accountScope'
 import {rankLyricCandidates} from '../../services/musicMatchRanking'
 import {canonicalKey, createCallContext, linkAbortSignals, type PluginCallContext} from './callContext'
 import {assessCapabilityAccess, executeWithCapabilityGuard, selectCapabilityProvider, sortCapabilityProviders, type CapabilityAssessment} from '../../domain/capabilitySelection'
-import {dispatchProviderExtension, useDesktopExtensions, type InstalledExtension} from './host'
+import {dispatchProviderExtension, providerExpectedRegistration, useDesktopExtensions, type InstalledExtension} from './host'
 import type {ProviderDispatchFn} from './hostDispatch'
 import {providesContract} from './workspace'
 import {durationMsToSeconds, normalizeLyricSearchInput, secondsToDurationMs, type LyricProviderLookupResult, type LyricSearchProvider, type LyricSearchRequest, type LyricSourceSelection} from '../lyrics/lyricSearch'
 
 const contract = 'catalog.lyrics-search'
 const version = 1
+
+function callContextWithRegistration(context: PluginCallContext, expectedRegistration: string | undefined): PluginCallContext {
+  if (context.expectedRegistration === expectedRegistration) return context
+  const next = {...context}
+  if (expectedRegistration === undefined) delete next.expectedRegistration
+  else next.expectedRegistration = expectedRegistration
+  return Object.freeze(next)
+}
 
 export type LyricProvider = ProviderDeclaration & {
   plugin: string
@@ -151,19 +159,21 @@ export function createLyricProviderRegistry(dispatch: ProviderDispatchFn = dispa
     if (!request.title) return {candidates: []}
     const linked = linkAbortSignals(request.signal, entry.controller.signal)
     try {
-      const callContext = createCallContext({
-        signal: linked.signal,
-        authScope: 'foreground',
-        owner: 'page',
-        accountSession: String(request.accountEpoch),
-        authVersion: entry.provider.digest ?? entry.provider.registrationId,
-        registrationId: entry.provider.registrationId
-      })
       let committed: LyricSearchResult | undefined
       const outcome = await executeWithCapabilityGuard({
         checkBefore: () => assessRequest(entry, request, selection),
         checkAfter: () => assessRequest(entry, request, selection),
         run: async () => {
+          const expectedRegistration = providerExpectedRegistration(entry.provider.plugin, entry.provider.id, contract, version)
+          const callContext = createCallContext({
+            signal: linked.signal,
+            authScope: 'foreground',
+            owner: 'page',
+            accountSession: String(request.accountEpoch),
+            authVersion: entry.provider.digest ?? entry.provider.registrationId,
+            registrationId: entry.provider.registrationId,
+            ...(expectedRegistration !== undefined && {expectedRegistration})
+          })
           const raw = await dispatch(
             entry.provider.plugin,
             'extension',
@@ -176,7 +186,8 @@ export function createLyricProviderRegistry(dispatch: ProviderDispatchFn = dispa
                 title: request.title,
                 artist: request.artist,
                 ...(request.durationMs !== undefined && {durationMs: request.durationMs})
-              }
+              },
+              ...(expectedRegistration !== undefined && {$registration: expectedRegistration})
             },
             callContext
           )
@@ -302,31 +313,37 @@ export function useLyricProviders(): readonly LyricProvider[] {
 }
 
 export async function searchPluginLyrics(provider: LyricProvider, title: string, artist: string, durationSeconds?: number, options: {signal?: AbortSignal; callContext?: PluginCallContext} = {}): Promise<LyricCandidate[]> {
-  const callContext =
-    options.callContext ??
-    createCallContext({
-      signal: options.signal,
-      authScope: 'foreground',
-      owner: 'page',
-      authVersion: provider.digest ?? provider.registrationId,
-      registrationId: provider.registrationId
-    })
-  if (options.signal?.aborted || callContext.signal?.aborted) throw new PluginError('cancelled', '插件操作已取消')
+  const aborted = () => Boolean(options.signal?.aborted || options.callContext?.signal?.aborted)
+  if (aborted()) throw new PluginError('cancelled', '插件操作已取消')
   const normalized = normalizeLyricSearchInput({title, artist, durationSeconds})
   if (!normalized.title) return []
   const durationMs = normalized.durationMs ?? secondsToDurationMs(durationSeconds)
-  const assess = () =>
-    assessCapabilityAccess({
+  const assess = () => {
+    const cancelled = aborted()
+    return assessCapabilityAccess({
       available: true,
       authorized: true,
-      executionValid: !(options.signal?.aborted || callContext.signal?.aborted),
-      cancelled: options.signal?.aborted || callContext.signal?.aborted
+      executionValid: !cancelled,
+      cancelled
     })
+  }
   let committed: LyricCandidate[] | undefined
   const outcome = await executeWithCapabilityGuard({
     checkBefore: assess,
     checkAfter: assess,
     run: async () => {
+      const expectedRegistration = providerExpectedRegistration(provider.plugin, provider.id, contract, version)
+      const callContext = callContextWithRegistration(
+        options.callContext ??
+          createCallContext({
+            signal: options.signal,
+            authScope: 'foreground',
+            owner: 'page',
+            authVersion: provider.digest ?? provider.registrationId,
+            registrationId: provider.registrationId
+          }),
+        expectedRegistration
+      )
       const result = await dispatchProviderExtension(
         provider.plugin,
         'extension',
@@ -335,7 +352,8 @@ export async function searchPluginLyrics(provider: LyricProvider, title: string,
           contract,
           version,
           method: 'search',
-          input: {title: normalized.title, artist: normalized.artist, ...(durationMs !== undefined && {durationMs})}
+          input: {title: normalized.title, artist: normalized.artist, ...(durationMs !== undefined && {durationMs})},
+          ...(expectedRegistration !== undefined && {$registration: expectedRegistration})
         },
         callContext
       )
