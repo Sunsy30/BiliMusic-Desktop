@@ -784,7 +784,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
   const tree = page.runtime.tree
   const {loading, error, route} = page.status()
   const pageHost = useRef<HTMLDivElement>(null)
-  const [scrollHost, setScrollHost] = useState<HTMLDivElement | null>(null)
+  const scrollHost = useRef<HTMLDivElement | null>(null)
   const stickyRef = useRef<HTMLDivElement>(null)
   const roots = useSyncExternalStore(
     useCallback(fn => tree.subscribe(0, fn), [tree]),
@@ -832,7 +832,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     if (!('directory' in page.declaration) && roots.length > 0) reportContent()
   }, [error, loading, page, reportContent, roots])
   useLayoutEffect(() => {
-    const target = scrollHost
+    const target = scrollHost.current
     if (!target || !active) return
     const memory = page.memory
     const anchor = memory.anchor ?? 0
@@ -853,7 +853,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
       cancelled = true
       target.removeEventListener('scroll', remember)
     }
-  }, [active, page, loading, route, scrollHost])
+  }, [active, page, loading, route, shell.mode])
   const nodes = (ids: readonly number[]) => ids.map(id => <NodeView key={route + '-' + id} page={page} id={id} />)
   const stackBodyProps = (props: StackProps): StackProps => ({...props, padding: undefined})
   const stickyHeader = (afterHeader: boolean, nested = false) => (
@@ -876,12 +876,12 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
           <div className={'standard-sticky-header ' + css.persistentHeader} data-sticky-mode="persistent">
             <StackView props={stackBodyProps(shell.props)}>{nodes(shell.lead)}</StackView>
           </div>
-          <div className={'stage-scroll ' + css.standardScroll} ref={setScrollHost} data-virtual-scroll="" aria-label={page.declaration.title}>
+          <div className={'stage-scroll ' + css.standardScroll} ref={scrollHost} data-virtual-scroll="" aria-label={page.declaration.title}>
             {content}
           </div>
         </StackView>
       ) : (
-        <div className={'stage-scroll ' + css.standardScroll} ref={setScrollHost} data-virtual-scroll="" aria-label={page.declaration.title}>
+        <div className={'stage-scroll ' + css.standardScroll} ref={scrollHost} data-virtual-scroll="" aria-label={page.declaration.title}>
           {content}
         </div>
       )}
