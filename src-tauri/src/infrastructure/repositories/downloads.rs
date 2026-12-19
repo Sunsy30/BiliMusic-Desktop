@@ -829,6 +829,19 @@ impl DownloadRepository {
         )
     }
 
+    /// Mark tasks whose running instance is gone as failed so they can be
+    /// removed or retried. Paused tasks keep their resumable state.
+    pub(crate) fn fail_interrupted(
+        connection: &Connection,
+        message: &str,
+    ) -> rusqlite::Result<usize> {
+        connection.execute(
+            "UPDATE downloads SET status='failed',error_message=?1,updated_at=CURRENT_TIMESTAMP
+             WHERE status IN ('queued','downloading')",
+            [message],
+        )
+    }
+
     pub(crate) fn fail_unfinished(
         connection: &Connection,
         id: &str,
