@@ -4,11 +4,21 @@ on:
   push:
     branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    - cron: '23 18 * * *' # 02:23 China Standard Time
   workflow_dispatch:
+    inputs:
+      desktop_target:
+        description: Desktop preview installers
+        type: choice
+        options: [all, macos, windows, linux]
+        default: all
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # Unrelated labels must not cancel a running PR. Manual runs are independent.
+  group: ${{ github.workflow }}-${{ github.event.action == 'labeled' && github.event.label.name != 'ci:full' && github.run_id || github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 
 permissions:
   contents: read
@@ -19,10 +29,62 @@ env:
   BILIMUSIC_PLUGIN_DESKTOP_RECOVERY_PUBLIC_KEY: ${{ vars.BILIMUSIC_PLUGIN_DESKTOP_RECOVERY_PUBLIC_KEY }}
   BILIMUSIC_PLUGIN_RECOVERY_PUBLIC_KEY: ${{ vars.BILIMUSIC_PLUGIN_RECOVERY_PUBLIC_KEY }}
 jobs:
-  checks:
+  scope:
+    if: github.event.action != 'labeled' || github.event.label.name == 'ci:full'
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
-      heavy: ${{ steps.scope.outputs.heavy }}
+      checks: ${{ steps.plan.outputs.checks }}
+      native: ${{ steps.plan.outputs.native }}
+      bundles: ${{ steps.plan.outputs.bundles }}
+      windowsTests: ${{ steps.plan.outputs.windowsTests }}
+      android: ${{ steps.plan.outputs.android }}
+      ios: ${{ steps.plan.outputs.ios }}
+      base: ${{ steps.base.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Compare main with its last successful run, including any cancelled pushes
+        id: base
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          base="$PR_BASE"
+          if [[ "$GITHUB_EVENT_NAME" == push || "$GITHUB_EVENT_NAME" == schedule ]]; then
+            base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build.yml/runs?branch=main&event=$GITHUB_EVENT_NAME&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // empty') || base=''
+            if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              git fetch --no-tags --depth=1 origin "$base" || base=''
+            fi
+          fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+      - name: Select validation and installer jobs
+        id: plan
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+          FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ci:full') }}
+          DESKTOP_TARGET: ${{ inputs.desktop_target }}
+        run: node scripts/ci-build-scope.mjs
+      - name: Validate change entries and routing rules
+        if: github.event_name != 'schedule' || steps.plan.outputs.checks == 'true'
+        run: |
+          python3 scripts/release_changelog.py --check
+          node --test tests/ci-build-scope.test.mjs
+  android:
+    needs: scope
+    if: needs.scope.outputs.android == 'true'
+    uses: ./.github/workflows/android.yml
+  ios:
+    needs: scope
+    if: needs.scope.outputs.ios == 'true'
+    uses: ./.github/workflows/ios.yml
+  checks:
+    needs: scope
+    if: needs.scope.outputs.checks == 'true'
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
         with:
@@ -35,11 +97,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - name: Decide whether native checks and installers are needed
-        id: scope
-        env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: node scripts/ci-build-scope.mjs
       - run: sudo apt-get update && sudo apt-get install -y libarchive-tools
       - run: pnpm install --frozen-lockfile
       - run: pnpm run lint
@@ -70,7 +127,7 @@ jobs:
           STORYBOOK_DISABLE_TELEMETRY: '1'
       - name: Check UI inventory, styles and rendered surfaces
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event_name != 'schedule' && needs.scope.outputs.base || '' }}
         run: |
           if [[ "$BASE" =~ ^[a-f0-9]{40}$ ]] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
             pnpm run check:ui --built --base "$BASE"
@@ -92,9 +149,13 @@ jobs:
             dist-large-screen/frontend-build.json
           if-no-files-found: error
   native:
-    needs: checks
-    if: needs.checks.outputs.heavy == 'true'
-    runs-on: macos-15
+    needs: scope
+    if: needs.scope.outputs.native != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.scope.outputs.native) }}
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
       - uses: pnpm/action-setup@v4
@@ -113,7 +174,13 @@ jobs:
           workspaces: src-tauri
       - run: pnpm install --frozen-lockfile
       - run: pnpm run build:plugin-tools
+      - name: Install native test dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libasound2-dev libssl-dev xvfb dbus-x11 gstreamer1.0-plugins-good pulseaudio libarchive-tools
       - name: Run Apple-specific tests skipped on Linux
+        if: runner.os == 'macOS'
         run: |
           git grep -lz darwin -- 'tests/*.test.mjs' | xargs -0 node --test
       - run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
@@ -129,6 +196,8 @@ jobs:
           tool: cargo-deny
       - run: pnpm run check:rust:deps
   car-engine:
+    needs: scope
+    if: needs.scope.outputs.checks == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -156,6 +225,8 @@ jobs:
           path: artifacts/car-css-e2e/*.png
           if-no-files-found: ignore
   checks-windows:
+    needs: scope
+    if: needs.scope.outputs.windowsTests == 'true'
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
@@ -171,27 +242,12 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
   desktop:
-    needs: checks
-    if: needs.checks.outputs.heavy == 'true'
+    needs: [scope, checks]
+    if: needs.scope.outputs.bundles != '[]'
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-15
-            target: aarch64-apple-darwin
-            bundle: dmg
-            artifact: bilimusic-macos
-            path: src-tauri/target/release/bundle/dmg/*.dmg
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-gnu
-            bundle: deb
-            artifact: bilimusic-linux
-            path: src-tauri/target/release/bundle/deb/*.deb
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            bundle: nsis
-            artifact: bilimusic-windows
-            path: src-tauri/target/release/bundle/nsis/*.exe
+        include: ${{ fromJSON(needs.scope.outputs.bundles) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5

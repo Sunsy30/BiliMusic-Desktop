@@ -2,22 +2,82 @@ import {execFileSync} from 'node:child_process'
 import {appendFileSync} from 'node:fs'
 import {fileURLToPath} from 'node:url'
 
-// Changes outside this short list (including deleted and renamed sources) need
-// native checks and installers. Unknown history and manual runs always run all.
-export function needsNative(files) {
-  return files.length === 0 || files.some(file => !/^(?:docs\/changes\/[\w.-]+\.json|docs\/[\w./-]+\.md|README\.md|CHANGELOG\.md|eslint\.config\.js|scripts\/eslint-warning-budget\.json)$/.test(file))
+const installers = {
+  macos: {os: 'macos-15', target: 'aarch64-apple-darwin', bundle: 'dmg', artifact: 'bilimusic-macos', path: 'src-tauri/target/release/bundle/dmg/*.dmg'},
+  linux: {os: 'ubuntu-24.04', target: 'x86_64-unknown-linux-gnu', bundle: 'deb', artifact: 'bilimusic-linux', path: 'src-tauri/target/release/bundle/deb/*.deb'},
+  windows: {os: 'windows-latest', target: 'x86_64-pc-windows-msvc', bundle: 'nsis', artifact: 'bilimusic-windows', path: 'src-tauri/target/release/bundle/nsis/*.exe'}
+}
+const desktop = Object.keys(installers)
+const all = ['web', 'windowsTests', 'macos', 'android', 'ios', ...desktop.map(os => 'bundle-' + os)]
+// Add the union of all affected jobs. A new, unclassified input gets the full build.
+const rules = [
+  [/^(?:docs\/changes\/[\w.-]+\.json|docs\/.+\.md|README\.md|CHANGELOG\.md)$/, []],
+  [/^(?:native\/android-player\/|src-tauri\/(?:android\/|capabilities\/android\.|tauri\.(?:android|large-screen)\.)|scripts\/(?:tasks\/)?android[.-]|\.github\/workflows\/android\.yml$)/, ['android']],
+  [/^(?:native\/ios-player\/|src-tauri\/(?:capabilities\/ios\.|.*\.ios\.)|scripts\/(?:tasks\/)?ios[.-]|\.github\/workflows\/ios\.yml$)/, ['ios']],
+  [/^(?:src-tauri\/.*\.macos\.|scripts\/macos-)/, ['macos', 'bundle-macos']],
+  [/^src-tauri\/(?:installer-hooks\.nsh|tests-windows\.manifest|tauri\.windows\.)/, ['windows', 'windowsTests', 'bundle-windows']],
+  [/^src-tauri\/tauri\.linux\./, ['linux', 'bundle-linux']],
+  [/^tests\/(?:native\/)?macos-/, ['macos']],
+
+  [/^src-tauri\/src.*\/windows[_./]/, ['windows', 'windowsTests']],
+  [/^src-tauri\/src.*\/macos[_./]/, ['macos']],
+  [/^src-tauri\/src.*\/ios[_./]/, ['ios']],
+  [/^src-tauri\/src.*\/android[_./]/, ['android']],
+  [/^(?:native\/ohos-player\/|platforms\/ohos\/|scripts\/(?:tasks\/)?ohos[.-])/, ['linux']],
+  [/^(?:src-tauri\/(?:src|tests|migrations|migrations_recommendation|examples)\/|crates\/[^/]+\/(?:src|tests)\/|src-tauri\/(?:deny\.toml|unsafe-allowlist\.json)$)/, ['linux']],
+  [/^(?:packages\/plugin-|plugins\/|scripts\/plugins\/|docs\/plugin-platform\/|src\/services\/(?:applicationServiceRoutes\.json|permissionLabels\.generated\.ts|bindings\.gen\.ts)$)/, ['linux', 'windowsTests']],
+  [/^(?:src\/|public\/|tests\/|scripts\/ui\/|\.storybook\/|index\.html$|eslint\.config\.js$|scripts\/eslint-warning-budget\.json$)/, ['web']]
+]
+
+function jobsFor(files) {
+  if (!files.length) return new Set(all)
+  const jobs = new Set()
+  for (const file of files) {
+    const rule = rules.find(([pattern]) => pattern.test(file))
+    if (!rule) return new Set(all)
+    for (const job of rule[1]) jobs.add(job)
+  }
+  return jobs
 }
 
-function changedFiles(base) {
+export function buildScope({event, files = [], full = false, target = 'all', unchanged = false}) {
+  const manual = event === 'workflow_dispatch'
+  const nightly = event === 'schedule'
+  let jobs = jobsFor(files)
+  if (manual) {
+    if (target !== 'all' && !desktop.includes(target)) throw Error('Invalid desktop target')
+    jobs = new Set([target, 'bundle-' + target])
+    // Keep the original manual all-desktop native suite on Apple.
+    if (target === 'all') jobs = new Set(all.filter(job => !['ios', 'android'].includes(job)))
+    else if (target === 'windows') jobs.add('windowsTests')
+  } else if (nightly) jobs = new Set(unchanged ? [] : all)
+  else if (full) jobs = new Set(all)
+  const native = desktop.filter(os => jobs.has(os)).map(os => installers[os].os)
+  const bundles = desktop.filter(os => jobs.has('bundle-' + os)).map(os => installers[os])
+  return {
+    checks: jobs.size > 0,
+    windowsTests: jobs.has('windowsTests'),
+    android: jobs.has('android'),
+    ios: jobs.has('ios'),
+    native,
+    bundles
+  }
+}
+
+export function changedFiles(base, cwd = process.cwd()) {
   if (!/^[a-f0-9]{40}$/.test(base)) return []
   try {
-    return execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', base, 'HEAD', '--'], {encoding: 'utf8'}).split('\0').filter(Boolean)
+    return execFileSync('git', ['diff', '--no-renames', '--name-only', '-z', base, 'HEAD', '--'], {cwd, encoding: 'utf8'}).split('\0').filter(Boolean)
   } catch {
+    console.warn('Diff unavailable, running full validation')
     return []
   }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const heavy = process.env.GITHUB_EVENT_NAME === 'workflow_dispatch' || needsNative(changedFiles(process.env.BASE))
-  appendFileSync(process.env.GITHUB_OUTPUT, 'heavy=' + heavy + '\n')
+  const {BASE, GITHUB_EVENT_NAME: event, GITHUB_SHA, FULL, DESKTOP_TARGET, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY} = process.env
+  const files = changedFiles(BASE)
+  const scope = buildScope({event, files, full: FULL === 'true', target: DESKTOP_TARGET || 'all', unchanged: Boolean(BASE && BASE === GITHUB_SHA)})
+  for (const [key, value] of Object.entries(scope)) appendFileSync(GITHUB_OUTPUT, key + '=' + JSON.stringify(value) + '\n')
+  if (GITHUB_STEP_SUMMARY) appendFileSync(GITHUB_STEP_SUMMARY, ['### CI scope', 'Changed files: ' + files.length, '', '```json', JSON.stringify(scope, null, 2), '```', ''].join('\n'))
 }
