@@ -53,6 +53,7 @@ const runtimeBundle = await build({
             'startPreloadingNextTrack',
             'installExtensionHost',
             'installMcpHostBridge',
+            'installMcpServiceRestore',
             'installSafeAreaPlugins',
             'startCloudSync',
             'startFeedbackUpdateChecks',
@@ -190,7 +191,8 @@ test('normal window entry isolates synchronous extensionHost failure before crea
     'startListeningStatistics',
     'startPreloadingNextTrack',
     'startCreatorQueue',
-    'startFloatingLyrics'
+    'startFloatingLyrics',
+    'installMcpServiceRestore'
   ])
   const view = testing.render(createElement('main', null, '可用界面'))
   assert.match(view.container.textContent, /可用界面/)
