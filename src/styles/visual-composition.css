@@ -1811,7 +1811,10 @@
 
 :root[data-video-fullscreen='true'] .builtin-page-layout .lyrics-view > .video-fullscreen [data-region='player.cover'] > .lyrics-media {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   width: auto;
   height: auto;
   max-width: none;
@@ -1821,7 +1824,10 @@
 /* Desktop immersive page. */
 .desktop-lyrics-surface > .visual-layout-surface.builtin-page-layout {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: block;
   width: auto;
   height: auto;
@@ -1877,11 +1883,13 @@
     height: 38px;
   }
 
-  :root[data-platform='desktop'] .desktop-lyrics-surface > .builtin-page-layout .dock-tools [data-region='player.volume'] > :is(.dock-mute-toggle, input) {
+  :root[data-platform='desktop'] .desktop-lyrics-surface > .builtin-page-layout .dock-tools [data-region='player.volume'] > .dock-mute-toggle,
+  :root[data-platform='desktop'] .desktop-lyrics-surface > .builtin-page-layout .dock-tools [data-region='player.volume'] > input {
     display: none;
   }
 
-  :root[data-layout='mobile'] .builtin-page-layout .dock-tools [data-region='player.volume'] > :is(.dock-mute-toggle, input) {
+  :root[data-layout='mobile'] .builtin-page-layout .dock-tools [data-region='player.volume'] > .dock-mute-toggle,
+  :root[data-layout='mobile'] .builtin-page-layout .dock-tools [data-region='player.volume'] > input {
     display: none;
   }
 
@@ -1902,7 +1910,10 @@
 /* Compact mobile page: the layout surface mirrors the old mobile shell grid. */
 .mobile-player-surface > .visual-layout-surface.builtin-page-layout {
   position: absolute;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) calc(88px + var(--safe-area-bottom));
@@ -1932,7 +1943,10 @@
 /* Wide / non-compact mobile immersive page rendered directly in app-shell. */
 .app-shell > .visual-layout-surface.builtin-page-layout {
   position: fixed;
-  inset: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: 21;
   display: block;
   width: auto;
@@ -2048,7 +2062,8 @@
   :root[data-layout='mobile'] .builtin-page-layout .player-dock[data-tablet-lyrics-dock] {
     grid-template-columns: minmax(112px, 1fr) repeat(5, 56px) minmax(112px, 1fr);
     max-width: 760px;
-    padding-inline: 24px;
+    padding-left: 24px;
+    padding-right: 24px;
   }
 
   :root[data-layout='mobile'] .builtin-page-layout .player-dock[data-tablet-lyrics-dock] .dock-controls > [data-region='player.mode'] > button {
@@ -2075,7 +2090,7 @@
   }
 
   :root[data-layout='mobile'] .builtin-page-layout .lyrics-album-pane:not(.video-fullscreen) [data-region='player.cover'] > .lyrics-media {
-    height: min(30dvh, 270px);
+    height: min(calc(var(--app-viewport-height) * 0.3), 270px);
     max-width: 560px;
   }
 }
@@ -2083,7 +2098,7 @@
 @media (max-width: 960px) {
   :root[data-platform='desktop'] .builtin-page-layout .lyrics-album-pane:not(.video-fullscreen) [data-region='player.cover'] > .lyrics-media {
     grid-area: 2 / 1;
-    width: min(calc(100% - 48px), calc((24dvh - 16px) * 16 / 9), 520px);
+    width: min(calc(100% - 48px), calc((var(--app-viewport-height) * 0.24 - 16px) * 16 / 9), 520px);
     height: calc(100% - 16px);
     justify-self: center;
     margin: 8px 0;
@@ -2097,7 +2112,8 @@
     height: 100%;
     min-height: 0;
     margin: 0;
-    padding-block: 4px;
+    padding-top: 4px;
+    padding-bottom: 4px;
   }
 }
 
