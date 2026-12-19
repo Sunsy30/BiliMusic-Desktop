@@ -303,7 +303,8 @@
     "behavior": "下载任务分组和批量选择",
     "regression": [
       "tests/downloads-queue-toolbar.test.mjs",
-      "tests/r34-freeze-drill.test.mjs"
+      "tests/r34-freeze-drill.test.mjs",
+      "tests/sticky-toolbar-radius.test.tsx"
     ]
   },
   {
@@ -502,7 +503,8 @@
       "tests/metadata-dialog-draft.test.mjs",
       "tests/sticky-scroll-layout.test.tsx",
       "tests/windowed-rows-sticky.test.tsx",
-      "tests/library-list-search-scroll.test.tsx"
+      "tests/library-list-search-scroll.test.tsx",
+      "tests/sticky-toolbar-radius.test.tsx"
     ]
   },
   {
@@ -797,7 +799,8 @@
       "tests/explore-extensions.test.mjs",
       "tests/extension-icon-theme.test.mjs",
       "tests/sticky-scroll-layout.test.tsx",
-      "tests/windowed-rows-sticky.test.tsx"
+      "tests/windowed-rows-sticky.test.tsx",
+      "tests/sticky-toolbar-radius.test.tsx"
     ]
   },
   {
@@ -1032,7 +1035,8 @@
       "tests/ui-rows.test.tsx",
       "tests/rows-layout-compat.test.ts",
       "tests/sticky-scroll-layout.test.tsx",
-      "tests/windowed-rows-sticky.test.tsx"
+      "tests/windowed-rows-sticky.test.tsx",
+      "tests/sticky-toolbar-radius.test.tsx"
     ]
   },
   {

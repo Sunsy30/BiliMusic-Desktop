@@ -322,6 +322,7 @@
   color: var(--danger, var(--coral));
 }
 .stickyHeader {
+  --playlist-toolbar-radius: var(--bm-overlay-radius, 20px);
   position: sticky;
   top: calc(var(--playlist-toolbar-top, 0px) - var(--list-scroll-inset, 0px));
   z-index: var(--layer-toolbar, 3);
@@ -351,6 +352,7 @@
   margin-right: 0;
 }
 .persistentHeader {
+  --playlist-toolbar-radius: var(--bm-overlay-radius, 20px);
   position: relative;
   z-index: var(--layer-toolbar, 3);
   flex: none;
@@ -363,6 +365,37 @@
 }
 :root[data-layout='mobile'] .persistentHeader {
   padding: 8px 10px 6px;
+}
+.stickyHeader.stickyHeader,
+.persistentHeader.persistentHeader {
+  background:
+    linear-gradient(var(--panel), var(--panel)) left top / var(--playlist-toolbar-radius) var(--playlist-toolbar-radius) no-repeat,
+    linear-gradient(var(--panel), var(--panel)) right top / var(--playlist-toolbar-radius) var(--playlist-toolbar-radius) no-repeat,
+    linear-gradient(var(--panel), var(--panel)) left bottom / var(--playlist-toolbar-radius) var(--playlist-toolbar-radius) no-repeat,
+    linear-gradient(var(--panel), var(--panel)) right bottom / var(--playlist-toolbar-radius) var(--playlist-toolbar-radius) no-repeat;
+}
+.stickyHeader::after,
+.persistentHeader::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 0;
+  pointer-events: none;
+  border-radius: var(--playlist-toolbar-radius);
+  background: var(--playlist-toolbar-background, var(--base));
+  box-shadow: var(--playlist-toolbar-shadow, none);
+}
+.stickyHeader::before,
+.persistentHeader::before {
+  z-index: 1;
+}
+.stickyHeader > *,
+.persistentHeader > * {
+  position: relative;
+  z-index: 1;
 }
 :root[data-theme-material~='background'] .stickyHeader > .tabs {
   border-bottom: 0;

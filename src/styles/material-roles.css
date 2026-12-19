@@ -259,7 +259,7 @@
     position: absolute;
     inset: 0;
     padding: 1px;
-    border-radius: inherit;
+    border-radius: var(--playlist-toolbar-radius, inherit);
     pointer-events: none;
     background: var(--glass-rim, none);
     -webkit-mask: linear-gradient(currentColor 0 0) content-box, linear-gradient(currentColor 0 0);

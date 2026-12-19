@@ -1,17 +1,22 @@
 import {useEffect, type RefObject} from 'react'
 import {findScrollRoot} from './scrollLayout'
 
-function stickyMetrics(element: HTMLElement) {
+function stickyMetrics(element: HTMLElement, scroller: HTMLElement) {
   const style = getComputedStyle(element)
-  return {sticky: style.position === 'sticky', top: Number.parseFloat(style.top) || 0}
+  const scrollerStyle = getComputedStyle(scroller)
+  return {
+    sticky: style.position === 'sticky',
+    top: Number.parseFloat(style.top) || 0,
+    portOffset: (scroller.clientTop || 0) + (Number.parseFloat(scrollerStyle.paddingTop) || 0)
+  }
 }
 
-function syncStickyState(element: HTMLElement, scroller: HTMLElement, metrics: {sticky: boolean; top: number}): void {
+function syncStickyState(element: HTMLElement, scroller: HTMLElement, metrics: {sticky: boolean; top: number; portOffset: number}): void {
   if (!metrics.sticky) {
     delete element.dataset.stuck
     return
   }
-  const threshold = scroller.getBoundingClientRect().top + Math.max(metrics.top, 0) + 2
+  const threshold = scroller.getBoundingClientRect().top + metrics.portOffset + metrics.top + 2
   const stuck = scroller.scrollTop > 2 && element.getBoundingClientRect().top <= threshold
   if (stuck) element.dataset.stuck = 'true'
   else delete element.dataset.stuck
@@ -29,7 +34,7 @@ export function useStickyState(ref: RefObject<HTMLElement | null>, enabled = tru
       delete element.dataset.stuck
       return
     }
-    let metrics = stickyMetrics(element)
+    let metrics = stickyMetrics(element, scroller)
     let frame = 0
     const update = () => {
       frame = 0
@@ -41,7 +46,7 @@ export function useStickyState(ref: RefObject<HTMLElement | null>, enabled = tru
       else update()
     }
     const refresh = () => {
-      metrics = stickyMetrics(element)
+      metrics = stickyMetrics(element, scroller)
       schedule()
     }
     update()

@@ -43,6 +43,7 @@
 - 共享入口：`src/shared/scrollLayout.ts` 统一寻找真实滚动根（`[data-virtual-scroll]`、分页 pane、移动页、对话框、大屏等）并测量当前吸顶工具栏的底边；`useStickyState`、`useLocateCurrentRow`、`useListRows`、`WindowedRows`、`ListBackToTop`、`ResourceArtwork` 均使用同一结果。
 - 布局模式：`LibraryView` 歌单/我喜欢、`LinkedFolderView` 关联收藏、`CollectionDetail` 合集/分 P 与带可滚动页头的标准页使用同一容器内吸顶；`DownloadsView` 等常驻工具栏在移动全高布局以及标准页无页头时移出滚动区。工具栏/页头高度变化由 `ResizeObserver` 同步到虚拟列表起点，定位当前行按实际遮挡高度居中。
 - 布局归属：吸顶滚动偏移、外边距/内边距、操作热区和占位统一写在 `list-toolbar.css` 与 `standard.module.css`，非玻璃和玻璃主题共用同一几何；`material-roles.css` 不覆写吸顶元素的定位，`theme-material.css` 只负责着色、模糊、阴影与边缘，并在 Android、减少透明度及不支持背景滤镜时回退为可读底色。
+- 圆角与材质层：普通、下载吸顶栏和标准页吸顶/固定栏保留连续角落衬底（`--panel`），可见圆角前景由 `::after` 绘制；圆角取 `--bm-overlay-radius`，旧主题与默认回退 20px。主题只给前景绘制配色、描边、阴影和模糊，无模糊环境回退可读底色；外边距、内边距和操作热区不变。`useStickyState` 的吸顶判定计入滚动容器顶部内边距。
 - 回归：`tests/sticky-scroll-layout.test.tsx` 与 `tests/windowed-rows-sticky.test.tsx` 覆盖真实根、可变遮挡高度、定位当前行、标准页各壳模式与目录、可访问名称及锚点追踪、虚拟列表起点和材质/布局归属约束。
 - 搜索锚点：`LibraryView` 的普通列表（歌单、我喜欢等）在过滤开始时保存未筛选滚动位置，清除、取消或关闭搜索后恢复；过滤状态绑定当前歌单与账号，切换列表或切号不沿用旧锚点。回归见 `tests/library-list-search-scroll.test.tsx`。
 

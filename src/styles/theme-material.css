@@ -116,51 +116,54 @@
 :root[data-theme-material~="background"] .library-stage-pager .swipe-pages-fill {
   --playlist-toolbar-background: var(--material-panel, var(--panel));
 }
-/* Material only paints sticky surfaces. Layout geometry lives with the toolbar/header styles. */
+/* Material paints the rounded foreground; layout owns the square corner backing and geometry. */
 :root[data-theme-material~="background"] .playlist-sticky-toolbar,
 :root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="sticky"] {
   --playlist-toolbar-background: var(--material-panel, var(--panel));
+}
+:root[data-theme-material~="background"] .playlist-sticky-toolbar::after,
+:root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="sticky"]::after {
   transition: background 180ms ease, box-shadow 180ms ease;
 }
 :root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"] {
   --playlist-toolbar-background: var(--material-panel, var(--panel));
 }
-:root[data-theme-material~="background"] .playlist-sticky-toolbar[data-stuck="true"],
-:root[data-theme-material~="background"] .standard-sticky-header[data-stuck="true"],
-:root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"] {
+:root[data-theme-material~="background"] .playlist-sticky-toolbar[data-stuck="true"]::after,
+:root[data-theme-material~="background"] .standard-sticky-header[data-stuck="true"]::after,
+:root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"]::after {
   background: var(--bm-overlay-fill, var(--material-overlay, var(--material-chrome-layer, var(--material-chrome, var(--panel)))));
   box-shadow: var(--bm-overlay-shadow, var(--bm-surface-card-shadow, 0 8px 24px rgba(8, 19, 39, 0.14)));
-  -webkit-backdrop-filter: var(--bm-overlay-filter, var(--bm-glass-filter, var(--material-chrome-filter, blur(16px) saturate(1.35))));
-  backdrop-filter: var(--bm-overlay-filter, var(--bm-glass-filter, var(--material-chrome-filter, blur(16px) saturate(1.35))));
+  -webkit-backdrop-filter: var(--bm-overlay-filter, var(--material-overlay-filter, var(--bm-glass-filter, var(--material-chrome-filter, blur(16px) saturate(1.35)))));
+  backdrop-filter: var(--bm-overlay-filter, var(--material-overlay-filter, var(--bm-glass-filter, var(--material-chrome-filter, blur(16px) saturate(1.35)))));
 }
-:root[data-platform="android"][data-theme-material~="background"] .playlist-sticky-toolbar[data-stuck="true"],
-:root[data-platform="android"][data-theme-material~="background"] .standard-sticky-header[data-stuck="true"],
-:root[data-platform="android"][data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"] {
+:root[data-platform="android"][data-theme-material~="background"] .playlist-sticky-toolbar[data-stuck="true"]::after,
+:root[data-platform="android"][data-theme-material~="background"] .standard-sticky-header[data-stuck="true"]::after,
+:root[data-platform="android"][data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"]::after {
   background: var(--panel);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 @media (prefers-reduced-transparency: reduce) {
-  :root[data-theme-material~="background"] .playlist-sticky-toolbar[data-stuck="true"],
-  :root[data-theme-material~="background"] .standard-sticky-header[data-stuck="true"],
-  :root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"] {
+  :root[data-theme-material~="background"] .playlist-sticky-toolbar[data-stuck="true"]::after,
+  :root[data-theme-material~="background"] .standard-sticky-header[data-stuck="true"]::after,
+  :root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"]::after {
     background: var(--panel);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  :root[data-theme-material~="background"] .playlist-sticky-toolbar[data-stuck="true"],
-  :root[data-theme-material~="background"] .standard-sticky-header[data-stuck="true"],
-  :root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"] {
+  :root[data-theme-material~="background"] .playlist-sticky-toolbar[data-stuck="true"]::after,
+  :root[data-theme-material~="background"] .standard-sticky-header[data-stuck="true"]::after,
+  :root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"]::after {
     background: var(--panel);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  :root[data-theme-material~="background"] .playlist-sticky-toolbar,
-  :root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="sticky"] {
+  :root[data-theme-material~="background"] .playlist-sticky-toolbar::after,
+  :root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="sticky"]::after {
     transition: none;
   }
 }

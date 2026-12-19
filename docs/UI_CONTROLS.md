@@ -34,7 +34,7 @@
 
 ### 固定栏与滚动根（R36）
 
-滚动根、工具栏遮挡高度和偏移统一由 `src/shared/scrollLayout.ts` 取得。`StickyListToolbar` 负责 `.playlist-sticky-toolbar` 与 `data-stuck`；`StandardView` 使用同一组测量决定常驻工具栏与滚动区边界。不要在页面或主题里另写滚动根选择器或固定工具栏高度：`WindowedRows` 的 `scrollMargin`、`useLocateCurrentRow` 的居中范围及阴影/材质覆盖均按真实根和当前高度计算。吸顶滚动偏移、间距、操作热区和占位由布局样式持有，非玻璃和玻璃主题共用；主题材质只负责绘制，不修改 `position` 或其他几何，并在无模糊环境保留可读底色。
+滚动根、工具栏遮挡高度和偏移统一由 `src/shared/scrollLayout.ts` 取得。`StickyListToolbar` 负责 `.playlist-sticky-toolbar` 与 `data-stuck`；`StandardView` 使用同一组测量决定常驻工具栏与滚动区边界。不要在页面或主题里另写滚动根选择器或固定工具栏高度：`WindowedRows` 的 `scrollMargin`、`useLocateCurrentRow` 的居中范围及阴影/材质覆盖均按真实根和当前高度计算。吸顶滚动偏移、间距、操作热区和占位由布局样式持有，非玻璃和玻璃主题共用；外框保留角落衬底，可见圆角前景由 `::after` 绘制，圆角取 `--bm-overlay-radius` 并以 20px 回退旧主题。主题材质只负责前景配色、描边、阴影与模糊，不修改 `position`、圆角变量或其他几何，并在无模糊环境保留可读底色。
 
 执行 `pnpm run check:ui --surface library`。浏览器用 80 条记录驱动真实列表，等待末项挂载后测量中点和末尾。查看 `artifacts/ui-plugin/check/library.json` 和同目录截图。工具栏偏移上限为 1 CSS 像素。执行 `pnpm run check:ui --all` 核对所有入口，再用 `pnpm test` 覆盖菜单去重、元数据编辑和快捷键。Chromium 66 的车机检查由 Linux 工作流执行。
 
