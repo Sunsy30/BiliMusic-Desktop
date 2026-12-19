@@ -1,4 +1,6 @@
+mod removal;
 use super::library::{LibraryRepository, TrackRecord};
+use crate::infrastructure::file_identity::FileIdentity;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -170,7 +172,7 @@ mod tests {
     #[test]
     fn records_progress_and_completion() {
         let connection = Connection::open_in_memory().unwrap();
-        connection.execute_batch("CREATE TABLE downloads(id TEXT PRIMARY KEY,track_id TEXT,target_path TEXT,status TEXT,received_bytes INTEGER DEFAULT 0,total_bytes INTEGER,error_message TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP);").unwrap();
+        connection.execute_batch("CREATE TABLE downloads(id TEXT PRIMARY KEY,track_id TEXT,target_path TEXT,status TEXT,received_bytes INTEGER DEFAULT 0,total_bytes INTEGER,error_message TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,file_identity TEXT);").unwrap();
         connection
             .execute_batch("CREATE TABLE download_options(download_id TEXT);")
             .unwrap();
@@ -328,6 +330,125 @@ mod tests {
     }
 
     #[test]
+    fn removing_completed_download_preserves_a_replacement_and_sibling_lyrics() {
+        let connection = Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&connection).unwrap();
+        connection.execute_batch("INSERT INTO source_items(id,provider,bvid,cid) VALUES ('source','bilibili','BVTEST00001',1); INSERT INTO tracks(id,source_item_id,title) VALUES ('track','source','歌曲');").unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("bilimusic-replaced-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let audio = directory.join("song.m4a");
+        let lrc = directory.join("song.lrc");
+        std::fs::write(&audio, b"downloaded").unwrap();
+        std::fs::write(&lrc, b"user lyrics").unwrap();
+        DownloadRepository::create(&connection, "done", "track", &audio.to_string_lossy()).unwrap();
+        DownloadRepository::complete(&connection, "done", 10).unwrap();
+
+        let replacement = directory.join("replacement.tmp");
+        std::fs::write(&replacement, b"replacement-bytes").unwrap();
+        std::fs::remove_file(&audio).unwrap();
+        std::fs::rename(&replacement, &audio).unwrap();
+
+        DownloadRepository::remove(&connection, "done").unwrap();
+
+        assert_eq!(std::fs::read(&audio).unwrap(), b"replacement-bytes");
+        assert_eq!(std::fs::read(&lrc).unwrap(), b"user lyrics");
+        assert!(
+            DownloadRepository::status(&connection, "done")
+                .unwrap()
+                .is_none()
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn removing_legacy_record_without_identity_preserves_the_file() {
+        let connection = Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&connection).unwrap();
+        connection.execute_batch("INSERT INTO source_items(id,provider,bvid,cid) VALUES ('source','bilibili','BVTEST00001',1); INSERT INTO tracks(id,source_item_id,title) VALUES ('track','source','歌曲');").unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("bilimusic-legacy-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let audio = directory.join("song.m4a");
+        std::fs::write(&audio, b"audio").unwrap();
+        connection
+            .execute(
+                "INSERT INTO downloads(id,track_id,target_path,status,received_bytes,total_bytes) VALUES ('legacy','track',?1,'completed',5,5)",
+                [audio.to_string_lossy().as_ref()],
+            )
+            .unwrap();
+
+        DownloadRepository::remove(&connection, "legacy").unwrap();
+
+        assert_eq!(std::fs::read(&audio).unwrap(), b"audio");
+        assert!(
+            DownloadRepository::status(&connection, "legacy")
+                .unwrap()
+                .is_none()
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn commit_failure_restores_the_removed_download_file_and_record() {
+        let connection = Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&connection).unwrap();
+        connection.execute_batch("INSERT INTO source_items(id,provider,bvid,cid) VALUES ('source','bilibili','BVTEST00001',1); INSERT INTO tracks(id,source_item_id,title) VALUES ('track','source','歌曲');").unwrap();
+        let directory =
+            std::env::temp_dir().join(format!("bilimusic-commit-fail-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&directory).unwrap();
+        let audio = directory.join("song.m4a");
+        let lrc = directory.join("song.lrc");
+        std::fs::write(&audio, b"audio").unwrap();
+        std::fs::write(&lrc, b"user lyrics").unwrap();
+        DownloadRepository::create(&connection, "done", "track", &audio.to_string_lossy()).unwrap();
+        DownloadRepository::complete(&connection, "done", 5).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE remove_guard(download_id TEXT NOT NULL REFERENCES downloads(id) DEFERRABLE INITIALLY DEFERRED);
+                 INSERT INTO remove_guard(download_id) VALUES ('done');",
+            )
+            .unwrap();
+
+        let error = DownloadRepository::remove(&connection, "done").unwrap_err();
+
+        assert!(matches!(error, RemoveDownloadError::Database(_)));
+        assert_eq!(std::fs::read(&audio).unwrap(), b"audio");
+        assert_eq!(std::fs::read(&lrc).unwrap(), b"user lyrics");
+        assert_eq!(
+            DownloadRepository::status(&connection, "done")
+                .unwrap()
+                .as_deref(),
+            Some("completed")
+        );
+        let mut entries: Vec<_> = std::fs::read_dir(&directory)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        entries.sort();
+        assert_eq!(
+            entries,
+            vec![
+                std::ffi::OsString::from("song.lrc"),
+                std::ffi::OsString::from("song.m4a")
+            ]
+        );
+
+        connection
+            .execute_batch("DELETE FROM remove_guard;")
+            .unwrap();
+        DownloadRepository::remove(&connection, "done").unwrap();
+        assert!(!audio.exists());
+        assert_eq!(std::fs::read(&lrc).unwrap(), b"user lyrics");
+        assert!(
+            DownloadRepository::status(&connection, "done")
+                .unwrap()
+                .is_none()
+        );
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
     fn completion_timestamps_stay_valid_and_advance_within_one_millisecond() {
         let connection = Connection::open_in_memory().unwrap();
         crate::infrastructure::migrations::migrate(&connection).unwrap();
@@ -410,8 +531,26 @@ mod tests {
         .unwrap();
 
         let tx = connection.unchecked_transaction().unwrap();
-        assert!(DownloadRepository::write_completed_row(&tx, "job", "/tmp/first.m4a", 3).unwrap());
-        assert!(DownloadRepository::write_completed_row(&tx, "job", "/tmp/second.m4a", 3).unwrap());
+        assert!(
+            DownloadRepository::write_completed_row(
+                &tx,
+                "job",
+                "/tmp/first.m4a",
+                3,
+                "test-identity"
+            )
+            .unwrap()
+        );
+        assert!(
+            DownloadRepository::write_completed_row(
+                &tx,
+                "job",
+                "/tmp/second.m4a",
+                3,
+                "test-identity"
+            )
+            .unwrap()
+        );
         tx.commit().unwrap();
 
         assert_eq!(
@@ -655,20 +794,52 @@ impl DownloadRepository {
 
     #[cfg(test)]
     pub fn complete(connection: &Connection, id: &str, received: i64) -> rusqlite::Result<()> {
+        let target_path: Option<String> = connection
+            .query_row(
+                "SELECT target_path FROM downloads WHERE id=?1",
+                [id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let identity = target_path
+            .as_deref()
+            .and_then(|path| FileIdentity::of_path(Path::new(path)).ok())
+            .map(|identity| identity.fingerprint());
         let transaction = connection.unchecked_transaction()?;
-        complete_row(&transaction, id, None, received)?;
+        complete_row(&transaction, id, None, received, identity.as_deref())?;
         transaction.commit()
     }
 
     /// Complete a downloading row inside the caller's transaction. The target
-    /// path, completion status, deduplication and option cleanup commit together.
+    /// path, recorded file identity, completion status, deduplication and
+    /// option cleanup commit together.
     pub(crate) fn write_completed_row(
         connection: &Connection,
         id: &str,
         target_path: &str,
         received: i64,
+        file_identity: &str,
     ) -> rusqlite::Result<bool> {
-        complete_row(connection, id, Some(target_path), received)
+        complete_row(
+            connection,
+            id,
+            Some(target_path),
+            received,
+            Some(file_identity),
+        )
+    }
+
+    /// Mark tasks whose running instance is gone as failed so they can be
+    /// removed or retried. Paused tasks keep their resumable state.
+    pub(crate) fn fail_interrupted(
+        connection: &Connection,
+        message: &str,
+    ) -> rusqlite::Result<usize> {
+        connection.execute(
+            "UPDATE downloads SET status='failed',error_message=?1,updated_at=CURRENT_TIMESTAMP
+             WHERE status IN ('queued','downloading')",
+            [message],
+        )
     }
 
     pub(crate) fn fail_unfinished(
@@ -713,16 +884,46 @@ impl DownloadRepository {
     }
 
     pub fn remove(connection: &Connection, id: &str) -> Result<(), RemoveDownloadError> {
+        Self::remove_with_hook(connection, id, || {})
+    }
+
+    fn remove_with_hook(
+        connection: &Connection,
+        id: &str,
+        before_commit: impl FnOnce(),
+    ) -> Result<(), RemoveDownloadError> {
+        removal::finish(connection, id)?;
+        let token = removal::prepare(connection, id)?;
+        let result = Self::remove_record(connection, id, &token, before_commit);
+        // SQLite rolls back before we consult the durable intent. Use the same
+        // recovery path on a failed commit, a successful commit and restart.
+        removal::finish(connection, id)?;
+        result
+    }
+
+    pub(crate) fn recover_removals(connection: &Connection) {
+        if removal::recover(connection).is_err() {
+            eprintln!("Download cleanup pending; retrying next time this profile opens");
+        }
+    }
+
+    fn remove_record(
+        connection: &Connection,
+        id: &str,
+        token: &str,
+        before_commit: impl FnOnce(),
+    ) -> Result<(), RemoveDownloadError> {
         let tx = connection.unchecked_transaction()?;
-        let Some((path, status, track_id)) = tx
+        let Some((path, status, track_id, file_identity)) = tx
             .query_row(
-                "SELECT target_path,status,track_id FROM downloads WHERE id=?1",
+                "SELECT target_path,status,track_id,file_identity FROM downloads WHERE id=?1",
                 [id],
                 |row| {
                     Ok((
                         row.get::<_, String>(0)?,
                         row.get::<_, String>(1)?,
                         row.get::<_, String>(2)?,
+                        row.get::<_, Option<String>>(3)?,
                     ))
                 },
             )
@@ -749,13 +950,10 @@ impl DownloadRepository {
             [&path],
         )?;
         super::track_cleanup::collect_unreferenced(&tx, &candidates)?;
-        match std::fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(RemoveDownloadError::FileUnavailable),
+        if let Some(identity) = file_identity {
+            removal::stage(&tx, id, token, &path, &identity)?;
         }
-        // A sibling `.lrc` may be the user's own file: removing the audio must
-        // not delete anything at a path only inferred from the audio name.
+        before_commit();
         tx.commit()?;
         Ok(())
     }
@@ -785,6 +983,7 @@ fn complete_row(
     id: &str,
     target_path: Option<&str>,
     received: i64,
+    file_identity: Option<&str>,
 ) -> rusqlite::Result<bool> {
     // Keep a standard timestamp that strictly advances past the previous
     // completed row of the same track, so completions in one millisecond still
@@ -792,6 +991,7 @@ fn complete_row(
     let changed = connection.execute(
         "UPDATE downloads SET status='completed',
          target_path=COALESCE(?2,target_path),
+         file_identity=?4,
          received_bytes=?3,total_bytes=?3,error_message=NULL,
          updated_at=MAX(
            strftime('%Y-%m-%d %H:%M:%f','now'),
@@ -804,7 +1004,7 @@ fn complete_row(
              '')
          )
          WHERE id=?1 AND (?2 IS NULL OR status IN ('downloading','completed'))",
-        params![id, target_path, received],
+        params![id, target_path, received, file_identity],
     )?;
     if changed == 0 {
         return Ok(false);

@@ -739,7 +739,19 @@ struct DirectRegistry {
 impl Default for DirectRegistry {
     fn default() -> Self {
         Self {
-            adapters: vec![super::plugin_blob::direct_adapter()],
+            adapters: {
+                #[cfg(desktop)]
+                {
+                    vec![
+                        super::plugin_blob::direct_adapter(),
+                        super::plugin_window::direct_adapter(),
+                    ]
+                }
+                #[cfg(not(desktop))]
+                {
+                    vec![super::plugin_blob::direct_adapter()]
+                }
+            },
         }
     }
 }
@@ -786,7 +798,13 @@ impl FrontendBridge {
     }
 
     fn direct_adapter(&self, call: &PluginCall) -> Option<&DirectAdapter> {
-        (self.blob_direct_debug() && normal_logical_context(call))
+        if !normal_logical_context(call) {
+            return None;
+        }
+        if call.method.starts_with("window.") {
+            return self.direct.find(&call.method);
+        }
+        self.blob_direct_debug()
             .then(|| self.direct.find(&call.method))
             .flatten()
     }
@@ -1524,6 +1542,11 @@ impl PluginHost {
             }
         };
         self.dispatches.invalidate_plugin(&owner.id, failure);
+        #[cfg(desktop)]
+        {
+            super::plugin_window::release_instance(app, &owner.instance);
+            super::plugin_window::release_plugin_effect(app, &owner.id);
+        }
         self.deactivate_owner(owner);
         self.pages.close_instance(&owner.instance);
         app.state::<PluginRegistry>().clear_verified_packages();
@@ -1544,6 +1567,8 @@ impl PluginHost {
             .map(|(_, instance)| self.stop_instance(app, &instance, reason))
             .collect::<Vec<_>>();
         futures_util::future::join_all(stops).await;
+        #[cfg(desktop)]
+        super::plugin_window::clear_host_presentation(app);
     }
 
     #[cfg(desktop)]
@@ -1816,16 +1841,17 @@ impl PluginHost {
         let prepared = self.prepare_activation(plugin, registry)?;
         {
             let mut instances = self.instances.lock().await;
-            if accelerate {
-                self.check_activation_identity(
-                    plugin,
-                    account,
-                    generation,
-                    registry,
-                    &read_account,
-                    &read_safe_mode,
-                )?;
-            }
+            // Re-check identity after every wait for the instance map, including
+            // the copy-before-reuse path, so account, generation, safe mode or
+            // authority changes cannot reuse a stale instance.
+            self.check_activation_identity(
+                plugin,
+                account,
+                generation,
+                registry,
+                &read_account,
+                &read_safe_mode,
+            )?;
             if let Some(current) = instances.get(&id) {
                 if let Some(instance) =
                     self.reusable_instance(&instances, plugin, account, registry)
@@ -5409,6 +5435,125 @@ mod tests {
         assert_eq!(host.reuse_metrics.fast_reuses.load(Ordering::Acquire), 0);
         assert_eq!(host.reuse_metrics.reuse_hits.load(Ordering::Acquire), 0);
         r22_stop(&instance).await;
+    }
+
+    #[tokio::test]
+    async fn slow_reuse_rechecks_identity_after_waiting_for_instance_lock() {
+        const SOURCE: &str = "export function activate() {}";
+        let registry = R22Registry::new();
+        let plugin = r22_plugin(&"a".repeat(64), Vec::new(), SOURCE);
+        let expires = r22_expiry();
+        registry.registry.test_set_desktop_catalog(&plugin, expires);
+        let epoch = registry.registry.executable_epoch_stamp();
+        let owner = r22_owner(&plugin, "current", epoch, expires);
+        let instance = Arc::new(Instance {
+            owner: Arc::new(owner),
+            runtime: PluginRuntime::test_fixture_running(),
+            opened_pages: Mutex::default(),
+        });
+        let host = PluginHost::default();
+        host.instances
+            .lock()
+            .await
+            .insert(plugin.manifest.id.clone(), instance.clone());
+        let generation = *host.generation.borrow();
+        assert!(!registry.registry.page_acceleration(Some(false)).unwrap());
+
+        let account_reads = AtomicUsize::new(0);
+        let read_account = || {
+            if account_reads.fetch_add(1, Ordering::AcqRel) == 0 {
+                Ok("current".to_string())
+            } else {
+                Ok("other".to_string())
+            }
+        };
+        let guard = host.instances.lock().await;
+        let mut future = Box::pin(host.plan_activation(
+            ActivationTarget {
+                plugin: &plugin,
+                account: "current",
+                generation,
+                registry: &registry.registry,
+            },
+            &read_account,
+            || Ok(false),
+            |_, _| panic!("must not stop on stale account"),
+        ));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut future)
+                .await
+                .is_err()
+        );
+        assert_eq!(account_reads.load(Ordering::Acquire), 1);
+        drop(guard);
+        match future.await {
+            Err(error) => assert_eq!(error.code, "cancelled"),
+            Ok(_) => panic!("stale account after lock wait must not reuse"),
+        }
+        assert_eq!(account_reads.load(Ordering::Acquire), 2);
+
+        let safe_mode_reads = AtomicUsize::new(0);
+        let read_safe_mode = || {
+            if safe_mode_reads.fetch_add(1, Ordering::AcqRel) == 0 {
+                Ok(false)
+            } else {
+                Ok(true)
+            }
+        };
+        let guard = host.instances.lock().await;
+        let mut future = Box::pin(host.plan_activation(
+            ActivationTarget {
+                plugin: &plugin,
+                account: "current",
+                generation,
+                registry: &registry.registry,
+            },
+            || Ok("current".to_string()),
+            &read_safe_mode,
+            |_, _| panic!("must not stop when safe mode changes"),
+        ));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut future)
+                .await
+                .is_err()
+        );
+        assert_eq!(safe_mode_reads.load(Ordering::Acquire), 1);
+        drop(guard);
+        match future.await {
+            Err(error) => assert_eq!(error.code, "cancelled"),
+            Ok(_) => panic!("safe mode change after lock wait must not reuse"),
+        }
+        assert_eq!(safe_mode_reads.load(Ordering::Acquire), 2);
+
+        let guard = host.instances.lock().await;
+        let mut future = Box::pin(host.plan_activation(
+            ActivationTarget {
+                plugin: &plugin,
+                account: "current",
+                generation,
+                registry: &registry.registry,
+            },
+            || Ok("current".to_string()),
+            || Ok(false),
+            |_, _| panic!("must not stop on stale generation"),
+        ));
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), &mut future)
+                .await
+                .is_err()
+        );
+        host.invalidate();
+        drop(guard);
+        match future.await {
+            Err(error) => assert_eq!(error.code, "cancelled"),
+            Ok(_) => panic!("stale generation after lock wait must not reuse"),
+        }
+
+        assert_eq!(host.reuse_metrics.source_copies.load(Ordering::Acquire), 3);
+        assert_eq!(host.reuse_metrics.fast_reuses.load(Ordering::Acquire), 0);
+        assert_eq!(host.reuse_metrics.reuse_hits.load(Ordering::Acquire), 0);
+        assert!(instance.runtime.is_running());
+        instance.runtime.stop();
     }
 
     #[cfg(unix)]

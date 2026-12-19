@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "冻结 Chrome 回放模拟宿主支持绘制预算租约并校验额度与逐帧不通信。",
+  "detail": "新增 scripts/plugins/freeze34-drawing-budget.mjs，按 R31 Rust drawing_budget_lease 的真实契约实现窗口级会话租约：校验会话、序号与字节，记录跨窗口合计与峰值，同序号同字节幂等，乱序、冲突、超额与释放/替换后的晚到请求按契约标记 stale/revoked 且不泄漏额度。scripts/plugins/freeze34-chrome.mjs 的浏览器 Tauri 模拟宿主接入该租约，修复 effect-vinyl-stage 与 effect-bands-backdrop 因 drawing_budget_lease 返回 null 导致的 canvas2d 回退；冻结回放额外渲染多帧验证静态舞台只申请一次、不逐帧通信，并核对宿主额度、实际授予字节与账本一致。每个 Chrome 页面自检模拟宿主契约负例（非法参数、超额拒绝、幂等/乱序、释放与替换撤权），冻结报告记录请求、回复、宿主统计与自检结果。补充 tests/r34-freeze-chrome-budget.test.mjs 定向回归；未改生产接线、测试预算或守护规则。"
+}

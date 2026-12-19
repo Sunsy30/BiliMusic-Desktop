@@ -409,7 +409,10 @@ export function sampleLyricBlockProgress(model: LyricStageModel, timeMs?: number
     'host.clock': positionMs,
     'control.value': songProgress,
     'control.press': 0,
-    'theme.mode': 0
+    'theme.mode': 0,
+    'audio.bands': 0,
+    'audio.energy': 0,
+    'audio.peak': 0
   })
   return Object.freeze({
     timeMs: lyricTimeMs,
@@ -449,6 +452,12 @@ export function stageDriverProgress(driver: string, frame: LyricStageFrame): num
       return frame.songProgress
     case 'list.visibility':
       return frame.activeIndex >= 0 ? 1 : 0
+    case 'audio.bands':
+    case 'audio.energy':
+    case 'audio.peak': {
+      const value = frame.inputs[driver]
+      return typeof value === 'number' && Number.isFinite(value) ? value : 0
+    }
     default:
       return frame.songProgress
   }

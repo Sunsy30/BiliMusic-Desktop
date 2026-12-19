@@ -87,8 +87,8 @@ export function reserveMemory(kind: MemoryKind, bytes: number): MemoryLease {
   }
 }
 
-export function memoryAvailable(kind: MemoryKind) {
-  return Math.max(0, MEMORY_LIMITS[kind] - states[kind].used)
+export function memoryAvailable(kind: MemoryKind, limit = MEMORY_LIMITS[kind]) {
+  return Math.max(0, limit - states[kind].used)
 }
 
 export function memorySnapshot(): MemorySnapshot {

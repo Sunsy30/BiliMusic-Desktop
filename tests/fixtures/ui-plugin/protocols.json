@@ -204,6 +204,35 @@
       "snapshot": "snapshot-1",
       "where": "next"
     },
+    "WindowOpenInput": {
+      "area": "floating-lyrics",
+      "position": {
+        "x": 120,
+        "y": 120,
+        "width": 720,
+        "height": 176
+      },
+      "alwaysOnTop": true,
+      "clickThrough": false,
+      "transparent": true
+    },
+    "WindowFrame": {
+      "id": "track-1",
+      "title": "Song",
+      "artist": "Singer",
+      "lines": [
+        {
+          "timeMs": 0,
+          "endTimeMs": 2000,
+          "text": "Hello"
+        }
+      ],
+      "position": 0,
+      "rate": 1,
+      "playing": true,
+      "biasMs": 0,
+      "theme": "dark"
+    },
     "StandardBatch": {
       "page": "page-1",
       "sequence": 1,
@@ -1294,21 +1323,89 @@
           "ios",
           "android",
           "harmony"
+        ],
+        "audio.bands": [
+          "macos",
+          "windows",
+          "linux",
+          "ios",
+          "android",
+          "car",
+          "harmony"
+        ],
+        "audio.energy": [
+          "macos",
+          "windows",
+          "linux",
+          "ios",
+          "android",
+          "car",
+          "harmony"
+        ],
+        "audio.peak": [
+          "macos",
+          "windows",
+          "linux",
+          "ios",
+          "android",
+          "car",
+          "harmony"
+        ],
+        "render.waapi": [
+          "macos",
+          "windows",
+          "linux",
+          "ios",
+          "android",
+          "car",
+          "harmony"
+        ],
+        "render.canvas2d": [
+          "macos",
+          "windows",
+          "linux",
+          "ios",
+          "android",
+          "car",
+          "harmony"
+        ],
+        "render.webgl2": [
+          "macos",
+          "windows",
+          "linux",
+          "ios",
+          "android",
+          "car",
+          "harmony"
         ]
       },
       "unsupportedCapabilities": [
-        "audio.bands",
-        "audio.energy",
-        "audio.peak",
-        "render.waapi",
-        "render.canvas2d",
-        "render.webgl2",
         "render.worker",
         "platform.snapshot",
         "platform.native-window",
         "window.floating",
         "render.shader"
       ],
+      "drawing": {
+        "backends": [
+          "auto",
+          "canvas2d",
+          "pixi",
+          "three"
+        ],
+        "layerKinds": [
+          "rect",
+          "ellipse",
+          "path",
+          "bars",
+          "particles"
+        ],
+        "limits": {
+          "layers": 32,
+          "instances": 256,
+          "bars": 64
+        }
+      },
       "actions": {
         "display.next": {
           "permission": null,
@@ -2037,6 +2134,210 @@
               "car",
               "harmony"
             ]
+          }
+        }
+      },
+      "wave": {
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "wave.stage",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "contributes": {
+            "effects": [
+              {
+                "id": "spectrum-backdrop",
+                "title": "频段背景",
+                "entry": "effects/spectrum-backdrop.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "effects/spectrum-backdrop.json": {
+            "schema": 1,
+            "match": {
+              "role": "background",
+              "intent": "highlight",
+              "region": "lyrics.background"
+            },
+            "driver": "audio.bands",
+            "capabilities": [
+              "audio.bands",
+              "audio.energy",
+              "audio.peak",
+              "visual.keyframes",
+              "visual.paths",
+              "render.webgl2"
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "car",
+              "harmony"
+            ],
+            "paths": [
+              {
+                "id": "wave",
+                "kind": "polyline",
+                "points": [
+                  [
+                    0,
+                    80
+                  ],
+                  [
+                    25,
+                    55
+                  ],
+                  [
+                    50,
+                    85
+                  ],
+                  [
+                    75,
+                    45
+                  ],
+                  [
+                    100,
+                    70
+                  ]
+                ]
+              }
+            ],
+            "drawing": {
+              "backend": "pixi",
+              "layers": [
+                {
+                  "id": "backdrop",
+                  "kind": "rect",
+                  "target": "background",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "color": "#0f1c2e",
+                  "opacity": 0.6
+                },
+                {
+                  "id": "bars",
+                  "kind": "bars",
+                  "target": "visualizer",
+                  "x": 12,
+                  "y": 62,
+                  "width": 76,
+                  "height": 26,
+                  "count": 16,
+                  "color": "#51dbea",
+                  "gap": 0.18
+                },
+                {
+                  "id": "wave",
+                  "kind": "path",
+                  "target": "path.wave",
+                  "path": "wave",
+                  "color": "#9fe8f2",
+                  "strokeWidth": 1.5
+                },
+                {
+                  "id": "dust",
+                  "kind": "particles",
+                  "target": "self.dust",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "count": 24,
+                  "seed": 7,
+                  "color": "#b8f4ff",
+                  "size": 1.2
+                }
+              ]
+            },
+            "tracks": [
+              {
+                "target": "background",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    1,
+                    0.8
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "visualizer",
+                "property": "value",
+                "keys": [
+                  [
+                    0,
+                    0.8
+                  ],
+                  [
+                    1,
+                    1
+                  ]
+                ]
+              },
+              {
+                "target": "path.wave",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    0.5,
+                    1
+                  ],
+                  [
+                    1,
+                    0.5
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "self.dust",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.4
+                  ],
+                  [
+                    0.5,
+                    0.9
+                  ],
+                  [
+                    1,
+                    0.4
+                  ]
+                ],
+                "easing": "ease-in-out"
+              }
+            ],
+            "fallback": "host"
           }
         }
       }
@@ -6085,11 +6386,11 @@
         "error": null
       },
       {
-        "id": "derived-unsupported-capability",
+        "id": "audio-time-fallback",
         "category": "effects",
         "manifest": {
           "format": "bmplugin/1",
-          "id": "river.motion",
+          "id": "wave.stage",
           "version": "1.0.0",
           "hostApiVersion": 2,
           "minAppVersion": "0.6.0",
@@ -6107,21 +6408,30 @@
           "contributes": {
             "effects": [
               {
-                "id": "depth",
-                "title": "景深返回",
-                "entry": "effects/depth.json"
+                "id": "spectrum-backdrop",
+                "title": "频段背景",
+                "entry": "effects/spectrum-backdrop.json"
               }
             ]
           }
         },
         "files": {
-          "effects/depth.json": {
+          "effects/spectrum-backdrop.json": {
             "schema": 1,
             "match": {
-              "role": "navigation.stack",
-              "intent": "back"
+              "role": "background",
+              "intent": "highlight",
+              "region": "lyrics.background"
             },
             "driver": "audio.bands",
+            "capabilities": [
+              "audio.bands",
+              "audio.energy",
+              "audio.peak",
+              "visual.keyframes",
+              "visual.paths",
+              "render.webgl2"
+            ],
             "platforms": [
               "macos",
               "windows",
@@ -6131,7 +6441,1712 @@
               "car",
               "harmony"
             ],
-            "tracks": [],
+            "paths": [
+              {
+                "id": "wave",
+                "kind": "polyline",
+                "points": [
+                  [
+                    0,
+                    80
+                  ],
+                  [
+                    25,
+                    55
+                  ],
+                  [
+                    50,
+                    85
+                  ],
+                  [
+                    75,
+                    45
+                  ],
+                  [
+                    100,
+                    70
+                  ]
+                ]
+              }
+            ],
+            "drawing": {
+              "backend": "pixi",
+              "layers": [
+                {
+                  "id": "backdrop",
+                  "kind": "rect",
+                  "target": "background",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "color": "#0f1c2e",
+                  "opacity": 0.6
+                },
+                {
+                  "id": "bars",
+                  "kind": "bars",
+                  "target": "visualizer",
+                  "x": 12,
+                  "y": 62,
+                  "width": 76,
+                  "height": 26,
+                  "count": 16,
+                  "color": "#51dbea",
+                  "gap": 0.18
+                },
+                {
+                  "id": "wave",
+                  "kind": "path",
+                  "target": "path.wave",
+                  "path": "wave",
+                  "color": "#9fe8f2",
+                  "strokeWidth": 1.5
+                },
+                {
+                  "id": "dust",
+                  "kind": "particles",
+                  "target": "self.dust",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "count": 24,
+                  "seed": 7,
+                  "color": "#b8f4ff",
+                  "size": 1.2
+                }
+              ]
+            },
+            "tracks": [
+              {
+                "target": "background",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    1,
+                    0.8
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "visualizer",
+                "property": "value",
+                "keys": [
+                  [
+                    0,
+                    0.8
+                  ],
+                  [
+                    1,
+                    1
+                  ]
+                ]
+              },
+              {
+                "target": "path.wave",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    0.5,
+                    1
+                  ],
+                  [
+                    1,
+                    0.5
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "self.dust",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.4
+                  ],
+                  [
+                    0.5,
+                    0.9
+                  ],
+                  [
+                    1,
+                    0.4
+                  ]
+                ],
+                "easing": "ease-in-out"
+              }
+            ],
+            "fallback": "host"
+          }
+        },
+        "error": null
+      },
+      {
+        "id": "drawing-canvas2d",
+        "category": "effects",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "wave.stage",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "contributes": {
+            "effects": [
+              {
+                "id": "spectrum-backdrop",
+                "title": "频段背景",
+                "entry": "effects/spectrum-backdrop.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "effects/spectrum-backdrop.json": {
+            "schema": 1,
+            "match": {
+              "role": "background",
+              "intent": "highlight",
+              "region": "lyrics.background"
+            },
+            "driver": "audio.bands",
+            "capabilities": [
+              "audio.bands",
+              "visual.keyframes",
+              "visual.paths",
+              "render.canvas2d"
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "car",
+              "harmony"
+            ],
+            "paths": [
+              {
+                "id": "wave",
+                "kind": "polyline",
+                "points": [
+                  [
+                    0,
+                    80
+                  ],
+                  [
+                    25,
+                    55
+                  ],
+                  [
+                    50,
+                    85
+                  ],
+                  [
+                    75,
+                    45
+                  ],
+                  [
+                    100,
+                    70
+                  ]
+                ]
+              }
+            ],
+            "drawing": {
+              "backend": "canvas2d",
+              "layers": [
+                {
+                  "id": "backdrop",
+                  "kind": "rect",
+                  "target": "background",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "color": "#0f1c2e",
+                  "opacity": 0.6
+                },
+                {
+                  "id": "bars",
+                  "kind": "bars",
+                  "target": "visualizer",
+                  "x": 12,
+                  "y": 62,
+                  "width": 76,
+                  "height": 26,
+                  "count": 16,
+                  "color": "#51dbea",
+                  "gap": 0.18
+                },
+                {
+                  "id": "wave",
+                  "kind": "path",
+                  "target": "path.wave",
+                  "path": "wave",
+                  "color": "#9fe8f2",
+                  "strokeWidth": 1.5
+                },
+                {
+                  "id": "dust",
+                  "kind": "particles",
+                  "target": "self.dust",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "count": 24,
+                  "seed": 7,
+                  "color": "#b8f4ff",
+                  "size": 1.2
+                }
+              ]
+            },
+            "tracks": [
+              {
+                "target": "background",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    1,
+                    0.8
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "visualizer",
+                "property": "value",
+                "keys": [
+                  [
+                    0,
+                    0.8
+                  ],
+                  [
+                    1,
+                    1
+                  ]
+                ]
+              },
+              {
+                "target": "path.wave",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    0.5,
+                    1
+                  ],
+                  [
+                    1,
+                    0.5
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "self.dust",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.4
+                  ],
+                  [
+                    0.5,
+                    0.9
+                  ],
+                  [
+                    1,
+                    0.4
+                  ]
+                ],
+                "easing": "ease-in-out"
+              }
+            ],
+            "fallback": "host"
+          }
+        },
+        "error": null
+      },
+      {
+        "id": "drawing-three",
+        "category": "effects",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "wave.stage",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "contributes": {
+            "effects": [
+              {
+                "id": "spectrum-backdrop",
+                "title": "频段背景",
+                "entry": "effects/spectrum-backdrop.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "effects/spectrum-backdrop.json": {
+            "schema": 1,
+            "match": {
+              "role": "background",
+              "intent": "highlight",
+              "region": "lyrics.background"
+            },
+            "driver": "audio.bands",
+            "capabilities": [
+              "audio.bands",
+              "audio.energy",
+              "audio.peak",
+              "visual.keyframes",
+              "visual.paths",
+              "render.webgl2"
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "car",
+              "harmony"
+            ],
+            "paths": [
+              {
+                "id": "wave",
+                "kind": "polyline",
+                "points": [
+                  [
+                    0,
+                    80
+                  ],
+                  [
+                    25,
+                    55
+                  ],
+                  [
+                    50,
+                    85
+                  ],
+                  [
+                    75,
+                    45
+                  ],
+                  [
+                    100,
+                    70
+                  ]
+                ]
+              }
+            ],
+            "drawing": {
+              "backend": "three",
+              "layers": [
+                {
+                  "id": "backdrop",
+                  "kind": "rect",
+                  "target": "background",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "color": "#0f1c2e",
+                  "opacity": 0.6
+                },
+                {
+                  "id": "bars",
+                  "kind": "bars",
+                  "target": "visualizer",
+                  "x": 12,
+                  "y": 62,
+                  "width": 76,
+                  "height": 26,
+                  "count": 16,
+                  "color": "#51dbea",
+                  "gap": 0.18
+                },
+                {
+                  "id": "wave",
+                  "kind": "path",
+                  "target": "path.wave",
+                  "path": "wave",
+                  "color": "#9fe8f2",
+                  "strokeWidth": 1.5
+                },
+                {
+                  "id": "dust",
+                  "kind": "particles",
+                  "target": "self.dust",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "count": 24,
+                  "seed": 7,
+                  "color": "#b8f4ff",
+                  "size": 1.2
+                }
+              ]
+            },
+            "tracks": [
+              {
+                "target": "background",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    1,
+                    0.8
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "visualizer",
+                "property": "value",
+                "keys": [
+                  [
+                    0,
+                    0.8
+                  ],
+                  [
+                    1,
+                    1
+                  ]
+                ]
+              },
+              {
+                "target": "path.wave",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    0.5,
+                    1
+                  ],
+                  [
+                    1,
+                    0.5
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "self.dust",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.4
+                  ],
+                  [
+                    0.5,
+                    0.9
+                  ],
+                  [
+                    1,
+                    0.4
+                  ]
+                ],
+                "easing": "ease-in-out"
+              }
+            ],
+            "fallback": "host"
+          }
+        },
+        "error": null
+      },
+      {
+        "id": "drawing-missing-webgl-capability",
+        "category": "effects",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "wave.stage",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "contributes": {
+            "effects": [
+              {
+                "id": "spectrum-backdrop",
+                "title": "频段背景",
+                "entry": "effects/spectrum-backdrop.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "effects/spectrum-backdrop.json": {
+            "schema": 1,
+            "match": {
+              "role": "background",
+              "intent": "highlight",
+              "region": "lyrics.background"
+            },
+            "driver": "audio.bands",
+            "capabilities": [
+              "audio.bands",
+              "visual.keyframes",
+              "visual.paths",
+              "render.canvas2d"
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "car",
+              "harmony"
+            ],
+            "paths": [
+              {
+                "id": "wave",
+                "kind": "polyline",
+                "points": [
+                  [
+                    0,
+                    80
+                  ],
+                  [
+                    25,
+                    55
+                  ],
+                  [
+                    50,
+                    85
+                  ],
+                  [
+                    75,
+                    45
+                  ],
+                  [
+                    100,
+                    70
+                  ]
+                ]
+              }
+            ],
+            "drawing": {
+              "backend": "pixi",
+              "layers": [
+                {
+                  "id": "backdrop",
+                  "kind": "rect",
+                  "target": "background",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "color": "#0f1c2e",
+                  "opacity": 0.6
+                },
+                {
+                  "id": "bars",
+                  "kind": "bars",
+                  "target": "visualizer",
+                  "x": 12,
+                  "y": 62,
+                  "width": 76,
+                  "height": 26,
+                  "count": 16,
+                  "color": "#51dbea",
+                  "gap": 0.18
+                },
+                {
+                  "id": "wave",
+                  "kind": "path",
+                  "target": "path.wave",
+                  "path": "wave",
+                  "color": "#9fe8f2",
+                  "strokeWidth": 1.5
+                },
+                {
+                  "id": "dust",
+                  "kind": "particles",
+                  "target": "self.dust",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "count": 24,
+                  "seed": 7,
+                  "color": "#b8f4ff",
+                  "size": 1.2
+                }
+              ]
+            },
+            "tracks": [
+              {
+                "target": "background",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    1,
+                    0.8
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "visualizer",
+                "property": "value",
+                "keys": [
+                  [
+                    0,
+                    0.8
+                  ],
+                  [
+                    1,
+                    1
+                  ]
+                ]
+              },
+              {
+                "target": "path.wave",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    0.5,
+                    1
+                  ],
+                  [
+                    1,
+                    0.5
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "self.dust",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.4
+                  ],
+                  [
+                    0.5,
+                    0.9
+                  ],
+                  [
+                    1,
+                    0.4
+                  ]
+                ],
+                "easing": "ease-in-out"
+              }
+            ],
+            "fallback": "host"
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "drawing-unknown-backend",
+        "category": "effects",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "wave.stage",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "contributes": {
+            "effects": [
+              {
+                "id": "spectrum-backdrop",
+                "title": "频段背景",
+                "entry": "effects/spectrum-backdrop.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "effects/spectrum-backdrop.json": {
+            "schema": 1,
+            "match": {
+              "role": "background",
+              "intent": "highlight",
+              "region": "lyrics.background"
+            },
+            "driver": "audio.bands",
+            "capabilities": [
+              "audio.bands",
+              "audio.energy",
+              "audio.peak",
+              "visual.keyframes",
+              "visual.paths",
+              "render.webgl2"
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "car",
+              "harmony"
+            ],
+            "paths": [
+              {
+                "id": "wave",
+                "kind": "polyline",
+                "points": [
+                  [
+                    0,
+                    80
+                  ],
+                  [
+                    25,
+                    55
+                  ],
+                  [
+                    50,
+                    85
+                  ],
+                  [
+                    75,
+                    45
+                  ],
+                  [
+                    100,
+                    70
+                  ]
+                ]
+              }
+            ],
+            "drawing": {
+              "backend": "webgpu",
+              "layers": [
+                {
+                  "id": "backdrop",
+                  "kind": "rect",
+                  "target": "background",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "color": "#0f1c2e",
+                  "opacity": 0.6
+                },
+                {
+                  "id": "bars",
+                  "kind": "bars",
+                  "target": "visualizer",
+                  "x": 12,
+                  "y": 62,
+                  "width": 76,
+                  "height": 26,
+                  "count": 16,
+                  "color": "#51dbea",
+                  "gap": 0.18
+                },
+                {
+                  "id": "wave",
+                  "kind": "path",
+                  "target": "path.wave",
+                  "path": "wave",
+                  "color": "#9fe8f2",
+                  "strokeWidth": 1.5
+                },
+                {
+                  "id": "dust",
+                  "kind": "particles",
+                  "target": "self.dust",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "count": 24,
+                  "seed": 7,
+                  "color": "#b8f4ff",
+                  "size": 1.2
+                }
+              ]
+            },
+            "tracks": [
+              {
+                "target": "background",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    1,
+                    0.8
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "visualizer",
+                "property": "value",
+                "keys": [
+                  [
+                    0,
+                    0.8
+                  ],
+                  [
+                    1,
+                    1
+                  ]
+                ]
+              },
+              {
+                "target": "path.wave",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    0.5,
+                    1
+                  ],
+                  [
+                    1,
+                    0.5
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "self.dust",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.4
+                  ],
+                  [
+                    0.5,
+                    0.9
+                  ],
+                  [
+                    1,
+                    0.4
+                  ]
+                ],
+                "easing": "ease-in-out"
+              }
+            ],
+            "fallback": "host"
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "drawing-oversized-instances",
+        "category": "effects",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "wave.stage",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "contributes": {
+            "effects": [
+              {
+                "id": "spectrum-backdrop",
+                "title": "频段背景",
+                "entry": "effects/spectrum-backdrop.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "effects/spectrum-backdrop.json": {
+            "schema": 1,
+            "match": {
+              "role": "background",
+              "intent": "highlight",
+              "region": "lyrics.background"
+            },
+            "driver": "audio.bands",
+            "capabilities": [
+              "audio.bands",
+              "audio.energy",
+              "audio.peak",
+              "visual.keyframes",
+              "visual.paths",
+              "render.webgl2"
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "car",
+              "harmony"
+            ],
+            "paths": [
+              {
+                "id": "wave",
+                "kind": "polyline",
+                "points": [
+                  [
+                    0,
+                    80
+                  ],
+                  [
+                    25,
+                    55
+                  ],
+                  [
+                    50,
+                    85
+                  ],
+                  [
+                    75,
+                    45
+                  ],
+                  [
+                    100,
+                    70
+                  ]
+                ]
+              }
+            ],
+            "drawing": {
+              "backend": "pixi",
+              "layers": [
+                {
+                  "id": "dust",
+                  "kind": "particles",
+                  "target": "self.dust",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "count": 257,
+                  "seed": 7,
+                  "color": "#b8f4ff",
+                  "size": 1.2
+                }
+              ]
+            },
+            "tracks": [
+              {
+                "target": "background",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    1,
+                    0.8
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "visualizer",
+                "property": "value",
+                "keys": [
+                  [
+                    0,
+                    0.8
+                  ],
+                  [
+                    1,
+                    1
+                  ]
+                ]
+              },
+              {
+                "target": "path.wave",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    0.5,
+                    1
+                  ],
+                  [
+                    1,
+                    0.5
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "self.dust",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.4
+                  ],
+                  [
+                    0.5,
+                    0.9
+                  ],
+                  [
+                    1,
+                    0.4
+                  ]
+                ],
+                "easing": "ease-in-out"
+              }
+            ],
+            "fallback": "host"
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "drawing-unknown-path",
+        "category": "effects",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "wave.stage",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "contributes": {
+            "effects": [
+              {
+                "id": "spectrum-backdrop",
+                "title": "频段背景",
+                "entry": "effects/spectrum-backdrop.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "effects/spectrum-backdrop.json": {
+            "schema": 1,
+            "match": {
+              "role": "background",
+              "intent": "highlight",
+              "region": "lyrics.background"
+            },
+            "driver": "audio.bands",
+            "capabilities": [
+              "audio.bands",
+              "audio.energy",
+              "audio.peak",
+              "visual.keyframes",
+              "visual.paths",
+              "render.webgl2"
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "car",
+              "harmony"
+            ],
+            "paths": [
+              {
+                "id": "wave",
+                "kind": "polyline",
+                "points": [
+                  [
+                    0,
+                    80
+                  ],
+                  [
+                    25,
+                    55
+                  ],
+                  [
+                    50,
+                    85
+                  ],
+                  [
+                    75,
+                    45
+                  ],
+                  [
+                    100,
+                    70
+                  ]
+                ]
+              }
+            ],
+            "drawing": {
+              "backend": "pixi",
+              "layers": [
+                {
+                  "id": "wave",
+                  "kind": "path",
+                  "target": "path.wave",
+                  "path": "missing",
+                  "color": "#9fe8f2",
+                  "strokeWidth": 1.5
+                }
+              ]
+            },
+            "tracks": [
+              {
+                "target": "background",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    1,
+                    0.8
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "visualizer",
+                "property": "value",
+                "keys": [
+                  [
+                    0,
+                    0.8
+                  ],
+                  [
+                    1,
+                    1
+                  ]
+                ]
+              },
+              {
+                "target": "path.wave",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    0.5,
+                    1
+                  ],
+                  [
+                    1,
+                    0.5
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "self.dust",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.4
+                  ],
+                  [
+                    0.5,
+                    0.9
+                  ],
+                  [
+                    1,
+                    0.4
+                  ]
+                ],
+                "easing": "ease-in-out"
+              }
+            ],
+            "fallback": "host"
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "drawing-duplicate-layer",
+        "category": "effects",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "wave.stage",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "contributes": {
+            "effects": [
+              {
+                "id": "spectrum-backdrop",
+                "title": "频段背景",
+                "entry": "effects/spectrum-backdrop.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "effects/spectrum-backdrop.json": {
+            "schema": 1,
+            "match": {
+              "role": "background",
+              "intent": "highlight",
+              "region": "lyrics.background"
+            },
+            "driver": "audio.bands",
+            "capabilities": [
+              "audio.bands",
+              "audio.energy",
+              "audio.peak",
+              "visual.keyframes",
+              "visual.paths",
+              "render.webgl2"
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "car",
+              "harmony"
+            ],
+            "paths": [
+              {
+                "id": "wave",
+                "kind": "polyline",
+                "points": [
+                  [
+                    0,
+                    80
+                  ],
+                  [
+                    25,
+                    55
+                  ],
+                  [
+                    50,
+                    85
+                  ],
+                  [
+                    75,
+                    45
+                  ],
+                  [
+                    100,
+                    70
+                  ]
+                ]
+              }
+            ],
+            "drawing": {
+              "backend": "pixi",
+              "layers": [
+                {
+                  "id": "backdrop",
+                  "kind": "rect",
+                  "target": "background",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "color": "#0f1c2e",
+                  "opacity": 0.6
+                },
+                {
+                  "id": "backdrop",
+                  "kind": "rect",
+                  "target": "background",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "color": "#0f1c2e",
+                  "opacity": 0.6
+                }
+              ]
+            },
+            "tracks": [
+              {
+                "target": "background",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    1,
+                    0.8
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "visualizer",
+                "property": "value",
+                "keys": [
+                  [
+                    0,
+                    0.8
+                  ],
+                  [
+                    1,
+                    1
+                  ]
+                ]
+              },
+              {
+                "target": "path.wave",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    0.5,
+                    1
+                  ],
+                  [
+                    1,
+                    0.5
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "self.dust",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.4
+                  ],
+                  [
+                    0.5,
+                    0.9
+                  ],
+                  [
+                    1,
+                    0.4
+                  ]
+                ],
+                "easing": "ease-in-out"
+              }
+            ],
+            "fallback": "host"
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "drawing-bars-without-audio",
+        "category": "effects",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "wave.stage",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "contributes": {
+            "effects": [
+              {
+                "id": "spectrum-backdrop",
+                "title": "频段背景",
+                "entry": "effects/spectrum-backdrop.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "effects/spectrum-backdrop.json": {
+            "schema": 1,
+            "match": {
+              "role": "background",
+              "intent": "highlight",
+              "region": "lyrics.background"
+            },
+            "driver": "audio.bands",
+            "capabilities": [
+              "visual.keyframes",
+              "visual.paths",
+              "render.webgl2"
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "car",
+              "harmony"
+            ],
+            "paths": [
+              {
+                "id": "wave",
+                "kind": "polyline",
+                "points": [
+                  [
+                    0,
+                    80
+                  ],
+                  [
+                    25,
+                    55
+                  ],
+                  [
+                    50,
+                    85
+                  ],
+                  [
+                    75,
+                    45
+                  ],
+                  [
+                    100,
+                    70
+                  ]
+                ]
+              }
+            ],
+            "drawing": {
+              "backend": "pixi",
+              "layers": [
+                {
+                  "id": "backdrop",
+                  "kind": "rect",
+                  "target": "background",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "color": "#0f1c2e",
+                  "opacity": 0.6
+                },
+                {
+                  "id": "bars",
+                  "kind": "bars",
+                  "target": "visualizer",
+                  "x": 12,
+                  "y": 62,
+                  "width": 76,
+                  "height": 26,
+                  "count": 16,
+                  "color": "#51dbea",
+                  "gap": 0.18
+                },
+                {
+                  "id": "wave",
+                  "kind": "path",
+                  "target": "path.wave",
+                  "path": "wave",
+                  "color": "#9fe8f2",
+                  "strokeWidth": 1.5
+                },
+                {
+                  "id": "dust",
+                  "kind": "particles",
+                  "target": "self.dust",
+                  "x": 0,
+                  "y": 0,
+                  "width": 100,
+                  "height": 100,
+                  "count": 24,
+                  "seed": 7,
+                  "color": "#b8f4ff",
+                  "size": 1.2
+                }
+              ]
+            },
+            "tracks": [
+              {
+                "target": "background",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    1,
+                    0.8
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "visualizer",
+                "property": "value",
+                "keys": [
+                  [
+                    0,
+                    0.8
+                  ],
+                  [
+                    1,
+                    1
+                  ]
+                ]
+              },
+              {
+                "target": "path.wave",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.5
+                  ],
+                  [
+                    0.5,
+                    1
+                  ],
+                  [
+                    1,
+                    0.5
+                  ]
+                ],
+                "easing": "ease-in-out"
+              },
+              {
+                "target": "self.dust",
+                "property": "opacity",
+                "keys": [
+                  [
+                    0,
+                    0.4
+                  ],
+                  [
+                    0.5,
+                    0.9
+                  ],
+                  [
+                    1,
+                    0.4
+                  ]
+                ],
+                "easing": "ease-in-out"
+              }
+            ],
             "fallback": "host"
           }
         },
@@ -7858,7 +9873,7 @@
             "capabilities": [
               "navigation.progress",
               "visual.keyframes",
-              "audio.bands"
+              "render.worker"
             ]
           }
         },

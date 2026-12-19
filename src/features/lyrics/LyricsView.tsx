@@ -73,8 +73,9 @@ import {useAutoLyricAlignment} from './useAutoLyricAlignment'
 import {createLyricSpringController, lyricAnchorRatio, lyricInterludeState, lyricLineVisual, lyricScrollTarget} from './appleLyricMotion'
 import {useLyricWindow} from './useLyricWindow'
 import {createLyricPresentationActions, resolveLyricTimeline, useLyricPlaybackSnapshot, type LyricPresentationModel, type LyricPresentationRenderer, type ResolvedLyricTimeline} from './lyricPresentation'
-import {createLyricStageModel, type LyricStageCluster, type LyricStageLine} from './lyricStage'
-import {createLyricStageController, useLyricStageSelection, type LyricStageController} from './lyricStageRuntime'
+import {createLyricStageModel} from './lyricStage'
+import {StageLineContent} from './lyricStageContent'
+import {createLyricStageController, lyricStageState, lyricStageTypography, useLyricStageSelection, type LyricStageController} from './lyricStageRuntime'
 
 const danmakuDensityLabels = ['1/8', '1/4', '1/2', '全屏']
 
@@ -118,72 +119,6 @@ function LyricInterlude({lines, biasMs}: {readonly lines: readonly LyricLine[]; 
       ))}
     </div>
   )
-}
-
-function StageClusterText({clusters, word}: {readonly clusters: readonly LyricStageCluster[]; readonly word?: number}) {
-  return (
-    <>
-      {clusters.map(cluster => (
-        <span key={cluster.index} className="lyric-cluster" data-stage-cluster="" {...(word === undefined ? {} : {'data-stage-word': word})}>
-          {cluster.text}
-        </span>
-      ))}
-    </>
-  )
-}
-
-function StageLineContent({line, pathMode}: {readonly line: LyricStageLine; readonly pathMode: boolean}) {
-  if (pathMode) {
-    if (line.words?.length) {
-      return (
-        <>
-          {line.words.flatMap(word =>
-            word.clusters.map(cluster => (
-              <span key={`${word.index}:${cluster.index}`} className="lyric-cluster stage-cluster" data-stage-cluster="" data-stage-word={word.index}>
-                {cluster.text}
-              </span>
-            ))
-          )}
-        </>
-      )
-    }
-    return (
-      <>
-        {line.clusters.map(cluster => (
-          <span key={cluster.index} className="lyric-cluster stage-cluster" data-stage-cluster="" data-stage-word={0}>
-            {cluster.text}
-          </span>
-        ))}
-      </>
-    )
-  }
-  if (line.words?.length) {
-    return (
-      <>
-        {line.words.map(word => (
-          <span key={word.index} className="lyric-word stage-word" data-stage-word={word.index}>
-            <StageClusterText clusters={word.clusters} />
-          </span>
-        ))}
-      </>
-    )
-  }
-  return (
-    <span className="lyric-word stage-word" data-stage-word={0}>
-      <StageClusterText clusters={line.clusters} />
-    </span>
-  )
-}
-
-function lyricStageState(active: boolean, reducedMotion: boolean): 'active' | 'reduced' | undefined {
-  if (!active) return undefined
-  return reducedMotion ? 'reduced' : 'active'
-}
-
-function lyricStageTypography(line: LyricStageLine | undefined, active: boolean, layout: string) {
-  if (!line) return undefined
-  if (layout === 'path' && !active && line.typography === 'path') return 'horizontal'
-  return line.typography
 }
 
 export function LyricsView({open = true, duplicatePreview, chapters, fullscreenRequested, setVideoFullscreen, inert = false, motionSurface, volumeAccessory: Accessory, onSwipeRelease, onMiniPlayer, onOpenSleepTimer, onClose, onFavorite, favoritePending, onOpenCollection, renderPresentation}: Props) {

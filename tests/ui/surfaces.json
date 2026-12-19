@@ -118,7 +118,13 @@
       "src/features/motion/sharedElements.ts": "dynamic",
       "src/features/player/VisualVolumeControl.tsx": "component",
       "src/features/player/VolumeDialControl.tsx": "component",
+      "src/features/player/CompactVolumeControl.tsx": "component",
+      "src/features/player/VisualHostControl.tsx": "component",
+      "src/features/visual/VisualLayoutView.tsx": "component",
+      "src/features/visual/VisualPlaybackProvider.tsx": "component",
+      "src/features/visual/VisualWidgetRuntime.tsx": "component",
       "src/styles/visual-motion.css": "styles",
+      "src/styles/visual-composition.css": "styles",
       "src/styles/material-roles.css": "styles",
       "src/styles/theme-material.css": "styles"
     },
@@ -291,11 +297,13 @@
       "src/features/downloads/DownloadDialog.tsx": "overlay",
       "src/features/downloads/DownloadRemoval.tsx": "component",
       "src/features/downloads/DownloadsView.tsx": "overlay",
-      "src/features/downloads/download-removal.css": "styles"
+      "src/features/downloads/download-removal.css": "styles",
+      "src/features/visual/VisualTaskProgress.tsx": "component"
     },
     "behavior": "下载任务分组和批量选择",
     "regression": [
-      "tests/downloads-queue-toolbar.test.mjs"
+      "tests/downloads-queue-toolbar.test.mjs",
+      "tests/r34-freeze-drill.test.mjs"
     ]
   },
   {
@@ -319,11 +327,16 @@
     ],
     "files": {
       "src/features/lyrics/FloatingCenteredLines.tsx": "component",
-      "src/features/lyrics/FloatingLyricsWindow.tsx": "component"
+      "src/features/lyrics/FloatingLyricsLayoutView.tsx": "component",
+      "src/features/lyrics/FloatingLyricsWindow.tsx": "component",
+      "src/features/lyrics/PluginLyricsStage.tsx": "component",
+      "src/features/lyrics/lyricStageContent.tsx": "component"
     },
     "behavior": "独立透明歌词窗保留拖动、锁定和透传",
     "regression": [
-      "tests/floating-lyrics-window.test.mjs"
+      "tests/floating-lyrics-window.test.mjs",
+      "tests/r32-window-host.test.mjs",
+      "tests/r32-window-stage.test.mjs"
     ]
   },
   {
@@ -535,14 +548,16 @@
       "src/features/lyrics/WordLyric.tsx": "component",
       "src/features/lyrics/appleLyricMotion.ts": "dynamic",
       "src/features/lyrics/lyric-match-actions.css": "styles",
-      "src/features/lyrics/lyrics-backdrop.css": "styles"
+      "src/features/lyrics/lyrics-backdrop.css": "styles",
+      "src/features/visual/drawing.ts": "dynamic"
     },
     "behavior": "逐字播放和媒体背景跟随播放时钟",
     "regression": [
       "tests/lyrics-media-layout.test.mjs",
       "tests/lyric-clock.test.mjs",
       "tests/r30-lyric-stage.test.mjs",
-      "tests/r30-lyrics-entry.test.mjs"
+      "tests/r30-lyrics-entry.test.mjs",
+      "tests/r31-visual-drawing.test.mjs"
     ]
   },
   {
@@ -708,8 +723,11 @@
       "packages/plugin-tools/examples/audio-waveform/views/waveform/style.css": "styles",
       "packages/plugin-tools/examples/file-converter/views/converter/index.html": "entry",
       "packages/plugin-tools/examples/file-converter/views/converter/style.css": "styles",
+      "packages/plugin-tools/templates/preview/index.html": "entry",
+      "packages/plugin-tools/templates/preview/preview.css": "styles",
       "packages/plugin-tools/templates/views/editor/index.html": "entry",
       "packages/plugin-tools/templates/views/editor/style.css": "styles",
+      "packages/plugin-tools/templates/visual-vite/index.html": "entry",
       "plugins/desktop/bilimusic.daily/views/index.html": "entry",
       "plugins/desktop/bilimusic.daily/views/style.css": "styles",
       "plugins/desktop/bilimusic.feed/views/index.html": "entry",
@@ -884,6 +902,9 @@
       "src/features/settings/TextSizeSettings.tsx": "component",
       "src/features/settings/ListDividerSettings.tsx": "component",
       "src/features/settings/ThemeSettings.tsx": "component",
+      "src/features/settings/CompositionPanels.tsx": "overlay",
+      "src/features/settings/CompositionPreview.tsx": "component",
+      "src/features/settings/PlayerCompositionSettings.tsx": "overlay",
       "src/features/settings/UpdateSettings.tsx": "overlay",
       "src/features/settings/WidgetSettings.tsx": "component",
       "src/features/settings/WindowCloseSettings.tsx": "component",

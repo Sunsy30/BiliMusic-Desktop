@@ -736,6 +736,150 @@ fn masks(value: Option<&Value>, path_ids: &BTreeSet<String>) -> Option<BTreeSet<
     Some(ids)
 }
 
+fn drawing_limit(name: &str) -> usize {
+    visual()["drawing"]["limits"][name].as_u64().unwrap_or(0) as usize
+}
+
+fn drawing_target(value: &Value, paths: &BTreeSet<String>) -> Option<()> {
+    let target = text(value, 96, 1)?;
+    let segments: Vec<&str> = target.split('.').collect();
+    if segments.len() > 3 || !segments.iter().all(|segment| local_id(segment)) {
+        return None;
+    }
+    if contains(&visual()["roles"], target) {
+        return Some(());
+    }
+    if segments.len() != 2 {
+        return None;
+    }
+    let (prefix, id) = (segments[0], segments[1]);
+    if prefix == "path" {
+        return paths.contains(id).then_some(());
+    }
+    matches!(
+        prefix,
+        "source" | "destination" | "target" | "region" | "self"
+    )
+    .then_some(())
+}
+
+fn drawing(
+    value: Option<&Value>,
+    paths: &BTreeSet<String>,
+    required: &mut BTreeSet<String>,
+) -> Option<()> {
+    let Some(value) = value else {
+        return Some(());
+    };
+    let map = closed(value, &["backend", "layers"], &[])?;
+    let backend = map["backend"].as_str()?;
+    let catalog = catalog_object("drawing");
+    if !contains_str(catalog.get("backends")?.as_array()?, backend) {
+        return None;
+    }
+    required.insert(
+        if matches!(backend, "canvas2d" | "auto") {
+            "render.canvas2d"
+        } else {
+            "render.webgl2"
+        }
+        .to_owned(),
+    );
+    let layers = map["layers"].as_array()?;
+    if layers.is_empty() || layers.len() > drawing_limit("layers") {
+        return None;
+    }
+    let mut ids = BTreeSet::new();
+    for entry in layers {
+        let raw = object(entry)?;
+        let kind = raw.get("kind")?.as_str()?;
+        if !contains_str(catalog.get("layerKinds")?.as_array()?, kind) {
+            return None;
+        }
+        let (required_fields, optional_fields): (Vec<&str>, Vec<&str>) = match kind {
+            "rect" => (
+                vec!["id", "kind", "x", "y", "width", "height"],
+                vec![
+                    "target",
+                    "color",
+                    "opacity",
+                    "z",
+                    "radius",
+                    "stroke",
+                    "strokeWidth",
+                ],
+            ),
+            "ellipse" => (
+                vec!["id", "kind", "x", "y", "width", "height"],
+                vec!["target", "color", "opacity", "z", "stroke", "strokeWidth"],
+            ),
+            "path" => (
+                vec!["id", "kind", "path"],
+                vec!["target", "color", "opacity", "z", "strokeWidth", "stroke"],
+            ),
+            "bars" => (
+                vec!["id", "kind", "x", "y", "width", "height", "count"],
+                vec!["target", "color", "opacity", "z", "gap"],
+            ),
+            _ => (
+                vec!["id", "kind", "x", "y", "width", "height", "count", "seed"],
+                vec!["target", "color", "opacity", "z", "size"],
+            ),
+        };
+        let layer = closed(entry, &required_fields, &optional_fields)?;
+        let id = layer["id"].as_str()?;
+        if !local_id(id) || !ids.insert(id.to_owned()) {
+            return None;
+        }
+        if let Some(target) = layer.get("target") {
+            drawing_target(target, paths)?;
+        }
+        if kind == "path" {
+            let path = layer["path"].as_str()?;
+            if !local_id(path) || !paths.contains(path) {
+                return None;
+            }
+        } else {
+            number(&layer["x"], -10000.0, 10000.0)?;
+            number(&layer["y"], -10000.0, 10000.0)?;
+            number(&layer["width"], 0.0, 10000.0)?;
+            number(&layer["height"], 0.0, 10000.0)?;
+            if kind == "bars" {
+                integer(&layer["count"], 1, drawing_limit("bars") as i64)?;
+                required.insert("audio.bands".to_owned());
+            } else if kind == "particles" {
+                integer(&layer["count"], 1, drawing_limit("instances") as i64)?;
+                integer(&layer["seed"], 0, 2_147_483_647)?;
+            }
+        }
+        if let Some(value) = layer.get("color") {
+            color(value)?;
+        }
+        if let Some(value) = layer.get("stroke") {
+            color(value)?;
+        }
+        if let Some(opacity) = layer.get("opacity") {
+            number(opacity, 0.0, 1.0)?;
+        }
+        if let Some(z) = layer.get("z") {
+            number(z, -1000.0, 1000.0)?;
+        }
+        if let Some(radius) = layer.get("radius") {
+            number(radius, 0.0, 10000.0)?;
+        }
+        if let Some(width) = layer.get("strokeWidth") {
+            number(width, 0.0, 256.0)?;
+        }
+        if let Some(gap) = layer.get("gap") {
+            number(gap, 0.0, 1.0)?;
+        }
+        if let Some(size) = layer.get("size") {
+            number(size, 0.0, 100.0)?;
+        }
+    }
+    Some(())
+}
+
 fn states(value: Option<&Value>, required: &mut BTreeSet<String>) -> Option<()> {
     let Some(value) = value else {
         return Some(());
@@ -1372,7 +1516,7 @@ fn validate_document(
         "effects" => (
             vec!["schema", "match", "driver", "tracks"],
             vec![
-                "params", "nodes", "paths", "masks", "states", "gestures", "fallback",
+                "params", "nodes", "paths", "masks", "states", "gestures", "fallback", "drawing",
             ],
         ),
         "widgets" => (
@@ -1439,6 +1583,7 @@ fn validate_document(
             if !path_ids.is_empty() {
                 required_capabilities.insert("visual.paths".to_owned());
             }
+            drawing(map.get("drawing"), &path_ids, &mut required_capabilities)?;
             let mask_ids = masks(map.get("masks"), &path_ids)?;
             if !mask_ids.is_empty() {
                 required_capabilities.insert("visual.masks".to_owned());

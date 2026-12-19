@@ -263,6 +263,27 @@ export type StandardChange =
   | {kind: 'unlisten'; node: number; event: string}
 export type StandardBatch = {page: string; sequence: number; revision: string; baseRevision: string; changes: Array<StandardChange>}
 export type StandardReply = {kind: 'ack'; page: string; sequence: number; revision: string} | {kind: 'resync'; page: string; sequence: number; revision: string}
+export type WindowRect = {x: number; y: number; width?: number; height?: number}
+export type WindowLineWord = {text: string; startTimeMs: number; endTimeMs: number}
+export type WindowLine = {timeMs: number; text: string; endTimeMs?: number; translation?: string; words?: Array<WindowLineWord>}
+export type WindowFrame = {
+  lines: Array<WindowLine>
+  position: number
+  id?: string
+  title?: string
+  artist?: string
+  rate?: number
+  playing?: boolean
+  biasMs?: number
+  theme?: 'light' | 'dark'
+  fontSize?: number
+  activeColor?: string
+  inactiveColor?: string
+  alignment?: 'edges' | 'center'
+  language?: 'original' | 'translation' | 'bilingual'
+  subtitles?: boolean
+}
+export type WindowOpenInput = {area: 'floating-lyrics'; position?: WindowRect; alwaysOnTop?: boolean; clickThrough?: boolean; transparent?: boolean}
 export type VisualCategory = 'layouts' | 'widgets' | 'effects' | 'presets'
 export type VisualRole = 'navigation.stack' | 'navigation.tabs' | 'overlay' | 'player.surface' | 'artwork' | 'avatar' | 'title' | 'container' | 'text.line' | 'text.word' | 'text.translation' | 'background' | 'scene' | 'visualizer' | 'control' | 'indicator' | 'progress' | 'list.item' | 'widget' | 'plugin.surface'
 export type VisualIntent = 'back' | 'forward' | 'push' | 'pop' | 'tab' | 'open' | 'close' | 'enter' | 'exit' | 'highlight' | 'reveal' | 'select' | 'press' | 'hover' | 'focus' | 'progress' | 'theme' | 'visibility'
@@ -290,6 +311,12 @@ export type VisualCapability =
   | 'input.gesture'
   | 'input.keyboard'
   | 'input.wheel'
+  | 'audio.bands'
+  | 'audio.energy'
+  | 'audio.peak'
+  | 'render.waapi'
+  | 'render.canvas2d'
+  | 'render.webgl2'
 export type VisualDriver =
   | 'navigation.progress'
   | 'navigation.tabs'
@@ -409,6 +436,11 @@ export type ProtocolPayloads = {
   StandardChange: StandardChange
   StandardBatch: StandardBatch
   StandardReply: StandardReply
+  WindowRect: WindowRect
+  WindowLineWord: WindowLineWord
+  WindowLine: WindowLine
+  WindowFrame: WindowFrame
+  WindowOpenInput: WindowOpenInput
 }
 // </generated-contracts>
 
@@ -734,6 +766,15 @@ export interface Sdk {
     registerTool(descriptor: ToolDescriptor, handler: ToolHandler): Promise<{name: string}>
     unregisterTool: Async<[name: string], void>
   }
+  readonly window: {
+    create: Async<[input: WindowOpenInput], Handle>
+    update: Async<[handle: Handle, frame: WindowFrame], void>
+    setAlwaysOnTop: Async<[handle: Handle, enabled: boolean], void>
+    setClickThrough: Async<[handle: Handle, enabled: boolean], void>
+    setPosition: Async<[handle: Handle, position: WindowRect], void>
+    setTransparent: Async<[handle: Handle, enabled: boolean], void>
+    close: Async<[handle: Handle], void>
+  }
 }
 
 export type MethodName = {[N in keyof Sdk]: `${N}.${Exclude<Extract<keyof Sdk[N], string>, 'on' | 'onChanged'>}`}[keyof Sdk]
@@ -937,13 +978,14 @@ const isCallOptions = (value: unknown): value is CallOptions => {
 type CommandCallback = (data: unknown, context: unknown) => unknown
 type ViewHandlers = Record<string, (payload: unknown, window: unknown) => unknown>
 type ExtensionProvider = (request: unknown) => unknown
+type ExtensionBinding = {callback: ExtensionProvider; token: string; sequence: number}
 
 export function createSdk(transport: SdkTransport): {sdk: Sdk; dispatch: SdkDispatch; dispose: Cleanup} {
   if (typeof transport?.request !== 'function') throw new TypeError('SDK transport requires a request function')
   const sdk: Record<string, Record<string, (...args: unknown[]) => unknown>> = Object.create(null)
   const commands = new Map<string, CommandCallback>()
   const views = new Map<string, ViewHandlers>()
-  const extensionBindings = new Map<string, {callback: ExtensionProvider; token: string; sequence: number}>()
+  const extensionBindings = new Map<string, ExtensionBinding>()
   const extensionSequences = new Map<string, number>()
   const extensionCleanup = new Map<string, Cleanup>()
   const instanceNonce = `${++sdkInstanceCounter}-${Date.now().toString(36)}`
@@ -1075,11 +1117,12 @@ export function createSdk(transport: SdkTransport): {sdk: Sdk; dispatch: SdkDisp
     Object.freeze(api)
   }
 
-  function resolveExtensionBinding(message: Record<string, unknown>) {
+  function resolveExtensionBinding(message: Record<string, unknown>, expectedBinding?: ExtensionBinding) {
     const id = `${message.contract}@${message.version}`
     const binding = extensionBindings.get(id)
     const expected = message.$registration
     if (expected !== undefined && expected !== null && typeof expected !== 'string') throw new PluginError('invalid_argument', 'Invalid plugin registration identity')
+    if (expectedBinding && binding !== expectedBinding) throw new PluginError('stale_context', 'Plugin extension provider is no longer current')
     if (!binding) {
       if (typeof expected === 'string') throw new PluginError('stale_context', 'Plugin extension provider is no longer current')
       throw new PluginError('not_found', 'Plugin extension provider is not registered')
@@ -1108,7 +1151,9 @@ export function createSdk(transport: SdkTransport): {sdk: Sdk; dispatch: SdkDisp
       }
       case 'extension': {
         const binding = resolveExtensionBinding(message)
-        return encodeSdkValue(await binding.callback({method: message.method, input: message.input}))
+        const result = await binding.callback({method: message.method, input: message.input})
+        resolveExtensionBinding(message, binding)
+        return encodeSdkValue(result)
       }
       case 'event': {
         const callbacks = listeners.get(message.event as string) ?? []

@@ -91,7 +91,14 @@ const requests = {
   'extensions.list': ['catalog.lyrics-search'],
   'extensions.call': [{provider: 'author.lyrics', contract: 'catalog.lyrics-search', version: 1, method: 'search', input: null}],
   'mcp.registerTool': [{name: 'demo.echo', description: 'Echo the input back', inputSchema: {type: 'object'}, risk: 'read', confirm: 'never'}],
-  'mcp.unregisterTool': ['demo.echo']
+  'mcp.unregisterTool': ['demo.echo'],
+  'window.create': [{area: 'floating-lyrics', position: {x: 10, y: 10, width: 720, height: 176}, alwaysOnTop: true, clickThrough: false, transparent: true}],
+  'window.update': ['handle', {lines: [{timeMs: 0, text: 'Line'}], position: 0}],
+  'window.setAlwaysOnTop': ['handle', true],
+  'window.setClickThrough': ['handle', false],
+  'window.setPosition': ['handle', {x: 10, y: 10, width: 720, height: 176}],
+  'window.setTransparent': ['handle', true],
+  'window.close': ['handle']
 }
 
 test('documents and exposes every public method exactly once', async () => {
@@ -188,6 +195,47 @@ test('dispatches commands, views, subscriptions and extension providers per inst
   dispose()
   await rejects(dispatch('command', {id: 'edit'}), {code: 'not_found'})
   deepStrictEqual(released, ['player.trackChanged', 'extension/author.service@1'])
+})
+
+test('rejects a pending provider result when its registration is replaced before the callback settles', async () => {
+  const tokens = []
+  const {sdk, dispatch} = createSdk({
+    request: () => null,
+    register: (_kind, _id, descriptor) => {
+      tokens.push(descriptor.callbackToken)
+      return () => {}
+    }
+  })
+  const descriptor = {contract: 'author.service', version: 1}
+  let release
+  const gate = new Promise(resolve => {
+    release = resolve
+  })
+  let markEntered
+  const entered = new Promise(resolve => {
+    markEntered = resolve
+  })
+  let oldDeliveries = 0
+  let newDeliveries = 0
+  const unprovide = sdk.extensions.provide(descriptor, async () => {
+    oldDeliveries++
+    markEntered()
+    await gate
+    return 'old-late'
+  })
+  const pending = dispatch('extension', {contract: 'author.service', version: 1, method: 'probe', $registration: tokens[0]})
+  await entered
+  unprovide()
+  sdk.extensions.provide(descriptor, () => {
+    newDeliveries++
+    return 'replacement'
+  })
+  release()
+  await rejects(pending, {code: 'stale_context'})
+  equal(oldDeliveries, 1)
+  equal(newDeliveries, 0)
+  equal(await dispatch('extension', {contract: 'author.service', version: 1, method: 'probe', $registration: tokens[1]}), 'replacement')
+  equal(newDeliveries, 1)
 })
 
 test('routes host tool calls to the handler registered with the descriptor', async () => {

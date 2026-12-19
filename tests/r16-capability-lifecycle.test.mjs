@@ -929,6 +929,40 @@ for (const api of [1, 2]) {
 }
 
 for (const api of [1, 2]) {
+  test(`R16 delayed host notifications cannot commit an already-entered old provider result after unregister and re-register (API ${api})`, async () => {
+    const harness = await setupProviderHarness({api, contracts: [['fmt', 'demo.format', 1]]})
+    const descriptor = harness.descriptors[0]
+    const entered = deferred()
+    const gate = deferred()
+    let oldDeliveries = 0
+    let newDeliveries = 0
+    const off = harness.runtime.sdk.extensions.provide(descriptor, async () => {
+      oldDeliveries++
+      entered.resolve()
+      await gate.promise
+      return 'old-late'
+    })
+    const pending = harness.invoke(descriptor)
+    await entered.promise
+    harness.setHeld(true)
+    off()
+    harness.runtime.sdk.extensions.provide(descriptor, () => {
+      newDeliveries++
+      return 'replacement'
+    })
+    assert.equal(harness.pendingNotifications.length, 2)
+    gate.resolve()
+    await assert.rejects(pending, err => err.code === 'stale_context')
+    assert.equal(oldDeliveries, 1)
+    assert.equal(newDeliveries, 0)
+    harness.flush()
+    const fresh = await harness.invoke(descriptor)
+    assert.equal(fresh, 'replacement')
+    assert.equal(newDeliveries, 1)
+  })
+}
+
+for (const api of [1, 2]) {
   test(`R16 stopping the old provider instance rejects its in-flight callback result without invoking the new instance (API ${api})`, async () => {
     const {createSdk} = await import('../packages/plugin-sdk/sdk.mjs')
     const descriptor = {id: 'fmt', contract: 'demo.format', version: 1}

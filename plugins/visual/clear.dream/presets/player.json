@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "layout": "clear.dream/layouts/player",
+  "bindings": {
+    "player.lyrics": "luna.type/effects/vertical-columns",
+    "lyrics.boat": "river.motion/effects/rowboat-path",
+    "lyrics.background": "river.motion/effects/stardust",
+    "player.primary": "host/controls/playPause",
+    "player.accessory": "clear.dream/widgets/turntable",
+    "lyrics.accessory": "clear.dream/widgets/lyrics-badge"
+  },
+  "params": {
+    "accent": "#51dbea",
+    "accent_alt": "#bfeee0",
+    "face": "#0d2730",
+    "face_alt": "#24565a",
+    "rim": "#4b8d85",
+    "ink": "#edfbf7",
+    "glow": 0.5,
+    "rim_width": 4,
+    "ticks": 40,
+    "grooves": 0.36,
+    "sparkle": 16,
+    "show_cover": false,
+    "caption": "满船清梦",
+    "blur": 5,
+    "surface_alpha": 0.54
+  },
+  "capabilities": [
+    "visual.presets"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ]
+}

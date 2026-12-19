@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "新增可移植的 R34 冻结演练脚本，只读核对市场规则与归档并更新作者文档。",
+  "detail": "将仓库外冻结演练改写为 scripts/plugins/freeze34.mjs 与 scripts/plugins/freeze34-chrome.mjs（共享 freeze34-common.mjs），移除硬编码路径和对旧脚本目录的依赖。脚本默认把重建包、JSON 报告、截图和临时 Chrome 夹具写入 --out-dir 或系统临时目录，不覆盖工作树；真实 CLI 两次确定性重建后与 plugins/visual-r34/packages 样本比对摘要，仅显式 --update-samples 才写回样本。--market 只读冻结市场提交、规则文件与投稿约定摘要、限额与 L0/L1/L2 及视觉贡献复核文本，并逐包调用市场 readPluginArchive 与主仓归档读取结果核对清单和全部文件字节。更新冻结演练、作者工具和样本说明中的私有路径与内部信息，补充显式样本更新命令。"
+}

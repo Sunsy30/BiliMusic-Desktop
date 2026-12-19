@@ -396,7 +396,7 @@ mod tests {
             let c = db.0.lock().unwrap();
             version(&c)
         };
-        assert_eq!(before, (21, 21));
+        assert_eq!(before, (22, 22));
         run_scoped_write_tx(&db, &session, |tx| {
             LibraryRepository::update_metadata(tx, TRACK, &metadata("我的名称"))
                 .map_err(CommandError::database)

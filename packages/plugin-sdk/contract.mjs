@@ -6,6 +6,20 @@ export const FILE_CHUNK_BYTES = 512 * 1024;
 export const PACKAGE_FORMAT = 'bmplugin/1';
 export const DESKTOP_PLATFORMS = Object.freeze(['macos', 'windows', 'linux']);
 export const PLUGIN_PLATFORMS = Object.freeze([...DESKTOP_PLATFORMS, 'ios', 'android', 'car', 'harmony']);
+export const WINDOW_FEATURES = Object.freeze([
+    'window.create',
+    'window.update',
+    'window.setAlwaysOnTop',
+    'window.setClickThrough',
+    'window.setPosition',
+    'window.setTransparent',
+    'window.close',
+    'window.floating',
+    'window.floating.alwaysOnTop',
+    'window.floating.clickThrough',
+    'window.floating.position',
+    'window.floating.transparent'
+]);
 export const HOST_CONTRACTS = Object.freeze({
     'catalog.video-search': 1,
     'catalog.recording-search': 1,
@@ -68,6 +82,7 @@ const plain = (value) => {
 const text = (max = 4096, min = 1) => value => typeof value === 'string' && value.length >= min && value.length <= max && !value.includes('\0');
 const integer = (min = 0, max = Number.MAX_SAFE_INTEGER) => value => Number.isSafeInteger(value) && value >= min && value <= max;
 const number = (min, max) => value => typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+const color = value => typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value);
 const bool = value => typeof value === 'boolean';
 const one = (...values) => value => values.includes(value);
 const any = (...checks) => value => checks.some(check => check(value));
@@ -219,6 +234,25 @@ const checkStandardNode = any(object({ component: one('Stack'), props: checkStac
 const checkStandardChange = any(object({ kind: one('create'), node: integer(1, 2147483647), value: checkStandardNode }), object({ kind: one('insert'), parent: integer(0, 2147483647), node: integer(1, 2147483647), index: integer(0, 4096) }), object({ kind: one('move'), parent: integer(0, 2147483647), node: integer(1, 2147483647), index: integer(0, 4096) }), object({ kind: one('remove'), node: integer(1, 2147483647) }), object({ kind: one('text'), node: integer(1, 2147483647), value: text(4096, 0) }), object({ kind: one('update'), node: integer(1, 2147483647), value: checkStandardNode }), object({ kind: one('listen'), node: integer(1, 2147483647), event: localId, action: handle }), object({ kind: one('unlisten'), node: integer(1, 2147483647), event: localId }));
 const checkStandardBatch = object({ page: handle, sequence: integer(0, 9007199254740991), revision: handle, baseRevision: handle, changes: array(checkStandardChange, 4096, 1) });
 const checkStandardReply = any(object({ kind: one('ack'), page: handle, sequence: integer(0, 9007199254740991), revision: handle }), object({ kind: one('resync'), page: handle, sequence: integer(0, 9007199254740991), revision: handle }));
+const checkWindowRect = object({ x: integer(-100000, 100000), y: integer(-100000, 100000) }, { width: integer(240, 1600), height: integer(120, 900) });
+const checkWindowLineWord = object({ text: text(64, 0), startTimeMs: integer(0, 86400000), endTimeMs: integer(0, 86400000) });
+const checkWindowLine = object({ timeMs: integer(0, 86400000), text: text(2048, 0) }, { endTimeMs: integer(0, 86400000), translation: text(2048, 0), words: array(checkWindowLineWord, 256, 0) });
+const checkWindowFrame = object({ lines: array(checkWindowLine, 400, 0), position: number(0, 86400) }, {
+    id: text(128, 0),
+    title: text(200, 0),
+    artist: text(200, 0),
+    rate: number(0.25, 4),
+    playing: bool,
+    biasMs: number(-60000, 60000),
+    theme: one('light', 'dark'),
+    fontSize: integer(18, 48),
+    activeColor: color,
+    inactiveColor: color,
+    alignment: one('edges', 'center'),
+    language: one('original', 'translation', 'bilingual'),
+    subtitles: bool
+});
+const checkWindowOpenInput = object({ area: one('floating-lyrics') }, { position: checkWindowRect, alwaysOnTop: bool, clickThrough: bool, transparent: bool });
 const protocolChecks = {
     IconReference: checkIconReference,
     IconDeclaration: checkIconDeclaration,
@@ -258,7 +292,12 @@ const protocolChecks = {
     StandardNode: checkStandardNode,
     StandardChange: checkStandardChange,
     StandardBatch: checkStandardBatch,
-    StandardReply: checkStandardReply
+    StandardReply: checkStandardReply,
+    WindowRect: checkWindowRect,
+    WindowLineWord: checkWindowLineWord,
+    WindowLine: checkWindowLine,
+    WindowFrame: checkWindowFrame,
+    WindowOpenInput: checkWindowOpenInput
 };
 export const PROTOCOL_MIN_APP = '0.6.0';
 export const PROTOCOL_VERSIONS = Object.freeze({ 'bilimusic.content.browse': 1, 'bilimusic.content.resolve': 1, 'standard-ui': 2, 'standard-navigation': 1, 'player.queue-entries': 1 });
@@ -735,9 +774,16 @@ export const VISUAL = {
         'input.pointer': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
         'input.gesture': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
         'input.keyboard': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
-        'input.wheel': ['macos', 'windows', 'linux', 'ios', 'android', 'harmony']
+        'input.wheel': ['macos', 'windows', 'linux', 'ios', 'android', 'harmony'],
+        'audio.bands': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+        'audio.energy': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+        'audio.peak': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+        'render.waapi': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+        'render.canvas2d': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+        'render.webgl2': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony']
     },
-    'unsupportedCapabilities': ['audio.bands', 'audio.energy', 'audio.peak', 'render.waapi', 'render.canvas2d', 'render.webgl2', 'render.worker', 'platform.snapshot', 'platform.native-window', 'window.floating', 'render.shader'],
+    'unsupportedCapabilities': ['render.worker', 'platform.snapshot', 'platform.native-window', 'window.floating', 'render.shader'],
+    'drawing': { 'backends': ['auto', 'canvas2d', 'pixi', 'three'], 'layerKinds': ['rect', 'ellipse', 'path', 'bars', 'particles'], 'limits': { 'layers': 32, 'instances': 256, 'bars': 64 } },
     'actions': {
         'display.next': { 'permission': null, 'param': null, 'capability': null },
         'display.previous': { 'permission': null, 'param': null, 'capability': null },
@@ -996,6 +1042,13 @@ export const METHODS = Object.freeze({
     'blob.usage': define('storage.blob'),
     'mcp.registerTool': define('mcp.serve', [toolDescriptor, value => typeof value === 'function'], [], true),
     'mcp.unregisterTool': define('mcp.serve', [toolName], [], true),
+    'window.create': define('window.floating', [checkWindowOpenInput]),
+    'window.update': define('window.floating', [handle, checkWindowFrame]),
+    'window.setAlwaysOnTop': define('window.floating', [handle, bool]),
+    'window.setClickThrough': define('window.floating', [handle, bool]),
+    'window.setPosition': define('window.floating', [handle, checkWindowRect]),
+    'window.setTransparent': define('window.floating', [handle, bool]),
+    'window.close': define('window.floating', [handle]),
     'tasks.schedule': define('tasks.background', [object({ id: localId, command: localId, atMs: timestamp }, { args: json, repeatMs: integer(1_000) })]),
     'tasks.list': define('tasks.background'),
     'tasks.cancel': define('tasks.background', [localId]),
@@ -2340,7 +2393,7 @@ function visualTracks(value, field, options) {
 const visualDocumentFields = {
     effects: {
         required: ['schema', 'match', 'driver', 'tracks'],
-        optional: ['capabilities', 'platforms', 'params', 'nodes', 'paths', 'masks', 'states', 'gestures', 'fallback']
+        optional: ['capabilities', 'platforms', 'params', 'nodes', 'paths', 'masks', 'states', 'gestures', 'fallback', 'drawing']
     },
     widgets: {
         required: ['schema', 'accessibleName', 'root'],
@@ -2372,6 +2425,93 @@ function visualEffectDriver(value, field, required) {
         visualInvalid(field);
     required.add(input.capability);
 }
+function visualDrawingTarget(value, field, paths) {
+    const target = visualText(value, field, 96);
+    const segments = target.split('.');
+    if (segments.length > 3 || !segments.every(segment => localId(segment)))
+        visualInvalid(field);
+    if (visualRoleSet.has(target))
+        return;
+    if (segments.length !== 2)
+        visualInvalid(field);
+    const [prefix, id] = segments;
+    if (prefix === 'path') {
+        if (!paths.has(id))
+            visualInvalid(field);
+        return;
+    }
+    if (!['source', 'destination', 'target', 'region', 'self'].includes(prefix))
+        visualInvalid(field);
+}
+const visualDrawingLayerSpecs = {
+    rect: { required: ['id', 'kind', 'x', 'y', 'width', 'height'], optional: ['target', 'color', 'opacity', 'z', 'radius', 'stroke', 'strokeWidth'] },
+    ellipse: { required: ['id', 'kind', 'x', 'y', 'width', 'height'], optional: ['target', 'color', 'opacity', 'z', 'stroke', 'strokeWidth'] },
+    path: { required: ['id', 'kind', 'path'], optional: ['target', 'color', 'opacity', 'z', 'strokeWidth', 'stroke'] },
+    bars: { required: ['id', 'kind', 'x', 'y', 'width', 'height', 'count'], optional: ['target', 'color', 'opacity', 'z', 'gap'] },
+    particles: { required: ['id', 'kind', 'x', 'y', 'width', 'height', 'count', 'seed'], optional: ['target', 'color', 'opacity', 'z', 'size'] }
+};
+const visualDrawingNumericFields = [
+    ['opacity', 0, 1],
+    ['z', -1000, 1000],
+    ['radius', 0, 10000],
+    ['strokeWidth', 0, 256],
+    ['gap', 0, 1],
+    ['size', 0, 100]
+];
+function visualDrawingLayerFields(layer, at, options) {
+    const { kind, paths, required } = options;
+    if (layer.target !== undefined)
+        visualDrawingTarget(layer.target, at + '.target', paths);
+    if (kind === 'path') {
+        const path = visualLocalId(layer.path, at + '.path');
+        if (!paths.has(path))
+            visualInvalid(at + '.path');
+    }
+    else {
+        visualNumber(layer.x, at + '.x', { min: -10000, max: 10000 });
+        visualNumber(layer.y, at + '.y', { min: -10000, max: 10000 });
+        visualNumber(layer.width, at + '.width', { min: 0, max: 10000 });
+        visualNumber(layer.height, at + '.height', { min: 0, max: 10000 });
+        if (kind === 'bars') {
+            visualInteger(layer.count, at + '.count', { min: 1, max: VISUAL.drawing.limits.bars });
+            required.add('audio.bands');
+        }
+        else if (kind === 'particles') {
+            visualInteger(layer.count, at + '.count', { min: 1, max: VISUAL.drawing.limits.instances });
+            visualInteger(layer.seed, at + '.seed', { min: 0, max: 2147483647 });
+        }
+    }
+    if (layer.color !== undefined)
+        visualColor(layer.color, at + '.color');
+    if (layer.stroke !== undefined)
+        visualColor(layer.stroke, at + '.stroke');
+    for (const [key, min, max] of visualDrawingNumericFields) {
+        if (layer[key] !== undefined)
+            visualNumber(layer[key], at + '.' + key, { min, max });
+    }
+}
+function visualValidateDrawing(value, field, options) {
+    if (value === undefined)
+        return;
+    const drawing = visualRecord(value, field, { required: ['backend', 'layers'] });
+    const backend = visualChoice(drawing.backend, field + '.backend', VISUAL.drawing.backends);
+    options.required.add(backend === 'canvas2d' || backend === 'auto' ? 'render.canvas2d' : 'render.webgl2');
+    const layers = visualArray(drawing.layers, field + '.layers', { min: 1, max: VISUAL.drawing.limits.layers });
+    const ids = new Set();
+    layers.forEach((entry, index) => {
+        const at = field + '.layers[' + index + ']';
+        if (!plain(entry))
+            visualInvalid(at);
+        const raw = entry;
+        const kind = visualChoice(raw.kind, at + '.kind', VISUAL.drawing.layerKinds);
+        const layer = visualRecord(raw, at, visualDrawingLayerSpecs[kind]);
+        const id = visualLocalId(layer.id, at + '.id');
+        if (ids.has(id))
+            visualInvalid(at + '.id');
+        ids.add(id);
+        visualDrawingLayerFields(layer, at, { kind, paths: options.paths, required: options.required });
+    });
+}
 function visualValidateEffects(context) {
     const { item, category, manifest, platforms, required } = context;
     required.add('visual.keyframes');
@@ -2384,6 +2524,7 @@ function visualValidateEffects(context) {
     const paths = visualPaths(item.paths, category + '.paths');
     if (paths.size)
         required.add('visual.paths');
+    visualValidateDrawing(item.drawing, category + '.drawing', { paths, required });
     const masks = visualMasks(item.masks, category + '.masks', paths);
     if (masks.size)
         required.add('visual.masks');

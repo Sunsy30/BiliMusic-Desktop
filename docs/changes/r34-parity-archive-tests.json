@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "新增 R34 真实插件归档的 Rust 安装校验与 CLI/SDK 一致性和负例测试。",
+  "detail": "新增 src-tauri/src/infrastructure/plugins/executable_package/r34_parity.rs，并在 executable_package.rs 接入测试模块。测试动态扫描 plugins/visual-r34/packages 下全部 .bmplugin（含后续重打包），从原始归档读取清单与资源，经生产 verify_executable 校验摘要、大小、清单、路径与视觉文档，并核对各视觉贡献可从归档资源读取；同时覆盖篡改字节、缺清单、非法路径、大小写重复路径、未知清单字段、缺资源、非法视觉文档、不支持能力及发布元数据不匹配等负例，不在 Rust 中硬编码插件 ID。tests/r34-parity.test.mjs 对同一批真实归档调用 CLI readPluginArchive 与 SDK validateManifest/validateVisualDocument 正向校验，并用相同负例验证拒绝结果一致。"
+}

@@ -301,12 +301,14 @@ export function createSdk(transport) {
             api.onChanged = handler => subscribe('storage.changed', (event) => handler(event.value));
         Object.freeze(api);
     }
-    function resolveExtensionBinding(message) {
+    function resolveExtensionBinding(message, expectedBinding) {
         const id = `${message.contract}@${message.version}`;
         const binding = extensionBindings.get(id);
         const expected = message.$registration;
         if (expected !== undefined && expected !== null && typeof expected !== 'string')
             throw new PluginError('invalid_argument', 'Invalid plugin registration identity');
+        if (expectedBinding && binding !== expectedBinding)
+            throw new PluginError('stale_context', 'Plugin extension provider is no longer current');
         if (!binding) {
             if (typeof expected === 'string')
                 throw new PluginError('stale_context', 'Plugin extension provider is no longer current');
@@ -338,7 +340,9 @@ export function createSdk(transport) {
             }
             case 'extension': {
                 const binding = resolveExtensionBinding(message);
-                return encodeSdkValue(await binding.callback({ method: message.method, input: message.input }));
+                const result = await binding.callback({ method: message.method, input: message.input });
+                resolveExtensionBinding(message, binding);
+                return encodeSdkValue(result);
             }
             case 'event': {
                 const callbacks = listeners.get(message.event) ?? [];

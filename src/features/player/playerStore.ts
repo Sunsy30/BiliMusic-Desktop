@@ -47,6 +47,7 @@ import {createDesktopSleepTimer, noSleep, type SleepState} from './desktopSleepT
 import {isDetachedServiceStopped} from './contracts'
 import {createPlaybackHandoff, type PlaybackWatermark} from './playbackHandoff'
 import {beginOperationTimeline, clearOperationTimelines, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
+import {registerPlaybackAudioElement} from '../visual/audio'
 
 configureQueueIdGenerator(requireRandomUuid)
 
@@ -820,6 +821,7 @@ function bindAudioEvents(element: HTMLAudioElement) {
 function playerAudio() {
   if (!audio) {
     audio = new Audio()
+    registerPlaybackAudioElement(audio)
     audio.preload = 'metadata'
     const state = usePlayerStore.getState()
     audio.volume = outputVolume(effectiveVolume(state), useLoudnessSettings.getState().enabled ? trackGainDb : 0)
@@ -2034,6 +2036,13 @@ function onNativeState(state: IOSAudioState) {
     }
     return
   }
+  // Reject stale queue entries before the handoff retires the live session.
+  const snapshot = state.track?.queueEntryId ? entryPlayer.prepareNativeSnapshot(state.track) : undefined
+  if (state.track?.queueEntryId) {
+    if (!snapshot || (snapshot.ready && state.id !== state.track.id)) return
+    const player = usePlayerStore.getState()
+    if (player.status === 'resolving' && (!player.current || !isLoadedTrack(player.current.id)) && player.occurrences?.current !== state.track.queueEntryId) return
+  }
   if (!playbackHandoff.shouldAcceptNativeSnapshot(state, {playRequest})) return
   playbackHandoff.completeAdvance()
   lastNativeState = state
@@ -2046,16 +2055,13 @@ function onNativeState(state: IOSAudioState) {
   const newSession = session !== undefined && session !== nativeSession
   if (state.track?.queueEntryId) {
     const player = usePlayerStore.getState()
-    if (state.track.queueId !== player.occurrences?.queueId || entryPlayer.resolving) return
-    if (player.status === 'resolving' && (!player.current || !isLoadedTrack(player.current.id)) && player.occurrences?.current !== state.track.queueEntryId) return
-    if (state.track.bindingStatus !== 'ready') {
+    if (!snapshot?.ready) {
       if (state.status === 'buffering') usePlayerStore.setState({status: 'buffering'})
       if (state.status === 'error') nativeError(state.error)
       if (state.status === 'paused') usePlayerStore.setState({status: 'paused'})
       return
     }
-    if (state.id !== state.track.id) return
-    const track = entryPlayer.adoptNative(state.track)
+    const track = snapshot.apply()
     if (!track) return
     if (player.occurrences?.current !== state.track.queueEntryId || player.current?.id !== state.id) {
       ++queueIntent

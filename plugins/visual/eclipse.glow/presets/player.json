@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "layout": "eclipse.glow/layouts/player",
+  "bindings": {
+    "player.primary": "host/controls/playPause",
+    "player.accessory": "eclipse.glow/widgets/turntable"
+  },
+  "params": {
+    "accent": "#ffb86b",
+    "accent_alt": "#ff7a59",
+    "face": "#10131c",
+    "face_alt": "#2c3148",
+    "rim": "#6b4433",
+    "ink": "#f6ede2",
+    "glow": 0.78,
+    "rim_width": 6,
+    "ticks": 48,
+    "grooves": 0.22,
+    "sparkle": 10,
+    "show_cover": false,
+    "caption": "ECLIPSE",
+    "blur": 2,
+    "surface_alpha": 0.66
+  },
+  "capabilities": [
+    "visual.presets"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ]
+}

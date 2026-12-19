@@ -627,6 +627,16 @@ impl PluginRuntime {
         !*self.stop.borrow() && self.shutdown.borrow().is_none() && !self.queue.is_closed()
     }
 
+    #[cfg(test)]
+    pub(crate) fn test_fixture_running() -> Self {
+        Self {
+            queue: Arc::new(ExecutionQueue::new(1)),
+            stop: watch::channel(false).0,
+            shutdown: watch::channel::<Option<Deactivation>>(None).0,
+            observer: None,
+        }
+    }
+
     pub async fn closed(&self) {
         self.queue.closed().await;
     }
@@ -1699,34 +1709,50 @@ mod tests {
             .await
             .unwrap()
             .expect("slow invocation started");
-        let mut queued = Vec::new();
-        for (id, command_id) in [
-            ("queued-1", "__r25_test_worker_panic__"),
-            ("queued-2", "interactive"),
-        ] {
-            let runtime = runtime.clone();
-            queued.push(tokio::spawn(async move {
-                runtime
-                    .invoke_with_context(
-                        "command",
-                        test_command_payload(command_id, "menu", true),
-                        test_context(id),
-                        Some(id.to_owned()),
-                    )
-                    .await
-            }));
+        // The worker is blocked on `slow`, so each invocation stays queued in
+        // strict FIFO order. Wait for the panic command before spawning the
+        // interactive command so the panic always closes the queue first.
+        let panic_runtime = runtime.clone();
+        let panic = tokio::spawn(async move {
+            panic_runtime
+                .invoke_with_context(
+                    "command",
+                    test_command_payload("__r25_test_worker_panic__", "menu", true),
+                    test_context("queued-1"),
+                    Some("queued-1".into()),
+                )
+                .await
+        });
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while runtime.queued_len() < 1 {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "panic invocation was not queued"
+            );
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
+        let interactive_runtime = runtime.clone();
+        let interactive = tokio::spawn(async move {
+            interactive_runtime
+                .invoke_with_context(
+                    "command",
+                    test_command_payload("interactive", "menu", true),
+                    test_context("queued-2"),
+                    Some("queued-2".into()),
+                )
+                .await
+        });
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
         while runtime.queued_len() < 2 {
             assert!(
                 tokio::time::Instant::now() < deadline,
-                "queued invocations were not accepted"
+                "interactive invocation was not queued"
             );
             tokio::time::sleep(Duration::from_millis(1)).await;
         }
         release.notify_one();
         assert_eq!(slow.await.unwrap().unwrap(), json!("slow-done"));
-        for handle in queued {
+        for handle in [panic, interactive] {
             let error = handle.await.unwrap().unwrap_err();
             assert_eq!(error.code, "stale_context");
         }

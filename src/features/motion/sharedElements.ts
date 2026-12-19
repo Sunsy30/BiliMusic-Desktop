@@ -1,5 +1,8 @@
 /* eslint-disable sonarjs/cognitive-complexity, sonarjs/no-nested-conditional -- Shared-element pairing, proxy rendering and native transitions stay together so every failure path restores the same snapshot. */
 import {memoryAvailable, reserveMemory, type MemoryLease} from '../../shared/memoryBudget'
+import type {CompiledEffect} from '../visual/compiler'
+import {sampleCompiledPath} from '../visual/sampler'
+import type {VisualTargetAdapter, VisualTargetBinding} from '../visual/motion'
 
 export type SharedVisualRole = 'artwork' | 'avatar' | 'title' | 'container'
 
@@ -64,6 +67,7 @@ export type SharedElementFlight = {
   readonly progress: number
   readonly released: boolean
   readonly layer: HTMLElement | undefined
+  bindEffect(compiled: CompiledEffect): Readonly<Record<string, VisualTargetBinding>>
   seek(progress: number): void
   reflow(): boolean
   validate(): boolean
@@ -417,6 +421,7 @@ type ProxyNode = {
   readonly pair: SharedElementPair
   readonly role: SharedVisualRole
   readonly root: HTMLElement
+  readonly effectLayer: HTMLElement
   readonly sourceLayer?: HTMLElement
   readonly targetLayer?: HTMLElement
   readonly sourceText?: HTMLElement
@@ -427,6 +432,12 @@ type ProxyNode = {
   sourceRect: VisualRect
   targetRadius: VisualRadius
   sourceRadius: VisualRadius
+}
+
+type SharedFlightEffectState = {
+  readonly compiled: CompiledEffect
+  readonly groups: Map<string, string>
+  readonly pathOffsets: Map<string, number>
 }
 
 const MAX_PROXY_DRAW_SIDE = 1024
@@ -507,6 +518,25 @@ function createProxyNode(pair: SharedElementPair, doc: Document): ProxyNode {
   root.style.top = `${pair.targetRect.y}px`
   root.style.width = `${pair.targetRect.width}px`
   root.style.height = `${pair.targetRect.height}px`
+  root.style.overflow = 'visible'
+  const effectLayer = doc.createElement('div')
+  effectLayer.className = 'visual-shared-effect-layer'
+  effectLayer.style.position = 'absolute'
+  effectLayer.style.top = '0'
+  effectLayer.style.right = '0'
+  effectLayer.style.bottom = '0'
+  effectLayer.style.left = '0'
+  const frame = doc.createElement('div')
+  frame.className = 'visual-shared-frame'
+  frame.style.position = 'absolute'
+  frame.style.top = '0'
+  frame.style.right = '0'
+  frame.style.bottom = '0'
+  frame.style.left = '0'
+  frame.style.overflow = 'hidden'
+  frame.style.borderRadius = 'inherit'
+  effectLayer.append(frame)
+  root.append(effectLayer)
   let sourceLayer: HTMLElement | undefined
   let targetLayer: HTMLElement | undefined
   let sourceText: HTMLElement | undefined
@@ -518,7 +548,7 @@ function createProxyNode(pair: SharedElementPair, doc: Document): ProxyNode {
     if (created) {
       canvas = created.canvas
       memory = created.memory
-      root.append(canvas)
+      frame.append(canvas)
     }
   } else if (pair.role === 'title') {
     sourceLayer = doc.createElement('span')
@@ -537,7 +567,7 @@ function createProxyNode(pair: SharedElementPair, doc: Document): ProxyNode {
     for (const [property, value] of Object.entries(targetStyle)) {
       if (value && property !== 'backgroundColor' && property !== 'backgroundImage') (targetLayer.style as unknown as Record<string, string>)[property] = value
     }
-    root.append(sourceLayer, targetLayer)
+    frame.append(sourceLayer, targetLayer)
   } else {
     sourceLayer = doc.createElement('div')
     targetLayer = doc.createElement('div')
@@ -547,12 +577,13 @@ function createProxyNode(pair: SharedElementPair, doc: Document): ProxyNode {
     if (pair.target.visual?.backgroundColor) targetLayer.style.backgroundColor = pair.target.visual.backgroundColor
     if (pair.source.visual?.backgroundImage && pair.source.visual.backgroundImage !== 'none') sourceLayer.style.backgroundImage = pair.source.visual.backgroundImage
     if (pair.target.visual?.backgroundImage && pair.target.visual.backgroundImage !== 'none') targetLayer.style.backgroundImage = pair.target.visual.backgroundImage
-    root.append(sourceLayer, targetLayer)
+    frame.append(sourceLayer, targetLayer)
   }
   return {
     pair,
     role: pair.role,
     root,
+    effectLayer,
     ...(sourceLayer ? {sourceLayer} : {}),
     ...(targetLayer ? {targetLayer} : {}),
     ...(sourceText ? {sourceText} : {}),
@@ -566,7 +597,58 @@ function createProxyNode(pair: SharedElementPair, doc: Document): ProxyNode {
   }
 }
 
-function applyProxyNode(node: ProxyNode, progress: number): void {
+function effectPathOffset(node: ProxyNode, effect: SharedFlightEffectState): {readonly x: number; readonly y: number} {
+  if (effect.pathOffsets.size === 0) return {x: 0, y: 0}
+  const view = node.root.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : undefined)
+  const width = view?.innerWidth || 1
+  const height = view?.innerHeight || 1
+  let x = 0
+  let y = 0
+  for (const [id, value] of effect.pathOffsets) {
+    const path = effect.compiled.paths.get(id)
+    if (!path || path.points.length < 2) continue
+    const ratio = clamp01(value)
+    const sample = sampleCompiledPath(path, ratio)
+    const from = path.points[0]
+    const to = path.points[path.points.length - 1]
+    const baselineX = from[0] + (to[0] - from[0]) * ratio
+    const baselineY = from[1] + (to[1] - from[1]) * ratio
+    x += ((sample.x - baselineX) / 100) * width
+    y += ((sample.y - baselineY) / 100) * height
+  }
+  return {x, y}
+}
+
+function applyProxyEffect(node: ProxyNode, effect: SharedFlightEffectState | undefined): void {
+  const layer = node.effectLayer
+  if (!effect) {
+    layer.style.removeProperty('transform')
+    layer.style.removeProperty('opacity')
+    layer.style.removeProperty('filter')
+    layer.style.removeProperty('clip-path')
+    layer.style.removeProperty('border-radius')
+    return
+  }
+  for (const property of ['opacity', 'filter', 'clip-path', 'border-radius']) {
+    const value = effect.groups.get(property)
+    if (value !== undefined) layer.style.setProperty(property, value)
+    else layer.style.removeProperty(property)
+  }
+  const offset = effectPathOffset(node, effect)
+  const parts: string[] = []
+  if (offset.x !== 0 || offset.y !== 0) parts.push(`translate3d(${offset.x.toFixed(3)}px, ${offset.y.toFixed(3)}px, 0px)`)
+  const transform = effect.groups.get('transform')
+  if (transform && transform !== 'none') parts.push(transform)
+  if (parts.length) layer.style.transform = parts.join(' ')
+  else layer.style.removeProperty('transform')
+  for (const [group, value] of effect.groups) {
+    if (group === 'transform' || group === 'opacity' || group === 'filter' || group === 'clip-path' || group === 'border-radius') continue
+    if (group.startsWith('semantic:')) layer.style.setProperty(`--visual-${group.slice('semantic:'.length)}`, value)
+    else layer.style.setProperty(group, value)
+  }
+}
+
+function applyProxyNode(node: ProxyNode, progress: number, effect?: SharedFlightEffectState): void {
   const t = clamp01(progress)
   const rect = interpolateVisualRect(node.sourceRect, node.targetRect, t)
   const radius = interpolateVisualRadius(node.sourceRadius, node.targetRadius, t)
@@ -578,6 +660,7 @@ function applyProxyNode(node: ProxyNode, progress: number): void {
   node.root.style.height = `${node.targetRect.height}px`
   node.root.style.transform = cssTransform(node.sourceRect, node.targetRect, t)
   node.root.style.borderRadius = radiusCss(radius, scaleX, scaleY)
+  applyProxyEffect(node, effect)
   if (node.role === 'title') {
     if (node.sourceText) node.sourceText.style.opacity = String(1 - t)
     if (node.targetText) node.targetText.style.opacity = String(t)
@@ -609,6 +692,7 @@ export function createSharedElementFlight(options: SharedFlightOptions): SharedE
   const hiddenOriginals = new Map<HTMLElement, {opacity: string; hadAttribute: boolean}>()
   let layer: HTMLElement | undefined
   let proxyNodes: ProxyNode[] = []
+  let effectState: SharedFlightEffectState | undefined
   let currentProgress = 0
   let released = false
   let aborted = false
@@ -652,6 +736,7 @@ export function createSharedElementFlight(options: SharedFlightOptions): SharedE
   }
 
   const removeLayer = () => {
+    effectState = undefined
     for (const node of proxyNodes) {
       try {
         node.memory?.release()
@@ -690,7 +775,36 @@ export function createSharedElementFlight(options: SharedFlightOptions): SharedE
       hideOriginal(pair.sourceElement)
       hideOriginal(pair.targetElement)
     }
-    for (const node of proxyNodes) applyProxyNode(node, 0)
+    for (const node of proxyNodes) applyProxyNode(node, 0, effectState)
+  }
+
+  const refreshEffect = () => {
+    if (released) return
+    for (const node of proxyNodes) applyProxyNode(node, currentProgress, effectState)
+  }
+
+  const createEffectAdapter = (target: string, state: SharedFlightEffectState): VisualTargetAdapter => {
+    const pathId = target.startsWith('path.') ? target.slice('path.'.length) : undefined
+    return {
+      write(property, value, detail) {
+        if (pathId !== undefined) {
+          if (detail.group === 'offset-distance') state.pathOffsets.set(pathId, clamp01(Number(value)))
+        } else if (detail.group.startsWith('semantic:')) {
+          state.groups.set(`semantic:${property}`, String(value))
+        } else if (detail.cssValue !== undefined) {
+          state.groups.set(detail.group, detail.cssValue)
+        }
+        refreshEffect()
+      },
+      restore(group) {
+        if (pathId !== undefined) {
+          if (group === 'offset-distance') state.pathOffsets.delete(pathId)
+        } else if (group.startsWith('semantic:')) {
+          for (const key of [...state.groups.keys()]) if (key.startsWith('semantic:')) state.groups.delete(key)
+        } else state.groups.delete(group)
+        refreshEffect()
+      }
+    }
   }
 
   const validate = (): boolean => {
@@ -722,6 +836,21 @@ export function createSharedElementFlight(options: SharedFlightOptions): SharedE
     get layer() {
       return layer
     },
+    bindEffect(compiled) {
+      const targets: Record<string, VisualTargetBinding> = {}
+      if (released || proxyNodes.length === 0) return targets
+      const state: SharedFlightEffectState = {compiled, groups: new Map(), pathOffsets: new Map()}
+      for (const track of compiled.tracks) {
+        if ((track.target === 'artwork' || track.target === 'source.artwork' || track.target === 'destination.artwork' || track.target.startsWith('path.')) && !targets[track.target]) {
+          targets[track.target] = createEffectAdapter(track.target, state)
+        }
+      }
+      if (Object.keys(targets).length > 0) {
+        effectState = state
+        refreshEffect()
+      }
+      return targets
+    },
     seek(progress) {
       if (released) return
       if (!validate()) {
@@ -729,7 +858,7 @@ export function createSharedElementFlight(options: SharedFlightOptions): SharedE
         return
       }
       currentProgress = clamp01(progress)
-      for (const node of proxyNodes) applyProxyNode(node, currentProgress)
+      for (const node of proxyNodes) applyProxyNode(node, currentProgress, effectState)
     },
     reflow() {
       if (released) return false
@@ -748,7 +877,7 @@ export function createSharedElementFlight(options: SharedFlightOptions): SharedE
         node.targetRect = targetRect
         node.sourceRadius = measureVisualRadius(node.pair.sourceElement)
         node.targetRadius = measureVisualRadius(node.pair.targetElement)
-        applyProxyNode(node, currentProgress)
+        applyProxyNode(node, currentProgress, effectState)
       }
       return true
     },

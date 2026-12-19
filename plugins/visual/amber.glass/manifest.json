@@ -1,0 +1,55 @@
+{
+  "format": "bmplugin/1",
+  "id": "amber.glass",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.0",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "entry": null,
+  "permissions": [
+    {
+      "name": "player.control"
+    }
+  ],
+  "contributes": {
+    "layouts": [
+      {
+        "id": "player",
+        "title": "通透均衡",
+        "entry": "layouts/player.json"
+      },
+      {
+        "id": "lyrics",
+        "title": "通透均衡 · 歌词页",
+        "entry": "layouts/lyrics.json"
+      },
+      {
+        "id": "mini-player",
+        "title": "通透均衡 · 迷你展开",
+        "entry": "layouts/mini-player.json"
+      }
+    ],
+    "widgets": [
+      {
+        "id": "turntable",
+        "title": "透明橙转盘",
+        "entry": "widgets/turntable.json"
+      }
+    ],
+    "presets": [
+      {
+        "id": "player",
+        "title": "透明橙",
+        "entry": "presets/player.json"
+      }
+    ]
+  }
+}

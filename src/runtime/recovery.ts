@@ -148,7 +148,16 @@ export async function retryStartupDatabaseOpen(callInvoke: typeof invoke = invok
   return {recovered: record.recovered, restartRequired: record.restartRequired, status}
 }
 
-export function resetExtensionThemeStorage(storage: Pick<Storage, 'removeItem' | 'setItem'> | undefined = typeof localStorage !== 'undefined' ? localStorage : undefined, root: HTMLElement | undefined = typeof document !== 'undefined' ? document.documentElement : undefined) {
+function browserStorage(): Pick<Storage, 'removeItem' | 'setItem'> | undefined {
+  try {
+    return typeof localStorage !== 'undefined' ? localStorage : undefined
+  } catch {
+    // Restricted WebViews can throw SecurityError even when reading the global.
+    return undefined
+  }
+}
+
+export function resetExtensionThemeStorage(storage: Pick<Storage, 'removeItem' | 'setItem'> | undefined = browserStorage(), root: HTMLElement | undefined = typeof document !== 'undefined' ? document.documentElement : undefined) {
   try {
     storage?.setItem(EXTENSION_THEME_KEY, 'default')
     storage?.removeItem(EXTENSION_THEME_BOOT_KEY)

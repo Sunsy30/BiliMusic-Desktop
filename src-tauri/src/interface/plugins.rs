@@ -15,6 +15,13 @@ pub(super) async fn detect_plugin_web_view(app: &AppHandle, registry: &PluginReg
         .await;
 }
 
+fn release_plugin_windows(app: &AppHandle, plugin_id: &str) {
+    #[cfg(desktop)]
+    super::plugin_window::release_plugin(app, plugin_id);
+    #[cfg(not(desktop))]
+    let _ = (app, plugin_id);
+}
+
 impl From<PluginError> for CommandError {
     fn from(error: PluginError) -> Self {
         let (code, retryable) = match error {
@@ -132,20 +139,27 @@ pub async fn plugin_set_enabled(
     if enabled {
         detect_plugin_web_view(&app, &registry).await;
     }
-    Ok(registry.set_enabled(&id, enabled).await?)
+    let snapshot = registry.set_enabled(&id, enabled).await?;
+    if !enabled {
+        release_plugin_windows(&app, &id);
+    }
+    Ok(snapshot)
 }
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn plugin_uninstall(
+    window: tauri::WebviewWindow,
     registry: State<'_, PluginRegistry>,
     id: String,
     retain_private: Option<bool>,
 ) -> Result<Snapshot, CommandError> {
-    match retain_private {
-        Some(retain) => Ok(registry.uninstall_with_data(&id, retain).await?),
-        None => Ok(registry.uninstall(&id).await?),
-    }
+    let snapshot = match retain_private {
+        Some(retain) => registry.uninstall_with_data(&id, retain).await?,
+        None => registry.uninstall(&id).await?,
+    };
+    release_plugin_windows(window.app_handle(), &id);
+    Ok(snapshot)
 }
 
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
@@ -173,7 +187,7 @@ pub async fn plugin_executable_install(
         ));
     }
     let (session, partition) = super::plugin_storage::current_storage_account(&database)?;
-    Ok(registry
+    let snapshot = registry
         .install_executable_prepared(
             &id,
             version,
@@ -197,7 +211,9 @@ pub async fn plugin_executable_install(
                 super::plugin_storage::lock_storage_account(&database, &session)
             },
         )
-        .await?)
+        .await?;
+    release_plugin_windows(window.app_handle(), &id);
+    Ok(snapshot)
 }
 
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
@@ -243,7 +259,8 @@ pub async fn plugin_apply_install_plan(
         ));
     }
     let (session, partition) = super::plugin_storage::current_storage_account(&database)?;
-    Ok(registry.apply_install_plan(consent, &session, |candidate, previous, storage| {
+    let target = consent.target.clone();
+    let snapshot = registry.apply_install_plan(consent, &session, |candidate, previous, storage| {
         let mut changes = generation.clone();
         let account = partition.clone();
         async move {
@@ -258,7 +275,9 @@ pub async fn plugin_apply_install_plan(
             return Err(PluginError::StaleContext);
         }
         super::plugin_storage::lock_storage_account(&database, &session)
-    }).await?)
+    }).await?;
+    release_plugin_windows(window.app_handle(), &target);
+    Ok(snapshot)
 }
 
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
@@ -272,7 +291,9 @@ pub async fn plugin_executable_grant(
 ) -> Result<Snapshot, CommandError> {
     check_main(&window)?;
     detect_plugin_web_view(window.app_handle(), &registry).await;
-    Ok(registry.grant_executable_permission(&id, grant).await?)
+    let snapshot = registry.grant_executable_permission(&id, grant).await?;
+    release_plugin_windows(window.app_handle(), &id);
+    Ok(snapshot)
 }
 
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
@@ -285,7 +306,9 @@ pub async fn plugin_executable_revoke(
     name: String,
 ) -> Result<Snapshot, CommandError> {
     check_main(&window)?;
-    Ok(registry.revoke_executable_permission(&id, &name).await?)
+    let snapshot = registry.revoke_executable_permission(&id, &name).await?;
+    release_plugin_windows(window.app_handle(), &id);
+    Ok(snapshot)
 }
 
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
@@ -302,11 +325,13 @@ pub async fn plugin_executable_rollback(
     use super::plugin_storage::{current_storage_account, lock_storage_account};
     detect_plugin_web_view(window.app_handle(), &registry).await;
     let (account, _) = current_storage_account(&database)?;
-    Ok(registry
+    let snapshot = registry
         .rollback_executable_checked(&id, Some((&revision, &account)), || {
             lock_storage_account(&database, &account)
         })
-        .await?)
+        .await?;
+    release_plugin_windows(window.app_handle(), &id);
+    Ok(snapshot)
 }
 
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]

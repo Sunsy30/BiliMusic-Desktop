@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "match": {
+    "role": "navigation.stack",
+    "intent": "back"
+  },
+  "driver": "navigation.progress",
+  "capabilities": [
+    "navigation.progress",
+    "visual.keyframes"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "tracks": [
+    {
+      "target": "destination.content",
+      "property": "scale",
+      "keys": [[0, 0.88], [1, 1]],
+      "easing": "ease-out"
+    },
+    {
+      "target": "destination.content",
+      "property": "translateY",
+      "keys": [[0, 18], [1, 0]],
+      "easing": "ease-out"
+    },
+    {
+      "target": "destination.scrim",
+      "property": "opacity",
+      "keys": [[0, 0.42], [1, 0]],
+      "easing": "ease-out"
+    },
+    {
+      "target": "source.decoration",
+      "property": "blurPx",
+      "keys": [[0, 0], [1, 6]],
+      "easing": "ease-out"
+    },
+    {
+      "target": "source.decoration",
+      "property": "opacity",
+      "keys": [[0, 1], [1, 0.82]],
+      "easing": "ease-out"
+    }
+  ],
+  "fallback": "host"
+}
