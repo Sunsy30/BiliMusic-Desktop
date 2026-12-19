@@ -34,7 +34,7 @@
 
 - 语义变量：`src/styles/global.css` 新增 `--layout-page-inline`（16）、`--layout-row-inline`（12）、`--layout-row-gap`（4）、`--layout-card-gap`（8）、`--layout-group-gap`（16）、`--layout-row-min-height`、`--layout-compact-row-min-height`、`--layout-tail-size`；字号直接复用现有 `--text-*`（标题 `--text-17`、正文 `--text-14`、辅助 `--text-11-5`），不另设字号别名。
 - 共享排版组件：`src/shared/Rows.tsx` → `PageHeader`（标题/副标题 + 尾部动作）、`RowGroup`（连续行，支持分隔线开关）、`CompactRow`（紧凑两列设置行，说明可换行、尾部右对齐不截断）、`MediaRow`（封面/文案/时长/尾槽，行主点击与尾槽分离）、`CardList` + `CardItem`（卡片列表与卡片行）。
-- 样式：`src/shared/rows.css`（仅几何、间距、语义色）；存储空间接线在 `src/features/settings/StorageOverviewContent.tsx` 与 `storage-overview-settings.css`。
+- 样式：`src/shared/rows.css`（仅几何、间距、语义色）；存储空间接线在 `src/features/settings/StorageOverviewContent.tsx` 与 `storage-overview-settings.css`。共享行与标题栏使用外边距和网格间距，不依赖旧 WebView 不支持的 flex gap；网格行用 `1fr` 与 `min-width: 0`，卡片列表保留 `minmax(220px, 1fr)` 回退。
 - 故事：`tests/ui/Rows.stories.tsx` 覆盖标题与尾部动作、连续行、媒体行、卡片列表、紧凑设置行，以及真实 `StorageOverviewContent` 的常规、低空间、多卷读取失败、长数值、加载和错误状态。
 - 守护/清单：新共享控件已登记到 `tests/ui/controls.json`，`surfaces.json` 的 `shared` 与 `settings` 分组登记对应文件和调用方。
 

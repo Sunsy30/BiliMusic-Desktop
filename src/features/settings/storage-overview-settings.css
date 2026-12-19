@@ -6,13 +6,13 @@
 .storage-overview-state {
   display: flex;
   align-items: center;
-  gap: var(--space-sm);
   margin: 0;
   color: var(--muted);
   font-size: var(--text-12);
   line-height: 1.5;
 }
 .storage-overview-state > svg {
+  margin-right: var(--space-sm);
   flex: none;
 }
 .storage-overview-error {
@@ -35,11 +35,12 @@
 }
 .storage-volume-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 1fr auto;
   align-items: baseline;
   gap: var(--space-sm);
 }
 .storage-volume-head strong {
+  min-width: 0;
   font-size: var(--text-12);
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -135,9 +136,12 @@
 }
 .storage-overview-actions {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-columns: auto 1fr;
   align-items: center;
   gap: var(--space-sm) var(--layout-row-inline, var(--space-md));
+}
+.storage-overview-actions > * {
+  min-width: 0;
 }
 .storage-overview-actions > button.ui-btn {
   display: inline-flex;
@@ -162,7 +166,7 @@
 }
 @media (max-width: 560px) {
   .storage-overview-actions {
-    grid-template-columns: minmax(0, 1fr);
+    grid-template-columns: 1fr;
   }
   .storage-overview-actions > button.ui-btn {
     width: 100%;

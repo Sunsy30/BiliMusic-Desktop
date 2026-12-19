@@ -1,20 +1,32 @@
 /* Shared page and row layout primitives. Geometry comes from semantic tokens in
    global.css; page components keep their own data and platform behavior. */
+/* Older WebViews ignore flex gap; vertical margins and the action gutter keep
+   the same spacing and wrap points, compensated by the wrapper's margin.
+   Inline-flex keeps those outer margins from collapsing through a block parent. */
 .ui-page-header {
-  display: flex;
+  --ui-page-header-row-gap: var(--space-sm);
+  --ui-page-header-column-gap: var(--layout-row-inline, var(--space-md));
+  display: inline-flex;
+  width: 100%;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-sm) var(--layout-row-inline, var(--space-md));
+  justify-content: flex-end;
+  vertical-align: top;
   min-width: 0;
-  min-height: var(--layout-tail-size, var(--control-touch));
+  min-height: calc(var(--layout-tail-size, var(--control-touch)) + var(--ui-page-header-row-gap));
+  margin: calc(var(--ui-page-header-row-gap) * -0.5) 0;
+}
+.ui-page-header > * {
+  margin: calc(var(--ui-page-header-row-gap) * 0.5) 0;
 }
 .ui-page-header-lead {
   display: flex;
   align-items: center;
   flex: 1 1 160px;
-  gap: var(--space-sm);
   min-width: 0;
+}
+.ui-page-header-lead > * + * {
+  margin-left: var(--space-sm);
 }
 .ui-page-header-copy {
   display: grid;
@@ -41,13 +53,15 @@
 }
 .ui-page-header-actions {
   justify-content: flex-end;
-  margin-left: auto;
+  margin-left: var(--ui-page-header-column-gap);
 }
 .ui-tail-actions {
   display: flex;
   align-items: center;
   flex: none;
-  gap: var(--space-xs);
+}
+.ui-tail-actions > * + * {
+  margin-left: var(--space-xs);
 }
 
 .ui-row-group {
@@ -57,13 +71,16 @@
   padding: 0;
   list-style: none;
 }
-.ui-row-group:not([data-divided='false']) > * + * {
+.ui-row-group > * + * {
   border-top: 1px solid var(--line);
+}
+.ui-row-group[data-divided='false'] > * + * {
+  border-top: 0;
 }
 
 .ui-compact-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) fit-content(50%);
+  grid-template-columns: 1fr fit-content(50%);
   align-items: center;
   gap: var(--space-xs) var(--layout-row-inline, var(--space-md));
   min-width: 0;
@@ -99,7 +116,7 @@
 
 .ui-media-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 1fr auto;
   align-items: center;
   gap: var(--space-sm);
   min-width: 0;
@@ -108,7 +125,7 @@
 }
 .ui-media-row-main {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto 1fr auto;
   align-items: center;
   gap: var(--layout-row-inline, var(--space-md));
   min-width: 0;
@@ -176,7 +193,13 @@ div.ui-media-row-main {
 
 .ui-card-list {
   display: grid;
+  /* Grid's minmax() is supported in Chrome 66. doiuse matches it as max();
+     min() is a progressive override for modern engines, with the first track
+     list as the old-WebView fallback. */
+  /* doiuse-disable css-math-functions */
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  /* doiuse-enable css-math-functions */
   gap: var(--layout-card-gap, var(--space-sm));
   min-width: 0;
 }
@@ -186,7 +209,6 @@ div.ui-media-row-main {
 .ui-card-item {
   display: flex;
   align-items: center;
-  gap: var(--space-md);
   min-width: 0;
   min-height: var(--layout-row-min-height, 52px);
   padding: var(--space-md);
@@ -195,17 +217,22 @@ div.ui-media-row-main {
   background: var(--base);
   color: var(--ink);
 }
+.ui-card-item > * + * {
+  margin-left: var(--space-md);
+}
 .ui-card-item-main {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: var(--space-md);
   min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
   text-align: left;
+}
+.ui-card-item-main > * + * {
+  margin-left: var(--space-md);
 }
 button.ui-card-item-main {
   cursor: pointer;
