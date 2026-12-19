@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["all"],
+  "summary": "收藏文件夹支持目录内自定义排序，根目录和各文件夹的顺序、规则切换与保存回退互不影响。",
+  "detail": "复用 useOrganizer、listOrdering/listSort 与现有 collection/collectionFolder 偏好实体扩展目录内手排与规则排序，不新增同步协议字段；整理期间校验账号会话、操作令牌和当前目录，过滤时禁用整理，缺少日期或播放量时保持稳定顺序。根目录规则 collectionFolder: 仅本地保存并在同步应用后保留。"
+}

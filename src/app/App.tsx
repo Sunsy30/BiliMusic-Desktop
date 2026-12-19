@@ -153,6 +153,7 @@ export function App() {
   const [collectionSearch, setCollectionSearch] = useState('')
 
   const [hubSection, setHubSection] = useState<'playlists' | 'collections' | 'creators'>('playlists')
+  const [directoryHeadingHost, setDirectoryHeadingHost] = useState<HTMLDivElement | null>(null)
   const contentScroll = useRef<HTMLDivElement>(null)
   const stageFrame = useRef<HTMLDivElement>(null)
   const activeStageScroll = () => stageFrame.current?.querySelector<HTMLElement>(':scope > .stage-scroll:not([hidden])')
@@ -421,6 +422,12 @@ export function App() {
   const searchActive = activeNav === '探索' && !selectedCollection && !embeddedActive
   const hasExploreSlots = useHasExploreSlots()
   const searchLabel = '搜索'
+  let pageHeading = activeNav
+  if (selectedCollection) pageHeading = selectedCollection.bvid.startsWith('up:') ? 'UP 主详情' : '合集详情'
+  else if (activePlaylist) pageHeading = activePlaylist.name
+  else if (activeCreatorFolder !== undefined) pageHeading = '关注文件夹'
+  else if (activeFolder !== undefined) pageHeading = '收藏夹'
+  else if (searchActive) pageHeading = searchLabel
   const exploreLandingActive = searchActive && !submittedQuery
   const basePageVisible = !selectedCollection && !embeddedActive
   const homeActive = basePageVisible && (activeNav === '此刻' || (compact && activeNav === '收藏库'))
@@ -1227,14 +1234,14 @@ export function App() {
                 <h1>{pluginId ? '插件详情' : activeNav}</h1>
               </header>
             ) : (
-              <form className={`topbar ${searchActive ? 'searching' : ''}${exploreLandingActive ? ' explore-topbar' : ''}${selectedCollection ? ' scoped-content-search' : ''}`} onSubmit={submitSearch}>
+              <form className={`topbar ${searchActive ? 'searching' : ''}${exploreLandingActive ? ' explore-topbar' : ''}${selectedCollection ? ' scoped-content-search' : ''}${activeFolder !== undefined ? ' collections-folder-topbar' : ''}`} onSubmit={submitSearch}>
                 <div className="mobile-page-heading">
                   {(libraryDetail || selectedCollection) && (
                     <button type="button" aria-label="返回上一页" onClick={selectedCollection ? closeCollection : closeLibraryPage}>
                       <ArrowLeft size={18} />
                     </button>
                   )}
-                  <strong>{selectedCollection ? (selectedCollection.bvid.startsWith('up:') ? 'UP 主详情' : '合集详情') : activePlaylist?.name || (activeCreatorFolder !== undefined ? '关注文件夹' : activeFolder !== undefined ? '收藏夹' : searchActive ? searchLabel : activeNav)}</strong>
+                  {activeFolder !== undefined ? <div className="mobile-page-heading-slot" ref={compact ? setDirectoryHeadingHost : undefined} /> : <strong title={pageHeading}>{pageHeading}</strong>}
                 </div>
                 {exploreLandingActive ? (
                   <h1 className="explore-topbar-title">搜索</h1>
@@ -1276,7 +1283,7 @@ export function App() {
                   </>
                 )}
 
-                {!selectedCollection && (
+                {!selectedCollection && activeFolder === undefined && (
                   <button className="mobile-search-entry" type="button" aria-label="搜索歌曲" onClick={openSearchInput}>
                     <Search size={20} />
                   </button>
@@ -1324,7 +1331,7 @@ export function App() {
                   {activeCreatorFolder !== undefined ? (
                     <CreatorsView key={activeCreatorFolder} followed folderId={activeCreatorFolder} onOpen={openCollection} onOpenFolder={openCreatorFolder} onFolderRemoved={closeLibraryPage} />
                   ) : activeFolder !== undefined ? (
-                    <CollectionsView key={activeFolder} folderId={activeFolder} onOpenFolder={openFolder} onOpenLinked={openPlaylist} onLinkedRemoved={playlistRemoved} onSelect={openCollection} onFolderRemoved={folderRemoved} />
+                    <CollectionsView key={activeFolder} folderId={activeFolder} headingHost={compact ? directoryHeadingHost : undefined} onSearchAll={openSearchInput} onOpenFolder={openFolder} onOpenLinked={openPlaylist} onLinkedRemoved={playlistRemoved} onSelect={openCollection} onFolderRemoved={folderRemoved} />
                   ) : activePlaylist?.biliFolderId ? (
                     <LinkedFolderView key={activePlaylist.id} playlist={{...activePlaylist, biliFolderId: activePlaylist.biliFolderId}} onUnlink={closeLibraryPage} />
                   ) : activePlaylist ? (

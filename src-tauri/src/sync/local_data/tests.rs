@@ -110,6 +110,33 @@ fn read_value(db: &Database, sql: &str) -> String {
 }
 
 #[test]
+fn local_backup_omits_device_local_root_collection_rule() {
+    let root = TempDirectory::new();
+    let (db, session) = database(&root, "");
+    seed_user(&db, "Playlist");
+    crate::infrastructure::repositories::list_preferences::save(
+        &db.0.lock().unwrap(),
+        &[
+            crate::infrastructure::repositories::list_preferences::Preference {
+                entity: "collectionFolder:".into(),
+                display_rank: None,
+                sort_rule: Some("plays:desc".into()),
+            },
+        ],
+    )
+    .unwrap();
+    let (_, backup) = export_payload_for_test(&db, &session).unwrap();
+    assert!(!backup.contains("collectionFolder:"));
+    assert_eq!(
+        read_value(
+            &db,
+            "SELECT value FROM sync_info WHERE key='local-sort:collectionFolder:'"
+        ),
+        "plays:desc"
+    );
+}
+
+#[test]
 fn backups_preserve_zero_bias_sources_and_infer_missing_legacy_sources() {
     let root = TempDirectory::new();
     let (db, session) = database(&root, "");
