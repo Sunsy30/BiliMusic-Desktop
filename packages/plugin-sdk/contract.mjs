@@ -724,9 +724,16 @@ export const VISUAL = {
         'input.pointer': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
         'input.gesture': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
         'input.keyboard': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
-        'input.wheel': ['macos', 'windows', 'linux', 'ios', 'android', 'harmony']
+        'input.wheel': ['macos', 'windows', 'linux', 'ios', 'android', 'harmony'],
+        'audio.bands': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+        'audio.energy': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+        'audio.peak': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+        'render.waapi': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+        'render.canvas2d': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony'],
+        'render.webgl2': ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony']
     },
-    'unsupportedCapabilities': ['audio.bands', 'audio.energy', 'audio.peak', 'render.waapi', 'render.canvas2d', 'render.webgl2', 'render.worker', 'platform.snapshot', 'platform.native-window', 'window.floating', 'render.shader'],
+    'unsupportedCapabilities': ['render.worker', 'platform.snapshot', 'platform.native-window', 'window.floating', 'render.shader'],
+    'drawing': { 'backends': ['auto', 'canvas2d', 'pixi', 'three'], 'layerKinds': ['rect', 'ellipse', 'path', 'bars', 'particles'], 'limits': { 'layers': 32, 'instances': 256, 'bars': 64 } },
     'actions': {
         'display.next': { 'permission': null, 'param': null, 'capability': null },
         'display.previous': { 'permission': null, 'param': null, 'capability': null },
@@ -2329,7 +2336,7 @@ function visualTracks(value, field, options) {
 const visualDocumentFields = {
     effects: {
         required: ['schema', 'match', 'driver', 'tracks'],
-        optional: ['capabilities', 'platforms', 'params', 'nodes', 'paths', 'masks', 'states', 'gestures', 'fallback']
+        optional: ['capabilities', 'platforms', 'params', 'nodes', 'paths', 'masks', 'states', 'gestures', 'fallback', 'drawing']
     },
     widgets: {
         required: ['schema', 'accessibleName', 'root'],
@@ -2361,6 +2368,93 @@ function visualEffectDriver(value, field, required) {
         visualInvalid(field);
     required.add(input.capability);
 }
+function visualDrawingTarget(value, field, paths) {
+    const target = visualText(value, field, 96);
+    const segments = target.split('.');
+    if (segments.length > 3 || !segments.every(segment => localId(segment)))
+        visualInvalid(field);
+    if (visualRoleSet.has(target))
+        return;
+    if (segments.length !== 2)
+        visualInvalid(field);
+    const [prefix, id] = segments;
+    if (prefix === 'path') {
+        if (!paths.has(id))
+            visualInvalid(field);
+        return;
+    }
+    if (!['source', 'destination', 'target', 'region', 'self'].includes(prefix))
+        visualInvalid(field);
+}
+const visualDrawingLayerSpecs = {
+    rect: { required: ['id', 'kind', 'x', 'y', 'width', 'height'], optional: ['target', 'color', 'opacity', 'z', 'radius', 'stroke', 'strokeWidth'] },
+    ellipse: { required: ['id', 'kind', 'x', 'y', 'width', 'height'], optional: ['target', 'color', 'opacity', 'z', 'stroke', 'strokeWidth'] },
+    path: { required: ['id', 'kind', 'path'], optional: ['target', 'color', 'opacity', 'z', 'strokeWidth', 'stroke'] },
+    bars: { required: ['id', 'kind', 'x', 'y', 'width', 'height', 'count'], optional: ['target', 'color', 'opacity', 'z', 'gap'] },
+    particles: { required: ['id', 'kind', 'x', 'y', 'width', 'height', 'count', 'seed'], optional: ['target', 'color', 'opacity', 'z', 'size'] }
+};
+const visualDrawingNumericFields = [
+    ['opacity', 0, 1],
+    ['z', -1000, 1000],
+    ['radius', 0, 10000],
+    ['strokeWidth', 0, 256],
+    ['gap', 0, 1],
+    ['size', 0, 100]
+];
+function visualDrawingLayerFields(layer, at, options) {
+    const { kind, paths, required } = options;
+    if (layer.target !== undefined)
+        visualDrawingTarget(layer.target, at + '.target', paths);
+    if (kind === 'path') {
+        const path = visualLocalId(layer.path, at + '.path');
+        if (!paths.has(path))
+            visualInvalid(at + '.path');
+    }
+    else {
+        visualNumber(layer.x, at + '.x', { min: -10000, max: 10000 });
+        visualNumber(layer.y, at + '.y', { min: -10000, max: 10000 });
+        visualNumber(layer.width, at + '.width', { min: 0, max: 10000 });
+        visualNumber(layer.height, at + '.height', { min: 0, max: 10000 });
+        if (kind === 'bars') {
+            visualInteger(layer.count, at + '.count', { min: 1, max: VISUAL.drawing.limits.bars });
+            required.add('audio.bands');
+        }
+        else if (kind === 'particles') {
+            visualInteger(layer.count, at + '.count', { min: 1, max: VISUAL.drawing.limits.instances });
+            visualInteger(layer.seed, at + '.seed', { min: 0, max: 2147483647 });
+        }
+    }
+    if (layer.color !== undefined)
+        visualColor(layer.color, at + '.color');
+    if (layer.stroke !== undefined)
+        visualColor(layer.stroke, at + '.stroke');
+    for (const [key, min, max] of visualDrawingNumericFields) {
+        if (layer[key] !== undefined)
+            visualNumber(layer[key], at + '.' + key, { min, max });
+    }
+}
+function visualValidateDrawing(value, field, options) {
+    if (value === undefined)
+        return;
+    const drawing = visualRecord(value, field, { required: ['backend', 'layers'] });
+    const backend = visualChoice(drawing.backend, field + '.backend', VISUAL.drawing.backends);
+    options.required.add(backend === 'canvas2d' || backend === 'auto' ? 'render.canvas2d' : 'render.webgl2');
+    const layers = visualArray(drawing.layers, field + '.layers', { min: 1, max: VISUAL.drawing.limits.layers });
+    const ids = new Set();
+    layers.forEach((entry, index) => {
+        const at = field + '.layers[' + index + ']';
+        if (!plain(entry))
+            visualInvalid(at);
+        const raw = entry;
+        const kind = visualChoice(raw.kind, at + '.kind', VISUAL.drawing.layerKinds);
+        const layer = visualRecord(raw, at, visualDrawingLayerSpecs[kind]);
+        const id = visualLocalId(layer.id, at + '.id');
+        if (ids.has(id))
+            visualInvalid(at + '.id');
+        ids.add(id);
+        visualDrawingLayerFields(layer, at, { kind, paths: options.paths, required: options.required });
+    });
+}
 function visualValidateEffects(context) {
     const { item, category, manifest, platforms, required } = context;
     required.add('visual.keyframes');
@@ -2373,6 +2467,7 @@ function visualValidateEffects(context) {
     const paths = visualPaths(item.paths, category + '.paths');
     if (paths.size)
         required.add('visual.paths');
+    visualValidateDrawing(item.drawing, category + '.drawing', { paths, required });
     const masks = visualMasks(item.masks, category + '.masks', paths);
     if (masks.size)
         required.add('visual.masks');

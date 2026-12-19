@@ -286,6 +286,12 @@ export type VisualCapability =
   | 'input.gesture'
   | 'input.keyboard'
   | 'input.wheel'
+  | 'audio.bands'
+  | 'audio.energy'
+  | 'audio.peak'
+  | 'render.waapi'
+  | 'render.canvas2d'
+  | 'render.webgl2'
 export type VisualDriver =
   | 'navigation.progress'
   | 'navigation.tabs'

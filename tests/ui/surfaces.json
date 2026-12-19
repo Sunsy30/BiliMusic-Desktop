@@ -535,14 +535,16 @@
       "src/features/lyrics/WordLyric.tsx": "component",
       "src/features/lyrics/appleLyricMotion.ts": "dynamic",
       "src/features/lyrics/lyric-match-actions.css": "styles",
-      "src/features/lyrics/lyrics-backdrop.css": "styles"
+      "src/features/lyrics/lyrics-backdrop.css": "styles",
+      "src/features/visual/drawing.ts": "dynamic"
     },
     "behavior": "逐字播放和媒体背景跟随播放时钟",
     "regression": [
       "tests/lyrics-media-layout.test.mjs",
       "tests/lyric-clock.test.mjs",
       "tests/r30-lyric-stage.test.mjs",
-      "tests/r30-lyrics-entry.test.mjs"
+      "tests/r30-lyrics-entry.test.mjs",
+      "tests/r31-visual-drawing.test.mjs"
     ]
   },
   {
