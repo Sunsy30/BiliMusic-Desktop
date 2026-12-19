@@ -1,6 +1,7 @@
 import {invoke, isTauri} from '@tauri-apps/api/core'
 import {emit, listen} from '@tauri-apps/api/event'
 import {create} from 'zustand'
+import * as contractModule from '../../../packages/plugin-sdk/contract.mjs'
 import {EVENTS, FILE_CHUNK_BYTES, HOST_API_VERSION, HOST_CONTRACTS, PROTOCOL_VERSIONS, permissionsForCall, validateRequest} from '../../../packages/plugin-sdk/contract.mjs'
 import type {BlobUsage, MethodName} from '../../../packages/plugin-sdk/sdk.mjs'
 import {inDesktopShell} from '../../services/desktopApi'
@@ -60,6 +61,11 @@ const REQUEST_CANCELLED_EVENT = 'bilimusic-extension-request-cancelled'
 const STOPPED_EVENT = 'bilimusic-extension-stopped'
 const BLOB_CHANGED_EVENT = 'plugin-blob-changed'
 const RECOVERED_EVENT = 'bilimusic-extension-recovered'
+const WINDOW_PLATFORMS = new Set(['macos', 'windows', 'linux'])
+const WINDOW_FEATURE_LIST: readonly string[] = Array.isArray(contractModule.WINDOW_FEATURES) ? contractModule.WINDOW_FEATURES : []
+function windowFeaturesFor(platform: string) {
+  return WINDOW_PLATFORMS.has(platform) ? WINDOW_FEATURE_LIST : []
+}
 type IncomingRequest = Omit<Call, 'signal' | 'afterComplete'>
 type RequestIdentity = Pick<Call, 'request' | 'instance'>
 const sessions = new Map<string, PluginSession>()
@@ -125,7 +131,7 @@ export const platformHandlers: Record<string, Handler> = {
       locale: navigator.language,
       protocols: {...HOST_CONTRACTS, 'standard-ui': PROTOCOL_VERSIONS['standard-ui'], 'standard-navigation': PROTOCOL_VERSIONS['standard-navigation'], ...(handlers['player.playList'] && handlers['player.getQueueEntries'] ? {'player.queue-entries': PROTOCOL_VERSIONS['player.queue-entries']} : {})},
       components: Object.keys(STANDARD_COMPONENTS),
-      features: [...Object.keys(handlers).filter(key => !key.startsWith('$')), ...STANDARD_UI_FEATURES],
+      features: [...Object.keys(handlers).filter(key => !key.startsWith('$')), ...STANDARD_UI_FEATURES, ...windowFeaturesFor(snapshot.platform)],
       capabilities: {...Object.fromEntries(capabilities), 'network.serve': networkServeCapability},
       limits: {fileChunkBytes: FILE_CHUNK_BYTES, audioDurationMs: 15000}
     }

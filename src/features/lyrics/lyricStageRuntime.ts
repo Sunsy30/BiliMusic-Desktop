@@ -5,10 +5,10 @@ import {composeVisualCssGroup, reducedMotionKeepsProperty, visualPropertyGroup, 
 import {compiledPathCss, getSharedVisualScheduler, sampleCompiledPath, sampleCompiledTrack, type VisualFrameScheduler} from '../visual/sampler'
 import type {VisualRenderMode} from '../visual/executor'
 import {createVisualPresenter, getVisualSelection, subscribeVisualSelection, type VisualPresenter, type VisualRoleMount, type VisualSelectionSnapshot} from '../visual'
-import type {VisualEffectiveEntry} from '../visual/rules'
+import type {VisualEffectiveEntry, VisualExtension} from '../visual/rules'
 import {audioInputValues, getSharedAudioFeatures, type AudioFeatureConsumer, type AudioFeatureHub, type AudioFeatureSnapshot} from '../visual/audio'
 import {createDrawingTargetAdapter, drawingTargets as drawingLayerTargets, DrawingStageSession, type DrawingBudgetLedger, type DrawingRendererFactory, type DrawingStageStats} from '../visual/drawing'
-import {createLyricStageModel, layoutClustersOnPath, sampleLyricBlockProgress, stageDriverProgress, type LyricStageCluster, type LyricStageFrame, type LyricStageLayoutMode, type LyricStageModel} from './lyricStage'
+import {createLyricStageModel, layoutClustersOnPath, sampleLyricBlockProgress, stageDriverProgress, type LyricStageCluster, type LyricStageFrame, type LyricStageLayoutMode, type LyricStageLine, type LyricStageModel} from './lyricStage'
 
 export type LyricStageEffectSlot = {
   readonly target: string
@@ -25,6 +25,17 @@ export type LyricStageResolution = {
   readonly reducedMotion: boolean
   readonly pathAvailable: boolean
   readonly errors: readonly string[]
+}
+
+export function lyricStageState(active: boolean, reducedMotion: boolean): 'active' | 'reduced' | undefined {
+  if (!active) return undefined
+  return reducedMotion ? 'reduced' : 'active'
+}
+
+export function lyricStageTypography(line: LyricStageLine | undefined, active: boolean, layout: string) {
+  if (!line) return undefined
+  if (layout === 'path' && !active && line.typography === 'path') return 'horizontal'
+  return line.typography
 }
 
 export type LyricStageControllerStats = {
@@ -297,6 +308,7 @@ export type LyricStageControllerOptions = {
   readonly root: HTMLElement
   readonly selection: LyricStageResolution
   readonly model: LyricStageModel
+  readonly extensionResolver?: (pluginId: string, digest?: string) => VisualExtension | undefined
   readonly reducedMotion?: boolean
   readonly scheduler?: VisualFrameScheduler
   readonly scope?: VisualSchedulerScope
@@ -398,6 +410,8 @@ export class LyricStageController {
     }
     this.visibilityDocument?.addEventListener?.('visibilitychange', this.onVisibilityChange)
     this.presenter = createVisualPresenter({
+      snapshot: options.selection.snapshot,
+      ...(options.extensionResolver ? {extensionResolver: options.extensionResolver} : {}),
       ...(options.scope ? {scope: options.scope} : {}),
       ...(options.scheduler ? {scheduler: options.scheduler} : {}),
       mode: this.mode,

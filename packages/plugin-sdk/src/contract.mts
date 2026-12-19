@@ -8,6 +8,20 @@ export const FILE_CHUNK_BYTES = 512 * 1024
 export const PACKAGE_FORMAT = 'bmplugin/1'
 export const DESKTOP_PLATFORMS: readonly Platform[] = Object.freeze(['macos', 'windows', 'linux'])
 export const PLUGIN_PLATFORMS: readonly Platform[] = Object.freeze([...DESKTOP_PLATFORMS, 'ios', 'android', 'car', 'harmony'])
+export const WINDOW_FEATURES = Object.freeze([
+  'window.create',
+  'window.update',
+  'window.setAlwaysOnTop',
+  'window.setClickThrough',
+  'window.setPosition',
+  'window.setTransparent',
+  'window.close',
+  'window.floating',
+  'window.floating.alwaysOnTop',
+  'window.floating.clickThrough',
+  'window.floating.position',
+  'window.floating.transparent'
+] as const)
 
 export const HOST_CONTRACTS: Readonly<Record<string, number>> = Object.freeze({
   'catalog.video-search': 1,
@@ -89,6 +103,7 @@ const number =
   (min: number, max: number): Check =>
   value =>
     typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max
+const color: Check = value => typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)
 const bool: Check = value => typeof value === 'boolean'
 const one =
   (...values: readonly unknown[]): Check =>
@@ -459,6 +474,28 @@ const checkStandardChange: Check = any(
 )
 const checkStandardBatch: Check = object({page: handle, sequence: integer(0, 9007199254740991), revision: handle, baseRevision: handle, changes: array(checkStandardChange, 4096, 1)})
 const checkStandardReply: Check = any(object({kind: one('ack'), page: handle, sequence: integer(0, 9007199254740991), revision: handle}), object({kind: one('resync'), page: handle, sequence: integer(0, 9007199254740991), revision: handle}))
+const checkWindowRect: Check = object({x: integer(-100000, 100000), y: integer(-100000, 100000)}, {width: integer(240, 1600), height: integer(120, 900)})
+const checkWindowLineWord: Check = object({text: text(64, 0), startTimeMs: integer(0, 86400000), endTimeMs: integer(0, 86400000)})
+const checkWindowLine: Check = object({timeMs: integer(0, 86400000), text: text(2048, 0)}, {endTimeMs: integer(0, 86400000), translation: text(2048, 0), words: array(checkWindowLineWord, 256, 0)})
+const checkWindowFrame: Check = object(
+  {lines: array(checkWindowLine, 400, 0), position: number(0, 86400)},
+  {
+    id: text(128, 0),
+    title: text(200, 0),
+    artist: text(200, 0),
+    rate: number(0.25, 4),
+    playing: bool,
+    biasMs: number(-60000, 60000),
+    theme: one('light', 'dark'),
+    fontSize: integer(18, 48),
+    activeColor: color,
+    inactiveColor: color,
+    alignment: one('edges', 'center'),
+    language: one('original', 'translation', 'bilingual'),
+    subtitles: bool
+  }
+)
+const checkWindowOpenInput: Check = object({area: one('floating-lyrics')}, {position: checkWindowRect, alwaysOnTop: bool, clickThrough: bool, transparent: bool})
 const protocolChecks: Record<keyof ProtocolPayloads, Check> = {
   IconReference: checkIconReference,
   IconDeclaration: checkIconDeclaration,
@@ -496,7 +533,12 @@ const protocolChecks: Record<keyof ProtocolPayloads, Check> = {
   StandardNode: checkStandardNode,
   StandardChange: checkStandardChange,
   StandardBatch: checkStandardBatch,
-  StandardReply: checkStandardReply
+  StandardReply: checkStandardReply,
+  WindowRect: checkWindowRect,
+  WindowLineWord: checkWindowLineWord,
+  WindowLine: checkWindowLine,
+  WindowFrame: checkWindowFrame,
+  WindowOpenInput: checkWindowOpenInput
 }
 export const PROTOCOL_MIN_APP = '0.6.0'
 export const PROTOCOL_VERSIONS = Object.freeze({'bilimusic.content.browse': 1, 'bilimusic.content.resolve': 1, 'standard-ui': 2, 'standard-navigation': 1, 'player.queue-entries': 1} as const)
@@ -1240,6 +1282,13 @@ export const METHODS: Readonly<Record<MethodName, Readonly<{permission?: Permiss
   'blob.usage': define('storage.blob'),
   'mcp.registerTool': define('mcp.serve', [toolDescriptor, value => typeof value === 'function'], [], true),
   'mcp.unregisterTool': define('mcp.serve', [toolName], [], true),
+  'window.create': define('window.floating', [checkWindowOpenInput]),
+  'window.update': define('window.floating', [handle, checkWindowFrame]),
+  'window.setAlwaysOnTop': define('window.floating', [handle, bool]),
+  'window.setClickThrough': define('window.floating', [handle, bool]),
+  'window.setPosition': define('window.floating', [handle, checkWindowRect]),
+  'window.setTransparent': define('window.floating', [handle, bool]),
+  'window.close': define('window.floating', [handle]),
   'tasks.schedule': define('tasks.background', [object({id: localId, command: localId, atMs: timestamp}, {args: json, repeatMs: integer(1_000)})]),
   'tasks.list': define('tasks.background'),
   'tasks.cancel': define('tasks.background', [localId]),

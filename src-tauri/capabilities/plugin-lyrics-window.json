@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "plugin-lyrics-window",
+  "description": "Display and move a host-managed plugin lyrics window",
+  "windows": ["plugin-lyrics-*"],
+  "platforms": ["macOS", "windows", "linux"],
+  "permissions": ["core:event:default", "core:window:allow-start-dragging"]
+}

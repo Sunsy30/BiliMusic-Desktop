@@ -39,6 +39,7 @@ export type PermissionName =
   | 'extensions.call'
   | 'storage.blob'
   | 'mcp.serve'
+  | 'window.floating'
 
 export type PermissionRisk = 'low' | 'medium' | 'high'
 

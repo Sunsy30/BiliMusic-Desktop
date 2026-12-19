@@ -77,7 +77,9 @@ pub fn run() {
                     "floating-lyrics-unlock",
                     tray_player::LABEL,
                 ])
-                .with_filter(|label| !label.starts_with("plugin-page-"))
+                .with_filter(|label| {
+                    !label.starts_with("plugin-page-") && !label.starts_with("plugin-lyrics-")
+                })
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::SIZE
                         | tauri_plugin_window_state::StateFlags::POSITION
@@ -163,6 +165,8 @@ pub fn run() {
             app.manage(mini_player::MiniPlayerState::default());
             #[cfg(desktop)]
             app.manage(floating_lyrics::FloatingLyrics::default());
+            #[cfg(desktop)]
+            app.manage(interface::plugin_window::PluginWindows::default());
 
             if recovery_required {
                 // Recovery keeps only the controls needed by the recovery shell and
@@ -263,6 +267,16 @@ pub fn run() {
             floating_lyrics::floating_lyrics_unlock,
             #[cfg(desktop)]
             floating_lyrics::floating_lyrics_unlock_ready,
+            #[cfg(desktop)]
+            interface::plugin_window::plugin_window_snapshot,
+            #[cfg(desktop)]
+            interface::plugin_window::plugin_window_close,
+            #[cfg(desktop)]
+            interface::plugin_window::plugin_window_host_stage,
+            #[cfg(desktop)]
+            interface::plugin_window::plugin_window_host_clock,
+            #[cfg(desktop)]
+            interface::plugin_window::plugin_window_activity,
             #[cfg(desktop)]
             mini_player::desktop_mini_set,
             #[cfg(desktop)]

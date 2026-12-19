@@ -69,6 +69,8 @@ export type VisualPresenterOptions = {
   readonly writerRegistry?: VisualWriterRegistry
   readonly mode?: VisualRenderMode
   readonly reducedMotion?: boolean | (() => boolean)
+  readonly snapshot?: VisualSelectionSnapshot
+  readonly extensionResolver?: (pluginId: string, digest?: string) => VisualExtension | undefined
   readonly onStatus?: (status: VisualMountStatus) => void
   readonly onError?: (failure: VisualPresentationFailure) => void
 }
@@ -198,10 +200,10 @@ function visualSourceKey(extension: VisualExtension, platform: string) {
   return JSON.stringify([extension.manifest.id, extension.digest || extension.manifest.version, extension.manifest.version, grants, extension.manifest.contributes ?? null, extension.manifest.dependencies ?? null, extension.manifest.platforms ?? null, extension.manifest.permissions ?? null, platform])
 }
 
-function retainedSourceValid(mount: MountInternal, snapshot: VisualSelectionSnapshot) {
+function retainedSourceValid(mount: MountInternal, snapshot: VisualSelectionSnapshot, resolveExtension: (pluginId: string, digest?: string) => VisualExtension | undefined) {
   const entry = mount.entry
   if (!entry || entry.kind !== 'plugin' || !entry.plugin || !entry.reference || !entry.category || !entry.document || !mount.sourceKey) return false
-  const extension = getVisualExtension(entry.plugin, entry.digest)
+  const extension = resolveExtension(entry.plugin, entry.digest)
   return Boolean(extension && visualSourceKey(extension, snapshot.platform) === mount.sourceKey)
 }
 
@@ -254,11 +256,13 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
   const scheduler = options.scheduler ?? getSharedVisualScheduler(options.scope)
   const writerRegistry = options.writerRegistry ?? getSharedVisualWriterRegistry()
   const defaultMode: VisualRenderMode = options.mode ?? 'auto'
+  const fixedSnapshot = options.snapshot
+  const resolveExtension = options.extensionResolver ?? getVisualExtension
   const mounts = new Set<MountInternal>()
   const handles = new Map<MountInternal, VisualRoleMount>()
   const visibilityPaused = new Set<VisualEffectExecutor>()
   const visibilityTarget = typeof document !== 'undefined' ? document : undefined
-  let currentSnapshot = getVisualSelection()
+  let currentSnapshot = fixedSnapshot ?? getVisualSelection()
   let precompiled = new Map<string, Precompiled>()
   let unsubscribeSelection: (() => void) | undefined
   let disposed = false
@@ -391,7 +395,7 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
       compileCount++
       let item: Precompiled
       try {
-        const extension = entry.plugin ? getVisualExtension(entry.plugin, entry.digest) : undefined
+        const extension = entry.plugin ? resolveExtension(entry.plugin, entry.digest) : undefined
         if (!extension) {
           item = {ok: false, reference, signature, code: 'manifest_unavailable', message: `Visual extension is not active: ${entry.plugin ?? 'unknown'}`}
         } else if (!entry.document) {
@@ -424,7 +428,7 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
     if (entry.category === 'effects' && isReducedMotion(mount, snapshot)) return {kind: 'fallback', reason: 'reduced_motion', entry}
     const compiled = precompiled.get(entry.target)
     if (!compiled || !compiled.ok) {
-      if (changeKind === 'commit' && mount.status.kind === 'active' && retainedSourceValid(mount, snapshot)) return {kind: 'retain'}
+      if (changeKind === 'commit' && mount.status.kind === 'active' && retainedSourceValid(mount, snapshot, resolveExtension)) return {kind: 'retain'}
       return {kind: 'fallback', reason: 'compile_failed', ...(compiled && !compiled.ok ? {code: compiled.code} : {}), entry}
     }
     if (compiled.compiled.kind === 'widget') return {kind: 'widget', entry, compiled: compiled.compiled, signature: compiled.signature, sourceKey: compiled.sourceKey}
@@ -710,10 +714,13 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
     applySnapshot(snapshot, change.kind)
   }
 
-  // Subscribe before compiling the initial snapshot so an update cannot slip
-  // between reading the selection and listening for changes.
-  unsubscribeSelection = subscribeVisualSelection(onSelection)
-  currentSnapshot = getVisualSelection()
+  // A host-provided snapshot is immutable for a window-scoped presenter; the
+  // application presenters subscribe before compiling the initial snapshot so
+  // an update cannot slip between reading the selection and listening.
+  if (!fixedSnapshot) {
+    unsubscribeSelection = subscribeVisualSelection(onSelection)
+    currentSnapshot = getVisualSelection()
+  }
   visibilityTarget?.addEventListener?.('visibilitychange', onVisibilityChange)
   applySnapshot(currentSnapshot, 'commit')
 
@@ -730,7 +737,7 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
     mount: createMount,
     refresh() {
       if (disposed) return
-      currentSnapshot = getVisualSelection()
+      currentSnapshot = fixedSnapshot ?? getVisualSelection()
       applySnapshot(currentSnapshot, 'commit')
     },
     destroy() {

@@ -169,6 +169,9 @@ const union = (...variants) => ({variants})
 const refine = (shape, rule) => ({...shape, rule})
 const text = (max = 512, min = 1) => ({text: max, min})
 const count = (max = Number.MAX_SAFE_INTEGER, min = 0) => ({integer: max, min})
+const num = (min, max) => ({number: {min, max}})
+const windowColor = {color: true}
+const signedCount = (min, max) => ({integer: max, min})
 const id = 'localId'
 const ref = 'handle'
 const flag = 'bool'
@@ -280,7 +283,29 @@ export const shapes = {
     op('unlisten', {node, event: id})
   ),
   StandardBatch: object({...identity, baseRevision: revision, changes: list('StandardChange', limits.nodes, 1)}),
-  StandardReply: union(op('ack', identity), op('resync', identity))
+  StandardReply: union(op('ack', identity), op('resync', identity)),
+  WindowRect: object({x: signedCount(-100000, 100000), y: signedCount(-100000, 100000)}, {width: signedCount(240, 1600), height: signedCount(120, 900)}),
+  WindowLineWord: object({text: text(64, 0), startTimeMs: count(86_400_000), endTimeMs: count(86_400_000)}),
+  WindowLine: object({timeMs: count(86_400_000), text: text(2048, 0)}, {endTimeMs: count(86_400_000), translation: text(2048, 0), words: list('WindowLineWord', 256, 0)}),
+  WindowFrame: object(
+    {lines: list('WindowLine', 400, 0), position: num(0, 86_400)},
+    {
+      id: text(128, 0),
+      title: text(200, 0),
+      artist: text(200, 0),
+      rate: num(0.25, 4),
+      playing: flag,
+      biasMs: num(-60_000, 60_000),
+      theme: choice('light', 'dark'),
+      fontSize: count(48, 18),
+      activeColor: windowColor,
+      inactiveColor: windowColor,
+      alignment: choice('edges', 'center'),
+      language: choice('original', 'translation', 'bilingual'),
+      subtitles: flag
+    }
+  ),
+  WindowOpenInput: object({area: choice('floating-lyrics')}, {position: 'WindowRect', alwaysOnTop: flag, clickThrough: flag, transparent: flag})
 }
 
 export const examples = {
@@ -292,6 +317,8 @@ export const examples = {
   QueuePosition: {queueId: 'q', revision: 'r1', current: 'item-1'},
   QueueEntries: {queueId: 'q', revision: 'r1', items: [{queueEntryId: 'item-1', sourceEntryId: 'row-7', title: 'Song', bindingVersion: 0, status: 'pending'}]},
   QueueEntryEdit: {kind: 'addList', snapshot: 'snapshot-1', where: 'next'},
+  WindowOpenInput: {area: 'floating-lyrics', position: {x: 120, y: 120, width: 720, height: 176}, alwaysOnTop: true, clickThrough: false, transparent: true},
+  WindowFrame: {id: 'track-1', title: 'Song', artist: 'Singer', lines: [{timeMs: 0, endTimeMs: 2000, text: 'Hello'}], position: 0, rate: 1, playing: true, biasMs: 0, theme: 'dark'},
   StandardBatch: {
     page: 'page-1',
     sequence: 1,
