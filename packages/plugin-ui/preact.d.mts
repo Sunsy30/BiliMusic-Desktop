@@ -22,6 +22,8 @@ export declare const Surface: HostComponent<"Surface">;
 export declare const Notice: HostComponent<"Notice">;
 export declare const Badge: HostComponent<"Badge">;
 export declare const Icon: HostComponent<"Icon">;
+export declare const Dialog: HostComponent<"Dialog">;
+export declare const DialogFooter: HostComponent<"DialogFooter">;
 export declare const components: {
     [K in keyof Models]: ComponentType<Models[K]>;
 };

@@ -140,6 +140,29 @@ test('empty or failed actions never add a level, and stopping a plugin invalidat
   assert.equal(useStandardPages.getState().pages.length, 0)
 })
 
+test('an exited page rejects in-flight and later plugin responses until it is reopened', async t => {
+  let complete,
+    dispatched = 0
+  const {page, current, press} = await setup(t, () => {
+    dispatched++
+    return new Promise(resolve => {
+      complete = resolve
+    })
+  })
+  const request = press()
+  await tick()
+  assert.equal(dispatched, 1)
+  page.exit()
+  assert.equal(page.status.getState().exited, true)
+  complete('Late')
+  await request
+  assert.equal(current(), 'Home')
+  assert.equal(page.status.getState().exited, true)
+  await press()
+  assert.equal(dispatched, 1, 'events are ignored while the page is exited')
+  assert.equal(current(), 'Home')
+})
+
 test('only a passive avatar and title group above a nested track list becomes a detail heading', () => {
   const node = (component, props = {}, children = []) => ({value: {component, props}, children})
   const rows = [node('Stack', {direction: 'row'}, [2, 3]), node('TrackList'), node('Artwork', {shape: 'avatar'}), node('Stack', {direction: 'column'}, [4, 5]), node('Text', {tone: 'primary'}), node('Text', {tone: 'secondary'}), node('Button')]

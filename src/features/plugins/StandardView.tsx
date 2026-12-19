@@ -7,6 +7,8 @@ import {ResourceIcon} from '../../shared/icons'
 import {useStickyState} from '../../shared/useStickyState'
 import {isDetailHeader, useStandardPages, type StandardPage} from './standardPages'
 import {ContentList} from './ContentList'
+import {StandardDialog} from './StandardDialog'
+import {dismissEmbeddedView, useEmbeddedExtensionView} from './embeddedView'
 import {observePageContent, observePageInteractive, operationTimelineEnabled} from '../../services/operationTimeline'
 import type {IconReference, StandardNode} from '../../../packages/plugin-sdk/sdk.mjs'
 import css from './standard.module.css'
@@ -496,6 +498,9 @@ function Frame({page, id}: Readonly<Target>) {
   const emit = (event: string, data?: unknown) => void page.event(id, event, data)
   const focus = 'standard-' + id
   switch (value.component) {
+    case 'Dialog':
+    case 'DialogFooter':
+      return null
     case 'Stack':
       return (
         <StackView props={value.props}>
@@ -782,9 +787,10 @@ function StandardBody({
 
 export function StandardView({page, active = true}: Readonly<{page: StandardPage; active?: boolean}>) {
   const tree = page.runtime.tree
-  const {loading, error, route} = page.status()
+  const {loading, error, route, exited} = page.status()
   const pageHost = useRef<HTMLDivElement>(null)
   const scrollHost = useRef<HTMLDivElement | null>(null)
+  const [, setExitRevision] = useState(0)
   const stickyRef = useRef<HTMLDivElement>(null)
   const roots = useSyncExternalStore(
     useCallback(fn => tree.subscribe(0, fn), [tree]),
@@ -796,15 +802,50 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     useCallback(fn => (nested ? tree.subscribe('commit', fn) : () => {}), [tree, nested]),
     () => isDetailHeader(tree, nested)
   )
+  // A page-level overlay must not change the scroll shell or remount its list.
+  const bodyRoots = roots.filter(id => tree.model(id)?.component !== 'Dialog')
   const subscribeStructure = useCallback((fn: () => void) => tree.subscribe('commit', fn), [tree])
   // Descendant patches can change a wrapper Stack's children without changing
   // the root list. Track only a compact structural signature.
-  useSyncExternalStore(subscribeStructure, () => shellSignature(standardShell(tree, roots, detail)) + '\0' + page.declaration.title)
-  const shell = standardShell(tree, roots, detail)
+  useSyncExternalStore(subscribeStructure, () => shellSignature(standardShell(tree, bodyRoots, detail)) + '\0' + page.declaration.title)
+  const shell = standardShell(tree, bodyRoots, detail)
   const stickyMode = shell.mode === 'sticky' || shell.mode === 'stack-sticky'
   useStickyState(stickyRef, active && stickyMode, route + ':' + shell.mode)
   const autofocusApplied = useRef(false)
   const hidden = page.visible === false
+  const dialogId = roots.find(id => tree.model(id)?.component === 'Dialog')
+  const restoreAllowed = useRef(false)
+  useLayoutEffect(() => {
+    restoreAllowed.current = active && !hidden
+    return () => {
+      restoreAllowed.current = false
+    }
+  }, [active, hidden])
+  const renderNode = useCallback((id: number) => <NodeView page={page} id={id} />, [page])
+  const exitPage = useCallback(() => {
+    page.exit()
+    setExitRevision(value => value + 1)
+    if (useEmbeddedExtensionView.getState().current?.view === page.id) dismissEmbeddedView()
+  }, [page])
+  const fallbackFocus = useCallback(() => {
+    if (page.visible === false) return null
+    if (pageHost.current?.isConnected) return pageHost.current
+    if (typeof document === 'undefined') return null
+    return Array.from(document.querySelectorAll<HTMLElement>('[data-standard-page]')).find(element => element.dataset.standardPage === page.id) ?? null
+  }, [page])
+  const dialogOpen = active && !hidden && !exited && dialogId !== undefined
+  const dialogWasOpen = useRef(false)
+  useLayoutEffect(() => {
+    const wasOpen = dialogWasOpen.current
+    dialogWasOpen.current = dialogOpen
+    if (!wasOpen || dialogOpen || !active || hidden) return
+    const activeElement = document.activeElement as HTMLElement | null
+    if (activeElement && activeElement !== document.body && activeElement !== document.documentElement && activeElement.isConnected) return
+    const target = fallbackFocus()
+    if (!target?.isConnected || target.closest('[inert]')) return
+    if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1
+    target.focus({preventScroll: true})
+  }, [active, dialogOpen, fallbackFocus, hidden])
   useLayoutEffect(() => {
     autofocusApplied.current = false
   }, [active, route])
@@ -814,6 +855,10 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     if (!target) return
     const attempt = () => {
       if (autofocusApplied.current || page.visible === false) return
+      if (tree.roots.some(id => tree.model(id)?.component === 'Dialog')) {
+        autofocusApplied.current = true
+        return
+      }
       if (focusPageAutofocus(target, tree)) autofocusApplied.current = true
     }
     attempt()
@@ -862,10 +907,10 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     </div>
   )
   const directory = 'directory' in page.declaration && <ContentList page={page} id={0} model={{component: 'TrackList', props: {snapshot: page.declaration.directory, ranked: page.declaration.ranked}}} onContent={reportContent} />
-  const content = <StandardBody page={page} shell={shell} roots={roots} route={route} loading={loading} error={error} active={active} directory={directory} nodes={nodes} stickyHeader={stickyHeader} stackBodyProps={stackBodyProps} />
+  const content = <StandardBody page={page} shell={shell} roots={bodyRoots} route={route} loading={loading} error={error} active={active} directory={directory} nodes={nodes} stickyHeader={stickyHeader} stackBodyProps={stackBodyProps} />
   const persistentHeader = shell.mode === 'persistent' || shell.mode === 'stack-persistent'
   return (
-    <div className={'stage-scroll ' + css.page} ref={pageHost} data-material-role="canvas" data-detail-header={detail || undefined} data-chrome-mode={persistentHeader ? 'persistent' : undefined} aria-busy={loading}>
+    <div className={'stage-scroll ' + css.page} ref={pageHost} data-standard-page={page.id} data-material-role="canvas" data-detail-header={detail || undefined} data-chrome-mode={persistentHeader ? 'persistent' : undefined} aria-busy={loading}>
       {shell.mode === 'persistent' && (
         <div className={'standard-sticky-header ' + css.persistentHeader} data-sticky-mode="persistent">
           {nodes(shell.lead)}
@@ -885,6 +930,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
           {content}
         </div>
       )}
+      {active && !hidden && !exited && dialogId !== undefined && <StandardDialog key={dialogId} page={page} id={dialogId} active={active} renderNode={renderNode} fallbackFocus={fallbackFocus} restoreAllowed={restoreAllowed} onExit={exitPage} />}
     </div>
   )
 }

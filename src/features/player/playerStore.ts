@@ -1991,7 +1991,10 @@ function onNativeState(state: IOSAudioState) {
     )
       return
     if (nativeAutonomousQueue && ['next', 'previous', 'ended'].includes(state.action)) return
-    if (state.id && state.id !== usePlayerStore.getState().current?.id) return
+    // A system pause can carry the still-loaded native track while the UI has
+    // already selected the next one for resolution. Honor it there too.
+    const resolvingSelection = playerBefore.status === 'resolving' || entryPlayer.resolving
+    if (state.id && state.id !== usePlayerStore.getState().current?.id && !(state.action === 'pause' && resolvingSelection)) return
     // Only system controls signal intent. A paused snapshot can also be a
     // source change, interruption, or our own pause before resolving an entry.
     if (state.action === 'pause') {

@@ -2,12 +2,22 @@ import {expect, test, vi} from 'vitest'
 import type {Track} from '../src/domain/track'
 import {installVitestBrowserGlobals} from './helpers/vitest-env'
 
+type PartsDetail = {
+  bvid: string
+  aid: number
+  title: string
+  coverUrl: string
+  uploaderName: string
+  uploaderId: number
+  parts: {cid: number; page: number; title: string; durationSeconds: number; coverUrl: string}[]
+}
 type Fixture = {
   control: (action: string, value?: unknown) => Promise<unknown>
   receive: ((snapshot: unknown) => void) | undefined
   starts: unknown[][] | undefined
   checkpoint: number | undefined
   plan: (() => Promise<void> | void) | undefined
+  parts: (() => Promise<PartsDetail>) | undefined
 }
 
 const fixture = vi.hoisted((): Fixture => ({
@@ -15,7 +25,8 @@ const fixture = vi.hoisted((): Fixture => ({
   receive: undefined,
   starts: undefined,
   checkpoint: undefined,
-  plan: undefined
+  plan: undefined,
+  parts: undefined
 }))
 
 vi.mock('../src/services/platform', () => ({isMobile: true, isIOS: false, isAndroid: false, isOHOS: false}))
@@ -50,7 +61,7 @@ vi.mock('../src/services/desktopApi', () => ({
     return {url: 'url'}
   },
   recordPlayedTrack: async (track: unknown) => track,
-  getVideoParts: async () => ({parts: []})
+  getVideoParts: async () => (fixture.parts ? fixture.parts() : {parts: []})
 }))
 vi.mock('../src/features/player/playbackPosition', () => ({
   playbackPositionScope: async () => undefined,
@@ -196,4 +207,64 @@ test('disabling resume during URL resolution uses the latest setting at native h
   expect((fixture.starts!.at(-1)![9] as {enabled?: unknown}).enabled).toBe(false)
   fixture.plan = undefined
   fixture.checkpoint = 0
+})
+
+test('system pause reported for the previous native track stops combo part resolution from autoplaying', async () => {
+  fixture.control = async () => {}
+  fixture.starts = []
+  await store.getState().play(a)
+  fixture.receive?.({
+    id: a.id,
+    engineInstanceId: 'phone',
+    sessionId: 'one',
+    sourceRevision: 1,
+    sequence: 1,
+    status: 'playing',
+    position: 12,
+    duration: 100,
+    stopped: false
+  })
+  let requested = () => {}
+  const started = new Promise<void>(resolve => {
+    requested = resolve
+  })
+  let releaseParts = () => {}
+  const parts = new Promise<void>(resolve => {
+    releaseParts = resolve
+  })
+  fixture.parts = async () => {
+    requested()
+    await parts
+    return {
+      bvid: 'BV2',
+      aid: 0,
+      title: '合集',
+      coverUrl: '',
+      uploaderName: '',
+      uploaderId: 0,
+      parts: [{cid: 2, page: 1, title: '第一 P', durationSeconds: 100, coverUrl: ''}]
+    }
+  }
+  const collection: Track = {...a, id: 'collection', title: '合集', source: {...a.source, bvid: 'BV2', cid: 0, page: 0}, resolveParts: true}
+  const playing = store.getState().play(collection)
+  await started
+  expect(store.getState().status).toBe('resolving')
+  const playsBeforePause = fixture.starts!.length
+  fixture.receive?.({
+    id: a.id,
+    engineInstanceId: 'phone',
+    sessionId: 'one',
+    sourceRevision: 1,
+    sequence: 2,
+    status: 'paused',
+    action: 'pause',
+    position: 12,
+    duration: 100,
+    stopped: false
+  })
+  releaseParts()
+  await playing
+  expect(store.getState().status).toBe('paused')
+  expect(fixture.starts!).toHaveLength(playsBeforePause)
+  fixture.parts = undefined
 })

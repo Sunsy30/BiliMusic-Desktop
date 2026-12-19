@@ -14,9 +14,20 @@ export function subscribeOverlayPresence(listener: () => void) {
   }
 }
 
+function trustedLayerBase() {
+  try {
+    const root = typeof document === 'undefined' ? null : document.documentElement
+    if (!root || typeof getComputedStyle !== 'function') return 400
+    const value = Number.parseInt(getComputedStyle(root).getPropertyValue('--layer-trusted-dialog').trim(), 10)
+    return Number.isFinite(value) ? value : 400
+  } catch {
+    return 400
+  }
+}
+
 export function registerOverlay(element: HTMLElement, dismiss: Overlay['dismiss'], raise = false) {
   if (raise) {
-    let z = 400
+    let z = trustedLayerBase()
     for (const other of layers) {
       const value = Number.parseInt(getComputedStyle(other.element).zIndex, 10)
       if (Number.isFinite(value)) z = Math.max(z, value + 2)
