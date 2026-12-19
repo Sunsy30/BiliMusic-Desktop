@@ -30,6 +30,15 @@
 - 行：`ContentList.tsx` 的 `Song` 使用 `data-material-role="row"`，主按钮 `data-row-primary`，尾槽按钮使用 `data-focus`；`VideoPicker` 复用同一容器与窗口化。
 - 操作：标准节点只在宿主渲染；`StandardView` 负责重试/刷新、焦点恢复与虚拟滚动锚点，插件只收到标准事件。
 
+## R39 歌曲与视频上下文菜单
+
+- 共享动作选择：`src/features/library/trackActionModel.ts` 的 `selectTrackActions` / `selectedTrackAction` 为普通版 `TrackActionsHost` 和大屏版 `LargeTrackActions` 生成同一份动作清单。输入包含行主操作（`play` / `detail` / `none`，普通版桌面双击与移动端单击统一折算）、可用回调、分 P/分集、最近播放、歌单、队列、可见性、离线、失效来源、实际下载记录和活动扩展命令；按稳定 ID 去重，危险操作固定置底。
+- 行主操作：行点击即可播放时首层省去重复的「播放」，行点击仅进入视频详情时保留「播放」并继续保留「下一首播放」「收藏到歌单…」等常用操作；分 P/分集与更换视频只在对应回调可用时出现。
+- 下载状态：按 `bilibili:{bvid}:{cid}` 的真实下载身份匹配（不匹配其他分 P，也不把离线缓存当成已下载），`queued/downloading/paused` 显示进度与取消/移除任务，`completed` 显示下载管理与删除文件，`missing/failed` 显示重新下载，同一文件不再同时出现下载与删除；确认删除后调用 `download_remove_many` 并刷新下载查询。其他音质选择仍在下载入口管理。
+- 名称与迁移：最近播放使用「删除播放记录」，歌单使用「移出歌单」，下载使用「删除文件」；危险项带 `action-danger` 并排在扩展命令之后。简介入口移入视频详情（`MobilePartsContent` 与 `CollectionDetail`、大屏 `LargeCollection`），片头片尾保留在播放设置（普通版歌词页播放设置与大屏 `LargePlayer` 设置），自动匹配移入 `MetadataDialog` 歌曲信息并通过普通版、大屏和播放页真实回调接线。
+- 执行前校验：菜单渲染与点击执行都会重新构建当前输入，重新读取账号会话、离线/权限（可见性）、下载/扩展状态并再次匹配动作 ID，菜单打开期间订阅这些状态变化；普通版点击还须匹配当前菜单令牌，替换或关闭后旧点击不执行，异步动作不关闭新菜单；大屏在条目或上下文替换时重置旧确认状态。确认删除文件前重新读取下载记录并按账号快照、记录 ID 与身份/状态/音质指纹复核，变化时拒绝并刷新。扩展命令仍经 `executeExtension` 校验活动插件与授权选区。普通版保留菜单 Portal、方向键/Esc、焦点返回和底部安全区，大屏使用 `LargeDialog` 的焦点恢复与方向键路径。
+- 回归：`tests/track-actions-r39.test.ts` 覆盖行主操作、分 P/下载身份、文件有效性、离线/失效、动作去重互斥、命名与危险置底、扩展分组；`tests/track-actions-ui-r39.test.tsx` 覆盖普通版与大屏版真实菜单渲染、下载确认、取消/重试和扩展命令执行；`tests/r39-info-entry-points.test.tsx` 覆盖简介与信息入口迁移接线。既有 `tests/row-menu-multiselect.test.mjs`、`tests/confirm-removal.test.mjs`、`tests/account-edit-race.test.mjs`、`tests/multip-selection-batch-match.test.mjs` 同步适配新入口。
+
 ## R35 共享入口（R36–R39 直接使用）
 
 - 语义变量：`src/styles/global.css` 新增 `--layout-page-inline`（16）、`--layout-row-inline`（12）、`--layout-row-gap`（4）、`--layout-card-gap`（8）、`--layout-group-gap`（16）、`--layout-row-min-height`、`--layout-compact-row-min-height`、`--layout-tail-size`；字号直接复用现有 `--text-*`（标题 `--text-17`、正文 `--text-14`、辅助 `--text-11-5`），不另设字号别名。
@@ -61,12 +70,3 @@
 - 存储空间每项独立大卡，窗口较窄时明细纵向堆叠；基线截图由独立会话记录，本 PR 只负责改后行为与共享入口。
 - R37 改前样本：音乐库歌曲/下载/分 P 行使用叠卡或不同内边距与间距，手机热区不足 44；歌单与收藏卡片间距不一致，桌面卡片标题与更多操作重叠。改后由上面的共享行几何与回归守护。
 - 其余 R38–R39 问题保持原入口不动，按 282.md 的产品规则后续逐项迁移；清单中的滚动容器、工具栏和行组件即为迁移边界。
-
-## R39 歌曲与视频上下文菜单
-
-- 共享动作选择：`src/features/library/trackActionModel.ts` 的 `selectTrackActions` / `selectedTrackAction` 为普通版 `TrackActionsHost` 和大屏版 `LargeTrackActions` 生成同一份动作清单。输入包含行主操作（`play` / `detail` / `none`，普通版桌面双击与移动端单击统一折算）、可用回调、分 P/分集、最近播放、歌单、队列、可见性、离线、失效来源、实际下载记录和活动扩展命令；按稳定 ID 去重，危险操作固定置底。
-- 行主操作：行点击即可播放时首层省去重复的「播放」，行点击仅进入视频详情时保留「播放」并继续保留「下一首播放」「收藏到歌单…」等常用操作；分 P/分集与更换视频只在对应回调可用时出现。
-- 下载状态：按 `bilibili:{bvid}:{cid}` 的真实下载身份匹配（不匹配其他分 P，也不把离线缓存当成已下载），`queued/downloading/paused` 显示进度与取消/移除任务，`completed` 显示下载管理与删除文件，`missing/failed` 显示重新下载，同一文件不再同时出现下载与删除；确认删除后调用 `download_remove_many` 并刷新下载查询。其他音质选择仍在下载入口管理。
-- 名称与迁移：最近播放使用「删除播放记录」，歌单使用「移出歌单」，下载使用「删除文件」；危险项带 `action-danger` 并排在扩展命令之后。简介入口移入视频详情（`MobilePartsContent` 与 `CollectionDetail`、大屏 `LargeCollection`），片头片尾保留在播放设置（普通版歌词页播放设置与大屏 `LargePlayer` 设置），自动匹配移入 `MetadataDialog` 歌曲信息并通过普通版、大屏和播放页真实回调接线。
-- 执行前校验：菜单渲染与点击执行都会重新构建当前输入，重新读取账号会话、离线/权限（可见性）、下载/扩展状态并再次匹配动作 ID，菜单打开期间订阅这些状态变化；普通版点击还须匹配当前菜单令牌，替换或关闭后旧点击不执行，异步动作不关闭新菜单；大屏在条目或上下文替换时重置旧确认状态。确认删除文件前重新读取下载记录并按账号快照、记录 ID 与身份/状态/音质指纹复核，变化时拒绝并刷新。扩展命令仍经 `executeExtension` 校验活动插件与授权选区。普通版保留菜单 Portal、方向键/Esc、焦点返回和底部安全区，大屏使用 `LargeDialog` 的焦点恢复与方向键路径。
-- 回归：`tests/track-actions-r39.test.ts` 覆盖行主操作、分 P/下载身份、文件有效性、离线/失效、动作去重互斥、命名与危险置底、扩展分组；`tests/track-actions-ui-r39.test.tsx` 覆盖普通版与大屏版真实菜单渲染、下载确认、取消/重试和扩展命令执行；`tests/r39-info-entry-points.test.tsx` 覆盖简介与信息入口迁移接线。既有 `tests/row-menu-multiselect.test.mjs`、`tests/confirm-removal.test.mjs`、`tests/account-edit-race.test.mjs`、`tests/multip-selection-batch-match.test.mjs` 同步适配新入口。
