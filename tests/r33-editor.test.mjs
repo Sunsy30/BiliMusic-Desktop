@@ -85,6 +85,7 @@ window.addEventListener('bilimusic-favorite-toggle', () => {
   globalThis.__r33Player.favoriteEvents++
 })
 const playerCode = `
+  export const logicalPlaybackIdentity = () => "test-session"
   export const usePlayerStore = selector => {
     globalThis.__r33Player.hooks.push(selector)
     return selector(globalThis.__r33Player.state)
@@ -422,6 +423,7 @@ test('preview layout boundary isolates safety rail and nested component controls
     capabilities: ['visual.widgets', 'visual.layout'],
     platforms: ['macos'],
     accessibleName: '嵌套控件',
+    surfaces: ['compact-player'],
     root: {type: 'column', children: [{type: 'component', ref: 'host/controls/next'}]}
   }
   const widgetEntry = {target: 'region:player.accessory', kind: 'plugin', source: 'preset', reference: 'nested/widgets/controls', plugin: 'nested', category: 'widgets', id: 'controls', title: '嵌套控件', digest: 'nested-digest', document: nestedWidget}
@@ -441,6 +443,7 @@ test('preview layout boundary isolates safety rail and nested component controls
       snapshot,
       layout,
       layoutRef: 'nested/layouts/player',
+      previewManifestFor: () => ({id: 'nested', platforms: ['macos']}),
       surface: 'compact-player',
       params: {},
       preview: true,
@@ -454,7 +457,7 @@ test('preview layout boundary isolates safety rail and nested component controls
   fireEvent.click(root.querySelector('.visual-layout-component [data-focus="visual:play"]'))
   fireEvent.click(root.querySelector('.visual-widget-standard [data-focus="visual:next"]'))
   fireEvent.click(root.querySelector('.visual-layout-safety-controls [data-focus="visual:previous"]'))
-  fireEvent.click(root.querySelector('.visual-layout-safety-controls [data-focus="visual:next"]'))
+  assert.equal(root.querySelector('.visual-layout-safety-controls [data-focus="visual:next"]'), null, 'nested next control is already reachable')
   fireEvent.click(root.querySelector('.visual-layout-safety-controls [data-focus="visual:favorite"]'))
   const safetySeek = root.querySelector('.visual-layout-safety-controls input[aria-label="播放进度"]')
   const safetyVolume = root.querySelector('.visual-layout-safety-controls input[aria-label="音量"]')

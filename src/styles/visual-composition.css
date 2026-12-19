@@ -518,6 +518,7 @@
 }
 
 .visual-host-title {
+  color: var(--ink);
   display: grid;
   width: 100%;
   min-width: 0;
@@ -546,7 +547,7 @@
 
 .visual-host-title small {
   overflow: hidden;
-  color: var(--layout-ink-soft, var(--muted));
+  color: var(--muted);
   font-size: var(--text-11);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -626,20 +627,29 @@
 }
 
 .visual-layout-safety {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 6px 10px;
   min-width: 0;
-  padding-top: 6px;
+}
+
+.visual-layout-safety > * {
+  margin-top: 6px;
 }
 
 .visual-layout-safety-controls {
   display: flex;
-  flex: 1 1 200px;
+  flex: 1 1 240px;
+  margin-right: 8px;
   flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
   min-width: 0;
+}
+
+.visual-layout-safety-controls .visual-host-volume,
+.visual-layout-safety-controls .visual-host-progress {
+  color: var(--muted);
 }
 
 .visual-layout-safety-controls .visual-host-progress {

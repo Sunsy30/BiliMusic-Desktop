@@ -1,44 +1,44 @@
-import {useMemo} from 'react'
+import {logicalPlaybackIdentity} from '../player/playerStore'
 import {accountEpoch} from '../../services/accountScope'
 import {visualExtensionForEntry} from '../motion/visualBridge'
-import {VolumeDialControl} from '../player/VolumeDialControl'
+import {RatioGestureControl} from '../player/VolumeDialControl'
 import {isVisualSelectionCurrent} from './host'
-import {findVolumeGestures} from '../player/visualVolumeModel'
 import {useVisualPlayback} from './visualPlayback'
-import {compileRuntimeWidget, dispatchVisualWidgetAction, visualWidgetManifest, type VisualWidgetRuntimeProps} from './widgetRuntime'
+import {dispatchVisualWidgetAction, type VisualWidgetRuntimeProps} from './widgetRuntime'
 
-export function VisualWidgetRuntime({entry, snapshot, surface, compact = false, showSlider = false, disabled = false, params, callbacks = {}, onAvailable, previewManifest}: VisualWidgetRuntimeProps) {
+export function VisualWidgetRuntime({entry, snapshot, surface, compact = false, controls, disabled = false, params, callbacks = {}, onAvailable}: VisualWidgetRuntimeProps) {
   const playback = useVisualPlayback()
-  const volume = playback.state.volume
-  const artwork = playback.state.current?.coverUrl
-  const manifest = visualWidgetManifest(entry, snapshot, previewManifest)
-  const widget = useMemo(() => compileRuntimeWidget(entry, snapshot, params, previewManifest), [entry, snapshot, params, previewManifest])
-  const isPreview = playback.preview || (!visualExtensionForEntry(entry, snapshot) && Boolean(previewManifest))
-  if (!manifest || !widget) return null
-  const gestures = findVolumeGestures(widget)
-  if (!gestures.dial && !gestures.bar) return null
-  const trusted = () => !disabled && (isPreview || (isVisualSelectionCurrent(snapshot) && visualExtensionForEntry(entry, snapshot) !== undefined))
+  const preview = playback.preview || controls[0]?.preview
+  const session = () => (playback.preview ? snapshot.revision : `${accountEpoch()}:${snapshot.revision}:${logicalPlaybackIdentity()}`)
+  const trusted = () => !disabled && (preview || (isVisualSelectionCurrent(snapshot) && visualExtensionForEntry(entry, snapshot) !== undefined))
+  const dispatch = (action: string, value?: number | string | boolean) => {
+    if (trusted()) dispatchVisualWidgetAction(action, value, playback, callbacks)
+  }
   return (
-    <VolumeDialControl
-      widget={widget}
-      manifest={manifest}
-      platforms={[snapshot.platform]}
-      volume={volume}
-      onVolume={value => {
-        if (trusted()) playback.actions.setVolume(value)
-      }}
-      onAvailable={onAvailable}
-      onAction={(action, value) => {
-        if (trusted()) dispatchVisualWidgetAction(action, value, playback, callbacks)
-      }}
-      trust={trusted}
-      session={isPreview ? undefined : () => `${accountEpoch()}:${snapshot.revision}`}
-      compact={compact}
-      disabled={disabled}
-      surface={surface}
-      showSlider={showSlider}
-      paramOverrides={params}
-      artwork={artwork}
-    />
+    <>
+      {controls.map(control => (
+        <RatioGestureControl
+          key={`${control.action}:${session()}`}
+          action={control.action}
+          widget={control.widget}
+          manifest={control.manifest}
+          platforms={[snapshot.platform]}
+          value={control.read(playback.state)}
+          onChange={value => dispatch(control.action, value)}
+          onAvailable={onAvailable}
+          onAction={dispatch}
+          trust={trusted}
+          session={session}
+          compact={compact}
+          disabled={disabled || (control.capability === 'seek' && playback.state.durationSeconds <= 0)}
+          surface={surface}
+          showSlider
+          dialLabel={control.capability === 'volume' ? undefined : control.label}
+          sliderLabel={control.label}
+          paramOverrides={params}
+          artwork={playback.state.current?.coverUrl}
+        />
+      ))}
+    </>
   )
 }

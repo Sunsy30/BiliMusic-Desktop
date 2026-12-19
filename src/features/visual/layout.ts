@@ -1,5 +1,4 @@
 import {VISUAL} from '../../../packages/plugin-sdk/contract.mjs'
-import type {VisualEffectiveEntry} from './rules'
 
 export type VisualLayoutSpacing = 'none' | 'small' | 'medium' | 'large' | number
 export type VisualLayoutAlign = 'start' | 'center' | 'end' | 'stretch'
@@ -512,108 +511,11 @@ const CONTROL_CAPABILITY: Readonly<Record<string, LayoutHostCapability>> = {
   back: 'back',
   close: 'back',
   collapse: 'back',
-  expand: 'back',
-  mode: 'play'
+  expand: 'back'
 }
 
-const ACTION_CAPABILITY: Readonly<Record<string, LayoutHostCapability>> = {
-  'player.playPause': 'play',
-  'player.toggle': 'play',
-  'player.play': 'play',
-  'player.pause': 'play',
-  'player.previous': 'previous',
-  'player.next': 'next',
-  'player.favorite': 'favorite',
-  'player.toggleFavorite': 'favorite',
-  'player.seek': 'seek',
-  'player.setVolume': 'volume',
-  'display.next': 'lyrics',
-  'display.previous': 'lyrics',
-  'display.toggle': 'lyrics',
-  'display.set': 'lyrics',
-  'host.openQueue': 'queue',
-  'host.back': 'back',
-  'host.close': 'back',
-  'host.collapse': 'back',
-  'host.expand': 'back'
-}
-
-const REGION_CAPABILITIES: Readonly<Record<string, readonly LayoutHostCapability[]>> = {
-  'player.primary': ['play'],
-  'player.play': ['play'],
-  'player.controls': ['previous', 'play', 'next'],
-  'player.transport': ['previous', 'play', 'next'],
-  'player.favorite': ['favorite'],
-  'player.queue': ['queue'],
-  'player.back': ['back'],
-  'player.volume': ['volume'],
-  'player.progress': ['seek'],
-  'player.lyrics_toggle': ['lyrics'],
-  'player.display_toggle': ['lyrics']
-}
-
-function addActionCapabilities(document: Readonly<Record<string, unknown>> | undefined, result: Set<LayoutHostCapability>) {
-  if (!document || !Array.isArray(document.gestures)) return
-  for (const gesture of document.gestures) {
-    if (!isRecord(gesture) || !Array.isArray(gesture.bindings)) continue
-    for (const binding of gesture.bindings) {
-      if (!isRecord(binding) || typeof binding.action !== 'string') continue
-      const capability = ACTION_CAPABILITY[binding.action]
-      if (capability) result.add(capability)
-    }
-  }
-}
-
-function addControlCapability(control: string | undefined, result: Set<LayoutHostCapability>) {
-  if (!control) return
-  const capability = CONTROL_CAPABILITY[control]
-  if (capability) result.add(capability)
-}
-
-function addBuiltinRegionCapabilities(region: string, result: Set<LayoutHostCapability>) {
-  for (const capability of REGION_CAPABILITIES[region] ?? []) result.add(capability)
-}
-
-function addRegionCapability(node: VisualLayoutNode, entries: Readonly<Record<string, VisualEffectiveEntry>>, result: Set<LayoutHostCapability>) {
-  if (node.type !== 'region' || !node.id) return
-  const entry = entries[layoutRegionTarget(node.id)]
-  if (!entry) {
-    if (node.accept) addBuiltinRegionCapabilities(node.id, result)
-    return
-  }
-  if (entry.kind === 'host') {
-    addControlCapability(entry.hostControl, result)
-    return
-  }
-  if (entry.kind === 'plugin' && entry.category === 'widgets') addActionCapabilities(entry.document, result)
-  else if (entry.kind === 'builtin' || entry.kind === 'off') addBuiltinRegionCapabilities(node.id, result)
-}
-
-function addReferenceCapability(node: VisualLayoutNode, entries: Readonly<Record<string, VisualEffectiveEntry>>, result: Set<LayoutHostCapability>) {
-  if (!node.ref) return
-  if (node.ref.startsWith('host/controls/')) {
-    addControlCapability(node.ref.slice('host/controls/'.length), result)
-    return
-  }
-  for (const entry of Object.values(entries)) {
-    if (entry.reference === node.ref && entry.kind === 'plugin' && entry.category === 'widgets') addActionCapabilities(entry.document, result)
-  }
-}
-
-function visitCapabilities(node: VisualLayoutNode, entries: Readonly<Record<string, VisualEffectiveEntry>>, result: Set<LayoutHostCapability>) {
-  if (node.requiredAction) {
-    const capability = CONTROL_CAPABILITY[node.requiredAction]
-    if (capability) result.add(capability)
-  }
-  addRegionCapability(node, entries, result)
-  if (node.type === 'component' || node.type === 'widget') addReferenceCapability(node, entries, result)
-  for (const child of node.children ?? []) visitCapabilities(child, entries, result)
-}
-
-export function layoutHostCapabilities(root: VisualLayoutNode, entries: Readonly<Record<string, VisualEffectiveEntry>>): Set<LayoutHostCapability> {
-  const result = new Set<LayoutHostCapability>()
-  visitCapabilities(root, entries, result)
-  return result
+export function controlCapability(control: string): LayoutHostCapability | undefined {
+  return Object.hasOwn(CONTROL_CAPABILITY, control) ? CONTROL_CAPABILITY[control] : undefined
 }
 
 const TOKEN_COLOR = /^(?:#[\da-fA-F]{3,8}|var\(--[a-z][\w-]*\))$/

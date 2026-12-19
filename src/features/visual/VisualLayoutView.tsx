@@ -1,12 +1,11 @@
-import {useMemo, useState, type CSSProperties, type ReactNode} from 'react'
+import {Fragment, useMemo, useState, type CSSProperties, type ReactNode} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {RotateCcw, SlidersHorizontal} from '../../shared/icons'
 import {VisualHostControl, VisualHostProgress, VisualHostVolume, type VisualHostCallbacks} from '../player/VisualHostControl'
-import {findVolumeGestures} from '../player/visualVolumeModel'
 import {VisualWidgetRuntime} from './VisualWidgetRuntime'
-import {compileRuntimeWidget, type VisualWidgetActionCallbacks} from './widgetRuntime'
+import {prepareWidgetControls, type WidgetControl, type VisualWidgetActionCallbacks} from './widgetRuntime'
 import type {VisualManifestLike} from './compiler'
-import {cloneLayoutTree, layoutRegionTarget, normalizeVisualLayoutTree, selectLayoutRoot, visualLayoutTokens, type VisualLayoutDocument, type VisualLayoutNode} from './layout'
+import {controlCapability, type LayoutHostCapability, cloneLayoutTree, layoutRegionTarget, normalizeVisualLayoutTree, selectLayoutRoot, visualLayoutTokens, type VisualLayoutDocument, type VisualLayoutNode} from './layout'
 import {acceptRoles, hasRegionRole, hostControlOf, isContainerType, isWidgetEntry, nodeStyle, regionControlFor, safetyStatus} from './layoutViewHelpers'
 import {useSafeArea, useViewportWidth} from './layoutViewHooks'
 import {VisualPlaybackProvider} from './VisualPlaybackProvider'
@@ -43,8 +42,10 @@ type LayoutRenderContext = {
   readonly params: Readonly<Record<string, unknown>>
   readonly mergedCallbacks: VisualHostCallbacks
   readonly widgetCallbacks: VisualWidgetActionCallbacks
-  readonly previewManifestFor?: (entry: VisualEffectiveEntry) => VisualManifestLike | undefined
   readonly displayContent: ReactNode
+  readonly controls: ReadonlyMap<VisualEffectiveEntry, readonly WidgetControl[]>
+  readonly capabilities: Set<LayoutHostCapability>
+  readonly ancestors: readonly VisualEffectiveEntry[]
 }
 
 const EMPTY_RESULT: RenderResult = {content: null, empty: true}
@@ -66,27 +67,26 @@ function CompactCoverDisplay({showCover = true, showTitle = true}: Readonly<{sho
 }
 
 function controlResult(control: string, context: LayoutRenderContext): RenderResult {
+  const capability = controlCapability(control)
+  if (capability) context.capabilities.add(capability)
   return {content: <VisualHostControl control={control} callbacks={context.mergedCallbacks} compact />, empty: false}
 }
 
 function widgetContent(entry: VisualEffectiveEntry, regionId: string, context: LayoutRenderContext): RenderResult {
-  if (!entry.document) return EMPTY_RESULT
-  const previewManifest = context.previewManifestFor?.(entry)
-  const compiled = compileRuntimeWidget(entry, context.snapshot, context.params, previewManifest)
-  if (compiled && (findVolumeGestures(compiled).dial || findVolumeGestures(compiled).bar)) {
+  if (!entry.document || context.ancestors.includes(entry) || context.ancestors.length >= 12) return EMPTY_RESULT
+  const controls = context.controls.get(entry)
+  if (!controls) return EMPTY_RESULT
+  if (controls.length) {
+    for (const control of controls) if (control.fullRange) context.capabilities.add(control.capability)
     return {
-      content: <VisualWidgetRuntime entry={entry} snapshot={context.snapshot} surface={context.surface} region={regionId} compact showSlider={false} params={context.params} callbacks={context.widgetCallbacks} previewManifest={previewManifest} />,
+      content: <VisualWidgetRuntime entry={entry} snapshot={context.snapshot} surface={context.surface} region={regionId} compact controls={controls} params={context.params} callbacks={context.widgetCallbacks} />,
       empty: false
     }
   }
   const widgetRoot = normalizeVisualLayoutTree(entry.document.root, 'widget.root')
   if (!widgetRoot) return EMPTY_RESULT
   return {
-    content: (
-      <div className="visual-widget-standard">
-        <LayoutNodeView node={widgetRoot} depth={0} context={context} />
-      </div>
-    ),
+    content: <div className="visual-widget-standard">{renderLayoutNode(widgetRoot, 0, {...context, ancestors: [...context.ancestors, entry]})}</div>,
     empty: false
   }
 }
@@ -110,9 +110,9 @@ function transportResult(context: LayoutRenderContext): RenderResult {
   return {
     content: (
       <div className="visual-host-row visual-host-transport">
-        <VisualHostControl control="previous" callbacks={context.mergedCallbacks} compact />
-        <VisualHostControl control="playPause" callbacks={context.mergedCallbacks} compact />
-        <VisualHostControl control="next" callbacks={context.mergedCallbacks} compact />
+        {controlResult('previous', context).content}
+        {controlResult('playPause', context).content}
+        {controlResult('next', context).content}
       </div>
     ),
     empty: false
@@ -140,12 +140,12 @@ function regionContent(node: VisualLayoutNode, context: LayoutRenderContext): Re
 }
 
 function fallbackRegionContent(node: VisualLayoutNode, id: string, acceptList: readonly string[], context: LayoutRenderContext): RenderResult {
-  if (id === 'player.volume') return {content: <VisualHostVolume compact />, empty: false}
-  if (id === 'player.progress') return {content: <VisualHostProgress compact />, empty: false}
+  if (id === 'player.volume') return controlResult('volume', context)
+  if (id === 'player.progress') return controlResult('seek', context)
   const mapped = regionControlFor(id)
   if (mapped) return controlResult(mapped, context)
   if (node.requiredAction) return controlResult(node.requiredAction, context)
-  if (acceptList.includes('progress')) return {content: <VisualHostProgress compact />, empty: false}
+  if (acceptList.includes('progress')) return controlResult('seek', context)
   if (acceptList.includes('control')) return controlResult('playPause', context)
   return EMPTY_RESULT
 }
@@ -163,7 +163,7 @@ function classNames(...values: readonly (string | false | undefined)[]): string 
   return values.filter(Boolean).join(' ')
 }
 
-function RegionNode({node, context}: Readonly<{node: VisualLayoutNode; context: LayoutRenderContext}>) {
+function renderRegion(node: VisualLayoutNode, context: LayoutRenderContext) {
   const result = regionContent(node, context)
   if (node.optional && result.empty) return <></>
   const accept = Array.isArray(node.accept) ? node.accept.join(' ') : node.accept
@@ -174,7 +174,7 @@ function RegionNode({node, context}: Readonly<{node: VisualLayoutNode; context: 
   )
 }
 
-function ComponentNode({node, context}: Readonly<{node: VisualLayoutNode; context: LayoutRenderContext}>) {
+function renderComponent(node: VisualLayoutNode, context: LayoutRenderContext) {
   const result = componentContent(node, context)
   if (result.empty) return <></>
   return (
@@ -184,21 +184,21 @@ function ComponentNode({node, context}: Readonly<{node: VisualLayoutNode; contex
   )
 }
 
-function LayoutNodeView({node, depth, context}: Readonly<{node: VisualLayoutNode; depth: number; context: LayoutRenderContext}>) {
+function renderLayoutNode(node: VisualLayoutNode, depth: number, context: LayoutRenderContext): ReactNode {
   if (depth > 12) return <></>
   if (isContainerType(node.type)) {
     const className = classNames('visual-layout-node', `visual-layout-${node.type}`, node.clip && 'visual-layout-clip', node.safeArea && 'visual-layout-safe')
     return (
       <div className={className} data-anchor={node.anchor} data-layout-id={node.id} style={nodeStyle(node)}>
         {(node.children ?? []).map((child, index) => (
-          <LayoutNodeView key={`${index}`} node={child} depth={depth + 1} context={context} />
+          <Fragment key={index}>{renderLayoutNode(child, depth + 1, context)}</Fragment>
         ))}
       </div>
     )
   }
   if (node.type === 'space') return <div className="visual-layout-space" style={nodeStyle(node)} aria-hidden="true" />
-  if (node.type === 'region') return <RegionNode node={node} context={context} />
-  if (node.type === 'component' || node.type === 'widget') return <ComponentNode node={node} context={context} />
+  if (node.type === 'region') return renderRegion(node, context)
+  if (node.type === 'component' || node.type === 'widget') return renderComponent(node, context)
   return <></>
 }
 
@@ -217,7 +217,9 @@ function displayContentFor(displayMode: 'lyrics' | 'cover', lyrics: ReactNode, s
   return content
 }
 
-function VisualLayoutViewBody({snapshot, layout, layoutRef, surface, params = {}, override, lyrics, callbacks = {}, onCustomize, onReset, previewManifestFor, preview = false, previewWidth, className}: VisualLayoutViewProps) {
+const EMPTY_PARAMS = Object.freeze({})
+
+function VisualLayoutViewBody({snapshot, layout, layoutRef, surface, params = EMPTY_PARAMS, override, lyrics, callbacks = {}, onCustomize, onReset, previewManifestFor, preview = false, previewWidth, className}: VisualLayoutViewProps) {
   const viewportWidth = useViewportWidth()
   const safeArea = useSafeArea()
   const width = previewWidth ?? viewportWidth
@@ -243,7 +245,15 @@ function VisualLayoutViewBody({snapshot, layout, layoutRef, surface, params = {}
     }),
     [mergedCallbacks]
   )
-  const safety = useMemo(() => safetyStatus(root, snapshot.byTarget), [root, snapshot.byTarget])
+  const controls = useMemo(() => {
+    const plans = new Map<VisualEffectiveEntry, readonly WidgetControl[]>()
+    for (const entry of snapshot.entries) {
+      if (!isWidgetEntry(entry)) continue
+      const plan = prepareWidgetControls(entry, snapshot, surface, params, previewManifestFor?.(entry))
+      if (plan) plans.set(entry, plan)
+    }
+    return plans
+  }, [snapshot, surface, params, previewManifestFor])
   const displayContent = displayContentFor(displayMode, lyrics, !hasRegionRole(root, 'player.cover', 'artwork'), !hasRegionRole(root, 'player.title', 'title'))
   const context: LayoutRenderContext = {
     snapshot,
@@ -251,9 +261,15 @@ function VisualLayoutViewBody({snapshot, layout, layoutRef, surface, params = {}
     params,
     mergedCallbacks,
     widgetCallbacks,
-    previewManifestFor,
+    controls,
+    ancestors: [],
+    capabilities: new Set(),
     displayContent
   }
+  // Build the tree and its safety rail in one pass. A declaration alone cannot
+  // suppress a fallback when a widget is unavailable or a region is replaced.
+  const content = renderLayoutNode(root, 0, context)
+  const safety = safetyStatus(context.capabilities)
   const surfaceStyle = {
     ...tokens,
     '--layout-safe-top': `${safeArea.top}px`,
@@ -264,7 +280,7 @@ function VisualLayoutViewBody({snapshot, layout, layoutRef, surface, params = {}
   const surfaceClass = classNames('visual-layout-surface', `visual-layout-surface-${surface}`, className)
   return (
     <div className={surfaceClass} data-visual-layout={layout.surface} data-layout-preview={preview || undefined} style={surfaceStyle}>
-      <LayoutNodeView node={root} depth={0} context={context} />
+      {content}
       <div className="visual-layout-safety" role="group" aria-label="播放页安全控条">
         {safety.hasSafetyControls && (
           <div className="visual-layout-safety-controls" role="toolbar" aria-label="安全播放控制">

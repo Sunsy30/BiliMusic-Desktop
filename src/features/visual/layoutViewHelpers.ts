@@ -1,5 +1,5 @@
 import type {CSSProperties} from 'react'
-import {layoutHostCapabilities, type LayoutHostCapability, type VisualLayoutNode} from './layout'
+import {type LayoutHostCapability, type VisualLayoutNode} from './layout'
 import type {VisualEffectiveEntry} from './rules'
 
 export const SAFETY_ORDER: readonly {readonly capability: LayoutHostCapability; readonly control: string; readonly label: string}[] = [
@@ -97,8 +97,7 @@ export function hasRegionRole(root: VisualLayoutNode, id: string, role: string):
   return visit(root)
 }
 
-export function safetyStatus(root: VisualLayoutNode, entries: Readonly<Record<string, VisualEffectiveEntry>>) {
-  const capabilities = layoutHostCapabilities(root, entries)
+export function safetyStatus(capabilities: ReadonlySet<LayoutHostCapability>) {
   const missingControls = SAFETY_ORDER.filter(item => !capabilities.has(item.capability))
   const missingSeek = !capabilities.has('seek')
   const missingVolume = !capabilities.has('volume')

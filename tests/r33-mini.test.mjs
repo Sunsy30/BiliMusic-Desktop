@@ -34,6 +34,7 @@ const mocks = {
       setVolume: volume => globalThis.__r33Mini.calls.push(['volume', volume]),
       playFromList: async () => globalThis.__r33Mini.calls.push('playFromList')
     }
+  export const logicalPlaybackIdentity = () => "test-session"
     export const usePlayerStore = selector => {
       const state = globalThis.__r33Mini.state
       const view = new Proxy(state, {get(target, prop) { return prop in methods ? methods[prop] : target[prop] }})

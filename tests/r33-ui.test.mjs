@@ -35,6 +35,7 @@ globalThis.__r33Player = {
   }
 }
 const playerCode = `
+  export const logicalPlaybackIdentity = () => globalThis.__r33Player.session ?? 0
   export const usePlayerStore = selector => {
     globalThis.__r33Player.hooks.push(selector)
     return selector(globalThis.__r33Player.state)
@@ -370,4 +371,106 @@ test('built-in compact volume popover adjusts volume and closes with Esc returni
   await waitFor(() => assert.equal(view.queryByRole('slider', {name: '音量'}), null))
   assert.equal(document.activeElement, trigger)
   view.unmount()
+})
+
+function gestureLayout({action, controls = ['mode'], status = 'playing', widget = true, event = 'end', dial = false, authorized = true} = {}) {
+  resetPlayer()
+  globalThis.__r33Player.state.status = status
+  const snapshot = structuredClone(clearSnapshot())
+  const doc = snapshot.byTarget['region:player.accessory'].document
+  const gesture = doc.gestures[dial ? 0 : 1]
+  doc.gestures = [gesture]
+  gesture.bindings[0].action = action
+  gesture.bindings[0].event = event
+  const root = {type: 'column', children: [{type: 'region', id: 'player.lyrics', accept: 'text.line', grow: 1}, ...(widget ? [{type: 'region', id: 'player.accessory', accept: 'widget'}] : []), ...controls.map(control => ({type: 'component', ref: 'host/controls/' + control}))]}
+  const layout = {schema: 1, surface: 'player', platforms: clearManifest.platforms, capabilities: ['visual.layout'], root}
+  snapshot.byTarget['layout:player'].document = layout
+  return React.createElement(api.VisualLayoutView, {
+    snapshot,
+    layout: api.compileVisualLayout(layout).layout,
+    layoutRef: 'clear.dream/layouts/player',
+    surface: 'compact-player',
+    previewWidth: 390,
+    previewManifestFor: authorized ? () => clearManifest : undefined
+  })
+}
+
+test('mode alone cannot suppress play/pause and a mounted toggle is not duplicated', () => {
+  for (const status of ['playing', 'paused']) {
+    for (const controls of [['mode'], ['mode', 'playPause']]) {
+      const view = render(gestureLayout({status, controls, widget: false}))
+      fireEvent.click(view.getByRole('button', {name: status === 'playing' ? '暂停' : '播放'}))
+      assert.deepEqual(globalThis.__r33Player.state.calls, [['toggle']])
+      view.unmount()
+    }
+  }
+})
+
+test('same drag maps to volume or seek, keeps keyboard access and restores missing controls', () => {
+  const view = render(gestureLayout({action: 'player.setVolume'}))
+  const mounted = () => view.container.querySelector('[data-region="player.accessory"] [role="slider"]')
+  assert.ok(mounted())
+  fireEvent.keyDown(mounted(), {key: 'ArrowRight'})
+  assert.equal(globalThis.__r33Player.state.volume, 0.51)
+  assert.ok(view.getByRole('slider', {name: '播放进度'}))
+  view.rerender(gestureLayout({action: 'player.seek'}))
+  assert.equal(mounted().getAttribute('aria-valuenow'), '18')
+  fireEvent.keyDown(mounted(), {key: 'ArrowRight'})
+  assert.deepEqual(globalThis.__r33Player.state.calls, [['seek', 34.2]])
+  assert.equal(view.getAllByRole('slider').length, 2)
+  view.rerender(gestureLayout({action: 'player.seek', widget: false}))
+  assert.ok(view.getByRole('slider', {name: '播放进度'}))
+  assert.ok(view.getByRole('slider', {name: '音量'}))
+})
+
+function dragEvent(element, type, x) {
+  element.getBoundingClientRect = () => ({left: 0, top: 0, width: 100, height: 32})
+  const event = new window.MouseEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: 12, button: 0})
+  Object.defineProperties(event, {isPrimary: {value: true}, pointerId: {value: 7}})
+  fireEvent(element, event)
+}
+
+test('seek previews updates, cancels without a write, and commits exactly once on release', () => {
+  const view = render(gestureLayout({action: 'player.seek', event: 'update'}))
+  const bar = view.getByRole('slider', {name: '播放进度'})
+  for (const finish of ['pointercancel', 'lostpointercapture', 'pointerup']) {
+    dragEvent(bar, 'pointerdown', 18)
+    dragEvent(bar, 'pointermove', 75)
+    assert.equal(bar.getAttribute('aria-valuenow'), '75')
+    assert.deepEqual(globalThis.__r33Player.state.calls, [])
+    dragEvent(bar, finish, 75)
+    if (finish !== 'pointerup') assert.deepEqual(globalThis.__r33Player.state.calls, [])
+  }
+  assert.deepEqual(globalThis.__r33Player.state.calls, [['seek', 135]])
+})
+
+test('gesture shape and action are independent, invalid bindings keep reachable defaults', () => {
+  const view = render(gestureLayout({action: 'player.seek', dial: true}))
+  const dial = view.getByRole('slider', {name: '播放进度'})
+  assert.ok(dial.matches('.visual-volume-dial'))
+  fireEvent.keyDown(dial, {key: 'End'})
+  assert.deepEqual(globalThis.__r33Player.state.calls, [['seek', 180]])
+  view.rerender(gestureLayout({action: 'invalid.action'}))
+  assert.ok(view.getByRole('slider', {name: '播放进度'}).closest('.visual-layout-safety'))
+  assert.ok(view.getByRole('slider', {name: '音量'}).closest('.visual-layout-safety'))
+})
+
+test('a replay of the same track invalidates the old drag and a lost grant restores host controls', () => {
+  const props = {action: 'player.seek'}
+  const view = render(gestureLayout(props))
+  const bar = view.getByRole('slider', {name: '播放进度'})
+  dragEvent(bar, 'pointerdown', 20)
+  dragEvent(bar, 'pointermove', 65)
+  globalThis.__r33Player.session = 1
+  dragEvent(bar, 'pointerup', 65)
+  assert.deepEqual(globalThis.__r33Player.state.calls, [])
+  view.rerender(gestureLayout(props))
+  const fresh = view.getByRole('slider', {name: '播放进度'})
+  dragEvent(fresh, 'pointerdown', 20)
+  dragEvent(fresh, 'pointermove', 80)
+  view.rerender(gestureLayout({...props, authorized: false}))
+  dragEvent(fresh, 'pointerup', 80)
+  assert.deepEqual(globalThis.__r33Player.state.calls, [])
+  assert.ok(view.getByRole('slider', {name: '播放进度'}).closest('.visual-layout-safety'))
+  assert.ok(view.getByRole('slider', {name: '音量'}).closest('.visual-layout-safety'))
 })
