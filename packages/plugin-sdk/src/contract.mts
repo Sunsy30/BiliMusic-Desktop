@@ -358,7 +358,12 @@ const checkViewDeclaration: Check = any(
   object({id: localId, title: text(160, 1), presentation: one('page', 'panel', 'dialog'), entry: htmlPath}, {renderer: one('webview'), skeleton: one('list', 'detail', 'grid'), icon: legacyIcon}),
   object(
     {id: localId, title: text(160, 1), presentation: one('page', 'panel', 'dialog'), renderer: one('standard'), registration: localId, uiEntry: uiPath},
-    {skeleton: one('list', 'detail', 'grid'), icon: legacyIcon, fallback: localId, components: array(one('Stack', 'Grid', 'Text', 'Button', 'Input', 'Tabs', 'Skeleton', 'Artwork', 'TrackRow', 'TrackList', 'VideoPicker', 'Menu', 'Status', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon'), 18, 1)}
+    {
+      skeleton: one('list', 'detail', 'grid'),
+      icon: legacyIcon,
+      fallback: localId,
+      components: array(one('Stack', 'Grid', 'Text', 'Button', 'Input', 'Tabs', 'Skeleton', 'Artwork', 'TrackRow', 'TrackList', 'VideoPicker', 'Menu', 'Status', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon', 'Dialog', 'DialogFooter'), 20, 1)
+    }
   )
 )
 const checkBrowseRequest: Check = object({directory: handle}, {sort: localId, filters: array(object({key: localId, value: text(512, 1)}), 32, 0), listRevision: handle, cursor: handle, limit: integer(1, 200), orderOffset: integer(0, 9007199254740991), entries: array(handle, 32, 1)})
@@ -442,6 +447,8 @@ const checkSurfaceProps: Check = object({}, {variant: one('plain', 'card', 'grou
 const checkNoticeProps: Check = object({tone: one('info', 'success', 'warning', 'error')}, {title: text(512, 1), message: text(512, 1), icon: checkIconReference})
 const checkBadgeProps: Check = object({label: text(512, 1)}, {tone: one('neutral', 'accent', 'success', 'warning', 'danger', 'info'), icon: checkIconReference, variant: one('soft', 'outline', 'solid')})
 const checkIconProps: Check = object({icon: checkIconReference}, {label: text(160, 1), size: one('small', 'medium', 'large'), tone: one('primary', 'secondary', 'accent', 'danger')})
+const checkDialogProps: Check = object({title: text(512, 1)}, {description: text(512, 1), presentation: one('auto', 'dialog', 'sheet'), dismissible: bool, scroll: one('body', 'panel')})
+const checkDialogFooterProps: Check = object({})
 const checkStandardNode: Check = any(
   object({component: one('Stack'), props: checkStackProps}),
   object({component: one('Grid'), props: checkGridProps}),
@@ -460,7 +467,9 @@ const checkStandardNode: Check = any(
   object({component: one('Surface'), props: checkSurfaceProps}),
   object({component: one('Notice'), props: checkNoticeProps}),
   object({component: one('Badge'), props: checkBadgeProps}),
-  object({component: one('Icon'), props: checkIconProps})
+  object({component: one('Icon'), props: checkIconProps}),
+  object({component: one('Dialog'), props: checkDialogProps}),
+  object({component: one('DialogFooter'), props: checkDialogFooterProps})
 )
 const checkStandardChange: Check = any(
   object({kind: one('create'), node: integer(1, 2147483647), value: checkStandardNode}),
@@ -530,6 +539,8 @@ const protocolChecks: Record<keyof ProtocolPayloads, Check> = {
   NoticeProps: checkNoticeProps,
   BadgeProps: checkBadgeProps,
   IconProps: checkIconProps,
+  DialogProps: checkDialogProps,
+  DialogFooterProps: checkDialogFooterProps,
   StandardNode: checkStandardNode,
   StandardChange: checkStandardChange,
   StandardBatch: checkStandardBatch,
@@ -543,7 +554,7 @@ const protocolChecks: Record<keyof ProtocolPayloads, Check> = {
 export const PROTOCOL_MIN_APP = '0.6.0'
 export const PROTOCOL_VERSIONS = Object.freeze({'bilimusic.content.browse': 1, 'bilimusic.content.resolve': 1, 'standard-ui': 2, 'standard-navigation': 1, 'player.queue-entries': 1} as const)
 export const PROTOCOL_LIMITS = Object.freeze({'pageEntries': 200, 'batchBytes': 65536, 'unacknowledged': 4, 'nodes': 4096, 'depth': 32, 'icons': 64, 'navigationDepth': 8, 'navigationBytes': 131072} as const)
-export const STANDARD_UI_FEATURES = Object.freeze(['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input'] as const)
+export const STANDARD_UI_FEATURES = Object.freeze(['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay'] as const)
 export const ICON_THEME_SLOTS = Object.freeze([
   'activity',
   'album',
@@ -861,7 +872,9 @@ export const STANDARD_COMPONENTS = Object.freeze({
   'Surface': {'events': [], 'children': true},
   'Notice': {'events': [], 'children': true},
   'Badge': {'events': [], 'children': false},
-  'Icon': {'events': [], 'children': false}
+  'Icon': {'events': [], 'children': false},
+  'Dialog': {'events': ['dismiss'], 'children': true},
+  'DialogFooter': {'events': [], 'children': true}
 } as const)
 export const VISUAL = {
   'schema': 1,

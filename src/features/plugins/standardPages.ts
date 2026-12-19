@@ -86,7 +86,7 @@ function saveRoute(session: PluginSession, id: string, route: Route) {
   }
 }
 const navigationEvents = new Set(['press', 'select', 'menu', 'selectVideo', 'submit', 'change'])
-type PageState = {loading: boolean; error: boolean; route: number}
+type PageState = {loading: boolean; error: boolean; route: number; exited: boolean}
 export const useStandardPages = create<{pages: StandardPage[]}>(() => ({pages: []}))
 const pages = () => useStandardPages.getState().pages
 function store(pages: StandardPage[]) {
@@ -121,7 +121,7 @@ export function isDetailHeader(tree: StandardSession['tree'], nested: boolean) {
 export class StandardPage {
   readonly id = requireRandomUuid()
   readonly runtime: StandardSession
-  readonly status = create<PageState>(() => ({loading: true, error: false, route: 0}))
+  readonly status = create<PageState>(() => ({loading: true, error: false, route: 0, exited: false}))
   memory: ItemState = {input: new Map()}
   private readonly pageAbort = new AbortController()
   private readonly history: Route[] = []
@@ -129,6 +129,7 @@ export class StandardPage {
   private restoring?: number
   private alive = true
   private active = true
+  private exited = false
   private opened = false
   private initial: unknown
   private version = 0
@@ -179,6 +180,13 @@ export class StandardPage {
   check() {
     this.session.check()
     if (!this.alive) failure('stale_context', '页面已关闭')
+    if (this.exited) failure('stale_context', '页面已退出')
+  }
+  exit() {
+    if (!this.alive || this.exited) return
+    this.exited = true
+    ++this.version
+    this.status.setState({exited: true})
   }
   // Plain-JS renderers may allocate fresh node IDs when the parent is rebuilt.
   // Legacy submit-only plugins keep using this structural key for route drafts.
@@ -261,6 +269,8 @@ export class StandardPage {
   }
   async show(initial: unknown) {
     this.active = true
+    this.exited = false
+    if (this.status.getState().exited) this.status.setState({exited: false})
     if ('directory' in this.declaration) {
       this.status.setState({loading: false, error: false})
       return
@@ -332,7 +342,7 @@ export class StandardPage {
     }
   }
   back = () => {
-    if (!this.visible) return false
+    if (!this.visible || this.exited) return false
     const pending = this.pushing
     this.pushing = undefined
     this.accountRoutes()
@@ -350,11 +360,11 @@ export class StandardPage {
     return true
   }
   async event(node: number, event: string, value?: unknown, entry?: string) {
-    if (!this.visible || this.restoring || this.pushing || !this.runtime.tree.row(node)?.actions[event]) return
+    if (!this.visible || this.exited || this.restoring || this.pushing || !this.runtime.tree.row(node)?.actions[event]) return
     const revision = event === 'range' ? this.version : ++this.version
     try {
       const result = await this.runtime.event(node, event, value, entry)
-      if (result == null || !this.visible || revision !== this.version) return
+      if (result == null || !this.visible || this.exited || revision !== this.version) return
       await this.dispatch(result, event, revision, entry)
     } catch (error) {
       if (this.visible && revision === this.version && (error as {code?: string})?.code !== 'stale_context') this.fail()
@@ -369,10 +379,10 @@ export class StandardPage {
     this.accountRoutes()
     try {
       const state = await this.call({kind: 'dispatch', action: request.action, payload: 'payload' in request ? request.payload : null, event, entry})
-      if (state == null || !this.visible || revision !== this.version) return
+      if (state == null || !this.visible || this.exited || revision !== this.version) return
       if (push) push.applying = true
       await this.runtime.update(state)
-      if (!this.visible || revision !== this.version) return
+      if (!this.visible || this.exited || revision !== this.version) return
       if (push) {
         this.pushing = undefined
         this.history.push(push.from)

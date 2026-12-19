@@ -1,22 +1,60 @@
 import {isTopOverlay, lockDialogBackground} from './overlayStack'
 
 const interactive = 'button:not(:disabled),input:not(:disabled):not([type="hidden"]),textarea:not(:disabled),select:not(:disabled),[contenteditable="true"],summary,a[href],[tabindex="0"]'
-export function focusReturn(previous: HTMLElement | null) {
+type FocusReturnOptions = {
+  readonly fallback?: () => HTMLElement | null
+  readonly restore?: boolean | (() => boolean)
+}
+function usable(target: HTMLElement | null): target is HTMLElement {
+  return Boolean(target?.isConnected && !target.closest('[inert]') && !target.closest('[hidden],[aria-hidden="true"]'))
+}
+function focusTarget(target: HTMLElement | null) {
+  if (!usable(target)) return false
+  if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1
+  target.focus({preventScroll: true})
+  return document.activeElement === target
+}
+function restoreAllowed(options?: FocusReturnOptions) {
+  if (!options) return true
+  return typeof options.restore === 'function' ? options.restore() : options.restore !== false
+}
+
+function restorePrevious(previous: HTMLElement | null, skipBody: boolean) {
+  if (skipBody || !previous?.isConnected || previous.closest('[inert]')) return false
+  previous.focus({preventScroll: true})
+  return document.activeElement === previous
+}
+
+function findReturnTarget(key: string | undefined, list: HTMLElement | null | undefined) {
+  const root = list?.isConnected ? list : document
+  const match = key && Array.from(root.querySelectorAll<HTMLElement>('[data-focus],[data-row-id]')).find(el => (el.dataset.focus ?? el.dataset.rowId) === key)
+  let target: HTMLElement | null = list?.isConnected ? list : null
+  if (match) target = match.matches(interactive) ? match : match.querySelector<HTMLElement>(interactive)
+  return target
+}
+
+function focusLegacyTarget(target: HTMLElement | null) {
+  if (!target || target.closest('[inert]')) return
+  if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1
+  target.focus({preventScroll: true})
+}
+
+export function focusReturn(previous: HTMLElement | null, options?: FocusReturnOptions) {
   const owner = previous?.closest<HTMLElement>('[data-focus],[data-row-id]')
   const key = owner?.dataset.focus ?? owner?.dataset.rowId
   const list = previous?.closest<HTMLElement>('[role="list"],[role="listbox"],[data-focus-list],.stage-scroll,.mobile-page-content')
   return () => {
-    if (previous?.isConnected && !previous.closest('[inert]')) {
-      previous.focus({preventScroll: true})
-      if (document.activeElement === previous) return
+    if (!restoreAllowed(options)) return
+    const skipBody = Boolean(options) && (previous === document.body || previous === document.documentElement)
+    if (restorePrevious(previous, skipBody)) return
+    const target = findReturnTarget(key, list)
+    if (!options) {
+      focusLegacyTarget(target)
+      return
     }
-    const root = list?.isConnected ? list : document
-    const match = key && Array.from(root.querySelectorAll<HTMLElement>('[data-focus],[data-row-id]')).find(el => (el.dataset.focus ?? el.dataset.rowId) === key)
-    let target = list?.isConnected ? list : null
-    if (match) target = match.matches(interactive) ? match : match.querySelector<HTMLElement>(interactive)
-    if (!target || target.closest('[inert]')) return
-    if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1
-    target.focus({preventScroll: true})
+    if (focusTarget(target)) return
+    if (list?.isConnected && focusTarget(list)) return
+    focusTarget(options.fallback?.() ?? null)
   }
 }
 export function trapTab(event: KeyboardEvent, layer: HTMLElement) {

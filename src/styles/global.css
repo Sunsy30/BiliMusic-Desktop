@@ -10,6 +10,9 @@
   --control-touch: 44px;
   --layer-toolbar: 2;
   --layer-heading: 3;
+  --layer-collection-dialog: 260;
+  --layer-standard-dialog: 380;
+  --layer-trusted-dialog: 400;
   --motion-feedback: 140ms;
   --motion-panel: 180ms;
   /* Shared page and row rhythm (R35): 4px grid, 16 page margin, 12 row inset,

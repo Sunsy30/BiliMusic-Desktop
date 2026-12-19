@@ -40,7 +40,7 @@ const output = await build({
                 ? 'export const isOHOS = false; export const isAndroid = true; export const isMobile = true; export const isIOS = false'
                 : path === 'position-api'
                   ? `export const isTauri = () => true;
-      export const invoke = async (command,args) => command === 'listening_scope' ? 'account-A1' : command === 'playback_checkpoint' ? globalThis.nativeTest.readCheckpoint?.(args) ?? null : 0;`
+      export const invoke = async (command,args) => command === 'account_session' ? 'account-A1' : command === 'playback_checkpoint' ? globalThis.nativeTest.readCheckpoint?.(args) ?? null : 0;`
                   : `
       export const syncAndroidQueue = async (...args) => { globalThis.nativeTest.queues.push(args); return 'account-A1' };
       export const setAndroidCollection = async () => {};
