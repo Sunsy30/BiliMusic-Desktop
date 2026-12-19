@@ -20,12 +20,24 @@ async function sample(page, top) {
   })
 }
 export async function checkVirtualRows(out) {
-  const bundle = await build({entryPoints: ['tests/fixtures/ui-plugin/windowed.jsx'], bundle: true, jsx: 'automatic', write: false, define: {'process.env.NODE_ENV': '"production"'}})
+  const bundle = await build({
+    entryPoints: ['tests/fixtures/ui-plugin/windowed.jsx'],
+    bundle: true,
+    jsx: 'automatic',
+    write: false,
+    outdir: 'out',
+    define: {'process.env.NODE_ENV': '"production"'}
+  })
+  const css = bundle.outputFiles.filter(file => file.path.endsWith('.css'))
+  const script = bundle.outputFiles.find(file => file.path.endsWith('.js'))
+  assert.ok(css.length, 'Expected the windowed rows fixture to emit its imported CSS')
+  assert.ok(script, 'Expected the windowed rows fixture to emit a script')
   const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH})
   try {
     const page = await browser.newPage({viewport: {width: 393, height: 768}})
     page.on('pageerror', error => console.error(error.message))
     await page.setContent('<style>body{margin:0}button{height:100%}</style><main></main>')
+    for (const file of css) await page.addStyleTag({content: file.text})
     await page.evaluate(() => {
       window.framesLog = []
       function record(time) {
@@ -38,7 +50,7 @@ export async function checkVirtualRows(out) {
       }
       record(0)
     })
-    await page.addScriptTag({content: bundle.outputFiles[0].text})
+    await page.addScriptTag({content: script.text})
     await page.waitForSelector('article')
     const top = await sample(page, 0)
     // The reduced-motion reset still assigns a tiny transition duration.
