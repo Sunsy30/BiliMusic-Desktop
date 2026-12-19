@@ -171,8 +171,17 @@ function makePage(options = {}) {
   let sequence = 0
   let revision = '0'
   const calls = []
+  const exitCalls = []
   let visible = options.visible ?? true
-  const status = {loading: false, error: false, route: 0}
+  let exited = options.exited ?? false
+  const status = {
+    loading: false,
+    error: false,
+    route: 0,
+    get exited() {
+      return exited
+    }
+  }
   let eventImpl = options.eventImpl
   function receive(changes, full) {
     const nextSequence = sequence + 1
@@ -205,6 +214,14 @@ function makePage(options = {}) {
     get visible() {
       return visible
     },
+    get exited() {
+      return exited
+    },
+    exit() {
+      if (exited) return
+      exited = true
+      exitCalls.push(true)
+    },
     status: () => status,
     retry: async () => {},
     event(node, event, value) {
@@ -218,6 +235,7 @@ function makePage(options = {}) {
     page,
     tree,
     calls,
+    exitCalls,
     apply,
     open,
     setVisible: value => (visible = value),
@@ -467,6 +485,102 @@ test('dismissible=false hides close controls and blocks every host dismiss path 
   fireEvent.mouseDown(sheet.closest('.dialog-backdrop'))
   assert.equal(sheetPage.calls.length, 0)
   sheetView.unmount()
+})
+
+function pureTextDialogSpec(dismissible) {
+  return dialogSpec({dialogProps: {dismissible}, content: [desc(35, 'Text', {value: '只有说明文字'})], footer: null})
+}
+
+test('host exit exits pure-text non-dismissible dialogs without plugin events in desktop and large layouts', () => {
+  setCompactLayout(false)
+  const page = makePage({initial: changesFor([triggerRoot()])})
+  const view = renderView(page.page)
+  const trigger = view.getByRole('button', {name: '打开设置'})
+  trigger.focus()
+  act(() => page.apply(addDialogChanges(pureTextDialogSpec(false))))
+  const dialog = view.getByRole('dialog', {name: '账户设置'})
+  const exitButton = view.getByRole('button', {name: '退出页面'})
+  assert.equal(exitButton.getAttribute('data-standard-dialog-exit'), '')
+  assert.equal(dialog.contains(exitButton), true)
+  assert.equal(view.queryByRole('button', {name: '关闭'}), null)
+  assert.equal(hasActiveOverlay(), true)
+  assert.ok(document.querySelector('[inert]'))
+
+  fireEvent.click(exitButton)
+  assert.equal(view.queryByRole('dialog'), null)
+  assert.equal(page.calls.length, 0)
+  assert.deepEqual(page.exitCalls, [true])
+  assert.equal(hasActiveOverlay(), false)
+  assert.equal(document.querySelector('[inert]'), null)
+  same(document.activeElement, trigger)
+
+  act(() => page.apply([remove(DIALOG)]))
+  act(() => page.apply(addDialogChanges(pureTextDialogSpec(false))))
+  assert.equal(view.queryByRole('dialog'), null, 'late node updates must not reopen an exited page')
+  view.unmount()
+
+  const largePage = makePage({initial: changesFor([triggerRoot()])})
+  const largeView = renderView(largePage.page, {large: true})
+  const largeTrigger = largeView.getByRole('button', {name: '打开设置'})
+  largeTrigger.focus()
+  act(() => largePage.apply(addDialogChanges(pureTextDialogSpec(false))))
+  const largeDialog = largeView.getByRole('dialog', {name: '账户设置'})
+  const largeExit = largeView.getByRole('button', {name: '退出页面'})
+  assert.equal(largeDialog.contains(largeExit), true)
+  assert.equal(largeView.queryByRole('button', {name: '关闭账户设置'}), null)
+  assert.equal(document.getElementById('root').hasAttribute('inert'), true)
+
+  fireEvent.click(largeExit)
+  assert.equal(largeView.queryByRole('dialog'), null)
+  assert.equal(largePage.calls.length, 0)
+  assert.deepEqual(largePage.exitCalls, [true])
+  assert.equal(hasActiveOverlay(), false)
+  assert.equal(document.getElementById('root').hasAttribute('inert'), false)
+  same(document.activeElement, largeTrigger)
+
+  act(() => largePage.apply([remove(DIALOG)]))
+  act(() => largePage.apply(addDialogChanges(pureTextDialogSpec(false))))
+  assert.equal(largeView.queryByRole('dialog'), null, 'large screens share the exited-page lock')
+  largeView.unmount()
+})
+
+test('host exit works while the plugin dismiss callback is pending and ignores its late result', async () => {
+  setCompactLayout(false)
+  let resolveDismiss
+  const page = makePage({initial: changesFor([triggerRoot()])})
+  const view = renderView(page.page)
+  const trigger = view.getByRole('button', {name: '打开设置'})
+  trigger.focus()
+  act(() => page.apply(addDialogChanges()))
+
+  page.setEventImpl(({node, event}, {apply}) => {
+    if (node !== DIALOG || event !== 'dismiss') return Promise.resolve()
+    return new Promise(resolve => {
+      resolveDismiss = () => {
+        apply([remove(DIALOG)])
+        apply(addDialogChanges())
+        resolve()
+      }
+    })
+  })
+  fireEvent.click(view.getByRole('button', {name: '关闭'}))
+  assert.equal(page.calls.length, 1)
+  assert.equal(page.calls[0].event, 'dismiss')
+
+  fireEvent.click(view.getByRole('button', {name: '退出页面'}))
+  assert.equal(view.queryByRole('dialog'), null)
+  assert.equal(page.calls.length, 1, 'host exit must not dispatch another plugin event')
+  assert.deepEqual(page.exitCalls, [true])
+  assert.equal(hasActiveOverlay(), false)
+  assert.equal(document.querySelector('[inert]'), null)
+  same(document.activeElement, trigger)
+
+  await act(async () => {
+    resolveDismiss()
+    await Promise.resolve()
+  })
+  assert.equal(view.queryByRole('dialog'), null, 'late dismiss callbacks must not reopen or retain the exited dialog')
+  view.unmount()
 })
 
 test('normal close falls back inside the page without focusing body when the trigger was removed', () => {

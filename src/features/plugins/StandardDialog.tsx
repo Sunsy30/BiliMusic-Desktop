@@ -14,6 +14,7 @@ type StandardDialogProps = {
   readonly renderNode: (id: number) => ReactNode
   readonly fallbackFocus: () => HTMLElement | null
   readonly restoreAllowed: {current: boolean}
+  readonly onExit: () => void
 }
 
 function focusable(element: HTMLElement | null): element is HTMLElement {
@@ -93,7 +94,7 @@ function RenderSharedDialog({renderer, dialogProps}: {readonly renderer: SharedD
   return <>{renderer(dialogProps)}</>
 }
 
-export function StandardDialog({page, id, active, renderNode, fallbackFocus, restoreAllowed}: StandardDialogProps) {
+export function StandardDialog({page, id, active, renderNode, fallbackFocus, restoreAllowed, onExit}: StandardDialogProps) {
   const tree = page.runtime.tree
   const row = useSyncExternalStore(
     useCallback(fn => tree.subscribe(id, fn), [tree, id]),
@@ -126,6 +127,7 @@ export function StandardDialog({page, id, active, renderNode, fallbackFocus, res
     description: modelProps.description,
     onClose: requestDismiss,
     onRequestClose: requestDismiss,
+    onExit,
     children: content,
     className: `standard-dialog ${css.dialogScope}`,
     presentation: modelProps.presentation ?? 'auto',

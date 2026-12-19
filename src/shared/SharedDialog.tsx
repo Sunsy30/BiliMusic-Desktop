@@ -24,6 +24,9 @@ export type SharedDialogProps = {
   readonly footer?: ReactNode
   readonly initialFocus?: SharedDialogInitialFocus
   readonly onRequestClose?: () => void
+  /** Host-owned page exit; independent from the plugin dismiss event and dismissible. */
+  readonly onExit?: () => void
+  readonly exitLabel?: string
   readonly restoreFocus?: boolean | (() => boolean)
   readonly fallbackFocus?: () => HTMLElement | null
   readonly layerClassName?: string

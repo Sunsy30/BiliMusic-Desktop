@@ -8,6 +8,7 @@ import {useStickyState} from '../../shared/useStickyState'
 import {isDetailHeader, useStandardPages, type StandardPage} from './standardPages'
 import {ContentList} from './ContentList'
 import {StandardDialog} from './StandardDialog'
+import {dismissEmbeddedView, useEmbeddedExtensionView} from './embeddedView'
 import {observePageContent, observePageInteractive, operationTimelineEnabled} from '../../services/operationTimeline'
 import type {IconReference, StandardNode} from '../../../packages/plugin-sdk/sdk.mjs'
 import css from './standard.module.css'
@@ -645,8 +646,9 @@ function stickyLeadCount(tree: StandardPage['runtime']['tree'], roots: readonly 
 
 export function StandardView({page, active = true}: Readonly<{page: StandardPage; active?: boolean}>) {
   const tree = page.runtime.tree
-  const {loading, error, route} = page.status()
+  const {loading, error, route, exited} = page.status()
   const host = useRef<HTMLDivElement>(null)
+  const [, setExitRevision] = useState(0)
   const stickyRef = useRef<HTMLDivElement>(null)
   const roots = useSyncExternalStore(
     useCallback(fn => tree.subscribe(0, fn), [tree]),
@@ -673,13 +675,18 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     }
   }, [active, hidden])
   const renderNode = useCallback((id: number) => <NodeView page={page} id={id} />, [page])
+  const exitPage = useCallback(() => {
+    page.exit()
+    setExitRevision(value => value + 1)
+    if (useEmbeddedExtensionView.getState().current?.view === page.id) dismissEmbeddedView()
+  }, [page])
   const fallbackFocus = useCallback(() => {
     if (page.visible === false) return null
     if (host.current?.isConnected) return host.current
     if (typeof document === 'undefined') return null
     return Array.from(document.querySelectorAll<HTMLElement>('[data-standard-page]')).find(element => element.dataset.standardPage === page.id) ?? null
   }, [page])
-  const dialogOpen = active && !hidden && dialogId !== undefined
+  const dialogOpen = active && !hidden && !exited && dialogId !== undefined
   const dialogWasOpen = useRef(false)
   useLayoutEffect(() => {
     const wasOpen = dialogWasOpen.current
@@ -767,7 +774,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
       {bodyRoots.map(id => (
         <NodeView key={route + '-' + id} page={page} id={id} />
       ))}
-      {active && !hidden && dialogId !== undefined && <StandardDialog key={dialogId} page={page} id={dialogId} active={active} renderNode={renderNode} fallbackFocus={fallbackFocus} restoreAllowed={restoreAllowed} />}
+      {active && !hidden && !exited && dialogId !== undefined && <StandardDialog key={dialogId} page={page} id={dialogId} active={active} renderNode={renderNode} fallbackFocus={fallbackFocus} restoreAllowed={restoreAllowed} onExit={exitPage} />}
       {active && !loading && (roots.length > 0 || 'directory' in page.declaration) && <ListBackToTop />}
     </div>
   )

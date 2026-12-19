@@ -24,6 +24,14 @@ function resolveDismissible(value: boolean | undefined) {
   return value === undefined ? true : value
 }
 
+function resolveExitLabel(value: string | undefined) {
+  return value === undefined ? '退出页面' : value
+}
+
+function enhancedExitLabel(value: string | undefined) {
+  return value === undefined || value === '退出页面' ? undefined : value
+}
+
 function usesSheet(presentation: DialogPresentation | undefined, compact: boolean, mobileSheet: boolean) {
   if (presentation === 'dialog') return false
   if (presentation === 'sheet') return true
@@ -34,6 +42,20 @@ function usesSheet(presentation: DialogPresentation | undefined, compact: boolea
 function focusOptions(initialFocus?: DialogFocusHandler, restoreFocus?: boolean | (() => boolean), fallbackFocus?: () => HTMLElement | null) {
   if (initialFocus === undefined && restoreFocus === undefined && fallbackFocus === undefined) return undefined
   return {resolveInitial: initialFocus, restore: restoreFocus, fallback: fallbackFocus}
+}
+
+function DialogHeading({title, description, enhanced, ids}: {readonly title: string; readonly description?: string; readonly enhanced: boolean; readonly ids: {title: string; description: string}}) {
+  if (description !== undefined) {
+    return (
+      <div className="standard-dialog-heading">
+        <h3 id={ids.title}>{title}</h3>
+        <p id={ids.description} className="standard-dialog-description">
+          {description}
+        </p>
+      </div>
+    )
+  }
+  return <h3 id={enhanced ? ids.title : undefined}>{title}</h3>
 }
 
 function layerClassNames(sheet: boolean, stacked: boolean, scrollLayer: boolean, presentation: DialogPresentation | undefined, layerClassName: string) {
@@ -61,6 +83,8 @@ export function CollectionDialog({
   footer,
   initialFocus,
   onRequestClose,
+  onExit,
+  exitLabel: exitLabelProp,
   restoreFocus,
   fallbackFocus,
   raise = true,
@@ -76,6 +100,8 @@ export function CollectionDialog({
   footer?: ReactNode
   initialFocus?: DialogFocusHandler
   onRequestClose?: () => void
+  onExit?: () => void
+  exitLabel?: string
   restoreFocus?: boolean | (() => boolean)
   fallbackFocus?: () => HTMLElement | null
   raise?: boolean
@@ -89,8 +115,9 @@ export function CollectionDialog({
 }) {
   const compact = useCompactLayout()
   const dismissible = resolveDismissible(dismissibleProp)
+  const exitLabel = resolveExitLabel(exitLabelProp)
   const sheet = usesSheet(presentation, compact, mobileSheet)
-  const enhanced = [description, presentation, dismissibleProp, scroll, footer, initialFocus, onRequestClose, restoreFocus, fallbackFocus, layerClassName || undefined].some(value => value !== undefined)
+  const enhanced = [description, presentation, dismissibleProp, scroll, footer, initialFocus, onRequestClose, onExit, enhancedExitLabel(exitLabelProp), restoreFocus, fallbackFocus, layerClassName || undefined].some(value => value !== undefined)
   const layer = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
   const [closing, setClosing] = useState(false)
@@ -186,20 +213,25 @@ export function CollectionDialog({
             </button>
           )}
           <header>
-            {description !== undefined ? (
-              <div className="standard-dialog-heading">
-                <h3 id={ids.title}>{title}</h3>
-                <p id={ids.description} className="standard-dialog-description">
-                  {description}
-                </p>
+            <DialogHeading title={title} description={description} enhanced={enhanced} ids={ids} />
+            {onExit ? (
+              <div className="standard-dialog-actions">
+                {!sheet && dismissible && (
+                  <button type="button" className="collection-icon" data-standard-dialog-close="" aria-label="关闭" onClick={requestClose}>
+                    <X size={19} />
+                  </button>
+                )}
+                <button type="button" className="collection-flat-button standard-dialog-exit" data-standard-dialog-exit="" onClick={onExit}>
+                  {exitLabel}
+                </button>
               </div>
             ) : (
-              <h3 id={enhanced ? ids.title : undefined}>{title}</h3>
-            )}
-            {!sheet && dismissible && (
-              <button type="button" className="collection-icon" data-standard-dialog-close="" aria-label="关闭" onClick={requestClose}>
-                <X size={19} />
-              </button>
+              !sheet &&
+              dismissible && (
+                <button type="button" className="collection-icon" data-standard-dialog-close="" aria-label="关闭" onClick={requestClose}>
+                  <X size={19} />
+                </button>
+              )
             )}
           </header>
           {dialogBody({title, children, footer, hasFooter, scrollLayout, bodyScroll, scroll})}

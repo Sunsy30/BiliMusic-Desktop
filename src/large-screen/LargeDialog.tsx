@@ -29,12 +29,37 @@ export type LargeDialogProps = {
   readonly footer?: ReactNode
   readonly initialFocus?: SharedDialogInitialFocus
   readonly onRequestClose?: () => void
+  /** Host-owned page exit; independent from the plugin dismiss event and dismissible. */
+  readonly onExit?: () => void
+  readonly exitLabel?: string
   readonly restoreFocus?: boolean | (() => boolean)
   readonly fallbackFocus?: () => HTMLElement | null
 }
 
 function resolveDismissible(value: boolean | undefined) {
   return value === undefined ? true : value
+}
+
+function resolveExitLabel(value: string | undefined) {
+  return value === undefined ? '退出页面' : value
+}
+
+function enhancedExitLabel(value: string | undefined) {
+  return value === undefined || value === '退出页面' ? undefined : value
+}
+
+function LargeDialogHeading({title, description, enhanced, ids}: {readonly title: string; readonly description?: string; readonly enhanced: boolean; readonly ids: {title: string; description: string}}) {
+  if (description !== undefined) {
+    return (
+      <div className="large-dialog-heading">
+        <h2 id={ids.title}>{title}</h2>
+        <p id={ids.description} className="standard-dialog-description">
+          {description}
+        </p>
+      </div>
+    )
+  }
+  return <h2 id={enhanced ? ids.title : undefined}>{title}</h2>
 }
 
 function initialDialogTarget(panel: HTMLElement | null, initial?: SharedDialogInitialFocus): HTMLElement | null {
@@ -92,10 +117,11 @@ function largeDialogBody({title, children, footerNode, bodyScroll, structured}: 
   return <>{children}</>
 }
 
-export function LargeDialog({title, description, onClose, children, drawer = false, className = '', presentation, dismissible: dismissibleProp, scroll, footer, initialFocus, onRequestClose, restoreFocus, fallbackFocus}: LargeDialogProps) {
+export function LargeDialog({title, description, onClose, children, drawer = false, className = '', presentation, dismissible: dismissibleProp, scroll, footer, initialFocus, onRequestClose, onExit, exitLabel: exitLabelProp, restoreFocus, fallbackFocus}: LargeDialogProps) {
   const ref = useRef<HTMLElement>(null)
   const dismissible = resolveDismissible(dismissibleProp)
-  const enhanced = [description, presentation, dismissibleProp, scroll, footer, initialFocus, onRequestClose, restoreFocus, fallbackFocus].some(value => value !== undefined)
+  const exitLabel = resolveExitLabel(exitLabelProp)
+  const enhanced = [description, presentation, dismissibleProp, scroll, footer, initialFocus, onRequestClose, onExit, enhancedExitLabel(exitLabelProp), restoreFocus, fallbackFocus].some(value => value !== undefined)
   const [ids] = useState(nextDialogIds)
   const requestClose = useCallback(() => {
     if (!dismissible) return
@@ -159,20 +185,24 @@ export function LargeDialog({title, description, onClose, children, drawer = fal
         tabIndex={enhanced ? -1 : undefined}
       >
         <header>
-          {description !== undefined ? (
-            <div className="large-dialog-heading">
-              <h2 id={ids.title}>{title}</h2>
-              <p id={ids.description} className="standard-dialog-description">
-                {description}
-              </p>
+          <LargeDialogHeading title={title} description={description} enhanced={enhanced} ids={ids} />
+          {onExit ? (
+            <div className="standard-dialog-actions">
+              {dismissible && (
+                <button type="button" className="large-icon" data-standard-dialog-close="" aria-label={`关闭${title}`} onClick={requestClose}>
+                  <X />
+                </button>
+              )}
+              <button type="button" className="collection-flat-button standard-dialog-exit" data-standard-dialog-exit="" onClick={onExit}>
+                {exitLabel}
+              </button>
             </div>
           ) : (
-            <h2 id={enhanced ? ids.title : undefined}>{title}</h2>
-          )}
-          {dismissible && (
-            <button type="button" className="large-icon" data-standard-dialog-close="" aria-label={`关闭${title}`} onClick={requestClose}>
-              <X />
-            </button>
+            dismissible && (
+              <button type="button" className="large-icon" data-standard-dialog-close="" aria-label={`关闭${title}`} onClick={requestClose}>
+                <X />
+              </button>
+            )
           )}
         </header>
         {largeDialogBody({title, children, footerNode, bodyScroll, structured})}
