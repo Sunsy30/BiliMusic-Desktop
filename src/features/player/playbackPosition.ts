@@ -7,7 +7,7 @@ export async function readPlaybackPosition(id: string) {
 }
 
 export function playbackPositionScope() {
-  return isTauri() ? invoke<string>('listening_scope').catch(() => undefined) : Promise.resolve(undefined)
+  return isTauri() ? invoke<string>('account_session').catch(() => undefined) : Promise.resolve(undefined)
 }
 
 export async function readPlaybackCheckpoint(id: string, scope: string | undefined) {
