@@ -2,12 +2,30 @@ import {DialogScrollRegion} from '../shared/DialogScrollRegion'
 import type {SharedDialogProps} from '../shared/SharedDialog'
 import {LargeDialog} from './LargeDialog'
 
-export function renderLargeSharedDialog({title, onClose, children, className = '', canClose, scrollLayout}: SharedDialogProps) {
-  const close = () => {
-    if (!canClose || canClose()) onClose()
-  }
+export function renderLargeSharedDialog({title, description, onClose, children, className = '', canClose, scrollLayout, presentation, dismissible, scroll, footer, initialFocus, onRequestClose, onExit, exitLabel, restoreFocus, fallbackFocus}: SharedDialogProps) {
+  const close =
+    canClose && !onRequestClose
+      ? () => {
+          if (canClose()) onClose()
+        }
+      : onClose
   return (
-    <LargeDialog title={title} onClose={close} className={className}>
+    <LargeDialog
+      title={title}
+      description={description}
+      onClose={close}
+      onRequestClose={onRequestClose}
+      onExit={onExit}
+      exitLabel={exitLabel}
+      className={className}
+      presentation={presentation}
+      dismissible={dismissible}
+      scroll={scroll}
+      footer={scrollLayout ? undefined : footer}
+      initialFocus={initialFocus}
+      restoreFocus={restoreFocus}
+      fallbackFocus={fallbackFocus}
+    >
       {scrollLayout ? (
         <>
           <DialogScrollRegion label={scrollLayout.label}>{children}</DialogScrollRegion>

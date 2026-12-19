@@ -29,7 +29,7 @@ test('generated visual contract metadata is the SDK catalog and advertises no un
   assert.equal(VISUAL.schema, 1)
   assert.deepEqual([...Object.keys(VISUAL.roles)], Object.keys(visual.metadata.roles))
   assert.equal(PROTOCOL_VERSIONS['visual-contributions'], undefined)
-  assert.deepEqual([...STANDARD_UI_FEATURES], ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input'])
+  assert.deepEqual([...STANDARD_UI_FEATURES], ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay'])
   for (const name of VISUAL.unsupportedCapabilities) assert.equal(Object.hasOwn(VISUAL.capabilities, name), false, name)
   assert.equal(VISUAL.capabilities['input.wheel'].includes('car'), false)
 })

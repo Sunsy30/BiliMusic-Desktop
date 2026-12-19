@@ -788,7 +788,8 @@
     "files": {
       "src/features/plugins/Contributions.tsx": "overlay",
       "src/features/plugins/ContentList.tsx": "overlay",
-      "src/features/plugins/StandardView.tsx": "component",
+      "src/features/plugins/StandardDialog.tsx": "overlay",
+      "src/features/plugins/StandardView.tsx": "overlay",
       "src/features/plugins/standard.module.css": "styles",
       "src/features/plugins/EmbeddedExtensionPage.tsx": "component",
       "src/features/plugins/PluginPermissionDialog.tsx": "overlay",

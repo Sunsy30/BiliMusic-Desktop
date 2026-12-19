@@ -12,8 +12,8 @@ type Subscription = () => void
 function empty(): Forest {
   return {rows: new Map(), roots: [], bytes: 0}
 }
-function reject(): never {
-  throw new PluginError('invalid_argument', '标准页面更新无效')
+function reject(message = '标准页面更新无效'): never {
+  throw new PluginError('invalid_argument', message)
 }
 function stopped(): never {
   throw new PluginError('stale_context', '页面已失效')
@@ -155,6 +155,45 @@ class Transaction {
       }
     }
   }
+  private validateDialogFooter(footer: Row) {
+    if (!footer.children.length) reject('DialogFooter 不能为空')
+    const pending = footer.children.slice()
+    let buttons = 0
+    while (pending.length) {
+      const row = this.get(pending.pop()!)
+      if (row.value.component === 'Button') buttons++
+      else if (row.value.component === 'Stack') pending.push(...row.children)
+      else reject('DialogFooter 只允许包含 Button 或 Stack')
+    }
+    if (!buttons) reject('DialogFooter 必须包含至少一个 Button')
+  }
+  private validateFooterParent(row: Row) {
+    if (row.value.component !== 'DialogFooter') return
+    const parent = row.parent ? this.graph.rows.get(row.parent) : undefined
+    if (parent?.value.component !== 'Dialog') reject('DialogFooter 只能作为 Dialog 的直接子节点')
+  }
+  private validateDialogFooters(row: Row) {
+    let footers = 0
+    for (const id of row.children) {
+      const child = this.get(id)
+      if (child.value.component !== 'DialogFooter') continue
+      if (++footers > 1) reject('每个 Dialog 最多包含一个 DialogFooter')
+      this.validateDialogFooter(child)
+    }
+  }
+  private validateDialogs() {
+    let dialog: Row | undefined
+    for (const row of this.graph.rows.values()) {
+      if (row.value.component === 'Dialog') {
+        if (row.parent !== 0) reject('Dialog 必须是根的直接子节点')
+        if (dialog) reject('标准页面最多包含一个 Dialog')
+        dialog = row
+      } else {
+        this.validateFooterParent(row)
+      }
+    }
+    if (dialog) this.validateDialogFooters(dialog)
+  }
   check() {
     const used = new Set<string>()
     for (const row of this.graph.rows.values()) {
@@ -164,6 +203,7 @@ class Transaction {
         used.add(action)
       }
     }
+    this.validateDialogs()
   }
 }
 

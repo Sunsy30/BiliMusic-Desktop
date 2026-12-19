@@ -289,6 +289,28 @@ function interactivePage(config: {models: Record<number, TestModel>; rows: Recor
 }
 
 describe('standard page chrome and scroll root', () => {
+  test('keeps both tab groups fixed when a chart adds subcategories while scrolled', () => {
+    const tabs = (names: string[]) => ({component: 'Tabs', props: {items: names.map(label => ({label, id: label})), selected: names[0]}})
+    const {page, rows, notify} = interactivePage({
+      roots: [1],
+      models: {1: {component: 'Stack', props: {direction: 'column'}}, 2: tabs(['其他', '歌手']), 3: {component: 'Text', props: {value: '歌曲行'}}, 4: tabs(['ACG', '原创', 'Billboard'])},
+      rows: {1: {children: [2, 3], actions: {}}, 2: {children: [], actions: {}}, 3: {children: [], actions: {}}, 4: {children: [], actions: {}}}
+    })
+    const {container} = render(<StandardView page={page as never} />)
+    const scroll = container.querySelector('[data-virtual-scroll]') as HTMLElement
+    scroll.scrollTop = 240
+    act(() => {
+      rows[1].children = [2, 4, 3]
+      notify('commit')
+    })
+    const header = container.querySelector('.standard-sticky-header') as HTMLElement
+    expect(header.querySelectorAll('[role="group"]')).toHaveLength(2)
+    expect(header.textContent).toContain('Billboard')
+    expect(scroll.contains(header)).toBe(false)
+    expect(scroll.textContent).toContain('歌曲行')
+    expect((container.querySelector('[data-virtual-scroll]') as HTMLElement).scrollTop).toBe(240)
+  })
+
   test('keeps a leading wrapper toolbar outside the scroll area and restores its scroll anchor', () => {
     const page = standardTree(
       [1],

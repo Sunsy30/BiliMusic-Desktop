@@ -67,12 +67,20 @@ registry.reconcile([owner])
 const openView = defineView((root, initial) => {
   const tabs = element('Tabs', {})
   const list = element('TrackList', {})
+  const stack = element('Stack', {}, tabs, list)
+  const sub = element('Tabs', {})
+  const more = ['acg', 'original', 'billboard']
   const update = selected => {
-    tabs.model = {items: names.map((label, i) => ({label, id: 'tab' + i})), selected, onChange: value => ({action: 'tab', payload: value})}
+    const other = selected === 'tab5' || more.includes(selected)
+    if (other) {
+      sub.model = {items: more.map((id, i) => ({label: ['ACG', '原创', 'Billboard'][i], id})), selected: selected === 'tab5' ? more[0] : selected, onChange: value => ({action: 'tab', payload: value})}
+      if (!sub.parentNode) stack.insertBefore(sub, list)
+    } else if (sub.parentNode) stack.removeChild(sub)
+    tabs.model = {items: names.map((label, i) => ({label, id: 'tab' + i})), selected: other ? 'tab5' : selected, onChange: value => ({action: 'tab', payload: value})}
     list.model = {snapshot: selected, ranked: true, onPress: id => ({action: 'play', payload: id})}
   }
   update(initial ?? 'tab0')
-  root.append(element('Stack', {}, tabs, list))
+  root.append(stack)
   return {update}
 })
 export function setup() {
