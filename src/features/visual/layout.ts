@@ -9,6 +9,7 @@ import {
   resolveVisualBuiltinLayout as resolveSharedBuiltinLayout,
   visualBuiltinLayoutReference as sharedBuiltinLayoutReference
 } from '../../../packages/plugin-sdk/contract.mjs'
+import {hostControlCapability} from './controlRegistry'
 import type {VisualEffectiveEntry, VisualUnavailableReason} from './rules'
 
 export type VisualLayoutSpacing = 'none' | 'small' | 'medium' | 'large' | number
@@ -586,29 +587,8 @@ export function layoutRegionTarget(id: string) {
 
 export type LayoutHostCapability = 'play' | 'back' | 'queue' | 'favorite' | 'next' | 'previous' | 'volume' | 'lyrics' | 'seek'
 
-const CONTROL_CAPABILITY: Readonly<Record<string, LayoutHostCapability>> = {
-  playPause: 'play',
-  play: 'play',
-  pause: 'play',
-  toggle: 'play',
-  previous: 'previous',
-  next: 'next',
-  favorite: 'favorite',
-  toggleFavorite: 'favorite',
-  seek: 'seek',
-  progress: 'seek',
-  volume: 'volume',
-  queue: 'queue',
-  lyrics: 'lyrics',
-  display: 'lyrics',
-  back: 'back',
-  close: 'back',
-  collapse: 'back',
-  expand: 'back'
-}
-
 export function controlCapability(control: string): LayoutHostCapability | undefined {
-  return Object.hasOwn(CONTROL_CAPABILITY, control) ? CONTROL_CAPABILITY[control] : undefined
+  return hostControlCapability(control)
 }
 
 const TOKEN_COLOR = /^(?:#[\da-fA-F]{3,8}|var\(--[a-z][\w-]*\))$/

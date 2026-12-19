@@ -1,0 +1,8 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "all"
+  ],
+  "summary": "统一官方播放控件的类型化注册、播放上下文与共享进度交互，接入内置和外部布局及预览。",
+  "detail": "按 R41 新增宿主控件注册表（controlRegistry）：集中维护官方原子控件及旧别名、用途、受限参数、焦点、能力和按回调/授权/当前状态计算的真实可用动作；区域按受信计划解析，宿主专有歌词区域只从受信类型化插槽渲染，宿主绑定仅接受宿主来源引用，组件引用按注册表校验。VisualLayoutView 复用同一注册表与 VisualHostControl、VisualWidgetRuntime、预览及安全回退，节点使用稳定 key；无插件冷启动可通过 VisualSurfaceLayout 直接由 resolveVisualSurfaceLayout 解析内置默认并由 VisualLayoutView 装配。实时播放控制器只在顶层订阅结构状态，进度与音量组件局部订阅，通过树外模块命令调用播放器；预览使用独立本地 clock/reducer 不写真实播放器。SeekRange/ChapterSeekRange 手势、取消与章节预览由共享 PlaybackProgressBar 提供，PlayerProgress 与 VisualHostControl 共用；授权撤销、权限失效、切号及非法宿主来源立即阻止旧命令并反映实际挂载信息，供 R44 消费。同步更新 UI 清单和 TypeScript Vitest 回归；未改变公开契约、预算或既有旧页面渲染入口。"
+}

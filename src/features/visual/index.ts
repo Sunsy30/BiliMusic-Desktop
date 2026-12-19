@@ -149,3 +149,25 @@ export {
 export {createVisualPresenter, type VisualMountStatus, type VisualPresentationBudget, type VisualPresentationFailure, type VisualPresentationPhase, type VisualPresentationStats, type VisualPresenter, type VisualPresenterOptions, type VisualRoleMount, type VisualRoleMountOptions} from './presentation'
 
 export {createVisualTaskProgressController, visualTaskEffectActive, type VisualTaskProgressController, type VisualTaskProgressControllerOptions, type VisualTaskProgressControllerStats} from './taskProgress'
+
+export {
+  HOST_CONTROL_SPECS,
+  SAFETY_ORDER,
+  getHostControlSpec,
+  hostControlCapability,
+  hostControlReference,
+  listHostControlSpecs,
+  normalizeHostControlParams,
+  regionControlFor,
+  resolveHostControlAvailability,
+  resolveHostControlId,
+  resolveVisualRegionPlan,
+  resolveVisualWidgetCommand,
+  safetyStatus,
+  type HostControlAvailability,
+  type HostControlId,
+  type HostControlParams,
+  type HostControlSpec,
+  type VisualHostCallbacks,
+  type VisualRegionPlan
+} from './controlRegistry'

@@ -1,7 +1,7 @@
 import type {ReactNode} from 'react'
 import {Palette} from '../../shared/icons'
 import {VisualLayoutView} from '../visual/VisualLayoutView'
-import {getVisualLayoutOverride, resolveEffectiveVisualParams, resolveVisualLayout, type VisualCatalogListing, type VisualCompositionState, type VisualSelectionSnapshot} from '../visual/index'
+import {getVisualLayoutOverride, resolveEffectiveVisualParams, resolveVisualSurfaceLayout, type VisualCatalogListing, type VisualCompositionState, type VisualSelectionSnapshot} from '../visual/index'
 import {FloatingLyricsLayoutPreview} from '../lyrics/FloatingLyricsLayoutView'
 import {buildFloatingLayoutModel, FLOATING_LAYOUT_SURFACE} from '../lyrics/floatingLyricsLayout'
 import {usePreviewVisualPlayback} from '../visual/visualPlayback'
@@ -40,14 +40,14 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
       </div>
     )
   }
-  const resolution = resolveVisualLayout(snapshot, target)
+  const resolution = resolveVisualSurfaceLayout(snapshot, state.composition, [target], surface)
   if (!resolution) {
     return (
       <div className="composition-preview-frame" data-preview-device={device} data-preview-target={surface} aria-label="搭配预览">
         <div className="composition-preview-empty">
           <Palette size={26} aria-hidden="true" />
           <strong>内置播放页</strong>
-          <small>选择外部布局后，这里会按真实布局树渲染预览。</small>
+          <small>当前设备不支持该内置布局。</small>
         </div>
       </div>
     )
@@ -57,12 +57,14 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
   return (
     <div className="composition-preview-frame" data-preview-device={device} data-preview-target={surface} aria-label="搭配预览">
       <VisualLayoutView
-        snapshot={snapshot}
+        snapshot={resolution.snapshot ?? snapshot}
         layout={resolution.layout}
-        layoutRef={resolution.entry.reference ?? ''}
+        layoutRef={resolution.layoutRef}
+        layoutEntry={resolution.entry}
+        origin={resolution.origin}
         surface={surface}
         params={params}
-        override={override?.layoutRef === resolution.entry.reference ? override : undefined}
+        override={override?.layoutRef === resolution.layoutRef ? override : undefined}
         previewWidth={width}
         preview
         playback={playback}

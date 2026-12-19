@@ -1,34 +1,14 @@
 import type {CSSProperties} from 'react'
-import {type LayoutHostCapability, type VisualLayoutNode} from './layout'
+import type {VisualLayoutNode} from './layout'
 import type {VisualEffectiveEntry} from './rules'
+import {SAFETY_ORDER, regionControlFor, resolveHostControlId, safetyStatus} from './controlRegistry'
 
-export const SAFETY_ORDER: readonly {readonly capability: LayoutHostCapability; readonly control: string; readonly label: string}[] = [
-  {capability: 'back', control: 'back', label: '返回完整播放页'},
-  {capability: 'previous', control: 'previous', label: '上一首'},
-  {capability: 'play', control: 'playPause', label: '播放或暂停'},
-  {capability: 'next', control: 'next', label: '下一首'},
-  {capability: 'favorite', control: 'favorite', label: '喜欢当前歌曲'},
-  {capability: 'lyrics', control: 'lyrics', label: '切换歌词与封面'},
-  {capability: 'queue', control: 'queue', label: '播放队列'}
-]
+export {regionControlFor, SAFETY_ORDER, safetyStatus}
 
 const CONTAINER_TYPES = new Set(['row', 'column', 'stack', 'grid', 'absolute', 'canvas'])
-const REGION_CONTROL: Readonly<Record<string, string>> = {
-  'player.favorite': 'favorite',
-  'player.lyrics_toggle': 'lyrics',
-  'player.display_toggle': 'lyrics',
-  'player.queue': 'queue',
-  'player.back': 'back',
-  'player.cover': 'cover',
-  'player.title': 'title'
-}
 
 export function isContainerType(type: VisualLayoutNode['type']): boolean {
   return CONTAINER_TYPES.has(type)
-}
-
-export function regionControlFor(id: string): string | undefined {
-  return REGION_CONTROL[id]
 }
 
 function spacingValue(value: VisualLayoutNode['gap']): string | undefined {
@@ -97,18 +77,16 @@ export function hasRegionRole(root: VisualLayoutNode, id: string, role: string):
   return visit(root)
 }
 
-export function safetyStatus(capabilities: ReadonlySet<LayoutHostCapability>) {
-  const missingControls = SAFETY_ORDER.filter(item => !capabilities.has(item.capability))
-  const missingSeek = !capabilities.has('seek')
-  const missingVolume = !capabilities.has('volume')
-  return {missingControls, missingSeek, missingVolume, hasSafetyControls: missingControls.length > 0 || missingSeek || missingVolume}
-}
-
 export function isWidgetEntry(entry: VisualEffectiveEntry | undefined): entry is VisualEffectiveEntry {
   return Boolean(entry && entry.kind === 'plugin' && entry.category === 'widgets' && entry.document)
 }
 
 export function hostControlOf(entry: VisualEffectiveEntry | undefined): string | undefined {
-  if (!entry || entry.kind !== 'host') return undefined
-  return typeof entry.hostControl === 'string' && entry.hostControl ? entry.hostControl : undefined
+  if (!entry || (entry.kind !== 'host' && entry.kind !== 'builtin')) return undefined
+  // Only host-origin entries can bind a host control. A plugin document or
+  // arbitrary declaration field can never impersonate a host control entry.
+  if (entry.reference && !entry.reference.startsWith('host/controls/')) return undefined
+  const fromReference = entry.reference ? resolveHostControlId(entry.reference) : undefined
+  if (entry.kind === 'host') return fromReference
+  return resolveHostControlId(entry.hostControl) ?? fromReference
 }

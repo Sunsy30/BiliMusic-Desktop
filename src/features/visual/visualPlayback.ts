@@ -1,4 +1,4 @@
-import {createContext, useContext, useMemo, useReducer} from 'react'
+import {createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore} from 'react'
 import {usePlayerStore} from '../player/playerStore'
 
 export type VisualPlaybackTrack = {
@@ -42,6 +42,8 @@ export type VisualPlaybackController = {
   readonly preview: boolean
   readonly state: VisualPlaybackState
   readonly actions: VisualPlaybackActions
+  readonly getState?: () => VisualPlaybackState
+  readonly subscribe?: (listener: () => void) => () => void
 }
 
 type LiveVisualPlaybackCallbacks = {
@@ -73,6 +75,19 @@ export function useVisualPlayback(): VisualPlaybackController {
   const playback = useContext(VisualPlaybackContext)
   if (!playback) throw new Error('Visual playback controls require a playback boundary')
   return playback
+}
+
+const NOOP_SUBSCRIBE = () => () => undefined
+
+/** Local subscription for a primitive or stable-reference slice of playback
+ * state. Progress/volume consumers use this while the layout tree itself only
+ * subscribes to structural changes. */
+export function useVisualPlaybackSelector<T>(selector: (state: VisualPlaybackState) => T): T {
+  const playback = useVisualPlayback()
+  const subscribe = playback.subscribe ?? NOOP_SUBSCRIBE
+  const read = playback.getState ?? (() => playback.state)
+  const getSnapshot = () => selector(read())
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot)
 }
 
 export function visualPlaybackModeLabel(shuffled: boolean, repeatMode: VisualPlaybackRepeatMode): VisualPlaybackMode {
@@ -208,23 +223,59 @@ function previewPlaybackReducer(state: PreviewPlaybackState, action: PreviewPlay
   }
 }
 
+// The preview clock and reducer live outside the real player store. The
+// snapshot is captured once at mount and later changes stay local.
+type PreviewStore = {
+  readonly getState: () => PreviewPlaybackState
+  readonly subscribe: (listener: () => void) => () => void
+  readonly dispatch: (action: PreviewPlaybackAction) => void
+}
+
+function createPreviewStore(initial: PreviewPlaybackState): PreviewStore {
+  let state = initial
+  const listeners = new Set<() => void>()
+  return {
+    getState: () => state,
+    subscribe: listener => {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    dispatch: action => {
+      const next = previewPlaybackReducer(state, action)
+      if (next === state) return
+      state = next
+      for (const listener of [...listeners]) listener()
+    }
+  }
+}
+
 export function usePreviewVisualPlayback(): VisualPlaybackController {
-  const [state, dispatch] = useReducer(previewPlaybackReducer, undefined, capturePreviewPlayback)
+  const [store] = useState(() => createPreviewStore(capturePreviewPlayback()))
+  const state = useSyncExternalStore(store.subscribe, store.getState, store.getState)
   const actions = useMemo<VisualPlaybackActions>(
     () => ({
-      toggle: () => dispatch({type: 'toggle'}),
-      previous: () => dispatch({type: 'previous'}),
-      next: () => dispatch({type: 'next'}),
-      seek: seconds => dispatch({type: 'seek', seconds}),
-      setVolume: value => dispatch({type: 'setVolume', value}),
-      toggleQueue: () => dispatch({type: 'toggleQueue'}),
-      cyclePlaybackMode: () => dispatch({type: 'cycleMode'}),
-      setPlaybackMode: mode => dispatch({type: 'setMode', mode}),
-      toggleFavorite: () => dispatch({type: 'favorite'})
+      toggle: () => store.dispatch({type: 'toggle'}),
+      previous: () => store.dispatch({type: 'previous'}),
+      next: () => store.dispatch({type: 'next'}),
+      seek: seconds => store.dispatch({type: 'seek', seconds}),
+      setVolume: value => store.dispatch({type: 'setVolume', value}),
+      toggleQueue: () => store.dispatch({type: 'toggleQueue'}),
+      cyclePlaybackMode: () => store.dispatch({type: 'cycleMode'}),
+      setPlaybackMode: mode => store.dispatch({type: 'setMode', mode}),
+      toggleFavorite: () => store.dispatch({type: 'favorite'})
     }),
-    []
+    [store]
   )
-  return useMemo(() => ({preview: true, state, actions}), [state, actions])
+  return useMemo(
+    () => ({
+      preview: true,
+      state,
+      actions,
+      getState: () => store.getState(),
+      subscribe: store.subscribe
+    }),
+    [state, actions, store]
+  )
 }
 
 function applyLivePlaybackMode(mode: VisualPlaybackMode) {
@@ -235,59 +286,101 @@ function applyLivePlaybackMode(mode: VisualPlaybackMode) {
   }
 }
 
+// Player commands are plain module-level functions. They read the current
+// store at invocation time, outside the React layout tree and outside any
+// component closure, so remounting or replacing layout nodes never owns or
+// recreates the playback clock/session.
+export const visualPlaybackCommands = Object.freeze({
+  toggle: () => {
+    void usePlayerStore.getState().toggle()
+  },
+  previous: () => {
+    void usePlayerStore.getState().previous()
+  },
+  next: () => {
+    void usePlayerStore.getState().next()
+  },
+  seek: (seconds: number) => {
+    usePlayerStore.getState().seek(seconds)
+  },
+  setVolume: (value: number) => {
+    usePlayerStore.getState().setVolume(value)
+  },
+  toggleQueue: () => {
+    usePlayerStore.getState().toggleQueue()
+  },
+  cyclePlaybackMode: () => {
+    usePlayerStore.getState().cyclePlaybackMode()
+  },
+  setPlaybackMode: applyLivePlaybackMode,
+  favorite: (callbacks: LiveVisualPlaybackCallbacks) => {
+    if (callbacks.onFavorite) {
+      callbacks.onFavorite()
+      return
+    }
+    const track = usePlayerStore.getState().current
+    if (track?.id && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('bilimusic-favorite-toggle', {detail: track.id}))
+  }
+})
+
 export function useLiveVisualPlayback(callbacks: LiveVisualPlaybackCallbacks = {}): VisualPlaybackController {
   const current = usePlayerStore(state => state.current)
   const status = usePlayerStore(state => state.status)
-  const progressSeconds = usePlayerStore(state => state.progressSeconds)
   const durationSeconds = usePlayerStore(state => state.durationSeconds)
-  const volume = usePlayerStore(state => state.volume)
   const queueOpen = usePlayerStore(state => state.queueOpen)
   const shuffled = usePlayerStore(state => state.shuffled)
   const repeatMode = usePlayerStore(state => state.repeatMode)
   const rate = usePlayerStore(state => state.rate)
-  const {onFavorite, onQueue} = callbacks
-  const actions = useMemo<VisualPlaybackActions>(
+  const readRaw = () => usePlayerStore.getState() as unknown as Record<string, unknown>
+  const state = useMemo<VisualPlaybackState>(
     () => ({
-      toggle: () => {
-        void usePlayerStore.getState().toggle()
+      current,
+      status,
+      durationSeconds,
+      queueOpen,
+      shuffled,
+      repeatMode,
+      rate,
+      get progressSeconds() {
+        return Math.max(0, finiteNumber(readRaw().progressSeconds, 0))
       },
-      previous: () => {
-        void usePlayerStore.getState().previous()
-      },
-      next: () => {
-        void usePlayerStore.getState().next()
-      },
-      seek: seconds => {
-        usePlayerStore.getState().seek(seconds)
-      },
-      setVolume: value => {
-        usePlayerStore.getState().setVolume(value)
-      },
-      toggleQueue: () => {
-        if (onQueue) onQueue()
-        else usePlayerStore.getState().toggleQueue()
-      },
-      cyclePlaybackMode: () => {
-        usePlayerStore.getState().cyclePlaybackMode()
-      },
-      setPlaybackMode: applyLivePlaybackMode,
-      toggleFavorite: () => {
-        if (onFavorite) {
-          onFavorite()
-          return
-        }
-        const track = usePlayerStore.getState().current
-        if (track?.id && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('bilimusic-favorite-toggle', {detail: track.id}))
+      get volume() {
+        return clamp01(finiteNumber(readRaw().volume, 0))
       }
     }),
+    [current, status, durationSeconds, queueOpen, shuffled, repeatMode, rate]
+  )
+  const {onFavorite, onQueue} = callbacks
+  const actions = useMemo<VisualPlaybackActions>(
+    () =>
+      Object.freeze({
+        toggle: visualPlaybackCommands.toggle,
+        previous: visualPlaybackCommands.previous,
+        next: visualPlaybackCommands.next,
+        seek: visualPlaybackCommands.seek,
+        setVolume: visualPlaybackCommands.setVolume,
+        toggleQueue: () => {
+          if (onQueue) onQueue()
+          else visualPlaybackCommands.toggleQueue()
+        },
+        cyclePlaybackMode: visualPlaybackCommands.cyclePlaybackMode,
+        setPlaybackMode: visualPlaybackCommands.setPlaybackMode,
+        toggleFavorite: () => visualPlaybackCommands.favorite({onFavorite})
+      }),
     [onFavorite, onQueue]
   )
+  const subscribe = useCallback((listener: () => void) => {
+    const store = usePlayerStore as unknown as {subscribe?: (callback: () => void) => () => void}
+    return typeof store.subscribe === 'function' ? store.subscribe(listener) : () => undefined
+  }, [])
   return useMemo(
     () => ({
       preview: false,
-      state: {current, status, progressSeconds, durationSeconds, volume, queueOpen, shuffled, repeatMode, rate},
-      actions
+      state,
+      actions,
+      getState: () => state,
+      subscribe
     }),
-    [current, status, progressSeconds, durationSeconds, volume, queueOpen, shuffled, repeatMode, rate, actions]
+    [state, actions, subscribe]
   )
 }

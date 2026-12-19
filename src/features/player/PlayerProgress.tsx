@@ -1,21 +1,43 @@
-import {useState} from 'react'
+import {useState, type ReactNode} from 'react'
 import {usePlayerStore} from './playerStore'
 import {ChapterSeekRange} from '../chapters/ChapterSeekRange'
 import type {PlaybackChapter} from '../../domain/playbackChapters'
 import {formatDuration} from '../../shared/time'
-import type {ReactNode} from 'react'
+
+export type PlaybackProgressBarProps = {
+  readonly position: number
+  readonly duration: number
+  readonly trackId?: string
+  readonly onSeek: (seconds: number) => void
+  readonly chapters?: readonly PlaybackChapter[]
+  readonly endControl?: ReactNode
+  readonly className?: string
+  readonly ariaLabel?: string
+  readonly compact?: boolean
+  readonly chapterTime?: boolean
+  readonly focus?: string
+  readonly disabled?: boolean
+}
+
+/** Shared progress surface for dock/page progress and the official host
+ * progress control. SeekRange owns pointer gestures, chapter preview and
+ * cancellation; both entry points only subscribe to their own time fields. */
+export function PlaybackProgressBar({position, duration, trackId, onSeek, chapters, endControl, className = 'progress', ariaLabel = '播放进度', compact = false, chapterTime = false, focus, disabled = false}: PlaybackProgressBarProps) {
+  const [preview, setPreview] = useState<{id?: string; seconds: number}>()
+  const shown = preview && preview.id === trackId ? preview.seconds : position
+  const classes = compact ? `${className} visual-host-progress-compact` : className
+  return (
+    <div className={classes} data-chapter-time={chapterTime ? true : undefined}>
+      <small>{formatDuration(shown, duration >= 3600)}</small>
+      <ChapterSeekRange aria-label={ariaLabel} data-focus={focus} duration={duration} trackKey={trackId} value={Math.max(0, Math.min(position, duration || 0))} disabled={disabled} chapters={chapters} onPreview={seconds => setPreview(seconds === undefined ? undefined : {id: trackId, seconds})} onSeek={onSeek} />
+      {endControl || <small>{formatDuration(duration)}</small>}
+    </div>
+  )
+}
 
 export function PlayerProgress({chapters, endControl}: {readonly chapters?: readonly PlaybackChapter[]; readonly endControl?: ReactNode}) {
   const position = usePlayerStore(state => state.progressSeconds)
   const duration = usePlayerStore(state => state.durationSeconds)
   const id = usePlayerStore(state => state.current?.id)
-  const [preview, setPreview] = useState<{id?: string; seconds: number}>()
-  const displayed = preview?.id === id ? (preview?.seconds ?? position) : position
-  return (
-    <div className="progress" data-chapter-time={endControl ? true : undefined}>
-      <small>{formatDuration(displayed, duration >= 3600)}</small>
-      <ChapterSeekRange aria-label="播放进度" duration={duration} trackKey={id} value={Math.min(position, duration || 0)} chapters={chapters} onPreview={seconds => setPreview(seconds === undefined ? undefined : {id, seconds})} onSeek={seconds => usePlayerStore.getState().seek(seconds)} />
-      {endControl || <small>{formatDuration(duration)}</small>}
-    </div>
-  )
+  return <PlaybackProgressBar className="progress" chapterTime={Boolean(endControl)} position={position} duration={duration} trackId={id} chapters={chapters} endControl={endControl} onSeek={seconds => usePlayerStore.getState().seek(seconds)} />
 }

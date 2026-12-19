@@ -1,52 +1,47 @@
-import {useState, type ReactNode} from 'react'
+import type {ReactElement, ReactNode} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {Heart, ListMusic, ListOrdered, Pause, Play, Repeat1, Repeat2, Shuffle, SkipBack, SkipForward, Volume2, Captions, ChevronDown} from '../../shared/icons'
 import {formatDuration} from '../../shared/time'
 import {RangeControl} from '../../shared/RangeControl'
-import {SeekRange} from '../../shared/SeekRange'
-import {useVisualPlayback, type VisualPlaybackRepeatMode, type VisualPlaybackTrack} from '../visual/visualPlayback'
+import {useVisualPlayback, useVisualPlaybackSelector, type VisualPlaybackController, type VisualPlaybackRepeatMode, type VisualPlaybackTrack} from '../visual/visualPlayback'
+import {getHostControlSpec, normalizeHostControlParams, resolveHostControlAvailability, type HostControlId, type HostControlParams, type HostControlSpec, type VisualHostCallbacks} from '../visual/controlRegistry'
+import type {PlaybackChapter} from '../../domain/playbackChapters'
+import {PlaybackProgressBar} from './PlayerProgress'
 
-export type VisualHostCallbacks = {
-  readonly onBack?: () => void
-  readonly onDisplayToggle?: () => void
-  readonly onCustomize?: () => void
-  readonly onExpand?: () => void
-  readonly onQueue?: () => void
-  readonly onFavorite?: () => void
-  readonly favoritePending?: boolean
-  readonly displayMode?: 'lyrics' | 'cover'
-  readonly compact?: boolean
-}
+export type {VisualHostCallbacks} from '../visual/controlRegistry'
 
 type HostControlProps = {
-  readonly className: string
-  readonly compact: boolean
+  readonly control: string
   readonly callbacks: VisualHostCallbacks
+  readonly compact: boolean
+  readonly params?: unknown
+  readonly guard?: () => boolean
+  readonly authorized?: boolean
+  readonly chapters?: readonly PlaybackChapter[]
+  readonly progressEndControl?: ReactNode
 }
 
 type CurrentTrack = VisualPlaybackTrack | null
 
-const PLAY_CONTROLS = new Set(['playPause', 'toggle', 'play', 'pause'])
-const FAVORITE_CONTROLS = new Set(['favorite', 'toggleFavorite'])
-const LYRICS_CONTROLS = new Set(['lyrics', 'display'])
-const BACK_CONTROLS = new Set(['back', 'close', 'collapse'])
-const SEEK_CONTROLS = new Set(['seek', 'progress'])
-
-function playLabel(control: string, active: boolean): string {
-  if (control === 'play') return '播放'
-  if (control === 'pause') return '暂停'
-  return active ? '暂停' : '播放'
+function safeGuard(guard: (() => boolean) | undefined): boolean {
+  if (!guard) return true
+  try {
+    return guard()
+  } catch {
+    return false
+  }
 }
 
-function showsPause(control: string, active: boolean): boolean {
-  return control === 'pause' || ((control === 'playPause' || control === 'toggle') && active)
+function activeStatus(status: string): boolean {
+  return status === 'playing' || status === 'buffering' || status === 'resolving'
 }
 
-function playClass(className: string) {
-  return `${className} visual-host-play`
+function parameterLabel(spec: HostControlSpec | undefined, params: HostControlParams, fallback: string): string {
+  const value = params.label
+  return typeof value === 'string' && value.length > 0 ? value : fallback
 }
 
-function IconButton({className, focus, label, title, disabled, pressed, busy, onClick, children}: Readonly<{className: string; focus: string; label: string; title?: string; disabled?: boolean; pressed?: boolean; busy?: boolean; onClick: () => void; children: ReactNode}>) {
+function IconButton({className, focus, label, title, disabled, pressed, busy, onClick, children}: Readonly<{className: string; focus?: string; label: string; title?: string; disabled?: boolean; pressed?: boolean; busy?: boolean; onClick: () => void; children: ReactNode}>) {
   return (
     <button type="button" className={className} data-focus={focus} aria-label={label} title={title ?? label} aria-pressed={pressed} aria-busy={busy || undefined} disabled={disabled} onClick={onClick}>
       {children}
@@ -54,76 +49,14 @@ function IconButton({className, focus, label, title, disabled, pressed, busy, on
   )
 }
 
-function PlayControl({control, active, current, className}: Readonly<{control: string; active: boolean; current: CurrentTrack; className: string}>) {
-  const playback = useVisualPlayback()
-  const label = playLabel(control, active)
-  return (
-    <IconButton className={playClass(className)} focus="visual:play" label={label} disabled={!current} onClick={() => playback.actions.toggle()}>
-      {showsPause(control, active) ? <Pause size={20} fill="currentColor" aria-hidden="true" /> : <Play size={20} fill="currentColor" aria-hidden="true" />}
-    </IconButton>
-  )
+function playLabel(spec: HostControlSpec, active: boolean, params: Readonly<Record<string, string | number | boolean>>): string {
+  if (spec.id === 'play') return parameterLabel(spec, params, '播放')
+  if (spec.id === 'pause') return parameterLabel(spec, params, '暂停')
+  return parameterLabel(spec, params, active ? '暂停' : '播放')
 }
 
-function StepControl({direction, current, className}: Readonly<{direction: 'previous' | 'next'; current: CurrentTrack; className: string}>) {
-  const playback = useVisualPlayback()
-  const label = direction === 'previous' ? '上一首' : '下一首'
-  return (
-    <IconButton
-      className={className}
-      focus={`visual:${direction}`}
-      label={label}
-      disabled={!current}
-      onClick={() => {
-        if (direction === 'previous') playback.actions.previous()
-        else playback.actions.next()
-      }}
-    >
-      {direction === 'previous' ? <SkipBack size={18} fill="currentColor" aria-hidden="true" /> : <SkipForward size={18} fill="currentColor" aria-hidden="true" />}
-    </IconButton>
-  )
-}
-
-function FavoriteControl({current, className, callbacks}: Readonly<{current: CurrentTrack; className: string; callbacks: VisualHostCallbacks}>) {
-  const playback = useVisualPlayback()
-  const liked = Boolean(current?.liked)
-  return (
-    <IconButton className={`${className}${liked ? ' visual-host-liked' : ''}`} focus="visual:favorite" label={liked ? '取消喜欢' : '喜欢当前歌曲'} title={liked ? '取消喜欢' : '喜欢'} pressed={liked} busy={callbacks.favoritePending} disabled={!current} onClick={() => playback.actions.toggleFavorite()}>
-      <Heart size={18} fill={liked ? 'currentColor' : 'none'} aria-hidden="true" />
-    </IconButton>
-  )
-}
-
-function QueueControl({queueOpen, className}: Readonly<{queueOpen: boolean; className: string}>) {
-  const playback = useVisualPlayback()
-  return (
-    <IconButton className={`${className}${queueOpen ? ' visual-host-active' : ''}`} focus="visual:queue" label="播放队列" onClick={() => playback.actions.toggleQueue()}>
-      <ListMusic size={18} aria-hidden="true" />
-    </IconButton>
-  )
-}
-
-function LyricsControl({current, displayMode, className, callbacks}: Readonly<{current: CurrentTrack; displayMode: VisualHostCallbacks['displayMode']; className: string; callbacks: VisualHostCallbacks}>) {
-  return (
-    <IconButton className={`${className}${displayMode === 'lyrics' ? ' visual-host-active' : ''}`} focus="visual:lyrics-toggle" label="切换歌词与封面" pressed={displayMode === 'lyrics'} disabled={!current} onClick={() => callbacks.onDisplayToggle?.()}>
-      <Captions size={18} aria-hidden="true" />
-    </IconButton>
-  )
-}
-
-function BackControl({className, callbacks}: HostControlProps) {
-  return (
-    <IconButton className={className} focus="visual:back" label="返回完整播放页" onClick={() => (callbacks.onBack ?? callbacks.onExpand)?.()}>
-      <ChevronDown size={20} aria-hidden="true" />
-    </IconButton>
-  )
-}
-
-function ExpandControl({className, callbacks}: HostControlProps) {
-  return (
-    <IconButton className={className} focus="visual:expand" label="展开播放页" onClick={() => (callbacks.onExpand ?? callbacks.onBack)?.()}>
-      <ChevronDown size={20} aria-hidden="true" />
-    </IconButton>
-  )
+function showsPause(spec: HostControlSpec, active: boolean): boolean {
+  return spec.id === 'pause' || ((spec.id === 'playPause' || spec.kind === 'toggle') && active)
 }
 
 function modeDescriptor(shuffled: boolean, repeat: VisualPlaybackRepeatMode) {
@@ -131,16 +64,6 @@ function modeDescriptor(shuffled: boolean, repeat: VisualPlaybackRepeatMode) {
   if (repeat === 'one') return {label: '单曲循环', Icon: Repeat1}
   if (repeat === 'all') return {label: '列表循环', Icon: Repeat2}
   return {label: '顺序播放', Icon: ListOrdered}
-}
-
-function ModeControl({shuffled, repeat, className}: Readonly<{shuffled: boolean; repeat: VisualPlaybackRepeatMode; className: string}>) {
-  const playback = useVisualPlayback()
-  const {label, Icon} = modeDescriptor(shuffled, repeat)
-  return (
-    <IconButton className={className} focus="visual:mode" label={`播放模式：${label}，点击切换`} title={label} onClick={() => playback.actions.cyclePlaybackMode()}>
-      <Icon size={18} aria-hidden="true" />
-    </IconButton>
-  )
 }
 
 function CoverControl({current}: Readonly<{current: CurrentTrack}>) {
@@ -169,60 +92,270 @@ function SimpleDisplay({control, duration, rate}: Readonly<{control: 'duration' 
   )
 }
 
-export function VisualHostProgress({compact = false}: Readonly<{compact?: boolean}>) {
-  const playback = useVisualPlayback()
-  const position = playback.state.progressSeconds
-  const duration = playback.state.durationSeconds
-  const id = playback.state.current?.id
-  const [preview, setPreview] = useState<{id?: string; seconds: number}>()
-  const shown = preview && preview.id === id ? preview.seconds : position
-  const progressClass = compact ? 'visual-host-progress visual-host-progress-compact' : 'visual-host-progress'
-  return (
-    <div className={progressClass}>
-      <small>{formatDuration(shown, duration >= 3600)}</small>
-      <SeekRange aria-label="播放进度" duration={duration} trackKey={id} value={Math.max(0, Math.min(position, duration || 0))} onPreview={seconds => setPreview(seconds === undefined ? undefined : {id, seconds})} onSeek={seconds => playback.actions.seek(seconds)} />
-      <small>{formatDuration(duration)}</small>
-    </div>
-  )
+export type VisualHostProgressProps = {
+  readonly compact?: boolean
+  readonly chapters?: readonly PlaybackChapter[]
+  readonly endControl?: ReactNode
+  readonly params?: unknown
+  readonly guard?: () => boolean
+  readonly authorized?: boolean
 }
 
-export function VisualHostVolume({compact = false}: Readonly<{compact?: boolean}>) {
+export function VisualHostProgress({compact = false, chapters, endControl, params, guard, authorized}: VisualHostProgressProps) {
   const playback = useVisualPlayback()
-  const volume = playback.state.volume
+  const position = useVisualPlaybackSelector(state => state.progressSeconds)
+  const duration = useVisualPlaybackSelector(state => state.durationSeconds)
+  const id = useVisualPlaybackSelector(state => state.current?.id)
+  const spec = getHostControlSpec('seek')
+  const normalized = normalizeHostControlParams('seek', params)
+  const label = parameterLabel(spec, normalized, '播放进度')
+  const onSeek = (seconds: number) => {
+    if (guard && !safeGuard(guard)) return
+    if (duration <= 0) return
+    const availability = resolveHostControlAvailability(spec, {preview: playback.preview, state: {current: playback.state.current, status: playback.state.status, durationSeconds: duration}, callbacks: {}, authorized: true, params})
+    if (!availability.available) return
+    playback.actions.seek(seconds)
+  }
+  return <PlaybackProgressBar className="visual-host-progress" compact={compact} position={position} duration={duration} trackId={id} onSeek={onSeek} chapters={chapters} endControl={endControl} ariaLabel={label} focus={spec?.focus} disabled={authorized === false} />
+}
+
+export type VisualHostVolumeProps = {
+  readonly compact?: boolean
+  readonly params?: unknown
+  readonly guard?: () => boolean
+  readonly authorized?: boolean
+}
+
+export function VisualHostVolume({compact = false, params, guard, authorized}: VisualHostVolumeProps) {
+  const playback = useVisualPlayback()
+  const volume = useVisualPlaybackSelector(state => state.volume)
+  const spec = getHostControlSpec('volume')
+  const normalized = normalizeHostControlParams('volume', params)
+  const label = parameterLabel(spec, normalized, '音量')
   const percent = Math.round(Math.max(0, Math.min(1, volume)) * 100)
   const volumeClass = compact ? 'visual-host-volume visual-host-volume-compact' : 'visual-host-volume'
   return (
     <div className={volumeClass}>
       <Volume2 size={16} aria-hidden="true" />
-      <RangeControl aria-label="音量" min={0} max={1} step={0.01} value={volume} onChange={event => playback.actions.setVolume(Number(event.target.value))} />
+      <RangeControl
+        data-focus={spec?.focus}
+        aria-label={label}
+        min={0}
+        max={1}
+        step={0.01}
+        value={volume}
+        disabled={authorized === false}
+        onChange={event => {
+          if (guard && !safeGuard(guard)) return
+          playback.actions.setVolume(Number(event.target.value))
+        }}
+      />
       <small>{percent}%</small>
     </div>
   )
 }
 
-export function VisualHostControl({control, callbacks = {}, compact = false}: Readonly<{control: string; callbacks?: VisualHostCallbacks; compact?: boolean}>) {
+function runIfAvailable(spec: HostControlSpec, playback: VisualPlaybackController, callbacks: VisualHostCallbacks, params: HostControlParams, guard: (() => boolean) | undefined, action: () => void) {
+  if (!safeGuard(guard)) return
+  const availability = resolveHostControlAvailability(spec, {
+    preview: playback.preview,
+    state: {current: playback.state.current, status: playback.state.status, durationSeconds: playback.state.durationSeconds},
+    callbacks,
+    authorized: true,
+    params
+  })
+  if (!availability.available) return
+  action()
+}
+
+type ControlRenderContext = {
+  readonly spec: HostControlSpec
+  readonly playback: VisualPlaybackController
+  readonly callbacks: VisualHostCallbacks
+  readonly params: HostControlParams
+  readonly className: string
+  readonly active: boolean
+  readonly current: CurrentTrack
+  readonly disabled: boolean
+  readonly focus: string
+  readonly run: (action: () => void) => void
+}
+
+type ControlRenderer = (context: ControlRenderContext) => ReactElement
+
+function renderPlay(context: ControlRenderContext) {
+  const {spec, playback, params, className, active, disabled, focus, run} = context
+  const label = playLabel(spec, active, params)
+  return (
+    <IconButton
+      className={`${className} visual-host-play`}
+      focus={focus}
+      label={label}
+      disabled={disabled}
+      onClick={() =>
+        run(() => {
+          if (spec.id === 'play' && active) return
+          if (spec.id === 'pause' && !active) return
+          playback.actions.toggle()
+        })
+      }
+    >
+      {showsPause(spec, active) ? <Pause size={20} fill="currentColor" aria-hidden="true" /> : <Play size={20} fill="currentColor" aria-hidden="true" />}
+    </IconButton>
+  )
+}
+
+function renderStep(context: ControlRenderContext) {
+  const {spec, playback, params, className, disabled, focus, run} = context
+  return (
+    <IconButton
+      className={className}
+      focus={focus}
+      label={parameterLabel(spec, params, spec.purpose)}
+      disabled={disabled}
+      onClick={() =>
+        run(() => {
+          if (spec.id === 'previous') playback.actions.previous()
+          else playback.actions.next()
+        })
+      }
+    >
+      {spec.id === 'previous' ? <SkipBack size={18} fill="currentColor" aria-hidden="true" /> : <SkipForward size={18} fill="currentColor" aria-hidden="true" />}
+    </IconButton>
+  )
+}
+
+function renderFavorite(context: ControlRenderContext) {
+  const {spec, playback, callbacks, params, className, current, disabled, focus, run} = context
+  const liked = Boolean(current?.liked)
+  return (
+    <IconButton
+      className={`${className}${liked ? ' visual-host-liked' : ''}`}
+      focus={focus}
+      label={parameterLabel(spec, params, liked ? '取消喜欢' : '喜欢当前歌曲')}
+      title={parameterLabel(spec, params, liked ? '取消喜欢' : '喜欢')}
+      pressed={liked}
+      busy={callbacks.favoritePending}
+      disabled={disabled}
+      onClick={() => run(() => playback.actions.toggleFavorite())}
+    >
+      <Heart size={18} fill={liked ? 'currentColor' : 'none'} aria-hidden="true" />
+    </IconButton>
+  )
+}
+
+function renderQueue(context: ControlRenderContext) {
+  const {spec, playback, params, className, disabled, focus, run} = context
+  return (
+    <IconButton className={`${className}${playback.state.queueOpen ? ' visual-host-active' : ''}`} focus={focus} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => playback.actions.toggleQueue())}>
+      <ListMusic size={18} aria-hidden="true" />
+    </IconButton>
+  )
+}
+
+function renderLyrics(context: ControlRenderContext) {
+  const {spec, callbacks, params, className, disabled, focus, run} = context
+  return (
+    <IconButton className={`${className}${callbacks.displayMode === 'lyrics' ? ' visual-host-active' : ''}`} focus={focus} label={parameterLabel(spec, params, spec.purpose)} pressed={callbacks.displayMode === 'lyrics'} disabled={disabled} onClick={() => run(() => callbacks.onDisplayToggle?.())}>
+      <Captions size={18} aria-hidden="true" />
+    </IconButton>
+  )
+}
+
+function renderBack(context: ControlRenderContext) {
+  const {spec, callbacks, params, className, disabled, focus, run} = context
+  return (
+    <IconButton className={className} focus={focus} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => (callbacks.onBack ?? callbacks.onExpand)?.())}>
+      <ChevronDown size={20} aria-hidden="true" />
+    </IconButton>
+  )
+}
+
+function renderExpand(context: ControlRenderContext) {
+  const {spec, callbacks, params, className, disabled, focus, run} = context
+  return (
+    <IconButton className={className} focus={focus} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => (callbacks.onExpand ?? callbacks.onBack)?.())}>
+      <ChevronDown size={20} aria-hidden="true" />
+    </IconButton>
+  )
+}
+
+function renderMode(context: ControlRenderContext) {
+  const {spec, playback, params, className, disabled, focus, run} = context
+  const {label, Icon} = modeDescriptor(playback.state.shuffled, playback.state.repeatMode)
+  return (
+    <IconButton className={className} focus={focus} label={parameterLabel(spec, params, `播放模式：${label}，点击切换`)} title={label} disabled={disabled} onClick={() => run(() => playback.actions.cyclePlaybackMode())}>
+      <Icon size={18} aria-hidden="true" />
+    </IconButton>
+  )
+}
+
+function renderCover(context: ControlRenderContext) {
+  return <CoverControl current={context.current} />
+}
+
+function renderTitle(context: ControlRenderContext) {
+  return <TitleControl current={context.current} />
+}
+
+function renderSimpleDisplay(context: ControlRenderContext) {
+  const control = context.spec.id === 'speed' ? 'speed' : 'duration'
+  return <SimpleDisplay control={control} duration={context.playback.state.durationSeconds} rate={context.playback.state.rate} />
+}
+
+const CONTROL_RENDERERS: Readonly<Partial<Record<HostControlId, ControlRenderer>>> = Object.freeze({
+  playPause: renderPlay,
+  play: renderPlay,
+  pause: renderPlay,
+  previous: renderStep,
+  next: renderStep,
+  favorite: renderFavorite,
+  queue: renderQueue,
+  lyrics: renderLyrics,
+  back: renderBack,
+  close: renderBack,
+  collapse: renderBack,
+  expand: renderExpand,
+  mode: renderMode,
+  cover: renderCover,
+  title: renderTitle,
+  duration: renderSimpleDisplay,
+  speed: renderSimpleDisplay
+})
+
+export function VisualHostControl({control, callbacks = {}, compact = false, params, guard, authorized, chapters, progressEndControl}: Readonly<HostControlProps>): ReactElement {
   const playback = useVisualPlayback()
+  const spec = getHostControlSpec(control)
+  if (!spec) return <></>
+  if (spec.id === 'seek') return <VisualHostProgress compact={compact} params={params} guard={guard} authorized={authorized} chapters={chapters} endControl={progressEndControl} />
+  if (spec.id === 'volume') return <VisualHostVolume compact={compact} params={params} guard={guard} authorized={authorized} />
+  const normalized = normalizeHostControlParams(spec.id, params)
   const current = playback.state.current
   const status = playback.state.status
-  const queueOpen = playback.state.queueOpen
-  const shuffled = playback.state.shuffled
-  const repeat = playback.state.repeatMode
-  const rate = playback.state.rate
-  const active = status === 'playing' || status === 'buffering' || status === 'resolving'
+  const active = activeStatus(status)
   const className = compact ? 'ui-btn ui-btn-ghost visual-host-control visual-host-control-compact' : 'ui-btn ui-btn-ghost visual-host-control'
-  const shared = {className, compact, callbacks}
-  if (PLAY_CONTROLS.has(control)) return <PlayControl control={control} active={active} current={current} className={className} />
-  if (control === 'previous' || control === 'next') return <StepControl direction={control} current={current} className={className} />
-  if (FAVORITE_CONTROLS.has(control)) return <FavoriteControl current={current} className={className} callbacks={callbacks} />
-  if (control === 'queue') return <QueueControl queueOpen={queueOpen} className={className} />
-  if (LYRICS_CONTROLS.has(control)) return <LyricsControl current={current} displayMode={callbacks.displayMode} className={className} callbacks={callbacks} />
-  if (SEEK_CONTROLS.has(control)) return <VisualHostProgress compact={compact} />
-  if (control === 'volume') return <VisualHostVolume compact={compact} />
-  if (BACK_CONTROLS.has(control)) return <BackControl {...shared} />
-  if (control === 'expand') return <ExpandControl {...shared} />
-  if (control === 'mode') return <ModeControl shuffled={shuffled} repeat={repeat} className={className} />
-  if (control === 'cover') return <CoverControl current={current} />
-  if (control === 'title') return <TitleControl current={current} />
-  if (control === 'duration' || control === 'speed') return <SimpleDisplay control={control} duration={playback.state.durationSeconds} rate={rate} />
-  return null
+  const isAuthorized = authorized ?? safeGuard(guard)
+  const availability = resolveHostControlAvailability(spec, {
+    preview: playback.preview,
+    state: {current, status, durationSeconds: playback.state.durationSeconds},
+    callbacks,
+    authorized: isAuthorized,
+    params
+  })
+  const renderer = CONTROL_RENDERERS[spec.id]
+  if (!renderer) return <></>
+  return renderer({
+    spec,
+    playback,
+    callbacks,
+    params: normalized,
+    className,
+    active,
+    current,
+    disabled: availability.disabled,
+    focus: spec.focus,
+    run: action => runIfAvailable(spec, playback, callbacks, normalized, guard, action)
+  })
 }
+
+export type {HostControlId}

@@ -80,3 +80,10 @@
 - 存储空间每项独立大卡，窗口较窄时明细纵向堆叠；基线截图由独立会话记录，本 PR 只负责改后行为与共享入口。
 - R37 改前样本：音乐库歌曲/下载/分 P 行使用叠卡或不同内边距与间距，手机热区不足 44；歌单与收藏卡片间距不一致，桌面卡片标题与更多操作重叠。改后由上面的共享行几何与回归守护。
 - R38 改前样本：根目录缺少排序入口，A/B 文件夹标题独占一行、工具栏另起一行，手机页面标题对所有文件夹显示通用「收藏夹」；改后由上面的标题工具栏、根目录排序入口、手机页框名称和回归守护覆盖。
+
+## R41 官方控件注册与播放上下文
+
+- 类型化注册表：`src/features/visual/controlRegistry.ts` 集中登记 `VISUAL.hostControls` 对应官方原子控件及旧别名，公开用途、受限参数（仅允许有长度限制的 `label`）、稳定 `data-focus`、能力与真实可用动作；`layout.ts`、`VisualHostControl`、`layoutViewHelpers`、`VisualWidgetRuntime`、`widgetRuntime` 不再各自维护动作/能力别名表。`resolveHostControlAvailability` 按当前曲目、时长、回调与授权计算可执行动作，回调或授权不足时不虚报能力。
+- 真实接线：`VisualLayoutView` 用受信区域计划解析旧外部布局、内置布局、区域回退和安全控条；宿主绑定只接受 `host`/`builtin` 来源且引用须经注册表校验，组件引用 `host/controls/*` 校验后渲染，未知引用忽略。宿主专有歌词内容只由 `lyrics` 或类型化 `slots` 提供，插件布局/小组件声明无法伪造宿主来源或截获宿主插槽。无插件冷启动可用 `VisualSurfaceLayout` 经 `resolveVisualSurfaceLayout` 装配内置默认，复用 `VisualLayoutView`。
+- 播放上下文与进度：`visualPlayback` 顶层只订阅结构状态，进度和音量由组件局部订阅；播放命令为树外模块命令，实时与预览隔离，预览不调用真实 store、不触发订阅或回调。`PlayerProgress` 与 `VisualHostControl` 共用 `PlaybackProgressBar`/`ChapterSeekRange`，共享章节预览、拖动预览、取消与单次提交；节点使用稳定 key，无关控件替换/进度更新不重建宿主插槽、焦点或时钟。
+- 挂载信息与回归：`VisualLayoutView` 的 `onMountInfo` 输出实际挂载区域、控件、插槽、小组件、能力、动作、安全控条与跳过的可选区域，供 R44 故障恢复与挂载检查消费。新增 `tests/r41-visual-control-registry.test.tsx` 覆盖冷启动内置默认、旧外部布局与兼容引用、预览隔离、回调/权限不足、权限撤销与切号、无关控件替换下的聚焦/时钟/局部订阅、共享章节与取消手势、挂载信息和安全回退；既有 R33/R29 视觉控件回归继续通过。
