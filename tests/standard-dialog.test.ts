@@ -1,49 +1,113 @@
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
-import test from 'node:test'
-import {build} from 'esbuild'
-import {JSDOM} from 'jsdom'
+import {compileFunction} from 'node:vm'
+import {build, type Plugin} from 'esbuild'
+import {afterAll, afterEach, test} from 'vitest'
+import type {ReactNode} from 'react'
+
+type TestWindow = Window & typeof globalThis
+type MediaListener = () => void
+type NodeSpec = {id: number; component: string; props: Record<string, unknown>; children: NodeSpec[]}
+type TestChange = {kind: 'create'; node: number; value: {component: string; props: Record<string, unknown>}} | {kind: 'insert'; node: number; parent: number; index: number} | {kind: 'remove'; node: number} | {kind: 'listen'; node: number; action: string; event: string}
+type EventCall = {node: number; event: string; value?: unknown}
+type EventHelpers = {
+  apply: (changes: TestChange[]) => void
+  open: (changes: TestChange[]) => void
+  tree: FakeTree
+  page: FakePage
+}
+type EventImpl = (call: EventCall, helpers: EventHelpers) => Promise<void>
+type PageStatus = {loading: boolean; error: boolean; route: number; readonly exited: boolean}
+type FakeTree = {
+  roots: number[]
+  rejection?: {message?: string}
+  receive(batch: unknown): {kind: string}
+}
+type FakePage = {
+  id: string
+  owner: {manifest: {id: string; contributes: {icons: never[]}}; iconDocuments: Record<string, unknown>}
+  declaration: {id: string; title: string; renderer: string; registration: string}
+  memory: {input: Map<string, string>}
+  inputKey: (node: number, label: string) => string
+  readonly visible: boolean
+  readonly exited: boolean
+  exit: () => void
+  status: () => PageStatus
+  retry: () => Promise<void>
+  event: (node: number, event: string, value?: unknown) => Promise<void>
+  runtime: {tree: FakeTree}
+}
+type Compiled = {
+  StandardView: (props: {page: FakePage; active?: boolean}) => ReactNode
+  StandardTree: new (pageId: string, allow: (node: NodeSpec) => boolean) => FakeTree
+  SharedDialogProvider: (props: {renderer: (props: Record<string, unknown>) => ReactNode; children?: ReactNode}) => ReactNode
+  renderLargeSharedDialog: (props: Record<string, unknown>) => ReactNode
+  installOverlayBack: () => void
+  dispatchBack: () => boolean
+  hasActiveOverlay: () => boolean
+  isTopOverlay: (element: Element | null) => boolean
+  registerOverlay: (element: Element, onDismiss: () => void, trusted?: boolean) => () => void
+}
+type PageFixture = {
+  page: FakePage
+  tree: FakeTree
+  calls: EventCall[]
+  exitCalls: boolean[]
+  apply: (changes: TestChange[]) => void
+  open: (changes: TestChange[]) => void
+  setVisible: (value: boolean) => void
+  setEventImpl: (impl: EventImpl | null | undefined) => void
+}
 
 const require = createRequire(import.meta.url)
+type JsdomConstructor = new (html: string, options?: {url?: string; pretendToBeVisual?: boolean}) => {window: TestWindow}
+const {JSDOM} = require('jsdom') as {JSDOM: JsdomConstructor}
 const {window} = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
   url: 'https://tauri.localhost/',
   pretendToBeVisual: true
 })
+const windowRecord = window as unknown as Record<string, unknown>
 for (const name of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLInputElement', 'HTMLButtonElement', 'Element', 'Node', 'Event', 'CustomEvent', 'MouseEvent', 'KeyboardEvent', 'FocusEvent', 'PointerEvent', 'MutationObserver', 'localStorage', 'requestAnimationFrame', 'cancelAnimationFrame']) {
-  if (window[name] === undefined) continue
-  Object.defineProperty(globalThis, name, {value: window[name], configurable: true})
+  const value = windowRecord[name]
+  if (value === undefined) continue
+  Object.defineProperty(globalThis, name, {value, configurable: true})
 }
 Object.defineProperty(globalThis, 'getComputedStyle', {value: window.getComputedStyle.bind(window), configurable: true})
-globalThis.IS_REACT_ACT_ENVIRONMENT = true
-window.HTMLElement.prototype.getClientRects = () => [{}]
-window.HTMLElement.prototype.setPointerCapture ??= () => {}
-window.HTMLElement.prototype.releasePointerCapture ??= () => {}
+;(globalThis as {IS_REACT_ACT_ENVIRONMENT?: boolean}).IS_REACT_ACT_ENVIRONMENT = true
+const elementPrototype = window.HTMLElement.prototype as unknown as {
+  getClientRects: () => unknown[]
+  setPointerCapture?: (pointerId: number) => void
+  releasePointerCapture?: (pointerId: number) => void
+}
+elementPrototype.getClientRects = () => [{}]
+elementPrototype.setPointerCapture ??= () => {}
+elementPrototype.releasePointerCapture ??= () => {}
 
 let compactLayout = true
-const mediaListeners = new Set()
-function mediaMatches(query) {
+const mediaListeners = new Set<MediaListener>()
+function mediaMatches(query: string) {
   return query.includes('max-width: 960px') ? compactLayout : false
 }
-window.matchMedia = query => ({
+window.matchMedia = ((query: string) => ({
   media: query,
   get matches() {
     return mediaMatches(query)
   },
-  addEventListener(type, listener) {
+  addEventListener(type: string, listener: MediaListener) {
     if (type === 'change') mediaListeners.add(listener)
   },
-  removeEventListener(type, listener) {
+  removeEventListener(type: string, listener: MediaListener) {
     if (type === 'change') mediaListeners.delete(listener)
   },
-  addListener(listener) {
+  addListener(listener: MediaListener) {
     mediaListeners.add(listener)
   },
-  removeListener(listener) {
+  removeListener(listener: MediaListener) {
     mediaListeners.delete(listener)
   }
-})
-function setCompactLayout(value) {
+})) as unknown as typeof window.matchMedia
+function setCompactLayout(value: boolean) {
   compactLayout = value
   for (const listener of [...mediaListeners]) listener()
 }
@@ -65,13 +129,13 @@ const stubs = new Map([
      export const X = () => null`
   ]
 ])
-const stubPlugin = {
+const stubPlugin: Plugin = {
   name: 'standard-dialog-test-stubs',
   setup(builder) {
     builder.onResolve({filter: /ActionMenu|ListBackToTop|ListSkeleton|Artwork|ContentList|icons/}, args => ({path: args.path, namespace: 'stub'}))
     builder.onResolve({filter: /\.module\.css$/}, args => ({path: args.path, namespace: 'css-stub'}))
     builder.onLoad({filter: /.*/, namespace: 'stub'}, args => {
-      const iconStub = args.path.includes('icons') ? stubs.get('./icons') : 'export {}'
+      const iconStub = args.path.includes('icons') ? (stubs.get('./icons') ?? '') : 'export {}'
       return {contents: stubs.get(args.path) ?? iconStub, loader: 'js'}
     })
     builder.onLoad({filter: /.*/, namespace: 'css-stub'}, () => ({contents: 'export default new Proxy({}, {get: (_, name) => String(name)})', loader: 'js'}))
@@ -102,35 +166,35 @@ const {
   define: {'import.meta.env': '{}'},
   external: ['react', 'react-dom', 'react/jsx-runtime']
 })
-const compiled = {exports: {}}
-new Function('module', 'exports', 'require', output.text)(compiled, compiled.exports, require)
+const compiled: {exports: Compiled} = {exports: {} as Compiled}
+compileFunction(output.text, ['module', 'exports', 'require'])(compiled, compiled.exports, require)
 const {StandardView, StandardTree, SharedDialogProvider, renderLargeSharedDialog, installOverlayBack, dispatchBack, hasActiveOverlay, isTopOverlay, registerOverlay} = compiled.exports
 installOverlayBack()
 
 const {createElement} = require('react')
 const {act, cleanup, fireEvent, render} = require('@testing-library/react')
 
-function same(actual, expected, message = 'DOM elements should match') {
+function same(actual: Element | null, expected: Element | null, message = 'DOM elements should match') {
   assert.ok(actual === expected, message + ': got ' + (actual?.outerHTML ?? actual) + ' expected ' + (expected?.outerHTML ?? expected))
 }
 
-test.afterEach(() => {
+afterEach(() => {
   cleanup()
   compactLayout = true
 })
-test.after(() => window.close())
+afterAll(() => window.close())
 
-const create = (node, value) => ({kind: 'create', node, value})
-const insert = (node, parent, index) => ({kind: 'insert', node, parent, index})
-const remove = node => ({kind: 'remove', node})
-const listen = (node, action, event) => ({kind: 'listen', node, action, event})
+const create = (node: number, value: {component: string; props: Record<string, unknown>}): TestChange => ({kind: 'create', node, value})
+const insert = (node: number, parent: number, index: number): TestChange => ({kind: 'insert', node, parent, index})
+const remove = (node: number): TestChange => ({kind: 'remove', node})
+const listen = (node: number, action: string, event: string): TestChange => ({kind: 'listen', node, action, event})
 
-function desc(id, component, props = {}, children = []) {
+function desc(id: number, component: string, props: Record<string, unknown> = {}, children: NodeSpec[] = []): NodeSpec {
   return {id, component, props, children}
 }
-function changesFor(roots) {
-  const changes = []
-  const visit = (item, parent, index) => {
+function changesFor(roots: NodeSpec[]): TestChange[] {
+  const changes: TestChange[] = []
+  const visit = (item: NodeSpec, parent: number, index: number) => {
     changes.push(create(item.id, {component: item.component, props: item.props}))
     changes.push(insert(item.id, parent, index))
     item.children.forEach((child, childIndex) => visit(child, item.id, childIndex))
@@ -147,34 +211,36 @@ const CANCEL = 16
 const CONFIRM = 17
 const TRIGGER = 2
 
-function triggerRoot() {
+function triggerRoot(): NodeSpec {
   return desc(1, 'Stack', {direction: 'column'}, [desc(TRIGGER, 'Button', {label: '打开设置'})])
 }
-function dialogSpec(options = {}) {
-  const dialogProps = {
+type DialogOptions = {dialogProps?: Record<string, unknown>; content?: NodeSpec[]; footer?: NodeSpec | null; inputProps?: Record<string, unknown>}
+function dialogSpec(options: DialogOptions = {}): NodeSpec {
+  const dialogProps: Record<string, unknown> = {
     title: '账户设置',
     description: '修改后立即生效',
     ...options.dialogProps
   }
   for (const key of Object.keys(dialogProps)) if (dialogProps[key] === undefined) delete dialogProps[key]
-  const content = options.content ?? [desc(INPUT, 'Input', {label: '显示名称', value: '', draftOwner: 'plugin', ...options.inputProps})]
-  const children = [desc(11, 'Stack', {direction: 'column'}, content)]
+  const content: NodeSpec[] = options.content ?? [desc(INPUT, 'Input', {label: '显示名称', value: '', draftOwner: 'plugin', ...options.inputProps})]
+  const children: NodeSpec[] = [desc(11, 'Stack', {direction: 'column'}, content)]
   if (options.footer !== null) {
     children.push(options.footer ?? desc(FOOTER, 'DialogFooter', {}, [desc(15, 'Stack', {direction: 'row'}, [desc(CANCEL, 'Button', {label: '取消'}), desc(CONFIRM, 'Button', {label: '保存'})])]))
   }
   return desc(DIALOG, 'Dialog', dialogProps, children)
 }
 
-function makePage(options = {}) {
+type PageOptions = {pageId?: string; visible?: boolean; exited?: boolean; eventImpl?: EventImpl | null; dialog?: DialogOptions; initial?: TestChange[]}
+function makePage(options: PageOptions = {}): PageFixture {
   const pageId = options.pageId ?? 'dialog-page'
   const tree = new StandardTree(pageId, () => true)
   let sequence = 0
   let revision = '0'
-  const calls = []
-  const exitCalls = []
+  const calls: EventCall[] = []
+  const exitCalls: boolean[] = []
   let visible = options.visible ?? true
   let exited = options.exited ?? false
-  const status = {
+  const status: PageStatus = {
     loading: false,
     error: false,
     route: 0,
@@ -182,8 +248,8 @@ function makePage(options = {}) {
       return exited
     }
   }
-  let eventImpl = options.eventImpl
-  function receive(changes, full) {
+  let eventImpl: EventImpl | null | undefined = options.eventImpl
+  function receive(changes: TestChange[], full: boolean) {
     const nextSequence = sequence + 1
     const nextRevision = String(nextSequence)
     const reply = tree.receive({
@@ -195,22 +261,22 @@ function makePage(options = {}) {
     sequence = nextSequence
     revision = nextRevision
   }
-  function open(changes) {
+  function open(changes: TestChange[]) {
     receive(changes, true)
   }
-  function apply(changes) {
+  function apply(changes: TestChange[]) {
     receive(changes, false)
   }
   const dialogRoot = dialogSpec(options.dialog ?? {})
-  const initial = options.initial ?? [...changesFor([triggerRoot(), dialogRoot]), listen(DIALOG, 'dismiss', 'dismiss')]
+  const initial: TestChange[] = options.initial ?? [...changesFor([triggerRoot(), dialogRoot]), listen(DIALOG, 'dismiss', 'dismiss')]
   open(initial)
 
-  const page = {
+  const page: FakePage = {
     id: pageId,
     owner: {manifest: {id: 'test.ui', contributes: {icons: []}}, iconDocuments: {}},
     declaration: {id: 'dialog-view', title: '对话框测试', renderer: 'standard', registration: 'view'},
     memory: {input: new Map()},
-    inputKey: (node, label) => JSON.stringify([label, node]),
+    inputKey: (node: number, label: string) => JSON.stringify([label, node]),
     get visible() {
       return visible
     },
@@ -224,7 +290,7 @@ function makePage(options = {}) {
     },
     status: () => status,
     retry: async () => {},
-    event(node, event, value) {
+    event(node: number, event: string, value?: unknown) {
       calls.push({node, event, value})
       if (eventImpl) return eventImpl({node, event, value}, {apply, open, tree, page})
       return Promise.resolve()
@@ -238,17 +304,22 @@ function makePage(options = {}) {
     exitCalls,
     apply,
     open,
-    setVisible: value => (visible = value),
-    setEventImpl: impl => (eventImpl = impl)
+    setVisible: value => {
+      visible = value
+    },
+    setEventImpl: impl => {
+      eventImpl = impl
+    }
   }
 }
 
-function renderView(page, options = {}) {
+type RenderOptions = {large?: boolean; active?: boolean; container?: HTMLElement}
+function renderView(page: FakePage, options: RenderOptions = {}) {
   const element = options.large ? createElement(SharedDialogProvider, {renderer: renderLargeSharedDialog}, createElement(StandardView, {page, active: options.active ?? true})) : createElement(StandardView, {page, active: options.active ?? true})
   return render(element, options.container ? {container: options.container, baseElement: document.body} : undefined)
 }
 
-function addDialogChanges(spec = dialogSpec(), listenDismiss = true) {
+function addDialogChanges(spec: NodeSpec = dialogSpec(), listenDismiss = true): TestChange[] {
   return [...changesFor([spec]), ...(listenDismiss ? [listen(DIALOG, 'dismiss', 'dismiss')] : [])]
 }
 
@@ -264,7 +335,7 @@ test('standard dialog renders ARIA-linked desktop dialog and compact sheet with 
   assert.ok(titleId && descriptionId)
   assert.equal(desktopView.getByText('账户设置').id, titleId)
   assert.equal(desktopView.getByText('修改后立即生效').id, descriptionId)
-  const layer = dialog.closest('.dialog-backdrop')
+  const layer = dialog.closest('.dialog-backdrop')!
   assert.equal(layer.getAttribute('data-ui-layer'), 'dialog')
   assert.ok(layer.classList.contains('standard-dialog-layer'))
   assert.ok(!layer.classList.contains('standard-dialog-force-dialog'))
@@ -285,7 +356,7 @@ test('standard dialog renders ARIA-linked desktop dialog and compact sheet with 
   const mobile = makePage()
   const mobileView = renderView(mobile.page)
   const sheet = mobileView.getByRole('dialog', {name: '账户设置'})
-  const sheetLayer = sheet.closest('.dialog-backdrop')
+  const sheetLayer = sheet.closest('.dialog-backdrop')!
   assert.equal(sheetLayer.getAttribute('data-ui-layer'), 'sheet')
   assert.ok(sheet.classList.contains('collection-dialog-mobile-sheet'))
   assert.equal(mobileView.queryByRole('button', {name: '关闭'}), null)
@@ -300,7 +371,7 @@ test('forced presentation dialog stays a dialog on compact layouts and forced sh
   const compact = makePage({dialog: {dialogProps: {presentation: 'dialog', dismissible: false}}})
   const compactView = renderView(compact.page)
   const dialog = compactView.getByRole('dialog', {name: '账户设置'})
-  const layer = dialog.closest('.dialog-backdrop')
+  const layer = dialog.closest('.dialog-backdrop')!
   assert.equal(layer.getAttribute('data-ui-layer'), 'dialog')
   assert.ok(layer.classList.contains('standard-dialog-force-dialog'))
   assert.equal(dialog.classList.contains('collection-dialog-mobile-sheet'), false)
@@ -312,7 +383,7 @@ test('forced presentation dialog stays a dialog on compact layouts and forced sh
   const wide = makePage({dialog: {dialogProps: {presentation: 'sheet'}}})
   const wideView = renderView(wide.page)
   const sheet = wideView.getByRole('dialog', {name: '账户设置'})
-  assert.equal(sheet.closest('.dialog-backdrop').getAttribute('data-ui-layer'), 'sheet')
+  assert.equal(sheet.closest('.dialog-backdrop')!.getAttribute('data-ui-layer'), 'sheet')
   assert.ok(sheet.classList.contains('collection-dialog-mobile-sheet'))
   wideView.unmount()
 })
@@ -376,7 +447,7 @@ test('Tab trap stays inside the top overlay and restores the trigger when the no
   const closeButton = view.getByRole('button', {name: '关闭'})
   const input = view.getByLabelText('显示名称')
   same(document.activeElement, input)
-  const items = Array.from(dialog.querySelectorAll('button:not(:disabled),input:not(:disabled)')).filter(el => el.tabIndex >= 0)
+  const items = Array.from((dialog as HTMLElement).querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled)')).filter(el => el.tabIndex >= 0)
   assert.ok(items.length >= 4)
 
   const confirmButton = view.getByRole('button', {name: '保存'})
@@ -399,9 +470,9 @@ test('Tab trap stays inside the top overlay and restores the trigger when the no
 
 test('close button, backdrop, back dispatch and sheet handle share one in-flight dismiss event until it settles', async () => {
   setCompactLayout(false)
-  let release
+  let release: () => void = () => {}
   const page = makePage()
-  let pending
+  let pending: Promise<void> | undefined
   page.setEventImpl(() => {
     pending = new Promise(resolve => {
       release = resolve
@@ -468,7 +539,7 @@ test('dismissible=false hides close controls and blocks every host dismiss path 
   const page = makePage({dialog: {dialogProps: {dismissible: false}}})
   const view = renderView(page.page)
   const dialog = view.getByRole('dialog', {name: '账户设置'})
-  const layer = dialog.closest('.dialog-backdrop')
+  const layer = dialog.closest('.dialog-backdrop')!
   assert.equal(view.queryByRole('button', {name: '关闭'}), null)
   assert.equal(dispatchBack(), true)
   fireEvent.mouseDown(layer)
@@ -482,12 +553,12 @@ test('dismissible=false hides close controls and blocks every host dismiss path 
   const sheet = sheetView.getByRole('dialog', {name: '账户设置'})
   assert.equal(sheetView.queryByRole('button', {name: '收起账户设置'}), null)
   assert.equal(dispatchBack(), true)
-  fireEvent.mouseDown(sheet.closest('.dialog-backdrop'))
+  fireEvent.mouseDown(sheet.closest('.dialog-backdrop')!)
   assert.equal(sheetPage.calls.length, 0)
   sheetView.unmount()
 })
 
-function pureTextDialogSpec(dismissible) {
+function pureTextDialogSpec(dismissible: boolean): NodeSpec {
   return dialogSpec({dialogProps: {dismissible}, content: [desc(35, 'Text', {value: '只有说明文字'})], footer: null})
 }
 
@@ -528,14 +599,14 @@ test('host exit exits pure-text non-dismissible dialogs without plugin events in
   const largeExit = largeView.getByRole('button', {name: '退出页面'})
   assert.equal(largeDialog.contains(largeExit), true)
   assert.equal(largeView.queryByRole('button', {name: '关闭账户设置'}), null)
-  assert.equal(document.getElementById('root').hasAttribute('inert'), true)
+  assert.equal(document.getElementById('root')!.hasAttribute('inert'), true)
 
   fireEvent.click(largeExit)
   assert.equal(largeView.queryByRole('dialog'), null)
   assert.equal(largePage.calls.length, 0)
   assert.deepEqual(largePage.exitCalls, [true])
   assert.equal(hasActiveOverlay(), false)
-  assert.equal(document.getElementById('root').hasAttribute('inert'), false)
+  assert.equal(document.getElementById('root')!.hasAttribute('inert'), false)
   same(document.activeElement, largeTrigger)
 
   act(() => largePage.apply([remove(DIALOG)]))
@@ -546,7 +617,7 @@ test('host exit exits pure-text non-dismissible dialogs without plugin events in
 
 test('host exit works while the plugin dismiss callback is pending and ignores its late result', async () => {
   setCompactLayout(false)
-  let resolveDismiss
+  let resolveDismiss: () => void = () => {}
   const page = makePage({initial: changesFor([triggerRoot()])})
   const view = renderView(page.page)
   const trigger = view.getByRole('button', {name: '打开设置'})
@@ -555,7 +626,7 @@ test('host exit works while the plugin dismiss callback is pending and ignores i
 
   page.setEventImpl(({node, event}, {apply}) => {
     if (node !== DIALOG || event !== 'dismiss') return Promise.resolve()
-    return new Promise(resolve => {
+    return new Promise<void>(resolve => {
       resolveDismiss = () => {
         apply([remove(DIALOG)])
         apply(addDialogChanges())
@@ -598,7 +669,7 @@ test('normal close falls back inside the page without focusing body when the tri
   fireEvent.click(view.getByRole('button', {name: '关闭'}))
   assert.equal(view.queryByRole('dialog'), null)
   assert.ok(document.activeElement !== document.body, 'focus should not stay on previous target')
-  assert.ok(document.activeElement?.closest('.stage-scroll'))
+  assert.ok((document.activeElement as Element | null)?.closest('.stage-scroll'))
   assert.equal(trigger.isConnected, false)
 })
 
@@ -610,7 +681,7 @@ test('hidden or inactive pages unmount the portal without restoring focus and re
   trigger.focus()
   act(() => page.apply(addDialogChanges()))
   const dialog = view.getByRole('dialog', {name: '账户设置'})
-  const layer = dialog.closest('.dialog-backdrop')
+  const layer = dialog.closest('.dialog-backdrop')!
   assert.equal(hasActiveOverlay(), true)
   same(document.activeElement, view.getByLabelText('显示名称'))
 
@@ -667,7 +738,7 @@ test('standard dialog never marks trusted and stays below a raised host trusted 
   setCompactLayout(false)
   const page = makePage()
   const view = renderView(page.page)
-  const layer = document.querySelector('.standard-dialog-layer')
+  const layer = document.querySelector<HTMLElement>('.standard-dialog-layer')!
   const dialog = view.getByRole('dialog', {name: '账户设置'})
   assert.equal(dialog.hasAttribute('data-host-trusted'), false)
   assert.equal(layer.style.zIndex, '')
@@ -710,7 +781,7 @@ test('standard dialog CSS uses semantic layer variables and no inline trusted/ra
 
 test('large-screen provider renders standard dialogs through LargeDialog with sheet degradation, ARIA, footer and focus', () => {
   setCompactLayout(false)
-  const container = document.getElementById('root')
+  const container = document.getElementById('root')!
   const page = makePage({initial: changesFor([triggerRoot()])})
   const view = renderView(page.page, {large: true, container})
   const trigger = view.getByRole('button', {name: '打开设置'})
@@ -730,7 +801,7 @@ test('large-screen provider renders standard dialogs through LargeDialog with sh
   assert.ok(footer.classList.contains('dialog-scroll-footer'))
   assert.equal(footer.contains(view.getByRole('button', {name: '保存'})), true)
   same(document.activeElement, view.getByLabelText('显示名称'))
-  const buttons = Array.from(dialog.querySelectorAll('button'))
+  const buttons = Array.from((dialog as HTMLElement).querySelectorAll<HTMLElement>('button'))
   assert.ok(buttons.some(button => button.getAttribute('data-focus') === 'standard-' + CONFIRM))
   assert.ok(dialog.querySelector('[data-focus="standard-' + INPUT + '"]'))
 
@@ -757,7 +828,7 @@ test('large-screen standard dialog supports panel scrolling, dismissible=false a
   assert.ok(dialog.querySelector('[data-standard-dialog-footer]'))
   assert.equal(view.queryByRole('button', {name: '关闭账户设置'}), null)
   assert.equal(dispatchBack(), true)
-  fireEvent.click(dialog.closest('.large-scrim'))
+  fireEvent.click(dialog.closest('.large-scrim')!)
   assert.equal(page.calls.length, 0)
   assert.ok(view.getByRole('dialog', {name: '账户设置'}))
   view.unmount()
