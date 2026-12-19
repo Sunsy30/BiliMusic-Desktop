@@ -145,7 +145,8 @@
       "tests/main-window-runtime.test.mjs",
       "tests/window-shortcuts.test.mjs",
       "tests/r29-runtime-shared.test.mjs",
-      "tests/r29-volume-dial.test.mjs"
+      "tests/r29-volume-dial.test.mjs",
+      "tests/r42-player-layout-migration.test.tsx"
     ]
   },
   {
@@ -579,7 +580,8 @@
       "tests/lyric-clock.test.mjs",
       "tests/r30-lyric-stage.test.mjs",
       "tests/r30-lyrics-entry.test.mjs",
-      "tests/r31-visual-drawing.test.mjs"
+      "tests/r31-visual-drawing.test.mjs",
+      "tests/r42-lyrics-layout-slots.test.tsx"
     ]
   },
   {
@@ -718,7 +720,8 @@
     "behavior": "播放进度和音量保留连续拖动，队列按播放会话更新",
     "regression": [
       "tests/window-shortcuts.test.mjs",
-      "tests/player-control-races.test.ts"
+      "tests/player-control-races.test.ts",
+      "tests/r42-player-layout-migration.test.tsx"
     ]
   },
   {

@@ -723,7 +723,7 @@
   padding: calc(10px + var(--layout-safe-top, 0px)) calc(18px + var(--layout-safe-right, 0px)) calc(12px + var(--layout-safe-bottom, 0px)) calc(18px + var(--layout-safe-left, 0px));
 }
 
-.visual-layout-surface .lyrics-view {
+.visual-layout-surface:not(.builtin-page-layout) .lyrics-view {
   position: relative;
   top: auto;
   right: auto;
@@ -735,7 +735,7 @@
   background: transparent;
 }
 
-.visual-layout-surface .lyrics-view > .lyrics-topbar {
+.visual-layout-surface:not(.builtin-page-layout) .lyrics-view > .lyrics-topbar {
   min-height: 40px;
 }
 
@@ -1695,21 +1695,12 @@
 }
 
 .builtin-page-layout .lyrics-view {
-  position: fixed;
-  top: 0;
-  right: 0;
-  bottom: 80px;
-  left: 0;
   display: grid;
-  width: auto;
-  height: auto;
   min-height: 0;
-  background: transparent;
 }
 
 .builtin-page-layout .lyrics-view > .lyrics-topbar {
   display: grid;
-  min-height: 0;
 }
 
 .builtin-page-layout .lyrics-track-meta {
@@ -1795,10 +1786,6 @@
   display: none;
 }
 
-.builtin-page-layout .lyrics-album-pane [data-region='player.cover'] > .lyrics-media {
-  min-width: 0;
-}
-
 .builtin-page-layout .lyrics-album-pane.video-fullscreen [data-region='player.cover'] > .lyrics-media {
   width: 100%;
   height: 100%;
@@ -1860,7 +1847,7 @@
 
 @media (max-width: 960px) {
   :root[data-platform='desktop'] .desktop-lyrics-surface > .builtin-page-layout .player-dock {
-    bottom: var(--desktop-nav-height, calc(60px + env(safe-area-inset-bottom, 0px)));
+    bottom: var(--desktop-nav-height);
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto auto;
     grid-template-rows: 48px 20px;
@@ -1891,10 +1878,6 @@
   :root[data-layout='mobile'] .builtin-page-layout .dock-tools [data-region='player.volume'] > .dock-mute-toggle,
   :root[data-layout='mobile'] .builtin-page-layout .dock-tools [data-region='player.volume'] > input {
     display: none;
-  }
-
-  .builtin-page-layout .lyrics-view > .lyrics-topbar {
-    min-height: 56px;
   }
 
   .builtin-page-layout .lyrics-topbar > [data-region='player.actions'] > .lyrics-topbar-status {
@@ -1964,7 +1947,7 @@
 
 @media (min-width: 961px) {
   :root[data-layout='mobile'] .app-shell > .builtin-page-layout .player-dock {
-    height: var(--tablet-dock-height, calc(88px + var(--safe-area-bottom)));
+    height: var(--tablet-dock-height);
   }
 
   :root[data-layout='mobile'] .app-shell > .builtin-page-layout .player-dock .progress input[type='range'] {
@@ -2042,10 +2025,6 @@
 
   :root[data-layout='mobile'] .builtin-page-layout .player-dock .dock-controls > [data-region='player.queue'] > button {
     grid-area: 2 / 5;
-  }
-
-  :root[data-layout='mobile'] .builtin-page-layout .lyrics-meta-actions {
-    display: flex;
   }
 
   :root[data-layout='mobile'] .builtin-page-layout .lyrics-meta-actions > [data-region] > button {
