@@ -3,11 +3,14 @@ import {create} from 'zustand'
 import type {Track} from '../domain/track'
 import {accountEpoch} from './accountScope'
 
-const readListeningScope = () => (isTauri() ? invoke<string>('listening_scope').catch(() => undefined) : Promise.resolve(undefined))
-
 const STORAGE_KEY = 'bilimusic-playlist-progress-v1'
 const DEFAULT_SCOPE = 'local'
+const UNKNOWN_SCOPE_PREFIX = 'unknown:'
 const MAX_ENTRIES_PER_SCOPE = 200
+
+const readListeningScope = () => (isTauri() ? invoke<string>('listening_scope').catch(() => undefined) : Promise.resolve(DEFAULT_SCOPE))
+const unknownScope = (epoch: number) => `${UNKNOWN_SCOPE_PREFIX}${epoch}`
+const isUnknownScope = (scope: string) => scope.startsWith(UNKNOWN_SCOPE_PREFIX)
 
 export type PlaylistProgressEntry = {
   trackId: string
@@ -60,7 +63,7 @@ function trimEntries(entries: Record<string, PlaylistProgressEntry>) {
 }
 
 function writeScopeEntries(scope: string, entries: Record<string, PlaylistProgressEntry>) {
-  if (typeof localStorage === 'undefined') return
+  if (isUnknownScope(scope) || typeof localStorage === 'undefined') return
   try {
     const all = readStoredScopes()
     const trimmed = trimEntries(entries)
@@ -73,6 +76,7 @@ function writeScopeEntries(scope: string, entries: Record<string, PlaylistProgre
 }
 
 function loadScopeEntries(scope: string): Record<string, PlaylistProgressEntry> {
+  if (isUnknownScope(scope)) return {}
   return readStoredScopes()[scope] ?? {}
 }
 
@@ -83,12 +87,40 @@ type PlaylistProgressStore = {
 }
 
 export const usePlaylistProgress = create<PlaylistProgressStore>(() => ({
-  scope: DEFAULT_SCOPE,
+  scope: isTauri() ? unknownScope(accountEpoch()) : DEFAULT_SCOPE,
   ready: !isTauri(),
   entries: isTauri() ? {} : loadScopeEntries(DEFAULT_SCOPE)
 }))
 
 let pendingActions: Array<{epoch: number; apply: (scope: string) => void}> = []
+let refreshTicket = 0
+let knownEpoch = -1
+
+function flushPending(epoch: number, scope: string) {
+  const queued = pendingActions
+  pendingActions = []
+  for (const item of queued) {
+    if (item.epoch === epoch) item.apply(scope)
+  }
+}
+
+function enterKnownScope(epoch: number, scope: string) {
+  const current = usePlaylistProgress.getState()
+  const alreadyApplied = knownEpoch === epoch && current.scope === scope && current.ready
+  knownEpoch = epoch
+  if (alreadyApplied) usePlaylistProgress.setState({ready: true})
+  else setPlaylistProgressScope(scope)
+  flushPending(epoch, scope)
+}
+
+function enterUnknownScope(epoch: number) {
+  if (knownEpoch === epoch) return
+  const scope = unknownScope(epoch)
+  const current = usePlaylistProgress.getState()
+  const entries = current.scope === scope ? current.entries : {}
+  usePlaylistProgress.setState({scope, ready: true, entries})
+  flushPending(epoch, scope)
+}
 
 function applyRecord(scope: string, playlistKey: string, trackId: string, bvid?: string) {
   if (!playlistKey || !trackId) return
@@ -119,14 +151,12 @@ export function setPlaylistProgressScope(scope: string) {
 
 export async function refreshPlaylistProgressScope() {
   const epoch = accountEpoch()
-  const resolved = (await readListeningScope()) || DEFAULT_SCOPE
-  if (epoch !== accountEpoch()) return
-  setPlaylistProgressScope(resolved)
-  const queued = pendingActions
-  pendingActions = []
-  for (const item of queued) {
-    if (item.epoch === epoch) item.apply(resolved)
-  }
+  const ticket = ++refreshTicket
+  const value = await readListeningScope()
+  if (epoch !== accountEpoch() || ticket !== refreshTicket) return
+  const resolved = typeof value === 'string' ? value.trim() : ''
+  if (resolved) enterKnownScope(epoch, resolved)
+  else enterUnknownScope(epoch)
 }
 
 export function recordPlaylistProgress(playlistKey: string | undefined, trackId: string | undefined, bvid?: string) {
@@ -164,8 +194,11 @@ export function resolvePlaylistResume(tracks: readonly Track[], progress: Playli
 }
 
 export function resetPlaylistProgressForAccount() {
+  refreshTicket++
+  knownEpoch = -1
   pendingActions = []
-  usePlaylistProgress.setState({ready: !isTauri(), entries: isTauri() ? {} : loadScopeEntries(DEFAULT_SCOPE)})
+  if (isTauri()) usePlaylistProgress.setState({scope: unknownScope(accountEpoch()), ready: false, entries: {}})
+  else usePlaylistProgress.setState({scope: DEFAULT_SCOPE, ready: true, entries: loadScopeEntries(DEFAULT_SCOPE)})
 }
 
 if (typeof window !== 'undefined') {
