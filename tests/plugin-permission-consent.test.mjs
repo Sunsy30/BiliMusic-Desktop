@@ -248,3 +248,21 @@ test('each built-in account operation has a distinct user-facing permission labe
   }
   assert.deepEqual(describePluginPermissionScope({routes: ['netease.cloud-songs', 'netease.user-playlists', 'netease.song-detail']}), [{label: '服务功能', value: '网易云音乐云盘曲目、网易云音乐个人歌单列表、网易云音乐歌曲详情'}])
 })
+
+test('diagnostic NetEase routes expose only their approved labels and fixed inputs', () => {
+  const entitlement = applicationRoutes.get('netease.account-entitlement')
+  const daily = applicationRoutes.get('netease.daily-songs-diagnostic')
+  assert.equal(entitlement?.provider, 'netease')
+  assert.equal(entitlement?.kind, 'account')
+  assert.equal(entitlement?.parameters, undefined)
+  assert.equal(entitlement?.paramParameters, undefined)
+  assert.equal(entitlement?.pathParameters, undefined)
+  assert.equal(daily?.provider, 'netease')
+  assert.equal(daily?.kind, 'account')
+  assert.deepEqual(daily?.parameters, {limit: '30', offset: '0', total: 'true', n: '1000'})
+  assert.equal(daily?.paramParameters, undefined)
+  assert.equal(daily?.pathParameters, undefined)
+  assert.deepEqual(describePluginPermissionScope({routes: ['netease.account-entitlement']}), [{label: '服务功能', value: '网易云音乐账号会员权益'}])
+  assert.deepEqual(describePluginPermissionScope({routes: ['netease.daily-songs-diagnostic']}), [{label: '服务功能', value: '网易云音乐每日推荐诊断'}])
+  assert.deepEqual(describePluginPermissionScope({routes: ['netease.account-entitlement', 'netease.daily-songs-diagnostic']}), [{label: '服务功能', value: '网易云音乐账号会员权益、网易云音乐每日推荐诊断'}])
+})

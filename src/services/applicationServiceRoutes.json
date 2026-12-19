@@ -57,12 +57,40 @@
       "durationMs": ["dt", "duration"]
     }
   },
+  "netease.daily-songs-diagnostic": {
+    "label": "网易云音乐每日推荐诊断",
+    "provider": "netease",
+    "kind": "account",
+    "path": "/api/v3/discovery/recommend/songs",
+    "parameters": {"limit": "30", "offset": "0", "total": "true", "n": "1000"},
+    "fields": [
+      "data.dailySongs.fee",
+      "data.dailySongs.privilege.fee",
+      "data.dailySongs.privilege.st",
+      "data.dailySongs.privilege.pl",
+      "data.dailySongs.privilege.fl",
+      "data.dailySongs.privilege.maxbr"
+    ]
+  },
   "netease.account-profile": {
     "label": "网易云音乐账号资料",
     "provider": "netease",
     "kind": "account",
     "path": "/api/nuser/account/get",
     "fields": ["profile.userId", "profile.nickname", "profile.avatarUrl"]
+  },
+  "netease.account-entitlement": {
+    "label": "网易云音乐账号会员权益",
+    "provider": "netease",
+    "kind": "account",
+    "path": "/api/nuser/account/get",
+    "fields": [
+      "profile.vipType",
+      "profile.vipRights.associator.rights",
+      "profile.vipRights.musicPackage.rights",
+      "profile.vipRights.redplus.rights",
+      "profile.vipRights.redVipLevel"
+    ]
   },
   "netease.cloud-songs": {
     "label": "网易云音乐云盘曲目",

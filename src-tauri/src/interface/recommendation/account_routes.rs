@@ -13,16 +13,46 @@ use tokio::net::TcpListener;
 fn sample(path: &str, form: &BTreeMap<String, String>) -> Value {
     // Each service has its own response shape. Include fields that must be
     // discarded both at the top level and inside the retained records.
-    let song =
-        json!({"id":42,"name":"Song","ar":[{"name":"Artist","token":"hidden"}],"url":"stream"});
+    let song = json!({
+        "id": 42,
+        "name": "Song",
+        "ar": [{"name": "Artist", "token": "hidden"}],
+        "url": "stream",
+        "fee": 1,
+        "privilege": {
+            "fee": 1,
+            "st": 0,
+            "pl": 128000,
+            "fl": 320000,
+            "maxbr": 999000,
+            "chargeInfoList": [{"rate": 128000, "url": "hidden"}],
+            "url": "hidden"
+        }
+    });
     let album =
         json!({"id":105,"name":"Album","artists":[{"name":"Artist","token":"hidden"}],"paid":true});
     let artist = json!({"id":7,"name":"Artist","musicSize":3,"account":"hidden"});
     let playlist = json!({"id":8,"name":"List","trackCount":2,"creator":{"nickname":"hidden"}});
     let mut data = match path {
-        "/api/nuser/account/get" => {
-            json!({"profile":{"userId":67890,"nickname":"me","avatarUrl":"cover","phone":"hidden"}})
-        }
+        // Field paths follow the approved diagnostic route hierarchy. Sibling
+        // and credential-like values stay in the raw fixture and must be stripped.
+        "/api/nuser/account/get" => json!({
+            "profile": {
+                "userId": 67890,
+                "nickname": "me",
+                "avatarUrl": "cover",
+                "phone": "hidden",
+                "vipType": 11,
+                "vipRights": {
+                    "associator": {"rights": true, "vipCode": 100, "token": "hidden"},
+                    "musicPackage": {"rights": true, "vipCode": 220, "token": "hidden"},
+                    "redplus": {"rights": false, "vipCode": 220},
+                    "redVipLevel": 7,
+                    "extra": "hidden"
+                }
+            },
+            "account": {"id": 67890, "token": "hidden"}
+        }),
         "/api/v1/cloud/get" => {
             json!({"count":1,"hasMore":false,"data":[{"songId":41,"simpleSong":song,"fileName":"hidden"}]})
         }
@@ -75,6 +105,15 @@ fn expected(id: &str, params: &Value) -> Value {
         "account-profile" => {
             json!({"profile":{"userId":67890,"nickname":"me","avatarUrl":"cover"}})
         }
+        "account-entitlement" => json!({"profile": {
+            "vipType": 11,
+            "vipRights": {
+                "associator": {"rights": true},
+                "musicPackage": {"rights": true},
+                "redplus": {"rights": false},
+                "redVipLevel": 7
+            }
+        }}),
         "cloud-songs" => {
             json!({"count":1,"hasMore":false,"data":[{"songId":41,"simpleSong":song}]})
         }
@@ -89,6 +128,16 @@ fn expected(id: &str, params: &Value) -> Value {
         "album-detail" => json!({"album":album,"songs":[song]}),
         "artist-songs" => json!({"songs":[song],"total":1,"more":false}),
         "daily-songs" => json!({"data":{"dailySongs":[song]}}),
+        "daily-songs-diagnostic" => json!({"data": {"dailySongs": [{
+            "fee": 1,
+            "privilege": {
+                "fee": 1,
+                "st": 0,
+                "pl": 128000,
+                "fl": 320000,
+                "maxbr": 999000
+            }
+        }]}}),
         "daily-playlists" => json!({"recommend":[playlist]}),
         "personal-fm" => json!({"data":[song]}),
         "toplist" => json!({"list":[playlist]}),
@@ -101,6 +150,142 @@ fn expected(id: &str, params: &Value) -> Value {
         },
         _ => panic!("missing expected route fields"),
     }
+}
+
+#[test]
+fn diagnostic_routes_reject_plugin_parameters_and_project_only_approved_leaves() {
+    for (name, path, fixed) in [
+        (
+            "netease.account-entitlement",
+            "/api/nuser/account/get",
+            json!({}),
+        ),
+        (
+            "netease.daily-songs-diagnostic",
+            "/api/v3/discovery/recommend/songs",
+            json!({"limit":"30","offset":"0","total":"true","n":"1000"}),
+        ),
+    ] {
+        let route = application_service_route(name).unwrap();
+        for params in [
+            json!({"uid":"12345"}),
+            json!({"limit":50}),
+            json!({"offset":1}),
+            json!({"total":false}),
+            json!({"n":10}),
+            json!({"page":2}),
+        ] {
+            assert_eq!(
+                route
+                    .prepare(None, params.as_object().unwrap())
+                    .unwrap_err(),
+                crate::infrastructure::plugins::RouteError::Denied,
+                "{name}: {params}"
+            );
+        }
+        assert_eq!(
+            route.prepare(Some(2), &serde_json::Map::new()).unwrap_err(),
+            crate::infrastructure::plugins::RouteError::Denied,
+            "{name}"
+        );
+        let (read_path, data) = route
+            .prepare(None, &serde_json::Map::new())
+            .unwrap()
+            .bind_account(Some("42"))
+            .unwrap();
+        assert_eq!(read_path, path, "{name}");
+        assert_eq!(json!(data), fixed, "{name}");
+        assert!(!data.contains_key("uid"), "{name}");
+    }
+
+    let entitlement = application_service_route("netease.account-entitlement")
+        .unwrap()
+        .filter_response(&json!({
+            "profile": {
+                "userId": 1,
+                "vipType": 11,
+                "vipRights": {
+                    "associator": {"rights": true, "vipCode": 100},
+                    "musicPackage": {"rights": false, "vipCode": 220},
+                    "redplus": {"rights": true, "vipCode": 220},
+                    "redVipLevel": 7,
+                    "extra": "hidden"
+                },
+                "phone": "hidden"
+            },
+            "cookie": "hidden"
+        }))
+        .unwrap();
+    assert_eq!(
+        entitlement,
+        json!({"profile": {
+            "vipType": 11,
+            "vipRights": {
+                "associator": {"rights": true},
+                "musicPackage": {"rights": false},
+                "redplus": {"rights": true},
+                "redVipLevel": 7
+            }
+        }})
+    );
+    // Optional leaves simply disappear when absent; sibling data is still stripped.
+    let entitlement_without_level = application_service_route("netease.account-entitlement")
+        .unwrap()
+        .filter_response(&json!({
+            "profile": {
+                "userId": 1,
+                "vipType": 0,
+                "vipRights": {"associator": {"rights": false, "vipCode": 100}},
+                "phone": "hidden"
+            }
+        }))
+        .unwrap();
+    assert_eq!(
+        entitlement_without_level,
+        json!({"profile": {
+            "vipType": 0,
+            "vipRights": {"associator": {"rights": false}}
+        }})
+    );
+
+    let daily = application_service_route("netease.daily-songs-diagnostic")
+        .unwrap()
+        .filter_response(&json!({
+            "data": {
+                "dailySongs": [{
+                    "id": 42,
+                    "name": "Song",
+                    "fee": 1,
+                    "privilege": {
+                        "fee": 1,
+                        "st": 0,
+                        "pl": 128000,
+                        "fl": 320000,
+                        "maxbr": 999000,
+                        "chargeInfoList": [{"rate": 128000, "url": "hidden"}],
+                        "url": "hidden"
+                    },
+                    "url": "stream"
+                }],
+                "order": "hidden"
+            },
+            "code": 200,
+            "cookie": "hidden"
+        }))
+        .unwrap();
+    assert_eq!(
+        daily,
+        json!({"data": {"dailySongs": [{
+            "fee": 1,
+            "privilege": {
+                "fee": 1,
+                "st": 0,
+                "pl": 128000,
+                "fl": 320000,
+                "maxbr": 999000
+            }
+        }]}})
+    );
 }
 
 #[test]
@@ -223,6 +408,12 @@ async fn account_routes_bind_the_saved_provider_id_and_project_only_public_respo
     for (id, path, params, required) in [
         ("account-profile", "nuser/account/get", json!({}), json!({})),
         (
+            "account-entitlement",
+            "nuser/account/get",
+            json!({}),
+            json!({}),
+        ),
+        (
             "cloud-songs",
             "v1/cloud/get",
             json!({"limit":200,"offset":100000}),
@@ -295,6 +486,12 @@ async fn account_routes_bind_the_saved_provider_id_and_project_only_public_respo
             json!({"limit":"30"}),
         ),
         (
+            "daily-songs-diagnostic",
+            "v3/discovery/recommend/songs",
+            json!({}),
+            json!({"limit":"30","offset":"0","total":"true","n":"1000"}),
+        ),
+        (
             "daily-playlists",
             "v1/discovery/recommend/resource",
             json!({}),
@@ -346,6 +543,22 @@ async fn account_routes_bind_the_saved_provider_id_and_project_only_public_respo
         }
         for (name, value) in required.as_object().unwrap() {
             assert_eq!(&form[name], value, "{id}.{name}");
+        }
+        if id == "account-entitlement" {
+            assert_eq!(raw["form"], json!({"csrf_token": "nonce"}), "{id}");
+        }
+        if id == "daily-songs-diagnostic" {
+            assert_eq!(
+                raw["form"],
+                json!({
+                    "csrf_token": "nonce",
+                    "limit": "30",
+                    "offset": "0",
+                    "total": "true",
+                    "n": "1000"
+                }),
+                "{id}"
+            );
         }
         let out = route.filter_response(&raw).unwrap();
         assert_eq!(out, expected(id, &params), "{id}");
