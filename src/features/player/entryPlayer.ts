@@ -251,20 +251,32 @@ export class EntryPlayer {
       this.commit({...q, entries, revision: q.revision + 1})
     }
   }
-  adoptNative(snapshot: NonNullable<NativeAudioState['track']>) {
+  prepareNativeSnapshot(snapshot: NonNullable<NativeAudioState['track']>) {
     const {queueId, queueEntryId, queueRevision, bindingVersion, bindingStatus, ...track} = snapshot
     const q = this.queue
-    if (!q || this.resolving || q.queueId !== queueId || !queueEntryId || bindingStatus !== 'ready' || queueRevision === undefined || queueRevision > q.revision) return
+    if (!q || this.resolving || q.queueId !== queueId || !queueEntryId || queueRevision === undefined || queueRevision > q.revision) return
     const row = q.entries.find(item => item.queueEntryId === queueEntryId)
-    if (!row || row.hidden || !track.id || (this.ports.allowed && !this.ports.allowed(track))) return
+    if (!row || row.hidden) return
+    if (bindingStatus !== 'ready') return row.bindingVersion === bindingVersion ? {ready: false as const} : undefined
+    if (!track.id || (this.ports.allowed && !this.ports.allowed(track))) return
     if (row.track && (row.track.id !== track.id || row.bindingVersion !== bindingVersion)) return
     if (!row.track && row.bindingVersion + 1 !== bindingVersion) return
-    if (row.track && q.current === queueEntryId) return row.track
-    this.stop()
-    this.order.reset()
-    const next = row.track ? q : replaceOccurrence(q, queueEntryId, row.bindingVersion, {status: 'ready', track})
-    this.commit({...next, current: queueEntryId, requested: q.requested?.filter(id => id !== queueEntryId)})
-    return row.track ?? track
+    return {
+      ready: true as const,
+      apply: () => {
+        if (this.queue !== q || this.resolving) return
+        if (row.track && q.current === queueEntryId) return row.track
+        this.stop()
+        this.order.reset()
+        const next = row.track ? q : replaceOccurrence(q, queueEntryId, row.bindingVersion, {status: 'ready', track})
+        this.commit({...next, current: queueEntryId, requested: q.requested?.filter(id => id !== queueEntryId)})
+        return row.track ?? track
+      }
+    }
+  }
+  adoptNative(snapshot: NonNullable<NativeAudioState['track']>) {
+    const pending = this.prepareNativeSnapshot(snapshot)
+    return pending?.ready ? pending.apply() : undefined
   }
   rebind(qid: string, id: string, track: Track, manual = true) {
     const q = this.queue

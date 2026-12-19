@@ -519,7 +519,7 @@ test('autonomous native playback advances repeated entries and ignores an old bi
 })
 
 test('foreign queue snapshots do not retire the active native session', async () => {
-  for (const detached of [true, false]) {
+  for (const scenario of ['detached', 'foreign', 'removed', 'rebound', 'future']) {
     const store = setup()
     const second = {...track, id: 'bilibili:BV123:2', title: '第二首', source: {...track.source, cid: 2, page: 2}}
     await store.getState().play(track)
@@ -540,7 +540,11 @@ test('foreign queue snapshots do not retire the active native session', async ()
     nativeTest.event(frame)
     assert.equal(store.getState().progressSeconds, 5)
     const foreignTrack = {...second, queueId: 'foreign', queueEntryId: 'foreign', queueRevision: 2, bindingVersion: 1, bindingStatus: 'ready'}
-    nativeTest.event(detached ? {stopped: true, position: 50, track: foreignTrack} : {...frame, engineInstanceId: 'foreign-engine', sessionId: 'foreign-session', position: 50, track: foreignTrack})
+    const rejected = {...frame, engineInstanceId: 'foreign-engine', sessionId: 'foreign-session', position: 50, track: foreignTrack}
+    if (scenario === 'removed') rejected.track = {...frame.track, queueEntryId: 'removed'}
+    if (scenario === 'rebound') rejected.track = {...frame.track, bindingVersion: 0}
+    if (scenario === 'future') rejected.track = {...frame.track, queueRevision: 5}
+    nativeTest.event(scenario === 'detached' ? {stopped: true, position: 50, track: foreignTrack} : rejected)
     assert.equal(store.getState().progressSeconds, 5)
     nativeTest.event({...frame, sequence: 2, sourceRevision: 2, position: 20})
     assert.equal(store.getState().progressSeconds, 20)
