@@ -1,5 +1,7 @@
 # BiliMusic Plugin SDK
 
+1.9.0 增加 `@bilimusic/plugin-sdk/visual` 与 `@bilimusic/plugin-sdk/authoring` 子路径：提供视觉贡献文档类型与恒等定义辅助函数，以及曲线采样、预算估算和预览降级规则。纯视觉和构建工具可以只引入需要的子路径。
+
 1.5.0 包含插件私有 Blob 存储、用量变更订阅和主题材质类型。参见[主题材质与迁移示例](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/THEME_MATERIALS.md)。
 
 1.2.0 增加内容目录、标准页和按列表位置播放的契约。通过 `host.getInfo().protocols` 与 `capabilities` 检查能力与授权。列表中的同一首歌可以有多个 `sourceEntryId`，入队后使用 `queueEntryId` 区分。见[入口配置](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/DEVELOPER.md#页面与内容入口)。

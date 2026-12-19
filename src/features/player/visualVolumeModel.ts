@@ -124,22 +124,32 @@ export function previewValueForGesture(gesture: CompiledGesture, runtime: Return
   return mapGestureInput(mapping, rawForGestureInput(gesture, runtime))
 }
 
-export function findVolumeGestures(widget: CompiledWidget): {readonly dial?: CompiledGesture; readonly bar?: CompiledGesture} {
+export function findRatioGestures(widget: CompiledWidget, action = 'player.setVolume'): {readonly dial?: CompiledGesture; readonly bar?: CompiledGesture} {
   let dial: CompiledGesture | undefined
   let bar: CompiledGesture | undefined
   for (const gesture of widget.gestures) {
-    if (!gesture.bindings.some(binding => binding.action === 'player.setVolume' && binding.parameter?.type === 'number')) continue
+    if (!gesture.bindings.some(binding => binding.action === action && binding.parameter?.type === 'number')) continue
     if (gesture.kind === 'rotation' || gesture.axis === 'angle') dial ??= gesture
     else if (!bar) bar = gesture
   }
   return {...(dial ? {dial} : {}), ...(bar ? {bar} : {})}
 }
 
-export function createVisualVolumeModel(options: VisualVolumeModelOptions): VisualVolumeModel {
+export function createVisualVolumeModel({getVolume, onVolume, ...options}: VisualVolumeModelOptions) {
+  return createRatioGestureModel({...options, action: 'player.setVolume', read: getVolume, commit: onVolume})
+}
+
+type RatioModelOptions = Omit<VisualVolumeModelOptions, 'getVolume' | 'onVolume'> & {
+  readonly action: string
+  readonly read: () => number
+  readonly commit: (value: number) => void
+}
+
+export function createRatioGestureModel(options: RatioModelOptions): VisualVolumeModel {
   const scope = options.scope ?? (typeof window !== 'undefined' ? (window as unknown as VisualSchedulerScope) : (globalThis as unknown as VisualSchedulerScope))
   const scheduler = options.scheduler ?? getSharedVisualScheduler(scope)
   const now = options.now ?? (() => scheduler.now())
-  const gestures = findVolumeGestures(options.widget)
+  const gestures = findRatioGestures(options.widget, options.action)
   let destroyed = false
   let active: VolumeGestureKind | undefined
   let activeRuntime: VisualGestureRuntime | undefined
@@ -152,8 +162,8 @@ export function createVisualVolumeModel(options: VisualVolumeModelOptions): Visu
     session: options.session,
     onRejected: options.onRejected,
     dispatch: (action, value) => {
-      if (action === 'player.setVolume' && typeof value === 'number') {
-        options.onVolume(clamp01(value))
+      if (action === options.action && typeof value === 'number') {
+        options.commit(clamp01(value))
         return
       }
       options.onAction?.(action, value)
@@ -172,7 +182,7 @@ export function createVisualVolumeModel(options: VisualVolumeModelOptions): Visu
   }
 
   const runtimeFor = (kind: VolumeGestureKind, gesture: CompiledGesture): VisualGestureRuntime => {
-    const volume = clamp01(options.getVolume())
+    const ratio = clamp01(options.read())
     const dialGeometry = kind === 'dial' ? options.dialGeometry?.() : undefined
     const barGeometry = kind === 'bar' ? options.barGeometry?.() : undefined
     return createVisualGestureRuntime(gesture, {
@@ -181,8 +191,8 @@ export function createVisualVolumeModel(options: VisualVolumeModelOptions): Visu
       scheduler,
       scope,
       now,
-      initialValue: volume,
-      initialAngle: volume * 360 - 180,
+      initialValue: ratio,
+      initialAngle: ratio * 360 - 180,
       thresholdPx: gesture.thresholdPx,
       deadzone: gesture.deadzone,
       ...(kind === 'dial' && dialGeometry?.center ? {center: dialGeometry.center} : {}),
@@ -248,7 +258,7 @@ export function createVisualVolumeModel(options: VisualVolumeModelOptions): Visu
       unregisterArbiter = registerLocalVisualGesture(reason => {
         if (activeRuntime === runtime) cancel(kind, reason)
       })
-      preview = previewValueForGesture(gesture, runtime.stats()) ?? clamp01(options.getVolume())
+      preview = previewValueForGesture(gesture, runtime.stats()) ?? clamp01(options.read())
       return true
     },
     move(kind, pointer) {

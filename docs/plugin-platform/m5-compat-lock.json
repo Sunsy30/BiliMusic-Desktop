@@ -24,11 +24,15 @@
       "peerDependencies": {}
     },
     "@bilimusic/plugin-sdk": {
-      "version": "1.8.0",
+      "version": "1.9.0",
       "exports": {
         ".": {
           "types": "./sdk.d.mts",
           "default": "./sdk.mjs"
+        },
+        "./authoring": {
+          "types": "./authoring.d.mts",
+          "default": "./authoring.mjs"
         },
         "./contract": {
           "types": "./contract.d.mts",
@@ -49,31 +53,40 @@
         "./view": {
           "types": "./view.d.mts",
           "default": "./view.mjs"
+        },
+        "./visual": {
+          "types": "./visual.d.mts",
+          "default": "./visual.mjs"
         }
       },
       "dependencies": {},
       "peerDependencies": {}
     },
     "@bilimusic/plugin-tools": {
-      "version": "1.5.0",
+      "version": "1.7.0",
       "exports": {
         ".": "./dist/cli.mjs",
         "./core": {
           "types": "./dist/index.d.ts",
           "default": "./dist/index.js"
+        },
+        "./vite": {
+          "types": "./dist/vite.d.mts",
+          "default": "./dist/vite.mjs"
         }
       },
       "dependencies": {
-        "@bilimusic/plugin-sdk": "1.8.0",
+        "@bilimusic/plugin-sdk": "1.9.0",
         "@iconify/utils": "3.1.7",
         "esbuild": "0.28.2",
+        "preact": "11.3.0",
         "saxes": "6.0.0",
         "svgpath": "2.6.0"
       },
       "peerDependencies": {}
     },
     "@bilimusic/plugin-ui": {
-      "version": "1.3.0",
+      "version": "1.3.1",
       "exports": {
         ".": {
           "types": "./index.d.mts",
@@ -88,7 +101,7 @@
         "@remote-dom/polyfill": "1.7.0"
       },
       "peerDependencies": {
-        "preact": "^11.0.0"
+        "preact": "11.3.0"
       }
     }
   },
@@ -123,8 +136,8 @@
         "bytes": 186
       },
       "packages/plugin-sdk/permissions.json": {
-        "sha256": "ecbd106f7ba899d08e9bd10a237d1e5909c36fbf1276facc8c6af7c31cab529a",
-        "bytes": 10127
+        "sha256": "cb0c95dd229387b8f589ed79511f46a9da9d7a73b192c278ba67760a3ac86c82",
+        "bytes": 10410
       },
       "scripts/plugins/catalog.mjs": {
         "sha256": "6914cd190da0db8439c52c2cdbd6141634c7fe728e6f0be3c372a670cefdbc38",
@@ -139,8 +152,8 @@
         "bytes": 13459
       },
       "tests/fixtures/ui-plugin/protocols.json": {
-        "sha256": "c0d7a6d73652bdcef81f0778461ccbdda22ccf7131d524a83c77c6a4245a4fc5",
-        "bytes": 528750
+        "sha256": "e392b8ff103cdcd63b9c4d3c7c736d00f7edd302f26c09b1f4b6fb6ac1db5586",
+        "bytes": 579369
       }
     }
   }

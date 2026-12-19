@@ -10,3 +10,5 @@ export const contract = (await import(new URL('./contract.mjs', sdk).href)) as t
 export const theme = (await import(new URL('./theme.mjs', sdk).href)) as typeof import('@bilimusic/plugin-sdk/theme')
 export const permissions = (await import(new URL('./permissions.mjs', sdk).href)) as typeof import('@bilimusic/plugin-sdk/permissions')
 export const limits = (await import(new URL('./limits.mjs', sdk).href)) as typeof import('@bilimusic/plugin-sdk/limits')
+export const authoring = (await import(new URL('./authoring.mjs', sdk).href)) as typeof import('@bilimusic/plugin-sdk/authoring')
+export const visual = (await import(new URL('./visual.mjs', sdk).href)) as typeof import('@bilimusic/plugin-sdk/visual')

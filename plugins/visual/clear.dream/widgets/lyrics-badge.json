@@ -1,0 +1,31 @@
+{
+  "schema": 1,
+  "surfaces": ["floating-lyrics"],
+  "regions": ["lyrics.accessory"],
+  "minSize": {
+    "width": 72,
+    "height": 40
+  },
+  "idealSize": {
+    "width": 148,
+    "height": 48
+  },
+  "focusable": false,
+  "accessibleName": "歌词徽标",
+  "capabilities": ["visual.widgets", "visual.layout"],
+  "platforms": ["macos", "windows", "linux", "ios", "android", "car", "harmony"],
+  "root": {
+    "type": "column",
+    "gap": "small",
+    "align": "center",
+    "justify": "center",
+    "children": [
+      {
+        "type": "region",
+        "id": "widget.badge",
+        "accept": ["background", "scene", "visualizer"],
+        "height": 24
+      }
+    ]
+  }
+}

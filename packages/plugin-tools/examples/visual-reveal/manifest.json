@@ -1,0 +1,15 @@
+{
+  "format": "bmplugin/1",
+  "id": "bilimusic-examples.visual-reveal",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.0",
+  "platforms": ["macos", "windows", "linux", "ios", "android", "car", "harmony"],
+  "entry": null,
+  "permissions": [],
+  "contributes": {
+    "effects": [
+      {"id": "reveal", "title": "逐行掠光", "entry": "effects/reveal.json"}
+    ]
+  }
+}

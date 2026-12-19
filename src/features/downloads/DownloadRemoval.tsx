@@ -211,7 +211,10 @@ export function DownloadRemovalDetails({removal, keepsExportedFiles}: {readonly 
   return (
     <>
       {single ? <p className="download-removal-name">{downloadTitle(single)}</p> : <p>删除选中的 {pending.records.length} 项下载？</p>}
-      <p>{completed ? (keepsExportedFiles ? '删除应用内的离线副本。系统下载目录中已导出的文件会保留。' : '删除本机的离线副本，歌曲仍保留在原歌单和收藏中。') : '仅移除下载记录。'}</p>
+      <p>
+        {completed ? '删除下载记录和可确认的离线副本。旧版下载、被替换的文件和同名歌词会保留。' : '仅移除下载记录。'}
+        {completed && (keepsExportedFiles ? '已导出的文件不受影响。' : '歌单和收藏不受影响。')}
+      </p>
       {error && (
         <p role="alert" className="inline-error">
           {error}

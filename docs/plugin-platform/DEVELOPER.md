@@ -36,9 +36,13 @@
 {"id": "home", "title": "首页", "presentation": "page", "renderer": "standard", "registration": "home", "uiEntry": "code/ui.js", "components": ["Button"]}
 ```
 
-标准页优先选 Preact，`create-bmplugin` 默认的 `standard-preact` 模板即生成标准页；Svelte、React、Vue 模板使用各自的自定义页（WebView），可直接在浏览器预览。标准页只访问受限元素树。需要完整浏览器 API 时选择自定义页。标准页仅把 `preact` 核心交给宿主加载，JSX 运行时和其他依赖跟随 UI 入口打包。当前上下文可用 `useState` 与 `useLayoutEffect`；`useEffect`、计时器和异步状态依赖尚未发布的 `standard-ui.timers` 和 `standard-ui.async-state`，当前不可用，异步逻辑应放在业务入口并通过 SDK 授权调用后回传页面状态。运行前按 `host.getInfo()` 的 `protocols`、`components` 与 `features` 检查可用能力，当前交付 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons` 和 `standard-ui.input`。`minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部组件和 feature，缺少所需项时应提供降级页面或自定义页；不要预先提高 `minAppVersion` 到未发布的版本号。`Input` 使用插件权威的 `value` 与 `resetKey`；需要接管输入状态时设置 `draftOwner: 'plugin'`，宿主不再跨页面保存输入草稿，需要保留输入内容时将其放入页面状态回传；缺省 `draftOwner: 'host'` 仅兼容旧版只处理提交的插件。业务入口单独打包，负责通过 SDK 发起授权调用。
+标准页优先选 Preact，`create-bmplugin` 默认的 `standard-preact` 模板即生成标准页；Svelte、React、Vue 模板使用各自的自定义页（WebView），可直接在浏览器预览。标准页只访问受限元素树。需要完整浏览器 API 时选择自定义页。标准页仅把 `preact` 核心交给宿主加载；`preact/hooks`、`preact/jsx-runtime` 与 `preact/jsx-dev-runtime` 由工具链固定 11.3.0 提供并打入 UI 入口，其他依赖跟随 UI 入口打包。作者项目可以不声明 Preact。若在 `package.json` 中声明，每处都须精确写为 `"preact": "11.3.0"`，已安装副本须为 11.3.0，其他 `preact/*` 子路径会在构建期拒绝；详见[标准页运行时版本与导入限制](STANDARD_RUNTIME.md#标准页运行时版本与导入限制)。当前上下文可用 `useState` 与 `useLayoutEffect`；`useEffect`、计时器和异步状态依赖尚未发布的 `standard-ui.timers` 和 `standard-ui.async-state`，当前不可用，异步逻辑应放在业务入口并通过 SDK 授权调用后回传页面状态。运行前按 `host.getInfo()` 的 `protocols`、`components` 与 `features` 检查可用能力，当前交付 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons` 和 `standard-ui.input`。`minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部组件和 feature，缺少所需项时应提供降级页面或自定义页；不要预先提高 `minAppVersion` 到未发布的版本号。`Input` 使用插件权威的 `value` 与 `resetKey`；需要接管输入状态时设置 `draftOwner: 'plugin'`，宿主不再跨页面保存输入草稿，需要保留输入内容时将其放入页面状态回传；缺省 `draftOwner: 'host'` 仅兼容旧版只处理提交的插件。业务入口单独打包，负责通过 SDK 发起授权调用。
 
 目录中的每次出现都有稳定的 `sourceEntryId`。顺序、过滤条件或成员变化时更新 `listRevision`。整列播放前检查 `player.queue-entries` 和 `player.control`，按实际播放来源声明搜索或解析权限。权限不足时仍可浏览。发现页入口和命令均可使用 `{"kind":"plugin","id":"chart"}`，对应的 `icons/list.json` 可以写成 `{"format":"vector-v1","icons":{"bars":["M4 20V12H7V20Z","M10 20V4H13V20Z","M16 20V8H19V20Z"]}}`。资源解析限定在所属插件及安装版本中。详见[协议与上限](PROTOCOLS.md)和[列表播放](SDK.md)。
+
+## 视觉作者工具
+
+效果、小组件、布局和预设的作者可使用 `@bilimusic/plugin-sdk/visual`、`@bilimusic/plugin-sdk/authoring`、Vite 模板以及 `bilimusic-plugin curve` / `atlas` / `budget` / `preview`。这些工具复用宿主契约与编译采样实现，不改变现有清单格式和校验器。完整说明与示例见[视觉作者工具](AUTHORING.md)。
 
 ## 选择开发工具
 
@@ -48,13 +52,15 @@ BiliMusic 官方推荐常规和复杂插件优先使用 Vite 适配器 `@bilimus
 
 `@bilimusic/vite-bmplugin` 与 `create-bmplugin` 已发布到 npm，直接使用最新版本即可。工具链要求 Node.js 22.18 或更高、pnpm 12.26.0；`create-bmplugin` 生成的项目已经按验证过的版本固定依赖。
 
-在已有的 Vite 插件项目中添加适配器（`vite` 按项目自己的版本安装；标准页还需要 `preact` 与 `@bilimusic/plugin-ui`）：
+在已有的 Vite 插件项目中添加适配器（`vite` 按项目自己的版本安装；使用标准页模板时建议同时安装 `preact@11.3.0` 与 `@bilimusic/plugin-ui`）：
 
 ```sh
 pnpm add -D @bilimusic/vite-bmplugin@latest
 # 或
 npm install --save-dev @bilimusic/vite-bmplugin@latest
 ```
+
+标准页允许不声明也不安装 Preact。若声明或安装，版本须精确为 `11.3.0`。构建校验按 `standard_preact_declaration` / `standard_preact_installed` / `standard_preact_subpath` 报告错误；自定义页、纯逻辑项目与纯声明主题/图标包不受这项标准页校验影响。
 
 适配器按约定自动发现 `src/views`、`src/commands`、`src/themes`、`src/icons`、`src/activation.ts` 与 `src/configuration.ts`，并把结果与 `bmplugin.config.ts` 的显式声明合并。配置字段、默认值与合并优先级见 [vite-bmplugin README](https://github.com/Sunsy30/bilimusic-plugin/blob/main/packages/vite-bmplugin/README.md)。
 

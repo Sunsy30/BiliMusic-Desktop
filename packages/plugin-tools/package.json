@@ -1,6 +1,6 @@
 {
   "name": "@bilimusic/plugin-tools",
-  "version": "1.5.0",
+  "version": "1.7.0",
   "type": "module",
   "bin": {
     "bilimusic-plugin": "./dist/cli.mjs"
@@ -12,12 +12,13 @@
     ".packed/plugin-sdk"
   ],
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && node ../../scripts/tasks/tsgo.mjs -p ./core/tsconfig.json && node ../../scripts/tasks/tsgo.mjs -p ./tsconfig.build.json && node ../../scripts/tasks/tsgo.mjs -p ./tsconfig.test.json",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && node ../../scripts/tasks/tsgo.mjs -p ./core/tsconfig.json && node ../../scripts/tasks/tsgo.mjs -p ./tsconfig.build.json && node ../../scripts/plugins/build-preview-engine.mjs && node ../../scripts/tasks/tsgo.mjs -p ./tsconfig.test.json",
     "prepack": "pnpm run build && node pack-catalog.mjs",
     "postpack": "node -e \"require('node:fs').rmSync('.packed', {recursive:true,force:true})\""
   },
   "dependencies": {
-    "@bilimusic/plugin-sdk": "1.8.0",
+    "@bilimusic/plugin-sdk": "1.9.0",
+    "preact": "11.3.0",
     "esbuild": "0.28.2",
     "@iconify/utils": "3.1.7",
     "saxes": "6.0.0",
@@ -43,6 +44,10 @@
     "./core": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./vite": {
+      "types": "./dist/vite.d.mts",
+      "default": "./dist/vite.mjs"
     }
   }
 }

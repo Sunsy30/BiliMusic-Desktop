@@ -57,6 +57,8 @@ function windowedNativeUpdate(frame: FloatingFrame, anchor: number, session: str
 export function startFloatingLyrics() {
   if (!inDesktopShell) return
   let disposed = false
+  let hostCancelled = false
+  let stopPluginWindowHost: (() => void) | undefined
   const stop: (() => void)[] = []
   const onWindow = (type: string, callback: EventListener) => {
     window.addEventListener(type, callback)
@@ -354,9 +356,21 @@ export function startFloatingLyrics() {
       .catch(() => undefined)
   })
   void load()
+  if (!isMobile && typeof window !== 'undefined') {
+    void import('./pluginWindowHost')
+      .then(module => {
+        if (disposed || hostCancelled) return undefined
+        stopPluginWindowHost = module.startPluginWindowHost()
+        return undefined
+      })
+      .catch(() => undefined)
+  }
   return () => {
     if (disposed) return
     disposed = true
+    hostCancelled = true
+    stopPluginWindowHost?.()
+    stopPluginWindowHost = undefined
     ++revision
     for (const unsubscribe of stop) unsubscribe()
   }

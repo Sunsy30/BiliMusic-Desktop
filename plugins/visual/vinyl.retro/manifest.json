@@ -1,0 +1,55 @@
+{
+  "format": "bmplugin/1",
+  "id": "vinyl.retro",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.0",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "entry": null,
+  "permissions": [
+    {
+      "name": "player.control"
+    }
+  ],
+  "contributes": {
+    "layouts": [
+      {
+        "id": "player",
+        "title": "唱机分栏",
+        "entry": "layouts/player.json"
+      },
+      {
+        "id": "lyrics",
+        "title": "唱机分栏 · 歌词页",
+        "entry": "layouts/lyrics.json"
+      },
+      {
+        "id": "mini-player",
+        "title": "唱机分栏 · 迷你展开",
+        "entry": "layouts/mini-player.json"
+      }
+    ],
+    "widgets": [
+      {
+        "id": "turntable",
+        "title": "复古黑胶转盘",
+        "entry": "widgets/turntable.json"
+      }
+    ],
+    "presets": [
+      {
+        "id": "player",
+        "title": "复古黑胶",
+        "entry": "presets/player.json"
+      }
+    ]
+  }
+}

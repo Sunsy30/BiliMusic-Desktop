@@ -593,7 +593,7 @@ async fn legacy_sqlite_upgrade_and_old_client_writeback_preserve_confirmed_edits
     let version: i64 = c
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 21);
+    assert_eq!(version, 22);
     let (bias, source): (String, String) = c
         .query_row(
             "SELECT l.bias_source,m.source FROM lyrics l JOIN metadata_overrides m ON m.track_id=l.track_id WHERE l.track_id=?1",
