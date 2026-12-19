@@ -12,7 +12,7 @@
 | 合集详情与分 P | `App.tsx` 的 `.stage-scroll`（`contentScroll`）→ `CollectionDetail` | `VideoPartsList` 的 `StickyListToolbar` → `.collection-detail-toolbar` / `.video-parts-toolbar` | `VideoPartsList` → `.video-result-card`（视频）或 `.part-entry.video-part-row`（分 P） | `CollectionDetail` 传入主播放/刷新/更多；行内选择、隐藏、更多走 `TrackActions` |
 | 下载 | `App.tsx` 的 `.stage-scroll`（`contentScroll`）→ `DownloadsView` | `StickyListToolbar.downloads-toolbar`；目录与歌曲工具栏共用 | `.download-list` → `.download-directory` / `.download-row` / `.download-catalog-row` | 行内播放、重试、导出、删除、暂停/继续；`DownloadRemoval` 批量选择 |
 | 设置 | `App.tsx` 的 `.stage-scroll`（`settingsScroll`）→ `MyView` → `SettingsView` | 无独立列表工具栏；分组标题 + 行内操作 | `.settings-group-body > .settings-card`、`SettingsDisclosure`、`.settings-navigation`；存储空间使用 `StorageOverviewContent` 的 `RowGroup` + `CompactRow` | 各设置组件自身按钮/选择器；`PlaybackCacheSettings` 保留缓存清理；`StorageOverviewSettings` 通过 `storage_overview` 读取 |
-| 插件标准页 | `StandardView` 根 `.stage-scroll`（`data-virtual-scroll`） | `standard-sticky-header`（由标准树首部 Tabs/Input/横向 Stack 组成） | `ContentList` → `.song`（`data-material-role="row"`）或 `VideoPicker` 行；标准节点 `Tabs` / `Input` / `Button` / `Menu` | 标准树事件经 `page.event(id, ...)` / runtime row actions（`press`、`menu`、`retry`、`refresh`），宿主管理焦点与授权 |
+| 插件标准页 | `StandardView` 内部 `standardScroll`（复用 `stage-scroll` 语义，带 `data-virtual-scroll` 与页面可访问名称）；首部常驻工具栏在滚动区外，带可滚动页头时在同一滚动根内吸顶 | `standard-sticky-header`（由标准树首部 Tabs/Input/横向 Stack 组成，支持单个列 Stack 包装的首部） | `ContentList` → `.song`（`data-material-role="row"`）或 `VideoPicker` 行；标准节点 `Tabs` / `Input` / `Button` / `Menu` | 标准树事件经 `page.event(id, ...)` / runtime row actions（`press`、`menu`、`retry`、`refresh`），宿主管理焦点与授权 |
 
 ## 大屏版
 
@@ -26,7 +26,7 @@
 
 ## 插件标准页补充
 
-- 入口：`StandardView.tsx` 维护统一滚动根；`stickyLeadCount` 只把首部 Tabs/Input/横向 Stack 放入 `.standard-sticky-header`，其余内容在滚动区内。
+- 入口：`StandardView.tsx` 维护真实滚动根 `data-virtual-scroll`，复用 `stage-scroll` 滚动语义并以页面标题提供可访问名称；结构替换、路由锚点、动态标题和激活切换时同步状态，外层 `.stage-scroll` 定位与焦点目标保持不变。首部 Tabs/Input/横向 Stack 成为 `.standard-sticky-header`：没有可滚动页头时常驻工具栏位于滚动区外，有封面/头像等页头时留在同一滚动根内吸顶，两种模式共用同一遮挡测量。声明目录在全部标准页壳（含列 Stack 常驻/吸顶）中渲染一次，普通内容行不拆作工具栏。
 - 行：`ContentList.tsx` 的 `Song` 使用 `data-material-role="row"`，主按钮 `data-row-primary`，尾槽按钮使用 `data-focus`；`VideoPicker` 复用同一容器与窗口化。
 - 操作：标准节点只在宿主渲染；`StandardView` 负责重试/刷新、焦点恢复与虚拟滚动锚点，插件只收到标准事件。
 
@@ -37,6 +37,14 @@
 - 样式：`src/shared/rows.css`（仅几何、间距、语义色）；存储空间接线在 `src/features/settings/StorageOverviewContent.tsx` 与 `storage-overview-settings.css`。共享行与标题栏使用外边距和网格间距，不依赖旧 WebView 不支持的 flex gap；网格行用 `1fr` 与 `min-width: 0`，卡片列表保留 `minmax(220px, 1fr)` 回退。
 - 故事：`tests/ui/Rows.stories.tsx` 覆盖标题与尾部动作、连续行、媒体行、卡片列表、紧凑设置行，以及真实 `StorageOverviewContent` 的常规、低空间、多卷读取失败、长数值、加载和错误状态。
 - 守护/清单：新共享控件已登记到 `tests/ui/controls.json`，`surfaces.json` 的 `shared` 与 `settings` 分组登记对应文件和调用方。
+
+## R36 固定栏与滚动根
+
+- 共享入口：`src/shared/scrollLayout.ts` 统一寻找真实滚动根（`[data-virtual-scroll]`、分页 pane、移动页、对话框、大屏等）并测量当前吸顶工具栏的底边；`useStickyState`、`useLocateCurrentRow`、`useListRows`、`WindowedRows`、`ListBackToTop`、`ResourceArtwork` 均使用同一结果。
+- 布局模式：`LibraryView` 歌单/我喜欢、`LinkedFolderView` 关联收藏、`CollectionDetail` 合集/分 P 与带可滚动页头的标准页使用同一容器内吸顶；`DownloadsView` 等常驻工具栏在移动全高布局以及标准页无页头时移出滚动区。工具栏/页头高度变化由 `ResizeObserver` 同步到虚拟列表起点，定位当前行按实际遮挡高度居中。
+- 布局归属：吸顶滚动偏移、外边距/内边距、操作热区和占位统一写在 `list-toolbar.css` 与 `standard.module.css`，非玻璃和玻璃主题共用同一几何；`material-roles.css` 不覆写吸顶元素的定位，`theme-material.css` 只负责着色、模糊、阴影与边缘，并在 Android、减少透明度及不支持背景滤镜时回退为可读底色。
+- 回归：`tests/sticky-scroll-layout.test.tsx` 与 `tests/windowed-rows-sticky.test.tsx` 覆盖真实根、可变遮挡高度、定位当前行、标准页各壳模式与目录、可访问名称及锚点追踪、虚拟列表起点和材质/布局归属约束。
+- 搜索锚点：`LibraryView` 的普通列表（歌单、我喜欢等）在过滤开始时保存未筛选滚动位置，清除、取消或关闭搜索后恢复；过滤状态绑定当前歌单与账号，切换列表或切号不沿用旧锚点。回归见 `tests/library-list-search-scroll.test.tsx`。
 
 ## 改前问题样本
 

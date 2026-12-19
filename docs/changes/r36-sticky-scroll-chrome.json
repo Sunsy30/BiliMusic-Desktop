@@ -1,0 +1,8 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "all"
+  ],
+  "summary": "固定工具栏与滚动内容共用真实滚动根、遮挡高度和偏移，标准页首部在无页头时常驻滚动区外。",
+  "detail": "共享 scrollLayout 查找真实滚动根并测量吸顶工具栏底边，供 useStickyState、WindowedRows、useListRows、useLocateCurrentRow、ListBackToTop 和 ResourceArtwork 使用；ResizeObserver 同步工具栏高度变化到虚拟列表起点。吸顶几何统一由 list-toolbar.css 与 standard.module.css 持有，非玻璃和玻璃主题共用滚动偏移、操作热区与占位；material-roles 不覆写吸顶定位，theme-material 只负责着色、模糊、阴影与边缘，并在 Android、减少透明度及不支持背景滤镜时回退为可读底色。标准页支持列 Stack 包装的首部，无页头时常驻工具栏移出滚动区，有可滚动页头时同根吸顶，不改标准插件协议；真实滚动根复用 stage-scroll 语义并带页面可访问名称，结构替换、路由锚点和激活切换时同步锚点，保留外层定位与焦点；声明目录在全部标准页壳（含列 Stack 常驻/吸顶）中渲染，普通内容行不拆作工具栏。tests/sticky-scroll-layout.test.tsx 校验吸顶几何归属、触控热区、占位与无模糊回退。"
+}

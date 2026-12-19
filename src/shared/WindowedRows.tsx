@@ -1,5 +1,6 @@
 import {Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
 import {defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem} from '@tanstack/react-virtual'
+import {findScrollRoot, STICKY_TOOLBAR_SELECTOR} from './scrollLayout'
 
 type Measure = {'data-index': number; ref?: (el: HTMLElement | null) => void}
 type Props<T> = {
@@ -13,7 +14,6 @@ type Props<T> = {
   enabled?: boolean
   onRange?: (start: number, end: number) => void
 }
-const roots = '[data-virtual-scroll], .swipe-pages-fill .swipe-pane-content, .mobile-page-content, .stage-scroll, .collection-dialog, .library-panel, .large-dialog, .large-main'
 const focusSelector = '[data-row-primary],button:not([disabled]),[tabindex="0"]'
 const indexOf = (target: EventTarget | null) => (target instanceof Element ? target.closest<HTMLElement>('[data-index]')?.dataset.index : undefined)
 
@@ -21,7 +21,7 @@ function useGeometry(host: HTMLDivElement | null) {
   const [box, setBox] = useState<{scroll: HTMLElement | null; margin: number; gap: number} | undefined>(undefined)
   useLayoutEffect(() => {
     if (!host) return
-    const scroll = host.parentElement?.closest<HTMLElement>(roots) ?? null
+    const scroll = findScrollRoot(host.parentElement ?? host)
     const read = () => {
       const style = getComputedStyle(host)
       const gap = parseFloat(style.rowGap) || 0
@@ -31,8 +31,20 @@ function useGeometry(host: HTMLDivElement | null) {
     read()
     if (!scroll || typeof ResizeObserver === 'undefined') return
     const observer = new ResizeObserver(read)
-    for (let el: HTMLElement | null = host; el && el !== scroll; el = el.parentElement) observer.observe(el)
-    observer.observe(scroll)
+    const observed = new Set<HTMLElement>()
+    const observe = (node: HTMLElement | null) => {
+      if (!node || observed.has(node)) return
+      observed.add(node)
+      observer.observe(node)
+    }
+    for (let el: HTMLElement | null = host; el && el !== scroll; el = el.parentElement) {
+      observe(el)
+      for (let prior = el.previousElementSibling; prior; prior = prior.previousElementSibling) observe(prior as HTMLElement)
+    }
+    observe(scroll)
+    if (typeof scroll.querySelectorAll === 'function') {
+      for (const element of scroll.querySelectorAll<HTMLElement>(STICKY_TOOLBAR_SELECTOR)) observe(element)
+    }
     return () => observer.disconnect()
   }, [host])
   return box

@@ -6,7 +6,7 @@
 
 |用途|接入方法|核对内容|
 |---|---|---|
-|列表操作|在滚动容器内用 `.playlist-sticky-toolbar` 包住操作行。需要独立页头时提供 `--playlist-toolbar-top`。多 P 和创作者共用 `VideoPartsList` 的 `stickyToolbar`|多选只放在顶部，选择中改为完成。弹框内的子列表不要重复吸顶|
+|列表操作|在滚动容器内用 `.playlist-sticky-toolbar` 包住操作行。需要独立页头时提供 `--playlist-toolbar-top`。多 P 和创作者共用 `VideoPartsList` 的 `stickyToolbar`；常驻工具栏放在滚动区外，带页头的内容在同一滚动根内吸顶|多选只放在顶部，选择中改为完成。弹框内的子列表不要重复吸顶|
 |搜索|`ListSearch` 与 `.library-select-action` 放在同一个 `.library-list-toolbar`。搜索字段用 flex 分配图标、文字和清除按钮|窄屏展开保留多选。Esc 清空并恢复触发按钮焦点|
 |普通操作与表单|复用 `.ui-btn` 系列、原生文本框和 `Select`。图标按钮设置可访问名称。分段导航使用 `SegmentedTabs`|文本框可选择、粘贴和调整光标。方向键、Home 和 End 切换标签|
 |菜单和弹层|`ActionMenu` 接收锚点或右键坐标。弹层容器按[视口约定](UI_VIEWPORT.md)接入|键盘关闭后回到触发按钮。独立歌词、解锁、迷你和托盘窗口使用各自容器|
@@ -31,6 +31,10 @@
 | 布局变量 | `src/styles/global.css` | `--layout-page-inline`、`--layout-row-inline`、`--layout-row-gap`、`--layout-card-gap`、`--layout-group-gap`、行高与尾槽变量；字号直接复用现有 `--text-*` 变量 |
 
 `tests/ui/Rows.stories.tsx` 覆盖全部行型和 `StorageOverviewContent` 的常规、低空间、多卷错误、加载与错误状态。存储空间是首个接入页面，缓存清理仍由 `PlaybackCacheSettings` 负责。
+
+### 固定栏与滚动根（R36）
+
+滚动根、工具栏遮挡高度和偏移统一由 `src/shared/scrollLayout.ts` 取得。`StickyListToolbar` 负责 `.playlist-sticky-toolbar` 与 `data-stuck`；`StandardView` 使用同一组测量决定常驻工具栏与滚动区边界。不要在页面或主题里另写滚动根选择器或固定工具栏高度：`WindowedRows` 的 `scrollMargin`、`useLocateCurrentRow` 的居中范围及阴影/材质覆盖均按真实根和当前高度计算。吸顶滚动偏移、间距、操作热区和占位由布局样式持有，非玻璃和玻璃主题共用；主题材质只负责绘制，不修改 `position` 或其他几何，并在无模糊环境保留可读底色。
 
 执行 `pnpm run check:ui --surface library`。浏览器用 80 条记录驱动真实列表，等待末项挂载后测量中点和末尾。查看 `artifacts/ui-plugin/check/library.json` 和同目录截图。工具栏偏移上限为 1 CSS 像素。执行 `pnpm run check:ui --all` 核对所有入口，再用 `pnpm test` 覆盖菜单去重、元数据编辑和快捷键。Chromium 66 的车机检查由 Linux 工作流执行。
 

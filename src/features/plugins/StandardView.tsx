@@ -409,9 +409,9 @@ function wrapMode(wrap: boolean | undefined) {
   if (wrap === undefined) return undefined
   return wrap ? 'wrap' : 'nowrap'
 }
-function StackView({props, children}: Readonly<{props: PropsOf<'Stack'>; children: ReactNode}>) {
+function StackView({props, children, className}: Readonly<{props: PropsOf<'Stack'>; children: ReactNode; className?: string}>) {
   return (
-    <div className={css.stack} data-direction={props.direction} data-gap={props.gap} data-padding={props.padding} data-align={props.align} data-justify={props.justify} data-wrap={wrapMode(props.wrap)} data-grow={props.grow || undefined}>
+    <div className={className ? css.stack + ' ' + className : css.stack} data-direction={props.direction} data-gap={props.gap} data-padding={props.padding} data-align={props.align} data-justify={props.justify} data-wrap={wrapMode(props.wrap)} data-grow={props.grow || undefined}>
       {children}
     </div>
   )
@@ -618,31 +618,173 @@ function Skeleton({variant, rows}: Readonly<{variant?: string; rows?: number}>) 
   )
 }
 
-function stickyLeadCount(tree: StandardPage['runtime']['tree'], roots: readonly number[], detail: boolean): number {
-  if (detail || roots.length < 2) return 0
+type StackProps = PropsOf<'Stack'>
+type StandardShell =
+  | {mode: 'plain'}
+  | {mode: 'persistent'; lead: number[]; body: number[]}
+  | {mode: 'sticky'; before: number[]; lead: number[]; body: number[]}
+  | {mode: 'stack-persistent'; props: StackProps; lead: number[]; body: number[]}
+  | {mode: 'stack-sticky'; props: StackProps; before: number[]; lead: number[]; body: number[]}
+
+// Toolbar rows contain only interactive chrome or decorative controls. Content
+// rows (artwork, copy, badges, text actions) stay in the scrolling body.
+function isChromeControl(tree: StandardPage['runtime']['tree'], id: number, depth = 0): boolean {
+  if (depth > 4) return false
+  const model = tree.model(id)
+  if (!model) return false
+  if (model.component === 'Tabs' || model.component === 'Input' || model.component === 'Button' || model.component === 'Menu' || model.component === 'Icon' || model.component === 'Divider') return true
+  if (model.component !== 'Stack') return false
+  const row = tree.row(id)
+  if (!row || !row.children.length) return false
+  return row.children.every(child => isChromeControl(tree, child, depth + 1))
+}
+
+function isChromeNode(tree: StandardPage['runtime']['tree'], id: number) {
+  const model = tree.model(id)
+  if (!model) return false
+  if (model.component === 'Tabs' || model.component === 'Input') return true
+  if (model.component !== 'Stack' || model.props.direction !== 'row') return false
+  const row = tree.row(id)
+  if (!row || !row.children.length) return false
+  return row.children.every(child => isChromeControl(tree, child, 1))
+}
+
+function containsChromeControl(tree: StandardPage['runtime']['tree'], id: number, depth = 0): boolean {
+  if (depth > 4) return false
+  const model = tree.model(id)
+  if (!model) return false
+  if (model.component === 'Tabs' || model.component === 'Input') return true
+  if (model.component !== 'Stack') return false
+  return Boolean(tree.row(id)?.children.some(child => containsChromeControl(tree, child, depth + 1)))
+}
+
+function chromeSequence(tree: StandardPage['runtime']['tree'], nodes: readonly number[]) {
+  let start = 0
+  while (start < nodes.length && !isChromeNode(tree, nodes[start])) start++
+  if (start >= nodes.length) return undefined
   let count = 0
-  let hasTabs = false
-  while (count < roots.length) {
-    const model = tree.model(roots[count])
-    if (!model) break
-    if (model.component === 'Tabs') {
-      hasTabs = true
-      count++
-      continue
+  while (start + count < nodes.length && isChromeNode(tree, nodes[start + count])) count++
+  if (!count || start + count >= nodes.length) return undefined
+  if (!nodes.slice(start, start + count).some(id => containsChromeControl(tree, id))) return undefined
+  return {start, count}
+}
+
+function standardShell(tree: StandardPage['runtime']['tree'], roots: readonly number[], detail: boolean): StandardShell {
+  if (detail) return {mode: 'plain'}
+  if (roots.length === 1) {
+    const model = tree.model(roots[0])
+    const row = tree.row(roots[0])
+    if (model?.component === 'Stack' && model.props.direction !== 'row' && row && row.children.length > 1) {
+      const sequence = chromeSequence(tree, row.children)
+      if (sequence) {
+        const lead = row.children.slice(sequence.start, sequence.start + sequence.count)
+        if (sequence.start === 0) return {mode: 'stack-persistent', props: model.props, lead, body: row.children.slice(sequence.count)}
+        return {mode: 'stack-sticky', props: model.props, lead, before: row.children.slice(0, sequence.start), body: row.children.slice(sequence.start + sequence.count)}
+      }
     }
-    if (model.component === 'Input' || (model.component === 'Stack' && model.props.direction === 'row')) {
-      count++
-      continue
-    }
-    break
   }
-  return hasTabs && count < roots.length ? count : 0
+  const sequence = chromeSequence(tree, roots)
+  if (!sequence) return {mode: 'plain'}
+  const lead = roots.slice(sequence.start, sequence.start + sequence.count)
+  if (sequence.start === 0) return {mode: 'persistent', lead, body: roots.slice(sequence.count)}
+  return {mode: 'sticky', before: roots.slice(0, sequence.start), lead, body: roots.slice(sequence.start + sequence.count)}
+}
+function shellSignature(shell: StandardShell) {
+  switch (shell.mode) {
+    case 'plain':
+      return 'plain'
+    case 'persistent':
+      return 'persistent:' + shell.lead.join(',') + ':' + shell.body.join(',')
+    case 'sticky':
+      return 'sticky:' + shell.before.join(',') + ':' + shell.lead.join(',') + ':' + shell.body.join(',')
+    case 'stack-persistent':
+      return 'stack-persistent:' + JSON.stringify(shell.props) + ':' + shell.lead.join(',') + ':' + shell.body.join(',')
+    case 'stack-sticky':
+      return 'stack-sticky:' + JSON.stringify(shell.props) + ':' + shell.before.join(',') + ':' + shell.lead.join(',') + ':' + shell.body.join(',')
+  }
+}
+
+function StandardBody({
+  page,
+  shell,
+  roots,
+  route,
+  loading,
+  error,
+  active,
+  directory,
+  nodes,
+  stickyHeader,
+  stackBodyProps
+}: {
+  readonly page: StandardPage
+  readonly shell: StandardShell
+  readonly roots: readonly number[]
+  readonly route: number
+  readonly loading: boolean
+  readonly error: boolean
+  readonly active: boolean
+  readonly directory: ReactNode
+  readonly nodes: (ids: readonly number[]) => ReactNode
+  readonly stickyHeader: (afterHeader: boolean, nested?: boolean) => ReactNode
+  readonly stackBodyProps: (props: StackProps) => StackProps
+}) {
+  let chrome: ReactNode
+  switch (shell.mode) {
+    case 'sticky':
+      chrome = (
+        <>
+          {nodes(shell.before)}
+          {stickyHeader(true)}
+          {nodes(shell.body)}
+        </>
+      )
+      break
+    case 'stack-sticky':
+      chrome = (
+        <StackView key={route + '-stack'} props={shell.props}>
+          {nodes(shell.before)}
+          {stickyHeader(true, true)}
+          {nodes(shell.body)}
+        </StackView>
+      )
+      break
+    case 'persistent':
+      chrome = <>{nodes(shell.body)}</>
+      break
+    case 'stack-persistent':
+      chrome = (
+        <StackView key={route + '-stack-body'} props={stackBodyProps(shell.props)}>
+          {nodes(shell.body)}
+        </StackView>
+      )
+      break
+    default:
+      chrome = <>{nodes(roots)}</>
+  }
+  return (
+    <>
+      {loading && <Skeleton variant={page.declaration.skeleton} />}
+      {error && (
+        <div className={css.status} role="alert">
+          页面更新失败
+          <button type="button" className="ui-btn" data-focus="standard-retry" onClick={() => void page.retry()}>
+            重试
+          </button>
+        </div>
+      )}
+      {directory}
+      {chrome}
+      {active && !loading && (roots.length > 0 || 'directory' in page.declaration) && <ListBackToTop />}
+    </>
+  )
 }
 
 export function StandardView({page, active = true}: Readonly<{page: StandardPage; active?: boolean}>) {
   const tree = page.runtime.tree
   const {loading, error, route} = page.status()
-  const host = useRef<HTMLDivElement>(null)
+  const pageHost = useRef<HTMLDivElement>(null)
+  const [scrollHost, setScrollHost] = useState<HTMLDivElement | null>(null)
   const stickyRef = useRef<HTMLDivElement>(null)
   const roots = useSyncExternalStore(
     useCallback(fn => tree.subscribe(0, fn), [tree]),
@@ -654,10 +796,13 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     useCallback(fn => (nested ? tree.subscribe('commit', fn) : () => {}), [tree, nested]),
     () => isDetailHeader(tree, nested)
   )
-  const stickyCount = stickyLeadCount(tree, roots, detail)
-  useStickyState(stickyRef, active && stickyCount > 0)
-  const stickyRoots = stickyCount > 0 ? roots.slice(0, stickyCount) : []
-  const bodyRoots = stickyCount > 0 ? roots.slice(stickyCount) : roots
+  const subscribeStructure = useCallback((fn: () => void) => tree.subscribe('commit', fn), [tree])
+  // Descendant patches can change a wrapper Stack's children without changing
+  // the root list. Track only a compact structural signature.
+  useSyncExternalStore(subscribeStructure, () => shellSignature(standardShell(tree, roots, detail)) + '\0' + page.declaration.title)
+  const shell = standardShell(tree, roots, detail)
+  const stickyMode = shell.mode === 'sticky' || shell.mode === 'stack-sticky'
+  useStickyState(stickyRef, active && stickyMode, route + ':' + shell.mode)
   const autofocusApplied = useRef(false)
   const hidden = page.visible === false
   useLayoutEffect(() => {
@@ -665,7 +810,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
   }, [active, route])
   useLayoutEffect(() => {
     if (!active || loading || hidden) return
-    const target = host.current
+    const target = pageHost.current
     if (!target) return
     const attempt = () => {
       if (autofocusApplied.current || page.visible === false) return
@@ -678,7 +823,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     if (!operationTimelineEnabled()) return
     const pluginId = page.owner?.manifest?.id
     observePageContent(page.id, pluginId)
-    const target = host.current
+    const target = pageHost.current
     const control = target?.querySelector('button:not([disabled]), input:not([disabled]), [role="button"]:not([aria-disabled="true"]), [data-material-role="control"]:not([aria-disabled="true"])')
     if (control && !control.closest('[aria-label="加载中"], [role="status"]')) observePageInteractive(page.id, pluginId)
   }, [page])
@@ -687,8 +832,8 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     if (!('directory' in page.declaration) && roots.length > 0) reportContent()
   }, [error, loading, page, reportContent, roots])
   useLayoutEffect(() => {
-    const target = host.current
-    if (!target) return
+    const target = scrollHost
+    if (!target || !active) return
     const memory = page.memory
     const anchor = memory.anchor ?? 0
     // Virtual rows mount a short measuring window first. Its initial height
@@ -708,30 +853,38 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
       cancelled = true
       target.removeEventListener('scroll', remember)
     }
-  }, [page, loading, route])
+  }, [active, page, loading, route, scrollHost])
+  const nodes = (ids: readonly number[]) => ids.map(id => <NodeView key={route + '-' + id} page={page} id={id} />)
+  const stackBodyProps = (props: StackProps): StackProps => ({...props, padding: undefined})
+  const stickyHeader = (afterHeader: boolean, nested = false) => (
+    <div ref={stickyRef} className={'standard-sticky-header ' + css.stickyHeader} data-sticky-mode="sticky" data-after-header={afterHeader || undefined} data-nested={nested || undefined}>
+      {shell.mode === 'sticky' || shell.mode === 'stack-sticky' ? nodes(shell.lead) : null}
+    </div>
+  )
+  const directory = 'directory' in page.declaration && <ContentList page={page} id={0} model={{component: 'TrackList', props: {snapshot: page.declaration.directory, ranked: page.declaration.ranked}}} onContent={reportContent} />
+  const content = <StandardBody page={page} shell={shell} roots={roots} route={route} loading={loading} error={error} active={active} directory={directory} nodes={nodes} stickyHeader={stickyHeader} stackBodyProps={stackBodyProps} />
+  const persistentHeader = shell.mode === 'persistent' || shell.mode === 'stack-persistent'
   return (
-    <div className={'stage-scroll ' + css.page} ref={host} data-material-role="canvas" data-detail-header={detail || undefined} data-virtual-scroll="" aria-label={page.declaration.title} aria-busy={loading}>
-      {loading && <Skeleton variant={page.declaration.skeleton} />}
-      {error && (
-        <div className={css.status} role="alert">
-          页面更新失败
-          <button type="button" className="ui-btn" data-focus="standard-retry" onClick={() => void page.retry()}>
-            重试
-          </button>
+    <div className={'stage-scroll ' + css.page} ref={pageHost} data-material-role="canvas" data-detail-header={detail || undefined} data-chrome-mode={persistentHeader ? 'persistent' : undefined} aria-busy={loading}>
+      {shell.mode === 'persistent' && (
+        <div className={'standard-sticky-header ' + css.persistentHeader} data-sticky-mode="persistent">
+          {nodes(shell.lead)}
         </div>
       )}
-      {'directory' in page.declaration && <ContentList page={page} id={0} model={{component: 'TrackList', props: {snapshot: page.declaration.directory, ranked: page.declaration.ranked}}} onContent={reportContent} />}
-      {stickyRoots.length > 0 && (
-        <div ref={stickyRef} className={'standard-sticky-header ' + css.stickyHeader}>
-          {stickyRoots.map(id => (
-            <NodeView key={route + '-' + id} page={page} id={id} />
-          ))}
+      {shell.mode === 'stack-persistent' ? (
+        <StackView props={shell.props} className={css.splitStack}>
+          <div className={'standard-sticky-header ' + css.persistentHeader} data-sticky-mode="persistent">
+            <StackView props={stackBodyProps(shell.props)}>{nodes(shell.lead)}</StackView>
+          </div>
+          <div className={'stage-scroll ' + css.standardScroll} ref={setScrollHost} data-virtual-scroll="" aria-label={page.declaration.title}>
+            {content}
+          </div>
+        </StackView>
+      ) : (
+        <div className={'stage-scroll ' + css.standardScroll} ref={setScrollHost} data-virtual-scroll="" aria-label={page.declaration.title}>
+          {content}
         </div>
       )}
-      {bodyRoots.map(id => (
-        <NodeView key={route + '-' + id} page={page} id={id} />
-      ))}
-      {active && !loading && (roots.length > 0 || 'directory' in page.declaration) && <ListBackToTop />}
     </div>
   )
 }
