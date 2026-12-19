@@ -1936,5 +1936,13 @@
   ["src/styles/global.css","global-selector",":root","--type-control","var(--text-13)","公共控件令牌，按布局和减少动效偏好生效"],
   ["src/styles/global.css","global-selector",":root[data-layout=\"mobile\"], :root[data-layout=\"large\"]","--control-height","var(--control-touch)","公共控件令牌，按布局和减少动效偏好生效"],
   ["src/styles/global.css","global-selector","@media (prefers-reduced-motion:reduce) > :root","--motion-feedback","0ms","公共控件令牌，按布局和减少动效偏好生效"],
-  ["src/styles/global.css","global-selector","@media (prefers-reduced-motion:reduce) > :root","--motion-panel","0ms","公共控件令牌，按布局和减少动效偏好生效"]
+  ["src/styles/global.css","global-selector","@media (prefers-reduced-motion:reduce) > :root","--motion-panel","0ms","公共控件令牌，按布局和减少动效偏好生效"],
+  ["src/styles/global.css","global-selector",":root","--layout-page-inline","var(--space-lg)","R35 共享页面排版变量，按页面和行的语义间距使用"],
+  ["src/styles/global.css","global-selector",":root","--layout-row-inline","var(--space-md)","R35 共享页面排版变量，按页面和行的语义间距使用"],
+  ["src/styles/global.css","global-selector",":root","--layout-row-gap","var(--space-xs)","R35 共享页面排版变量，按页面和行的语义间距使用"],
+  ["src/styles/global.css","global-selector",":root","--layout-card-gap","var(--space-sm)","R35 共享页面排版变量，按页面和行的语义间距使用"],
+  ["src/styles/global.css","global-selector",":root","--layout-group-gap","var(--space-lg)","R35 共享页面排版变量，按页面和行的语义间距使用"],
+  ["src/styles/global.css","global-selector",":root","--layout-row-min-height","52px","R35 共享页面排版变量，按页面和行的语义间距使用"],
+  ["src/styles/global.css","global-selector",":root","--layout-compact-row-min-height","var(--control-touch)","R35 共享页面排版变量，按页面和行的语义间距使用"],
+  ["src/styles/global.css","global-selector",":root","--layout-tail-size","var(--control-touch)","R35 共享页面排版变量，按页面和行的语义间距使用"]
 ]
