@@ -47,7 +47,17 @@
 - 回归：`tests/sticky-scroll-layout.test.tsx` 与 `tests/windowed-rows-sticky.test.tsx` 覆盖真实根、可变遮挡高度、定位当前行、标准页各壳模式与目录、可访问名称及锚点追踪、虚拟列表起点和材质/布局归属约束。
 - 搜索锚点：`LibraryView` 的普通列表（歌单、我喜欢等）在过滤开始时保存未筛选滚动位置，清除、取消或关闭搜索后恢复；过滤状态绑定当前歌单与账号，切换列表或切号不沿用旧锚点。回归见 `tests/library-list-search-scroll.test.tsx`。
 
+## R37 音乐库、收藏、下载与合集列表
+
+- 共享行容器与尾槽：`Rows.tsx` 的 `RowGroup` 接受真实列表 `ref` 与 `data-*`/无障碍属性；`MediaRow` 支持 `article` 根节点、`rootRef`/`rootData`、`details` 进度区、`copyClassName` 与 `actionsClassName`。`WindowedRows` 的 `rowGroup` 模式、`DownloadsView`（`MediaRow` + `RowGroup`）、`PlaylistsView`/`CollectionsView`（`RowGroup`）和 `VideoPartsList`（`RowGroup`）共用容器；`TrackSelectionSlot`、`library-track-actions` 与 `VideoResultRow` 使用 `.ui-tail-actions` 统一尾槽。
+- 几何：手机与窄窗口页面边距 16（`--layout-page-inline`），行内边距 12（`--layout-row-inline`），卡片间距 8（`--layout-card-gap`）。歌曲、下载、分 P 连续行改为背景透明、无圆角、0 间距、分隔线式行，不再叠成独立卡片；歌单/收藏卡片保留独立卡片间距，菜单动作移到尾列，标题与尾槽不再重叠。下载目录行同样使用连续行几何。
+- 触控与长内容：手机/平板的主要行操作、排序、搜索、多选、播放和合集操作热区统一 44×44；长标题、无封面与长时长保持在行内省略，不挤出尾部操作。样式集中在 `global.css`、`components/library.css`、`downloads.css`、`tablet.css`、`mobile.css`、`controls.css` 与 `interaction-motion.css`，并复用 R35 变量。
+- 虚拟估算、占位与返回：`LibraryView` 按紧凑/桌面模式传入行高估算（72/68）；`WindowedRows` 忽略保留页面隐藏时的零尺寸 ResizeObserver 报告，保留已测行高与滚动视口；列表骨架行高与行内边距同步到 68/72 与 12，返回列表时恢复原条目和滚动位置。
+- 状态反馈：下载列表读取失败时显示错误和重试，重试只重新读取当前账号的下载列表，不触发下载或队列写入；歌单页区分加载骨架、空态提示与读取失败重试，空态提示可新建或导入歌单。
+- 回归：新增 `tests/rows-r37.test.tsx` 覆盖共享容器/尾槽、下载行进度与动作分离、隐藏页虚拟测量保持与几何守护，`tests/rows-r37-states.test.tsx` 覆盖下载读取失败重试与歌单加载/空态/失败状态；既有 `tests/library-list-search-scroll.test.tsx`、`tests/windowed-rows-sticky.test.tsx`、`tests/sticky-scroll-layout.test.tsx`、`tests/ui-rows.test.tsx` 与 `tests/rows-layout-compat.test.ts` 继续通过。搜索与 UP 主列表由另一会话负责，本清单不登记其页面改造；大屏版沿用现有大屏行/卡片布局复核。
+
 ## 改前问题样本
 
 - 存储空间每项独立大卡，窗口较窄时明细纵向堆叠；基线截图由独立会话记录，本 PR 只负责改后行为与共享入口。
-- 其余 R36–R39 问题保持原入口不动，按 282.md 的产品规则后续逐项迁移；清单中的滚动容器、工具栏和行组件即为迁移边界。
+- R37 改前样本：音乐库歌曲/下载/分 P 行使用叠卡或不同内边距与间距，手机热区不足 44；歌单与收藏卡片间距不一致，桌面卡片标题与更多操作重叠。改后由上面的共享行几何与回归守护。
+- 其余 R38–R39 问题保持原入口不动，按 282.md 的产品规则后续逐项迁移；清单中的滚动容器、工具栏和行组件即为迁移边界。

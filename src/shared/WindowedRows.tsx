@@ -1,6 +1,7 @@
 import {Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactNode, type RefObject} from 'react'
-import {defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem} from '@tanstack/react-virtual'
+import {defaultRangeExtractor, measureElement as defaultMeasureElement, useVirtualizer, type Range, type VirtualItem, type Virtualizer} from '@tanstack/react-virtual'
 import {findScrollRoot, STICKY_TOOLBAR_SELECTOR} from './scrollLayout'
+import {RowGroup} from './Rows'
 
 type Measure = {'data-index': number; ref?: (el: HTMLElement | null) => void}
 type Props<T> = {
@@ -11,6 +12,7 @@ type Props<T> = {
   container?: RefObject<HTMLDivElement | null>
   className?: string
   attributes?: HTMLAttributes<HTMLDivElement>
+  rowGroup?: boolean
   enabled?: boolean
   onRange?: (start: number, end: number) => void
 }
@@ -25,6 +27,16 @@ function useGeometry(host: HTMLDivElement | null) {
     const read = () => {
       const style = getComputedStyle(host)
       const gap = parseFloat(style.rowGap) || 0
+      const hostRect = host.getBoundingClientRect()
+      const scrollRect = scroll?.getBoundingClientRect()
+      // A retained page can be hidden with [hidden]. ResizeObserver reports
+      // zero geometry for the scroll port and its rows while hidden; keeping
+      // the last visible margin and row measurements avoids clamping scrollTop
+      // and losing the return position when the page becomes visible again.
+      if (hostRect.width === 0 && hostRect.height === 0 && (!scrollRect || (scrollRect.width === 0 && scrollRect.height === 0))) {
+        setBox(old => (old?.scroll === scroll ? old : {scroll, margin: 0, gap}))
+        return
+      }
       const margin = scroll ? host.getBoundingClientRect().top - scroll.getBoundingClientRect().top - scroll.clientTop + scroll.scrollTop + (parseFloat(style.paddingTop) || 0) : 0
       setBox(old => (old?.scroll === scroll && old.gap === gap && Math.abs(old.margin - margin) < 0.25 ? old : {scroll, margin, gap}))
     }
@@ -83,7 +95,7 @@ function renderWindow<T>(props: Props<T>, items: VirtualItem[], total: number, m
 }
 
 export function WindowedRows<T>(props: Readonly<Props<T>>) {
-  const {rows, identity, enabled = true, container, estimate = 64, onRange} = props
+  const {rows, identity, enabled = true, container, estimate = 64, onRange, rowGroup = false} = props
   const [host, setHost] = useState<HTMLDivElement | null>(null)
   const attach = useCallback(
     (node: HTMLDivElement | null) => {
@@ -102,12 +114,42 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
   const focus = focused === undefined ? -1 : keys.indexOf(focused)
   const rangeExtractor = useCallback((range: Range) => rangeWithFocus(range, focus), [focus])
   const active = Boolean(enabled && scroll)
+  const measure = useCallback((element: HTMLElement, entry: ResizeObserverEntry | undefined, instance: Virtualizer<HTMLElement, HTMLElement>) => {
+    // Hidden retained pages report a zero ResizeObserver box. Reuse the
+    // measured size instead of caching zero for every mounted row.
+    if (typeof element.getClientRects === 'function' && element.getClientRects().length === 0) {
+      const index = instance.indexFromElement(element)
+      const key = instance.options.getItemKey(index)
+      return instance.itemSizeCache.get(key) ?? instance.options.estimateSize(index)
+    }
+    return defaultMeasureElement(element, entry, instance)
+  }, [])
+  const observeRect = useCallback((instance: Virtualizer<HTMLElement, HTMLElement>, cb: (rect: {width: number; height: number}) => void) => {
+    const element = instance.scrollElement
+    if (!element) return
+    let visible = false
+    const report = () => {
+      const width = element.clientWidth
+      const height = element.clientHeight
+      if (width === 0 && height === 0) {
+        if (visible) return
+      } else visible = true
+      cb({width: Math.round(width), height: Math.round(height)})
+    }
+    report()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(report)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
   // eslint-disable-next-line react-hooks/incompatible-library -- virtual measurements are read synchronously on every render, never memoized.
   const virtual = useVirtualizer<HTMLElement, HTMLElement>({
     count: rows.length,
     enabled: active,
     getScrollElement: () => scroll ?? null,
     estimateSize: () => estimate,
+    measureElement: measure,
+    observeElementRect: observeRect,
     getItemKey,
     overscan: 8,
     rangeExtractor,
@@ -191,6 +233,24 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     return () => host.removeEventListener('keydown', onKeyDown)
   }, [host, active, rows.length, virtual])
   const limit = !enabled || geometry?.scroll === null ? rows.length : 20
+  const content = active && items.length ? renderWindow(props, items, total, margin, gap, virtual.measureElement) : rows.slice(0, limit).map((row, index) => <Fragment key={'item:' + keys[index]}>{props.children(row, index, {'data-index': index})}</Fragment>)
+  if (rowGroup) {
+    return (
+      <RowGroup
+        divided={false}
+        ref={attach}
+        className={props.className}
+        {...props.attributes}
+        style={active ? {...props.attributes?.style, overflowAnchor: 'none'} : props.attributes?.style}
+        onFocusCapture={event => setFocused(keys[Number(indexOf(event.target))])}
+        onBlurCapture={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined)
+        }}
+      >
+        {content}
+      </RowGroup>
+    )
+  }
   return (
     <div
       ref={attach}
@@ -204,7 +264,7 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
         if (!event.currentTarget.contains(event.relatedTarget)) setFocused(undefined)
       }}
     >
-      {active && items.length ? renderWindow(props, items, total, margin, gap, virtual.measureElement) : rows.slice(0, limit).map((row, index) => <Fragment key={'item:' + keys[index]}>{props.children(row, index, {'data-index': index})}</Fragment>)}
+      {content}
     </div>
   )
 }

@@ -1,0 +1,8 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "all"
+  ],
+  "summary": "统一音乐库、收藏、下载与合集列表的行容器、尾槽、间距和触控尺寸，并同步虚拟占位与滚动返回。",
+  "detail": "Rows.tsx 扩展 RowGroup 的真实列表引用与属性转发、MediaRow 的 article 根节点、进度明细和尾槽分类；LibraryView、DownloadsView、PlaylistsView、CollectionsView 与 VideoPartsList 接入共享容器，歌曲/下载/分 P 连续行改为 0 间距分隔线式行，歌单与收藏卡片使用独立卡片间距并把菜单移到尾列，避免长标题与操作重叠。手机和窄窗口统一 16 页面边距、12 行内边距、8 卡片间距，手机/平板主要操作热区保持 44；WindowedRows 保留隐藏保留页面时的已测行高与滚动视口，列表骨架行高同步，滚动返回原条目误差不超过 1px。新增 tests/rows-r37.test.tsx，并保留 R36 与桌面单双击键盘约定；搜索与 UP 主列表由另一会话处理。"
+}

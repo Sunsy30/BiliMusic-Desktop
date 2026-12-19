@@ -95,6 +95,9 @@
     height: calc(100% - 68px);
     padding: 0 24px 28px;
   }
+  :root[data-layout="mobile"] .stage-scroll.library-stage-pager {
+    padding: 0;
+  }
   :root[data-layout="mobile"] .library-stage-pager .swipe-pane-content {
     padding: 0 24px 28px;
   }
@@ -115,20 +118,22 @@
   }
 
   /* Multi-column tablet grids instead of stretched phone rows */
-  :root[data-layout="mobile"] .playlist-grid {
+  :root[data-layout="mobile"] .playlist-grid,
+  :root[data-layout="mobile"] .collection-entries {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    gap: var(--layout-card-gap);
   }
-  :root[data-layout="mobile"] .playlist-grid > .library-entry {
-    padding: 4px 6px 4px 4px;
+  :root[data-layout="mobile"] .playlist-grid > .library-entry,
+  :root[data-layout="mobile"] .collection-entries > .library-entry {
+    padding: 4px var(--layout-row-inline);
     border: 1px solid var(--line);
-    border-radius: 14px;
+    border-radius: 13px;
     background: color-mix(in srgb, var(--panel) 84%, transparent);
   }
   :root[data-layout="mobile"] :is(.listening-library, .collections-view) .playlist-card {
-    min-height: 64px;
+    min-height: 56px;
     gap: 12px;
-    padding: 8px 6px 8px 8px;
+    padding: 4px 0;
     border: 0;
     border-radius: 10px;
     background: transparent;
@@ -144,16 +149,6 @@
   }
   :root[data-layout="mobile"] :is(.listening-library, .collections-view) .playlist-card small {
     font-size: var(--text-11-5);
-  }
-  :root[data-layout="mobile"] .collection-entries {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px 12px;
-  }
-  :root[data-layout="mobile"] .collection-entries > .library-entry {
-    padding: 4px 6px;
-    border: 1px solid var(--line);
-    border-radius: 13px;
-    background: color-mix(in srgb, var(--panel) 78%, transparent);
   }
   :root[data-layout="mobile"] .search-landing .quick-actions {
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -244,8 +239,16 @@
 }
 
 @media (min-width: 800px) and (max-width: 960px) {
-  :root[data-layout="mobile"] .playlist-grid {
+  :root[data-layout="mobile"] .playlist-grid,
+  :root[data-layout="mobile"] .collection-entries {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 961px) {
+  :root[data-layout="mobile"] .library-gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--layout-card-gap);
   }
 }
 
