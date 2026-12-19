@@ -303,7 +303,8 @@
     "behavior": "下载任务分组和批量选择",
     "regression": [
       "tests/downloads-queue-toolbar.test.mjs",
-      "tests/r34-freeze-drill.test.mjs"
+      "tests/r34-freeze-drill.test.mjs",
+      "tests/sticky-toolbar-radius.test.tsx"
     ]
   },
   {
@@ -499,7 +500,11 @@
       "tests/linked-folder-selection-toolbar.test.mjs",
       "tests/multip-selection-batch-match.test.mjs",
       "tests/row-menu-multiselect.test.mjs",
-      "tests/metadata-dialog-draft.test.mjs"
+      "tests/metadata-dialog-draft.test.mjs",
+      "tests/sticky-scroll-layout.test.tsx",
+      "tests/windowed-rows-sticky.test.tsx",
+      "tests/library-list-search-scroll.test.tsx",
+      "tests/sticky-toolbar-radius.test.tsx"
     ]
   },
   {
@@ -793,7 +798,10 @@
       "tests/embedded-extension-view.test.mjs",
       "tests/extension-theme.test.mjs",
       "tests/explore-extensions.test.mjs",
-      "tests/extension-icon-theme.test.mjs"
+      "tests/extension-icon-theme.test.mjs",
+      "tests/sticky-scroll-layout.test.tsx",
+      "tests/windowed-rows-sticky.test.tsx",
+      "tests/sticky-toolbar-radius.test.tsx"
     ]
   },
   {
@@ -1026,7 +1034,10 @@
       "tests/collection-dialog.test.mjs",
       "tests/ui-primitives-guard.test.mjs",
       "tests/ui-rows.test.tsx",
-      "tests/rows-layout-compat.test.ts"
+      "tests/rows-layout-compat.test.ts",
+      "tests/sticky-scroll-layout.test.tsx",
+      "tests/windowed-rows-sticky.test.tsx",
+      "tests/sticky-toolbar-radius.test.tsx"
     ]
   },
   {
