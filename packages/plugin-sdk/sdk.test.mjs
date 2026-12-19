@@ -197,6 +197,47 @@ test('dispatches commands, views, subscriptions and extension providers per inst
   deepStrictEqual(released, ['player.trackChanged', 'extension/author.service@1'])
 })
 
+test('rejects a pending provider result when its registration is replaced before the callback settles', async () => {
+  const tokens = []
+  const {sdk, dispatch} = createSdk({
+    request: () => null,
+    register: (_kind, _id, descriptor) => {
+      tokens.push(descriptor.callbackToken)
+      return () => {}
+    }
+  })
+  const descriptor = {contract: 'author.service', version: 1}
+  let release
+  const gate = new Promise(resolve => {
+    release = resolve
+  })
+  let markEntered
+  const entered = new Promise(resolve => {
+    markEntered = resolve
+  })
+  let oldDeliveries = 0
+  let newDeliveries = 0
+  const unprovide = sdk.extensions.provide(descriptor, async () => {
+    oldDeliveries++
+    markEntered()
+    await gate
+    return 'old-late'
+  })
+  const pending = dispatch('extension', {contract: 'author.service', version: 1, method: 'probe', $registration: tokens[0]})
+  await entered
+  unprovide()
+  sdk.extensions.provide(descriptor, () => {
+    newDeliveries++
+    return 'replacement'
+  })
+  release()
+  await rejects(pending, {code: 'stale_context'})
+  equal(oldDeliveries, 1)
+  equal(newDeliveries, 0)
+  equal(await dispatch('extension', {contract: 'author.service', version: 1, method: 'probe', $registration: tokens[1]}), 'replacement')
+  equal(newDeliveries, 1)
+})
+
 test('routes host tool calls to the handler registered with the descriptor', async () => {
   const sent = []
   const {sdk, dispatch, dispose} = createSdk({
