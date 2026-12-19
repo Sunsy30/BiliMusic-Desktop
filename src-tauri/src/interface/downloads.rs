@@ -1672,6 +1672,67 @@ fn safe_filename(title: &str, max_bytes: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reentered_lost_download_is_failed_and_can_be_removed_or_restarted() {
+        use super::{DownloadOptions, DownloadRepository, remove_downloads};
+        use crate::infrastructure::database::{Database, INTERRUPTED_DOWNLOAD_MESSAGE};
+
+        let dir = std::env::temp_dir().join(format!("bilimusic-download-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let db = Database::open_at(dir.clone()).unwrap();
+        db.switch(Some(42), Some("SESSDATA=a")).unwrap();
+        {
+            let c = db.0.lock().unwrap();
+            c.execute_batch(
+                "INSERT INTO source_items(id,provider,bvid,cid) VALUES ('source','bilibili','BV42',1);
+                 INSERT INTO tracks(id,source_item_id,title) VALUES ('track','source','Track');",
+            )
+            .unwrap();
+            DownloadRepository::create(&c, "lost", "track", "/tmp/music.part").unwrap();
+            DownloadRepository::progress(&c, "lost", 64, None).unwrap();
+        }
+        db.switch(Some(43), Some("SESSDATA=b")).unwrap();
+        db.switch(Some(42), Some("SESSDATA=a")).unwrap();
+        {
+            let c = db.0.lock().unwrap();
+            assert_eq!(
+                DownloadRepository::status(&c, "lost").unwrap().as_deref(),
+                Some("failed")
+            );
+            assert_eq!(
+                c.query_row(
+                    "SELECT error_message FROM downloads WHERE id='lost'",
+                    [],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .unwrap()
+                .as_deref(),
+                Some(INTERRUPTED_DOWNLOAD_MESSAGE)
+            );
+            let result = remove_downloads(&c, vec!["lost".into()]);
+            assert!(result.failed.is_empty());
+            assert_eq!(DownloadRepository::status(&c, "lost").unwrap(), None);
+            DownloadRepository::start(
+                &c,
+                "retry",
+                "track",
+                &DownloadOptions {
+                    directory: "/tmp".into(),
+                    audio_id: 0,
+                    export_format: "auto".into(),
+                    skip_existing: false,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                DownloadRepository::status(&c, "retry").unwrap().as_deref(),
+                Some("downloading")
+            );
+        }
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[tokio::test]
     async fn removing_an_inactive_task_is_scoped_and_clears_queued_and_paused_records() {
         use super::{

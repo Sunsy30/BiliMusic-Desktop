@@ -11,7 +11,7 @@ import 'core-js/web/queue-microtask'
 import '../styles/components/content-visibility.css'
 import {installTextScale} from '../services/textScale'
 import {RecoveryShell} from '../runtime/RecoveryShell'
-import {fetchStartupBootStatus, isRecoveryRequested, resetExtensionThemeStorage, resolveBootMode} from '../runtime/recovery'
+import {fetchStartupBootStatus, resetExtensionThemeStorage, resolveBootMode} from '../runtime/recovery'
 import {StrictMode, useEffect} from 'react'
 import {installStartupDiagnostics} from '../services/diagnostics'
 import {createRoot} from 'react-dom/client'
@@ -40,9 +40,19 @@ import './library-import.css'
 import '../features/chapters/chapters.css'
 import '../features/settings/diagnostics.css'
 
+function readScalePreference(key: string, allowed: readonly number[]): number {
+  try {
+    const value = Number(localStorage.getItem(key))
+    return allowed.includes(value) ? value : 1
+  } catch {
+    // Storage access can throw SecurityError; keep the default scale for recovery.
+    return 1
+  }
+}
+
 document.documentElement.dataset.layout = 'large'
-document.documentElement.style.setProperty('--large-scale', String([0.9, 1, 1.15].includes(Number(localStorage.getItem('large-ui-size'))) ? Number(localStorage.getItem('large-ui-size')) : 1))
-document.documentElement.style.setProperty('--large-lyric-scale', String([0.85, 1, 1.2].includes(Number(localStorage.getItem('large-lyrics-size'))) ? Number(localStorage.getItem('large-lyrics-size')) : 1))
+document.documentElement.style.setProperty('--large-scale', String(readScalePreference('large-ui-size', [0.9, 1, 1.15])))
+document.documentElement.style.setProperty('--large-lyric-scale', String(readScalePreference('large-lyrics-size', [0.85, 1, 1.2])))
 document.documentElement.dataset.platform = isAndroid ? 'android' : 'desktop'
 installMobileKeyboard({scrollContainers: '.dialog-scroll-body,.large-library-import-dialog .import-body,.large-dialog,.large-main', topInset: 58, onDismiss: dismissLargeKeyboard})
 installOverlayBack()
@@ -62,7 +72,7 @@ async function bootLargeScreen() {
   const status = await fetchStartupBootStatus()
   const mode = resolveBootMode({search: location.search, largeScreen: true, status})
   if (mode === 'recovery') {
-    if (isRecoveryRequested(location.search)) resetExtensionThemeStorage()
+    resetExtensionThemeStorage()
     document.getElementById('app-bootstrap')?.remove()
     createRoot(document.getElementById('root')!).render(
       <StrictMode>

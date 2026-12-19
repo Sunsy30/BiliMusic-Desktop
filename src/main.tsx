@@ -7,7 +7,7 @@ import {installAuxiliaryIconTheme} from './services/extensionIconTheme'
 import {installTextScale} from './services/textScale'
 import {installListDivider} from './services/listDivider'
 import {RecoveryShell} from './runtime/RecoveryShell'
-import {fetchStartupBootStatus, isRecoveryRequested, resetExtensionThemeStorage, resolveBootMode} from './runtime/recovery'
+import {fetchStartupBootStatus, resetExtensionThemeStorage, resolveBootMode} from './runtime/recovery'
 import {StrictMode, useEffect, type ReactNode} from 'react'
 import {installStartupDiagnostics} from './services/diagnostics'
 import {createRoot} from 'react-dom/client'
@@ -86,7 +86,7 @@ async function mount() {
   const status = auxiliaryWindow ? undefined : await fetchStartupBootStatus()
   const mode = resolveBootMode({search: location.search, auxiliaryWindow, status})
   if (mode === 'recovery' && status) {
-    if (isRecoveryRequested(location.search)) resetExtensionThemeStorage()
+    resetExtensionThemeStorage()
     document.getElementById('app-bootstrap')?.remove()
     createRoot(document.getElementById('root')!).render(
       <StrictMode>

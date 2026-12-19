@@ -1,0 +1,1 @@
+{"kind": "fixed", "platforms": ["all"], "summary": "WebView 禁止本地存储时，普通与大屏入口仍显示可操作的恢复页；自动恢复也使用默认扩展主题外观。"}
