@@ -545,26 +545,47 @@ async fn host_upgrade_drill(input: DrillInput, root: PathBuf, source: &str) -> V
     })
 }
 
+// The caller owns the parent, including any existing files. Only the
+// uniquely created child is disposable, even when the drill panics.
+fn drill_directory(parent: &Path) -> tempfile::TempDir {
+    fs::create_dir_all(parent).unwrap();
+    tempfile::Builder::new()
+        .prefix("bilimusic-r34-host-")
+        .tempdir_in(parent)
+        .unwrap()
+}
+
+#[test]
+fn r34_drill_cleanup_preserves_existing_parent_and_siblings() {
+    let parent = tempfile::tempdir().unwrap();
+    let sentinel = parent.path().join("existing");
+    fs::write(&sentinel, b"keep").unwrap();
+    let first = drill_directory(parent.path());
+    let second = drill_directory(parent.path());
+    let path = first.path().to_owned();
+    assert_eq!(path.parent(), Some(parent.path()));
+    fs::write(path.join("temporary"), b"discard").unwrap();
+    drop(first);
+    assert!(!path.exists());
+    assert!(second.path().is_dir());
+    assert_eq!(fs::read(sentinel).unwrap(), b"keep");
+}
+
 #[test]
 fn r34_freeze_host_upgrade_drill() {
     let configured = std::env::var_os("BILIMUSIC_R34_HOST_DRILL_INPUT");
     let output = std::env::var_os("BILIMUSIC_R34_HOST_DRILL_OUTPUT").map(PathBuf::from);
-    let cleanup;
-    let (root, source, input) = if let Some(input_path) = configured {
-        let root = std::env::var_os("BILIMUSIC_R34_HOST_ROOT")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                std::env::temp_dir().join(format!("bilimusic-r34-host-{}", uuid::Uuid::new_v4()))
-            });
-        cleanup = root.clone();
-        (root, "cli", load_drill_input(&PathBuf::from(input_path)))
+    let parent = configured
+        .as_ref()
+        .and_then(|_| std::env::var_os("BILIMUSIC_R34_HOST_ROOT"))
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let directory = drill_directory(&parent);
+    let (source, input) = if let Some(input_path) = configured {
+        ("cli", load_drill_input(&PathBuf::from(input_path)))
     } else {
-        let root =
-            std::env::temp_dir().join(format!("bilimusic-r34-host-{}", uuid::Uuid::new_v4()));
-        cleanup = root.clone();
         let (upgrade_id, packages) = fixture_drill_packages();
         (
-            root,
             "fixture",
             DrillInput {
                 packages,
@@ -572,7 +593,11 @@ fn r34_freeze_host_upgrade_drill() {
             },
         )
     };
-    let result = run_value(host_upgrade_drill(input, root, source));
+    let result = run_value(host_upgrade_drill(
+        input,
+        directory.path().to_owned(),
+        source,
+    ));
     if let Some(output) = output {
         if let Some(parent) = output.parent() {
             fs::create_dir_all(parent).unwrap();
@@ -584,5 +609,5 @@ fn r34_freeze_host_upgrade_drill() {
         assert_eq!(result["failure"]["error"], json!("Storage"));
         assert_eq!(result["success"]["activeSwitched"], json!(true));
     }
-    let _ = fs::remove_dir_all(cleanup);
+    directory.close().unwrap();
 }
