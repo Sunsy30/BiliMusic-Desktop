@@ -12,7 +12,7 @@ type SaveOrder = (expected: string[], ordered: string[]) => Promise<void>
 type Draft = {items: OrganizeItem[]; expected: string[]; epoch: number; scope: string}
 type Drop = ListDrop & {id: string}
 
-export function useOrganizer(items: OrganizeItem[], label: string, options: {saveOrder?: SaveOrder; expected?: string[]; layout?: 'grid' | 'list'; scope?: string} = {}) {
+export function useOrganizer(items: OrganizeItem[], label: string, options: {saveOrder?: SaveOrder; expected?: string[]; layout?: 'grid' | 'list'; scope?: string; manualSortEntity?: string} = {}) {
   const query = useListPreferences(),
     savePreferences = useSaveListPreferences()
   const scope = options.scope ?? ''
@@ -85,6 +85,10 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
       if (options.saveOrder) await options.saveOrder(token.expected, ordered)
       else {
         const changes = rankChanges(ordered, query.data?.preferences || [])
+        const entity = options.manualSortEntity
+        const rule = entity && query.data?.preferences.find(row => row.entity === entity)?.sortRule
+        // Save the visible order and its rule together, even when the old ranks already match.
+        if (entity && rule && rule !== 'source:asc') changes.push({entity, sortRule: 'source:asc'})
         if (changes.length) await savePreferences(changes)
       }
       if (current()) cancel()

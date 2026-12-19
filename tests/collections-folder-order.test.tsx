@@ -292,6 +292,26 @@ describe('R38 collection directory ordering', () => {
     expect(mocks.control.writes).toHaveLength(1)
   })
 
+  test.each(['source:desc', 'name:asc', 'date:desc', 'plays:asc'])('manual ordering from %s persists as displayed in one write', async sortRule => {
+    const folder = 'collectionFolder:A'
+    mocks.control.preferences = [
+      {entity: folder, sortRule},
+      {entity: 'collectionFolder:B', sortRule: 'name:desc'}
+    ]
+    const {view} = mount('A')
+    const [a, b, c] = titles(view)
+    await startOrganizer(view)
+    fireEvent.keyDown(handles(view)[0], {key: 'ArrowDown'})
+    await waitFor(() => expect(titles(view)).toEqual([b, a, c]))
+    await finishOrganizer(view)
+    expect(mocks.control.writes).toHaveLength(1)
+    expect(mocks.control.writes[0].changes).toContainEqual({entity: folder, sortRule: 'source:asc'})
+    expect(titles(view)).toEqual([b, a, c])
+    view.unmount()
+    expect(titles(mount('A').view)).toEqual([b, a, c])
+    expect(mocks.control.preferences).toContainEqual({entity: 'collectionFolder:B', sortRule: 'name:desc'})
+  })
+
   test('sorting rules stay pure and switching back to the source rule returns to manual order', async () => {
     mocks.control.preferences = [
       {entity: 'collectionFolder:A', sortRule: 'source:asc'},

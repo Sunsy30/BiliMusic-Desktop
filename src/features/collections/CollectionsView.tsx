@@ -138,6 +138,7 @@ export function CollectionsView({
   const organizerItems = needle ? [] : directoryEntries
   const organizer = useOrganizer(organizerItems, '整理收藏', {
     layout: sidebar ? 'list' : 'grid',
+    manualSortEntity: collectionOrderEntity(folderId),
     scope: `collections:${root ? 'root' : folderId}`
   })
   const matchedFolders = root ? folders.filter(item => matches(item.name)) : []
