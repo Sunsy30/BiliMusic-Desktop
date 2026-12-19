@@ -925,7 +925,7 @@
       "tests/settings-rows.test.mjs",
       "tests/floating-lyrics-settings-layout.test.mjs",
       "tests/storage-overview-settings.test.tsx",
-      "tests/rows-layout-compat.test.mjs"
+      "tests/rows-layout-compat.test.ts"
     ]
   },
   {
@@ -1025,7 +1025,7 @@
       "tests/collection-dialog.test.mjs",
       "tests/ui-primitives-guard.test.mjs",
       "tests/ui-rows.test.tsx",
-      "tests/rows-layout-compat.test.mjs"
+      "tests/rows-layout-compat.test.ts"
     ]
   },
   {
