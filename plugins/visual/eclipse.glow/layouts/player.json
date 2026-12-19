@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "surface": "player",
+  "capabilities": [
+    "visual.layout"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "root": {
+    "type": "column",
+    "gap": "small",
+    "padding": "small",
+    "children": [
+      {
+        "type": "row",
+        "gap": "small",
+        "align": "center",
+        "justify": "between",
+        "children": [
+          {
+            "type": "region",
+            "id": "player.back",
+            "accept": "control"
+          },
+          {
+            "type": "region",
+            "id": "player.title",
+            "accept": "title",
+            "grow": 1
+          },
+          {
+            "type": "region",
+            "id": "player.lyrics_toggle",
+            "accept": "control"
+          },
+          {
+            "type": "region",
+            "id": "player.favorite",
+            "accept": "control"
+          }
+        ]
+      },
+      {
+        "type": "region",
+        "id": "player.lyrics",
+        "accept": "text.line",
+        "grow": 1,
+        "minHeight": 110
+      },
+      {
+        "type": "region",
+        "id": "player.accessory",
+        "accept": "widget",
+        "optional": true,
+        "minHeight": 96
+      },
+      {
+        "type": "region",
+        "id": "player.progress",
+        "accept": "progress"
+      },
+      {
+        "type": "row",
+        "gap": "small",
+        "align": "center",
+        "children": [
+          {
+            "type": "region",
+            "id": "player.transport",
+            "accept": "control",
+            "grow": 1
+          },
+          {
+            "type": "region",
+            "id": "player.queue",
+            "accept": "control"
+          }
+        ]
+      }
+    ]
+  }
+}

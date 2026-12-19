@@ -7,8 +7,8 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 use tauri::{
-    Emitter, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewUrl,
+    WebviewWindow, WebviewWindowBuilder,
 };
 use tauri_plugin_store::StoreExt;
 use tauri_plugin_window_state::{StateFlags, WindowExt};
@@ -512,6 +512,229 @@ pub fn floating_lyrics_unlock(window: WebviewWindow) -> Result<(), String> {
         .locked
         .store(false, Ordering::Release);
     window.hide().map_err(|e| e.to_string())
+}
+
+pub(crate) const PLUGIN_WINDOW_LABEL_PREFIX: &str = "plugin-lyrics-";
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct PluginWindowGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+pub(crate) fn plugin_window_geometry(
+    window: &WebviewWindow,
+    requested: PluginWindowGeometry,
+) -> PluginWindowGeometry {
+    let scale = window.scale_factor().unwrap_or(1.0);
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let width = requested.width.clamp(240, 1600);
+    let height = requested.height.clamp(120, 900);
+    let monitors = window.available_monitors().unwrap_or_default();
+    let px = |value: i32| f64::from(value) * scale;
+    let on_display = monitors.iter().any(|monitor| {
+        let origin = monitor.position();
+        let size = monitor.size();
+        px(requested.x) >= f64::from(origin.x)
+            && px(requested.x) < f64::from(origin.x) + f64::from(size.width)
+            && px(requested.y) >= f64::from(origin.y)
+            && px(requested.y) < f64::from(origin.y) + f64::from(size.height)
+    });
+    if on_display || monitors.is_empty() {
+        return PluginWindowGeometry {
+            x: requested.x,
+            y: requested.y,
+            width,
+            height,
+        };
+    }
+    let monitor = window
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| monitors.into_iter().next());
+    let Some(monitor) = monitor else {
+        return PluginWindowGeometry {
+            x: requested.x,
+            y: requested.y,
+            width,
+            height,
+        };
+    };
+    let origin = monitor.position();
+    let size = monitor.size();
+    let monitor_scale = monitor.scale_factor();
+    let monitor_scale = if monitor_scale.is_finite() && monitor_scale > 0.0 {
+        monitor_scale
+    } else {
+        scale
+    };
+    let monitor_x = f64::from(origin.x) / monitor_scale;
+    let monitor_y = f64::from(origin.y) / monitor_scale;
+    let monitor_width = f64::from(size.width) / monitor_scale;
+    let monitor_height = f64::from(size.height) / monitor_scale;
+    PluginWindowGeometry {
+        x: (monitor_x + ((monitor_width - f64::from(width)) / 2.0).max(0.0)).round() as i32,
+        y: (monitor_y + ((monitor_height - f64::from(height)) / 2.0).max(0.0)).round() as i32,
+        width,
+        height,
+    }
+}
+
+pub(crate) fn apply_plugin_window_geometry(
+    window: &WebviewWindow,
+    requested: PluginWindowGeometry,
+) -> tauri::Result<PluginWindowGeometry> {
+    let geometry = plugin_window_geometry(window, requested);
+    window.set_size(LogicalSize::new(
+        f64::from(geometry.width),
+        f64::from(geometry.height),
+    ))?;
+    window.set_position(LogicalPosition::new(
+        f64::from(geometry.x),
+        f64::from(geometry.y),
+    ))?;
+    Ok(geometry)
+}
+
+pub(crate) fn apply_plugin_window_transparency(
+    window: &WebviewWindow,
+    transparent: bool,
+    light: bool,
+) -> tauri::Result<()> {
+    let color = if transparent {
+        tauri::window::Color(0, 0, 0, 0)
+    } else if light {
+        tauri::window::Color(242, 245, 250, 255)
+    } else {
+        tauri::window::Color(11, 23, 33, 255)
+    };
+    window.set_background_color(Some(color))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn create_plugin_lyrics_window(
+    app: &tauri::AppHandle,
+    label: &str,
+    width: u32,
+    height: u32,
+    position: Option<(i32, i32)>,
+    always_on_top: bool,
+    click_through: bool,
+    transparent: bool,
+) -> Result<(WebviewWindow, PluginWindowGeometry), String> {
+    let width = width.clamp(240, 1600);
+    let height = height.clamp(120, 900);
+    let window = WebviewWindowBuilder::new(
+        app,
+        label,
+        WebviewUrl::App("index.html?window=plugin-lyrics".into()),
+    )
+    .title("BiliMusic 插件歌词")
+    .inner_size(f64::from(width), f64::from(height))
+    .min_inner_size(240.0, 120.0)
+    .decorations(false)
+    .transparent(true)
+    .shadow(false)
+    .always_on_top(always_on_top)
+    .skip_taskbar(true)
+    .resizable(!click_through)
+    .focused(false)
+    .visible(false)
+    .build()
+    .map_err(|error| error.to_string())?;
+    let geometry = match position {
+        Some((x, y)) => match apply_plugin_window_geometry(
+            &window,
+            PluginWindowGeometry {
+                x,
+                y,
+                width,
+                height,
+            },
+        ) {
+            Ok(geometry) => geometry,
+            Err(error) => {
+                let _ = window.close();
+                return Err(error.to_string());
+            }
+        },
+        None => match center_plugin_window(&window, width, height) {
+            Ok(geometry) => geometry,
+            Err(error) => {
+                let _ = window.close();
+                return Err(error.to_string());
+            }
+        },
+    };
+    if let Err(error) = window
+        .set_ignore_cursor_events(click_through)
+        .and_then(|_| apply_plugin_window_transparency(&window, transparent, false))
+    {
+        let _ = window.close();
+        return Err(error.to_string());
+    }
+    Ok((window, geometry))
+}
+
+pub(crate) fn center_plugin_window(
+    window: &WebviewWindow,
+    width: u32,
+    height: u32,
+) -> tauri::Result<PluginWindowGeometry> {
+    let width = width.clamp(240, 1600);
+    let height = height.clamp(120, 900);
+    let fallback = PluginWindowGeometry {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    };
+    let monitor = window.primary_monitor().ok().flatten().or_else(|| {
+        window
+            .available_monitors()
+            .ok()
+            .and_then(|mut list| list.drain(..).next())
+    });
+    let geometry = match monitor {
+        Some(monitor) => {
+            let origin = monitor.position();
+            let size = monitor.size();
+            let scale = monitor.scale_factor();
+            let scale = if scale.is_finite() && scale > 0.0 {
+                scale
+            } else {
+                1.0
+            };
+            let monitor_x = f64::from(origin.x) / scale;
+            let monitor_y = f64::from(origin.y) / scale;
+            let monitor_width = f64::from(size.width) / scale;
+            let monitor_height = f64::from(size.height) / scale;
+            PluginWindowGeometry {
+                x: (monitor_x + ((monitor_width - f64::from(width)) / 2.0).max(0.0)).round() as i32,
+                y: (monitor_y + ((monitor_height - f64::from(height)) / 2.0).max(0.0)).round()
+                    as i32,
+                width,
+                height,
+            }
+        }
+        None => fallback,
+    };
+    window.set_size(LogicalSize::new(
+        f64::from(geometry.width),
+        f64::from(geometry.height),
+    ))?;
+    window.set_position(LogicalPosition::new(
+        f64::from(geometry.x),
+        f64::from(geometry.y),
+    ))?;
+    Ok(geometry)
 }
 
 #[cfg(test)]

@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "layout": "stardust.flow/layouts/player",
+  "bindings": {
+    "player.primary": "host/controls/playPause",
+    "lyrics.background": "river.motion/effects/stardust",
+    "player.accessory": "stardust.flow/widgets/turntable"
+  },
+  "params": {
+    "accent": "#a8e8ff",
+    "accent_alt": "#b79cff",
+    "face": "#101a2d",
+    "face_alt": "#27406e",
+    "rim": "#5878a8",
+    "ink": "#eef7ff",
+    "glow": 0.68,
+    "rim_width": 3,
+    "ticks": 28,
+    "grooves": 0.18,
+    "sparkle": 30,
+    "show_cover": false,
+    "caption": "STARDUST",
+    "blur": 6,
+    "surface_alpha": 0.56
+  },
+  "capabilities": [
+    "visual.presets"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ]
+}

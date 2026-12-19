@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "合并主线标准页 Preact 11.3.0 固定规则与 R34 作者工具，工具链升级到 1.7.0、SDK 1.9.0。",
+  "detail": "保留主线 #269 的 Preact 精确 11.3.0 声明、固定运行时与 README 1.6.0 记录，同时保留 R34 视觉作者工具记录与 ./vite 导出。plugin-tools 1.7.0 同时依赖 @bilimusic/plugin-sdk 1.9.0 与精确 preact 11.3.0，CLI 版本与 visual-vite 离线模板的 vendor 清单同步更新；M5 兼容矩阵、验收手册、冻结演练文档与 m5-compat-lock.json 同步到工具链 1.7.0。"
+}

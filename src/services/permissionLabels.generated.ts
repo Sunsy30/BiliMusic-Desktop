@@ -36,5 +36,6 @@ export const permissionLabels: Record<string, string> = {
   'extensions.provide': '提供插件接口',
   'extensions.call': '调用其他插件',
   'storage.blob': '读写插件私有 Blob 存储',
-  'mcp.serve': '向 MCP 客户端提供插件工具'
+  'mcp.serve': '向 MCP 客户端提供插件工具',
+  'window.floating': '控制桌面独立歌词窗口'
 }

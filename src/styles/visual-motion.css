@@ -25,6 +25,20 @@
   object-fit: cover;
 }
 
+.visual-shared-effect-layer,
+.visual-shared-frame {
+  pointer-events: none;
+}
+
+.visual-shared-effect-layer {
+  transform-origin: center;
+  will-change: transform, opacity;
+}
+
+.visual-shared-frame {
+  border-radius: inherit;
+}
+
 .visual-shared-text {
   position: absolute;
   top: 0;
@@ -45,6 +59,104 @@
   bottom: 0;
   left: 0;
   pointer-events: none;
+}
+
+.visual-task-surface {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 4px;
+  pointer-events: none;
+}
+
+.visual-task-decoration {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  height: 12px;
+  margin-top: -6px;
+  overflow: hidden;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.visual-task-deco {
+  position: absolute;
+  pointer-events: none;
+}
+
+.visual-task-deco[data-task-target="progress"] {
+  top: 2px;
+  right: 0;
+  bottom: 2px;
+  left: 0;
+  border-radius: 999px;
+  background: var(--cyan);
+  opacity: 0.9;
+  will-change: clip-path, opacity, color, background-color, transform;
+}
+
+.visual-task-deco[data-task-target="self.gleam"] {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 22px;
+  margin-left: -11px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, var(--ink), transparent);
+  opacity: 0.85;
+  will-change: left, transform, opacity;
+}
+
+.visual-task-paths {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.visual-task-path-line {
+  fill: none;
+  stroke: var(--cyan);
+  stroke-width: 1;
+  opacity: 0.3;
+}
+
+.visual-task-path-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 18px;
+  height: 12px;
+  margin: -6px 0 0 -9px;
+  border-radius: 999px;
+  background: radial-gradient(circle, var(--ink) 0%, var(--cyan) 58%, transparent 76%);
+  opacity: 0.95;
+  will-change: left, top;
+}
+
+.download-progress-wrap {
+  position: relative;
+  display: block;
+  min-width: 0;
+}
+
+.download-progress-wrap > progress {
+  display: block;
+}
+
+.download-progress-effect {
+  position: absolute;
+  top: 50%;
+  right: 0;
+  left: 0;
+  margin-top: -2px;
 }
 
 .visual-navigation-scrim {

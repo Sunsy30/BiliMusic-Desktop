@@ -27,6 +27,8 @@ function emitType(shape) {
   if (shape.variants) return shape.variants.map(item => emit(item, true)).join(' | ')
   if (shape.text) return 'string'
   if (shape.integer) return 'number'
+  if (shape.number) return 'number'
+  if (shape.color) return 'string'
   if (shape.items) return 'Array<' + emit(shape.items, true) + '>'
   return '{' + [fields(shape.required, true), fields(shape.optional, true, true)].filter(Boolean).join(',') + '}'
 }
@@ -35,6 +37,8 @@ function emitCheck(shape) {
   if (shape.variants) return 'any(' + shape.variants.map(item => emit(item, false)).join(',') + ')'
   if (shape.text) return 'text(' + shape.text + ',' + shape.min + ')'
   if (shape.integer) return 'integer(' + shape.min + ',' + shape.integer + ')'
+  if (shape.number) return 'number(' + shape.number.min + ',' + shape.number.max + ')'
+  if (shape.color) return 'color'
   if (shape.items) return 'array(' + emit(shape.items, false) + ',' + shape.max + ',' + shape.min + ')'
   const required = fields(shape.required, false)
   const optional = fields(shape.optional, false)

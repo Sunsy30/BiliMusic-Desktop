@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "补齐视觉播放适配层的界面清单登记。",
+  "detail": "将 VisualPlaybackProvider.tsx 登记到 app 界面面，恢复 check:ui 的静态清单检查；不改变界面行为。"
+}

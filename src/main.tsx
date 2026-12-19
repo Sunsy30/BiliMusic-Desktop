@@ -2,13 +2,13 @@ import './shared/runtimeCompatibility'
 import {retryOnceUnlessBiliPaused} from './services/biliRequestStatus'
 import './styles/components/content-visibility.css'
 import {FloatingLyricsUnlockWindow} from './features/lyrics/FloatingLyricsUnlockWindow'
-import {FloatingLyricsWindow} from './features/lyrics/FloatingLyricsWindow'
+import {FloatingLyricsWindow, PluginLyricsWindow} from './features/lyrics/FloatingLyricsWindow'
 import {installAuxiliaryIconTheme} from './services/extensionIconTheme'
 import {installTextScale} from './services/textScale'
 import {installListDivider} from './services/listDivider'
 import {RecoveryShell} from './runtime/RecoveryShell'
 import {fetchStartupBootStatus, isRecoveryRequested, resetExtensionThemeStorage, resolveBootMode} from './runtime/recovery'
-import {StrictMode, useEffect} from 'react'
+import {StrictMode, useEffect, type ReactNode} from 'react'
 import {installStartupDiagnostics} from './services/diagnostics'
 import {createRoot} from 'react-dom/client'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
@@ -50,12 +50,14 @@ const queryClient = new QueryClient({
 
 const floatingMode = new URLSearchParams(location.search).get('window')
 const floating = !isMobile && (floatingMode === 'lyrics' || floatingMode === 'lyrics-unlock')
+const pluginLyrics = !isMobile && floatingMode === 'plugin-lyrics'
 const tray = !isMobile && floatingMode === 'tray'
 if (tray) {
   document.documentElement.dataset.auxWindow = 'tray'
   document.getElementById('app-bootstrap')?.remove()
 }
-const diagnoseReady = !floating && !tray ? installStartupDiagnostics() : undefined
+if (pluginLyrics) document.getElementById('app-bootstrap')?.remove()
+const diagnoseReady = !floating && !pluginLyrics && !tray ? installStartupDiagnostics() : undefined
 function DiagnosticBoot() {
   useEffect(() => {
     diagnoseReady?.()
@@ -80,7 +82,7 @@ import.meta.hot?.dispose(() => {
 })
 
 async function mount() {
-  const auxiliaryWindow = floating || tray
+  const auxiliaryWindow = floating || pluginLyrics || tray
   const status = auxiliaryWindow ? undefined : await fetchStartupBootStatus()
   const mode = resolveBootMode({search: location.search, auxiliaryWindow, status})
   if (mode === 'recovery' && status) {
@@ -103,28 +105,24 @@ async function mount() {
     import('./runtime/bootAssembly')
   ])
   stopRuntime = mode === 'background' ? installBackgroundRuntime(queryClient) : installMainWindowRuntime(queryClient)
+  let windowContent: ReactNode
+  if (tray) windowContent = <TrayPlayer />
+  else if (pluginLyrics) windowContent = <PluginLyricsWindow />
+  else if (floating) windowContent = floatingMode === 'lyrics-unlock' ? <FloatingLyricsUnlockWindow /> : <FloatingLyricsWindow />
+  else
+    windowContent = (
+      <>
+        <SubtitleController />
+        <PageBackdrop.Provider value={<PageThemeBackdrop />}>
+          <App />
+        </PageBackdrop.Provider>
+        <DiagnosticBoot />
+      </>
+    )
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       <ViewportProvider>
-        <QueryClientProvider client={queryClient}>
-          {tray ? (
-            <TrayPlayer />
-          ) : floating ? (
-            floatingMode === 'lyrics-unlock' ? (
-              <FloatingLyricsUnlockWindow />
-            ) : (
-              <FloatingLyricsWindow />
-            )
-          ) : (
-            <>
-              <SubtitleController />
-              <PageBackdrop.Provider value={<PageThemeBackdrop />}>
-                <App />
-              </PageBackdrop.Provider>
-              <DiagnosticBoot />
-            </>
-          )}
-        </QueryClientProvider>
+        <QueryClientProvider client={queryClient}>{windowContent}</QueryClientProvider>
       </ViewportProvider>
     </StrictMode>
   )
@@ -166,5 +164,6 @@ import './styles/desktop-titlebar.css'
 import './styles/extension-theme.css'
 import './styles/theme-material.css'
 import './styles/material-roles.css'
+import './styles/visual-composition.css'
 
 import './shared/viewport.css'

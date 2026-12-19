@@ -91,7 +91,14 @@ const requests = {
   'extensions.list': ['catalog.lyrics-search'],
   'extensions.call': [{provider: 'author.lyrics', contract: 'catalog.lyrics-search', version: 1, method: 'search', input: null}],
   'mcp.registerTool': [{name: 'demo.echo', description: 'Echo the input back', inputSchema: {type: 'object'}, risk: 'read', confirm: 'never'}],
-  'mcp.unregisterTool': ['demo.echo']
+  'mcp.unregisterTool': ['demo.echo'],
+  'window.create': [{area: 'floating-lyrics', position: {x: 10, y: 10, width: 720, height: 176}, alwaysOnTop: true, clickThrough: false, transparent: true}],
+  'window.update': ['handle', {lines: [{timeMs: 0, text: 'Line'}], position: 0}],
+  'window.setAlwaysOnTop': ['handle', true],
+  'window.setClickThrough': ['handle', false],
+  'window.setPosition': ['handle', {x: 10, y: 10, width: 720, height: 176}],
+  'window.setTransparent': ['handle', true],
+  'window.close': ['handle']
 }
 
 test('documents and exposes every public method exactly once', async () => {

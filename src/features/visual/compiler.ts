@@ -798,6 +798,153 @@ export function compileVisualGestures(listValue: unknown, field: string, options
   })
 }
 
+export type VisualDrawingBackend = (typeof VISUAL.drawing.backends)[number]
+export type VisualDrawingLayerKind = (typeof VISUAL.drawing.layerKinds)[number]
+
+export type CompiledDrawingLayer = {
+  readonly id: string
+  readonly kind: VisualDrawingLayerKind
+  readonly target: string
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+  readonly color: string
+  readonly opacity: number
+  readonly z: number
+  readonly radius?: number
+  readonly stroke?: string
+  readonly strokeWidth?: number
+  readonly path?: string
+  readonly count?: number
+  readonly seed?: number
+  readonly gap?: number
+  readonly size?: number
+}
+
+export type CompiledDrawing = {
+  readonly backend: VisualDrawingBackend
+  readonly layers: readonly CompiledDrawingLayer[]
+  readonly hasBars: boolean
+  readonly hasParticles: boolean
+  readonly hasBackground: boolean
+  readonly instances: number
+}
+
+function compileDrawingLayer(rawValue: unknown, field: string, pathIds: ReadonlySet<string>, usedIds: Set<string>): CompiledDrawingLayer {
+  const raw = closedRecord(rawValue, field, ['id', 'kind'], ['target', 'x', 'y', 'width', 'height', 'color', 'opacity', 'z', 'radius', 'stroke', 'strokeWidth', 'path', 'count', 'seed', 'gap', 'size'])
+  const id = localId(raw.id, `${field}.id`)
+  if (usedIds.has(id)) fail(`${field}.id`)
+  usedIds.add(id)
+  const kind = choiceValue(raw.kind, `${field}.kind`, new Set<string>(VISUAL.drawing.layerKinds)) as VisualDrawingLayerKind
+  if (kind === 'path') {
+    closedRecord(raw, field, ['id', 'kind', 'path'], ['target', 'color', 'opacity', 'z', 'strokeWidth', 'stroke'])
+    const path = localId(raw.path, `${field}.path`)
+    if (!pathIds.has(path)) fail(`${field}.path`, 'Unknown drawing path', 'invalid_reference')
+    const target = raw.target === undefined ? `path.${path}` : textValue(raw.target, `${field}.target`, 96)
+    if (raw.target !== undefined) validateDrawingTarget(target, `${field}.target`, pathIds)
+    const color = raw.color === undefined ? '#ffffff' : formatVisualColor(parseVisualColor(textValue(raw.color, `${field}.color`, 9)))
+    const stroke = raw.stroke === undefined ? undefined : formatVisualColor(parseVisualColor(textValue(raw.stroke, `${field}.stroke`, 9)))
+    const strokeWidth = raw.strokeWidth === undefined ? undefined : finiteNumber(raw.strokeWidth, `${field}.strokeWidth`, 0, 256)
+    const opacity = raw.opacity === undefined ? 1 : finiteNumber(raw.opacity, `${field}.opacity`, 0, 1)
+    const z = raw.z === undefined ? 0 : finiteNumber(raw.z, `${field}.z`, -1000, 1000)
+    return Object.freeze({id, kind, target, x: 0, y: 0, width: 100, height: 100, color, opacity, z, path, ...(stroke === undefined ? {} : {stroke}), ...(strokeWidth === undefined ? {} : {strokeWidth})})
+  }
+  const baseRequired = ['id', 'kind', 'x', 'y', 'width', 'height']
+  const baseOptional = ['target', 'color', 'opacity', 'z', 'stroke', 'strokeWidth']
+  if (kind === 'rect') closedRecord(raw, field, baseRequired, [...baseOptional, 'radius'])
+  else if (kind === 'ellipse') closedRecord(raw, field, baseRequired, baseOptional)
+  else if (kind === 'bars') closedRecord(raw, field, [...baseRequired, 'count'], ['target', 'color', 'opacity', 'z', 'gap'])
+  else closedRecord(raw, field, [...baseRequired, 'count', 'seed'], ['target', 'color', 'opacity', 'z', 'size'])
+  const x = finiteNumber(raw.x, `${field}.x`, -10000, 10000)
+  const y = finiteNumber(raw.y, `${field}.y`, -10000, 10000)
+  const width = finiteNumber(raw.width, `${field}.width`, 0, 10000)
+  const height = finiteNumber(raw.height, `${field}.height`, 0, 10000)
+  const target = raw.target === undefined ? `self.${id}` : textValue(raw.target, `${field}.target`, 96)
+  if (raw.target !== undefined) validateDrawingTarget(target, `${field}.target`, pathIds)
+  const color = raw.color === undefined ? '#ffffff' : formatVisualColor(parseVisualColor(textValue(raw.color, `${field}.color`, 9)))
+  const stroke = raw.stroke === undefined ? undefined : formatVisualColor(parseVisualColor(textValue(raw.stroke, `${field}.stroke`, 9)))
+  const strokeWidth = raw.strokeWidth === undefined ? undefined : finiteNumber(raw.strokeWidth, `${field}.strokeWidth`, 0, 256)
+  const opacity = raw.opacity === undefined ? 1 : finiteNumber(raw.opacity, `${field}.opacity`, 0, 1)
+  const z = raw.z === undefined ? 0 : finiteNumber(raw.z, `${field}.z`, -1000, 1000)
+  const radius = raw.radius === undefined ? undefined : finiteNumber(raw.radius, `${field}.radius`, 0, 10000)
+  let count: number | undefined
+  let seed: number | undefined
+  let gap: number | undefined
+  let size: number | undefined
+  if (kind === 'bars') {
+    count = integerValue(raw.count, `${field}.count`, 1, VISUAL.drawing.limits.bars)
+    gap = raw.gap === undefined ? 0.2 : finiteNumber(raw.gap, `${field}.gap`, 0, 1)
+  } else if (kind === 'particles') {
+    count = integerValue(raw.count, `${field}.count`, 1, VISUAL.drawing.limits.instances)
+    seed = integerValue(raw.seed, `${field}.seed`, 0, 2147483647)
+    size = raw.size === undefined ? 2.4 : finiteNumber(raw.size, `${field}.size`, 0, 100)
+  }
+  return Object.freeze({
+    id,
+    kind,
+    target,
+    x,
+    y,
+    width,
+    height,
+    color,
+    opacity,
+    z,
+    ...(radius === undefined ? {} : {radius}),
+    ...(stroke === undefined ? {} : {stroke}),
+    ...(strokeWidth === undefined ? {} : {strokeWidth}),
+    ...(count === undefined ? {} : {count}),
+    ...(seed === undefined ? {} : {seed}),
+    ...(gap === undefined ? {} : {gap}),
+    ...(size === undefined ? {} : {size})
+  })
+}
+
+function validateDrawingTarget(target: string, field: string, pathIds: ReadonlySet<string>) {
+  const segments = target.split('.')
+  if (segments.length > 3 || !segments.every(segment => localIdPattern.test(segment))) fail(field)
+  if (roleSet.has(target)) return
+  if (segments.length !== 2) fail(field)
+  const [prefix, id] = segments
+  if (prefix === 'path') {
+    if (!pathIds.has(id)) fail(field, 'Unknown drawing path', 'invalid_reference')
+    return
+  }
+  if (!['source', 'destination', 'target', 'region', 'self'].includes(prefix)) fail(field)
+}
+
+function compileDrawing(value: unknown, field: string, pathIds: ReadonlySet<string>): CompiledDrawing | undefined {
+  if (value === undefined) return undefined
+  const raw = closedRecord(value, field, ['backend', 'layers'])
+  const backend = choiceValue(raw.backend, `${field}.backend`, new Set<string>(VISUAL.drawing.backends)) as VisualDrawingBackend
+  const list = arrayValue(raw.layers, `${field}.layers`, 1, VISUAL.drawing.limits.layers)
+  const usedIds = new Set<string>()
+  const layers = list.map((entry, index) => compileDrawingLayer(entry, `${field}.layers[${index}]`, pathIds, usedIds))
+  let instances = 0
+  let hasBars = false
+  let hasParticles = false
+  let hasBackground = false
+  for (const layer of layers) {
+    if (layer.kind === 'bars') {
+      hasBars = true
+      instances += layer.count ?? 0
+    } else if (layer.kind === 'particles') {
+      hasParticles = true
+      instances += layer.count ?? 0
+    }
+    if (layer.target === 'background') hasBackground = true
+  }
+  return Object.freeze({
+    backend,
+    layers: Object.freeze(layers),
+    hasBars,
+    hasParticles,
+    hasBackground,
+    instances
+  })
+}
+
 export type CompiledEffect = {
   readonly kind: 'effect'
   readonly schema: 1
@@ -814,6 +961,7 @@ export type CompiledEffect = {
   readonly masks: ReadonlyMap<string, CompiledMask>
   readonly states?: CompiledStateMachine
   readonly gestures: readonly CompiledGesture[]
+  readonly drawing?: CompiledDrawing
   readonly summary: {
     readonly tracks: number
     readonly keyframes: number
@@ -873,7 +1021,7 @@ function validateCapabilitiesValue(value: unknown, field: string, effectivePlatf
 }
 
 export function compileVisualEffect(document: unknown, options: VisualCompileOptions = {}): CompiledEffect {
-  const raw = closedRecord(document, 'effects', ['schema', 'match', 'driver', 'tracks'], ['capabilities', 'platforms', 'params', 'nodes', 'paths', 'masks', 'states', 'gestures', 'fallback'])
+  const raw = closedRecord(document, 'effects', ['schema', 'match', 'driver', 'tracks'], ['capabilities', 'platforms', 'params', 'nodes', 'paths', 'masks', 'states', 'gestures', 'fallback', 'drawing'])
   if (bytesOf(raw, 'effects') > limits.documentBytes) fail('effects', 'Visual document exceeds its size limit', 'budget_exceeded')
   if (raw.schema !== VISUAL.schema) fail('effects.schema')
   const match = closedRecord(raw.match, 'effects.match', ['role'], ['intent', 'surface', 'region'])
@@ -912,6 +1060,7 @@ export function compileVisualEffect(document: unknown, options: VisualCompileOpt
       masks.set(compiled.id, compiled)
     })
   }
+  const drawing = compileDrawing(raw.drawing, 'effects.drawing', new Set(paths.keys()))
   const states = compileStates(raw.states, 'effects.states')
   const tracks = compileTracks(raw.tracks, 'effects.tracks', {nodes: nodeIds, paths: new Set(paths.keys()), masks: new Set(masks.keys())})
   const gestures = compileVisualGestures(raw.gestures, 'effects.gestures', options, effectivePlatforms)
@@ -933,6 +1082,7 @@ export function compileVisualEffect(document: unknown, options: VisualCompileOpt
     masks,
     ...(states === undefined ? {} : {states}),
     gestures: Object.freeze(gestures),
+    ...(drawing === undefined ? {} : {drawing}),
     summary: Object.freeze({
       tracks: tracks.length,
       keyframes,
