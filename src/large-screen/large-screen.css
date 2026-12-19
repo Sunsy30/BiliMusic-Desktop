@@ -217,6 +217,9 @@ html[data-layout="large"],html[data-layout="large"] body,html[data-layout="large
 .large-action-list { display:grid;gap:8px; }
 [data-layout="large"] .large-action-list>button { justify-content:flex-start;border-radius:12px;font-size:var(--text-rem-1-05); }
 .large-action-list>button svg { color:var(--muted); }
+.large-action-list>button.action-danger { color:var(--coral); }
+.large-action-list>button.action-danger svg { color:currentColor; }
+.large-action-group-label { margin:8px 0 0;padding:6px 2px 0;border-top:1px solid var(--line);color:var(--muted);font-size:var(--text-12); }
 .large-toast { position:fixed;bottom:112px;left:50%;transform:translateX(-50%);z-index:500;max-width:80vw;background:var(--panel-raised)!important;box-shadow:0 12px 42px #0003;border:1px solid var(--line)!important;color:var(--ink)!important; }
 .large-playback-error{display:flex;align-items:center;gap:8px 18px;flex-wrap:wrap;padding:10px 14px;border-radius:12px}
 .large-settings-common .settings-card,.large-disclosure { display:block;border:1px solid var(--line);border-radius:20px;background:var(--panel);margin:18px 0;padding:0; }

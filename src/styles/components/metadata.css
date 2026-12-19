@@ -19,7 +19,9 @@
 .metadata-cover-address summary::-webkit-details-marker { display:none; }
 .metadata-cover-address[open] summary { margin-bottom:8px; }
 .metadata-cover-address[open] summary>svg:last-child { transform:rotate(180deg); }
-.metadata-match-toolbar { display:flex;align-items:center;justify-content:space-between;gap:10px; }
+.metadata-match-toolbar { display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap; }
+.metadata-match-actions { display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap; }
+.metadata-match-actions > * + * { margin-left:8px; }
 .metadata-editor-form .metadata-source-picker>button { display:flex;align-items:center;gap:8px;width:auto;min-height:40px;padding:9px 11px;border:0;border-radius:11px;background:var(--base);color:var(--muted);font:inherit;font-size:var(--text-12); }
 .metadata-editor-form .metadata-match-button { display:flex;align-items:center;justify-content:center;gap:7px;min-height:40px;padding:10px 14px;border:0;border-radius:11px;background:color-mix(in srgb,var(--cyan) 10%,transparent);color:var(--cyan);font:inherit;font-size:var(--text-12);font-weight:600;cursor:pointer; }
 .metadata-match-results { margin-top:20px;padding-top:15px;border-top:1px solid var(--line); }

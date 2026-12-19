@@ -114,6 +114,7 @@ const uiMocks = {
     export const clearStoredLyrics = async () => null
     export const getVideoSource = async () => null
     export const getVideoParts = async () => ({parts: []})
+    export const saveLibraryTrack = async track => track
     export const getVideoDescription = async () => null
     export const lyricMatchVersion = async () => null
     export const searchMetadataCatalog = async () => null

@@ -4,9 +4,9 @@ import {componentHooks, loadComponent} from './helpers/component-fixture.mjs'
 
 const hooks = componentHooks()
 const dialogHooks = componentHooks()
-const client = {invalidateQueries: async () => {}}
+const client = {invalidateQueries: async () => {}, getQueryData: () => undefined}
 const query = {data: {items: [{bvid: 'season:10:12'}], folders: []}}
-const queryMocks = {useQueryClient: () => client, useQuery: () => query}
+const queryMocks = {useQueryClient: () => client, useQuery: options => (JSON.stringify(options?.queryKey ?? '').includes('downloads') ? {data: [], error: null} : query)}
 const calls = []
 const changeCollection = async (...args) => {
   calls.push(args)
@@ -55,26 +55,34 @@ const {TrackActionsHost} = await loadComponent('src/features/library/TrackAction
   '../../shared/ConfirmRemovalDialog': {ConfirmRemovalDialog},
   '../../shared/CollectionDialog': {CollectionDialog: 'collection-dialog'},
   '../../shared/useOverlayDismiss': {useOverlayDismiss() {}},
-  '../video/VideoDescription': {videoDescriptionBvid() {}},
-  '../player/offlinePlayback': {useOfflinePlayback() {}, offlineUnavailable: () => false},
-  '../../shared/VisibilityControls': {},
-  '../../services/contentVisibility': {useVisibilityRules() {}},
-  '../plugins/Contributions': {ExtensionCommands: 'extension-commands'},
-  '../../shared/icons': Object.fromEntries(['Captions', 'Download', 'FileText', 'FolderPlus', 'ListMusic', 'ListVideo', 'Pencil', 'Play', 'RefreshCw', 'SkipForward', 'Sparkles', 'Trash2'].map(name => [name, 'svg'])),
-  '../../services/desktopApi': {removeTrackFromPlaylist, FAVORITES_PLAYLIST_ID: 'favorites', commandErrorMessage},
+  '../../services/contentVisibility': {useVisibilityRules: () => [], useContentVisibility: {getState: () => ({rules: []})}, saveVisibility: async () => {}},
+  '../plugins/Contributions': {ContributionIcon: 'contribution-icon'},
+  '../plugins/host': {executeExtension: async () => {}, hasExtensionHost: false, useDesktopExtensions: Object.assign(selector => selector({extensions: []}), {getState: () => ({extensions: []})})},
+  '../player/offlinePlayback': {
+    useOfflinePlayback: Object.assign(() => ({offline: false, library: null}), {getState: () => ({offline: false, library: null})}),
+    offlineUnavailable: () => false
+  },
+  '../../shared/icons': Object.fromEntries(['Captions', 'Download', 'Eye', 'EyeOff', 'FolderPlus', 'Heart', 'ListMusic', 'ListVideo', 'LoaderCircle', 'Pencil', 'Play', 'Puzzle', 'RefreshCw', 'RotateCw', 'Sparkles', 'Trash2', 'X'].map(name => [name, 'svg'])),
+  '../../services/desktopApi': {removeTrackFromPlaylist, FAVORITES_PLAYLIST_ID: 'favorites', commandErrorMessage, listDownloads: async () => [], removeDownloads: async () => ({failed: []})},
   '../downloads/DownloadDialog': {DownloadDialogHost: 'download-host'},
+  '../downloads/downloadBatch': {
+    cancelDownload: async () => {},
+    removeQueuedTrack: () => {},
+    useDownloadBatch: Object.assign(selector => selector({queued: [], active: null, busy: false}), {getState: () => ({queued: [], active: null, busy: false})}),
+    visibleDownloadQueue: records => records
+  },
   '../downloads/downloadRequest': {},
   '../downloads/downloadSelection': {},
   '../lyrics/TrackLyricsDialog': {},
-  '../player/TrackTrimDialog': {},
   '../player/playerStore': {},
   './MetadataDialog': {},
   './PlaylistPicker': {},
   './editableTrack': {},
   './TrackMenuButton': {},
-  './useTrackAutoMatch': {useTrackAutoMatch: () => ({matching: new Set()})},
+  './useTrackAutoMatch': {useTrackAutoMatch: () => ({matching: new Set(), notice: undefined, dismiss() {}, run: async () => {}})},
   './trackActionStore': {
     useTrackActions: Object.assign(() => ({menu: menuOpen ? menu : null, adding: null}), {
+      getState: () => ({menu: menuOpen ? menu : null, adding: null}),
       setState: () => {
         menuOpen = false
       }
@@ -115,7 +123,7 @@ function setup(t) {
 }
 
 for (const scenario of [
-  {name: 'removing a playlist track', render: TrackActionsHost, label: '从当前歌单移除', confirm: '移除歌曲', args: [menu.playlistId, track.id]},
+  {name: 'removing a playlist track', render: TrackActionsHost, label: '移出歌单', confirm: '移除歌曲', args: [menu.playlistId, track.id]},
   {name: 'removing a collection', render: () => CollectionMenu({item}), label: '取消收藏', confirm: '取消收藏', args: ['remove', item.bvid]},
   {name: 'unfollowing a creator', render: () => CreatorActions({item: {bvid: 'up:10', title: '测试 UP 主'}, folders: []}), label: '取消关注', confirm: '取消关注', args: ['remove', 'up:10']}
 ]) {

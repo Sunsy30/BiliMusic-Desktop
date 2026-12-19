@@ -91,6 +91,30 @@ function native({deferred = [], onRead, matchTracks = false, legacyIds = [], pro
       switch (cmd) {
         case 'account_session':
           return 'fixture-session'
+        case 'downloads_list':
+          return []
+        case 'library_save_track': {
+          const track = args.track
+          return {
+            id: track.id,
+            bvid: track.bvid,
+            aid: track.aid,
+            cid: track.cid,
+            page: track.page,
+            sourceTitleContext: track.sourceTitleContext,
+            sourceTitle: track.sourceTitle,
+            sourceDisplayTitle: track.sourceTitle,
+            sourceVideoTitle: track.sourceVideoTitle,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            coverUrl: track.coverUrl,
+            durationSeconds: track.durationSeconds,
+            uploaderId: track.uploaderId,
+            uploaderName: track.uploaderName,
+            liked: false
+          }
+        }
         case 'content_visibility':
           return {session: 'fixture-session', rules: []}
         case 'collections_list':
@@ -270,9 +294,15 @@ test('a protected legacy track does not trigger confirmation and is skipped', as
   assert.equal(fixture.commits.length, 0)
 })
 
-const openAutoMatchMenu = (track, actions = {}) => {
+const openMetadata = async (track, actions = {}) => {
   act(() => useTrackActions.setState({menu: {track, x: 16, y: 16, editLyrics: true, ...actions}}))
-  return within(document.body).queryByRole('menuitem', {name: '自动匹配'})
+  const portal = within(document.body)
+  const edit = portal.queryByRole('menuitem', {name: '编辑歌曲信息'})
+  if (!edit || edit.disabled) return {edit}
+  fireEvent.click(edit)
+  const dialog = await portal.findByRole('dialog')
+  const autoMatch = await within(dialog).findByRole('button', {name: /自动匹配/})
+  return {edit, dialog, autoMatch}
 }
 
 test('single-track auto-match bypasses confirmation, blocks duplicate starts, and refreshes saved metadata and lyrics', async t => {
@@ -295,12 +325,14 @@ test('single-track auto-match bypasses confirmation, blocks duplicate starts, an
   client.setQueryData(accountQueryKey('library'), [track])
   mount(TrackActionsHost)
 
-  fireEvent.click(openAutoMatchMenu(track))
+  const opened = await openMetadata(track)
+  fireEvent.click(opened.autoMatch)
   assert.equal(portal.queryByRole('menu'), null)
   assert.equal(portal.queryByRole('dialog'), null)
   assert.equal(portal.getByRole('status').textContent, `正在自动匹配「${track.title}」…`)
   await waitFor(() => assert.ok(finish))
-  assert.equal(openAutoMatchMenu(track).disabled, true)
+  const duplicate = await openMetadata(track)
+  assert.equal(duplicate.autoMatch.disabled, true)
   assert.equal(fixture.snapshots.length, 1)
   assert.deepEqual(fixture.snapshots[0], {trackId: track.id, allowMissing: true, overwriteLegacy: true, forceOverwrite: true})
   const [request] = fixture.commits
@@ -318,7 +350,8 @@ test('single-track auto-match bypasses confirmation, blocks duplicate starts, an
   assert.equal(lyrics[0].trackId, track.id)
   assert.equal(lyrics[0].selectedManually, false)
   assert.equal(client.getQueryState(accountQueryKey('library')).isInvalidated, true)
-  assert.equal(portal.getByRole('menuitem', {name: '自动匹配'}).disabled, false)
+  assert.equal(within(duplicate.dialog).getByRole('button', {name: /自动匹配/}).disabled, false)
+  fireEvent.click(within(duplicate.dialog).getByRole('button', {name: '取消'}))
   fireEvent.click(toast)
   assert.equal(toast.isConnected, false)
 })
@@ -329,12 +362,15 @@ test('single-track auto-match resolves linked single-part IDs and applies menu a
   const linkedVideo = {multipart: false, onRemove() {}}
   const fixture = native({onRead: () => single})
   mount(TrackActionsHost)
-  assert.equal(openAutoMatchMenu(track, {linkedVideo: {...linkedVideo, multipart: true}}), null)
-  assert.equal(openAutoMatchMenu({...track, sourceExpired: true}, {linkedVideo}).disabled, true)
+  assert.equal((await openMetadata(track, {linkedVideo: {...linkedVideo, multipart: true}})).edit, null)
+  assert.equal((await openMetadata({...track, sourceExpired: true}, {linkedVideo})).edit.disabled, true)
   act(() => useOfflinePlayback.setState({offline: true}))
-  assert.equal(openAutoMatchMenu(track, {linkedVideo}).disabled, true)
+  const offline = await openMetadata(track, {linkedVideo})
+  assert.equal(offline.autoMatch.disabled, true)
+  fireEvent.click(within(offline.dialog).getByRole('button', {name: '取消'}))
   act(() => useOfflinePlayback.setState({offline: false}))
-  fireEvent.click(openAutoMatchMenu(track, {linkedVideo}))
+  const ready = await openMetadata(track, {linkedVideo})
+  fireEvent.click(ready.autoMatch)
   await within(document.body).findByRole('button', {name: '已自动匹配：独唱 - 乐队'})
   assert.deepEqual(fixture.detailReads, [single.bvid])
   assert.equal(fixture.commits[0].newTrack.cid, 31)
@@ -352,7 +388,7 @@ test('single-track auto-match reports unmatched, conflict and provider failure o
   ]) {
     clearMocks()
     native(options)
-    fireEvent.click(openAutoMatchMenu(track))
+    fireEvent.click((await openMetadata(track)).autoMatch)
     assert.equal((await portal.findByRole('button', {name: message})).textContent, message)
   }
 })
@@ -362,7 +398,7 @@ test('an account switch during single-track matching prevents a late commit and 
   let finish
   const fixture = native({search: () => new Promise(resolve => (finish = resolve))})
   mount(TrackActionsHost)
-  fireEvent.click(openAutoMatchMenu(track))
+  fireEvent.click((await openMetadata(track)).autoMatch)
   await waitFor(() => assert.ok(finish))
   await act(async () => {
     advanceAccountEpoch()

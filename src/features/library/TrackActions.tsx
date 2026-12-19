@@ -1,49 +1,111 @@
 import {HistoryDeleteDialog} from './HistoryDeleteDialog'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
-import {VideoDescriptionBody, videoDescriptionBvid} from '../video/VideoDescription'
-import {CollectionDialog} from '../../shared/CollectionDialog'
 import {useOverlayDismiss} from '../../shared/useOverlayDismiss'
 import {offlineUnavailable, useOfflinePlayback} from '../player/offlinePlayback'
-import {HideAction} from '../../shared/VisibilityControls'
-import {useVisibilityRules} from '../../services/contentVisibility'
+import {trackHidden, visibilityChange} from '../../domain/contentVisibility'
+import {useContentVisibility, saveVisibility, useVisibilityRules} from '../../services/contentVisibility'
 import {accountQueryKey} from '../../services/queryKeys'
-import {useQueryClient} from '@tanstack/react-query'
-import {ExtensionCommands} from '../plugins/Contributions'
-import {Captions, Download, FileText, FolderPlus, ListMusic, ListVideo, Pencil, Play, RefreshCw, SkipForward, Sparkles, Trash2} from '../../shared/icons'
-import {useEffect, useLayoutEffect, useRef, useState} from 'react'
+import {useQuery, useQueryClient} from '@tanstack/react-query'
+import {ContributionIcon} from '../plugins/Contributions'
+import {executeExtension, hasExtensionHost, useDesktopExtensions} from '../plugins/host'
+import {Captions, Download, Eye, EyeOff, FolderPlus, Heart, ListMusic, ListVideo, LoaderCircle, Pencil, Play, Puzzle, RefreshCw, RotateCw, Sparkles, Trash2, X} from '../../shared/icons'
+import {useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {createPortal} from 'react-dom'
+import type {IconReference} from '../../../packages/plugin-sdk/sdk.mjs'
+import type {DownloadRecord} from '../../domain/downloads'
 import type {Track} from '../../domain/track'
 import {accountEpoch} from '../../services/accountScope'
-import {commandErrorMessage, FAVORITES_PLAYLIST_ID, removeTrackFromPlaylist, saveLibraryTrack} from '../../services/desktopApi'
+import {commandErrorMessage, FAVORITES_PLAYLIST_ID, listDownloads, removeDownloads, removeTrackFromPlaylist, saveLibraryTrack} from '../../services/desktopApi'
 import {DownloadDialogHost} from '../downloads/DownloadDialog'
+import {cancelDownload, removeQueuedTrack, useDownloadBatch, visibleDownloadQueue} from '../downloads/downloadBatch'
 import {chooseDownload} from '../downloads/downloadRequest'
 import {downloadSelectionMessage, prepareDownloadSelection} from '../downloads/downloadSelection'
 import {TrackLyricsDialog} from '../lyrics/TrackLyricsDialog'
-import {TrackTrimDialog} from '../player/TrackTrimDialog'
 import {usePlayerStore} from '../player/playerStore'
 import {MetadataDialog} from './MetadataDialog'
 import {PlaylistPicker} from './PlaylistPicker'
 import {prepareEditableTrack} from './editableTrack'
 import {chooseTrackPlaylist, useTrackActions} from './trackActionStore'
+import {createDownloadRemovalSnapshot, downloadRemovalSnapshotCurrent, selectTrackActions, selectedTrackAction, type DownloadRemovalSnapshot, type TrackAction, type TrackActionCallbacks, type TrackActionInput} from './trackActionModel'
 import {useTrackAutoMatch} from './useTrackAutoMatch'
 
 export {PlaylistButton, TrackMenuButton} from './TrackMenuButton'
-export function TrackActionsHost() {
-  const offline = useOfflinePlayback()
+
+type OpenMenu = NonNullable<ReturnType<typeof useTrackActions.getState>['menu']>
+const actionAvailable = () => undefined
+
+function actionIcon(action: TrackAction): ReactNode {
+  if (action.extension) {
+    if (action.extension.icon && typeof action.extension.icon === 'object') return <ContributionIcon plugin={action.extension.plugin} icon={action.extension.icon as IconReference} size={15} />
+    return <Puzzle size={15} />
+  }
+  switch (action.kind) {
+    case 'play':
+      return <Play size={15} />
+    case 'play-next':
+      return <ListMusic size={15} />
+    case 'favorite':
+      return <Heart size={15} fill="none" />
+    case 'add-to-playlist':
+      return <FolderPlus size={15} />
+    case 'open-parts':
+      return <ListVideo size={15} />
+    case 'replace-video':
+      return <RefreshCw size={15} />
+    case 'download':
+    case 'download-manage':
+      return <Download size={15} />
+    case 'download-progress':
+      return <LoaderCircle size={15} />
+    case 'cancel-download':
+      return <X size={15} />
+    case 'retry-download':
+      return <RotateCw size={15} />
+    case 'edit-metadata':
+      return <Pencil size={15} />
+    case 'edit-lyrics':
+      return <Captions size={15} />
+    case 'hide':
+      return action.label === '恢复显示' ? <Eye size={15} /> : <EyeOff size={15} />
+    case 'remove-download':
+    case 'remove-linked':
+    case 'remove-history':
+    case 'remove-playlist':
+    case 'remove-queue':
+      return <Trash2 size={15} />
+    default:
+      return <Sparkles size={15} />
+  }
+}
+
+export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: () => void} = {}) {
+  const offlineState = useOfflinePlayback()
   const {menu, adding} = useTrackActions()
-  const visibilityRules = useVisibilityRules()
+  useVisibilityRules()
+  useDesktopExtensions(state => state.extensions)
+  const queued = useDownloadBatch(state => state.queued)
+  const activeDownload = useDownloadBatch(state => state.active)
+  const downloadBusy = useDownloadBatch(state => state.busy)
   const [editing, setEditing] = useState<Track | null>(null)
-  const [description, setDescription] = useState<{bvid: string; title: string} | null>(null)
-  const bvid = menu ? videoDescriptionBvid(menu.track.source) : undefined
   const [matching, setMatching] = useState<Track | null>(null)
-  const [trimming, setTrimming] = useState<Track | null>(null)
   const [error, setError] = useState('')
   const [historyTrack, setHistoryTrack] = useState<Track>()
   const [removal, setRemoval] = useState<{playlistId: string; track: Track}>()
+  const [downloadRemoval, setDownloadRemoval] = useState<DownloadRemovalSnapshot>()
   const element = useRef<HTMLDivElement>(null)
   const menuLayer = useRef<HTMLDivElement>(null)
   const editRequest = useRef(0)
   const client = useQueryClient()
+  const downloadsQuery = useQuery({
+    queryKey: accountQueryKey('downloads'),
+    queryFn: listDownloads,
+    networkMode: 'always',
+    enabled: Boolean(menu),
+    refetchOnMount: 'always',
+    refetchOnWindowFocus: menu ? 'always' : false,
+    refetchInterval: query => (menu && (downloadBusy || query.state.data?.some(item => item.status === 'queued' || item.status === 'downloading')) ? 1000 : false)
+  })
+  const downloads = useMemo(() => visibleDownloadQueue(downloadsQuery.data ?? [], queued, activeDownload), [downloadsQuery.data, queued, activeDownload])
   useEffect(() => {
     const clear = () => {
       ++editRequest.current
@@ -51,9 +113,8 @@ export function TrackActionsHost() {
       setEditing(null)
       setHistoryTrack(undefined)
       setRemoval(undefined)
+      setDownloadRemoval(undefined)
       setMatching(null)
-      setTrimming(null)
-      setDescription(null)
     }
     window.addEventListener('bilimusic-account-changing', clear)
     return () => {
@@ -128,6 +189,256 @@ export function TrackActionsHost() {
       if (epoch === accountEpoch()) setError(commandErrorMessage(cause))
     }
   }
+  const buildAvailability = (menuValue: OpenMenu): TrackActionCallbacks => {
+    const track = menuValue.track
+    const linked = menuValue.linkedVideo
+    return {
+      play: actionAvailable,
+      playNext: actionAvailable,
+      addToPlaylist: actionAvailable,
+      download: track.source.provider === 'bilibili' ? actionAvailable : undefined,
+      removeDownload: actionAvailable,
+      retryDownload: actionAvailable,
+      cancelDownload: actionAvailable,
+      editMetadata: !linked?.multipart ? actionAvailable : undefined,
+      editLyrics: menuValue.editLyrics && !linked?.multipart ? actionAvailable : undefined,
+      hide: menuValue.visibilityScope ? actionAvailable : undefined,
+      openParts: menuValue.openParts ? actionAvailable : undefined,
+      replaceVideo: menuValue.replaceVideo ? actionAvailable : undefined,
+      removeLinked: linked ? actionAvailable : undefined,
+      deleteHistory: menuValue.recentHistory ? actionAvailable : undefined,
+      removePlaylist: menuValue.playlistId && menuValue.playlistId !== FAVORITES_PLAYLIST_ID ? actionAvailable : undefined,
+      favorite: menuValue.favorite ? actionAvailable : undefined,
+      extension: actionAvailable,
+      manageDownloads: onOpenDownloads && !menuValue.removeDownload ? actionAvailable : undefined
+    }
+  }
+  const buildCallbacks = (menuValue: OpenMenu): TrackActionCallbacks => {
+    const track = menuValue.track
+    const linked = menuValue.linkedVideo
+    const callbacks: TrackActionCallbacks = {
+      play: () => {
+        if (menuValue.play) menuValue.play()
+        else if (menuValue.tracks?.length) void usePlayerStore.getState().playFromList(menuValue.tracks, track.id)
+        else void usePlayerStore.getState().play(track)
+        useTrackActions.setState({menu: null})
+      },
+      playNext: () => {
+        if (menuValue.playNext) menuValue.playNext()
+        else usePlayerStore.getState().playNext([track])
+        useTrackActions.setState({menu: null})
+      },
+      addToPlaylist: () => chooseTrackPlaylist([track]),
+      download: track.source.provider === 'bilibili' ? () => void download(track, menuValue.visibilityScope, Boolean(menuValue.linkedVideo)) : undefined,
+      removeDownload: records => {
+        if (menuValue.removeDownload) {
+          if (menuValue.epoch !== undefined && menuValue.epoch !== accountEpoch()) return
+          closeMenu()
+          menuValue.removeDownload()
+        } else if (records.length) {
+          const snapshot = createDownloadRemovalSnapshot(track, records, accountEpoch())
+          if (!snapshot) {
+            void client.invalidateQueries({queryKey: accountQueryKey('downloads')})
+            setError('下载记录已变化，已刷新，请重新确认')
+            return
+          }
+          setDownloadRemoval(snapshot)
+          closeMenu()
+        }
+      },
+      retryDownload: record => {
+        const epoch = accountEpoch()
+        closeMenu()
+        if (epoch !== accountEpoch()) return
+        chooseDownload([track], undefined, record.status === 'failed' ? {[record.trackId]: record.targetPath.replace(/[\\/][^\\/]+$/, '')} : undefined)
+      },
+      cancelDownload: records => {
+        const epoch = accountEpoch()
+        const target = records[0]
+        if (!target) return
+        const latestBatch = useDownloadBatch.getState()
+        if (latestBatch.queued.some(item => item.id === target.id || item.track.id === track.id)) removeQueuedTrack(track.id)
+        else void cancelDownload(target, client).catch(cause => (epoch === accountEpoch() ? setError(commandErrorMessage(cause)) : undefined))
+        closeMenu()
+      },
+      editMetadata: !linked?.multipart ? () => void edit(track, false, Boolean(linked)) : undefined,
+      editLyrics: menuValue.editLyrics && !linked?.multipart ? () => void edit(track, true, Boolean(linked)) : undefined,
+      hide: menuValue.visibilityScope
+        ? async () => {
+            const scope = menuValue.visibilityScope!
+            const epoch = accountEpoch()
+            const hidden = trackHidden(track, scope, useContentVisibility.getState().rules)
+            try {
+              await saveVisibility([visibilityChange(track, scope, !hidden)])
+            } catch (cause) {
+              if (epoch === accountEpoch()) setError(commandErrorMessage(cause))
+            }
+          }
+        : undefined,
+      openParts: menuValue.openParts
+        ? () => {
+            const openParts = menuValue.openParts
+            useTrackActions.setState({menu: null})
+            openParts?.()
+          }
+        : undefined,
+      replaceVideo: menuValue.replaceVideo
+        ? () => {
+            const replace = menuValue.replaceVideo
+            useTrackActions.setState({menu: null})
+            replace?.()
+          }
+        : undefined,
+      removeLinked: linked
+        ? () => {
+            closeMenu()
+            linked.onRemove()
+          }
+        : undefined,
+      deleteHistory: menuValue.recentHistory
+        ? () => {
+            setHistoryTrack(track)
+            closeMenu()
+          }
+        : undefined,
+      removePlaylist:
+        menuValue.playlistId && menuValue.playlistId !== FAVORITES_PLAYLIST_ID
+          ? () => {
+              setRemoval({playlistId: menuValue.playlistId!, track})
+              closeMenu()
+            }
+          : undefined,
+      favorite: menuValue.favorite
+        ? () => {
+            closeMenu()
+            return menuValue.favorite?.()
+          }
+        : undefined,
+      extension: (plugin, command) => {
+        if (menuValue.epoch !== undefined && menuValue.epoch !== accountEpoch()) return
+        closeMenu()
+        void executeExtension(plugin, {command}, {tracks: [track]}).catch(() => undefined)
+      }
+    }
+    if (onOpenDownloads && !menuValue.removeDownload)
+      callbacks.manageDownloads = () => {
+        closeMenu()
+        onOpenDownloads()
+      }
+    return callbacks
+  }
+  const buildInput = (menuValue: OpenMenu, callbacks: TrackActionCallbacks, reactiveDownloads?: readonly DownloadRecord[]): TrackActionInput => {
+    const track = menuValue.track
+    const rules = useContentVisibility.getState().rules
+    const liveOffline = useOfflinePlayback.getState()
+    const batch = useDownloadBatch.getState()
+    const liveDownloads = reactiveDownloads ?? visibleDownloadQueue(client.getQueryData<DownloadRecord[]>(accountQueryKey('downloads')) ?? downloadsQuery.data ?? [], batch.queued, batch.active)
+    const liveExtensions = hasExtensionHost ? useDesktopExtensions.getState().extensions : []
+    const commands = liveExtensions.flatMap(({manifest}) => (manifest.contributes?.commands ?? []).filter(command => command.placements?.includes('track.context')).map(command => ({plugin: manifest.id, id: command.id, title: command.title, icon: command.icon})))
+    const linked = menuValue.linkedVideo
+    const linkedExpired = Boolean(linked && track.sourceExpired)
+    const visibility = menuValue.visibilityScope ? {scope: menuValue.visibilityScope, hidden: trackHidden(track, menuValue.visibilityScope, rules)} : undefined
+    return {
+      track,
+      rowPrimary: menuValue.rowPrimary ?? 'play',
+      parts: menuValue.linkedVideo ? 'video' : 'episode',
+      playlistId: menuValue.playlistId,
+      favoritesPlaylistId: FAVORITES_PLAYLIST_ID,
+      recent: menuValue.recentHistory,
+      visibility,
+      linked: linked ? {multipart: linked.multipart, expired: linkedExpired} : undefined,
+      offline: liveOffline.offline,
+      offlineUnavailable: offlineUnavailable(track, liveOffline),
+      downloads: liveDownloads,
+      explicitDownloadRemoval: Boolean(menuValue.removeDownload),
+      favoritePending: menuValue.favoritePending,
+      downloadBusy: batch.busy,
+      extensionHost: hasExtensionHost,
+      extensionCommands: commands,
+      callbacks
+    }
+  }
+  const input = menu ? buildInput(menu, buildAvailability(menu), downloads) : undefined
+  const actions = input ? selectTrackActions(input) : []
+  const execute = (id: string) => {
+    if (!menu) return
+    const liveMenu = useTrackActions.getState().menu
+    if (!liveMenu || liveMenu !== menu || liveMenu.token !== menu.token) return
+    if (menu.epoch !== undefined && menu.epoch !== accountEpoch()) {
+      useTrackActions.setState({menu: null})
+      return
+    }
+    const latestInput = buildInput(menu, buildCallbacks(menu))
+    const latest = selectedTrackAction(latestInput, id)
+    if (!latest || latest.disabled) return
+    const current = useTrackActions.getState().menu
+    if (!current || current !== menu || current.token !== menu.token) return
+    useTrackActions.setState({menu: null})
+    if (latest.extension) {
+      const extension = latest.extension
+      if (menu.epoch !== undefined && menu.epoch !== accountEpoch()) return
+      void latestInput.callbacks?.extension?.(extension.plugin, extension.id)
+      return
+    }
+    const callbacks = latestInput.callbacks ?? {}
+    switch (latest.kind) {
+      case 'play':
+        return void callbacks.play?.()
+      case 'play-next':
+        return void callbacks.playNext?.()
+      case 'favorite':
+        return void callbacks.favorite?.()
+      case 'add-to-playlist':
+        return void callbacks.addToPlaylist?.()
+      case 'open-parts':
+        return void callbacks.openParts?.()
+      case 'replace-video':
+        return void callbacks.replaceVideo?.()
+      case 'download':
+        return void callbacks.download?.()
+      case 'cancel-download':
+        return void callbacks.cancelDownload?.(latest.records ?? [])
+      case 'download-manage':
+        return void callbacks.manageDownloads?.()
+      case 'retry-download':
+        return latest.records?.[0] && void callbacks.retryDownload?.(latest.records[0])
+      case 'remove-download':
+        return void callbacks.removeDownload?.(latest.records ?? [])
+      case 'edit-metadata':
+        return void callbacks.editMetadata?.()
+      case 'edit-lyrics':
+        return void callbacks.editLyrics?.()
+      case 'hide':
+        return void callbacks.hide?.()
+      case 'remove-linked':
+        return void callbacks.removeLinked?.()
+      case 'remove-history':
+        return void callbacks.deleteHistory?.()
+      case 'remove-playlist':
+        return void callbacks.removePlaylist?.()
+      case 'remove-queue':
+        return void callbacks.removeQueue?.()
+    }
+  }
+  const extensionCount = actions.filter(action => action.group === 'extension').length
+  const menuButtons: ReactNode[] = []
+  let extensionHeading = false
+  for (const action of actions) {
+    if (action.group === 'extension' && extensionCount > 1 && !extensionHeading) {
+      extensionHeading = true
+      menuButtons.push(
+        <p key="extension-commands-heading" className="track-menu-group-label" role="presentation">
+          扩展命令
+        </p>
+      )
+    }
+    menuButtons.push(
+      <button key={action.id} type="button" role="menuitem" className={[action.danger ? 'action-danger' : '', action.kind === 'download-progress' ? 'track-menu-progress' : ''].filter(Boolean).join(' ') || undefined} disabled={action.disabled} onClick={() => execute(action.id)}>
+        {actionIcon(action)}
+        {action.label}
+      </button>
+    )
+  }
   return createPortal(
     <>
       {menu && (
@@ -158,177 +469,7 @@ export function TrackActionsHost() {
             }}
           >
             <small>{menu.track.title}</small>
-            {menu.removeDownload && (
-              <button
-                role="menuitem"
-                className="action-danger"
-                onClick={() => {
-                  closeMenu()
-                  menu.removeDownload?.()
-                }}
-              >
-                <Trash2 size={15} />
-                删除下载
-              </button>
-            )}
-            {!menu.playlistId && (
-              <button
-                role="menuitem"
-                disabled={offlineUnavailable(menu.track, offline) || Boolean(menu.linkedVideo && menu.track.sourceExpired && !offline.offline)}
-                onClick={() => {
-                  if (menu.play) {
-                    menu.play()
-                  } else {
-                    void (menu.tracks ? usePlayerStore.getState().playFromList(menu.tracks, menu.track.id) : usePlayerStore.getState().play(menu.track))
-                  }
-                  useTrackActions.setState({menu: null})
-                }}
-              >
-                <Play size={15} />
-                播放
-              </button>
-            )}
-            {menu.openParts && (
-              <button
-                role="menuitem"
-                onClick={() => {
-                  useTrackActions.setState({menu: null})
-                  menu.openParts?.()
-                }}
-              >
-                <ListVideo size={15} />
-                {menu.linkedVideo ? '查看分 P' : '查看分集'}
-              </button>
-            )}
-            {menu.replaceVideo && (
-              <button
-                role="menuitem"
-                onClick={() => {
-                  const replace = menu.replaceVideo
-                  useTrackActions.setState({menu: null})
-                  replace?.()
-                }}
-              >
-                <RefreshCw size={15} />
-                更换视频
-              </button>
-            )}
-            <button
-              role="menuitem"
-              disabled={offlineUnavailable(menu.track, offline) || Boolean(menu.linkedVideo && menu.track.sourceExpired && !offline.offline)}
-              onClick={() => {
-                if (menu.playNext) {
-                  menu.playNext()
-                } else {
-                  usePlayerStore.getState().playNext([menu.track])
-                }
-                useTrackActions.setState({menu: null})
-              }}
-            >
-              <ListMusic size={15} />
-              下一首播放
-            </button>
-            {bvid && !menu.playlistId && (
-              <button
-                role="menuitem"
-                onClick={() => {
-                  setDescription({bvid, title: menu.track.videoTitle || menu.track.title})
-                  closeMenu()
-                }}
-              >
-                <FileText size={15} />
-                查看简介
-              </button>
-            )}
-            {menu.visibilityScope && <HideAction track={menu.track} scope={menu.visibilityScope} rules={visibilityRules} onDone={() => useTrackActions.setState({menu: null})} />}
-            <ExtensionCommands placement="track.context" menu onInvoke={closeMenu} getSelection={() => ({tracks: [menu.track]})} />
-            <button role="menuitem" onClick={() => chooseTrackPlaylist([menu.track])}>
-              <FolderPlus size={15} />
-              收藏到歌单…
-            </button>
-            {menu.track.source.provider === 'bilibili' && (
-              <button role="menuitem" disabled={Boolean(menu.linkedVideo && menu.track.sourceExpired)} onClick={() => void download(menu.track, menu.visibilityScope, Boolean(menu.linkedVideo))}>
-                <Download size={15} />
-                下载歌曲
-              </button>
-            )}
-            {!menu.linkedVideo?.multipart && (
-              <button role="menuitem" disabled={Boolean(menu.linkedVideo && menu.track.sourceExpired)} onClick={() => void edit(menu.track, false, Boolean(menu.linkedVideo))}>
-                <Pencil size={15} />
-                编辑歌曲信息
-              </button>
-            )}
-            {menu.editLyrics && !menu.linkedVideo?.multipart && (
-              <button role="menuitem" disabled={menu.track.sourceExpired} onClick={() => void edit(menu.track, true, Boolean(menu.linkedVideo))}>
-                <Captions size={15} />
-                匹配或更换歌词
-              </button>
-            )}
-            {!menu.linkedVideo?.multipart && (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  const target = menu.track
-                  closeMenu()
-                  setTrimming(target)
-                }}
-              >
-                <SkipForward size={15} />
-                跳过片头片尾
-              </button>
-            )}
-            {!menu.linkedVideo?.multipart && (
-              <button
-                type="button"
-                role="menuitem"
-                disabled={offlineUnavailable(menu.track, offline) || Boolean(menu.linkedVideo && menu.track.sourceExpired) || autoMatch.matching.has(menu.track.id)}
-                onClick={() => {
-                  closeMenu()
-                  void autoMatch.run(menu.track)
-                }}
-              >
-                <Sparkles size={15} />
-                自动匹配
-              </button>
-            )}
-            {menu.linkedVideo && (
-              <button
-                role="menuitem"
-                onClick={() => {
-                  closeMenu()
-                  menu.linkedVideo?.onRemove()
-                }}
-              >
-                <Trash2 size={15} />从 B 站收藏夹移除
-              </button>
-            )}
-            {menu.recentHistory && (
-              <button
-                type="button"
-                role="menuitem"
-                className="action-danger"
-                onClick={() => {
-                  setHistoryTrack(menu.track)
-                  closeMenu()
-                }}
-              >
-                <Trash2 size={15} />
-                删除播放记录
-              </button>
-            )}
-            {menu.playlistId && menu.playlistId !== FAVORITES_PLAYLIST_ID && (
-              <button
-                role="menuitem"
-                onClick={() => {
-                  setRemoval({playlistId: menu.playlistId!, track: menu.track})
-                  closeMenu()
-                }}
-              >
-                <Trash2 size={15} />
-                从当前歌单移除
-              </button>
-            )}
+            {menuButtons}
           </div>
         </div>
       )}
@@ -344,7 +485,7 @@ export function TrackActionsHost() {
       )}
       {removal && (
         <ConfirmRemovalDialog
-          title="从当前歌单移除"
+          title="移出歌单"
           confirmLabel="移除歌曲"
           onClose={() => setRemoval(undefined)}
           onConfirm={async current => {
@@ -355,12 +496,50 @@ export function TrackActionsHost() {
           从当前歌单移除「{removal.track.displayTitle || removal.track.title}」？歌曲仍会保留在其他歌单和音乐库中。
         </ConfirmRemovalDialog>
       )}
+      {downloadRemoval && (
+        <ConfirmRemovalDialog
+          title="删除文件"
+          confirmLabel="删除"
+          onClose={() => setDownloadRemoval(undefined)}
+          onConfirm={async current => {
+            const snapshot = downloadRemoval
+            const epoch = snapshot.epoch
+            if (epoch !== accountEpoch() || !current()) return
+            let latest: DownloadRecord[]
+            try {
+              latest = await listDownloads()
+            } catch (cause) {
+              if (epoch === accountEpoch() && current()) throw Error(commandErrorMessage(cause, '读取下载记录失败，请重试'))
+              return
+            }
+            if (epoch !== accountEpoch() || !current()) return
+            if (!downloadRemovalSnapshotCurrent(snapshot, latest)) {
+              await client.invalidateQueries({queryKey: accountQueryKey('downloads')})
+              if (epoch === accountEpoch() && current()) setError('下载记录已变化，已刷新，请重新确认')
+              return
+            }
+            const result = await removeDownloads(snapshot.records.map(record => record.id))
+            if (epoch === accountEpoch()) await client.invalidateQueries({queryKey: accountQueryKey('downloads')})
+            if (epoch !== accountEpoch() || !current()) return
+            if (result.failed.length) throw Error(commandErrorMessage(result.failed[0].message, '删除下载失败，请重试'))
+          }}
+        >
+          删除「{downloadRemoval.title}」的下载文件和下载记录？歌单和收藏不受影响。
+        </ConfirmRemovalDialog>
+      )}
       <DownloadDialogHost />
       {adding && <PlaylistPicker selection={adding} onClose={() => useTrackActions.setState({adding: null})} />}
       {editing && (
         <MetadataDialog
           track={editing}
           onClose={() => setEditing(null)}
+          onAutoMatch={() => {
+            const target = editing
+            setEditing(null)
+            void autoMatch.run(target)
+          }}
+          autoMatching={autoMatch.matching.has(editing.id)}
+          autoMatchDisabled={offlineUnavailable(editing, offlineState) || Boolean(editing.sourceExpired)}
           onSaved={track => {
             usePlayerStore.getState().updateTrack(track)
             setEditing(null)
@@ -368,13 +547,7 @@ export function TrackActionsHost() {
           }}
         />
       )}
-      {description && (
-        <CollectionDialog title="视频简介" className="video-description-dialog" onClose={() => setDescription(null)} mobileSheet>
-          <VideoDescriptionBody bvid={description.bvid} title={description.title} />
-        </CollectionDialog>
-      )}
       {matching && <TrackLyricsDialog key={matching.id} track={matching} onClose={() => setMatching(null)} />}
-      {trimming && <TrackTrimDialog key={trimming.id} track={trimming} onClose={() => setTrimming(null)} />}
       {error && (
         <button className="library-toast" aria-live="assertive" onClick={() => setError('')}>
           {error}

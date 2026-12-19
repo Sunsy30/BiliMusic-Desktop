@@ -468,7 +468,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
               const subtitle = detail ? `${statusLabel} · ${detail}` : statusLabel
               const resumable = item.status === 'paused' && item.track && item.options
               const taskDisabled = controlling || preparing || (item.status === 'paused' && activeItem?.id === item.id)
-              const menu = completed && track ? {play: () => void act(item), removeDownload: () => removal.request([item])} : undefined
+              const menu = completed && track ? {play: () => void act(item), removeDownload: () => removal.request([item]), rowPrimary: 'none' as const} : undefined
               return (
                 <MediaRow
                   as="article"

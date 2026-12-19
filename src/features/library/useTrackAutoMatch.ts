@@ -60,6 +60,7 @@ export function useTrackAutoMatch(refresh: () => void) {
     const title = track.displayTitle || track.title
     setNotice({message: `正在自动匹配「${title}」…`, pending: true})
     let resolvedId = track.id
+    let finalNotice: Notice | undefined
     try {
       const resolved = await resolveEditableTrack(track, current)
       if (!resolved || !current()) return
@@ -76,21 +77,28 @@ export function useTrackAutoMatch(refresh: () => void) {
       check()
       switch (result.outcome) {
         case 'matched':
-          setNotice(await applyMatchedResult(result.track, result.version, title, check, refresh))
+          finalNotice = await applyMatchedResult(result.track, result.version, title, check, refresh)
+          setNotice(finalNotice)
           break
         case 'unmatched':
-          setNotice({message: `未找到「${title}」的匹配歌曲或歌词`})
+          finalNotice = {message: `未找到「${title}」的匹配歌曲或歌词`}
+          setNotice(finalNotice)
           break
         case 'conflict':
         case 'protected':
-          setNotice({message: `「${title}」刚刚被修改，请重试自动匹配`, tone: 'error'})
+          finalNotice = {message: `「${title}」刚刚被修改，请重试自动匹配`, tone: 'error'}
+          setNotice(finalNotice)
           break
         case 'failed':
-          setNotice({message: `自动匹配失败：${commandErrorMessage(result.reason)}`, tone: 'error'})
+          finalNotice = {message: `自动匹配失败：${commandErrorMessage(result.reason)}`, tone: 'error'}
+          setNotice(finalNotice)
           break
       }
     } catch (cause) {
-      if (current()) setNotice({message: `自动匹配失败：${commandErrorMessage(cause)}`, tone: 'error'})
+      if (current()) {
+        finalNotice = {message: `自动匹配失败：${commandErrorMessage(cause)}`, tone: 'error'}
+        setNotice(finalNotice)
+      }
     } finally {
       if (current()) {
         active.delete(track.id)
@@ -98,6 +106,7 @@ export function useTrackAutoMatch(refresh: () => void) {
         setMatching(new Set(active.keys()))
       }
     }
+    return finalNotice
   }
 
   return {run, matching, notice, dismiss: () => setNotice(undefined)}

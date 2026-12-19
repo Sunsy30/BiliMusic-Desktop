@@ -213,6 +213,9 @@ img { -webkit-user-drag: none; }
 .track-context-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px; border: 0; border-radius: 6px; background: transparent; color: inherit; text-align: left; cursor: pointer; font-size: var(--text-12); }
 .track-context-menu button:hover,.track-context-menu button:focus-visible { background: var(--line); outline: none; }
 .track-context-menu button:disabled { opacity:.48;cursor:default;background:transparent; }
+.track-context-menu button.action-danger { color: var(--coral); }
+.track-context-menu .track-menu-group-label { margin: 8px 0 2px; padding: 5px 9px 2px; border-top: 1px solid var(--line); color: var(--muted); font-size: var(--text-10); letter-spacing: .04em; }
+.track-context-menu .track-menu-progress { opacity: .72; }
 .library-toast.track-auto-match-toast {
   max-width:calc(100% - 48px);
   max-width:min(360px,calc(100% - 48px));

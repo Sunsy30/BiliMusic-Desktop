@@ -46,6 +46,7 @@ import {ArrowLeft, ChevronDown, Download, Gauge, Image, LoaderCircle, Maximize2,
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import type {Track} from '../../domain/track'
 import {MetadataDialog} from '../library/MetadataDialog'
+import {useTrackAutoMatch} from '../library/useTrackAutoMatch'
 import {PlayingVideoReplacement} from '../library/PlayingVideoReplacement'
 import {TouchOptions} from '../../shared/TouchOptions'
 import {ActionMenu} from '../../shared/ActionMenu'
@@ -140,6 +141,11 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
     setDockActions(document.getElementById(dockActionsId))
   }, [dockActionsId, open])
   const queryClient = useQueryClient()
+  const autoMatch = useTrackAutoMatch(() => {
+    void queryClient.invalidateQueries({queryKey: accountQueryKey('library')})
+    void queryClient.invalidateQueries({queryKey: accountQueryKey('home-recent')})
+    void queryClient.invalidateQueries({queryKey: accountQueryKey('playlists')})
+  })
   const status = usePlayerStore(state => state.status)
   useKeepScreenAwake(lyricsKeepAwakeActive(open, status))
   const playbackSnapshot = useLyricPlaybackSnapshot({trackProgress: open && status !== 'playing'})
@@ -1647,6 +1653,13 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
           track={activeEditor.track}
           isCurrent={activeEditor.isCurrent}
           onClose={() => setEditing(null)}
+          onAutoMatch={() => {
+            const target = activeEditor.track
+            setEditing(null)
+            void autoMatch.run(target)
+          }}
+          autoMatching={autoMatch.matching.has(activeEditor.track.id)}
+          autoMatchDisabled={offline || Boolean(activeEditor.track.sourceExpired)}
           onSaved={updated => {
             usePlayerStore.getState().updateTrack(updated)
             setEditing(null)
@@ -1654,6 +1667,11 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
             void queryClient.invalidateQueries({queryKey: accountQueryKey('home-recent')})
           }}
         />
+      )}
+      {open && autoMatch.notice && (
+        <button type="button" className="library-toast track-auto-match-toast" aria-label={autoMatch.notice.message} data-tone={autoMatch.notice.tone} onClick={autoMatch.dismiss}>
+          <span role={autoMatch.notice.tone === 'error' ? 'alert' : 'status'}>{autoMatch.notice.message}</span>
+        </button>
       )}
       {open && replacingVideo && <PlayingVideoReplacement track={replacingVideo} onClose={() => setReplacingVideo(null)} />}
     </section>
