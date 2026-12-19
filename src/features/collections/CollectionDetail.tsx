@@ -6,7 +6,7 @@ import {useManagedVisibilityScope} from '../../shared/useManagedVisibilityScope'
 import {useVisibilityRules} from '../../services/contentVisibility'
 import {accountQueryKey} from '../../services/queryKeys'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {ArrowLeft, History, ListPlus, LoaderCircle, Play, Plus, RefreshCw, Search, X} from '../../shared/icons'
+import {ArrowLeft, FileText, History, ListPlus, LoaderCircle, Play, Plus, RefreshCw, Search, X} from '../../shared/icons'
 import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import type {Track} from '../../domain/track'
 import {filterSeasonSection, seasonResumeSelection} from '../../domain/seasonSections'
@@ -28,6 +28,7 @@ import {SeasonSections, useSeasonSection} from '../../shared/SeasonSections'
 import {formatDuration} from '../../shared/time'
 import {MobilePartsContent} from '../library/MobilePartsContent'
 import {VideoPartsList} from '../library/VideoPartsList'
+import {VideoDescriptionBody, videoDescriptionBvid} from '../video/VideoDescription'
 import {collectionPlayAction, prepareListPlayback, trackListEntry} from '../player/listPlayback'
 import {offlineEntries} from '../player/offlinePlayback'
 import {playbackIntent, resolveSeasonEntry, seasonPlaybackQueue, usePlayerStore} from '../player/playerStore'
@@ -84,6 +85,7 @@ function StandardCollectionDetail({
   const [filter, setFilter] = useState(''),
     [searchOpen, setSearchOpen] = useState(false),
     [seasonOpen, setSeasonOpen] = useState(false),
+    [description, setDescription] = useState<{bvid: string; title: string}>(),
     [copying, setCopying] = useState(false),
     [message, setMessage] = useState(''),
     [context, setContext] = useState<{left: number; top: number; nonce: number}>()
@@ -135,6 +137,7 @@ function StandardCollectionDetail({
   }, [detail, sections, selectedSection, detailSort.rule, detailSort.dates, detailSort.playCounts])
   const queueSource = {kind: reference ? ('season' as const) : ('video' as const), title: detail?.title || item.title, collectionRef: item.bvid, visibilityManaged: Boolean(visibilityScope)}
   const unit = reference ? '个视频' : '个分 P'
+  const descriptionBvid = !reference ? videoDescriptionBvid({provider: 'bilibili', bvid: item.bvid}) : undefined
   const keyword = (searchQuery ?? filter).trim().toLowerCase()
   const visibleTracks = tracks.filter(track => track.title.toLowerCase().includes(keyword) || Boolean(reference && track.videoTitle?.toLowerCase().includes(keyword)))
   const checkpoint = eligible ? progress.data : undefined
@@ -313,6 +316,19 @@ function StandardCollectionDetail({
                   contextPosition={context}
                   additionalActions={close => (
                     <>
+                      {descriptionBvid && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            close()
+                            setDescription({bvid: descriptionBvid, title: detail?.title || item.title})
+                          }}
+                        >
+                          <FileText size={16} />
+                          查看视频简介
+                        </button>
+                      )}
                       {primary.resume && (
                         <button
                           role="menuitem"
@@ -408,9 +424,22 @@ function StandardCollectionDetail({
           const parts = video?.parts.map(part => toTrack(video, part)) ?? []
           const close = () => setOpenedVideo(undefined)
           const queue = parts.length ? seasonPlaybackQueue(playbackTracks, parts[0], parts) : playbackTracks
+          const openedBvid = videoDescriptionBvid({provider: 'bilibili', bvid: openedVideo.source.bvid})
           if (isMobile && video && parts.length > 1) return <MobilePartsContent detail={video} onBack={close} playbackTracks={queue} queueSource={queueSource} showSeasonLink={false} />
           return (
             <CollectionDialog title={openedVideo.videoTitle || openedVideo.title} onClose={close}>
+              {openedBvid && (
+                <button
+                  type="button"
+                  className="collection-flat-button"
+                  onClick={() => {
+                    setDescription({bvid: openedBvid, title: openedVideo.videoTitle || openedVideo.title})
+                  }}
+                >
+                  <FileText size={16} />
+                  查看视频简介
+                </button>
+              )}
               {nested.isError ? (
                 <button className="load-more" onClick={() => void nested.refetch()}>
                   {commandErrorMessage(nested.error)} · 重试
@@ -429,6 +458,11 @@ function StandardCollectionDetail({
         <MobilePage title="B 站合集" onBack={() => setSeasonOpen(false)}>
           <StandardCollectionDetail embedded item={seasonCollection(season)} onBack={() => setSeasonOpen(false)} />
         </MobilePage>
+      )}
+      {description && (
+        <CollectionDialog title="视频简介" className="video-description-dialog" onClose={() => setDescription(undefined)} mobileSheet stacked={Boolean(openedVideo)}>
+          <VideoDescriptionBody bvid={description.bvid} title={description.title} />
+        </CollectionDialog>
       )}
     </section>
   )

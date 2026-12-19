@@ -953,7 +953,7 @@ export function App() {
         if (event.target === event.currentTarget) setDockSwipePhase('idle')
       }}
       onContextMenu={event => {
-        if (current) showTrackMenu(event, current)
+        if (current) showTrackMenu(event, current, undefined, undefined, {rowPrimary: 'none'})
       }}
     >
       <button
@@ -1731,7 +1731,12 @@ export function App() {
             </form>
           </OverlayRoot>
         )}
-        <TrackActionsHost />
+        <TrackActionsHost
+          onOpenDownloads={() => {
+            setLibraryTab('downloads')
+            setActiveNav('音乐库')
+          }}
+        />
       </div>
       {miniMode && (
         <MiniPlayer

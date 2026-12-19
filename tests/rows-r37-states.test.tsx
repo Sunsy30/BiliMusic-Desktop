@@ -10,7 +10,8 @@ const mocks = vi.hoisted(() => ({
   listDownloads: vi.fn<() => Promise<unknown[]>>(),
   runDownload: vi.fn(),
   saveLibraryTrack: vi.fn(),
-  playFromList: vi.fn()
+  playFromList: vi.fn(),
+  menuItems: [] as {track: unknown; actions?: {rowPrimary?: string; play?: () => void; removeDownload?: () => void}}[]
 }))
 
 vi.mock('../src/services/desktopApi', async importOriginal => {
@@ -29,7 +30,12 @@ vi.mock('../src/features/player/playerStore', () => ({
   }
 }))
 
-vi.mock('../src/features/library/TrackMenuButton', () => ({TrackMenuButton: () => null}))
+vi.mock('../src/features/library/TrackMenuButton', () => ({
+  TrackMenuButton: (props: {track: unknown; actions?: {rowPrimary?: string; play?: () => void; removeDownload?: () => void}}) => {
+    mocks.menuItems.push(props)
+    return null
+  }
+}))
 vi.mock('../src/features/settings/DiagnosticsSettings', () => ({DiagnosticsViewer: () => null}))
 vi.mock('../src/features/collections/CreatorsView', () => ({CreatorsView: () => null}))
 vi.mock('../src/features/collections/CollectionsView', () => ({CollectionsView: () => null}))
@@ -82,6 +88,7 @@ afterEach(() => {
   mocks.runDownload.mockReset()
   mocks.saveLibraryTrack.mockReset()
   mocks.playFromList.mockReset()
+  mocks.menuItems.length = 0
   useDownloadRequest.setState({request: null})
 })
 
@@ -109,6 +116,30 @@ describe('R37 list states', () => {
     expect(mocks.runDownload).not.toHaveBeenCalled()
     expect(mocks.saveLibraryTrack).not.toHaveBeenCalled()
     expect(mocks.playFromList).not.toHaveBeenCalled()
+    client.clear()
+  })
+
+  test('completed download menus keep play because the row itself does not play', async () => {
+    const track = {
+      id: 'bilibili:BV1test:11',
+      source: {provider: 'bilibili', bvid: 'BV1test', cid: 11, page: 1},
+      title: '测试歌曲',
+      durationSeconds: 200,
+      liked: false
+    }
+    mocks.listDownloads.mockResolvedValueOnce([{id: 'download-1', trackId: track.id, track, status: 'completed', receivedBytes: 100, totalBytes: 100, targetPath: '/music/song.m4a'}])
+    const client = queryClient()
+    const view = render(
+      <QueryClientProvider client={client}>
+        <DownloadsView />
+      </QueryClientProvider>
+    )
+    await waitFor(() => expect(mocks.menuItems.length).toBeGreaterThan(0))
+    const item = mocks.menuItems.at(-1)!
+    expect(item.actions?.rowPrimary).toBe('none')
+    expect(typeof item.actions?.play).toBe('function')
+    expect(typeof item.actions?.removeDownload).toBe('function')
+    view.unmount()
     client.clear()
   })
 

@@ -19,6 +19,7 @@ import {ArrowLeft, Captions, Expand, Heart, ListVideo, LoaderCircle, Music2, Pau
 import {usePlayerStore, logicalPlaybackIdentity, playbackClock, playbackRates, reloadCurrentAudioSource} from '../features/player/playerStore'
 import {PlaybackModeButton} from '../features/player/PlaybackModeButton'
 import {PlaybackSettings} from '../features/lyrics/PlaybackSettings'
+import {TrackTrimDialog, TrackTrimEntry} from '../features/player/TrackTrimDialog'
 import {DanmakuCanvas} from '../features/lyrics/DanmakuCanvas'
 import {useLargeDanmaku, LargeDanmakuSettings} from './danmaku'
 import {SyncedVideo} from '../features/lyrics/SyncedVideo'
@@ -180,6 +181,7 @@ export function LargePlayer({
   const lyricsOnly = mode === 'lyrics'
   const [fullscreenRequested, setFullscreen] = useState(false),
     [settings, setSettings] = useState(false),
+    [trimOpen, setTrimOpen] = useState(false),
     [revision, setRevision] = useState(0)
   const trigger = useRef<HTMLButtonElement>(null),
     [shown, setShown] = useState(true),
@@ -574,6 +576,13 @@ export function LargePlayer({
             {video && <LargeDanmakuSettings state={danmaku} />}
             <CaptionSetting inSettings />
             <CaptionLanguageSetting />
+            <TrackTrimEntry
+              track={current}
+              onOpen={() => {
+                setSettings(false)
+                setTrimOpen(true)
+              }}
+            />
             <button
               onClick={() => {
                 setSettings(false)
@@ -586,6 +595,7 @@ export function LargePlayer({
           </div>
         </LargeDialog>
       )}
+      {current && trimOpen && <TrackTrimDialog key={current.id} track={current} onClose={() => setTrimOpen(false)} />}
     </div>
   )
 }

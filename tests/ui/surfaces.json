@@ -439,7 +439,10 @@
     "regression": [
       "tests/large-screen.test.mjs",
       "tests/large-screen-select.test.mjs",
-      "tests/large-player-navigation.test.mjs"
+      "tests/large-player-navigation.test.mjs",
+      "tests/track-actions-r39.test.ts",
+      "tests/track-actions-ui-r39.test.tsx",
+      "tests/r39-info-entry-points.test.tsx"
     ]
   },
   {
@@ -487,7 +490,7 @@
       "src/features/library/LinkedMatchControls.tsx": "component",
       "src/features/library/LinkedSelectionActions.tsx": "overlay",
       "src/features/library/MetadataDialog.tsx": "overlay",
-      "src/features/library/MobilePartsContent.tsx": "component",
+      "src/features/library/MobilePartsContent.tsx": "overlay",
       "src/features/library/MobilePartsPage.tsx": "component",
       "src/features/library/MultipartSelectionDetails.tsx": "component",
       "src/features/library/PlayingVideoReplacement.tsx": "overlay",
@@ -515,7 +518,10 @@
       "tests/library-list-search-scroll.test.tsx",
       "tests/sticky-toolbar-radius.test.tsx",
       "tests/rows-r37.test.tsx",
-      "tests/rows-r37-states.test.tsx"
+      "tests/rows-r37-states.test.tsx",
+      "tests/track-actions-r39.test.ts",
+      "tests/track-actions-ui-r39.test.tsx",
+      "tests/r39-info-entry-points.test.tsx"
     ]
   },
   {
