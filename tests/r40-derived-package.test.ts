@@ -1,21 +1,82 @@
-import {mkdtemp, mkdir, readFile, rm, symlink, writeFile} from 'node:fs/promises'
+import {existsSync} from 'node:fs'
+import {cp, mkdtemp, mkdir, readFile, rm, writeFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
-import {fileURLToPath} from 'node:url'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 import {compileFunction} from 'node:vm'
 import {build} from 'esbuild'
-import {expect, test} from 'vitest'
-import {readPluginArchive} from '../packages/plugin-tools/dist/archive.js'
-import {buildProject, validateProject} from '../packages/plugin-tools/dist/project.mjs'
-import {compileVisualSources} from '../packages/plugin-tools/dist/vite.mjs'
+import {afterAll, expect, test} from 'vitest'
 import {analyzeVisualBudget} from '../packages/plugin-sdk/authoring.mjs'
 import {expandVisualLayoutDocument, validateVisualDocument} from '../packages/plugin-sdk/contract.mjs'
+import type {PluginManifest} from '../packages/plugin-sdk/sdk.mjs'
 import type {VisualManifest} from '../src/features/visual/rules'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 const require = createRequire(import.meta.url)
 type VisualHost = typeof import('../src/features/visual/index')
+type PluginToolsArchive = {
+  readPluginArchive(input: Uint8Array): {manifest: PluginManifest; files: Map<string, Uint8Array>}
+}
+type PluginToolsProject = {
+  validateProject(root: string): Promise<PluginManifest>
+  buildProject(root: string, options?: {write?: boolean}): Promise<{bytes: Uint8Array; sha256: string}>
+}
+type PluginToolsVite = {
+  compileVisualSources(options: {root: string; sourceDir: string}): Promise<{category: string; output: string}[]>
+}
+const toolsDist = join(repoRoot, 'packages/plugin-tools/dist')
+const toolFiles = ['archive.js', 'project.mjs', 'vite.mjs']
+const toolsDistReady = toolFiles.every(file => existsSync(join(toolsDist, file)))
+let temporaryToolsDist: string | undefined
+
+const compileToolsToTemporaryDirectory = async (): Promise<string> => {
+  const directory = await mkdtemp(join(repoRoot, 'packages/.r40-plugin-tools-'))
+  temporaryToolsDist = directory
+  const output = join(directory, 'dist')
+  const sourceRoot = join(repoRoot, 'packages/plugin-tools')
+  await mkdir(output, {recursive: true})
+  await cp(join(sourceRoot, 'package.json'), join(directory, 'package.json'))
+  await build({
+    absWorkingDir: sourceRoot,
+    entryPoints: ['core/archive.ts', 'core/sdk-source.ts', 'core/standard-preact.ts', 'core/visual-graph.ts'],
+    outdir: output,
+    outbase: join(sourceRoot, 'core'),
+    bundle: false,
+    format: 'esm',
+    platform: 'node',
+    target: 'node22',
+    logLevel: 'silent'
+  })
+  await build({
+    absWorkingDir: sourceRoot,
+    entryPoints: ['src/project.mts', 'src/vite.mts'],
+    outdir: output,
+    outbase: join(sourceRoot, 'src'),
+    outExtension: {'.js': '.mjs'},
+    bundle: false,
+    format: 'esm',
+    platform: 'node',
+    target: 'node22',
+    logLevel: 'silent'
+  })
+  return output
+}
+
+let toolsPromise: Promise<{archive: PluginToolsArchive; project: PluginToolsProject; vite: PluginToolsVite}> | undefined
+const loadTools = () => {
+  toolsPromise ??= (async () => {
+    const directory = toolsDistReady ? toolsDist : await compileToolsToTemporaryDirectory()
+    const loadTool = async <T>(file: string): Promise<T> => (await import(/* @vite-ignore */ pathToFileURL(join(directory, file)).href)) as T
+    const [archive, project, vite] = await Promise.all([loadTool<PluginToolsArchive>('archive.js'), loadTool<PluginToolsProject>('project.mjs'), loadTool<PluginToolsVite>('vite.mjs')])
+    return {archive, project, vite}
+  })()
+  return toolsPromise
+}
+
+afterAll(async () => {
+  if (temporaryToolsDist) await rm(temporaryToolsDist, {recursive: true, force: true})
+})
 
 const bundle = await build({
   stdin: {
@@ -47,9 +108,10 @@ const authorRoot = fileURLToPath(new URL('../plugins/visual-r34/authors/thirdpar
 const readJson = async <T = unknown>(path: string): Promise<T> => JSON.parse(await readFile(path, 'utf8')) as T
 
 test('a third-party derived package compiles, packs, validates and loads with published base metadata', async () => {
-  const manifest = await validateProject(authorRoot)
-  const built = await buildProject(authorRoot, {write: false})
-  const archive = readPluginArchive(built.bytes)
+  const {archive: archiveTool, project} = await loadTools()
+  const manifest = await project.validateProject(authorRoot)
+  const built = await project.buildProject(authorRoot, {write: false})
+  const archive = archiveTool.readPluginArchive(built.bytes)
   expect(archive.manifest.id).toBe('thirdparty.derived')
   const source = archive.files.get('layouts/player.json')
   expect(source).toBeTruthy()
@@ -111,20 +173,22 @@ test('a third-party derived package compiles, packs, validates and loads with pu
 })
 
 test('Vite authoring compiles a derived TypeScript layout through the published SDK helper', async () => {
+  const {archive: archiveTool, project, vite} = await loadTools()
   const directory = await mkdtemp(join(tmpdir(), 'r40-derived-author-'))
   try {
-    await symlink(join(repoRoot, 'node_modules'), join(directory, 'node_modules'), process.platform === 'win32' ? 'junction' : 'dir')
     await mkdir(join(directory, 'src/layouts'), {recursive: true})
+    await mkdir(join(directory, 'node_modules/@bilimusic'), {recursive: true})
+    await cp(join(repoRoot, 'packages/plugin-sdk'), join(directory, 'node_modules/@bilimusic/plugin-sdk'), {recursive: true})
     await writeFile(join(directory, 'manifest.json'), await readFile(join(authorRoot, 'manifest.json')))
     await writeFile(join(directory, 'src/layouts/player.ts'), await readFile(join(authorRoot, 'src/layouts/player.ts')))
-    const compiled = await compileVisualSources({root: directory, sourceDir: 'src'})
+    const compiled = await vite.compileVisualSources({root: directory, sourceDir: 'src'})
     expect(compiled).toHaveLength(1)
     expect(compiled[0].category).toBe('layouts')
     const document = await readJson<{base?: unknown; adjustments: {op: string}[]}>(join(directory, 'layouts/player.json'))
     expect(document.base).toBe('builtin/player@1')
     expect(document.adjustments.map(item => item.op)).toEqual(['replace', 'hide', 'move', 'remove'])
-    const built = await buildProject(directory, {write: false})
-    const archive = readPluginArchive(built.bytes)
+    const built = await project.buildProject(directory, {write: false})
+    const archive = archiveTool.readPluginArchive(built.bytes)
     expect(archive.files.has('layouts/player.json')).toBe(true)
     expect(validateVisualDocument(archive.manifest, 'layouts', document)).toEqual(document)
   } finally {

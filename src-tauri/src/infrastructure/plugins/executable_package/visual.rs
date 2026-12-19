@@ -1876,9 +1876,7 @@ pub(super) fn expand_layout_document(
         }
         let region = adjustment.get("region")?.as_str()?;
         region_id(&Value::String(region.to_owned()))?;
-        let Some(protected) = base_regions.get(region) else {
-            return None;
-        };
+        let protected = base_regions.get(region)?;
         match op {
             "replace" => {
                 let node = adjustment.get("node")?.clone();
@@ -2558,10 +2556,20 @@ mod tests {
 
     #[test]
     fn external_derived_author_package_installs_and_rejects_unauthorized_refs() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../plugins/visual-r34/authors/thirdparty.derived");
+        let authors = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/visual-r34/authors");
+        let root = fs::read_dir(authors)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.join("manifest.json").is_file() && path.join("layouts/player.json").is_file()
+            })
+            .expect("derived author fixture exists");
         let manifest: Value =
             serde_json::from_str(&fs::read_to_string(root.join("manifest.json")).unwrap()).unwrap();
+        let plugin_id = manifest["id"]
+            .as_str()
+            .expect("fixture manifest declares an id");
         let layout: Value =
             serde_json::from_str(&fs::read_to_string(root.join("layouts/player.json")).unwrap())
                 .unwrap();
@@ -2581,7 +2589,7 @@ mod tests {
         };
         let bytes = package(&manifest);
         let release = package_release(&manifest, &bytes);
-        let plugin = verify_executable(&bytes, "thirdparty.derived", &release)
+        let plugin = verify_executable(&bytes, plugin_id, &release)
             .expect("valid external derived package must install");
         assert!(
             plugin
@@ -2595,14 +2603,17 @@ mod tests {
             .expect("native consumers receive the expanded layout");
         assert!(expanded.get("root").is_some());
         assert!(expanded.get("base").is_none());
-        assert!(expanded.to_string().contains("studio.split/widgets/dial"));
+        let expected_widget = layout["adjustments"][0]["node"]["children"][0]["ref"]
+            .as_str()
+            .expect("fixture declares the cross-package widget reference");
+        assert!(expanded.to_string().contains(expected_widget));
 
         let mut unauthorized = manifest.clone();
         unauthorized["dependencies"] = json!([]);
         let invalid_bytes = package(&unauthorized);
         let invalid_release = package_release(&unauthorized, &invalid_bytes);
         assert!(
-            verify_executable(&invalid_bytes, "thirdparty.derived", &invalid_release).is_none(),
+            verify_executable(&invalid_bytes, plugin_id, &invalid_release).is_none(),
             "unauthorized cross-package references must be rejected"
         );
     }
@@ -2674,10 +2685,16 @@ mod tests {
                 let expanded = plugin
                     .resolved_visual_document("layouts", "derived")
                     .unwrap();
+                let expected_widget = files
+                    .get("layouts/derived.json")
+                    .and_then(|document| {
+                        document["adjustments"][0]["node"]["children"][0]["ref"].as_str()
+                    })
+                    .expect("fixture declares the cross-package widget reference");
                 assert!(
                     serde_json::to_string(&expanded)
                         .unwrap()
-                        .contains("studio.split/widgets/dial")
+                        .contains(expected_widget)
                 );
             }
         }
