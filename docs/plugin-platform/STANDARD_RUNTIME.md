@@ -41,7 +41,7 @@ export default preactView(({state}) => h(Stack, {gap: 'small'}, h(Text, {value: 
 
 当前标准页视图运行在只提供受限元素树、同步渲染和微任务队列的独立上下文中。`useState` 与 `useLayoutEffect` 当前可用；`useEffect` 当前不可用，计时器、异步状态和按页面调度的异步任务依赖尚未发布的 `standard-ui.timers` 与 `standard-ui.async-state`，当前视图内不可用。不要在视图代码中调用 `useEffect`、`setTimeout` 或依赖原型协议预留行为；把异步逻辑放在业务入口，通过已授权的 SDK 能力处理，再把结果作为页面状态经 `update` 或 `state` 传回。
 
-页面不应假定未列出的能力存在。打开页面前检查 `host.getInfo()` 的 `protocols['standard-ui']`、`components` 与 `features`；当前交付的粗粒度 feature 为 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons` 与 `standard-ui.input`，使用新 Input 属性或 `clear` 事件前须确认 `standard-ui.input`。清单 `minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部 feature 或组件：运行前必须按 `protocols['standard-ui']`、`components` 与 `features` 检查所需能力，缺少所需项时提供降级页面或自定义页，或把所需能力对应的首个应用版本写入 `minAppVersion`；插件不应预先提高 `minAppVersion` 到尚未发布的版本号，而应保留 feature 检查与降级路径。清单 `components` 白名单只能声明实际使用、且本次宿主 `components` 中包含的组件；旧宿主保留 `standard-ui: 1` 兼容，缺少新组件或 feature 时提供降级页面或自定义页。
+页面不应假定未列出的能力存在。打开页面前检查 `host.getInfo()` 的 `protocols['standard-ui']`、`components` 与 `features`；当前交付的粗粒度 feature 为 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons`、`standard-ui.input` 与 `standard-ui.overlay`，使用新 Input 属性或 `clear` 事件前须确认 `standard-ui.input`，使用 `Dialog` 或 `DialogFooter` 前须确认 `standard-ui.overlay` 且同时在清单 `components` 白名单声明所需组件。清单 `minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部 feature 或组件：运行前必须按 `protocols['standard-ui']`、`components` 与 `features` 检查所需能力，缺少所需项时提供降级页面或自定义页，或把所需能力对应的首个应用版本写入 `minAppVersion`；插件不应预先提高 `minAppVersion` 到尚未发布的版本号，而应保留 feature 检查与降级路径。清单 `components` 白名单只能声明实际使用、且本次宿主 `components` 中包含的组件；旧宿主保留 `standard-ui: 1` 兼容，缺少新组件或 feature 时提供降级页面或自定义页。
 
 ## 输入组件行为
 
@@ -55,6 +55,16 @@ export default preactView(({state}) => h(Stack, {gap: 'small'}, h(Text, {value: 
 - `description` 由宿主生成稳定 id 并通过 `aria-describedby` 关联；`invalid` 映射 `aria-invalid="true"` 与错误样式，不插入 `role="alert"`。`labelPosition: "above"` 使用关联的 `<label>`，隐藏标签时使用 `aria-label`。
 - `autofocus` 不暴露任意聚焦方法：页面可见且激活时，宿主按树遍历顺序聚焦首个可聚焦输入框；隐藏或未激活页面不抢焦点。扫描会跳过 `Dialog` 子树，且树中存在标准 `Dialog` 时不会自动聚焦背景控件。
 - 页面历史只为未声明 `draftOwner: "plugin"` 的旧插件保留输入草稿。接管输入状态的插件离开再返回页面时，输入框显示插件当前 `value`；需要保留输入内容时，应把业务状态写入页面状态并通过 `value`/`resetKey` 回传。
+
+## 对话框组件行为
+
+`Dialog` 与 `DialogFooter` 提供标准页内覆盖层。使用前检查 `host.getInfo()` 的 `features` 包含 `standard-ui.overlay`、`components` 包含对应组件，并在视图声明的 `components` 白名单中显式列出实际使用的组件；只声明 `Dialog` 而使用 `DialogFooter` 会在树校验中被拒绝。`Dialog` 的 `title` 必填，可选 `description`、`presentation`（`auto`/`dialog`/`sheet`）、`dismissible`（默认 `true`）与 `scroll`（`body`/`panel`），只派发 `dismiss` 事件，Preact 中使用 `onDismiss`；`DialogFooter` 无属性、不产生事件。每个标准页最多一个 `Dialog` 且只能作为根的直接子节点；`DialogFooter` 只能作为 `Dialog` 的直接子节点且最多一个，要求至少一个子节点，子树只允许 `Button` 与 `Stack` 并至少包含一个 `Button`；状态文案放在对话框内容区。插件不能设置 `trusted`、`zIndex`、`portal`、独立 sheet、样式或任意 ARIA 属性，标准对话框永不标记为宿主信任层。
+
+- 开关由树中的 `Dialog` 节点存在控制：宿主不自行删除节点，`dismiss` 与 `dismissible` 只表示插件是否允许取消当前操作，不代表退出页面。允许取消时，关闭按钮、遮罩点击、Esc/系统返回和移动端下滑/把手统一请求 `dismiss`，请求在途时合并重复请求；插件动作返回新树移除节点后才关闭。`dismissible: false` 时隐藏关闭按钮与把手，拦截上述取消路径且不派发 `dismiss`。
+- 宿主始终提供独立的“退出页面”控件，不依赖插件再次发送消息或 `dismiss` 回执，也不被 `dismissible: false` 禁用：触发后立即关闭并退出页面，解除背景锁定、恢复焦点与背景交互，并锁定已退出的页面和对话框状态，迟到或重复的插件回调、节点更新不得重新打开对话框或保留节点。普通版、大屏与车机版遵循同一约束。
+- 对话框打开期间背景保持锁定、不穿透。`presentation: 'auto'` 在桌面呈现对话框、紧凑布局呈现 sheet；`'dialog'` 强制对话框；`'sheet'` 在移动端为 sheet，在车机/大屏确定性降级为对话框。紧凑 sheet 以顶部把手提供下滑取消，不显示右上角关闭按钮；“退出页面”按钮位于标题操作区，在窄屏保留可点击高度与不换行文案。
+- `scroll: 'body'` 固定标题与页脚、仅内容区滚动；`'panel'` 让整个面板滚动。标题与可选 `description` 分别关联 `aria-labelledby`/`aria-describedby`。
+- 初始焦点依次为对话框内首个可见且可聚焦的 `Input.autofocus`、首个启用的内容或页脚交互控件、关闭按钮、面板容器；关闭后恢复触发器，页面隐藏或卸载时不恢复。页面级 `Input.autofocus` 跳过 `Dialog` 子树，树中存在标准 `Dialog` 时不会自动聚焦背景控件。
 
 ## 传输与回收
 
