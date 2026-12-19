@@ -14,6 +14,8 @@ import {formatDuration, formatTrackDuration} from '../../shared/time'
 import {useBiliSubtitles, useStoredPlaybackLyrics} from '../lyrics/useBiliSubtitles'
 import {usePlayerStore} from './playerStore'
 import {useVolumeWheel} from './useVolumeWheel'
+import {VisualLayoutView} from '../visual/VisualLayoutView'
+import type {ResolvedVisualSurface} from '../visual/layoutSurface'
 
 type Props = {
   readonly busy: boolean
@@ -22,8 +24,9 @@ type Props = {
   readonly favoritePending: boolean
   readonly onError: (cause: unknown) => void
   readonly volumeAccessory?: ComponentType<import('./VisualVolumeControl').PlayerVolumeProps>
+  readonly layoutSurface?: ResolvedVisualSurface
 }
-export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onError, volumeAccessory: Accessory}: Props) {
+export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onError, volumeAccessory: Accessory, layoutSurface}: Props) {
   const current = usePlayerStore(state => state.current)
   const chapter = usePlayingChapter()
   const status = usePlayerStore(state => state.status)
@@ -32,9 +35,13 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
   const [volumeOpen, setVolumeOpen] = useState(false)
   const [queueOpen, setQueueOpen] = useState(false)
   const [accessoryVisible, setAccessoryVisible] = useState(false)
-  const expanded = queueOpen || (volumeOpen && accessoryVisible)
+  const volumeExpanded = volumeOpen && (accessoryVisible || Boolean(layoutSurface))
+  const layoutExpanded = volumeOpen && Boolean(layoutSurface)
+  const expanded = queueOpen || volumeExpanded
   const [lyricsVisible, setLyricsVisible] = useState(true)
   const root = useRef<HTMLElement>(null)
+  const volumeTrigger = useRef<HTMLButtonElement>(null)
+  const queueTrigger = useRef<HTMLButtonElement>(null)
   const active = status === 'playing' || status === 'resolving' || status === 'buffering'
   useEffect(() => {
     root.current?.focus({preventScroll: true})
@@ -46,9 +53,13 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
       if (event.key !== 'Escape') return
       event.preventDefault()
       event.stopPropagation()
-      if (volumeOpen) setVolumeOpen(false)
-      else if (queueOpen) setQueueOpen(false)
-      else onRestore()
+      if (volumeOpen) {
+        setVolumeOpen(false)
+        volumeTrigger.current?.focus({preventScroll: true})
+      } else if (queueOpen) {
+        setQueueOpen(false)
+        queueTrigger.current?.focus({preventScroll: true})
+      } else onRestore()
     }
     element.addEventListener('keydown', onKeyDown)
     return () => element.removeEventListener('keydown', onKeyDown)
@@ -69,13 +80,13 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
   useEffect(() => {
     if (!volumeOpen) return
     const close = (event: PointerEvent) => {
-      if (!(event.target as Element).closest('.mini-volume-group')) setVolumeOpen(false)
+      if (!(event.target as Element).closest('.mini-volume-group, .mini-player-controls, .mini-window-actions')) setVolumeOpen(false)
     }
     window.addEventListener('pointerdown', close)
     return () => window.removeEventListener('pointerdown', close)
   }, [volumeOpen])
   return (
-    <section ref={root} className="mini-player" data-queue-open={queueOpen || undefined} data-volume-expanded={(volumeOpen && accessoryVisible) || undefined} data-tauri-drag-region aria-label="迷你播放器" tabIndex={-1}>
+    <section ref={root} className="mini-player" data-queue-open={queueOpen || undefined} data-volume-expanded={volumeExpanded || undefined} data-tauri-drag-region aria-label="迷你播放器" tabIndex={-1}>
       <div className="mini-player-drag" data-tauri-drag-region aria-hidden="true" />
       <div className="mini-window-actions">
         <button
@@ -97,8 +108,12 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
         <Artwork src={current?.coverUrl} adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
       </button>
       <div className="mini-player-info" data-tauri-drag-region>
-        <MarqueeText text={chapter?.title || current?.title || 'BiliMusic'} title />
-        <MiniLyric visible={lyricsVisible} />
+        {!layoutExpanded && (
+          <>
+            <MarqueeText text={chapter?.title || current?.title || 'BiliMusic'} title />
+            <MiniLyric visible={lyricsVisible} />
+          </>
+        )}
       </div>
       <div className="mini-player-controls">
         <button className={current?.liked ? 'liked' : ''} type="button" disabled={!current} aria-busy={favoritePending} aria-pressed={Boolean(current?.liked)} title={current?.liked ? '取消喜欢' : '喜欢'} aria-label={current?.liked ? '取消喜欢' : '喜欢'} onClick={onFavorite}>
@@ -114,6 +129,7 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
           <SkipForward size={17} fill="currentColor" />
         </button>
         <button
+          ref={queueTrigger}
           type="button"
           title="迷你播放队列"
           aria-label="迷你播放队列"
@@ -131,6 +147,7 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
         </button>
         <div ref={volumeWheel} className="mini-volume-group">
           <button
+            ref={volumeTrigger}
             type="button"
             title="音量"
             aria-label="音量"
@@ -142,15 +159,44 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
           >
             <Volume2 size={18} />
           </button>
-          {volumeOpen && !accessoryVisible && (
+          {volumeOpen && !accessoryVisible && !layoutSurface && (
             <div className="mini-volume-panel">
               <RangeControl data-playback-space-range aria-label="迷你播放器音量" min={0} max={1} step={0.01} value={volume} onChange={event => usePlayerStore.getState().setVolume(Number(event.target.value))} />
               <small>{Math.round(volume * 100)}%</small>
             </div>
           )}
-          {volumeOpen && Accessory && (
+          {volumeOpen && (layoutSurface || Accessory) && (
             <div className="mini-volume-accessory">
-              <Accessory surface="mini-player" setLyrics={setLyricsVisible} onAvailable={setAccessoryVisible} disabled={busy || !current} />
+              {layoutSurface ? (
+                <VisualLayoutView
+                  snapshot={layoutSurface.snapshot}
+                  layout={layoutSurface.resolved.layout}
+                  layoutRef={layoutSurface.layoutRef}
+                  surface={layoutSurface.surface}
+                  params={layoutSurface.params}
+                  override={layoutSurface.override}
+                  lyrics={
+                    <div className="mini-layout-lyrics">
+                      <MiniLyric visible={lyricsVisible} />
+                    </div>
+                  }
+                  callbacks={{
+                    onBack: () => {
+                      setVolumeOpen(false)
+                      volumeTrigger.current?.focus({preventScroll: true})
+                    },
+                    onExpand: () => onRestore(),
+                    onQueue: () => {
+                      setVolumeOpen(false)
+                      setQueueOpen(true)
+                    },
+                    onFavorite,
+                    favoritePending
+                  }}
+                />
+              ) : (
+                Accessory && <Accessory surface="mini-player" setLyrics={setLyricsVisible} onAvailable={setAccessoryVisible} disabled={busy || !current} />
+              )}
             </div>
           )}
         </div>

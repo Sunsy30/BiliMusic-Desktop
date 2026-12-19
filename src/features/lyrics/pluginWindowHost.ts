@@ -2,6 +2,7 @@ import {invoke, isTauri} from '@tauri-apps/api/core'
 import {listen} from '@tauri-apps/api/event'
 import {getPlayerReadonlyState, subscribePlayerReadonly} from '../player/playerShell'
 import {logicalPlaybackIdentity, playbackClock} from '../player/playerStore'
+import {getVisualComposition, subscribeVisualComposition} from '../visual/composition'
 import {getVisualSelection, subscribeVisualSelection} from '../visual/host'
 import {buildHostClock, buildHostStageRequest, type PluginWindowClock, type PluginWindowStageRequest} from './pluginWindowStage'
 
@@ -27,9 +28,9 @@ export function startPluginWindowHost(options: PluginWindowHostOptions = {}) {
   let listening = true
   let activityEvents = 0
   const stopListeners: (() => void)[] = []
-  const publishStage = (snapshot = getVisualSelection()) => {
+  const publishStage = (snapshot = getVisualSelection(), composition = getVisualComposition()) => {
     if (disposed || !active) return
-    const stage = buildHostStageRequest(snapshot)
+    const stage = buildHostStageRequest(snapshot, composition)
     options.onStage?.(stage)
     void invoke(STAGE_COMMAND, {stage}).catch(() => undefined)
   }
@@ -80,6 +81,7 @@ export function startPluginWindowHost(options: PluginWindowHostOptions = {}) {
     syncTimer()
   })
   const stopVisual = subscribeVisualSelection(snapshot => publishStage(snapshot))
+  const stopComposition = subscribeVisualComposition(() => publishStage())
   const listenerReady = listen<boolean>(PLUGIN_WINDOW_ACTIVITY_EVENT, event => {
     if (disposed) return
     activityEvents += 1
@@ -114,6 +116,7 @@ export function startPluginWindowHost(options: PluginWindowHostOptions = {}) {
     active = false
     stopPlayer()
     stopVisual()
+    stopComposition()
     if (timer !== undefined) window.clearInterval(timer)
     timer = undefined
     for (const stop of stopListeners.splice(0)) stop()

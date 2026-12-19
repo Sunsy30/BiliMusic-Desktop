@@ -1,6 +1,8 @@
 import {lyricAt} from '../../domain/lyricTimeline'
 import type {LyricLine} from '../../domain/lyrics'
+import {resolveEffectiveVisualParams, type VisualComposition} from '../visual/composition'
 import {emptyVisualIntents, type VisualEffectiveEntry, type VisualExtension, type VisualSelectionSnapshot, type VisualSource} from '../visual/rules'
+import {buildFloatingLayoutRequest, validateFloatingLayoutPayload, type FloatingLayoutRequest, type FloatingLyricsLayout} from './floatingLyricsLayout'
 import type {LyricPlaybackSnapshot, ResolvedLyricTimeline} from './lyricPresentation'
 import {resolveLyricStage, type LyricStageResolution} from './lyricStageRuntime'
 
@@ -33,6 +35,7 @@ export type PluginWindowStageRequest = {
   readonly reducedMotion: boolean
   readonly entries: readonly PluginWindowStageRequestEntry[]
   readonly params?: Readonly<Record<string, number | boolean | string>>
+  readonly layout?: FloatingLayoutRequest
 }
 
 export type PluginWindowStagePayload = {
@@ -43,6 +46,7 @@ export type PluginWindowStagePayload = {
   readonly entries: readonly VisualEffectiveEntry[]
   readonly extensions: readonly (VisualExtension & {readonly digest: string})[]
   readonly params?: Readonly<Record<string, number | boolean | string>>
+  readonly layout?: FloatingLyricsLayout
 }
 
 export type PluginWindowClock = {
@@ -60,6 +64,7 @@ export type PluginWindowStage = {
   readonly snapshot: VisualSelectionSnapshot
   readonly extensions: ReadonlyMap<string, VisualExtension & {readonly digest: string}>
   readonly selection: LyricStageResolution
+  readonly layout?: FloatingLyricsLayout
 }
 
 type PlayerClockSource = {
@@ -141,7 +146,7 @@ function stageRequestEntry(entry: VisualSelectionSnapshot['entries'][number]): P
   })
 }
 
-export function buildHostStageRequest(snapshot: VisualSelectionSnapshot): PluginWindowStageRequest {
+export function buildHostStageRequest(snapshot: VisualSelectionSnapshot, composition?: VisualComposition): PluginWindowStageRequest {
   const entries: PluginWindowStageRequestEntry[] = []
   if (!snapshot.reducedMotion) {
     for (const entry of snapshot.entries) {
@@ -150,14 +155,16 @@ export function buildHostStageRequest(snapshot: VisualSelectionSnapshot): Plugin
       entries.push(candidate)
     }
   }
-  const params = normalizedParams(snapshot.preset?.params)
+  const layout = buildFloatingLayoutRequest(snapshot, composition)
+  const params = normalizedParams(composition ? resolveEffectiveVisualParams(snapshot, composition) : snapshot.preset?.params)
   return Object.freeze({
     revision: snapshot.revision,
     platform: snapshot.platform,
     device: snapshot.device,
     reducedMotion: snapshot.reducedMotion,
     entries: Object.freeze(entries),
-    ...(params ? {params: Object.freeze(params)} : {})
+    ...(params ? {params: Object.freeze(params)} : {}),
+    ...(layout ? {layout: Object.freeze(layout)} : {})
   })
 }
 
@@ -296,7 +303,7 @@ type StageHeader = {
 }
 
 function parseStageHeader(value: Record<string, unknown>): StageHeader | null {
-  if (!hasOnlyKeys(value, ['revision', 'platform', 'device', 'reducedMotion', 'entries', 'extensions'], ['params'])) return null
+  if (!hasOnlyKeys(value, ['revision', 'platform', 'device', 'reducedMotion', 'entries', 'extensions'], ['params', 'layout'])) return null
   if (!nonNegativeInteger(value.revision) || !boundedString(value.platform, 32) || !PLATFORM.test(value.platform) || !DESKTOP_PLATFORMS.has(value.platform)) return null
   if (!boundedString(value.device, 32) || !PLATFORM.test(value.device) || typeof value.reducedMotion !== 'boolean') return null
   if (value.params !== undefined && normalizedParams(value.params) === undefined) return null
@@ -310,6 +317,8 @@ export function validateWindowStagePayload(value: unknown): PluginWindowStagePay
   const entries = validStageEntries(value.entries)
   const extensionMap = validStageExtensions(value.extensions)
   if (!entries || !extensionMap || !entriesMatchExtensions(entries, extensionMap, header.platform)) return null
+  const layout = value.layout === undefined ? undefined : validateFloatingLayoutPayload(value.layout)
+  if (value.layout !== undefined && !layout) return null
   if (JSON.stringify(value).length > MAX_STAGE_BYTES) return null
   const extensions: (VisualExtension & {readonly digest: string})[] = []
   for (const extension of extensionMap.values()) extensions.push(extension)
@@ -321,7 +330,8 @@ export function validateWindowStagePayload(value: unknown): PluginWindowStagePay
     reducedMotion: header.reducedMotion,
     entries: Object.freeze(entries),
     extensions: Object.freeze(extensions),
-    ...(params ? {params: Object.freeze(params)} : {})
+    ...(params ? {params: Object.freeze(params)} : {}),
+    ...(layout ? {layout} : {})
   })
 }
 
@@ -352,7 +362,7 @@ export function buildWindowStage(payload: PluginWindowStagePayload | null): Plug
     conflicts: Object.freeze([])
   })
   const extensions = new Map(payload.extensions.map(extension => [extension.manifest.id, extension]))
-  return Object.freeze({snapshot, extensions, selection: resolveLyricStage(snapshot)})
+  return Object.freeze({snapshot, extensions, selection: resolveLyricStage(snapshot), ...(payload.layout ? {layout: payload.layout} : {})})
 }
 
 export function createWindowExtensionResolver(extensions: ReadonlyMap<string, VisualExtension & {readonly digest: string}>) {

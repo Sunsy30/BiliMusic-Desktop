@@ -13,6 +13,9 @@ import {FloatingLyricMarquee} from './FloatingLyricMarquee'
 import {FloatingCenteredLines} from './FloatingCenteredLines'
 import {PluginLyricsStage} from './PluginLyricsStage'
 import {buildWindowStage, validateWindowClock, validateWindowStagePayload, type PluginWindowStagePayload} from './pluginWindowStage'
+import {FloatingLyricsLayoutView} from './FloatingLyricsLayoutView'
+import {floatingLayoutRendersRole, isFloatingLayoutCompact, type FloatingLyricsLayout} from './floatingLyricsLayout'
+import {useViewportWidth} from '../visual/layoutViewHooks'
 
 function useLyricWindowStream(channel: string, snapshotCommand: string, pluginWindow: boolean, onReceive: (value: FloatingFrame) => void) {
   const [frame, setFrame] = useState<FloatingFrame | null>(null),
@@ -305,6 +308,8 @@ export function PluginLyricsWindow() {
     <FloatingLyricsSurface
       pluginWindow
       externalUnlock
+      layout={builtStage?.layout}
+      layoutParams={stage?.params}
       stage={selection ? {state: 'active', layout: selection.layout, overlay: !selection.primary, content: stageContent} : undefined}
       frame={frame}
       timeMs={timeMs}
@@ -321,11 +326,154 @@ export function PluginLyricsWindow() {
     />
   )
 }
+type FloatingLineSlots = ReturnType<typeof floatingDisplaySlots>
+
+function floatingLineContent(line: FloatingLineSlots[number]['line'], active: boolean, slot: number, lines: FloatingFrame['lines'], frame: FloatingFrame | null, timeMs: number, clock?: () => number): ReactNode {
+  if (line) return <WordLyric line={line} timeMs={timeMs} active={active} clock={active ? clock : undefined} />
+  if (lines.length) return <span>{'\u00a0'}</span>
+  if (slot === 0) return <span>{frame?.title || '开始播放，让歌词陪着你'}</span>
+  return <span>{frame?.artist || '\u00a0'}</span>
+}
+
+function renderFloatingLines({
+  frame,
+  lines,
+  renderSlots,
+  alignment,
+  displayLanguage,
+  timeMs,
+  clock,
+  fontSize,
+  dragStart,
+  compact
+}: {
+  readonly frame: FloatingFrame | null
+  readonly lines: FloatingFrame['lines']
+  readonly renderSlots: FloatingLineSlots
+  readonly alignment: string
+  readonly displayLanguage: string
+  readonly timeMs: number
+  readonly clock?: () => number
+  readonly fontSize: number
+  readonly dragStart: (event: ReactPointerEvent) => void
+  readonly compact?: boolean
+}): ReactNode {
+  if (alignment === 'center' && displayLanguage === 'original' && !compact) {
+    return (
+      <FloatingCenteredLines
+        lines={lines}
+        timeMs={timeMs}
+        subtitles={Boolean(frame?.subtitles)}
+        clock={clock}
+        fontSize={fontSize}
+        identityPrefix={`${frame?.id ?? 'none'}`}
+        className="floating-lyric-lines"
+        emptyTitle={frame?.title || '开始播放，让歌词陪着你'}
+        emptyArtist={frame?.artist || '\u00a0'}
+        onPointerDown={dragStart}
+      />
+    )
+  }
+  return (
+    <div className="floating-lyric-lines" onPointerDown={dragStart}>
+      {renderSlots.map(({line, index, active}, slot) => (
+        <div key={slot} data-slot={slot} className={`floating-lyric-line ${active ? 'current' : 'upcoming'}`}>
+          <FloatingLyricMarquee identity={`${frame?.id}:${index}:${line?.timeMs}:${line?.text}`} line={line} active={active} timeMs={timeMs} clock={clock} centerSlot={alignment === 'center' ? slot : undefined} nextTimeMs={lines[index + 1]?.timeMs}>
+            {floatingLineContent(line, active, slot, lines, frame, timeMs, clock)}
+          </FloatingLyricMarquee>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+type FloatingLineOptions = {
+  readonly frame: FloatingFrame | null
+  readonly lines: FloatingFrame['lines']
+  readonly alignment: string
+  readonly displayLanguage: string
+  readonly timeMs: number
+  readonly clock?: () => number
+  readonly fontSize: number
+  readonly dragStart: (event: ReactPointerEvent) => void
+  readonly compact?: boolean
+}
+
+function activeFloatingTranslation(lines: FloatingFrame['lines'], timeMs: number, subtitles: boolean): string | undefined {
+  const index = lyricAt(lines, timeMs, !subtitles)
+  const line = index >= 0 ? lines[index] : lines[0]
+  return line?.translation?.trim()
+}
+
+function singleFloatingSlot(slots: FloatingLineSlots): FloatingLineSlots {
+  if (slots.length <= 1) return slots
+  const active = slots.find(slot => slot.active)
+  if (active) return [active]
+  const current = slots.find(slot => slot.line)
+  return current ? [current] : [slots[0]]
+}
+
+function layoutSurfaceState(layout: FloatingLyricsLayout | undefined, viewportWidth: number, displayLanguage: string, slots: FloatingLineSlots, originalSlots: FloatingLineSlots) {
+  const compactLayout = Boolean(layout && isFloatingLayoutCompact(viewportWidth))
+  const layoutHasTranslation = Boolean(layout && floatingLayoutRendersRole(layout, 'translation', viewportWidth))
+  let compactSlots = slots
+  if (compactLayout) compactSlots = displayLanguage === 'bilingual' && !layoutHasTranslation ? slots : singleFloatingSlot(slots)
+  const compactOriginalSlots = compactLayout ? singleFloatingSlot(originalSlots) : originalSlots
+  const layoutTitleVisible = Boolean(layout && floatingLayoutRendersRole(layout, 'title', viewportWidth))
+  const showDragTitle = !layout || (!compactLayout && !layoutTitleVisible)
+  return {compactLayout, compactSlots, compactOriginalSlots, showDragTitle}
+}
+
+function floatingSurfaceContent({
+  layout,
+  layoutParams,
+  stage,
+  defaultLyrics,
+  originalLyrics,
+  frame,
+  activeTranslation,
+  dragStart,
+  lineOptions,
+  slots
+}: {
+  readonly layout?: FloatingLyricsLayout
+  readonly layoutParams?: Readonly<Record<string, unknown>>
+  readonly stage?: {readonly overlay: boolean; readonly content: ReactNode}
+  readonly defaultLyrics: ReactNode
+  readonly originalLyrics: ReactNode
+  readonly frame: FloatingFrame | null
+  readonly activeTranslation?: string
+  readonly dragStart: (event: ReactPointerEvent) => void
+  readonly lineOptions: FloatingLineOptions
+  readonly slots: FloatingLineSlots
+}): ReactNode {
+  if (layout) {
+    return (
+      <FloatingLyricsLayoutView layout={layout} title={frame?.title || '开始播放，让歌词陪着你'} artist={frame?.artist || ''} lyrics={defaultLyrics} originalLyrics={originalLyrics} translation={activeTranslation} decoration={stage?.overlay ? stage.content : undefined} params={layoutParams} onPointerDown={dragStart} />
+    )
+  }
+  if (stage && !stage.overlay) {
+    return (
+      <div className="floating-lyric-lines floating-stage-body" onPointerDown={dragStart}>
+        {stage.content}
+      </div>
+    )
+  }
+  return (
+    <>
+      {stage?.content}
+      {renderFloatingLines({...lineOptions, renderSlots: slots})}
+    </>
+  )
+}
+
 export function FloatingLyricsSurface({
   frame,
   timeMs,
   clock,
   stage,
+  layout,
+  layoutParams,
   fontSize,
   locked,
   activeColor = '#b4f3e9',
@@ -343,6 +491,8 @@ export function FloatingLyricsSurface({
   readonly timeMs: number
   readonly clock?: () => number
   readonly stage?: {readonly state: 'active' | 'reduced'; readonly layout: string; readonly overlay: boolean; readonly content: ReactNode}
+  readonly layout?: FloatingLyricsLayout
+  readonly layoutParams?: Readonly<Record<string, unknown>>
   readonly fontSize: number
   readonly locked: boolean
   readonly activeColor?: string
@@ -356,21 +506,31 @@ export function FloatingLyricsSurface({
   readonly onDrag: () => void
   readonly onClose: () => void
 }) {
+  const viewportWidth = useViewportWidth()
   const [colorsOpen, setColorsOpen] = useState(false)
   const dragStart = (event: ReactPointerEvent) => {
-    if (!locked && event.button === 0) onDrag()
+    if (!locked && (event.button === 0 || event.button == null)) onDrag()
   }
   const lines = frame?.lines || [],
     displayLanguage = effectiveFloatingLanguage(lines, language),
-    slots = floatingDisplaySlots(lines, timeMs, Boolean(frame?.subtitles), displayLanguage)
+    slots = floatingDisplaySlots(lines, timeMs, Boolean(frame?.subtitles), displayLanguage),
+    originalSlots = displayLanguage === 'original' ? slots : floatingDisplaySlots(lines, timeMs, Boolean(frame?.subtitles), 'original')
+  const {compactLayout, compactSlots, compactOriginalSlots, showDragTitle} = layoutSurfaceState(layout, viewportWidth, displayLanguage, slots, originalSlots)
   const hasTranslation = hasLyricTranslation(lines)
   const mode = floatingLanguages.findIndex(item => item.id === language)
+  const activeTranslation = activeFloatingTranslation(lines, timeMs, Boolean(frame?.subtitles))
+  const lyricFrame = layout && frame ? {...frame, title: '', artist: ''} : frame
+  const lineOptions = {frame: lyricFrame, lines, alignment, displayLanguage, timeMs, clock, fontSize, dragStart, compact: compactLayout}
+  const defaultLyrics = stage && !stage.overlay ? stage.content : renderFloatingLines({...lineOptions, renderSlots: compactSlots})
+  const originalLyrics = stage && !stage.overlay ? stage.content : renderFloatingLines({...lineOptions, renderSlots: compactOriginalSlots})
+  const mainContent = floatingSurfaceContent({layout, layoutParams, stage, defaultLyrics, originalLyrics, frame, activeTranslation, dragStart, lineOptions, slots})
   return (
     <section
       className="floating-lyrics-window"
       data-locked={locked}
       data-colors-open={colorsOpen && !locked}
       data-plugin-window={pluginWindow || undefined}
+      data-floating-layout-surface={layout?.reference}
       data-lyric-stage={stage?.state}
       data-lyric-layout={stage?.layout}
       aria-label={pluginWindow ? '独立歌词窗口' : '双行悬浮歌词'}
@@ -379,12 +539,13 @@ export function FloatingLyricsSurface({
       <header className="floating-controls">
         <span
           className="floating-drag"
+          title={showDragTitle ? undefined : '拖动歌词窗口'}
           onPointerDown={event => {
-            if (!locked && event.button === 0) onDrag()
+            if (!locked && (event.button === 0 || event.button == null)) onDrag()
           }}
         >
           <Move size={14} />
-          <span>{frame?.title || 'BiliMusic'}</span>
+          {showDragTitle ? <span>{frame?.title || 'BiliMusic'}</span> : null}
         </span>
         {!pluginWindow && (
           <button
@@ -408,39 +569,7 @@ export function FloatingLyricsSurface({
           <span>解锁</span>
         </button>
       )}
-      {stage && !stage.overlay ? (
-        <div className="floating-lyric-lines floating-stage-body" onPointerDown={dragStart}>
-          {stage.content}
-        </div>
-      ) : (
-        <>
-          {stage?.content}
-          {alignment === 'center' && displayLanguage === 'original' ? (
-            <FloatingCenteredLines
-              lines={lines}
-              timeMs={timeMs}
-              subtitles={Boolean(frame?.subtitles)}
-              clock={clock}
-              fontSize={fontSize}
-              identityPrefix={`${frame?.id ?? 'none'}`}
-              className="floating-lyric-lines"
-              emptyTitle={frame?.title || '开始播放，让歌词陪着你'}
-              emptyArtist={frame?.artist || '\u00a0'}
-              onPointerDown={dragStart}
-            />
-          ) : (
-            <div className="floating-lyric-lines" onPointerDown={dragStart}>
-              {slots.map(({line, index, active}, slot) => (
-                <div key={slot} data-slot={slot} className={`floating-lyric-line ${active ? 'current' : 'upcoming'}`}>
-                  <FloatingLyricMarquee identity={`${frame?.id}:${index}:${line?.timeMs}:${line?.text}`} line={line} active={active} timeMs={timeMs} clock={clock} centerSlot={alignment === 'center' ? slot : undefined} nextTimeMs={lines[index + 1]?.timeMs}>
-                    {line ? <WordLyric line={line} timeMs={timeMs} active={active} clock={active ? clock : undefined} /> : <span>{lines.length ? '\u00a0' : slot === 0 ? frame?.title || '开始播放，让歌词陪着你' : frame?.artist || '\u00a0'}</span>}
-                  </FloatingLyricMarquee>
-                </div>
-              ))}
-            </div>
-          )}
-        </>
-      )}
+      {mainContent}
       {!pluginWindow && (
         <footer className="floating-controls">
           <button aria-label="上一首" onClick={() => control('previous')}>

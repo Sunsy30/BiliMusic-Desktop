@@ -118,7 +118,13 @@
       "src/features/motion/sharedElements.ts": "dynamic",
       "src/features/player/VisualVolumeControl.tsx": "component",
       "src/features/player/VolumeDialControl.tsx": "component",
+      "src/features/player/CompactVolumeControl.tsx": "component",
+      "src/features/player/VisualHostControl.tsx": "component",
+      "src/features/visual/VisualLayoutView.tsx": "component",
+      "src/features/visual/VisualPlaybackProvider.tsx": "component",
+      "src/features/visual/VisualWidgetRuntime.tsx": "component",
       "src/styles/visual-motion.css": "styles",
+      "src/styles/visual-composition.css": "styles",
       "src/styles/material-roles.css": "styles",
       "src/styles/theme-material.css": "styles"
     },
@@ -319,6 +325,7 @@
     ],
     "files": {
       "src/features/lyrics/FloatingCenteredLines.tsx": "component",
+      "src/features/lyrics/FloatingLyricsLayoutView.tsx": "component",
       "src/features/lyrics/FloatingLyricsWindow.tsx": "component",
       "src/features/lyrics/PluginLyricsStage.tsx": "component",
       "src/features/lyrics/lyricStageContent.tsx": "component"
@@ -889,6 +896,9 @@
       "src/features/settings/TextSizeSettings.tsx": "component",
       "src/features/settings/ListDividerSettings.tsx": "component",
       "src/features/settings/ThemeSettings.tsx": "component",
+      "src/features/settings/CompositionPanels.tsx": "overlay",
+      "src/features/settings/CompositionPreview.tsx": "component",
+      "src/features/settings/PlayerCompositionSettings.tsx": "overlay",
       "src/features/settings/UpdateSettings.tsx": "overlay",
       "src/features/settings/WidgetSettings.tsx": "component",
       "src/features/settings/WindowCloseSettings.tsx": "component",

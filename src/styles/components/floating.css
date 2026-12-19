@@ -31,7 +31,8 @@ html[data-window="lyrics"][data-theme],html[data-window="lyrics"] body,html[data
 .floating-lyrics-window[data-locked="true"] .floating-lyric-lines { cursor:default; }
 .floating-lyric-line { flex:0 0 auto;display:block;min-width:0;min-height:0;margin:0;padding:0;overflow:clip;white-space:nowrap;line-height:1.06;font-weight:650; }
 .floating-lyric-line,
-.floating-stage { font-size:var(--floating-font-size,28px); }
+.floating-stage,
+.floating-lyrics-window > .floating-layout-surface { font-size:var(--floating-font-size,28px); }
 .floating-lyric-line.current {color:var(--floating-active,var(--lyric-active)); }
 .floating-lyric-line.upcoming {color:var(--floating-inactive,var(--lyric-unsung)); }
 .floating-lyric-line .word-lyric { white-space:nowrap; }
@@ -171,3 +172,32 @@ html[data-window="lyrics-unlock"],html[data-window="lyrics-unlock"] body,html[da
   .floating-stage .lyric-word,
   .floating-stage .lyric-cluster { transform:none !important; filter:none !important; transition:none !important; }
 }
+
+/* R33 read-only layout for the desktop plugin lyrics window. */
+.floating-lyrics-window[data-floating-layout-surface] { padding: 34px 14px; }
+.floating-lyrics-window > .floating-layout-surface { position: relative; z-index: 0; flex: 1 1 auto; width: 100%; height: 100%; min-width: 0; min-height: 0; padding: 2px; color: var(--floating-tool-ink); cursor: move; }
+.floating-lyrics-window[data-locked="true"] > .floating-layout-surface { cursor: default; }
+.floating-layout-surface > .visual-layout-node:first-child { flex: 1 1 0; width: 100%; min-width: 0; min-height: 0; }
+.floating-layout-surface .visual-layout-region { min-width: 0; }
+.floating-layout-surface .visual-layout-node { overflow: hidden; }
+.floating-layout-surface .visual-layout-region[data-region-role="title"] { align-items: center; justify-content: center; min-width: 0; }
+.floating-layout-surface .visual-layout-region[data-region-role="lyrics"] { flex: 1 1 0; flex-direction: column; align-items: stretch; justify-content: center; min-width: 0; min-height: 0; overflow: hidden; }
+.floating-layout-surface .visual-layout-region[data-region-role="translation"] { align-items: center; justify-content: center; min-width: 0; }
+.floating-layout-surface .visual-layout-region[data-region-role="decoration"] { align-items: stretch; justify-content: stretch; min-width: 0; min-height: 0; }
+.floating-layout-surface .visual-layout-region[data-region-role="widget"] { align-items: center; justify-content: center; min-width: 0; min-height: 0; }
+.floating-layout-surface .visual-host-title { align-items: center; color: var(--floating-active, var(--lyric-active)); text-align: center; }
+.floating-layout-surface .visual-host-title strong { font-size: .56em; line-height: 1.25; }
+.floating-layout-surface .visual-host-title small { color: var(--floating-inactive, var(--lyric-unsung)); font-size: .38em; line-height: 1.3; }
+.floating-layout-lyrics { display: flex; flex: 1 1 0; flex-direction: column; justify-content: center; width: 100%; min-width: 0; min-height: 0; }
+.floating-layout-lyrics > .floating-lyric-lines { width: 100%; max-height: 100%; min-height: 0; overflow: hidden; }
+.floating-layout-surface[data-compact].floating-layout-preview .floating-lyric-line:not(.current) { display: none; }
+.floating-layout-surface[data-compact] .floating-lyric-line { text-align: center; }
+.floating-layout-lyrics > .floating-stage-layer { flex: 1 1 auto; width: 100%; min-height: 0; }
+.floating-layout-translation { display: block; max-width: 100%; overflow-wrap: anywhere; color: var(--floating-inactive, var(--lyric-unsung)); font-size: .5em; font-weight: 500; line-height: 1.25; text-align: center; }
+.floating-layout-decoration { position: relative; display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-width: 0; min-height: 0; overflow: hidden; pointer-events: none; }
+.floating-layout-decoration > .floating-stage-layer { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; }
+.floating-layout-decoration-mark { width: 100%; height: 100%; min-height: 8px; border-radius: 999px; background: linear-gradient(90deg, transparent, var(--floating-active, var(--lyric-active)), transparent); opacity: .28; }
+.floating-layout-widget { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; min-width: 0; min-height: 0; color: var(--floating-tool-ink); }
+.floating-layout-widget .visual-layout-node { width: 100%; }
+.floating-layout-widget .floating-layout-decoration-mark { width: 100%; max-width: 96px; min-height: 12px; opacity: .42; }
+.floating-layout-widget .visual-host-title { align-items: center; text-align: center; }
