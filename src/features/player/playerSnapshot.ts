@@ -55,10 +55,22 @@ export function createPlayerSnapshotStorage<Draft extends SnapshotQueue>() {
       const previous = value === null ? null : (JSON.parse(value) as StorageValue<Draft>)
       if (!journal) return previous
       const epoch = accountEpoch()
-      const loading = journal.read(key, previous).catch((error: unknown) => {
-        console.warn('BiliMusic: 读取本机播放队列失败', error)
-        return epoch === 0 && epoch === accountEpoch() ? previous : null
-      }) as Promise<StorageValue<Draft> | null>
+      const loading = (async (): Promise<StorageValue<Draft> | null> => {
+        try {
+          return (await journal.read(key, previous)) as StorageValue<Draft> | null
+        } catch (error) {
+          if (epoch !== accountEpoch()) {
+            console.warn('BiliMusic: 读取本机播放队列失败', error)
+            return null
+          }
+          try {
+            return (await journal.read(key, previous)) as StorageValue<Draft> | null
+          } catch (retryError) {
+            console.warn('BiliMusic: 读取本机播放队列失败', retryError)
+            return epoch === 0 && epoch === accountEpoch() ? previous : null
+          }
+        }
+      })()
       hydration = loading
       return loading
     },

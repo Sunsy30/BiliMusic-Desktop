@@ -85,6 +85,10 @@ function safePreferences(key: string, state: Draft, version?: number) {
   if (localStorage.getItem(key) !== raw) localStorage.setItem(key, raw)
 }
 
+function hasQueueSnapshot(state: Draft | undefined) {
+  return Boolean(state && ((Array.isArray(state.queue) && state.queue.length) || state.current || state.occurrences))
+}
+
 // Only the main window owns persistence. Writes are serialized within the
 // session and compare the previous transaction stamp under the SQLite lock.
 export class QueueJournal {
@@ -94,8 +98,15 @@ export class QueueJournal {
   private chain: Promise<void> = Promise.resolve()
   private generation = 0
   private ready = false
+  private failed = false
+  private loading = false
   private epoch = -1
+  private baseline = false
   private edited?: StorageValue<Draft>
+  private request?: {key: string; legacy: StorageValue<Draft> | null}
+  private retryTimer?: ReturnType<typeof setTimeout>
+  private retryDelay = 0
+  private retryTask?: Promise<void>
   constructor(
     private readonly transport: Transport = invoke,
     private readonly index = playbackIndex
@@ -103,18 +114,24 @@ export class QueueJournal {
   suspend() {
     this.generation++
     this.ready = false
+    this.failed = false
+    this.loading = false
     this.session = undefined
     this.stamp = undefined
     this.written = undefined
     this.edited = undefined
+    this.request = undefined
+    this.retryDelay = 0
+    this.clearRetryTimer()
   }
-  async read(key: string, legacy: StorageValue<Draft> | null) {
-    this.suspend()
-    const gen = this.generation
-    this.epoch = accountEpoch()
+  private clearRetryTimer() {
+    if (this.retryTimer !== undefined) clearTimeout(this.retryTimer)
+    this.retryTimer = undefined
+  }
+  private async load(key: string, legacy: StorageValue<Draft> | null, gen: number, epoch: number) {
     await this.chain
     const result = await this.transport<Result>('playback_queue_read')
-    if (gen !== this.generation || this.epoch !== accountEpoch()) return null
+    if (gen !== this.generation || epoch !== accountEpoch() || this.epoch !== epoch) return null
     this.session = result.session
     this.stamp = result.stamp
     const old = legacy?.state
@@ -129,7 +146,7 @@ export class QueueJournal {
       const document = documentFor(old, model)
       const checkpoint = tick(old, model)
       const stamp = await this.transport<string>('playback_queue_commit', {session: result.session, change: {expected: null, document, checkpoint, legacy: clean(legacy)}})
-      if (gen !== this.generation || this.epoch !== accountEpoch()) return null
+      if (gen !== this.generation || epoch !== accountEpoch() || this.epoch !== epoch) return null
       this.stamp = stamp
       const state = {...preferenceState(old), ...applyDocument(document, checkpoint)}
       this.written = state.occurrences ?? model
@@ -138,20 +155,106 @@ export class QueueJournal {
     } else if (old) {
       saved = {state: {...preferenceState(old), current: null, queue: []}, version: legacy?.version}
     }
+    if (gen !== this.generation || epoch !== accountEpoch() || this.epoch !== epoch) return null
     this.ready = true
     if (old) safePreferences(key, old, legacy?.version)
+    return saved
+  }
+  private consume(key: string, saved: StorageValue<Draft> | null) {
     const pending = this.edited
-    if (pending) {
+    if (pending !== undefined) {
       this.edited = undefined
       this.write(key, pending)
       return null
     }
     return saved
   }
+  private live(gen: number, epoch: number) {
+    return gen === this.generation && epoch === accountEpoch() && this.epoch === epoch
+  }
+  async read(key: string, legacy: StorageValue<Draft> | null) {
+    const epoch = accountEpoch()
+    const retrying = this.failed && !this.ready && this.epoch === epoch
+    const pending = retrying ? this.edited : undefined
+    const baseline = retrying ? this.baseline : hasQueueSnapshot(legacy?.state)
+    this.suspend()
+    this.edited = pending
+    this.baseline = baseline
+    this.request = {key, legacy}
+    const gen = this.generation
+    this.epoch = epoch
+    this.loading = true
+    try {
+      const saved = await this.load(key, legacy, gen, epoch)
+      if (gen !== this.generation) return null
+      this.loading = false
+      if (!this.live(gen, epoch)) return null
+      this.failed = false
+      this.retryDelay = 0
+      return this.consume(key, saved)
+    } catch (error) {
+      if (gen === this.generation) {
+        this.loading = false
+        if (this.live(gen, epoch)) {
+          this.failed = true
+          if (this.edited !== undefined) this.retry()
+        }
+      }
+      throw error
+    }
+  }
+  private retry() {
+    if (this.ready || this.loading || !this.failed || !this.request || this.epoch !== accountEpoch()) return
+    const {key, legacy} = this.request
+    const gen = this.generation
+    const epoch = this.epoch
+    this.clearRetryTimer()
+    this.loading = true
+    const task = (async () => {
+      try {
+        await this.load(key, legacy, gen, epoch)
+        if (gen !== this.generation) return
+        this.loading = false
+        if (epoch !== accountEpoch() || this.epoch !== epoch) return
+        this.failed = false
+        this.retryDelay = 0
+        const pending = this.edited
+        if (pending !== undefined) {
+          this.edited = undefined
+          this.write(key, pending)
+          await this.chain
+        }
+      } catch (error) {
+        if (gen !== this.generation) return
+        this.loading = false
+        if (epoch !== accountEpoch() || this.epoch !== epoch) return
+        console.warn('BiliMusic: 重试读取本机播放队列失败', error)
+        this.scheduleRetry()
+      }
+    })()
+    this.retryTask = task
+    void task.finally(() => {
+      if (this.retryTask === task) this.retryTask = undefined
+    })
+  }
+  private scheduleRetry() {
+    if (this.retryTimer !== undefined || this.ready || this.loading || !this.failed || this.edited === undefined || this.epoch !== accountEpoch()) return
+    const gen = this.generation
+    this.retryDelay = Math.min(this.retryDelay ? this.retryDelay * 2 : 250, 10_000)
+    const timer = setTimeout(() => {
+      if (this.retryTimer !== timer) return
+      this.retryTimer = undefined
+      if (gen === this.generation) this.retry()
+    }, this.retryDelay)
+    const handle = timer as unknown as {unref?: () => void}
+    handle.unref?.()
+    this.retryTimer = timer
+  }
   write(key: string, saved: StorageValue<Draft>) {
     if (this.epoch !== accountEpoch()) return
     if (!this.ready) {
-      if (saved.state.queue.length || saved.state.current || saved.state.occurrences) this.edited = saved
+      if (hasQueueSnapshot(saved.state) || this.edited !== undefined || this.baseline) this.edited = saved
+      if (this.edited !== undefined && this.failed && !this.loading) this.retry()
       return
     }
     const {state, version} = saved
@@ -197,6 +300,8 @@ export class QueueJournal {
     }
   }
   async settled() {
+    if (this.failed && !this.loading && this.edited !== undefined && this.epoch === accountEpoch()) this.retry()
+    await this.retryTask
     await this.chain
   }
 }
