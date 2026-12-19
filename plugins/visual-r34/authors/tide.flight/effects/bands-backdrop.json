@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "match": {
+    "role": "background",
+    "intent": "highlight",
+    "region": "lyrics.background"
+  },
+  "driver": "audio.bands",
+  "capabilities": [
+    "audio.bands",
+    "visual.keyframes",
+    "render.canvas2d"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "drawing": {
+    "backend": "canvas2d",
+    "layers": [
+      {
+        "id": "backdrop",
+        "kind": "rect",
+        "target": "background",
+        "x": 0,
+        "y": 0,
+        "width": 100,
+        "height": 100,
+        "color": "#081422",
+        "opacity": 0.72
+      },
+      {
+        "id": "bars",
+        "kind": "bars",
+        "target": "visualizer",
+        "x": 10,
+        "y": 56,
+        "width": 80,
+        "height": 30,
+        "count": 24,
+        "color": "#62e6ff",
+        "opacity": 0.86,
+        "gap": 0.18
+      },
+      {
+        "id": "sparks",
+        "kind": "particles",
+        "target": "self.sparks",
+        "x": 0,
+        "y": 0,
+        "width": 100,
+        "height": 100,
+        "count": 20,
+        "seed": 9,
+        "color": "#c8fbff",
+        "opacity": 0.58,
+        "size": 1.3
+      }
+    ]
+  },
+  "tracks": [
+    {
+      "target": "background",
+      "property": "opacity",
+      "keys": [[0, 0.55], [0.5, 0.82], [1, 0.55]],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "visualizer",
+      "property": "value",
+      "keys": [[0, 0.72], [0.5, 1], [1, 0.72]],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "visualizer",
+      "property": "scale",
+      "keys": [[0, 1], [0.5, 1.06], [1, 1]],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.sparks",
+      "property": "opacity",
+      "keys": [[0, 0.35], [0.5, 0.86], [1, 0.35]],
+      "easing": "ease-in-out"
+    }
+  ],
+  "fallback": "host"
+}

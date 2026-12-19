@@ -22,6 +22,12 @@ mod desktop_tests;
 mod desktop_trust_tests;
 mod integrity_tests;
 mod publication_tests;
+#[cfg(any(
+    target_os = "macos",
+    target_os = "windows",
+    all(target_os = "linux", not(target_env = "ohos"))
+))]
+mod r34_freeze_tests;
 mod statistics_tests;
 
 type Files = HashMap<String, Vec<u8>>;

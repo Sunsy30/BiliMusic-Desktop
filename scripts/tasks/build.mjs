@@ -14,6 +14,7 @@ if (task === 'plugin-sdk') {
   rmSync(join(root, 'packages/plugin-tools/dist'), {recursive: true, force: true})
   runTsgo(['-p', 'packages/plugin-tools/core/tsconfig.json'])
   runTsgo(['-p', 'packages/plugin-tools/tsconfig.build.json'])
+  runCommand('node scripts/plugins/build-preview-engine.mjs')
   runTsgo(['-p', 'packages/plugin-tools/tsconfig.test.json', ...args])
 } else {
   throw new Error(`Unknown build task: ${task}`)

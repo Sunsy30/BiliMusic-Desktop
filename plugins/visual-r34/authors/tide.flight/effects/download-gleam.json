@@ -1,0 +1,69 @@
+{
+  "schema": 1,
+  "match": {
+    "role": "progress",
+    "intent": "progress",
+    "region": "task.download"
+  },
+  "driver": "task.progress",
+  "capabilities": [
+    "visual.keyframes",
+    "visual.paths"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "paths": [
+    {
+      "id": "sweep",
+      "kind": "line",
+      "from": [0, 50],
+      "to": [100, 50]
+    }
+  ],
+  "tracks": [
+    {
+      "target": "progress",
+      "property": "clipProgress",
+      "keys": [[0, 0], [1, 1]],
+      "easing": "linear"
+    },
+    {
+      "target": "progress",
+      "property": "opacity",
+      "keys": [[0, 0.35], [0.5, 0.85], [1, 0.55]],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "progress",
+      "property": "backgroundColor",
+      "keys": [[0, "#2f8fa3"], [0.5, "#7fe9ff"], [1, "#d4fbff"]],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "path.sweep",
+      "property": "offsetDistance",
+      "keys": [[0, 0], [1, 1]],
+      "easing": "linear"
+    },
+    {
+      "target": "self.gleam",
+      "property": "opacity",
+      "keys": [[0, 0.25], [0.5, 1], [1, 0.3]],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.gleam",
+      "property": "scale",
+      "keys": [[0, 0.8], [0.5, 1.25], [1, 0.8]],
+      "easing": "ease-in-out"
+    }
+  ],
+  "fallback": "host"
+}

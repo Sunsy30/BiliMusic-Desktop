@@ -1,0 +1,32 @@
+{
+  "format": "bmplugin/1",
+  "id": "ridge.nav",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.0",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "entry": null,
+  "permissions": [],
+  "contributes": {
+    "effects": [
+      {
+        "id": "page-depth",
+        "title": "页面景深",
+        "entry": "effects/page-depth.json"
+      },
+      {
+        "id": "back-scrub",
+        "title": "返回回拖",
+        "entry": "effects/back-scrub.json"
+      }
+    ]
+  }
+}

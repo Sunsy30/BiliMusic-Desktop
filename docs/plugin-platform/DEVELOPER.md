@@ -40,6 +40,10 @@
 
 目录中的每次出现都有稳定的 `sourceEntryId`。顺序、过滤条件或成员变化时更新 `listRevision`。整列播放前检查 `player.queue-entries` 和 `player.control`，按实际播放来源声明搜索或解析权限。权限不足时仍可浏览。发现页入口和命令均可使用 `{"kind":"plugin","id":"chart"}`，对应的 `icons/list.json` 可以写成 `{"format":"vector-v1","icons":{"bars":["M4 20V12H7V20Z","M10 20V4H13V20Z","M16 20V8H19V20Z"]}}`。资源解析限定在所属插件及安装版本中。详见[协议与上限](PROTOCOLS.md)和[列表播放](SDK.md)。
 
+## 视觉作者工具
+
+效果、小组件、布局和预设的作者可使用 `@bilimusic/plugin-sdk/visual`、`@bilimusic/plugin-sdk/authoring`、Vite 模板以及 `bilimusic-plugin curve` / `atlas` / `budget` / `preview`。这些工具复用宿主契约与编译采样实现，不改变现有清单格式和校验器。完整说明与示例见[视觉作者工具](AUTHORING.md)。
+
 ## 选择开发工具
 
 BiliMusic 官方推荐常规和复杂插件优先使用 Vite 适配器 `@bilimusic/vite-bmplugin`，尤其是 TypeScript 项目和带自定义页面的插件；脚手架 `create-bmplugin` 与适配器同步发布。纯声明主题、图标包和轻量脚本可用官方零配置 CLI `bilimusic-plugin`。

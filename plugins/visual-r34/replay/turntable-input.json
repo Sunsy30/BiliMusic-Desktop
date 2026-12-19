@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "widget": "studio.split/widgets/dial",
+  "initialVolume": 0.5,
+  "geometry": {
+    "center": { "x": 100, "y": 100 },
+    "radius": 70,
+    "bar": { "left": 0, "top": 0, "width": 200, "height": 36 }
+  },
+  "cases": [
+    {
+      "id": "rotation-wrap-and-reverse",
+      "kind": "dial",
+      "steps": [
+        { "op": "begin", "angle": 359 },
+        { "op": "move", "angle": 1, "expect": { "delta": 2, "preview": 0.51 } },
+        { "op": "move", "angle": 359, "expect": { "delta": -2, "preview": 0.5 } },
+        { "op": "cancel", "reason": "replay-cancel" }
+      ]
+    },
+    {
+      "id": "deadzone-does-not-jump",
+      "kind": "dial",
+      "steps": [
+        { "op": "begin", "angle": 180 },
+        { "op": "move", "point": { "x": 100, "y": 100 }, "expect": { "angle": 0, "inDeadzone": true, "preview": 0.5 } },
+        { "op": "move", "angle": 180, "expect": { "angle": 0, "preview": 0.5 } },
+        { "op": "cancel", "reason": "replay-cancel" }
+      ]
+    },
+    {
+      "id": "clamp-at-volume-limits",
+      "kind": "dial",
+      "initialVolume": 0.01,
+      "steps": [
+        { "op": "begin", "angle": -170 },
+        { "op": "move", "angle": -200, "expect": { "preview": 0 } },
+        { "op": "cancel", "reason": "replay-cancel" }
+      ]
+    },
+    {
+      "id": "tap-dispatches-once",
+      "kind": "dial",
+      "steps": [
+        { "op": "begin", "point": { "x": 100, "y": 100 } },
+        { "op": "end", "point": { "x": 100, "y": 100 }, "expect": { "actions": ["display.next"], "dispatched": 1 } }
+      ]
+    },
+    {
+      "id": "bar-preview-cancel-no-commit",
+      "kind": "bar",
+      "steps": [
+        { "op": "begin", "x": 50 },
+        { "op": "move", "x": 140, "expect": { "preview": 0.7 } },
+        { "op": "cancel", "reason": "system-back", "expect": { "dispatched": 0 } }
+      ]
+    },
+    {
+      "id": "keyboard-dial-step",
+      "steps": [
+        { "op": "step", "kind": "dial", "direction": 1, "expect": { "action": "player.setVolume", "value": 0.51 } }
+      ]
+    },
+    {
+      "id": "keyboard-bar-step",
+      "steps": [
+        { "op": "step", "kind": "bar", "direction": 1, "expect": { "action": "player.setVolume", "value": 0.51 } }
+      ]
+    }
+  ]
+}
