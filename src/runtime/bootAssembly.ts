@@ -62,7 +62,23 @@ export const BOOT_PROFILES: Readonly<Record<BootMode, readonly RuntimeModuleId[]
   recovery: Object.freeze<RuntimeModuleId[]>([])
 })
 
-const OPTIONAL_MODULES = new Set<RuntimeModuleId>(['updates', 'musicLexicon', 'feedbackUpdates', 'safeAreaPlugins', 'pluginMaintenance', 'extensionHost', 'mcpHostBridge', 'mcpConfirmBridge', 'cloudSync', 'automaticLyrics', 'listeningStatistics', 'preloadNextTrack', 'creatorQueue', 'floatingLyrics', 'mcpServiceRestore'])
+const OPTIONAL_MODULES = new Set<RuntimeModuleId>([
+  'updates',
+  'musicLexicon',
+  'feedbackUpdates',
+  'safeAreaPlugins',
+  'pluginMaintenance',
+  'extensionHost',
+  'mcpHostBridge',
+  'mcpConfirmBridge',
+  'cloudSync',
+  'automaticLyrics',
+  'listeningStatistics',
+  'preloadNextTrack',
+  'creatorQueue',
+  'floatingLyrics',
+  'mcpServiceRestore'
+])
 
 export type RuntimeInstallers = Record<RuntimeModuleId, (client: QueryClient) => (() => void) | void>
 
