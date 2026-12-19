@@ -73,5 +73,35 @@
     "source": "src/large-screen/LargeDialog.tsx",
     "example": "tests/large-screen.test.mjs",
     "materialRole": "overlay"
+  },
+  "PageHeader": {
+    "source": "src/shared/Rows.tsx",
+    "example": "tests/ui/Rows.stories.tsx",
+    "materialRole": "host"
+  },
+  "RowGroup": {
+    "source": "src/shared/Rows.tsx",
+    "example": "tests/ui/Rows.stories.tsx",
+    "materialRole": "host"
+  },
+  "CompactRow": {
+    "source": "src/shared/Rows.tsx",
+    "example": "tests/ui/Rows.stories.tsx",
+    "materialRole": "host"
+  },
+  "MediaRow": {
+    "source": "src/shared/Rows.tsx",
+    "example": "tests/ui/Rows.stories.tsx",
+    "materialRole": "row"
+  },
+  "CardList": {
+    "source": "src/shared/Rows.tsx",
+    "example": "tests/ui/Rows.stories.tsx",
+    "materialRole": "host"
+  },
+  "CardItem": {
+    "source": "src/shared/Rows.tsx",
+    "example": "tests/ui/Rows.stories.tsx",
+    "materialRole": "surface"
   }
 }

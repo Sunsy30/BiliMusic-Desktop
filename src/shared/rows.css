@@ -1,0 +1,299 @@
+/* Shared page and row layout primitives. Geometry comes from semantic tokens in
+   global.css; page components keep their own data and platform behavior. */
+/* Older WebViews ignore flex gap; vertical margins and the action gutter keep
+   the same spacing and wrap points, compensated by the wrapper's margin.
+   Inline-flex keeps those outer margins from collapsing through a block parent. */
+.ui-page-header {
+  --ui-page-header-row-gap: var(--space-sm);
+  --ui-page-header-column-gap: var(--layout-row-inline, var(--space-md));
+  display: inline-flex;
+  width: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  vertical-align: top;
+  min-width: 0;
+  min-height: calc(var(--layout-tail-size, var(--control-touch)) + var(--ui-page-header-row-gap));
+  margin: calc(var(--ui-page-header-row-gap) * -0.5) 0;
+}
+.ui-page-header > * {
+  margin: calc(var(--ui-page-header-row-gap) * 0.5) 0;
+}
+.ui-page-header-lead {
+  display: flex;
+  align-items: center;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.ui-page-header-lead > * + * {
+  margin-left: var(--space-sm);
+}
+.ui-page-header-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ui-page-header h1,
+.ui-page-header h2,
+.ui-page-header h3 {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-17);
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-page-header-copy p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+  font-size: var(--text-11-5);
+  line-height: 1.4;
+}
+.ui-page-header-actions {
+  justify-content: flex-end;
+  margin-left: var(--ui-page-header-column-gap);
+}
+.ui-tail-actions {
+  display: flex;
+  align-items: center;
+  flex: none;
+}
+.ui-tail-actions > * + * {
+  margin-left: var(--space-xs);
+}
+
+.ui-row-group {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ui-row-group > * + * {
+  border-top: 1px solid var(--line);
+}
+.ui-row-group[data-divided='false'] > * + * {
+  border-top: 0;
+}
+
+.ui-compact-row {
+  display: grid;
+  grid-template-columns: 1fr fit-content(50%);
+  align-items: center;
+  gap: var(--space-xs) var(--layout-row-inline, var(--space-md));
+  min-width: 0;
+  min-height: var(--layout-compact-row-min-height, var(--control-touch));
+  padding: var(--space-sm) var(--layout-row-inline, var(--space-md));
+}
+.ui-compact-row-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ui-compact-row-title {
+  color: var(--ink);
+  font-size: var(--text-14);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ui-compact-row-description {
+  color: var(--muted);
+  font-size: var(--text-11-5);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.ui-compact-row-tail {
+  min-width: 0;
+  justify-self: end;
+  color: var(--ink);
+  font-size: var(--text-11-5);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.ui-media-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: var(--space-sm);
+  min-width: 0;
+  min-height: var(--layout-row-min-height, 52px);
+  padding: var(--space-xs) var(--layout-row-inline, var(--space-md));
+}
+.ui-media-row-main {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: var(--layout-row-inline, var(--space-md));
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+}
+button.ui-media-row-main {
+  cursor: pointer;
+}
+div.ui-media-row-main {
+  cursor: default;
+}
+.ui-media-row-media {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border-radius: var(--radius-control);
+  background: var(--panel-raised);
+  color: var(--cyan);
+}
+.ui-media-row-media > * {
+  width: 100%;
+  height: 100%;
+}
+.ui-media-row-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ui-media-row-title {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-14);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-media-row-description,
+.ui-media-row-meta {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: var(--text-11-5);
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-media-row-duration {
+  color: var(--muted);
+  font-size: var(--text-11-5);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.ui-media-row-tail {
+  justify-self: end;
+}
+.ui-media-row[data-current-row='true'] {
+  border-radius: var(--radius-control);
+  background: var(--playing-row-surface);
+}
+
+.ui-card-list {
+  display: grid;
+  /* Grid's minmax() is supported in Chrome 66. doiuse matches it as max();
+     min() is a progressive override for modern engines, with the first track
+     list as the old-WebView fallback. */
+  /* doiuse-disable css-math-functions */
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  /* doiuse-enable css-math-functions */
+  gap: var(--layout-card-gap, var(--space-sm));
+  min-width: 0;
+}
+.ui-card-list > * {
+  min-width: 0;
+}
+.ui-card-item {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: var(--layout-row-min-height, 52px);
+  padding: var(--space-md);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--base);
+  color: var(--ink);
+}
+.ui-card-item > * + * {
+  margin-left: var(--space-md);
+}
+.ui-card-item-main {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+.ui-card-item-main > * + * {
+  margin-left: var(--space-md);
+}
+button.ui-card-item-main {
+  cursor: pointer;
+}
+.ui-card-item-media {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  overflow: hidden;
+  border-radius: var(--radius-control);
+  background: var(--panel-raised);
+  color: var(--cyan);
+}
+.ui-card-item-media > * {
+  width: 100%;
+  height: 100%;
+}
+.ui-card-item-copy {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+.ui-card-item-title {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-14);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ui-card-item-description {
+  color: var(--muted);
+  font-size: var(--text-11-5);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .ui-page-header-actions > button,
+  .ui-tail-actions > button {
+    min-width: var(--layout-tail-size, var(--control-touch));
+    min-height: var(--layout-tail-size, var(--control-touch));
+  }
+  .ui-media-row-tail > button {
+    min-width: var(--layout-tail-size, var(--control-touch));
+    min-height: var(--layout-tail-size, var(--control-touch));
+  }
+}
+@media (pointer: fine) {
+  button.ui-media-row-main:hover .ui-media-row-title,
+  button.ui-card-item-main:hover .ui-card-item-title {
+    color: var(--cyan);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ui-page-header-actions,
+  .ui-media-row-tail,
+  .ui-card-item-actions {
+    transition: none;
+  }
+}

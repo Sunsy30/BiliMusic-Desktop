@@ -853,7 +853,9 @@
     "controls": [
       "Artwork",
       "CollectionDialog",
+      "CompactRow",
       "ListSkeleton",
+      "RowGroup",
       "Select",
       "SharedDialog"
     ],
@@ -897,6 +899,7 @@
       "src/features/settings/SettingsView.tsx": "component",
       "src/features/settings/ShortcutSettings.tsx": "component",
       "src/features/settings/SongRecognitionSettings.tsx": "component",
+      "src/features/settings/StorageOverviewContent.tsx": "component",
       "src/features/settings/StorageOverviewSettings.tsx": "component",
       "src/features/settings/SystemTitleLyricsSettings.tsx": "component",
       "src/features/settings/TextSizeSettings.tsx": "component",
@@ -921,7 +924,9 @@
     "behavior": "行表单与悬浮歌词选项按可用宽度换行",
     "regression": [
       "tests/settings-rows.test.mjs",
-      "tests/floating-lyrics-settings-layout.test.mjs"
+      "tests/floating-lyrics-settings-layout.test.mjs",
+      "tests/storage-overview-settings.test.tsx",
+      "tests/rows-layout-compat.test.ts"
     ]
   },
   {
@@ -979,6 +984,7 @@
       "src/shared/QueueResizeHandle.tsx": "component",
       "src/shared/RangeControl.tsx": "component",
       "src/shared/ResourceArtwork.tsx": "component",
+      "src/shared/Rows.tsx": "component",
       "src/shared/SeasonSections.tsx": "component",
       "src/shared/SeekRange.tsx": "component",
       "src/shared/SegmentedTabs.tsx": "component",
@@ -1011,13 +1017,16 @@
       "src/shared/useVerticalDismiss.ts": "dynamic",
       "src/shared/video-result.css": "styles",
       "src/shared/viewport.css": "styles",
+      "src/shared/rows.css": "styles",
       "src/shared/viewportRuntime.ts": "dynamic"
     },
     "behavior": "通用浮层、选择、输入和加载状态",
     "regression": [
       "tests/select-menu.test.mjs",
       "tests/collection-dialog.test.mjs",
-      "tests/ui-primitives-guard.test.mjs"
+      "tests/ui-primitives-guard.test.mjs",
+      "tests/ui-rows.test.tsx",
+      "tests/rows-layout-compat.test.ts"
     ]
   },
   {

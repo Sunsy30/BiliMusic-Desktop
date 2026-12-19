@@ -300,6 +300,8 @@ pnpm run ohos:build    # 共用前端构建 + ARM64 HAP
 
 新增页面和弹层先看[视口、焦点与弹层接入](UI_VIEWPORT.md)和[公共控件与列表](UI_CONTROLS.md)。
 
+R35 建立的共享排版入口、语义间距变量和普通版／大屏版／插件标准页的“页面 → 滚动容器 → 工具栏 → 行组件 → 操作来源”清单见[页面入口与共享排版清单](UI_INVENTORY.md)。R36–R39 在对应页面迁移时沿用该清单，不另建一套标题、行距或尾槽样式。
+
 首次执行 `pnpm exec playwright install chromium --only-shell`，也可设置 `CHROMIUM_PATH`。`pnpm run storybook` 预览独立控件。`pnpm run check:ui --all` 构建普通版、大屏版和 Storybook，在 Chromium 中检查实际产物。`pnpm run check:ui --surface search` 局部复查。`--built` 仅适用于同一工作区刚完成的构建。CI 通过 `--base <完整提交哈希>` 追踪依赖，修改公共层或无法确定影响范围时跑全量。
 
 1. 新增页面、窗口、弹层、主题注入、插件模板和原生容器时，在 [入口清单](../tests/ui/surfaces.json) 登记文件职责、输入方式、主题和用例。文件、路由和声明的静态检查每次覆盖全部入口。
