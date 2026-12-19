@@ -1,6 +1,6 @@
 {
   "name": "@bilimusic/plugin-sdk",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "type": "module",
   "description": "BiliMusic cross-platform extension SDK",
   "license": "MIT",

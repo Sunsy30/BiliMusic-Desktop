@@ -811,6 +811,8 @@
         "lyrics",
         "immersive",
         "mini-player",
+        "mini-player-window",
+        "player-bar",
         "compact-player",
         "floating-lyrics",
         "large-screen",
@@ -819,6 +821,1399 @@
         "overlay",
         "plugin-page"
       ],
+      "builtinLayouts": [
+        {
+          "kind": "builtin",
+          "schema": 1,
+          "reference": "builtin/compact-player@1",
+          "surface": "compact-player",
+          "version": 1,
+          "title": "内置紧凑播放页",
+          "default": true,
+          "platforms": [
+            "ios",
+            "android",
+            "harmony"
+          ],
+          "capabilities": [
+            "visual.layout"
+          ],
+          "regions": [
+            {
+              "id": "player.back",
+              "accept": "control",
+              "optional": true
+            },
+            {
+              "id": "player.title",
+              "accept": "title",
+              "optional": false
+            },
+            {
+              "id": "player.favorite",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.lyrics",
+              "accept": "text.line",
+              "optional": false
+            },
+            {
+              "id": "player.accessory",
+              "accept": "widget",
+              "optional": true
+            },
+            {
+              "id": "player.progress",
+              "accept": "progress",
+              "optional": false
+            },
+            {
+              "id": "player.primary",
+              "accept": "control",
+              "optional": false,
+              "requiredAction": "playPause"
+            }
+          ],
+          "document": {
+            "schema": 1,
+            "surface": "compact-player",
+            "platforms": [
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ],
+            "root": {
+              "type": "column",
+              "gap": "small",
+              "padding": "medium",
+              "children": [
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.back",
+                      "accept": "control",
+                      "optional": true
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.title",
+                      "accept": "title",
+                      "grow": 1
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.favorite",
+                      "accept": "control"
+                    }
+                  ]
+                },
+                {
+                  "type": "region",
+                  "id": "player.lyrics",
+                  "accept": "text.line",
+                  "grow": 1
+                },
+                {
+                  "type": "region",
+                  "id": "player.accessory",
+                  "accept": "widget",
+                  "optional": true
+                },
+                {
+                  "type": "region",
+                  "id": "player.progress",
+                  "accept": "progress"
+                },
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.primary",
+                      "accept": "control",
+                      "requiredAction": "playPause",
+                      "grow": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "kind": "builtin",
+          "schema": 1,
+          "reference": "builtin/floating-lyrics@1",
+          "surface": "floating-lyrics",
+          "version": 1,
+          "title": "内置悬浮歌词页",
+          "default": true,
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "android"
+          ],
+          "capabilities": [
+            "visual.layout"
+          ],
+          "regions": [
+            {
+              "id": "lyrics.title",
+              "accept": "title",
+              "optional": false
+            },
+            {
+              "id": "lyrics.accessory",
+              "accept": "widget",
+              "optional": true
+            },
+            {
+              "id": "lyrics.content",
+              "accept": [
+                "text.line",
+                "text.word"
+              ],
+              "optional": false
+            },
+            {
+              "id": "lyrics.background",
+              "accept": [
+                "background",
+                "scene",
+                "visualizer"
+              ],
+              "optional": true
+            },
+            {
+              "id": "lyrics.translation",
+              "accept": "text.translation",
+              "optional": true
+            }
+          ],
+          "document": {
+            "schema": 1,
+            "surface": "floating-lyrics",
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "android"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ],
+            "root": {
+              "type": "column",
+              "gap": "small",
+              "padding": "small",
+              "children": [
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "lyrics.title",
+                      "accept": "title",
+                      "grow": 1
+                    },
+                    {
+                      "type": "region",
+                      "id": "lyrics.accessory",
+                      "accept": "widget",
+                      "optional": true,
+                      "width": 148
+                    }
+                  ]
+                },
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "grow": 1,
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "lyrics.content",
+                      "accept": [
+                        "text.line",
+                        "text.word"
+                      ],
+                      "grow": 1,
+                      "minHeight": 48
+                    },
+                    {
+                      "type": "region",
+                      "id": "lyrics.background",
+                      "accept": [
+                        "background",
+                        "scene",
+                        "visualizer"
+                      ],
+                      "optional": true,
+                      "width": 64
+                    }
+                  ]
+                },
+                {
+                  "type": "region",
+                  "id": "lyrics.translation",
+                  "accept": "text.translation",
+                  "optional": true
+                }
+              ]
+            }
+          }
+        },
+        {
+          "kind": "builtin",
+          "schema": 1,
+          "reference": "builtin/immersive@1",
+          "surface": "immersive",
+          "version": 1,
+          "title": "内置沉浸播放页",
+          "default": true,
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "harmony"
+          ],
+          "capabilities": [
+            "visual.layout"
+          ],
+          "regions": [
+            {
+              "id": "player.back",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.title",
+              "accept": "title",
+              "optional": false
+            },
+            {
+              "id": "player.favorite",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.cover",
+              "accept": "artwork",
+              "optional": true
+            },
+            {
+              "id": "player.lyrics",
+              "accept": "text.line",
+              "optional": false
+            },
+            {
+              "id": "player.progress",
+              "accept": "progress",
+              "optional": false
+            },
+            {
+              "id": "player.accessory",
+              "accept": "widget",
+              "optional": true
+            },
+            {
+              "id": "player.transport",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.volume",
+              "accept": "control",
+              "optional": true
+            },
+            {
+              "id": "player.lyrics_toggle",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.queue",
+              "accept": "control",
+              "optional": false
+            }
+          ],
+          "document": {
+            "schema": 1,
+            "surface": "immersive",
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ],
+            "root": {
+              "type": "column",
+              "gap": "medium",
+              "padding": "medium",
+              "children": [
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.back",
+                      "accept": "control"
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.title",
+                      "accept": "title",
+                      "grow": 1
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.favorite",
+                      "accept": "control"
+                    }
+                  ]
+                },
+                {
+                  "type": "row",
+                  "gap": "medium",
+                  "grow": 1,
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.cover",
+                      "accept": "artwork",
+                      "optional": true,
+                      "grow": 1
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.lyrics",
+                      "accept": "text.line",
+                      "grow": 1,
+                      "minHeight": 120
+                    }
+                  ]
+                },
+                {
+                  "type": "region",
+                  "id": "player.progress",
+                  "accept": "progress"
+                },
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.accessory",
+                      "accept": "widget",
+                      "optional": true,
+                      "width": 104
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.transport",
+                      "accept": "control",
+                      "grow": 1
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.volume",
+                      "accept": "control",
+                      "optional": true
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.lyrics_toggle",
+                      "accept": "control"
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.queue",
+                      "accept": "control"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "kind": "builtin",
+          "schema": 1,
+          "reference": "builtin/large-screen@1",
+          "surface": "large-screen",
+          "version": 1,
+          "title": "内置大屏播放页",
+          "default": true,
+          "platforms": [
+            "car"
+          ],
+          "capabilities": [
+            "visual.layout"
+          ],
+          "regions": [
+            {
+              "id": "player.back",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.title",
+              "accept": "title",
+              "optional": false
+            },
+            {
+              "id": "player.favorite",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.queue",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.cover",
+              "accept": "artwork",
+              "optional": true
+            },
+            {
+              "id": "player.lyrics",
+              "accept": "text.line",
+              "optional": false
+            },
+            {
+              "id": "player.progress",
+              "accept": "progress",
+              "optional": false
+            },
+            {
+              "id": "player.transport",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.volume",
+              "accept": "control",
+              "optional": true
+            },
+            {
+              "id": "player.lyrics_toggle",
+              "accept": "control",
+              "optional": false
+            }
+          ],
+          "document": {
+            "schema": 1,
+            "surface": "large-screen",
+            "platforms": [
+              "car"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ],
+            "root": {
+              "type": "column",
+              "gap": "medium",
+              "padding": "medium",
+              "children": [
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.back",
+                      "accept": "control"
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.title",
+                      "accept": "title",
+                      "grow": 1
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.favorite",
+                      "accept": "control"
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.queue",
+                      "accept": "control"
+                    }
+                  ]
+                },
+                {
+                  "type": "column",
+                  "gap": "small",
+                  "grow": 1,
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.cover",
+                      "accept": "artwork",
+                      "optional": true,
+                      "grow": 1
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.lyrics",
+                      "accept": "text.line",
+                      "grow": 1,
+                      "minHeight": 160
+                    }
+                  ]
+                },
+                {
+                  "type": "region",
+                  "id": "player.progress",
+                  "accept": "progress"
+                },
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.transport",
+                      "accept": "control",
+                      "grow": 1
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.volume",
+                      "accept": "control",
+                      "optional": true
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.lyrics_toggle",
+                      "accept": "control"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "kind": "builtin",
+          "schema": 1,
+          "reference": "builtin/lyrics@1",
+          "surface": "lyrics",
+          "version": 1,
+          "title": "内置歌词页",
+          "default": true,
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "harmony"
+          ],
+          "capabilities": [
+            "visual.layout"
+          ],
+          "regions": [
+            {
+              "id": "player.back",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.title",
+              "accept": "title",
+              "optional": false
+            },
+            {
+              "id": "player.favorite",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.lyrics",
+              "accept": "text.line",
+              "optional": false
+            },
+            {
+              "id": "player.accessory",
+              "accept": "widget",
+              "optional": true
+            },
+            {
+              "id": "player.progress",
+              "accept": "progress",
+              "optional": false
+            },
+            {
+              "id": "player.transport",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.volume",
+              "accept": "control",
+              "optional": true
+            },
+            {
+              "id": "player.lyrics_toggle",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.queue",
+              "accept": "control",
+              "optional": false
+            }
+          ],
+          "document": {
+            "schema": 1,
+            "surface": "lyrics",
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ],
+            "root": {
+              "type": "column",
+              "gap": "small",
+              "padding": "small",
+              "children": [
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.back",
+                      "accept": "control"
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.title",
+                      "accept": "title",
+                      "grow": 1
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.favorite",
+                      "accept": "control"
+                    }
+                  ]
+                },
+                {
+                  "type": "region",
+                  "id": "player.lyrics",
+                  "accept": "text.line",
+                  "grow": 1,
+                  "minHeight": 120
+                },
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.accessory",
+                      "accept": "widget",
+                      "optional": true,
+                      "width": 104
+                    },
+                    {
+                      "type": "column",
+                      "gap": "small",
+                      "grow": 1,
+                      "children": [
+                        {
+                          "type": "region",
+                          "id": "player.progress",
+                          "accept": "progress"
+                        },
+                        {
+                          "type": "row",
+                          "gap": "small",
+                          "align": "center",
+                          "children": [
+                            {
+                              "type": "region",
+                              "id": "player.transport",
+                              "accept": "control",
+                              "grow": 1
+                            },
+                            {
+                              "type": "region",
+                              "id": "player.volume",
+                              "accept": "control",
+                              "optional": true
+                            },
+                            {
+                              "type": "region",
+                              "id": "player.lyrics_toggle",
+                              "accept": "control"
+                            },
+                            {
+                              "type": "region",
+                              "id": "player.queue",
+                              "accept": "control"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "kind": "builtin",
+          "schema": 1,
+          "reference": "builtin/mini-player@1",
+          "surface": "mini-player",
+          "version": 1,
+          "title": "内置迷你播放器附件",
+          "default": true,
+          "platforms": [
+            "macos",
+            "windows",
+            "linux"
+          ],
+          "capabilities": [
+            "visual.layout"
+          ],
+          "regions": [
+            {
+              "id": "player.accessory",
+              "accept": "widget",
+              "optional": true
+            },
+            {
+              "id": "player.volume",
+              "accept": "control",
+              "optional": false,
+              "requiredAction": "volume"
+            }
+          ],
+          "document": {
+            "schema": 1,
+            "surface": "mini-player",
+            "platforms": [
+              "macos",
+              "windows",
+              "linux"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ],
+            "root": {
+              "type": "column",
+              "gap": "small",
+              "padding": "small",
+              "children": [
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.accessory",
+                      "accept": "widget",
+                      "optional": true,
+                      "width": 96
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.volume",
+                      "accept": "control",
+                      "requiredAction": "volume",
+                      "grow": 1
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "kind": "builtin",
+          "schema": 1,
+          "reference": "builtin/mini-player-window@1",
+          "surface": "mini-player-window",
+          "version": 1,
+          "title": "内置迷你播放窗口",
+          "default": true,
+          "platforms": [
+            "macos",
+            "windows",
+            "linux"
+          ],
+          "capabilities": [
+            "visual.layout"
+          ],
+          "regions": [
+            {
+              "id": "player.title",
+              "accept": "title",
+              "optional": false
+            },
+            {
+              "id": "player.favorite",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.accessory",
+              "accept": "widget",
+              "optional": true
+            },
+            {
+              "id": "player.progress",
+              "accept": "progress",
+              "optional": false
+            },
+            {
+              "id": "player.transport",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.volume",
+              "accept": "control",
+              "optional": true
+            },
+            {
+              "id": "player.lyrics_toggle",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.queue",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.back",
+              "accept": "control",
+              "optional": false
+            }
+          ],
+          "document": {
+            "schema": 1,
+            "surface": "mini-player-window",
+            "platforms": [
+              "macos",
+              "windows",
+              "linux"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ],
+            "root": {
+              "type": "column",
+              "gap": "small",
+              "padding": "small",
+              "children": [
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.title",
+                      "accept": "title",
+                      "grow": 1
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.favorite",
+                      "accept": "control"
+                    }
+                  ]
+                },
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.accessory",
+                      "accept": "widget",
+                      "optional": true,
+                      "width": 96
+                    },
+                    {
+                      "type": "column",
+                      "gap": "small",
+                      "grow": 1,
+                      "children": [
+                        {
+                          "type": "region",
+                          "id": "player.progress",
+                          "accept": "progress"
+                        },
+                        {
+                          "type": "row",
+                          "gap": "small",
+                          "align": "center",
+                          "children": [
+                            {
+                              "type": "region",
+                              "id": "player.transport",
+                              "accept": "control",
+                              "grow": 1
+                            },
+                            {
+                              "type": "region",
+                              "id": "player.volume",
+                              "accept": "control",
+                              "optional": true
+                            },
+                            {
+                              "type": "region",
+                              "id": "player.lyrics_toggle",
+                              "accept": "control"
+                            },
+                            {
+                              "type": "region",
+                              "id": "player.queue",
+                              "accept": "control"
+                            },
+                            {
+                              "type": "region",
+                              "id": "player.back",
+                              "accept": "control"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "kind": "builtin",
+          "schema": 1,
+          "reference": "builtin/player@1",
+          "surface": "player",
+          "version": 1,
+          "title": "内置播放页",
+          "default": true,
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "harmony"
+          ],
+          "capabilities": [
+            "visual.layout"
+          ],
+          "regions": [
+            {
+              "id": "player.back",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.title",
+              "accept": "title",
+              "optional": false
+            },
+            {
+              "id": "player.favorite",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.lyrics",
+              "accept": "text.line",
+              "optional": false
+            },
+            {
+              "id": "player.accessory",
+              "accept": "widget",
+              "optional": true
+            },
+            {
+              "id": "player.progress",
+              "accept": "progress",
+              "optional": false
+            },
+            {
+              "id": "player.transport",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.volume",
+              "accept": "control",
+              "optional": true
+            },
+            {
+              "id": "player.lyrics_toggle",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.queue",
+              "accept": "control",
+              "optional": false
+            }
+          ],
+          "document": {
+            "schema": 1,
+            "surface": "player",
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ],
+            "root": {
+              "type": "column",
+              "gap": "small",
+              "padding": "small",
+              "children": [
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.back",
+                      "accept": "control"
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.title",
+                      "accept": "title",
+                      "grow": 1
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.favorite",
+                      "accept": "control"
+                    }
+                  ]
+                },
+                {
+                  "type": "region",
+                  "id": "player.lyrics",
+                  "accept": "text.line",
+                  "grow": 1,
+                  "minHeight": 120
+                },
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.accessory",
+                      "accept": "widget",
+                      "optional": true,
+                      "width": 104
+                    },
+                    {
+                      "type": "column",
+                      "gap": "small",
+                      "grow": 1,
+                      "children": [
+                        {
+                          "type": "region",
+                          "id": "player.progress",
+                          "accept": "progress"
+                        },
+                        {
+                          "type": "row",
+                          "gap": "small",
+                          "align": "center",
+                          "children": [
+                            {
+                              "type": "region",
+                              "id": "player.transport",
+                              "accept": "control",
+                              "grow": 1
+                            },
+                            {
+                              "type": "region",
+                              "id": "player.volume",
+                              "accept": "control",
+                              "optional": true
+                            },
+                            {
+                              "type": "region",
+                              "id": "player.lyrics_toggle",
+                              "accept": "control"
+                            },
+                            {
+                              "type": "region",
+                              "id": "player.queue",
+                              "accept": "control"
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "kind": "builtin",
+          "schema": 1,
+          "reference": "builtin/player-bar@1",
+          "surface": "player-bar",
+          "version": 1,
+          "title": "内置常驻播放栏",
+          "default": true,
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "harmony"
+          ],
+          "capabilities": [
+            "visual.layout"
+          ],
+          "regions": [
+            {
+              "id": "player.cover",
+              "accept": "artwork",
+              "optional": true
+            },
+            {
+              "id": "player.title",
+              "accept": "title",
+              "optional": false
+            },
+            {
+              "id": "player.favorite",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.progress",
+              "accept": "progress",
+              "optional": false
+            },
+            {
+              "id": "player.transport",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.lyrics_toggle",
+              "accept": "control",
+              "optional": false
+            },
+            {
+              "id": "player.volume",
+              "accept": "control",
+              "optional": true
+            },
+            {
+              "id": "player.queue",
+              "accept": "control",
+              "optional": false
+            }
+          ],
+          "document": {
+            "schema": 1,
+            "surface": "player-bar",
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ],
+            "root": {
+              "type": "column",
+              "gap": "small",
+              "padding": "small",
+              "children": [
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.cover",
+                      "accept": "artwork",
+                      "optional": true,
+                      "width": 40,
+                      "height": 40
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.title",
+                      "accept": "title",
+                      "grow": 1
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.favorite",
+                      "accept": "control"
+                    }
+                  ]
+                },
+                {
+                  "type": "row",
+                  "gap": "small",
+                  "align": "center",
+                  "children": [
+                    {
+                      "type": "region",
+                      "id": "player.progress",
+                      "accept": "progress",
+                      "grow": 1
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.transport",
+                      "accept": "control"
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.lyrics_toggle",
+                      "accept": "control"
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.volume",
+                      "accept": "control",
+                      "optional": true
+                    },
+                    {
+                      "type": "region",
+                      "id": "player.queue",
+                      "accept": "control"
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ],
+      "layoutDerivation": {
+        "schema": 1,
+        "maxVersion": 10000,
+        "strictSurfacePlatforms": [
+          "mini-player-window",
+          "player-bar"
+        ],
+        "documentKeys": [
+          "schema",
+          "surface",
+          "base",
+          "adjustments",
+          "platforms",
+          "capabilities"
+        ],
+        "baseKeys": [
+          "kind",
+          "surface",
+          "version",
+          "reference"
+        ],
+        "adjustments": {
+          "replace": {
+            "required": [
+              "op",
+              "region",
+              "node"
+            ],
+            "optional": []
+          },
+          "hide": {
+            "required": [
+              "op",
+              "region"
+            ],
+            "optional": []
+          },
+          "remove": {
+            "required": [
+              "op",
+              "region"
+            ],
+            "optional": []
+          },
+          "move": {
+            "required": [
+              "op",
+              "region"
+            ],
+            "optional": [
+              "before",
+              "after"
+            ]
+          }
+        }
+      },
       "inputs": [
         {
           "id": "navigation.progress",
@@ -2338,6 +3733,84 @@
               }
             ],
             "fallback": "host"
+          }
+        }
+      },
+      "derived": {
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "widget",
+                  "optional": true
+                }
+              },
+              {
+                "op": "hide",
+                "region": "player.lyrics_toggle"
+              },
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "before": "player.back"
+              },
+              {
+                "op": "remove",
+                "region": "player.queue"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
           }
         }
       }
@@ -5500,6 +6973,2937 @@
           }
         },
         "error": null
+      },
+      {
+        "id": "layout-derived-sample",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "widget",
+                  "optional": true
+                }
+              },
+              {
+                "op": "hide",
+                "region": "player.lyrics_toggle"
+              },
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "before": "player.back"
+              },
+              {
+                "op": "remove",
+                "region": "player.queue"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": null
+      },
+      {
+        "id": "layout-derived-base-object",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": {
+              "kind": "builtin",
+              "surface": "player",
+              "version": 1
+            },
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "widget",
+                  "optional": true
+                }
+              },
+              {
+                "op": "hide",
+                "region": "player.lyrics_toggle"
+              },
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "before": "player.back"
+              },
+              {
+                "op": "remove",
+                "region": "player.queue"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": null
+      },
+      {
+        "id": "layout-derived-mini-player-window",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "mini-player-window",
+            "base": "builtin/mini-player-window@1",
+            "adjustments": [
+              {
+                "op": "hide",
+                "region": "player.lyrics_toggle"
+              }
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": null
+      },
+      {
+        "id": "layout-derived-player-bar",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player-bar",
+            "base": {
+              "kind": "builtin",
+              "surface": "player-bar",
+              "version": 1
+            },
+            "adjustments": [
+              {
+                "op": "remove",
+                "region": "player.queue"
+              }
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": null
+      },
+      {
+        "id": "layout-derived-cross-package-authorized",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": {
+              "kind": "builtin",
+              "surface": "player",
+              "version": 1
+            },
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.accessory",
+                "node": {
+                  "type": "region",
+                  "id": "player.accessory",
+                  "accept": "widget",
+                  "optional": true,
+                  "children": [
+                    {
+                      "type": "component",
+                      "ref": "studio.split/widgets/dial"
+                    }
+                  ]
+                }
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": null
+      },
+      {
+        "id": "layout-derived-sequential-replace",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "control",
+                  "optional": true
+                }
+              },
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "widget",
+                  "optional": true
+                }
+              }
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": null
+      },
+      {
+        "id": "layout-derived-removed-unauthorized-ref",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "widget",
+                  "optional": true,
+                  "children": [
+                    {
+                      "type": "component",
+                      "ref": "studio.split/widgets/dial"
+                    }
+                  ]
+                }
+              },
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "control",
+                  "optional": true
+                }
+              }
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-unknown-base",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@9",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "widget",
+                  "optional": true
+                }
+              },
+              {
+                "op": "hide",
+                "region": "player.lyrics_toggle"
+              },
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "before": "player.back"
+              },
+              {
+                "op": "remove",
+                "region": "player.queue"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-plugin-base",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "studio.split/layouts/compact",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "widget",
+                  "optional": true
+                }
+              },
+              {
+                "op": "hide",
+                "region": "player.lyrics_toggle"
+              },
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "before": "player.back"
+              },
+              {
+                "op": "remove",
+                "region": "player.queue"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-surface-mismatch",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "lyrics",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "widget",
+                  "optional": true
+                }
+              },
+              {
+                "op": "hide",
+                "region": "player.lyrics_toggle"
+              },
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "before": "player.back"
+              },
+              {
+                "op": "remove",
+                "region": "player.queue"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-mixed-root",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "widget",
+                  "optional": true
+                }
+              },
+              {
+                "op": "hide",
+                "region": "player.lyrics_toggle"
+              },
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "before": "player.back"
+              },
+              {
+                "op": "remove",
+                "region": "player.queue"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ],
+            "root": {
+              "type": "space"
+            }
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-unknown-field",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "widget",
+                  "optional": true
+                }
+              },
+              {
+                "op": "hide",
+                "region": "player.lyrics_toggle"
+              },
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "before": "player.back"
+              },
+              {
+                "op": "remove",
+                "region": "player.queue"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ],
+            "extra": true
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-missing-adjustments",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-unknown-region",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "hide",
+                "region": "player.missing"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-unknown-anchor",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "after": "player.missing"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-move-both-anchors",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "before": "player.back",
+                "after": "player.title"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-move-self",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "before": "player.favorite"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-protected-hide",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "compact-player",
+            "base": "builtin/compact-player@1",
+            "adjustments": [
+              {
+                "op": "hide",
+                "region": "player.primary"
+              }
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-protected-remove",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "compact-player",
+            "base": "builtin/compact-player@1",
+            "adjustments": [
+              {
+                "op": "remove",
+                "region": "player.primary"
+              }
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-protected-replace",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "compact-player",
+            "base": "builtin/compact-player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.primary",
+                "node": {
+                  "type": "region",
+                  "id": "player.primary",
+                  "accept": "control"
+                }
+              }
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-platform-not-in-manifest",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "widget",
+                  "optional": true
+                }
+              },
+              {
+                "op": "hide",
+                "region": "player.lyrics_toggle"
+              },
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "before": "player.back"
+              },
+              {
+                "op": "remove",
+                "region": "player.queue"
+              }
+            ],
+            "platforms": [
+              "windows"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-platform-unsupported-by-surface",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "mini-player-window",
+            "base": "builtin/mini-player-window@1",
+            "adjustments": [],
+            "platforms": [
+              "android"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-cross-package-unauthorized",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": {
+              "kind": "builtin",
+              "surface": "player",
+              "version": 1
+            },
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.accessory",
+                "node": {
+                  "type": "region",
+                  "id": "player.accessory",
+                  "accept": "widget",
+                  "optional": true,
+                  "children": [
+                    {
+                      "type": "component",
+                      "ref": "studio.split/widgets/dial"
+                    }
+                  ]
+                }
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-depth-limit",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.lyrics",
+                "node": {
+                  "type": "row",
+                  "children": [
+                    {
+                      "type": "row",
+                      "children": [
+                        {
+                          "type": "row",
+                          "children": [
+                            {
+                              "type": "row",
+                              "children": [
+                                {
+                                  "type": "row",
+                                  "children": [
+                                    {
+                                      "type": "row",
+                                      "children": [
+                                        {
+                                          "type": "row",
+                                          "children": [
+                                            {
+                                              "type": "row",
+                                              "children": [
+                                                {
+                                                  "type": "row",
+                                                  "children": [
+                                                    {
+                                                      "type": "row",
+                                                      "children": [
+                                                        {
+                                                          "type": "row",
+                                                          "children": [
+                                                            {
+                                                              "type": "row",
+                                                              "children": [
+                                                                {
+                                                                  "type": "space"
+                                                                }
+                                                              ]
+                                                            }
+                                                          ]
+                                                        }
+                                                      ]
+                                                    }
+                                                  ]
+                                                }
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  ]
+                                }
+                              ]
+                            }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              }
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-node-limit",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "compact-player",
+            "base": "builtin/compact-player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.lyrics",
+                "node": {
+                  "type": "row",
+                  "children": [
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    },
+                    {
+                      "type": "space"
+                    }
+                  ]
+                }
+              }
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-unsupported-capability",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "widget",
+                  "optional": true
+                }
+              },
+              {
+                "op": "hide",
+                "region": "player.lyrics_toggle"
+              },
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "before": "player.back"
+              },
+              {
+                "op": "remove",
+                "region": "player.queue"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout",
+              "render.worker"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-missing-required-capability",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "region",
+                  "id": "player.volume",
+                  "accept": "widget",
+                  "optional": true
+                }
+              },
+              {
+                "op": "hide",
+                "region": "player.lyrics_toggle"
+              },
+              {
+                "op": "move",
+                "region": "player.favorite",
+                "before": "player.back"
+              },
+              {
+                "op": "remove",
+                "region": "player.queue"
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": []
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-sensitive-param",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.accessory",
+                "node": {
+                  "type": "component",
+                  "ref": "studio.split/widgets/dial",
+                  "params": {
+                    "accountToken": "x"
+                  }
+                }
+              }
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-derived-unknown-node-type",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "replace",
+                "region": "player.volume",
+                "node": {
+                  "type": "iframe"
+                }
+              }
+            ],
+            "platforms": [
+              "macos",
+              "windows",
+              "linux",
+              "ios",
+              "android",
+              "harmony"
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-mini-window-full",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "mini-player-window",
+            "capabilities": [
+              "visual.layout"
+            ],
+            "platforms": [
+              "macos"
+            ],
+            "root": {
+              "type": "column",
+              "gap": "small",
+              "padding": "medium",
+              "children": [
+                {
+                  "type": "region",
+                  "id": "player.lyrics",
+                  "accept": "text.line",
+                  "grow": 1
+                },
+                {
+                  "type": "region",
+                  "id": "player.accessory",
+                  "accept": "widget",
+                  "optional": true
+                },
+                {
+                  "type": "region",
+                  "id": "player.primary",
+                  "accept": "control",
+                  "requiredAction": "playPause"
+                }
+              ]
+            }
+          }
+        },
+        "error": null
+      },
+      {
+        "id": "layout-mini-window-platform-unsupported",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "mini-player-window",
+            "capabilities": [
+              "visual.layout"
+            ],
+            "platforms": [
+              "android"
+            ],
+            "root": {
+              "type": "column",
+              "gap": "small",
+              "padding": "medium",
+              "children": [
+                {
+                  "type": "region",
+                  "id": "player.lyrics",
+                  "accept": "text.line",
+                  "grow": 1
+                },
+                {
+                  "type": "region",
+                  "id": "player.accessory",
+                  "accept": "widget",
+                  "optional": true
+                },
+                {
+                  "type": "region",
+                  "id": "player.primary",
+                  "accept": "control",
+                  "requiredAction": "playPause"
+                }
+              ]
+            }
+          }
+        },
+        "error": "invalid_argument"
       },
       {
         "id": "depth-derived-capabilities",

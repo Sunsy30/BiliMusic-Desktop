@@ -143,6 +143,26 @@
 
 手势动作（需声明对应权限）：`display.next`、`display.previous`、`display.toggle`、`display.set`、`player.toggle`（player.control）、`player.playPause`（player.control）、`player.play`（player.control）、`player.pause`（player.control）、`player.next`（player.control）、`player.previous`（player.control）、`player.seek`（player.control）、`player.setVolume`（player.control）、`player.setSpeed`（player.control）、`player.setMode`（player.control）、`player.favorite`（library.write）、`player.toggleFavorite`（library.write）、`host.back`、`host.close`、`host.expand`、`host.collapse`、`host.openQueue`、`window.toggleFloating`。
 
+### 版本化内置布局目录
+
+内置布局以 `builtin/<surface>@<version>` 登记，供派生布局引用和离线解析；旧 `mini-player` 仅作为音量附件目标，独立整窗使用 `mini-player-window`，应用内常驻播放栏使用 `player-bar`。目录与平台限制来自同一份契约元数据：
+
+| 引用 | 标题 | 平台 | 公开区域 |
+| --- | --- | --- | --- |
+| `builtin/compact-player@1` | 内置紧凑播放页 | `ios`、`android`、`harmony` | `player.back`、`player.title`、`player.favorite`、`player.lyrics`、`player.accessory`、`player.progress`、`player.primary`（playPause） |
+| `builtin/floating-lyrics@1` | 内置悬浮歌词页 | `macos`、`windows`、`linux`、`android` | `lyrics.title`、`lyrics.accessory`、`lyrics.content`、`lyrics.background`、`lyrics.translation` |
+| `builtin/immersive@1` | 内置沉浸播放页 | `macos`、`windows`、`linux`、`ios`、`android`、`harmony` | `player.back`、`player.title`、`player.favorite`、`player.cover`、`player.lyrics`、`player.progress`、`player.accessory`、`player.transport`、`player.volume`、`player.lyrics_toggle`、`player.queue` |
+| `builtin/large-screen@1` | 内置大屏播放页 | `car` | `player.back`、`player.title`、`player.favorite`、`player.queue`、`player.cover`、`player.lyrics`、`player.progress`、`player.transport`、`player.volume`、`player.lyrics_toggle` |
+| `builtin/lyrics@1` | 内置歌词页 | `macos`、`windows`、`linux`、`ios`、`android`、`harmony` | `player.back`、`player.title`、`player.favorite`、`player.lyrics`、`player.accessory`、`player.progress`、`player.transport`、`player.volume`、`player.lyrics_toggle`、`player.queue` |
+| `builtin/mini-player@1` | 内置迷你播放器附件 | `macos`、`windows`、`linux` | `player.accessory`、`player.volume`（volume） |
+| `builtin/mini-player-window@1` | 内置迷你播放窗口 | `macos`、`windows`、`linux` | `player.title`、`player.favorite`、`player.accessory`、`player.progress`、`player.transport`、`player.volume`、`player.lyrics_toggle`、`player.queue`、`player.back` |
+| `builtin/player@1` | 内置播放页 | `macos`、`windows`、`linux`、`ios`、`android`、`harmony` | `player.back`、`player.title`、`player.favorite`、`player.lyrics`、`player.accessory`、`player.progress`、`player.transport`、`player.volume`、`player.lyrics_toggle`、`player.queue` |
+| `builtin/player-bar@1` | 内置常驻播放栏 | `macos`、`windows`、`linux`、`ios`、`android`、`harmony` | `player.cover`、`player.title`、`player.favorite`、`player.progress`、`player.transport`、`player.lyrics_toggle`、`player.volume`、`player.queue` |
+
+### 公开基底派生布局
+
+派生布局只允许单层引用已公开内置基底，并通过 `adjustments` 修改已公开区域：文档字段 `schema`、`surface`、`base`、`adjustments`、`platforms`、`capabilities`，基底字段 `kind`、`surface`、`version`、`reference`；`base` 可使用 `{kind: "builtin", surface, version}` 或 `"builtin/<surface>@<version>"`。调整操作：`replace`（必填 `op`、`region`、`node`）、`hide`（必填 `op`、`region`）、`remove`（必填 `op`、`region`）、`move`（必填 `op`、`region`，可选 `before`、`after`）。区域与基底只能命中已公开目录，受保护 `requiredAction` 区域不可删除或隐藏；声明平台与基底平台取交集，展开前后都校验节点、深度、数量、能力与引用授权。
+
 ## 消息类型
 
 ```ts
@@ -193,7 +213,7 @@ export type WindowOpenInput = {area:"floating-lyrics",position?:WindowRect,alway
 export type VisualCategory = "layouts" | "widgets" | "effects" | "presets"
 export type VisualRole = "navigation.stack" | "navigation.tabs" | "overlay" | "player.surface" | "artwork" | "avatar" | "title" | "container" | "text.line" | "text.word" | "text.translation" | "background" | "scene" | "visualizer" | "control" | "indicator" | "progress" | "list.item" | "widget" | "plugin.surface"
 export type VisualIntent = "back" | "forward" | "push" | "pop" | "tab" | "open" | "close" | "enter" | "exit" | "highlight" | "reveal" | "select" | "press" | "hover" | "focus" | "progress" | "theme" | "visibility"
-export type VisualSurface = "player" | "lyrics" | "immersive" | "mini-player" | "compact-player" | "floating-lyrics" | "large-screen" | "queue" | "navigation" | "overlay" | "plugin-page"
+export type VisualSurface = "player" | "lyrics" | "immersive" | "mini-player" | "mini-player-window" | "player-bar" | "compact-player" | "floating-lyrics" | "large-screen" | "queue" | "navigation" | "overlay" | "plugin-page"
 export type VisualCapability = "navigation.progress" | "navigation.tabs" | "overlay.progress" | "player.progress" | "artwork.snapshot" | "text.measure" | "lyrics.clock" | "lyrics.word" | "lyrics.translation" | "theme.materials" | "visual.keyframes" | "visual.paths" | "visual.masks" | "visual.states" | "visual.gestures" | "visual.layout" | "visual.widgets" | "visual.presets" | "input.pointer" | "input.gesture" | "input.keyboard" | "input.wheel" | "audio.bands" | "audio.energy" | "audio.peak" | "render.waapi" | "render.canvas2d" | "render.webgl2"
 export type VisualDriver = "navigation.progress" | "navigation.tabs" | "overlay.progress" | "artwork.snapshot" | "text.measure" | "player.surface" | "player.progress" | "player.clock" | "lyrics.clock" | "lyrics.line" | "lyrics.word" | "lyrics.translation" | "task.progress" | "list.visibility" | "control.press" | "control.value" | "theme.mode" | "gesture.angle" | "gesture.distance" | "gesture.value" | "host.clock" | "audio.bands" | "audio.energy" | "audio.peak"
 export type VisualProperty = "opacity" | "scale" | "radiusPx" | "blurPx" | "translateX" | "translateY" | "translateZ" | "rotate" | "rotateX" | "rotateY" | "strokeWidth" | "clipProgress" | "progress" | "offsetDistance" | "brightness" | "saturation" | "value" | "color" | "fill" | "stroke" | "backgroundColor" | "borderColor"

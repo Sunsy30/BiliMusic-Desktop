@@ -257,6 +257,26 @@ const docs = [
       .join('、') +
     '。',
   '',
+  '### 版本化内置布局目录',
+  '',
+  '内置布局以 `builtin/<surface>@<version>` 登记，供派生布局引用和离线解析；旧 `mini-player` 仅作为音量附件目标，独立整窗使用 `mini-player-window`，应用内常驻播放栏使用 `player-bar`。目录与平台限制来自同一份契约元数据：',
+  '',
+  '| 引用 | 标题 | 平台 | 公开区域 |',
+  '| --- | --- | --- | --- |',
+  ...visual.builtinLayouts.map(record => '| `' + record.reference + '` | ' + record.title + ' | ' + record.platforms.map(value => '`' + value + '`').join('、') + ' | ' + record.regions.map(region => '`' + region.id + '`' + (region.requiredAction ? '（' + region.requiredAction + '）' : '')).join('、') + ' |'),
+  '',
+  '### 公开基底派生布局',
+  '',
+  '派生布局只允许单层引用已公开内置基底，并通过 `adjustments` 修改已公开区域：文档字段 ' +
+    visual.layoutDerivation.documentKeys.map(value => '`' + value + '`').join('、') +
+    '，基底字段 ' +
+    visual.layoutDerivation.baseKeys.map(value => '`' + value + '`').join('、') +
+    '；`base` 可使用 `{kind: "builtin", surface, version}` 或 `"builtin/<surface>@<version>"`。调整操作：' +
+    Object.entries(visual.layoutDerivation.adjustments)
+      .map(([op, spec]) => '`' + op + '`（必填 ' + spec.required.map(value => '`' + value + '`').join('、') + (spec.optional.length ? '，可选 ' + spec.optional.map(value => '`' + value + '`').join('、') : '') + '）')
+      .join('、') +
+    '。区域与基底只能命中已公开目录，受保护 `requiredAction` 区域不可删除或隐藏；声明平台与基底平台取交集，展开前后都校验节点、深度、数量、能力与引用授权。',
+  '',
   '## 消息类型',
   '',
   '```ts',

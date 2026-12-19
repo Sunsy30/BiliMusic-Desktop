@@ -24,7 +24,7 @@
       "peerDependencies": {}
     },
     "@bilimusic/plugin-sdk": {
-      "version": "1.9.0",
+      "version": "1.10.0",
       "exports": {
         ".": {
           "types": "./sdk.d.mts",
@@ -63,7 +63,7 @@
       "peerDependencies": {}
     },
     "@bilimusic/plugin-tools": {
-      "version": "1.7.0",
+      "version": "1.8.0",
       "exports": {
         ".": "./dist/cli.mjs",
         "./core": {
@@ -76,7 +76,7 @@
         }
       },
       "dependencies": {
-        "@bilimusic/plugin-sdk": "1.9.0",
+        "@bilimusic/plugin-sdk": "1.10.0",
         "@iconify/utils": "3.1.7",
         "esbuild": "0.28.2",
         "preact": "11.3.0",
@@ -152,8 +152,8 @@
         "bytes": 13459
       },
       "tests/fixtures/ui-plugin/protocols.json": {
-        "sha256": "ff90c53fc0e5ebfc3f13ceee76a7b74310fa0622c4484c1b44257ef50b6b1a8e",
-        "bytes": 581611
+        "sha256": "53af0df39aff04b2a78fad4eb00029ed9016f77d513b9d10c697123f830707b3",
+        "bytes": 702223
       }
     }
   }

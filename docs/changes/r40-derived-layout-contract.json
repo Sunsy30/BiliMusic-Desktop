@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["all"],
+  "summary": "同步 R40 派生布局契约到 SDK、作者工具、生成物、兼容锁与 Rust 安装校验器。",
+  "detail": "将内置布局目录和派生调整规则纳入 scripts/plugins/contracts.mjs 单一契约源，生成 SDK VISUAL/类型、Rust VISUAL_JSON、共享夹具与 PROTOCOLS.md；新增 mini-player-window 与 player-bar 表面并修正各内置布局真实平台约束，旧 mini-player 保持附件语义。SDK 导出目录查询、派生类型/展开校验与统一 validateVisualDocument 支持；工具链 accept/validate/build/budget/Vite 预览校验派生布局并展开节点预算；Rust 安装器按生成元数据校验基底、区域、平台交集、受保护动作与展开后布局并在浮窗解析路径展开派生文档。兼容锁与 SDK 1.10.0/工具 1.8.0 文档同步，补充第三方派生包真实编译、打包、安装候选校验、宿主加载、未授权跨包引用拒绝及 TypeScript Vitest 行为测试（tests/r40-derived-package.test.ts）。"
+}

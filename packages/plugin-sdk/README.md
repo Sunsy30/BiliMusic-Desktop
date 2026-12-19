@@ -1,5 +1,7 @@
 # BiliMusic Plugin SDK
 
+1.10.0 在 R40 中导出内置布局目录、派生布局类型与展开校验辅助函数，供授权作者基于公开基底做局部替换；宿主、工具与安装器共用同一份生成契约。
+
 1.9.0 增加 `@bilimusic/plugin-sdk/visual` 与 `@bilimusic/plugin-sdk/authoring` 子路径：提供视觉贡献文档类型与恒等定义辅助函数，以及曲线采样、预算估算和预览降级规则。纯视觉和构建工具可以只引入需要的子路径。
 
 1.5.0 包含插件私有 Blob 存储、用量变更订阅和主题材质类型。参见[主题材质与迁移示例](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/THEME_MATERIALS.md)。

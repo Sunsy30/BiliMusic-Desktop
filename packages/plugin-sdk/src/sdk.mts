@@ -287,7 +287,7 @@ export type WindowOpenInput = {area: 'floating-lyrics'; position?: WindowRect; a
 export type VisualCategory = 'layouts' | 'widgets' | 'effects' | 'presets'
 export type VisualRole = 'navigation.stack' | 'navigation.tabs' | 'overlay' | 'player.surface' | 'artwork' | 'avatar' | 'title' | 'container' | 'text.line' | 'text.word' | 'text.translation' | 'background' | 'scene' | 'visualizer' | 'control' | 'indicator' | 'progress' | 'list.item' | 'widget' | 'plugin.surface'
 export type VisualIntent = 'back' | 'forward' | 'push' | 'pop' | 'tab' | 'open' | 'close' | 'enter' | 'exit' | 'highlight' | 'reveal' | 'select' | 'press' | 'hover' | 'focus' | 'progress' | 'theme' | 'visibility'
-export type VisualSurface = 'player' | 'lyrics' | 'immersive' | 'mini-player' | 'compact-player' | 'floating-lyrics' | 'large-screen' | 'queue' | 'navigation' | 'overlay' | 'plugin-page'
+export type VisualSurface = 'player' | 'lyrics' | 'immersive' | 'mini-player' | 'mini-player-window' | 'player-bar' | 'compact-player' | 'floating-lyrics' | 'large-screen' | 'queue' | 'navigation' | 'overlay' | 'plugin-page'
 export type VisualCapability =
   | 'navigation.progress'
   | 'navigation.tabs'

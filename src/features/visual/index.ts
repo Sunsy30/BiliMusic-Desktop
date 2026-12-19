@@ -64,21 +64,36 @@ export {
   cloneLayoutTree,
   collectLayoutRegions,
   compileVisualLayout,
+  expandVisualLayoutDocument,
+  getVisualBuiltinLayout,
   isPublicVisualParamKey,
   isPublicVisualScalar,
+  isVisualDerivedLayoutDocument,
   isVisualRegionId,
   layoutRegionTarget,
+  listVisualBuiltinLayouts,
   moveLayoutRegion,
   normalizePublicScalarMap,
   normalizeVisualLayoutTree,
+  parseVisualBuiltinLayoutReference,
   removeLayoutRegion,
+  resolveVisualBuiltinLayout,
   resolveVisualLayout,
   selectLayoutRoot,
+  VISUAL_BUILTIN_LAYOUTS,
   VISUAL_LAYOUT_REGION_TEMPLATES,
+  visualBuiltinLayoutReference,
   type VisualLayoutAnchor,
   type VisualLayoutBreakpoint,
+  type VisualBuiltinLayoutRecord,
+  type VisualBuiltinLayoutReference,
   type VisualLayoutDocument,
+  type VisualLayoutDerivedAdjustment,
+  type VisualLayoutDerivedDocument,
+  type VisualLayoutExpansionOptions,
+  type VisualLayoutExpansionResult,
   type ResolvedVisualLayout,
+  type ResolvedVisualBuiltinLayout,
   type VisualLayoutNode,
   type VisualLayoutOverride,
   type VisualLayoutParseResult,
@@ -88,7 +103,7 @@ export {
   type VisualLayoutValue
 } from './layout'
 
-export {resolveVisualSurface, type ResolvedVisualSurface} from './layoutSurface'
+export {resolveVisualSurface, resolveVisualSurfaceLayout, VISUAL_SURFACE_LAYOUT_CANDIDATES, visualSurfaceLayoutTargets, type ResolvedVisualSurface, type ResolvedVisualSurfaceLayout} from './layoutSurface'
 
 export {
   buildVisualCatalog,

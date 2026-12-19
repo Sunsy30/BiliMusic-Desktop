@@ -10,6 +10,9 @@ test('core forwards the SDK contract surface by reference', () => {
   assert.equal(core.PACKAGE_FORMAT, contract.PACKAGE_FORMAT)
   assert.equal(core.PLUGIN_PLATFORMS, contract.PLUGIN_PLATFORMS)
   assert.equal(core.PLUGIN_VIEW_TARGETS, contract.PLUGIN_VIEW_TARGETS)
+  for (const name of ['VISUAL_BUILTIN_LAYOUTS', 'expandVisualLayoutDocument', 'getVisualBuiltinLayout', 'isVisualDerivedLayoutDocument', 'listVisualBuiltinLayouts', 'parseVisualBuiltinLayoutReference', 'resolveVisualBuiltinLayout', 'validateVisualDocument', 'visualBuiltinLayoutReference'] as const) {
+    assert.equal(core[name], contract[name])
+  }
 })
 
 test('HOST_CONTRACTS pins the standard provider contracts at version 1', () => {

@@ -1629,7 +1629,7 @@ async fn resolve_layout_request(
         return Err(stale_window());
     }
     let document = plugin
-        .visual_document("layouts", &input.id)
+        .resolved_visual_document("layouts", &input.id)
         .ok_or_else(stale_window)?;
     if document.get("schema").and_then(Value::as_u64) != Some(1)
         || document.get("surface").and_then(Value::as_str) != Some("floating-lyrics")

@@ -442,6 +442,322 @@ const action = (permission = null, param = null, capability = null) => ({permiss
 const numberParam = (min, max, {unit = 'ratio', step} = {}) => ({type: 'number', min, max, unit, ...(step === undefined ? {} : {step})})
 const enumParam = (...values) => ({type: 'enum', values})
 
+// Host-shipped built-in layouts (R40). The catalog below is the single source
+// for the SDK/Rust metadata, host offline resolution and authoring tools.
+const desktopPlatforms = ['macos', 'windows', 'linux']
+const mobilePlatforms = ['ios', 'android', 'harmony']
+const appPlatforms = [...desktopPlatforms, ...mobilePlatforms]
+const floatingPlatforms = [...desktopPlatforms, 'android']
+const builtinRegion = (id, accept, extra = {}) => ({type: 'region', id, accept, ...extra})
+const builtinDocument = (surface, root, platforms) => ({
+  schema: 1,
+  surface,
+  platforms: [...platforms],
+  capabilities: ['visual.layout'],
+  root
+})
+
+const playerLayoutRoot = {
+  type: 'column',
+  gap: 'small',
+  padding: 'small',
+  children: [
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [builtinRegion('player.back', 'control'), builtinRegion('player.title', 'title', {grow: 1}), builtinRegion('player.favorite', 'control')]
+    },
+    builtinRegion('player.lyrics', 'text.line', {grow: 1, minHeight: 120}),
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [
+        builtinRegion('player.accessory', 'widget', {optional: true, width: 104}),
+        {
+          type: 'column',
+          gap: 'small',
+          grow: 1,
+          children: [
+            builtinRegion('player.progress', 'progress'),
+            {
+              type: 'row',
+              gap: 'small',
+              align: 'center',
+              children: [builtinRegion('player.transport', 'control', {grow: 1}), builtinRegion('player.volume', 'control', {optional: true}), builtinRegion('player.lyrics_toggle', 'control'), builtinRegion('player.queue', 'control')]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+
+const compactPlayerLayoutRoot = {
+  type: 'column',
+  gap: 'small',
+  padding: 'medium',
+  children: [
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [builtinRegion('player.back', 'control', {optional: true}), builtinRegion('player.title', 'title', {grow: 1}), builtinRegion('player.favorite', 'control')]
+    },
+    builtinRegion('player.lyrics', 'text.line', {grow: 1}),
+    builtinRegion('player.accessory', 'widget', {optional: true}),
+    builtinRegion('player.progress', 'progress'),
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [builtinRegion('player.primary', 'control', {requiredAction: 'playPause', grow: 1})]
+    }
+  ]
+}
+
+const lyricsLayoutRoot = {
+  type: 'column',
+  gap: 'small',
+  padding: 'small',
+  children: [
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [builtinRegion('player.back', 'control'), builtinRegion('player.title', 'title', {grow: 1}), builtinRegion('player.favorite', 'control')]
+    },
+    builtinRegion('player.lyrics', 'text.line', {grow: 1, minHeight: 120}),
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [
+        builtinRegion('player.accessory', 'widget', {optional: true, width: 104}),
+        {
+          type: 'column',
+          gap: 'small',
+          grow: 1,
+          children: [
+            builtinRegion('player.progress', 'progress'),
+            {
+              type: 'row',
+              gap: 'small',
+              align: 'center',
+              children: [builtinRegion('player.transport', 'control', {grow: 1}), builtinRegion('player.volume', 'control', {optional: true}), builtinRegion('player.lyrics_toggle', 'control'), builtinRegion('player.queue', 'control')]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+
+// The legacy mini-player target is the volume/attachment surface only. Whole
+// window layouts use the explicit mini-player-window target below.
+const miniPlayerAttachmentRoot = {
+  type: 'column',
+  gap: 'small',
+  padding: 'small',
+  children: [
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [builtinRegion('player.accessory', 'widget', {optional: true, width: 96}), builtinRegion('player.volume', 'control', {requiredAction: 'volume', grow: 1})]
+    }
+  ]
+}
+
+const miniPlayerWindowRoot = {
+  type: 'column',
+  gap: 'small',
+  padding: 'small',
+  children: [
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [builtinRegion('player.title', 'title', {grow: 1}), builtinRegion('player.favorite', 'control')]
+    },
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [
+        builtinRegion('player.accessory', 'widget', {optional: true, width: 96}),
+        {
+          type: 'column',
+          gap: 'small',
+          grow: 1,
+          children: [
+            builtinRegion('player.progress', 'progress'),
+            {
+              type: 'row',
+              gap: 'small',
+              align: 'center',
+              children: [builtinRegion('player.transport', 'control', {grow: 1}), builtinRegion('player.volume', 'control', {optional: true}), builtinRegion('player.lyrics_toggle', 'control'), builtinRegion('player.queue', 'control'), builtinRegion('player.back', 'control')]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+
+const playerBarRoot = {
+  type: 'column',
+  gap: 'small',
+  padding: 'small',
+  children: [
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [builtinRegion('player.cover', 'artwork', {optional: true, width: 40, height: 40}), builtinRegion('player.title', 'title', {grow: 1}), builtinRegion('player.favorite', 'control')]
+    },
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [builtinRegion('player.progress', 'progress', {grow: 1}), builtinRegion('player.transport', 'control'), builtinRegion('player.lyrics_toggle', 'control'), builtinRegion('player.volume', 'control', {optional: true}), builtinRegion('player.queue', 'control')]
+    }
+  ]
+}
+
+const floatingLyricsRoot = {
+  type: 'column',
+  gap: 'small',
+  padding: 'small',
+  children: [
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [builtinRegion('lyrics.title', 'title', {grow: 1}), builtinRegion('lyrics.accessory', 'widget', {optional: true, width: 148})]
+    },
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      grow: 1,
+      children: [builtinRegion('lyrics.content', ['text.line', 'text.word'], {grow: 1, minHeight: 48}), builtinRegion('lyrics.background', ['background', 'scene', 'visualizer'], {optional: true, width: 64})]
+    },
+    builtinRegion('lyrics.translation', 'text.translation', {optional: true})
+  ]
+}
+
+const largeScreenRoot = {
+  type: 'column',
+  gap: 'medium',
+  padding: 'medium',
+  children: [
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [builtinRegion('player.back', 'control'), builtinRegion('player.title', 'title', {grow: 1}), builtinRegion('player.favorite', 'control'), builtinRegion('player.queue', 'control')]
+    },
+    {
+      type: 'column',
+      gap: 'small',
+      grow: 1,
+      children: [builtinRegion('player.cover', 'artwork', {optional: true, grow: 1}), builtinRegion('player.lyrics', 'text.line', {grow: 1, minHeight: 160})]
+    },
+    builtinRegion('player.progress', 'progress'),
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [builtinRegion('player.transport', 'control', {grow: 1}), builtinRegion('player.volume', 'control', {optional: true}), builtinRegion('player.lyrics_toggle', 'control')]
+    }
+  ]
+}
+
+const immersiveRoot = {
+  type: 'column',
+  gap: 'medium',
+  padding: 'medium',
+  children: [
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [builtinRegion('player.back', 'control'), builtinRegion('player.title', 'title', {grow: 1}), builtinRegion('player.favorite', 'control')]
+    },
+    {
+      type: 'row',
+      gap: 'medium',
+      grow: 1,
+      children: [builtinRegion('player.cover', 'artwork', {optional: true, grow: 1}), builtinRegion('player.lyrics', 'text.line', {grow: 1, minHeight: 120})]
+    },
+    builtinRegion('player.progress', 'progress'),
+    {
+      type: 'row',
+      gap: 'small',
+      align: 'center',
+      children: [builtinRegion('player.accessory', 'widget', {optional: true, width: 104}), builtinRegion('player.transport', 'control', {grow: 1}), builtinRegion('player.volume', 'control', {optional: true}), builtinRegion('player.lyrics_toggle', 'control'), builtinRegion('player.queue', 'control')]
+    }
+  ]
+}
+
+function collectBuiltinRegions(document) {
+  const regions = []
+  const visit = node => {
+    if (!node || typeof node !== 'object') return
+    if (node.type === 'region' && typeof node.id === 'string') {
+      regions.push({
+        id: node.id,
+        accept: Array.isArray(node.accept) ? [...node.accept] : node.accept,
+        optional: node.optional === true,
+        ...(typeof node.requiredAction === 'string' ? {requiredAction: node.requiredAction} : {})
+      })
+    }
+    if (Array.isArray(node.children)) for (const child of node.children) visit(child)
+  }
+  visit(document.root)
+  if (Array.isArray(document.breakpoints)) for (const point of document.breakpoints) if (point && typeof point === 'object') visit(point.root)
+  return regions
+}
+
+const builtinLayoutDefinitions = [
+  {surface: 'player', title: '内置播放页', platforms: appPlatforms, root: playerLayoutRoot},
+  {surface: 'lyrics', title: '内置歌词页', platforms: appPlatforms, root: lyricsLayoutRoot},
+  {surface: 'immersive', title: '内置沉浸播放页', platforms: appPlatforms, root: immersiveRoot},
+  {surface: 'mini-player', title: '内置迷你播放器附件', platforms: desktopPlatforms, root: miniPlayerAttachmentRoot},
+  {surface: 'mini-player-window', title: '内置迷你播放窗口', platforms: desktopPlatforms, root: miniPlayerWindowRoot},
+  {surface: 'player-bar', title: '内置常驻播放栏', platforms: appPlatforms, root: playerBarRoot},
+  {surface: 'compact-player', title: '内置紧凑播放页', platforms: mobilePlatforms, root: compactPlayerLayoutRoot},
+  {surface: 'floating-lyrics', title: '内置悬浮歌词页', platforms: floatingPlatforms, root: floatingLyricsRoot},
+  {surface: 'large-screen', title: '内置大屏播放页', platforms: ['car'], root: largeScreenRoot}
+]
+const builtinLayoutDefaults = new Map()
+for (const definition of builtinLayoutDefinitions) builtinLayoutDefaults.set(definition.surface, Math.max(builtinLayoutDefaults.get(definition.surface) ?? 0, 1))
+function compareBuiltinLayouts(left, right) {
+  if (left.surface < right.surface) return -1
+  if (left.surface > right.surface) return 1
+  return left.version - right.version
+}
+const visualBuiltinLayouts = builtinLayoutDefinitions
+  .map(definition => {
+    const document = builtinDocument(definition.surface, definition.root, definition.platforms)
+    return {
+      kind: 'builtin',
+      schema: 1,
+      reference: `builtin/${definition.surface}@1`,
+      surface: definition.surface,
+      version: 1,
+      title: definition.title,
+      default: builtinLayoutDefaults.get(definition.surface) === 1,
+      platforms: [...definition.platforms],
+      capabilities: ['visual.layout'],
+      regions: collectBuiltinRegions(document),
+      document
+    }
+  })
+  .sort(compareBuiltinLayouts)
+
 export const visual = {
   schema: 1,
   minimumApp: '0.6.0',
@@ -491,7 +807,21 @@ export const visual = {
     'plugin.surface': role('plugin', ['state', 'param', 'signal', 'visibility'], ['opacity', 'scale', 'translateX', 'translateY', 'radiusPx', 'color'])
   },
   intents: ['back', 'forward', 'push', 'pop', 'tab', 'open', 'close', 'enter', 'exit', 'highlight', 'reveal', 'select', 'press', 'hover', 'focus', 'progress', 'theme', 'visibility'],
-  surfaces: ['player', 'lyrics', 'immersive', 'mini-player', 'compact-player', 'floating-lyrics', 'large-screen', 'queue', 'navigation', 'overlay', 'plugin-page'],
+  surfaces: ['player', 'lyrics', 'immersive', 'mini-player', 'mini-player-window', 'player-bar', 'compact-player', 'floating-lyrics', 'large-screen', 'queue', 'navigation', 'overlay', 'plugin-page'],
+  builtinLayouts: visualBuiltinLayouts,
+  layoutDerivation: {
+    schema: 1,
+    maxVersion: 10000,
+    strictSurfacePlatforms: ['mini-player-window', 'player-bar'],
+    documentKeys: ['schema', 'surface', 'base', 'adjustments', 'platforms', 'capabilities'],
+    baseKeys: ['kind', 'surface', 'version', 'reference'],
+    adjustments: {
+      replace: {required: ['op', 'region', 'node'], optional: []},
+      hide: {required: ['op', 'region'], optional: []},
+      remove: {required: ['op', 'region'], optional: []},
+      move: {required: ['op', 'region'], optional: ['before', 'after']}
+    }
+  },
   inputs: [
     {id: 'navigation.progress', unit: 'ratio', capability: 'navigation.progress'},
     {id: 'navigation.tabs', unit: 'ratio', capability: 'navigation.tabs'},
@@ -926,11 +1256,56 @@ const waveDrawing = {
   fallback: 'host'
 }
 
+const derivedManifest = {
+  format: 'bmplugin/1',
+  id: 'thirdparty.derived',
+  version: '1.0.0',
+  hostApiVersion: 2,
+  minAppVersion: '0.6.0',
+  platforms: fullPlatforms,
+  entry: null,
+  permissions: [],
+  dependencies: [{id: 'studio.split', range: '>=1.0.0'}],
+  contributes: {
+    layouts: [{id: 'derived', title: '第三方局部派生', entry: 'layouts/derived.json'}]
+  }
+}
+
+const derivedLayout = {
+  schema: 1,
+  surface: 'player',
+  base: 'builtin/player@1',
+  adjustments: [
+    {op: 'replace', region: 'player.volume', node: {type: 'region', id: 'player.volume', accept: 'widget', optional: true}},
+    {op: 'hide', region: 'player.lyrics_toggle'},
+    {op: 'move', region: 'player.favorite', before: 'player.back'},
+    {op: 'remove', region: 'player.queue'}
+  ],
+  platforms: appPlatforms,
+  capabilities: ['visual.layout']
+}
+
+const derivedCrossReference = {
+  schema: 1,
+  surface: 'player',
+  base: {kind: 'builtin', surface: 'player', version: 1},
+  adjustments: [
+    {
+      op: 'replace',
+      region: 'player.accessory',
+      node: {type: 'region', id: 'player.accessory', accept: 'widget', optional: true, children: [{type: 'component', ref: 'studio.split/widgets/dial'}]}
+    }
+  ],
+  platforms: appPlatforms,
+  capabilities: ['visual.layout']
+}
+
 export const visualSamples = {
   river: {manifest: riverManifest, files: {'effects/depth.json': riverDepth}},
   luna: {manifest: lunaManifest, files: {'effects/word-highlight.json': lunaHighlight}},
   studio: {manifest: studioManifest, files: {'layouts/compact.json': studioLayout, 'widgets/dial.json': studioWidget, 'presets/clear-dream.json': studioPreset}},
-  wave: {manifest: waveManifest, files: {'effects/spectrum-backdrop.json': waveDrawing}}
+  wave: {manifest: waveManifest, files: {'effects/spectrum-backdrop.json': waveDrawing}},
+  derived: {manifest: derivedManifest, files: {'layouts/derived.json': derivedLayout}}
 }
 
 function visualArchiveCase({id, sample, category, document, ...options}) {
@@ -1109,6 +1484,292 @@ const featureSample = visualArchiveCase({
 export const visualCases = [
   ...cleanRoleSamples,
   featureSample,
+  visualArchiveCase({id: 'layout-derived-sample', sample: 'derived', category: 'layouts', document: clone(derivedLayout), contribution: 'derived'}),
+  visualArchiveCase({
+    id: 'layout-derived-base-object',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), base: {kind: 'builtin', surface: 'player', version: 1}},
+    contribution: 'derived'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-mini-player-window',
+    sample: 'derived',
+    category: 'layouts',
+    document: {schema: 1, surface: 'mini-player-window', base: 'builtin/mini-player-window@1', adjustments: [{op: 'hide', region: 'player.lyrics_toggle'}], capabilities: ['visual.layout']},
+    contribution: 'derived'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-player-bar',
+    sample: 'derived',
+    category: 'layouts',
+    document: {schema: 1, surface: 'player-bar', base: {kind: 'builtin', surface: 'player-bar', version: 1}, adjustments: [{op: 'remove', region: 'player.queue'}], capabilities: ['visual.layout']},
+    contribution: 'derived'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-cross-package-authorized',
+    sample: 'derived',
+    category: 'layouts',
+    document: clone(derivedCrossReference),
+    contribution: 'derived'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-sequential-replace',
+    sample: 'derived',
+    category: 'layouts',
+    document: {
+      schema: 1,
+      surface: 'player',
+      base: 'builtin/player@1',
+      adjustments: [
+        {op: 'replace', region: 'player.volume', node: {type: 'region', id: 'player.volume', accept: 'control', optional: true}},
+        {op: 'replace', region: 'player.volume', node: {type: 'region', id: 'player.volume', accept: 'widget', optional: true}}
+      ],
+      capabilities: ['visual.layout']
+    },
+    contribution: 'derived'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-removed-unauthorized-ref',
+    sample: 'derived',
+    category: 'layouts',
+    document: {
+      schema: 1,
+      surface: 'player',
+      base: 'builtin/player@1',
+      adjustments: [
+        {op: 'replace', region: 'player.volume', node: {type: 'region', id: 'player.volume', accept: 'widget', optional: true, children: [{type: 'component', ref: 'studio.split/widgets/dial'}]}},
+        {op: 'replace', region: 'player.volume', node: {type: 'region', id: 'player.volume', accept: 'control', optional: true}}
+      ],
+      capabilities: ['visual.layout']
+    },
+    contribution: 'derived',
+    manifest: {...clone(derivedManifest), dependencies: []},
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-unknown-base',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), base: 'builtin/player@9'},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-plugin-base',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), base: 'studio.split/layouts/compact'},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-surface-mismatch',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), surface: 'lyrics'},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-mixed-root',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), root: {type: 'space'}},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-unknown-field',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), extra: true},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-missing-adjustments',
+    sample: 'derived',
+    category: 'layouts',
+    document: {schema: 1, surface: 'player', base: 'builtin/player@1', capabilities: ['visual.layout']},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-unknown-region',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), adjustments: [{op: 'hide', region: 'player.missing'}]},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-unknown-anchor',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), adjustments: [{op: 'move', region: 'player.favorite', after: 'player.missing'}]},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-move-both-anchors',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), adjustments: [{op: 'move', region: 'player.favorite', before: 'player.back', after: 'player.title'}]},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-move-self',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), adjustments: [{op: 'move', region: 'player.favorite', before: 'player.favorite'}]},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-protected-hide',
+    sample: 'derived',
+    category: 'layouts',
+    document: {schema: 1, surface: 'compact-player', base: 'builtin/compact-player@1', adjustments: [{op: 'hide', region: 'player.primary'}], capabilities: ['visual.layout']},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-protected-remove',
+    sample: 'derived',
+    category: 'layouts',
+    document: {schema: 1, surface: 'compact-player', base: 'builtin/compact-player@1', adjustments: [{op: 'remove', region: 'player.primary'}], capabilities: ['visual.layout']},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-protected-replace',
+    sample: 'derived',
+    category: 'layouts',
+    document: {
+      schema: 1,
+      surface: 'compact-player',
+      base: 'builtin/compact-player@1',
+      adjustments: [{op: 'replace', region: 'player.primary', node: {type: 'region', id: 'player.primary', accept: 'control'}}],
+      capabilities: ['visual.layout']
+    },
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-platform-not-in-manifest',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), platforms: ['windows']},
+    contribution: 'derived',
+    manifest: {...clone(derivedManifest), platforms: ['macos']},
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-platform-unsupported-by-surface',
+    sample: 'derived',
+    category: 'layouts',
+    document: {schema: 1, surface: 'mini-player-window', base: 'builtin/mini-player-window@1', adjustments: [], platforms: ['android'], capabilities: ['visual.layout']},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-cross-package-unauthorized',
+    sample: 'derived',
+    category: 'layouts',
+    document: clone(derivedCrossReference),
+    contribution: 'derived',
+    manifest: {...clone(derivedManifest), dependencies: []},
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-depth-limit',
+    sample: 'derived',
+    category: 'layouts',
+    document: {
+      schema: 1,
+      surface: 'player',
+      base: 'builtin/player@1',
+      adjustments: [
+        {
+          op: 'replace',
+          region: 'player.lyrics',
+          node: Array.from({length: 12}).reduce(inner => ({type: 'row', children: [inner]}), {type: 'space'})
+        }
+      ],
+      capabilities: ['visual.layout']
+    },
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-node-limit',
+    sample: 'derived',
+    category: 'layouts',
+    document: {
+      schema: 1,
+      surface: 'compact-player',
+      base: 'builtin/compact-player@1',
+      adjustments: [{op: 'replace', region: 'player.lyrics', node: {type: 'row', children: Array.from({length: 250}, () => ({type: 'space'}))}}],
+      capabilities: ['visual.layout']
+    },
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-unsupported-capability',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), capabilities: ['visual.layout', 'render.worker']},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-missing-required-capability',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), capabilities: []},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-sensitive-param',
+    sample: 'derived',
+    category: 'layouts',
+    document: {
+      schema: 1,
+      surface: 'player',
+      base: 'builtin/player@1',
+      adjustments: [{op: 'replace', region: 'player.accessory', node: {type: 'component', ref: 'studio.split/widgets/dial', params: {accountToken: 'x'}}}],
+      capabilities: ['visual.layout']
+    },
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-unknown-node-type',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), adjustments: [{op: 'replace', region: 'player.volume', node: {type: 'iframe'}}]},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-mini-window-full',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(studioLayout), surface: 'mini-player-window', platforms: ['macos'], capabilities: ['visual.layout']},
+    contribution: 'derived'
+  }),
+  visualArchiveCase({
+    id: 'layout-mini-window-platform-unsupported',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(studioLayout), surface: 'mini-player-window', platforms: ['android'], capabilities: ['visual.layout']},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
   visualArchiveCase({id: 'depth-derived-capabilities', sample: 'river', category: 'effects', document: baseDepth, contribution: 'depth'}),
   visualArchiveCase({id: 'highlight-derived-capabilities', sample: 'luna', category: 'effects', document: baseHighlight, contribution: 'word-highlight'}),
   visualArchiveCase({id: 'layout-derived-capabilities', sample: 'studio', category: 'layouts', document: baseLayout, contribution: 'compact'}),

@@ -2,7 +2,7 @@
 
 [返回插件平台文档](README.md) · [开发者指南](DEVELOPER.md) · [SDK 接口契约](SDK.md)
 
-本页说明视觉贡献（效果、小组件、布局、预设）的作者工具链：SDK 子路径、Vite 模板、曲线与图集转换、预算提示和本地预览。工具只生成并校验 R26 视觉契约已经支持的 JSON 文档，不改变契约与校验器，也不要求宿主加载第三方图形引擎或代码。
+本页说明视觉贡献（效果、小组件、布局、预设）的作者工具链：SDK 子路径、Vite 模板、曲线与图集转换、预算提示和本地预览。工具只生成并校验宿主视觉契约已经支持的 JSON 文档，不要求宿主加载第三方图形引擎或代码。R40 在 R26 完整布局之外增加了公开基底派生布局、版本化内置布局目录和整窗迷你窗/常驻播放栏表面。
 
 ## SDK 子路径
 
@@ -10,11 +10,64 @@
 
 | 子路径 | 适用场景 | 主要内容 |
 | --- | --- | --- |
-| `@bilimusic/plugin-sdk/visual` | 纯视觉数据、TS 模板 | `defineEffect`、`defineWidget`、`defineLayout`、`definePreset`、`defineTrack`、`defineParam`、`defineNode`、`definePath`、`defineMask`、`defineGesture`、`defineStates` 与对应文档类型；同时重导出宿主 `VISUAL` 元数据 |
+| `@bilimusic/plugin-sdk/visual` | 纯视觉数据、TS 模板 | `defineEffect`、`defineWidget`、`defineLayout`、`definePreset`、`defineTrack`、`defineParam`、`defineNode`、`definePath`、`defineMask`、`defineGesture`、`defineStates` 与对应文档类型；`VisualLayoutDerivedDocument` 等派生类型；同时重导出宿主 `VISUAL` 元数据及 `VISUAL_BUILTIN_LAYOUTS`、`getVisualBuiltinLayout`、`listVisualBuiltinLayouts`、`parseVisualBuiltinLayoutReference`、`visualBuiltinLayoutReference`、`resolveVisualBuiltinLayout`、`expandVisualLayoutDocument`、`isVisualDerivedLayoutDocument` |
 | `@bilimusic/plugin-sdk/authoring` | 构建工具、CLI、预览器 | `convertCurve`、`cubicBezier`、`evaluateCurveKeys`、`analyzeVisualBudget`、`previewScenario` 和相关类型 |
 | 原有 `./`、`./view`、`./contract`、`./theme`、`./permissions`、`./limits` | 业务逻辑、自定义页面、目录/主题数据 | 保持原接口与行为不变 |
 
 `define*` 是带类型的恒等辅助函数：TS 源码负责作者侧提示，序列化后的 JSON 仍由宿主契约完整校验。`VISUAL` 是 SDK 与宿主共用的冻结元数据，工具不定义第二份角色、属性、驱动或上限表。
+
+## 基于内置布局的局部派生（R40）
+
+作者可以只替换内置布局中的公开区域，而不必复制完整播放页。内置布局按界面与版本登记，使用规范引用 `builtin/<surface>@<version>`：
+
+- `builtin/player@1`：完整播放页；
+- `builtin/compact-player@1`：手机/平板/鸿蒙紧凑页（移动平台）；
+- `builtin/lyrics@1`、`builtin/immersive@1`：歌词与沉浸页；
+- `builtin/mini-player@1`：旧迷你窗音量附件目标（仅桌面平台，不占用整窗）；
+- `builtin/mini-player-window@1`：独立整窗迷你播放器（仅桌面平台）；
+- `builtin/player-bar@1`：应用内常驻播放栏；
+- `builtin/floating-lyrics@1`：独立悬浮歌词窗（桌面与 Android）；
+- `builtin/large-screen@1`：大屏/车机播放页（车机平台）。
+
+派生文档只允许字段 `schema`、`surface`、`base`、`adjustments`、`platforms`、`capabilities`，其中 `base` 可写规范对象或引用字符串。`adjustments` 按顺序支持：
+
+| `op` | 必填字段 | 含义 |
+| --- | --- | --- |
+| `replace` | `region`, `node` | 用完整布局节点子树替换目标区域 |
+| `hide` | `region` | 将区域设为 `optional: true`，保留节点以便恢复绑定 |
+| `remove` | `region` | 从基底树移除目标区域 |
+| `move` | `region`, `before` 或 `after` 二选一 | 将目标区域移到已公开锚点之前或之后 |
+
+示例：
+
+```ts
+import {defineLayout} from '@bilimusic/plugin-sdk/visual'
+
+export default defineLayout({
+  schema: 1,
+  surface: 'player',
+  base: 'builtin/player@1',
+  adjustments: [
+    {
+      op: 'replace',
+      region: 'player.accessory',
+      node: {
+        type: 'region',
+        id: 'player.accessory',
+        accept: 'widget',
+        optional: true,
+        children: [{type: 'component', ref: 'author.dial/widgets/dial'}]
+      }
+    },
+    {op: 'hide', region: 'player.lyrics_toggle'},
+    {op: 'move', region: 'player.favorite', before: 'player.back'},
+    {op: 'remove', region: 'player.queue'}
+  ],
+  capabilities: ['visual.layout']
+})
+```
+
+约束：只支持基于公开内置目录的单层派生；区域和锚点必须已公开，带 `requiredAction` 的受保护安全区域不可隐藏、删除或去掉动作；`replace` 节点按旧布局节点规则校验类型、几何、参数、深度与数量。`platforms` 必须在插件清单平台内：声明时与基底平台取交集，省略时继承清单平台与基底平台的交集，交集为空则拒绝。跨包组件引用继续遵循清单 `dependencies` 与宿主授权检查，未授权引用会在打包/校验阶段或宿主加载/选择阶段被拒绝；不会提升插件权限。展开后的完整布局随记录提供给现有渲染、预览与解析路径，`base` 元数据保留在记录上供编辑器与后续版本迁移使用。
 
 ## Vite 模板
 
@@ -129,7 +182,8 @@ bilimusic-plugin preview my-plugin --port 0
 
 ## 负例与边界
 
-- 不修改 R26 契约或校验器；工具输出仍需通过宿主 `validateVisualDocument` 与包归档校验。
+- 工具输出仍需通过宿主 `validateVisualDocument`、派生展开与包归档校验；R40 的目录/派生规则由同一份生成契约驱动 SDK、工具与 Rust 安装器。
+- 旧 `mini-player` 目标仅挂载为音量附件，整窗布局必须使用 `mini-player-window`；常驻播放栏使用 `player-bar`，不要以旧完整布局冒充这些新目标。
 - 曲线超过关键帧上限、图集点/路径超限、栅格纹理超预算都会在 `warnings` 或 `report` 中明确标出，不把有损结果标成无损。
 - 预览与 Vite 插件只在本地运行，不访问账号凭据、网络资源或宿主私有数据；预览 API 只读当前工程清单与视觉文档。
 - 六套预设与八种效果的样本包、生产接线和冻结报告见 [冻结演练与作者样本](FREEZE_DRILL.md)。

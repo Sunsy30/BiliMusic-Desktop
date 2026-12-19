@@ -128,7 +128,7 @@ async function writeVisualViteTemplate(directory: string, manifest: PluginManife
     join(vendor, 'package.json'),
     json({
       name: '@bilimusic/plugin-tools',
-      version: '1.7.0',
+      version: '1.8.0',
       type: 'module',
       bin: {'bilimusic-plugin': './dist/cli.mjs'},
       exports: {

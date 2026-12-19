@@ -1,6 +1,6 @@
 import type {Platform, VisualCapability, VisualDriver, VisualEasing, VisualGestureEvent, VisualGestureKind, VisualIntent, VisualMaskKind, VisualNodeOp, VisualParamType, VisualPathKind, VisualProperty, VisualRole, VisualStateEvent, VisualSurface} from './sdk.mjs'
 
-export {VISUAL} from './contract.mjs'
+export {VISUAL, VISUAL_BUILTIN_LAYOUTS, expandVisualLayoutDocument, getVisualBuiltinLayout, isVisualDerivedLayoutDocument, listVisualBuiltinLayouts, parseVisualBuiltinLayoutReference, resolveVisualBuiltinLayout, visualBuiltinLayoutReference} from './contract.mjs'
 
 /** A scalar or color value that can be used as a visual parameter default. */
 export type VisualScalar = number | boolean | string
@@ -159,12 +159,32 @@ export type VisualLayoutBreakpointDeclaration = {
   root: VisualLayoutNodeDeclaration
 }
 
+/** A reference to one published host built-in layout. */
+export type VisualBuiltinLayoutReference = {
+  kind?: 'builtin'
+  surface: VisualSurface
+  version: number
+  reference?: string
+}
+
+export type VisualLayoutDerivedAdjustment = {op: 'replace'; region: string; node: VisualLayoutNodeDeclaration} | {op: 'hide'; region: string} | {op: 'remove'; region: string} | {op: 'move'; region: string; before?: string; after?: string}
+
 /** A layout tree assembled by the host for one surface or device breakpoint. */
 export type VisualLayoutDocument = VisualDocumentCommon & {
   surface: VisualSurface
   root: VisualLayoutNodeDeclaration
   breakpoints?: readonly VisualLayoutBreakpointDeclaration[]
 }
+
+/** A single-level derived layout based on a published host built-in layout. */
+export type VisualLayoutDerivedDocument = VisualDocumentCommon & {
+  schema: 1
+  surface: VisualSurface
+  base: VisualBuiltinLayoutReference | string
+  adjustments: readonly VisualLayoutDerivedAdjustment[]
+}
+
+export type VisualLayoutDocumentInput = VisualLayoutDocument | VisualLayoutDerivedDocument
 
 /** A standard UI widget document with layout root and optional gestures. */
 export type VisualWidgetDocument = VisualDocumentCommon & {
@@ -197,7 +217,7 @@ export type VisualPresetDocument = VisualDocumentCommon & {
 
 export type VisualDocumentByCategory = {
   effects: VisualEffectDocument
-  layouts: VisualLayoutDocument
+  layouts: VisualLayoutDocumentInput
   widgets: VisualWidgetDocument
   presets: VisualPresetDocument
 }
@@ -211,7 +231,7 @@ export function defineEffect(document: VisualEffectDocument): VisualEffectDocume
 }
 
 /** Authoring helper for a layout document. */
-export function defineLayout(document: VisualLayoutDocument): VisualLayoutDocument {
+export function defineLayout<T extends VisualLayoutDocumentInput>(document: T): T {
   return document
 }
 

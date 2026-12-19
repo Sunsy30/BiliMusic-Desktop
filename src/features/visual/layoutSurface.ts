@@ -1,6 +1,6 @@
 import {getVisualLayoutOverride, resolveEffectiveVisualParams, type VisualComposition} from './composition'
-import {resolveVisualLayout, type ResolvedVisualLayout, type VisualLayoutOverride, type VisualLayoutValue} from './layout'
-import type {VisualSelectionSnapshot} from './rules'
+import {resolveVisualBuiltinLayout, resolveVisualLayout, type ResolvedVisualLayout, type VisualBuiltinLayoutReference, type VisualLayoutDocument, type VisualLayoutOverride, type VisualLayoutValue} from './layout'
+import {visualLayoutTarget, type VisualEffectiveEntry, type VisualSelectionSnapshot} from './rules'
 
 export type ResolvedVisualSurface = {
   readonly snapshot: VisualSelectionSnapshot
@@ -10,6 +10,41 @@ export type ResolvedVisualSurface = {
   readonly resolved: ResolvedVisualLayout
   readonly override?: VisualLayoutOverride
   readonly params: Readonly<Record<string, VisualLayoutValue>>
+}
+
+export type ResolvedVisualSurfaceLayout = {
+  readonly snapshot?: VisualSelectionSnapshot
+  readonly target: string
+  readonly surface: string
+  readonly layoutRef: string
+  readonly entry: VisualEffectiveEntry
+  readonly resolved: ResolvedVisualLayout
+  readonly layout: VisualLayoutDocument
+  readonly override?: VisualLayoutOverride
+  readonly params: Readonly<Record<string, VisualLayoutValue>>
+  readonly builtin?: VisualBuiltinLayoutReference
+  readonly base?: VisualBuiltinLayoutReference
+  readonly explicit: boolean
+  readonly origin: 'selection' | 'builtin-fallback' | 'builtin-default'
+}
+
+const EMPTY_COMPOSITION: VisualComposition = Object.freeze({version: 1 as const, params: Object.freeze({}), layouts: Object.freeze({})})
+
+export const VISUAL_SURFACE_LAYOUT_CANDIDATES: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  player: Object.freeze(['layout:player']),
+  'player-bar': Object.freeze(['layout:player-bar']),
+  'compact-player': Object.freeze(['layout:compact-player', 'layout:player']),
+  lyrics: Object.freeze(['layout:lyrics', 'layout:player']),
+  immersive: Object.freeze(['layout:immersive', 'layout:player']),
+  'mini-player': Object.freeze(['layout:mini-player']),
+  'mini-player-window': Object.freeze(['layout:mini-player-window']),
+  'floating-lyrics': Object.freeze(['layout:floating-lyrics']),
+  'large-screen': Object.freeze(['layout:large-screen'])
+})
+
+export function visualSurfaceLayoutTargets(surface: string): readonly string[] {
+  if (Object.hasOwn(VISUAL_SURFACE_LAYOUT_CANDIDATES, surface)) return VISUAL_SURFACE_LAYOUT_CANDIDATES[surface]
+  return Object.freeze([visualLayoutTarget(surface)])
 }
 
 /** Resolve the first configured layout target for a host surface, preserving the
@@ -33,4 +68,113 @@ export function resolveVisualSurface(snapshot: VisualSelectionSnapshot | undefin
     }
   }
   return undefined
+}
+
+/** R41 entry point: resolve a host surface with candidate rules and the
+ * versioned built-in catalog, including snapshot-free offline resolution. */
+export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | undefined, composition: VisualComposition | undefined, surface: string, options?: {readonly targets?: readonly string[]}): ResolvedVisualSurfaceLayout | undefined
+export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | undefined, composition: VisualComposition | undefined, targets: readonly string[], surface: string): ResolvedVisualSurfaceLayout | undefined
+// eslint-disable-next-line sonarjs/cognitive-complexity -- Surface resolution applies candidates, explicit defaults and built-in fallback in one ordered entry point.
+export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | undefined, composition: VisualComposition | undefined, surfaceOrTargets: string | readonly string[], optionsOrSurface?: string | {readonly targets?: readonly string[]}): ResolvedVisualSurfaceLayout | undefined {
+  let surface: string
+  let targets: readonly string[]
+  if (typeof surfaceOrTargets === 'string') {
+    surface = surfaceOrTargets
+    const options = typeof optionsOrSurface === 'object' && optionsOrSurface ? optionsOrSurface : {}
+    targets = options.targets ?? visualSurfaceLayoutTargets(surface)
+  } else {
+    targets = surfaceOrTargets
+    surface = typeof optionsOrSurface === 'string' ? optionsOrSurface : ''
+  }
+  const effectiveComposition = composition ?? EMPTY_COMPOSITION
+  const params = resolveEffectiveVisualParams(snapshot, effectiveComposition)
+  for (const target of targets) {
+    const entry = snapshot?.byTarget[target]
+    if (!entry) continue
+    if (entry.kind === 'off') return undefined
+    if (entry.kind === 'plugin' && entry.category === 'layouts' && entry.document) {
+      const resolved = resolveVisualLayout(snapshot, target)
+      if (!resolved) continue
+      const layoutRef = entry.reference ?? ''
+      const candidate = snapshot ? getVisualLayoutOverride(effectiveComposition, target, snapshot.device) : undefined
+      const override = candidate && candidate.layoutRef === layoutRef ? candidate : undefined
+      return {
+        ...(snapshot ? {snapshot} : {}),
+        target,
+        surface,
+        layoutRef,
+        entry,
+        resolved,
+        layout: resolved.layout,
+        ...(override ? {override} : {}),
+        params,
+        ...(entry.base ? {base: entry.base} : {}),
+        explicit: true,
+        origin: 'selection'
+      }
+    }
+    if (entry.kind === 'builtin' && target.startsWith('layout:')) {
+      const targetSurface = target.slice('layout:'.length)
+      const expectedSurface = entry.builtin?.surface
+      const version = expectedSurface === undefined || expectedSurface === targetSurface ? entry.builtin?.version : undefined
+      const resolvedBuiltin = resolveVisualBuiltinLayout(targetSurface, {version, ...(snapshot?.platform ? {platform: snapshot.platform} : {})})
+      if (!resolvedBuiltin.ok) continue
+      const reference: VisualBuiltinLayoutReference = Object.freeze({
+        kind: 'builtin' as const,
+        surface: resolvedBuiltin.surface,
+        version: resolvedBuiltin.version,
+        reference: resolvedBuiltin.reference
+      })
+      const resolvedEntry = entry.builtin ? entry : Object.freeze({...entry, builtin: reference})
+      const resolved: ResolvedVisualLayout = {entry: resolvedEntry, layout: resolvedBuiltin.layout}
+      const candidate = snapshot ? getVisualLayoutOverride(effectiveComposition, target, snapshot.device) : undefined
+      const override = candidate && candidate.layoutRef === reference.reference ? candidate : undefined
+      return {
+        ...(snapshot ? {snapshot} : {}),
+        target,
+        surface,
+        layoutRef: reference.reference,
+        entry: resolvedEntry,
+        resolved,
+        layout: resolvedBuiltin.layout,
+        ...(override ? {override} : {}),
+        params,
+        builtin: reference,
+        explicit: true,
+        origin: entry.reason ? 'builtin-fallback' : 'selection'
+      }
+    }
+  }
+  const fallback = resolveVisualBuiltinLayout(surface, snapshot?.platform ? {platform: snapshot.platform} : {})
+  if (!fallback.ok) return undefined
+  const reference: VisualBuiltinLayoutReference = Object.freeze({
+    kind: 'builtin' as const,
+    surface: fallback.surface,
+    version: fallback.version,
+    reference: fallback.reference
+  })
+  const target = visualLayoutTarget(surface)
+  const entry: VisualEffectiveEntry = Object.freeze({
+    target,
+    kind: 'builtin',
+    source: 'builtin',
+    builtin: reference
+  })
+  const resolved: ResolvedVisualLayout = {entry, layout: fallback.layout}
+  const candidate = snapshot ? getVisualLayoutOverride(effectiveComposition, target, snapshot.device) : undefined
+  const override = candidate && candidate.layoutRef === reference.reference ? candidate : undefined
+  return {
+    ...(snapshot ? {snapshot} : {}),
+    target,
+    surface,
+    layoutRef: reference.reference,
+    entry,
+    resolved,
+    layout: fallback.layout,
+    ...(override ? {override} : {}),
+    params,
+    builtin: reference,
+    explicit: false,
+    origin: 'builtin-default'
+  }
 }
