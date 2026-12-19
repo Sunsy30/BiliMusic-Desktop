@@ -67,7 +67,7 @@ export type TrackActionInput = {
   offline: boolean
   offlineUnavailable: boolean
   downloads?: readonly DownloadRecord[]
-  explicitDownloadRemoval?: boolean
+  downloadRecord?: DownloadRecord
   favoritePending?: boolean
   downloadBusy?: boolean
   extensionHost?: boolean
@@ -211,11 +211,23 @@ type DownloadActionResult = {actions: TrackAction[]; remove?: TrackAction}
 
 function selectDownloadActions(input: TrackActionInput, callbacks: TrackActionCallbacks): DownloadActionResult {
   const matches = downloadRecordsForTrack(input.track, input.downloads)
-  const state = trackDownloadState(input.track, input.downloads)
-  if (state.kind === 'none') return {actions: missingDownloadActions(input, callbacks)}
+  const target = input.downloadRecord
+  // A row owns one exact transfer. Never fall back to a different quality or a new file.
+  if (target) {
+    const current = matches.find(row => row.id === target.id)
+    if (!current || downloadRecordFingerprint(current) !== downloadRecordFingerprint(target)) return {actions: []}
+    return singleDownloadActions(input, callbacks, current)
+  }
+  if (matches.length > 1) return {actions: callbacks.manageDownloads ? [{id: 'download-manage', kind: 'download-manage', label: '下载管理', group: 'download'}] : []}
+  return matches.length ? singleDownloadActions(input, callbacks, matches[0]) : {actions: missingDownloadActions(input, callbacks)}
+}
+
+function singleDownloadActions(input: TrackActionInput, callbacks: TrackActionCallbacks, record: DownloadRecord): DownloadActionResult {
+  const state = trackDownloadState(input.track, [record])
   if (state.kind === 'pending') return {actions: pendingDownloadActions(callbacks, state)}
-  if (state.kind === 'completed') return completedDownloadActions(input, callbacks, matches, state)
-  return {actions: invalidDownloadActions(input, callbacks, matches, state)}
+  if (state.kind === 'completed') return completedDownloadActions(callbacks, state)
+  const disabled = input.offline || Boolean(input.linked?.expired) || Boolean(input.track.sourceExpired)
+  return {actions: callbacks.retryDownload ? [{id: 'retry-download', kind: 'retry-download', label: '重新下载', group: 'download', disabled, records: [record]}] : []}
 }
 
 function missingDownloadActions(input: TrackActionInput, callbacks: TrackActionCallbacks): TrackAction[] {
@@ -254,10 +266,10 @@ function pendingDownloadActions(callbacks: TrackActionCallbacks, state: Extract<
   return actions
 }
 
-function completedDownloadActions(input: TrackActionInput, callbacks: TrackActionCallbacks, matches: readonly DownloadRecord[], state: Extract<TrackDownloadState, {kind: 'completed'}>): DownloadActionResult {
+function completedDownloadActions(callbacks: TrackActionCallbacks, state: Extract<TrackDownloadState, {kind: 'completed'}>): DownloadActionResult {
   const actions: TrackAction[] = []
   if (callbacks.manageDownloads) actions.push({id: 'download-manage', kind: 'download-manage', label: '下载管理', group: 'download'})
-  if (callbacks.removeDownload && (matches.length === 1 || input.explicitDownloadRemoval))
+  if (callbacks.removeDownload)
     return {
       actions,
       remove: {
@@ -265,19 +277,10 @@ function completedDownloadActions(input: TrackActionInput, callbacks: TrackActio
         kind: 'remove-download',
         label: '删除文件',
         group: 'danger',
-        records: matches.length === 1 ? state.records : []
+        records: state.records
       }
     }
   return {actions}
-}
-
-function invalidDownloadActions(input: TrackActionInput, callbacks: TrackActionCallbacks, matches: readonly DownloadRecord[], state: Extract<TrackDownloadState, {kind: 'invalid'}>): TrackAction[] {
-  const retryBlocked = input.offline || Boolean(input.linked?.expired) || Boolean(input.track.sourceExpired)
-  if (matches.length === 1) {
-    const record = state.records[0]
-    if (record && callbacks.retryDownload) return [{id: 'retry-download', kind: 'retry-download', label: '重新下载', group: 'download', disabled: retryBlocked, records: [record]}]
-  } else if (matches.length > 1 && callbacks.manageDownloads) return [{id: 'download-manage', kind: 'download-manage', label: '下载管理', group: 'download'}]
-  return []
 }
 
 function editActions(input: TrackActionInput, callbacks: TrackActionCallbacks): TrackAction[] {
@@ -315,6 +318,11 @@ function dangerActionsFor(input: TrackActionInput, callbacks: TrackActionCallbac
   return actions
 }
 
-export function selectedTrackAction(input: TrackActionInput, id: string) {
-  return selectTrackActions(input).find(action => action.id === id)
+export function selectedTrackAction(input: TrackActionInput, id: string, displayed?: readonly TrackAction[]) {
+  const latest = selectTrackActions(input).find(action => action.id === id)
+  if (displayed && latest?.records) {
+    const before = displayed.find(action => action.id === id)?.records
+    if (!before || before.length !== latest.records.length || latest.records.some((row, i) => downloadRecordFingerprint(row) !== downloadRecordFingerprint(before[i]))) return undefined
+  }
+  return latest
 }

@@ -257,7 +257,7 @@ export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: 
         const target = records[0]
         if (!target) return
         const latestBatch = useDownloadBatch.getState()
-        if (latestBatch.queued.some(item => item.id === target.id || item.track.id === track.id)) removeQueuedTrack(track.id)
+        if (latestBatch.queued.some(item => item.id === target.id)) removeQueuedTrack(target.id)
         else void cancelDownload(target, client).catch(cause => (epoch === accountEpoch() ? setError(commandErrorMessage(cause)) : undefined))
         closeMenu()
       },
@@ -350,7 +350,7 @@ export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: 
       offline: liveOffline.offline,
       offlineUnavailable: offlineUnavailable(track, liveOffline),
       downloads: liveDownloads,
-      explicitDownloadRemoval: Boolean(menuValue.removeDownload),
+      downloadRecord: menuValue.downloadRecord,
       favoritePending: menuValue.favoritePending,
       downloadBusy: batch.busy,
       extensionHost: hasExtensionHost,
@@ -369,7 +369,7 @@ export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: 
       return
     }
     const latestInput = buildInput(menu, buildCallbacks(menu))
-    const latest = selectedTrackAction(latestInput, id)
+    const latest = selectedTrackAction(latestInput, id, actions)
     if (!latest || latest.disabled) return
     const current = useTrackActions.getState().menu
     if (!current || current !== menu || current.token !== menu.token) return

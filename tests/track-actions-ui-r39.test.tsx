@@ -432,6 +432,19 @@ describe('R39 普通版菜单消费', () => {
     expect(screen.getByRole('menu', {name: '歌曲操作'}).textContent).toContain('新菜单')
   })
 
+  test('已下载行只操作当前文件，旁边还有排队版本时也不能取消另一个任务', async () => {
+    const downloadRecord = makeRecord()
+    const removeDownload = vi.fn()
+    mocks.downloads = [downloadRecord, makeRecord({id: 'other', status: 'queued'})]
+    act(() => useTrackActions.setState({menu: {track, x: 12, y: 12, downloadRecord, removeDownload}}))
+    mount(<TrackActionsHost />)
+    const button = await screen.findByRole('menuitem', {name: '删除文件'})
+    expect(screen.queryAllByRole('menuitem', {name: '移除下载任务'})).toHaveLength(0)
+    fireEvent.click(button)
+    expect(removeDownload).toHaveBeenCalledTimes(1)
+    expect(mocks.removeQueuedTrack).not.toHaveBeenCalled()
+  })
+
   test('菜单打开期间下载查询更新会刷新显示而不只读取打开时状态', async () => {
     mocks.downloads = []
     act(() => useTrackActions.setState({menu: {track, x: 12, y: 12, rowPrimary: 'play'}}))

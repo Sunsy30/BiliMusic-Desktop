@@ -329,7 +329,7 @@ export function LargeTrackActions({
         const target = records[0]
         if (!target) return
         const latestBatch = useDownloadBatch.getState()
-        if (latestBatch.queued.some(item => item.id === target.id || item.track.id === track.id)) removeQueuedTrack(track.id)
+        if (latestBatch.queued.some(item => item.id === target.id)) removeQueuedTrack(target.id)
         else void cancelDownload(target, client).catch(cause => (epoch === accountEpoch() ? setError(commandErrorMessage(cause)) : undefined))
         close()
       },
@@ -426,7 +426,7 @@ export function LargeTrackActions({
       return
     }
     const latestInput = buildInput(buildCallbacks())
-    const action = selectedTrackAction(latestInput, id)
+    const action = selectedTrackAction(latestInput, id, actions)
     if (!action || action.disabled) return
     if (!active.current || latestActionToken.current !== actionToken || epoch !== accountEpoch()) return
     const callbacks = latestInput.callbacks ?? {}

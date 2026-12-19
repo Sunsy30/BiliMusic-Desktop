@@ -468,7 +468,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
               const subtitle = detail ? `${statusLabel} · ${detail}` : statusLabel
               const resumable = item.status === 'paused' && item.track && item.options
               const taskDisabled = controlling || preparing || (item.status === 'paused' && activeItem?.id === item.id)
-              const menu = completed && track ? {play: () => void act(item), removeDownload: () => removal.request([item]), rowPrimary: 'none' as const} : undefined
+              const menu = completed && track ? {play: () => void act(item), downloadRecord: item, removeDownload: () => removal.request([item]), rowPrimary: 'none' as const} : undefined
               return (
                 <MediaRow
                   as="article"
@@ -539,7 +539,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
                             aria-label={item.status === 'downloading' ? '取消下载' : '移除下载任务'}
                             title={item.status === 'downloading' ? '取消下载' : '移除下载任务'}
                             disabled={taskDisabled}
-                            onClick={() => (queuedLocally ? removeQueuedTrack(item.trackId) : void control(item, 'cancel'))}
+                            onClick={() => (queuedLocally ? removeQueuedTrack(item.id) : void control(item, 'cancel'))}
                           >
                             {item.status === 'paused' ? <Trash2 size={17} /> : <X size={17} />}
                           </button>

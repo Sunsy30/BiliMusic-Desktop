@@ -1,5 +1,6 @@
 import {create} from 'zustand'
 import type {MouseEvent} from 'react'
+import type {DownloadRecord} from '../../domain/downloads'
 import type {Track} from '../../domain/track'
 import {accountEpoch} from '../../services/accountScope'
 import type {TrackActionRowPrimary} from './trackActionModel'
@@ -17,6 +18,7 @@ export type TrackMenuActions = {
   linkedVideo?: {onRemove: () => void; multipart: boolean}
   editLyrics?: boolean
   recentHistory?: boolean
+  downloadRecord?: DownloadRecord
   removeDownload?: () => void
 }
 export type TrackMenu = TrackMenuActions & {track: Track; x: number; y: number; playlistId?: string; tracks?: Track[]; epoch?: number; token?: number}

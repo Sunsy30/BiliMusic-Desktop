@@ -171,21 +171,36 @@ describe('R39 下载状态、真实身份与互斥', () => {
     expect(ambiguous.find(action => action.id === 'download-manage')?.label).toBe('下载管理')
     const noManage = selectTrackActions(input({downloads: qualities, callbacks: {...callbacks, manageDownloads: undefined}}))
     expect(noManage.some(action => ['download', 'remove-download', 'download-manage'].includes(action.id))).toBe(false)
-    const explicit = selectTrackActions(input({downloads: qualities, explicitDownloadRemoval: true}))
-    expect(explicit.find(action => action.id === 'remove-download')).toMatchObject({danger: true, records: []})
+    const explicit = selectTrackActions(input({downloads: qualities, downloadRecord: qualities[0]}))
+    expect(explicit.find(action => action.id === 'remove-download')).toMatchObject({danger: true, records: [qualities[0]]})
   })
 
   test('明确记录入口不遮盖真实下载状态，也不伪造已完成', () => {
-    const pending = selectTrackActions(input({downloads: [record({status: 'downloading', receivedBytes: 20, totalBytes: 100})], explicitDownloadRemoval: true}))
+    const pending = selectTrackActions(input({downloads: [record({status: 'downloading', receivedBytes: 20, totalBytes: 100})]}))
     expect(pending.some(action => action.id === 'download-progress')).toBe(true)
     expect(pending.some(action => action.id === 'cancel-download')).toBe(true)
     expect(pending.some(action => action.id === 'remove-download' || action.id === 'download')).toBe(false)
-    const missing = selectTrackActions(input({downloads: [record({status: 'missing'})], explicitDownloadRemoval: true}))
+    const missing = selectTrackActions(input({downloads: [record({status: 'missing'})]}))
     expect(missing.some(action => action.id === 'retry-download')).toBe(true)
     expect(missing.some(action => action.id === 'remove-download')).toBe(false)
-    const none = selectTrackActions(input({explicitDownloadRemoval: true}))
-    expect(none.some(action => action.id === 'download')).toBe(true)
+    const none = selectTrackActions(input({downloadRecord: record()}))
+    expect(none.some(action => action.id === 'download')).toBe(false)
     expect(none.some(action => action.id === 'remove-download' || action.id === 'download-manage')).toBe(false)
+  })
+
+  test.each(['queued', 'paused', 'downloading'] as const)('同分 P 的 %s 任务不会替代已完成行', status => {
+    const a = record(),
+      b = record({id: 'other', status})
+    const value = input({downloads: [a, b]})
+    expect(selectedTrackAction(value, 'download-manage')).toBeTruthy()
+    expect(selectedTrackAction(value, 'cancel-download')).toBeUndefined()
+    const row = {...value, downloadRecord: a}
+    expect(selectedTrackAction(row, 'remove-download')?.records).toEqual([a])
+    expect(selectedTrackAction(row, 'cancel-download')).toBeUndefined()
+    expect(selectedTrackAction({...row, downloads: [b]}, 'cancel-download')).toBeUndefined()
+    expect(selectedTrackAction({...row, downloads: [{...a, targetPath: 'changed'}]}, 'remove-download')).toBeUndefined()
+    const original = selectTrackActions(input({downloads: [b]}))
+    expect(selectedTrackAction(input({downloads: [{...b, id: 'new'}]}), 'cancel-download', original)).toBeUndefined()
   })
 
   test('多音质失效记录不退化为单个重试或删除，转下载管理', () => {
