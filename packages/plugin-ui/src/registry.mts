@@ -194,6 +194,8 @@ export type SurfaceProps = {variant?: 'plain' | 'card' | 'group' | 'featured' | 
 export type NoticeProps = {tone: 'info' | 'success' | 'warning' | 'error'; title?: string; message?: string; icon?: IconReference}
 export type BadgeProps = {label: string; tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | 'info'; icon?: IconReference; variant?: 'soft' | 'outline' | 'solid'}
 export type IconProps = {icon: IconReference; label?: string; size?: 'small' | 'medium' | 'large'; tone?: 'primary' | 'secondary' | 'accent' | 'danger'}
+export type DialogProps = {title: string; description?: string; presentation?: 'auto' | 'dialog' | 'sheet'; dismissible?: boolean; scroll?: 'body' | 'panel'}
+export type DialogFooterProps = Record<string, never>
 export type Models = {
   Stack: StackProps & {}
   Grid: GridProps & {}
@@ -213,6 +215,8 @@ export type Models = {
   Notice: NoticeProps & {}
   Badge: BadgeProps & {}
   Icon: IconProps & {}
+  Dialog: DialogProps & {onDismiss?: (value: void) => unknown}
+  DialogFooter: DialogFooterProps & {}
 }
 export const bindings = {
   'Stack': {'events': [], 'children': true},
@@ -232,6 +236,8 @@ export const bindings = {
   'Surface': {'events': [], 'children': true},
   'Notice': {'events': [], 'children': true},
   'Badge': {'events': [], 'children': false},
-  'Icon': {'events': [], 'children': false}
+  'Icon': {'events': [], 'children': false},
+  'Dialog': {'events': ['dismiss'], 'children': true},
+  'DialogFooter': {'events': [], 'children': true}
 } as const
 export const limits = {'pageEntries': 200, 'batchBytes': 65536, 'unacknowledged': 4, 'nodes': 4096, 'depth': 32, 'icons': 64, 'navigationDepth': 8, 'navigationBytes': 131072} as const

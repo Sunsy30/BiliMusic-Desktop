@@ -3,7 +3,7 @@
 export const minimumApp = '0.6.0'
 export const protocols = {'bilimusic.content.browse': 1, 'bilimusic.content.resolve': 1, 'standard-ui': 2, 'standard-navigation': 1, 'player.queue-entries': 1}
 export const limits = {pageEntries: 200, batchBytes: 65536, unacknowledged: 4, nodes: 4096, depth: 32, icons: 64, navigationDepth: 8, navigationBytes: 131072}
-export const standardUiFeatures = ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input']
+export const standardUiFeatures = ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay']
 // Theme mapping slots stay stable for extension icon themes; the host icon
 // reference whitelist excludes slots that only themes resolve.
 export const iconThemeSlots = [
@@ -249,7 +249,21 @@ export const components = {
   Surface: component(object({}, {variant: choice('plain', 'card', 'group', 'featured', 'inset', 'accent'), padding: space}), [], true),
   Notice: component(object({tone: choice('info', 'success', 'warning', 'error')}, {title: label, message: label, icon}), [], true),
   Badge: component(object({label}, {tone: choice('neutral', 'accent', 'success', 'warning', 'danger', 'info'), icon, variant: choice('soft', 'outline', 'solid')})),
-  Icon: component(object({icon}, {label: text(160, 1), size: choice('small', 'medium', 'large'), tone}))
+  Icon: component(object({icon}, {label: text(160, 1), size: choice('small', 'medium', 'large'), tone})),
+  Dialog: component(
+    object(
+      {title: text(512, 1)},
+      {
+        description: label,
+        presentation: choice('auto', 'dialog', 'sheet'),
+        dismissible: flag,
+        scroll: choice('body', 'panel')
+      }
+    ),
+    ['dismiss'],
+    true
+  ),
+  DialogFooter: component(object({}), [], true)
 }
 export const shapes = {
   IconReference: union(object({kind: choice('host'), id: choice(...hostIconSlots)}), object({kind: choice('plugin'), id})),
@@ -350,7 +364,15 @@ export const examples = {
           }
         }
       },
-      {kind: 'insert', parent: 0, node: 2, index: 1}
+      {kind: 'insert', parent: 0, node: 2, index: 1},
+      {kind: 'create', node: 3, value: {component: 'Dialog', props: {title: '编辑名称', description: '修改后保存', presentation: 'auto', dismissible: true, scroll: 'body'}}},
+      {kind: 'create', node: 4, value: {component: 'Input', props: {label: '名称', value: '', autofocus: true}}},
+      {kind: 'create', node: 5, value: {component: 'DialogFooter', props: {}}},
+      {kind: 'create', node: 6, value: {component: 'Button', props: {label: '取消', tone: 'secondary'}}},
+      {kind: 'insert', parent: 3, node: 4, index: 0},
+      {kind: 'insert', parent: 3, node: 5, index: 1},
+      {kind: 'insert', parent: 5, node: 6, index: 0},
+      {kind: 'insert', parent: 0, node: 3, index: 2}
     ]
   },
   StandardReply: {kind: 'ack', page: 'page-1', sequence: 1, revision: 'v1'}
@@ -369,6 +391,7 @@ const cases = [
   ['legacy', [classic], {minAppVersion: '0.5.2', permissions: [{name: 'views.open'}]}],
   ['standard', [standard]],
   ['standard-primitives', [{...standard, components: ['Stack', 'Grid', 'Text', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon']}]],
+  ['standard-overlay', [{...standard, components: ['Stack', 'Text', 'Button', 'Input', 'Dialog', 'DialogFooter']}]],
   ['mixed', mixed, {permissions: [{name: 'views.open', scope: {renderers: ['standard', 'webview']}}], minWebView: {ios: '616.1'}}],
   ['content', [standard], {permissions: [...permissions, {name: 'extensions.provide', scope: {contracts: ['bilimusic.content.browse']}}]}, {providers: [{id: 'songs', contract: 'bilimusic.content.browse', title: 'Songs', version: 1}]}],
   ['direct-content', [], {permissions: [...permissions, {name: 'extensions.provide', scope: {contracts: ['bilimusic.content.browse']}}]}, {providers: [{id: 'songs', contract: 'bilimusic.content.browse', title: 'Songs', version: 1}]}],

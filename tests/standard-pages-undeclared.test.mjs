@@ -5,7 +5,7 @@ import {create} from 'zustand'
 import {components, preactView} from '@bilimusic/plugin-ui/preact'
 import {loadComponent} from './helpers/component-fixture.mjs'
 
-const {Badge, Button, Divider, Icon, Input, Menu, Notice, Stack, Surface, Text} = components
+const {Badge, Button, Dialog, DialogFooter, Divider, Icon, Input, Menu, Notice, Stack, Surface, Text} = components
 const view = preactView(() => h(Stack, null, h(Button, {label: '刷新'})))
 const pageId = '11111111-1111-4111-8111-111111111111'
 
@@ -208,3 +208,23 @@ for (const [name, render] of [
     assert.equal(page.runtime.tree.failure.code, 'invalid_argument')
   })
 }
+
+test('Dialog can be declared without DialogFooter and renders through the whitelist', async t => {
+  const content = preactView(() => h(Dialog, {title: '确认'}, h(Button, {label: '确定'})))
+  const ui = await content(pageId, undefined)
+  const {page, messages} = await open(t, ['Dialog', 'Button'], {ui})
+  assert.deepEqual(messages, ['open', 'ack'])
+  assert.equal(page.status.getState().error, false)
+  assert.equal(page.runtime.tree.failure, undefined)
+})
+
+test('using DialogFooter without declaring it rejects with the component whitelist error', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const content = preactView(() => h(Dialog, {title: '确认'}, h(DialogFooter, null, h(Button, {label: '确定'}))))
+  const ui = await content(pageId, undefined)
+  const {page} = await open(t, ['Dialog', 'Button'], {ui})
+  assert.equal(page.status.getState().error, true)
+  assert.equal(page.runtime.tree.failure.code, 'invalid_argument')
+  assert.match(page.runtime.tree.failure.message, /组件 DialogFooter 未在 manifest\.components 中声明（视图 daily）/)
+  assert.equal(warn.mock.calls.length, 1)
+})

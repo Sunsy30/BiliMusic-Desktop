@@ -9,39 +9,135 @@ import {useCallback, useLayoutEffect, useRef, useState, type ReactNode} from 're
 import {useCompactLayout} from './useCompactLayout'
 import {X} from './icons'
 
+type DialogPresentation = 'auto' | 'dialog' | 'sheet'
+type DialogScroll = 'body' | 'panel'
+type DialogScrollLayout = {label: string; footer: ReactNode}
+type DialogFocusHandler = (panel: HTMLElement) => HTMLElement | null
+
+let dialogSequence = 0
+function nextDialogIds() {
+  const id = `dialog-${++dialogSequence}`
+  return {title: id + '-title', description: id + '-description'}
+}
+
+function resolveDismissible(value: boolean | undefined) {
+  return value === undefined ? true : value
+}
+
+function resolveExitLabel(value: string | undefined) {
+  return value === undefined ? '退出页面' : value
+}
+
+function enhancedExitLabel(value: string | undefined) {
+  return value === undefined || value === '退出页面' ? undefined : value
+}
+
+function usesSheet(presentation: DialogPresentation | undefined, compact: boolean, mobileSheet: boolean) {
+  if (presentation === 'dialog') return false
+  if (presentation === 'sheet') return true
+  if (presentation === 'auto') return compact
+  return mobileSheet && compact
+}
+
+function focusOptions(initialFocus?: DialogFocusHandler, restoreFocus?: boolean | (() => boolean), fallbackFocus?: () => HTMLElement | null) {
+  if (initialFocus === undefined && restoreFocus === undefined && fallbackFocus === undefined) return undefined
+  return {resolveInitial: initialFocus, restore: restoreFocus, fallback: fallbackFocus}
+}
+
+function DialogHeading({title, description, enhanced, ids}: {readonly title: string; readonly description?: string; readonly enhanced: boolean; readonly ids: {title: string; description: string}}) {
+  if (description !== undefined) {
+    return (
+      <div className="standard-dialog-heading">
+        <h3 id={ids.title}>{title}</h3>
+        <p id={ids.description} className="standard-dialog-description">
+          {description}
+        </p>
+      </div>
+    )
+  }
+  return <h3 id={enhanced ? ids.title : undefined}>{title}</h3>
+}
+
+function layerClassNames(sheet: boolean, stacked: boolean, scrollLayer: boolean, presentation: DialogPresentation | undefined, layerClassName: string) {
+  return ['dialog-backdrop collection-dialog-layer', sheet && 'collection-dialog-sheet-layer', stacked && 'collection-dialog-stacked-layer', scrollLayer && 'dialog-scroll-layer', presentation === 'dialog' && 'standard-dialog-force-dialog', layerClassName].filter(Boolean).join(' ')
+}
+
+function panelClassNames(className: string, sheet: boolean, scrollLayer: boolean) {
+  return ['collection-dialog', className, sheet && 'collection-dialog-mobile-sheet', scrollLayer && 'dialog-scroll-panel'].filter(Boolean).join(' ')
+}
+
 export function CollectionDialog({
   title,
+  description,
   onClose,
   children,
   className = '',
   trusted = false,
   mobileSheet = false,
+  presentation,
   stacked = false,
   canClose,
-  scrollLayout
+  scrollLayout,
+  dismissible: dismissibleProp,
+  scroll,
+  footer,
+  initialFocus,
+  onRequestClose,
+  onExit,
+  exitLabel: exitLabelProp,
+  restoreFocus,
+  fallbackFocus,
+  raise = true,
+  layerClassName = ''
 }: {
   trusted?: boolean
   mobileSheet?: boolean
+  presentation?: DialogPresentation
   stacked?: boolean
-  scrollLayout?: {label: string; footer: ReactNode}
+  scrollLayout?: DialogScrollLayout
+  dismissible?: boolean
+  scroll?: DialogScroll
+  footer?: ReactNode
+  initialFocus?: DialogFocusHandler
+  onRequestClose?: () => void
+  onExit?: () => void
+  exitLabel?: string
+  restoreFocus?: boolean | (() => boolean)
+  fallbackFocus?: () => HTMLElement | null
+  raise?: boolean
+  layerClassName?: string
   title: string
+  description?: string
   className?: string
   canClose?: () => boolean
   onClose: () => void
   children: ReactNode
 }) {
   const compact = useCompactLayout()
-  const sheet = mobileSheet && compact
+  const dismissible = resolveDismissible(dismissibleProp)
+  const exitLabel = resolveExitLabel(exitLabelProp)
+  const sheet = usesSheet(presentation, compact, mobileSheet)
+  const enhanced = [description, presentation, dismissibleProp, scroll, footer, initialFocus, onRequestClose, onExit, enhancedExitLabel(exitLabelProp), restoreFocus, fallbackFocus, layerClassName || undefined].some(value => value !== undefined)
   const layer = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
   const [closing, setClosing] = useState(false)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const recoveryFrame = useRef<number | undefined>(undefined)
   const onCloseRef = useRef(onClose)
-  onCloseRef.current = onClose
+  const onRequestCloseRef = useRef(onRequestClose)
   const canCloseRef = useRef(canClose)
-  canCloseRef.current = canClose
+  useLayoutEffect(() => {
+    onCloseRef.current = onClose
+    onRequestCloseRef.current = onRequestClose
+    canCloseRef.current = canClose
+  })
+  const [ids] = useState(nextDialogIds)
   const requestClose = useCallback(() => {
+    if (onRequestCloseRef.current) {
+      if (canCloseRef.current && !canCloseRef.current()) return
+      onRequestCloseRef.current()
+      return
+    }
     if (closeTimer.current !== undefined || recoveryFrame.current !== undefined) return
     if (canCloseRef.current && !canCloseRef.current()) return
     const notifyClose = () => {
@@ -77,49 +173,131 @@ export function CollectionDialog({
     },
     []
   )
-  const drag = useVerticalDismiss(panel, sheet && !closing, requestClose)
-  useOverlayDismiss(layer, true, requestClose, true)
-  useModalFocus(layer)
+  const bodyScroll = !scrollLayout && scroll === 'body'
+  const scrollLayer = Boolean(scrollLayout) || bodyScroll
+  const hasFooter = footer !== undefined && footer !== null
+  const drag = useVerticalDismiss(panel, sheet && !closing && dismissible, requestClose)
+  useOverlayDismiss(layer, true, requestClose, raise)
+  useModalFocus(layer, true, undefined, focusOptions(initialFocus, restoreFocus, fallbackFocus))
   const Panel = sheet ? Sheet : Dialog
+  const layerClasses = layerClassNames(sheet, stacked, scrollLayer, presentation, layerClassName)
+  const panelClasses = panelClassNames(className, sheet, scrollLayer)
   return createPortal(
     <OverlayRoot
       mode={sheet ? 'sheet' : 'dialog'}
       ref={layer}
       data-closing={closing || undefined}
-      className={`dialog-backdrop collection-dialog-layer${sheet ? ' collection-dialog-sheet-layer' : ''}${stacked ? ' collection-dialog-stacked-layer' : ''}${scrollLayout ? ' dialog-scroll-layer' : ''}`}
+      className={layerClasses}
       role="presentation"
       onMouseDown={e => {
         if (e.target === e.currentTarget) requestClose()
       }}
     >
       <TrustedSurface.Provider value={trusted}>
-        <Panel data-host-trusted={trusted ? '' : undefined} ref={panel} data-closing={closing || undefined} className={'collection-dialog ' + className + (sheet ? ' collection-dialog-mobile-sheet' : '') + (scrollLayout ? ' dialog-scroll-panel' : '')} role="dialog" aria-modal="true" aria-label={title}>
-          {sheet && (
-            <button type="button" className="collection-sheet-handle" aria-label={`收起${title}`} {...drag}>
+        <Panel
+          data-host-trusted={trusted ? '' : undefined}
+          ref={panel}
+          data-closing={closing || undefined}
+          data-scroll={enhanced ? scroll : undefined}
+          className={panelClasses}
+          role="dialog"
+          aria-modal="true"
+          aria-label={enhanced ? undefined : title}
+          aria-labelledby={enhanced ? ids.title : undefined}
+          aria-describedby={enhanced && description !== undefined ? ids.description : undefined}
+          tabIndex={enhanced ? -1 : undefined}
+        >
+          {sheet && dismissible && (
+            <button type="button" className="collection-sheet-handle" data-standard-dialog-close="" aria-label={`收起${title}`} {...drag}>
               <span />
             </button>
           )}
           <header>
-            <h3>{title}</h3>
-            {!sheet && (
-              <button className="collection-icon" aria-label="关闭" onClick={requestClose}>
-                <X size={19} />
-              </button>
+            <DialogHeading title={title} description={description} enhanced={enhanced} ids={ids} />
+            {onExit ? (
+              <div className="standard-dialog-actions">
+                {!sheet && dismissible && (
+                  <button type="button" className="collection-icon" data-standard-dialog-close="" aria-label="关闭" onClick={requestClose}>
+                    <X size={19} />
+                  </button>
+                )}
+                <button type="button" className="collection-flat-button standard-dialog-exit" data-standard-dialog-exit="" onClick={onExit}>
+                  {exitLabel}
+                </button>
+              </div>
+            ) : (
+              !sheet &&
+              dismissible && (
+                <button type="button" className="collection-icon" data-standard-dialog-close="" aria-label="关闭" onClick={requestClose}>
+                  <X size={19} />
+                </button>
+              )
             )}
           </header>
-          {scrollLayout ? (
-            <>
-              <DialogScrollRegion label={scrollLayout.label} initialFocus>
-                {children}
-              </DialogScrollRegion>
-              <footer className="dialog-scroll-footer">{scrollLayout.footer}</footer>
-            </>
-          ) : (
-            children
-          )}
+          {dialogBody({title, children, footer, hasFooter, scrollLayout, bodyScroll, scroll})}
         </Panel>
       </TrustedSurface.Provider>
     </OverlayRoot>,
     document.body
   )
+}
+
+function dialogBody({
+  title,
+  children,
+  footer,
+  hasFooter,
+  scrollLayout,
+  bodyScroll,
+  scroll
+}: {
+  readonly title: string
+  readonly children: ReactNode
+  readonly footer: ReactNode
+  readonly hasFooter: boolean
+  readonly scrollLayout?: DialogScrollLayout
+  readonly bodyScroll: boolean
+  readonly scroll?: DialogScroll
+}): ReactNode {
+  if (scrollLayout) {
+    return (
+      <>
+        <DialogScrollRegion label={scrollLayout.label} initialFocus>
+          {children}
+        </DialogScrollRegion>
+        <footer className="dialog-scroll-footer">{scrollLayout.footer}</footer>
+      </>
+    )
+  }
+  if (bodyScroll) {
+    return (
+      <>
+        <DialogScrollRegion label={title + '内容'} initialFocus={false} className="standard-dialog-scroll">
+          <div className="standard-dialog-content" data-standard-dialog-content="">
+            {children}
+          </div>
+        </DialogScrollRegion>
+        {hasFooter && (
+          <footer className="dialog-scroll-footer standard-dialog-footer" data-standard-dialog-footer="">
+            {footer}
+          </footer>
+        )}
+      </>
+    )
+  }
+  if (hasFooter || scroll === 'panel') {
+    return (
+      <>
+        <div className="standard-dialog-content" data-standard-dialog-content="">
+          {children}
+        </div>
+        {hasFooter && (
+          <footer className="standard-dialog-footer" data-standard-dialog-footer="">
+            {footer}
+          </footer>
+        )}
+      </>
+    )
+  }
+  return <>{children}</>
 }

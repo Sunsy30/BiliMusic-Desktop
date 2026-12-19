@@ -126,6 +126,14 @@ export type IconProps = {
     size?: 'small' | 'medium' | 'large';
     tone?: 'primary' | 'secondary' | 'accent' | 'danger';
 };
+export type DialogProps = {
+    title: string;
+    description?: string;
+    presentation?: 'auto' | 'dialog' | 'sheet';
+    dismissible?: boolean;
+    scroll?: 'body' | 'panel';
+};
+export type DialogFooterProps = Record<string, never>;
 export type Models = {
     Stack: StackProps & {};
     Grid: GridProps & {};
@@ -173,6 +181,10 @@ export type Models = {
     Notice: NoticeProps & {};
     Badge: BadgeProps & {};
     Icon: IconProps & {};
+    Dialog: DialogProps & {
+        onDismiss?: (value: void) => unknown;
+    };
+    DialogFooter: DialogFooterProps & {};
 };
 export declare const bindings: {
     readonly Stack: {
@@ -249,6 +261,14 @@ export declare const bindings: {
     readonly Icon: {
         readonly events: readonly [];
         readonly children: false;
+    };
+    readonly Dialog: {
+        readonly events: readonly ['dismiss'];
+        readonly children: true;
+    };
+    readonly DialogFooter: {
+        readonly events: readonly [];
+        readonly children: true;
     };
 };
 export declare const limits: {

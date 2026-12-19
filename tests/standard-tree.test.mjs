@@ -319,3 +319,146 @@ test('an overlong Input update rejects the whole batch and keeps the confirmed t
   assert.equal(tree.model(1), previous)
   assert.equal(tree.model(1).props.value, 'abc')
 })
+
+const dialogNode = (component, props = {}) => ({component, props})
+const create = (node, value) => ({kind: 'create', node, value})
+const insert = (node, parent, index) => ({kind: 'insert', node, parent, index})
+const move = (node, parent, index) => ({kind: 'move', node, parent, index})
+const packet = (changes, options = {}) => ({
+  full: options.full ?? true,
+  last: options.last ?? true,
+  batch: {
+    page: 'page',
+    sequence: options.sequence ?? 1,
+    revision: options.revision ?? '1',
+    baseRevision: options.baseRevision ?? '0',
+    changes
+  }
+})
+function validDialogChanges() {
+  return [
+    create(1, dialogNode('Dialog', {title: '确认操作', description: '此操作无法撤销', presentation: 'auto', dismissible: true, scroll: 'body'})),
+    insert(1, 0, 0),
+    create(2, dialogNode('Stack', {direction: 'row', gap: 'small'})),
+    insert(2, 1, 0),
+    create(3, dialogNode('DialogFooter')),
+    insert(3, 1, 1),
+    create(4, dialogNode('Stack', {direction: 'row', gap: 'small'})),
+    insert(4, 3, 0),
+    create(5, dialogNode('Button', {label: '取消'})),
+    insert(5, 4, 0),
+    create(6, dialogNode('Button', {label: '删除', tone: 'danger'})),
+    insert(6, 4, 1)
+  ]
+}
+
+test('Dialog and DialogFooter accept the reviewed root and footer structure', () => {
+  const tree = new StandardTree('page', () => true)
+  assert.equal(tree.receive(packet(validDialogChanges())).kind, 'ack')
+  assert.equal(tree.size, 6)
+  assert.equal(tree.model(1).component, 'Dialog')
+  assert.equal(tree.model(3).component, 'DialogFooter')
+  assert.deepEqual(tree.row(1).children, [2, 3])
+})
+
+test('fragmented snapshots defer Dialog structure validation until the final commit', () => {
+  const tree = new StandardTree('page', () => true)
+  const first = packet([create(1, dialogNode('Dialog', {title: '确认'})), insert(1, 0, 0), create(2, dialogNode('DialogFooter')), insert(2, 1, 0)], {last: false, sequence: 1, revision: 'final'})
+  assert.equal(tree.receive(first).kind, 'ack')
+  assert.equal(tree.size, 0)
+  const second = packet([create(3, dialogNode('Button', {label: '完成'})), insert(3, 2, 0)], {last: true, sequence: 2, revision: '2', baseRevision: 'final'})
+  assert.equal(tree.receive(second).kind, 'ack')
+  assert.equal(tree.size, 3)
+  assert.deepEqual(tree.row(2).children, [3])
+})
+
+test('invalid Dialog trees reject the whole batch and keep the confirmed tree', () => {
+  const invalid = [
+    {
+      label: 'two dialogs',
+      changes: [create(1, dialogNode('Dialog', {title: '一'})), insert(1, 0, 0), create(2, dialogNode('Dialog', {title: '二'})), insert(2, 0, 1)],
+      size: 2
+    },
+    {
+      label: 'nested dialog',
+      changes: [create(1, dialogNode('Stack')), insert(1, 0, 0), create(2, dialogNode('Dialog', {title: '嵌套'})), insert(2, 1, 0)],
+      size: 2
+    },
+    {
+      label: 'root footer',
+      changes: [create(1, dialogNode('DialogFooter')), insert(1, 0, 0), create(2, dialogNode('Button', {label: '确定'})), insert(2, 1, 0)],
+      size: 2
+    },
+    {
+      label: 'footer nested under content stack',
+      changes: [create(1, dialogNode('Dialog', {title: '确认'})), insert(1, 0, 0), create(2, dialogNode('Stack')), insert(2, 1, 0), create(3, dialogNode('DialogFooter')), insert(3, 2, 0), create(4, dialogNode('Button', {label: '确定'})), insert(4, 3, 0)],
+      size: 4
+    },
+    {
+      label: 'duplicate footers',
+      changes: [
+        create(1, dialogNode('Dialog', {title: '确认'})),
+        insert(1, 0, 0),
+        create(2, dialogNode('DialogFooter')),
+        insert(2, 1, 0),
+        create(3, dialogNode('Button', {label: '一'})),
+        insert(3, 2, 0),
+        create(4, dialogNode('DialogFooter')),
+        insert(4, 1, 1),
+        create(5, dialogNode('Button', {label: '二'})),
+        insert(5, 4, 0)
+      ],
+      size: 5
+    },
+    {
+      label: 'empty footer',
+      changes: [create(1, dialogNode('Dialog', {title: '确认'})), insert(1, 0, 0), create(2, dialogNode('DialogFooter')), insert(2, 1, 0)],
+      size: 2
+    },
+    {
+      label: 'footer with text',
+      changes: [create(1, dialogNode('Dialog', {title: '确认'})), insert(1, 0, 0), create(2, dialogNode('DialogFooter')), insert(2, 1, 0), create(3, dialogNode('Button', {label: '确定'})), insert(3, 2, 0), create(4, dialogNode('Text', {value: '说明'})), insert(4, 2, 1)],
+      size: 4
+    },
+    {
+      label: 'footer stack with text only',
+      changes: [create(1, dialogNode('Dialog', {title: '确认'})), insert(1, 0, 0), create(2, dialogNode('DialogFooter')), insert(2, 1, 0), create(3, dialogNode('Stack')), insert(3, 2, 0), create(4, dialogNode('Text', {value: '说明'})), insert(4, 3, 0)],
+      size: 4
+    },
+    {
+      label: 'footer stack without button',
+      changes: [create(1, dialogNode('Dialog', {title: '确认'})), insert(1, 0, 0), create(2, dialogNode('DialogFooter')), insert(2, 1, 0), create(3, dialogNode('Stack')), insert(3, 2, 0)],
+      size: 3
+    }
+  ]
+  for (const {label, changes} of invalid) {
+    const tree = new StandardTree('page', () => true)
+    assert.equal(tree.receive(packet(changes)).kind, 'resync', label)
+    assert.equal(tree.size, 0, label)
+    assert.ok(tree.rejection, label)
+  }
+})
+
+test('a valid open Dialog rejects move and update repairs without publishing partial state', () => {
+  const tree = new StandardTree('page', () => true)
+  assert.equal(tree.receive(packet(validDialogChanges())).kind, 'ack')
+  const before = tree.model(1)
+  const beforeSize = tree.size
+  const badMove = tree.receive(packet([create(7, dialogNode('Stack')), insert(7, 0, 1), move(1, 7, 0)], {full: false, sequence: 2, revision: '2', baseRevision: '1'}))
+  assert.equal(badMove.kind, 'resync')
+  assert.equal(tree.model(1), before)
+  assert.equal(tree.size, beforeSize)
+  tree.retry()
+  const badUpdate = tree.receive(packet([create(8, dialogNode('Stack')), insert(8, 0, 1), create(9, dialogNode('DialogFooter')), insert(9, 0, 2), create(10, dialogNode('Button', {label: '孤立'})), insert(10, 9, 0)], {full: true, sequence: 2, revision: '2', baseRevision: '1'}))
+  assert.equal(badUpdate.kind, 'resync')
+  assert.equal(tree.model(1), before)
+  assert.equal(tree.size, beforeSize)
+})
+
+test('Dialog dismiss can be listened as a legal event', () => {
+  const tree = new StandardTree('page', () => true)
+  assert.equal(tree.receive(packet(validDialogChanges())).kind, 'ack')
+  const listened = tree.receive(packet([{kind: 'listen', node: 1, action: 'dismiss', event: 'dismiss'}], {full: false, sequence: 2, revision: '2', baseRevision: '1'}))
+  assert.equal(listened.kind, 'ack')
+  assert.equal(tree.row(1).actions.dismiss, 'dismiss')
+})
