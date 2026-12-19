@@ -128,7 +128,7 @@ type RankedListModel = {
 
 主题可在 JSON 中声明可选的 `material`，由宿主绘制播放封面、壁纸、固定栏、卡片和弹层。原字段保留，可按需添加内描边、圆角及渐变，或用配方复用。详见[主题材质与示例](THEME_MATERIALS.md)。
 
-视觉贡献（`contributes.layouts/widgets/effects/presets`）继续使用 `bmplugin/1` 与宿主 API v2，入口为纯 JSON 文档。R40 起布局文档除旧完整布局外，还支持基于公开内置布局的单层派生（`base` + `adjustments`），并由同一份生成契约约束 SDK、工具与 Rust 安装器。内置目录按界面与版本登记：旧 `mini-player` 只作为音量附件，整窗迷你播放器使用 `mini-player-window`，应用内常驻播放栏使用 `player-bar`，平台限制与公开区域以 `VISUAL.builtinLayouts` 为准。派生规则、平台交集、受保护区域与跨包授权说明见[视觉作者工具](AUTHORING.md#基于内置布局的局部派生r40)，完整元数据与类型见 [PROTOCOLS.md](PROTOCOLS.md#视觉贡献schema-1)。
+视觉贡献（`contributes.layouts/widgets/effects/presets`）继续使用 `bmplugin/1` 与宿主 API v2，入口为纯 JSON 文档。R40 起布局文档除旧完整布局外，还支持基于公开内置布局的单层派生（`base` + `adjustments`），并由同一份生成契约约束 SDK、工具与 Rust 安装器。内置目录按界面与版本登记：旧 `mini-player` 只作为音量附件，整窗迷你播放器使用 `mini-player-window`，应用内常驻播放栏使用 `player-bar`，平台限制与公开区域以 `VISUAL.builtinLayouts` 为准。派生规则、平台交集、受保护区域与跨包授权说明见[视觉作者工具](AUTHORING.md#基于内置布局的局部派生r40)，完整元数据与类型见 [PROTOCOLS.md](PROTOCOLS.md#视觉贡献schema-1)。 R42 在 `builtin/player@1`、`builtin/lyrics@1` 与 `builtin/compact-player@1` 中公开顶部、封面、曲目信息、歌词内容、进度与各组操作等独立区域，旧完整布局与既有派生优先级保持不变。
 
 ## 3. 生命周期、界面和开发工具
 

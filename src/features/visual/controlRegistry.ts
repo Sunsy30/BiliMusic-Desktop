@@ -19,6 +19,70 @@ export type VisualHostCallbacks = {
 
 export type HostControlId = 'playPause' | 'play' | 'pause' | 'previous' | 'next' | 'seek' | 'volume' | 'queue' | 'favorite' | 'lyrics' | 'mode' | 'speed' | 'back' | 'close' | 'expand' | 'collapse' | 'cover' | 'title' | 'duration'
 
+export type HostSlotId = 'top' | 'back' | 'title' | 'favorite' | 'actions' | 'toolbar' | 'meta_actions' | 'cover' | 'lyrics' | 'progress' | 'transport' | 'previous' | 'next' | 'volume' | 'lyrics_toggle' | 'queue' | 'mode' | 'primary' | 'collapse' | 'commands' | 'overlay'
+
+// Host-owned content slots are trusted React content supplied by the host
+// wrapper, never by plugin documents or component parameters. Each slot is
+// typed and may stand in for selected official controls so mount info,
+// capabilities and the safety rail keep reflecting what is really mounted.
+export type HostSlotSpec = {
+  readonly id: HostSlotId
+  readonly purpose: string
+  readonly description: string
+  readonly controls: readonly HostControlId[]
+  readonly regions: readonly string[]
+}
+
+function slot(id: HostSlotId, purpose: string, description: string, controls: readonly HostControlId[], regions: readonly string[]): HostSlotSpec {
+  return Object.freeze({
+    id,
+    purpose,
+    description,
+    controls: Object.freeze([...controls]),
+    regions: Object.freeze([...regions])
+  })
+}
+
+const SLOT_LIST: readonly HostSlotSpec[] = Object.freeze([
+  slot('top', '顶部播放栏', '宿主顶部栏内容与操作', [], ['player.top', 'lyrics.top']),
+  slot('back', '返回或收起', '关闭当前播放页或返回上一级', ['back'], ['player.back', 'lyrics.back']),
+  slot('title', '曲目信息', '显示当前曲目名称、歌手与来源信息', ['title'], ['player.title', 'lyrics.title']),
+  slot('favorite', '喜欢当前歌曲', '喜欢或取消喜欢当前曲目', ['favorite'], ['player.favorite', 'lyrics.favorite']),
+  slot('actions', '页面操作菜单', '打开播放设置、睡眠定时等页面操作', [], ['player.actions', 'lyrics.actions']),
+  slot('toolbar', '播放页附加工具', '章节、评论、字幕与附加操作', [], ['player.toolbar', 'lyrics.toolbar']),
+  slot('meta_actions', '曲目信息附加操作', '紧凑页曲目信息旁的字幕、视频与评论入口', [], ['player.meta_actions']),
+  slot('cover', '封面与视频舞台', '显示封面、视频、字幕、弹幕与全屏控件', ['cover'], ['player.cover', 'lyrics.cover']),
+  slot('lyrics', '歌词内容', '只渲染歌词内容，不递归装配播放页', [], ['player.lyrics', 'player.display', 'lyrics.content']),
+  slot('progress', '播放进度', '预览并提交当前曲目的播放位置', ['seek'], ['player.progress', 'lyrics.progress']),
+  slot('transport', '播控组合', '上一首、播放暂停与下一首', ['previous', 'playPause', 'next'], ['player.transport', 'player.controls', 'lyrics.transport', 'lyrics.controls']),
+  slot('previous', '上一首', '切换到上一首或回到当前曲目开头', ['previous'], ['player.previous']),
+  slot('next', '下一首', '切换到队列中的下一首', ['next'], ['player.next']),
+  slot('volume', '音量', '调整当前输出音量', ['volume'], ['player.volume', 'lyrics.volume']),
+  slot('lyrics_toggle', '歌词切换', '在歌词与封面显示之间切换', ['lyrics'], ['player.lyrics_toggle', 'player.display_toggle', 'lyrics.lyrics_toggle']),
+  slot('queue', '播放队列', '打开或收起播放队列', ['queue'], ['player.queue', 'lyrics.queue']),
+  slot('mode', '播放模式', '循环切换顺序、列表循环、单曲循环与随机播放', ['mode'], ['player.mode', 'lyrics.mode']),
+  slot('primary', '主播放按钮', '播放或暂停当前曲目', ['playPause'], ['player.primary', 'lyrics.primary']),
+  slot('collapse', '收起播放页', '收起当前完整播放页', ['collapse'], ['player.collapse']),
+  slot('commands', '扩展命令', '播放页工具栏中的扩展命令入口', [], ['player.commands']),
+  slot('overlay', '播放页浮层', '评论、章节、编辑与提示等宿主浮层', [], ['player.overlay'])
+])
+
+const SLOT_BY_REGION: ReadonlyMap<string, HostSlotSpec> = (() => {
+  const map = new Map<string, HostSlotSpec>()
+  for (const item of SLOT_LIST) for (const region of item.regions) map.set(region, item)
+  return map
+})()
+
+export const HOST_SLOT_SPECS: readonly HostSlotSpec[] = SLOT_LIST
+
+export function listHostSlotSpecs(): readonly HostSlotSpec[] {
+  return SLOT_LIST
+}
+
+export function resolveHostSlotSpec(regionId: string | undefined): HostSlotSpec | undefined {
+  return regionId ? SLOT_BY_REGION.get(regionId) : undefined
+}
+
 export type HostControlParamSpec = {readonly kind: 'string'; readonly maxLength: number} | {readonly kind: 'boolean'} | {readonly kind: 'number'; readonly min: number; readonly max: number}
 
 type HostControlParamValue = string | number | boolean
@@ -150,7 +214,7 @@ export function normalizeHostControlParams(value: unknown, raw: unknown): HostCo
 
 // Typed region plans replace scattered id/accept/requiredAction alias maps.
 export type VisualRegionPlan =
-  | {readonly kind: 'slot'; readonly slot: 'lyrics'}
+  | {readonly kind: 'slot'; readonly slot: HostSlotId}
   | {readonly kind: 'widget'; readonly fallbackControl?: HostControlId}
   | {readonly kind: 'control'; readonly control: HostControlId; readonly allowedRequired?: readonly HostControlId[]; readonly fallback?: HostControlId}
   | {readonly kind: 'transport'; readonly controls: readonly HostControlId[]}
@@ -162,9 +226,21 @@ const REGION_PLAN: Readonly<Record<string, VisualRegionPlan>> = Object.freeze({
   'player.lyrics': Object.freeze({kind: 'slot', slot: 'lyrics'}),
   'player.display': Object.freeze({kind: 'slot', slot: 'lyrics'}),
   'lyrics.content': Object.freeze({kind: 'slot', slot: 'lyrics'}),
+  'player.top': Object.freeze({kind: 'slot', slot: 'top'}),
+  'lyrics.top': Object.freeze({kind: 'slot', slot: 'top'}),
+  'player.actions': Object.freeze({kind: 'slot', slot: 'actions'}),
+  'lyrics.actions': Object.freeze({kind: 'slot', slot: 'actions'}),
+  'player.toolbar': Object.freeze({kind: 'slot', slot: 'toolbar'}),
+  'lyrics.toolbar': Object.freeze({kind: 'slot', slot: 'toolbar'}),
+  'player.meta_actions': Object.freeze({kind: 'slot', slot: 'meta_actions'}),
+  'player.commands': Object.freeze({kind: 'slot', slot: 'commands'}),
+  'player.overlay': Object.freeze({kind: 'slot', slot: 'overlay'}),
+  'player.collapse': Object.freeze({kind: 'control', control: 'collapse'}),
   'player.accessory': Object.freeze({kind: 'widget'}),
   'lyrics.accessory': Object.freeze({kind: 'widget'}),
   'player.primary': Object.freeze({kind: 'control', control: 'playPause', allowedRequired: PRIMARY_ALLOWED}),
+  'player.previous': Object.freeze({kind: 'control', control: 'previous'}),
+  'player.next': Object.freeze({kind: 'control', control: 'next'}),
   'player.transport': Object.freeze({kind: 'transport', controls: TRANSPORT_CONTROLS}),
   'player.controls': Object.freeze({kind: 'transport', controls: TRANSPORT_CONTROLS}),
   'player.volume': Object.freeze({kind: 'control', control: 'volume'}),
@@ -173,28 +249,39 @@ const REGION_PLAN: Readonly<Record<string, VisualRegionPlan>> = Object.freeze({
   'player.lyrics_toggle': Object.freeze({kind: 'control', control: 'lyrics'}),
   'player.display_toggle': Object.freeze({kind: 'control', control: 'lyrics'}),
   'player.queue': Object.freeze({kind: 'control', control: 'queue'}),
+  'player.mode': Object.freeze({kind: 'control', control: 'mode'}),
   'player.back': Object.freeze({kind: 'control', control: 'back'}),
   'player.cover': Object.freeze({kind: 'control', control: 'cover'}),
-  'player.title': Object.freeze({kind: 'control', control: 'title'})
+  'player.title': Object.freeze({kind: 'control', control: 'title'}),
+  'lyrics.cover': Object.freeze({kind: 'control', control: 'cover'}),
+  'lyrics.title': Object.freeze({kind: 'control', control: 'title'}),
+  'lyrics.mode': Object.freeze({kind: 'control', control: 'mode'}),
+  'lyrics.back': Object.freeze({kind: 'control', control: 'back'}),
+  'lyrics.favorite': Object.freeze({kind: 'control', control: 'favorite'}),
+  'lyrics.progress': Object.freeze({kind: 'control', control: 'seek'}),
+  'lyrics.volume': Object.freeze({kind: 'control', control: 'volume'}),
+  'lyrics.queue': Object.freeze({kind: 'control', control: 'queue'}),
+  'lyrics.lyrics_toggle': Object.freeze({kind: 'control', control: 'lyrics'})
 })
+
+function resolveRolePlan(accept: readonly string[], requiredAction: string | undefined): VisualRegionPlan | undefined {
+  if (accept.includes('text.line') || accept.includes('text.word')) return REGION_PLAN['player.lyrics']
+  if (accept.includes('widget')) return REGION_PLAN['player.accessory']
+  if (accept.includes('progress')) return REGION_PLAN['player.progress']
+  if (accept.includes('artwork')) return REGION_PLAN['player.cover']
+  if (!accept.includes('control')) return undefined
+  const required = resolveHostControlId(requiredAction)
+  return required ? Object.freeze({...REGION_PLAN['player.primary'], control: required} as VisualRegionPlan) : REGION_PLAN['player.primary']
+}
 
 export function resolveVisualRegionPlan(id: string | undefined, accept: readonly string[], requiredAction?: string): VisualRegionPlan | undefined {
   if (id && Object.hasOwn(REGION_PLAN, id)) {
     const base = REGION_PLAN[id]
-    if (base.kind === 'control' && base.allowedRequired && requiredAction) {
-      const required = resolveHostControlId(requiredAction)
-      if (required && base.allowedRequired.includes(required)) return Object.freeze({...base, control: required})
-    }
-    return base
-  }
-  if (accept.includes('text.line') || accept.includes('text.word')) return REGION_PLAN['player.lyrics']
-  if (accept.includes('widget')) return REGION_PLAN['player.accessory']
-  if (accept.includes('progress')) return REGION_PLAN['player.progress']
-  if (accept.includes('control')) {
+    if (base.kind !== 'control' || !base.allowedRequired || !requiredAction) return base
     const required = resolveHostControlId(requiredAction)
-    return required ? Object.freeze({...REGION_PLAN['player.primary'], control: required} as VisualRegionPlan) : REGION_PLAN['player.primary']
+    return required && base.allowedRequired.includes(required) ? Object.freeze({...base, control: required}) : base
   }
-  return undefined
+  return resolveRolePlan(accept, requiredAction)
 }
 
 export function regionControlFor(id: string): HostControlId | undefined {

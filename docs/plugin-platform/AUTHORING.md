@@ -29,6 +29,8 @@
 - `builtin/floating-lyrics@1`：独立悬浮歌词窗（桌面与 Android）；
 - `builtin/large-screen@1`：大屏/车机播放页（车机平台）。
 
+R42 起 `builtin/player@1`、`builtin/lyrics@1` 与 `builtin/compact-player@1` 公开完整页面的真实可替换区域：顶部返回/操作 `player.back`、`player.actions`，专辑区封面与视频舞台 `player.cover`、曲目信息 `player.title`，歌词内容 `player.lyrics`，宿主浮层 `player.overlay`，以及播放栏的 `player.collapse`、`player.favorite`、`player.mode`、`player.transport`（紧凑页为 `player.previous`/`player.primary`/`player.next`）、`player.lyrics_toggle`、`player.queue`、`player.progress`、`player.accessory`、`player.toolbar`、`player.volume`、`player.commands`；紧凑页曲目信息旁另提供 `player.meta_actions`。作者可以只替换其中一个区域（例如只替换 `player.lyrics` 或封面），其余宿主区域、样式与播放会话保持不变；歌词内容区域只承载歌词呈现，不会递归创建播放页。
+
 派生文档只允许字段 `schema`、`surface`、`base`、`adjustments`、`platforms`、`capabilities`，其中 `base` 可写规范对象或引用字符串。`adjustments` 按顺序支持：
 
 | `op` | 必填字段 | 含义 |

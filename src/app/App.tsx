@@ -17,8 +17,21 @@ import type {VisualNavigationIntent} from '../features/motion/navigationRuntime'
 import {PlayerVolumeAccessory} from '../features/player/VisualVolumeControl'
 import {CompactVolumeControl} from '../features/player/CompactVolumeControl'
 import {CompositionEditorDialog} from '../features/settings/PlayerCompositionSettings'
-import {clearVisualComposition, commitVisualSelection, emptyVisualIntents, getVisualComposition, getVisualSelection, prepareVisualSelection, resolveVisualSurface, subscribeVisualComposition, subscribeVisualSelection, type ResolvedVisualSurface} from '../features/visual/index'
-import {VisualLayoutView} from '../features/visual/VisualLayoutView'
+import {
+  clearVisualComposition,
+  commitVisualSelection,
+  emptyVisualIntents,
+  getVisualComposition,
+  getVisualSelection,
+  prepareVisualSelection,
+  isBuiltinLayoutSurface,
+  resolveVisualSurface,
+  resolveVisualSurfaceLayout,
+  subscribeVisualComposition,
+  subscribeVisualSelection,
+  type ResolvedVisualSurfaceLayout
+} from '../features/visual/index'
+import {VisualLayoutView, type VisualHostSlots} from '../features/visual/VisualLayoutView'
 import {ListSkeleton} from '../shared/ListSkeleton'
 import {afterListMotion} from '../shared/navigationListMotion'
 import {ListActivity, useListDataDuringNavigation, useListReveal} from '../shared/useListMotion'
@@ -54,7 +67,7 @@ import {FeedbackProvider} from '../features/settings/FeedbackSettings'
 import {hydrateVisibleTracks} from '../features/sync/librarySync'
 import {LyricsBackdrop} from '../features/lyrics/LyricsBackdrop'
 import {setImmersiveWindow} from '../services/immersiveWindow'
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type SyntheticEvent} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject, type SyntheticEvent} from 'react'
 import {useVisibilityRules} from '../services/contentVisibility'
 import {currentDisplayVersion} from '../shared/version'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
@@ -118,6 +131,30 @@ const navigation = [
   {label: '收藏库', icon: ListMusic},
   {label: '我的', icon: UserRound}
 ]
+
+// Host-owned structural classes for the built-in page trees. They reproduce
+// the pre-migration DOM/CSS roles without exposing any class API to plugins.
+const BUILTIN_PAGE_NODE_CLASSES: Readonly<Record<string, string>> = Object.freeze({
+  'player.view': 'lyrics-view',
+  'player.topbar': 'lyrics-topbar',
+  'player.album': 'lyrics-album-pane',
+  'player.meta': 'lyrics-track-meta',
+  'player.meta_action_row': 'lyrics-meta-actions',
+  'player.dock': 'player-dock',
+  'player.dock_track_group': 'dock-track-group',
+  'player.dock_center': 'dock-center',
+  'player.dock_controls': 'dock-controls',
+  'player.dock_tools': 'dock-tools'
+})
+
+function normalizeNormalSurface(resolved: ResolvedVisualSurfaceLayout | undefined): ResolvedVisualSurfaceLayout | undefined {
+  if (!resolved || resolved.origin === 'builtin-default') return resolved
+  let targetSurface: string | undefined
+  if (resolved.target === 'layout:lyrics') targetSurface = 'lyrics'
+  else if (resolved.target === 'layout:player') targetSurface = 'player'
+  if (!targetSurface || targetSurface === resolved.surface) return resolved
+  return {...resolved, surface: targetSurface}
+}
 
 function RetainedStagePage({active, className = '', swipe, children}: {readonly active: boolean; readonly className?: string; readonly swipe?: boolean; readonly children: ReactNode}) {
   const visited = useRef(false)
@@ -294,17 +331,15 @@ export function App() {
   const [compositionEditorOpen, setCompositionEditorOpen] = useState(false)
   const visualSelection = useSyncExternalStore(subscribeVisualSelection, getVisualSelection, getVisualSelection)
   const visualComposition = useSyncExternalStore(subscribeVisualComposition, getVisualComposition, getVisualComposition)
-  const visualSurfaces = useMemo(
-    () => ({
-      compact: compactPlayer ? resolveVisualSurface(visualSelection, visualComposition, ['layout:compact-player', 'layout:player'], 'compact-player') : undefined,
-      player: resolveVisualSurface(visualSelection, visualComposition, ['layout:player'], 'player'),
-      lyrics: resolveVisualSurface(visualSelection, visualComposition, ['layout:lyrics'], 'lyrics'),
+  const visualSurfaces = useMemo(() => {
+    return {
+      compact: compactPlayer ? resolveVisualSurfaceLayout(visualSelection, visualComposition, ['layout:compact-player', 'layout:player'], 'compact-player') : undefined,
+      normal: normalizeNormalSurface(resolveVisualSurfaceLayout(visualSelection, visualComposition, ['layout:lyrics', 'layout:player'], isMobile ? 'lyrics' : 'player')),
       mini: resolveVisualSurface(visualSelection, visualComposition, ['layout:mini-player'], 'mini-player')
-    }),
-    [compactPlayer, visualSelection, visualComposition]
-  )
+    }
+  }, [compactPlayer, visualSelection, visualComposition])
   const compactLayout = visualSurfaces.compact
-  const normalSurfaceLayout = visualSurfaces.lyrics ?? visualSurfaces.player
+  const normalSurfaceLayout = visualSurfaces.normal
   const miniLayout = visualSurfaces.mini
   const resetPlayerComposition = useCallback(() => {
     void (async () => {
@@ -903,25 +938,6 @@ export function App() {
 
   const browseInert = lyricsPresent
   const wideTabletDock = tabletPlayer && !compactPlayer
-  const renderLyrics = () => (
-    <LyricsView
-      open={lyricsOpen}
-      duplicatePreview={duplicatePreview}
-      chapters={chapters}
-      fullscreenRequested={fullscreenLayout !== null}
-      setVideoFullscreen={setVideoFullscreen}
-      motionSurface={compactPlayer ? mobilePlayer.ref : undefined}
-      volumeAccessory={compactPlayer && !compactLayout ? PlayerVolumeAccessory : undefined}
-      onSwipeRelease={compactPlayer ? (offset, dismissed) => mobilePlayer.releaseDismiss(offset, dismissed) : undefined}
-      inert={queueSheet && queueOpen}
-      onMiniPlayer={miniPlayerSupported ? () => void changeMiniMode(true) : undefined}
-      onOpenSleepTimer={() => setSleepTimerOpen(true)}
-      onClose={() => setLyricsOpen(false)}
-      onFavorite={() => void toggleCurrentFavorite()}
-      favoritePending={favoritePending}
-      onOpenCollection={item => openCollection(item, 'lyrics')}
-    />
-  )
   const layoutCallbacks = {
     onBack: () => setLyricsOpen(false),
     onExpand: () => setLyricsOpen(false),
@@ -929,21 +945,198 @@ export function App() {
     onFavorite: () => void toggleCurrentFavorite(),
     favoritePending
   }
-  const renderVisualLayout = (surface: ResolvedVisualSurface, className?: string) => (
+  type BuiltinDockMode = 'desktop' | 'wide' | 'compact'
+  type LayoutPresentationMap = {
+    readonly slots?: VisualHostSlots
+    readonly nodeClasses?: Readonly<Record<string, string>>
+    readonly nodeAttributes?: Readonly<Record<string, Readonly<Record<string, string | number | boolean | undefined>>>>
+    readonly nodeRefs?: Readonly<Record<string, RefObject<HTMLElement | null>>>
+  }
+  const renderVisualLayout = (surface: ResolvedVisualSurfaceLayout, className: string | undefined, options: LayoutPresentationMap = {}) => (
     <VisualLayoutView
-      snapshot={visualSelection}
-      layout={surface.resolved.layout}
+      snapshot={surface.snapshot ?? visualSelection}
+      layout={surface.layout}
       layoutRef={surface.layoutRef}
+      layoutEntry={surface.entry}
+      origin={surface.origin}
       surface={surface.surface}
       params={surface.params}
       override={surface.override}
-      lyrics={renderLyrics()}
+      slots={options.slots}
+      nodeClasses={options.nodeClasses}
+      nodeAttributes={options.nodeAttributes}
+      nodeRefs={options.nodeRefs}
       callbacks={layoutCallbacks}
-      onCustomize={() => setCompositionEditorOpen(true)}
-      onReset={resetPlayerComposition}
+      chapters={chapters.items}
+      progressEndControl={isMobile && !tabletPlayer && chapters.items.length > 0 ? <ChapterTrigger model={chapters} variant="time" /> : undefined}
+      onCustomize={surface.entry.kind === 'plugin' ? () => setCompositionEditorOpen(true) : undefined}
+      onReset={surface.entry.kind === 'plugin' ? resetPlayerComposition : undefined}
       className={className}
     />
   )
+  const dockPreviousButton = () => (
+    <button data-playback-space-pointer aria-label="上一首" onClick={() => void previous()}>
+      <ThemeControlIcon slot="previous">
+        <SkipBack size={19} fill="currentColor" />
+      </ThemeControlIcon>
+    </button>
+  )
+  const dockPlayButton = () => (
+    <button data-playback-space-pointer data-playback-toggle aria-label={status === 'playing' || status === 'buffering' || status === 'resolving' ? '暂停' : '播放'} className="play-toggle" onClick={() => void toggle()}>
+      {status === 'playing' || status === 'buffering' || status === 'resolving' ? (
+        <ThemeControlIcon slot="pause">
+          <Pause fill="currentColor" />
+        </ThemeControlIcon>
+      ) : (
+        <ThemeControlIcon slot="play">
+          <Play fill="currentColor" />
+        </ThemeControlIcon>
+      )}
+    </button>
+  )
+  const dockNextButton = () => (
+    <button data-playback-space-pointer aria-label="下一首" onClick={() => void next()}>
+      <ThemeControlIcon slot="next">
+        <SkipForward size={19} fill="currentColor" />
+      </ThemeControlIcon>
+    </button>
+  )
+  const dockQueueButton = (attachRef: boolean) => (
+    <button ref={attachRef ? queueTrigger : undefined} className={queueOpen ? 'queue-control active' : 'queue-control'} aria-label="播放队列" aria-expanded={queueOpen} onClick={toggleQueue}>
+      <ThemeControlIcon slot="queue">
+        <ListMusic size={18} />
+      </ThemeControlIcon>
+    </button>
+  )
+  const dockCollapseButton = (mode: BuiltinDockMode) => (
+    <button
+      type="button"
+      className="dock-track"
+      onClick={event => {
+        if (event.detail && suppressDockClick.current) {
+          suppressDockClick.current = false
+          return
+        }
+        setLyricsOpen(false)
+      }}
+      disabled={!current}
+      aria-expanded={lyricsOpen}
+      aria-label={duplicatePreview ? '返回查重' : '收起歌词'}
+      onContextMenu={event => {
+        if (current) showTrackMenu(event, current, undefined, undefined, {rowPrimary: 'none'})
+      }}
+    >
+      {mode === 'desktop' && (
+        <>
+          <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
+          <span className="dock-track-copy">
+            <strong>{chapters.song?.title || current?.title || '尚未播放'}</strong>
+            <small>{current ? playingArtist : '从音乐库选择歌曲'}</small>
+          </span>
+        </>
+      )}
+      <span className="dock-lyrics-collapse" aria-hidden="true">
+        <ChevronDown size={16} />
+        <span>{duplicatePreview ? '返回查重' : '收起歌词'}</span>
+      </span>
+    </button>
+  )
+  const builtinDockSlots = (mode: BuiltinDockMode): VisualHostSlots => {
+    const phoneChapters = isMobile && !tabletPlayer && chapters.items.length > 0
+    const progress = (
+      <>
+        {queueFeedback && (
+          <div className="queue-switch-notice" key={queueFeedback.serial} role="status">
+            <ListMusic size={15} />
+            <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>
+          </div>
+        )}
+        <PlayerProgress chapters={chapters.items} endControl={phoneChapters ? <ChapterTrigger model={chapters} variant="time" /> : undefined} />
+      </>
+    )
+    const common: VisualHostSlots = {
+      mode: <PlaybackModeButton />,
+      queue: dockQueueButton(true),
+      progress,
+      lyrics_toggle: null,
+      volume: mode === 'compact' ? <CompactVolumeControl /> : <DockVolume />,
+      commands: !isMobile && current ? <ExtensionCommands placement="player.toolbar" getSelection={() => ({tracks: [current]})} /> : null
+    }
+    if (mode === 'compact') {
+      return {
+        ...common,
+        previous: dockPreviousButton(),
+        primary: dockPlayButton(),
+        next: dockNextButton()
+      }
+    }
+    return {
+      ...common,
+      collapse: dockCollapseButton(mode),
+      transport: (
+        <>
+          {dockPreviousButton()}
+          {dockPlayButton()}
+          {dockNextButton()}
+        </>
+      )
+    }
+  }
+  const renderPlayerLayout = (surface: ResolvedVisualSurfaceLayout, className: string | undefined, mode: BuiltinDockMode) => {
+    const builtinPage = isBuiltinLayoutSurface(surface)
+    return (
+      <LyricsView
+        open={lyricsOpen}
+        duplicatePreview={duplicatePreview}
+        chapters={chapters}
+        fullscreenRequested={fullscreenLayout !== null}
+        setVideoFullscreen={setVideoFullscreen}
+        motionSurface={compactPlayer ? mobilePlayer.ref : undefined}
+        onSwipeRelease={compactPlayer ? (offset, dismissed) => mobilePlayer.releaseDismiss(offset, dismissed) : undefined}
+        inert={queueSheet && queueOpen}
+        onMiniPlayer={miniPlayerSupported ? () => void changeMiniMode(true) : undefined}
+        onOpenSleepTimer={() => setSleepTimerOpen(true)}
+        onClose={() => setLyricsOpen(false)}
+        onFavorite={() => void toggleCurrentFavorite()}
+        favoritePending={favoritePending}
+        onOpenCollection={item => openCollection(item, 'lyrics')}
+        layoutSurface={mode === 'compact' ? 'compact-player' : 'player'}
+        renderLayout={(lyricSlots, presentation) => {
+          // External complete layouts keep their generic host controls and
+          // receive only the lyric content slot. Built-in trees and derived
+          // documents validated against their built-in base share the original
+          // page regions, classes and dock slot presentation.
+          if (!builtinPage) return renderVisualLayout(surface, className, {slots: {lyrics: lyricSlots.lyrics}})
+          const nodeClasses = {
+            ...BUILTIN_PAGE_NODE_CLASSES,
+            ...(mode === 'compact' ? {} : {'player.dock_track_group': `dock-track-group dock-swipe-${dockSwipePhase}`}),
+            ...(presentation?.nodeClasses ?? {})
+          }
+          const dockAttributes: Record<string, string | boolean | undefined> =
+            mode === 'wide'
+              ? {
+                  'data-dock-crossfade': tabletPlayer ? true : undefined,
+                  'data-dock-lyrics-open': true,
+                  'data-wide-tablet-dock': tabletPlayer ? true : undefined
+                }
+              : mode === 'compact'
+                ? {'data-tablet-lyrics-dock': tabletPlayer ? true : undefined}
+                : {}
+          const nodeAttributes = {
+            ...(presentation?.nodeAttributes ?? {}),
+            'player.dock': {...dockAttributes, inert: queueSheet && queueOpen ? true : undefined},
+            ...(mode === 'compact' ? {} : {'player.dock_track_group': {'data-dock-track': 'lyrics'}})
+          }
+          return renderVisualLayout(surface, className, {
+            slots: {...builtinDockSlots(mode), ...lyricSlots},
+            nodeClasses,
+            nodeAttributes,
+            nodeRefs: presentation?.nodeRefs ?? {}
+          })
+        }}
+      />
+    )
+  }
   const renderDockTrack = (showCollapse: boolean, inactive = false) => (
     <div
       className={`dock-track-group dock-swipe-${dockSwipePhase}`}
@@ -1023,32 +1216,10 @@ export function App() {
           )}
           <div className="dock-controls">
             <PlaybackModeButton />
-            <button data-playback-space-pointer aria-label="上一首" onClick={() => void previous()}>
-              <ThemeControlIcon slot="previous">
-                <SkipBack size={19} fill="currentColor" />
-              </ThemeControlIcon>
-            </button>
-            <button data-playback-space-pointer data-playback-toggle aria-label={status === 'playing' || status === 'buffering' || status === 'resolving' ? '暂停' : '播放'} className="play-toggle" onClick={() => void toggle()}>
-              {status === 'playing' || status === 'buffering' || status === 'resolving' ? (
-                <ThemeControlIcon slot="pause">
-                  <Pause fill="currentColor" />
-                </ThemeControlIcon>
-              ) : (
-                <ThemeControlIcon slot="play">
-                  <Play fill="currentColor" />
-                </ThemeControlIcon>
-              )}
-            </button>
-            <button data-playback-space-pointer aria-label="下一首" onClick={() => void next()}>
-              <ThemeControlIcon slot="next">
-                <SkipForward size={19} fill="currentColor" />
-              </ThemeControlIcon>
-            </button>
-            <button ref={(isMobile ? !compactPlayer || expanded === lyricsOpen : immersiveDesktop === desktopLyrics) ? queueTrigger : undefined} className={queueOpen ? 'queue-control active' : 'queue-control'} aria-label="播放队列" aria-expanded={queueOpen} onClick={toggleQueue}>
-              <ThemeControlIcon slot="queue">
-                <ListMusic size={18} />
-              </ThemeControlIcon>
-            </button>
+            {dockPreviousButton()}
+            {dockPlayButton()}
+            {dockNextButton()}
+            {dockQueueButton((isMobile ? !compactPlayer || expanded === lyricsOpen : immersiveDesktop === desktopLyrics) ? true : false)}
           </div>
           <PlayerProgress chapters={detailDock ? chapters.items : undefined} endControl={phoneChapters ? <ChapterTrigger model={chapters} variant="time" /> : undefined} />
         </div>
@@ -1611,31 +1782,17 @@ export function App() {
             清空当前播放队列？正在播放的歌曲会继续播放。
           </ConfirmRemovalDialog>
         )}
-        {renderDock()}
+        {!(isMobile && immersivePresent && !compactPlayer && isBuiltinLayoutSurface(normalSurfaceLayout)) && renderDock()}
         {desktopLyrics && (
           <div ref={desktopLyricsSurface} className="desktop-lyrics-surface lyrics-immersive" inert={!lyricsOpen}>
             <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" />
-            {normalSurfaceLayout ? (
-              renderVisualLayout(normalSurfaceLayout, 'desktop-player-layout')
-            ) : (
-              <>
-                {renderLyrics()}
-                {renderDock(false, true)}
-              </>
-            )}
+            {normalSurfaceLayout ? renderPlayerLayout(normalSurfaceLayout, isBuiltinLayoutSurface(normalSurfaceLayout) ? 'desktop-player-layout builtin-page-layout' : 'desktop-player-layout', 'desktop') : null}
           </div>
         )}
         {mobilePlayer.present && (
           <div ref={mobilePlayer.ref} className="mobile-player-surface lyrics-immersive" inert={!lyricsOpen || (queueSheet && queueOpen)}>
             <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" />
-            {compactLayout ? (
-              renderVisualLayout(compactLayout)
-            ) : (
-              <>
-                {renderLyrics()}
-                {renderDock(true)}
-              </>
-            )}
+            {compactLayout ? renderPlayerLayout(compactLayout, isBuiltinLayoutSurface(compactLayout) ? 'builtin-page-layout builtin-compact-layout' : undefined, 'compact') : null}
           </div>
         )}
         {(playbackError || actionError) && (
@@ -1660,12 +1817,13 @@ export function App() {
         {isMobile &&
           immersivePresent &&
           !compactPlayer &&
-          (normalSurfaceLayout ? (
-            <div className="mobile-player-surface" style={{'--player-offset': '0px'} as CSSProperties}>
-              {renderVisualLayout(normalSurfaceLayout)}
-            </div>
+          normalSurfaceLayout &&
+          (isBuiltinLayoutSurface(normalSurfaceLayout) ? (
+            renderPlayerLayout(normalSurfaceLayout, 'builtin-page-layout builtin-wide-player-layout', 'wide')
           ) : (
-            renderLyrics()
+            <div className="mobile-player-surface" style={{'--player-offset': '0px'} as CSSProperties}>
+              {renderPlayerLayout(normalSurfaceLayout, undefined, 'wide')}
+            </div>
           ))}
         {importOpen && (
           <ImportFavorites

@@ -1,4 +1,4 @@
-import {Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode} from 'react'
+import {Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode, type Ref} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {RotateCcw, SlidersHorizontal} from '../../shared/icons'
 import {VisualHostControl, type VisualHostCallbacks} from '../player/VisualHostControl'
@@ -7,7 +7,7 @@ import {prepareWidgetControls, type WidgetControl, type VisualWidgetActionCallba
 import type {VisualManifestLike} from './compiler'
 import {type LayoutHostCapability, type VisualLayoutDocument, type VisualLayoutNode, cloneLayoutTree, layoutRegionTarget, normalizeVisualLayoutTree, selectLayoutRoot, visualLayoutTokens} from './layout'
 import {acceptRoles, hasRegionRole, hostControlOf, isContainerType, isWidgetEntry, nodeStyle, safetyStatus} from './layoutViewHelpers'
-import {getHostControlSpec, normalizeHostControlParams, resolveHostControlAvailability, resolveVisualRegionPlan, type HostControlId, type HostControlParams, type VisualRegionPlan} from './controlRegistry'
+import {getHostControlSpec, normalizeHostControlParams, resolveHostControlAvailability, resolveHostSlotSpec, resolveVisualRegionPlan, type HostControlId, type HostControlParams, type HostSlotId, type HostSlotSpec, type VisualRegionPlan} from './controlRegistry'
 import {useSafeArea, useViewportWidth} from './layoutViewHooks'
 import {VisualPlaybackProvider} from './VisualPlaybackProvider'
 import {useLiveVisualPlayback, usePreviewVisualPlayback, useVisualPlayback, type VisualPlaybackController} from './visualPlayback'
@@ -23,7 +23,7 @@ import type {PlaybackChapter} from '../../domain/playbackChapters'
 export {resolveVisualLayout, type ResolvedVisualLayout} from './layout'
 
 export type VisualHostSlots = {
-  readonly lyrics?: ReactNode
+  readonly [K in HostSlotId]?: ReactNode
 }
 
 export type VisualMountedRegion = {
@@ -96,6 +96,11 @@ export type VisualLayoutViewProps = {
   readonly override?: import('./layout').VisualLayoutOverride
   readonly lyrics?: ReactNode
   readonly slots?: VisualHostSlots
+  /** Host-owned presentation hooks for built-in page trees. External plugin
+   * layouts never receive these, so their DOM/CSS contract stays unchanged. */
+  readonly nodeClasses?: Readonly<Record<string, string>>
+  readonly nodeAttributes?: Readonly<Record<string, Readonly<Record<string, string | number | boolean | undefined>>>>
+  readonly nodeRefs?: Readonly<Record<string, Ref<HTMLElement | null>>>
   readonly callbacks?: VisualHostCallbacks
   readonly onCustomize?: () => void
   readonly onReset?: () => void
@@ -122,6 +127,9 @@ type RenderContext = {
   readonly widgetCallbacks: VisualWidgetActionCallbacks
   readonly displayContent: ReactNode
   readonly hostSlots: VisualHostSlots
+  readonly nodeClasses?: Readonly<Record<string, string>>
+  readonly nodeAttributes?: Readonly<Record<string, Readonly<Record<string, string | number | boolean | undefined>>>>
+  readonly nodeRefs?: Readonly<Record<string, Ref<HTMLElement | null>>>
   readonly controls: ReadonlyMap<VisualEffectiveEntry, readonly WidgetControl[]>
   readonly capabilities: Set<LayoutHostCapability>
   readonly regions: VisualMountedRegion[]
@@ -187,7 +195,7 @@ function stableNodeKey(node: VisualLayoutNode, parentKey: string, index: number)
 }
 
 function findLayoutEntry(snapshot: VisualSelectionSnapshot | undefined, layoutRef: string): VisualEffectiveEntry | undefined {
-  if (!snapshot || layoutRef.startsWith('builtin/')) return undefined
+  if (!snapshot) return undefined
   for (const entry of snapshot.entries) {
     if (entry.kind === 'plugin' && entry.category === 'layouts' && entry.reference === layoutRef) return entry
   }
@@ -330,10 +338,55 @@ function transportResult(context: RenderContext, nodeKey: string, regionId: stri
   }
 }
 
-function slotResult(nodeKey: string, context: RenderContext, regionId: string): RenderResult {
-  const provided = context.hostSlots.lyrics !== undefined
-  context.mountedSlots.push(Object.freeze({slot: 'lyrics', region: regionId, key: nodeKey, provided}))
-  return {content: context.displayContent, empty: false, contentKind: 'slot'}
+function slotContent(slot: HostSlotId, context: RenderContext): ReactNode {
+  const content = context.hostSlots[slot]
+  return slot === 'lyrics' ? context.displayContent : content
+}
+
+function slotResult(nodeKey: string, context: RenderContext, regionId: string, slot: HostSlotId = 'lyrics'): RenderResult {
+  const provided = context.hostSlots[slot] !== undefined
+  context.mountedSlots.push(Object.freeze({slot, region: regionId, key: nodeKey, provided}))
+  if (!context.authorized) return EMPTY_RESULT
+  return {content: slotContent(slot, context), empty: false, contentKind: 'slot'}
+}
+
+function hostSlotResult(spec: HostSlotSpec, nodeKey: string, context: RenderContext, regionId: string): RenderResult {
+  // Host slots carry trusted React content. A plugin layout (including a
+  // derived built-in layout) only receives them while its own authorization
+  // is still valid; revoked or stale plugin layouts cannot mount host actions.
+  const raw = context.authorized ? context.hostSlots[spec.id] : undefined
+  let singleControl: HostControlId | undefined
+  for (const control of spec.controls) {
+    const registered = registerControl(control, context, context.scopeSource, `${nodeKey}:${control}`, {region: regionId})
+    if (spec.controls.length === 1) singleControl = registered.canonical
+  }
+  const provided = raw !== null && raw !== undefined
+  context.mountedSlots.push(Object.freeze({slot: spec.id, region: regionId, key: nodeKey, provided}))
+  if (!provided) return {...EMPTY_RESULT, ...(singleControl ? {control: singleControl} : {})}
+  return {
+    content: slotContent(spec.id, context),
+    empty: false,
+    contentKind: 'slot',
+    ...(singleControl ? {control: singleControl} : {})
+  }
+}
+
+function namedSlotRegionResult(plan: VisualRegionPlan, slotSpec: HostSlotSpec | undefined, entry: VisualEffectiveEntry | undefined, id: string, nodeKey: string, context: RenderContext): RenderResult | undefined {
+  if (plan.kind !== 'slot') return undefined
+  if (context.scopeSource !== 'layout') return EMPTY_RESULT
+  // A legal widget binding for the region replaces the host content. It is
+  // checked before the named host slot so a widget never gets swallowed by
+  // the default lyrics placeholder.
+  if (isWidgetEntry(entry)) return widgetContent(entry, id, nodeKey, context)
+  if (!context.authorized) return EMPTY_RESULT
+  if (slotSpec && context.hostSlots[slotSpec.id] !== undefined) return hostSlotResult(slotSpec, nodeKey, context, id)
+  return plan.slot === 'lyrics' ? slotResult(nodeKey, context, id, 'lyrics') : EMPTY_RESULT
+}
+
+function replacementRegionResult(entry: VisualEffectiveEntry | undefined, slotSpec: HostSlotSpec | undefined, id: string, nodeKey: string, context: RenderContext): RenderResult | undefined {
+  if (isWidgetEntry(entry)) return widgetContent(entry, id, nodeKey, context)
+  if (slotSpec && context.scopeSource === 'layout' && context.authorized && context.hostSlots[slotSpec.id] !== undefined) return hostSlotResult(slotSpec, nodeKey, context, id)
+  return undefined
 }
 
 function regionContent(node: VisualLayoutNode, nodeKey: string, context: RenderContext): RenderResult {
@@ -343,12 +396,11 @@ function regionContent(node: VisualLayoutNode, nodeKey: string, context: RenderC
   const entry = context.snapshot.byTarget[layoutRegionTarget(id)] as VisualEffectiveEntry | undefined
   const entryReference = entry?.reference
   const plan = resolveVisualRegionPlan(id, acceptList, node.requiredAction)
-  const namedSlot = id === 'player.lyrics' || id === 'player.display' || id === 'lyrics.content'
-  if (plan?.kind === 'slot') {
-    if (context.scopeSource !== 'layout') return EMPTY_RESULT
-    if (namedSlot || !isWidgetEntry(entry)) return slotResult(nodeKey, context, id)
-  }
-  if (isWidgetEntry(entry)) return widgetContent(entry, id, nodeKey, context)
+  const slotSpec = resolveHostSlotSpec(id)
+  const named = plan ? namedSlotRegionResult(plan, slotSpec, entry, id, nodeKey, context) : undefined
+  if (named) return named
+  const replacement = replacementRegionResult(entry, slotSpec, id, nodeKey, context)
+  if (replacement) return replacement
   const hostControl = hostControlOf(entry)
   if (hostControl) return controlResult(hostControl, context, context.scopeSource, `${nodeKey}:${hostControl}`, {region: id, ref: entryReference, params: node.params})
   if (plan?.kind === 'transport') return transportResult(context, nodeKey, id)
@@ -362,7 +414,10 @@ function regionContent(node: VisualLayoutNode, nodeKey: string, context: RenderC
 
 function componentContent(node: VisualLayoutNode, nodeKey: string, context: RenderContext): RenderResult {
   if (!node.ref) return EMPTY_RESULT
-  if (node.ref.startsWith('host/controls/')) {
+  if (node.ref.startsWith('host/')) {
+    // Only registered host/controls references are public. host/slots/* and
+    // any unknown host reference cannot be forged by a plugin document.
+    if (!node.ref.startsWith('host/controls/')) return EMPTY_RESULT
     const spec = getHostControlSpec(node.ref)
     if (!spec) return EMPTY_RESULT
     return controlResult(spec.id, context, context.scopeSource, `${nodeKey}:${spec.id}`, {ref: node.ref, params: node.params})
@@ -392,8 +447,11 @@ function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderCo
     )
   }
   const accept = Array.isArray(node.accept) ? node.accept.join(' ') : node.accept
+  const extraClass = node.id ? context.nodeClasses?.[node.id] : undefined
+  const attributes = node.id ? context.nodeAttributes?.[node.id] : undefined
+  const hostRef = node.id ? (context.nodeRefs?.[node.id] as Ref<HTMLDivElement> | undefined) : undefined
   return (
-    <div key={nodeKey} className={classNames('visual-layout-node', 'visual-layout-region', node.clip && 'visual-layout-clip', node.safeArea && 'visual-layout-safe')} data-region={node.id} data-accept={accept} data-layout-id={node.id} style={nodeStyle(node)}>
+    <div key={nodeKey} ref={hostRef} className={classNames('visual-layout-node', 'visual-layout-region', node.clip && 'visual-layout-clip', node.safeArea && 'visual-layout-safe', extraClass)} data-region={node.id} data-accept={accept} data-layout-id={node.id} style={nodeStyle(node)} {...attributes}>
       {result.content}
     </div>
   )
@@ -402,8 +460,11 @@ function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderCo
 function renderComponent(node: VisualLayoutNode, nodeKey: string, context: RenderContext) {
   const result = componentContent(node, nodeKey, context)
   if (result.empty) return <Fragment key={nodeKey} />
+  const extraClass = node.id ? context.nodeClasses?.[node.id] : undefined
+  const attributes = node.id ? context.nodeAttributes?.[node.id] : undefined
+  const hostRef = node.id ? (context.nodeRefs?.[node.id] as Ref<HTMLDivElement> | undefined) : undefined
   return (
-    <div key={nodeKey} className={classNames('visual-layout-node', 'visual-layout-component', node.clip && 'visual-layout-clip')} data-ref={node.ref} style={nodeStyle(node)}>
+    <div key={nodeKey} ref={hostRef} className={classNames('visual-layout-node', 'visual-layout-component', node.clip && 'visual-layout-clip', extraClass)} data-ref={node.ref} style={nodeStyle(node)} {...attributes}>
       {result.content}
     </div>
   )
@@ -412,9 +473,12 @@ function renderComponent(node: VisualLayoutNode, nodeKey: string, context: Rende
 function renderLayoutNode(node: VisualLayoutNode, depth: number, key: string, context: RenderContext): ReactNode {
   if (depth > 12) return <Fragment key={key} />
   if (isContainerType(node.type)) {
-    const className = classNames('visual-layout-node', `visual-layout-${node.type}`, node.clip && 'visual-layout-clip', node.safeArea && 'visual-layout-safe')
+    const extraClass = node.id ? context.nodeClasses?.[node.id] : undefined
+    const attributes = node.id ? context.nodeAttributes?.[node.id] : undefined
+    const hostRef = node.id ? (context.nodeRefs?.[node.id] as Ref<HTMLDivElement> | undefined) : undefined
+    const className = classNames('visual-layout-node', `visual-layout-${node.type}`, node.clip && 'visual-layout-clip', node.safeArea && 'visual-layout-safe', extraClass)
     return (
-      <div key={key} className={className} data-anchor={node.anchor} data-layout-id={node.id} style={nodeStyle(node)}>
+      <div key={key} ref={hostRef} className={className} data-anchor={node.anchor} data-layout-id={node.id} style={nodeStyle(node)} {...attributes}>
         {(node.children ?? []).map((child, index) => (
           <Fragment key={stableNodeKey(child, key, index)}>{renderLayoutNode(child, depth + 1, stableNodeKey(child, key, index), context)}</Fragment>
         ))}
@@ -438,7 +502,31 @@ function displayContentFor(displayMode: 'lyrics' | 'cover', lyrics: ReactNode, s
   )
 }
 
-function VisualLayoutViewBody({snapshot, layout, layoutRef, surface, params = EMPTY_PARAMS, override, lyrics, slots, callbacks = {}, onCustomize, onReset, previewManifestFor, preview = false, previewWidth, className, layoutEntry, origin, chapters, progressEndControl, onMountInfo}: VisualLayoutViewProps) {
+function VisualLayoutViewBody({
+  snapshot,
+  layout,
+  layoutRef,
+  surface,
+  params = EMPTY_PARAMS,
+  override,
+  lyrics,
+  slots,
+  nodeClasses,
+  nodeAttributes,
+  nodeRefs,
+  callbacks = {},
+  onCustomize,
+  onReset,
+  previewManifestFor,
+  preview = false,
+  previewWidth,
+  className,
+  layoutEntry,
+  origin,
+  chapters,
+  progressEndControl,
+  onMountInfo
+}: VisualLayoutViewProps) {
   const playback = useVisualPlayback()
   const localPreview = preview || playback.preview
   const viewportWidth = useViewportWidth()
@@ -451,7 +539,7 @@ function VisualLayoutViewBody({snapshot, layout, layoutRef, surface, params = EM
   const effectiveSnapshot = snapshot ?? EMPTY_SNAPSHOT
   const snapshotProvided = snapshot !== undefined
   const pluginLayoutEntry = layoutEntry ?? findLayoutEntry(snapshot, layoutRef)
-  const pluginManaged = Boolean(pluginLayoutEntry && pluginLayoutEntry.kind === 'plugin' && pluginLayoutEntry.category === 'layouts' && !layoutRef.startsWith('builtin/'))
+  const pluginManaged = Boolean(pluginLayoutEntry && pluginLayoutEntry.kind === 'plugin' && pluginLayoutEntry.category === 'layouts')
   const layoutGuard = () => {
     if (localPreview) return true
     if (!pluginManaged || !pluginLayoutEntry) return true
@@ -462,7 +550,7 @@ function VisualLayoutViewBody({snapshot, layout, layoutRef, surface, params = EM
     return Boolean(previewManifestFor)
   }
   const layoutAuthorized = localPreview || !pluginManaged || layoutGuard()
-  const hostSlots = useMemo<VisualHostSlots>(() => ({...slots, ...(lyrics !== undefined && slots?.lyrics === undefined ? {lyrics} : {})}), [slots, lyrics])
+  const hostSlots = useMemo<VisualHostSlots>(() => ({...(lyrics !== undefined ? {lyrics} : {}), ...slots}), [slots, lyrics])
   const mergedCallbacks: VisualHostCallbacks = useMemo(() => {
     const base = localPreview ? {...callbacks, onBack: undefined, onExpand: undefined, onQueue: undefined, onFavorite: undefined} : callbacks
     return {
@@ -500,6 +588,9 @@ function VisualLayoutViewBody({snapshot, layout, layoutRef, surface, params = EM
     widgetCallbacks,
     displayContent,
     hostSlots,
+    ...(nodeClasses ? {nodeClasses} : {}),
+    ...(nodeAttributes ? {nodeAttributes} : {}),
+    ...(nodeRefs ? {nodeRefs} : {}),
     controls,
     capabilities: new Set(),
     regions: [],
@@ -519,7 +610,10 @@ function VisualLayoutViewBody({snapshot, layout, layoutRef, surface, params = EM
   // Build the tree and its safety rail in one pass. A declaration alone cannot
   // suppress a fallback when a widget is unavailable, unauthorized or a
   // callback/permission is missing.
-  const content = renderLayoutNode(root, 0, `root:${layoutRef}`, context)
+  // The root key stays stable across layout replacement so host slots (video,
+  // lyrics scroller, clocks) keep their React identity when only the layout
+  // document changes.
+  const content = renderLayoutNode(root, 0, 'root', context)
   const layoutCapabilities = [...context.capabilities].sort(compareText)
   const safetyStatusState = safetyStatus(context.capabilities)
   const mountedMainControls = new Set(context.mountedControls.filter(item => item.source !== 'safety').map(item => item.control))

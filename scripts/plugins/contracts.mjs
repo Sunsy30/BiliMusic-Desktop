@@ -457,102 +457,142 @@ const builtinDocument = (surface, root, platforms) => ({
   root
 })
 
-const playerLayoutRoot = {
+// R42 page structure mirrors the host DOM/CSS that existed before migration:
+// the lyric shell keeps its top bar, album pane (cover + metadata), lyric
+// scroller and overlays, while the player dock keeps track/favorite, transport,
+// progress and tools.  Each public region is a stable, independently
+// replaceable node; host containers only supply the existing class names/DOM
+// roles so the original styles apply without a redesign.
+const fullPlayerLayoutRoot = () => ({
   type: 'column',
-  gap: 'small',
-  padding: 'small',
+  id: 'player.page',
   children: [
     {
-      type: 'row',
-      gap: 'small',
-      align: 'center',
-      children: [builtinRegion('player.back', 'control'), builtinRegion('player.title', 'title', {grow: 1}), builtinRegion('player.favorite', 'control')]
-    },
-    builtinRegion('player.lyrics', 'text.line', {grow: 1, minHeight: 120}),
-    {
-      type: 'row',
-      gap: 'small',
-      align: 'center',
+      type: 'column',
+      id: 'player.view',
       children: [
-        builtinRegion('player.accessory', 'widget', {optional: true, width: 104}),
+        {
+          type: 'row',
+          id: 'player.topbar',
+          children: [builtinRegion('player.back', 'control'), builtinRegion('player.actions', 'control', {optional: true})]
+        },
         {
           type: 'column',
-          gap: 'small',
-          grow: 1,
+          id: 'player.album',
           children: [
-            builtinRegion('player.progress', 'progress'),
+            builtinRegion('player.cover', 'artwork', {optional: true}),
             {
-              type: 'row',
-              gap: 'small',
-              align: 'center',
-              children: [builtinRegion('player.transport', 'control', {grow: 1}), builtinRegion('player.volume', 'control', {optional: true}), builtinRegion('player.lyrics_toggle', 'control'), builtinRegion('player.queue', 'control')]
+              type: 'column',
+              id: 'player.meta',
+              children: [builtinRegion('player.title', 'title')]
             }
           ]
+        },
+        builtinRegion('player.lyrics', 'text.line'),
+        builtinRegion('player.overlay', 'control', {optional: true})
+      ]
+    },
+    {
+      type: 'row',
+      id: 'player.dock',
+      children: [
+        {
+          type: 'row',
+          id: 'player.dock_track_group',
+          children: [builtinRegion('player.collapse', 'control', {optional: true}), builtinRegion('player.favorite', 'control')]
+        },
+        {
+          type: 'column',
+          id: 'player.dock_center',
+          children: [
+            {
+              type: 'row',
+              id: 'player.dock_controls',
+              children: [builtinRegion('player.mode', 'control', {optional: true}), builtinRegion('player.transport', 'control'), builtinRegion('player.lyrics_toggle', 'control', {optional: true}), builtinRegion('player.queue', 'control')]
+            },
+            builtinRegion('player.progress', 'progress')
+          ]
+        },
+        {
+          type: 'row',
+          id: 'player.dock_tools',
+          children: [builtinRegion('player.accessory', 'widget', {optional: true}), builtinRegion('player.toolbar', 'control', {optional: true}), builtinRegion('player.volume', 'control', {optional: true}), builtinRegion('player.commands', 'control', {optional: true})]
         }
       ]
     }
   ]
-}
+})
+
+const playerLayoutRoot = fullPlayerLayoutRoot()
 
 const compactPlayerLayoutRoot = {
   type: 'column',
-  gap: 'small',
-  padding: 'medium',
+  id: 'player.page',
   children: [
     {
-      type: 'row',
-      gap: 'small',
-      align: 'center',
-      children: [builtinRegion('player.back', 'control', {optional: true}), builtinRegion('player.title', 'title', {grow: 1}), builtinRegion('player.favorite', 'control')]
-    },
-    builtinRegion('player.lyrics', 'text.line', {grow: 1}),
-    builtinRegion('player.accessory', 'widget', {optional: true}),
-    builtinRegion('player.progress', 'progress'),
-    {
-      type: 'row',
-      gap: 'small',
-      align: 'center',
-      children: [builtinRegion('player.primary', 'control', {requiredAction: 'playPause', grow: 1})]
-    }
-  ]
-}
-
-const lyricsLayoutRoot = {
-  type: 'column',
-  gap: 'small',
-  padding: 'small',
-  children: [
-    {
-      type: 'row',
-      gap: 'small',
-      align: 'center',
-      children: [builtinRegion('player.back', 'control'), builtinRegion('player.title', 'title', {grow: 1}), builtinRegion('player.favorite', 'control')]
-    },
-    builtinRegion('player.lyrics', 'text.line', {grow: 1, minHeight: 120}),
-    {
-      type: 'row',
-      gap: 'small',
-      align: 'center',
+      type: 'column',
+      id: 'player.view',
       children: [
-        builtinRegion('player.accessory', 'widget', {optional: true, width: 104}),
+        {
+          type: 'row',
+          id: 'player.topbar',
+          children: [builtinRegion('player.back', 'control'), builtinRegion('player.actions', 'control', {optional: true})]
+        },
         {
           type: 'column',
-          gap: 'small',
-          grow: 1,
+          id: 'player.album',
           children: [
-            builtinRegion('player.progress', 'progress'),
+            builtinRegion('player.cover', 'artwork', {optional: true}),
             {
-              type: 'row',
-              gap: 'small',
-              align: 'center',
-              children: [builtinRegion('player.transport', 'control', {grow: 1}), builtinRegion('player.volume', 'control', {optional: true}), builtinRegion('player.lyrics_toggle', 'control'), builtinRegion('player.queue', 'control')]
+              type: 'column',
+              id: 'player.meta',
+              children: [
+                builtinRegion('player.title', 'title'),
+                {
+                  type: 'row',
+                  id: 'player.meta_action_row',
+                  children: [builtinRegion('player.favorite', 'control'), builtinRegion('player.meta_actions', 'control', {optional: true})]
+                }
+              ]
             }
           ]
-        }
+        },
+        builtinRegion('player.lyrics', 'text.line'),
+        builtinRegion('player.overlay', 'control', {optional: true})
+      ]
+    },
+    {
+      type: 'row',
+      id: 'player.dock',
+      children: [
+        {
+          type: 'column',
+          id: 'player.dock_center',
+          children: [
+            {
+              type: 'row',
+              id: 'player.dock_controls',
+              children: [
+                builtinRegion('player.mode', 'control', {optional: true}),
+                builtinRegion('player.previous', 'control'),
+                builtinRegion('player.primary', 'control', {requiredAction: 'playPause'}),
+                builtinRegion('player.next', 'control'),
+                builtinRegion('player.queue', 'control'),
+                builtinRegion('player.lyrics_toggle', 'control', {optional: true})
+              ]
+            },
+            builtinRegion('player.progress', 'progress')
+          ]
+        },
+        builtinRegion('player.toolbar', 'control', {optional: true}),
+        builtinRegion('player.volume', 'control', {optional: true}),
+        builtinRegion('player.accessory', 'widget', {optional: true})
       ]
     }
   ]
 }
+
+const lyricsLayoutRoot = fullPlayerLayoutRoot()
 
 // The legacy mini-player target is the volume/attachment surface only. Whole
 // window layouts use the explicit mini-player-window target below.
