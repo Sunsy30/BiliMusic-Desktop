@@ -2,7 +2,7 @@ import {useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEven
 import {Check, GripVertical, ListFilter, LoaderCircle, X} from './icons'
 import {accountEpoch} from '../services/accountScope'
 import {useListPreferences, useSaveListPreferences} from '../services/listPreferences'
-import {rankChanges} from '../services/listOrdering'
+import {rankChanges, type ListPreference} from '../services/listOrdering'
 import {commandErrorMessage} from '../services/desktopApi'
 import {startListDrag, verticalScrollContainer, type DropSide, type ListDrop} from './listDrag'
 import {moveOrderItem, organizerDrop, type OrganizeItem} from './organizerOrder'
@@ -11,6 +11,14 @@ import '../styles/list-organizer.css'
 type SaveOrder = (expected: string[], ordered: string[]) => Promise<void>
 type Draft = {items: OrganizeItem[]; expected: string[]; epoch: number; scope: string}
 type Drop = ListDrop & {id: string}
+
+function manualOrderChanges(ordered: string[], preferences: ListPreference[], entity?: string) {
+  const changes = rankChanges(ordered, preferences)
+  const rule = entity && preferences.find(row => row.entity === entity)?.sortRule
+  // Persist the visible order and its rule together even if the old ranks already match.
+  if (entity && rule && rule !== 'source:asc') changes.push({entity, sortRule: 'source:asc'})
+  return changes
+}
 
 export function useOrganizer(items: OrganizeItem[], label: string, options: {saveOrder?: SaveOrder; expected?: string[]; layout?: 'grid' | 'list'; scope?: string; manualSortEntity?: string} = {}) {
   const query = useListPreferences(),
@@ -84,11 +92,7 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
       const ordered = activeDraft.items.map(item => item.id)
       if (options.saveOrder) await options.saveOrder(token.expected, ordered)
       else {
-        const changes = rankChanges(ordered, query.data?.preferences || [])
-        const entity = options.manualSortEntity
-        const rule = entity && query.data?.preferences.find(row => row.entity === entity)?.sortRule
-        // Save the visible order and its rule together, even when the old ranks already match.
-        if (entity && rule && rule !== 'source:asc') changes.push({entity, sortRule: 'source:asc'})
+        const changes = manualOrderChanges(ordered, query.data?.preferences || [], options.manualSortEntity)
         if (changes.length) await savePreferences(changes)
       }
       if (current()) cancel()
