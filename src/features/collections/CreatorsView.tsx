@@ -28,6 +28,7 @@ import {useSeasonCover} from '../../shared/useSeasonCover'
 import {Artwork} from '../../shared/Artwork'
 import {LoadMore} from '../../shared/LoadMore'
 import {SwipeTabPages} from '../../shared/SwipeTabPages'
+import {RowGroup} from '../../shared/Rows'
 import {createCollectionResume, isCurrentCollectionResume, resolveCreatorContinuation, resumeCreatorUploads, type CreatorVideo, type OpenCollection} from './creatorContinuation'
 import {useCollectionProgress} from './useCollectionProgress'
 
@@ -96,12 +97,26 @@ export function CreatorFollow({item}: {readonly item: Collection}) {
   }
   return (
     <>
-      <button className="collection-flat-button" disabled={busy} aria-label={followed ? '取消关注 UP 主' : '关注 UP 主'} onClick={() => (followed ? setUnfollowing(true) : void follow())}>
+      <button
+        type="button"
+        className="collection-flat-button"
+        disabled={busy}
+        aria-label={followed ? '取消关注 UP 主' : '关注 UP 主'}
+        onClick={event => {
+          event.stopPropagation()
+          if (followed) setUnfollowing(true)
+          else void follow()
+        }}
+      >
         {followed ? <Check size={18} /> : <Bookmark size={18} />}
         <span>{followed ? '已关注' : '关注'}</span>
       </button>
       {unfollowing && <CollectionRemovalDialog item={item} onClose={() => setUnfollowing(false)} />}
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p className="creator-error" role="alert">
+          {error}
+        </p>
+      )}
     </>
   )
 }
@@ -148,6 +163,7 @@ export function CreatorsView({
   onOpen,
   followed = false,
   sidebar = false,
+  active = true,
   actionsHost,
   folderId,
   onOpenFolder,
@@ -160,6 +176,7 @@ export function CreatorsView({
   readonly onOpen: (item: Collection) => void
   readonly followed?: boolean
   readonly sidebar?: boolean
+  readonly active?: boolean
   readonly actionsHost?: HTMLElement | null
 }) {
   const [group, setGroup] = useState('all')
@@ -185,8 +202,9 @@ export function CreatorsView({
   const visibleItems = followed ? items.filter(item => item.folderId === (selectedFolder || '')) : items
   const loading = followed ? saved.isLoading || Boolean(saved.data && !followedData) : result.isLoading || Boolean(result.data && !found)
   const rowsRef = useRef<HTMLDivElement>(null)
-  const rendered = useListRows(visibleItems, followed ? `followed:${selectedFolder ?? ''}` : `creator-search:${query ?? ''}`, {active: !sidebar || expanded})
-  useListReveal(rowsRef, loading, Boolean(visibleItems.length), !sidebar || expanded)
+  const listActive = active && (!sidebar || expanded)
+  const rendered = useListRows(visibleItems, followed ? `followed:${selectedFolder ?? ''}` : `creator-search:${query ?? ''}`, {active: listActive})
+  useListReveal(rowsRef, loading, Boolean(visibleItems.length), listActive)
   const openFolder = (id: string) => (onOpenFolder ? onOpenFolder(id) : setGroup(id))
   return (
     <section className={`creators-view${sidebar ? ' creators-sidebar sidebar-section' : ''}`}>
@@ -247,14 +265,18 @@ export function CreatorsView({
               />
             )
           })}
-        {(result.error || saved.error) && <p role="alert">{commandErrorMessage(result.error || saved.error)}</p>}
+        {(result.error || saved.error) && (
+          <p className="creator-error" role="alert">
+            {commandErrorMessage(result.error || saved.error)}
+          </p>
+        )}
         {loading && !sidebar && <ListSkeleton label={followed ? '正在读取关注' : '正在搜索 UP 主'} />}
-        <div ref={rowsRef}>
+        <RowGroup divided={false} ref={rowsRef}>
           {rendered.rows.map(item => (
             <CreatorEntry key={item.bvid} item={{...item, ...savedCreators.get(item.bvid)}} editable={savedCreators.has(item.bvid)} onOpen={onOpen} sidebar={sidebar} folders={folders} />
           ))}
           {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
-        </div>
+        </RowGroup>
         {!visibleItems.length && (!root || !folders.length) && !loading && <p className={sidebar ? 'sidebar-empty' : 'batch-message'}>{sidebar ? '暂无关注' : followed ? (root ? '关注喜欢的 UP 主，随时查看最新投稿' : '这个关注文件夹还没有 UP 主。') : '没有找到相关 UP 主'}</p>}
         {result.hasNextPage && !rendered.more && <LoadMore label="加载更多" busy={result.isFetchingNextPage} onLoad={() => void result.fetchNextPage()} />}
       </div>
@@ -393,7 +415,11 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
   const renderVideosPane = () => (
     <>
       {!loadingVideos && !videoResult.isPending && !videoResult.error && inputQuery && !videos.length && <p className="collection-empty">这位 UP 主暂无匹配的投稿，试试其他关键词。</p>}
-      {videoResult.error && <p role="alert">{commandErrorMessage(videoResult.error)}</p>}
+      {videoResult.error && (
+        <p className="creator-error" role="alert">
+          {commandErrorMessage(videoResult.error)}
+        </p>
+      )}
       <VideoPartsList
         stickyToolbar
         videoCollection
@@ -447,14 +473,18 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
     <>
       {loadingSeasons && <ListSkeleton label="正在读取合集" />}
       {!loadingSeasons && !seasonResult.isPending && !seasonResult.error && !seasons.length && <p className="collection-empty">这位 UP 主暂时还没有合集。</p>}
-      {seasonResult.error && <p role="alert">{commandErrorMessage(seasonResult.error)}</p>}
-      <div ref={seasonList} className="video-result-layout video-result-list">
+      {seasonResult.error && (
+        <p className="creator-error" role="alert">
+          {commandErrorMessage(seasonResult.error)}
+        </p>
+      )}
+      <RowGroup divided={false} ref={seasonList} className="video-result-layout video-result-list">
         {renderedSeasons.rows.map(season => {
           const collection = {bvid: `season:${mid}:${season.meta.season_id}`, folderId: '', title: season.meta.name, coverUrl: season.meta.cover, uploaderName: item.title}
           return <CreatorSeasonRow collection={collection} count={season.meta.total} onOpen={onOpen} key={collection.bvid} />
         })}
         {renderedSeasons.more ? <div ref={renderedSeasons.tail} className="list-render-tail" aria-hidden="true" /> : seasonPagination}
-      </div>
+      </RowGroup>
     </>
   )
 
@@ -471,15 +501,19 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
           </div>
         </div>
         <div className="creator-header-actions">
+          {followed && resumeButton}
           {!followed && <CreatorFollow item={item} />}
-          {followed && <CreatorActions item={saved.data!.items.find(value => value.bvid === item.bvid)!} folders={(saved.data?.folders || []).filter(f => f.scope === 'creators')} />}
-          {resumeButton}
           <button className="collection-icon" aria-label="刷新投稿" onClick={() => void result.refetch()}>
             <RefreshCw size={18} />
           </button>
+          {followed && <CreatorActions item={saved.data!.items.find(value => value.bvid === item.bvid)!} folders={(saved.data?.folders || []).filter(f => f.scope === 'creators')} />}
         </div>
       </header>
-      {error && <p role="alert">{error}</p>}
+      {error && (
+        <p className="creator-error" role="alert">
+          {error}
+        </p>
+      )}
       {searchQuery === undefined && (
         <div className="creator-content-toolbar">
           <ScopedSearchField creator value={localSearch} onChange={setLocalSearch} className="creator-content-search" />

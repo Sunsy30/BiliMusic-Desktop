@@ -7,13 +7,13 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 
 pub fn init(c: &Connection) -> Result<(), String> {
-    crate::infrastructure::repositories::list_preferences::init(c).map_err(|e| e.to_string())?;
     c.execute_batch("CREATE TABLE IF NOT EXISTS sync_settings(id INTEGER PRIMARY KEY CHECK(id=1),json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS sync_base(provider TEXT PRIMARY KEY,json TEXT NOT NULL); CREATE TABLE IF NOT EXISTS sync_info(key TEXT PRIMARY KEY,value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_scheduler(target TEXT PRIMARY KEY,json TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_traffic(target TEXT NOT NULL,day TEXT NOT NULL,domain TEXT NOT NULL,requests INTEGER NOT NULL DEFAULT 0,uploaded INTEGER NOT NULL DEFAULT 0,downloaded INTEGER NOT NULL DEFAULT 0,cache_hits INTEGER NOT NULL DEFAULT 0,failed INTEGER NOT NULL DEFAULT 0,elapsed_ms INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(target,day,domain));
         CREATE TABLE IF NOT EXISTS sync_target_base(target TEXT PRIMARY KEY,json TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_legacy_binding(provider TEXT PRIMARY KEY,target TEXT NOT NULL);
-        CREATE TABLE IF NOT EXISTS sync_lyric_archive(track_id TEXT PRIMARY KEY,provider TEXT NOT NULL,provider_lyric_id TEXT,raw_text TEXT NOT NULL,parsed_json TEXT NOT NULL,bias_ms INTEGER NOT NULL,selected_manually INTEGER NOT NULL,updated_at TEXT NOT NULL);").map_err(|e|e.to_string())
+        CREATE TABLE IF NOT EXISTS sync_lyric_archive(track_id TEXT PRIMARY KEY,provider TEXT NOT NULL,provider_lyric_id TEXT,raw_text TEXT NOT NULL,parsed_json TEXT NOT NULL,bias_ms INTEGER NOT NULL,selected_manually INTEGER NOT NULL,updated_at TEXT NOT NULL);").map_err(|e|e.to_string())?;
+    crate::infrastructure::repositories::list_preferences::init(c).map_err(|e| e.to_string())
 }
 
 pub fn target_key(

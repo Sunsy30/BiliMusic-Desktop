@@ -99,11 +99,19 @@ export function CreatorActions({item, folders, contextPosition}: {readonly item:
             <button className="collection-primary" disabled={busy}>
               保存
             </button>
-            {error && <p role="alert">{error}</p>}
+            {error && (
+              <p className="creator-error" role="alert">
+                {error}
+              </p>
+            )}
           </form>
         </CollectionDialog>
       )}
-      {!editing && error && <p role="alert">{error}</p>}
+      {!editing && error && (
+        <p className="creator-error" role="alert">
+          {error}
+        </p>
+      )}
     </div>
   )
 }

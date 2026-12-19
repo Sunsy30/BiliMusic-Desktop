@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {readFile} from 'node:fs/promises'
-import {transform} from 'esbuild'
+import {build, transform} from 'esbuild'
+const modelBundle = await build({entryPoints: ['src/features/library/trackActionModel.ts'], bundle: true, write: false, format: 'cjs', platform: 'node'})
+const modelModule = {exports: {}}
+new Function('exports', 'module', modelBundle.outputFiles[0].text)(modelModule.exports, modelModule)
+const {createDownloadRemovalSnapshot, downloadRemovalSnapshotCurrent, selectTrackActions, selectedTrackAction} = modelModule.exports
 const original = await readFile('src/features/library/TrackActions.tsx', 'utf8')
 const states = [],
   effects = []
@@ -9,6 +13,14 @@ let playlistId,
   index = 0,
   resolveSave
 const track = {id: 'bilibili:BV1oldAccount:42', source: {provider: 'bilibili', bvid: 'BV1oldAccount', cid: 42, page: 1}, title: '旧账号歌曲'}
+const menu = {
+  track,
+  get playlistId() {
+    return playlistId
+  },
+  x: 0,
+  y: 0
+}
 const scope = {
   useState(initial) {
     const slot = index++
@@ -33,19 +45,37 @@ const scope = {
   useVisibilityRules() {
     return []
   },
-  useOfflinePlayback() {
-    return {offline: false, library: null}
-  },
+  useContentVisibility: {getState: () => ({rules: []})},
+  saveVisibility: async () => {},
+  trackHidden: () => false,
+  visibilityChange: () => ({}),
+  useOfflinePlayback: Object.assign(() => ({offline: false, library: null}), {getState: () => ({offline: false, library: null})}),
   offlineUnavailable() {
     return false
   },
-  useTrackAutoMatch: () => ({matching: new Set()}),
+  useTrackAutoMatch: () => ({matching: new Set(), notice: undefined, dismiss() {}, run: async () => {}}),
+  useMemo: factory => factory(),
+  useQuery: () => ({data: [], error: null}),
+  accountQueryKey: (...args) => ['account', ...args],
   useQueryClient() {
-    return {invalidateQueries: async () => {}}
+    return {invalidateQueries: async () => {}, getQueryData: () => undefined}
   },
+  useDesktopExtensions: Object.assign(selector => selector({extensions: []}), {getState: () => ({extensions: []})}),
+  useDownloadBatch: Object.assign(selector => selector({queued: [], active: null, busy: false}), {getState: () => ({queued: [], active: null, busy: false})}),
+  visibleDownloadQueue: records => records,
+  cancelDownload: async () => {},
+  removeQueuedTrack: () => {},
+  hasExtensionHost: false,
+  executeExtension: async () => {},
+  listDownloads: async () => [],
+  removeDownloads: async () => ({failed: []}),
+  createDownloadRemovalSnapshot,
+  downloadRemovalSnapshotCurrent,
+  selectTrackActions,
+  selectedTrackAction,
   videoDescriptionBvid: () => track.source.bvid,
   FAVORITES_PLAYLIST_ID: 'system:favorites',
-  useTrackActions: Object.assign(() => ({menu: {track, playlistId, x: 0, y: 0}, adding: null}), {setState() {}}),
+  useTrackActions: Object.assign(() => ({menu, adding: null}), {setState() {}, getState: () => ({menu, adding: null})}),
   saveLibraryTrack() {
     return new Promise(resolve => {
       resolveSave = resolve
@@ -58,8 +88,8 @@ const scope = {
   window: new EventTarget(),
   document: new EventTarget()
 }
-const icons = ['Download', 'FileText', 'FolderPlus', 'ListMusic', 'ListVideo', 'MoreHorizontal', 'Pencil', 'Play', 'SkipForward', 'Sparkles', 'Trash2']
-const components = ['DownloadDialogHost', 'MetadataDialog', 'PlaylistPicker', 'ExtensionCommands', 'TrackTrimDialog']
+const icons = ['Captions', 'Download', 'Eye', 'EyeOff', 'FolderPlus', 'Heart', 'ListMusic', 'ListVideo', 'LoaderCircle', 'MoreHorizontal', 'Pencil', 'Play', 'Puzzle', 'RefreshCw', 'RotateCw', 'Sparkles', 'Trash2', 'X']
+const components = ['ContributionIcon', 'DownloadDialogHost', 'MetadataDialog', 'PlaylistPicker', 'ExtensionCommands', 'TrackTrimDialog']
 for (const key of [...icons, ...components]) scope[key] = key
 scope.document.body = {}
 scope.commandErrorMessage = String
@@ -100,14 +130,17 @@ test('track menus keep video actions outside playlists and only offer removal fo
       .filter(node => node.props?.role === 'menuitem')
       .flatMap(node => node.children.filter(child => typeof child === 'string'))
   }
-  assert.deepEqual(
-    labels().filter(label => ['播放', '查看简介'].includes(label)),
-    ['播放', '查看简介']
-  )
+  const base = labels()
+  assert.ok(base.includes('下一首播放'))
+  assert.ok(base.includes('收藏到歌单…'))
+  assert.ok(base.includes('下载歌曲'))
+  assert.ok(base.includes('编辑歌曲信息'))
+  assert.ok(!base.includes('播放'))
+  assert.ok(!base.includes('查看简介'))
   for (const id of ['system:favorites', 'custom']) {
     const items = labels(id)
     assert.ok(items.includes('下一首播放'))
-    assert.equal(items.includes('从当前歌单移除'), id === 'custom')
+    assert.equal(items.includes('移出歌单'), id === 'custom')
     assert.ok(!items.some(label => ['播放', '查看简介', '取消喜欢'].includes(label)))
   }
 })

@@ -1,0 +1,86 @@
+// @vitest-environment jsdom
+import {act, cleanup, render} from '@testing-library/react'
+import {afterEach, expect, test, vi} from 'vitest'
+
+let virtualizerOptions: {scrollMargin?: number; count: number} | undefined
+
+vi.mock('@tanstack/react-virtual', () => ({
+  defaultRangeExtractor: (range: {startIndex: number; endIndex: number}) => Array.from({length: range.endIndex - range.startIndex + 1}, (_, index) => range.startIndex + index),
+  useVirtualizer: (options: {count: number; estimateSize: () => number; getItemKey: (index: number) => string; scrollMargin?: number}) => {
+    virtualizerOptions = options
+    const margin = options.scrollMargin ?? 0
+    const estimate = options.estimateSize()
+    const items = Array.from({length: Math.min(options.count, 4)}, (_, index) => {
+      const start = margin + index * estimate
+      return {index, key: options.getItemKey(index), start, end: start + estimate, size: estimate}
+    })
+    return {
+      getVirtualItems: () => items,
+      getTotalSize: () => margin + options.count * estimate,
+      measurementsCache: items.map(item => ({start: item.start})),
+      range: {startIndex: 0, endIndex: Math.max(0, items.length - 1)},
+      scrollToIndex: vi.fn(),
+      measureElement: () => {},
+      getVirtualItemForOffset: () => items[0],
+      shouldAdjustScrollPositionOnItemSizeChange: undefined
+    }
+  }
+}))
+
+const {WindowedRows} = await import('../src/shared/WindowedRows')
+
+function rect(top: number, height: number): DOMRect {
+  return {x: 0, y: top, top, bottom: top + height, left: 0, right: 320, width: 320, height, toJSON: () => ({})} as DOMRect
+}
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+test('virtual list margin follows the measured sticky toolbar height instead of a fixed offset', () => {
+  const callbacks: Array<() => void> = []
+  const observed: Element[] = []
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        callbacks.push(callback)
+      }
+      observe(element: Element) {
+        observed.push(element)
+      }
+      disconnect() {}
+    }
+  )
+  const rows = ['a', 'b', 'c', 'd']
+  const {container} = render(
+    <div data-virtual-scroll="">
+      <div className="playlist-sticky-toolbar">工具栏</div>
+      <WindowedRows rows={rows} identity={row => row} estimate={40}>
+        {(row, _index, measure) => <div {...measure}>{row}</div>}
+      </WindowedRows>
+    </div>
+  )
+  const scroller = container.querySelector('[data-virtual-scroll]') as HTMLElement
+  const toolbar = container.querySelector('.playlist-sticky-toolbar') as HTMLElement
+  const host = container.querySelector('[data-virtual-scroll] > div:last-child') as HTMLElement
+  expect(observed).toContain(toolbar)
+  expect(observed).toContain(scroller)
+  Object.defineProperty(scroller, 'getBoundingClientRect', {configurable: true, value: () => rect(0, 400)})
+  Object.defineProperty(scroller, 'clientHeight', {configurable: true, value: 400})
+  Object.defineProperty(scroller, 'scrollTop', {configurable: true, writable: true, value: 0})
+  let headerHeight = 56
+  Object.defineProperty(host, 'getBoundingClientRect', {configurable: true, value: () => rect(headerHeight, 120)})
+
+  act(() => {
+    for (const callback of callbacks) callback()
+  })
+  expect(virtualizerOptions?.scrollMargin).toBe(56)
+
+  headerHeight = 96
+  act(() => {
+    for (const callback of callbacks) callback()
+  })
+  expect(virtualizerOptions?.scrollMargin).toBe(96)
+})

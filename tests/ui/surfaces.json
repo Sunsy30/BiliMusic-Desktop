@@ -199,7 +199,8 @@
       "ActionMenu",
       "Artwork",
       "CollectionDialog",
-      "ListSkeleton"
+      "ListSkeleton",
+      "RowGroup"
     ],
     "cases": [
       "controls",
@@ -212,7 +213,7 @@
       "src/features/collections/CollectionFolderControls.tsx": "overlay",
       "src/features/collections/CollectionMenu.tsx": "overlay",
       "src/features/collections/CollectionRemovalDialog.tsx": "overlay",
-      "src/features/collections/CollectionsView.tsx": "component",
+      "src/features/collections/CollectionsView.tsx": "overlay",
       "src/features/collections/CreatorFolderArtwork.tsx": "component",
       "src/features/collections/CreatorFolderStyleEditor.tsx": "component",
       "src/features/collections/CreatorTools.tsx": "overlay",
@@ -227,7 +228,10 @@
     "regression": [
       "tests/hub-toolbar.test.mjs",
       "tests/video-discovery.test.mjs",
-      "tests/inline-video-parts.test.mjs"
+      "tests/inline-video-parts.test.mjs",
+      "tests/rows-r37.test.tsx",
+      "tests/collections-order-model.test.ts",
+      "tests/collections-folder-order.test.tsx"
     ]
   },
   {
@@ -285,7 +289,9 @@
     "controls": [
       "Artwork",
       "CollectionDialog",
-      "ListSkeleton"
+      "ListSkeleton",
+      "MediaRow",
+      "RowGroup"
     ],
     "cases": [
       "controls",
@@ -303,7 +309,10 @@
     "behavior": "下载任务分组和批量选择",
     "regression": [
       "tests/downloads-queue-toolbar.test.mjs",
-      "tests/r34-freeze-drill.test.mjs"
+      "tests/r34-freeze-drill.test.mjs",
+      "tests/sticky-toolbar-radius.test.tsx",
+      "tests/rows-r37.test.tsx",
+      "tests/rows-r37-states.test.tsx"
     ]
   },
   {
@@ -430,7 +439,10 @@
     "regression": [
       "tests/large-screen.test.mjs",
       "tests/large-screen-select.test.mjs",
-      "tests/large-player-navigation.test.mjs"
+      "tests/large-player-navigation.test.mjs",
+      "tests/track-actions-r39.test.ts",
+      "tests/track-actions-ui-r39.test.tsx",
+      "tests/r39-info-entry-points.test.tsx"
     ]
   },
   {
@@ -454,6 +466,7 @@
       "ListSearch",
       "ListSkeleton",
       "OverlayRoot",
+      "RowGroup",
       "Select"
     ],
     "cases": [
@@ -477,7 +490,7 @@
       "src/features/library/LinkedMatchControls.tsx": "component",
       "src/features/library/LinkedSelectionActions.tsx": "overlay",
       "src/features/library/MetadataDialog.tsx": "overlay",
-      "src/features/library/MobilePartsContent.tsx": "component",
+      "src/features/library/MobilePartsContent.tsx": "overlay",
       "src/features/library/MobilePartsPage.tsx": "component",
       "src/features/library/MultipartSelectionDetails.tsx": "component",
       "src/features/library/PlayingVideoReplacement.tsx": "overlay",
@@ -499,7 +512,16 @@
       "tests/linked-folder-selection-toolbar.test.mjs",
       "tests/multip-selection-batch-match.test.mjs",
       "tests/row-menu-multiselect.test.mjs",
-      "tests/metadata-dialog-draft.test.mjs"
+      "tests/metadata-dialog-draft.test.mjs",
+      "tests/sticky-scroll-layout.test.tsx",
+      "tests/windowed-rows-sticky.test.tsx",
+      "tests/library-list-search-scroll.test.tsx",
+      "tests/sticky-toolbar-radius.test.tsx",
+      "tests/rows-r37.test.tsx",
+      "tests/rows-r37-states.test.tsx",
+      "tests/track-actions-r39.test.ts",
+      "tests/track-actions-ui-r39.test.tsx",
+      "tests/r39-info-entry-points.test.tsx"
     ]
   },
   {
@@ -793,7 +815,10 @@
       "tests/embedded-extension-view.test.mjs",
       "tests/extension-theme.test.mjs",
       "tests/explore-extensions.test.mjs",
-      "tests/extension-icon-theme.test.mjs"
+      "tests/extension-icon-theme.test.mjs",
+      "tests/sticky-scroll-layout.test.tsx",
+      "tests/windowed-rows-sticky.test.tsx",
+      "tests/sticky-toolbar-radius.test.tsx"
     ]
   },
   {
@@ -813,7 +838,8 @@
     "controls": [
       "Artwork",
       "CollectionDialog",
-      "ListSkeleton"
+      "ListSkeleton",
+      "RowGroup"
     ],
     "cases": [
       "controls",
@@ -951,6 +977,7 @@
       "OverlayRoot",
       "PageFrame",
       "Popover",
+      "RowGroup",
       "SegmentedTabs"
     ],
     "cases": [
@@ -1026,7 +1053,11 @@
       "tests/collection-dialog.test.mjs",
       "tests/ui-primitives-guard.test.mjs",
       "tests/ui-rows.test.tsx",
-      "tests/rows-layout-compat.test.ts"
+      "tests/rows-r37.test.tsx",
+      "tests/rows-layout-compat.test.ts",
+      "tests/sticky-scroll-layout.test.tsx",
+      "tests/windowed-rows-sticky.test.tsx",
+      "tests/sticky-toolbar-radius.test.tsx"
     ]
   },
   {

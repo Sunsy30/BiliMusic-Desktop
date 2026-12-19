@@ -235,13 +235,22 @@ pub fn capture(c: &Connection, root: &Path, uid: &str) -> Result<Library, String
             let mut seen = BTreeSet::new();
             entries.retain(|row| seen.insert((row[0].to_string(), row[1].to_string())));
         }
+        if table.name == "list_preferences" {
+            entries.retain(|row| {
+                row.first().and_then(Value::as_str)
+                    != Some(list_preferences::COLLECTION_ROOT_ENTITY)
+            });
+        }
         tables.insert(table.name.to_owned(), entries);
     }
+    let root_local_key = format!("local-sort:{}", list_preferences::COLLECTION_ROOT_ENTITY);
     let mut query = c
-        .prepare("SELECT substr(key,12),value FROM sync_info WHERE key LIKE 'local-sort:%'")
+        .prepare(
+            "SELECT substr(key,12),value FROM sync_info WHERE key LIKE 'local-sort:%' AND key<>?1",
+        )
         .map_err(db_error)?;
     let local_sort = query
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .query_map([root_local_key], |r| Ok((r.get(0)?, r.get(1)?)))
         .map_err(db_error)?
         .collect::<Result<_, _>>()
         .map_err(db_error)?;

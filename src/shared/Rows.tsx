@@ -1,4 +1,4 @@
-import type {MouseEvent as ReactMouseEvent, ReactNode} from 'react'
+import type {HTMLAttributes, MouseEvent as ReactMouseEvent, MouseEventHandler, ReactNode, Ref} from 'react'
 import './rows.css'
 
 function classes(...values: Array<string | false | undefined>) {
@@ -44,16 +44,27 @@ export function PageHeader({
   )
 }
 
-export function RowGroup({as = 'div', divided = true, className: extraClassName, children, 'aria-label': ariaLabel}: {readonly as?: 'div' | 'ul'; readonly divided?: boolean; readonly className?: string; readonly children: ReactNode; readonly 'aria-label'?: string}) {
+type RowGroupProps = {
+  readonly as?: 'div' | 'ul'
+  readonly divided?: boolean
+  readonly plain?: boolean
+  readonly className?: string
+  readonly children: ReactNode
+  readonly ref?: Ref<HTMLDivElement | HTMLUListElement>
+} & Omit<HTMLAttributes<HTMLElement>, 'children' | 'className' | 'ref'>
+
+export function RowGroup({as = 'div', divided = true, plain = false, className: extraClassName, children, ref, 'aria-label': ariaLabel, ...rest}: RowGroupProps) {
+  const className = plain ? extraClassName : classes('ui-row-group', extraClassName)
+  const attributes = {...rest, ...(ariaLabel ? {'aria-label': ariaLabel, ...(as === 'div' && !rest.role ? {role: 'group'} : {})} : {})}
   if (as === 'ul') {
     return (
-      <ul className={classes('ui-row-group', extraClassName)} data-divided={divided ? undefined : 'false'} aria-label={ariaLabel}>
+      <ul ref={ref as Ref<HTMLUListElement>} className={className} data-divided={divided ? undefined : 'false'} {...attributes}>
         {children}
       </ul>
     )
   }
   return (
-    <div className={classes('ui-row-group', extraClassName)} data-divided={divided ? undefined : 'false'} role={ariaLabel ? 'group' : undefined} aria-label={ariaLabel}>
+    <div ref={ref as Ref<HTMLDivElement>} className={className} data-divided={divided ? undefined : 'false'} {...attributes}>
       {children}
     </div>
   )
@@ -82,40 +93,64 @@ export function CompactRow({as = 'div', title, description, tail, className: ext
 }
 
 export function MediaRow({
+  as = 'div',
   media,
   title,
   subtitle,
   meta,
+  details,
   duration,
   actions,
   onClick,
   onContextMenu,
+  onRootContextMenu,
+  onRootDoubleClick,
   ariaLabel,
   focusId,
   disabled,
   selected,
   current,
-  className: extraClassName
+  className: extraClassName,
+  rootRef,
+  rootData,
+  mainClassName,
+  mediaClassName,
+  copyClassName,
+  durationClassName,
+  actionsClassName,
+  actionsSlots
 }: {
+  readonly as?: 'div' | 'article'
   readonly media?: ReactNode
   readonly title: ReactNode
   readonly subtitle?: ReactNode
   readonly meta?: ReactNode
+  readonly details?: ReactNode
   readonly duration?: ReactNode
   readonly actions?: ReactNode
   readonly onClick?: () => void
   readonly onContextMenu?: (event: ReactMouseEvent<HTMLButtonElement>) => void
+  readonly onRootContextMenu?: MouseEventHandler<HTMLElement>
+  readonly onRootDoubleClick?: MouseEventHandler<HTMLElement>
   readonly ariaLabel?: string
   readonly focusId?: string
   readonly disabled?: boolean
   readonly selected?: boolean
   readonly current?: boolean
   readonly className?: string
+  readonly rootRef?: Ref<HTMLElement>
+  readonly rootData?: Record<string, string | number | boolean | undefined>
+  readonly mainClassName?: string
+  readonly mediaClassName?: string
+  readonly copyClassName?: string
+  readonly durationClassName?: string
+  readonly actionsClassName?: string
+  readonly actionsSlots?: number
 }) {
   const body = (
     <>
-      {media && <span className="ui-media-row-media">{media}</span>}
-      <span className="ui-media-row-copy">
+      {media && <span className={classes('ui-media-row-media', mediaClassName)}>{media}</span>}
+      <span className={classes('ui-media-row-copy', copyClassName)}>
         <strong className="ui-media-row-title" title={typeof title === 'string' ? title : undefined}>
           {title}
         </strong>
@@ -125,22 +160,39 @@ export function MediaRow({
           </span>
         )}
         {meta && <span className="ui-media-row-meta">{meta}</span>}
+        {details && <span className="ui-media-row-details">{details}</span>}
       </span>
-      {duration !== undefined && duration !== null && <span className="ui-media-row-duration">{duration}</span>}
+      {duration !== undefined && duration !== null && <span className={classes('ui-media-row-duration', durationClassName)}>{duration}</span>}
     </>
   )
-  return (
-    <div className={classes('ui-media-row', extraClassName)} data-ui-row="media" data-material-role="row" data-selected={selected ? 'true' : undefined} data-current-row={current ? 'true' : undefined}>
+  const content = (
+    <>
       {onClick ? (
-        <button type="button" className="ui-media-row-main" aria-label={ariaLabel} data-focus={focusId} disabled={disabled} onContextMenu={onContextMenu} onClick={onClick}>
+        <button type="button" className={classes('ui-media-row-main', mainClassName)} aria-label={ariaLabel} data-focus={focusId} disabled={disabled} onContextMenu={onContextMenu} onClick={onClick}>
           {body}
         </button>
       ) : (
-        <div className="ui-media-row-main">{body}</div>
+        <div className={classes('ui-media-row-main', mainClassName)}>{body}</div>
       )}
-      {actions && <div className="ui-media-row-tail ui-tail-actions">{actions}</div>}
-    </div>
+      {actions && (
+        <div className={classes('ui-media-row-tail', 'ui-tail-actions', actionsClassName)} data-slots={actionsSlots}>
+          {actions}
+        </div>
+      )}
+    </>
   )
+  const rootProps = {
+    ref: rootRef as Ref<HTMLDivElement>,
+    className: classes('ui-media-row', extraClassName),
+    'data-ui-row': 'media',
+    'data-material-role': 'row',
+    'data-selected': selected ? 'true' : undefined,
+    'data-current-row': current ? 'true' : undefined,
+    onContextMenu: onRootContextMenu,
+    onDoubleClick: onRootDoubleClick,
+    ...rootData
+  }
+  return as === 'article' ? <article {...rootProps}>{content}</article> : <div {...rootProps}>{content}</div>
 }
 
 export function CardList({label, className: extraClassName, children}: {readonly label?: string; readonly className?: string; readonly children: ReactNode}) {

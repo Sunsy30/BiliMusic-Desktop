@@ -1,10 +1,11 @@
 import {ArrowUpDown, CalendarDays, ChartNoAxesColumnIncreasing, Check, ChevronDown, ListOrdered, Type} from './icons'
-import {useState} from 'react'
+import {useEffect, useRef, useState} from 'react'
 import {ActionMenu} from './ActionMenu'
 import {useCompactLayout} from './useCompactLayout'
 import {useListPreferences, useSaveListPreferences} from '../services/listPreferences'
 import type {SortRule} from '../services/listOrdering'
 import {commandErrorMessage} from '../services/desktopApi'
+import {accountEpoch} from '../services/accountScope'
 import '../styles/list-sorting.css'
 
 const emptySortValues: Record<string, number> = {}
@@ -18,8 +19,23 @@ export function ListSort({entity, customOrder = false, disabled}: {readonly enti
   const {rule} = useListSort(entity),
     save = useSaveListPreferences(),
     compact = useCompactLayout()
-  const [busy, setBusy] = useState(false),
-    [error, setError] = useState('')
+  const [operationState, setOperationState] = useState({entity, busy: false, error: ''})
+  const busy = operationState.entity === entity && operationState.busy
+  const error = operationState.entity === entity ? operationState.error : ''
+  const operation = useRef(0)
+  const entityRef = useRef(entity)
+  useEffect(() => {
+    entityRef.current = entity
+    operation.current++
+  }, [entity])
+  useEffect(() => {
+    const reset = () => {
+      operation.current++
+      setOperationState(previous => ({...previous, busy: false, error: ''}))
+    }
+    window.addEventListener('bilimusic-account-changing', reset)
+    return () => window.removeEventListener('bilimusic-account-changing', reset)
+  }, [])
   const [mode, direction] = rule.split(':')
   const modes = [
     {id: 'source', label: customOrder ? '自定义顺序' : '默认顺序', Icon: ListOrdered},
@@ -29,15 +45,16 @@ export function ListSort({entity, customOrder = false, disabled}: {readonly enti
   ]
   const orderLabel = mode === 'date' ? (direction === 'desc' ? '从新到旧' : '从旧到新') : mode === 'plays' ? (direction === 'desc' ? '从高到低' : '从低到高') : direction === 'desc' ? '倒序' : '正序'
   const change = async (next: string) => {
-    setBusy(true)
-    setError('')
+    const epoch = accountEpoch()
+    const request = ++operation.current
+    setOperationState({entity, busy: true, error: ''})
     try {
       const reverse = mode === next ? (direction === 'asc' ? 'desc' : 'asc') : ['date', 'plays'].includes(next) ? 'desc' : 'asc'
       await save([{entity, sortRule: `${next}:${reverse}` as SortRule}])
     } catch (cause) {
-      setError(commandErrorMessage(cause))
+      if (request === operation.current && epoch === accountEpoch() && entity === entityRef.current) setOperationState(previous => (previous.entity === entity ? {...previous, error: commandErrorMessage(cause)} : previous))
     } finally {
-      setBusy(false)
+      if (request === operation.current && epoch === accountEpoch() && entity === entityRef.current) setOperationState(previous => (previous.entity === entity ? {...previous, busy: false} : previous))
     }
   }
   return (

@@ -1,6 +1,7 @@
 import {useLayoutEffect, useRef, useState, type ReactNode} from 'react'
 import {artworkQueue, type ArtworkSource} from './artworkQueue'
 import type {ReleaseArtwork} from './artworkCache'
+import {findScrollRoot} from './scrollLayout'
 
 type Lease = {owner: string; url: string; release: ReleaseArtwork}
 export function ResourceArtwork({
@@ -111,7 +112,7 @@ export function ResourceArtwork({
             update()
           },
           // Expand around the clipping scroller, not just the outer viewport.
-          {root: element.closest('[data-virtual-scroll]'), rootMargin: '240px'}
+          {root: findScrollRoot(element), rootMargin: '240px'}
         )
       )
       for (const watcher of watchers) watcher.observe(element)

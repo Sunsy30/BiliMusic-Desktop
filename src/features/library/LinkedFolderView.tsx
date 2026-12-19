@@ -301,7 +301,7 @@ function LinkedVideoRow({
   const rowTitle = entry.title || video.bvid
   const disclosure = useMultipartDisclosure(rowTitle, expanded, onOpen, `expand-${entry.id}`)
   const playing = current && !expanded
-  const actions = {openParts: multiple ? onOpen : undefined, play, linkedVideo: {onRemove, multipart: multiple}, editLyrics: true}
+  const actions = {openParts: multiple ? onOpen : undefined, rowPrimary: multiple ? ('detail' as const) : ('play' as const), play, linkedVideo: {onRemove, multipart: multiple}, editLyrics: true}
   return (
     <article ref={ref} data-offline-unavailable={unavailable || undefined} className="result-card">
       <div className={expanded || selecting ? 'search-result-heading' : 'search-result-heading playing-row'} data-selecting={selecting || undefined} data-current-row={current ? video.bvid : undefined} onContextMenu={selecting ? undefined : event => showTrackMenu(event, entry, undefined, queue, actions)}>

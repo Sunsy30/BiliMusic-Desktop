@@ -29,6 +29,7 @@ import {LoadMore} from '../../shared/LoadMore'
 import {Artwork} from '../../shared/Artwork'
 import {VideoPartsList} from '../library/VideoPartsList'
 import {chooseVideoPlaylist} from '../library/trackActionStore'
+import {RowGroup} from '../../shared/Rows'
 import './search-results.css'
 
 type ExpandedState = {open?: boolean; loading?: boolean; detail?: BiliVideoParts; error?: string; request?: number}
@@ -313,7 +314,7 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
         )}
       </header>
       {!partsDialog && notice}
-      <div className="video-result-list" ref={resultList}>
+      <RowGroup divided={false} className="video-result-list" ref={resultList}>
         {rendered.rows.map(item => {
           const state = expanded[item.bvid]
           const open = !twoColumns && Boolean(state?.open)
@@ -449,7 +450,7 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
           )
         })}
         {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
-      </div>
+      </RowGroup>
       {active && partsPage && <MobilePartsPage key={partsPage.bvid} detail={partsPage} onBack={() => setPartsPage(null)} />}
       {active && partsDialog && (
         <CollectionDialog title="选集" className="search-parts-dialog" onClose={() => setPartsDialog(null)}>
@@ -536,7 +537,7 @@ export function SearchView(props: {readonly query: string; readonly active?: boo
         idPrefix="search-kind"
         panelId="search-kind-panel"
         label="搜索类型"
-        renderPanel={(kind, paneActive) => (kind === 'video' ? <VideoResultsView {...props} active={Boolean(props.active) && paneActive} /> : <CreatorsView query={props.query} onOpen={item => props.onCollectionOpen?.(item)} />)}
+        renderPanel={(kind, paneActive) => (kind === 'video' ? <VideoResultsView {...props} active={Boolean(props.active) && paneActive} /> : <CreatorsView query={props.query} active={Boolean(props.active) && paneActive} onOpen={item => props.onCollectionOpen?.(item)} />)}
       />
     </div>
   )
