@@ -35,7 +35,7 @@ const output = await build({
             path === 'position-api'
               ? `
       export const isTauri = () => true;
-      export const invoke = async (command,args) => command === 'listening_scope' ? 'scope'
+      export const invoke = async (command,args) => command === 'account_session' ? 'scope'
         : command === 'playback_checkpoint' ? globalThis.testApi.readCheckpoint?.(args) ?? null
         : args.seconds === undefined ? globalThis.testApi.readPosition ? globalThis.testApi.readPosition(args.trackId) : globalThis.testApi.positions.get(args.trackId) || 0 : globalThis.testApi.writes.push(args);
     `

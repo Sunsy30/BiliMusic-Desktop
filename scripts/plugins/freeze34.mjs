@@ -977,7 +977,7 @@ async function buildPlayerBundle(tempDir) {
               return {
                 contents: `
                   export const isTauri = () => true;
-                  export const invoke = async (command,args) => command === 'listening_scope' ? 'scope'
+                  export const invoke = async (command,args) => command === 'account_session' ? 'scope'
                     : command === 'playback_checkpoint' ? globalThis.__freeze34PlayerApi.readCheckpoint?.(args) ?? null
                     : args.seconds === undefined ? globalThis.__freeze34PlayerApi.readPosition ? globalThis.__freeze34PlayerApi.readPosition(args.trackId) : globalThis.__freeze34PlayerApi.positions.get(args.trackId) || 0 : globalThis.__freeze34PlayerApi.writes.push(args);
                 `,

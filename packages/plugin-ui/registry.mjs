@@ -16,6 +16,8 @@ export const bindings = {
     'Surface': { 'events': [], 'children': true },
     'Notice': { 'events': [], 'children': true },
     'Badge': { 'events': [], 'children': false },
-    'Icon': { 'events': [], 'children': false }
+    'Icon': { 'events': [], 'children': false },
+    'Dialog': { 'events': ['dismiss'], 'children': true },
+    'DialogFooter': { 'events': [], 'children': true }
 };
 export const limits = { 'pageEntries': 200, 'batchBytes': 65536, 'unacknowledged': 4, 'nodes': 4096, 'depth': 32, 'icons': 64, 'navigationDepth': 8, 'navigationBytes': 131072 };

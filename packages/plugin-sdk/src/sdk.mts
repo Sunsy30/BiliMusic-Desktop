@@ -167,7 +167,7 @@ export type ViewDeclaration =
       skeleton?: 'list' | 'detail' | 'grid'
       icon?: IconReference
       fallback?: string
-      components?: Array<'Stack' | 'Grid' | 'Text' | 'Button' | 'Input' | 'Tabs' | 'Skeleton' | 'Artwork' | 'TrackRow' | 'TrackList' | 'VideoPicker' | 'Menu' | 'Status' | 'Divider' | 'Surface' | 'Notice' | 'Badge' | 'Icon'>
+      components?: Array<'Stack' | 'Grid' | 'Text' | 'Button' | 'Input' | 'Tabs' | 'Skeleton' | 'Artwork' | 'TrackRow' | 'TrackList' | 'VideoPicker' | 'Menu' | 'Status' | 'Divider' | 'Surface' | 'Notice' | 'Badge' | 'Icon' | 'Dialog' | 'DialogFooter'>
     }
 export type BrowseRequest = {directory: string; sort?: string; filters?: Array<{key: string; value: string}>; listRevision?: string; cursor?: string; limit?: number; orderOffset?: number; entries?: Array<string>}
 export type ContentPlayback = {kind: 'source'; source: {provider: 'bilibili'; videoId: string; partId?: string; part?: number}} | {kind: 'track'; track: string} | {kind: 'resolve'; resolver: string} | {kind: 'match'; title: string; artists: Array<string>; durationMs?: number; album?: string}
@@ -229,6 +229,8 @@ export type SurfaceProps = {variant?: 'plain' | 'card' | 'group' | 'featured' | 
 export type NoticeProps = {tone: 'info' | 'success' | 'warning' | 'error'; title?: string; message?: string; icon?: IconReference}
 export type BadgeProps = {label: string; tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | 'info'; icon?: IconReference; variant?: 'soft' | 'outline' | 'solid'}
 export type IconProps = {icon: IconReference; label?: string; size?: 'small' | 'medium' | 'large'; tone?: 'primary' | 'secondary' | 'accent' | 'danger'}
+export type DialogProps = {title: string; description?: string; presentation?: 'auto' | 'dialog' | 'sheet'; dismissible?: boolean; scroll?: 'body' | 'panel'}
+export type DialogFooterProps = Record<string, never>
 export type StandardNode =
   | {component: 'Stack'; props: StackProps}
   | {component: 'Grid'; props: GridProps}
@@ -248,6 +250,8 @@ export type StandardNode =
   | {component: 'Notice'; props: NoticeProps}
   | {component: 'Badge'; props: BadgeProps}
   | {component: 'Icon'; props: IconProps}
+  | {component: 'Dialog'; props: DialogProps}
+  | {component: 'DialogFooter'; props: DialogFooterProps}
 export type StandardChange =
   | {kind: 'create'; node: number; value: StandardNode}
   | {kind: 'insert'; parent: number; node: number; index: number}
@@ -426,6 +430,8 @@ export type ProtocolPayloads = {
   NoticeProps: NoticeProps
   BadgeProps: BadgeProps
   IconProps: IconProps
+  DialogProps: DialogProps
+  DialogFooterProps: DialogFooterProps
   StandardNode: StandardNode
   StandardChange: StandardChange
   StandardBatch: StandardBatch
