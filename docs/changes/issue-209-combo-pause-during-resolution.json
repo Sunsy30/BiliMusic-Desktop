@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["android", "android-large", "android-large-armv7", "ios", "ohos"],
+  "summary": "修复合集分 P 解析期间收到旧曲目的系统暂停后仍自动起播的问题。",
+  "detail": "移动端从 A 切到 B 并解析合集分 P 时，系统暂停事件仍可能携带仍由原生加载的 A 的曲目 ID；解析阶段保留该暂停意图，取消迟到的起播并在解析结束后保持暂停。关联 #209。"
+}
