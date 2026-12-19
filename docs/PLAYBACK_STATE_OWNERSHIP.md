@@ -19,6 +19,6 @@
 ## 回归入口
 
 - [起播和原生合同](../tests/playback-start-native.test.mjs)覆盖平台共用播放计划。[原生样本](../tests/fixtures/native-playback.json)供不同语言的实现共同验证。
-- [播放控制竞态](../tests/player-control-races.test.mjs)、[系统媒体操作](../tests/native-media-actions.test.mjs)和 [Android 服务恢复](../tests/android-player.test.mjs)覆盖暂停、后台切换、服务退出及迟到响应。
+- [播放控制竞态](../tests/player-control-races.test.ts)、[系统媒体操作](../tests/native-media-actions.test.mjs)和 [Android 服务恢复](../tests/android-player.test.mjs)覆盖暂停、后台切换、服务退出及迟到响应。
 - [音源切换](../tests/source-switch.test.mjs) 和 [播放器](../tests/player.test.mjs) 覆盖音质衔接、队列、离线和断点。
 - 平台专有的媒体键、音频焦点与锁屏行为使用原生测试或设备验证。前端注入用例覆盖消息次序与所有权。

@@ -18,7 +18,7 @@ test('runtime typecheck and package builds use the pinned TypeScript 7 compiler'
   const manifest = await readManifest('package.json')
   assert.match(manifest.devDependencies.typescript, /^~5\.9\./)
   assert.equal(manifest.devDependencies.tsgo, 'npm:typescript@7.0.2')
-  assert.equal(manifest.scripts.typecheck, 'node scripts/tasks/tsgo.mjs --noEmit')
+  assert.equal(manifest.scripts.typecheck, 'node scripts/tasks/tsgo.mjs --noEmit && node scripts/tasks/tsgo.mjs -p tsconfig.test.json --noEmit')
 
   const typescript = JSON.parse(await readFile(require.resolve('typescript/package.json'), 'utf8'))
   const tsgo = JSON.parse(await readFile(require.resolve('tsgo/package.json'), 'utf8'))

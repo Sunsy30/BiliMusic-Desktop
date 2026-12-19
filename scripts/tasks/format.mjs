@@ -5,8 +5,8 @@ import {forwardedArgs, root} from './run.mjs'
 
 const patterns = [
   'src/**/*.{ts,tsx}',
-  'tests/**/*.mjs',
-  'scripts/**/*.mjs',
+  'tests/**/*.{mjs,ts,tsx,mts}',
+  'scripts/**/*.{mjs,mts}',
   'packages/plugin-sdk/src/**/*.{ts,mts}',
   'packages/plugin-sdk/*.d.mts',
   'packages/plugin-sdk/permissions*.{mjs,mts}',
