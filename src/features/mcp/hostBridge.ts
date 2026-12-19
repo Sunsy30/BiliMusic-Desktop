@@ -1,4 +1,4 @@
-import {invoke} from '@tauri-apps/api/core'
+import {invoke, isTauri} from '@tauri-apps/api/core'
 import {listen} from '@tauri-apps/api/event'
 import {usePlayerStore} from '../player/playerStore'
 import {visibleRows} from '../player/entryPlayer'
@@ -101,6 +101,7 @@ let epoch = 0
 
 /** Installs the host bridge in the main window. Returns an uninstaller. */
 export function installMcpHostBridge() {
+  if (!isTauri()) return () => undefined
   const current = ++epoch
   const inFlight = new Map<string, AbortController>()
   const complete = (request: string, result?: unknown, error?: {code: string; message: string}) => invoke('mcp_complete', error ? {request, error} : {request, result}).catch(() => undefined)
