@@ -28,7 +28,7 @@ import {SeasonSections, useSeasonSection} from '../../shared/SeasonSections'
 import {formatDuration} from '../../shared/time'
 import {MobilePartsContent} from '../library/MobilePartsContent'
 import {VideoPartsList} from '../library/VideoPartsList'
-import {collectionPlayAction, prepareListPlayback} from '../player/listPlayback'
+import {collectionPlayAction, prepareListPlayback, trackListEntry} from '../player/listPlayback'
 import {offlineEntries} from '../player/offlinePlayback'
 import {playbackIntent, resolveSeasonEntry, seasonPlaybackQueue, usePlayerStore} from '../player/playerStore'
 import {CollectionBookmark} from './CollectionBookmark'
@@ -148,8 +148,12 @@ function StandardCollectionDetail({
   const playable = (rows: Track[]) => [...new Map(rows.flatMap(track => (isHidden(track) ? [] : offlineEntries(track, offline).filter(part => !isHidden(part)))).map(track => [track.id, track])).values()]
   const playAll = () => {
     const queue = fallback ? playable(primaryTracks) : primaryTracks
-    const first = queue.find(canPlay)
-    if (first) void player.playFromList(queue, first.id, queueSource, 0)
+    void player.applyListPlayback({
+      entries: queue.map(track => trackListEntry(track)),
+      selection: {kind: 'first'},
+      source: queueSource,
+      startAt: 0
+    })
   }
   const playTitle = primary.resume ? `继续播放${resumeSuffix}` : primary.label
   const resume = async (point: CollectionProgress) => {
@@ -175,7 +179,14 @@ function StandardCollectionDetail({
       const selection = seasonResumeSelection(prepared.queue, prepared.sourceTrackId ?? prepared.trackId, sections, selectedSection)
       setSelectedSection(selection.sectionId)
       setFilter('')
-      await player.playFromList(selection.tracks, prepared.trackId, queueSource, prepared.startAt, true)
+      await player.applyListPlayback({
+        entries: selection.tracks.map(track => trackListEntry(track)),
+        selection: {kind: 'track', trackId: prepared.trackId},
+        source: queueSource,
+        startAt: prepared.startAt,
+        resumeCheckpoint: true,
+        ...(offline.offline ? {localParts: (track: Track) => offlineEntries(track, offline)} : {})
+      })
     } catch (error) {
       if (current()) setMessage(commandErrorMessage(error))
     } finally {
@@ -219,14 +230,18 @@ function StandardCollectionDetail({
         </button>
       )}
       <header
+        data-visual-role="container"
+        data-visual-key={`video:${item.bvid}`}
         onContextMenu={event => {
           event.preventDefault()
           setContext({left: event.clientX, top: event.clientY, nonce: Date.now()})
         }}
       >
-        <Artwork src={detail?.coverUrl || item.coverUrl} />
+        <Artwork src={detail?.coverUrl || item.coverUrl} visualRole="artwork" visualKey={`video:${item.bvid}`} />
         <div>
-          <h2>{detail?.title || item.title || 'B 站合集'}</h2>
+          <h2 data-visual-role="title" data-visual-key={`video-title:${item.bvid}`}>
+            {detail?.title || item.title || 'B 站合集'}
+          </h2>
           <p>
             {detail?.uploaderName || item.uploaderName}
             {detail && (

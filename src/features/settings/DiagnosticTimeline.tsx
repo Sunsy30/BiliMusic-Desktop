@@ -1,7 +1,7 @@
 import type {ReactNode} from 'react'
 import type {DiagnosticArea, DiagnosticRecord, DiagnosticStep} from '../../services/diagnostics'
 
-const areas: Record<DiagnosticArea, string> = {playback: '播放', video: '视频', download: '下载', sync: '同步', startup: '启动', plugin: '插件'}
+const areas: Record<DiagnosticArea, string> = {playback: '播放', video: '视频', download: '下载', sync: '同步', startup: '启动', plugin: '插件', update: '更新'}
 
 const steps: Record<DiagnosticStep, string> = {
   resolve: '解析曲目',
@@ -44,7 +44,11 @@ const steps: Record<DiagnosticStep, string> = {
   'plugin-page-reopened': '页面销毁重建',
   'plugin-page-restored': '页面遮挡恢复',
   'plugin-deactivate': '停用及回收',
-  'plugin-exit': '插件进程退出'
+  'plugin-exit': '插件进程退出',
+  'update-check': '检查更新',
+  'update-download': '下载更新',
+  'update-verify': '校验安装包',
+  'update-install': '安装更新'
 }
 
 const outcomes = {started: '开始', succeeded: '完成', failed: '异常', cancelled: '取消', skipped: '跳过'}

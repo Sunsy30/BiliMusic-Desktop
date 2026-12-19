@@ -17,10 +17,10 @@ class HarmonyReleaseOverlayTests(unittest.TestCase):
             app = Path(directory) / 'workspace/src-tauri'
             with patch.object(ohos, 'APP', app):
                 ohos.overlay()
-            manifest = tomllib.loads((app / 'Cargo.toml').read_text())
+            manifest = tomllib.loads((app / 'Cargo.toml').read_text(encoding='utf-8'))
         target = manifest['target']['cfg(target_env = "ohos")']['dependencies']
         runtime = manifest['dependencies'] | target
-        for package in ('tauri-plugin-ohos-player', 'napi-ohos', 'napi-derive-ohos'):
+        for package in ('tauri-plugin-ohos-player', 'napi-ohos', 'napi-derive-ohos', 'libc', 'tempfile'):
             self.assertIn(package, runtime)
         self.assertNotIn('dev-dependencies', manifest)
         self.assertIn('tauri-plugin-store', runtime)

@@ -26,7 +26,6 @@ mod window_lifecycle;
 #[cfg(target_os = "windows")]
 mod windows_taskbar;
 
-use infrastructure::database::Database;
 use infrastructure::media_proxy::MediaProxy;
 use infrastructure::providers::bilibili::BilibiliProvider;
 #[cfg(any(not(feature = "external-desktop-plugins"), test))]
@@ -78,7 +77,9 @@ pub fn run() {
                     "floating-lyrics-unlock",
                     tray_player::LABEL,
                 ])
-                .with_filter(|label| !label.starts_with("plugin-page-"))
+                .with_filter(|label| {
+                    !label.starts_with("plugin-page-") && !label.starts_with("plugin-lyrics-")
+                })
                 .with_state_flags(
                     tauri_plugin_window_state::StateFlags::SIZE
                         | tauri_plugin_window_state::StateFlags::POSITION
@@ -113,57 +114,42 @@ pub fn run() {
     builder
         .setup(|app| {
             use infrastructure::diagnostics::{Diagnostics, Outcome, Step};
-            let diagnostics = Diagnostics::open(app.path().app_data_dir()?.join("diagnostics-v1"));
+            let app_data = app.path().app_data_dir()?;
+            let diagnostics = Diagnostics::open(app_data.join("diagnostics-v1"));
             diagnostics.begin_startup();
             app.manage(diagnostics.clone());
-            let database = Database::open(app.handle()).inspect_err(|_| {
+            app.manage(infrastructure::operation_timeline::OperationTimeline::default());
+            let (database, boot_status) =
+                infrastructure::startup_recovery::open_database_with_recovery(app_data.clone())?;
+            if boot_status.database_ok {
+                diagnostics.startup_step(Step::Database, Outcome::Succeeded);
+            } else {
                 diagnostics.startup_step(Step::Database, Outcome::Failed);
-            })?;
-            diagnostics.startup_step(Step::Database, Outcome::Succeeded);
-            diagnostics.startup_step(Step::MediaProxy, Outcome::Started);
-            let media_proxy =
-                tauri::async_runtime::block_on(MediaProxy::start_cached(app.handle().clone()))
-                    .inspect_err(|_| diagnostics.startup_step(Step::MediaProxy, Outcome::Failed))?;
-            diagnostics.startup_step(Step::MediaProxy, Outcome::Succeeded);
-            diagnostics.startup_step(Step::NativeReady, Outcome::Started);
-            infrastructure::providers::bilibili::initialize_requests(&app.path().app_data_dir()?);
-            let bilibili = BilibiliProvider::new()?;
-            let saved_cookie = database.0.lock().ok().and_then(|connection| {
-                AuthRepository::get_cookie(&connection, "bilibili")
-                    .ok()
-                    .flatten()
-            });
-            tauri::async_runtime::block_on(bilibili.set_session_cookie(saved_cookie));
+            }
+            let recovery_required = boot_status.recovery_required;
+            app.manage(infrastructure::startup_recovery::StartupRecoveryState::new(
+                app_data.clone(),
+                boot_status,
+            ));
             app.manage(database);
+            // Minimal states shared by both full startup and the recovery entry.
             app.manage(interface::playback::LoudnessSession::default());
             app.manage(interface::downloads::ActiveDownloads::default());
-            app.manage(interface::recommendation::RecommendationState::new(
-                app.handle(),
-            ));
             app.manage(sync::SyncState::default());
-            app.manage(media_proxy);
-            app.manage(bilibili);
-            app.manage(LrclibProvider::new()?);
-            app.manage(infrastructure::offline_media::OfflineMedia::default());
-            infrastructure::offline_subtitles::prune_in_background(app.handle());
-            app.manage(MusicCatalogProvider::new()?);
-            #[cfg(any(not(feature = "external-desktop-plugins"), test))]
-            app.manage(HotSearchProvider::new(
-                app.path()
-                    .app_cache_dir()
-                    .ok()
-                    .map(|path| path.join("music-hot-search-v1")),
-            )?);
-            let app_data = app.path().app_data_dir()?;
-            let blobs =
-                infrastructure::plugins::blob::BlobStorage::at(app_data.join("plugin-blobs"));
+            let storage_state = infrastructure::storage_governance::StorageState::default();
+            app.manage(storage_state.clone());
+            let blobs = std::sync::Arc::new(
+                infrastructure::plugins::blob::BlobStorage::at(app_data.join("plugin-blobs"))
+                    .with_storage_state(storage_state.clone()),
+            );
+            storage_state.register_reclaimer(blobs.clone());
             app.manage(
                 infrastructure::plugins::PluginRegistry::new(
                     app_data.join("plugins-v1"),
                     app.package_info().version.clone(),
                     &app.config().identifier,
                 )
-                .with_private_blobs(blobs.clone()),
+                .with_private_blobs((*blobs).clone()),
             );
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_platform::PluginHost::default());
@@ -175,30 +161,77 @@ pub fn run() {
             ));
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             app.manage(interface::plugin_service::PluginServices::default());
-            global_shortcuts::start(app.handle().clone());
             #[cfg(desktop)]
             app.manage(mini_player::MiniPlayerState::default());
             #[cfg(desktop)]
             app.manage(floating_lyrics::FloatingLyrics::default());
             #[cfg(desktop)]
-            desktop_media::initialize(app.handle());
-            #[cfg(target_os = "ios")]
-            ios_playback::initialize(app.handle().clone());
-            #[cfg(target_os = "android")]
-            {
-                interface::media::observe_android_listening(app.handle().clone());
-                android_playback::initialize(app.handle().clone());
+            app.manage(interface::plugin_window::PluginWindows::default());
+
+            if recovery_required {
+                // Recovery keeps only the controls needed by the recovery shell and
+                // must not let any optional background service abort startup.
+                diagnostics.startup_step(Step::MediaProxy, Outcome::Skipped);
+                diagnostics.startup_step(Step::NativeReady, Outcome::Skipped);
+            } else {
+                diagnostics.startup_step(Step::MediaProxy, Outcome::Started);
+                let media_proxy =
+                    tauri::async_runtime::block_on(MediaProxy::start_cached(app.handle().clone()))
+                        .inspect_err(|_| {
+                            diagnostics.startup_step(Step::MediaProxy, Outcome::Failed)
+                        })?;
+                diagnostics.startup_step(Step::MediaProxy, Outcome::Succeeded);
+                diagnostics.startup_step(Step::NativeReady, Outcome::Started);
+                infrastructure::providers::bilibili::initialize_requests(&app_data);
+                let bilibili = BilibiliProvider::new()?;
+                let saved_cookie = app
+                    .state::<infrastructure::database::Database>()
+                    .0
+                    .lock()
+                    .ok()
+                    .and_then(|connection| {
+                        AuthRepository::get_cookie(&connection, "bilibili")
+                            .ok()
+                            .flatten()
+                    });
+                tauri::async_runtime::block_on(bilibili.set_session_cookie(saved_cookie));
+                app.manage(interface::recommendation::RecommendationState::new(
+                    app.handle(),
+                ));
+                app.manage(media_proxy);
+                app.manage(bilibili);
+                app.manage(LrclibProvider::new()?);
+                app.manage(infrastructure::offline_media::OfflineMedia::default());
+                infrastructure::offline_subtitles::prune_in_background(app.handle());
+                app.manage(MusicCatalogProvider::new()?);
+                #[cfg(any(not(feature = "external-desktop-plugins"), test))]
+                app.manage(HotSearchProvider::new(
+                    app.path()
+                        .app_cache_dir()
+                        .ok()
+                        .map(|path| path.join("music-hot-search-v1")),
+                )?);
+                global_shortcuts::start(app.handle().clone());
+                #[cfg(desktop)]
+                desktop_media::initialize(app.handle());
+                #[cfg(target_os = "ios")]
+                ios_playback::initialize(app.handle().clone());
+                #[cfg(target_os = "android")]
+                {
+                    interface::media::observe_android_listening(app.handle().clone());
+                    android_playback::initialize(app.handle().clone());
+                }
+                #[cfg(target_env = "ohos")]
+                {
+                    ohos_playback::initialize(app.handle().clone());
+                    interface::media::observe_ohos_listening(app.handle().clone());
+                }
+                #[cfg(desktop)]
+                tray_player::initialize(app.handle()).inspect_err(|_| {
+                    diagnostics.startup_step(Step::NativeReady, Outcome::Failed);
+                })?;
+                diagnostics.startup_step(Step::NativeReady, Outcome::Succeeded);
             }
-            #[cfg(target_env = "ohos")]
-            {
-                ohos_playback::initialize(app.handle().clone());
-                interface::media::observe_ohos_listening(app.handle().clone());
-            }
-            #[cfg(desktop)]
-            tray_player::initialize(app.handle()).inspect_err(|_| {
-                diagnostics.startup_step(Step::NativeReady, Outcome::Failed);
-            })?;
-            diagnostics.startup_step(Step::NativeReady, Outcome::Succeeded);
             diagnostics.startup_step(Step::WebviewReady, Outcome::Started);
             #[cfg(target_os = "windows")]
             if let Some(webview) = app.get_webview_window("main") {
@@ -211,6 +244,7 @@ pub fn run() {
             interface::playback_cache::offline_playable_tracks,
             interface::playback_cache::playback_cache_limit,
             interface::playback_cache::playback_cache_clear,
+            interface::storage::storage_overview,
             #[cfg(desktop)]
             desktop_media::desktop_media_update,
             #[cfg(desktop)]
@@ -233,6 +267,16 @@ pub fn run() {
             floating_lyrics::floating_lyrics_unlock,
             #[cfg(desktop)]
             floating_lyrics::floating_lyrics_unlock_ready,
+            #[cfg(desktop)]
+            interface::plugin_window::plugin_window_snapshot,
+            #[cfg(desktop)]
+            interface::plugin_window::plugin_window_close,
+            #[cfg(desktop)]
+            interface::plugin_window::plugin_window_host_stage,
+            #[cfg(desktop)]
+            interface::plugin_window::plugin_window_host_clock,
+            #[cfg(desktop)]
+            interface::plugin_window::plugin_window_activity,
             #[cfg(desktop)]
             mini_player::desktop_mini_set,
             #[cfg(desktop)]
@@ -299,10 +343,18 @@ pub fn run() {
             sync::sync_delete_cloud,
             interface::commands::app_health,
             interface::diagnostics::diagnostic_environment,
+            interface::diagnostics::startup_boot_status,
+            interface::diagnostics::startup_retry_database_open,
             interface::diagnostics::diagnostics_record,
             interface::diagnostics::diagnostics_recent,
             interface::diagnostics::diagnostics_clear,
+            interface::diagnostics::operation_timeline_set_enabled,
+            interface::diagnostics::operation_timeline_record,
+            interface::diagnostics::operation_timeline_finish,
+            interface::diagnostics::operation_timeline_snapshot,
+            interface::diagnostics::operation_timeline_clear,
             interface::diagnostics::diagnostics_ready,
+            interface::drawing_budget::drawing_budget_lease,
             #[cfg(desktop)]
             interface::diagnostics::diagnostics_save_report,
             interface::commands::app_check_update,
@@ -374,17 +426,23 @@ pub fn run() {
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_platform::extension_theme,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::plugin_platform::extension_visual_document,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_platform::extension_icon_theme,
             #[cfg(desktop)]
             interface::plugin_platform::extension_current_icon_theme,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_platform::extension_dispatch,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::plugin_platform::extension_cancel,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_platform::extension_task_scope,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_platform::extension_complete,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_platform::extension_focus_main,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::plugin_platform::extension_user_wait,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_library::extension_library_commit,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
@@ -566,6 +624,9 @@ pub fn run() {
             interface::downloads::download_track,
         ])
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                interface::drawing_budget::release_window(window.label());
+            }
             #[cfg(desktop)]
             if window.label() == "main"
                 && matches!(event, tauri::WindowEvent::Focused(true))
@@ -598,11 +659,13 @@ pub fn run() {
             {
                 registry.recheck_desktop_authority();
             }
-            if matches!(event, tauri::RunEvent::Exit)
-                && let Some(diagnostics) =
+            if matches!(event, tauri::RunEvent::Exit) {
+                interface::drawing_budget::release_all_windows();
+                if let Some(diagnostics) =
                     app.try_state::<infrastructure::diagnostics::Diagnostics>()
-            {
-                diagnostics.flush_on_exit();
+                {
+                    diagnostics.flush_on_exit();
+                }
             }
             #[cfg(desktop)]
             if let tauri::RunEvent::ExitRequested { code, ref api, .. } = event {

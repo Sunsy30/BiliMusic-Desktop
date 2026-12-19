@@ -83,7 +83,8 @@ const { sdk, dispatch, dispose } = createSdk({
   request,
   register(kind, id, descriptor) {
     notify('$register', [kind, id, descriptor ?? null])
-    return () => { notify('$unregister', [kind, id]) }
+    const token = descriptor?.callbackToken
+    return () => { notify('$unregister', token === undefined ? [kind, id] : [kind, id, token]) }
   },
   subscribe(event) {
     notify('$subscribe', [event])
@@ -126,6 +127,17 @@ export function complete(id, succeeded, payload) {
   const value = parse(payload)
   if (succeeded) task.resolve(value)
   else task.reject(Object.assign(error(value.code, value.message), value))
+}
+
+export function cancelPending(code, message) {
+  for (const id of [...pending.keys()]) {
+    const task = pending.get(id)
+    if (!task) continue
+    pending.delete(id)
+    task.cleanup()
+    transmit('cancel', id)
+    task.reject(error(code, message))
+  }
 }
 
 export function count() {

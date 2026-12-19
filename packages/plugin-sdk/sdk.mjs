@@ -1,8 +1,29 @@
 import { EVENTS, METHODS, PluginError, validateArgs } from './contract.mjs';
 export { HOST_API_VERSION, PluginError } from './contract.mjs';
 const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const base64Lookup = (() => {
+    const table = new Uint8Array(128);
+    for (let index = 0; index < alphabet.length; index++)
+        table[alphabet.charCodeAt(index)] = index;
+    return table;
+})();
+let nativeBase64Mode = 0;
+const nativeCodecBridge = (() => {
+    const root = globalThis;
+    const bridge = root.__bilimusicPrivateNativeCodec;
+    if (!bridge)
+        return undefined;
+    delete root.__bilimusicPrivateNativeCodec;
+    root.__bilimusicPrivateSdkCodecMode = (mask) => {
+        nativeBase64Mode = Number(mask) >>> 0;
+    };
+    return bridge;
+})();
 const own = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
+let sdkInstanceCounter = 0;
 function encodeBytes(bytes) {
+    if (nativeCodecBridge && (nativeBase64Mode & 2) !== 0)
+        return nativeCodecBridge.base64Encode(bytes);
     const chunks = [];
     let chunk = '';
     for (let i = 0; i < bytes.length; i += 3) {
@@ -17,17 +38,37 @@ function encodeBytes(bytes) {
     return chunks.join('');
 }
 function decodeBytes(encoded) {
-    if (typeof encoded !== 'string' || encoded.length % 4 !== 0 || encoded.length > 24 * 1024 * 1024 || !/^[A-Za-z0-9+/]*={0,2}$/.test(encoded)) {
+    if (typeof encoded !== 'string' || encoded.length % 4 !== 0 || encoded.length > 24 * 1024 * 1024) {
         throw new PluginError('invalid_argument', 'Invalid SDK byte payload');
     }
+    if (nativeCodecBridge && (nativeBase64Mode & 2) !== 0) {
+        const decoded = nativeCodecBridge.base64Decode(encoded);
+        if (typeof decoded === 'string')
+            throw new PluginError('invalid_argument', 'Invalid SDK byte payload');
+        return decoded;
+    }
+    let bodyLength = encoded.length;
     let padding = 0;
-    if (encoded.endsWith('=='))
-        padding = 2;
-    else if (encoded.endsWith('='))
+    if (bodyLength > 0 && encoded[bodyLength - 1] === '=') {
         padding = 1;
+        bodyLength--;
+        if (bodyLength > 0 && encoded[bodyLength - 1] === '=') {
+            padding = 2;
+            bodyLength--;
+        }
+    }
+    // Validate bounded chunks so a 1 MiB payload cannot exhaust the engine's
+    // regexp/JS stack; padding may only appear at the end of the final block.
+    for (let start = 0; start < bodyLength; start += 4096) {
+        const end = Math.min(start + 4096, bodyLength);
+        if (!/^[A-Za-z0-9+/]*$/.test(encoded.slice(start, end))) {
+            throw new PluginError('invalid_argument', 'Invalid SDK byte payload');
+        }
+    }
     const bytes = new Uint8Array((encoded.length / 4) * 3 - padding);
+    const lookup = base64Lookup;
     for (let i = 0, j = 0; i < encoded.length; i += 4, j += 3) {
-        const value = (alphabet.indexOf(encoded[i]) << 18) | (alphabet.indexOf(encoded[i + 1]) << 12) | (Math.max(0, alphabet.indexOf(encoded[i + 2])) << 6) | Math.max(0, alphabet.indexOf(encoded[i + 3]));
+        const value = (lookup[encoded.charCodeAt(i)] << 18) | (lookup[encoded.charCodeAt(i + 1)] << 12) | (lookup[encoded.charCodeAt(i + 2)] << 6) | lookup[encoded.charCodeAt(i + 3)];
         bytes[j] = value >>> 16;
         if (j + 1 < bytes.length)
             bytes[j + 1] = value >>> 8;
@@ -117,8 +158,11 @@ export function createSdk(transport) {
     const sdk = Object.create(null);
     const commands = new Map();
     const views = new Map();
-    const extensions = new Map();
+    const extensionBindings = new Map();
+    const extensionSequences = new Map();
     const extensionCleanup = new Map();
+    const instanceNonce = `${++sdkInstanceCounter}-${Date.now().toString(36)}`;
+    let nextBindingSequence = 0;
     const tools = new Map();
     const listeners = new Map();
     const unsubscribe = new Map();
@@ -142,20 +186,35 @@ export function createSdk(transport) {
         'extensions.provide': (descriptor, callback) => {
             const info = descriptor;
             const id = `${info.contract}@${info.version}`;
-            const release = bind(extensions, id, callback);
+            if (extensionBindings.has(id))
+                throw new PluginError('conflict', 'Plugin callback is already registered');
+            const sequence = (extensionSequences.get(id) ?? 0) + 1;
+            extensionSequences.set(id, sequence);
+            const token = `cb:${instanceNonce}:${++nextBindingSequence}`;
+            const binding = { callback: callback, token, sequence };
+            extensionBindings.set(id, binding);
             let deregister;
+            const descriptorWithToken = { ...info, callbackToken: token };
             try {
-                deregister = transport.register?.('extension', id, info);
+                deregister = transport.register?.('extension', id, descriptorWithToken);
             }
             catch (error) {
-                release();
+                if (extensionBindings.get(id) === binding)
+                    extensionBindings.delete(id);
+                if ((extensionSequences.get(id) ?? 0) === sequence) {
+                    if (sequence === 1)
+                        extensionSequences.delete(id);
+                    else
+                        extensionSequences.set(id, sequence - 1);
+                }
                 throw sdkError(error);
             }
             const off = () => {
                 if (extensionCleanup.get(id) !== off)
                     return;
                 extensionCleanup.delete(id);
-                release();
+                if (extensionBindings.get(id) === binding)
+                    extensionBindings.delete(id);
                 if (typeof deregister === 'function')
                     deregister();
             };
@@ -242,6 +301,26 @@ export function createSdk(transport) {
             api.onChanged = handler => subscribe('storage.changed', (event) => handler(event.value));
         Object.freeze(api);
     }
+    function resolveExtensionBinding(message, expectedBinding) {
+        const id = `${message.contract}@${message.version}`;
+        const binding = extensionBindings.get(id);
+        const expected = message.$registration;
+        if (expected !== undefined && expected !== null && typeof expected !== 'string')
+            throw new PluginError('invalid_argument', 'Invalid plugin registration identity');
+        if (expectedBinding && binding !== expectedBinding)
+            throw new PluginError('stale_context', 'Plugin extension provider is no longer current');
+        if (!binding) {
+            if (typeof expected === 'string')
+                throw new PluginError('stale_context', 'Plugin extension provider is no longer current');
+            throw new PluginError('not_found', 'Plugin extension provider is not registered');
+        }
+        if (typeof expected === 'string') {
+            const current = expected === '$initial' ? binding.sequence === 1 : binding.token === expected;
+            if (!current)
+                throw new PluginError('stale_context', 'Plugin extension provider is no longer current');
+        }
+        return binding;
+    }
     async function dispatch(method, args) {
         const message = decodeSdkValue(args);
         switch (method) {
@@ -260,10 +339,10 @@ export function createSdk(transport) {
                 return encodeSdkValue(await callback(message.payload, message.window));
             }
             case 'extension': {
-                const callback = extensions.get(`${message.contract}@${message.version}`);
-                if (!callback)
-                    throw new PluginError('not_found', 'Plugin extension provider is not registered');
-                return encodeSdkValue(await callback({ method: message.method, input: message.input }));
+                const binding = resolveExtensionBinding(message);
+                const result = await binding.callback({ method: message.method, input: message.input });
+                resolveExtensionBinding(message, binding);
+                return encodeSdkValue(result);
             }
             case 'event': {
                 const callbacks = listeners.get(message.event) ?? [];
@@ -291,7 +370,8 @@ export function createSdk(transport) {
         listeners.clear();
         commands.clear();
         views.clear();
-        extensions.clear();
+        extensionBindings.clear();
+        extensionSequences.clear();
         tools.clear();
     }
     return { sdk: Object.freeze(sdk), dispatch, dispose };

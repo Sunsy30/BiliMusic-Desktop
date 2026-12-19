@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark" class="preview-page">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>BiliMusic 视觉预览</title>
+    <link rel="stylesheet" href="/preview.css">
+    <script type="module" src="/preview-app.mjs"></script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">BM</span>
+        <div>
+          <h1>视觉预览</h1>
+          <p class="subtitle" id="project-meta">正在读取插件工程…</p>
+        </div>
+      </div>
+      <div class="topbar-status" id="project-badges" aria-live="polite"></div>
+    </header>
+
+    <main class="workbench">
+      <aside class="controls" aria-label="预览控制">
+        <section class="control-group">
+          <label for="contribution">贡献</label>
+          <select id="contribution" aria-label="选择视觉贡献"></select>
+          <p class="hint" id="contribution-hint">选择要预览的效果、组件、布局或预设。</p>
+        </section>
+
+        <section class="control-group">
+          <label for="device">设备</label>
+          <select id="device">
+            <option value="mobile">手机 360</option>
+            <option value="tablet">平板 768</option>
+            <option value="car">车机 / TV 960</option>
+            <option value="desktop">桌面 1280</option>
+          </select>
+          <label for="theme">主题</label>
+          <select id="theme">
+            <option value="dark">深色</option>
+            <option value="light">浅色</option>
+          </select>
+        </section>
+
+        <section class="control-group toggles" aria-label="回放降级样本">
+          <h2>回放与降级</h2>
+          <label class="toggle"><input type="checkbox" id="fixed-clock" checked> <span>固定时钟（16.7ms/帧）</span></label>
+          <label class="toggle"><input type="checkbox" id="show-cover" checked> <span>显示封面（取消为无封面）</span></label>
+          <label class="toggle"><input type="checkbox" id="disable-gpu"> <span>无 GPU（基础回退）</span></label>
+          <label class="toggle"><input type="checkbox" id="reduced-motion"> <span>减少动态效果</span></label>
+          <label class="toggle"><input type="checkbox" id="long-text"> <span>长文本样本</span></label>
+          <p class="hint" id="bands-note" role="status">无频段回退：预览不连接真实音频，音频输入按宿主时间/零值回退。</p>
+        </section>
+
+        <section class="control-group playback" aria-label="播放控制">
+          <h2>播放</h2>
+          <div class="button-row">
+            <button type="button" class="ui-btn ui-btn-primary" id="play">播放</button>
+            <button type="button" class="ui-btn" id="step">逐帧</button>
+            <button type="button" class="ui-btn" id="reset">回到 0</button>
+          </div>
+          <div class="scrub" id="scrub" role="slider" tabindex="0" aria-label="播放进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <div class="scrub-track"><div class="scrub-fill" id="scrub-fill"></div></div>
+            <div class="scrub-thumb" id="scrub-thumb"></div>
+          </div>
+          <div class="readout">
+            <span id="time-readout">0 / 3000 ms</span>
+            <span id="progress-readout">0%</span>
+          </div>
+          <div class="button-row">
+            <button type="button" class="ui-btn" id="drag-cancel">回拖并取消</button>
+            <button type="button" class="ui-btn" id="drag-confirm">回拖并确认</button>
+          </div>
+          <p class="hint">在进度条上按住拖动可手势回拖；方向键可逐级调整。</p>
+        </section>
+      </aside>
+
+      <section class="workspace" aria-label="预览画布与诊断">
+        <div class="stage-shell" id="stage-shell" data-device="mobile">
+          <div class="stage" id="stage" data-cover="true" data-long="false" aria-label="效果预览画布">
+            <div class="stage-card" data-target="player.surface">
+              <div class="stage-background" data-target="background"></div>
+              <div class="stage-scene" data-target="scene">
+                <div class="stage-cover" data-target="artwork">
+                  <div class="cover-art" aria-hidden="true"></div>
+                  <span class="cover-label">示例封面</span>
+                </div>
+                <div class="cover-placeholder" id="cover-placeholder" aria-hidden="true">
+                  <span>无封面</span>
+                </div>
+              </div>
+              <div class="stage-content" data-target="container">
+                <div class="stage-heading">
+                  <p class="stage-title" data-target="title">午夜过站</p>
+                  <p class="stage-artist">示例歌手 · 现场版</p>
+                </div>
+                <div class="stage-lines" aria-label="歌词示例">
+                  <p class="line previous" data-line="previous">城市把灯光放得很低</p>
+                  <p class="line active" data-target="text.line"><span class="word" data-target="text.word">夜班列车</span><span class="line-rest">还没有到站</span></p>
+                  <p class="line translation" data-target="text.translation">The night train has not arrived yet</p>
+                  <p class="line next" data-line="next">我在站台数着回声</p>
+                </div>
+                <div class="stage-controls">
+                  <button type="button" class="ui-btn ui-btn-primary stage-play" data-target="control">播放</button>
+                  <div class="stage-progress" data-target="progress"><span class="stage-progress-fill" data-target="indicator"></span></div>
+                </div>
+                <div class="stage-widget" data-target="widget">小组件示例</div>
+              </div>
+              <svg class="stage-paths" id="stage-paths" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"></svg>
+              <div class="stage-extras" id="extra-targets" aria-hidden="true"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="diagnostics">
+          <section class="panel" aria-labelledby="selection-heading">
+            <div class="panel-head">
+              <h2 id="selection-heading">当前选择</h2>
+              <span class="pill" id="selection-reference">未选择</span>
+            </div>
+            <div id="compile-error" class="alert" role="alert" hidden></div>
+            <dl class="meta-grid" id="selection-meta"></dl>
+            <div id="fallback-list" class="pill-row" aria-label="当前回退"></div>
+          </section>
+
+          <section class="panel" aria-labelledby="budget-heading">
+            <div class="panel-head">
+              <h2 id="budget-heading">预算提示</h2>
+              <span class="pill" id="budget-status">预算充足</span>
+            </div>
+            <div id="budget-list" class="budget-list"></div>
+            <ul id="budget-hints" class="hint-list"></ul>
+          </section>
+
+          <section class="panel" aria-labelledby="sample-heading">
+            <div class="panel-head">
+              <h2 id="sample-heading">真实采样值</h2>
+              <span class="pill" id="sample-status">等待采样</span>
+            </div>
+            <pre id="sample-json" class="code-block">—</pre>
+          </section>
+
+          <section class="panel" aria-labelledby="log-heading">
+            <div class="panel-head">
+              <h2 id="log-heading">输入与回退记录</h2>
+              <button type="button" class="ui-btn ui-btn-small" id="clear-log">清空</button>
+            </div>
+            <ol id="event-log" class="event-log"></ol>
+          </section>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>

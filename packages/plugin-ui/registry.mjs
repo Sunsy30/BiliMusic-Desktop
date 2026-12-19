@@ -3,7 +3,7 @@ export const bindings = {
     'Grid': { 'events': [], 'children': true },
     'Text': { 'events': [], 'children': false },
     'Button': { 'events': ['press'], 'children': false },
-    'Input': { 'events': ['input', 'submit'], 'children': false },
+    'Input': { 'events': ['input', 'submit', 'clear'], 'children': false },
     'Tabs': { 'events': ['change'], 'children': false },
     'Skeleton': { 'events': [], 'children': false },
     'Artwork': { 'events': [], 'children': false },
@@ -11,6 +11,13 @@ export const bindings = {
     'TrackList': { 'events': ['range', 'press', 'menu', 'selectVideo'], 'children': false, 'capability': 'bilimusic.content.browse' },
     'VideoPicker': { 'events': ['select', 'cancel'], 'children': false, 'capability': 'catalog.search' },
     'Menu': { 'events': ['select'], 'children': false },
-    'Status': { 'events': ['retry', 'refresh'], 'children': false }
+    'Status': { 'events': ['retry', 'refresh'], 'children': false },
+    'Divider': { 'events': [], 'children': false },
+    'Surface': { 'events': [], 'children': true },
+    'Notice': { 'events': [], 'children': true },
+    'Badge': { 'events': [], 'children': false },
+    'Icon': { 'events': [], 'children': false },
+    'Dialog': { 'events': ['dismiss'], 'children': true },
+    'DialogFooter': { 'events': [], 'children': true }
 };
 export const limits = { 'pageEntries': 200, 'batchBytes': 65536, 'unacknowledged': 4, 'nodes': 4096, 'depth': 32, 'icons': 64, 'navigationDepth': 8, 'navigationBytes': 131072 };

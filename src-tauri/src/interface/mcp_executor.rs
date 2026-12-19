@@ -5,10 +5,8 @@
 //! and the result is returned as structured content. Built-in `bm.*` tools go
 //! to the host session ([`BuiltinCaller`]) instead of a plugin.
 //!
-//! The Tauri caller added with service wiring re-checks the instance
-//! generation right before dispatch, so a call queued before a stop or account
-//! switch cannot reach the next generation. Cancellation stops waiting and the
-//! late plugin result is dropped.
+//! Keep the registration approved by policy intact across the dispatch boundary.
+//! A plugin can replace a tool even within the same instance.
 
 use crate::{
     infrastructure::bmmcp::{
@@ -26,13 +24,13 @@ use serde_json::{Map, Value};
 use std::{future::Future, pin::Pin, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
-/// Where the executor sends a plugin tool call. The Tauri implementation
-/// resolves the running instance; tests use a fake.
+/// Before dispatch, the caller must verify the running instance generation
+/// and compare the live registration with `tool` using `same_registration`.
+/// A matching plugin id and tool name alone cannot identify an approved call.
 pub(crate) trait ToolCaller: Send + Sync + 'static {
     fn call<'a>(
         &'a self,
-        plugin_id: &str,
-        name: &str,
+        tool: RegisteredTool,
         input: Value,
         cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>>;
@@ -58,13 +56,10 @@ impl ToolExecutor for HostExecutor {
     ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>> {
         Box::pin(async move {
             let input = arguments.map_or(Value::Null, Value::Object);
-            let result = match tool.owner() {
-                ToolOwner::Plugin { id: plugin_id, .. } => {
-                    self.caller
-                        .call(plugin_id, tool.name(), input, cancellation)
-                        .await
-                }
-                ToolOwner::Builtin => self.builtins.call(tool.name(), input, cancellation).await,
+            let result = if matches!(tool.owner(), ToolOwner::Plugin { .. }) {
+                self.caller.call(tool, input, cancellation).await
+            } else {
+                self.builtins.call(tool.name(), input, cancellation).await
             };
             match result {
                 Ok(value) => Ok(response(value)),
@@ -103,7 +98,7 @@ mod tests {
     use std::{future::ready, sync::Mutex};
 
     struct Fake {
-        calls: Mutex<Vec<(String, String, Value, CancellationToken)>>,
+        calls: Mutex<Vec<(RegisteredTool, Value, CancellationToken)>>,
         result: Result<Value, PluginFailure>,
     }
 
@@ -119,17 +114,11 @@ mod tests {
     impl ToolCaller for Fake {
         fn call<'a>(
             &'a self,
-            plugin_id: &str,
-            name: &str,
+            tool: RegisteredTool,
             input: Value,
             cancellation: CancellationToken,
         ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>> {
-            self.calls.lock().unwrap().push((
-                plugin_id.to_owned(),
-                name.to_owned(),
-                input,
-                cancellation,
-            ));
+            self.calls.lock().unwrap().push((tool, input, cancellation));
             Box::pin(ready(self.result.clone()))
         }
     }
@@ -165,11 +154,14 @@ mod tests {
     }
 
     fn plugin_tool() -> RegisteredTool {
-        let tools = ToolRegistry::new();
+        register_tool(&ToolRegistry::new(), "one")
+    }
+
+    fn register_tool(tools: &ToolRegistry, instance: &str) -> RegisteredTool {
         tools
             .register_plugin(
                 "sunsy30.know",
-                "one",
+                instance,
                 &[],
                 descriptor("sunsy30.know.search"),
                 || true,
@@ -211,9 +203,36 @@ mod tests {
         );
         let calls = fake.calls.lock().unwrap();
         assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].0, "sunsy30.know");
-        assert_eq!(calls[0].1, "sunsy30.know.search");
-        assert_eq!(calls[0].2, json!({"query": "x"}));
+        assert_eq!(
+            calls[0].0.owner(),
+            &ToolOwner::plugin("sunsy30.know", "one")
+        );
+        assert_eq!(calls[0].0.name(), "sunsy30.know.search");
+        assert_eq!(calls[0].1, json!({"query": "x"}));
+    }
+
+    #[tokio::test]
+    async fn queued_call_preserves_the_approved_registration_after_replacement() {
+        for instance in ["one", "two"] {
+            let tools = ToolRegistry::new();
+            let approved = register_tool(&tools, "one");
+            let fake = Fake::new(Ok(Value::Null));
+            let executor = HostExecutor::new(fake.clone(), FakeBuiltins::unused());
+            let token = CancellationToken::new();
+            let queued = executor.execute(approved.clone(), None, token.clone());
+
+            assert!(tools.unregister(approved.owner(), approved.name()));
+            let replacement = register_tool(&tools, instance);
+            queued.await.unwrap();
+
+            let calls = fake.calls.lock().unwrap();
+            assert_eq!(calls.len(), 1);
+            let (received, _, cancellation) = &calls[0];
+            assert!(received.same_registration(&approved));
+            assert!(!received.same_registration(&replacement));
+            token.cancel();
+            assert!(cancellation.is_cancelled());
+        }
     }
 
     #[tokio::test]

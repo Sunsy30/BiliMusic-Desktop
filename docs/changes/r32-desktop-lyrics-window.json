@@ -1,0 +1,15 @@
+{
+  "kind": "added",
+  "platforms": [
+    "mac",
+    "mac-intel",
+    "windows",
+    "windows-arm64",
+    "linux-x64-deb",
+    "linux-x64-appimage",
+    "linux-arm64-deb",
+    "linux-arm64-appimage"
+  ],
+  "summary": "桌面插件可通过受限能力控制宿主管理的独立歌词窗口，并复用应用内 R30 歌词舞台效果。",
+  "detail": "新增 window.floating 权限和 window.create/update/setAlwaysOnTop/setClickThrough/setPosition/setTransparent/close 接口。宿主复用悬浮歌词窗口的平台适配，只向窗口发送校验并归一化后的展示数据；主窗口按 R27 选择发布经宿主验证的歌词舞台效果，Rust 从活动插件包读取清单与文档并绑定授权摘要，另以约 250ms 稀疏锚点提供最小播放时钟，独立窗复用 R30 控制器本地采样，不逐帧调用插件，window.update 按句柄限频并在过频时返回 rate_limited。独立窗舞台歌词沿用悬浮歌词字号变量，不随界面文字大小缩放。句柄绑定插件实例、账号、包摘要、授权版本和过期时间；撤权、停用、升级、卸载、授权变更或切换账号时立即释放旧窗口与引用效果，退回内置悬浮歌词，应用内歌词保持连续。两个作者可共用同一窗口能力，非桌面端不编译或注册专有窗口实现。"
+}

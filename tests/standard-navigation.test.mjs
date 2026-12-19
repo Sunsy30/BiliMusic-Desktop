@@ -58,22 +58,38 @@ async function setup(t, dispatch, navigation = 'push') {
 test('standard page restores local state on first back and exits only at root', async t => {
   const {page, current, press} = await setup(t, () => 'Detail')
   page.memory.anchor = 1234
-  page.memory.input.set('title', 'text')
   page.remember('expanded', 'first')
   await press()
   assert.equal(current(), 'Detail')
   assert.ok(page.hasParent)
   assert.equal(page.memory.anchor, undefined)
+  assert.equal(page.memory.expanded, undefined)
   assert.equal(page.memory.input.size, 0)
   backEmbeddedView(true)
   await tick()
   assert.equal(current(), 'Home')
   assert.equal(page.hasParent, false)
   assert.equal(page.memory.anchor, 1234)
-  assert.equal(page.memory.input.get('title'), 'text')
+  assert.equal(page.memory.input.size, 0)
   assert.equal(page.memory.expanded, 'first')
   backEmbeddedView(true)
   assert.equal(useEmbeddedExtensionView.getState().current, undefined)
+})
+test('route history preserves legacy Input drafts for the parent route', async t => {
+  const {page, press} = await setup(t, () => 'Detail')
+  page.memory.anchor = 321
+  page.remember('expanded', 'first')
+  page.memory.input.set('title', 'half-typed')
+  await press()
+  const savedRoute = page.history.at(-1)
+  assert.deepEqual(savedRoute.memory, {expanded: 'first', anchor: 321, input: new Map([['title', 'half-typed']])})
+  assert.equal(page.memory.input.size, 0, 'the pushed route starts with its own empty draft map')
+  backEmbeddedView(true)
+  await tick()
+  assert.equal(page.memory.anchor, 321)
+  assert.equal(page.memory.expanded, 'first')
+  assert.equal(page.memory.input.get('title'), 'half-typed')
+  backEmbeddedView(true)
 })
 test('back during dispatch consumes the pending push and ignores the late child', async t => {
   let complete
@@ -122,6 +138,29 @@ test('empty or failed actions never add a level, and stopping a plugin invalidat
   await request
   assert.equal(useEmbeddedExtensionView.getState().current, undefined)
   assert.equal(useStandardPages.getState().pages.length, 0)
+})
+
+test('an exited page rejects in-flight and later plugin responses until it is reopened', async t => {
+  let complete,
+    dispatched = 0
+  const {page, current, press} = await setup(t, () => {
+    dispatched++
+    return new Promise(resolve => {
+      complete = resolve
+    })
+  })
+  const request = press()
+  await tick()
+  assert.equal(dispatched, 1)
+  page.exit()
+  assert.equal(page.status.getState().exited, true)
+  complete('Late')
+  await request
+  assert.equal(current(), 'Home')
+  assert.equal(page.status.getState().exited, true)
+  await press()
+  assert.equal(dispatched, 1, 'events are ignored while the page is exited')
+  assert.equal(current(), 'Home')
 })
 
 test('only a passive avatar and title group above a nested track list becomes a detail heading', () => {

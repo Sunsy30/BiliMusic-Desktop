@@ -20,6 +20,23 @@ pub struct DiagnosticEnvironment {
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
+pub fn startup_boot_status(
+    status: tauri::State<'_, crate::infrastructure::startup_recovery::StartupRecoveryState>,
+) -> crate::infrastructure::startup_recovery::StartupBootStatus {
+    status.status()
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn startup_retry_database_open(
+    status: tauri::State<'_, crate::infrastructure::startup_recovery::StartupRecoveryState>,
+    database: tauri::State<'_, Database>,
+) -> Result<crate::infrastructure::startup_recovery::StartupRetryResult, String> {
+    status.retry_database_open(database.inner())
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn diagnostic_environment(webview: Webview) -> DiagnosticEnvironment {
     #[cfg(target_os = "android")]
     let native = tauri_plugin_android_player::diagnostic_environment(webview.app_handle()).await;
@@ -156,8 +173,58 @@ fn desktop_environment() -> DiagnosticEnvironment {
 use crate::infrastructure::{
     database::{Database, account_session},
     diagnostics::{Area, Diagnostics, Input, Outcome, Record, Step},
+    operation_timeline::{OperationTimeline, TimelineInput, TimelineView},
 };
 use tauri::State;
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn operation_timeline_set_enabled(
+    timeline: State<'_, OperationTimeline>,
+    enabled: bool,
+) -> Result<bool, &'static str> {
+    if enabled && !cfg!(debug_assertions) {
+        return Err("仅开发态可用");
+    }
+    Ok(timeline.set_enabled(enabled))
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn operation_timeline_record(
+    timeline: State<'_, OperationTimeline>,
+    event: TimelineInput,
+) -> Result<bool, &'static str> {
+    timeline.record_web(event)
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn operation_timeline_finish(
+    timeline: State<'_, OperationTimeline>,
+    id: String,
+) -> Result<(), &'static str> {
+    timeline.finish(&id);
+    Ok(())
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn operation_timeline_snapshot(
+    timeline: State<'_, OperationTimeline>,
+    id: Option<String>,
+) -> Result<Vec<TimelineView>, &'static str> {
+    Ok(timeline.snapshot(id.as_deref()))
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn operation_timeline_clear(
+    timeline: State<'_, OperationTimeline>,
+) -> Result<(), &'static str> {
+    timeline.clear();
+    Ok(())
+}
 
 fn checked_profile(database: &Database, expected: &str) -> Result<String, &'static str> {
     let conn = database.0.lock().map_err(|_| "诊断记录暂不可用")?;
@@ -191,6 +258,10 @@ pub fn diagnostics_record(
                     crate::infrastructure::diagnostics::now_ms(),
                 );
             }
+            return Ok(());
+        }
+        Area::Update => {
+            diagnostics.record(None, event);
             return Ok(());
         }
         Area::Startup | Area::Sync | Area::Download | Area::Plugin => return Err("诊断事件无效"),

@@ -6,15 +6,20 @@
 import {h} from 'preact'
 import {Button, preactView, Stack, Text} from '@bilimusic/plugin-ui/preact'
 
-export default preactView(({state}) => h(Stack, {gap: 'small'},
-  h(Text, {value: state.title}),
-  h(Button, {label: '刷新', onPress: () => 'refresh'})
-))
+export default preactView(({state}) => h(Stack, {gap: 'small'}, h(Text, {value: state.title}), h(Button, {label: '刷新', onPress: () => 'refresh'})))
 ```
 
 组件也可从 `components` 聚合读取。命名导出带有规范名 `displayName` 和 `Symbol.for('bilimusic.host-component')` 标记，构建期收集清单时不要依赖 `Function.name`。导入模块本身不创建 DOM，首次 `element()`/`defineView()` 时才注册 Remote DOM 自定义元素。
 
-其他框架通过 `defineView((root, initial) => ({update, close}))` 挂载。`element('Text', {value: '标题'})` 创建节点，更新 `element.model` 修改数据。组合组件在插件侧展开，每次调用结束后只发送最终属性和结构变化。节点与事件定义由 `npm run plugins:contracts` 从组件表生成。
+## 标准页运行时版本与导入限制
+
+- 宿主只提供裸 `preact` 核心（11.3.0）。工具链 `@bilimusic/plugin-tools` 从自身依赖锚点解析固定 11.3.0，并把 `preact/hooks`、`preact/jsx-runtime`、`preact/jsx-dev-runtime` 的运行时代码打入 UI 入口；这两个 JSX 子路径在 11.3.0 指向同一个实现文件。它们不会从作者项目安装的 Preact 读取。标准页产物只保留对裸 `preact` 的宿主外置导入，其他依赖继续随视图打包。
+- 构建含标准 `uiEntry` 的页面时，可以不声明 Preact。若 `package.json` 的 `dependencies`、`devDependencies`、`peerDependencies` 或 `optionalDependencies` 中声明了 `preact`，每处版本都须精确写成 `"11.3.0"`。`^`、`~`、`*`、`latest`、`workspace:*`、`catalog:`、组合范围和其他版本都会以 `standard_preact_declaration` 在构建期被拒绝；声明了精确版本但未安装允许构建。
+- 若从作者项目根可以解析到已安装的 `preact`，其 `package.json` 版本必须是 `11.3.0`，否则构建以 `standard_preact_installed` 拒绝并提示安装 `preact@11.3.0`。未声明且未安装、未声明但已安装精确 11.3.0 均允许。声明检查先于已安装检查，因此声明错误时优先报告 `standard_preact_declaration`。
+- 标准页只允许从 `preact`（由宿主提供）以及 `preact/hooks`、`preact/jsx-runtime`、`preact/jsx-dev-runtime`（由工具链打入）导入。`preact/compat`、`preact/debug`、`preact/devtools`、`preact/test-utils`、`preact/compat/client` 等其他 `preact/*` 子路径一律在构建期以 `standard_preact_subpath` 拒绝，不会被打进产物。工具链自身无法解析固定版本的运行时或文件布局不一致时报告 `standard_preact_runtime`。
+- 这些检查只应用于存在标准 `uiEntry` 的构建；纯逻辑项目、自定义 WebView 页面以及纯声明主题/图标包保持原有依赖规则。已经发布并签名的旧插件包加载行为不变。`@bilimusic/plugin-ui` 的 `peerDependencies.preact` 精确为 `"11.3.0"` 且保持可选（`peerDependenciesMeta.preact.optional: true`），未使用标准页的消费者无需安装。
+
+其他框架通过 `defineView((root, initial) => ({update, close}))` 挂载。`element('Text', {value: '标题'})` 创建节点，更新 `element.model` 修改数据。组合组件在插件侧展开，每次调用结束后只发送最终属性和结构变化。节点与事件定义由 `pnpm run plugins:contracts` 从组件表生成。
 
 视图声明里的 `components` 是组件白名单。省略该字段时，宿主跳过这项检查。使用未声明的组件会导致整次更新被拒绝，页面显示“页面更新失败”。
 
@@ -32,9 +37,28 @@ export default preactView(({state}) => h(Stack, {gap: 'small'},
 
 分组内每行备注相同时，备注统一显示在标题右侧。备注不同时，各自显示在对应名称下。可通过 `contributes.icons` 为名称前缀声明图标。图标 ID 为 `field-` 加上用连字符分隔的 Unicode 码点，使用小写十六进制且不补零。例如前缀「来源」对应 `field-6765-6e90`。多个前缀匹配时选最长的一个。图标从插件自身的矢量资源加载，不影响旧版显示文字。
 
+## Hooks、计时器与功能标识
+
+当前标准页视图运行在只提供受限元素树、同步渲染和微任务队列的独立上下文中。`useState` 与 `useLayoutEffect` 当前可用；`useEffect` 当前不可用，计时器、异步状态和按页面调度的异步任务依赖尚未发布的 `standard-ui.timers` 与 `standard-ui.async-state`，当前视图内不可用。不要在视图代码中调用 `useEffect`、`setTimeout` 或依赖原型协议预留行为；把异步逻辑放在业务入口，通过已授权的 SDK 能力处理，再把结果作为页面状态经 `update` 或 `state` 传回。
+
+页面不应假定未列出的能力存在。打开页面前检查 `host.getInfo()` 的 `protocols['standard-ui']`、`components` 与 `features`；当前交付的粗粒度 feature 为 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons` 与 `standard-ui.input`，使用新 Input 属性或 `clear` 事件前须确认 `standard-ui.input`。清单 `minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部 feature 或组件：运行前必须按 `protocols['standard-ui']`、`components` 与 `features` 检查所需能力，缺少所需项时提供降级页面或自定义页，或把所需能力对应的首个应用版本写入 `minAppVersion`；插件不应预先提高 `minAppVersion` 到尚未发布的版本号，而应保留 feature 检查与降级路径。清单 `components` 白名单只能声明实际使用、且本次宿主 `components` 中包含的组件；旧宿主保留 `standard-ui: 1` 兼容，缺少新组件或 feature 时提供降级页面或自定义页。
+
+## 输入组件行为
+
+`Input` 使用插件权威的 `value`。宿主在编辑与输入法组合期间维护本地草稿，以保持输入流畅：
+
+- `value` 变化时同步到输入框并尽量保留光标与选区；相同值不移动选区，也不覆盖尚未确认的本地草稿。`resetKey` 支持 1–160 字符字符串或 0–2147483647 的整数，首次提供的值只作为基线；之后严格变化（含字符串与数字类型切换）会强制同步到当前 `value`，即使值相同也会把光标收回有效范围。
+- `draftOwner` 缺省为 `"host"`，作为旧版只处理 `submit` 的插件兼容路径：宿主按 `label` 与结构路径在页面路由往返中保存并恢复未提交草稿。显式设置 `draftOwner: "plugin"` 表示插件接管输入状态，宿主不保存或恢复跨页面草稿，由插件通过页面状态与 `value`/`resetKey` 回传；编辑期间的本地草稿与输入法保护在两种模式下都生效。
+- 输入法组合期间不派发 `input` 或 `submit`，也不把外部 `value`/`resetKey` 变化写入输入框；`compositionend` 后应用期间最新的外部值或重置，并在组合前后净值变化时只派发一次最终 `input`。Enter 在组合中、`isComposing` 或 keyCode 229 时不触发 `submit`。
+- `maxLength` 为 0 时不设置原生 `maxlength`，仍受 4096 字符合同上限约束；正数同时映射原生属性并作为 `value.length` 上限。SDK 与宿主共享同一校验，超限批次整体拒绝并保留上一确认树，渲染层不静默截断。
+- `clearable` 时，非禁用且草稿非空的输入框显示宿主清空按钮；触发后立即清空并聚焦输入框，依次派发 `input('')` 与 `clear`，只送达已注册的动作。`leadingIcon` 是 `aria-hidden` 装饰图标，不响应点击。
+- `description` 由宿主生成稳定 id 并通过 `aria-describedby` 关联；`invalid` 映射 `aria-invalid="true"` 与错误样式，不插入 `role="alert"`。`labelPosition: "above"` 使用关联的 `<label>`，隐藏标签时使用 `aria-label`。
+- `autofocus` 不暴露任意聚焦方法：页面可见且激活时，宿主按树遍历顺序聚焦首个可聚焦输入框；隐藏或未激活页面不抢焦点。扫描会跳过 `Dialog` 子树，且树中存在标准 `Dialog` 时不会自动聚焦背景控件。
+- 页面历史只为未声明 `draftOwner: "plugin"` 的旧插件保留输入草稿。接管输入状态的插件离开再返回页面时，输入框显示插件当前 `value`；需要保留输入内容时，应把业务状态写入页面状态并通过 `value`/`resetKey` 回传。
+
 ## 传输与回收
 
 - 同一运行时的两个 QuickJS Context 共用 48 MiB 堆和执行时间限制。逻辑入口没有 DOM。只有 UI 包引入 Remote DOM polyfill，标准页没有 SDK 传输函数。
 - 每个页面独立维护序号、基准修订和回调表。`open` 提交首棵树，`state` 推送业务数据，`event` 分发已校验的动作。每个分块携带 `batch`、`full`、`last`，最多 64 KiB。收到 `ack` 后再发下一块。单页最多 4,096 个节点，深度最多 32。
 - 宿主在私有副本上验证结构、权限和动作归属，只有最后一块通过才提交给 `RemoteReceiver`。`resync` 使用宿主最后确认的序号重建，连续两次失败后允许手动重试。`close` 直接使订阅、动作和迟到的响应失效。
-- `node --test tests/standard-tree.test.mjs` 回放单行更新、倒序、丢批、重试和回收。`npm run test:rust -- plugin_runtime::worker` 通过 esbuild 打包实际 Preact 入口，再交给 QuickJS 执行。
+- `node --test tests/standard-tree.test.mjs` 回放单行更新、倒序、丢批、重试和回收。`pnpm run test:rust plugin_runtime::worker` 通过 esbuild 打包实际 Preact 入口，再交给 QuickJS 执行。

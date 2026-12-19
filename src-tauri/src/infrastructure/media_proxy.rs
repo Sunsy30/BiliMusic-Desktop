@@ -96,16 +96,27 @@ impl MediaProxy {
         Self::start_inner(None, None).await
     }
     pub async fn start_cached(app: tauri::AppHandle) -> Result<Self, Box<dyn std::error::Error>> {
+        let storage = app
+            .state::<crate::infrastructure::storage_governance::StorageState>()
+            .inner()
+            .clone();
         let cache = app
             .path()
             .app_cache_dir()
             .ok()
             .zip(app.path().app_config_dir().ok())
             .and_then(|(root, config)| {
-                PlaybackCache::open(root.join("playback-v1"), config.join("playback-cache.json"))
-                    .ok()
+                PlaybackCache::open_with_storage(
+                    root.join("playback-v1"),
+                    config.join("playback-cache.json"),
+                    storage.clone(),
+                )
+                .ok()
             })
             .map(Arc::new);
+        if let Some(cache) = &cache {
+            storage.register_reclaimer(cache.clone());
+        }
         Self::start_inner(cache, Some(app)).await
     }
     async fn start_inner(
@@ -219,6 +230,13 @@ impl MediaProxy {
         let Some(audio) = cached else {
             return Ok(false);
         };
+        if !audio
+            .cache
+            .governance()
+            .prefetch_allowed(&audio.cache.root_path())
+        {
+            return Ok(false);
+        }
         let work = async {
             audio
                 .block(&self.state, 0)
@@ -244,6 +262,7 @@ impl MediaProxy {
 
     fn build_client() -> Result<Client, reqwest::Error> {
         Client::builder()
+            .referer(false)
             .connect_timeout(Duration::from_secs(8))
             .pool_idle_timeout(Duration::from_secs(30))
             .build()

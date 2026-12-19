@@ -22,6 +22,13 @@ export const TrackList = hostComponent('TrackList');
 export const VideoPicker = hostComponent('VideoPicker');
 export const Menu = hostComponent('Menu');
 export const Status = hostComponent('Status');
+export const Divider = hostComponent('Divider');
+export const Surface = hostComponent('Surface');
+export const Notice = hostComponent('Notice');
+export const Badge = hostComponent('Badge');
+export const Icon = hostComponent('Icon');
+export const Dialog = hostComponent('Dialog');
+export const DialogFooter = hostComponent('DialogFooter');
 export const components = {
     Stack,
     Grid,
@@ -35,7 +42,14 @@ export const components = {
     TrackList,
     VideoPicker,
     Menu,
-    Status
+    Status,
+    Divider,
+    Surface,
+    Notice,
+    Badge,
+    Icon,
+    Dialog,
+    DialogFooter
 };
 export function preactView(App) {
     return defineView((root, initial) => {

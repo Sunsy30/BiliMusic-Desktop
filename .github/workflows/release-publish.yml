@@ -1,5 +1,5 @@
 name: Publish BiliMusic release
-run-name: BiliMusic ${{ inputs.targets }} · ${{ inputs.build_number }} · ${{ inputs.dry_run && 'dry run' || 'publish' }}
+run-name: BiliMusic ${{ inputs.targets }} · ${{ inputs.build_number }} · ${{ (inputs.build_only || inputs.targets == 'preview-no-linux') && 'build only' || inputs.dry_run && 'dry run' || 'publish' }}
 
 on:
   workflow_dispatch:
@@ -7,7 +7,7 @@ on:
       targets:
         description: Installer targets
         type: choice
-        options: [car, android-phone, android-all, windows, linux, mac, mac-intel, ios, ohos, cloud-all, all]
+        options: [car, android-phone, android-all, windows, linux, mac, mac-intel, ios, ohos, cloud-all, all, preview-no-linux]
         default: car
       build_number:
         description: Platform build number (auto or 1–50)
@@ -25,6 +25,10 @@ on:
         description: Optional feedback UUID
         type: string
         default: ''
+      build_only:
+        description: Only upload installer artifacts, skip publication entirely
+        type: boolean
+        default: false
       dry_run:
         description: Validate installers and check capacity without publishing
         type: boolean
@@ -34,7 +38,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: bilimusic-release-publication
+  group: ${{ inputs.build_only && format('bilimusic-preview-{0}', github.run_id) || 'bilimusic-release-publication' }}
   cancel-in-progress: false
 
 env:
@@ -83,26 +87,36 @@ jobs:
           REUSE_RELEASE_RUN: ${{ inputs.reuse_run }}
           REQUESTED_BUILD: ${{ inputs.build_number }}
           PREBUILT_OHOS: ${{ inputs.prebuilt_ohos }}
-        run: python scripts/release_patch.py --targets "$RELEASE_TARGETS" --build "$REQUESTED_BUILD" --prebuilt-ohos "$PREBUILT_OHOS" --plan-only
+        run: |
+          if [[ "$RELEASE_TARGETS" == preview-no-linux ]]; then
+            test -z "$REUSE_RELEASE_RUN" && test -z "$PREBUILT_OHOS" || exit 1
+            RELEASE_TARGETS=android,android-large,mac,mac-intel,windows,windows-arm64,ios,ohos
+          fi
+          python scripts/release_patch.py --targets "$RELEASE_TARGETS" --build "$REQUESTED_BUILD" --prebuilt-ohos "$PREBUILT_OHOS" --plan-only
 
       # Every native job needs plan. A failed preflight must stop the whole matrix.
+      - uses: pnpm/action-setup@v4
+        if: inputs.reuse_run == ''
+        with:
+          version: 12.25.1
+          run_install: false
       - uses: actions/setup-node@v5
         if: inputs.reuse_run == ''
         with:
           node-version: 22
-          cache: npm
+          cache: pnpm
       - name: Check shared frontend before native builds
         if: inputs.reuse_run == ''
         env:
           BILIMUSIC_BUILD_NUMBER: ${{ steps.plan.outputs.build }}
         run: |
-          npm ci --no-audit --no-fund
-          npm run check:release
+          pnpm install --frozen-lockfile
+          pnpm run check:release
       - name: Verify the isolated Android large-screen source snapshot
         if: inputs.reuse_run == '' && contains(steps.plan.outputs.android, 'android-large')
         env:
           BILIMUSIC_BUILD_NUMBER: ${{ steps.plan.outputs.build }}
-        run: npm run check:release:car
+        run: pnpm run check:release:car
 
   build-android:
     needs: plan
@@ -124,10 +138,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+          run_install: false
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          cache: npm
+          cache: pnpm
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -151,7 +169,7 @@ jobs:
           key: release-${{ matrix.id }}
           cache-on-failure: true
       - uses: gradle/actions/setup-gradle@v5
-      - run: npm ci
+      - run: pnpm install --frozen-lockfile
       - name: Build Android installer
         shell: bash
         run: |
@@ -245,10 +263,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+          run_install: false
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          cache: npm
+          cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-ios
@@ -259,8 +281,8 @@ jobs:
           cache-on-failure: true
       - run: xcodebuild -version
       - run: brew install xcodegen libimobiledevice
-      - run: npm ci
-      - run: npm run ios:init
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run ios:init
       - name: Build unsigned real-device IPA
         run: python scripts/release_patch.py --build-target ios --build "$BILIMUSIC_BUILD_NUMBER" --output patch
       - run: node scripts/verify-frontend-build.mjs dist standard safari13 ios
@@ -292,10 +314,14 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.25.1
+          run_install: false
       - uses: actions/setup-node@v5
         with:
           node-version: 22
-          cache: npm
+          cache: pnpm
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -339,7 +365,7 @@ jobs:
         with:
           path: artifacts/ohos/tools
           key: ohos-rust-tools-v1-macos-arm64-${{ hashFiles('platforms/ohos/toolchain-pins.json', 'scripts/ohos.py') }}
-      - run: npm ci
+      - run: pnpm install --frozen-lockfile
       - run: python scripts/ohos.py prepare
       - uses: actions/cache/save@v4
         if: steps.rust-sources.outputs.cache-hit != 'true'
@@ -378,7 +404,7 @@ jobs:
     if: >-
       always() && !cancelled() && github.event_name == 'workflow_dispatch' &&
       github.ref == 'refs/heads/main' && github.repository == 'licpp/BiliMusic-Desktop' &&
-      needs.plan.result == 'success' &&
+      !inputs.build_only && inputs.targets != 'preview-no-linux' && needs.plan.result == 'success' &&
       (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') &&
       (needs.build-desktop.result == 'success' || needs.build-desktop.result == 'skipped') &&
       (needs.build-ios.result == 'success' || needs.build-ios.result == 'skipped') &&
@@ -401,6 +427,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+          package-manager-cache: false
       - run: python -m pip install 'paramiko>=3.5,<5'
       - uses: actions/setup-java@v5
         if: needs.plan.outputs.android != '[]'

@@ -40,7 +40,7 @@ const output = await build({
                 ? 'export const isOHOS = false; export const isAndroid = true; export const isMobile = true; export const isIOS = false'
                 : path === 'position-api'
                   ? `export const isTauri = () => true;
-      export const invoke = async (command,args) => command === 'listening_scope' ? 'account-A1' : command === 'playback_checkpoint' ? globalThis.nativeTest.readCheckpoint?.(args) ?? null : 0;`
+      export const invoke = async (command,args) => command === 'account_session' ? 'account-A1' : command === 'playback_checkpoint' ? globalThis.nativeTest.readCheckpoint?.(args) ?? null : 0;`
                   : `
       export const syncAndroidQueue = async (...args) => { globalThis.nativeTest.queues.push(args); return 'account-A1' };
       export const setAndroidCollection = async () => {};
@@ -516,4 +516,40 @@ test('autonomous native playback advances repeated entries and ignores an old bi
   await store.getState().next()
   assert.equal(nativeTest.controls.at(-1)[0], 'next')
   assert.equal(nativeTest.plays.length, 1)
+})
+
+test('foreign queue snapshots do not retire the active native session', async () => {
+  for (const scenario of ['detached', 'foreign', 'removed', 'rebound', 'future']) {
+    const store = setup()
+    const second = {...track, id: 'bilibili:BV123:2', title: '第二首', source: {...track.source, cid: 2, page: 2}}
+    await store.getState().play(track)
+    const entries = ['one', 'two'].map((queueEntryId, index) => ({sourceEntryId: queueEntryId, queueEntryId, status: 'ready', bindingVersion: 1, track: index === 0 ? track : second}))
+    const occurrences = {queueId: 'native', revision: 4, managed: true, entries, sources: {}, current: 'one'}
+    store.setState({occurrences, queueId: 'native', queue: [track, second]})
+    const frame = {
+      engineInstanceId: 'service',
+      sessionId: 'original',
+      sequence: 1,
+      sourceRevision: 1,
+      capabilities: {autonomousQueue: false, seamlessSourceSwitch: false, nativeSleepTimer: false, snapshotRebind: false},
+      id: track.id,
+      status: 'playing',
+      position: 5,
+      track: {...track, queueId: 'native', queueEntryId: 'one', queueRevision: 4, bindingVersion: 1, bindingStatus: 'ready'}
+    }
+    nativeTest.event(frame)
+    assert.equal(store.getState().progressSeconds, 5)
+    const foreignTrack = {...second, queueId: 'foreign', queueEntryId: 'foreign', queueRevision: 2, bindingVersion: 1, bindingStatus: 'ready'}
+    const rejected = {...frame, engineInstanceId: 'foreign-engine', sessionId: 'foreign-session', position: 50, track: foreignTrack}
+    if (scenario === 'removed') rejected.track = {...frame.track, queueEntryId: 'removed'}
+    if (scenario === 'rebound') rejected.track = {...frame.track, bindingVersion: 0}
+    if (scenario === 'future') rejected.track = {...frame.track, queueRevision: 5}
+    nativeTest.event(scenario === 'detached' ? {stopped: true, position: 50, track: foreignTrack} : rejected)
+    assert.equal(store.getState().progressSeconds, 5)
+    nativeTest.event({...frame, sequence: 2, sourceRevision: 2, position: 20})
+    assert.equal(store.getState().progressSeconds, 20)
+    nativeTest.event({engineInstanceId: 'service', sessionId: 'original', sourceRevision: 2, sequence: 3, id: track.id, action: 'next'})
+    for (let i = 0; i < 20 && store.getState().current?.id !== second.id; i++) await Promise.resolve()
+    assert.equal(store.getState().current?.id, second.id)
+  }
 })

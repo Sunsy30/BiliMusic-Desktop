@@ -3,13 +3,15 @@ import type {Occurrence} from '../../domain/playbackQueue'
 import {requireRandomUuid} from '../../shared/randomUuid'
 import type {StorageValue} from 'zustand/middleware'
 import {invoke} from '@tauri-apps/api/core'
-import {legacyQueue, readyTracks, type QueueDraft, type EntryQueue} from '../../domain/playbackQueue'
+import {configureQueueIdGenerator, legacyQueue, normalizeQueueSources, persistQueueSources, queueSourceBindings, readyTracks, type QueueDraft, type EntryQueue, type PluginSourceBinding} from '../../domain/playbackQueue'
 import type {Track} from '../../domain/track'
 import {accountEpoch} from '../../services/accountScope'
 import {packQueueBase} from '../../domain/contentVisibility'
 
-type Draft = QueueDraft & {progressSeconds?: number; durationSeconds?: number; queueReversed?: boolean; queueSource?: unknown; queueOrigins?: unknown; shuffleState?: unknown; offlineQueue?: boolean}
-type Stored = EntryQueue & Pick<Draft, 'queueReversed' | 'queueSource' | 'queueOrigins'>
+configureQueueIdGenerator(requireRandomUuid)
+
+type Draft = QueueDraft & {progressSeconds?: number; durationSeconds?: number; queueReversed?: boolean; queueSource?: unknown; queueOrigins?: unknown; queueSourceBindings?: Record<string, PluginSourceBinding>; shuffleState?: unknown; offlineQueue?: boolean}
+type Stored = Omit<EntryQueue, 'sources'> & Pick<Draft, 'queueReversed' | 'queueSource' | 'queueOrigins'> & {sources?: unknown}
 type Checkpoint = Pick<Draft, 'progressSeconds' | 'durationSeconds' | 'shuffleState'> & {current?: string; detached?: Track}
 type Result = {session: string; stamp?: string; document?: Stored; checkpoint?: Checkpoint; legacy?: StorageValue<Draft>}
 type Transport = <T>(command: string, args?: Record<string, unknown>) => Promise<T>
@@ -42,8 +44,9 @@ function durable(_key: string, value: unknown) {
 }
 const clean = <T>(value: T): T => JSON.parse(JSON.stringify(value, durable)) as T
 function documentFor(state: Draft, model: EntryQueue): Stored {
-  const {queueOrigins, queueReversed, queueSource} = state
-  return clean({...model, queueOrigins, queueReversed, queueSource})
+  const {queueOrigins, queueReversed, queueSource, queueSourceBindings} = state
+  const sources = persistQueueSources(model.sources, queueSourceBindings)
+  return clean({...model, sources, queueOrigins, queueReversed, queueSource})
 }
 function tick(state: Draft, model: EntryQueue): Checkpoint {
   const {progressSeconds, durationSeconds, shuffleState} = state
@@ -54,13 +57,26 @@ function applyDocument(doc: Stored, checkpoint: Checkpoint): Draft {
   const {queueOrigins, queueReversed, queueSource, ...rest} = doc
   const {current, detached, ...progress} = checkpoint
   const queueBase = doc.entries.flatMap(r => (r.track ? [r.track] : []))
-  const queue = readyTracks(doc)
   const active = doc.entries.find(row => row.queueEntryId === current)?.track ?? detached ?? null
-  const occurrences = {...rest, current}
-  return {...progress, current: active, queueId: doc.queueId, queueOrigins, queueReversed, queueSource, queue, queueBase, occurrences: doc.managed ? occurrences : undefined}
+  const sources = normalizeQueueSources(doc.sources)
+  const bindings = queueSourceBindings(doc.sources)
+  const queue = readyTracks({...doc, sources})
+  const occurrences = {...rest, sources, current}
+  return {
+    ...progress,
+    current: active,
+    queueId: doc.queueId,
+    queueOrigins,
+    queueReversed,
+    queueSource,
+    ...(Object.keys(bindings).length ? {queueSourceBindings: bindings} : {}),
+    queue,
+    queueBase,
+    occurrences: doc.managed ? occurrences : undefined
+  }
 }
 function preferenceState(state: Draft) {
-  const {queueId, queue, current, queueOrder, hiddenQueueTracks, currentIndex, queueBase, occurrences, queueOrigins, queueSource, queueReversed, progressSeconds, durationSeconds, shuffleState, offlineQueue, ...prefs} = state
+  const {queueId, queue, current, queueOrder, hiddenQueueTracks, currentIndex, queueBase, occurrences, queueOrigins, queueSource, queueSourceBindings, queueReversed, progressSeconds, durationSeconds, shuffleState, offlineQueue, ...prefs} = state
   return prefs
 }
 function safePreferences(key: string, state: Draft, version?: number) {
@@ -105,7 +121,7 @@ export class QueueJournal {
     let saved: StorageValue<Draft> | null = null
     if (result.document && result.checkpoint) {
       const state = {...(old && preferenceState(old)), ...applyDocument(result.document, result.checkpoint)}
-      this.written = state.occurrences ?? {...result.document, current: result.checkpoint.current}
+      this.written = state.occurrences ?? {...result.document, sources: normalizeQueueSources(result.document.sources), current: result.checkpoint.current}
       this.index.remember(state, this.written)
       saved = {state, version: legacy?.version ?? 2}
     } else if (this.epoch === 0 && old && Array.isArray(old.queue)) {
@@ -163,7 +179,7 @@ export class QueueJournal {
     await this.settled()
     const result = await this.transport<Result>('playback_queue_read', {})
     if (generation !== this.generation || this.epoch !== accountEpoch() || result.session !== session || result.document?.queueId !== queueId) return
-    return result.document
+    return {...result.document, sources: normalizeQueueSources(result.document.sources)}
   }
   async resolve(queue: EntryQueue, row: Occurrence, signal: AbortSignal, prefetch: boolean) {
     const {generation, session} = this

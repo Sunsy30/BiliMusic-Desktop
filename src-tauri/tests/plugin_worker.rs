@@ -1,5 +1,6 @@
 #![cfg(desktop)]
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
     io::{Read, Write},
@@ -10,14 +11,21 @@ struct Worker(Child);
 
 impl Worker {
     fn launch() -> (Self, ChildStdin, ChildStdout) {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_bilimusic-desktop"))
+        Self::launch_with(&[])
+    }
+
+    fn launch_with(env: &[(&str, &std::ffi::OsStr)]) -> (Self, ChildStdin, ChildStdout) {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_bilimusic-desktop"));
+        command
             .arg("--bilimusic-plugin-worker")
             .env_clear()
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
+            .stderr(Stdio::null());
+        for (key, value) in env {
+            command.env(key, value);
+        }
+        let mut child = command.spawn().unwrap();
         let input = child.stdin.take().unwrap();
         let output = child.stdout.take().unwrap();
         (Self(child), input, output)
@@ -56,13 +64,13 @@ fn real_app_worker_runs_code_and_exchanges_scoped_calls_over_pipes() {
     write_frame(
         &mut input,
         json!({
-            "type": "start", "protocol": 1, "activation": {"reason": "command"},
+            "type": "start", "protocol": 2, "activation": {"reason": "command"},
             "source": "export function activate(sdk) { sdk.commands.bind('transform', async (args) => ({title: args.title.toUpperCase(), version: (await sdk.host.getInfo()).hostApiVersion})) }",
         }),
     );
     assert_eq!(
         read_frame(&mut output),
-        json!({"type":"ready","protocol":1,"outcome":{"Ok":null}})
+        json!({"type":"ready","protocol":2,"outcome":{"Ok":null}})
     );
     write_frame(
         &mut input,
@@ -86,12 +94,65 @@ fn real_app_worker_runs_code_and_exchanges_scoped_calls_over_pipes() {
 }
 
 #[test]
+fn real_app_worker_reads_one_mebibyte_blob_through_sdk() {
+    let (_worker, mut input, mut output) = Worker::launch();
+    write_frame(
+        &mut input,
+        json!({
+            "type": "start", "protocol": 2, "activation": {"reason": "command"},
+            "source": r#"
+                export function activate(sdk) {
+                    sdk.commands.bind('read-big', async () => {
+                        const bytes = await sdk.blob.read({readId: 'lease', offset: 0, length: 1048576});
+                        let mismatched = 0;
+                        for (let index = 0; index < bytes.length; index++) {
+                            if (bytes[index] !== 0x24) mismatched++;
+                        }
+                        return {length: bytes.length, first: bytes[0], last: bytes[bytes.length - 1], mismatched};
+                    });
+                }
+            "#,
+        }),
+    );
+    assert_eq!(
+        read_frame(&mut output),
+        json!({"type":"ready","protocol":2,"outcome":{"Ok":null}})
+    );
+    write_frame(
+        &mut input,
+        json!({
+            "type": "invoke", "id": 1, "method": "command",
+            "args": {"id": "read-big", "args": null, "context": {"trigger": "menu"}}
+        }),
+    );
+    let call = read_frame(&mut output);
+    assert_eq!(call["type"], "call");
+    assert_eq!(call["method"], "blob.read");
+    assert_eq!(
+        call["args"],
+        json!([{"readId": "lease", "offset": 0, "length": 1048576}])
+    );
+    let encoded = STANDARD.encode(vec![0x24u8; 1024 * 1024]);
+    write_frame(
+        &mut input,
+        json!({"type": "complete", "id": call["id"], "outcome": {"Ok": {"$bytes": encoded}}}),
+    );
+    assert_eq!(
+        read_frame(&mut output),
+        json!({
+            "type": "return", "id": 1,
+            "outcome": {"Ok": {"length": 1048576, "first": 36, "last": 36, "mismatched": 0}}
+        })
+    );
+}
+
+#[test]
 fn real_app_worker_interrupts_one_plugin_without_affecting_another() {
     let (_blocked, mut input, mut output) = Worker::launch();
     write_frame(
         &mut input,
         json!({
-            "type":"start", "protocol":1, "activation":{"reason":"event"},
+            "type":"start", "protocol":2, "activation":{"reason":"event"},
             "source":"export function activate() { while (true) {} }"
         }),
     );
@@ -99,7 +160,7 @@ fn real_app_worker_interrupts_one_plugin_without_affecting_another() {
     write_frame(
         &mut second_input,
         json!({
-            "type":"start", "protocol":1, "activation":{"reason":"command"},
+            "type":"start", "protocol":2, "activation":{"reason":"command"},
             "source":"export function activate() { return new TextDecoder().decode(new TextEncoder().encode('多端 🐈')) }"
         }),
     );
@@ -113,7 +174,7 @@ fn real_app_worker_encodes_long_strings_into_a_subarray() {
     write_frame(
         &mut input,
         json!({
-            "type":"start", "protocol":1, "activation":{"reason":"command"},
+            "type":"start", "protocol":2, "activation":{"reason":"command"},
             "source": r#"
                 export function activate() {
                     const text = 'a'.repeat(64) + '🐈';
@@ -139,7 +200,7 @@ fn real_app_worker_prepares_storage_without_activating_or_entering_live_mode() {
         &mut input,
         json!({
             "type": "start",
-            "protocol": 1,
+            "protocol": 2,
             "preparing": true,
             "activation": {"previousVersion": "1.0.0", "version": "1.1.0"},
             "source": r#"
@@ -161,8 +222,640 @@ fn real_app_worker_prepares_storage_without_activating_or_entering_live_mode() {
     );
     assert_eq!(
         read_frame(&mut output),
-        json!({"type":"ready","protocol":1,"outcome":{"Ok":null}})
+        json!({"type":"ready","protocol":2,"outcome":{"Ok":null}})
     );
     drop(input);
     assert_eq!(output.read(&mut [0_u8; 1]).unwrap(), 0);
+}
+
+#[tokio::test]
+async fn real_desktop_worker_single_timeout_keeps_runtime_alive_for_queued_and_later_calls() {
+    use bilimusic_lib::plugin_runtime::{HostCallback, PluginCall, PluginFailure, PluginRuntime};
+    use std::{
+        path::Path,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
+    };
+
+    const SOURCE: &str = r#"
+        export function activate(sdk) {
+            sdk.commands.bind('slow', async () => {
+                await sdk.host.getInfo();
+                return 'slow-done';
+            });
+            sdk.commands.bind('fast', async () => {
+                const appearance = await sdk.workspace.getAppearance();
+                return `fast:${appearance.theme}`;
+            });
+        }
+    "#;
+
+    let (slow_started_tx, mut slow_started_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let slow_cancelled = Arc::new(AtomicBool::new(false));
+    let slow_completed = Arc::new(AtomicBool::new(false));
+    let host: HostCallback = {
+        let slow_cancelled = Arc::clone(&slow_cancelled);
+        let slow_completed = Arc::clone(&slow_completed);
+        Arc::new(move |mut call: PluginCall| {
+            let slow_started_tx = slow_started_tx.clone();
+            let slow_cancelled = Arc::clone(&slow_cancelled);
+            let slow_completed = Arc::clone(&slow_completed);
+            Box::pin(async move {
+                match call.method.as_str() {
+                    "host.getInfo" => {
+                        struct CancelDrop {
+                            signal: tokio::sync::watch::Receiver<bool>,
+                            flag: Arc<AtomicBool>,
+                        }
+                        impl Drop for CancelDrop {
+                            fn drop(&mut self) {
+                                if *self.signal.borrow() {
+                                    self.flag.store(true, Ordering::SeqCst);
+                                }
+                            }
+                        }
+                        let _guard = CancelDrop {
+                            signal: call.cancelled.clone(),
+                            flag: slow_cancelled,
+                        };
+                        let _ = slow_started_tx.send(());
+                        tokio::select! {
+                            _ = call.cancelled.changed() => {
+                                Err(PluginFailure::new("cancelled", "downstream cancelled"))
+                            }
+                            _ = tokio::time::sleep(Duration::from_millis(600)) => {
+                                slow_completed.store(true, Ordering::SeqCst);
+                                Ok(json!({"platform": "test"}))
+                            }
+                        }
+                    }
+                    "workspace.getAppearance" => Ok(json!({"theme": "dark"})),
+                    _ => Err(PluginFailure::new("unsupported", "unexpected host call")),
+                }
+            })
+        })
+    };
+
+    let runtime = PluginRuntime::start_with_executable(
+        Path::new(env!("CARGO_BIN_EXE_bilimusic-desktop")),
+        SOURCE.into(),
+        json!({"reason": "command"}),
+        host,
+    )
+    .await
+    .unwrap();
+
+    let slow_deadline = tokio::time::Instant::now() + Duration::from_millis(200);
+    let mut call_a = Box::pin(runtime.invoke_with_budget(
+        "command",
+        json!({"id": "slow", "args": null, "context": {"trigger": "menu"}}),
+        Some(slow_deadline),
+        Some("req-slow-a".into()),
+    ));
+    tokio::select! {
+        result = &mut call_a => panic!("call A finished before starting host call: {result:?}"),
+        started = slow_started_rx.recv() => assert!(started.is_some()),
+    }
+
+    tokio::time::sleep(Duration::from_millis(60)).await;
+    let call_b = runtime.invoke(
+        "command",
+        json!({"id": "fast", "args": null, "context": {"trigger": "menu"}}),
+    );
+
+    let (result_a, result_b) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::join!(call_a, call_b)
+    })
+    .await
+    .unwrap();
+
+    assert_eq!(result_a.unwrap_err().code, "timeout");
+    assert!(slow_cancelled.load(Ordering::SeqCst));
+    assert!(!slow_completed.load(Ordering::SeqCst));
+    assert_eq!(result_b.unwrap(), json!("fast:dark"));
+    assert!(runtime.is_running());
+
+    let result_c = tokio::time::timeout(
+        Duration::from_secs(2),
+        runtime.invoke(
+            "command",
+            json!({"id": "fast", "args": null, "context": {"trigger": "menu"}}),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(result_c, json!("fast:dark"));
+
+    runtime.stop();
+    runtime.closed().await;
+}
+
+#[tokio::test]
+async fn real_desktop_worker_self_play_list_completes_before_reentrant_extension_browse_and_resolve()
+ {
+    use bilimusic_lib::plugin_runtime::{HostCallback, PluginCall, PluginFailure, PluginRuntime};
+    use std::{
+        path::Path,
+        sync::{
+            Arc, Mutex, OnceLock,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+
+    const SOURCE: &str = r#"
+        export function activate(sdk) {
+            let browseCalls = 0;
+            let resolveCalls = 0;
+            sdk.extensions.provide({ contract: 'bilimusic.content.browse', version: 1 }, async ({ method, input }) => {
+                if (method !== 'browse') throw Object.assign(new Error('unsupported'), { code: 'unsupported' });
+                browseCalls++;
+                return {
+                    directory: input.directory,
+                    listRevision: 'r1',
+                    reread: true,
+                    total: 1,
+                    items: [{ sourceEntryId: 'entry-37', title: 'Entry 37', artists: ['Artist'], playback: { kind: 'resolve', resolver: 'find' } }]
+                };
+            });
+            sdk.extensions.provide({ contract: 'bilimusic.content.resolve', version: 1 }, async ({ method, input }) => {
+                if (method !== 'resolve') throw Object.assign(new Error('unsupported'), { code: 'unsupported' });
+                resolveCalls++;
+                return { kind: 'source', source: { provider: 'bilibili', videoId: 'BV1SELF00001', partId: '1' } };
+            });
+            sdk.commands.bind('play-self', async () => {
+                const request = { snapshot: 'rank', sourceEntryId: 'entry-37' };
+                const [first, second] = await Promise.all([
+                    sdk.player.playList(request),
+                    sdk.player.playList(request)
+                ]);
+                return { first, second };
+            });
+            sdk.commands.bind('counts', async () => ({ browseCalls, resolveCalls }));
+        }
+    "#;
+
+    let play_calls = Arc::new(AtomicUsize::new(0));
+    let runtime_slot: Arc<OnceLock<Arc<PluginRuntime>>> = Arc::new(OnceLock::new());
+    let (command_done_tx, command_done_rx) = tokio::sync::oneshot::channel::<()>();
+    let command_done_rx = Arc::new(Mutex::new(Some(command_done_rx)));
+    let (post_done_tx, mut post_done_rx) = tokio::sync::mpsc::unbounded_channel::<(
+        Result<Value, PluginFailure>,
+        Result<Value, PluginFailure>,
+    )>();
+    let host: HostCallback = {
+        let play_calls = Arc::clone(&play_calls);
+        let runtime_slot = Arc::clone(&runtime_slot);
+        let command_done_rx = Arc::clone(&command_done_rx);
+        let post_done_tx = post_done_tx.clone();
+        Arc::new(move |call: PluginCall| {
+            let play_calls = Arc::clone(&play_calls);
+            let runtime_slot = Arc::clone(&runtime_slot);
+            let command_done_rx = Arc::clone(&command_done_rx);
+            let post_done_tx = post_done_tx.clone();
+            Box::pin(async move {
+                match call.method.as_str() {
+                    "player.playList" => {
+                        let request = call.args.first().and_then(Value::as_object);
+                        let snapshot = request
+                            .and_then(|value| value.get("snapshot"))
+                            .and_then(Value::as_str);
+                        let source = request
+                            .and_then(|value| value.get("sourceEntryId"))
+                            .and_then(Value::as_str);
+                        if snapshot != Some("rank") || source != Some("entry-37") {
+                            return Err(PluginFailure::new(
+                                "invalid_argument",
+                                "unexpected playList request",
+                            ));
+                        }
+                        let received = play_calls.fetch_add(1, Ordering::SeqCst) + 1;
+                        if received == 1 {
+                            let receiver =
+                                command_done_rx.lock().expect("completion receiver").take();
+                            if let Some(receiver) = receiver {
+                                tokio::spawn(async move {
+                                    let _ = receiver.await;
+                                    let Some(runtime) = runtime_slot.get().cloned() else {
+                                        let missing = || {
+                                            PluginFailure::new(
+                                                "internal",
+                                                "plugin runtime unavailable",
+                                            )
+                                        };
+                                        let _ = post_done_tx.send((Err(missing()), Err(missing())));
+                                        return;
+                                    };
+                                    let browse = runtime.invoke(
+                                        "extension",
+                                        json!({
+                                            "contract": "bilimusic.content.browse",
+                                            "version": 1,
+                                            "method": "browse",
+                                            "input": {"directory": "rank"}
+                                        }),
+                                    );
+                                    let resolve = runtime.invoke(
+                                        "extension",
+                                        json!({
+                                            "contract": "bilimusic.content.resolve",
+                                            "version": 1,
+                                            "method": "resolve",
+                                            "input": {"sourceEntryId": "entry-37"}
+                                        }),
+                                    );
+                                    let (browse, resolve) = tokio::join!(browse, resolve);
+                                    let _ = post_done_tx.send((browse, resolve));
+                                });
+                            }
+                        }
+                        Ok(json!({
+                            "queueId": "q-self",
+                            "revision": "q-self/1",
+                            "current": "entry-37"
+                        }))
+                    }
+                    "$register" | "$unregister" | "$subscribe" | "$unsubscribe" => Ok(Value::Null),
+                    _ => Err(PluginFailure::new("unsupported", "unexpected host call")),
+                }
+            })
+        })
+    };
+
+    let runtime = Arc::new(
+        PluginRuntime::start_with_executable(
+            Path::new(env!("CARGO_BIN_EXE_bilimusic-desktop")),
+            SOURCE.into(),
+            json!({"reason": "command"}),
+            host,
+        )
+        .await
+        .unwrap(),
+    );
+    assert!(runtime_slot.set(Arc::clone(&runtime)).is_ok());
+
+    let command = tokio::time::timeout(
+        Duration::from_secs(2),
+        runtime.invoke(
+            "command",
+            json!({"id": "play-self", "args": null, "context": {"trigger": "menu"}}),
+        ),
+    )
+    .await
+    .expect("sdk.player.playList must not self-deadlock")
+    .expect("play-self command failed");
+    assert_eq!(command["first"]["queueId"], json!("q-self"));
+    assert_eq!(command["second"]["queueId"], json!("q-self"));
+    assert_eq!(command["first"]["revision"], json!("q-self/1"));
+    assert_eq!(command["first"]["current"], json!("entry-37"));
+    assert_eq!(command["second"]["revision"], json!("q-self/1"));
+    assert_eq!(command["second"]["current"], json!("entry-37"));
+    command_done_tx
+        .send(())
+        .expect("command completion receiver must be alive");
+
+    let (browse, resolve) = tokio::time::timeout(Duration::from_secs(2), post_done_rx.recv())
+        .await
+        .expect("post-complete extension calls must not self-deadlock")
+        .expect("post-complete task did not report");
+    let browse = browse.expect("reentrant browse failed");
+    let resolve = resolve.expect("reentrant resolve failed");
+    assert_eq!(browse["directory"], json!("rank"));
+    assert_eq!(browse["items"][0]["sourceEntryId"], json!("entry-37"));
+    assert_eq!(resolve["kind"], json!("source"));
+    assert_eq!(resolve["source"]["videoId"], json!("BV1SELF00001"));
+
+    let counts = tokio::time::timeout(
+        Duration::from_secs(2),
+        runtime.invoke(
+            "command",
+            json!({"id": "counts", "args": null, "context": {"trigger": "menu"}}),
+        ),
+    )
+    .await
+    .expect("counts command must not self-deadlock")
+    .expect("counts command failed");
+    assert_eq!(counts, json!({"browseCalls": 1, "resolveCalls": 1}));
+    assert_eq!(play_calls.load(Ordering::SeqCst), 2);
+    assert!(runtime.is_running());
+
+    runtime.stop();
+    runtime.closed().await;
+}
+
+#[tokio::test]
+async fn real_desktop_worker_reclaims_unrecoverable_hung_invocation_after_timeout() {
+    use bilimusic_lib::plugin_runtime::{HostCallback, PluginFailure, PluginRuntime};
+    use std::{path::Path, sync::Arc, time::Duration};
+
+    const SOURCE: &str = r#"
+        export function activate(sdk) {
+            sdk.commands.bind('hang', () => {
+                while (true) {}
+            });
+        }
+    "#;
+
+    let host: HostCallback = Arc::new(move |_| {
+        Box::pin(async { Err(PluginFailure::new("unsupported", "unexpected host call")) })
+    });
+
+    let runtime = PluginRuntime::start_with_executable(
+        Path::new(env!("CARGO_BIN_EXE_bilimusic-desktop")),
+        SOURCE.into(),
+        json!({"reason": "command"}),
+        host,
+    )
+    .await
+    .unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(120);
+    let error = tokio::time::timeout(
+        Duration::from_secs(3),
+        runtime.invoke_with_budget(
+            "command",
+            json!({"id": "hang", "args": null, "context": {"trigger": "menu"}}),
+            Some(deadline),
+            Some("req-hang".into()),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap_err();
+    assert_eq!(error.code, "timeout");
+
+    tokio::time::timeout(Duration::from_secs(2), runtime.closed())
+        .await
+        .unwrap();
+    assert!(!runtime.is_running());
+}
+
+#[test]
+fn real_app_worker_async_cancel_rejects_pending_host_call_and_keeps_instance() {
+    let (_worker, mut input, mut output) = Worker::launch();
+    write_frame(
+        &mut input,
+        json!({
+            "type": "start", "protocol": 2, "activation": {"reason": "command"},
+            "source": r#"
+                export function activate(sdk) {
+                    sdk.commands.bind('wait', async () => {
+                        try {
+                            await sdk.host.getInfo();
+                            return 'completed';
+                        } catch (error) {
+                            return `caught:${error.code}`;
+                        }
+                    });
+                    sdk.commands.bind('after', async () => 'still-alive');
+                }
+            "#,
+        }),
+    );
+    assert_eq!(
+        read_frame(&mut output),
+        json!({"type":"ready","protocol":2,"outcome":{"Ok":null}})
+    );
+    write_frame(
+        &mut input,
+        json!({
+            "type": "invoke", "id": 1, "method": "command",
+            "args": {"id": "wait", "args": null, "context": {"trigger": "menu"}}
+        }),
+    );
+    let call = read_frame(&mut output);
+    assert_eq!(call["type"], "call");
+    assert_eq!(call["method"], "host.getInfo");
+    let host_call = call["id"].clone();
+    write_frame(
+        &mut input,
+        json!({"type": "cancel", "id": 1, "reason": "cancelled"}),
+    );
+    let cancelled = read_frame(&mut output);
+    assert_eq!(cancelled["type"], "cancel");
+    assert_eq!(cancelled["id"], host_call);
+    let returned = read_frame(&mut output);
+    assert_eq!(returned["type"], "return");
+    assert_eq!(returned["id"], 1);
+    assert_eq!(returned["outcome"]["Err"]["code"], "cancelled");
+    // Duplicate and unknown cancellations are ignored while the instance stays up.
+    write_frame(
+        &mut input,
+        json!({"type": "cancel", "id": 1, "reason": "timeout"}),
+    );
+    write_frame(
+        &mut input,
+        json!({"type": "cancel", "id": 99, "reason": "timeout"}),
+    );
+    write_frame(
+        &mut input,
+        json!({
+            "type": "invoke", "id": 2, "method": "command",
+            "args": {"id": "after", "args": null, "context": {"trigger": "menu"}}
+        }),
+    );
+    let after = read_frame(&mut output);
+    assert_eq!(
+        after,
+        json!({"type":"return","id":2,"outcome":{"Ok":"still-alive"}})
+    );
+}
+
+#[tokio::test]
+async fn real_desktop_worker_caller_cancel_cancels_active_host_call_and_keeps_runtime() {
+    use bilimusic_lib::plugin_runtime::{HostCallback, PluginCall, PluginFailure, PluginRuntime};
+    use std::{
+        path::Path,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
+    };
+
+    const SOURCE: &str = r#"
+        export function activate(sdk) {
+            sdk.commands.bind('wait', async () => {
+                try {
+                    await sdk.host.getInfo();
+                    return 'completed';
+                } catch (error) {
+                    return `caught:${error.code}`;
+                }
+            });
+            sdk.commands.bind('after', async () => 'still-alive');
+        }
+    "#;
+
+    let (started_tx, mut started_rx) = tokio::sync::mpsc::unbounded_channel::<()>();
+    let host_cancelled = Arc::new(AtomicBool::new(false));
+    let host: HostCallback = {
+        let host_cancelled = Arc::clone(&host_cancelled);
+        Arc::new(move |call: PluginCall| {
+            let started_tx = started_tx.clone();
+            let host_cancelled = Arc::clone(&host_cancelled);
+            Box::pin(async move {
+                struct CancelDrop {
+                    signal: tokio::sync::watch::Receiver<bool>,
+                    flag: Arc<AtomicBool>,
+                }
+                impl Drop for CancelDrop {
+                    fn drop(&mut self) {
+                        if *self.signal.borrow() {
+                            self.flag.store(true, Ordering::SeqCst);
+                        }
+                    }
+                }
+                let mut cancel_signal = call.cancelled.clone();
+                let _cancel_drop = CancelDrop {
+                    signal: cancel_signal.clone(),
+                    flag: Arc::clone(&host_cancelled),
+                };
+                match call.method.as_str() {
+                    "host.getInfo" => {
+                        let _ = started_tx.send(());
+                        let _ = cancel_signal.wait_for(|value| *value).await;
+                        Err(PluginFailure::new("cancelled", "downstream cancelled"))
+                    }
+                    _ => Err(PluginFailure::new("unsupported", "unexpected host call")),
+                }
+            })
+        })
+    };
+
+    let runtime = PluginRuntime::start_with_executable(
+        Path::new(env!("CARGO_BIN_EXE_bilimusic-desktop")),
+        SOURCE.into(),
+        json!({"reason": "command"}),
+        host,
+    )
+    .await
+    .unwrap();
+
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    let mut call = Box::pin(runtime.invoke_with_budget(
+        "command",
+        json!({"id": "wait", "args": null, "context": {"trigger": "menu"}}),
+        Some(deadline),
+        Some("req-cancel".into()),
+    ));
+    tokio::select! {
+        result = &mut call => panic!("call finished before host call: {result:?}"),
+        started = started_rx.recv() => assert!(started.is_some()),
+    }
+    drop(call);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while !host_cancelled.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let after = tokio::time::timeout(
+        Duration::from_secs(2),
+        runtime.invoke(
+            "command",
+            json!({"id": "after", "args": null, "context": {"trigger": "menu"}}),
+        ),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(after, json!("still-alive"));
+    assert!(runtime.is_running());
+    runtime.stop();
+    runtime.closed().await;
+}
+
+#[test]
+fn real_desktop_worker_uses_private_codec_mask_and_legacy_frames() {
+    let source = r#"
+        import {encodeSdkValue, decodeSdkValue} from '@bilimusic/plugin-sdk'
+        if (typeof __bilimusicPrivateNativeCodec !== 'undefined') throw new Error('bridge visible')
+        if (typeof __bilimusicPrivateSdkCodecMode !== 'undefined') throw new Error('sdk hook visible')
+        if (typeof __bilimusicPrivateTextCodecMode !== 'undefined') throw new Error('text hook visible')
+        function run() {
+            const size = 1024 * 1024
+            const bytes = new Uint8Array(size)
+            for (let index = 0; index < bytes.length; index++) bytes[index] = (index * 17 + 3) & 255
+            const wire = encodeSdkValue(bytes)
+            const decoded = decodeSdkValue(wire)
+            let mismatch = 0
+            for (let index = 0; index < decoded.length; index++) {
+                if (decoded[index] !== bytes[index]) mismatch++
+            }
+            return {
+                length: decoded.length,
+                mismatch,
+                text: new TextDecoder().decode(new TextEncoder().encode('多端 🐈\ud800')),
+                compat: Array.from(decodeSdkValue({$bytes: 'AAB='})),
+                encoded: wire.$bytes.length
+            }
+        }
+        const startup = run()
+        export function activate(sdk) {
+            sdk.commands.bind('run', () => startup)
+        }
+    "#;
+    let key = "BILIMUSIC_PLUGIN_NATIVE_CODEC";
+    let mode = std::ffi::OsStr::new("text,base64");
+    let (_worker, mut input, mut output) = Worker::launch_with(&[(key, mode)]);
+    write_frame(
+        &mut input,
+        json!({
+            "type": "start", "protocol": 2, "activation": {"reason": "command"},
+            "source": source,
+        }),
+    );
+    assert_eq!(
+        read_frame(&mut output),
+        json!({"type":"ready","protocol":2,"outcome":{"Ok":null}})
+    );
+    let result = json!({
+        "length": 1024 * 1024,
+        "mismatch": 0,
+        "text": "多端 🐈\u{fffd}",
+        "compat": [0, 0],
+        "encoded": 1398104
+    });
+    for (id, frame) in [
+        (
+            1,
+            json!({
+                "type":"invoke", "id":1, "method":"command", "native_codec":3,
+                "args":{"id":"run", "args":null, "context":{"trigger":"menu"}}
+            }),
+        ),
+        (
+            2,
+            json!({
+                "type":"invoke", "id":2, "method":"command",
+                "args":{"id":"run", "args":null, "context":{"trigger":"menu"}}
+            }),
+        ),
+        (
+            3,
+            json!({
+                "type":"invoke", "id":3, "method":"command", "native_codec":1,
+                "args":{"id":"run", "args":null, "context":{"trigger":"menu"}}
+            }),
+        ),
+        (
+            4,
+            json!({
+                "type":"invoke", "id":4, "method":"command", "native_codec":2,
+                "args":{"id":"run", "args":null, "context":{"trigger":"menu"}}
+            }),
+        ),
+    ] {
+        write_frame(&mut input, frame);
+        let response = read_frame(&mut output);
+        assert_eq!(response["type"], "return", "{response}");
+        assert_eq!(response["id"], id);
+        assert_eq!(response["outcome"]["Ok"], result, "{response}");
+    }
 }

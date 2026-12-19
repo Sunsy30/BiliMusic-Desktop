@@ -1,6 +1,6 @@
 import {invoke} from '@tauri-apps/api/core'
 import {create} from 'zustand'
-import type {Provider, SettingsSnapshot, SettingsUpdate} from '../../../packages/plugin-sdk/sdk.mjs'
+import type {Provider, SettingsSnapshot, SettingsUpdate, ViewDeclaration} from '../../../packages/plugin-sdk/sdk.mjs'
 import {listPlaylists, type Playlist} from '../../services/desktopApi'
 import {accountEpoch} from '../../services/accountScope'
 import {isLargeScreen, isMobile} from '../../services/platform'
@@ -8,14 +8,18 @@ import type {RecommendationSource} from '../../domain/recommendation'
 import {artworkThumbnail} from '../../shared/artworkThumbnail'
 import {dispatchBack} from '../../shared/overlayStack'
 import {requireRandomUuid} from '../../shared/randomUuid'
+import {createCallContext, type PluginCallContext} from './callContext'
+import {assessCapabilityAccess, executeWithCapabilityGuard, selectCapabilityProvider, sortCapabilityProviders} from '../../domain/capabilitySelection'
+import {declaredProviderRecords, dynamicProviderRecords, invalidateDeclaredPlugin, liveProviderRecord, providerBinding, providerScope, providesContract, registerDynamicProvider, removeDynamicProvider, removeDynamicSession, type ProviderBinding, type ProviderRecord} from './providerGenerations'
 import {MUSIC_LIMITS} from '../../../packages/plugin-sdk/contract.mjs'
-import {artworkScope, checkCall, failure, confirm, integer, list, page, record, requireAction, string, type Call, type Data, type Grant, type PluginManifest, type PluginSession} from './context'
+import {artworkScope, checkCall, failure, confirm, integer, list, page, record, requireAction, string, whileWaitingForUser, type Call, type Data, type Grant, type PluginManifest, type PluginSession} from './context'
 import {musicHandlers, queueNextFromWorkspace, type Handler} from './music'
 import {libraryHandlers, playlistInfo, pluginPlaylistTracks} from './library'
 import {extensionAppearance} from './theme'
 import {createTaskScheduler} from './tasks'
 import {openStandard, findStandard, discardStandard} from './standardPages'
 import {beginEmbeddedView, closeNativeView, forgetEmbeddedView, markEmbeddedViewShown, skeletonTiming, useEmbeddedExtensionView} from './embeddedView'
+import {beginOperationTimeline, operationTimelineForContext, operationTimelineForLocal, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
 
 type Prompt = {token: string; plugin: string; kind: string; title: string; detail: string; options?: Data; finish: (value: unknown) => void}
 type Progress = {token: string; plugin: string; title: string; detail: string; completed?: number; total?: number}
@@ -37,10 +41,11 @@ export const EXTENSION_NAVIGATION = 'bilimusic-extension-navigation'
 type Ports = {
   send: (session: PluginSession, event: string, payload: unknown) => void
   broadcast: (event: string, payload: (session: PluginSession) => unknown) => void
-  run: (id: string, kind: string, payload: Data, callerRequest?: string) => Promise<unknown>
+  run: (id: string, kind: string, payload: Data, callerRequest?: string, callContext?: PluginCallContext) => Promise<unknown>
   contentProviders: typeof import('./host').contentProviders
-  installed: () => {manifest: PluginManifest; grants: Grant[]}[]
+  installed: () => {manifest: PluginManifest; grants: Grant[]; digest?: string}[]
   isInstalled: (id: string) => boolean
+  sessionInstance?: (plugin: string) => string | undefined
 }
 const taskScheduler = createTaskScheduler({
   account: () => invoke('extension_task_scope'),
@@ -48,8 +53,6 @@ const taskScheduler = createTaskScheduler({
   read: key => localStorage.getItem(key),
   write: (key, value) => localStorage.setItem(key, value)
 })
-type Provision = {contract: string; version: number}
-const providers = new Map<PluginSession, Map<string, Provision>>()
 const diagnostics = new WeakMap<PluginSession, Data[]>()
 
 export function appearance() {
@@ -61,9 +64,10 @@ export function appearance() {
 export function disposeHostedState(session: PluginSession, ports: Ports) {
   discardStandard(session)
   const plugin = session.manifest.id
-  const removed = providers.get(session)
-  providers.delete(session)
-  for (const contract of new Set([...(removed?.values() ?? [])].map(entry => entry.contract))) providerChanged(ports, plugin, contract)
+  const state = providerScope(ports)
+  const removed = removeDynamicSession(state, session)
+  const contracts = new Set([...removed.map(entry => entry.contract), ...invalidateDeclaredPlugin(state, plugin)])
+  for (const contract of contracts) providerChanged(ports, plugin, contract)
   const {prompt, sampling} = useExtensionTools.getState()
   if (prompt?.plugin === plugin) prompt.finish(null)
   if (sampling?.plugin === plugin) sampling.stop()
@@ -77,21 +81,27 @@ async function prompt(session: PluginSession, call: Call, data: Data) {
   session.check()
   await invoke('extension_focus_main', {request: call.request})
   checkCall(call)
-  const old = useExtensionTools.getState().prompt
-  if (old) failure('conflict', '请先结束当前插件对话框')
+  if (useExtensionTools.getState().prompt) failure('conflict', '请先结束当前插件对话框')
   const token = requireRandomUuid()
-  return new Promise<unknown>(resolve => {
+  let settle: (value: unknown) => void = () => {}
+  const pending = new Promise<unknown>(resolve => {
+    settle = resolve
+  })
+  const before = () => {
+    let unsubscribe = () => {}
     const cancel = () => finish(null)
-    const unsubscribe = session.onStop(cancel)
-    call.signal.addEventListener('abort', cancel, {once: true})
     function finish(value: unknown) {
       unsubscribe()
       call.signal.removeEventListener('abort', cancel)
       if (useExtensionTools.getState().prompt?.token === token) useExtensionTools.setState({prompt: undefined})
-      resolve(value)
+      settle(value)
     }
+    unsubscribe = session.onStop(cancel)
+    call.signal.addEventListener('abort', cancel, {once: true})
     useExtensionTools.setState({prompt: {token, plugin: session.manifest.id, kind: string(data.kind), title: string(data.title), detail: typeof data.detail === 'string' ? data.detail : '', options: data.options ? record(data.options) : undefined, finish}})
-  })
+    return () => finish(null)
+  }
+  return whileWaitingForUser(call, () => pending, before)
 }
 
 export const requestServiceSecret = (session: PluginSession, call: Call, title: string, detail: string) => prompt(session, call, {kind: 'secret', title, detail})
@@ -157,33 +167,64 @@ function hostContent(contract: string) {
   return contract === 'bilimusic.content.browse' || contract === 'bilimusic.content.resolve'
 }
 
-function visibleProviders(session: PluginSession, contract: string, ports: Ports): Provider[] {
-  accessList(session, 'extensions.call', 'contracts', contract)
-  if (hostContent(contract)) return []
+function providerRecords(session: PluginSession, contract: string, ports: Ports) {
+  const state = providerScope(ports)
   const declaration = session.grant('extensions.call').scope
   const allowed = declaration && record(declaration).providers
   const allowedProvider = (provider: string) => provider !== session.manifest.id && (!allowed || list(allowed).includes(provider))
-  const declared = ports.installed().flatMap(({manifest, grants}) => {
-    if (!allowedProvider(manifest.id) || !providesContract(grants, contract)) return []
-    return (manifest.contributes?.providers ?? []).filter(entry => entry.contract === contract).map(entry => ({provider: manifest.id, ...entry}))
+  const declared = declaredProviderRecords(state, ports.installed()).filter(entry => {
+    return entry.contract === contract && allowedProvider(entry.provider)
   })
-  const legacy = [...providers].flatMap(([owner, entries]) => {
-    const provider = owner.manifest.id
-    if (owner.manifest.hostApiVersion === 2 || !ports.isInstalled(provider) || owner.signal.aborted || !allowedProvider(provider)) return []
-    return [...entries.values()].filter(entry => entry.contract === contract).map(entry => ({provider, ...entry}))
+  const legacy = dynamicProviderRecords(state).filter(entry => {
+    const owner = entry.session
+    return owner !== undefined && entry.contract === contract && owner.manifest.hostApiVersion !== 2 && ports.isInstalled(entry.provider) && !owner.signal.aborted && allowedProvider(entry.provider)
   })
-  return [...declared, ...legacy]
+  return sortCapabilityProviders([...declared, ...legacy])
 }
 
-export function providesContract(grants: Grant[], contract: string) {
-  return grants.some(grant => grant.name === 'extensions.provide' && grant.scope && Array.isArray((grant.scope as Data).contracts) && ((grant.scope as Data).contracts as unknown[]).includes(contract))
+function visibleProviders(session: PluginSession, contract: string, ports: Ports): Provider[] {
+  accessList(session, 'extensions.call', 'contracts', contract)
+  if (hostContent(contract)) return []
+  return providerRecords(session, contract, ports).map(entry => ({
+    provider: entry.provider,
+    ...(entry.id !== undefined && {id: entry.id}),
+    contract: entry.contract,
+    version: entry.version,
+    ...(entry.title !== undefined && {title: entry.title})
+  }))
 }
+
+export {providesContract}
 
 function providerChanged(ports: Ports, provider: string, contract: string) {
   ports.broadcast('extensions.providersChanged', session => {
     accessList(session, 'extensions.call', 'providers', provider)
     return {contract, providers: visibleProviders(session, contract, ports)}
   })
+}
+
+function unregisterExtension(session: PluginSession, call: Call, ports: Ports) {
+  const raw = call.args[0] === 'extension' ? call.args[1] : call.args[0]
+  const id = string(raw, 120)
+  const tokenArg = call.args[0] === 'extension' ? call.args[2] : call.args[1]
+  const token = typeof tokenArg === 'string' && tokenArg.length > 0 && tokenArg.length <= 256 ? tokenArg : undefined
+  const state = providerScope(ports)
+  let removed = removeDynamicProvider(state, session, id, token)
+  if (!removed) {
+    const match = [...(state.dynamic.get(session)?.entries() ?? [])].find(([, record]) => record.id === id && (token === undefined || record.callbackToken === token))
+    if (match) removed = removeDynamicProvider(state, session, match[0], token)
+  }
+  if (removed) providerChanged(ports, session.manifest.id, removed.contract)
+}
+
+function expectedRegistrationToken(binding: ProviderBinding) {
+  if (binding.kind === 'bound') return binding.callbackToken
+  if (binding.kind === 'initial') return '$initial'
+  return undefined
+}
+
+function providerRecordMatchesSelection(live: ProviderRecord | undefined, selected: ProviderRecord) {
+  return Boolean(live && live.registrationId === selected.registrationId && live.authVersion === selected.authVersion && live.callbackToken === selected.callbackToken)
 }
 
 function bytesData(value: unknown) {
@@ -203,6 +244,61 @@ function openContent(session: PluginSession, id: string, initial: unknown, ports
   const directory = data.directory === undefined ? id : string(data.directory)
   return openStandard(session, {id, title: provider.title, directory, ranked: data.ranked === true}, {manifest: session.manifest}, ports.contentProviders, undefined)
 }
+function pageErrorOutcome(error: unknown): TimelineOutcome {
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
+  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  return 'failed'
+}
+
+function pageFailureEvent(outcome: TimelineOutcome): 'reply' | 'cancel' | 'timeout' {
+  if (outcome === 'timeout') return 'timeout'
+  if (outcome === 'cancelled') return 'cancel'
+  return 'reply'
+}
+
+function failPageTimeline(timeline: TimelineHandle | undefined, owned: boolean, pluginId: string, error: unknown, opened: number, ipc: boolean) {
+  if (!timeline) return
+  const outcome = pageErrorOutcome(error)
+  timeline.record({
+    event: pageFailureEvent(outcome),
+    subject: 'page',
+    outcome,
+    code: outcome,
+    cancelled: outcome === 'cancelled',
+    durationMs: Math.max(0, timelineNow() - opened),
+    ...(ipc && {roundTrips: 1}),
+    pluginId
+  })
+  if (owned) timeline.finish(outcome)
+}
+
+function completePageTimeline(timeline: TimelineHandle | undefined, pluginId: string, view: string, opened: number, ipc: boolean) {
+  if (!timeline) return
+  timeline.record({event: 'reply', subject: 'page', outcome: 'succeeded', durationMs: Math.max(0, timelineNow() - opened), ...(ipc && {roundTrips: 1}), pluginId})
+  timeline.link(`view:${view}`)
+}
+
+function openStandardPageView(session: PluginSession, call: Call, id: string, declaration: Extract<ViewDeclaration, {renderer: 'standard'}> | undefined, ports: Ports, pageTimeline: (retrying: boolean) => {timeline?: TimelineHandle; owned: boolean}) {
+  const {timeline, owned} = pageTimeline(false)
+  const opened = timeline ? timelineNow() : 0
+  if (timeline) timeline.record({event: 'dispatch', subject: 'page', outcome: 'started', missing: 'ipc-open-view', pluginId: session.manifest.id})
+  try {
+    let view: string
+    if (!declaration) view = openContent(session, id, call.args[1], ports)
+    else {
+      const owner = ports.installed().find(extension => extension.manifest.id === session.manifest.id)
+      if (!owner) failure('stale_context', '插件已停用')
+      view = openStandard(session, declaration, owner, ports.contentProviders, call.args[1])
+    }
+    completePageTimeline(timeline, session.manifest.id, view, opened, false)
+    return view
+  } catch (error) {
+    failPageTimeline(timeline, owned, session.manifest.id, error, opened, false)
+    throw error
+  }
+}
+
 export function createApplicationHandlers(ports: Ports): Record<string, Handler> {
   const handlers: Record<string, Handler> = {
     'workspace.getAppearance': appearance,
@@ -434,12 +530,26 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
       requireAction(call)
       const id = string(call.args[0], 64)
       const declaration = session.manifest.contributes?.views?.find(view => view.id === id)
-      if (!declaration) return openContent(session, id, call.args[1], ports)
-      if (declaration.renderer === 'standard') {
-        const owner = ports.installed().find(extension => extension.manifest.id === session.manifest.id)
-        if (!owner) failure('stale_context', '插件已停用')
-        return openStandard(session, declaration, owner, ports.contentProviders, call.args[1])
+      const now = Date.now()
+      const actionAt = call.context.actionAt
+      const valid = typeof actionAt === 'number' && actionAt > 0 && actionAt <= now && now - actionAt <= 60_000
+      const existing = operationTimelineForContext(call.context, call.request)
+      if (existing && !operationTimelineForLocal(`request:${call.request}`)) existing.link(call.request)
+      let activeTimeline: {timeline?: TimelineHandle; owned: boolean} | undefined
+      const pageTimeline = (retrying: boolean) => {
+        if (activeTimeline?.timeline?.active) return activeTimeline
+        if (existing?.active) {
+          activeTimeline = {timeline: existing, owned: false}
+          return activeTimeline
+        }
+        const timeline = beginOperationTimeline('page', {pluginId: session.manifest.id, ...(!retrying && valid ? {actionAt} : {}), click: false})
+        if (timeline && !retrying && typeof actionAt === 'number') {
+          timeline.record({event: 'bind', subject: 'page', outcome: 'unknown', missing: 'click-link', pluginId: session.manifest.id})
+        }
+        activeTimeline = {timeline, owned: true}
+        return activeTimeline
       }
+      if (!declaration || declaration.renderer === 'standard') return openStandardPageView(session, call, id, declaration, ports, pageTimeline)
       const decoration = declaration.icon ? {plugin: session.manifest.id, icon: declaration.icon} : undefined
       const embedded = declaration.presentation === 'page' || isMobile || isLargeScreen
       const instance = session.instance
@@ -449,29 +559,37 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
         const retry = async () => {
           await open(true)
         }
-        const now = Date.now()
-        const actionAt = call.context.actionAt
-        const valid = !retrying && typeof actionAt === 'number' && actionAt > 0 && actionAt <= now && now - actionAt <= 60_000
-        const started = valid ? actionAt : now
+        const started = valid && !retrying && typeof actionAt === 'number' ? actionAt : now
         const pendingAt = embedded ? started : undefined
-        const timing = embedded ? skeletonTiming(instance, started) : undefined
+        const {timeline, owned} = pageTimeline(retrying)
+        const opened = timeline ? timelineNow() : 0
+        if (timeline) timeline.record({event: 'dispatch', subject: 'page', outcome: 'started', pluginId: session.manifest.id})
+        const timing = embedded ? skeletonTiming(instance, started, timeline) : undefined
         const attach = embedded ? beginEmbeddedView({instance, title: declaration.title, decoration, skeleton: declaration.skeleton, retry, onSkeleton: timing ? () => timing.painted() : undefined}) : undefined
         let view: string
         try {
           view = await invoke<string>('extension_open_view', {instance, id, initialState, appearance: appearance(), pendingAt})
         } catch (error) {
+          failPageTimeline(timeline, owned, session.manifest.id, error, opened, true)
           attach?.cancel()
           throw error
         }
+        completePageTimeline(timeline, session.manifest.id, view, opened, true)
         try {
           session.check()
           if (!retrying) checkCall(call)
         } catch (error) {
+          timeline?.recordLocal({event: 'cancel', subject: 'page', outcome: 'cancelled', code: 'cancelled', cancelled: true, pluginId: session.manifest.id})
+          timeline?.finish('cancelled')
           attach?.cancel()
           closeNativeView({instance, view})
           throw error
         }
-        if (attach && !attach({instance, view, title: declaration.title})) failure('cancelled', '页面已切换')
+        if (attach && !attach({instance, view, title: declaration.title})) {
+          timeline?.recordLocal({event: 'cancel', subject: 'page', outcome: 'cancelled', code: 'cancelled', cancelled: true, pluginId: session.manifest.id})
+          timeline?.finish('cancelled')
+          failure('cancelled', '页面已切换')
+        }
         timing?.attached(view)
         return view
       }
@@ -506,7 +624,11 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
       return typeof source === 'string' && !source.startsWith('data:image/') ? (artworkThumbnail(source, size) ?? null) : source
     },
     '$viewClosed'(session, call) {
-      const view = string(record(call.args[0]).instance)
+      const payload = record(call.args[0])
+      const view = string(payload.instance)
+      const timeline = operationTimelineForLocal(`view:${view}`)
+      timeline?.recordLocal({event: 'page-destroy', subject: 'page', outcome: 'succeeded', pluginId: session.manifest.id})
+      timeline?.finish('succeeded')
       forgetEmbeddedView(session.instance, view)
       session.closeView(view)
       ports.send(session, 'views.closed', call.args[0])
@@ -516,7 +638,9 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
     },
     '$viewShown'(session, call) {
       const event = record(call.args[0])
-      markEmbeddedViewShown(string(event.instance), integer(event.revision, 1), session.instance)
+      const handle = string(event.instance)
+      markEmbeddedViewShown(handle, integer(event.revision, 1), session.instance)
+      operationTimelineForLocal(`view:${handle}`)?.recordLocal({event: 'page-visible', subject: 'page', outcome: 'succeeded', pluginId: session.manifest.id})
     },
     '$viewBack'(session, call) {
       const view = useEmbeddedExtensionView.getState().current
@@ -544,18 +668,87 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
       const contract = string(call.args[0], 128)
       return visibleProviders(session, contract, ports)
     },
-    'extensions.call'(session, call) {
+    async 'extensions.call'(session, call) {
       const input = record(call.args[0])
       const provider = string(input.provider, 100)
       const contract = string(input.contract, 128)
       const version = integer(input.version, 1, 65535)
       const id = input.id === undefined ? undefined : string(input.id, 64)
+      const method = string(input.method, 128)
       if (hostContent(contract)) failure('permission_denied', '此内容接口仅供宿主使用')
       accessList(session, 'extensions.call', 'contracts', contract)
       accessList(session, 'extensions.call', 'providers', provider)
       if (provider === session.manifest.id || call.context.fromExtension) failure('conflict', '插件不能递归调用扩展接口')
-      if (!visibleProviders(session, contract, ports).some(item => item.provider === provider && item.version === version && (id === undefined || item.id === id))) failure('not_found', '扩展接口不兼容或已退出')
-      return ports.run(provider, 'extension', input, call.request)
+      const state = providerScope(ports)
+      const matching = () => providerRecords(session, contract, ports).filter(item => item.provider === provider && item.version === version && (id === undefined || item.id === id))
+      if (!matching().length) failure('not_found', '扩展接口不兼容或已退出')
+      const selection = selectCapabilityProvider(matching(), {preference: {kind: 'plugin', provider, ...(id !== undefined && {id})}, allowBuiltIn: false})
+      if (selection.status !== 'selected') failure('not_found', '扩展接口不兼容或已退出')
+      const selected = selection.provider
+      if (selected.source === 'declared') declaredProviderRecords(state, ports.installed())
+      const sessionInstance = ports.sessionInstance?.(provider)
+      const expectedBinding = providerBinding(state, selected, selected.providerInstance ?? sessionInstance)
+      const expectedInstance = selected.providerInstance ?? (expectedBinding.kind === 'bound' ? expectedBinding.providerInstance : undefined) ?? sessionInstance
+      const expectedRegistration = expectedRegistrationToken(expectedBinding)
+      const callerAllowed = () => {
+        try {
+          accessList(session, 'extensions.call', 'contracts', contract)
+          accessList(session, 'extensions.call', 'providers', provider)
+          return true
+        } catch {
+          return false
+        }
+      }
+      const assessment = () => {
+        if (selected.source === 'declared') declaredProviderRecords(state, ports.installed())
+        const live = liveProviderRecord(state, selected, {binding: expectedBinding, providerInstance: expectedInstance})
+        return assessCapabilityAccess({
+          available: Boolean(live),
+          authorized: callerAllowed(),
+          executionValid: providerRecordMatchesSelection(live, selected),
+          cancelled: call.signal.aborted || session.signal.aborted
+        })
+      }
+      const payload: Data = {
+        contract,
+        version,
+        ...(id !== undefined && {id}),
+        method,
+        input: input.input === undefined ? null : input.input,
+        ...(expectedRegistration !== undefined && {$registration: expectedRegistration})
+      }
+      let result: unknown
+      const outcome = await executeWithCapabilityGuard({
+        checkBefore: assessment,
+        checkAfter: assessment,
+        run: () =>
+          ports.run(
+            provider,
+            'extension',
+            payload,
+            call.request,
+            createCallContext({
+              signal: call.signal,
+              callerInstance: session.instance,
+              authScope: 'foreground',
+              authVersion: selected.authVersion,
+              registrationId: selected.registrationId,
+              ...(expectedRegistration !== undefined && {expectedRegistration}),
+              ...(expectedInstance !== undefined && {expectedInstance}),
+              owner: 'host'
+            })
+          ),
+        commit: value => {
+          result = value
+        }
+      })
+      if (call.signal.aborted || session.signal.aborted) failure('cancelled', '插件调用已取消')
+      if (!outcome.committed) failure('stale_context', '目标扩展已升级、撤权或重新注册')
+      const current = liveProviderRecord(state, selected, {binding: expectedBinding, providerInstance: expectedInstance})
+      if (!providerRecordMatchesSelection(current, selected) || !callerAllowed()) {
+        failure('stale_context', '目标扩展已升级、撤权或重新注册')
+      }
+      return result
     },
     '$registerExtension'(session, call) {
       const descriptor = record(call.args[2])
@@ -563,23 +756,23 @@ export function createApplicationHandlers(ports: Ports): Record<string, Handler>
       accessList(session, 'extensions.provide', 'contracts', contract)
       const version = integer(descriptor.version, 1, 65535)
       if (session.manifest.hostApiVersion === 2 && !session.manifest.contributes?.providers?.some(item => item.id === descriptor.id && item.contract === contract && item.version === version)) failure('permission_denied', '请先在清单中声明此扩展接口')
-      const owned = providers.get(session) ?? new Map<string, Provision>()
+      const state = providerScope(ports)
       const key = `${contract}@${version}`
-      if (!owned.has(key)) {
-        owned.set(key, {contract, version})
-        providers.set(session, owned)
-        providerChanged(ports, session.manifest.id, contract)
-      }
+      const installed = ports.installed().find(item => item.manifest.id === session.manifest.id)
+      const rawDigest = installed && 'digest' in installed && typeof installed.digest === 'string' ? installed.digest : undefined
+      const digest = rawDigest ?? installed?.manifest.version ?? session.manifest.version
+      const id = typeof descriptor.id === 'string' && descriptor.id.length > 0 && descriptor.id.length <= 64 ? descriptor.id : undefined
+      const title = typeof descriptor.title === 'string' ? descriptor.title : undefined
+      const callbackToken = typeof descriptor.callbackToken === 'string' && descriptor.callbackToken.length > 0 && descriptor.callbackToken.length <= 256 ? descriptor.callbackToken : undefined
+      const registered = registerDynamicProvider(state, session, key, {contract, version, ...(id !== undefined && {id}), ...(title !== undefined && {title})}, digest, session.grants, callbackToken)
+      if (registered) providerChanged(ports, session.manifest.id, contract)
+    },
+    '$unregisterExtension'(session, call) {
+      unregisterExtension(session, call, ports)
     },
     '$unregister'(session, call) {
       if (call.args[0] !== 'extension') return
-      const id = string(call.args[1], 120)
-      const owned = providers.get(session)
-      const removed = owned?.get(id)
-      if (removed) {
-        owned?.delete(id)
-        providerChanged(ports, session.manifest.id, removed.contract)
-      }
+      unregisterExtension(session, call, ports)
     }
   }
   return handlers

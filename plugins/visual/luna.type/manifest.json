@@ -1,0 +1,42 @@
+{
+  "format": "bmplugin/1",
+  "id": "luna.type",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.0",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "entry": null,
+  "permissions": [],
+  "contributes": {
+    "effects": [
+      {
+        "id": "word-highlight",
+        "title": "逐字高亮",
+        "entry": "effects/word-highlight.json"
+      },
+      {
+        "id": "vertical-columns",
+        "title": "竖排歌词",
+        "entry": "effects/vertical-columns.json"
+      },
+      {
+        "id": "bilingual-stagger",
+        "title": "双语错峰",
+        "entry": "effects/bilingual-stagger.json"
+      },
+      {
+        "id": "curve-lyrics",
+        "title": "路径排字",
+        "entry": "effects/curve-lyrics.json"
+      }
+    ]
+  }
+}

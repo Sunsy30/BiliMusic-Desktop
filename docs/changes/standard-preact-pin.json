@@ -1,0 +1,9 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "all"
+  ],
+  "summary": "标准页固定使用 Preact 11.3.0 运行时并收紧作者项目的依赖与子路径校验。",
+  "detail": "宿主继续提供裸 preact 核心，preact/hooks、preact/jsx-runtime 与 preact/jsx-dev-runtime 改由工具链按其固定 11.3.0 打入 UI 入口；作者项目可以不声明 preact，若声明则须精确为 11.3.0，已安装版本错配或其他 preact/* 子路径在构建期拒绝。纯逻辑与自定义 WebView 项目不受影响，旧已发布包行为不变。",
+  "pr": 269
+}

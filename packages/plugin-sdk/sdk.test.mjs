@@ -1,4 +1,5 @@
 import {deepStrictEqual, doesNotThrow, equal, rejects, throws} from 'node:assert/strict'
+import {randomBytes} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
 import test from 'node:test'
 import {FILE_CHUNK_BYTES, METHODS, PERMISSIONS, validateArgs, validateManifest, validateRequest} from './contract.mjs'
@@ -90,7 +91,14 @@ const requests = {
   'extensions.list': ['catalog.lyrics-search'],
   'extensions.call': [{provider: 'author.lyrics', contract: 'catalog.lyrics-search', version: 1, method: 'search', input: null}],
   'mcp.registerTool': [{name: 'demo.echo', description: 'Echo the input back', inputSchema: {type: 'object'}, risk: 'read', confirm: 'never'}],
-  'mcp.unregisterTool': ['demo.echo']
+  'mcp.unregisterTool': ['demo.echo'],
+  'window.create': [{area: 'floating-lyrics', position: {x: 10, y: 10, width: 720, height: 176}, alwaysOnTop: true, clickThrough: false, transparent: true}],
+  'window.update': ['handle', {lines: [{timeMs: 0, text: 'Line'}], position: 0}],
+  'window.setAlwaysOnTop': ['handle', true],
+  'window.setClickThrough': ['handle', false],
+  'window.setPosition': ['handle', {x: 10, y: 10, width: 720, height: 176}],
+  'window.setTransparent': ['handle', true],
+  'window.close': ['handle']
 }
 
 test('documents and exposes every public method exactly once', async () => {
@@ -187,6 +195,47 @@ test('dispatches commands, views, subscriptions and extension providers per inst
   dispose()
   await rejects(dispatch('command', {id: 'edit'}), {code: 'not_found'})
   deepStrictEqual(released, ['player.trackChanged', 'extension/author.service@1'])
+})
+
+test('rejects a pending provider result when its registration is replaced before the callback settles', async () => {
+  const tokens = []
+  const {sdk, dispatch} = createSdk({
+    request: () => null,
+    register: (_kind, _id, descriptor) => {
+      tokens.push(descriptor.callbackToken)
+      return () => {}
+    }
+  })
+  const descriptor = {contract: 'author.service', version: 1}
+  let release
+  const gate = new Promise(resolve => {
+    release = resolve
+  })
+  let markEntered
+  const entered = new Promise(resolve => {
+    markEntered = resolve
+  })
+  let oldDeliveries = 0
+  let newDeliveries = 0
+  const unprovide = sdk.extensions.provide(descriptor, async () => {
+    oldDeliveries++
+    markEntered()
+    await gate
+    return 'old-late'
+  })
+  const pending = dispatch('extension', {contract: 'author.service', version: 1, method: 'probe', $registration: tokens[0]})
+  await entered
+  unprovide()
+  sdk.extensions.provide(descriptor, () => {
+    newDeliveries++
+    return 'replacement'
+  })
+  release()
+  await rejects(pending, {code: 'stale_context'})
+  equal(oldDeliveries, 1)
+  equal(newDeliveries, 0)
+  equal(await dispatch('extension', {contract: 'author.service', version: 1, method: 'probe', $registration: tokens[1]}), 'replacement')
+  equal(newDeliveries, 1)
 })
 
 test('routes host tool calls to the handler registered with the descriptor', async () => {
@@ -298,6 +347,40 @@ test('supports binary payloads and a narrow page-only bridge', async () => {
     ['artworkRelease', ['/__bilimusic-artwork/token.png']],
     ['request', ['load', [{$bytes: 'ARH/QA=='}]]]
   ])
+})
+
+test('decodes byte payloads under bounded validation with exact padding rules', () => {
+  const decode = value => decodeSdkValue({$bytes: value})
+  deepStrictEqual(decode(''), new Uint8Array())
+  deepStrictEqual(decode('TQ=='), Uint8Array.of(0x4d))
+  deepStrictEqual(decode('TWE='), Uint8Array.of(0x4d, 0x61))
+  deepStrictEqual(decode('TWFu'), Uint8Array.of(0x4d, 0x61, 0x6e))
+  for (const length of [0, 1, 2, 3, 4, 5, 6, 7, 8, 15, 16, 255, 1023, 1024, 4096, 4097]) {
+    const bytes = randomBytes(length)
+    const wire = encodeSdkValue(bytes).$bytes
+    deepStrictEqual(decode(wire), new Uint8Array(bytes))
+  }
+  const largeBytes = randomBytes(1024 * 1024)
+  deepStrictEqual(decode(encodeSdkValue(largeBytes).$bytes), new Uint8Array(largeBytes))
+  const backing = Uint8Array.of(0, 1, 2, 3, 4)
+  const view = backing.subarray(1, 4)
+  deepStrictEqual(decodeSdkValue(encodeSdkValue(view)), Uint8Array.of(1, 2, 3))
+  deepStrictEqual(decodeSdkValue(encodeSdkValue({bytes: view})), {bytes: Uint8Array.of(1, 2, 3)})
+  // Legacy SDK decoding ignores unused trailing bits in the final quantum even
+  // though the strict Rust codec rejects these as non-canonical padding.
+  deepStrictEqual(decode('AB=='), Uint8Array.of(0))
+  deepStrictEqual(decode('AAB='), Uint8Array.of(0, 0))
+  for (const invalid of ['TQ=', 'TQ===', 'TQ==TQ==', 'TQ=A', '=TQ=', '====', 'A===', 'ab!c', ' abc', null, 1, {}, []]) {
+    throws(() => decode(invalid), {code: 'invalid_argument'})
+  }
+  const atLimit = 'A'.repeat(24 * 1024 * 1024)
+  const decodedLimit = decode(atLimit)
+  equal(decodedLimit.byteLength, (atLimit.length / 4) * 3)
+  equal(decodedLimit[0], 0)
+  equal(decodedLimit[decodedLimit.length - 1], 0)
+  throws(() => decode('A'.repeat(24 * 1024 * 1024 + 4)), {code: 'invalid_argument'})
+  // A rejected payload must not poison later calls.
+  deepStrictEqual(decode('TWFu'), Uint8Array.of(0x4d, 0x61, 0x6e))
 })
 
 test('rejects unsupported SDK payload shapes at the documented limits', () => {

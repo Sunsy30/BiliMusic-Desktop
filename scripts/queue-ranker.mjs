@@ -2,8 +2,9 @@
 import {chooseImportMatch, confirmedImportLeader, importShortlist, importKeyword} from '../src/services/playlistImportModel'
 import {toTrack} from '../src/services/collectionTrack'
 import {songTextIdentity} from '../src/domain/songIdentity'
-import {validateProtocolPayload} from '../packages/plugin-sdk/contract.mjs'
 import {IMPORT_DETAIL_INTERVAL, IMPORT_SEARCH_INTERVAL, validImportBvid} from '../src/services/playlistImportPolicy'
+import {validateQueuePayload} from './queue-validation.mjs'
+import {convertQueueTrack} from './queue-track.mjs'
 
 function parts(detail, hit) {
   const {bvid, title: videoTitle, uploaderName} = detail
@@ -30,18 +31,8 @@ function parts(detail, hit) {
 }
 function ranking({op, entry, result, input, items, details, source, affinities = []}) {
   if (op === 'policy') return [IMPORT_SEARCH_INTERVAL, IMPORT_DETAIL_INTERVAL]
-  if (op === 'entry') return validateProtocolPayload('ContentEntry', entry)
-  if (op === 'resolver') {
-    const value = validateProtocolPayload('ResolveResult', result)
-    if (value.kind === 'candidates') return value.items[0]
-    return value.kind === 'unavailable' ? null : value
-  }
-  if (op === 'direct') {
-    const detail = details[0]
-    const part = detail.parts.find(p => (source.partId ? String(p.cid) === source.partId : !source.part || source.part === p.page))
-    if (part && part.cid > 0 && detail.bvid === source.videoId) return toTrack(detail, part)
-    return null
-  }
+  if (op === 'entry' || op === 'resolver') return validateQueuePayload({op, entry, result})
+  if (op === 'direct') return convertQueueTrack({op, details, source})
   return score(op, input, items, details, affinities)
 }
 function score(op, input, items, details, affinities) {

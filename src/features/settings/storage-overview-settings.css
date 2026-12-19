@@ -1,0 +1,206 @@
+.storage-overview {
+  display: grid;
+  gap: var(--layout-group-gap, var(--space-lg));
+  min-width: 0;
+}
+.storage-overview-state {
+  display: flex;
+  align-items: center;
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-12);
+  line-height: 1.5;
+}
+.storage-overview-state > svg {
+  margin-right: var(--space-sm);
+  flex: none;
+}
+.storage-overview-error {
+  margin: 0;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+.storage-volumes {
+  display: grid;
+  gap: var(--layout-card-gap, var(--space-sm));
+}
+.storage-volume {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--base);
+}
+.storage-volume-head {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: var(--space-sm);
+}
+.storage-volume-head strong {
+  min-width: 0;
+  font-size: var(--text-12);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.storage-volume-state {
+  color: var(--cyan);
+  font-size: var(--text-10);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.storage-volume[data-state='warning'] .storage-volume-state,
+.storage-volume[data-state='danger'] .storage-volume-state,
+.storage-volume[data-error] .storage-volume-state {
+  color: var(--coral);
+}
+.storage-volume progress {
+  width: 100%;
+  height: 6px;
+  margin: 2px 0 0;
+  appearance: none;
+  border: 0;
+  border-radius: 3px;
+  overflow: hidden;
+  background: var(--line);
+}
+.storage-volume progress::-webkit-progress-bar {
+  background: var(--line);
+}
+.storage-volume progress::-webkit-progress-value {
+  background: var(--cyan);
+  border-radius: 3px;
+}
+.storage-volume progress::-moz-progress-bar {
+  background: var(--cyan);
+  border-radius: 3px;
+}
+.storage-volume[data-state='warning'] progress::-webkit-progress-value {
+  background: var(--coral);
+}
+.storage-volume[data-state='warning'] progress::-moz-progress-bar {
+  background: var(--coral);
+}
+.storage-volume[data-state='danger'] progress::-webkit-progress-value {
+  background: var(--coral);
+}
+.storage-volume[data-state='danger'] progress::-moz-progress-bar {
+  background: var(--coral);
+}
+.storage-volume small {
+  color: var(--muted);
+  font-size: var(--text-10);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.storage-volume-note {
+  color: var(--muted);
+}
+.storage-overview .storage-total {
+  padding: var(--space-sm) var(--space-md);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--panel-raised);
+}
+.storage-total .ui-compact-row-title {
+  color: var(--muted);
+  font-size: var(--text-11);
+  font-weight: 500;
+}
+.storage-total .ui-compact-row-tail {
+  color: var(--ink);
+  font-size: var(--text-13);
+  font-weight: 600;
+}
+.storage-consumers {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--base);
+}
+.storage-consumers .ui-compact-row {
+  padding: var(--space-xs) var(--space-md);
+}
+.storage-consumer-size {
+  display: block;
+  max-width: 100%;
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.storage-consumer-size[data-error] {
+  color: var(--coral);
+}
+.storage-overview-actions {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: var(--space-sm) var(--layout-row-inline, var(--space-md));
+}
+.storage-overview-actions > * {
+  min-width: 0;
+}
+.storage-overview-actions > button.ui-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--control-height);
+}
+.storage-overview-actions > button.ui-btn > svg {
+  margin-right: 6px;
+  flex: none;
+}
+.storage-overview-actions small {
+  color: var(--muted);
+  font-size: var(--text-10);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .storage-overview-actions > button.ui-btn {
+    min-height: var(--control-touch);
+  }
+}
+@media (max-width: 560px) {
+  .storage-overview-actions {
+    grid-template-columns: 1fr;
+  }
+  .storage-overview-actions > button.ui-btn {
+    width: 100%;
+  }
+}
+:root[data-layout='large'] .storage-overview {
+  gap: var(--space-lg);
+}
+:root[data-layout='large'] .storage-volumes {
+  gap: var(--space-md);
+}
+:root[data-layout='large'] .storage-volume,
+:root[data-layout='large'] .storage-overview .storage-total {
+  padding: var(--space-md) var(--space-lg);
+}
+:root[data-layout='large'] .storage-volume,
+:root[data-layout='large'] .storage-overview .storage-total,
+:root[data-layout='large'] .storage-consumers {
+  border-radius: var(--radius-control);
+}
+:root[data-layout='large'] .storage-volume-head strong,
+:root[data-layout='large'] .storage-total .ui-compact-row-tail,
+:root[data-layout='large'] .storage-consumer-size {
+  font-size: var(--text-rem-1);
+}
+:root[data-layout='large'] .storage-volume-state,
+:root[data-layout='large'] .storage-volume small,
+:root[data-layout='large'] .storage-total .ui-compact-row-title,
+:root[data-layout='large'] .storage-consumers .ui-compact-row-title,
+:root[data-layout='large'] .storage-consumers .ui-compact-row-description,
+:root[data-layout='large'] .storage-overview-actions small {
+  font-size: var(--text-rem-0-9);
+}
+:root[data-layout='large'] .storage-overview-actions > button.ui-btn {
+  min-height: var(--large-target);
+  font-size: var(--text-rem-0-95);
+}

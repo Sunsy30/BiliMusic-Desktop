@@ -100,6 +100,7 @@ export const commands = {
 	downloadRemoveMany: (downloadIds: string[], expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<DownloadRemovalResult>("download_remove_many", { downloadIds, expectedAccountSession }, options),
 	downloadTrackV2: (request: DownloadTrackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("download_track_v2", { request }, options),
 	downloadsList: (options?: InvokeOptions) => __TAURI_INVOKE<DownloadRecord_Serialize[]>("downloads_list", undefined, options),
+	drawingBudgetLease: (session: string, sequence: number, bytes: number, options?: InvokeOptions) => __TAURI_INVOKE<DrawingBudgetReply>("drawing_budget_lease", { session, sequence, bytes }, options),
 	mobileDownloadDirectory: (options?: InvokeOptions) => __TAURI_INVOKE<string>("mobile_download_directory", undefined, options),
 	/**
 	 *  Deprecated flat-argument form of [`bili_creator_catalog_v2`], kept for
@@ -129,6 +130,11 @@ export const commands = {
 	playbackCacheClear: (options?: InvokeOptions) => __TAURI_INVOKE<CacheStatus>("playback_cache_clear", undefined, options),
 	playbackCacheLimit: (megabytes: number, options?: InvokeOptions) => __TAURI_INVOKE<CacheStatus>("playback_cache_limit", { megabytes }, options),
 	playbackCacheStatus: (options?: InvokeOptions) => __TAURI_INVOKE<CacheStatus>("playback_cache_status", undefined, options),
+	/**
+	 *  Read-only view of local disk space and the app-managed storage consumers.
+	 *  Phase 0 only reports: nothing is deleted and no write policy changes.
+	 */
+	storageOverview: (options?: InvokeOptions) => __TAURI_INVOKE<StorageOverview_Serialize>("storage_overview", undefined, options),
 	externalPlaylistRead: (input: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalPlaylist_Serialize>("external_playlist_read", { input }, options),
 	playlistImportArchive: (expectedScope: string, expectedAccountSession: string | null, playlistId: string, document: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("playlist_import_archive", { expectedScope, expectedAccountSession, playlistId, document }, options),
 	playlistImportCommit: (expectedScope: string, expectedAccountSession: string | null, playlistId: string, name: string, entries: ImportEntry_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<PlaylistRecord_Serialize>("playlist_import_commit", { expectedScope, expectedAccountSession, playlistId, name, entries }, options),
@@ -202,8 +208,10 @@ export const commands = {
 	extensionActive: (options?: InvokeOptions) => __TAURI_INVOKE<ManifestView_Serialize[]>("extension_active", undefined, options),
 	extensionComplete: (request: string, result: Value | null, error: PluginFailure_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_complete", { request, result, error }, options),
 	extensionCurrentIconTheme: (options?: InvokeOptions) => __TAURI_INVOKE<Value | null>("extension_current_icon_theme", undefined, options),
-	extensionDispatch: (pluginId: string, kind: string, payload: Value, expectedInstance: string | null, callerRequest: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_dispatch", { pluginId, kind, payload, expectedInstance, callerRequest }, options),
+	extensionDispatch: (pluginId: string, kind: string, payload: Value, expectedInstance: string | null, callerRequest: string | null, callContext: DispatchCallContext_Deserialize | null, options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_dispatch", { pluginId, kind, payload, expectedInstance, callerRequest, callContext }, options),
+	extensionCancel: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_cancel", { requestId }, options),
 	extensionFocusMain: (request: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_focus_main", { request }, options),
+	extensionUserWait: (request: string, waiting: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_user_wait", { request, waiting }, options),
 	extensionIconTheme: (pluginId: string, version: string, themeId: string, preview: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_icon_theme", { pluginId, version, themeId, preview }, options),
 	extensionRetryRuntime: (pluginId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_retry_runtime", { pluginId }, options),
 	extensionRuntimeStatus: (pluginId: string, options?: InvokeOptions) => __TAURI_INVOKE<RuntimeStatus>("extension_runtime_status", { pluginId }, options),
@@ -212,6 +220,7 @@ export const commands = {
 	extensionStopAll: (reason: string | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_stop_all", { reason }, options),
 	extensionTaskScope: (options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_task_scope", undefined, options),
 	extensionTheme: (pluginId: string, version: string, themeId: string, options?: InvokeOptions) => __TAURI_INVOKE<ThemeView>("extension_theme", { pluginId, version, themeId }, options),
+	extensionVisualDocument: (pluginId: string, digest: string, category: string, id: string, expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<VisualDocumentView>("extension_visual_document", { pluginId, digest, category, id, expectedAccountSession }, options),
 	extensionCloseView: (instance: string, view: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_close_view", { instance, view }, options),
 	extensionViewSkeleton: (instance: string, view: string, elapsedMs: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_view_skeleton", { instance, view, elapsedMs }, options),
 	extensionLayoutView: (instance: string, view: string, layout: ViewLayout_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_layout_view", { instance, view, layout }, options),
@@ -265,10 +274,17 @@ export const commands = {
 	syncPause: (paused: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("sync_pause", { paused }, options),
 	syncStatus: (options?: InvokeOptions) => __TAURI_INVOKE<SyncStatus_Serialize>("sync_status", undefined, options),
 	diagnosticEnvironment: (options?: InvokeOptions) => __TAURI_INVOKE<DiagnosticEnvironment_Serialize>("diagnostic_environment", undefined, options),
+	startupBootStatus: (options?: InvokeOptions) => __TAURI_INVOKE<StartupBootStatus_Serialize>("startup_boot_status", undefined, options),
+	startupRetryDatabaseOpen: (options?: InvokeOptions) => __TAURI_INVOKE<StartupRetryResult_Serialize>("startup_retry_database_open", undefined, options),
 	diagnosticsClear: (expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("diagnostics_clear", { expectedAccountSession }, options),
 	diagnosticsReady: (options?: InvokeOptions) => __TAURI_INVOKE<void>("diagnostics_ready", undefined, options),
 	diagnosticsRecent: (expectedAccountSession: string, operation: string | null, area: Area | null, options?: InvokeOptions) => __TAURI_INVOKE<Record_Serialize[]>("diagnostics_recent", { expectedAccountSession, operation, area }, options),
 	diagnosticsRecord: (expectedAccountSession: string | null, event: Input_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("diagnostics_record", { expectedAccountSession, event }, options),
+	operationTimelineSetEnabled: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("operation_timeline_set_enabled", { enabled }, options),
+	operationTimelineRecord: (event: TimelineInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("operation_timeline_record", { event }, options),
+	operationTimelineFinish: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("operation_timeline_finish", { id }, options),
+	operationTimelineSnapshot: (id: string | null, options?: InvokeOptions) => __TAURI_INVOKE<TimelineView_Serialize[]>("operation_timeline_snapshot", { id }, options),
+	operationTimelineClear: (options?: InvokeOptions) => __TAURI_INVOKE<null>("operation_timeline_clear", undefined, options),
 	diagnosticsSaveReport: (expectedAccountSession: string, operation: string | null, area: Area | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("diagnostics_save_report", { expectedAccountSession, operation, area }, options),
 	localPlaylistPick: (options?: InvokeOptions) => __TAURI_INVOKE<ExternalPlaylist_Serialize | null>("local_playlist_pick", undefined, options),
 	appDownloadUpdate: (requestId: string, onProgress: Channel<UpdateProgress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<null>("app_download_update", { requestId, onProgress }, options),
@@ -280,6 +296,11 @@ export const commands = {
 	floatingLyricsUnlock: (options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_unlock", undefined, options),
 	floatingLyricsUnlockReady: (options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_unlock_ready", undefined, options),
 	floatingLyricsUpdate: (frame: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_update", { frame }, options),
+	pluginWindowSnapshot: (options?: InvokeOptions) => __TAURI_INVOKE<Value>("plugin_window_snapshot", undefined, options),
+	pluginWindowClose: (options?: InvokeOptions) => __TAURI_INVOKE<null>("plugin_window_close", undefined, options),
+	pluginWindowHostStage: (stage: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("plugin_window_host_stage", { stage }, options),
+	pluginWindowHostClock: (clock: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("plugin_window_host_clock", { clock }, options),
+	pluginWindowActivity: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("plugin_window_activity", undefined, options),
 	desktopMiniPanel: (expanded: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("desktop_mini_panel", { expanded }, options),
 	desktopMiniSet: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("desktop_mini_set", { enabled }, options),
 	desktopMiniState: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("desktop_mini_state", undefined, options),
@@ -393,7 +414,9 @@ export type AccountProfile_Serialize = {
 
 export type Action = { action: "dismiss" } | { action: "show" } | { action: "quit" } | { action: "previous" } | { action: "toggle" } | { action: "next" };
 
-export type Area = "playback" | "video" | "sync" | "download" | "startup" | "plugin";
+export type Area = "playback" | "video" | "sync" | "download" | "startup" | "plugin" | 
+/**  Device-scoped check/download/install failures reported by the update flow. */
+"update";
 
 export type ArtworkInput = {
 	instance: string,
@@ -798,6 +821,8 @@ export type ClipboardAction = "read" | "write";
 
 export type ClipboardKind = "text" | "image";
 
+export type Clock = "web" | "native";
+
 export type Collection = Collection_Serialize | Collection_Deserialize;
 
 export type CollectionProgress = CollectionProgress_Serialize | CollectionProgress_Deserialize;
@@ -1181,6 +1206,30 @@ export type DiagnosticEnvironment_Serialize = {
 
 export type DiagnosticOutcome = "started" | "succeeded" | "failed" | "skipped" | "cancelled";
 
+export type DispatchCallContext = DispatchCallContext_Serialize | DispatchCallContext_Deserialize;
+
+export type DispatchCallContext_Deserialize = {
+	requestId?: string | null,
+	remainingMs?: number | null,
+	scope?: string | null,
+	traceId?: string | null,
+	callerInstance?: string | null,
+	authVersion?: string | null,
+	expectedInstance?: string | null,
+	registrationId?: string | null,
+};
+
+export type DispatchCallContext_Serialize = {
+	requestId: string | null,
+	remainingMs: number | null,
+	scope: string | null,
+	traceId: string | null,
+	callerInstance: string | null,
+	authVersion: string | null,
+	expectedInstance: string | null,
+	registrationId: string | null,
+};
+
 export type Domain = "library" | "statistics";
 
 export type DownloadOptions = {
@@ -1269,6 +1318,17 @@ export type DownloadTrackRequest_Serialize = {
 	skipExisting: boolean | null,
 	audioId: number | null,
 	exportFormat: string | null,
+};
+
+export type DrawingBudgetReply = {
+	sequence: number,
+	grantedBytes: number,
+	limitBytes: number,
+	totalBytes: number,
+	peakBytes: number,
+	applied: boolean,
+	stale: boolean,
+	revoked: boolean,
 };
 
 export type Engine = "web-audio" | "web-video" | "android-media-player" | "android-exoplayer" | "av-player" | "ohos-avplayer" | "webview2" | "wk-webview";
@@ -3021,13 +3081,92 @@ export type SourceTitleContext_Serialize = {
 	chapterContext: boolean,
 };
 
-export type Step = "resolve" | "source" | "media-ready" | "start" | "buffer" | "decode" | "quality-switch" | "control" | "recovery" | "track-record" | "audio-focus" | "media-key" | "export" | "transfer" | "convert" | "destination" | "exchange" | "backoff" | "database" | "media-proxy" | "native-ready" | "webview-ready" | "webview-process" | "process-exit" | "previous-startup" | "plugin-activate" | "plugin-queue" | "plugin-execute" | "plugin-capability" | "plugin-render" | "plugin-package-check" | "plugin-page-skeleton" | "plugin-page-created" | "plugin-page-loaded" | "plugin-page-painted" | "plugin-page-visible" | "plugin-page-reopened" | "plugin-page-presented" | "plugin-page-restored" | "plugin-deactivate" | "plugin-exit";
+export type StartupBootStatus = StartupBootStatus_Serialize | StartupBootStatus_Deserialize;
+
+export type StartupBootStatus_Deserialize = {
+	recoveryRequired: boolean,
+	databaseOk: boolean,
+	restartRequired: boolean,
+	databaseDeleted: boolean,
+	safeMode: boolean,
+	stage?: string | null,
+	code?: string | null,
+	detail?: string | null,
+	preservedDatabasePath?: string | null,
+};
+
+export type StartupBootStatus_Serialize = {
+	recoveryRequired: boolean,
+	databaseOk: boolean,
+	restartRequired: boolean,
+	databaseDeleted: boolean,
+	safeMode: boolean,
+	stage: string | null,
+	code: string | null,
+	detail: string | null,
+	preservedDatabasePath: string | null,
+};
+
+export type StartupRetryResult = StartupRetryResult_Serialize | StartupRetryResult_Deserialize;
+
+export type StartupRetryResult_Deserialize = {
+	recovered: boolean,
+	restartRequired: boolean,
+	status: StartupBootStatus_Deserialize,
+};
+
+export type StartupRetryResult_Serialize = {
+	recovered: boolean,
+	restartRequired: boolean,
+	status: StartupBootStatus_Serialize,
+};
+
+export type Step = "resolve" | "source" | "media-ready" | "start" | "buffer" | "decode" | "quality-switch" | "control" | "recovery" | "track-record" | "audio-focus" | "media-key" | "export" | "transfer" | "convert" | "destination" | "exchange" | "backoff" | "database" | "media-proxy" | "native-ready" | "webview-ready" | "webview-process" | "process-exit" | "previous-startup" | "plugin-activate" | "plugin-queue" | "plugin-execute" | "plugin-capability" | "plugin-render" | "plugin-package-check" | "plugin-page-skeleton" | "plugin-page-created" | "plugin-page-loaded" | "plugin-page-painted" | "plugin-page-visible" | "plugin-page-reopened" | "plugin-page-presented" | "plugin-page-restored" | "plugin-deactivate" | "plugin-exit" | "update-check" | "update-download" | "update-verify" | "update-install";
+
+export type StorageConsumer = StorageConsumer_Serialize | StorageConsumer_Deserialize;
+
+export type StorageConsumer_Deserialize = {
+	id: string,
+	bytes: number,
+	limitBytes?: number | null,
+	reclaimable: boolean,
+	volumeIds: string[],
+	errorKind?: StorageErrorKind | null,
+};
+
+export type StorageConsumer_Serialize = {
+	id: string,
+	bytes: number,
+	limitBytes: number | null,
+	reclaimable: boolean,
+	volumeIds: string[],
+	errorKind: StorageErrorKind | null,
+};
+
+/**  Why a storage operation failed, kept distinct from plugin logical quotas. */
+export type StorageErrorKind = "disk_full" | "quota_exceeded" | "permission_denied" | "path_unavailable" | "other";
+
+export type StorageLevel = "ok" | "warning" | "danger";
 
 export type StorageOperation = StorageOperation_Serialize | StorageOperation_Deserialize;
 
 export type StorageOperation_Deserialize = { kind: "get"; keys: string[] } | { kind: "scan"; prefix: string; cursor?: string | null } | { kind: "commit"; patch: StoragePatch_Deserialize };
 
 export type StorageOperation_Serialize = { kind: "get"; keys: string[] } | { kind: "scan"; prefix: string; cursor: string | null } | { kind: "commit"; patch: StoragePatch_Serialize };
+
+export type StorageOverview = StorageOverview_Serialize | StorageOverview_Deserialize;
+
+export type StorageOverview_Deserialize = {
+	volumes: StorageVolume_Deserialize[],
+	consumers: StorageConsumer_Deserialize[],
+	totalBytes: number,
+};
+
+export type StorageOverview_Serialize = {
+	volumes: StorageVolume_Serialize[],
+	consumers: StorageConsumer_Serialize[],
+	totalBytes: number,
+};
 
 export type StoragePatch = StoragePatch_Serialize | StoragePatch_Deserialize;
 
@@ -3046,6 +3185,24 @@ export type StoragePatch_Serialize = {
 export type StorageRow = {
 	value: Value,
 	revision: string,
+};
+
+export type StorageVolume = StorageVolume_Serialize | StorageVolume_Deserialize;
+
+export type StorageVolume_Deserialize = {
+	id: string,
+	totalBytes?: number | null,
+	availableBytes?: number | null,
+	state: StorageLevel,
+	errorKind?: StorageErrorKind | null,
+};
+
+export type StorageVolume_Serialize = {
+	id: string,
+	totalBytes: number | null,
+	availableBytes: number | null,
+	state: StorageLevel,
+	errorKind: StorageErrorKind | null,
 };
 
 export type StoredLyrics = {
@@ -3205,6 +3362,124 @@ export type ThemeView = {
 	id: string,
 	document: Value,
 	assets: { [key in string]: string },
+};
+
+export type TimelineEvent = TimelineEvent_Serialize | TimelineEvent_Deserialize;
+
+export type TimelineEvent_Deserialize = {
+	timeline: string,
+	id: string,
+	event: string,
+	clock: Clock,
+	atMs: number | null,
+	durationMs?: number | null,
+	parent?: string | null,
+	edge?: string | null,
+	missing?: string | null,
+	subject?: string | null,
+	outcome?: string | null,
+	code?: string | null,
+	depth?: number | null,
+	peak?: number | null,
+	roundTrips?: number | null,
+	bytes?: number | null,
+	hit?: string | null,
+	unit?: string | null,
+	value?: number | null,
+	cancelled?: boolean | null,
+	pluginId?: string | null,
+};
+
+export type TimelineEvent_Serialize = {
+	timeline: string,
+	id: string,
+	event: string,
+	clock: Clock,
+	atMs: number | null,
+	durationMs?: number | null,
+	parent?: string,
+	edge?: string,
+	missing?: string,
+	subject?: string,
+	outcome?: string,
+	code?: string,
+	depth?: number,
+	peak?: number,
+	roundTrips?: number,
+	bytes?: number,
+	hit?: string,
+	unit?: string,
+	value?: number | null,
+	cancelled?: boolean,
+	pluginId?: string,
+};
+
+export type TimelineInput = TimelineInput_Serialize | TimelineInput_Deserialize;
+
+export type TimelineInput_Deserialize = {
+	timeline: string,
+	id: string,
+	event: string,
+	atMs: number | null,
+	durationMs?: number | null,
+	parent?: string | null,
+	edge?: string | null,
+	missing?: string | null,
+	subject?: string | null,
+	outcome?: string | null,
+	code?: string | null,
+	depth?: number | null,
+	peak?: number | null,
+	roundTrips?: number | null,
+	bytes?: number | null,
+	hit?: string | null,
+	unit?: string | null,
+	value?: number | null,
+	cancelled?: boolean | null,
+	pluginId?: string | null,
+	/**  Existing local request/page identifier mapped to this temporary timeline. */
+	link?: string | null,
+};
+
+export type TimelineInput_Serialize = {
+	timeline: string,
+	id: string,
+	event: string,
+	atMs: number | null,
+	durationMs: number | null,
+	parent: string | null,
+	edge: string | null,
+	missing: string | null,
+	subject: string | null,
+	outcome: string | null,
+	code: string | null,
+	depth: number | null,
+	peak: number | null,
+	roundTrips: number | null,
+	bytes: number | null,
+	hit: string | null,
+	unit: string | null,
+	value: number | null,
+	cancelled: boolean | null,
+	pluginId: string | null,
+	/**  Existing local request/page identifier mapped to this temporary timeline. */
+	link: string | null,
+};
+
+export type TimelineView = TimelineView_Serialize | TimelineView_Deserialize;
+
+export type TimelineView_Deserialize = {
+	timeline: string,
+	events: TimelineEvent_Deserialize[],
+	summary: Value,
+	missingEdges: string[],
+};
+
+export type TimelineView_Serialize = {
+	timeline: string,
+	events: TimelineEvent_Serialize[],
+	summary: Value,
+	missingEdges: string[],
 };
 
 /**  When the host asks the user before a call (D-22). */
@@ -3517,6 +3792,13 @@ export type ViewLayout_Serialize = {
 	clipRight: number | null,
 	focus: boolean,
 	motion: PageMotion | null,
+};
+
+export type VisualDocumentView = {
+	digest: string,
+	category: string,
+	id: string,
+	document: Value,
 };
 
 export type WindowCloseBehavior = "ask" | "tray" | "exit";

@@ -1,4 +1,4 @@
-import {Activity, memo, useCallback, useSyncExternalStore, useRef, useLayoutEffect, useState, type CSSProperties} from 'react'
+import {Activity, memo, useCallback, useSyncExternalStore, useRef, useLayoutEffect, useState, type ChangeEvent, type CompositionEvent, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode} from 'react'
 import {ActionMenu} from '../../shared/ActionMenu'
 import {ListBackToTop} from '../../shared/ListBackToTop'
 import {ListSkeleton} from '../../shared/ListSkeleton'
@@ -7,20 +7,59 @@ import {ResourceIcon} from '../../shared/icons'
 import {useStickyState} from '../../shared/useStickyState'
 import {isDetailHeader, useStandardPages, type StandardPage} from './standardPages'
 import {ContentList} from './ContentList'
+import {StandardDialog} from './StandardDialog'
+import {dismissEmbeddedView, useEmbeddedExtensionView} from './embeddedView'
+import {observePageContent, observePageInteractive, operationTimelineEnabled} from '../../services/operationTimeline'
+import type {IconReference, StandardNode} from '../../../packages/plugin-sdk/sdk.mjs'
 import css from './standard.module.css'
 
-function ExpandableText({value, tone, lines}: Readonly<{value: string; tone?: string; lines?: number}>) {
-  const textRef = useRef<HTMLSpanElement>(null)
-  const [expanded, setExpanded] = useState(false)
-  const [overflow, setOverflow] = useState(false)
-  const [prevValue, setPrevValue] = useState(value)
-  if (prevValue !== value) {
-    setPrevValue(value)
-    setExpanded(false)
+type PropsOf<C extends StandardNode['component']> = Extract<StandardNode, {component: C}>['props']
+
+type TextModel = PropsOf<'Text'>
+type TextViewAttributes = {
+  className: string
+  'data-tone'?: NonNullable<TextModel['tone']>
+  'data-variant'?: NonNullable<TextModel['variant']>
+  'data-weight'?: NonNullable<TextModel['weight']>
+  'data-align'?: NonNullable<TextModel['align']>
+  'data-nowrap'?: boolean
+  'data-heading-level'?: number
+  'data-semantic'?: NonNullable<TextModel['semantic']>
+  'aria-label'?: string
+  'data-expanded'?: boolean
+}
+type TextTag = 'time' | 'h2' | 'h3' | 'h4' | 'span'
+function textTag(model: Pick<TextModel, 'semantic' | 'headingLevel'>): TextTag {
+  if (model.semantic === 'time') return 'time'
+  switch (model.headingLevel) {
+    case 2:
+      return 'h2'
+    case 3:
+      return 'h3'
+    case 4:
+      return 'h4'
+    default:
+      return 'span'
   }
-  const collapsible = typeof lines === 'number' && lines >= 2
+}
+function textAttributes(model: Omit<TextModel, 'value' | 'lines'>, expanded?: boolean): TextViewAttributes {
+  return {
+    className: css.text,
+    'data-tone': model.tone,
+    'data-variant': model.variant,
+    'data-weight': model.weight,
+    'data-align': model.align,
+    'data-nowrap': model.nowrap || undefined,
+    'data-heading-level': model.headingLevel,
+    'data-semantic': model.semantic,
+    'aria-label': model.accessibleLabel,
+    'data-expanded': expanded || undefined
+  }
+}
+function useTextOverflow(ref: {current: HTMLElement | null}, collapsible: boolean, expanded: boolean, value: string, lines: number | undefined) {
+  const [overflow, setOverflow] = useState(false)
   useLayoutEffect(() => {
-    const node = textRef.current
+    const node = ref.current
     if (!collapsible || !node) {
       setOverflow(false)
       return
@@ -34,71 +73,420 @@ function ExpandableText({value, tone, lines}: Readonly<{value: string; tone?: st
     const observer = new ResizeObserver(measure)
     observer.observe(node)
     return () => observer.disconnect()
-  }, [collapsible, expanded, lines, value])
-  if (!collapsible) {
-    return (
-      <span className={css.text} data-tone={tone} style={{'--standard-lines': lines} as CSSProperties}>
-        {value}
-      </span>
-    )
+  }, [collapsible, expanded, lines, ref, value])
+  return overflow
+}
+function TextView({tag, attributes, style, value, textRef}: Readonly<{tag: TextTag; attributes: TextViewAttributes; style: CSSProperties; value: string; textRef?: (node: HTMLElement | null) => void}>) {
+  switch (tag) {
+    case 'h2':
+      return (
+        <h2 ref={textRef} {...attributes} style={style}>
+          {value}
+        </h2>
+      )
+    case 'h3':
+      return (
+        <h3 ref={textRef} {...attributes} style={style}>
+          {value}
+        </h3>
+      )
+    case 'h4':
+      return (
+        <h4 ref={textRef} {...attributes} style={style}>
+          {value}
+        </h4>
+      )
+    case 'time':
+      return (
+        <time ref={textRef} {...attributes} style={style}>
+          {value}
+        </time>
+      )
+    default:
+      return (
+        <span ref={textRef} {...attributes} style={style}>
+          {value}
+        </span>
+      )
   }
-  return (
-    <span className={css.expandable}>
-      <span ref={textRef} className={css.text} data-tone={tone} data-expanded={expanded || undefined} style={{'--standard-lines': expanded ? 'unset' : lines} as CSSProperties}>
-        {value}
-      </span>
+}
+function ExpandableText({value, tone, lines, variant, weight, align, nowrap, headingLevel, semantic, accessibleLabel, focus}: Readonly<TextModel & {focus?: string}>) {
+  const textRef = useRef<HTMLElement>(null)
+  const [expanded, setExpanded] = useState(false)
+  const [prevValue, setPrevValue] = useState(value)
+  if (prevValue !== value) {
+    setPrevValue(value)
+    setExpanded(false)
+  }
+  const collapsible = !nowrap && typeof lines === 'number' && lines >= 2
+  const overflow = useTextOverflow(textRef, collapsible, expanded, value, lines)
+  const attributes = textAttributes({tone, variant, weight, align, nowrap, headingLevel, semantic, accessibleLabel})
+  const style = {'--standard-lines': collapsible && expanded ? 'unset' : lines} as CSSProperties
+  const tag = textTag({semantic, headingLevel})
+  if (!collapsible) return <TextView tag={tag} attributes={attributes} style={style} value={value} />
+  const ref = (node: HTMLElement | null) => {
+    textRef.current = node
+  }
+  const body = (
+    <>
+      <TextView tag={tag} attributes={{...attributes, 'data-expanded': expanded || undefined}} style={style} value={value} textRef={ref} />
       {(overflow || expanded) && (
-        <button type="button" className={css.expandToggle} aria-expanded={expanded} onMouseDown={event => event.preventDefault()} onClick={() => setExpanded(current => !current)}>
+        <button type="button" className={css.expandToggle} data-focus={focus ? focus + '-expand' : undefined} aria-expanded={expanded} onMouseDown={event => event.preventDefault()} onClick={() => setExpanded(current => !current)}>
           {expanded ? '收起' : '展开'}
         </button>
       )}
+    </>
+  )
+  return headingLevel ? <div className={css.expandable}>{body}</div> : <span className={css.expandable}>{body}</span>
+}
+
+type InputModel = PropsOf<'Input'>
+const clearIcon: IconReference = {kind: 'host', id: 'x'}
+function inputLengthLimit(props: InputModel) {
+  return props.maxLength && props.maxLength > 0 ? props.maxLength : 4096
+}
+function inputValueAllowed(value: string, props: InputModel) {
+  return value.length <= inputLengthLimit(props)
+}
+function writeInputValue(input: HTMLInputElement, value: string) {
+  if (input.value === value) return
+  const start = typeof input.selectionStart === 'number' ? input.selectionStart : null
+  const end = typeof input.selectionEnd === 'number' ? input.selectionEnd : null
+  input.value = value
+  if (start !== null && end !== null) {
+    const length = value.length
+    input.setSelectionRange(Math.min(start, length), Math.min(end, length))
+  }
+}
+function focusableInput(input: HTMLInputElement) {
+  if (input.disabled || input.hidden) return false
+  for (let node: HTMLElement | null = input; node; node = node.parentElement) {
+    if (node.hidden || node.hasAttribute('inert') || node.getAttribute('aria-hidden') === 'true') return false
+    if (typeof window === 'undefined' || typeof window.getComputedStyle !== 'function') continue
+    const style = window.getComputedStyle(node)
+    if (style.display === 'none' || style.visibility === 'hidden') return false
+  }
+  return true
+}
+function focusPageAutofocus(host: HTMLElement, tree: StandardPage['runtime']['tree']) {
+  const candidates: number[] = []
+  let blocked = false
+  const visit = (id: number) => {
+    if (blocked) return
+    const model = tree.model(id)
+    if (!model) return
+    if ((model.component as string) === 'Dialog') {
+      blocked = true
+      return
+    }
+    const row = tree.row(id)
+    if (model.component === 'Input' && model.props.autofocus && !model.props.disabled) candidates.push(id)
+    if (!row) return
+    for (const child of row.children) visit(child)
+  }
+  for (const id of tree.roots) visit(id)
+  if (blocked) return false
+  for (const id of candidates) {
+    const input = host.querySelector<HTMLInputElement>(`input[data-focus="standard-${id}"]`)
+    if (!input || !focusableInput(input)) continue
+    input.focus({preventScroll: true})
+    if (document.activeElement === input) return true
+  }
+  return false
+}
+
+function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; id: number; focus: string; props: InputModel}>) {
+  const above = props.labelPosition === 'above'
+  // Legacy submit-only plugins rely on the host restoring their draft across
+  // page navigation. Plugins that explicitly own input state opt out.
+  const draftKey = props.draftOwner === 'plugin' ? undefined : page.inputKey(id, props.label)
+  const draftMap = draftKey === undefined ? undefined : page.memory.input
+  const remembered = draftKey === undefined ? undefined : draftMap?.get(draftKey)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [initialValue] = useState(() => remembered ?? props.value)
+  const draftRef = useRef(initialValue)
+  const [hasContent, setHasContent] = useState(initialValue.length > 0)
+  const rememberDraft = (value: string) => {
+    if (draftKey !== undefined) draftMap?.set(draftKey, value)
+  }
+  const composingRef = useRef(false)
+  const pendingSyncRef = useRef(false)
+  const pendingValueRef = useRef(props.value)
+  const pendingResetRef = useRef(false)
+  const lastValueRef = useRef(props.value)
+  const hasResetKeyRef = useRef(props.resetKey !== undefined)
+  const lastResetKeyRef = useRef(props.resetKey)
+  const compositionStartRef = useRef(props.value)
+  const skipNextInputRef = useRef<string | null>(null)
+  const clearingRef = useRef(false)
+
+  useLayoutEffect(() => {
+    const input = inputRef.current
+    if (!input) return
+    const valueChanged = lastValueRef.current !== props.value
+    let reset = false
+    if (props.resetKey !== undefined) {
+      if (!hasResetKeyRef.current) {
+        hasResetKeyRef.current = true
+        lastResetKeyRef.current = props.resetKey
+      } else if (lastResetKeyRef.current !== props.resetKey) {
+        lastResetKeyRef.current = props.resetKey
+        reset = true
+      }
+    }
+    lastValueRef.current = props.value
+    if (!valueChanged && !reset) return
+    if (composingRef.current) {
+      pendingSyncRef.current = true
+      pendingValueRef.current = props.value
+      if (reset) pendingResetRef.current = true
+      return
+    }
+    draftRef.current = props.value
+    setHasContent(props.value.length > 0)
+    writeInputValue(input, props.value)
+    if (draftKey !== undefined) draftMap?.set(draftKey, props.value)
+  }, [draftKey, draftMap, props.value, props.resetKey])
+
+  const emit = (event: string, data?: unknown) => void page.event(id, event, data)
+  const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
+    const next = event.target.value
+    if (composingRef.current) {
+      draftRef.current = next
+      setHasContent(next.length > 0)
+      rememberDraft(next)
+      return
+    }
+    const skip = skipNextInputRef.current
+    if (skip !== null) {
+      skipNextInputRef.current = null
+      if (next === skip) {
+        draftRef.current = next
+        setHasContent(next.length > 0)
+        rememberDraft(next)
+        return
+      }
+    }
+    if (!inputValueAllowed(next, props)) {
+      if (inputRef.current) writeInputValue(inputRef.current, draftRef.current)
+      return
+    }
+    draftRef.current = next
+    setHasContent(next.length > 0)
+    rememberDraft(next)
+    emit('input', next)
+  }
+  const startComposition = () => {
+    composingRef.current = true
+    compositionStartRef.current = inputRef.current?.value ?? draftRef.current
+    pendingSyncRef.current = false
+    pendingResetRef.current = false
+    skipNextInputRef.current = null
+  }
+  const endComposition = (event: CompositionEvent<HTMLInputElement>) => {
+    if (!composingRef.current) return
+    composingRef.current = false
+    const input = inputRef.current
+    const finalValue = input?.value ?? event.currentTarget.value
+    const startValue = compositionStartRef.current
+    if (pendingSyncRef.current) {
+      pendingSyncRef.current = false
+      pendingResetRef.current = false
+      const targetValue = pendingValueRef.current
+      draftRef.current = targetValue
+      setHasContent(targetValue.length > 0)
+      rememberDraft(targetValue)
+      if (input) writeInputValue(input, targetValue)
+      skipNextInputRef.current = targetValue
+      if (targetValue !== startValue) emit('input', targetValue)
+      return
+    }
+    if (!inputValueAllowed(finalValue, props)) {
+      draftRef.current = startValue
+      setHasContent(startValue.length > 0)
+      rememberDraft(startValue)
+      if (input) writeInputValue(input, startValue)
+      skipNextInputRef.current = startValue
+      return
+    }
+    draftRef.current = finalValue
+    setHasContent(finalValue.length > 0)
+    rememberDraft(finalValue)
+    skipNextInputRef.current = finalValue
+    if (finalValue !== startValue) emit('input', finalValue)
+  }
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') return
+    const native = event.nativeEvent as unknown as {isComposing?: boolean; keyCode?: number}
+    if (native.isComposing || native.keyCode === 229 || composingRef.current) return
+    if (props.disabled) return
+    const value = inputRef.current?.value ?? draftRef.current
+    if (!inputValueAllowed(value, props)) return
+    emit('submit', value)
+  }
+  const clearInput = () => {
+    const input = inputRef.current
+    if (!input || props.disabled || clearingRef.current) return
+    clearingRef.current = true
+    composingRef.current = false
+    pendingSyncRef.current = false
+    pendingResetRef.current = false
+    skipNextInputRef.current = ''
+    draftRef.current = ''
+    setHasContent(false)
+    rememberDraft('')
+    writeInputValue(input, '')
+    input.focus({preventScroll: true})
+    void (async () => {
+      try {
+        await page.event(id, 'input', '')
+        await page.event(id, 'clear')
+      } finally {
+        clearingRef.current = false
+      }
+    })()
+  }
+
+  const inputId = `${page.id}-input-${id}`
+  const descriptionId = props.description ? `${inputId}-desc` : undefined
+  const showClear = Boolean(props.clearable && !props.disabled && hasContent)
+  return (
+    <div className={css.field} data-label-position={props.labelPosition ?? 'hidden'} data-invalid={props.invalid || undefined}>
+      {above && (
+        <label className={css.fieldLabel} htmlFor={inputId}>
+          {props.label}
+        </label>
+      )}
+      <div className={css.inputRow}>
+        {props.leadingIcon && (
+          <span className={css.inputLeading} aria-hidden="true">
+            <ResourceIcon owner={page.owner} icon={props.leadingIcon} size={18} />
+          </span>
+        )}
+        <input
+          ref={inputRef}
+          id={inputId}
+          className={css.input}
+          data-material-role="control"
+          data-focus={focus}
+          data-dialog-autofocus={props.autofocus && !props.disabled ? '' : undefined}
+          aria-label={above ? undefined : props.label}
+          aria-invalid={props.invalid ? 'true' : undefined}
+          aria-describedby={descriptionId}
+          disabled={props.disabled}
+          placeholder={props.placeholder}
+          inputMode={props.inputMode}
+          enterKeyHint={props.enterKeyHint}
+          autoComplete={props.autoComplete}
+          maxLength={props.maxLength && props.maxLength > 0 ? props.maxLength : undefined}
+          defaultValue={initialValue}
+          onChange={handleChange}
+          onCompositionStart={startComposition}
+          onCompositionEnd={endComposition}
+          onKeyDown={handleKeyDown}
+        />
+        {showClear && (
+          <button type="button" className={css.inputClear} data-focus={focus + '-clear'} aria-label={'清空' + props.label} onClick={clearInput}>
+            <ResourceIcon owner={page.owner} icon={clearIcon} size={16} />
+          </button>
+        )}
+      </div>
+      {props.description && (
+        <span id={descriptionId} className={css.fieldDescription}>
+          {props.description}
+        </span>
+      )}
+    </div>
+  )
+}
+
+const noticeIcons: Readonly<Record<'info' | 'success' | 'warning' | 'error', IconReference>> = {
+  info: {kind: 'host', id: 'info'},
+  success: {kind: 'host', id: 'circle-check'},
+  warning: {kind: 'host', id: 'triangle-alert'},
+  error: {kind: 'host', id: 'circle-alert'}
+}
+type Target = {page: StandardPage; id: number}
+function wrapMode(wrap: boolean | undefined) {
+  if (wrap === undefined) return undefined
+  return wrap ? 'wrap' : 'nowrap'
+}
+function StackView({props, children}: Readonly<{props: PropsOf<'Stack'>; children: ReactNode}>) {
+  return (
+    <div className={css.stack} data-direction={props.direction} data-gap={props.gap} data-padding={props.padding} data-align={props.align} data-justify={props.justify} data-wrap={wrapMode(props.wrap)} data-grow={props.grow || undefined}>
+      {children}
+    </div>
+  )
+}
+function DividerView({orientation}: Readonly<{orientation: PropsOf<'Divider'>['orientation']}>) {
+  const resolved = orientation ?? 'horizontal'
+  return <div role="separator" aria-orientation={resolved} className={css.divider} data-orientation={resolved} />
+}
+function surfaceMaterial(variant: string) {
+  return variant === 'card' || variant === 'group' || variant === 'featured'
+}
+function surfacePadding(padding: PropsOf<'Surface'>['padding'], variant: string) {
+  if (padding !== undefined) return padding
+  if (variant === 'plain') return undefined
+  return 'medium'
+}
+function SurfaceView({props, children}: Readonly<{props: PropsOf<'Surface'>; children: ReactNode}>) {
+  const variant = props.variant ?? 'plain'
+  const material = surfaceMaterial(variant)
+  return (
+    <div className={css.surface} data-variant={variant} data-padding={surfacePadding(props.padding, variant)} data-material-role={material ? 'surface' : undefined} data-surface={material ? variant : undefined}>
+      {children}
+    </div>
+  )
+}
+function NoticeView({page, props, nodes}: Readonly<{page: StandardPage; props: PropsOf<'Notice'>; nodes: readonly number[]}>) {
+  const icon = props.icon ?? noticeIcons[props.tone]
+  return (
+    <div className={css.notice} data-tone={props.tone}>
+      <div className={css.noticeStatus} role="status">
+        <span className={css.noticeIcon} aria-hidden="true">
+          <ResourceIcon owner={page.owner} icon={icon} size={18} />
+        </span>
+        <div className={css.noticeBody}>
+          {props.title && <strong className={css.noticeTitle}>{props.title}</strong>}
+          {props.message && <p className={css.noticeMessage}>{props.message}</p>}
+        </div>
+      </div>
+      {nodes.length > 0 && (
+        <div className={css.noticeContent}>
+          {nodes.map(node => (
+            <NodeView key={node} page={page} id={node} />
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+function BadgeView({page, props}: Readonly<{page: StandardPage; props: PropsOf<'Badge'>}>) {
+  return (
+    <span className={css.badge} data-tone={props.tone ?? 'neutral'} data-variant={props.variant ?? 'soft'}>
+      {props.icon && (
+        <span className={css.badgeIcon} aria-hidden="true">
+          <ResourceIcon owner={page.owner} icon={props.icon} size={14} />
+        </span>
+      )}
+      <span className={css.badgeLabel}>{props.label}</span>
     </span>
   )
 }
-
-function StandardInput({page, id, focus, props}: Readonly<{page: StandardPage; id: number; focus: string; props: {label: string; value: string; placeholder?: string; disabled?: boolean; labelPosition?: 'hidden' | 'above'}}>) {
-  const key = page.inputKey(id, props.label)
-  const above = props.labelPosition === 'above'
-  const inputRef = useRef<HTMLInputElement>(null)
-  const lastProp = useRef(props.value)
-  useLayoutEffect(() => {
-    if (lastProp.current === props.value) return
-    lastProp.current = props.value
-    if (inputRef.current && inputRef.current.value !== props.value) {
-      inputRef.current.value = props.value
-    }
-    page.memory.input.set(key, props.value)
-  }, [key, page.memory.input, props.value])
-  const emit = (event: string, data?: unknown) => void page.event(id, event, data)
-  const input = (
-    <input
-      ref={inputRef}
-      className={css.input}
-      data-material-role="control"
-      aria-label={above ? undefined : props.label}
-      data-focus={focus}
-      disabled={props.disabled}
-      placeholder={props.placeholder}
-      defaultValue={page.memory.input.get(key) ?? props.value}
-      onChange={event => {
-        page.memory.input.set(key, event.target.value)
-        emit('input', event.target.value)
-      }}
-      onKeyDown={event => {
-        if (event.key === 'Enter' && !event.nativeEvent.isComposing) emit('submit', event.currentTarget.value)
-      }}
-    />
-  )
-  if (!above) return input
+function iconPixelSize(size: PropsOf<'Icon'>['size']) {
+  if (size === 'small') return 16
+  if (size === 'large') return 24
+  return 20
+}
+function IconView({page, props}: Readonly<{page: StandardPage; props: PropsOf<'Icon'>}>) {
+  const labeled = Boolean(props.label)
   return (
-    <label className={css.field}>
-      <span className={css.fieldLabel}>{props.label}</span>
-      {input}
-    </label>
+    <span className={css.icon} data-tone={props.tone} data-size={props.size ?? 'medium'} role={labeled ? 'img' : undefined} aria-label={props.label} aria-hidden={labeled ? undefined : true}>
+      <ResourceIcon owner={page.owner} icon={props.icon} size={iconPixelSize(props.size)} />
+    </span>
   )
 }
-
-type Target = {page: StandardPage; id: number}
 function Frame({page, id}: Readonly<Target>) {
   const tree = page.runtime.tree
   const row = useSyncExternalStore(
@@ -110,19 +498,22 @@ function Frame({page, id}: Readonly<Target>) {
   const emit = (event: string, data?: unknown) => void page.event(id, event, data)
   const focus = 'standard-' + id
   switch (value.component) {
+    case 'Dialog':
+    case 'DialogFooter':
+      return null
     case 'Stack':
       return (
-        <div className={css.stack} data-direction={value.props.direction} data-gap={value.props.gap} data-padding={value.props.padding}>
+        <StackView props={value.props}>
           {row.children.map(node => (
             <NodeView key={node} page={page} id={node} />
           ))}
-        </div>
+        </StackView>
       )
     case 'Grid': {
       const min = 'minColumnWidth' in value.props ? value.props.minColumnWidth : undefined
       const columns = 'columns' in value.props ? value.props.columns : undefined
       return (
-        <div className={css.grid} data-gap={value.props.gap} data-min-column={min} style={(min ? {'--min-column': `${min}px`} : {'--columns': columns}) as unknown as CSSProperties}>
+        <div className={css.grid} data-gap={value.props.gap} data-align={value.props.align} data-min-column={min} style={(min ? {'--min-column': `${min}px`} : {'--columns': columns}) as unknown as CSSProperties}>
           {row.children.map(node => (
             <NodeView key={node} page={page} id={node} />
           ))}
@@ -130,7 +521,23 @@ function Frame({page, id}: Readonly<Target>) {
       )
     }
     case 'Text':
-      return <ExpandableText value={value.props.value} tone={value.props.tone} lines={value.props.lines} />
+      return <ExpandableText {...value.props} focus={focus} />
+    case 'Divider':
+      return <DividerView orientation={value.props.orientation} />
+    case 'Surface':
+      return (
+        <SurfaceView props={value.props}>
+          {row.children.map(node => (
+            <NodeView key={node} page={page} id={node} />
+          ))}
+        </SurfaceView>
+      )
+    case 'Notice':
+      return <NoticeView page={page} props={value.props} nodes={row.children} />
+    case 'Badge':
+      return <BadgeView page={page} props={value.props} />
+    case 'Icon':
+      return <IconView page={page} props={value.props} />
     case 'Button':
       return (
         <button type="button" data-material-role={value.props.tone === 'secondary' ? 'control' : undefined} className={value.props.tone === 'secondary' ? 'ui-btn ui-btn-ghost' : 'ui-btn'} data-focus={focus} data-tone={value.props.tone} disabled={value.props.disabled} onClick={() => emit('press')}>
@@ -239,8 +646,9 @@ function stickyLeadCount(tree: StandardPage['runtime']['tree'], roots: readonly 
 
 export function StandardView({page, active = true}: Readonly<{page: StandardPage; active?: boolean}>) {
   const tree = page.runtime.tree
-  const {loading, error, route} = page.status()
+  const {loading, error, route, exited} = page.status()
   const host = useRef<HTMLDivElement>(null)
+  const [, setExitRevision] = useState(0)
   const stickyRef = useRef<HTMLDivElement>(null)
   const roots = useSyncExternalStore(
     useCallback(fn => tree.subscribe(0, fn), [tree]),
@@ -256,6 +664,71 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
   useStickyState(stickyRef, active && stickyCount > 0)
   const stickyRoots = stickyCount > 0 ? roots.slice(0, stickyCount) : []
   const bodyRoots = stickyCount > 0 ? roots.slice(stickyCount) : roots
+  const autofocusApplied = useRef(false)
+  const hidden = page.visible === false
+  const dialogId = roots.find(id => tree.model(id)?.component === 'Dialog')
+  const restoreAllowed = useRef(false)
+  useLayoutEffect(() => {
+    restoreAllowed.current = active && !hidden
+    return () => {
+      restoreAllowed.current = false
+    }
+  }, [active, hidden])
+  const renderNode = useCallback((id: number) => <NodeView page={page} id={id} />, [page])
+  const exitPage = useCallback(() => {
+    page.exit()
+    setExitRevision(value => value + 1)
+    if (useEmbeddedExtensionView.getState().current?.view === page.id) dismissEmbeddedView()
+  }, [page])
+  const fallbackFocus = useCallback(() => {
+    if (page.visible === false) return null
+    if (host.current?.isConnected) return host.current
+    if (typeof document === 'undefined') return null
+    return Array.from(document.querySelectorAll<HTMLElement>('[data-standard-page]')).find(element => element.dataset.standardPage === page.id) ?? null
+  }, [page])
+  const dialogOpen = active && !hidden && !exited && dialogId !== undefined
+  const dialogWasOpen = useRef(false)
+  useLayoutEffect(() => {
+    const wasOpen = dialogWasOpen.current
+    dialogWasOpen.current = dialogOpen
+    if (!wasOpen || dialogOpen || !active || hidden) return
+    const activeElement = document.activeElement as HTMLElement | null
+    if (activeElement && activeElement !== document.body && activeElement !== document.documentElement && activeElement.isConnected) return
+    const target = fallbackFocus()
+    if (!target?.isConnected || target.closest('[inert]')) return
+    if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.tabIndex = -1
+    target.focus({preventScroll: true})
+  }, [active, dialogOpen, fallbackFocus, hidden])
+  useLayoutEffect(() => {
+    autofocusApplied.current = false
+  }, [active, route])
+  useLayoutEffect(() => {
+    if (!active || loading || hidden) return
+    const target = host.current
+    if (!target) return
+    const attempt = () => {
+      if (autofocusApplied.current || page.visible === false) return
+      if (tree.roots.some(id => tree.model(id)?.component === 'Dialog')) {
+        autofocusApplied.current = true
+        return
+      }
+      if (focusPageAutofocus(target, tree)) autofocusApplied.current = true
+    }
+    attempt()
+    return tree.subscribe('commit', attempt)
+  }, [active, hidden, loading, page, roots, route, tree])
+  const reportContent = useCallback(() => {
+    if (!operationTimelineEnabled()) return
+    const pluginId = page.owner?.manifest?.id
+    observePageContent(page.id, pluginId)
+    const target = host.current
+    const control = target?.querySelector('button:not([disabled]), input:not([disabled]), [role="button"]:not([aria-disabled="true"]), [data-material-role="control"]:not([aria-disabled="true"])')
+    if (control && !control.closest('[aria-label="加载中"], [role="status"]')) observePageInteractive(page.id, pluginId)
+  }, [page])
+  useLayoutEffect(() => {
+    if (loading || error) return
+    if (!('directory' in page.declaration) && roots.length > 0) reportContent()
+  }, [error, loading, page, reportContent, roots])
   useLayoutEffect(() => {
     const target = host.current
     if (!target) return
@@ -280,7 +753,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     }
   }, [page, loading, route])
   return (
-    <div className={'stage-scroll ' + css.page} ref={host} data-material-role="canvas" data-detail-header={detail || undefined} data-virtual-scroll="" aria-label={page.declaration.title} aria-busy={loading}>
+    <div className={'stage-scroll ' + css.page} ref={host} data-standard-page={page.id} data-material-role="canvas" data-detail-header={detail || undefined} data-virtual-scroll="" aria-label={page.declaration.title} aria-busy={loading}>
       {loading && <Skeleton variant={page.declaration.skeleton} />}
       {error && (
         <div className={css.status} role="alert">
@@ -290,7 +763,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
           </button>
         </div>
       )}
-      {'directory' in page.declaration && <ContentList page={page} id={0} model={{component: 'TrackList', props: {snapshot: page.declaration.directory, ranked: page.declaration.ranked}}} />}
+      {'directory' in page.declaration && <ContentList page={page} id={0} model={{component: 'TrackList', props: {snapshot: page.declaration.directory, ranked: page.declaration.ranked}}} onContent={reportContent} />}
       {stickyRoots.length > 0 && (
         <div ref={stickyRef} className={'standard-sticky-header ' + css.stickyHeader}>
           {stickyRoots.map(id => (
@@ -301,6 +774,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
       {bodyRoots.map(id => (
         <NodeView key={route + '-' + id} page={page} id={id} />
       ))}
+      {active && !hidden && !exited && dialogId !== undefined && <StandardDialog key={dialogId} page={page} id={dialogId} active={active} renderNode={renderNode} fallbackFocus={fallbackFocus} restoreAllowed={restoreAllowed} onExit={exitPage} />}
       {active && !loading && (roots.length > 0 || 'directory' in page.declaration) && <ListBackToTop />}
     </div>
   )

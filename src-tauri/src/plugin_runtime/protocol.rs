@@ -14,7 +14,7 @@ pub(super) struct StandardInvocation {
     pub source: Option<String>,
     pub message: Value,
 }
-pub(super) const API_VERSION: u32 = 1;
+pub(super) const API_VERSION: u32 = 2;
 pub(super) const FRAME_LIMIT: usize = 8 * 1024 * 1024;
 pub(super) const SOURCE_LIMIT: usize =
     crate::infrastructure::plugins::limits_generated::ENTRY_SOURCE_BYTES;
@@ -34,11 +34,37 @@ pub(super) enum HostFrame {
         id: u64,
         method: String,
         args: Value,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        native_codec: u8,
     },
     Complete {
         id: u64,
         outcome: Result<Value, PluginFailure>,
     },
+    Cancel {
+        id: u64,
+        reason: CancelReason,
+    },
+}
+
+fn is_zero(value: &u8) -> bool {
+    *value == 0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum CancelReason {
+    Cancelled,
+    Timeout,
+}
+
+impl CancelReason {
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::Cancelled => "cancelled",
+            Self::Timeout => "timeout",
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -160,5 +186,72 @@ mod tests {
         let mut stream = excess.as_slice();
         assert!(read::<_, WorkerFrame>(&mut stream).is_err());
         assert_eq!(stream, b"never read");
+    }
+
+    #[test]
+    fn cancel_frame_round_trips_both_reasons_and_rejects_invalid_reason() {
+        for (reason, expected) in [
+            (CancelReason::Cancelled, "cancelled"),
+            (CancelReason::Timeout, "timeout"),
+        ] {
+            let mut bytes = Vec::new();
+            write(&mut bytes, &HostFrame::Cancel { id: 7, reason }).unwrap();
+            let json = std::str::from_utf8(&bytes[4..]).unwrap();
+            assert!(json.contains(&format!("\"reason\":\"{expected}\"")));
+            let mut stream = bytes.as_slice();
+            assert!(matches!(
+                read::<_, HostFrame>(&mut stream).unwrap(),
+                Some(HostFrame::Cancel { id: 7, reason: actual }) if actual == reason
+            ));
+        }
+        let invalid = br#"{"type":"cancel","id":7,"reason":"expired"}"#;
+        let mut framed = Vec::new();
+        framed.extend_from_slice(&(invalid.len() as u32).to_be_bytes());
+        framed.extend_from_slice(invalid);
+        let mut stream = framed.as_slice();
+        assert!(read::<_, HostFrame>(&mut stream).is_err());
+    }
+
+    #[test]
+    fn invoke_native_codec_mask_is_private_optional_and_legacy_compatible() {
+        let legacy: HostFrame =
+            serde_json::from_str(r#"{"type":"invoke","id":3,"method":"command","args":null}"#)
+                .unwrap();
+        assert!(matches!(
+            legacy,
+            HostFrame::Invoke {
+                id: 3,
+                native_codec: 0,
+                ..
+            }
+        ));
+
+        let disabled = HostFrame::Invoke {
+            id: 4,
+            method: "command".into(),
+            args: Value::Null,
+            native_codec: 0,
+        };
+        let encoded = serde_json::to_string(&disabled).unwrap();
+        assert!(!encoded.contains("native_codec"), "{encoded}");
+
+        let enabled = HostFrame::Invoke {
+            id: 5,
+            method: "command".into(),
+            args: Value::Null,
+            native_codec: 3,
+        };
+        let encoded = serde_json::to_string(&enabled).unwrap();
+        assert!(encoded.contains(r#""native_codec":3"#), "{encoded}");
+        let decoded: HostFrame = serde_json::from_str(&encoded).unwrap();
+        assert!(matches!(
+            decoded,
+            HostFrame::Invoke {
+                id: 5,
+                native_codec: 3,
+                ..
+            }
+        ));
+        assert_eq!(API_VERSION, 2);
     }
 }

@@ -46,21 +46,21 @@
 
 ## 在开发宿主中调试
 
-使用 Node.js 22 或更新版本，按[开发指南](../DEVELOPMENT.md)准备桌面端构建环境。取最新的 BiliMusic-Desktop `main`，在宿主根目录运行 `npm ci`。主题项目放在仓库外，以下示例使用同级目录 `../navo.glass`。
+使用 Node.js 22 或更新版本，按[开发指南](../DEVELOPMENT.md)准备桌面端构建环境。取最新的 BiliMusic-Desktop `main`，在宿主根目录运行 `pnpm install --frozen-lockfile`。主题项目放在仓库外，以下示例使用同级目录 `../navo.glass`。
 
 **从源码构建**。在宿主根目录运行以下命令，`build:plugin-tools` 会一起构建 SDK。
 
 ```sh
-npm run build:plugin-tools
+pnpm run build:plugin-tools
 node packages/plugin-tools/dist/cli.mjs validate ../navo.glass
 node packages/plugin-tools/dist/cli.mjs dev ../navo.glass
 ```
 
-**使用 npm 工具**。也可以在主题项目目录运行以下命令。CLI 1.4.0 自带配套的 SDK 1.6.0。纯 JSON 主题不用单独安装 SDK。
+**使用 npm 工具**。也可以在主题项目目录运行以下命令。CLI 1.5.0 自带配套的 SDK 1.8.0。纯 JSON 主题不用单独安装 SDK。
 
 ```sh
-npx --yes @bilimusic/plugin-tools@1.4.0 validate .
-npx --yes @bilimusic/plugin-tools@1.4.0 dev .
+npx --yes @bilimusic/plugin-tools@1.5.0 validate .
+npx --yes @bilimusic/plugin-tools@1.5.0 dev .
 ```
 
 保持 `dev` 运行，在另一个终端进入宿主源码根目录，执行 CLI 打印的对应系统的完整命令。首次从本地开发目录安装并启用插件，再到外观设置中选用主题。保持开发会话开启，修改主题文件可触发重载。
@@ -166,7 +166,7 @@ npx --yes @bilimusic/plugin-tools@1.4.0 dev .
 在仓库根目录构建工具链后可直接校验自己的插件，将示例路径换成插件目录。
 
 ```sh
-npm run build:plugin-tools
+pnpm run build:plugin-tools
 node packages/plugin-tools/dist/cli.mjs validate /path/to/my-theme
 node packages/plugin-tools/dist/cli.mjs build /path/to/my-theme
 ```

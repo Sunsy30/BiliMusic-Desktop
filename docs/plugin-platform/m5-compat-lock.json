@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 1,
+  "task": "R17",
+  "host": {
+    "packageVersion": "0.6.2",
+    "cargoPackageVersion": "0.6.2",
+    "hostApiVersion": 2
+  },
+  "packages": {
+    "@bilimusic/plugin-platform": {
+      "version": "0.1.0",
+      "exports": {
+        "./globals": {
+          "types": "./globals.d.mts"
+        },
+        "./logic": {
+          "types": "./logic.d.mts"
+        },
+        "./standard": {
+          "types": "./standard.d.mts"
+        }
+      },
+      "dependencies": {},
+      "peerDependencies": {}
+    },
+    "@bilimusic/plugin-sdk": {
+      "version": "1.9.0",
+      "exports": {
+        ".": {
+          "types": "./sdk.d.mts",
+          "default": "./sdk.mjs"
+        },
+        "./authoring": {
+          "types": "./authoring.d.mts",
+          "default": "./authoring.mjs"
+        },
+        "./contract": {
+          "types": "./contract.d.mts",
+          "default": "./contract.mjs"
+        },
+        "./limits": {
+          "types": "./limits.d.mts",
+          "default": "./limits.mjs"
+        },
+        "./permissions": {
+          "types": "./permissions.d.mts",
+          "default": "./permissions.mjs"
+        },
+        "./theme": {
+          "types": "./theme.d.mts",
+          "default": "./theme.mjs"
+        },
+        "./view": {
+          "types": "./view.d.mts",
+          "default": "./view.mjs"
+        },
+        "./visual": {
+          "types": "./visual.d.mts",
+          "default": "./visual.mjs"
+        }
+      },
+      "dependencies": {},
+      "peerDependencies": {}
+    },
+    "@bilimusic/plugin-tools": {
+      "version": "1.7.0",
+      "exports": {
+        ".": "./dist/cli.mjs",
+        "./core": {
+          "types": "./dist/index.d.ts",
+          "default": "./dist/index.js"
+        },
+        "./vite": {
+          "types": "./dist/vite.d.mts",
+          "default": "./dist/vite.mjs"
+        }
+      },
+      "dependencies": {
+        "@bilimusic/plugin-sdk": "1.9.0",
+        "@iconify/utils": "3.1.7",
+        "esbuild": "0.28.2",
+        "preact": "11.3.0",
+        "saxes": "6.0.0",
+        "svgpath": "2.6.0"
+      },
+      "peerDependencies": {}
+    },
+    "@bilimusic/plugin-ui": {
+      "version": "1.3.1",
+      "exports": {
+        ".": {
+          "types": "./index.d.mts",
+          "default": "./index.mjs"
+        },
+        "./preact": {
+          "types": "./preact.d.mts",
+          "default": "./preact.mjs"
+        }
+      },
+      "dependencies": {
+        "@remote-dom/polyfill": "1.7.0"
+      },
+      "peerDependencies": {
+        "preact": "11.3.0"
+      }
+    }
+  },
+  "contracts": {
+    "digests": {
+      "crates/plugin-platform-codec/Cargo.toml": {
+        "sha256": "b530820a953c4ac0b7c69ededce35e1e1d2c3e0a36ceb4b786a8f9fc484bd8cb",
+        "bytes": 767
+      },
+      "packages/plugin-platform/fixtures/codec-conformance.json": {
+        "sha256": "f294d533d8800319b4aca84b7f7a6549799288e58bdce16c27723bab2ddc4a6f",
+        "bytes": 65552
+      },
+      "packages/plugin-platform/globals.d.mts": {
+        "sha256": "5f004912f8b11d91d9eac7662ceb9d467c46b3a04b88353240d3d9e5fc4c2efa",
+        "bytes": 8473
+      },
+      "packages/plugin-platform/logic.d.mts": {
+        "sha256": "75d58c8eebe728bab6b3331d99501f04fc4a1f6a16438ee6d311309b91c3b05b",
+        "bytes": 917
+      },
+      "packages/plugin-platform/platform.js": {
+        "sha256": "02133f838fbc2566630883392132740950b9c110f09c2b82b533c9665250598a",
+        "bytes": 11975
+      },
+      "packages/plugin-platform/standard.d.mts": {
+        "sha256": "7a1e426d2fad487eda8b76b86ce80dfa6dbd7c40c8e01c09332860696ad27306",
+        "bytes": 454
+      },
+      "packages/plugin-sdk/limits.json": {
+        "sha256": "2df2f5e6e9a7dcae21266d7d8e78f482e7bf8d7873764da1d02da3493e58815f",
+        "bytes": 186
+      },
+      "packages/plugin-sdk/permissions.json": {
+        "sha256": "cb0c95dd229387b8f589ed79511f46a9da9d7a73b192c278ba67760a3ac86c82",
+        "bytes": 10410
+      },
+      "scripts/plugins/catalog.mjs": {
+        "sha256": "6914cd190da0db8439c52c2cdbd6141634c7fe728e6f0be3c372a670cefdbc38",
+        "bytes": 47941
+      },
+      "scripts/plugins/schema.mjs": {
+        "sha256": "e64d3c23f395e191076ac6a2760fa7b19bc59b7306a93446088eeedc707148ea",
+        "bytes": 27281
+      },
+      "tests/fixtures/refactor-samples.json": {
+        "sha256": "e56ac5b6bdb64b9eab2fe431e563ea3502d7aeae47030c1421920d97645073ca",
+        "bytes": 13459
+      },
+      "tests/fixtures/ui-plugin/protocols.json": {
+        "sha256": "ff90c53fc0e5ebfc3f13ceee76a7b74310fa0622c4484c1b44257ef50b6b1a8e",
+        "bytes": 581611
+      }
+    }
+  }
+}

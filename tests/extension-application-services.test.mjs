@@ -3,7 +3,7 @@ import test from 'node:test'
 import {build} from 'esbuild'
 
 const stubs = {
-  '@tauri-apps/api/core': 'export const invoke = (...args) => globalThis.extensionServiceProbe(...args)',
+  '@tauri-apps/api/core': 'export const isTauri = () => false; export const invoke = (...args) => globalThis.extensionServiceProbe(...args)',
   '@tauri-apps/plugin-dialog': 'export const open = null, save = null, ask = null',
   '../../services/accountScope': 'export const accountEpoch = () => 1',
   '../../services/desktopApi': 'export const getAccountProfile = null, getTrackPlaybackPlan = null, fromStoredTrack = null, lyricMatchVersion = null, toTrackInput = null',

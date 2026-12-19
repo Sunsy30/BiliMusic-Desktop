@@ -39,6 +39,7 @@ pub(super) const PERMISSIONS: &[&str] = &[
     "extensions.call",
     "storage.blob",
     "mcp.serve",
+    "window.floating",
 ];
 
 const ALL_PLATFORMS: &[Platform] = &[
@@ -78,6 +79,7 @@ fn allowed_platforms(name: &str) -> &'static [Platform] {
             Platform::Linux,
             Platform::Ios,
         ],
+        "window.floating" => &[Platform::Macos, Platform::Windows, Platform::Linux],
         _ => ALL_PLATFORMS,
     }
 }

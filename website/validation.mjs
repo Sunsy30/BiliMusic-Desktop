@@ -56,6 +56,17 @@ function feedbackEnvironment(input) {
   return environment
 }
 
+const updateFailures = new Map([
+  ['update-check', 'update_check_failed'],
+  ['update-download', 'update_download_failed'],
+  ['update-verify', 'update_verify_failed'],
+  ['update-install', 'update_install_failed']
+])
+
+function validUpdateFailure(step, outcome, details) {
+  return outcome === 'failed' && updateFailures.has(step) && (details.code === 'update_offline' || details.code === updateFailures.get(step)) && Object.keys(details).every(key => key === 'code' || ((key === 'elapsedMs' || key === 'bytes') && optionalDiagnosticFields[key](details[key])))
+}
+
 const diagnosticAreas = new Set(['playback', 'video', 'sync', 'download', 'startup', 'plugin'])
 const diagnosticSteps = new Set([
   'resolve',
@@ -254,31 +265,51 @@ const optionalDiagnosticFields = {
 
 const pluginDiagnosticFields = new Set(['pluginId', 'pluginVersion', 'code', 'elapsedMs'])
 
+function isPlainObject(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function hasOnlyFields(value, allowed) {
+  return isPlainObject(value) && Object.keys(value).every(key => allowed.includes(key))
+}
+
+function validPluginDiagnostic(area, step, details) {
+  if (area === 'plugin') {
+    return Boolean(details.pluginId) && Boolean(details.pluginVersion) && step.startsWith('plugin-') && Object.keys(details).every(key => pluginDiagnosticFields.has(key))
+  }
+  return details.pluginId === undefined && details.pluginVersion === undefined && !step.startsWith('plugin-')
+}
+
+function validDiagnosticEvent(area, step, outcome, details) {
+  return (
+    diagnosticAreas.has(area) &&
+    diagnosticSteps.has(step) &&
+    diagnosticOutcomes.has(outcome) &&
+    validPluginDiagnostic(area, step, details) &&
+    (details.cid === undefined || details.bvid !== undefined) &&
+    Object.entries(details).every(([key, value]) => Object.hasOwn(optionalDiagnosticFields, key) && optionalDiagnosticFields[key](value))
+  )
+}
+
+function validateDiagnosticRecord(record, operation, previous, error) {
+  if (!hasOnlyFields(record, ['at', 'build', 'event'])) throw error
+  const {at, build, event} = record
+  if (!safeInteger(at, 1, previous) || !isBuild(build) || !isPlainObject(event)) throw error
+  const {operation: eventOperation, area, step, outcome, ...details} = event
+  if (eventOperation !== operation) throw error
+  if (area === 'update') {
+    if (!validUpdateFailure(step, outcome, details)) throw error
+  } else if (!validDiagnosticEvent(area, step, outcome, details)) throw error
+  return at
+}
+
 export function feedbackDiagnostic(diagnostic) {
   const error = new HttpError(400, '诊断附件无效，请重新选择。')
-  const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value)
-  if (!isObject(diagnostic) || Object.keys(diagnostic).some(key => !['schemaVersion', 'operation', 'records'].includes(key))) throw error
+  if (!hasOnlyFields(diagnostic, ['schemaVersion', 'operation', 'records'])) throw error
   const {schemaVersion, operation, records} = diagnostic
   if (schemaVersion !== 1 || !matchesText(operation, /^[\da-f]{8}-(?:[\da-f]{4}-)4[\da-f]{3}-[\da-f]{4}-[\da-f]{12}$/i, 36) || !Array.isArray(records) || !records.length || records.length > 20) throw error
   let previous = Number.MAX_SAFE_INTEGER
-  for (const record of records) {
-    if (!isObject(record) || Object.keys(record).some(key => !['at', 'build', 'event'].includes(key))) throw error
-    const {at, build, event} = record
-    if (!safeInteger(at, 1, previous) || !isBuild(build) || !isObject(event)) throw error
-    const {operation: eventOperation, area, step, outcome, ...details} = event
-    if (
-      eventOperation !== operation ||
-      !diagnosticAreas.has(area) ||
-      !diagnosticSteps.has(step) ||
-      !diagnosticOutcomes.has(outcome) ||
-      (area === 'plugin' ? !details.pluginId || !details.pluginVersion || !step.startsWith('plugin-') : details.pluginId !== undefined || details.pluginVersion !== undefined || step.startsWith('plugin-')) ||
-      (area === 'plugin' && Object.keys(details).some(key => !pluginDiagnosticFields.has(key))) ||
-      (details.cid !== undefined && details.bvid === undefined) ||
-      Object.entries(details).some(([key, value]) => !Object.hasOwn(optionalDiagnosticFields, key) || !optionalDiagnosticFields[key](value))
-    )
-      throw error
-    previous = at
-  }
+  for (const record of records) previous = validateDiagnosticRecord(record, operation, previous, error)
   if (Buffer.byteLength(JSON.stringify(diagnostic)) > 8192) throw new HttpError(413, '诊断附件过大，请重新选择。')
   return diagnostic
 }

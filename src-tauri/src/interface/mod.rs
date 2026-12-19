@@ -35,10 +35,14 @@ mod plugin_statistics;
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
 pub mod plugin_storage;
 pub mod plugin_tools;
+#[cfg(desktop)]
+pub mod plugin_window;
 pub mod plugins;
+pub mod storage;
 
 pub mod recommendation;
 pub mod track_enrichment;
+mod track_writes;
 
 pub mod list_preferences;
 
@@ -51,6 +55,7 @@ pub mod imported_entries;
 
 pub mod batch_matching;
 pub mod diagnostics;
+pub mod drawing_budget;
 pub mod linked_batch_matching;
 pub mod song_recognition;
 

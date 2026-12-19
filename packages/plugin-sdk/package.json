@@ -1,6 +1,6 @@
 {
   "name": "@bilimusic/plugin-sdk",
-  "version": "1.7.0",
+  "version": "1.9.0",
   "type": "module",
   "description": "BiliMusic cross-platform extension SDK",
   "license": "MIT",
@@ -28,6 +28,14 @@
     "./limits": {
       "types": "./limits.d.mts",
       "default": "./limits.mjs"
+    },
+    "./visual": {
+      "types": "./visual.d.mts",
+      "default": "./visual.mjs"
+    },
+    "./authoring": {
+      "types": "./authoring.d.mts",
+      "default": "./authoring.mjs"
     }
   },
   "files": [
@@ -50,11 +58,15 @@
     "webview.d.mts",
     "dist",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "visual.mjs",
+    "visual.d.mts",
+    "authoring.mjs",
+    "authoring.d.mts"
   ],
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.runtime.json && tsc -p tsconfig.json",
-    "prepack": "npm run build"
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && node ../../scripts/tasks/tsgo.mjs -p tsconfig.runtime.json && node ../../scripts/tasks/tsgo.mjs -p tsconfig.json",
+    "prepack": "pnpm run build"
   },
   "repository": {
     "type": "git",

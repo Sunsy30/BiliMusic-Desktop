@@ -10,18 +10,18 @@ import 'core-js/es/string/match-all'
 import 'core-js/web/queue-microtask'
 import '../styles/components/content-visibility.css'
 import {installTextScale} from '../services/textScale'
-import {installMainWindowRuntime} from '../app/mainWindowRuntime'
+import {RecoveryShell} from '../runtime/RecoveryShell'
+import {fetchStartupBootStatus, resetExtensionThemeStorage, resolveBootMode} from '../runtime/recovery'
 import {StrictMode, useEffect} from 'react'
 import {installStartupDiagnostics} from '../services/diagnostics'
 import {createRoot} from 'react-dom/client'
 import {QueryClient, QueryClientProvider} from '@tanstack/react-query'
-import {SubtitleController} from '../features/lyrics/useBiliSubtitles'
 import {isAndroid} from '../services/platform'
 import {installOverlayBack} from '../shared/overlayStack'
 import {installMobileKeyboard} from '../shared/mobileKeyboard'
 import {controlMobileAudio} from '../features/player/mobileAudio'
-import {LargeScreenApp} from './LargeScreenApp'
 import {dismissLargeKeyboard} from './keyboard'
+import {ViewportProvider} from '../shared/ViewportProvider'
 import '../styles/global.css'
 import '../styles/theme.css'
 import '../styles/collections.css'
@@ -40,9 +40,19 @@ import './library-import.css'
 import '../features/chapters/chapters.css'
 import '../features/settings/diagnostics.css'
 
+function readScalePreference(key: string, allowed: readonly number[]): number {
+  try {
+    const value = Number(localStorage.getItem(key))
+    return allowed.includes(value) ? value : 1
+  } catch {
+    // Storage access can throw SecurityError; keep the default scale for recovery.
+    return 1
+  }
+}
+
 document.documentElement.dataset.layout = 'large'
-document.documentElement.style.setProperty('--large-scale', String([0.9, 1, 1.15].includes(Number(localStorage.getItem('large-ui-size'))) ? Number(localStorage.getItem('large-ui-size')) : 1))
-document.documentElement.style.setProperty('--large-lyric-scale', String([0.85, 1, 1.2].includes(Number(localStorage.getItem('large-lyrics-size'))) ? Number(localStorage.getItem('large-lyrics-size')) : 1))
+document.documentElement.style.setProperty('--large-scale', String(readScalePreference('large-ui-size', [0.9, 1, 1.15])))
+document.documentElement.style.setProperty('--large-lyric-scale', String(readScalePreference('large-lyrics-size', [0.85, 1, 1.2])))
 document.documentElement.dataset.platform = isAndroid ? 'android' : 'desktop'
 installMobileKeyboard({scrollContainers: '.dialog-scroll-body,.large-library-import-dialog .import-body,.large-dialog,.large-main', topInset: 58, onDismiss: dismissLargeKeyboard})
 installOverlayBack()
@@ -55,19 +65,37 @@ function DiagnosticBoot() {
 }
 const stopTextScale = installTextScale()
 import.meta.hot?.dispose(stopTextScale)
-const stopRuntime = installMainWindowRuntime(client)
-import.meta.hot?.dispose(stopRuntime)
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <ViewportProvider>
-      <QueryClientProvider client={client}>
-        <SubtitleController />
-        <LargeScreenApp />
-        <DiagnosticBoot />
-      </QueryClientProvider>
-    </ViewportProvider>
-  </StrictMode>
-)
+let stopRuntime: (() => void) | undefined
+import.meta.hot?.dispose(() => stopRuntime?.())
 
-import {ViewportProvider} from '../shared/ViewportProvider'
+async function bootLargeScreen() {
+  const status = await fetchStartupBootStatus()
+  const mode = resolveBootMode({search: location.search, largeScreen: true, status})
+  if (mode === 'recovery') {
+    resetExtensionThemeStorage()
+    document.getElementById('app-bootstrap')?.remove()
+    createRoot(document.getElementById('root')!).render(
+      <StrictMode>
+        <RecoveryShell status={status} />
+      </StrictMode>
+    )
+    return
+  }
+  const [{SubtitleController}, {LargeScreenApp}, {installLargeScreenRuntime}] = await Promise.all([import('../features/lyrics/useBiliSubtitles'), import('./LargeScreenApp'), import('../runtime/bootAssembly')])
+  stopRuntime = installLargeScreenRuntime(client)
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      <ViewportProvider>
+        <QueryClientProvider client={client}>
+          <SubtitleController />
+          <LargeScreenApp />
+          <DiagnosticBoot />
+        </QueryClientProvider>
+      </ViewportProvider>
+    </StrictMode>
+  )
+}
+
+void bootLargeScreen()
+
 import '../shared/viewport.css'

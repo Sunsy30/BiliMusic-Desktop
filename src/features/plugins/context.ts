@@ -2,6 +2,7 @@ import {ask} from '@tauri-apps/plugin-dialog'
 import {invoke} from '@tauri-apps/api/core'
 import {accountEpoch} from '../../services/accountScope'
 import type {ArtworkSource} from '../../shared/artworkQueue'
+import {memoryAvailable, reserveMemory, type MemoryLease} from '../../shared/memoryBudget'
 import {artworkThumbnail} from '../../shared/artworkThumbnail'
 import {requireRandomUuid} from '../../shared/randomUuid'
 import type {PluginPlatform} from '../../services/pluginRegistry'
@@ -9,7 +10,7 @@ import type {PluginPlatform} from '../../services/pluginRegistry'
 import type {IconReference, IconDeclaration, ViewDeclaration, PluginConfiguration, PluginManifest as SdkManifest, ProviderDeclaration} from '../../../packages/plugin-sdk/sdk.mjs'
 
 export type Data = Record<string, unknown>
-export type Call = {request: string; plugin: string; version: string; instance: string; method: string; args: unknown[]; context: Data; manifest: PluginManifest; grants: Grant[]; signal: AbortSignal}
+export type Call = {request: string; plugin: string; version: string; instance: string; method: string; args: unknown[]; context: Data; manifest: PluginManifest; grants: Grant[]; signal: AbortSignal; afterComplete?: (task: () => void) => void}
 export type PluginManifest = Pick<SdkManifest, 'minWebView'> & {
   id: string
   version: string
@@ -116,6 +117,7 @@ type Resource = {
   name?: string
   view?: string
   artworkBytes: number
+  memory?: MemoryLease
   release?: () => void
 }
 
@@ -162,6 +164,25 @@ export class PluginSession {
     return this.store(kind, value, key, undefined, release)
   }
 
+  // The opaque handle is returned before the edit can call back into the
+  // plugin. Only a successful commit makes it a readable queue version.
+  reserveQueueRevision() {
+    const handle = this.handle('queueRevision', null)
+    return {
+      handle,
+      discard: () => {
+        if (this.values.get(handle)?.value === null) this.release(handle)
+      },
+      commit: (token: string) => {
+        const resource = this.values.get(handle)
+        if (!resource || resource.value !== null) return
+        resource.value = token
+        resource.name = 'queueRevision:' + token
+        this.handles.set(resource.name, handle)
+      }
+    }
+  }
+
   private store(kind: string, value: unknown, key?: string, view?: string, release?: () => void) {
     this.check()
     const name = key ? `${kind}:${key}` : undefined
@@ -171,16 +192,31 @@ export class PluginSession {
     // Charge the maximum UTF-16 storage cost, even on engines that compact ASCII.
     const artworkBytes = kind === 'artwork' && typeof value === 'string' ? value.length * 2 : 0
     const additionalBytes = artworkBytes - (previous?.artworkBytes ?? 0)
-    if (hostArtworkBytes + additionalBytes > artworkLimits.host || this.artworkBytes + additionalBytes > artworkLimits.instance || (view && (this.viewArtworkBytes.get(view) ?? 0) + additionalBytes > artworkLimits.view)) {
+    const overPageBudget = additionalBytes > 0 && memoryAvailable('page') < additionalBytes
+    if (hostArtworkBytes + additionalBytes > artworkLimits.host || this.artworkBytes + additionalBytes > artworkLimits.instance || (view && (this.viewArtworkBytes.get(view) ?? 0) + additionalBytes > artworkLimits.view) || overPageBudget) {
       failure('limit_exceeded', '插件图片资源已达到内存限额')
     }
     const handle = existing ?? requireRandomUuid()
     if (previous && previous.value !== value) previous.lifetime?.abort()
     const lifetime = previous?.value === value ? previous?.lifetime : undefined
-    this.values.set(handle, {kind, value, name, view, artworkBytes, release, lifetime})
+    const memory = this.leaseArtworkMemory(previous, artworkBytes, additionalBytes)
+    this.values.set(handle, {kind, value, name, view, artworkBytes, release, lifetime, memory})
     this.accountArtwork(additionalBytes, view)
     if (name) this.handles.set(name, handle)
     return handle
+  }
+
+  private leaseArtworkMemory(previous: Resource | undefined, artworkBytes: number, additionalBytes: number) {
+    const memory = previous?.memory
+    if (artworkBytes === 0) {
+      memory?.release()
+      return undefined
+    }
+    if (!memory || additionalBytes !== 0) {
+      memory?.release()
+      return reserveMemory('page', artworkBytes)
+    }
+    return memory
   }
 
   private accountArtwork(bytes: number, view?: string) {
@@ -281,9 +317,10 @@ export class PluginSession {
     if (!entry) return
     this.values.delete(handle)
     entry.lifetime?.abort()
-    if (entry.name) this.handles.delete(entry.name)
+    if (entry.name && this.handles.get(entry.name) === handle) this.handles.delete(entry.name)
     if (entry.view) this.viewHandles.get(entry.view)?.delete(handle)
     this.accountArtwork(-entry.artworkBytes, entry.view)
+    entry.memory?.release()
     entry.release?.()
   }
 
@@ -335,11 +372,88 @@ export function requireAction(call: Call) {
   if (call.context.userInitiated !== true) failure('permission_denied', '需要在使用此插件时主动触发操作')
 }
 
+export type UserWaitWindow = {
+  /** Reports that visible UI is waiting for the user. Call after the UI is mounted. */
+  open: () => Promise<void>
+  /** Ends the wait window. Safe to call without `open` and after completion/cancellation. */
+  close: () => Promise<void>
+}
+
+/**
+ * Explicit user-wait window for flows that establish UI state synchronously
+ * before reporting to the host, such as the permission consent store.
+ */
+export function createUserWaitWindow(call: Call): UserWaitWindow {
+  let started: Promise<void> | undefined
+  let reported = false
+  let ended = false
+  return {
+    open() {
+      if (ended || started) return started ?? Promise.resolve()
+      started =
+        call.context.userInitiated !== true
+          ? Promise.resolve()
+          : (async () => {
+              await invoke('extension_user_wait', {request: call.request, waiting: true})
+              reported = true
+            })()
+      return started
+    },
+    async close() {
+      if (ended) return
+      ended = true
+      if (!started) return
+      try {
+        await started
+      } catch {
+        return
+      }
+      if (!reported) return
+      try {
+        await invoke('extension_user_wait', {request: call.request, waiting: false})
+      } catch {
+        // Completion or cancellation already dropped the pending call and its pause.
+      }
+    }
+  }
+}
+
+/**
+ * Reports a real user-interaction window to the host so it can pause the call
+ * budget only while a confirmation dialog or prompt is visible. `before` runs
+ * synchronously before the wait is reported so callers can reserve UI state
+ * atomically and return a cleanup used when the wait cannot start. `action`
+ * must resolve as soon as the user confirms, cancels, or the dialog closes; all
+ * processing after that resumes counting against the budget.
+ */
+export async function whileWaitingForUser<T>(call: Call, action: () => Promise<T>, before?: () => () => void): Promise<T> {
+  const cleanup = before?.()
+  if (call.context.userInitiated !== true) {
+    try {
+      return await action()
+    } catch (error) {
+      cleanup?.()
+      throw error
+    }
+  }
+  const wait = createUserWaitWindow(call)
+  let started = false
+  try {
+    await wait.open()
+    checkCall(call)
+    started = true
+    return await action()
+  } finally {
+    if (!started) cleanup?.()
+    await wait.close()
+  }
+}
+
 export async function confirm(session: PluginSession, call: Call, detail: string) {
   requireAction(call)
   await invoke('extension_focus_main', {request: call.request})
   checkCall(call)
-  if (!(await ask(`插件 ${session.manifest.id} 请求${detail}。`, {title: 'BiliMusic 插件权限', kind: 'warning'}))) failure('user_cancelled', '操作已取消')
+  if (!(await whileWaitingForUser(call, () => ask(`插件 ${session.manifest.id} 请求${detail}。`, {title: 'BiliMusic 插件权限', kind: 'warning'})))) failure('user_cancelled', '操作已取消')
   checkCall(call)
   session.check()
 }

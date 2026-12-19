@@ -1,0 +1,37 @@
+{
+  "format": "bmplugin/1",
+  "id": "river.motion",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.0",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "entry": null,
+  "permissions": [],
+  "contributes": {
+    "effects": [
+      {
+        "id": "depth",
+        "title": "景深返回",
+        "entry": "effects/depth.json"
+      },
+      {
+        "id": "rowboat-path",
+        "title": "行舟路径",
+        "entry": "effects/rowboat-path.json"
+      },
+      {
+        "id": "stardust",
+        "title": "星尘粒子与仪表",
+        "entry": "effects/stardust.json"
+      }
+    ]
+  }
+}

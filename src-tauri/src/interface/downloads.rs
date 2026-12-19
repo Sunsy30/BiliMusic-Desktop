@@ -2,15 +2,20 @@ use super::error::CommandError;
 use crate::infrastructure::database::Database;
 use crate::infrastructure::providers::bilibili::{BilibiliProvider, valid_bvid};
 use crate::infrastructure::repositories::downloads::{
-    DownloadOptions, DownloadRecord, DownloadRepository, RemoveDownloadError, part_path,
+    DownloadOptions, DownloadRecord, DownloadRepository, RemoveDownloadError,
 };
 use crate::infrastructure::repositories::library::{LibraryRepository, TrackRecord};
 use crate::infrastructure::repositories::loudness::LoudnessRepository;
+use crate::infrastructure::storage_governance::{
+    ReserveError, StorageErrorKind, StorageState, VolumeReservation, WriteClass, classify_io_error,
+};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::{Manager, State};
 use tokio::io::AsyncWriteExt;
 use tokio::sync::watch;
+
+mod publish;
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
@@ -144,24 +149,26 @@ async fn export_harmony_music(
 
 #[cfg(any(target_env = "ohos", test))]
 fn copy_public_download(source: &std::path::Path, root: &std::path::Path) -> std::io::Result<()> {
-    use std::fs::{File, OpenOptions};
-    use std::io::{Error, ErrorKind, Read};
+    use std::fs::File;
+    use std::io::{Error, ErrorKind, Read, Seek};
     let mut input = File::open(source)?;
     let name = source.file_name().ok_or(ErrorKind::InvalidInput)?;
     let mut path = root.join(name);
     for index in 1..=1000 {
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut output) => {
-                let result = std::io::copy(&mut input, &mut output).and_then(|_| output.sync_all());
-                if result.is_err() {
-                    let _ = std::fs::remove_file(&path);
-                }
-                return result;
+        match crate::infrastructure::atomic_file::write_new(&path, |output| {
+            input.rewind()?;
+            let len = input.metadata()?.len();
+            if std::io::copy(&mut input, output)? != len {
+                return Err(ErrorKind::UnexpectedEof.into());
             }
+            Ok(())
+        }) {
+            Ok(()) => return Ok(()),
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
                 // A repeated export is a no-op only when the bytes actually match.
                 let meta = path.symlink_metadata()?;
                 if meta.is_file() && meta.len() == input.metadata()?.len() {
+                    input.rewind()?;
                     let mut current = File::open(&path)?;
                     let mut left = vec![0; 65536];
                     let mut right = vec![0; 65536];
@@ -171,7 +178,6 @@ fn copy_public_download(source: &std::path::Path, root: &std::path::Path) -> std
                             return Ok(());
                         }
                         if current.read_exact(&mut right[..n]).is_err() || left[..n] != right[..n] {
-                            input = File::open(source)?;
                             break;
                         }
                     }
@@ -236,7 +242,7 @@ pub async fn mobile_export_download(
                     let connection = database.0.lock().map_err(CommandError::database)?;
                     super::account::check_account_session(&connection, &expected_account_session)?;
                 }
-                tauri_plugin_android_player::save_download_replacing(&app, &path)
+                tauri_plugin_android_player::save_download(&app, &path)
                     .await
                     .map_err(CommandError::provider)?;
             }
@@ -289,12 +295,21 @@ enum DownloadControl {
 
 type DownloadKey = (String, String);
 
+struct ActiveEntry {
+    sender: watch::Sender<DownloadControl>,
+    token: u64,
+}
+
 #[derive(Default)]
-pub struct ActiveDownloads(Mutex<HashMap<DownloadKey, watch::Sender<DownloadControl>>>);
+pub struct ActiveDownloads {
+    inner: Mutex<HashMap<DownloadKey, ActiveEntry>>,
+    next_token: std::sync::atomic::AtomicU64,
+}
 
 struct ActiveDownload<'a> {
     active: &'a ActiveDownloads,
     key: DownloadKey,
+    token: u64,
     signal: watch::Receiver<DownloadControl>,
 }
 
@@ -311,13 +326,32 @@ impl ActiveDownload<'_> {
         }
     }
 
+    fn state(&self) -> DownloadControl {
+        *self.signal.borrow()
+    }
+
+    fn is_current(&self) -> bool {
+        self.active
+            .inner
+            .lock()
+            .unwrap()
+            .get(&self.key)
+            .is_some_and(|entry| entry.token == self.token)
+    }
+
     fn retire(&self) {
-        self.active.0.lock().unwrap().remove(&self.key);
+        let mut active = self.active.inner.lock().unwrap();
+        if active
+            .get(&self.key)
+            .is_some_and(|entry| entry.token == self.token)
+        {
+            active.remove(&self.key);
+        }
     }
 }
 
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum DownloadOutcome {
     Completed,
@@ -373,7 +407,12 @@ async fn control_download(
     let sender = {
         let connection = database.0.lock().map_err(CommandError::database)?;
         super::account::check_account_session(&connection, &key.0)?;
-        let sender = active.0.lock().unwrap().get(&key).cloned();
+        let sender = active
+            .inner
+            .lock()
+            .unwrap()
+            .get(&key)
+            .map(|entry| entry.sender.clone());
         if let Some(sender) = &sender {
             // Once requested, cancellation takes precedence over pausing.
             sender.send_modify(|signal| {
@@ -495,6 +534,10 @@ async fn run_download(
         crate::interface::media::profile(database)
     };
     let mut trace = Trace::for_profile(app, expected_profile, Area::Download);
+    let governance = app
+        .state::<crate::infrastructure::storage_governance::StorageState>()
+        .inner()
+        .clone();
     trace.event.bvid = Some(bvid.clone());
     trace.event.cid = u64::try_from(cid).ok();
     trace.event.requested_quality = audio_id;
@@ -551,7 +594,7 @@ async fn run_download(
                 .map_err(CommandError::database)?
                 .ok_or_else(|| CommandError::validation("请先播放歌曲再下载"))?;
             let key = (expected_account_session.clone(), download_id.clone());
-            if active.0.lock().unwrap().contains_key(&key) {
+            if active.inner.lock().unwrap().contains_key(&key) {
                 return Err(CommandError::validation("这首歌曲已有下载任务"));
             }
             let duplicate: bool = connection
@@ -579,21 +622,29 @@ async fn run_download(
             };
             DownloadRepository::start(&connection, &download_id, &track_id, &options)
                 .map_err(CommandError::database)?;
+            let token = active
+                .next_token
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                + 1;
             let (sender, signal) = watch::channel(DownloadControl::Run);
-            active.0.lock().unwrap().insert(key.clone(), sender);
+            active
+                .inner
+                .lock()
+                .unwrap()
+                .insert(key.clone(), ActiveEntry { sender, token });
             (
                 ActiveDownload {
                     active,
                     key,
+                    token,
                     signal,
                 },
                 track,
                 existing,
             )
         };
-        let temporary = part_path(&directory, &download_id, false);
-        let converted = part_path(&directory, &download_id, true);
-        let result = async {
+        let mut attempt: Option<publish::AttemptDir> = None;
+        let result: Result<Option<PreparedDownload>, CommandError> = async {
             #[cfg(target_env = "ohos")]
             if let Some(path) = existing.as_deref() {
                 let source = std::fs::canonicalize(path).map_err(CommandError::database)?;
@@ -639,18 +690,11 @@ async fn run_download(
                 .map_err(CommandError::provider)?;
             trace.event.actual_quality = Some(source.quality_id);
             trace.event.codec = Some(source.codecs.clone());
-            let mut target = directory.join(download_filename(
-                &title,
-                &bvid,
-                cid,
-                &format.quality_tag,
-                format.extension,
-            ));
 
             trace.emit(stage, Outcome::Succeeded, None);
             stage = Step::Transfer;
             trace.emit(stage, Outcome::Started, None);
-            let transfer: Result<i64, TransferFailure> = async {
+            let transfer: Result<std::path::PathBuf, TransferFailure> = async {
                 let client = reqwest::Client::builder()
                     .connect_timeout(std::time::Duration::from_secs(10))
                     .timeout(std::time::Duration::from_secs(600))
@@ -682,13 +726,6 @@ async fn run_download(
                                 download_media_format(&fresh_source, requested_audio, export_format)
                             {
                                 format = fresh_format;
-                                target = directory.join(download_filename(
-                                    &title,
-                                    &bvid,
-                                    cid,
-                                    &format.quality_tag,
-                                    format.extension,
-                                ));
                                 trace.event.actual_quality = Some(fresh_source.quality_id);
                                 trace.event.codec = Some(fresh_source.codecs.clone());
                                 if let Ok(fresh_loudness) =
@@ -717,9 +754,31 @@ async fn run_download(
                 {
                     let _ = DownloadRepository::progress(&connection, &download_id, 0, total);
                 }
-                let mut file = tokio::fs::File::create(&temporary)
-                    .await
-                    .map_err(|error| TransferFailure::from_io(&error))?;
+                let known_total = total.is_some_and(|value| value > 0);
+                let created = publish::AttemptDir::create(&directory).map_err(|error| {
+                    TransferFailure::from_io_at(&governance, &directory, &error)
+                })?;
+                let temporary = created.source_path();
+                let converted = created.converted_path();
+                let source_file = created.create_source().map_err(|error| {
+                    TransferFailure::from_io_at(&governance, &temporary, &error)
+                })?;
+                attempt = Some(created);
+                let attempt_dir = attempt.as_ref().ok_or_else(|| TransferFailure {
+                    diagnostic_code: "write_failed".into(),
+                    http_status: None,
+                    message: "保存下载文件失败，请检查存储空间后重试".into(),
+                })?;
+                let mut reservation: Option<VolumeReservation> = if known_total {
+                    Some(
+                        governance
+                            .reserve(&temporary, total.unwrap_or(0) as u64, WriteClass::UserData)
+                            .map_err(|error| TransferFailure::from_reserve(&error))?,
+                    )
+                } else {
+                    None
+                };
+                let mut file = tokio::fs::File::from_std(source_file.into_file());
                 let mut received = 0_i64;
                 let mut last_reported = 0_i64;
                 while let Some(chunk) = job
@@ -728,9 +787,22 @@ async fn run_download(
                     .map_err(|_| TransferFailure::interrupted())?
                     .map_err(|error| TransferFailure::from_stream(&error))?
                 {
-                    file.write_all(&chunk)
-                        .await
-                        .map_err(|error| TransferFailure::from_io(&error))?;
+                    if reservation.is_none() {
+                        reservation = Some(
+                            governance
+                                .reserve(&temporary, chunk.len() as u64, WriteClass::UserData)
+                                .map_err(|error| TransferFailure::from_reserve(&error))?,
+                        );
+                    }
+                    file.write_all(&chunk).await.map_err(|error| {
+                        TransferFailure::from_io_at(&governance, &temporary, &error)
+                    })?;
+                    if let Some(current) = reservation.as_mut() {
+                        current.consume(chunk.len() as u64);
+                    }
+                    if !known_total {
+                        reservation = None;
+                    }
                     received += chunk.len() as i64;
                     if received - last_reported >= 512 * 1024 {
                         let connection = database.0.lock().map_err(|_| TransferFailure {
@@ -766,41 +838,87 @@ async fn run_download(
                         message: "音频下载不完整，请重新下载".into(),
                     });
                 }
-                file.flush()
-                    .await
-                    .map_err(|error| TransferFailure::from_io(&error))?;
+                file.flush().await.map_err(|error| {
+                    TransferFailure::from_io_at(&governance, &temporary, &error)
+                })?;
+                file.sync_all().await.map_err(|error| {
+                    TransferFailure::from_io_at(&governance, &temporary, &error)
+                })?;
                 drop(file);
                 trace.event.bytes = Some(received as u64);
-                if format.extract_flac {
+                let output = if format.extract_flac {
                     trace.emit(stage, Outcome::Succeeded, None);
                     stage = Step::Convert;
                     trace.emit(stage, Outcome::Started, None);
+                    let mut conversion = governance
+                        .reserve(&converted, received as u64, WriteClass::UserData)
+                        .map_err(|error| TransferFailure::from_reserve(&error))?;
+                    let converted_file = attempt_dir.create_converted().map_err(|error| {
+                        TransferFailure::from_io_at(&governance, &converted, &error)
+                    })?;
                     let input = temporary.clone();
-                    let output = converted.clone();
-                    received = tokio::task::spawn_blocking(move || {
-                        crate::infrastructure::flac_export::export(&input, &output)
+                    let output = converted_file.into_file();
+                    let conversion_governance = governance.clone();
+                    let converted_path = converted.clone();
+                    let export_result = tokio::task::spawn_blocking(move || {
+                        let result = crate::infrastructure::flac_export::export(&input, output);
+                        if let Err(error) = &result {
+                            conversion_governance.record_io_error(&converted_path, error);
+                        }
+                        result
                     })
+                    .await;
+                    received = export_result
+                        .map_err(|_| TransferFailure {
+                            diagnostic_code: "convert_failed".into(),
+                            http_status: None,
+                            message: "音频格式转换失败，请重试".into(),
+                        })?
+                        .map_err(|error| {
+                            if matches!(
+                                classify_io_error(&error),
+                                StorageErrorKind::DiskFull
+                                    | StorageErrorKind::QuotaExceeded
+                                    | StorageErrorKind::PermissionDenied
+                                    | StorageErrorKind::PathUnavailable
+                            ) {
+                                TransferFailure::from_io_at(&governance, &converted, &error)
+                            } else {
+                                TransferFailure {
+                                    diagnostic_code: "convert_failed".into(),
+                                    http_status: None,
+                                    message: "音频格式转换失败，请重试".into(),
+                                }
+                            }
+                        })? as i64;
+                    conversion.consume(received as u64);
+                    write_download_tags(
+                        &governance,
+                        attempt_dir,
+                        &converted,
+                        &format,
+                        &track,
+                        &title,
+                        (&bvid, cid),
+                    )
                     .await
-                    .map_err(|_| TransferFailure {
-                        diagnostic_code: "convert_failed".into(),
-                        http_status: None,
-                        message: "音频格式转换失败，请重试".into(),
-                    })?
-                    .map_err(|_| TransferFailure {
-                        diagnostic_code: "convert_failed".into(),
-                        http_status: None,
-                        message: "音频格式转换失败，请重试".into(),
-                    })? as i64;
-                    write_download_tags(&converted, &format, &track, &title, &bvid, cid).await;
                 } else {
-                    write_download_tags(&temporary, &format, &track, &title, &bvid, cid).await;
-                }
-
-                Ok(received)
+                    write_download_tags(
+                        &governance,
+                        attempt_dir,
+                        &temporary,
+                        &format,
+                        &track,
+                        &title,
+                        (&bvid, cid),
+                    )
+                    .await
+                };
+                Ok(output)
             }
             .await;
-            let received = match transfer {
-                Ok(received) => received,
+            let output = match transfer {
+                Ok(output) => output,
                 Err(failure) => {
                     if let Some(status) = failure.http_status {
                         trace.event.http = Some(status);
@@ -809,83 +927,62 @@ async fn run_download(
                     return Err(CommandError::provider(failure.message));
                 }
             };
-            let output = if format.extract_flac {
-                &converted
-            } else {
-                &temporary
+            let Some(attempt_dir) = attempt.as_ref() else {
+                return Err(CommandError::new(
+                    "write_failed",
+                    "下载暂存文件已失效，请重试",
+                    true,
+                ));
             };
-
-            {
-                let connection = database.0.lock().map_err(CommandError::database)?;
-                super::account::check_account_session(&connection, &expected_account_session)?;
-                if *job.signal.borrow() != DownloadControl::Run {
-                    return Ok(None);
+            let source = match publish::PreparedSource::open(&governance, attempt_dir, &output) {
+                Ok(source) => source,
+                Err(error) => {
+                    transfer_code = Some(error.code.to_owned());
+                    return Err(error);
                 }
-                // Serialize publication with pause/cancel and account changes.
-                std::fs::rename(output, &target).map_err(CommandError::provider)?;
-                DownloadRepository::set_target(
-                    &connection,
-                    &download_id,
-                    &target.to_string_lossy(),
-                )
-                .map_err(CommandError::database)?;
-                job.retire();
-            }
-            let received =
-                std::fs::metadata(&target).map_or(received, |metadata| metadata.len() as i64);
-            #[cfg(target_os = "android")]
-            {
-                trace.emit(stage, Outcome::Succeeded, None);
-                stage = Step::Export;
-                trace.emit(stage, Outcome::Started, None);
-                tauri_plugin_android_player::save_download_replacing(app, &target)
-                    .await
-                    .map_err(CommandError::provider)?;
-            }
-            Ok::<_, CommandError>(Some((received, loudness)))
+            };
+            Ok::<_, CommandError>(Some(PreparedDownload {
+                source,
+                quality_tag: format.quality_tag,
+                extension: format.extension,
+                loudness,
+            }))
         }
         .await;
-        let _ = tokio::fs::remove_file(&temporary).await;
-        let _ = tokio::fs::remove_file(&converted).await;
-        let connection = database.0.lock().map_err(CommandError::database)?;
-        job.retire();
-        super::account::check_account_session(&connection, &expected_account_session)?;
-        match *job.signal.borrow() {
-            DownloadControl::Pause => {
-                DownloadRepository::pause(&connection, &download_id)
-                    .map_err(CommandError::database)?;
-                return Ok(DownloadOutcome::Paused);
-            }
-            DownloadControl::Cancel => {
-                remove_unfinished(&connection, &download_id)?;
-                return Ok(DownloadOutcome::Cancelled);
-            }
-            DownloadControl::Run => {}
+        if matches!(&result, Ok(Some(_))) {
+            trace.emit(stage, Outcome::Succeeded, None);
+            stage = Step::Database;
+            trace.emit(stage, Outcome::Started, None);
         }
-        match result {
-            Ok(Some((received, loudness))) => {
-                trace.emit(stage, Outcome::Succeeded, None);
-                stage = Step::Database;
-                trace.emit(stage, Outcome::Started, None);
-                DownloadRepository::complete(&connection, &download_id, received)
-                    .map_err(CommandError::database)?;
-                if let Some(descriptor) = loudness.as_ref() {
-                    let _ = LoudnessRepository::save_for_session(
-                        &connection,
-                        &expected_account_session,
-                        descriptor,
-                    );
+        let finalized = {
+            let connection = match database.0.lock() {
+                Ok(connection) => connection,
+                Err(error) => {
+                    job.retire();
+                    drop(attempt);
+                    return Err(CommandError::database(error));
                 }
-                Ok(DownloadOutcome::Completed)
-            }
-            Ok(None) => {
-                remove_unfinished(&connection, &download_id)?;
-                Ok(DownloadOutcome::Skipped)
-            }
-            Err(error) => {
-                let _ = DownloadRepository::fail(&connection, &download_id, &error.message);
-                Err(error)
-            }
+            };
+            finish_download_attempt(
+                &connection,
+                &governance,
+                &database.1,
+                &job,
+                &expected_account_session,
+                &download_id,
+                &directory,
+                &title,
+                &bvid,
+                cid,
+                result,
+                &publish::NoHooks,
+            )
+        };
+        drop(attempt);
+        drop(job);
+        match finalized {
+            Ok(done) => Ok::<_, CommandError>(done.outcome),
+            Err(error) => Err(error),
         }
     }
     .await;
@@ -898,11 +995,16 @@ async fn run_download(
             expected_account_session.clone(),
             None,
         );
-        crate::infrastructure::lyric_sidecar::export(app, &track_id).await;
+        let _ = crate::infrastructure::lyric_sidecar::export_completed(
+            app,
+            &expected_account_session,
+            &download_id,
+        )
+        .await;
     }
     // Commit the offline copy first so a failed public export can be retried
     // from Downloads without downloading the song again.
-    #[cfg(target_env = "ohos")]
+    #[cfg(any(target_env = "ohos", target_os = "android"))]
     let operation = if matches!(operation, Ok(DownloadOutcome::Completed)) {
         trace.emit(stage, Outcome::Succeeded, None);
         stage = Step::Export;
@@ -934,6 +1036,201 @@ async fn run_download(
         ),
     }
     operation
+}
+
+fn storage_failure(kind: StorageErrorKind) -> (&'static str, &'static str) {
+    match kind {
+        StorageErrorKind::DiskFull => ("storage_full", "设备存储空间不足，请清理后重试"),
+        StorageErrorKind::QuotaExceeded => {
+            ("storage_quota_exceeded", "设备存储配额不足，请清理后重试")
+        }
+        StorageErrorKind::PermissionDenied => (
+            "permission_denied",
+            "没有写入下载目录的权限，请重新选择目录",
+        ),
+        StorageErrorKind::PathUnavailable => ("path_unavailable", "下载目录不可用，请重新选择目录"),
+        StorageErrorKind::Other => ("write_failed", "保存下载文件失败，请检查存储空间后重试"),
+    }
+}
+
+fn storage_command_error(
+    governance: &StorageState,
+    path: &std::path::Path,
+    error: &std::io::Error,
+) -> CommandError {
+    let kind = governance.record_io_error(path, error);
+    let (code, message) = storage_failure(kind);
+    CommandError::new(code, message, true)
+}
+
+struct PreparedDownload {
+    source: publish::PreparedSource,
+    quality_tag: String,
+    extension: &'static str,
+    loudness: Option<crate::domain::loudness::LoudnessDescriptor>,
+}
+
+#[derive(Debug)]
+struct FinalizedDownload {
+    outcome: DownloadOutcome,
+    #[cfg_attr(not(test), allow(dead_code))]
+    published: Option<publish::PublishOutcome>,
+}
+
+fn mark_download_failed(
+    connection: &rusqlite::Connection,
+    governance: &StorageState,
+    database_path: &std::path::Path,
+    directory: &std::path::Path,
+    download_id: &str,
+    message: &str,
+) {
+    if let Err(error) = DownloadRepository::fail_unfinished(connection, download_id, message)
+        && error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
+    {
+        governance.invalidate(database_path);
+        governance.invalidate(directory);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_download_attempt<H: publish::PublishHooks>(
+    connection: &rusqlite::Connection,
+    governance: &StorageState,
+    database_path: &std::path::Path,
+    job: &ActiveDownload<'_>,
+    expected_session: &str,
+    download_id: &str,
+    directory: &std::path::Path,
+    title: &str,
+    bvid: &str,
+    cid: i64,
+    result: Result<Option<PreparedDownload>, CommandError>,
+    hooks: &H,
+) -> Result<FinalizedDownload, CommandError> {
+    if let Err(error) = super::account::check_account_session(connection, expected_session) {
+        job.retire();
+        return Err(error);
+    }
+    if !job.is_current() {
+        return Err(CommandError::validation("下载任务已失效"));
+    }
+    let status = match DownloadRepository::status(connection, download_id) {
+        Ok(status) => status,
+        Err(error) => {
+            job.retire();
+            return Err(CommandError::database(error));
+        }
+    };
+    if status.as_deref() != Some("downloading") {
+        job.retire();
+        return Err(CommandError::validation("下载任务已失效"));
+    }
+    match job.state() {
+        DownloadControl::Pause => {
+            let paused = match DownloadRepository::pause(connection, download_id) {
+                Ok(paused) => paused,
+                Err(error) => {
+                    job.retire();
+                    return Err(CommandError::database(error));
+                }
+            };
+            job.retire();
+            if !paused {
+                return Err(CommandError::validation("下载任务已失效"));
+            }
+            return Ok(FinalizedDownload {
+                outcome: DownloadOutcome::Paused,
+                published: None,
+            });
+        }
+        DownloadControl::Cancel => {
+            let result = DownloadRepository::discard_unfinished(connection, download_id);
+            job.retire();
+            result.map_err(CommandError::database)?;
+            return Ok(FinalizedDownload {
+                outcome: DownloadOutcome::Cancelled,
+                published: None,
+            });
+        }
+        DownloadControl::Run => {}
+    }
+    match result {
+        Err(error) => {
+            mark_download_failed(
+                connection,
+                governance,
+                database_path,
+                directory,
+                download_id,
+                &error.message,
+            );
+            job.retire();
+            Err(error)
+        }
+        Ok(None) => {
+            let result = DownloadRepository::discard_unfinished(connection, download_id);
+            job.retire();
+            result.map_err(CommandError::database)?;
+            Ok(FinalizedDownload {
+                outcome: DownloadOutcome::Skipped,
+                published: None,
+            })
+        }
+        Ok(Some(prepared)) => {
+            let name = publish::DownloadName {
+                title,
+                bvid,
+                cid,
+                quality_tag: &prepared.quality_tag,
+                extension: prepared.extension,
+            };
+            let published = publish::publish_completed_download(
+                connection,
+                governance,
+                database_path,
+                job,
+                expected_session,
+                download_id,
+                directory,
+                &prepared.source,
+                &name,
+                hooks,
+            );
+            match published {
+                Ok(published) => {
+                    job.retire();
+                    if let Some(descriptor) = prepared.loudness.as_ref() {
+                        let _ = LoudnessRepository::save_for_session(
+                            connection,
+                            expected_session,
+                            descriptor,
+                        );
+                    }
+                    Ok(FinalizedDownload {
+                        outcome: DownloadOutcome::Completed,
+                        published: Some(published),
+                    })
+                }
+                Err(error) => {
+                    if super::account::check_account_session(connection, expected_session).is_ok()
+                        && job.is_current()
+                    {
+                        mark_download_failed(
+                            connection,
+                            governance,
+                            database_path,
+                            directory,
+                            download_id,
+                            &error.message,
+                        );
+                    }
+                    job.retire();
+                    Err(error)
+                }
+            }
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -982,23 +1279,33 @@ impl TransferFailure {
         }
     }
 
-    fn from_io(error: &std::io::Error) -> Self {
-        match error.kind() {
-            std::io::ErrorKind::StorageFull => Self {
-                diagnostic_code: "storage_full".into(),
-                http_status: None,
-                message: "设备存储空间不足，请清理后重试".into(),
-            },
-            std::io::ErrorKind::PermissionDenied => Self {
-                diagnostic_code: "permission_denied".into(),
-                http_status: None,
-                message: "没有写入下载目录的权限，请重新选择目录".into(),
-            },
-            _ => Self {
-                diagnostic_code: "write_failed".into(),
-                http_status: None,
-                message: "保存下载文件失败，请检查存储空间后重试".into(),
-            },
+    fn from_reserve(error: &ReserveError) -> Self {
+        let (diagnostic_code, message) = match error {
+            ReserveError::Skipped { .. } | ReserveError::InsufficientSpace { .. } => {
+                storage_failure(StorageErrorKind::DiskFull)
+            }
+            ReserveError::PermissionDenied => storage_failure(StorageErrorKind::PermissionDenied),
+            ReserveError::QuotaExceeded => storage_failure(StorageErrorKind::QuotaExceeded),
+            ReserveError::PathUnavailable => storage_failure(StorageErrorKind::PathUnavailable),
+        };
+        Self {
+            diagnostic_code: diagnostic_code.into(),
+            http_status: None,
+            message: message.into(),
+        }
+    }
+
+    fn from_io_at(
+        governance: &StorageState,
+        path: &std::path::Path,
+        error: &std::io::Error,
+    ) -> Self {
+        let kind = governance.record_io_error(path, error);
+        let (diagnostic_code, message) = storage_failure(kind);
+        Self {
+            diagnostic_code: diagnostic_code.into(),
+            http_status: None,
+            message: message.into(),
         }
     }
 
@@ -1051,12 +1358,6 @@ async fn fetch_download_response(
     }
 }
 
-fn remove_unfinished(connection: &rusqlite::Connection, id: &str) -> Result<(), CommandError> {
-    DownloadRepository::pause(connection, id).map_err(CommandError::database)?;
-    DownloadRepository::remove(connection, id)
-        .map_err(|_| CommandError::validation("无法移除下载任务，请重试"))
-}
-
 /// Deprecated flat-argument form of [`download_track_v2`], kept for plugin and
 /// older frontend builds. New callers must use the `_v2` command.
 #[tauri::command]
@@ -1101,20 +1402,24 @@ pub async fn download_track(
     .await
 }
 
-/// Writes the embedded tag while the file still has its temporary name.
+/// Writes the embedded tag into a fresh staging file.
 ///
-/// Tagging is best effort: the caller keeps the download when this fails, and
-/// containers without a portable tag are skipped by `audio_tags`.
+/// Tagging is best effort: the caller keeps the original staging file when
+/// this fails, and containers without a portable tag are skipped by
+/// `audio_tags`. A successful tag write returns the independent verified file
+/// as the publication source.
 async fn write_download_tags(
+    governance: &StorageState,
+    attempt: &publish::AttemptDir,
     path: &std::path::Path,
     format: &DownloadMediaFormat,
     track: &TrackRecord,
     title: &str,
-    bvid: &str,
-    cid: i64,
-) {
+    (bvid, cid): (&str, i64),
+) -> std::path::PathBuf {
+    let original = path.to_path_buf();
     if format.embedded_flac || !crate::infrastructure::audio_tags::supported(format.extension) {
-        return;
+        return original;
     }
     let cover = download_cover(track.cover_url.as_deref()).await;
     let tags = crate::infrastructure::audio_tags::TrackTags {
@@ -1124,12 +1429,66 @@ async fn write_download_tags(
         comment: Some(format!("BiliMusic · {bvid} · cid {cid}")),
         cover: cover.map(|data| crate::infrastructure::audio_tags::Cover { data }),
     };
-    let path = path.to_path_buf();
+    let Ok(mut source) = attempt.open_registered(&original) else {
+        return original;
+    };
+    let Ok(metadata) = source.metadata() else {
+        return original;
+    };
+    // Tags are optional. Do not evict cache entries or use the warning reserve.
+    let Some(mut reservation) = reserve_tag_copy(governance, path, metadata.len(), &tags) else {
+        return original;
+    };
+    let Ok(target) = attempt.create_tagged() else {
+        return original;
+    };
+    let target_path = target.path().to_path_buf();
+    let mut target_file = target.into_file();
     let extension = format.extension;
-    let _ = tokio::task::spawn_blocking(move || {
-        crate::infrastructure::audio_tags::write(&path, extension, &tags)
+    let outcome = tokio::task::spawn_blocking(move || {
+        let result = crate::infrastructure::audio_tags::write(
+            &mut source,
+            &mut target_file,
+            extension,
+            &tags,
+        );
+        // Even a failed encoder can leave bytes until the attempt is cleaned up.
+        if let Ok(metadata) = target_file.metadata() {
+            reservation.consume(metadata.len());
+        }
+        result
     })
     .await;
+    if matches!(outcome, Ok(Ok(true))) {
+        target_path
+    } else {
+        original
+    }
+}
+
+fn reserve_tag_copy(
+    governance: &StorageState,
+    path: &std::path::Path,
+    source_len: u64,
+    tags: &crate::infrastructure::audio_tags::TrackTags,
+) -> Option<VolumeReservation> {
+    let text = [
+        Some(tags.title.as_str()),
+        tags.artist.as_deref(),
+        tags.album.as_deref(),
+        tags.comment.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::len)
+    .sum::<usize>();
+    let cover = tags.cover.as_ref().map_or(0, |image| image.data.len());
+    // Include text encoding, embedded artwork and container padding.
+    let bytes = source_len
+        .checked_add(cover as u64)?
+        .checked_add((text as u64).checked_mul(2)?)?
+        .checked_add(64 * 1024)?;
+    governance.reserve(path, bytes, WriteClass::Cache).ok()
 }
 
 // Covers are optional decoration, so a slow or oversized image must not delay
@@ -1240,6 +1599,7 @@ fn audio_download_extension(mime: &str, codecs: &str) -> Option<&'static str> {
 // Leave room within the 255-byte limit for Android MediaStore's pending prefix.
 const MAX_DOWNLOAD_FILENAME_BYTES: usize = 235;
 
+#[cfg(test)]
 fn download_filename(
     title: &str,
     bvid: &str,
@@ -1247,21 +1607,54 @@ fn download_filename(
     quality_tag: &str,
     extension: &str,
 ) -> String {
-    let suffix = format!("-{bvid}-{cid}-{quality_tag}.{extension}");
-    let title = safe_filename(title, MAX_DOWNLOAD_FILENAME_BYTES - suffix.len());
+    download_filename_version(title, bvid, cid, quality_tag, extension, 0)
+}
+
+fn download_filename_version(
+    title: &str,
+    bvid: &str,
+    cid: i64,
+    quality_tag: &str,
+    extension: &str,
+    version: u32,
+) -> String {
+    let version = if version == 0 {
+        String::new()
+    } else {
+        format!(" ({version})")
+    };
+    let bvid = safe_component(bvid);
+    let quality_tag = safe_component(quality_tag);
+    let extension = safe_component(extension);
+    let suffix = format!("-{bvid}-{cid}-{quality_tag}{version}.{extension}");
+    let title = safe_filename(
+        title,
+        MAX_DOWNLOAD_FILENAME_BYTES.saturating_sub(suffix.len()),
+    );
     format!("{title}{suffix}")
+}
+
+fn filename_character_allowed(character: char) -> bool {
+    !matches!(
+        character,
+        '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
+    ) && !character.is_control()
+}
+
+fn safe_component(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| filename_character_allowed(*character))
+        .collect::<String>()
+        .trim_matches('.')
+        .to_owned()
 }
 
 fn safe_filename(title: &str, max_bytes: usize) -> String {
     let mut value = String::new();
     for character in title
         .chars()
-        .filter(|character| {
-            !matches!(
-                character,
-                '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'
-            ) && !character.is_control()
-        })
+        .filter(|character| filename_character_allowed(*character))
         .take(80)
     {
         if value.len() + character.len_utf8() > max_bytes {
@@ -1279,6 +1672,67 @@ fn safe_filename(title: &str, max_bytes: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reentered_lost_download_is_failed_and_can_be_removed_or_restarted() {
+        use super::{DownloadOptions, DownloadRepository, remove_downloads};
+        use crate::infrastructure::database::{Database, INTERRUPTED_DOWNLOAD_MESSAGE};
+
+        let dir = std::env::temp_dir().join(format!("bilimusic-download-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let db = Database::open_at(dir.clone()).unwrap();
+        db.switch(Some(42), Some("SESSDATA=a")).unwrap();
+        {
+            let c = db.0.lock().unwrap();
+            c.execute_batch(
+                "INSERT INTO source_items(id,provider,bvid,cid) VALUES ('source','bilibili','BV42',1);
+                 INSERT INTO tracks(id,source_item_id,title) VALUES ('track','source','Track');",
+            )
+            .unwrap();
+            DownloadRepository::create(&c, "lost", "track", "/tmp/music.part").unwrap();
+            DownloadRepository::progress(&c, "lost", 64, None).unwrap();
+        }
+        db.switch(Some(43), Some("SESSDATA=b")).unwrap();
+        db.switch(Some(42), Some("SESSDATA=a")).unwrap();
+        {
+            let c = db.0.lock().unwrap();
+            assert_eq!(
+                DownloadRepository::status(&c, "lost").unwrap().as_deref(),
+                Some("failed")
+            );
+            assert_eq!(
+                c.query_row(
+                    "SELECT error_message FROM downloads WHERE id='lost'",
+                    [],
+                    |row| row.get::<_, Option<String>>(0),
+                )
+                .unwrap()
+                .as_deref(),
+                Some(INTERRUPTED_DOWNLOAD_MESSAGE)
+            );
+            let result = remove_downloads(&c, vec!["lost".into()]);
+            assert!(result.failed.is_empty());
+            assert_eq!(DownloadRepository::status(&c, "lost").unwrap(), None);
+            DownloadRepository::start(
+                &c,
+                "retry",
+                "track",
+                &DownloadOptions {
+                    directory: "/tmp".into(),
+                    audio_id: 0,
+                    export_format: "auto".into(),
+                    skip_existing: false,
+                },
+            )
+            .unwrap();
+            assert_eq!(
+                DownloadRepository::status(&c, "retry").unwrap().as_deref(),
+                Some("downloading")
+            );
+        }
+        drop(db);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[tokio::test]
     async fn removing_an_inactive_task_is_scoped_and_clears_queued_and_paused_records() {
         use super::{
@@ -1463,6 +1917,32 @@ mod tests {
     }
 
     #[test]
+    fn versioned_download_filename_keeps_quality_and_byte_limit() {
+        use super::{MAX_DOWNLOAD_FILENAME_BYTES, download_filename_version};
+
+        let bvid = "BV1v5wyzBESJ";
+        let cid = 25_704_793_303;
+        for character in ["歌", "🎵"] {
+            let title = character.repeat(80);
+            let filename = download_filename_version(&title, bvid, cid, "HiRes", "flac", 123);
+            assert!(filename.len() <= MAX_DOWNLOAD_FILENAME_BYTES);
+            assert!(filename.contains("-HiRes (123).flac"));
+            assert!(format!(".pending-1795573281-{filename}").len() <= 255);
+        }
+    }
+
+    #[test]
+    fn candidate_filename_is_restricted_to_a_single_file_name() {
+        use super::{download_filename_version, publish};
+
+        let filename = download_filename_version("歌名", "../evil/BV", 7, "Hi/Res", "flac", 2);
+        assert!(publish::is_single_file_name(&filename));
+        assert!(!filename.contains('/'));
+        assert!(!filename.contains('\\'));
+        assert_eq!(filename, "歌名-evilBV-7-HiRes (2).flac");
+    }
+
+    #[test]
     fn flac_kept_inside_mp4_is_not_rewritten_for_tags() {
         use super::download_media_format;
         use crate::infrastructure::providers::bilibili::PlaybackSource;
@@ -1556,6 +2036,7 @@ mod tests {
         let mut job = super::ActiveDownload {
             active: &active,
             key: ("test".into(), "1".into()),
+            token: 1,
             signal,
         };
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
@@ -1580,6 +2061,43 @@ mod tests {
 #[cfg(test)]
 mod export_tests {
     use super::*;
+
+    #[test]
+    fn download_tags_share_disk_budget_and_skip_when_tight() {
+        use crate::infrastructure::audio_tags::{Cover, TrackTags};
+        use crate::infrastructure::storage_governance::{
+            StorageThresholds, VolumeSpace, VolumeSpaceCache,
+        };
+        let mib = 1024 * 1024;
+        let state = StorageState::with_probe(
+            VolumeSpaceCache::new(std::time::Duration::from_secs(5)),
+            StorageThresholds::default(),
+            std::sync::Arc::new(move |_| {
+                Ok(VolumeSpace {
+                    total_bytes: 4096 * mib,
+                    available_bytes: (1024 + 502) * mib,
+                    volume_id: "test".into(),
+                })
+            }),
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path();
+        let mut tags = TrackTags {
+            title: "song".into(),
+            artist: None,
+            album: None,
+            comment: None,
+            cover: None,
+        };
+        let first = reserve_tag_copy(&state, path, 500 * mib, &tags).unwrap();
+        assert!(reserve_tag_copy(&state, path, 2 * mib, &tags).is_none());
+        drop(first);
+        tags.cover = Some(Cover {
+            data: vec![0; (2 * mib) as usize],
+        });
+        assert!(reserve_tag_copy(&state, path, 500 * mib, &tags).is_none());
+        assert!(reserve_tag_copy(&state, path, 499 * mib, &tags).is_some());
+    }
 
     #[test]
     fn harmony_export_preserves_files_and_reuses_identical_copies() {
@@ -1644,5 +2162,51 @@ mod export_tests {
             assert!(resolve(ids).is_err());
         }
         std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
+    fn reserve_failures_distinguish_disk_quota_permission_and_path() {
+        use super::{ReserveError, TransferFailure};
+        use crate::infrastructure::media_proxy::UpstreamError;
+        let cases = [
+            (
+                ReserveError::Skipped {
+                    required: 1,
+                    available: None,
+                    volume_id: None,
+                },
+                "storage_full",
+            ),
+            (
+                ReserveError::InsufficientSpace {
+                    required: 1,
+                    available: Some(0),
+                    volume_id: Some("vol-a".into()),
+                },
+                "storage_full",
+            ),
+            (ReserveError::PermissionDenied, "permission_denied"),
+            (ReserveError::QuotaExceeded, "storage_quota_exceeded"),
+            (ReserveError::PathUnavailable, "path_unavailable"),
+        ];
+        for (error, code) in cases {
+            let failure = TransferFailure::from_reserve(&error);
+            assert_eq!(failure.diagnostic_code, code);
+            assert!(failure.http_status.is_none());
+        }
+        let state = StorageState::default();
+        let disk_full = TransferFailure::from_io_at(
+            &state,
+            std::path::Path::new("."),
+            &std::io::Error::new(std::io::ErrorKind::StorageFull, "full"),
+        );
+        assert_eq!(disk_full.diagnostic_code, "storage_full");
+        let remote_quota = TransferFailure::from_upstream(&UpstreamError {
+            status: Some(429),
+            timed_out: false,
+            message: "rate limited".into(),
+        });
+        assert_eq!(remote_quota.diagnostic_code, "http:429");
+        assert_eq!(remote_quota.http_status, Some(429));
     }
 }

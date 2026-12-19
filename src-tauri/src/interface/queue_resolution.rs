@@ -41,6 +41,70 @@ fn stale() -> CommandError {
 fn unavailable() -> CommandError {
     CommandError::new("source_unavailable", "未找到可播放的视频", false)
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SourceBinding {
+    plugin: String,
+    digest: String,
+}
+fn parse_binding(raw: Option<&Value>) -> Option<SourceBinding> {
+    let object = raw?.as_object()?;
+    let plugin = object
+        .get("plugin")?
+        .as_str()
+        .filter(|value| !value.is_empty() && *value != "builtin")?;
+    let digest = object
+        .get("digest")?
+        .as_str()
+        .filter(|value| !value.is_empty())?;
+    Some(SourceBinding {
+        plugin: plugin.to_owned(),
+        digest: digest.to_owned(),
+    })
+}
+// Queue sources persist either the canonical envelope or the flat legacy shape.
+// Only an explicit plugin binding may select a native executable; built-in and
+// malformed sources fail closed instead of being interpreted as plugin IDs.
+fn parse_source(raw: &Value) -> Result<(Value, Option<SourceBinding>), CommandError> {
+    let object = raw.as_object().ok_or_else(stale)?;
+    if object.contains_key("origin") || object.contains_key("version") {
+        if object.get("version").and_then(Value::as_u64) != Some(1) {
+            return Err(stale());
+        }
+        let origin = object
+            .get("origin")
+            .filter(|value| value.is_object())
+            .ok_or_else(stale)?;
+        return match origin["kind"].as_str() {
+            Some("builtin") => Ok((origin.clone(), None)),
+            Some("plugin") => {
+                let binding = parse_binding(object.get("binding")).ok_or_else(stale)?;
+                Ok((origin.clone(), Some(binding)))
+            }
+            _ => Err(stale()),
+        };
+    }
+    match object.get("kind") {
+        Some(kind) => match kind.as_str() {
+            Some("builtin") => Ok((raw.clone(), None)),
+            Some("plugin") => {
+                let binding = parse_binding(object.get("binding"))
+                    .or_else(|| parse_binding(Some(raw)))
+                    .ok_or_else(stale)?;
+                Ok((raw.clone(), Some(binding)))
+            }
+            _ => Err(stale()),
+        },
+        None => {
+            if object.get("plugin").and_then(Value::as_str) == Some("builtin")
+                && object.get("digest").and_then(Value::as_str) == Some("builtin")
+            {
+                return Ok((raw.clone(), None));
+            }
+            let binding = parse_binding(Some(raw)).ok_or_else(stale)?;
+            Ok((raw.clone(), Some(binding)))
+        }
+    }
+}
 fn snapshot(c: &rusqlite::Connection, t: &Target) -> Result<(Value, Value), CommandError> {
     if account_session(c).map_err(CommandError::database)? != t.session {
         return Err(stale());
@@ -86,6 +150,7 @@ struct Lookup<'a> {
     app: &'a AppHandle,
     target: &'a Target,
     plugin: &'a ExecutablePlugin,
+    source: Value,
     origin: Value,
     row: Value,
 }
@@ -121,6 +186,11 @@ impl Lookup<'_> {
             true,
             self.target.session.clone(),
             payload,
+            None,
+            Some(plugin_platform::DispatchCallContext {
+                scope: Some("queueResolution".into()),
+                ..Default::default()
+            }),
         )
         .await
         .map_err(|err| {
@@ -329,8 +399,8 @@ async fn resolve_active(job: Lookup<'_>) -> Result<Value, CommandError> {
                 )
                 .await
                 .ok_or_else(stale)?;
-            let (_, origin) = scope(job.app, job.target)?;
-            if origin != job.origin {
+            let (_, source) = scope(job.app, job.target)?;
+            if source != job.source {
                 return Err(stale());
             }
         }
@@ -357,18 +427,21 @@ pub(crate) async fn resolve(app: &AppHandle, target: &Target) -> Result<Value, C
     if host.safe_mode(app).map_err(|_| stale())? {
         return Err(stale());
     }
-    let (row, origin) = scope(app, target)?;
+    let (row, source) = scope(app, target)?;
+    let (origin, binding) = parse_source(&source)?;
+    let binding = binding.ok_or_else(stale)?;
     let plugin = registry
-        .active_executable(origin["plugin"].as_str().ok_or_else(stale)?)
+        .active_executable(&binding.plugin)
         .await
         .ok_or_else(stale)?;
-    if origin["digest"] != plugin.digest || !allowed(&plugin) {
+    if binding.digest != plugin.digest || !allowed(&plugin) {
         return Err(stale());
     }
     let job = Lookup {
         app,
         plugin: &plugin,
         row,
+        source,
         origin,
         target,
     };
@@ -471,6 +544,47 @@ mod tests {
             },
         ] {
             assert_eq!(snapshot(&db, &invalid).unwrap_err().code, "stale_context");
+        }
+    }
+    #[test]
+    fn source_envelopes_parse_plugin_bindings_and_fail_closed_for_builtin() {
+        let plugin_origin = json!({"kind":"plugin","query":{"directory":"music"},"listRevision":"r1","orderDigest":"g"});
+        let envelope = json!({"version":1,"origin":plugin_origin,"binding":{"plugin":"demo.music","digest":"a".repeat(64)}});
+        let (origin, binding) = parse_source(&envelope).unwrap();
+        assert_eq!(origin, plugin_origin);
+        assert_eq!(
+            binding,
+            Some(SourceBinding {
+                plugin: "demo.music".into(),
+                digest: "a".repeat(64)
+            })
+        );
+        assert_eq!(parse_source(&json!({"version":1,"origin":{"kind":"builtin","query":{"directory":"songs"},"listRevision":"v1","orderDigest":"songs"},"binding":{"plugin":"demo.music","digest":"a".repeat(64)}})).unwrap().1, None);
+        assert_eq!(parse_source(&json!({"kind":"builtin","query":{"directory":"songs"},"listRevision":"v1","orderDigest":"songs"})).unwrap().1, None);
+        assert_eq!(parse_source(&json!({"plugin":"builtin","digest":"builtin","query":{"directory":"songs"},"listRevision":"v1","orderDigest":"songs"})).unwrap().1, None);
+        let legacy = json!({"plugin":"legacy.music","digest":"b".repeat(64),"query":{"directory":"music"},"listRevision":"v1","orderDigest":"g"});
+        assert_eq!(
+            parse_source(&legacy).unwrap().1,
+            Some(SourceBinding {
+                plugin: "legacy.music".into(),
+                digest: "b".repeat(64)
+            })
+        );
+        for malformed in [
+            json!({"version":2,"origin":plugin_origin,"binding":{"plugin":"demo.music","digest":"a".repeat(64)}}),
+            json!({"version":1,"origin":plugin_origin}),
+            json!({"version":1,"origin":plugin_origin,"binding":{"plugin":"builtin","digest":"a".repeat(64)}}),
+            json!({"version":1,"origin":{"kind":"unknown"},"binding":{"plugin":"demo.music","digest":"a".repeat(64)}}),
+            json!({"kind":"plugin","query":{"directory":"music"},"listRevision":"v1","orderDigest":"g"}),
+            json!({"plugin":"builtin","digest":"a".repeat(64),"query":{"directory":"music"}}),
+            json!({"query":{"directory":"music"}}),
+            json!("not-an-object"),
+        ] {
+            assert_eq!(
+                parse_source(&malformed).unwrap_err().code,
+                "stale_context",
+                "{malformed}"
+            );
         }
     }
     #[test]

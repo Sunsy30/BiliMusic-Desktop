@@ -2,20 +2,26 @@ import {ROOT_ID, type RemoteMutationRecord, type RemoteElementSerialization, MUT
 import {RemoteReceiver, type RemoteReceiverElement} from '@remote-dom/core/receivers'
 import {PluginError, STANDARD_COMPONENTS, PROTOCOL_LIMITS, validateProtocolPayload} from '../../../packages/plugin-sdk/contract.mjs'
 import type {StandardBatch, StandardChange, StandardNode, StandardReply} from '../../../packages/plugin-sdk/sdk.mjs'
+import {memoryAvailable, reserveMemory, serializedMemoryBytes, type MemoryLease} from '../../shared/memoryBudget'
 
 export type Permission = (value: StandardNode) => boolean
-type Row = {id: number; parent: number; children: number[]; value: StandardNode; actions: Record<string, string>}
-type Forest = {rows: Map<number, Row>; roots: number[]}
+type Row = {id: number; parent: number; children: number[]; value: StandardNode; actions: Record<string, string>; bytes: number}
+type Forest = {rows: Map<number, Row>; roots: number[]; bytes: number}
 type Packet = {batch: StandardBatch; full: boolean; last: boolean}
 type Subscription = () => void
 function empty(): Forest {
-  return {rows: new Map(), roots: []}
+  return {rows: new Map(), roots: [], bytes: 0}
 }
-function reject(): never {
-  throw new PluginError('invalid_argument', '标准页面更新无效')
+function reject(message = '标准页面更新无效'): never {
+  throw new PluginError('invalid_argument', message)
 }
 function stopped(): never {
   throw new PluginError('stale_context', '页面已失效')
+}
+function textUpdate(current: StandardNode, change: Extract<StandardChange, {kind: 'text' | 'update'}>): StandardNode {
+  if (change.kind !== 'text') return change.value
+  if (current.component !== 'Text') reject()
+  return {component: 'Text', props: {...current.props, value: change.value}}
 }
 const key = (id: number) => (id ? String(id) : ROOT_ID)
 
@@ -37,7 +43,7 @@ class Transaction {
     base: Forest,
     private readonly allowed: Permission
   ) {
-    this.graph = full ? empty() : {rows: new Map(base.rows), roots: base.roots}
+    this.graph = full ? empty() : {rows: new Map(base.rows), roots: base.roots, bytes: base.bytes}
   }
   private get(id: number) {
     return this.graph.rows.get(id) ?? reject()
@@ -78,7 +84,9 @@ class Transaction {
     const pending = [id]
     while (pending.length) {
       const current = pending.pop()!
-      pending.push(...this.get(current).children)
+      const row = this.get(current)
+      pending.push(...row.children)
+      this.graph.bytes -= row.bytes
       this.graph.rows.delete(current)
       this.dirty.add(current)
     }
@@ -99,7 +107,9 @@ class Transaction {
     const {kind, node} = change
     if (kind === 'create') {
       if (!this.allowed(change.value) || this.graph.rows.size >= PROTOCOL_LIMITS.nodes || this.graph.rows.has(node)) reject()
-      this.graph.rows.set(node, {id: node, parent: -1, children: [], value: change.value, actions: {}})
+      const bytes = serializedMemoryBytes(change.value)
+      this.graph.rows.set(node, {id: node, parent: -1, children: [], value: change.value, actions: {}, bytes})
+      this.graph.bytes += bytes
       this.dirty.add(node)
       return
     }
@@ -125,9 +135,13 @@ class Transaction {
         break
       case 'text':
       case 'update': {
-        const value = kind === 'text' ? {component: 'Text' as const, props: {...row.value.props, value: change.value}} : change.value
+        const value = textUpdate(row.value, change)
+
         if (value.component !== row.value.component || !this.allowed(value)) reject()
+        const bytes = serializedMemoryBytes(value)
+        this.graph.bytes += bytes - row.bytes
         row.value = value
+        row.bytes = bytes
         this.changes.push([update, key(node), 'model', value])
         break
       }
@@ -141,6 +155,45 @@ class Transaction {
       }
     }
   }
+  private validateDialogFooter(footer: Row) {
+    if (!footer.children.length) reject('DialogFooter 不能为空')
+    const pending = footer.children.slice()
+    let buttons = 0
+    while (pending.length) {
+      const row = this.get(pending.pop()!)
+      if (row.value.component === 'Button') buttons++
+      else if (row.value.component === 'Stack') pending.push(...row.children)
+      else reject('DialogFooter 只允许包含 Button 或 Stack')
+    }
+    if (!buttons) reject('DialogFooter 必须包含至少一个 Button')
+  }
+  private validateFooterParent(row: Row) {
+    if (row.value.component !== 'DialogFooter') return
+    const parent = row.parent ? this.graph.rows.get(row.parent) : undefined
+    if (parent?.value.component !== 'Dialog') reject('DialogFooter 只能作为 Dialog 的直接子节点')
+  }
+  private validateDialogFooters(row: Row) {
+    let footers = 0
+    for (const id of row.children) {
+      const child = this.get(id)
+      if (child.value.component !== 'DialogFooter') continue
+      if (++footers > 1) reject('每个 Dialog 最多包含一个 DialogFooter')
+      this.validateDialogFooter(child)
+    }
+  }
+  private validateDialogs() {
+    let dialog: Row | undefined
+    for (const row of this.graph.rows.values()) {
+      if (row.value.component === 'Dialog') {
+        if (row.parent !== 0) reject('Dialog 必须是根的直接子节点')
+        if (dialog) reject('标准页面最多包含一个 Dialog')
+        dialog = row
+      } else {
+        this.validateFooterParent(row)
+      }
+    }
+    if (dialog) this.validateDialogFooters(dialog)
+  }
   check() {
     const used = new Set<string>()
     for (const row of this.graph.rows.values()) {
@@ -150,6 +203,7 @@ class Transaction {
         used.add(action)
       }
     }
+    this.validateDialogs()
   }
 }
 
@@ -165,6 +219,8 @@ export class StandardTree {
   private recovery = false
   private generation = 0
   private rejection?: PluginError
+  private bytes = 0
+  private memory?: MemoryLease
   constructor(
     readonly page: string,
     private readonly allowed: Permission
@@ -174,6 +230,18 @@ export class StandardTree {
   }
   get size() {
     return this.graph.rows.size
+  }
+  get memoryBytes() {
+    return this.bytes
+  }
+  private accountMemory() {
+    if (!this.bytes) {
+      this.memory?.release()
+      this.memory = undefined
+      return
+    }
+    if (this.memory) this.memory.set(this.bytes)
+    else this.memory = reserveMemory('page', this.bytes)
   }
   get listeners() {
     return this.subscriptions.size
@@ -208,9 +276,14 @@ export class StandardTree {
   }
   private commit(transaction: Transaction) {
     transaction.check()
+    const nextBytes = transaction.graph.bytes
+    const delta = nextBytes - this.bytes
+    if (delta > 0 && memoryAvailable('page') < delta) throw new PluginError('limit_exceeded', '页面内存超出预算')
     const next = transaction.full ? new RemoteReceiver() : this.receiver
     next.connection.mutate(transaction.changes)
     this.graph = transaction.graph
+    this.bytes = nextBytes
+    this.accountMemory()
     this.receiver = next
     this.pending = undefined
     this.failures = 0
@@ -268,5 +341,8 @@ export class StandardTree {
     this.subscriptions.clear()
     this.receiver = new RemoteReceiver()
     this.graph = empty()
+    this.bytes = 0
+    this.memory?.release()
+    this.memory = undefined
   }
 }

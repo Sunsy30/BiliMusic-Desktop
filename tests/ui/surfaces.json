@@ -63,6 +63,9 @@
       "public/boot.js": "dynamic",
       "src/app/App.tsx": "overlay",
       "src/main.tsx": "component",
+      "src/runtime/RecoveryShell.tsx": "component",
+      "src/runtime/recovery.css": "styles",
+      "src/runtime/recovery.ts": "dynamic",
       "src/services/immersiveWindow.ts": "dynamic",
       "src/services/safeArea.ts": "dynamic",
       "src/services/textScale.ts": "dynamic",
@@ -111,6 +114,17 @@
       "src/styles/theme.css": "styles",
       "src/styles/tray-player.css": "styles",
       "src/features/plugins/ThemeBackdrop.tsx": "component",
+      "src/features/motion/navigationRuntime.ts": "dynamic",
+      "src/features/motion/sharedElements.ts": "dynamic",
+      "src/features/player/VisualVolumeControl.tsx": "component",
+      "src/features/player/VolumeDialControl.tsx": "component",
+      "src/features/player/CompactVolumeControl.tsx": "component",
+      "src/features/player/VisualHostControl.tsx": "component",
+      "src/features/visual/VisualLayoutView.tsx": "component",
+      "src/features/visual/VisualPlaybackProvider.tsx": "component",
+      "src/features/visual/VisualWidgetRuntime.tsx": "component",
+      "src/styles/visual-motion.css": "styles",
+      "src/styles/visual-composition.css": "styles",
       "src/styles/material-roles.css": "styles",
       "src/styles/theme-material.css": "styles"
     },
@@ -129,7 +143,9 @@
     "behavior": "主窗口路由与快捷键",
     "regression": [
       "tests/main-window-runtime.test.mjs",
-      "tests/window-shortcuts.test.mjs"
+      "tests/window-shortcuts.test.mjs",
+      "tests/r29-runtime-shared.test.mjs",
+      "tests/r29-volume-dial.test.mjs"
     ]
   },
   {
@@ -281,11 +297,13 @@
       "src/features/downloads/DownloadDialog.tsx": "overlay",
       "src/features/downloads/DownloadRemoval.tsx": "component",
       "src/features/downloads/DownloadsView.tsx": "overlay",
-      "src/features/downloads/download-removal.css": "styles"
+      "src/features/downloads/download-removal.css": "styles",
+      "src/features/visual/VisualTaskProgress.tsx": "component"
     },
     "behavior": "下载任务分组和批量选择",
     "regression": [
-      "tests/downloads-queue-toolbar.test.mjs"
+      "tests/downloads-queue-toolbar.test.mjs",
+      "tests/r34-freeze-drill.test.mjs"
     ]
   },
   {
@@ -308,11 +326,17 @@
       "window"
     ],
     "files": {
-      "src/features/lyrics/FloatingLyricsWindow.tsx": "component"
+      "src/features/lyrics/FloatingCenteredLines.tsx": "component",
+      "src/features/lyrics/FloatingLyricsLayoutView.tsx": "component",
+      "src/features/lyrics/FloatingLyricsWindow.tsx": "component",
+      "src/features/lyrics/PluginLyricsStage.tsx": "component",
+      "src/features/lyrics/lyricStageContent.tsx": "component"
     },
     "behavior": "独立透明歌词窗保留拖动、锁定和透传",
     "regression": [
-      "tests/floating-lyrics-window.test.mjs"
+      "tests/floating-lyrics-window.test.mjs",
+      "tests/r32-window-host.test.mjs",
+      "tests/r32-window-stage.test.mjs"
     ]
   },
   {
@@ -381,6 +405,7 @@
       "src/large-screen/danmaku.tsx": "component",
       "src/large-screen/keyboard.tsx": "overlay",
       "src/large-screen/large-screen.css": "styles",
+      "src/large-screen/largeSharedDialog.tsx": "overlay",
       "src/large-screen/library-import.css": "styles",
       "src/large-screen/main.tsx": "component",
       "src/large-screen/selection.css": "styles"
@@ -523,12 +548,16 @@
       "src/features/lyrics/WordLyric.tsx": "component",
       "src/features/lyrics/appleLyricMotion.ts": "dynamic",
       "src/features/lyrics/lyric-match-actions.css": "styles",
-      "src/features/lyrics/lyrics-backdrop.css": "styles"
+      "src/features/lyrics/lyrics-backdrop.css": "styles",
+      "src/features/visual/drawing.ts": "dynamic"
     },
     "behavior": "逐字播放和媒体背景跟随播放时钟",
     "regression": [
       "tests/lyrics-media-layout.test.mjs",
-      "tests/lyric-clock.test.mjs"
+      "tests/lyric-clock.test.mjs",
+      "tests/r30-lyric-stage.test.mjs",
+      "tests/r30-lyrics-entry.test.mjs",
+      "tests/r31-visual-drawing.test.mjs"
     ]
   },
   {
@@ -579,6 +608,7 @@
     ],
     "files": {
       "native/android-player/android/src/main/java/FloatingLyricsControls.kt": "native",
+      "native/android-player/android/src/main/java/FloatingLyricsFlow.kt": "native",
       "native/android-player/android/src/main/java/FloatingLyricsLanguage.kt": "native",
       "native/android-player/android/src/main/java/FloatingLyricsOverlay.kt": "native",
       "native/android-player/android/src/main/java/FloatingLyricsToolbar.kt": "native",
@@ -666,7 +696,7 @@
     "behavior": "播放进度和音量保留连续拖动，队列按播放会话更新",
     "regression": [
       "tests/window-shortcuts.test.mjs",
-      "tests/player-control-races.test.mjs"
+      "tests/player-control-races.test.ts"
     ]
   },
   {
@@ -693,8 +723,11 @@
       "packages/plugin-tools/examples/audio-waveform/views/waveform/style.css": "styles",
       "packages/plugin-tools/examples/file-converter/views/converter/index.html": "entry",
       "packages/plugin-tools/examples/file-converter/views/converter/style.css": "styles",
+      "packages/plugin-tools/templates/preview/index.html": "entry",
+      "packages/plugin-tools/templates/preview/preview.css": "styles",
       "packages/plugin-tools/templates/views/editor/index.html": "entry",
       "packages/plugin-tools/templates/views/editor/style.css": "styles",
+      "packages/plugin-tools/templates/visual-vite/index.html": "entry",
       "plugins/desktop/bilimusic.daily/views/index.html": "entry",
       "plugins/desktop/bilimusic.daily/views/style.css": "styles",
       "plugins/desktop/bilimusic.feed/views/index.html": "entry",
@@ -741,7 +774,8 @@
     "files": {
       "src/features/plugins/Contributions.tsx": "overlay",
       "src/features/plugins/ContentList.tsx": "overlay",
-      "src/features/plugins/StandardView.tsx": "component",
+      "src/features/plugins/StandardDialog.tsx": "overlay",
+      "src/features/plugins/StandardView.tsx": "overlay",
       "src/features/plugins/standard.module.css": "styles",
       "src/features/plugins/EmbeddedExtensionPage.tsx": "component",
       "src/features/plugins/PluginPermissionDialog.tsx": "overlay",
@@ -750,7 +784,8 @@
       "src/features/plugins/embedded-view.css": "styles",
       "src/features/plugins/safe-area-controls.css": "styles",
       "src/features/plugins/theme.ts": "dynamic",
-      "src/features/plugins/ContentDetails.tsx": "component"
+      "src/features/plugins/ContentDetails.tsx": "component",
+      "src/features/visual/motion.ts": "dynamic"
     },
     "behavior": "授权由宿主管理，嵌入页单独转交可用区域",
     "regression": [
@@ -818,10 +853,11 @@
     "controls": [
       "Artwork",
       "CollectionDialog",
-      "Dialog",
-      "LargeDialog",
+      "CompactRow",
       "ListSkeleton",
-      "Select"
+      "RowGroup",
+      "Select",
+      "SharedDialog"
     ],
     "cases": [
       "controls",
@@ -840,6 +876,7 @@
       "src/features/settings/FeedbackImageAttachment.tsx": "component",
       "src/features/settings/FeedbackSettings.tsx": "overlay",
       "src/features/settings/FloatingLyricsSettings.tsx": "component",
+      "src/features/settings/KeepAwakeSettings.tsx": "component",
       "src/features/settings/ListeningArtwork.tsx": "component",
       "src/features/settings/ListeningBars.tsx": "component",
       "src/features/settings/ListeningStatistics.tsx": "overlay",
@@ -862,10 +899,15 @@
       "src/features/settings/SettingsView.tsx": "component",
       "src/features/settings/ShortcutSettings.tsx": "component",
       "src/features/settings/SongRecognitionSettings.tsx": "component",
+      "src/features/settings/StorageOverviewContent.tsx": "component",
+      "src/features/settings/StorageOverviewSettings.tsx": "component",
       "src/features/settings/SystemTitleLyricsSettings.tsx": "component",
       "src/features/settings/TextSizeSettings.tsx": "component",
       "src/features/settings/ListDividerSettings.tsx": "component",
       "src/features/settings/ThemeSettings.tsx": "component",
+      "src/features/settings/CompositionPanels.tsx": "overlay",
+      "src/features/settings/CompositionPreview.tsx": "component",
+      "src/features/settings/PlayerCompositionSettings.tsx": "overlay",
       "src/features/settings/UpdateSettings.tsx": "overlay",
       "src/features/settings/WidgetSettings.tsx": "component",
       "src/features/settings/WindowCloseSettings.tsx": "component",
@@ -875,13 +917,16 @@
       "src/features/settings/local-data.css": "styles",
       "src/features/settings/plugin-blob-settings.css": "styles",
       "src/features/settings/plugin-settings.css": "styles",
+      "src/features/settings/storage-overview-settings.css": "styles",
       "src/features/settings/text-size-settings.css": "styles",
       "src/features/settings/update-settings.css": "styles"
     },
     "behavior": "行表单与悬浮歌词选项按可用宽度换行",
     "regression": [
       "tests/settings-rows.test.mjs",
-      "tests/floating-lyrics-settings-layout.test.mjs"
+      "tests/floating-lyrics-settings-layout.test.mjs",
+      "tests/storage-overview-settings.test.tsx",
+      "tests/rows-layout-compat.test.ts"
     ]
   },
   {
@@ -939,10 +984,12 @@
       "src/shared/QueueResizeHandle.tsx": "component",
       "src/shared/RangeControl.tsx": "component",
       "src/shared/ResourceArtwork.tsx": "component",
+      "src/shared/Rows.tsx": "component",
       "src/shared/SeasonSections.tsx": "component",
       "src/shared/SeekRange.tsx": "component",
       "src/shared/SegmentedTabs.tsx": "component",
       "src/shared/Select.tsx": "overlay",
+      "src/shared/SharedDialog.tsx": "overlay",
       "src/shared/SidebarResizeHandle.tsx": "component",
       "src/shared/StickyListToolbar.tsx": "component",
       "src/shared/SwipeTabPages.tsx": "component",
@@ -970,13 +1017,16 @@
       "src/shared/useVerticalDismiss.ts": "dynamic",
       "src/shared/video-result.css": "styles",
       "src/shared/viewport.css": "styles",
+      "src/shared/rows.css": "styles",
       "src/shared/viewportRuntime.ts": "dynamic"
     },
     "behavior": "通用浮层、选择、输入和加载状态",
     "regression": [
       "tests/select-menu.test.mjs",
       "tests/collection-dialog.test.mjs",
-      "tests/ui-primitives-guard.test.mjs"
+      "tests/ui-primitives-guard.test.mjs",
+      "tests/ui-rows.test.tsx",
+      "tests/rows-layout-compat.test.ts"
     ]
   },
   {
@@ -994,7 +1044,6 @@
       "touch"
     ],
     "controls": [
-      "ActionMenu",
       "CollectionDialog"
     ],
     "cases": [

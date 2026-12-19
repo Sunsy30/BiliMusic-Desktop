@@ -288,7 +288,7 @@ test('desktop statistics use secure fallback session IDs and skip initialization
     window: {setInterval() {}, addEventListener: (event, callback) => handlers.set(event, callback)},
     clock: () => position,
     nativeCommand: async (command, body) => {
-      if (command === 'listening_scope') return 'test-account'
+      if (command === 'account_session') return 'test-account'
       assert.equal(command, 'listening_record')
       records.push(body)
     },

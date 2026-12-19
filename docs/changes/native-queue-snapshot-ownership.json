@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["android", "android-large", "android-large-armv7", "ios", "ohos"],
+  "summary": "修复原生播放收到其他播放队列的快照时，可能提前淘汰当前会话并丢失进度或切歌的问题。",
+  "detail": "在原生状态交接前先校验队列归属，忽略不属于当前队列的快照，保留原会话的进度同步与下一首控制。关联 #209。"
+}

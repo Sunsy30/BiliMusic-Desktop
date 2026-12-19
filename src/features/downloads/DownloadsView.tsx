@@ -16,11 +16,14 @@ import {FloatingListAction} from '../../shared/FloatingListActions'
 import {StickyListToolbar} from '../../shared/StickyListToolbar'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {ArrowLeft, Check, CheckCircle2, ChevronRight, Download, Folder, FolderOutput, ListChecks, LoaderCircle, Minus, Pause, Play, RotateCcw, Search, Share, Trash2, TriangleAlert, X} from '../../shared/icons'
-import {useEffect, useMemo, useRef, useState, type MouseEvent} from 'react'
+import {useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent} from 'react'
 import {commandErrorMessage, exportDownloads, listDownloads} from '../../services/desktopApi'
 import type {DownloadRecord} from '../../domain/downloads'
 import type {Track} from '../../domain/track'
 import {usePlayerStore} from '../player/playerStore'
+import {getVisualSelection, subscribeVisualSelection} from '../visual/host'
+import {visualTaskEffectActive} from '../visual/taskProgress'
+import {VisualTaskProgress} from '../visual/VisualTaskProgress'
 import {TrackMenuButton} from '../library/TrackMenuButton'
 import {CollectionDialog} from '../../shared/CollectionDialog'
 import {showTrackMenu} from '../library/trackActionStore'
@@ -53,6 +56,8 @@ function DownloadStateIcon({status, preparing}: {readonly status: DownloadRecord
 export function DownloadsView({active = true, fill}: {active?: boolean; fill?: boolean} = {}) {
   const client = useQueryClient()
   const {batch, busy, queued, active: activeItem, pausedId, controlling} = useDownloadBatch()
+  const visualSelection = useSyncExternalStore(subscribeVisualSelection, getVisualSelection, getVisualSelection)
+  const downloadVisualActive = visualTaskEffectActive(visualSelection, 'task.download')
   const [error, setError] = useState('')
   const [exporting, setExporting] = useState(false)
   const [notice, setNotice] = useState('')
@@ -461,7 +466,12 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
                       {preparing ? '准备下载' : status}
                       {detail ? ` · ${detail}` : ''}
                     </small>
-                    {item.totalBytes && item.status === 'downloading' ? <progress aria-label="下载进度" max={item.totalBytes} value={item.receivedBytes} /> : null}
+                    {(item.totalBytes || (item.status === 'downloading' && downloadVisualActive)) && (
+                      <div className="download-progress-wrap">
+                        {item.totalBytes ? <progress aria-label="下载进度" max={item.totalBytes} value={item.receivedBytes} /> : null}
+                        {item.status === 'downloading' && <VisualTaskProgress target="task.download" snapshot={visualSelection} progress={item.totalBytes ? item.receivedBytes / item.totalBytes : undefined} indeterminate={!item.totalBytes} className="download-progress-effect" />}
+                      </div>
+                    )}
                   </div>
                   <div className="row-actions" data-slots={exportable ? 3 : 2}>
                     {removal.selecting ? (

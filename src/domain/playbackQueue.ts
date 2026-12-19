@@ -1,14 +1,117 @@
 import type {ContentEntry, BrowseRequest} from '../../packages/plugin-sdk/sdk.mjs'
 import type {Track} from './track'
-import {requireRandomUuid} from '../shared/randomUuid'
 
+export type QueueIdGenerator = () => string
+let configuredQueueId: QueueIdGenerator | undefined
+export function configureQueueIdGenerator(generator: QueueIdGenerator | undefined) {
+  configuredQueueId = generator
+}
+export function defaultQueueId(): string {
+  if (configuredQueueId) return configuredQueueId()
+  if (typeof globalThis.crypto?.randomUUID === 'function') return globalThis.crypto.randomUUID()
+  throw new Error('当前环境无法生成安全标识')
+}
+
+export type QueueOriginKind = 'builtin' | 'plugin'
+// A source identifies the kind of list plus its snapshot. Plugin package
+// identity belongs to plugin adapters and the persistence envelope, never to
+// the runtime queue origin.
 export type QueueOrigin = {
-  plugin: string
-  digest: string
+  kind: QueueOriginKind
   query: Pick<BrowseRequest, 'directory' | 'filters' | 'sort'>
   listRevision: string
   orderDigest: string
   continuous?: boolean
+}
+export type PluginSourceBinding = Readonly<{plugin: string; digest: string}>
+export type PersistedQueueSource = {version: 1; origin: QueueOrigin; binding?: PluginSourceBinding}
+export type NormalizedQueueSource = {origin: QueueOrigin; binding?: PluginSourceBinding}
+type SourceRecord = Record<string, unknown>
+const isRecord = (value: unknown): value is SourceRecord => typeof value === 'object' && value !== null && !Array.isArray(value)
+const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.length > 0
+function sourceQuery(raw: unknown): Pick<BrowseRequest, 'directory' | 'filters' | 'sort'> {
+  if (!isRecord(raw)) return {directory: ''}
+  const query: Pick<BrowseRequest, 'directory' | 'filters' | 'sort'> = {directory: typeof raw.directory === 'string' ? raw.directory : ''}
+  if (raw.filters !== undefined) query.filters = raw.filters as BrowseRequest['filters']
+  if (raw.sort !== undefined) query.sort = raw.sort as BrowseRequest['sort']
+  return query
+}
+function originShape(raw: unknown, kind: QueueOriginKind): QueueOrigin {
+  const source = isRecord(raw) ? raw : {}
+  const origin: QueueOrigin = {
+    kind,
+    query: sourceQuery(source.query),
+    listRevision: typeof source.listRevision === 'string' ? source.listRevision : '',
+    orderDigest: typeof source.orderDigest === 'string' ? source.orderDigest : ''
+  }
+  if (typeof source.continuous === 'boolean') origin.continuous = source.continuous
+  return origin
+}
+export function normalizePluginBinding(raw: unknown): PluginSourceBinding | undefined {
+  if (!isRecord(raw) || !nonEmpty(raw.plugin) || !nonEmpty(raw.digest) || raw.plugin === 'builtin') return undefined
+  return {plugin: raw.plugin, digest: raw.digest}
+}
+function invalidSource(raw: unknown): NormalizedQueueSource {
+  const source = isRecord(raw) ? raw : {}
+  const candidate = isRecord(source.origin) ? source.origin : source
+  // Malformed or partial legacy sentinels must never become built-in or grant
+  // plugin authority. Keep the queue readable and fail closed as unresolvable.
+  return {origin: originShape(candidate, 'plugin')}
+}
+function envelopeSource(raw: SourceRecord): NormalizedQueueSource {
+  const originRaw = raw.origin
+  if (raw.version !== 1 || !isRecord(originRaw)) return invalidSource(raw)
+  if (originRaw.kind === 'builtin') return {origin: originShape(originRaw, 'builtin')}
+  if (originRaw.kind !== 'plugin') return invalidSource(raw)
+  const binding = normalizePluginBinding(raw.binding)
+  return binding ? {origin: originShape(originRaw, 'plugin'), binding} : invalidSource(raw)
+}
+function flatSource(raw: SourceRecord): NormalizedQueueSource {
+  if (raw.kind === 'builtin') return {origin: originShape(raw, 'builtin')}
+  if (raw.kind !== 'plugin') return invalidSource(raw)
+  const binding = normalizePluginBinding(raw.binding) ?? normalizePluginBinding(raw)
+  return binding ? {origin: originShape(raw, 'plugin'), binding} : invalidSource(raw)
+}
+export function normalizeQueueSource(raw: unknown): NormalizedQueueSource {
+  if (!isRecord(raw)) return invalidSource(raw)
+  if (Object.prototype.hasOwnProperty.call(raw, 'origin') || Object.prototype.hasOwnProperty.call(raw, 'version')) return envelopeSource(raw)
+  if (Object.prototype.hasOwnProperty.call(raw, 'kind')) return flatSource(raw)
+  if (raw.plugin === 'builtin' && raw.digest === 'builtin') return {origin: originShape(raw, 'builtin')}
+  const binding = normalizePluginBinding(raw)
+  return binding ? {origin: originShape(raw, 'plugin'), binding} : invalidSource(raw)
+}
+export function normalizeQueueSources(raw: unknown): Record<string, QueueOrigin> {
+  if (!isRecord(raw)) return {}
+  const sources: Record<string, QueueOrigin> = {}
+  for (const [id, value] of Object.entries(raw)) sources[id] = normalizeQueueSource(value).origin
+  return sources
+}
+export function queueSourceBindings(raw: unknown): Record<string, PluginSourceBinding> {
+  if (!isRecord(raw)) return {}
+  const bindings: Record<string, PluginSourceBinding> = {}
+  for (const [id, value] of Object.entries(raw)) {
+    const normalized = normalizeQueueSource(value)
+    if (normalized.origin.kind === 'plugin' && normalized.binding) bindings[id] = normalized.binding
+  }
+  return bindings
+}
+export function persistQueueSources(sources: unknown, bindings?: unknown): Record<string, PersistedQueueSource> {
+  const persisted: Record<string, PersistedQueueSource> = {}
+  if (!isRecord(sources)) return persisted
+  const known = isRecord(bindings) ? bindings : {}
+  for (const [id, value] of Object.entries(sources)) {
+    const normalized = normalizeQueueSource(value)
+    if (normalized.origin.kind === 'builtin') {
+      persisted[id] = {version: 1, origin: normalized.origin}
+      continue
+    }
+    const binding = normalizePluginBinding(known[id]) ?? normalized.binding
+    persisted[id] = binding ? {version: 1, origin: normalized.origin, binding} : {version: 1, origin: normalized.origin}
+  }
+  return persisted
+}
+export function samePluginBinding(a: PluginSourceBinding | undefined, b: PluginSourceBinding | undefined): boolean {
+  return Boolean(a && b && a.plugin === b.plugin && a.digest === b.digest)
 }
 export type Occurrence = {
   queueEntryId: string
@@ -19,6 +122,8 @@ export type Occurrence = {
   content?: ContentEntry
   track?: Track
   manual?: boolean
+  // Source exclusions survive offline and user visibility changes.
+  sourceHidden?: boolean
   hidden?: boolean
 }
 export type EntryQueue = {
@@ -32,11 +137,11 @@ export type EntryQueue = {
 }
 
 export const queueToken = (queue: EntryQueue) => queue.queueId + '/' + queue.revision
-export function newQueue(entries: Occurrence[], current?: string, sources: EntryQueue['sources'] = {}): EntryQueue {
-  return {queueId: requireRandomUuid(), revision: 1, entries, current, sources, managed: true}
+export function newQueue(entries: Occurrence[], current?: string, sources: EntryQueue['sources'] = {}, nextId: QueueIdGenerator = defaultQueueId): EntryQueue {
+  return {queueId: nextId(), revision: 1, entries, current, sources, managed: true}
 }
-export function trackOccurrence(track: Track, entryId = requireRandomUuid()): Occurrence {
-  return {queueEntryId: entryId, sourceEntryId: track.importedEntry?.entryId ?? track.id, track, bindingVersion: 0, status: 'ready'}
+export function trackOccurrence(track: Track, entryId?: string, nextId: QueueIdGenerator = defaultQueueId): Occurrence {
+  return {queueEntryId: entryId ?? nextId(), sourceEntryId: track.importedEntry?.entryId ?? track.id, track, bindingVersion: 0, status: 'ready'}
 }
 
 type Edit = {kind: 'move'; id: string; where: number | 'next' | 'last'} | {kind: 'insert'; rows: Occurrence[]; sources?: EntryQueue['sources']; where: number | 'next' | 'last'} | {kind: 'remove'; ids: string[]} | {kind: 'reverse'} | {kind: 'order'; ids: string[]}
@@ -145,8 +250,8 @@ function baseRows(state: QueueDraft) {
   return rows.concat(...buckets.values())
 }
 
-export function legacyQueue(state: QueueDraft, previous?: EntryQueue): EntryQueue {
-  const queueId = state.queueId ?? requireRandomUuid()
+export function legacyQueue(state: QueueDraft, previous?: EntryQueue, nextId: QueueIdGenerator = defaultQueueId): EntryQueue {
+  const queueId = state.queueId ?? nextId()
   const tracks = baseRows(state)
   const active = new Set(state.queue.map(t => t.id))
   const kept = new Map(previous?.queueId === queueId ? previous.entries.map(row => [row.track?.id, row.queueEntryId]) : [])

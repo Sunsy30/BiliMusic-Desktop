@@ -1,10 +1,10 @@
 import {requireRandomUuid} from '../../shared/randomUuid'
-import {readyTracks, type EntryQueue} from '../../domain/playbackQueue'
-import {EntryPlayer} from './entryPlayer'
+import {configureQueueIdGenerator, readyTracks, type EntryQueue, type PluginSourceBinding} from '../../domain/playbackQueue'
+import {EntryPlayer, type QueueSourceAdapter} from './entryPlayer'
 import type {CreatorVideoOrder} from '../../domain/bilibili'
 import {nextRequestedId, type PlayNextEntry} from '../../domain/playNext'
 import {audioDiagnosticEngine, startDiagnosticTrace, type DiagnosticDetails} from '../../services/diagnostics'
-import {listVisibilityOrigins, entryAllowed, orderedQueueTarget, visibleCheckpoint, unpackQueueBase, type VisibilityOrigin} from '../../domain/contentVisibility'
+import {listVisibilityOrigins, entryAllowed, orderedQueueTarget, unpackQueueBase, type VisibilityOrigin} from '../../domain/contentVisibility'
 import {ensureVisibility, useContentVisibility} from '../../services/contentVisibility'
 import {ShuffleDeck, type ShuffleState} from '../../domain/shuffle'
 import {indexOfflineTracks, isOfflineVideoRow, isPlaybackOffline, offlineEntries, useOfflinePlayback, waitForOfflineLibrary} from './offlinePlayback'
@@ -32,15 +32,24 @@ import {toTrack} from '../../services/collectionTrack'
 import {createPlayerSnapshotStorage} from './playerSnapshot'
 import {playbackPositionScope, readPlaybackCheckpoint, readPlaybackPosition, usablePlaybackPosition, writePlaybackPosition, type PlaybackCheckpoint} from './playbackPosition'
 import {clearPlaylistProgress, recordPlaylistProgress} from '../../services/playlistProgress'
+import {trackMetadataVersion} from '../../services/trackMetadataCommands'
 import {effectiveTrackBounds, getTrackTrim} from '../../services/trackTrim'
 import {automaticResumePolicy, automaticResumePosition, isCollectionPlayback, normalizeResumeThreshold, shouldResumeVideo, type ResumeThreshold} from './resumePolicy'
 import {preparePlaybackStart} from './playbackStart'
 import {moveQueueTracks, reorderQueueTracks, type QueueReorderScope} from './queueGroups'
 import {replaceSeasonEntry} from './seasonQueue'
+import {buildListPlayback, trackListEntry, type BuiltListPlayback, type ListPlaybackInput, type ListPlaybackMode} from './listPlayback'
+import {admitCatalogSnapshot, type CatalogSnapshotInput} from './catalogResolution'
 import {isExpiredPlaybackSource, isConnectionError} from '../../services/userErrors'
 import {playbackDiagnosticStep, playbackIssue, type PlaybackIssue} from './playbackIssue'
 import {demoTracks} from '../library/demoTracks'
 import {createDesktopSleepTimer, noSleep, type SleepState} from './desktopSleepTimer'
+import {isDetachedServiceStopped} from './contracts'
+import {createPlaybackHandoff, type PlaybackWatermark} from './playbackHandoff'
+import {beginOperationTimeline, clearOperationTimelines, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
+import {registerPlaybackAudioElement} from '../visual/audio'
+
+configureQueueIdGenerator(requireRandomUuid)
 
 export type PlaybackStatus = 'idle' | 'resolving' | 'buffering' | 'playing' | 'paused' | 'error'
 export const playbackRates = [0.75, 1, 1.25, 1.5, 1.75, 2] as const
@@ -63,12 +72,23 @@ export type QueueSource = {
   collectionRef?: string
   playlistKey?: string
 }
-type PlayerState = {
+export type AdmitEntryQueueInput = {
+  queue: EntryQueue
+  title?: string
+  queueSource?: QueueSource
+  sourceId: string
+  adapter: QueueSourceAdapter
+  mode?: ListPlaybackMode
+  selectNow?: boolean
+  start?: {startAt?: number; resumeCheckpoint?: boolean}
+}
+export type PlayerState = {
   queueId: string
   occurrences?: EntryQueue
   editOccurrences: EntryPlayer['change']
   queueBase?: Track[]
   queueOrigins?: Record<string, VisibilityOrigin[]>
+  queueSourceBindings?: Record<string, PluginSourceBinding>
   shuffleState?: ShuffleState
   playNextEntries?: PlayNextEntry[]
   queueSource?: QueueSource
@@ -95,6 +115,10 @@ type PlayerState = {
   play: (track: Track, startAt?: number, refreshing?: boolean, checkpointAt?: number, originPlayback?: boolean, expired?: ReadonlySet<string>) => Promise<void>
   playAll: (tracks: Track[], source?: QueueSource) => Promise<void>
   playFromList: (tracks: Track[], trackId: string, source?: QueueSource, startAt?: number, resumeCheckpoint?: boolean) => Promise<void>
+  applyListPlayback: (input: ListPlaybackInput) => Promise<BuiltListPlayback | null>
+  admitCatalogPlayback: (input: CatalogSnapshotInput) => Promise<BuiltListPlayback | null>
+  admitEntryQueue: (input: AdmitEntryQueueInput) => boolean
+  replaceQueue: (input: Omit<ListPlaybackInput, 'mode'>) => Promise<BuiltListPlayback | null>
   enqueue: (tracks: Track[]) => void
   playNext: (tracks: Track[]) => void
   removeFromQueue: (id: string) => void
@@ -105,6 +129,9 @@ type PlayerState = {
   moveInQueue: (id: string, direction: -1 | 1) => void
   toggle: () => Promise<void>
   toggleQueue: () => void
+  setQueueOpen: (open: boolean) => void
+  dismissQueueFeedback: (serial?: number) => void
+  clearError: () => void
   next: (fromEnded?: boolean) => Promise<void>
   previous: () => Promise<void>
   seek: (seconds: number) => void
@@ -113,7 +140,7 @@ type PlayerState = {
   toggleShuffle: () => void
   cycleRepeat: () => void
   cyclePlaybackMode: () => void
-  updateTrack: (track: Track) => void
+  updateTrack: (track: Track, expectedVersion?: number) => void
 }
 
 let shuffleDeck = new ShuffleDeck()
@@ -193,10 +220,152 @@ async function refreshPlanGain(trackId: string, initialGain: number | undefined,
 }
 
 const controlScope = createOperationScope()
+const playbackHandoff = createPlaybackHandoff()
+let entryPlayerRef: EntryPlayer | undefined = undefined
 let playRequest = 0
 let logicalPlaybackVersion = 0
+let lastNativeState: IOSAudioState | undefined
+let nativeAdvanceTask: Promise<void> | undefined
+function playbackWatermark(): PlaybackWatermark {
+  const state = usePlayerStore.getState()
+  return {
+    engineInstanceId: lastNativeState?.engineInstanceId,
+    sessionId: lastNativeState?.sessionId,
+    sourceRevision: lastNativeState?.sourceRevision ?? lastNativeState?.revision,
+    revision: lastNativeState?.revision,
+    sequence: lastNativeState?.sequence,
+    trackId: state.current?.id ?? lastNativeState?.id,
+    playRequest,
+    logicalPlaybackVersion
+  }
+}
+function markExplicitPauseNow() {
+  entryPlayerRef?.notePause()
+  return playbackHandoff.markExplicitPause(playbackWatermark())
+}
+function markPlayIntentNow() {
+  entryPlayerRef?.notePlayIntent()
+  return playbackHandoff.markPlayIntent()
+}
+function trackNativeAdvance(task: Promise<unknown>) {
+  const pending = Promise.resolve(task)
+    .then(
+      () => undefined,
+      () => undefined
+    )
+    .finally(() => {
+      if (nativeAdvanceTask === pending) nativeAdvanceTask = undefined
+      playbackHandoff.completeAdvance()
+    })
+  nativeAdvanceTask = pending
+}
 export const logicalPlaybackIdentity = () => `${logicalPlaybackVersion}:${isMobile ? nativeSession || '' : ''}`
 const startPlaybackDiagnosticTrace = (details: DiagnosticDetails, id?: string) => startDiagnosticTrace('playback', details, id, isPlaybackOffline)
+type PlayerTimelineSession = {
+  timeline: TimelineHandle
+  request: number
+  diagnosticId: string | undefined
+  trackId: string
+  epoch: number
+  nativeSession?: string
+  succeeded: boolean
+}
+let playerTimelineSession: PlayerTimelineSession | undefined
+let lastProgressRecordAt = Number.NEGATIVE_INFINITY
+const retiredNativeSessions = new Set<string>()
+
+function retireNativeSession(session: PlayerTimelineSession | undefined) {
+  if (!session?.nativeSession) return
+  retiredNativeSessions.add(session.nativeSession)
+  if (retiredNativeSessions.size > 32) {
+    const oldest = retiredNativeSessions.values().next().value
+    if (oldest) retiredNativeSessions.delete(oldest)
+  }
+}
+
+function playerCode(error: unknown): string {
+  const code = error && typeof error === 'object' && 'code' in error ? String((error as {code?: unknown}).code) : ''
+  if (code === 'cancelled' || code === 'user_cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  if (code === 'stale_context') return 'stale_context'
+  if (code === 'permission_denied') return 'permission_denied'
+  if (code === 'limit_exceeded') return 'limit_exceeded'
+  if (code === 'busy') return 'busy'
+  if (code === 'invalid_argument') return 'invalid_argument'
+  return 'failed'
+}
+
+function playerOutcome(error: unknown): TimelineOutcome {
+  const code = playerCode(error)
+  if (code === 'cancelled') return 'cancelled'
+  if (code === 'timeout') return 'timeout'
+  return 'failed'
+}
+
+function playerFailureEvent(outcome: TimelineOutcome): 'state' | 'timeout' | 'cancel' {
+  if (outcome === 'timeout') return 'timeout'
+  if (outcome === 'cancelled') return 'cancel'
+  return 'state'
+}
+
+function cancelPlayerTimeline(session: PlayerTimelineSession | undefined, event: 'cancel' | 'cleanup' = 'cancel') {
+  if (!session) return
+  session.timeline.recordLocal({event, subject: 'player', outcome: 'cancelled', code: 'cancelled', cancelled: true})
+  session.timeline.finish('cancelled')
+}
+
+function settlePlayerTimeline(session: PlayerTimelineSession | undefined) {
+  if (!session) return
+  if (session.succeeded) session.timeline.finish('succeeded')
+  else cancelPlayerTimeline(session)
+}
+
+function beginPlayerSession(timeline: TimelineHandle | undefined, request: number, diagnosticId: string | undefined, trackId: string) {
+  retireNativeSession(playerTimelineSession)
+  settlePlayerTimeline(playerTimelineSession)
+  lastProgressRecordAt = Number.NEGATIVE_INFINITY
+  playerTimelineSession = timeline ? {timeline, request, diagnosticId, trackId, epoch: accountEpoch(), succeeded: false} : undefined
+  return playerTimelineSession
+}
+
+function recordPlayerProgress(session: PlayerTimelineSession | undefined, seconds: number) {
+  if (!session || !session.timeline.active || session.epoch !== accountEpoch()) return
+  if (!Number.isFinite(seconds) || seconds < 0) return
+  const now = timelineNow()
+  if (now - lastProgressRecordAt < 500) return
+  lastProgressRecordAt = now
+  session.timeline.recordLocal({event: 'playback-progress', subject: 'player', outcome: 'succeeded', value: Math.round(seconds * 1000), unit: 'ms'})
+}
+
+function recordPlayerEvent(session: PlayerTimelineSession | undefined, event: 'state' | 'progress' | 'cancel' | 'timeout' | 'cleanup' | 'late', outcome: TimelineOutcome, started?: number, code?: string, cancelled = false) {
+  if (!session || !session.timeline.active || session.epoch !== accountEpoch()) return
+  session.timeline.recordLocal({
+    event,
+    subject: 'player',
+    outcome,
+    ...(code && {code}),
+    ...(cancelled && {cancelled: true}),
+    ...(started !== undefined && {durationMs: Math.max(0, timelineNow() - started)})
+  })
+}
+
+function currentDesktopSession() {
+  const session = playerTimelineSession
+  if (!session || session.epoch !== accountEpoch() || session.request !== playRequest || session.trackId !== loadedTrackId || !session.timeline.active) return undefined
+  return session
+}
+
+function currentNativeSession(state: IOSAudioState) {
+  const session = playerTimelineSession
+  if (!session || session.epoch !== accountEpoch() || !session.timeline.active) return undefined
+  if (state.id && state.id !== session.trackId) return undefined
+  const nativeSession = state.engineInstanceId && state.sessionId ? `${state.engineInstanceId}:${state.sessionId}` : undefined
+  if (nativeSession && retiredNativeSessions.has(nativeSession)) return undefined
+  if (session.nativeSession) return nativeSession === session.nativeSession ? session : undefined
+  if (!state.diagnosticId || state.diagnosticId !== session.diagnosticId) return undefined
+  if (nativeSession) session.nativeSession = nativeSession
+  return session
+}
 let playbackTrace: {id: string; trace: ReturnType<typeof startDiagnosticTrace>; firstData: boolean} | undefined
 function trackDiagnosticDetails(track: Track, source?: QueueSource): DiagnosticDetails {
   return {
@@ -462,6 +631,7 @@ async function resumeDesktopPlayback(track: Track, valid: () => boolean, explici
 async function ensurePlaying(explicit = true) {
   const state = usePlayerStore.getState()
   if (!state.current || state.status !== 'paused') return
+  markPlayIntentNow()
   if (!isMobile) desktopSleep.dismiss()
   const valid = controlScope.begin('transport')
   if (isAndroid) {
@@ -485,12 +655,18 @@ async function ensurePlaying(explicit = true) {
 export function resetPlayerForAccount() {
   if (accountReset) return accountReset
   accountResetting = true
+  cancelPlayerTimeline(playerTimelineSession, 'cleanup')
+  playerTimelineSession = undefined
+  retiredNativeSessions.clear()
+  clearOperationTimelines()
   entryPlayer.reset()
   flushPlayerSnapshot()
   flushPosition()
   controlScope.invalidate()
   advanceAccountEpoch()
   playbackTrace = undefined
+  playbackHandoff.reset()
+  lastNativeState = undefined
   ++queueIntent
   ++playRequest
   loadedTrackId = null
@@ -518,6 +694,7 @@ export function resetPlayerForAccount() {
     queue: [],
     queueBase: [],
     queueOrigins: {},
+    queueSourceBindings: undefined,
     queueSource: undefined,
     queueFeedback: undefined,
     queueOpen: false,
@@ -548,7 +725,7 @@ export function playbackClock() {
 
 type PlayerSnapshotDraft = Pick<
   PlayerState,
-  'queueId' | 'occurrences' | 'queueBase' | 'queueOrigins' | 'shuffleState' | 'current' | 'queue' | 'queueSource' | 'queueReversed' | 'progressSeconds' | 'durationSeconds' | 'volume' | 'muted' | 'lastAudibleVolume' | 'rate' | 'shuffled' | 'repeatMode' | 'resumeThresholdSeconds'
+  'queueId' | 'occurrences' | 'queueBase' | 'queueOrigins' | 'queueSourceBindings' | 'shuffleState' | 'current' | 'queue' | 'queueSource' | 'queueReversed' | 'progressSeconds' | 'durationSeconds' | 'volume' | 'muted' | 'lastAudibleVolume' | 'rate' | 'shuffled' | 'repeatMode' | 'resumeThresholdSeconds'
 > & {offlineQueue?: boolean}
 
 const {storage: playerStorage, flush: flushPlayerSnapshot, journal: queueJournal, ready: queueReady} = createPlayerSnapshotStorage<PlayerSnapshotDraft>()
@@ -600,6 +777,9 @@ function bindAudioEvents(element: HTMLAudioElement) {
   on('playing', () => {
     observeDesktopPosition(element)
     usePlayerStore.setState({status: 'playing', error: null})
+    const session = currentDesktopSession()
+    recordPlayerProgress(session, element.currentTime)
+    recordPlayerEvent(session, 'progress', 'succeeded')
   })
   on('pause', () => {
     const status = usePlayerStore.getState().status
@@ -613,6 +793,7 @@ function bindAudioEvents(element: HTMLAudioElement) {
     if (element.currentTime !== usePlayerStore.getState().progressSeconds) {
       usePlayerStore.setState({progressSeconds: element.currentTime})
     }
+    recordPlayerProgress(currentDesktopSession(), element.currentTime)
     if (maybeSkipTrackOutro(loadedTrackId, element.currentTime, duration, !element.paused)) return
     if (!desktopSleep.check()) maybeUpgradeDesktop()
   })
@@ -623,6 +804,7 @@ function bindAudioEvents(element: HTMLAudioElement) {
   let endedRequest: number | undefined
   on('ended', () => {
     if (!loadedTrackId || element.ended === false || endedRequest === playRequest) return
+    if (!playbackHandoff.shouldAcceptEnded({trackId: loadedTrackId, playRequest})) return
     endedRequest = playRequest
     void usePlayerStore.getState().next(true)
   })
@@ -630,18 +812,178 @@ function bindAudioEvents(element: HTMLAudioElement) {
     if (loadedTrackId === null || loadedTrackId !== usePlayerStore.getState().current?.id) return
     if (audio?.error?.code === 2 && recoverPlayback({code: 'html_media:2', message: 'Network error'})) return
     const mediaCode = audio?.error?.code
+    const session = currentDesktopSession()
+    recordPlayerEvent(session, 'state', 'failed', undefined, 'failed')
+    if (session) session.timeline.finish('failed')
     usePlayerStore.setState({status: 'error', error: playbackIssue(mediaCode === 3 ? 'audio-decode' : 'audio-playback', null, mediaCode === 3 ? '音频解码失败，请尝试更换音质' : '音频流加载失败，请重试', `html_media:${mediaCode}`)})
   })
 }
 function playerAudio() {
   if (!audio) {
     audio = new Audio()
+    registerPlaybackAudioElement(audio)
     audio.preload = 'metadata'
     const state = usePlayerStore.getState()
     audio.volume = outputVolume(effectiveVolume(state), useLoudnessSettings.getState().enabled ? trackGainDb : 0)
     bindAudioEvents(audio)
   }
   return audio
+}
+
+type ListPlaybackModeValue = NonNullable<ListPlaybackInput['mode']>
+type VisibilityRules = ReturnType<typeof useContentVisibility.getState>['rules']
+type PlayerStoreAccess = {
+  set: (partial: Partial<PlayerState>) => void
+  get: () => PlayerState
+}
+
+// Two selections can wait on the same library load before either installs a queue.
+let selectionRevision = 0
+type PlaybackIntentStamp = {selection: number; epoch: number; sleep: number; queue: number; play: number}
+
+function beginPlaybackSelection(): PlaybackIntentStamp {
+  return {selection: ++selectionRevision, epoch: accountEpoch(), sleep: sleepPauseRevision, queue: queueIntent, play: playRequest}
+}
+
+function playbackIntentStillValid(initial: PlaybackIntentStamp, requirePlayRequest: boolean) {
+  return !accountResetting && initial.selection === selectionRevision && initial.epoch === accountEpoch() && initial.sleep === sleepPauseRevision && initial.queue === queueIntent && (!requirePlayRequest || initial.play === playRequest)
+}
+
+async function listPlaybackReady(mode: ListPlaybackModeValue, initial: PlaybackIntentStamp): Promise<boolean> {
+  if (accountResetting) return false
+  if (mode === 'play' && !isMobile && desktopSleep.check()) return false
+  const requirePlayRequest = mode === 'play'
+  if (!useContentVisibility.getState().session) await ensureVisibility()
+  if (!playbackIntentStillValid(initial, requirePlayRequest)) return false
+  if (!useOfflinePlayback.getState().offline) return true
+  await waitForOfflineLibrary()
+  return playbackIntentStillValid(initial, requirePlayRequest)
+}
+
+function listPlaybackLocalParts(input: ListPlaybackInput, offline: boolean, origins: (track: Track) => VisibilityOrigin[], rules: VisibilityRules) {
+  const source = input.localParts ?? (offline ? (track: Track) => offlineEntries(track) : undefined)
+  if (!source) return undefined
+  return (track: Track) => source(track).filter(part => canQueueTrack(part) && entryAllowed(part, origins(track), rules))
+}
+
+function listPlaybackVisibility(origins: (track: Track) => VisibilityOrigin[], rules: VisibilityRules, localParts?: (track: Track) => Track[]): NonNullable<ListPlaybackInput['allowed']> {
+  return entry => {
+    if (!entry.track) return true
+    if (localParts) return localParts(entry.track).length > 0
+    return canQueueTrack(entry.track) && entryAllowed(entry.track, origins(entry.track), rules)
+  }
+}
+
+function listPlaybackNeedsOccurrences(built: BuiltListPlayback, input: ListPlaybackInput): boolean {
+  if (built.queue.entries.some(row => !row.track || row.manual || row.sourceId !== undefined)) return true
+  const readyIds = built.queue.entries.flatMap(row => (row.track ? [row.track.id] : []))
+  if (new Set(readyIds).size !== readyIds.length) return true
+  const selection = input.selection
+  if (selection?.kind === 'occurrence' || selection?.kind === 'sourceEntry') return true
+  return selection?.kind === 'track' && (selection.occurrenceIndex ?? 0) > 0
+}
+
+function listPlaybackTargetTrack(built: BuiltListPlayback, localParts?: (track: Track) => Track[]): Track | undefined {
+  const track = built.selectedEntry?.track
+  if (!track) return undefined
+  if (!localParts || !built.selectedTrackId || built.selectedTrackId === track.id) return track
+  return localParts(track).find(part => part.id === built.selectedTrackId) ?? track
+}
+
+function listPlaybackSelectedTrack(built: BuiltListPlayback, queue: Track[], localParts?: (track: Track) => Track[]): Track | undefined {
+  if (!built.selectedTrackId) return undefined
+  const visible = queue.find(track => track.id === built.selectedTrackId)
+  if (visible) return visible
+  const entryTrack = built.selectedEntry?.track
+  if (entryTrack && localParts) {
+    const part = localParts(entryTrack).find(track => track.id === built.selectedTrackId)
+    if (part) return part
+  }
+  return entryTrack
+}
+
+function listPlaybackQueueChanged(oldSource: QueueSource | undefined, source: QueueSource | undefined, oldQueue: Track[], queue: Track[]) {
+  return oldSource?.collectionRef !== source?.collectionRef || oldSource?.playlistKey !== source?.playlistKey || oldSource?.kind !== source?.kind || oldSource?.title !== source?.title || oldQueue.length !== queue.length || oldQueue.some((track, index) => track.id !== queue[index].id)
+}
+
+function listPlaybackKeepPlaying(mode: ListPlaybackModeValue, selected: Track | undefined, current: Track | null, status: PlaybackStatus) {
+  if (mode !== 'play' || !selected || !current) return false
+  return selected.id === current.id && status !== 'error' && (loadedTrackId === current.id || status === 'resolving')
+}
+
+async function continueListPlayback(selected: Track, built: BuiltListPlayback, keepPlaying: boolean, oldSource: QueueSource | undefined, status: PlaybackStatus, source: QueueSource | undefined) {
+  if (!keepPlaying || built.resumeCheckpoint) {
+    await usePlayerStore.getState().play(selected, built.resumeCheckpoint ? undefined : built.startAt, false, built.resumeCheckpoint ? built.startAt : undefined, true)
+    return
+  }
+  switchCollectionContext(source?.collectionRef)
+  if (built.startAt !== undefined && loadedTrackId === selected.id) {
+    if (built.startAt === 0 || oldSource?.collectionRef !== source?.collectionRef) usePlayerStore.getState().seek(built.startAt)
+  }
+  if (status === 'paused') await ensurePlaying(built.startAt === undefined)
+  if (selected.resolveParts) void prepareSeasonQueueEntry(selected).catch(() => undefined)
+}
+
+function replaceQueueCurrent(queue: EntryQueue, activeTrack: Track | null, activeEntryId?: string): string | undefined {
+  if (!activeTrack) return undefined
+  if (activeEntryId && queue.entries.some(row => row.queueEntryId === activeEntryId && row.track?.id === activeTrack.id && !row.hidden)) return activeEntryId
+  return queue.entries.find(row => row.track?.id === activeTrack.id && !row.hidden)?.queueEntryId
+}
+
+function installCatalogQueue(queue: EntryQueue, mode: ListPlaybackModeValue, active: PlayerState): EntryQueue {
+  return mode === 'replace-queue' ? {...queue, current: replaceQueueCurrent(queue, active.current, active.occurrences?.current)} : queue
+}
+
+async function applyOccurrenceListPlayback(access: PlayerStoreAccess, built: BuiltListPlayback, input: ListPlaybackInput, mode: ListPlaybackModeValue, origins: (track: Track) => VisibilityOrigin[], localParts?: (track: Track) => Track[]) {
+  const active = access.get()
+  const readyAll = built.queue.entries.flatMap(row => (row.track ? [row.track] : []))
+  const queueOrigins = Object.fromEntries(readyAll.map(track => [track.id, origins(track)]))
+  const installedQueue = installCatalogQueue(built.queue, mode, active)
+  ++queueIntent
+  entryPlayer.reset()
+  access.set({
+    playNextEntries: undefined,
+    queueId: built.queue.queueId,
+    occurrences: installedQueue,
+    queue: built.visibleTracks,
+    queueReversed: false,
+    queueSource: input.source && {...input.source},
+    queueBase: readyAll,
+    queueOrigins,
+    queueSourceBindings: undefined,
+    shuffleState: undefined
+  })
+  if (mode === 'replace-queue') return
+  const target = listPlaybackTargetTrack(built, localParts)
+  if (!target) return
+  await access.get().play(target, built.resumeCheckpoint ? undefined : built.startAt, false, built.resumeCheckpoint ? built.startAt : undefined, true)
+}
+
+async function applyStandardListPlayback(access: PlayerStoreAccess, built: BuiltListPlayback, input: ListPlaybackInput, mode: ListPlaybackModeValue, origins: (track: Track) => VisibilityOrigin[], rules: VisibilityRules, localParts?: (track: Track) => Track[]) {
+  const allTracks = built.queue.entries.flatMap(row => (row.track && !row.sourceHidden ? [row.track] : []))
+  const queueBase = uniqueTracks(allTracks)
+  const queueOrigins = Object.fromEntries(queueBase.map(track => [track.id, origins(track)]))
+  const queue = projectQueue(queueBase, queueOrigins, rules)
+  ++queueIntent
+  entryPlayer.reset()
+  const {current, status, queue: oldQueue, queueSource: oldSource} = access.get()
+  const selected = listPlaybackSelectedTrack(built, queue, localParts)
+  const keepPlaying = listPlaybackKeepPlaying(mode, selected, current, status)
+  const changed = listPlaybackQueueChanged(oldSource, input.source, oldQueue, queue)
+  access.set({
+    playNextEntries: undefined,
+    queueId: built.queue.queueId,
+    occurrences: undefined,
+    queue: current ? queue.map(item => (item.id === current.id ? {...item, ...current, resolveParts: item.resolveParts} : item)) : queue,
+    queueReversed: false,
+    queueSource: input.source && {...input.source},
+    queueBase,
+    queueOrigins,
+    queueSourceBindings: undefined,
+    ...(keepPlaying && changed ? {queueFeedback: {serial: ++queueFeedbackSerial, title: input.source?.title}} : {})
+  })
+  if (mode === 'replace-queue' || !selected) return
+  await continueListPlayback(selected, built, keepPlaying, oldSource, status, input.source)
 }
 
 export const usePlayerStore = create<PlayerState>()(
@@ -669,19 +1011,20 @@ export const usePlayerStore = create<PlayerState>()(
       play: async (track, startAt, refreshing = false, checkpointAt, originPlayback = false, expired) => {
         track = withTrackTitle(track)
         if (accountResetting) return
+        const selection = !originPlayback && !refreshing ? ++selectionRevision : undefined
         if (!originPlayback && !refreshing && get().occurrences) {
           entryPlayer.reset()
-          set({occurrences: undefined, queueId: requireRandomUuid(), queue: [], queueBase: [], queueSource: undefined, queueOrigins: {}})
+          set({occurrences: undefined, queueId: requireRandomUuid(), queue: [], queueBase: [], queueSource: undefined, queueSourceBindings: undefined, queueOrigins: {}})
         }
         if (!isMobile && desktopSleep.check()) return
         const visibilityEpoch = accountEpoch(),
           sleepRevision = sleepPauseRevision
         if (!useContentVisibility.getState().session) await ensureVisibility()
-        if (accountResetting || visibilityEpoch !== accountEpoch() || sleepRevision !== sleepPauseRevision) return
+        if (accountResetting || visibilityEpoch !== accountEpoch() || sleepRevision !== sleepPauseRevision || (selection !== undefined && selection !== selectionRevision)) return
         const offlineRequest = playRequest
         if (useOfflinePlayback.getState().offline) {
           await waitForOfflineLibrary()
-          if (visibilityEpoch !== accountEpoch() || offlineRequest !== playRequest || sleepRevision !== sleepPauseRevision) return
+          if (visibilityEpoch !== accountEpoch() || offlineRequest !== playRequest || sleepRevision !== sleepPauseRevision || (selection !== undefined && selection !== selectionRevision)) return
           const local = offlineEntries(track).find(part => entryAllowed(part, queueTrackOrigins(get(), track), useContentVisibility.getState().rules))
           if (!local) return
           track = local
@@ -708,8 +1051,10 @@ export const usePlayerStore = create<PlayerState>()(
           ++logicalPlaybackVersion
         }
         const request = ++playRequest,
+          previousRequest = request - 1,
           qualityIntent = sourceSwitchRequest,
           seekRevision = desktopSeekRevision
+        markPlayIntentNow()
         const openingPosition = previous.current?.id === track.id && startAt !== undefined && Number.isFinite(startAt) ? Math.max(0, startAt) : 0
         requestedStartAt = startAt
         pendingDesktopUpgrade = undefined
@@ -728,6 +1073,17 @@ export const usePlayerStore = create<PlayerState>()(
         }
         if (!refreshing) playbackTrace = undefined
         const trace = diagnosticTrace(track, previous.queueSource)
+        const existing = playerTimelineSession
+        const continuing = refreshing && existing && existing.timeline.active && existing.epoch === accountEpoch() && existing.request === previousRequest && existing.trackId === track.id && existing.diagnosticId === trace.operation ? existing : undefined
+        const session = continuing ?? beginPlayerSession(beginOperationTimeline('player'), request, trace.operation, track.id)
+        if (continuing) {
+          retireNativeSession(continuing)
+          continuing.request = request
+          continuing.nativeSession = undefined
+        }
+        const timeline = session?.timeline
+        const playStarted = timelineNow()
+        timeline?.recordLocal({event: 'dispatch', subject: 'player', outcome: 'started'})
         trace.update({source: undefined, codec: undefined, requestedQuality: undefined, actualQuality: undefined})
         trace.emit('resolve', 'started')
         set({current: track, status: 'resolving', progressSeconds: openingPosition, durationSeconds: track.durationSeconds, error: null, queueFeedback: undefined})
@@ -754,6 +1110,7 @@ export const usePlayerStore = create<PlayerState>()(
                 return
               }
               track = visible[0]
+              if (session) session.trackId = track.id
               trace.update(trackDiagnosticDetails(track, previous.queueSource))
               if (playbackTrace?.trace === trace) playbackTrace.id = track.id
               set({current: track, durationSeconds: track.durationSeconds, progressSeconds: 0})
@@ -820,6 +1177,10 @@ export const usePlayerStore = create<PlayerState>()(
             initialPositionPending = position > 0
             const nativeTrack = isAndroid ? {...storedTrack, liked: get().current?.liked ?? storedTrack.liked} : storedTrack
             await playMobileAudio(nativeTrack, plan.url, position, effectiveVolume(get()), true, loadedCollectionRef, get().rate, false, plan.upgradeUrl, resumePolicy, gain, trace.operation, accountSession, plan.source)
+            if (session) {
+              recordPlayerEvent(session, 'state', 'succeeded', playStarted)
+              session.succeeded = true
+            }
             return
           }
           const element = playerAudio()
@@ -848,10 +1209,19 @@ export const usePlayerStore = create<PlayerState>()(
           commitDesktopSeek(element)
           if (plan.upgradeUrl) pendingDesktopUpgrade = {url: plan.upgradeUrl, startAt: position + 0.75, request, qualityIntent}
           await element.play()
+          if (session) {
+            recordPlayerEvent(session, 'state', 'succeeded', playStarted)
+            session.succeeded = true
+          }
         } catch (error) {
           if (request !== playRequest) return
           // The media error event may already have reported the specific failure before play() rejected.
           if (!isMobile && stage === 'audio-start' && get().status === 'error') return
+          if (session) {
+            const outcome = playerOutcome(error)
+            recordPlayerEvent(session, playerFailureEvent(outcome), outcome, playStarted, playerCode(error), outcome === 'cancelled')
+            session.timeline.finish(outcome)
+          }
           const issue = playbackIssue(stage, error, '暂时无法播放这首歌，请重试')
           if (recordingTrack) trace.emit('track-record', 'failed', {code: issue.code})
           if (isExpiredPlaybackSource(error) && !get().occurrences) {
@@ -897,61 +1267,92 @@ export const usePlayerStore = create<PlayerState>()(
         }
       },
       playFromList: async (tracks, trackId, queueSource, startAt, resumeCheckpoint = false) => {
-        if (accountResetting) return
-        if (!isMobile && desktopSleep.check()) return
-        const visibilityEpoch = accountEpoch(),
-          sleepRevision = sleepPauseRevision
-        if (!useContentVisibility.getState().session) await ensureVisibility()
-        if (accountResetting || visibilityEpoch !== accountEpoch() || sleepRevision !== sleepPauseRevision) return
-        const offlineIntent = queueIntent
-        if (useOfflinePlayback.getState().offline) {
-          await waitForOfflineLibrary()
-          if (visibilityEpoch !== accountEpoch() || sleepRevision !== sleepPauseRevision || offlineIntent !== queueIntent) return
-        }
-        const queueBase = uniqueTracks(tracks)
-        const origins = (track: Track) => listVisibilityOrigins(track, queueSource)
-        const queueOrigins = Object.fromEntries(queueBase.map(track => [track.id, origins(track)]))
-        const rules = useContentVisibility.getState().rules
-        const queue = projectQueue(queueBase, queueOrigins, rules)
-        const allowed = (track: Track) => offlineEntries(track).filter(part => canQueueTrack(part) && entryAllowed(part, origins(track), rules))
-        const exactLocal = useOfflinePlayback.getState().offline ? queue.find(track => track.id === trackId) : undefined
-        const entry = queueBase.find(track => track.id === trackId)
-        if (!entry && !exactLocal) return
-        const choice = entry && visibleCheckpoint(queueBase, trackId, track => allowed(track).length > 0).track
-        const selected = exactLocal ?? (choice && allowed(choice)[0])
-        if (!selected) return
-        // A rule can arrive between preparing a resume command and replacing the queue.
-        // The replacement song must never inherit the hidden checkpoint's timestamp.
-        if (selected.id !== trackId) {
-          startAt = 0
-          resumeCheckpoint = false
-        }
-        ++queueIntent
-        entryPlayer.reset()
-        const {current, status, queue: oldQueue, queueSource: oldSource} = get()
-        const keepPlaying = selected.id === current?.id && status !== 'error' && (loadedTrackId === current.id || status === 'resolving')
-        const changed = oldSource?.collectionRef !== queueSource?.collectionRef || oldSource?.playlistKey !== queueSource?.playlistKey || oldSource?.kind !== queueSource?.kind || oldSource?.title !== queueSource?.title || oldQueue.length !== queue.length || oldQueue.some((track, index) => track.id !== queue[index].id)
-        set({
-          playNextEntries: undefined,
-          queueId: requireRandomUuid(),
-          occurrences: undefined,
-          queue: current ? queue.map(item => (item.id === current.id ? {...item, ...current, resolveParts: item.resolveParts} : item)) : queue,
-          queueReversed: false,
-          queueSource: queueSource && {...queueSource},
-          queueBase,
-          queueOrigins,
-          ...(keepPlaying && changed ? {queueFeedback: {serial: ++queueFeedbackSerial, title: queueSource?.title}} : {})
+        await get().applyListPlayback({
+          entries: uniqueTracks(tracks).map(track => trackListEntry(track)),
+          selection: {kind: 'track', trackId},
+          source: queueSource,
+          startAt,
+          resumeCheckpoint,
+          mode: 'play'
         })
-        if (!keepPlaying || resumeCheckpoint) await get().play(selected, resumeCheckpoint ? undefined : startAt, false, resumeCheckpoint ? startAt : undefined, true)
-        else {
-          switchCollectionContext(queueSource?.collectionRef)
-          if (startAt !== undefined && loadedTrackId === selected.id) {
-            if (startAt === 0 || oldSource?.collectionRef !== queueSource?.collectionRef) get().seek(startAt)
-          }
-          if (status === 'paused') await ensurePlaying(startAt === undefined)
-          if (selected.resolveParts) void prepareSeasonQueueEntry(selected).catch(() => undefined)
-        }
       },
+      applyListPlayback: async input => {
+        const mode = input.mode ?? 'play'
+        const initial = beginPlaybackSelection()
+        if (!(await listPlaybackReady(mode, initial))) return null
+        if (!playbackIntentStillValid(initial, mode === 'play')) return null
+        const origins = (track: Track) => listVisibilityOrigins(track, input.source)
+        const rules = useContentVisibility.getState().rules
+        const localParts = listPlaybackLocalParts(input, useOfflinePlayback.getState().offline, origins, rules)
+        const built = buildListPlayback({...input, mode, localParts}, listPlaybackVisibility(origins, rules, localParts))
+        if (!built) return null
+        if (listPlaybackNeedsOccurrences(built, input)) {
+          await applyOccurrenceListPlayback({set, get}, built, input, mode, origins, localParts)
+          return built
+        }
+        await applyStandardListPlayback({set, get}, built, input, mode, origins, rules, localParts)
+        return built
+      },
+      admitCatalogPlayback: async input => {
+        const mode = input.mode ?? 'play'
+        const initial = beginPlaybackSelection()
+        if (!(await listPlaybackReady(mode, initial))) return null
+        if (!playbackIntentStillValid(initial, mode === 'play')) return null
+        const origins = (track: Track) => listVisibilityOrigins(track, input.source)
+        const rules = useContentVisibility.getState().rules
+        const localParts = listPlaybackLocalParts(input, useOfflinePlayback.getState().offline, origins, rules)
+        const built = admitCatalogSnapshot({...input, mode, localParts}, listPlaybackVisibility(origins, rules, localParts))
+        if (!built) return null
+        const active = get()
+        const readyAll = built.queue.entries.flatMap(row => (row.track ? [row.track] : []))
+        const queueOrigins = Object.fromEntries(readyAll.map(track => [track.id, origins(track)]))
+        const installedQueue = installCatalogQueue(built.queue, mode, active)
+        entryPlayer.admit(installedQueue, {
+          queueSource: input.source && {...input.source},
+          sourceId: input.sourceId,
+          source: input.adapter
+        })
+        set({queueOrigins})
+        if (mode === 'replace-queue') return built
+        const selected = built.selectedEntry
+        if (!selected) return built
+        if (selected.track) {
+          const target = listPlaybackTargetTrack(built, localParts)
+          if (target) await get().play(target, built.resumeCheckpoint ? undefined : built.startAt, false, built.resumeCheckpoint ? built.startAt : undefined, true)
+          entryPlayer.schedule()
+          return built
+        }
+        await entryPlayer.select(selected.queueEntryId, {start: {startAt: built.startAt, resumeCheckpoint: built.resumeCheckpoint}})
+        return built
+      },
+      admitEntryQueue: input => {
+        if (accountResetting) return false
+        const mode = input.mode ?? 'play'
+        if (mode === 'play' && !isMobile && desktopSleep.check()) return false
+        beginPlaybackSelection()
+        const rules = useContentVisibility.getState().rules
+        const origins = (track: Track) => listVisibilityOrigins(track, input.queueSource)
+        const entries = input.queue.entries.map(row => {
+          if (!row.track) return row
+          const hidden = Boolean(row.hidden) || Boolean(row.sourceHidden) || !entryAllowed(row.track, origins(row.track), rules)
+          return Boolean(row.hidden) === hidden ? row : {...row, hidden}
+        })
+        const filteredQueue = entries.some((row, i) => row !== input.queue.entries[i]) ? {...input.queue, entries} : input.queue
+        const installedQueue = installCatalogQueue(filteredQueue, mode, get())
+        entryPlayer.admit(installedQueue, {
+          title: input.title,
+          queueSource: input.queueSource,
+          sourceId: input.sourceId,
+          source: input.adapter
+        })
+        const readyAll = installedQueue.entries.flatMap(row => (row.track ? [row.track] : []))
+        set({queueOrigins: Object.fromEntries(readyAll.map(track => [track.id, origins(track)]))})
+        if (input.selectNow !== false && mode !== 'replace-queue' && installedQueue.current) {
+          void entryPlayer.select(installedQueue.current, input.start ? {start: {startAt: input.start.startAt, resumeCheckpoint: Boolean(input.start.resumeCheckpoint)}} : {})
+        }
+        return true
+      },
+      replaceQueue: input => get().applyListPlayback({...input, mode: 'replace-queue'}),
       playAll: async (tracks, source) => {
         if (tracks[0]) await get().playFromList(tracks, tracks[0].id, source)
       },
@@ -1030,7 +1431,7 @@ export const usePlayerStore = create<PlayerState>()(
         entryPlayer.reset()
         ++queueIntent
         switchCollectionContext()
-        set({queueId: requireRandomUuid(), occurrences: undefined, queue: [], queueBase: [], queueOrigins: {}, playNextEntries: undefined, queueReversed: false, queueSource: undefined})
+        set({queueId: requireRandomUuid(), occurrences: undefined, queue: [], queueBase: [], queueOrigins: {}, queueSourceBindings: undefined, playNextEntries: undefined, queueReversed: false, queueSource: undefined})
       },
       reverseQueue: () => {
         if (get().occurrences) {
@@ -1070,7 +1471,10 @@ export const usePlayerStore = create<PlayerState>()(
         if (!isMobile && (status === 'paused' || status === 'error')) desktopSleep.dismiss()
         const cancelDesktopResume = status === 'paused' && pendingDesktopResume?.()
         const valid = controlScope.begin('transport')
-        if (cancelDesktopResume) return
+        if (cancelDesktopResume) {
+          markExplicitPauseNow()
+          return
+        }
         const failed = (error: unknown) => {
           if (valid()) set({error: playbackIssue('audio-control', error, '无法控制播放，请重试')})
         }
@@ -1078,11 +1482,14 @@ export const usePlayerStore = create<PlayerState>()(
         // song. Only recovery of an interrupted attempt uses the live position.
         const resumeAt = () => (status === 'error' ? (initialPositionPending || loadedTrackId !== current.id ? requestedStartAt : Math.max(0, get().progressSeconds)) : undefined)
         if (!inDesktopShell) {
+          if (status === 'playing') markExplicitPauseNow()
+          else markPlayIntentNow()
           set({status: status === 'playing' ? 'paused' : 'playing'})
           return
         }
         if (isMobile) {
           if (status === 'resolving') {
+            markExplicitPauseNow()
             ++playRequest
             loadedTrackId = null
             initialPositionPending = false
@@ -1093,9 +1500,12 @@ export const usePlayerStore = create<PlayerState>()(
           if (loadedTrackId === current.id && status !== 'error') {
             const pausing = status === 'playing' || status === 'buffering'
             if (isAndroid && !pausing) {
+              markPlayIntentNow()
               await resumeAndroidPlayback(current, valid, initialPositionPending ? requestedStartAt : get().progressSeconds, true)
               return
             }
+            if (pausing) markExplicitPauseNow()
+            else markPlayIntentNow()
             set({status: pausing ? 'paused' : 'playing'})
             try {
               await controlMobileAudio(pausing ? 'pause' : 'resume-user')
@@ -1114,18 +1524,23 @@ export const usePlayerStore = create<PlayerState>()(
           if (nativeState.id === current.id && !nativeState.stopped && status !== 'error') {
             const pausing = nativeState.status === 'playing' || nativeState.status === 'buffering'
             if (isAndroid && !pausing) {
+              markPlayIntentNow()
               await resumeAndroidPlayback(current, valid, nativeState.position, true)
               return
             }
+            if (pausing) markExplicitPauseNow()
+            else markPlayIntentNow()
             set({status: pausing ? 'paused' : 'playing'})
             await controlMobileAudio(pausing ? 'pause' : 'resume-user').catch(failed)
           } else if (isAndroid && androidDetachedPosition?.request === playRequest && androidDetachedPosition.trackId === current.id) {
+            markPlayIntentNow()
             await restartDetachedAndroid(current, valid, androidDetachedPosition.seconds, androidDetachedPosition.observedAt)
           } else await get().play(current, resumeAt(), false, undefined, !!active)
           return
         }
         const element = playerAudio()
         if (status === 'resolving') {
+          markExplicitPauseNow()
           ++playRequest
           loadedTrackId = null
           initialPositionPending = false
@@ -1133,14 +1548,27 @@ export const usePlayerStore = create<PlayerState>()(
           set({status: 'paused'})
           return
         }
-        if (status === 'playing' || status === 'buffering') element.pause()
-        else if (loadedTrackId === current.id && element.src && status !== 'error') await resumeDesktopPlayback(current, valid, true)
-        else await get().play(current, resumeAt(), false, undefined, !!active)
+        if (status === 'playing' || status === 'buffering') {
+          markExplicitPauseNow()
+          element.pause()
+        } else if (loadedTrackId === current.id && element.src && status !== 'error') {
+          markPlayIntentNow()
+          await resumeDesktopPlayback(current, valid, true)
+        } else await get().play(current, resumeAt(), false, undefined, !!active)
       },
       toggleQueue: () => set(({queueOpen}) => ({queueOpen: !queueOpen})),
+      setQueueOpen: open => set(state => (state.queueOpen === open ? state : {queueOpen: open})),
+      dismissQueueFeedback: serial =>
+        set(state => {
+          if (!state.queueFeedback) return state
+          if (serial !== undefined && state.queueFeedback.serial !== serial) return state
+          return {queueFeedback: undefined}
+        }),
+      clearError: () => set(state => (state.error === null ? state : {error: null})),
       next: async (fromEnded = false) => {
         if (accountResetting) return
         if (!isMobile && (desktopSleep.check() || (fromEnded && get().sleep.expired))) return
+        if (!fromEnded) markPlayIntentNow()
         if (isMobile && nativeAutonomousQueue && !fromEnded && !entryPlayer.resolving) return nativeTransport('next')
         if (get().occurrences) {
           if (fromEnded) {
@@ -1186,6 +1614,7 @@ export const usePlayerStore = create<PlayerState>()(
       },
       previous: async () => {
         if (accountResetting) return
+        markPlayIntentNow()
         if (isMobile && nativeAutonomousQueue && !entryPlayer.resolving) return nativeTransport('previous')
         if (get().occurrences) return entryPlayer.advance(-1)
         const {current, queue, progressSeconds, shuffled} = get()
@@ -1272,8 +1701,10 @@ export const usePlayerStore = create<PlayerState>()(
       toggleShuffle: () => set(({shuffled}) => ({shuffled: !shuffled, repeatMode: 'all'})),
       cycleRepeat: () => set(({repeatMode}) => ({shuffled: false, repeatMode: repeatMode === 'off' ? 'all' : repeatMode === 'all' ? 'one' : 'off'})),
       cyclePlaybackMode: () => set(({shuffled, repeatMode}) => (shuffled ? {shuffled: false, repeatMode: 'off'} : repeatMode === 'off' ? {shuffled: false, repeatMode: 'all'} : repeatMode === 'all' ? {shuffled: false, repeatMode: 'one'} : {shuffled: true, repeatMode: 'all'})),
-      updateTrack: track =>
-        set(({current, queue, queueBase, occurrences}) => {
+      updateTrack: (track, expectedVersion) =>
+        set(state => {
+          if (expectedVersion !== undefined && trackMetadataVersion(track.id) !== expectedVersion) return state
+          const {current, queue, queueBase, occurrences} = state
           const update = (item: Track) => (item.id === track.id ? withTrackTitle({...sourceTrack(item), ...sourceTrack(track), importedEntry: item.importedEntry, resolveParts: item.resolveParts}) : item)
           return {occurrences: occurrences && {...occurrences, entries: occurrences.entries.map(row => (row.track?.id === track.id ? {...row, track: update(row.track)} : row))}, queueBase: queueBase?.map(update), current: current ? update(current) : null, queue: queue.map(update)}
         })
@@ -1310,11 +1741,12 @@ export const usePlayerStore = create<PlayerState>()(
           ...(retiredCurrent ? {progressSeconds: 0, durationSeconds: 0} : {})
         }
       },
-      partialize: ({queueId, occurrences, queueBase, queueOrigins, shuffleState, current, queue, queueSource, queueReversed, progressSeconds, durationSeconds, volume, muted, lastAudibleVolume, rate, shuffled, repeatMode, resumeThresholdSeconds}) => ({
+      partialize: ({queueId, occurrences, queueBase, queueOrigins, queueSourceBindings, shuffleState, current, queue, queueSource, queueReversed, progressSeconds, durationSeconds, volume, muted, lastAudibleVolume, rate, shuffled, repeatMode, resumeThresholdSeconds}) => ({
         queueId,
         occurrences,
         queueBase,
         queueOrigins,
+        queueSourceBindings,
         shuffleState: isMobile ? undefined : shuffleState,
         current,
         queue,
@@ -1340,6 +1772,17 @@ if (queueJournal)
     void usePlayerStore.persist.rehydrate()
   })
 
+function commitBindings(queue: EntryQueue, reset: boolean, inherited: Record<string, PluginSourceBinding> | undefined, attached: Record<string, PluginSourceBinding>) {
+  const bindings: Record<string, PluginSourceBinding> = {}
+  if (!queue.entries.length) return bindings
+  for (const [id, origin] of Object.entries(queue.sources)) {
+    if (origin.kind !== 'plugin') continue
+    const binding = attached[id] ?? (reset ? undefined : inherited?.[id])
+    if (binding) bindings[id] = binding
+  }
+  return bindings
+}
+
 export const entryPlayer: EntryPlayer = new EntryPlayer({
   read: usePlayerStore.getState,
   ahead: () => !!queueJournal && usePlayerStore.getState().status === 'playing',
@@ -1356,12 +1799,14 @@ export const entryPlayer: EntryPlayer = new EntryPlayer({
     const tracks = readyTracks(q)
     const base = q.entries.flatMap(r => (r.track ? [r.track] : []))
     const unchanged = (items: Track[], old?: Track[]) => old && old.length === items.length && !items.some((track, i) => old[i] !== track)
-    const queueSource = options.title ? {kind: 'recommendation' as const, title: options.title} : undefined
+    const queueSource = options.queueSource ?? (options.title ? {kind: 'recommendation' as const, title: options.title} : undefined)
+    const bindings = commitBindings(q, Boolean(options.reset), previous.queueSourceBindings, entryPlayer.sourceBindings(q.sources))
     usePlayerStore.setState({
       occurrences: q.entries.length ? q : undefined,
       queueId: q.entries.length ? q.queueId : requireRandomUuid(),
       queue: unchanged(tracks, previous.queue) ? previous.queue : tracks,
       queueBase: unchanged(base, previous.queueBase) ? previous.queueBase : base,
+      queueSourceBindings: Object.keys(bindings).length ? bindings : undefined,
       ...(options.reset || !q.entries.length ? {queueOrigins: {}, queueReversed: false, queueSource, playNextEntries: undefined, shuffleState: undefined} : {}),
       ...(options.reversed ? {queueReversed: !previous.queueReversed} : {}),
       ...(options.shuffle ? {shuffleState: options.shuffle} : {})
@@ -1376,12 +1821,17 @@ export const entryPlayer: EntryPlayer = new EntryPlayer({
     if (isMobile) void controlMobileAudio('pause').catch(() => undefined)
     usePlayerStore.setState({status: 'resolving', error: null})
   },
-  play: track => usePlayerStore.getState().play(track, 0, false, undefined, true),
+  paused() {
+    controlScope.invalidate()
+    playbackHandoff.markExplicitPause(playbackWatermark())
+  },
+  play: (track, start = {startAt: 0, resumeCheckpoint: false}) => usePlayerStore.getState().play(track, start.resumeCheckpoint ? undefined : start.startAt, false, start.resumeCheckpoint ? start.startAt : undefined, true),
   stopped(error) {
     usePlayerStore.setState({status: error ? 'error' : 'paused', error: error ? playbackIssue('audio-source', error, '未找到可播放的视频') : null})
   },
   offline: () => useOfflinePlayback.getState().offline
 })
+entryPlayerRef = entryPlayer
 
 const desktopSleep = createDesktopSleepTimer(
   () => usePlayerStore.getState().sleep,
@@ -1389,6 +1839,10 @@ const desktopSleep = createDesktopSleepTimer(
   () => {
     ++sleepPauseRevision
     if (entryPlayer.resolving) entryPlayer.pause()
+    else {
+      const active = usePlayerStore.getState().status
+      if (active === 'playing' || active === 'buffering' || active === 'resolving') markExplicitPauseNow()
+    }
     ++playRequest
     pendingDesktopUpgrade = undefined
     const state = usePlayerStore.getState()
@@ -1518,23 +1972,99 @@ let nativeFailureKey: string | undefined
 let nativeLyricsScope: {id: string; session: string} | undefined
 export const nativeLyricPlaybackSession = (id: string) => (nativeLyricsScope?.id === id ? nativeLyricsScope.session : undefined)
 let floatingStyleRevision = 0
-function onNativeState(state: Awaited<ReturnType<typeof snapshotMobileAudio>> & IOSAudioState) {
+function onNativeState(state: IOSAudioState) {
   if (accountResetting) return
-  nativeAutonomousQueue = state.capabilities?.autonomousQueue ?? state.autonomousQueue ?? false
+  const playerBefore = usePlayerStore.getState()
+  if (state.action) {
+    if (state.action === 'ended') {
+      const endedTrackId = state.id ?? state.track?.id ?? lastNativeState?.id
+      if (endedTrackId && playerBefore.current && endedTrackId !== playerBefore.current.id) return
+    }
+    if (
+      !playbackHandoff.shouldAcceptNativeAction(state, {
+        playRequest,
+        trackId: playerBefore.current?.id,
+        autonomousQueue: nativeAutonomousQueue,
+        advancing: Boolean(nativeAdvanceTask),
+        source: 'native'
+      })
+    )
+      return
+    if (nativeAutonomousQueue && ['next', 'previous', 'ended'].includes(state.action)) return
+    // A system pause can carry the still-loaded native track while the UI has
+    // already selected the next one for resolution. Honor it there too.
+    const resolvingSelection = playerBefore.status === 'resolving' || entryPlayer.resolving
+    if (state.id && state.id !== usePlayerStore.getState().current?.id && !(state.action === 'pause' && resolvingSelection)) return
+    // Only system controls signal intent. A paused snapshot can also be a
+    // source change, interruption, or our own pause before resolving an entry.
+    if (state.action === 'pause') {
+      if (entryPlayer.resolving) entryPlayer.pause()
+      else {
+        controlScope.invalidate()
+        markExplicitPauseNow()
+        if (playerBefore.status === 'resolving') {
+          ++playRequest
+          loadedTrackId = null
+          initialPositionPending = false
+          usePlayerStore.setState({status: 'paused'})
+        }
+      }
+      return
+    }
+    if (state.action === 'favorite') {
+      if (state.id) window.dispatchEvent(new CustomEvent('bilimusic-favorite-toggle', {detail: state.id}))
+      return
+    }
+    if (state.action === 'cyclemode') {
+      // Widget mode button: cycle in-app and let the queue write-back repaint the native widget.
+      usePlayerStore.getState().cyclePlaybackMode()
+      return
+    }
+    if (state.action === 'resume') {
+      const player = usePlayerStore.getState()
+      if (!isAndroid || player.status === 'paused' || player.status === 'error') void player.toggle()
+      return
+    }
+    if (state.action === 'next') {
+      trackNativeAdvance(usePlayerStore.getState().next())
+      return
+    }
+    if (state.action === 'previous') {
+      trackNativeAdvance(usePlayerStore.getState().previous())
+      return
+    }
+    if (state.action === 'ended') {
+      trackNativeAdvance(usePlayerStore.getState().next(true))
+      return
+    }
+    return
+  }
+  // Reject stale queue entries before the handoff retires the live session.
+  const snapshot = state.track?.queueEntryId ? entryPlayer.prepareNativeSnapshot(state.track) : undefined
+  if (state.track?.queueEntryId) {
+    if (!snapshot || (snapshot.ready && state.id !== state.track.id)) return
+    const player = usePlayerStore.getState()
+    if (player.status === 'resolving' && (!player.current || !isLoadedTrack(player.current.id)) && player.occurrences?.current !== state.track.queueEntryId) return
+  }
+  if (!playbackHandoff.shouldAcceptNativeSnapshot(state, {playRequest})) return
+  playbackHandoff.completeAdvance()
+  lastNativeState = state
+  if (isDetachedServiceStopped(state)) {
+    nativeAutonomousQueue = false
+  } else if (state.capabilities !== undefined || state.autonomousQueue !== undefined) {
+    nativeAutonomousQueue = state.capabilities?.autonomousQueue ?? state.autonomousQueue ?? nativeAutonomousQueue
+  }
   const session = state.id && state.engineInstanceId && state.sessionId ? `${state.engineInstanceId}:${state.sessionId}` : undefined
   const newSession = session !== undefined && session !== nativeSession
-  if (!state.action && state.track?.queueEntryId) {
+  if (state.track?.queueEntryId) {
     const player = usePlayerStore.getState()
-    if (state.track.queueId !== player.occurrences?.queueId || entryPlayer.resolving) return
-    if (player.status === 'resolving' && (!player.current || !isLoadedTrack(player.current.id)) && player.occurrences?.current !== state.track.queueEntryId) return
-    if (state.track.bindingStatus !== 'ready') {
+    if (!snapshot?.ready) {
       if (state.status === 'buffering') usePlayerStore.setState({status: 'buffering'})
       if (state.status === 'error') nativeError(state.error)
       if (state.status === 'paused') usePlayerStore.setState({status: 'paused'})
       return
     }
-    if (state.id !== state.track.id) return
-    const track = entryPlayer.adoptNative(state.track)
+    const track = snapshot.apply()
     if (!track) return
     if (player.occurrences?.current !== state.track.queueEntryId || player.current?.id !== state.id) {
       ++queueIntent
@@ -1544,7 +2074,7 @@ function onNativeState(state: Awaited<ReturnType<typeof snapshotMobileAudio>> & 
       usePlayerStore.setState({current: track, progressSeconds: state.position ?? 0, durationSeconds: track.durationSeconds})
     }
   }
-  if (!state.action) nativeLyricsScope = session && state.id ? {id: state.id, session} : undefined
+  nativeLyricsScope = session && state.id ? {id: state.id, session} : undefined
   if (newSession) {
     controlScope.invalidate()
     nativeSession = session
@@ -1600,35 +2130,6 @@ function onNativeState(state: Awaited<ReturnType<typeof snapshotMobileAudio>> & 
       window.dispatchEvent(new Event('bilimusic-data-changed'))
     }
   }
-  if (state.action && state.id && state.id !== usePlayerStore.getState().current?.id) return
-  if (state.action === 'favorite') {
-    if (state.id) window.dispatchEvent(new CustomEvent('bilimusic-favorite-toggle', {detail: state.id}))
-    return
-  }
-  if (state.action === 'cyclemode') {
-    // Widget mode button: cycle in-app and let the queue write-back repaint the native widget.
-    usePlayerStore.getState().cyclePlaybackMode()
-    return
-  }
-  if (state.action === 'resume') {
-    const player = usePlayerStore.getState()
-    if (!isAndroid || player.status === 'paused' || player.status === 'error') void player.toggle()
-    return
-  }
-  if (nativeAutonomousQueue && ['next', 'previous', 'ended'].includes(state.action ?? '')) return
-  if (state.action === 'next') {
-    void usePlayerStore.getState().next()
-    return
-  }
-  if (state.action === 'previous') {
-    void usePlayerStore.getState().previous()
-    return
-  }
-  if (state.action === 'ended' && state.autonomousQueue) return
-  if (state.action === 'ended') {
-    void usePlayerStore.getState().next(true)
-    return
-  }
   if (!state.id) {
     const player = usePlayerStore.getState()
     if (isAndroid && state.stopped && player.current && loadedTrackId === player.current.id && !initialPositionPending && player.status !== 'error') {
@@ -1666,6 +2167,7 @@ function onNativeState(state: Awaited<ReturnType<typeof snapshotMobileAudio>> & 
   const fallbackPosition = newSession ? 0 : undefined
   const position = state.position !== undefined && Number.isFinite(state.position) ? state.position : fallbackPosition
   const resolvedDuration = state.duration || usePlayerStore.getState().durationSeconds || current.durationSeconds
+  if (position !== undefined && !state.stopped) recordPlayerProgress(currentNativeSession(state), position)
   usePlayerStore.setState({
     status: state.stopped && state.status === 'buffering' ? 'resolving' : state.status || 'paused',
     ...(position === undefined ? {} : {progressSeconds: position}),

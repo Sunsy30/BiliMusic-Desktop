@@ -53,8 +53,13 @@ test('large screen target preserves native Android identity and uses isolated ou
   assert.match(await readFile('scripts/android-large-screen.mjs', 'utf8'), /artifacts\/build\/large-screen\/source/)
   const entry = await readFile('src/large-screen/main.tsx', 'utf8')
   assert.doesNotMatch(entry, /installMobileGestures/)
-  assert.match(entry, /installMainWindowRuntime\(client\)/)
-  assert.match(await readFile('src/main.tsx', 'utf8'), /floating \|\| tray \? installAccountQueryScope\(queryClient\) : installMainWindowRuntime\(queryClient\)/)
+  assert.match(entry, /installLargeScreenRuntime\(client\)/)
+  assert.doesNotMatch(entry, /\.\.\/app\//)
+  assert.doesNotMatch(entry, /installMainWindowRuntime|installBackgroundRuntime|installNormalRuntime/)
+  const mainEntry = await readFile('src/main.tsx', 'utf8')
+  assert.match(mainEntry, /mode === 'background' \? installBackgroundRuntime\(queryClient\) : installMainWindowRuntime\(queryClient\)/)
+  assert.doesNotMatch(mainEntry, /installLargeScreenRuntime|\.\.\/large-screen\//)
+  assert.match(await readFile('src/app/mainWindowRuntime.ts', 'utf8'), /installNormalRuntime/)
 })
 test('manifest preparation is repeatable after regenerating or preparing twice', () => {
   const once = editionManifest(manifest, true)
@@ -491,10 +496,30 @@ test('large-screen app renders the dialog that resolves plugin permission reques
 })
 
 test('the isolated car build carries and builds the same plugin packages as the phone', async () => {
-  const {scripts} = JSON.parse(await readFile('package.json', 'utf8'))
   const snapshot = await readFile('scripts/android-large-screen.mjs', 'utf8')
-  const buildSteps = command => command.split(' && ').filter(step => step.startsWith('npm run build:plugin-'))
-  const required = buildSteps(scripts.build)
-  assert.deepEqual(buildSteps(scripts['build:large-screen'].split('tsc --noEmit')[0]), required)
-  for (const step of required) assert.ok(snapshot.includes(`'packages/${step.split(':')[1]}'`))
+  const {commands} = await import('../scripts/tasks/frontend.mjs')
+  const buildSteps = command => command.split(' && ').filter(step => step.startsWith('pnpm run build:plugin-'))
+  const required = buildSteps(commands.build.join(' && '))
+  assert.deepEqual(buildSteps(commands['build-large-screen'].join(' && ')), required)
+  assert.ok(snapshot.includes("'packages'"), 'copy the workspace, including Rust-only plugin dependencies')
+  assert.ok(required.includes('pnpm run build:plugin-sdk'))
+  assert.ok(required.includes('pnpm run build:plugin-ui'))
+})
+
+test('Tauri uses the pinned workspace package manager for both frontend editions', async () => {
+  const {packageManager, scripts} = JSON.parse(await readFile('package.json', 'utf8'))
+  const manager = packageManager.split('@')[0]
+  for (const [config, suffix] of [
+    ['tauri.conf.json', ''],
+    ['tauri.large-screen.conf.json', ':large-screen']
+  ]) {
+    const {build} = JSON.parse(await readFile('src-tauri/' + config, 'utf8'))
+    for (const [hook, command] of [
+      ['beforeDevCommand', 'dev'],
+      ['beforeBuildCommand', 'build']
+    ]) {
+      assert.ok(scripts[command + suffix])
+      assert.equal(build[hook], manager + ' run ' + command + suffix)
+    }
+  }
 })

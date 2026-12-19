@@ -18,7 +18,21 @@
 
 公共颜色、字号、间距、圆角、触控尺寸、层级和动效在 `src/styles/global.css` 定义。业务组件使用局部选择器或 CSS Modules。插件通过 `workspace.getAppearance()` 和 `appearanceChanged` 读取公开变量，包括 `--font-body`、`--font-control`、`--text-scale`、`--space-xs` 至 `--space-lg`、`--radius-control`、`--radius-panel`、`--control-height` 及 `--motion-feedback`、`--motion-panel`。减少动效模式下两个时长都为 `0ms`。
 
-执行 `npm run check:ui -- --surface library`。浏览器用 80 条记录驱动真实列表，等待末项挂载后测量中点和末尾。查看 `artifacts/ui-plugin/check/library.json` 和同目录截图。工具栏偏移上限为 1 CSS 像素。执行 `npm run check:ui -- --all` 核对所有入口，再用 `npm test` 覆盖菜单去重、元数据编辑和快捷键。Chromium 66 的车机检查由 Linux 工作流执行。
+### 共享页面与行排版（R35）
+
+页面入口、滚动容器、工具栏、行组件和操作来源登记在[页面入口清单](UI_INVENTORY.md)。R36–R39 优先复用以下共享入口，不在页面里重复定义标题栏、行距或尾槽规则：
+
+| 共享入口 | 位置 | 用途 |
+| --- | --- | --- |
+| `PageHeader` | `src/shared/Rows.tsx` | 标题、副标题与右侧尾部动作；窄屏可按空间换行，标题单行省略 |
+| `RowGroup` / `CompactRow` | `src/shared/Rows.tsx` | 连续行容器与紧凑两列设置行；说明和尾部数值可换行，容量不截断、右对齐 |
+| `MediaRow` | `src/shared/Rows.tsx` | 封面/媒体、标题、辅助信息、时长与独立尾槽；行主点击和子操作分离 |
+| `CardList` / `CardItem` | `src/shared/Rows.tsx` | 独立卡片列表与卡片行，保留卡片间距 |
+| 布局变量 | `src/styles/global.css` | `--layout-page-inline`、`--layout-row-inline`、`--layout-row-gap`、`--layout-card-gap`、`--layout-group-gap`、行高与尾槽变量；字号直接复用现有 `--text-*` 变量 |
+
+`tests/ui/Rows.stories.tsx` 覆盖全部行型和 `StorageOverviewContent` 的常规、低空间、多卷错误、加载与错误状态。存储空间是首个接入页面，缓存清理仍由 `PlaybackCacheSettings` 负责。
+
+执行 `pnpm run check:ui --surface library`。浏览器用 80 条记录驱动真实列表，等待末项挂载后测量中点和末尾。查看 `artifacts/ui-plugin/check/library.json` 和同目录截图。工具栏偏移上限为 1 CSS 像素。执行 `pnpm run check:ui --all` 核对所有入口，再用 `pnpm test` 覆盖菜单去重、元数据编辑和快捷键。Chromium 66 的车机检查由 Linux 工作流执行。
 
 ## 材质归属
 

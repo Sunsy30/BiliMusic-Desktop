@@ -1,0 +1,87 @@
+{
+  "schema": 1,
+  "match": {
+    "role": "background",
+    "intent": "highlight",
+    "region": "lyrics.boat"
+  },
+  "driver": "player.progress",
+  "capabilities": [
+    "player.progress",
+    "visual.keyframes",
+    "visual.paths"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "paths": [
+    {
+      "id": "river",
+      "kind": "cubic",
+      "from": [6, 76],
+      "control1": [30, 58],
+      "control2": [62, 88],
+      "to": [94, 44]
+    },
+    {
+      "id": "shore",
+      "kind": "polyline",
+      "points": [
+        [4, 86],
+        [28, 81],
+        [52, 88],
+        [78, 82],
+        [96, 86]
+      ]
+    }
+  ],
+  "tracks": [
+    {
+      "target": "path.river",
+      "property": "opacity",
+      "keys": [
+        [0, 0.55],
+        [0.5, 1],
+        [1, 0.55]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "path.river",
+      "property": "scale",
+      "keys": [
+        [0, 0.9],
+        [0.5, 1.18],
+        [1, 0.9]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "path.river",
+      "property": "rotate",
+      "keys": [
+        [0, -8],
+        [0.5, 7],
+        [1, -8]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "background",
+      "property": "opacity",
+      "keys": [
+        [0, 0.24],
+        [0.5, 0.46],
+        [1, 0.24]
+      ],
+      "easing": "ease-in-out"
+    }
+  ],
+  "fallback": "host"
+}

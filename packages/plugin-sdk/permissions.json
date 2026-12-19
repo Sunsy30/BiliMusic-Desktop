@@ -286,5 +286,13 @@
     "platforms": {"include": ["macos", "windows", "linux", "ios", "android", "car", "harmony"]},
     "label": {"zh": "向 MCP 客户端提供插件工具", "en": "Expose plugin tools to MCP clients"},
     "standalone": false
+  },
+  {
+    "name": "window.floating",
+    "introducedIn": "0.6.2",
+    "risk": "medium",
+    "platforms": {"include": ["macos", "windows", "linux"]},
+    "label": {"zh": "控制桌面独立歌词窗口", "en": "Control independent desktop lyrics windows"},
+    "standalone": false
   }
 ]

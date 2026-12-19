@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "应用的播放并发代表用例改由 Vitest 运行 TypeScript 测试，为后续分批迁移建立基础设施。",
+  "detail": "新增 Vitest 配置、测试专用 TypeScript 类型检查与共享浏览器/Tauri 全局夹具；过渡期 pnpm test 同时运行已迁移的 TypeScript 用例和存量 node:test 用例；lint 拒绝新增非 TypeScript 测试，存量白名单只减不增。"
+}

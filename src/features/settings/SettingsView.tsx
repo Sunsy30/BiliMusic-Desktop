@@ -1,5 +1,6 @@
 import {SongRecognitionSettings} from './SongRecognitionSettings'
 import {ThemeSettings} from './ThemeSettings'
+import {PlayerCompositionSettings} from './PlayerCompositionSettings'
 import {TextSizeSettings} from './TextSizeSettings'
 import {WidgetSettings} from './WidgetSettings'
 import {ListDividerSettings} from './ListDividerSettings'
@@ -23,7 +24,9 @@ import {DiagnosticsSettings} from './DiagnosticsSettings'
 import {FeedbackSettings} from './FeedbackSettings'
 import {UpdateSettings} from './UpdateSettings'
 import {PlaybackCacheSettings} from './PlaybackCacheSettings'
+import {StorageOverviewSettings} from './StorageOverviewSettings'
 import {ResumeSettings} from './ResumeSettings'
+import {KeepAwakeSettings} from './KeepAwakeSettings'
 import {SyncSettings} from '../sync/SyncSettings'
 import {isMobile, isIOS, isOHOS, isAndroid} from '../../services/platform'
 import {AndroidDownloadDestinationField} from '../downloads/AndroidDownloadDestination'
@@ -72,6 +75,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
         <h3 id="settings-appearance">外观</h3>
         <div className="settings-group-body" data-material-role="surface" data-surface="group">
           <ThemeSettings />
+          <PlayerCompositionSettings />
           <TextSizeSettings />
           {isAndroid && <WidgetSettings />}
           <ListDividerSettings />
@@ -92,6 +96,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
         <div className="settings-group-body" data-material-role="surface" data-surface="group">
           <WindowCloseSettings />
           <ResumeSettings />
+          <KeepAwakeSettings />
           <LoudnessSettings />
           {isMobile && !isIOS && <AudioFocusSettings />}
           {isMobile && !isIOS && <SystemTitleLyricsSettings />}
@@ -109,13 +114,14 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
             icon={attention ? <TriangleAlert className="sync-warning-icon" /> : <Cloud />}
             title={<span className="sync-entry-title">云同步{attention && <span className="sync-warning-label">待处理</span>}</span>}
             reveal={reveal}
-            description={attention || (sync.data?.config.enabled ? `${sync.data.config.provider === 'cloud' ? 'BiliMusic 云' : '坚果云'} · 已开启` : sync.data?.config.initialized ? '已暂停' : '在不同设备间同步音乐资料与听歌统计')}
+            description={attention || (sync.data?.config.provider === 'webdav' && sync.data.config.enabled ? '坚果云 · 已开启' : sync.data?.config.provider === 'webdav' && sync.data.config.initialized ? '坚果云 · 已暂停' : '通过坚果云在不同设备间同步音乐资料与听歌统计')}
           >
             <SyncSettings embedded />
           </SettingsDisclosure>
           <SettingsDisclosure icon={<HardDrive />} title="播放缓存" description="管理缓存容量，清理已听片段">
             <PlaybackCacheSettings embedded />
           </SettingsDisclosure>
+          <StorageOverviewSettings />
           {isOHOS && (
             <div className="settings-card">
               <div className="settings-icon">

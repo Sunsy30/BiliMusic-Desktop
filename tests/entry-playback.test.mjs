@@ -4,12 +4,12 @@ import {setImmediate} from 'node:timers/promises'
 import {entries} from './fixtures/ui-plugin/content.mjs'
 import {buildPlayerFixture} from './fixtures/extension-player.mjs'
 import {validateProtocolPayload, validateArgs} from '../packages/plugin-sdk/contract.mjs'
-const {entryHandlers, EntryPlayer, orderDigest, PluginSession, createContentRegistry, musicHandlers} = await buildPlayerFixture()
+const {entryHandlers, EntryPlayer, orderDigest, PluginSession, createContentRegistry, musicHandlers, newQueue} = await buildPlayerFixture()
 const data = entries(3000).map(({sourceEntryId, title, artist}) => ({sourceEntryId, title, artists: [artist], playback: {kind: 'resolve', resolver: 'find'}}))
 const ids = data.map(row => row.sourceEntryId)
 const digest = await orderDigest(ids)
 const track = {id: 'same', durationSeconds: 120, artist: 'artist', title: 'same', source: {bvid: 'BV1234567890', cid: 345, page: 1}}
-function setup({continuous = false, block, intercept} = {}) {
+function setup({continuous = false, block, intercept, extensionDigest = 'b'.repeat(64)} = {}) {
   const requests = [],
     played = [],
     errors = []
@@ -58,7 +58,8 @@ function setup({continuous = false, block, intercept} = {}) {
     },
     () => 0
   )
-  registry.reconcile([{manifest, grants, digest: 'b'.repeat(64)}])
+  const extension = {manifest, grants, digest: extensionDigest}
+  registry.reconcile([extension])
   const handlers = {...musicHandlers, ...entryHandlers(registry)}
   function invoke(name, args = [], userInitiated = true) {
     const method = 'player.' + name
@@ -68,7 +69,7 @@ function setup({continuous = false, block, intercept} = {}) {
   const play = (i = 36, gesture = true) => invoke('playList', [{snapshot: 'rank', sourceEntryId: ids[i]}], gesture)
   const read = cursor => validateProtocolPayload('QueueEntries', invoke('getQueueEntries', cursor ? [cursor] : []))
   const edit = (revision, edit) => invoke('editQueue', [{revision, edit}])
-  return {player, registry, session, grants, play, read, edit, invoke, requests, played, errors, engine}
+  return {player, registry, session, grants, extension, play, read, edit, invoke, requests, played, errors, engine}
 }
 
 test('one gesture freezes 3000 occurrence IDs, only entry 37 starts, and a repeated video can be moved, rebound and removed independently', async () => {
@@ -218,4 +219,166 @@ test('an indexed custom page can start beyond the visible page without reading i
   assert.deepEqual(requests, [ids[2011]])
   await assert.rejects(invoke('playList', [{snapshot: 'rank', sourceEntryId: 'not-an-occurrence'}]), {code: 'stale_context'})
   assert.equal(engine.queue.queueId, active.queueId)
+})
+
+test('a continuous queue catches up with pages loaded by the view without skipping or fetching them twice', async () => {
+  const cursors = []
+  const {play, engine, registry, errors, played} = setup({continuous: true, intercept: input => cursors.push(input.cursor)})
+  await play(1)
+  await setImmediate()
+  const directory = registry.forPlugin('test.music').open({directory: 'rank'})
+  await directory.more(directory.current)
+  await directory.more(directory.current)
+  await engine.advance(1, true)
+  assert.deepEqual(errors, [])
+  assert.equal(played.length, 2)
+  assert.deepEqual(
+    engine.queue.entries.map(row => row.sourceEntryId),
+    ids.slice(0, 6)
+  )
+  assert.equal(engine.queue.current, engine.queue.entries[2].queueEntryId)
+  assert.deepEqual(cursors, [undefined, '2', '4'])
+  assert.equal(Object.values(engine.queue.sources)[0].orderDigest, await orderDigest(ids.slice(0, 6)))
+  await engine.select(engine.queue.entries[5].queueEntryId)
+  await engine.advance(1, true)
+  assert.deepEqual(cursors, [undefined, '2', '4', '6'])
+  assert.deepEqual(
+    engine.queue.entries.map(row => row.sourceEntryId),
+    ids.slice(0, 8)
+  )
+})
+
+test('scrolling an indexed view preserves queue detail reads and resolution on the frozen order', async () => {
+  const {play, engine, registry, requests, errors} = setup()
+  await play(0)
+  await setImmediate()
+  const directory = registry.forPlugin('test.music').open({directory: 'rank'})
+  await directory.more(directory.current)
+  const target = engine.queue.entries[201]
+  await engine.details([target])
+  assert.equal(engine.queue.entries[201].content.sourceEntryId, ids[201])
+  await engine.select(target.queueEntryId)
+  assert.deepEqual(errors, [])
+  assert.deepEqual(requests, [ids[0], ids[201]])
+  assert.equal(engine.queue.entries[201].status, 'ready')
+})
+
+test('plugin origins carry kind only while adapter bindings gate reattach and legacy queues stay readable', async () => {
+  const {play, engine, registry, extension} = setup()
+  await play()
+  const q = engine.queue
+  const sourceId = q.entries[0].sourceId
+  const origin = q.sources[sourceId]
+  assert.equal(origin.kind, 'plugin')
+  assert.equal('plugin' in origin, false)
+  assert.equal('digest' in origin, false)
+  const binding = {plugin: 'test.music', digest: extension.digest}
+  assert.deepEqual(engine.sourceBinding(sourceId), binding)
+  const contentSource = registry.forPlugin('test.music')
+  assert.deepEqual(contentSource.binding, binding)
+  assert.equal(Object.isFrozen(contentSource.binding), true)
+  registry.clear()
+  assert.equal(contentSource.signal.aborted, true)
+  const adapter = (incoming, candidate = origin) => ({
+    signal: new AbortController().signal,
+    origin: candidate,
+    binding: incoming,
+    matches: candidate => candidate.kind === 'plugin' && candidate.query.directory === origin.query.directory,
+    details: async () => [],
+    resolve: async () => undefined
+  })
+  assert.equal(engine.reattach(sourceId, adapter({plugin: 'other.music', digest: extension.digest})), false)
+  assert.equal(engine.reattach(sourceId, adapter({plugin: 'test.music', digest: 'c'.repeat(64)})), false)
+  assert.equal(engine.reattach(sourceId, {signal: new AbortController().signal, origin, matches: candidate => candidate.kind === 'plugin', details: async () => [], resolve: async () => undefined}), false)
+  assert.equal(
+    engine.reattach(sourceId, {
+      signal: new AbortController().signal,
+      origin: {kind: 'builtin', query: origin.query, listRevision: origin.listRevision, orderDigest: origin.orderDigest},
+      matches: candidate => candidate.kind === 'builtin',
+      details: async () => [],
+      resolve: async () => undefined
+    }),
+    false
+  )
+  assert.equal(engine.reattach(sourceId, adapter(binding)), true)
+  assert.deepEqual(engine.sourceBinding(sourceId), binding)
+  await setImmediate()
+
+  const makeDirect = queue => {
+    const state = {repeatMode: 'off', shuffled: false, current: null}
+    const direct = new EntryPlayer({
+      read: () => state,
+      commit: next => {
+        state.occurrences = next
+      },
+      play: async () => {},
+      waiting() {},
+      stopped() {},
+      offline: () => false
+    })
+    direct.admit(queue)
+    return direct
+  }
+  const legacyPluginOrigin = {plugin: 'legacy.music', digest: 'd'.repeat(64), query: {directory: 'songs'}, listRevision: 'v1', orderDigest: 'g'}
+  const legacyPluginQueue = newQueue([{queueEntryId: 'q1', sourceEntryId: 'e1', sourceId: 'legacy', bindingVersion: 0, status: 'pending', content: {sourceEntryId: 'e1', title: 'E'}}], 'q1', {legacy: legacyPluginOrigin})
+  const legacy = makeDirect(legacyPluginQueue)
+  const legacyAdapter = (incoming, candidate = legacyPluginOrigin) => ({
+    signal: new AbortController().signal,
+    origin: candidate,
+    binding: incoming,
+    matches: candidate => candidate.kind === 'plugin',
+    details: async () => [],
+    resolve: async () => undefined
+  })
+  assert.equal(legacy.reattach('legacy', legacyAdapter({plugin: 'legacy.music', digest: 'e'.repeat(64)})), false)
+  assert.equal(legacy.reattach('legacy', legacyAdapter({plugin: 'legacy.music', digest: 'd'.repeat(64)})), true)
+  const legacyBuiltinQueue = newQueue([{queueEntryId: 'q2', sourceEntryId: 'e2', sourceId: 'builtin', bindingVersion: 0, status: 'pending', content: {sourceEntryId: 'e2', title: 'B'}}], 'q2', {
+    builtin: {plugin: 'builtin', digest: 'builtin', query: {directory: 'catalog'}, listRevision: 'v1', orderDigest: 'catalog'}
+  })
+  const builtinPlayer = makeDirect(legacyBuiltinQueue)
+  const builtinAdapter = {
+    signal: new AbortController().signal,
+    origin: {kind: 'builtin', query: {directory: 'catalog'}, listRevision: 'v1', orderDigest: 'catalog'},
+    matches: candidate => candidate.kind === 'builtin',
+    details: async () => [],
+    resolve: async () => undefined
+  }
+  assert.equal(builtinPlayer.reattach('builtin', legacyAdapter({plugin: 'legacy.music', digest: 'd'.repeat(64)})), false)
+  assert.equal(builtinPlayer.reattach('builtin', builtinAdapter), true)
+})
+
+test('plugin upgrade rejects old bindings until the matching package returns', async () => {
+  const {play, engine, registry, session, extension, requests} = setup()
+  await play(0)
+  await setImmediate()
+  const queue = engine.queue
+  const sourceId = queue.entries[0].sourceId
+  const original = registry.forPlugin('test.music')
+  const pendingRow = queue.entries.find(row => !row.track && row.sourceEntryId !== data[0].sourceEntryId)
+  assert.ok(pendingRow)
+  const upgraded = {...extension, digest: 'c'.repeat(64)}
+  registry.reconcile([upgraded])
+  const replacement = registry.forPlugin('test.music')
+  assert.equal(original.signal.aborted, true)
+  assert.deepEqual(original.binding, {plugin: 'test.music', digest: extension.digest})
+  assert.deepEqual(replacement.binding, {plugin: 'test.music', digest: upgraded.digest})
+  assert.deepEqual(engine.sourceBinding(sourceId), {plugin: 'test.music', digest: extension.digest})
+  assert.equal(queue.sources[sourceId].kind, 'plugin')
+  const before = requests.length
+  assert.equal(await engine.select(pendingRow.queueEntryId), false)
+  assert.equal(requests.length, before)
+  assert.equal(engine.queue.entries.find(row => row.queueEntryId === pendingRow.queueEntryId).status, 'pending')
+
+  const upgradedDirectory = replacement.open({directory: 'rank'})
+  const upgradedSnapshot = await upgradedDirectory.ensure()
+  const manualTarget = data[1]
+  registry.actions.select(session, upgradedSnapshot, manualTarget.sourceEntryId, {...track, id: 'wrong-package-materialization'})
+  assert.equal(
+    engine.queue.entries.some(row => row.track?.id === 'wrong-package-materialization'),
+    false
+  )
+
+  registry.reconcile([extension])
+  assert.equal(await engine.select(pendingRow.queueEntryId), true)
+  assert.equal(requests.length > before, true)
 })

@@ -10,8 +10,21 @@
   --control-touch: 44px;
   --layer-toolbar: 2;
   --layer-heading: 3;
+  --layer-collection-dialog: 260;
+  --layer-standard-dialog: 380;
+  --layer-trusted-dialog: 400;
   --motion-feedback: 140ms;
   --motion-panel: 180ms;
+  /* Shared page and row rhythm (R35): 4px grid, 16 page margin, 12 row inset,
+     8 card gap, 16 group gap. Long values wrap instead of clipping. */
+  --layout-page-inline: var(--space-lg);
+  --layout-row-inline: var(--space-md);
+  --layout-row-gap: var(--space-xs);
+  --layout-card-gap: var(--space-sm);
+  --layout-group-gap: var(--space-lg);
+  --layout-row-min-height: 52px;
+  --layout-compact-row-min-height: var(--control-touch);
+  --layout-tail-size: var(--control-touch);
   --type-body: var(--text-14);
   --type-control: var(--text-13);
   --text-toolbar-action: var(--text-13);

@@ -17,9 +17,12 @@ use super::params::{
     UPLOAD_TTL_MS,
 };
 use super::{
-    BlobError, BlobStorage,
+    BlobAbort, BlobError, BlobStorage,
     audit::{self, BlobAuditEntry},
     tree,
+};
+use crate::infrastructure::storage_governance::{
+    StorageReclaimer, VolumeReservation, WriteClass, io_error_for,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
@@ -248,7 +251,72 @@ struct CommitObject<'a> {
     chunks: &'a [ManifestChunk],
 }
 
+type UploadRecord = (String, Option<String>, i64, Option<String>, i64, u64);
+
 impl BlobStorage {
+    fn io_error(&self, path: &Path, error: std::io::Error) -> BlobError {
+        self.governance.record_io_error(path, &error);
+        BlobError::Io(error)
+    }
+
+    fn record_io_result<T>(
+        &self,
+        path: &Path,
+        result: Result<T, BlobError>,
+    ) -> Result<T, BlobError> {
+        if let Err(BlobError::Io(ref error)) = result {
+            self.governance.record_io_error(path, error);
+        }
+        result
+    }
+
+    fn record_db_error(&self, error: rusqlite::Error) -> BlobError {
+        if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+            self.governance.invalidate(&self.index_path());
+        }
+        BlobError::Database(error)
+    }
+
+    fn reserve_space(
+        &self,
+        path: &Path,
+        bytes: u64,
+        class: WriteClass,
+    ) -> Result<VolumeReservation, BlobError> {
+        self.governance
+            .reserve(path, bytes, class)
+            .map_err(|error| {
+                let kind = error.kind();
+                BlobError::Io(io_error_for(kind))
+            })
+    }
+
+    fn upload_record(
+        &self,
+        connection: &Connection,
+        plugin_id: &str,
+        upload_id: &str,
+    ) -> Result<Option<UploadRecord>, BlobError> {
+        connection
+            .query_row(
+                "SELECT key, content_type, expected_kind, expected_revision, cache, written_bytes
+                 FROM blob_upload WHERE id = ?1 AND plugin_id = ?2",
+                params![upload_id, plugin_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                        row.get::<_, i64>(2)?,
+                        row.get::<_, Option<String>>(3)?,
+                        row.get::<_, i64>(4)?,
+                        row.get::<_, u64>(5)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(|error| self.record_db_error(error))
+    }
+
     /// Refuses to expose retained objects to a different publisher. Rows
     /// written before publisher isolation existed have no publisher yet; a
     /// mutating call claims them under the current identity so a later
@@ -318,30 +386,55 @@ impl BlobStorage {
         key_id: Option<&str>,
         write: BlobWrite<'_>,
     ) -> Result<BlobMeta, BlobError> {
-        let _activity = self.activity()?;
         valid_key(write.key)?;
         if write.bytes.len() as u64 > MAX_WRITE_BYTES {
             return Err(BlobError::TooLarge);
         }
         valid_content_type(write.content_type)?;
         let chunks = chunk_manifest(write.bytes);
+        let class = if write.cache {
+            WriteClass::Cache
+        } else {
+            WriteClass::UserData
+        };
         let root = self.data_root();
+        let mut reservation = self.reserve_space(&root, write.bytes.len() as u64, class)?;
+        let _activity = self.activity()?;
+        // A migration can switch the chunk tree between the root snapshot used
+        // for the reservation and the activity lock. Fail conservatively so the
+        // caller retries on the new root instead of writing into the old one.
+        if self.data_root() != root {
+            return Err(BlobError::Migrating);
+        }
         tree::owned(&root).map_err(|_| BlobError::Unavailable)?;
         let chunks_root = tree::directory(&root, plugin_id, true)?;
-        write_chunks(&chunks_root, write.bytes, &chunks)?;
-        self.commit_object(
-            plugin_id,
-            publisher,
-            key_id,
-            CommitObject {
-                key: write.key,
-                content_type: write.content_type,
-                cache: write.cache,
-                expected: write.expected,
-                size: write.bytes.len() as u64,
-                chunks: &chunks,
-            },
-        )
+        self.record_io_result(
+            &chunks_root,
+            write_chunks(&chunks_root, write.bytes, &chunks, Some(&mut reservation)),
+        )?;
+        let meta = self
+            .commit_object(
+                plugin_id,
+                publisher,
+                key_id,
+                CommitObject {
+                    key: write.key,
+                    content_type: write.content_type,
+                    cache: write.cache,
+                    expected: write.expected,
+                    size: write.bytes.len() as u64,
+                    chunks: &chunks,
+                },
+            )
+            .inspect_err(|error| {
+                if let BlobError::Database(error) = error
+                    && error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
+                {
+                    self.governance.invalidate(&self.index_path());
+                }
+            })?;
+        reservation.consume(write.bytes.len() as u64);
+        Ok(meta)
     }
 
     /// Writes the metadata for already installed chunks. Revision, quota and
@@ -503,7 +596,9 @@ impl BlobStorage {
             )
             .map_err(BlobError::Database)?;
         sync_quota(&transaction, plugin_id, limit, used, now)?;
-        transaction.commit().map_err(BlobError::Database)?;
+        transaction
+            .commit()
+            .map_err(|error| self.record_db_error(error))?;
 
         Ok(BlobMeta {
             key: object.key.to_owned(),
@@ -522,16 +617,38 @@ impl BlobStorage {
         plugin_id: &str,
         request: BlobUploadRequest<'_>,
     ) -> Result<BlobUpload, BlobError> {
-        let _activity = self.activity()?;
         valid_key(request.key)?;
         valid_content_type(request.content_type)?;
+        let class = if request.cache {
+            WriteClass::Cache
+        } else {
+            WriteClass::UserData
+        };
+        let upload_root = self.upload_root();
+        if let Some(hint) = request.size_hint {
+            // Reject a hint that already exceeds the plugin grant before it can
+            // reserve device space or trigger cache reclamation.
+            let quota = {
+                let _activity = self.activity()?;
+                let connection = self.open()?;
+                quota_limit(&connection, plugin_id)?
+            };
+            if hint > quota {
+                return Err(BlobError::Full);
+            }
+        }
+        let _reservation = match request.size_hint {
+            Some(hint) => Some(self.reserve_space(&upload_root, hint, class)?),
+            None => None,
+        };
+        let _activity = self.activity()?;
         let connection = self.open()?;
         if let Some(hint) = request.size_hint
             && hint > quota_limit(&connection, plugin_id)?
         {
             return Err(BlobError::Full);
         }
-        fs::create_dir_all(self.upload_root()).map_err(BlobError::Io)?;
+        fs::create_dir_all(&upload_root).map_err(|error| self.io_error(&self.root, error))?;
         let id = uuid::Uuid::new_v4().to_string();
         let (kind, revision) = match request.expected {
             None => (0i64, None),
@@ -556,8 +673,9 @@ impl BlobStorage {
                     now_ms(),
                 ],
             )
-            .map_err(BlobError::Database)?;
-        fs::write(self.upload_path(&id), b"").map_err(BlobError::Io)?;
+            .map_err(|error| self.record_db_error(error))?;
+        fs::write(self.upload_path(&id), b"")
+            .map_err(|error| self.io_error(&upload_root, error))?;
         Ok(BlobUpload { id, offset: 0 })
     }
 
@@ -571,23 +689,70 @@ impl BlobStorage {
         offset: u64,
         bytes: &[u8],
     ) -> Result<u64, BlobError> {
-        let _activity = self.activity()?;
+        self.write_upload_guarded(plugin_id, upload_id, offset, bytes, || Ok(()))
+    }
+
+    /// Appends one block after re-checking caller authority while holding the
+    /// operation lock and immediately before committing the metadata update.
+    pub fn write_upload_guarded(
+        &self,
+        plugin_id: &str,
+        upload_id: &str,
+        offset: u64,
+        bytes: &[u8],
+        guard: impl Fn() -> Result<(), BlobAbort>,
+    ) -> Result<u64, BlobError> {
         if bytes.len() as u64 > MAX_WRITE_BYTES {
             return Err(BlobError::TooLarge);
         }
+        // Validate the upload id and offset before reserving space, so an
+        // invalid call never triggers cache reclamation. The transaction below
+        // repeats these checks as the final authority.
+        let pre_cache = {
+            let _activity = self.activity()?;
+            let connection = self.open()?;
+            let row: Option<(u64, i64)> = connection
+                .query_row(
+                    "SELECT written_bytes, cache FROM blob_upload
+                     WHERE id = ?1 AND plugin_id = ?2",
+                    params![upload_id, plugin_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|error| self.record_db_error(error))?;
+            let (written, cache) = row.ok_or(BlobError::NotFound)?;
+            if offset != written {
+                return Err(BlobError::Invalid);
+            }
+            cache
+        };
+        let upload_root = self.upload_root();
+        let class = if pre_cache != 0 {
+            WriteClass::Cache
+        } else {
+            WriteClass::UserData
+        };
+        let mut reservation = self.reserve_space(&upload_root, bytes.len() as u64, class)?;
+        let _activity = self.activity()?;
+        guard().map_err(BlobError::Aborted)?;
         let mut connection = self.open()?;
         let transaction = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(BlobError::Database)?;
-        let written: Option<u64> = transaction
+            .map_err(|error| self.record_db_error(error))?;
+        guard().map_err(BlobError::Aborted)?;
+        let row: Option<(u64, i64)> = transaction
             .query_row(
-                "SELECT written_bytes FROM blob_upload WHERE id = ?1 AND plugin_id = ?2",
+                "SELECT written_bytes, cache FROM blob_upload
+                 WHERE id = ?1 AND plugin_id = ?2",
                 params![upload_id, plugin_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
-            .map_err(BlobError::Database)?;
-        let written = written.ok_or(BlobError::NotFound)?;
+            .map_err(|error| self.record_db_error(error))?;
+        let (written, cache) = row.ok_or(BlobError::NotFound)?;
+        if cache != pre_cache {
+            return Err(BlobError::Invalid);
+        }
         let path = self.upload_path(upload_id);
         if offset != written {
             return Err(BlobError::Invalid);
@@ -601,35 +766,46 @@ impl BlobStorage {
                 [plugin_id],
                 |row| row.get(0),
             )
-            .map_err(BlobError::Database)?;
+            .map_err(|error| self.record_db_error(error))?;
         if staged.saturating_add(bytes.len() as u64) > quota_limit(&transaction, plugin_id)? {
             return Err(BlobError::Full);
         }
         let mut file = fs::OpenOptions::new()
             .write(true)
             .open(&path)
-            .map_err(BlobError::Io)?;
+            .map_err(|error| self.io_error(&self.upload_root(), error))?;
         // SQLite owns the accepted offset. A failed commit can leave a tail
         // after releasing the write lock. Only repair it under the next
         // immediate transaction, never truncate bytes after commit returns.
-        match file.metadata().map_err(BlobError::Io)?.len().cmp(&written) {
+        match file
+            .metadata()
+            .map_err(|error| self.io_error(&self.upload_root(), error))?
+            .len()
+            .cmp(&written)
+        {
             std::cmp::Ordering::Less => return Err(BlobError::Invalid),
-            std::cmp::Ordering::Greater => file.set_len(written).map_err(BlobError::Io)?,
+            std::cmp::Ordering::Greater => file
+                .set_len(written)
+                .map_err(|error| self.io_error(&self.upload_root(), error))?,
             std::cmp::Ordering::Equal => {}
         }
-        file.seek(SeekFrom::Start(written)).map_err(BlobError::Io)?;
+        file.seek(SeekFrom::Start(written))
+            .map_err(|error| self.io_error(&self.upload_root(), error))?;
         let append = (|| {
+            guard().map_err(BlobError::Aborted)?;
             #[cfg(test)]
             faults::short_write(faults::Point::UploadWrite, &mut file, bytes)
-                .map_err(BlobError::Io)?;
-            file.write_all(bytes).map_err(BlobError::Io)?;
-            file.sync_data().map_err(BlobError::Io)?;
+                .map_err(|error| self.io_error(&self.upload_root(), error))?;
+            file.write_all(bytes)
+                .map_err(|error| self.io_error(&self.upload_root(), error))?;
+            file.sync_data()
+                .map_err(|error| self.io_error(&self.upload_root(), error))?;
             transaction
                 .execute(
                     "UPDATE blob_upload SET written_bytes = ?3 WHERE id = ?1 AND plugin_id = ?2",
                     params![upload_id, plugin_id, next],
                 )
-                .map_err(BlobError::Database)?;
+                .map_err(|error| self.record_db_error(error))?;
             Ok(())
         })();
         if let Err(error) = append {
@@ -638,7 +814,14 @@ impl BlobStorage {
             let _ = file.set_len(written);
             return Err(error);
         }
-        transaction.commit().map_err(BlobError::Database)?;
+        if let Err(abort) = guard() {
+            let _ = file.set_len(written);
+            return Err(BlobError::Aborted(abort));
+        }
+        transaction
+            .commit()
+            .map_err(|error| self.record_db_error(error))?;
+        reservation.consume(bytes.len() as u64);
         Ok(next)
     }
 
@@ -652,61 +835,93 @@ impl BlobStorage {
         key_id: Option<&str>,
         upload_id: &str,
     ) -> Result<BlobMeta, BlobError> {
+        let upload_root = self.upload_root();
+        let pre_upload = {
+            let connection = self.open()?;
+            self.upload_record(&connection, plugin_id, upload_id)?
+                .ok_or(BlobError::NotFound)?
+        };
+        let pre_cache = pre_upload.4;
+        let written_hint = pre_upload.5;
+        let root = self.data_root();
+        let class = if pre_cache != 0 {
+            WriteClass::Cache
+        } else {
+            WriteClass::UserData
+        };
+        // Chunks are installed into the movable data root, not the upload
+        // staging directory, so the reservation must target the real volume.
+        let mut reservation = self.reserve_space(&root, written_hint, class)?;
         let _activity = self.activity()?;
+        // A migration or a concurrent upload write between the snapshot above
+        // and the activity lock makes the reservation stale. Fail without
+        // touching files so the caller can retry against the current state.
+        if self.data_root() != root {
+            return Err(BlobError::Migrating);
+        }
         let connection = self.open()?;
-        let upload = connection
-            .query_row(
-                "SELECT key, content_type, expected_kind, expected_revision, cache, written_bytes
-                 FROM blob_upload WHERE id = ?1 AND plugin_id = ?2",
-                params![upload_id, plugin_id],
-                |row| {
-                    Ok((
-                        row.get::<_, String>(0)?,
-                        row.get::<_, Option<String>>(1)?,
-                        row.get::<_, i64>(2)?,
-                        row.get::<_, Option<String>>(3)?,
-                        row.get::<_, i64>(4)?,
-                        row.get::<_, u64>(5)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(BlobError::Database)?
+        let upload = self
+            .upload_record(&connection, plugin_id, upload_id)?
             .ok_or(BlobError::NotFound)?;
-        let (key, content_type, expected_kind, expected_revision, cache, written) = upload;
-        let path = self.upload_path(upload_id);
-        if fs::metadata(&path).map_err(BlobError::Io)?.len() != written {
+        if upload != pre_upload {
             return Err(BlobError::Invalid);
         }
-        let root = self.data_root();
+        let (key, content_type, expected_kind, expected_revision, cache, written) = upload;
+        let path = self.upload_path(upload_id);
+        if fs::metadata(&path)
+            .map_err(|error| self.io_error(&upload_root, error))?
+            .len()
+            != written
+        {
+            return Err(BlobError::Invalid);
+        }
         tree::owned(&root).map_err(|_| BlobError::Unavailable)?;
         let chunks_root = tree::directory(&root, plugin_id, true)?;
-        let chunks = stream_chunks(&path, written, &chunks_root)?;
+        let chunks = match stream_chunks(&path, written, &chunks_root, Some(&mut reservation)) {
+            Ok(chunks) => chunks,
+            Err(StreamError::Upload(error)) => return Err(self.io_error(&upload_root, error)),
+            Err(StreamError::Chunks(error)) => {
+                return match error {
+                    BlobError::Io(error) => Err(self.io_error(&chunks_root, error)),
+                    other => Err(other),
+                };
+            }
+        };
         let expected = match expected_kind {
             1 => Some(None),
             2 => Some(expected_revision.as_deref()),
             _ => None,
         };
-        let meta = self.commit_object(
-            plugin_id,
-            publisher,
-            key_id,
-            CommitObject {
-                key: &key,
-                content_type: content_type.as_deref(),
-                cache: cache != 0,
-                expected,
-                size: written,
-                chunks: &chunks,
-            },
-        )?;
+        let meta = self
+            .commit_object(
+                plugin_id,
+                publisher,
+                key_id,
+                CommitObject {
+                    key: &key,
+                    content_type: content_type.as_deref(),
+                    cache: cache != 0,
+                    expected,
+                    size: written,
+                    chunks: &chunks,
+                },
+            )
+            .inspect_err(|error| {
+                if let BlobError::Database(error) = error
+                    && error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
+                {
+                    self.governance.invalidate(&self.index_path());
+                }
+            })?;
         connection
             .execute(
                 "DELETE FROM blob_upload WHERE id = ?1 AND plugin_id = ?2",
                 params![upload_id, plugin_id],
             )
-            .map_err(BlobError::Database)?;
+            .map_err(|error| self.record_db_error(error))?;
         let _ = fs::remove_file(&path);
+        self.governance.invalidate(&upload_root);
+        reservation.consume(written);
         Ok(meta)
     }
 
@@ -809,7 +1024,21 @@ impl BlobStorage {
         offset: u64,
         length: Option<u64>,
     ) -> Result<Vec<u8>, BlobError> {
+        self.read_lease_guarded(plugin_id, read_id, offset, length, || Ok(()))
+    }
+
+    /// Reads from a pinned manifest after re-checking caller authority while
+    /// holding the operation lock.
+    pub fn read_lease_guarded(
+        &self,
+        plugin_id: &str,
+        read_id: &str,
+        offset: u64,
+        length: Option<u64>,
+        guard: impl Fn() -> Result<(), BlobAbort>,
+    ) -> Result<Vec<u8>, BlobError> {
         let _activity = self.activity()?;
+        guard().map_err(BlobError::Aborted)?;
         if length.is_some_and(|length| length > MAX_READ_BYTES) {
             return Err(BlobError::TooLarge);
         }
@@ -821,7 +1050,9 @@ impl BlobStorage {
         }
         let length = length.unwrap_or(MAX_READ_BYTES);
         let end = offset.saturating_add(length).min(size);
-        self.read_range(plugin_id, &chunks, offset, end)
+        let bytes = self.read_range(plugin_id, &chunks, offset, end)?;
+        guard().map_err(BlobError::Aborted)?;
+        Ok(bytes)
     }
 
     pub fn close_read(&self, plugin_id: &str, read_id: &str) -> Result<(), BlobError> {
@@ -992,6 +1223,7 @@ impl BlobStorage {
             .map_err(BlobError::Database)?;
         sync_quota(&transaction, plugin_id, limit, used, now_ms())?;
         transaction.commit().map_err(BlobError::Database)?;
+        self.governance.invalidate(&self.data_root());
         Ok(true)
     }
 
@@ -1227,6 +1459,7 @@ impl BlobStorage {
         }
         let _ = tree::remove_chunks(&root, &chunks);
         self.leases.purge_plugin(plugin_id);
+        self.governance.invalidate(&root);
         Ok(())
     }
 
@@ -1352,7 +1585,150 @@ impl BlobStorage {
                 )
                 .map_err(BlobError::Database)?;
         }
+        if !changed.is_empty() {
+            self.governance.invalidate(&self.data_root());
+        }
         Ok(changed.into_iter().collect())
+    }
+
+    /// Reclaims only `cache: true` objects whose chunks are not pinned by any
+    /// read lease. The exclusive file lock waits for in-flight data-plane
+    /// calls, so no reader can observe a hole; persistent objects and uploads
+    /// are never touched.
+    fn reclaim_cache(&self, needed: u64) -> u64 {
+        if needed == 0 || self.state.migrating() {
+            return 0;
+        }
+        let _files = self.file_cleanup();
+        let root = self.data_root();
+        if tree::owned(&root).is_err() {
+            return 0;
+        }
+        let Ok(mut connection) = self.open() else {
+            return 0;
+        };
+        let Ok(transaction) = connection.transaction_with_behavior(TransactionBehavior::Immediate)
+        else {
+            return 0;
+        };
+        let now = now_ms();
+        let pinned = self.leases.expire(now);
+        type Plan = (Vec<(PathBuf, u64)>, std::collections::BTreeSet<String>);
+        let planned = (|| -> Result<Plan, BlobError> {
+            let candidates: Vec<(String, String, String, String, u64)> = {
+                let mut statement = transaction
+                    .prepare(
+                        "SELECT plugin_id, namespace, key, manifest_json, size_bytes
+                         FROM blob_object WHERE cache = 1
+                         ORDER BY last_used_at ASC, updated_at ASC, key ASC",
+                    )
+                    .map_err(BlobError::Database)?;
+                let rows = statement
+                    .query_map([], |row| {
+                        Ok((
+                            row.get::<_, String>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, String>(2)?,
+                            row.get::<_, String>(3)?,
+                            row.get::<_, u64>(4)?,
+                        ))
+                    })
+                    .map_err(BlobError::Database)?;
+                rows.collect::<rusqlite::Result<Vec<_>>>()
+                    .map_err(BlobError::Database)?
+            };
+            let mut affected = std::collections::BTreeSet::new();
+            let mut removable: Vec<(PathBuf, u64)> = Vec::new();
+            let mut freed_planned = 0u64;
+            for (plugin_id, namespace, key, manifest_json, _size) in candidates {
+                if freed_planned >= needed {
+                    break;
+                }
+                let Ok(chunks) = parse_manifest(&manifest_json) else {
+                    continue;
+                };
+                if chunks
+                    .iter()
+                    .any(|chunk| pinned.contains(&(plugin_id.clone(), chunk.hash.clone())))
+                {
+                    continue;
+                }
+                transaction
+                    .execute(
+                        "DELETE FROM blob_object_chunk
+                         WHERE plugin_id = ?1 AND namespace = ?2 AND key = ?3",
+                        params![plugin_id, namespace, key],
+                    )
+                    .map_err(BlobError::Database)?;
+                transaction
+                    .execute(
+                        "DELETE FROM blob_object WHERE plugin_id = ?1 AND namespace = ?2 AND key = ?3",
+                        params![plugin_id, namespace, key],
+                    )
+                    .map_err(BlobError::Database)?;
+                adjust_refs(&transaction, &plugin_id, &chunks, &[], now)?;
+                affected.insert(plugin_id.clone());
+                let Ok(chunks_root) = tree::directory(&root, &plugin_id, false) else {
+                    continue;
+                };
+                for chunk in chunks {
+                    let refs: Option<i64> = transaction
+                        .query_row(
+                            "SELECT refs FROM blob_chunk WHERE plugin_id = ?1 AND hash = ?2",
+                            params![plugin_id, chunk.hash],
+                            |row| row.get(0),
+                        )
+                        .optional()
+                        .map_err(BlobError::Database)?;
+                    if refs != Some(0) {
+                        continue;
+                    }
+                    if pinned.contains(&(plugin_id.clone(), chunk.hash.clone())) {
+                        continue;
+                    }
+                    if let Ok(path) = tree::file(&chunks_root, &chunk.hash)
+                        && fs::symlink_metadata(&path).is_ok()
+                        && !removable.iter().any(|(existing, _)| existing == &path)
+                    {
+                        removable.push((path, chunk.length));
+                        freed_planned = freed_planned.saturating_add(chunk.length);
+                    }
+                    transaction
+                        .execute(
+                            "DELETE FROM blob_gc WHERE plugin_id = ?1 AND hash = ?2",
+                            params![plugin_id, chunk.hash],
+                        )
+                        .map_err(BlobError::Database)?;
+                    transaction
+                        .execute(
+                            "DELETE FROM blob_chunk WHERE plugin_id = ?1 AND hash = ?2",
+                            params![plugin_id, chunk.hash],
+                        )
+                        .map_err(BlobError::Database)?;
+                }
+            }
+            for plugin_id in &affected {
+                let limit = quota_limit(&transaction, plugin_id)?;
+                let used = used_bytes(&transaction, plugin_id)?;
+                sync_quota(&transaction, plugin_id, limit, used, now)?;
+            }
+            Ok((removable, affected))
+        })();
+        let Ok((removable, _affected)) = planned else {
+            return 0;
+        };
+        if transaction.commit().is_err() {
+            return 0;
+        }
+        let mut freed = 0u64;
+        for (path, length) in removable {
+            match fs::remove_file(&path) {
+                Ok(()) => freed = freed.saturating_add(length),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => {}
+            }
+        }
+        freed
     }
 
     /// Body of one unfinished upload. The id is host-generated, so a plugin
@@ -1365,6 +1741,16 @@ impl BlobStorage {
         let root = self.data_root();
         tree::owned(&root).map_err(|_| BlobError::Unavailable)?;
         tree::directory(&root, plugin_id, false)
+    }
+}
+
+impl StorageReclaimer for BlobStorage {
+    fn storage_path(&self) -> Option<PathBuf> {
+        Some(self.data_root())
+    }
+
+    fn reclaim(&self, needed: u64) -> u64 {
+        self.reclaim_cache(needed)
     }
 }
 
@@ -1393,23 +1779,32 @@ fn valid_content_type(value: Option<&str>) -> Result<(), BlobError> {
     Ok(())
 }
 
+enum StreamError {
+    Upload(std::io::Error),
+    Chunks(BlobError),
+}
+
 /// Hashes a staged upload block by block and installs each chunk as it is
 /// read, so peak memory stays at one chunk no matter how large the object is.
 fn stream_chunks(
     path: &Path,
     size: u64,
     chunks_root: &Path,
-) -> Result<Vec<ManifestChunk>, BlobError> {
-    let mut file = fs::File::open(path).map_err(BlobError::Io)?;
+    mut reservation: Option<&mut VolumeReservation>,
+) -> Result<Vec<ManifestChunk>, StreamError> {
+    let mut file = fs::File::open(path).map_err(StreamError::Upload)?;
     let mut buffer = vec![0u8; CHUNK_BYTES];
     let mut remaining = size;
     let mut chunks = Vec::new();
     while remaining > 0 {
         let take = remaining.min(CHUNK_BYTES as u64) as usize;
         file.read_exact(&mut buffer[..take])
-            .map_err(BlobError::Io)?;
+            .map_err(StreamError::Upload)?;
         let hash = crate::sync::causal::hash(&buffer[..take]);
-        install_chunk(chunks_root, &hash, &buffer[..take])?;
+        install_chunk(chunks_root, &hash, &buffer[..take]).map_err(StreamError::Chunks)?;
+        if let Some(reservation) = reservation.as_deref_mut() {
+            reservation.consume(take as u64);
+        }
         chunks.push(ManifestChunk {
             hash,
             length: take as u64,
@@ -1436,13 +1831,21 @@ fn parse_manifest(json: &str) -> Result<Vec<ManifestChunk>, BlobError> {
     serde_json::from_str(json).map_err(|_| BlobError::Invalid)
 }
 
-fn write_chunks(root: &Path, bytes: &[u8], chunks: &[ManifestChunk]) -> Result<(), BlobError> {
+fn write_chunks(
+    root: &Path,
+    bytes: &[u8],
+    chunks: &[ManifestChunk],
+    mut reservation: Option<&mut VolumeReservation>,
+) -> Result<(), BlobError> {
     let mut offset = 0usize;
     for chunk in chunks {
         let start = offset;
         let end = offset + chunk.length as usize;
         offset = end;
         install_chunk(root, &chunk.hash, &bytes[start..end])?;
+        if let Some(reservation) = reservation.as_deref_mut() {
+            reservation.consume(chunk.length);
+        }
     }
     Ok(())
 }
@@ -1702,6 +2105,7 @@ mod tests {
     use crate::infrastructure::plugins::blob::BlobIdentity;
     use crate::infrastructure::plugins::blob::params::DEFAULT_QUOTA_BYTES;
     use crate::infrastructure::plugins::blob::tests::TemporaryRoot;
+    use std::sync::Condvar;
 
     fn write<'a>(key: &'a str, bytes: &'a [u8]) -> BlobWrite<'a> {
         BlobWrite {
@@ -3277,6 +3681,931 @@ mod tests {
             vec![winners[0]]
         );
         faults::verify_sample(&storage, "demo.plugin");
+    }
+
+    fn budget_thresholds() -> crate::infrastructure::storage_governance::StorageThresholds {
+        crate::infrastructure::storage_governance::StorageThresholds {
+            warning_min_bytes: 1_000,
+            warning_percent: 0,
+            warning_max_bytes: 1_000,
+            danger_min_bytes: 200,
+            danger_percent: 0,
+            danger_max_bytes: 200,
+        }
+    }
+
+    fn governed_storage(
+        root: &TemporaryRoot,
+        available: Arc<std::sync::atomic::AtomicU64>,
+    ) -> (
+        Arc<BlobStorage>,
+        crate::infrastructure::storage_governance::StorageState,
+    ) {
+        let state = crate::infrastructure::storage_governance::StorageState::with_probe(
+            crate::infrastructure::storage_governance::VolumeSpaceCache::new(
+                std::time::Duration::from_secs(5),
+            ),
+            budget_thresholds(),
+            Arc::new(move |_: &Path| {
+                Ok(crate::infrastructure::storage_governance::VolumeSpace {
+                    total_bytes: 10_000_000,
+                    available_bytes: available.load(std::sync::atomic::Ordering::Relaxed),
+                    volume_id: "vol-a".into(),
+                })
+            }),
+        );
+        let storage = Arc::new(BlobStorage::at(&root.0).with_storage_state(state.clone()));
+        storage.initialize().unwrap();
+        state.register_reclaimer(storage.clone());
+        (storage, state)
+    }
+
+    fn cache_write<'a>(key: &'a str, bytes: &'a [u8]) -> BlobWrite<'a> {
+        BlobWrite {
+            key,
+            bytes,
+            content_type: None,
+            expected: None,
+            cache: true,
+        }
+    }
+
+    #[derive(Default)]
+    struct ProbeGate {
+        armed: bool,
+        entered: bool,
+        released: bool,
+    }
+
+    type TestGate = (Mutex<ProbeGate>, Condvar);
+
+    fn arm_gate(gate: &TestGate) {
+        let mut state = gate.0.lock().unwrap();
+        state.armed = true;
+        state.entered = false;
+        state.released = false;
+    }
+
+    fn wait_for_gate(gate: &TestGate) {
+        let mut state = gate.0.lock().unwrap();
+        while !state.entered {
+            state = gate.1.wait(state).unwrap();
+        }
+    }
+
+    fn release_gate(gate: &TestGate) {
+        let mut state = gate.0.lock().unwrap();
+        state.released = true;
+        gate.1.notify_all();
+    }
+
+    fn path_reclaim_storage(
+        root: &TemporaryRoot,
+        base_available: Arc<std::sync::atomic::AtomicU64>,
+        reference_used: Arc<std::sync::atomic::AtomicU64>,
+    ) -> (
+        Arc<BlobStorage>,
+        crate::infrastructure::storage_governance::StorageState,
+    ) {
+        let probe_base = base_available.clone();
+        let probe_reference = reference_used.clone();
+        let probe_root = root.0.clone();
+        let state = crate::infrastructure::storage_governance::StorageState::with_probe(
+            crate::infrastructure::storage_governance::VolumeSpaceCache::new(
+                std::time::Duration::from_secs(5),
+            ),
+            budget_thresholds(),
+            Arc::new(move |_: &Path| {
+                let used =
+                    crate::infrastructure::storage_governance::path_bytes(&probe_root).unwrap_or(0);
+                let recovered = probe_reference
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .saturating_sub(used);
+                Ok(crate::infrastructure::storage_governance::VolumeSpace {
+                    total_bytes: 10_000_000,
+                    available_bytes: probe_base
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                        .saturating_add(recovered),
+                    volume_id: "vol-a".into(),
+                })
+            }),
+        );
+        let storage = Arc::new(BlobStorage::at(&root.0).with_storage_state(state.clone()));
+        storage.initialize().unwrap();
+        state.register_reclaimer(storage.clone());
+        (storage, state)
+    }
+
+    #[test]
+    fn low_space_rejects_cache_put_but_keeps_persistent_blob_writes() {
+        let root = TemporaryRoot::new();
+        let available = Arc::new(std::sync::atomic::AtomicU64::new(900));
+        let (storage, state) = governed_storage(&root, available.clone());
+        assert!(matches!(
+            storage.put(
+                "demo.plugin",
+                None,
+                None,
+                cache_write("cache", b"cache body"),
+            ),
+            Err(BlobError::Io(ref error))
+                if crate::infrastructure::storage_governance::classify_io_error(error)
+                    == crate::infrastructure::storage_governance::StorageErrorKind::DiskFull
+        ));
+        assert!(storage.stat("demo.plugin", "cache").unwrap().is_none());
+        assert_eq!(state.reserved_bytes_on(&root.0), 0);
+        storage
+            .put("demo.plugin", None, None, write("persistent", b"user body"))
+            .unwrap();
+        assert_eq!(
+            storage
+                .get("demo.plugin", "persistent", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"user body".to_vec()
+        );
+        assert!(!state.prefetch_allowed(&root.0));
+        available.store(9_000_000, std::sync::atomic::Ordering::Relaxed);
+        storage
+            .put(
+                "demo.plugin",
+                None,
+                None,
+                cache_write("cache", b"cache body"),
+            )
+            .unwrap();
+        assert_eq!(
+            storage
+                .get("demo.plugin", "cache", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"cache body".to_vec()
+        );
+    }
+
+    #[test]
+    fn reclaim_removes_only_unleased_cache_objects_and_preserves_persistent_data() {
+        let root = TemporaryRoot::new();
+        let base_available = Arc::new(std::sync::atomic::AtomicU64::new(5_000_000));
+        let reference_used = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let probe_base = base_available.clone();
+        let probe_reference = reference_used.clone();
+        let probe_root = root.0.clone();
+        let state = crate::infrastructure::storage_governance::StorageState::with_probe(
+            crate::infrastructure::storage_governance::VolumeSpaceCache::new(
+                std::time::Duration::from_secs(5),
+            ),
+            budget_thresholds(),
+            Arc::new(move |_: &Path| {
+                let used =
+                    crate::infrastructure::storage_governance::path_bytes(&probe_root).unwrap_or(0);
+                let recovered = probe_reference
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    .saturating_sub(used);
+                Ok(crate::infrastructure::storage_governance::VolumeSpace {
+                    total_bytes: 10_000_000,
+                    available_bytes: probe_base
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                        .saturating_add(recovered),
+                    volume_id: "vol-a".into(),
+                })
+            }),
+        );
+        let storage = Arc::new(BlobStorage::at(&root.0).with_storage_state(state.clone()));
+        storage.initialize().unwrap();
+        state.register_reclaimer(storage.clone());
+        let persistent = vec![3u8; 4_096];
+        let old_cache = vec![1u8; 8_192];
+        let leased_cache = vec![2u8; 8_192];
+        storage
+            .put("demo.plugin", None, None, write("persistent", &persistent))
+            .unwrap();
+        storage
+            .put("demo.plugin", None, None, cache_write("a-old", &old_cache))
+            .unwrap();
+        storage
+            .put(
+                "demo.plugin",
+                None,
+                None,
+                cache_write("b-leased", &leased_cache),
+            )
+            .unwrap();
+        let lease = storage
+            .open_read("demo.plugin", "b-leased")
+            .unwrap()
+            .unwrap();
+        reference_used.store(
+            crate::infrastructure::storage_governance::path_bytes(&root.0).unwrap(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        base_available.store(100, std::sync::atomic::Ordering::Relaxed);
+
+        let first = state
+            .reserve(
+                &root.0.join("downloads/audio.part"),
+                4_096,
+                WriteClass::UserData,
+            )
+            .expect("reclaiming the unleased cache object makes room");
+        assert_eq!(state.reserved_bytes_on(&root.0), 4_096);
+        assert!(storage.stat("demo.plugin", "a-old").unwrap().is_none());
+        assert!(storage.stat("demo.plugin", "b-leased").unwrap().is_some());
+        assert!(storage.stat("demo.plugin", "persistent").unwrap().is_some());
+        let old_hash = crate::sync::causal::hash(&old_cache);
+        let chunks = tree::directory(&storage.data_root(), "demo.plugin", false).unwrap();
+        assert!(!tree::file(&chunks, &old_hash).unwrap().exists());
+        assert_eq!(storage.usage("demo.plugin").unwrap().used_bytes, 12_288);
+        assert_eq!(
+            storage
+                .get("demo.plugin", "persistent", 0, None)
+                .unwrap()
+                .unwrap(),
+            persistent
+        );
+        assert_eq!(
+            storage
+                .get("demo.plugin", "b-leased", 0, None)
+                .unwrap()
+                .unwrap(),
+            leased_cache
+        );
+        drop(first);
+
+        assert!(matches!(
+            state.reserve(
+                &root.0.join("downloads/second.part"),
+                12_000,
+                WriteClass::UserData,
+            ),
+            Err(crate::infrastructure::storage_governance::ReserveError::InsufficientSpace { .. })
+        ));
+        assert!(storage.stat("demo.plugin", "b-leased").unwrap().is_some());
+        storage.close_read("demo.plugin", &lease.id).unwrap();
+        let second = state
+            .reserve(
+                &root.0.join("downloads/second.part"),
+                12_000,
+                WriteClass::UserData,
+            )
+            .expect("released lease no longer pins the cache chunk");
+        assert!(storage.stat("demo.plugin", "b-leased").unwrap().is_none());
+        assert!(storage.stat("demo.plugin", "persistent").unwrap().is_some());
+        assert_eq!(storage.usage("demo.plugin").unwrap().used_bytes, 4_096);
+        assert_eq!(state.reserved_bytes_on(&root.0), 12_000);
+        drop(second);
+        assert_eq!(state.reserved_bytes_on(&root.0), 0);
+    }
+
+    #[test]
+    fn failed_blob_write_releases_budget_and_retry_after_recovery_succeeds() {
+        let root = TemporaryRoot::new();
+        let available = Arc::new(std::sync::atomic::AtomicU64::new(5_000_000));
+        let (storage, state) = governed_storage(&root, available);
+        faults::fail_next(faults::Point::ChunkWrite, std::io::ErrorKind::StorageFull);
+        assert!(matches!(
+            storage.put("demo.plugin", None, None, write("body", b"first")),
+            Err(BlobError::Io(ref error)) if error.kind() == std::io::ErrorKind::StorageFull
+        ));
+        assert_eq!(state.reserved_bytes_on(&root.0), 0);
+        assert!(storage.stat("demo.plugin", "body").unwrap().is_none());
+        let meta = storage
+            .put("demo.plugin", None, None, write("body", b"first"))
+            .unwrap();
+        assert_eq!(meta.size_bytes, 5);
+        assert_eq!(
+            storage
+                .get("demo.plugin", "body", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"first".to_vec()
+        );
+        assert_eq!(state.reserved_bytes_on(&root.0), 0);
+    }
+
+    #[test]
+    fn finish_upload_reserves_data_volume_with_cache_class() {
+        use crate::infrastructure::storage_governance::{
+            StorageErrorKind, StorageState, StorageThresholds, VolumeSpace, VolumeSpaceCache,
+            classify_io_error,
+        };
+        let root = TemporaryRoot::new();
+        let upload_available = Arc::new(std::sync::atomic::AtomicU64::new(9_000_000));
+        let data_available = Arc::new(std::sync::atomic::AtomicU64::new(9_000_000));
+        let upload_path = root.0.join("uploads");
+        let data_path = root.0.parent().unwrap().join("moved-data");
+        let probe_upload = upload_available.clone();
+        let probe_data = data_available.clone();
+        let probe_data_path = data_path.clone();
+        let state = StorageState::with_probe(
+            VolumeSpaceCache::new(std::time::Duration::from_secs(5)),
+            StorageThresholds {
+                warning_min_bytes: 1_000,
+                warning_percent: 0,
+                warning_max_bytes: 1_000,
+                danger_min_bytes: 200,
+                danger_percent: 0,
+                danger_max_bytes: 200,
+            },
+            Arc::new(move |path: &Path| {
+                let (available, volume_id) = if path.starts_with(&probe_data_path) {
+                    (&probe_data, "vol-data")
+                } else {
+                    (&probe_upload, "vol-upload")
+                };
+                Ok(VolumeSpace {
+                    total_bytes: 10_000_000,
+                    available_bytes: available.load(std::sync::atomic::Ordering::Relaxed),
+                    volume_id: volume_id.into(),
+                })
+            }),
+        );
+        let storage = Arc::new(BlobStorage::at(&root.0).with_storage_state(state.clone()));
+        storage.initialize().unwrap();
+        fs::create_dir_all(&data_path).unwrap();
+        tree::mark(&data_path).unwrap();
+        storage.set_data_root(data_path.clone());
+        state.register_reclaimer(storage.clone());
+
+        // A near-full staging volume must not block finish: chunks land on the
+        // moved data volume, which has enough space.
+        let cache = storage
+            .create_upload(
+                "demo.plugin",
+                BlobUploadRequest {
+                    cache: true,
+                    ..upload("cache")
+                },
+            )
+            .unwrap();
+        storage
+            .write_upload("demo.plugin", &cache.id, 0, b"cache body")
+            .unwrap();
+        upload_available.store(100, std::sync::atomic::Ordering::Relaxed);
+        let meta = storage
+            .finish_upload("demo.plugin", None, None, &cache.id)
+            .unwrap();
+        assert_eq!(meta.size_bytes, 10);
+        let hash = crate::sync::causal::hash(b"cache body");
+        let chunks = tree::directory(&data_path, "demo.plugin", false).unwrap();
+        assert!(tree::file(&chunks, &hash).unwrap().is_file());
+        assert!(!root.0.join("data/demo.plugin/chunks").join(&hash).exists());
+        assert_eq!(
+            storage
+                .get("demo.plugin", "cache", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"cache body".to_vec()
+        );
+        assert_eq!(state.reserved_bytes_on(&data_path), 0);
+        assert!(matches!(
+            storage.finish_upload("demo.plugin", None, None, &cache.id),
+            Err(BlobError::NotFound)
+        ));
+
+        // Cache uploads stop at the data volume warning band; persistent
+        // uploads may still use that band.
+        upload_available.store(9_000_000, std::sync::atomic::Ordering::Relaxed);
+        let cache_low = storage
+            .create_upload(
+                "demo.plugin",
+                BlobUploadRequest {
+                    cache: true,
+                    ..upload("cache-low")
+                },
+            )
+            .unwrap();
+        storage
+            .write_upload("demo.plugin", &cache_low.id, 0, b"cache low")
+            .unwrap();
+        upload_available.store(100, std::sync::atomic::Ordering::Relaxed);
+        data_available.store(500, std::sync::atomic::Ordering::Relaxed);
+        assert!(matches!(
+            storage.finish_upload("demo.plugin", None, None, &cache_low.id),
+            Err(BlobError::Io(ref error))
+                if classify_io_error(error) == StorageErrorKind::DiskFull
+        ));
+        assert!(storage.stat("demo.plugin", "cache-low").unwrap().is_none());
+        assert_eq!(state.reserved_bytes_on(&data_path), 0);
+        data_available.store(9_000_000, std::sync::atomic::Ordering::Relaxed);
+        storage
+            .finish_upload("demo.plugin", None, None, &cache_low.id)
+            .unwrap();
+        assert_eq!(
+            storage
+                .get("demo.plugin", "cache-low", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"cache low".to_vec()
+        );
+
+        upload_available.store(9_000_000, std::sync::atomic::Ordering::Relaxed);
+        let persistent = storage
+            .create_upload("demo.plugin", upload("persistent"))
+            .unwrap();
+        storage
+            .write_upload("demo.plugin", &persistent.id, 0, b"persist")
+            .unwrap();
+        upload_available.store(100, std::sync::atomic::Ordering::Relaxed);
+        data_available.store(500, std::sync::atomic::Ordering::Relaxed);
+        storage
+            .finish_upload("demo.plugin", None, None, &persistent.id)
+            .unwrap();
+        assert_eq!(
+            storage
+                .get("demo.plugin", "persistent", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"persist".to_vec()
+        );
+
+        // Staging writes use the upload volume and the upload's cache flag.
+        upload_available.store(500, std::sync::atomic::Ordering::Relaxed);
+        data_available.store(9_000_000, std::sync::atomic::Ordering::Relaxed);
+        let cache_stage = storage
+            .create_upload(
+                "demo.plugin",
+                BlobUploadRequest {
+                    cache: true,
+                    ..upload("stage-cache")
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            storage.write_upload("demo.plugin", &cache_stage.id, 0, b"stage"),
+            Err(BlobError::Io(ref error))
+                if classify_io_error(error) == StorageErrorKind::DiskFull
+        ));
+        let persistent_stage = storage
+            .create_upload("demo.plugin", upload("stage-persistent"))
+            .unwrap();
+        assert_eq!(
+            storage
+                .write_upload("demo.plugin", &persistent_stage.id, 0, b"stage2")
+                .unwrap(),
+            6
+        );
+        assert!(matches!(
+            storage.create_upload(
+                "demo.plugin",
+                BlobUploadRequest {
+                    size_hint: Some(4),
+                    cache: true,
+                    ..upload("hint-cache")
+                },
+            ),
+            Err(BlobError::Io(ref error))
+                if classify_io_error(error) == StorageErrorKind::DiskFull
+        ));
+        storage
+            .create_upload(
+                "demo.plugin",
+                BlobUploadRequest {
+                    size_hint: Some(4),
+                    cache: false,
+                    ..upload("hint-persistent")
+                },
+            )
+            .unwrap();
+        assert_eq!(state.reserved_bytes_on(&upload_path), 0);
+        assert_eq!(state.reserved_bytes_on(&data_path), 0);
+    }
+
+    #[test]
+    fn upload_validation_precedes_reclaim_and_keeps_cache_objects() {
+        let root = TemporaryRoot::new();
+        let base = Arc::new(std::sync::atomic::AtomicU64::new(5_000_000));
+        let reference = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (storage, state) = path_reclaim_storage(&root, base.clone(), reference.clone());
+        let cached = vec![1u8; 8_192];
+        storage
+            .put("cache.plugin", None, None, cache_write("old", &cached))
+            .unwrap();
+        let valid = storage
+            .create_upload("demo.plugin", upload("body"))
+            .unwrap();
+        storage
+            .open()
+            .unwrap()
+            .execute(
+                "INSERT INTO blob_quota (plugin_id, limit_bytes, updated_at)
+                 VALUES ('quota.plugin', 10, 0)",
+                [],
+            )
+            .unwrap();
+        reference.store(
+            crate::infrastructure::storage_governance::path_bytes(&root.0).unwrap(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        base.store(100, std::sync::atomic::Ordering::Relaxed);
+
+        assert!(matches!(
+            storage.create_upload(
+                "quota.plugin",
+                BlobUploadRequest {
+                    size_hint: Some(11),
+                    ..upload("hint")
+                },
+            ),
+            Err(BlobError::Full)
+        ));
+        assert!(storage.stat("cache.plugin", "old").unwrap().is_some());
+        assert_eq!(state.reserved_bytes_on(&root.0), 0);
+
+        assert!(matches!(
+            storage.write_upload("demo.plugin", "missing", 0, b"x"),
+            Err(BlobError::NotFound)
+        ));
+        assert!(storage.stat("cache.plugin", "old").unwrap().is_some());
+        assert_eq!(state.reserved_bytes_on(&root.0), 0);
+
+        assert!(matches!(
+            storage.write_upload("demo.plugin", &valid.id, 5, b"x"),
+            Err(BlobError::Invalid)
+        ));
+        assert!(storage.stat("cache.plugin", "old").unwrap().is_some());
+        assert_eq!(state.reserved_bytes_on(&root.0), 0);
+
+        assert_eq!(
+            storage
+                .write_upload("demo.plugin", &valid.id, 0, b"ok")
+                .unwrap(),
+            2
+        );
+        assert!(storage.stat("cache.plugin", "old").unwrap().is_none());
+        assert_eq!(state.reserved_bytes_on(&root.0), 0);
+        assert_eq!(fs::read(storage.upload_path(&valid.id)).unwrap(), b"ok");
+    }
+
+    #[test]
+    fn finish_upload_reclaim_preserves_shared_chunks_and_active_leases() {
+        let root = TemporaryRoot::new();
+        let base = Arc::new(std::sync::atomic::AtomicU64::new(5_000_000));
+        let reference = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let (storage, state) = path_reclaim_storage(&root, base.clone(), reference.clone());
+        let shared = vec![3u8; 4_096];
+        let leased = vec![2u8; 8_192];
+        let disposable = vec![4u8; 8_192];
+        storage
+            .put("demo.plugin", None, None, write("persistent", &shared))
+            .unwrap();
+        storage
+            .put("demo.plugin", None, None, cache_write("a-shared", &shared))
+            .unwrap();
+        storage
+            .put("demo.plugin", None, None, cache_write("b-leased", &leased))
+            .unwrap();
+        let lease = storage
+            .open_read("demo.plugin", "b-leased")
+            .unwrap()
+            .unwrap();
+        storage
+            .put(
+                "demo.plugin",
+                None,
+                None,
+                cache_write("c-disposable", &disposable),
+            )
+            .unwrap();
+        let incoming = storage
+            .create_upload("demo.plugin", upload("incoming"))
+            .unwrap();
+        storage
+            .write_upload("demo.plugin", &incoming.id, 0, b"new")
+            .unwrap();
+        reference.store(
+            crate::infrastructure::storage_governance::path_bytes(&root.0).unwrap(),
+            std::sync::atomic::Ordering::Relaxed,
+        );
+        base.store(100, std::sync::atomic::Ordering::Relaxed);
+
+        let meta = storage
+            .finish_upload("demo.plugin", None, None, &incoming.id)
+            .unwrap();
+        assert_eq!(meta.size_bytes, 3);
+        assert!(storage.stat("demo.plugin", "a-shared").unwrap().is_none());
+        assert!(
+            storage
+                .stat("demo.plugin", "c-disposable")
+                .unwrap()
+                .is_none()
+        );
+        assert!(storage.stat("demo.plugin", "b-leased").unwrap().is_some());
+        let chunks_root = tree::directory(&storage.data_root(), "demo.plugin", false).unwrap();
+        assert!(
+            tree::file(&chunks_root, &crate::sync::causal::hash(&shared))
+                .unwrap()
+                .is_file()
+        );
+        assert_eq!(
+            storage
+                .get("demo.plugin", "persistent", 0, None)
+                .unwrap()
+                .unwrap(),
+            shared
+        );
+        assert_eq!(
+            storage
+                .read_lease("demo.plugin", &lease.id, 0, None)
+                .unwrap(),
+            leased
+        );
+        storage.close_read("demo.plugin", &lease.id).unwrap();
+        assert_eq!(
+            storage
+                .get("demo.plugin", "incoming", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"new".to_vec()
+        );
+        assert_eq!(state.reserved_bytes_on(&root.0), 0);
+    }
+
+    #[test]
+    fn put_fails_conservatively_when_root_moves_during_reservation() {
+        use crate::infrastructure::storage_governance::{
+            StorageState, VolumeSpace, VolumeSpaceCache,
+        };
+        let root = TemporaryRoot::new();
+        let initial_data = root.0.join("data");
+        let moved = root.0.parent().unwrap().join("put-moved");
+        fs::create_dir_all(&moved).unwrap();
+        tree::mark(&moved).unwrap();
+        let gate = Arc::new((
+            Mutex::new(ProbeGate {
+                armed: true,
+                ..ProbeGate::default()
+            }),
+            Condvar::new(),
+        ));
+        let probe_gate = gate.clone();
+        let gate_path = initial_data.clone();
+        let state = StorageState::with_probe(
+            VolumeSpaceCache::new(std::time::Duration::from_secs(5)),
+            budget_thresholds(),
+            Arc::new(move |path: &Path| {
+                {
+                    let mut g = probe_gate.0.lock().unwrap();
+                    if g.armed && path.starts_with(&gate_path) {
+                        g.armed = false;
+                        g.entered = true;
+                        probe_gate.1.notify_all();
+                        while !g.released {
+                            g = probe_gate.1.wait(g).unwrap();
+                        }
+                    }
+                }
+                let volume_id = if path.starts_with(&gate_path) {
+                    "vol-old"
+                } else {
+                    "vol-new"
+                };
+                Ok(VolumeSpace {
+                    total_bytes: 10_000_000,
+                    available_bytes: 9_000_000,
+                    volume_id: volume_id.into(),
+                })
+            }),
+        );
+        let storage = Arc::new(BlobStorage::at(&root.0).with_storage_state(state.clone()));
+        storage.initialize().unwrap();
+        state.register_reclaimer(storage.clone());
+
+        let worker = storage.clone();
+        let handle = std::thread::spawn(move || {
+            worker.put("demo.plugin", None, None, write("body", b"payload"))
+        });
+        wait_for_gate(&gate);
+        storage.set_data_root(moved.clone());
+        release_gate(&gate);
+        assert!(matches!(handle.join().unwrap(), Err(BlobError::Migrating)));
+        assert_eq!(state.reserved_bytes_on(&initial_data), 0);
+        assert_eq!(state.reserved_bytes_on(&moved), 0);
+        assert!(storage.stat("demo.plugin", "body").unwrap().is_none());
+
+        let meta = storage
+            .put("demo.plugin", None, None, write("body", b"payload"))
+            .unwrap();
+        assert_eq!(meta.size_bytes, 7);
+        let chunks = tree::directory(&moved, "demo.plugin", false).unwrap();
+        assert!(
+            tree::file(&chunks, &crate::sync::causal::hash(b"payload"))
+                .unwrap()
+                .is_file()
+        );
+        assert!(
+            !initial_data
+                .join("demo.plugin/chunks")
+                .join(crate::sync::causal::hash(b"payload"))
+                .exists()
+        );
+    }
+
+    #[test]
+    fn finish_upload_fails_conservatively_when_root_moves_during_reservation() {
+        use crate::infrastructure::storage_governance::{
+            StorageState, VolumeSpace, VolumeSpaceCache,
+        };
+        let root = TemporaryRoot::new();
+        let initial_data = root.0.join("data");
+        let moved = root.0.parent().unwrap().join("finish-moved");
+        fs::create_dir_all(&moved).unwrap();
+        tree::mark(&moved).unwrap();
+        let gate = Arc::new((
+            Mutex::new(ProbeGate {
+                armed: true,
+                ..ProbeGate::default()
+            }),
+            Condvar::new(),
+        ));
+        let probe_gate = gate.clone();
+        let gate_path = initial_data.clone();
+        let state = StorageState::with_probe(
+            VolumeSpaceCache::new(std::time::Duration::from_secs(5)),
+            budget_thresholds(),
+            Arc::new(move |path: &Path| {
+                {
+                    let mut g = probe_gate.0.lock().unwrap();
+                    if g.armed && path.starts_with(&gate_path) {
+                        g.armed = false;
+                        g.entered = true;
+                        probe_gate.1.notify_all();
+                        while !g.released {
+                            g = probe_gate.1.wait(g).unwrap();
+                        }
+                    }
+                }
+                let volume_id = if path.starts_with(&gate_path) {
+                    "vol-old"
+                } else {
+                    "vol-new"
+                };
+                Ok(VolumeSpace {
+                    total_bytes: 10_000_000,
+                    available_bytes: 9_000_000,
+                    volume_id: volume_id.into(),
+                })
+            }),
+        );
+        let storage = Arc::new(BlobStorage::at(&root.0).with_storage_state(state.clone()));
+        storage.initialize().unwrap();
+        state.register_reclaimer(storage.clone());
+        let created = storage
+            .create_upload("demo.plugin", upload("body"))
+            .unwrap();
+        storage
+            .write_upload("demo.plugin", &created.id, 0, b"moved body")
+            .unwrap();
+
+        let worker = storage.clone();
+        let id = created.id.clone();
+        let handle =
+            std::thread::spawn(move || worker.finish_upload("demo.plugin", None, None, &id));
+        wait_for_gate(&gate);
+        storage.set_data_root(moved.clone());
+        release_gate(&gate);
+        assert!(matches!(handle.join().unwrap(), Err(BlobError::Migrating)));
+        assert_eq!(state.reserved_bytes_on(&initial_data), 0);
+        assert_eq!(state.reserved_bytes_on(&moved), 0);
+        assert!(storage.stat("demo.plugin", "body").unwrap().is_none());
+        assert_eq!(
+            fs::read(storage.upload_path(&created.id)).unwrap(),
+            b"moved body"
+        );
+
+        let meta = storage
+            .finish_upload("demo.plugin", None, None, &created.id)
+            .unwrap();
+        assert_eq!(meta.size_bytes, 10);
+        let chunks = tree::directory(&moved, "demo.plugin", false).unwrap();
+        assert!(
+            tree::file(&chunks, &crate::sync::causal::hash(b"moved body"))
+                .unwrap()
+                .is_file()
+        );
+        assert_eq!(
+            storage
+                .get("demo.plugin", "body", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"moved body".to_vec()
+        );
+    }
+
+    #[test]
+    fn finish_upload_rejects_size_and_type_races_and_retries() {
+        use crate::infrastructure::storage_governance::{
+            StorageState, VolumeSpace, VolumeSpaceCache,
+        };
+        let root = TemporaryRoot::new();
+        let data_path = root.0.join("data");
+        let gate = Arc::new((Mutex::new(ProbeGate::default()), Condvar::new()));
+        let probe_gate = gate.clone();
+        let state = StorageState::with_probe(
+            VolumeSpaceCache::new(std::time::Duration::from_secs(5)),
+            budget_thresholds(),
+            Arc::new(move |path: &Path| {
+                {
+                    let mut g = probe_gate.0.lock().unwrap();
+                    if g.armed && path.starts_with(&data_path) {
+                        g.armed = false;
+                        g.entered = true;
+                        probe_gate.1.notify_all();
+                        while !g.released {
+                            g = probe_gate.1.wait(g).unwrap();
+                        }
+                    }
+                }
+                Ok(VolumeSpace {
+                    total_bytes: 10_000_000,
+                    available_bytes: 9_000_000,
+                    volume_id: "vol-a".into(),
+                })
+            }),
+        );
+        let storage = Arc::new(BlobStorage::at(&root.0).with_storage_state(state.clone()));
+        storage.initialize().unwrap();
+        state.register_reclaimer(storage.clone());
+
+        let created = storage
+            .create_upload("demo.plugin", upload("body"))
+            .unwrap();
+        storage
+            .write_upload("demo.plugin", &created.id, 0, b"abc")
+            .unwrap();
+        arm_gate(&gate);
+        let worker = storage.clone();
+        let id = created.id.clone();
+        let handle =
+            std::thread::spawn(move || worker.finish_upload("demo.plugin", None, None, &id));
+        wait_for_gate(&gate);
+        storage
+            .write_upload("demo.plugin", &created.id, 3, b"def")
+            .unwrap();
+        release_gate(&gate);
+        assert!(matches!(handle.join().unwrap(), Err(BlobError::Invalid)));
+        assert_eq!(state.reserved_bytes_on(&root.0), 0);
+        assert!(storage.stat("demo.plugin", "body").unwrap().is_none());
+        assert_eq!(
+            fs::read(storage.upload_path(&created.id)).unwrap(),
+            b"abcdef"
+        );
+        let meta = storage
+            .finish_upload("demo.plugin", None, None, &created.id)
+            .unwrap();
+        assert_eq!(meta.size_bytes, 6);
+        assert_eq!(
+            storage
+                .get("demo.plugin", "body", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"abcdef".to_vec()
+        );
+
+        let typed = storage
+            .create_upload("demo.plugin", upload("typed"))
+            .unwrap();
+        storage
+            .write_upload("demo.plugin", &typed.id, 0, b"xyz")
+            .unwrap();
+        arm_gate(&gate);
+        let worker = storage.clone();
+        let id = typed.id.clone();
+        let handle =
+            std::thread::spawn(move || worker.finish_upload("demo.plugin", None, None, &id));
+        wait_for_gate(&gate);
+        storage
+            .open()
+            .unwrap()
+            .execute(
+                "UPDATE blob_upload SET cache = 1, content_type = 'text/plain'
+                 WHERE id = ?1",
+                [&typed.id],
+            )
+            .unwrap();
+        release_gate(&gate);
+        assert!(matches!(handle.join().unwrap(), Err(BlobError::Invalid)));
+        assert_eq!(state.reserved_bytes_on(&root.0), 0);
+        assert!(storage.stat("demo.plugin", "typed").unwrap().is_none());
+        storage
+            .open()
+            .unwrap()
+            .execute(
+                "UPDATE blob_upload SET cache = 0, content_type = NULL WHERE id = ?1",
+                [&typed.id],
+            )
+            .unwrap();
+        let meta = storage
+            .finish_upload("demo.plugin", None, None, &typed.id)
+            .unwrap();
+        assert_eq!(meta.size_bytes, 3);
+        assert_eq!(
+            storage
+                .get("demo.plugin", "typed", 0, None)
+                .unwrap()
+                .unwrap(),
+            b"xyz".to_vec()
+        );
     }
 
     /// BLOB-15 performance spike. Run manually on a quiet machine with

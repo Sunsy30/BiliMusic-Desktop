@@ -4,6 +4,8 @@ import {build} from 'esbuild'
 import {readdir, readFile} from 'node:fs/promises'
 import {dirname, join, relative, resolve} from 'node:path'
 import ts from 'typescript'
+import {buildRuntimeGraph} from '../scripts/architecture-baseline.mjs'
+import {FORBIDDEN_DIRECTION_RULES, checkExternalStateWrites, checkForbiddenDirections, checkRuntimeCycles, validateArchitectureExceptions} from '../scripts/architecture-guards.mjs'
 
 async function filesUnder(directory, extension) {
   const entries = await readdir(directory, {withFileTypes: true})
@@ -19,15 +21,8 @@ async function filesUnder(directory, extension) {
   return files.flat()
 }
 
-const runtimeGraph = build({
-  entryPoints: ['src/main.tsx', 'src/large-screen/main.tsx'],
-  outdir: 'artifacts/architecture-checks',
-  bundle: true,
-  write: false,
-  metafile: true,
-  loader: {'.css': 'empty', '.png': 'dataurl'},
-  logLevel: 'silent'
-})
+const runtimeGraph = buildRuntimeGraph(['src/main.tsx', 'src/large-screen/main.tsx'])
+const architectureExceptions = JSON.parse(await readFile('tests/fixtures/architecture-exceptions.json', 'utf8'))
 
 test('services never depend on features or app code at runtime', async () => {
   const {metafile} = await runtimeGraph
@@ -57,22 +52,78 @@ test('Rust repositories do not depend on the IPC interface', async () => {
 
 test('application runtime imports contain no cycles between feature modules', async () => {
   const {metafile} = await runtimeGraph
-  const graph = new Map(
-    Object.entries(metafile.inputs)
-      .filter(([k]) => k.startsWith('src/'))
-      .map(([k, v]) => [k, v.imports.filter(i => !i.external && i.path.startsWith('src/')).map(i => i.path)])
-  )
-  const visiting = new Set(),
-    done = new Set()
-  function visit(v, path = []) {
-    assert.ok(!visiting.has(v), `Runtime import cycle: ${[...path, v].join(' -> ')}`)
-    if (done.has(v)) return
-    visiting.add(v)
-    for (const w of graph.get(v) || []) visit(w, [...path, v])
-    visiting.delete(v)
-    done.add(v)
+  const cycles = checkRuntimeCycles(metafile)
+  assert.equal(cycles.length, 0, `Runtime import cycles:\n${cycles.map(cycle => cycle.path).join('\n')}`)
+})
+
+test('runtime imports respect forbidden dependency directions and only retain current exceptions', async () => {
+  const {metafile} = await runtimeGraph
+  const {violations, staleExceptions} = checkForbiddenDirections(metafile, architectureExceptions)
+  assert.equal(violations.length, 0, `Forbidden runtime dependencies:\n${violations.map(violation => violation.message).join('\n')}`)
+  assert.equal(staleExceptions.length, 0, `Stale direction exceptions:\n${staleExceptions.map(exception => exception.message).join('\n')}`)
+})
+
+test('lyrics modules only reference plugin internals through the exact lyric provider adapter edge', async () => {
+  const {metafile} = await runtimeGraph
+  const edges = []
+  for (const [file, input] of Object.entries(metafile.inputs)) {
+    if (!file.startsWith('src/features/lyrics/')) continue
+    for (const dependency of input.imports) {
+      if (dependency.external || !dependency.path.startsWith('src/features/plugins/')) continue
+      edges.push(`${file} -> ${dependency.path}`)
+    }
   }
-  for (const v of graph.keys()) visit(v)
+  const rule = FORBIDDEN_DIRECTION_RULES.find(entry => entry.rule === 'lyrics-no-plugin-internals')
+  assert.ok(rule)
+  assert.deepEqual([...rule.allowedEdges], ['src/features/lyrics/TrackLyricsDialog.tsx -> src/features/plugins/lyricProviders.ts'])
+  assert.equal(Object.isFrozen(rule.allowedEdges), true)
+  assert.deepEqual(edges.sort(), [...rule.allowedEdges])
+  assert.ok(edges.includes('src/features/lyrics/TrackLyricsDialog.tsx -> src/features/plugins/lyricProviders.ts'))
+})
+
+test('domain capability selection stays free of imports and upper-layer dependencies', async () => {
+  const domainPath = 'src/domain/capabilitySelection.ts'
+  const source = await readFile(domainPath, 'utf8')
+  const sourceFile = ts.createSourceFile(domainPath, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+  const imports = []
+  const visit = node => {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
+      imports.push(node.moduleSpecifier.getText(sourceFile))
+    }
+    if (ts.isImportEqualsDeclaration(node)) imports.push(node.moduleReference.getText(sourceFile))
+    if (ts.isCallExpression(node)) {
+      const callee = node.expression
+      if (callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === 'require')) {
+        imports.push(node.getText(sourceFile))
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(sourceFile)
+  assert.deepEqual(imports, [])
+  assert.doesNotMatch(source, /\b(?:features|plugins|app|services|react|tauri)\b/i)
+})
+
+test('cross-module Zustand state writes stay within recorded exceptions', async () => {
+  const {violations, staleExceptions} = await checkExternalStateWrites(process.cwd(), architectureExceptions)
+  assert.equal(violations.length, 0, `Unapproved state writes:\n${violations.map(violation => violation.message).join('\n')}`)
+  assert.equal(staleExceptions.length, 0, `Stale state write exceptions:\n${staleExceptions.map(exception => exception.message).join('\n')}`)
+})
+
+test('architecture exceptions follow issue 209 milestone and task ownership', () => {
+  const violations = validateArchitectureExceptions(architectureExceptions)
+  assert.deepEqual(violations, [], violations.map(violation => violation.message).join('\n'))
+  const counts = {M1: 0, M2: 0, M3: 0, M4: 0, M5: 0}
+  for (const exception of [...architectureExceptions.directionExceptions, ...architectureExceptions.stateWriteExceptions]) {
+    counts[exception.targetMilestone] += 1
+  }
+  assert.deepEqual(counts, {M1: 0, M2: 0, M3: 0, M4: 0, M5: 0})
+  assert.equal(architectureExceptions.directionExceptions.length, 0)
+  assert.equal(architectureExceptions.stateWriteExceptions.length, 0)
+  assert.equal(
+    architectureExceptions.stateWriteExceptions.some(exception => exception.store === 'usePlayerStore'),
+    false
+  )
 })
 
 test('executable plugins use the public SDK without importing application modules', async () => {
@@ -132,7 +183,7 @@ test('private cache reads cannot introduce unscoped literal query keys', async (
     {readdir, readFile} = await import('node:fs/promises')
   // Recommendations, anonymous hot-search charts and device-scoped playback and
   // plugin storage are independent of the active Bilibili profile.
-  const publicKeys = new Set(['video-detail', 'video-danmaku', 'creator-profile', 'creator-search', 'collection-parts', 'search-suggestions', 'playback-cache', 'plugin-blob-overview', 'plugin-blob-location', 'recommendations', 'music-hot-search'])
+  const publicKeys = new Set(['video-detail', 'video-danmaku', 'creator-profile', 'creator-search', 'collection-parts', 'search-suggestions', 'playback-cache', 'plugin-blob-overview', 'plugin-blob-location', 'storage-overview', 'recommendations', 'music-hot-search'])
   async function walk(dir) {
     for (const e of await readdir(dir, {withFileTypes: true})) {
       const file = `${dir}/${e.name}`

@@ -1,0 +1,70 @@
+{
+  "format": "bmplugin/1",
+  "id": "studio.split",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.0",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "entry": null,
+  "permissions": [
+    {
+      "name": "player.control"
+    }
+  ],
+  "dependencies": [
+    {
+      "id": "river.motion",
+      "range": ">=1.0.0"
+    },
+    {
+      "id": "luna.type",
+      "range": ">=1.0.0"
+    }
+  ],
+  "contributes": {
+    "layouts": [
+      {
+        "id": "compact",
+        "title": "紧凑播放页",
+        "entry": "layouts/compact.json"
+      }
+    ],
+    "widgets": [
+      {
+        "id": "dial",
+        "title": "音量转盘",
+        "entry": "widgets/dial.json"
+      }
+    ],
+    "presets": [
+      {
+        "id": "clear-dream",
+        "title": "满船清梦",
+        "entry": "presets/clear-dream.json"
+      },
+      {
+        "id": "clear-dream-stage",
+        "title": "满船清梦 · 歌词舞台",
+        "entry": "presets/clear-dream-stage.json"
+      },
+      {
+        "id": "clear-dream-vertical",
+        "title": "满船清梦 · 竖排",
+        "entry": "presets/clear-dream-vertical.json"
+      },
+      {
+        "id": "clear-dream-path",
+        "title": "满船清梦 · 路径排字",
+        "entry": "presets/clear-dream-path.json"
+      }
+    ]
+  }
+}

@@ -9,6 +9,8 @@ mod executable_package;
 mod icon_themes;
 pub(crate) mod limits_generated;
 mod permissions_generated;
+#[cfg(any(test, feature = "test-platform-adapter"))]
+mod platform_adapter;
 mod private_storage;
 pub(crate) mod providers;
 mod publication;
@@ -16,6 +18,7 @@ mod schema;
 mod service;
 mod settings;
 mod statistics;
+mod visual_generated;
 mod webview;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -50,6 +53,12 @@ macro_rules! plugin_env {
 pub use desktop::{InstallPlan, PlanConsent, RollbackPreview};
 pub use executable_package::{ExecutablePlugin, Grant};
 pub use icon_themes::IconThemeSelection;
+#[cfg(any(test, feature = "test-platform-adapter"))]
+#[allow(unused_imports)]
+pub use platform_adapter::{
+    CapabilityHandle, DESKTOP_WINDOW_PROBE, DESKTOP_WINDOW_PROBE_PERMISSION, InstanceId,
+    ListenerId, PlatformAdapterError, PlatformCapabilitySpec, TestPlatformAdapterRegistry,
+};
 pub use private_storage::{LegacyStorage, PrivateStorage, StoragePatch, StorageRows};
 pub use schema::Platform;
 pub(crate) use schema::{stable_version as stable_plugin_version, valid_id as valid_plugin_id};
@@ -64,6 +73,7 @@ pub use service::{
 };
 pub use settings::{Configuration, SettingsSnapshot, SettingsUpdate};
 pub use statistics::{MarketStats, Rated};
+pub(crate) use statistics::{plugin_statistics_authorized, plugin_statistics_available};
 
 #[derive(Debug, thiserror::Error)]
 pub enum PluginError {
@@ -182,6 +192,8 @@ pub struct PluginRegistry {
     desktop_epoch_changes: std::sync::atomic::AtomicU64,
     desktop_memory_fence: std::sync::Mutex<Option<(u64, bool)>>,
     verified_packages: std::sync::Mutex<desktop::VerifiedPackages>,
+    #[cfg(test)]
+    desktop_test_catalog: std::sync::Mutex<Option<executable_package::DesktopCatalog>>,
     desktop_clock: desktop_trust::TrustClock,
     recovery_key: Option<[u8; 32]>,
     origins: Vec<Url>,
@@ -194,6 +206,10 @@ pub struct PluginRegistry {
 }
 
 impl PluginRegistry {
+    pub(crate) fn plugin_statistics_available(&self) -> bool {
+        plugin_statistics_available(self.platform)
+    }
+
     pub fn new(path: PathBuf, version: Version, identifier: &str) -> Self {
         let platform = if identifier == "app.bilimusic.large" {
             Platform::Car
@@ -295,6 +311,8 @@ impl PluginRegistry {
             desktop_epoch_changes: std::sync::atomic::AtomicU64::new(0),
             desktop_memory_fence: std::sync::Mutex::new(None),
             verified_packages: std::sync::Mutex::default(),
+            #[cfg(test)]
+            desktop_test_catalog: std::sync::Mutex::new(None),
             desktop_clock: desktop_trust::TrustClock::default(),
             recovery_key: None,
             origins,

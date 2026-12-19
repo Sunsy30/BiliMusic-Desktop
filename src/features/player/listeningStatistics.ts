@@ -16,7 +16,7 @@ export function startListeningStatistics() {
     position = playbackClock()
   const loadScope = async () => {
     const gen = ++generation
-    const value = await invoke<string>('listening_scope')
+    const value = await invoke<string>('account_session')
     if (gen === generation) scope = value
   }
   void loadScope().catch(() => undefined)

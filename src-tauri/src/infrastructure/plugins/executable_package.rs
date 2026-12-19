@@ -1,4 +1,7 @@
 mod declarations;
+#[cfg(test)]
+mod r34_parity;
+mod visual;
 use super::limits_generated;
 use super::permissions_generated::{PERMISSIONS, static_platform_permission};
 use super::schema::{self, Author, Platform, Revocation};
@@ -224,6 +227,91 @@ impl ExecutablePlugin {
     pub fn asset(&self, path: &str) -> Option<&[u8]> {
         self.resources.get(path).map(Vec::as_slice)
     }
+
+    /// Returns a validated visual contribution document for later runtime
+    /// consumers. Package installation already verified the closed schema.
+    pub fn visual_document(&self, category: &str, id: &str) -> Option<Value> {
+        let entries = self.manifest.contributes.get(category)?.as_array()?;
+        let entry = entries
+            .iter()
+            .find(|item| item.get("id").and_then(Value::as_str) == Some(id))?;
+        let path = entry.get("entry").and_then(Value::as_str)?;
+        serde_json::from_slice(self.asset(path)?).ok()
+    }
+}
+
+#[cfg(test)]
+impl ExecutablePlugin {
+    pub(crate) fn test_fixture(
+        id: &str,
+        version: Version,
+        digest: &str,
+        grants: Vec<Grant>,
+        source: &str,
+    ) -> Self {
+        let manifest = ExecutableManifest {
+            format: BMPLUGIN.into(),
+            id: id.into(),
+            version,
+            host_api_version: 1,
+            min_app_version: Version::new(0, 4, 7),
+            platforms: vec![
+                Platform::Macos,
+                Platform::Windows,
+                Platform::Linux,
+                Platform::Android,
+                Platform::Ios,
+                Platform::Car,
+                Platform::Harmony,
+            ],
+            min_web_view: None,
+            entry: Some("code/main.js".into()),
+            permissions: Vec::new(),
+            dependencies: Vec::new(),
+            contributes: BTreeMap::new(),
+        };
+        let mut resources = BTreeMap::new();
+        resources.insert("code/main.js".into(), source.as_bytes().to_vec());
+        Self {
+            manifest,
+            digest: digest.into(),
+            grants,
+            resources: Arc::new(resources),
+        }
+    }
+}
+
+#[cfg(test)]
+impl DesktopCatalog {
+    pub(crate) fn test_fixture(plugin: &ExecutablePlugin, expires_at: u64) -> Self {
+        serde_json::from_value(serde_json::json!({
+            "schemaVersion": 4,
+            "revision": 1,
+            "expiresAt": expires_at,
+            "authors": [{"id": "test", "name": "Test", "description": "Test"}],
+            "plugins": [{
+                "id": plugin.manifest.id,
+                "name": "Test",
+                "description": "Test",
+                "author": "test",
+                "category": "test",
+                "keywords": [],
+                "releases": [{
+                    "format": BMPLUGIN,
+                    "hostApiVersion": plugin.manifest.host_api_version,
+                    "version": plugin.manifest.version,
+                    "minAppVersion": plugin.manifest.min_app_version,
+                    "platforms": plugin.manifest.platforms,
+                    "permissions": plugin.manifest.permissions,
+                    "changelog": ["test"],
+                    "sha256": plugin.digest,
+                    "size": 1
+                }]
+            }],
+            "revoked": []
+        }))
+        .expect("valid test desktop catalog")
+    }
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -323,7 +411,7 @@ impl DesktopRelease {
         format!("packages/{id}/{}/{}.bmplugin", self.version, self.sha256)
     }
 
-    fn valid(&self) -> bool {
+    pub(super) fn valid(&self) -> bool {
         let common = schema::stable_version(&self.version)
             && schema::stable_version(&self.min_app_version)
             && (1..=MAX_SAFE_INTEGER).contains(&self.host_api_version)
@@ -660,6 +748,10 @@ pub(super) fn verify_executable(
                     | "activationEvents"
                     | "providers"
                     | "deviceLayout"
+                    | "layouts"
+                    | "widgets"
+                    | "effects"
+                    | "presets"
             )
         })
         || !manifest
@@ -699,6 +791,7 @@ pub(super) fn verify_executable(
         return None;
     }
     declarations::validate(&manifest, &resources)?;
+    visual::validate(&manifest, &resources)?;
     if let Some(entries) = manifest.contributes.get("themes")
         && !entries.as_array()?.iter().all(|entry| {
             entry
@@ -832,10 +925,20 @@ fn package_path(path: &str) -> bool {
     if path == "manifest.json" {
         return true;
     }
-    if !path
-        .split_once('/')
-        .is_some_and(|(root, _)| matches!(root, "code" | "views" | "assets" | "themes" | "icons"))
-        || path.len() > 240
+    if !path.split_once('/').is_some_and(|(root, _)| {
+        matches!(
+            root,
+            "code"
+                | "views"
+                | "assets"
+                | "themes"
+                | "icons"
+                | "layouts"
+                | "widgets"
+                | "effects"
+                | "presets"
+        )
+    }) || path.len() > 240
         || path.to_ascii_lowercase().ends_with(".bmplugin")
     {
         return false;

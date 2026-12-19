@@ -15,12 +15,15 @@ type ArtworkProps = {
   readonly imageOverlay?: ReactNode
   readonly elementRef?: Ref<HTMLSpanElement>
   readonly onError?: () => void
+  readonly visualRole?: 'artwork' | 'avatar' | 'title' | 'container'
+  readonly visualKey?: string
+  readonly visualSession?: string
 }
 export function Artwork(props: ArtworkProps) {
-  if (props.resource) return <ResourceArtwork source={props.resource} className={props.className} fallback={props.fallback ?? <Music2 aria-hidden="true" />} onError={props.onError} />
+  if (props.resource) return <ResourceArtwork source={props.resource} className={props.className} fallback={props.fallback ?? <Music2 aria-hidden="true" />} onError={props.onError} visualRole={props.visualRole} visualKey={props.visualKey} visualSession={props.visualSession} />
   return <SourceArtwork {...props} />
 }
-function SourceArtwork({src, className = '', fallback = <Music2 aria-hidden="true" />, adaptAspect = false, variant, onAspectRatio, imageOverlay, elementRef, onError}: ArtworkProps) {
+function SourceArtwork({src, className = '', fallback = <Music2 aria-hidden="true" />, adaptAspect = false, variant, onAspectRatio, imageOverlay, elementRef, onError, visualRole, visualKey, visualSession}: ArtworkProps) {
   const normalized = src?.replace(/^(?:http:)?\/\//, 'https://')
   const progressive = variant === 'progressive'
   const thumbnail = variant ? artworkThumbnail(normalized) : undefined
@@ -51,6 +54,9 @@ function SourceArtwork({src, className = '', fallback = <Music2 aria-hidden="tru
       data-artwork-loaded={fullReady || undefined}
       data-artwork-preview-loaded={previewReady || undefined}
       data-artwork-wide={adaptAspect && (hasImage || previewReady) && wideImage === normalized ? true : undefined}
+      data-visual-role={visualRole}
+      data-visual-key={visualKey}
+      data-visual-session={visualSession}
     >
       {progressive ? <span className="artwork-placeholder">{fallback}</span> : !hasImage && fallback}
       {showPreview && (

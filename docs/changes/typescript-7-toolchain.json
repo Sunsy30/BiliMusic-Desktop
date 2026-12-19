@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "类型检查与插件包构建迁移到 TypeScript 7，ESLint、生成器和作者兼容检查继续使用 TypeScript 5.9。",
+  "detail": "新增 scripts/tasks/tsgo.mjs 统一调用固定版本的 tsgo 包装器，保留调用方工作目录；根 typecheck、前端构建与插件 SDK/UI/工具包构建、插件平台 typecheck 均改走包装器。重新生成随仓库跟踪的 plugin-ui 声明引号，更新开发文档命令并补充工具链检查测试。"
+}

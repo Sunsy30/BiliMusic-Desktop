@@ -13,11 +13,13 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [features]
 default = ["external-desktop-plugins"]
 external-desktop-plugins = []
+test-platform-adapter = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+tempfile = { version = "3.27", default-features = false }
 md5 = "0.7"
 httpdate = "1"
 base64 = "0.22"
@@ -43,6 +45,7 @@ rmcp = { version = "=3.12.1", default-features = false, features = ["server", "m
 uuid = { version = "1", features = ["v4"] }
 quick-xml = "0.42"
 futures-util = "0.3"
+plugin-platform-codec = { version = "0.1.0", path = "../crates/plugin-platform-codec" }
 rquickjs = { version = "0.15.0", features = ["loader"] }
 # The wrapper does not forward the multi-ctx feature.
 rquickjs-core = { version = "0.15.0", features = ["multi-ctx"] }
@@ -75,6 +78,9 @@ tokio = { version = "1", features = ["process"] }
 wry = "0.57.4"
 
 [target.'cfg(all(not(target_env = "ohos"), any(target_os = "macos", target_os = "linux")))'.dependencies]
+libc = "0.2"
+
+[target.'cfg(any(target_os = "ios", target_env = "ohos"))'.dependencies]
 libc = "0.2"
 
 [target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
@@ -132,6 +138,11 @@ windows = { version = "0.62", features = [
 # Dev/test builds only need symbols for logs and panics; DWARF is the largest
 # part of target/debug, so leave it out of local tooling builds.
 debug = 0
+
+[profile.dev.package.rquickjs-sys]
+# QuickJS is C compiled through cc; keep the engine optimized in dev/test
+# builds so JavaScript runtime tests exercise realistic interpreter speed.
+opt-level = 2
 
 [profile.release]
 strip = true
