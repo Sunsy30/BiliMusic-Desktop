@@ -1,4 +1,5 @@
 import {useListRows} from '../../shared/useListRows'
+import {RowGroup} from '../../shared/Rows'
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
 import {ListSkeleton} from '../../shared/ListSkeleton'
 import {focusSearch} from '../../shared/focusSearch'
@@ -110,7 +111,7 @@ export function CollectionsView({
       return !previous
     })
   const entries = (
-    <div ref={entriesRef} className={`collection-entries${sidebar ? '' : ' library-gallery'}`} {...organizer.listProps}>
+    <RowGroup divided={false} ref={entriesRef} className={`collection-entries${sidebar ? '' : ' library-gallery'}`} {...organizer.listProps}>
       {rendered.rows.map(entry => {
         if (entry.kind === 'folder') {
           const {folder} = entry
@@ -159,7 +160,7 @@ export function CollectionsView({
         )
       })}
       {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
-    </div>
+    </RowGroup>
   )
   if (sidebar)
     return (

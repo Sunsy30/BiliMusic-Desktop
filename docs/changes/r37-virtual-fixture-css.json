@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "修复虚拟列表界面检查的内存打包配置，加载真实样式产物。",
+  "detail": "scripts/ui/virtual.mjs 打包 WindowedRows 夹具时指定内存输出目录，先注入 esbuild 产出的 CSS 再加载脚本，避免 rows.css 导入失败或跳过真实样式；其余界面夹具从构建产物加载基础样式。关联 #287。"
+}

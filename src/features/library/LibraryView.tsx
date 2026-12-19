@@ -400,7 +400,7 @@ export function LibraryView({
           />
         )}
         {Boolean(trackRows?.length) && (
-          <WindowedRows key={scope} rows={displayTracks} identity={trackIdentity} className="library-grid" container={grid} attributes={organizer.listProps} enabled={!organizer.editing}>
+          <WindowedRows key={scope} rows={displayTracks} identity={trackIdentity} className="library-grid" container={grid} attributes={organizer.listProps} enabled={!organizer.editing} rowGroup estimate={compact ? 72 : 68}>
             {(source, index, measure) => {
               const track = favoriteOverrides[source.id] === undefined ? source : {...source, liked: favoriteOverrides[source.id]}
               const unavailable = offlineUnavailable(track, offline)
@@ -468,7 +468,7 @@ export function LibraryView({
                   </div>
                   <span className="library-duration">{formatTrackDuration(track.durationSeconds)}</span>
                   <TrackSelectionSlot selecting={selection.selecting} checked={selection.ids.has(track.id)} title={track.title} onSelect={() => selection.toggle(track.id)}>
-                    <div className="library-track-actions">
+                    <div className="library-track-actions ui-tail-actions">
                       <button className={track.liked ? 'icon-action liked' : 'icon-action'} aria-busy={favoritePending.has(track.id)} onClick={() => void toggleFavorite(track)} aria-label={track.liked ? '取消喜欢' : '添加喜欢'}>
                         <Heart size={17} fill={track.liked ? 'currentColor' : 'none'} />
                       </button>

@@ -70,7 +70,46 @@
   overflow-wrap: anywhere;
   font-size: var(--text-14);
 }
-.search-parts-message { display: flex; align-items: center; gap: 8px; padding: 12px 4px; color: var(--muted); font-size: var(--text-13); }
+.search-parts-message { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 4px; color: var(--muted); font-size: var(--text-13); overflow-wrap: anywhere; }
 .search-parts-dialog .library-toast { position: sticky; right: auto; bottom: 0; margin: 8px 4px 0; }
 
-:root[data-layout="mobile"] .search-results-toolbar { min-height: 32px; }
+:root[data-layout="mobile"] .search-results-toolbar {
+  min-height: var(--layout-tail-size, var(--control-touch));
+  padding-left: var(--layout-row-inline, var(--space-md));
+  padding-right: var(--layout-row-inline, var(--space-md));
+}
+.search-results-toolbar > span { min-width: 0; overflow-wrap: anywhere; }
+.search-results .inline-error { overflow-wrap: anywhere; }
+:root[data-layout="mobile"] .search-results .inline-error {
+  padding: var(--space-xs) var(--layout-row-inline, var(--space-md));
+}
+:root[data-layout="mobile"] .search-results .video-result-card {
+  padding-left: var(--layout-row-inline, var(--space-md));
+  padding-right: var(--layout-row-inline, var(--space-md));
+}
+:root[data-layout="mobile"] .search-results .video-result-actions > button {
+  width: var(--layout-tail-size, var(--control-touch));
+  height: var(--layout-tail-size, var(--control-touch));
+  min-width: var(--layout-tail-size, var(--control-touch));
+  min-height: var(--layout-tail-size, var(--control-touch));
+}
+:root[data-layout="mobile"] .search-results .search-layout-button {
+  min-width: var(--layout-tail-size, var(--control-touch));
+  min-height: var(--layout-tail-size, var(--control-touch));
+  padding-left: var(--space-sm);
+  padding-right: var(--space-sm);
+}
+:root[data-layout="mobile"] .search-results .list-skeleton-row {
+  padding-left: var(--layout-row-inline, var(--space-md));
+  padding-right: var(--layout-row-inline, var(--space-md));
+}
+:root[data-layout="mobile"] .search-empty {
+  padding-left: var(--layout-row-inline, var(--space-md));
+  padding-right: var(--layout-row-inline, var(--space-md));
+}
+:root[data-layout="mobile"] .search-empty p { overflow-wrap: anywhere; }
+:root[data-layout="mobile"] .search-empty button {
+  min-height: var(--layout-tail-size, var(--control-touch));
+  padding-left: var(--space-md);
+  padding-right: var(--space-md);
+}

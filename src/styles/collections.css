@@ -223,10 +223,10 @@
   :root[data-layout="mobile"] .music-library .library-view > header .eyebrow { display: none; }
   :root[data-layout="mobile"] .music-library .library-view > header { padding-bottom: 8px; }
   :root[data-layout="mobile"] .music-library .library-view > header h2 { font-size: var(--text-21); }
-  :root[data-layout="mobile"] .library-grid { gap: 0; padding-top: 5px; }
+  :root[data-layout="mobile"] .library-grid { gap: 0; padding-top: 0; }
   :root[data-layout="mobile"] .library-grid .library-track {
-    grid-template-columns: 60px minmax(0, 1fr) 40px; min-height: 65px; gap: 10px;
-    padding: 7px 6px; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent;
+    grid-template-columns: 52px minmax(0, 1fr) auto; min-height: 68px; gap: var(--space-sm) var(--layout-row-inline);
+    padding: 8px var(--layout-row-inline); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent;
   }
   :root[data-layout="mobile"] .library-grid .playing-row[data-current-row] {
     background: var(--playing-row-surface);border-bottom-color:transparent;border-radius:10px;

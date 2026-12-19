@@ -138,8 +138,7 @@
 }
 @media(max-width:335px) {
   /* Reclaim 8px on each side from the 14px stage gutters for seven 44px controls. */
-  .stage-scroll .library-list-toolbar:not([data-search-open]),
-  .stage-scroll .collection-detail-toolbar.collection-unified-toolbar { margin-left:-8px;margin-right:-8px; }
+  .stage-scroll .library-list-toolbar:not([data-search-open]) { margin-left:-8px;margin-right:-8px; }
 }
 
 .track-selection-toolbar,.track-selection-main,.track-selection-slot { position:relative;display:flow-root;min-width:0; }

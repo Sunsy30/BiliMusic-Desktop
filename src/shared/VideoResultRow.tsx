@@ -92,7 +92,7 @@ export function VideoResultRow({
           )}
         </span>
       </button>
-      {actions && <div className="video-result-actions">{actions}</div>}
+      {actions && <div className="video-result-actions ui-tail-actions">{actions}</div>}
     </div>
   )
 }

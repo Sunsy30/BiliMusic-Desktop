@@ -199,7 +199,8 @@
       "ActionMenu",
       "Artwork",
       "CollectionDialog",
-      "ListSkeleton"
+      "ListSkeleton",
+      "RowGroup"
     ],
     "cases": [
       "controls",
@@ -227,7 +228,8 @@
     "regression": [
       "tests/hub-toolbar.test.mjs",
       "tests/video-discovery.test.mjs",
-      "tests/inline-video-parts.test.mjs"
+      "tests/inline-video-parts.test.mjs",
+      "tests/rows-r37.test.tsx"
     ]
   },
   {
@@ -285,7 +287,9 @@
     "controls": [
       "Artwork",
       "CollectionDialog",
-      "ListSkeleton"
+      "ListSkeleton",
+      "MediaRow",
+      "RowGroup"
     ],
     "cases": [
       "controls",
@@ -304,7 +308,9 @@
     "regression": [
       "tests/downloads-queue-toolbar.test.mjs",
       "tests/r34-freeze-drill.test.mjs",
-      "tests/sticky-toolbar-radius.test.tsx"
+      "tests/sticky-toolbar-radius.test.tsx",
+      "tests/rows-r37.test.tsx",
+      "tests/rows-r37-states.test.tsx"
     ]
   },
   {
@@ -455,6 +461,7 @@
       "ListSearch",
       "ListSkeleton",
       "OverlayRoot",
+      "RowGroup",
       "Select"
     ],
     "cases": [
@@ -504,7 +511,9 @@
       "tests/sticky-scroll-layout.test.tsx",
       "tests/windowed-rows-sticky.test.tsx",
       "tests/library-list-search-scroll.test.tsx",
-      "tests/sticky-toolbar-radius.test.tsx"
+      "tests/sticky-toolbar-radius.test.tsx",
+      "tests/rows-r37.test.tsx",
+      "tests/rows-r37-states.test.tsx"
     ]
   },
   {
@@ -821,7 +830,8 @@
     "controls": [
       "Artwork",
       "CollectionDialog",
-      "ListSkeleton"
+      "ListSkeleton",
+      "RowGroup"
     ],
     "cases": [
       "controls",
@@ -959,6 +969,7 @@
       "OverlayRoot",
       "PageFrame",
       "Popover",
+      "RowGroup",
       "SegmentedTabs"
     ],
     "cases": [
@@ -1034,6 +1045,7 @@
       "tests/collection-dialog.test.mjs",
       "tests/ui-primitives-guard.test.mjs",
       "tests/ui-rows.test.tsx",
+      "tests/rows-r37.test.tsx",
       "tests/rows-layout-compat.test.ts",
       "tests/sticky-scroll-layout.test.tsx",
       "tests/windowed-rows-sticky.test.tsx",

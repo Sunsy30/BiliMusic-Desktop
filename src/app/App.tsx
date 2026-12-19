@@ -509,8 +509,11 @@ export function App() {
   }
   const hub = (
     <PlaylistsView
-      playlists={allPlaylists}
+      playlists={playlists.data ?? []}
       loading={playlists.isLoading}
+      error={playlists.error}
+      retrying={playlists.isFetching}
+      onRetry={() => void playlists.refetch()}
       onOpen={openPlaylist}
       onRemoved={playlistRemoved}
       onCreate={() => setCreatingPlaylist(true)}

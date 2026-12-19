@@ -1022,3 +1022,51 @@
     transition: none;
   }
 }
+
+/* R37: music library, search/list rows and collection rows share 44px touch
+   targets and the same tail alignment on phones and tablets. */
+.library-duration { white-space: nowrap; }
+:root[data-layout="mobile"] .library-track .library-copy { min-height: var(--layout-tail-size, 44px); align-content: center; }
+:root[data-layout="mobile"] .library-track-actions button,
+:root[data-layout="mobile"] .library-art { min-width: var(--layout-tail-size, 44px); min-height: var(--layout-tail-size, 44px); }
+:root[data-layout="mobile"] .library-list-toolbar .collection-actions > button { min-height: var(--control-touch); }
+:root[data-layout="mobile"] .library-toolbar-icons { --library-icon-target: var(--control-touch); }
+:root[data-layout="mobile"] .library-toolbar-icons > .action-menu-trigger,
+:root[data-layout="mobile"] .library-toolbar-icons > .locate-current-button,
+:root[data-layout="mobile"] .library-toolbar-icons .list-search > .collection-icon,
+:root[data-layout="mobile"] .library-toolbar-icons .list-sort-control > .action-menu-trigger,
+:root[data-layout="mobile"] .playlist-sticky-toolbar .list-sort-control > .action-menu-trigger,
+:root[data-layout="mobile"] .collection-detail-toolbar .collection-icon,
+:root[data-layout="mobile"] .collection-detail-toolbar .action-menu-trigger {
+  width: var(--control-touch);
+  min-width: var(--control-touch);
+  height: var(--control-touch);
+  min-height: var(--control-touch);
+  padding: 0;
+}
+:root[data-layout="mobile"] .collection-detail-toolbar .collection-order { width: auto; min-width: 0; min-height: var(--control-touch); padding: 0 8px; }
+:root[data-layout="mobile"] .listening-library .library-action-rail button,
+:root[data-layout="mobile"] .collections-view .collections-heading-actions button {
+  width: var(--control-touch);
+  min-width: var(--control-touch);
+  height: var(--control-touch);
+  min-height: var(--control-touch);
+}
+:root[data-layout="mobile"] .listening-library .library-action-rail .library-import-action,
+:root[data-layout="mobile"] .collections-view .collections-heading-actions .library-import-action {
+  width: auto;
+  padding: 0 10px;
+}
+:root[data-layout="mobile"] .library-gallery .library-entry:not(.library-entry-sidebar) > .action-menu-trigger { width: var(--control-touch); min-width: var(--control-touch); height: var(--control-touch); min-height: var(--control-touch); }
+:root[data-layout="mobile"] .collection-detail-toolbar .collection-primary,
+:root[data-layout="mobile"] .collection-detail-toolbar .collection-resume { min-height: var(--control-touch); }
+:root[data-layout="mobile"] .video-parts-list .video-part-row .track-selection-slot button,
+:root[data-layout="mobile"] .video-parts-list .video-part-row > .icon-action { min-width: var(--control-touch); min-height: var(--control-touch); }
+:root[data-layout="mobile"] .video-result-actions .action-menu-trigger,
+:root[data-layout="mobile"] .video-result-actions .icon-action,
+:root[data-layout="mobile"] .video-result-actions .collection-bookmark {
+  width: var(--control-touch);
+  min-width: var(--control-touch);
+  height: var(--control-touch);
+  min-height: var(--control-touch);
+}

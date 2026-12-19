@@ -1,6 +1,7 @@
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
 import {ListSkeleton} from '../../shared/ListSkeleton'
 import {useListRows} from '../../shared/useListRows'
+import {RowGroup} from '../../shared/Rows'
 import {useRef, useState} from 'react'
 import {useListPreferences, playlistEntity} from '../../services/listPreferences'
 import {rankList} from '../../services/listOrdering'
@@ -16,6 +17,7 @@ import {ImportPlaylistButton} from './ImportFavorites'
 import {HubToolbar} from './HubToolbar'
 import {useCompactLayout} from '../../shared/useCompactLayout'
 import {isMobile} from '../../services/platform'
+import {commandErrorMessage} from '../../services/desktopApi'
 
 const tabs = [
   {id: 'playlists', label: '歌单'},
@@ -26,6 +28,9 @@ const tabs = [
 export function PlaylistsView({
   playlists,
   loading,
+  error,
+  retrying,
+  onRetry,
   onOpen,
   onRemoved,
   onCreate,
@@ -38,6 +43,9 @@ export function PlaylistsView({
 }: {
   readonly playlists: Playlist[]
   readonly loading?: boolean
+  readonly error?: unknown
+  readonly retrying?: boolean
+  readonly onRetry?: () => void
   readonly onOpen: (id: string) => void
   readonly onRemoved: (id: string) => void
   readonly onCreate: () => void
@@ -59,6 +67,7 @@ export function PlaylistsView({
     '整理歌单',
     {layout: 'grid'}
   )
+  const failed = Boolean(error)
   return (
     <section className="playlists-view listening-library">
       <SwipeTabPages
@@ -96,7 +105,20 @@ export function PlaylistsView({
                   {organizer.error}
                 </p>
               )}
-              <PlaylistGrid playlists={organizer.order(ordered, playlistEntity)} organizer={organizer} active={active} loading={!visible} onOpen={onOpen} onRemoved={onRemoved} />
+              {failed && (
+                <p className="inline-error" role="alert">
+                  {commandErrorMessage(error, '歌单读取失败，请稍后重试')}
+                  {onRetry && (
+                    <>
+                      {' '}
+                      <button type="button" className="collection-flat-button" disabled={retrying} onClick={onRetry}>
+                        {retrying ? '正在重试…' : '重试'}
+                      </button>
+                    </>
+                  )}
+                </p>
+              )}
+              <PlaylistGrid playlists={organizer.order(ordered, playlistEntity)} organizer={organizer} active={active} loading={!visible} failed={failed} onOpen={onOpen} onRemoved={onRemoved} />
             </>
           )
         }}
@@ -105,18 +127,18 @@ export function PlaylistsView({
   )
 }
 
-function PlaylistGrid({playlists, organizer, loading, active, onOpen, onRemoved}: {playlists: Playlist[]; loading: boolean; active: boolean; organizer: Organizer; onOpen: (id: string) => void; onRemoved: (id: string) => void}) {
+function PlaylistGrid({playlists, organizer, loading, active, failed, onOpen, onRemoved}: {readonly playlists: Playlist[]; readonly loading: boolean; readonly active: boolean; readonly failed: boolean; readonly organizer: Organizer; readonly onOpen: (id: string) => void; readonly onRemoved: (id: string) => void}) {
   const root = useRef<HTMLDivElement>(null)
   const rendered = useListRows(playlists, 'playlists', {active, all: organizer.editing})
   useListReveal(root, loading, playlists.length > 0, active)
-  return loading ? (
-    <ListSkeleton label="正在读取歌单" />
-  ) : (
-    <div ref={root} className="playlist-grid library-gallery" {...organizer.listProps}>
+  if (loading) return <ListSkeleton label="正在读取歌单" />
+  if (!playlists.length) return failed ? null : <p className="collection-empty">还没有歌单，点击右上角新建或导入。</p>
+  return (
+    <RowGroup divided={false} ref={root} className="playlist-grid library-gallery" {...organizer.listProps}>
       {rendered.rows.map(playlist => (
         <PlaylistEntry gallery key={playlist.id} playlist={playlist} order={{organizer, id: playlistEntity(playlist)}} onOpen={() => onOpen(playlist.id)} onRemoved={() => onRemoved(playlist.id)} />
       ))}
       {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
-    </div>
+    </RowGroup>
   )
 }
