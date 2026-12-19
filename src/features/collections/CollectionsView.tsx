@@ -6,12 +6,13 @@ import {focusSearch} from '../../shared/focusSearch'
 import {accountQueryKey} from '../../services/queryKeys'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {ChevronDown, ChevronRight, Folder, Search, X} from '../../shared/icons'
-import {useRef, useState} from 'react'
+import {useEffect, useRef, useState} from 'react'
+import {createPortal} from 'react-dom'
 import {accountEpoch} from '../../services/accountScope'
 import {changeCollection, listCollections, type Collection} from '../../services/collections'
 import {commandErrorMessage} from '../../services/desktopApi'
 import type {Playlist} from '../../domain/library'
-import {rankList, sortList} from '../../services/listOrdering'
+import {rankList} from '../../services/listOrdering'
 import {useListPreferences} from '../../services/listPreferences'
 import {parseSeasonReference} from '../../services/mediaSources'
 import {isMobile} from '../../services/platform'
@@ -24,6 +25,7 @@ import {PlaylistEntry} from '../library/PlaylistEntry'
 import {HubToolbar} from '../library/HubToolbar'
 import {FolderEditor, FolderMenu} from './CollectionFolderControls'
 import {CollectionMenu} from './CollectionMenu'
+import {collectionFolderEntity, collectionItemEntity, collectionOrderEntity, orderCollectionItems} from './collectionOrdering'
 
 const useCollections = () => useQuery({queryKey: accountQueryKey('collections'), queryFn: listCollections})
 
@@ -31,6 +33,8 @@ export function CollectionsView({
   hideHeading = false,
   sidebar = false,
   actionsHost,
+  headingHost,
+  onSearchAll,
   folderId,
   linkedFolders = [],
   onOpenFolder,
@@ -42,6 +46,8 @@ export function CollectionsView({
   readonly sidebar?: boolean
   readonly hideHeading?: boolean
   readonly actionsHost?: HTMLElement | null
+  readonly headingHost?: HTMLElement | null
+  readonly onSearchAll?: () => void
   readonly folderId?: string
   readonly linkedFolders?: Playlist[]
   readonly onOpenFolder: (id: string) => void
@@ -57,17 +63,36 @@ export function CollectionsView({
   const client = useQueryClient()
   const [expanded, setExpanded] = useState(() => localStorage.getItem('collection-expanded') !== 'false')
   const filterInput = useRef<HTMLInputElement>(null)
-  const [searchOpen, setSearchOpen] = useState(false)
-  const [filter, setFilter] = useState('')
+  const filterTrigger = useRef<HTMLButtonElement>(null)
+  const searchScope = `${accountEpoch()}:${folderId ?? 'root'}`
+  const [searchState, setSearchState] = useState({scope: searchScope, open: false, filter: ''})
+  const searchOpen = searchState.scope === searchScope && searchState.open
+  const filter = searchState.scope === searchScope ? searchState.filter : ''
+  const restoreSearchFocus = useRef(false)
+  const updateSearch = (next: {open?: boolean; filter?: string}) =>
+    setSearchState(previous => {
+      const base = previous.scope === searchScope ? previous : {scope: searchScope, open: false, filter: ''}
+      return {...base, ...next, scope: searchScope}
+    })
+  const closeSearch = (restoreFocus = false) => {
+    restoreSearchFocus.current = restoreFocus
+    updateSearch({filter: '', open: false})
+  }
+  useEffect(() => {
+    if (searchOpen || searchState.open || !restoreSearchFocus.current) return
+    restoreSearchFocus.current = false
+    requestAnimationFrame(() => filterTrigger.current?.focus({preventScroll: true}))
+  }, [searchOpen, searchState.open])
   const refresh = () => void client.invalidateQueries({queryKey: accountQueryKey('collections')})
   const root = folderId === undefined
   const compact = useCompactLayout()
   const preferences = useListPreferences()
-  const listSort = useListSort(`collectionFolder:${folderId || ''}`)
+  const preferenceRows = preferences.data?.preferences || []
+  const listSort = useListSort(collectionOrderEntity(folderId))
   const folders = rankList(
     (visibleCollections?.folders || []).filter(f => f.scope !== 'creators'),
-    preferences.data?.preferences || [],
-    f => `collectionFolder:${f.id}`
+    preferenceRows,
+    f => collectionFolderEntity(f.id)
   )
   const move = useMutation({
     mutationFn: async ({item, target}: {item: Collection; target: string}) => {
@@ -84,19 +109,43 @@ export function CollectionsView({
     </span>
   )
   const rawItems = visibleCollections?.items.filter(item => !item.bvid.startsWith('up:')) || []
-  const items = root ? rankList(rawItems, preferences.data?.preferences || [], i => `collection:${i.bvid}`) : sortList(rawItems, listSort.rule, i => ({id: i.bvid, name: i.title, date: listSort.dates[i.bvid], playCount: listSort.playCounts[i.bvid]}))
   const needle = filter.trim().toLowerCase()
-  const organizer = useOrganizer(root && !needle ? [...folders.map(folder => ({id: `collectionFolder:${folder.id}`, name: folder.name, group: 'folders'})), ...items.filter(item => !item.folderId).map(item => ({id: `collection:${item.bvid}`, name: item.title || item.bvid, group: 'items'}))] : [], '整理收藏', {
-    layout: sidebar ? 'list' : 'grid'
-  })
   const matches = (value: string) => value.toLowerCase().includes(needle)
-  const visibleItems = items.filter(item => (root && needle ? true : item.folderId === (folderId || '')) && matches(item.title || item.bvid))
+  const orderValues = {dates: listSort.dates, playCounts: listSort.playCounts}
+  const rootItems = root
+    ? orderCollectionItems(
+        rawItems.filter(item => !item.folderId),
+        listSort.rule,
+        preferenceRows,
+        orderValues
+      )
+    : []
+  const folderItems = root
+    ? []
+    : orderCollectionItems(
+        rawItems.filter(item => item.folderId === folderId),
+        listSort.rule,
+        preferenceRows,
+        orderValues
+      )
+  const searchItems = root && needle ? orderCollectionItems(rawItems, listSort.rule, preferenceRows, orderValues) : []
+  const rootDisplayItems = needle ? searchItems : rootItems
+  const displayItems = root ? rootDisplayItems : folderItems
+  const visibleItems = displayItems.filter(item => matches(item.title || item.bvid))
+  const folderEntries = folderItems.map(item => ({id: collectionItemEntity(item.bvid), name: item.title || item.bvid, group: 'items'}))
+  const rootEntries = [...folders.map(folder => ({id: collectionFolderEntity(folder.id), name: folder.name, group: 'folders'})), ...rootItems.map(item => ({id: collectionItemEntity(item.bvid), name: item.title || item.bvid, group: 'items'}))]
+  const directoryEntries = root ? rootEntries : folderEntries
+  const organizerItems = needle ? [] : directoryEntries
+  const organizer = useOrganizer(organizerItems, '整理收藏', {
+    layout: sidebar ? 'list' : 'grid',
+    scope: `collections:${root ? 'root' : folderId}`
+  })
   const matchedFolders = root ? folders.filter(item => matches(item.name)) : []
   const matchedLinked = root ? linkedFolders.filter(item => matches(item.name)) : []
   const entriesInOrder = [
-    ...matchedFolders.map(folder => ({id: `collectionFolder:${folder.id}`, kind: 'folder' as const, folder})),
+    ...matchedFolders.map(folder => ({id: collectionFolderEntity(folder.id), kind: 'folder' as const, folder})),
     ...matchedLinked.map(playlist => ({id: `linked:${playlist.id}`, kind: 'linked' as const, playlist})),
-    ...visibleItems.map(item => ({id: `collection:${item.bvid}`, kind: 'item' as const, item}))
+    ...visibleItems.map(item => ({id: collectionItemEntity(item.bvid), kind: 'item' as const, item}))
   ]
   const rendered = useListRows(
     organizer.order(entriesInOrder, entry => entry.id),
@@ -115,7 +164,7 @@ export function CollectionsView({
       {rendered.rows.map(entry => {
         if (entry.kind === 'folder') {
           const {folder} = entry
-          const contents = items.filter(item => item.folderId === folder.id)
+          const contents = rawItems.filter(item => item.folderId === folder.id)
           const onOpen = () => onOpenFolder(folder.id)
           return (
             <LibraryArtworkEntry
@@ -187,49 +236,102 @@ export function CollectionsView({
         {moveError}
       </section>
     )
+  const inHeader = headingHost !== undefined
+  const folderTitle = folder?.name || '收藏夹'
+  const searchTrigger = (
+    <button
+      ref={filterTrigger}
+      type="button"
+      className="collection-icon library-search-action"
+      aria-label="搜索收藏合集"
+      title="搜索收藏合集"
+      aria-expanded={searchOpen}
+      disabled={organizer.editing}
+      onClick={() => {
+        if (searchOpen) {
+          closeSearch()
+        } else focusSearch(() => updateSearch({open: true}), filterInput)
+      }}
+    >
+      <Search size={18} />
+    </button>
+  )
+  const sortControl = (root || folder) && <ListSort entity={collectionOrderEntity(folderId)} disabled={organizer.editing} />
   const actions = (
     <div className={`collections-heading-actions hub-toolbar-actions${root ? ' library-action-rail' : ''}`}>
-      {root && (
-        <>
-          {organizer.controls}
-          <FolderEditor iconOnly action="create" disabled={organizer.editing} onDone={refresh} />
-        </>
-      )}
-      <button
-        type="button"
-        className="collection-icon library-search-action"
-        aria-label="搜索收藏合集"
-        aria-expanded={searchOpen}
-        disabled={organizer.editing}
-        onClick={() => {
-          if (searchOpen) {
-            setSearchOpen(false)
-            setFilter('')
-          } else focusSearch(() => setSearchOpen(true), filterInput)
-        }}
-      >
-        <Search size={18} />
-      </button>
-      {!root && folder && <ListSort entity={`collectionFolder:${folder.id}`} />}
+      {organizer.controls}
+      {root && <FolderEditor iconOnly action="create" disabled={organizer.editing} onDone={refresh} />}
+      {searchTrigger}
+      {sortControl}
       {!root && folder && <FolderMenu folder={folder} onChanged={refresh} onRemoved={() => onFolderRemoved?.(folder.id)} />}
     </div>
   )
-  const search = searchOpen && (
-    <label className="collections-search detail-search">
-      <Search size={16} />
-      <input ref={filterInput} aria-label="搜索收藏合集" placeholder="搜索合集或收藏夹" value={filter} readOnly={organizer.editing} onChange={event => setFilter(event.target.value)} />
-      <button
-        type="button"
-        aria-label="关闭合集搜索"
-        onClick={() => {
-          setFilter('')
-          setSearchOpen(false)
-        }}
-      >
-        <X size={16} />
-      </button>
-    </label>
+  const compactActions = (
+    <div className="collections-heading-actions collections-header-actions">
+      {organizer.editing ? (
+        organizer.controls
+      ) : (
+        <>
+          {searchTrigger}
+          {sortControl}
+          {!root && folder && <FolderMenu folder={folder} onChanged={refresh} onRemoved={() => onFolderRemoved?.(folder.id)} onOrganize={organizer.start} organizeDisabled={!organizer.canEdit} onSearchAll={onSearchAll} />}
+        </>
+      )}
+    </div>
   )
+  const searchRow = searchOpen && (
+    <div className={`collections-search-row${inHeader ? ' collections-header-search-row' : ''}`}>
+      <label className="collections-search detail-search">
+        <Search size={16} aria-hidden="true" />
+        <input
+          ref={filterInput}
+          aria-label="搜索收藏合集"
+          placeholder="搜索合集或收藏夹"
+          value={filter}
+          readOnly={organizer.editing}
+          onChange={event => updateSearch({filter: event.target.value})}
+          onKeyDown={event => {
+            if (event.key === 'Enter') {
+              event.preventDefault()
+              event.stopPropagation()
+              return
+            }
+            if (event.key !== 'Escape') return
+            event.preventDefault()
+            event.stopPropagation()
+            closeSearch(true)
+          }}
+        />
+        {filter && (
+          <button
+            type="button"
+            aria-label="清空合集搜索"
+            onClick={() => {
+              updateSearch({filter: ''})
+              requestAnimationFrame(() => filterInput.current?.focus({preventScroll: true}))
+            }}
+          >
+            <X size={16} />
+          </button>
+        )}
+      </label>
+      <button type="button" className="collections-search-cancel" aria-label="关闭合集搜索" onClick={() => closeSearch(true)}>
+        取消
+      </button>
+    </div>
+  )
+  const headerContent =
+    inHeader &&
+    (searchOpen ? (
+      searchRow
+    ) : (
+      <>
+        <strong className="collections-page-title" title={folderTitle} data-collections-title="">
+          {folderTitle}
+        </strong>
+        {compactActions}
+      </>
+    ))
   return (
     <section className="collections-view collections-embedded">
       {hideHeading && root ? (
@@ -240,7 +342,7 @@ export function CollectionsView({
           summary={
             visibleCollections && (
               <>
-                {items.length + linkedFolders.length} 项收藏{folders.length > 0 && <small> · {folders.length} 个文件夹</small>}
+                {rawItems.length + linkedFolders.length} 项收藏{folders.length > 0 && <small> · {folders.length} 个文件夹</small>}
               </>
             )
           }
@@ -250,18 +352,17 @@ export function CollectionsView({
           <h3>收藏</h3>
           {actions}
         </div>
-      ) : (
-        <>
-          <div className="collections-heading">
-            <h3>{folder?.name || '收藏'}</h3>
+      ) : inHeader ? null : (
+        <StickyListToolbar sticky={!sidebar && !root}>
+          <div className="collections-heading collections-directory-heading">
+            <h3 title={folder?.name || '收藏'}>{folder?.name || '收藏'}</h3>
+            {actions}
           </div>
-          <StickyListToolbar sticky={!sidebar && !root}>
-            <div className="collections-heading collections-tools-only">{actions}</div>
-            {search}
-          </StickyListToolbar>
-        </>
+          {searchRow}
+        </StickyListToolbar>
       )}
-      {root && search}
+      {root && searchRow}
+      {inHeader && headingHost && createPortal(headerContent, headingHost)}
       {query.error && (
         <p className="inline-error">
           {commandErrorMessage(query.error)}{' '}

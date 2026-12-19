@@ -2,7 +2,7 @@ import {useEffect, useState, type SyntheticEvent} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
 import {accountEpoch} from '../../services/accountScope'
 import {accountKeyAt} from '../../services/queryKeys'
-import {Folder, FolderPlus, Palette, Plus} from '../../shared/icons'
+import {Folder, FolderPlus, ListFilter, Palette, Plus, Search} from '../../shared/icons'
 import {changeCollection} from '../../services/collections'
 import {commandErrorMessage} from '../../services/desktopApi'
 import {CollectionDialog} from '../../shared/CollectionDialog'
@@ -141,7 +141,27 @@ export function FolderEditor({
 
 type FolderInfo = {id: string; name: string}
 
-export function FolderMenu({folder, contextPosition, onOpen, onChanged, onRemoved, creator = false}: {readonly creator?: boolean; readonly folder: FolderInfo; readonly contextPosition?: MenuPosition; readonly onOpen?: () => void; readonly onChanged: () => void; readonly onRemoved: () => void}) {
+export function FolderMenu({
+  folder,
+  contextPosition,
+  onOpen,
+  onOrganize,
+  organizeDisabled,
+  onSearchAll,
+  onChanged,
+  onRemoved,
+  creator = false
+}: {
+  readonly creator?: boolean
+  readonly folder: FolderInfo
+  readonly contextPosition?: MenuPosition
+  readonly onOpen?: () => void
+  readonly onOrganize?: () => void
+  readonly organizeDisabled?: boolean
+  readonly onSearchAll?: () => void
+  readonly onChanged: () => void
+  readonly onRemoved: () => void
+}) {
   const [action, setAction] = useState<'rename' | 'delete' | 'icon'>()
   return (
     <>
@@ -158,6 +178,19 @@ export function FolderMenu({folder, contextPosition, onOpen, onChanged, onRemove
               >
                 <Folder size={16} />
                 打开文件夹
+              </button>
+            )}
+            {onOrganize && (
+              <button
+                role="menuitem"
+                disabled={organizeDisabled}
+                onClick={() => {
+                  close()
+                  onOrganize()
+                }}
+              >
+                <ListFilter size={16} />
+                整理收藏
               </button>
             )}
             <button
@@ -190,6 +223,18 @@ export function FolderMenu({folder, contextPosition, onOpen, onChanged, onRemove
             >
               删除文件夹
             </button>
+            {onSearchAll && (
+              <button
+                role="menuitem"
+                onClick={() => {
+                  close()
+                  onSearchAll()
+                }}
+              >
+                <Search size={16} />
+                搜索全部歌曲
+              </button>
+            )}
           </>
         )}
       </ActionMenu>

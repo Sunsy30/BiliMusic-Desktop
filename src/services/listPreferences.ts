@@ -12,7 +12,11 @@ export function useSaveListPreferences() {
   const client = useQueryClient()
   return async (changes: ListPreference[]) => {
     const epoch = accountEpoch()
-    if (inDesktopShell) await invoke('list_preferences_save', {changes})
+    if (inDesktopShell) {
+      const expectedAccountSession = await invoke<string>('account_session')
+      if (epoch !== accountEpoch()) throw Error('账号已切换，请重新打开列表')
+      await invoke('list_preferences_save', {changes, expectedAccountSession})
+    }
     if (epoch !== accountEpoch()) throw Error('账号已切换，请重新打开列表')
     client.setQueryData<ListPreferences>(accountKeyAt(epoch, 'list-preferences'), previous => ({
       dates: previous?.dates || {},

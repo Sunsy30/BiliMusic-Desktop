@@ -7,7 +7,7 @@
 | 页面 | 滚动容器 | 工具栏 | 行组件 | 操作来源 |
 | --- | --- | --- | --- | --- |
 | 音乐库：歌单、我喜欢、最近播放、历史、多选 | `App.tsx` 的 `.stage-scroll`（`contentScroll`）→ `LibraryView` | `LibraryView` 内 `StickyListToolbar` + `TrackSelectionToolbar` + `.library-list-toolbar` | `WindowedRows` → `.library-track`（封面、标题、时长、尾槽） | 行内喜欢/更多按钮；`TrackActions`、`useTrackSelection` 批量操作、`ListSort`、`ListSearch` |
-| 音乐库：歌单卡片、收藏目录、UP 主目录 | `App.tsx` 的 `.stage-scroll` → `PlaylistsView` / `CollectionsView` / `CreatorsView` | `HubToolbar` 或 `.collections-heading`，部分位于侧栏 | `.playlist-grid > .library-entry`、`.collection-entries`、`.creator-entry`、收藏/UP 主详情卡片 | 文件夹/歌单操作在标题工具栏或 `ActionMenu`；卡片点击进入详情 |
+| 音乐库：歌单卡片、收藏目录、UP 主目录 | `App.tsx` 的 `.stage-scroll` → `PlaylistsView` / `CollectionsView` / `CreatorsView` | `HubToolbar` 或 `.collections-heading`，部分位于侧栏 | `.playlist-grid > .library-entry`、`.collection-entries`、`.creator-entry`、收藏/UP 主详情卡片 | 文件夹/歌单操作在标题工具栏或 `ActionMenu`；卡片点击进入详情；收藏目录与当前文件夹使用 `useOrganizer` 手排与 `ListSort` 规则排序 |
 | 搜索：视频结果、分 P | `App.tsx` 的 `.stage-scroll`（`searchScroll`）→ `SearchView` | `.search-results-toolbar`（结果数、双列切换） | `.video-result-list` → `SearchResultCard` + `VideoResultRow`；展开分 P 用 `VideoPartsList` / `.parts-list` | `VideoResultRow` 回调、行内下载/喜欢/更多、`TrackActions` |
 | 合集详情与分 P | `App.tsx` 的 `.stage-scroll`（`contentScroll`）→ `CollectionDetail` | `VideoPartsList` 的 `StickyListToolbar` → `.collection-detail-toolbar` / `.video-parts-toolbar` | `VideoPartsList` → `.video-result-card`（视频）或 `.part-entry.video-part-row`（分 P） | `CollectionDetail` 传入主播放/刷新/更多；行内选择、隐藏、更多走 `TrackActions` |
 | 下载 | `App.tsx` 的 `.stage-scroll`（`contentScroll`）→ `DownloadsView` | `StickyListToolbar.downloads-toolbar`；目录与歌曲工具栏共用 | `.download-list` → `.download-directory` / `.download-row` / `.download-catalog-row` | 行内播放、重试、导出、删除、暂停/继续；`DownloadRemoval` 批量选择 |
@@ -56,8 +56,18 @@
 - 状态反馈：下载列表读取失败时显示错误和重试，重试只重新读取当前账号的下载列表，不触发下载或队列写入；歌单页区分加载骨架、空态提示与读取失败重试，空态提示可新建或导入歌单。
 - 回归：新增 `tests/rows-r37.test.tsx` 覆盖共享容器/尾槽、下载行进度与动作分离、隐藏页虚拟测量保持与几何守护，`tests/rows-r37-states.test.tsx` 覆盖下载读取失败重试与歌单加载/空态/失败状态；既有 `tests/library-list-search-scroll.test.tsx`、`tests/windowed-rows-sticky.test.tsx`、`tests/sticky-scroll-layout.test.tsx`、`tests/ui-rows.test.tsx` 与 `tests/rows-layout-compat.test.ts` 继续通过。搜索与 UP 主列表由另一会话负责，本清单不登记其页面改造；大屏版沿用现有大屏行/卡片布局复核。
 
+## R38 收藏目录内排序与标题工具栏
+
+- 排序模型：新增 `src/features/collections/collectionOrdering.ts`，复用 `listOrdering` 的 `rankList`/`sortList` 与 `useListSort`/`useOrganizer`。根目录和每个文件夹分别用 `collectionFolder:` / `collectionFolder:<id>` 的 `sortRule`，条目手排复用 `collection:<bvid>` 的 `displayRank`；名称、日期、播放量规则不写入手排，缺日期/播放量的条目顺序稳定，切回默认规则继续展示已保存手排顺序。
+- 真实接线：`CollectionsView` 将当前完整目录（根目录文件夹和根收藏，或当前文件夹的全部条目）交给 `useOrganizer`；根目录与文件夹工具栏都接入真实整理与排序控件，保留根目录新建收藏夹和每项文件夹菜单，键盘方向键调整并保留手柄焦点，触屏沿用共享拖动手势。文件夹内手排、规则切换、根目录手排各自读写实体，不修改无关目录；拖入/移出条目保持各目录已有相对顺序。
+- 标题与工具栏：桌面/平板横屏文件夹标题、整理、搜索、排序、文件夹操作放入同一个 `StickyListToolbar` 行，使用当前文件夹名替代通用标题和独立标题行；长名称单行省略并保留完整提示。根目录补齐 `collectionFolder:` 排序入口，根新建收藏夹与文件夹更多菜单继续可用。搜索在原区域展开，支持清空与取消，Esc/取消恢复搜索触发按钮焦点。
+- 手机页框：`App.tsx` 顶栏 `.mobile-page-heading` 提供标题插槽，`CollectionsView` 在窄屏通过 React portal 将当前文件夹名与搜索、排序、更多挂入同一行，并在该页不再渲染页内标题/工具栏；列表仍使用原 `.stage-scroll` 滚动根。更多菜单提供整理收藏与搜索全部歌曲，整理中切换为取消/完成，搜索展开后占用当前工具栏（输入、清空、取消，Esc 取消），长名称单行省略并保留完整 `title`，返回按钮与操作热区 44px。`App.tsx` 不再单独查询 `collections` 解析文件夹标题，避免重复请求与重复标题；桌面/平板横屏只保留目录工具栏内的一份标题与操作。
+- 过滤与会话校验：搜索或筛选期间禁用整理且不产生偏好写入，搜索/筛选状态绑定目录与账号会话；`useOrganizer` 以目录范围、操作令牌和账号会话校验异步保存，切目录或切号取消草稿并忽略迟到结果；保存失败保留草稿与错误，取消恢复持久化顺序。`useSaveListPreferences` 与 `list_preferences_save` 增加账号会话校验；根目录规则 `collectionFolder:` 仅本机保存并在同步应用后保留，未扩同步字段或记录类型。
+- 边界：后续多选/批量仍未做，未改 R39；`collection:<bvid>` 的 `displayRank` 由条目实体持有，移入其他目录后沿用已有 rank 作为该目录的稳定位置依据，不额外清理或重写其他目录。大屏版继续复用现有 `rankList` 排序入口，不在本次会话改动。
+- 回归：`tests/collections-order-model.test.ts` 覆盖实体隔离、规则纯排序、缺数据稳定、文件夹名称解析与同步形态往返；`tests/collections-folder-order.test.tsx` 覆盖 A/B/根目录切换、重启持久化、键盘调整与焦点、规则切回手排、筛选防护、写失败回退、切号与目录切换的迟到提交隔离、移入移出、标题工具栏同排结构、长名称、搜索清空/取消、窄屏顶部标题插槽唯一标题与更多菜单整理/全局搜索入口、根目录排序/新建/更多入口。
+
 ## 改前问题样本
 
 - 存储空间每项独立大卡，窗口较窄时明细纵向堆叠；基线截图由独立会话记录，本 PR 只负责改后行为与共享入口。
 - R37 改前样本：音乐库歌曲/下载/分 P 行使用叠卡或不同内边距与间距，手机热区不足 44；歌单与收藏卡片间距不一致，桌面卡片标题与更多操作重叠。改后由上面的共享行几何与回归守护。
-- 其余 R38–R39 问题保持原入口不动，按 282.md 的产品规则后续逐项迁移；清单中的滚动容器、工具栏和行组件即为迁移边界。
+- R38 改前样本：根目录缺少排序入口，A/B 文件夹标题独占一行、工具栏另起一行，手机页面标题对所有文件夹显示通用「收藏夹」；改后由上面的标题工具栏、根目录排序入口、手机页框名称和回归守护覆盖。其余 R39 问题保持原入口不动，按 282.md 的产品规则后续逐项迁移；清单中的滚动容器、工具栏和行组件即为迁移边界。

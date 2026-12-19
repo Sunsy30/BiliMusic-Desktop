@@ -1052,6 +1052,12 @@
   height: var(--control-touch);
   min-height: var(--control-touch);
 }
+:root[data-layout="mobile"] .listening-library .library-action-rail .list-sort-control > .action-menu-trigger {
+  width: var(--control-touch);
+  min-width: var(--control-touch);
+  height: var(--control-touch);
+  min-height: var(--control-touch);
+}
 :root[data-layout="mobile"] .listening-library .library-action-rail .library-import-action,
 :root[data-layout="mobile"] .collections-view .collections-heading-actions .library-import-action {
   width: auto;

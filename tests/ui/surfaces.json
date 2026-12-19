@@ -213,7 +213,7 @@
       "src/features/collections/CollectionFolderControls.tsx": "overlay",
       "src/features/collections/CollectionMenu.tsx": "overlay",
       "src/features/collections/CollectionRemovalDialog.tsx": "overlay",
-      "src/features/collections/CollectionsView.tsx": "component",
+      "src/features/collections/CollectionsView.tsx": "overlay",
       "src/features/collections/CreatorFolderArtwork.tsx": "component",
       "src/features/collections/CreatorFolderStyleEditor.tsx": "component",
       "src/features/collections/CreatorTools.tsx": "overlay",
@@ -229,7 +229,9 @@
       "tests/hub-toolbar.test.mjs",
       "tests/video-discovery.test.mjs",
       "tests/inline-video-parts.test.mjs",
-      "tests/rows-r37.test.tsx"
+      "tests/rows-r37.test.tsx",
+      "tests/collections-order-model.test.ts",
+      "tests/collections-folder-order.test.tsx"
     ]
   },
   {

@@ -167,7 +167,8 @@
 .playlist-sticky-toolbar .library-list-toolbar,
 .playlist-sticky-toolbar .collection-detail-toolbar.collection-unified-toolbar,
 .playlist-sticky-toolbar .video-parts-toolbar,
-.playlist-sticky-toolbar .collections-heading.collections-tools-only {
+.playlist-sticky-toolbar .collections-heading.collections-tools-only,
+.playlist-sticky-toolbar .collections-directory-heading {
   min-height:38px;
   align-items:center;
   margin-top:0;
@@ -199,7 +200,8 @@
   .playlist-sticky-toolbar .library-list-toolbar,
   .playlist-sticky-toolbar .collection-detail-toolbar.collection-unified-toolbar,
   .playlist-sticky-toolbar .video-parts-toolbar,
-  .playlist-sticky-toolbar .collections-heading.collections-tools-only {
+  .playlist-sticky-toolbar .collections-heading.collections-tools-only,
+  .playlist-sticky-toolbar .collections-directory-heading {
     min-height:var(--control-touch);
   }
   .playlist-sticky-toolbar .collection-primary,
