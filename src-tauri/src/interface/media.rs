@@ -243,11 +243,27 @@ pub fn observe_native_listening(app: tauri::AppHandle) {
     });
 }
 
+pub(crate) fn listening_partition(database: &Database) -> Result<String, CommandError> {
+    let _connection = database.0.lock().map_err(CommandError::database)?;
+    let marker = database.1.join("active-profile");
+    let profile = match std::fs::read_to_string(&marker) {
+        Ok(profile) => profile,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(error) => return Err(CommandError::database(error)),
+    };
+    if profile.is_empty() {
+        return Ok("local".to_string());
+    }
+    if profile.len() <= 20 && profile.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Ok(profile);
+    }
+    Err(CommandError::database("账号身份无效"))
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn listening_scope(database: State<'_, Database>) -> Result<String, CommandError> {
-    let connection = database.0.lock().map_err(CommandError::database)?;
-    account_session(&connection).map_err(CommandError::database)
+    listening_partition(&database)
 }
 
 pub(crate) fn playback_account_matches(
@@ -441,6 +457,39 @@ pub async fn bili_creator_catalog(
 #[cfg(test)]
 mod playback_account_tests {
     use super::*;
+
+    #[test]
+    fn listening_partition_survives_reconnect_and_separates_accounts_from_sessions() {
+        let dir = std::env::temp_dir().join(format!(
+            "bilimusic-listening-partition-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let db = Database::open_at(dir.clone()).unwrap();
+        assert_eq!(listening_partition(&db).unwrap(), "local");
+        let guest_session = account_session(&db.0.lock().unwrap()).unwrap();
+        assert_ne!(guest_session, "local");
+        db.switch(Some(42), Some("SESSDATA=first")).unwrap();
+        let first_scope = listening_partition(&db).unwrap();
+        let first_session = account_session(&db.0.lock().unwrap()).unwrap();
+        assert_eq!(first_scope, "42");
+        assert!(!playback_account_matches(&db.0.lock().unwrap(), &first_scope).unwrap());
+        db.switch(Some(43), Some("SESSDATA=other")).unwrap();
+        assert_eq!(listening_partition(&db).unwrap(), "43");
+        db.switch(Some(42), Some("SESSDATA=reconnected")).unwrap();
+        let second_session = account_session(&db.0.lock().unwrap()).unwrap();
+        assert_eq!(listening_partition(&db).unwrap(), first_scope);
+        assert_ne!(second_session, first_session);
+        assert!(playback_account_matches(&db.0.lock().unwrap(), &second_session).unwrap());
+        assert!(!playback_account_matches(&db.0.lock().unwrap(), &first_session).unwrap());
+        drop(db);
+        let reopened = Database::open_at(dir.clone()).unwrap();
+        assert_eq!(listening_partition(&reopened).unwrap(), first_scope);
+        let reopened_session = account_session(&reopened.0.lock().unwrap()).unwrap();
+        assert_ne!(reopened_session, second_session);
+        assert_ne!(reopened_session, guest_session);
+        drop(reopened);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn returning_to_the_same_profile_rejects_samples_from_the_first_visit() {
