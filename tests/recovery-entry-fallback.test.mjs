@@ -185,7 +185,7 @@ async function runEntry(name, {url, status, withTheme = false}) {
     const shell = findRecoveryShell(rendered.element)
     assert.ok(shell, `${name} entry rendered RecoveryShell`)
     assert.equal(shell.props.status.recoveryRequired, true)
-    assert.equal(document.getElementById('app-bootstrap'), null)
+    assert.ok(document.getElementById('app-bootstrap') === null)
     return {dom, rendered}
   } catch (error) {
     cleanupDom(dom)

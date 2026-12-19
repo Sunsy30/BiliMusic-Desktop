@@ -343,7 +343,7 @@ test('cover arc flight and navigation effects run through production navigation,
   assert.equal(session.cancelled, true)
   assert.equal(session.commitCount, 0)
   assert.equal(registry.activeLeases, 0)
-  assert.equal(document.querySelector('.visual-motion-proxy-layer'), null)
+  assert.ok(document.querySelector('.visual-motion-proxy-layer') === null)
 
   const confirmed = controller.begin({
     kind: 'portal',
@@ -399,7 +399,7 @@ test('download gleam renders through production task progress runtime with deter
 
   controller.destroy()
   assert.equal(controller.destroyed, true)
-  assert.equal(root.querySelector('.visual-task-decoration'), null)
+  assert.ok(root.querySelector('.visual-task-decoration') === null)
   assert.equal(registry.activeLeases, 0)
   assert.equal(scheduler.getStats().subscribers, 0)
 })

@@ -442,7 +442,7 @@ test('independent window surface keeps only the close control and exposes no pla
     ['关闭歌词窗口']
   )
   assert.equal(view.container.querySelectorAll('input, select, textarea, [role="slider"], [data-region]').length, 0)
-  assert.equal(view.container.querySelector('.visual-layout-surface, .visual-host-control, .visual-turntable'), null)
+  assert.ok(view.container.querySelector('.visual-layout-surface, .visual-host-control, .visual-turntable') === null)
   assert.equal(controls, 0)
   view.unmount()
 })
@@ -499,8 +499,8 @@ test('independent window renders authorized readonly floating layout and falls b
   assert.equal(view.container.querySelectorAll('.floating-layout-translation').length, 1)
   assert.equal(view.container.querySelectorAll('.floating-lyric-line').length, 2)
   assert.equal(view.container.querySelector('.floating-drag')?.textContent, '')
-  assert.equal(view.container.querySelector('.floating-layout-surface button, .floating-layout-surface input, .floating-layout-surface select, .floating-layout-surface textarea, .floating-layout-surface [role="slider"]'), null)
-  assert.equal(view.container.querySelector('.floating-layout-surface .visual-host-control, .floating-layout-surface .visual-turntable'), null)
+  assert.ok(view.container.querySelector('.floating-layout-surface button, .floating-layout-surface input, .floating-layout-surface select, .floating-layout-surface textarea, .floating-layout-surface [role="slider"]') === null)
+  assert.ok(view.container.querySelector('.floating-layout-surface .visual-host-control, .floating-layout-surface .visual-turntable') === null)
   assert.deepEqual(
     [...view.container.querySelectorAll('button')].map(button => button.getAttribute('aria-label')),
     ['关闭歌词窗口']
@@ -512,7 +512,7 @@ test('independent window renders authorized readonly floating layout and falls b
   assert.equal(controls, 0)
 
   view.rerender(React.createElement(windowApi.FloatingLyricsSurface, props))
-  assert.equal(view.container.querySelector('.floating-layout-surface'), null)
+  assert.ok(view.container.querySelector('.floating-layout-surface') === null)
   assert.ok(view.container.querySelectorAll('.floating-lyric-line').length >= 2)
   assert.equal(view.container.querySelector('.floating-lyric-line.current')?.textContent, '你好')
   assert.equal(controls, 0)

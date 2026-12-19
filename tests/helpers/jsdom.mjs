@@ -1,3 +1,4 @@
+import '../../scripts/test-guard.mjs'
 // Component tests run in jsdom so React Testing Library can drive the real
 // disclosure rows: clicking a summary, typing in the percentage field and
 // reading the accessibility tree all need a DOM.
