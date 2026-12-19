@@ -47,6 +47,7 @@ import {createDesktopSleepTimer, noSleep, type SleepState} from './desktopSleepT
 import {isDetachedServiceStopped} from './contracts'
 import {createPlaybackHandoff, type PlaybackWatermark} from './playbackHandoff'
 import {beginOperationTimeline, clearOperationTimelines, timelineNow, type TimelineHandle, type TimelineOutcome} from '../../services/operationTimeline'
+import {registerPlaybackAudioElement} from '../visual/audio'
 
 configureQueueIdGenerator(requireRandomUuid)
 
@@ -820,6 +821,7 @@ function bindAudioEvents(element: HTMLAudioElement) {
 function playerAudio() {
   if (!audio) {
     audio = new Audio()
+    registerPlaybackAudioElement(audio)
     audio.preload = 'metadata'
     const state = usePlayerStore.getState()
     audio.volume = outputVolume(effectiveVolume(state), useLoudnessSettings.getState().enabled ? trackGainDb : 0)

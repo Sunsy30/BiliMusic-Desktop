@@ -15,6 +15,10 @@ import {runVisualRouteTransition} from '../features/motion/routeTransition'
 import {beginNavigationGesture} from '../shared/navigationGestureHooks'
 import type {VisualNavigationIntent} from '../features/motion/navigationRuntime'
 import {PlayerVolumeAccessory} from '../features/player/VisualVolumeControl'
+import {CompactVolumeControl} from '../features/player/CompactVolumeControl'
+import {CompositionEditorDialog} from '../features/settings/PlayerCompositionSettings'
+import {clearVisualComposition, commitVisualSelection, emptyVisualIntents, getVisualComposition, getVisualSelection, prepareVisualSelection, resolveVisualSurface, subscribeVisualComposition, subscribeVisualSelection, type ResolvedVisualSurface} from '../features/visual/index'
+import {VisualLayoutView} from '../features/visual/VisualLayoutView'
 import {ListSkeleton} from '../shared/ListSkeleton'
 import {afterListMotion} from '../shared/navigationListMotion'
 import {ListActivity, useListDataDuringNavigation, useListReveal} from '../shared/useListMotion'
@@ -50,7 +54,7 @@ import {FeedbackProvider} from '../features/settings/FeedbackSettings'
 import {hydrateVisibleTracks} from '../features/sync/librarySync'
 import {LyricsBackdrop} from '../features/lyrics/LyricsBackdrop'
 import {setImmersiveWindow} from '../services/immersiveWindow'
-import {useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type SyntheticEvent} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type SyntheticEvent} from 'react'
 import {useVisibilityRules} from '../services/contentVisibility'
 import {currentDisplayVersion} from '../shared/version'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
@@ -286,6 +290,32 @@ export function App() {
   useEffect(() => {
     if (!lyricsOpen && !lyricsPresent) setDuplicatePreview(false)
   }, [lyricsOpen, lyricsPresent])
+  const [compositionEditorOpen, setCompositionEditorOpen] = useState(false)
+  const visualSelection = useSyncExternalStore(subscribeVisualSelection, getVisualSelection, getVisualSelection)
+  const visualComposition = useSyncExternalStore(subscribeVisualComposition, getVisualComposition, getVisualComposition)
+  const visualSurfaces = useMemo(
+    () => ({
+      compact: compactPlayer ? resolveVisualSurface(visualSelection, visualComposition, ['layout:compact-player', 'layout:player'], 'compact-player') : undefined,
+      player: resolveVisualSurface(visualSelection, visualComposition, ['layout:player'], 'player'),
+      lyrics: resolveVisualSurface(visualSelection, visualComposition, ['layout:lyrics'], 'lyrics'),
+      mini: resolveVisualSurface(visualSelection, visualComposition, ['layout:mini-player'], 'mini-player')
+    }),
+    [compactPlayer, visualSelection, visualComposition]
+  )
+  const compactLayout = visualSurfaces.compact
+  const normalSurfaceLayout = visualSurfaces.lyrics ?? visualSurfaces.player
+  const miniLayout = visualSurfaces.mini
+  const resetPlayerComposition = useCallback(() => {
+    void (async () => {
+      const prepared = await prepareVisualSelection({intents: emptyVisualIntents()})
+      if (!prepared.ok) {
+        prepared.dispose()
+        return
+      }
+      if (!commitVisualSelection(prepared)) return
+      clearVisualComposition()
+    })().catch(() => undefined)
+  }, [])
   const desktopLyrics = !isMobile && immersivePresent
   const desktopLyricsSurface = useRef<HTMLDivElement>(null)
   usePanelReveal(desktopLyricsSurface, lyricsOpen && !miniMode)
@@ -871,7 +901,7 @@ export function App() {
       fullscreenRequested={fullscreenLayout !== null}
       setVideoFullscreen={setVideoFullscreen}
       motionSurface={compactPlayer ? mobilePlayer.ref : undefined}
-      volumeAccessory={compactPlayer ? PlayerVolumeAccessory : undefined}
+      volumeAccessory={compactPlayer && !compactLayout ? PlayerVolumeAccessory : undefined}
       onSwipeRelease={compactPlayer ? (offset, dismissed) => mobilePlayer.releaseDismiss(offset, dismissed) : undefined}
       inert={queueSheet && queueOpen}
       onMiniPlayer={miniPlayerSupported ? () => void changeMiniMode(true) : undefined}
@@ -880,6 +910,28 @@ export function App() {
       onFavorite={() => void toggleCurrentFavorite()}
       favoritePending={favoritePending}
       onOpenCollection={item => openCollection(item, 'lyrics')}
+    />
+  )
+  const layoutCallbacks = {
+    onBack: () => setLyricsOpen(false),
+    onExpand: () => setLyricsOpen(false),
+    onQueue: () => usePlayerStore.getState().toggleQueue(),
+    onFavorite: () => void toggleCurrentFavorite(),
+    favoritePending
+  }
+  const renderVisualLayout = (surface: ResolvedVisualSurface, className?: string) => (
+    <VisualLayoutView
+      snapshot={visualSelection}
+      layout={surface.resolved.layout}
+      layoutRef={surface.layoutRef}
+      surface={surface.surface}
+      params={surface.params}
+      override={surface.override}
+      lyrics={renderLyrics()}
+      callbacks={layoutCallbacks}
+      onCustomize={() => setCompositionEditorOpen(true)}
+      onReset={resetPlayerComposition}
+      className={className}
     />
   )
   const renderDockTrack = (showCollapse: boolean, inactive = false) => (
@@ -998,6 +1050,7 @@ export function App() {
           </div>
         )}
         {expanded && tabletPlayer && <div id="lyrics-tablet-dock-actions" className="lyrics-dock-actions" />}
+        {expanded && compactPlayer && !compactLayout && <CompactVolumeControl />}
       </footer>
     )
   }
@@ -1552,15 +1605,27 @@ export function App() {
         {desktopLyrics && (
           <div ref={desktopLyricsSurface} className="desktop-lyrics-surface lyrics-immersive" inert={!lyricsOpen}>
             <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" />
-            {renderLyrics()}
-            {renderDock(false, true)}
+            {normalSurfaceLayout ? (
+              renderVisualLayout(normalSurfaceLayout, 'desktop-player-layout')
+            ) : (
+              <>
+                {renderLyrics()}
+                {renderDock(false, true)}
+              </>
+            )}
           </div>
         )}
         {mobilePlayer.present && (
           <div ref={mobilePlayer.ref} className="mobile-player-surface lyrics-immersive" inert={!lyricsOpen || (queueSheet && queueOpen)}>
             <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" />
-            {renderLyrics()}
-            {renderDock(true)}
+            {compactLayout ? (
+              renderVisualLayout(compactLayout)
+            ) : (
+              <>
+                {renderLyrics()}
+                {renderDock(true)}
+              </>
+            )}
           </div>
         )}
         {(playbackError || actionError) && (
@@ -1581,7 +1646,17 @@ export function App() {
           </div>
         )}
         <SleepTimer open={sleepTimerOpen} onClose={() => setSleepTimerOpen(false)} />
-        {isMobile && immersivePresent && !compactPlayer && renderLyrics()}
+        {compositionEditorOpen && <CompositionEditorDialog onClose={() => setCompositionEditorOpen(false)} />}
+        {isMobile &&
+          immersivePresent &&
+          !compactPlayer &&
+          (normalSurfaceLayout ? (
+            <div className="mobile-player-surface" style={{'--player-offset': '0px'} as CSSProperties}>
+              {renderVisualLayout(normalSurfaceLayout)}
+            </div>
+          ) : (
+            renderLyrics()
+          ))}
         {importOpen && (
           <ImportFavorites
             key={rematchPlaylist?.id || 'import'}
@@ -1648,7 +1723,17 @@ export function App() {
         )}
         <TrackActionsHost />
       </div>
-      {miniMode && <MiniPlayer busy={miniBusy} onRestore={(lyrics, queue) => void changeMiniMode(false, lyrics, queue)} onFavorite={() => void toggleCurrentFavorite()} favoritePending={favoritePending} onError={cause => setActionError(commandErrorMessage(cause))} volumeAccessory={PlayerVolumeAccessory} />}
+      {miniMode && (
+        <MiniPlayer
+          busy={miniBusy}
+          onRestore={(lyrics, queue) => void changeMiniMode(false, lyrics, queue)}
+          onFavorite={() => void toggleCurrentFavorite()}
+          favoritePending={favoritePending}
+          onError={cause => setActionError(commandErrorMessage(cause))}
+          volumeAccessory={PlayerVolumeAccessory}
+          layoutSurface={miniLayout}
+        />
+      )}
       {miniMode && (actionError || playbackError) && (
         <div className="mini-player-error" role="alert">
           <span>{actionError || playbackError?.message}</span>

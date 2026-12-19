@@ -7,6 +7,7 @@ import type {VisualSchedulerScope} from '../visual/motion'
 import {visualExtensionForEntry, visualWidgetEntryMatches} from '../motion/visualBridge'
 import {usePlayerStore} from './playerStore'
 import {VolumeDialControl} from './VolumeDialControl'
+import {getVisualComposition, resolveEffectiveVisualParams, subscribeVisualComposition} from '../visual/composition'
 
 export type PlayerVolumeProps = {
   readonly surface: 'compact-player' | 'mini-player'
@@ -56,6 +57,7 @@ function createWidgetBridge(target: string): WidgetBridge {
 export function VisualVolumeControl({surface, region, compact, disabled, showSlider, onAction, onAvailable}: VisualVolumeControlProps) {
   const volume = usePlayerStore(state => state.volume)
   const setVolume = usePlayerStore(state => state.setVolume)
+  const artwork = usePlayerStore(state => state.current?.coverUrl)
   const target = resolveTarget(region)
   const [bridge, setBridge] = useState<WidgetBridge | null>(null)
   const [, setVersion] = useState(0)
@@ -68,7 +70,15 @@ export function VisualVolumeControl({surface, region, compact, disabled, showSli
       created.presenter.destroy()
     }
   }, [target])
-  useEffect(() => subscribeVisualSelection(() => setVersion(value => value + 1)), [])
+  const [composition, setComposition] = useState(() => getVisualComposition())
+  useEffect(() => {
+    const stopSelection = subscribeVisualSelection(() => setVersion(value => value + 1))
+    const stopComposition = subscribeVisualComposition(() => setComposition(getVisualComposition()))
+    return () => {
+      stopSelection()
+      stopComposition()
+    }
+  }, [])
 
   if (!bridge) return null
   const snapshot = bridge.presenter.snapshot
@@ -95,6 +105,8 @@ export function VisualVolumeControl({surface, region, compact, disabled, showSli
       disabled={disabled}
       surface={surface}
       showSlider={showSlider}
+      paramOverrides={resolveEffectiveVisualParams(snapshot, composition)}
+      artwork={artwork}
     />
   )
 }

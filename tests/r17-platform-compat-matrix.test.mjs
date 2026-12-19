@@ -99,9 +99,9 @@ test('compatibility matrix reads aligned real versions, digests and is determini
   const packages = matrix.packages
   assert.equal(packages['@bilimusic/plugin-tools'].dependencies['@bilimusic/plugin-sdk'], packages['@bilimusic/plugin-sdk'].version)
   assert.equal(matrix.alignment.aligned, true)
-  assert.deepEqual(Object.keys(packages['@bilimusic/plugin-sdk'].exports).toSorted(), ['.', './contract', './limits', './permissions', './theme', './view'])
+  assert.deepEqual(Object.keys(packages['@bilimusic/plugin-sdk'].exports).toSorted(), ['.', './authoring', './contract', './limits', './permissions', './theme', './view', './visual'])
   assert.deepEqual(Object.keys(packages['@bilimusic/plugin-ui'].exports).toSorted(), ['.', './preact'])
-  assert.deepEqual(Object.keys(packages['@bilimusic/plugin-tools'].exports).toSorted(), ['.', './core'])
+  assert.deepEqual(Object.keys(packages['@bilimusic/plugin-tools'].exports).toSorted(), ['.', './core', './vite'])
 
   assert.equal(matrix.upstream.pluginPlatformCodec.status, 'present')
   assert.equal(matrix.upstream.pluginPlatformCodec.pr, '#220')

@@ -2,7 +2,9 @@ export {
   clearVisualPreference,
   commitVisualSelection,
   disposeVisualSelection,
+  getVisualExtensions,
   getVisualIntents,
+  listVisualContributions,
   getVisualSelection,
   installVisualHost,
   invalidateVisualSession,
@@ -23,8 +25,70 @@ export {
   type VisualPreferenceInput,
   type VisualPreferenceScope,
   type VisualPrepareInput,
-  type VisualSelectionListener
+  type VisualCatalogListing,
+  type VisualSelectionListener,
+  type VisualUnavailableContribution
 } from './host'
+
+export {
+  clearVisualComposition,
+  diffVisualComposition,
+  exportVisualComposition,
+  getVisualComposition,
+  getVisualLayoutOverride,
+  installVisualComposition,
+  missingVisualDependencies,
+  normalizeVisualComposition,
+  parseVisualCompositionImport,
+  resolveEffectiveVisualParams,
+  setVisualComposition,
+  subscribeVisualComposition,
+  useVisualComposition,
+  visualCompositionDraft,
+  visualCompositionState,
+  withDraftChoice,
+  withDraftLayout,
+  withDraftParam,
+  withDraftPreset,
+  type VisualComposition,
+  type VisualCompositionDiff,
+  type VisualCompositionDraft,
+  type VisualCompositionExport,
+  type VisualCompositionImportResult,
+  type VisualCompositionState,
+  type VisualMissingDependency
+} from './composition'
+
+export {
+  addLayoutRegion,
+  cloneLayoutTree,
+  collectLayoutRegions,
+  compileVisualLayout,
+  isPublicVisualParamKey,
+  isPublicVisualScalar,
+  isVisualRegionId,
+  layoutRegionTarget,
+  moveLayoutRegion,
+  normalizePublicScalarMap,
+  normalizeVisualLayoutTree,
+  removeLayoutRegion,
+  resolveVisualLayout,
+  selectLayoutRoot,
+  VISUAL_LAYOUT_REGION_TEMPLATES,
+  type VisualLayoutAnchor,
+  type VisualLayoutBreakpoint,
+  type VisualLayoutDocument,
+  type ResolvedVisualLayout,
+  type VisualLayoutNode,
+  type VisualLayoutOverride,
+  type VisualLayoutParseResult,
+  type VisualLayoutRegion,
+  type VisualLayoutRegionTemplate,
+  type VisualLayoutSpacing,
+  type VisualLayoutValue
+} from './layout'
+
+export {resolveVisualSurface, type ResolvedVisualSurface} from './layoutSurface'
 
 export {
   buildVisualCatalog,
@@ -68,3 +132,5 @@ export {
 } from './rules'
 
 export {createVisualPresenter, type VisualMountStatus, type VisualPresentationBudget, type VisualPresentationFailure, type VisualPresentationPhase, type VisualPresentationStats, type VisualPresenter, type VisualPresenterOptions, type VisualRoleMount, type VisualRoleMountOptions} from './presentation'
+
+export {createVisualTaskProgressController, visualTaskEffectActive, type VisualTaskProgressController, type VisualTaskProgressControllerOptions, type VisualTaskProgressControllerStats} from './taskProgress'

@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "layout": "amber.glass/layouts/player",
+  "bindings": {
+    "player.primary": "host/controls/playPause",
+    "player.accessory": "amber.glass/widgets/turntable"
+  },
+  "params": {
+    "accent": "#ff9a3c",
+    "accent_alt": "#ffd08a",
+    "face": "#ffe8cd",
+    "face_alt": "#ffc78f",
+    "rim": "#ffab5c",
+    "ink": "#4a2a0f",
+    "glow": 0.38,
+    "face_alpha": 0.46,
+    "rim_width": 3,
+    "ticks": 24,
+    "grooves": 0,
+    "sparkle": 0,
+    "show_cover": false,
+    "caption": "AMBER",
+    "blur": 12,
+    "surface_alpha": 0.38
+  },
+  "capabilities": [
+    "visual.presets"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ]
+}

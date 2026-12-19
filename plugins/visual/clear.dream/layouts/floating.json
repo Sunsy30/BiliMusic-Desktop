@@ -1,0 +1,71 @@
+{
+  "schema": 1,
+  "surface": "floating-lyrics",
+  "capabilities": [
+    "visual.layout"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "root": {
+    "type": "column",
+    "gap": "small",
+    "padding": "small",
+    "children": [
+      {
+        "type": "row",
+        "gap": "small",
+        "align": "center",
+        "children": [
+          {
+            "type": "region",
+            "id": "lyrics.title",
+            "accept": "title",
+            "grow": 1
+          },
+          {
+            "type": "region",
+            "id": "lyrics.accessory",
+            "accept": "widget",
+            "optional": true,
+            "width": 148
+          }
+        ]
+      },
+      {
+        "type": "row",
+        "gap": "small",
+        "align": "center",
+        "grow": 1,
+        "children": [
+          {
+            "type": "region",
+            "id": "lyrics.content",
+            "accept": ["text.line", "text.word"],
+            "grow": 1,
+            "minHeight": 48
+          },
+          {
+            "type": "region",
+            "id": "lyrics.background",
+            "accept": ["background", "scene", "visualizer"],
+            "optional": true,
+            "width": 64
+          }
+        ]
+      },
+      {
+        "type": "region",
+        "id": "lyrics.translation",
+        "accept": "text.translation",
+        "optional": true
+      }
+    ]
+  }
+}

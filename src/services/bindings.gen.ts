@@ -100,6 +100,7 @@ export const commands = {
 	downloadRemoveMany: (downloadIds: string[], expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<DownloadRemovalResult>("download_remove_many", { downloadIds, expectedAccountSession }, options),
 	downloadTrackV2: (request: DownloadTrackRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("download_track_v2", { request }, options),
 	downloadsList: (options?: InvokeOptions) => __TAURI_INVOKE<DownloadRecord_Serialize[]>("downloads_list", undefined, options),
+	drawingBudgetLease: (session: string, sequence: number, bytes: number, options?: InvokeOptions) => __TAURI_INVOKE<DrawingBudgetReply>("drawing_budget_lease", { session, sequence, bytes }, options),
 	mobileDownloadDirectory: (options?: InvokeOptions) => __TAURI_INVOKE<string>("mobile_download_directory", undefined, options),
 	/**
 	 *  Deprecated flat-argument form of [`bili_creator_catalog_v2`], kept for
@@ -295,6 +296,11 @@ export const commands = {
 	floatingLyricsUnlock: (options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_unlock", undefined, options),
 	floatingLyricsUnlockReady: (options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_unlock_ready", undefined, options),
 	floatingLyricsUpdate: (frame: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_update", { frame }, options),
+	pluginWindowSnapshot: (options?: InvokeOptions) => __TAURI_INVOKE<Value>("plugin_window_snapshot", undefined, options),
+	pluginWindowClose: (options?: InvokeOptions) => __TAURI_INVOKE<null>("plugin_window_close", undefined, options),
+	pluginWindowHostStage: (stage: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("plugin_window_host_stage", { stage }, options),
+	pluginWindowHostClock: (clock: Value, options?: InvokeOptions) => __TAURI_INVOKE<null>("plugin_window_host_clock", { clock }, options),
+	pluginWindowActivity: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("plugin_window_activity", undefined, options),
 	desktopMiniPanel: (expanded: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("desktop_mini_panel", { expanded }, options),
 	desktopMiniSet: (enabled: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("desktop_mini_set", { enabled }, options),
 	desktopMiniState: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("desktop_mini_state", undefined, options),
@@ -1312,6 +1318,17 @@ export type DownloadTrackRequest_Serialize = {
 	skipExisting: boolean | null,
 	audioId: number | null,
 	exportFormat: string | null,
+};
+
+export type DrawingBudgetReply = {
+	sequence: number,
+	grantedBytes: number,
+	limitBytes: number,
+	totalBytes: number,
+	peakBytes: number,
+	applied: boolean,
+	stale: boolean,
+	revoked: boolean,
 };
 
 export type Engine = "web-audio" | "web-video" | "android-media-player" | "android-exoplayer" | "av-player" | "ohos-avplayer" | "webview2" | "wk-webview";

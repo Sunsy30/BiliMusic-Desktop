@@ -10,7 +10,7 @@ const {QueryClient, QueryClientProvider} = require('@tanstack/react-query')
 
 const boundaries = new Map([
   ['ReplacementDialog', 'export const ReplacementDialog=()=>null'],
-  ['playerStore', 'export const entryPlayer = {};export const usePlayerStore = selector => selector(globalThis.miniPlayback)'],
+  ['playerStore', 'export const logicalPlaybackIdentity = () => "test-session";export const entryPlayer = {};export const usePlayerStore = selector => selector(globalThis.miniPlayback)'],
   ['desktopApi', 'export const inDesktopShell = true; export const getStoredLyrics = async () => null; export const commandErrorMessage = String'],
   ['immersiveWindow', 'export const setMiniPlayerPanel = async () => {}'],
   ['useAutoLyricAlignment', 'export const useAutoLyricAlignment = () => {}'],

@@ -739,7 +739,19 @@ struct DirectRegistry {
 impl Default for DirectRegistry {
     fn default() -> Self {
         Self {
-            adapters: vec![super::plugin_blob::direct_adapter()],
+            adapters: {
+                #[cfg(desktop)]
+                {
+                    vec![
+                        super::plugin_blob::direct_adapter(),
+                        super::plugin_window::direct_adapter(),
+                    ]
+                }
+                #[cfg(not(desktop))]
+                {
+                    vec![super::plugin_blob::direct_adapter()]
+                }
+            },
         }
     }
 }
@@ -786,7 +798,13 @@ impl FrontendBridge {
     }
 
     fn direct_adapter(&self, call: &PluginCall) -> Option<&DirectAdapter> {
-        (self.blob_direct_debug() && normal_logical_context(call))
+        if !normal_logical_context(call) {
+            return None;
+        }
+        if call.method.starts_with("window.") {
+            return self.direct.find(&call.method);
+        }
+        self.blob_direct_debug()
             .then(|| self.direct.find(&call.method))
             .flatten()
     }
@@ -1524,6 +1542,11 @@ impl PluginHost {
             }
         };
         self.dispatches.invalidate_plugin(&owner.id, failure);
+        #[cfg(desktop)]
+        {
+            super::plugin_window::release_instance(app, &owner.instance);
+            super::plugin_window::release_plugin_effect(app, &owner.id);
+        }
         self.deactivate_owner(owner);
         self.pages.close_instance(&owner.instance);
         app.state::<PluginRegistry>().clear_verified_packages();
@@ -1544,6 +1567,8 @@ impl PluginHost {
             .map(|(_, instance)| self.stop_instance(app, &instance, reason))
             .collect::<Vec<_>>();
         futures_util::future::join_all(stops).await;
+        #[cfg(desktop)]
+        super::plugin_window::clear_host_presentation(app);
     }
 
     #[cfg(desktop)]

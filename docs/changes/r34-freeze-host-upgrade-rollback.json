@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "冻结演练改用隔离目录真实宿主验证升级失败回退并分开记录三类证据。",
+  "detail": "新增 Rust 单元测试 r34_freeze_host_upgrade_drill，在隔离目录启动生产 PluginRegistry、签名桌面目录和本机 HTTP 包源，用真实 CLI 构建的样本包实际安装并启用 v1 与依赖/搭配插件，再让通过 CLI 校验的 clear.dream 1.0.1 在升级写入包文件阶段以 PluginError::Storage 失败，核对失败版本已进入宿主下载校验、活动状态未变；重开资料库后核对旧版摘要、启用状态、player.control 授权、其他插件摘要/启用/授权以及由宿主活动扩展解析的三作者视觉搭配，随后移除写入阻塞执行同一成功升级并核对摘要切换、previousVersion 与授权保留。scripts/plugins/freeze34.mjs 保留 aurora.light 1.0.2 损坏包的 CLI validate 负例，并在 freeze34.json 的 evidence 与 failures.upgradeFailureRollback 中分开记录 CLI 拒绝、宿主回退和仍待人工签收的独立作者换包，补充 FREEZE_DRILL.md 说明；未改 R31-33、市场、测试预算或守护规则。"
+}

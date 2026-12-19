@@ -40,6 +40,8 @@ export default tseslint.config(
       'packages/plugin-platform/src/generated/**',
       'packages/plugin-sdk/view.mjs',
       'packages/plugin-sdk/webview.mjs',
+      'packages/plugin-sdk/visual.mjs',
+      'packages/plugin-sdk/authoring.mjs',
       '**/node_modules/**',
       'native/**',
       'platforms/**',

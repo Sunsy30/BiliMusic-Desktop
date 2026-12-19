@@ -149,6 +149,13 @@ type RankedListModel = {
 | `workspace.showActions({target, actions?})` | 用宿主菜单展示当前内容允许的动作。视频可包含打开视频、打开合集、播放、下一首播放、加入歌单、收藏合集及下载。返回用户操作结果或取消 | 复用各动作的权限检查、参数校验、确认和后端入口。视频下载由用户选择分 P 和目标目录 |
 | `workspace.notify({severity, message, command?})` | 在应用内发送通知，命令必须是自己的声明 | `workspace.notify`，限制频次 |
 | `notifications.send({title, body?})` | 通过系统通知中心显示通知。系统尚未授权时返回 `permission_denied`，可先调用 `host.requestPermission('notifications.send')` 由用户授权 | `notifications.send`。首次使用需用户在系统中允许通知；HarmonyOS 不提供此能力 |
+| `window.create(input)` | 由宿主在桌面创建受管理的独立歌词窗口，`area` 仅接受 `floating-lyrics`，可用 `position`、`alwaysOnTop`、`clickThrough` 和 `transparent` 声明平台专有能力。返回不透明窗口句柄；插件不接触原生窗口、URL 或页面标记。窗口同时复用宿主演绎的 R30 歌词舞台效果与最小播放时钟锚点 | `window.floating`。权限限定桌面平台；句柄绑定插件实例、账号、包摘要和授权版本，并有过期时间 |
+| `window.update(handle, frame)` | 向受管理的歌词窗口提交经过宿主校验的展示帧（歌词行、逐字时间、当前位置、主题和字幕状态）。未知字段、外部 URL、超限或非法时间会被拒绝；窗口只收到归一化后的数据。宿主按句柄限频（约 200ms 一次），过频返回 `rate_limited`；播放时间由宿主稀疏锚点与本窗本地采样推进，插件不应逐帧调用 | `window.floating`；句柄失效、过期或跨会话时返回 `stale_context` |
+| `window.setAlwaysOnTop(handle, enabled)` | 调整置顶状态并刷新窗口有效期 | `window.floating`；平台不支持时返回 `unsupported` |
+| `window.setClickThrough(handle, enabled)` | 调整鼠标穿透并同步窗口可调整状态 | `window.floating`；平台不支持时返回 `unsupported` |
+| `window.setPosition(handle, rect)` | 调整逻辑坐标位置和可选尺寸，宿主限制范围并保证窗口位于可用显示器内 | `window.floating` |
+| `window.setTransparent(handle, enabled)` | 切换透明/不透明背景 | `window.floating`；平台不支持时返回 `unsupported` |
+| `window.close(handle)` | 释放句柄并关闭窗口；撤权、停用、权限变更、更新、卸载、切换账号或实例退出时宿主立即释放窗口和所选效果引用并退回基础悬浮歌词 | `window.floating`；旧句柄关闭后不可复用 |
 | `workspace.prompt({kind, title, detail, options?})` | 由宿主展示确认、选项、输入或进度提示，返回用户选择或交互句柄 | 用户动作触发。宿主标注发起插件。敏感写入仍由对应能力完成授权 |
 | `workspace.updateProgress(handle, {completed?, total?, message?, done?})` | 更新或完成由本插件发起的进度提示 | 用户取消时触发操作的取消信号 |
 | `workspace.getAppearance()` | 返回当前主题标识、浅深色、减少动效和公开主题变量 | 系统外观只读；用户在主题设置里选择全局主题 |
@@ -423,6 +430,7 @@ async function cloudPage(sdk, ref, offset = 0) {
 | 权限组 | `name` 值 | `scope` |
 | --- | --- | --- |
 | 界面 | `views.open`、`views.contribute`、`workspace.notify`、`workspace.external` | 分别用于自定义页面、应用内槽位、消息和外链。外链可限定到 HTTPS 来源 |
+| 桌面窗口 | `window.floating` | 仅 macOS、Windows、Linux 声明和授权。控制宿主创建的独立歌词窗口；窗口和展示区域由宿主管理，插件不接收原生句柄或外部 URL |
 | 系统 | `notifications.send` | 发送系统通知。插件授权之外，还要求用户在操作系统中允许 BiliMusic 发送通知 |
 | 播放 | `player.read`、`player.control`、`player.queue.write` | 控制和队列支持按上文动作白名单声明。宿主控制时效和上下文 |
 | 音乐数据 | `catalog.search`、`library.read`、`library.write`、`metadata.read`、`metadata.write`、`lyrics.read`、`lyrics.write`、`chapters.read`、`chapters.write`、`statistics.read` | 曲库查询和写入可限定对象类型、目标和动作。章节能力固定为当前分 P，实际目标由令牌约束 |

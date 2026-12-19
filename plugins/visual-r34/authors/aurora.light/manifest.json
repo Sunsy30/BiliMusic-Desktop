@@ -1,0 +1,37 @@
+{
+  "format": "bmplugin/1",
+  "id": "aurora.light",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.0",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "entry": null,
+  "permissions": [],
+  "contributes": {
+    "effects": [
+      {
+        "id": "arc-word",
+        "title": "弧形逐字",
+        "entry": "effects/arc-word.json"
+      },
+      {
+        "id": "bilingual-stagger",
+        "title": "双语错峰",
+        "entry": "effects/bilingual-stagger.json"
+      },
+      {
+        "id": "vinyl-stage",
+        "title": "黑胶舞台",
+        "entry": "effects/vinyl-stage.json"
+      }
+    ]
+  }
+}

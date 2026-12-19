@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "layout": "silver.classic/layouts/player",
+  "bindings": {
+    "player.primary": "host/controls/playPause",
+    "player.accessory": "silver.classic/widgets/turntable"
+  },
+  "params": {
+    "accent": "#dfe8f2",
+    "accent_alt": "#9fb4cc",
+    "face": "#2b3440",
+    "face_alt": "#5a6778",
+    "rim": "#aebdcc",
+    "ink": "#f2f6fb",
+    "glow": 0.22,
+    "rim_width": 5,
+    "ticks": 36,
+    "grooves": 0.12,
+    "sparkle": 0,
+    "show_cover": false,
+    "caption": "CLASSIC",
+    "blur": 0,
+    "surface_alpha": 0.72
+  },
+  "capabilities": [
+    "visual.presets"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ]
+}

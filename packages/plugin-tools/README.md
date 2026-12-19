@@ -2,6 +2,8 @@
 
 1.6.0 构建标准页时只外置宿主提供的裸 `preact`，`preact/hooks`、`preact/jsx-runtime` 与 `preact/jsx-dev-runtime` 由工具链按固定 11.3.0 打入 UI 入口。作者项目可以不声明 Preact。若在 `package.json` 中声明，每处都须精确写为 `"preact": "11.3.0"`，已安装副本须为 11.3.0；`preact/compat` 等其他 `preact/*` 子路径在构建期以 `standard_preact_subpath` 拒绝。纯逻辑和自定义 WebView 项目不受影响。详见[标准页运行时](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/STANDARD_RUNTIME.md#标准页运行时版本与导入限制)。
 
+1.7.0 使用 SDK 1.9.0 增加视觉作者工具：`@bilimusic/plugin-tools/vite` 编译 `src/{effects,widgets,layouts,presets}` 源码到包内 JSON；`bilimusic-plugin curve`、`atlas`、`budget` 和 `preview` 分别转换曲线、转换图集、提示预算并启动复用宿主真实编译与采样的本地预览；`init --template visual-vite` 生成离线可构建的 Vite 模板。详见[视觉作者工具](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/AUTHORING.md)。
+
 1.4.0 使用 SDK 1.6.0 校验材质配方、角色绑定和玻璃效果。`bilimusic-plugin validate` 会分别报告浅色、深色在常规、Android 和静态模式下的材质结果。参见[在开发宿主中调试](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/THEME_MATERIALS.md#在开发宿主中调试)。
 
 1.3.0 使用 SDK 1.5.0 校验主题材质配置，可构建带有材质声明的纯主题包。参见[主题材质与迁移示例](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/THEME_MATERIALS.md)。
