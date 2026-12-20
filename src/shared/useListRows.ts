@@ -1,6 +1,7 @@
 import {startTransition, useEffect, useState} from 'react'
 import {accountEpoch} from '../services/accountScope'
 import {afterListMotion} from './navigationListMotion'
+import {findScrollRoot} from './scrollLayout'
 
 const rowsPerBatch = 24
 const renderedCounts = new Map<string, number>()
@@ -46,7 +47,7 @@ export function useListRows<T>(
   useEffect(() => {
     if (!active || !more || !target) return
     let cancel: (() => void) | undefined
-    const root = target.closest('[data-virtual-scroll], .swipe-pages-fill .swipe-pane-content, .stage-scroll, .mobile-page-content, .collection-dialog, .library-panel, .large-main')
+    const root = findScrollRoot(target)
     const load = () => {
       if (cancel || target.closest('[inert],[hidden]')) return
       cancel = afterListMotion(() =>

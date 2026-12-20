@@ -24,6 +24,9 @@ type Props = {
   readonly onSaved: (track: Track) => void
   readonly renderDialog?: (body: ReactNode, onClose: () => void) => ReactNode
   readonly isCurrent?: () => boolean
+  readonly onAutoMatch?: () => void
+  readonly autoMatching?: boolean
+  readonly autoMatchDisabled?: boolean
 }
 
 function initialMetadata(track: Track): {fields: SongQuery; lookup?: ResolveSongInput} {
@@ -93,7 +96,7 @@ function useMetadataDraft(track: Track, editEpoch: number, isCurrent: Props['isC
   return {title, setTitle, artist, setArtist, cancelRecognition}
 }
 
-function MetadataEditor({track, onClose: close, onSaved, renderDialog, isCurrent}: Props): ReactNode {
+function MetadataEditor({track, onClose: close, onSaved, renderDialog, isCurrent, onAutoMatch, autoMatching, autoMatchDisabled}: Props): ReactNode {
   const [editEpoch] = useState(accountEpoch)
   const {title, setTitle, artist, setArtist, cancelRecognition} = useMetadataDraft(track, editEpoch, isCurrent)
   const [album, setAlbum] = useState(track.album || '')
@@ -286,18 +289,26 @@ function MetadataEditor({track, onClose: close, onSaved, renderDialog, isCurrent
             )}
           </ActionMenu>
         </div>
-        <button
-          className="metadata-match-button"
-          type="button"
-          disabled={catalogLoading || restoring || !title.trim()}
-          onClick={() => {
-            ;(document.activeElement as HTMLElement | null)?.blur()
-            void enrich()
-          }}
-        >
-          {catalogLoading ? <LoaderCircle size={16} className="spin" /> : catalogOpen ? <RefreshCw size={16} /> : <Sparkles size={16} />}
-          <span>{catalogLoading ? '正在匹配' : catalogOpen ? '重新匹配' : '匹配歌曲信息'}</span>
-        </button>
+        <div className="metadata-match-actions">
+          {onAutoMatch && (
+            <button className="metadata-match-button metadata-auto-match" type="button" disabled={catalogLoading || restoring || autoMatching || autoMatchDisabled || !title.trim()} onClick={onAutoMatch}>
+              {autoMatching ? <LoaderCircle size={16} className="spin" /> : <Sparkles size={16} />}
+              <span>{autoMatching ? '正在自动匹配' : '自动匹配'}</span>
+            </button>
+          )}
+          <button
+            className="metadata-match-button"
+            type="button"
+            disabled={catalogLoading || restoring || !title.trim()}
+            onClick={() => {
+              ;(document.activeElement as HTMLElement | null)?.blur()
+              void enrich()
+            }}
+          >
+            {catalogLoading ? <LoaderCircle size={16} className="spin" /> : catalogOpen ? <RefreshCw size={16} /> : <Sparkles size={16} />}
+            <span>{catalogLoading ? '正在匹配' : catalogOpen ? '重新匹配' : '匹配歌曲信息'}</span>
+          </button>
+        </div>
       </div>
       {catalogOpen && (
         <section className="metadata-match-results" aria-label="歌曲信息匹配结果" aria-busy={catalogLoading}>

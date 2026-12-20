@@ -183,6 +183,9 @@ div.ui-media-row-main {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+.ui-media-row-details {
+  min-width: 0;
+}
 .ui-media-row-tail {
   justify-self: end;
 }

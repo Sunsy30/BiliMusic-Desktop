@@ -1,12 +1,13 @@
 import {ArrowUp} from './icons'
 import {useEffect, useRef, useState} from 'react'
 import {createPortal} from 'react-dom'
+import {findScrollRoot} from './scrollLayout'
 
 export function ListBackToTop() {
   const marker = useRef<HTMLSpanElement>(null)
   const [position, setPosition] = useState<{right: number; bottom: number}>()
   useEffect(() => {
-    const host = marker.current?.closest<HTMLElement>('.stage-scroll,.mobile-page-content,.large-main')
+    const host = findScrollRoot(marker.current)
     if (!host) return
     const update = () => {
       const rect = host.getBoundingClientRect()
@@ -39,7 +40,7 @@ export function ListBackToTop() {
             aria-label="回到顶部"
             title="回到顶部"
             onClick={() => {
-              const host = marker.current?.closest<HTMLElement>('.stage-scroll,.mobile-page-content,.large-main')
+              const host = findScrollRoot(marker.current)
               if (!host) return
               if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) host.scrollTop = 0
               else host.scrollTo({top: 0, behavior: 'smooth'})

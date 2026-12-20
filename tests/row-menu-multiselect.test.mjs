@@ -86,15 +86,21 @@ const client = new QueryClient({defaultOptions: {queries: {staleTime: Infinity, 
 const host = within(document.body)
 const menu = () => host.getByRole('menu', {name: '歌曲操作'})
 
+// A failed strictEqual on a React DOM node can make Node inspect the entire
+// component tree. Keep assertion payloads primitive, even on failure.
+function assertMenuItemAbsent(items, name) {
+  assert.equal(items.queryAllByRole('menuitem', {name}).length, 0, `Unexpected menu action: ${name}`)
+}
+
 function assertRowMenu(...actions) {
   const items = within(menu())
-  assert.equal(items.queryByRole('menuitem', {name: '多选'}), null)
+  assertMenuItemAbsent(items, '多选')
   for (const name of actions) assert.ok(items.getByRole('menuitem', {name}))
 }
 
 function dismissRowMenu() {
   fireEvent.click(within(menu().parentElement).getByRole('presentation'))
-  assert.equal(host.queryByRole('menu', {name: '歌曲操作'}), null)
+  assert.equal(host.queryAllByRole('menu', {name: '歌曲操作'}).length, 0)
 }
 
 function selectFromToolbar(view, toolbar = within(view.container.querySelector('.track-selection-toolbar'))) {
@@ -128,7 +134,7 @@ function mount(Component, props) {
 }
 
 function assertOnlyChecked(view, title) {
-  assert.equal(host.queryByRole('menu', {name: '歌曲操作'}), null)
+  assert.equal(host.queryAllByRole('menu', {name: '歌曲操作'}).length, 0)
   const selected = view.container.querySelectorAll('input.track-select:checked')
   assert.equal(selected.length, 1)
   assert.equal(selected[0].getAttribute('aria-label'), `选择 ${title}`)
@@ -165,14 +171,14 @@ test('CreatorPage removes the browse disclosure on toolbar selection and opens t
   const outer = within(view.container.querySelector('.video-collection-list > .track-selection-toolbar'))
   fireEvent.click(outer.getByRole('button', {name: '多选'}))
   assert.equal(browse.isConnected, false)
-  assert.equal(view.container.querySelector('.creator-inline-parts'), null)
-  assert.equal(view.container.querySelector('.multipart-selection-details'), null)
+  assert.equal(view.container.querySelectorAll('.creator-inline-parts').length, 0)
+  assert.equal(view.container.querySelectorAll('.multipart-selection-details').length, 0)
   const expand = view.getByRole('button', {name: `展开 ${target.title} 的分 P`})
   fireEvent.click(expand)
   const selectionDetails = view.getByRole('group', {name: `${target.title} 的分 P`})
   assert.equal((await within(selectionDetails).findAllByRole('checkbox')).length, 2)
   fireEvent.click(outer.getByRole('button', {name: '完成'}))
-  assert.equal(view.container.querySelector('.creator-inline-parts, .multipart-selection-details'), null)
+  assert.equal(view.container.querySelectorAll('.creator-inline-parts, .multipart-selection-details').length, 0)
 })
 
 test('mobile long-press on the 220th creator video opens its parts action and toolbar selection keeps the row in place', async () => {
@@ -183,10 +189,11 @@ test('mobile long-press on the 220th creator video opens its parts action and to
   fireEvent.touchStart(row, {touches: [point]})
   const actions = await host.findByRole('menu', {name: '歌曲操作'})
   fireEvent.touchEnd(row, {touches: [], changedTouches: [point]})
-  assertRowMenu('查看分集', '播放', '下载歌曲')
+  assertRowMenu('下一首播放', '查看分集', '收藏到歌单…', '下载歌曲', '编辑歌曲信息')
+  for (const hidden of ['播放', '查看简介', '跳过片头片尾', '自动匹配']) assertMenuItemAbsent(within(actions), hidden)
   const openParts = within(actions).getByRole('menuitem', {name: '查看分集'})
   fireEvent.click(openParts, {detail: 1})
-  assert.equal(menu(), actions, 'releasing the hold must leave the menu open')
+  assert.ok(menu() === actions, 'releasing the hold must leave the menu open')
   fireEvent.touchStart(openParts, {touches: [point]})
   fireEvent.touchEnd(openParts, {touches: [], changedTouches: [point]})
   fireEvent.click(openParts, {detail: 1})
@@ -205,6 +212,7 @@ test('linked folder rows keep their menu actions and can be selected from the to
   const playlist = {id: 'linked:42', biliFolderId: 42, name: '通勤电台', trackCount: videos.length}
   client.setQueryData(linkedFolderKey(42), {folderId: 42, name: playlist.name, refreshedAt: Math.floor(Date.now() / 1000), videos})
   rememberVideoPages(target.bvid, partDetail(target).parts)
+  rememberVideoPages(videos[220].bvid, [partDetail(videos[220]).parts[0]])
   const view = mount(LinkedFolderView, {playlist, onUnlink() {}})
 
   // Bring the target and nearby matches into the first batch through the folder search.
@@ -216,9 +224,16 @@ test('linked folder rows keep their menu actions and can be selected from the to
   const actions = ['播放', '查看分 P', '下载歌曲', '从 B 站收藏夹移除']
   fireEvent.click(view.getByRole('button', {name: `操作 ${target.title}`}))
   assertRowMenu(...actions)
+  for (const hidden of ['编辑歌曲信息', '匹配或更换歌词', '查看简介', '跳过片头片尾', '自动匹配']) assertMenuItemAbsent(within(menu()), hidden)
   dismissRowMenu()
   fireEvent.contextMenu(view.getByText(target.title).closest('.result-main'))
   assertRowMenu(...actions)
+  dismissRowMenu()
+  const singleTitle = videos[220].title
+  const singleRow = view.getByText(singleTitle).closest('.result-card')
+  fireEvent.click(within(singleRow).getByRole('button', {name: `操作 ${singleTitle}`}))
+  assertRowMenu('下一首播放', '收藏到歌单…', '下载歌曲', '编辑歌曲信息', '匹配或更换歌词', '从 B 站收藏夹移除')
+  for (const hidden of ['播放', '查看分 P', '查看简介', '跳过片头片尾', '自动匹配']) assertMenuItemAbsent(within(menu()), hidden)
   dismissRowMenu()
   selectFromToolbar(view)
 })
@@ -234,12 +249,14 @@ for (const mode of ['playlist', 'standalone parts']) {
       view = mount(VideoPartsList, {tracks, probeVideoPages: false})
     }
     const row = (await findDeepRow(view)).closest(mode === 'playlist' ? '.library-track' : '.video-part-row')
-    const actions = mode === 'playlist' ? ['下一首播放', '下载歌曲'] : ['播放', '下载歌曲']
+    const actions = ['下一首播放', '下载歌曲']
     fireEvent.click(within(row).getByRole('button', {name: '歌曲操作'}))
     assertRowMenu(...actions)
+    assertMenuItemAbsent(within(menu()), '播放')
     dismissRowMenu()
     fireEvent.contextMenu(row)
     assertRowMenu(...actions)
+    assertMenuItemAbsent(within(menu()), '播放')
     dismissRowMenu()
     selectFromToolbar(view)
   })

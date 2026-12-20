@@ -9,6 +9,7 @@ import {saveVisibility, useVisibilityRules} from '../../services/contentVisibili
 import {VisibilityControls} from '../../shared/VisibilityControls'
 import {useManagedVisibilityScope} from '../../shared/useManagedVisibilityScope'
 import {VideoResultRow} from '../../shared/VideoResultRow'
+import {RowGroup} from '../../shared/Rows'
 import {isMobile} from '../../services/platform'
 import {Fragment, useMemo, useRef, useState, type MouseEvent, type ReactNode} from 'react'
 import {Eye, ListChecks, Play} from '../../shared/icons'
@@ -208,7 +209,7 @@ export function VideoPartsList({
       </TrackSelectionToolbar>
       {listHeader}
       {tracks.length > 0 && !visibleTracks.length && <p className="batch-message">{scope && rawVisible.length ? '内容已隐藏，可在管理隐藏中恢复。' : '没有匹配的内容'}</p>}
-      <div ref={rows} className={videoCollection ? 'video-result-list' : undefined}>
+      <RowGroup divided={false} plain={videoCollection} ref={rows} className={videoCollection ? 'video-result-list' : 'parts-rows'}>
         {rendered.rows.map(track => (
           <Fragment key={track.id}>
             <VideoPartsRow
@@ -240,7 +241,7 @@ export function VideoPartsList({
           </Fragment>
         ))}
         {rendered.more && <div ref={rendered.tail} className="list-render-tail" aria-hidden="true" />}
-      </div>
+      </RowGroup>
       {!rendered.more && footer}
     </div>
   )

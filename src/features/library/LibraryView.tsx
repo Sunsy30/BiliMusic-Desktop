@@ -10,7 +10,7 @@ import {accountQueryKey} from '../../services/queryKeys'
 import {accountEpoch} from '../../services/accountScope'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {Heart, Library, ListChecks, ListPlus, Play} from '../../shared/icons'
-import {useEffect, useMemo, useRef, useState} from 'react'
+import {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react'
 import type {Track} from '../../domain/track'
 import {commandErrorMessage, FAVORITES_PLAYLIST_ID, listLibraryTracks, listPlaylistTracks, listRecentTracks, removeTracksFromPlaylist, reorderPlaylist, toggleStoredFavorite} from '../../services/desktopApi'
 import {createPortal} from 'react-dom'
@@ -27,6 +27,7 @@ import {useOrganizer} from '../../shared/useOrganizer'
 import {ListSearch, matchesTrackSearch} from '../../shared/ListSearch'
 import {ListSort, useListSort} from '../../shared/ListSort'
 import {PlayingMark} from '../../shared/PlayingMark'
+import {findScrollRoot} from '../../shared/scrollLayout'
 import type {TabOption} from '../../shared/SegmentedTabs'
 import {formatTrackDuration} from '../../shared/time'
 import {useCompactLayout} from '../../shared/useCompactLayout'
@@ -107,7 +108,40 @@ export function LibraryView({
   const [replaceTrack, setReplaceTrack] = useState<Track>()
   const currentId = usePlayerStore(state => state.current?.id)
   const grid = useRef<HTMLDivElement>(null)
-  const [filter, setFilter] = useState('')
+  const scope = `${accountEpoch()}:${playlist?.id ?? (recent ? 'recent' : 'saved')}`
+  const [filterState, setFilterState] = useState({scope, value: ''})
+  const filter = filterState.scope === scope ? filterState.value : ''
+  const scrollAnchor = useRef<{scope: string; top: number} | undefined>(undefined)
+  const pendingScroll = useRef<'top' | 'restore' | undefined>(undefined)
+  const changeFilter = (value: string) => {
+    const previous = filter.trim()
+    const next = value.trim()
+    if (!previous && next) {
+      const root = findScrollRoot(grid.current)
+      if (root) scrollAnchor.current = {scope, top: root.scrollTop}
+      pendingScroll.current = 'top'
+    } else if (previous && !next) {
+      pendingScroll.current = scrollAnchor.current?.scope === scope ? 'restore' : undefined
+    }
+    setFilterState({scope, value})
+  }
+  useLayoutEffect(() => {
+    const pending = pendingScroll.current
+    pendingScroll.current = undefined
+    if (!pending) return
+    const root = findScrollRoot(grid.current)
+    if (pending === 'top') {
+      if (filter.trim()) {
+        if (root) root.scrollTop = 0
+      } else {
+        scrollAnchor.current = undefined
+      }
+      return
+    }
+    const anchor = scrollAnchor.current
+    scrollAnchor.current = undefined
+    if (!filter.trim() && root && anchor?.scope === scope) root.scrollTop = anchor.top
+  }, [filter, scope])
   const playlistKey = playlist ? playlistEntity(playlist) : undefined
   const sortEntity = playlistKey ?? 'view:saved'
   const playlistSource = useMemo(() => (playlist && playlistKey ? {kind: 'playlist' as const, title: playlist.name, playlistKey} : undefined), [playlist, playlistKey])
@@ -153,9 +187,10 @@ export function LibraryView({
   useListReveal(grid, loadingTracks, visibleTracks.length > 0, active)
   const selection = useTrackSelection(visibleTracks)
   useEffect(() => {
-    setFilter('')
+    scrollAnchor.current = undefined
+    pendingScroll.current = undefined
     selection.exit()
-  }, [playlist?.id, recent])
+  }, [scope])
   const [historyDelete, setHistoryDelete] = useState<Track[]>()
   const [deleteNotice, setDeleteNotice] = useState('')
   const [favoriteError, setFavoriteError] = useState('')
@@ -291,7 +326,7 @@ export function LibraryView({
               <LocateCurrentButton playingIndex={playingIndex} onLocate={locateCurrent} />
               {!recent && !organizer.editing && <ListSort entity={sortEntity} customOrder={editable} />}
               {editable && organizer.controls}
-              <ListSearch query={filter} onChange={setFilter} count={visibleTracks.length} disabled={organizer.editing} />
+              <ListSearch key={scope} query={filter} onChange={changeFilter} count={visibleTracks.length} disabled={organizer.editing} />
               {playlist ? (
                 <PlaylistMenu
                   playlist={playlist}
@@ -365,7 +400,7 @@ export function LibraryView({
           />
         )}
         {Boolean(trackRows?.length) && (
-          <WindowedRows rows={displayTracks} identity={trackIdentity} className="library-grid" container={grid} attributes={organizer.listProps} enabled={!organizer.editing}>
+          <WindowedRows key={scope} rows={displayTracks} identity={trackIdentity} className="library-grid" container={grid} attributes={organizer.listProps} enabled={!organizer.editing} rowGroup estimate={compact ? 72 : 68}>
             {(source, index, measure) => {
               const track = favoriteOverrides[source.id] === undefined ? source : {...source, liked: favoriteOverrides[source.id]}
               const unavailable = offlineUnavailable(track, offline)
@@ -433,7 +468,7 @@ export function LibraryView({
                   </div>
                   <span className="library-duration">{formatTrackDuration(track.durationSeconds)}</span>
                   <TrackSelectionSlot selecting={selection.selecting} checked={selection.ids.has(track.id)} title={track.title} onSelect={() => selection.toggle(track.id)}>
-                    <div className="library-track-actions">
+                    <div className="library-track-actions ui-tail-actions">
                       <button className={track.liked ? 'icon-action liked' : 'icon-action'} aria-busy={favoritePending.has(track.id)} onClick={() => void toggleFavorite(track)} aria-label={track.liked ? '取消喜欢' : '添加喜欢'}>
                         <Heart size={17} fill={track.liked ? 'currentColor' : 'none'} />
                       </button>

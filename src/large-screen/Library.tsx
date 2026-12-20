@@ -27,7 +27,7 @@ import {CoverBadge} from '../shared/CoverBadge'
 import {loadCollectionMetadata} from './collectionMetadata'
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {useInfiniteQuery, useQuery, useQueryClient} from '@tanstack/react-query'
-import {ArrowLeft, Check, ChevronRight, Folder, Heart, History, Link2, ListChecks, MoreHorizontal, Palette, Play, RefreshCw, ScanSearch, Search, Square, SquareCheck, UserRound, X} from '../shared/icons'
+import {ArrowLeft, Check, ChevronRight, FileText, Folder, Heart, History, Link2, ListChecks, MoreHorizontal, Palette, Play, RefreshCw, ScanSearch, Search, Square, SquareCheck, UserRound, X} from '../shared/icons'
 import type {Track} from '../domain/track'
 import {DownloadListButton, type LinkedTrackActions} from './TrackActions'
 import {playlistContext, collectionContext} from './playbackContext'
@@ -76,7 +76,11 @@ import {SearchHistoryStrip} from '../features/search/SearchHistoryStrip'
 import {useSearchHistory} from '../features/search/useSearchHistory'
 import {dismissLargeKeyboard} from './keyboard'
 import {useVideoEntry} from './useVideoEntry'
+import {videoEntryRowPrimary} from './videoEntry'
 import type {ImportedEntry, ImportedEntriesSnapshot} from '../domain/importedEntry'
+import {VideoDescriptionBody, videoDescriptionBvid} from '../features/video/VideoDescription'
+import type {TrackActionRowPrimary} from '../features/library/trackActionModel'
+import {cachedVideoDetail, cachedVideoPages} from '../services/videoPages'
 
 export type LibraryTab = 'playlists' | 'collections' | 'creators'
 export type Route =
@@ -493,7 +497,7 @@ export function LargePlaylist({
   readonly filterState?: FilterState
   readonly playlist: Playlist
   readonly onFavorite?: (track: Track) => void
-  readonly onMore: (t: Track, replaceVideo?: () => void, linked?: LinkedTrackActions) => void
+  readonly onMore: (t: Track, replaceVideo?: () => void, linked?: LinkedTrackActions, rowPrimary?: TrackActionRowPrimary) => void
   readonly navigate: Navigate
 }) {
   const client = useQueryClient(),
@@ -753,6 +757,8 @@ export function LargePlaylist({
           onFavorite={linked ? undefined : onFavorite}
           onMore={track => {
             const entry = imported.byTrack.get(track.id)
+            const knownParts = cachedVideoDetail(track.source.bvid)?.parts ?? cachedVideoPages(track.source.bvid)
+            const rowPrimary: TrackActionRowPrimary | undefined = linked && !offline.offline ? videoEntryRowPrimary(track, knownParts?.length) : 'play'
             onMore(
               track,
               editable ? () => (entry ? setReplacement(entry) : setReplaceTrack(track)) : undefined,
@@ -764,7 +770,8 @@ export function LargePlaylist({
                       setRemoving(track)
                     }
                   }
-                : undefined
+                : undefined,
+              rowPrimary
             )
           }}
           pendingVideo={opener.pending}
@@ -872,7 +879,7 @@ export function LargeCollection({
 }: {
   readonly filterState?: FilterState
   readonly item: Collection
-  readonly onMore: (t: Track, visibilityScope?: string) => void
+  readonly onMore: (t: Track, visibilityScope?: string, replaceVideo?: () => void, rowPrimary?: TrackActionRowPrimary) => void
   readonly navigate: Navigate
   readonly resumeRequest?: CollectionResumeRequest
   readonly parentRef?: string
@@ -906,6 +913,8 @@ export function LargeCollection({
   const checkpoint = parentRef ? undefined : progress.data
   const primary = collectionPlayAction(tracks, checkpoint, filter, canPlay)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [descriptionOpen, setDescriptionOpen] = useState(false)
+  const descriptionBvid = !season ? videoDescriptionBvid({provider: 'bilibili', bvid: item.bvid}) : undefined
   const source = {...collectionContext(detail?.title || item.title, item.bvid, Boolean(season), catalogTracks.length || 0), ...(parentRef && {collectionRef: parentRef}), visibilityManaged: Boolean(queueScope)}
   const [playError, setPlayError] = useState('')
   const playVersion = useRef(0)
@@ -965,6 +974,12 @@ export function LargeCollection({
             {detail?.uploaderName || item.uploaderName} · {season ? catalogCount : catalogTracks.length} {season ? '集' : 'P'}
           </p>
         </div>
+        {descriptionBvid && (
+          <button type="button" className="large-text-button" data-focus="video-description" onClick={() => setDescriptionOpen(true)}>
+            <FileText />
+            视频简介
+          </button>
+        )}
       </header>
       {parentSeason && (
         <button className="large-text-button" onClick={() => navigate({kind: 'collection', item: seasonCollection(parentSeason)})}>
@@ -1050,7 +1065,11 @@ export function LargeCollection({
           selection={selection.selecting ? selection : undefined}
           playbackTracks={ordered}
           source={source}
-          onMore={track => onMore(track, scope)}
+          onMore={track => {
+            const knownParts = cachedVideoDetail(track.source.bvid)?.parts ?? cachedVideoPages(track.source.bvid)
+            const rowPrimary: TrackActionRowPrimary = season && !fallback ? (videoEntryRowPrimary(track, knownParts?.length) ?? 'detail') : 'play'
+            onMore(track, scope, undefined, rowPrimary)
+          }}
           pendingVideo={opener.pending}
           localPlayback={fallback ? offline : undefined}
           onOpen={
@@ -1074,6 +1093,11 @@ export function LargeCollection({
             </LargeDialog>
           )}
         />
+      )}
+      {descriptionOpen && descriptionBvid && (
+        <LargeDialog title="视频简介" className="video-description-dialog" onClose={() => setDescriptionOpen(false)}>
+          <VideoDescriptionBody bvid={descriptionBvid} title={detail?.title || item.title} directional />
+        </LargeDialog>
       )}
     </>
   )

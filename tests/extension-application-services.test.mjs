@@ -181,6 +181,44 @@ test('remote reads whitelist route parameters and keep account identity and endp
   assert.deepEqual(calls[1][1].params, {limit: 200, offset: 100000})
 })
 
+test('diagnostic account routes pass fixed server inputs only and refuse plugin parameters', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'extensionServiceProbe', async (...args) => {
+    calls.push(args)
+    return {status: 200, data: {diagnostic: true}}
+  })
+  const routes = ['netease.account-entitlement', 'netease.daily-songs-diagnostic']
+  const session = new PluginSession('app', {id: 'test.author'}, [{name: 'accounts.request', scope: {routes}}])
+  const ref = session.handle('connection', connection)
+  const read = (route, extra = {}) =>
+    ioHandlers['accounts.request'](session, {
+      request: 'pending-call',
+      args: [{route, connection: ref, ...extra}],
+      signal: new AbortController().signal
+    })
+  for (const route of routes) {
+    for (const extra of [{params: {limit: 30}}, {params: {offset: 0}}, {params: {uid: 'account'}}, {query: {limit: 30}}, {query: {page: 1}}, {body: {limit: 30}}]) {
+      await assert.rejects(read(route, extra), {code: 'permission_denied'})
+    }
+    await assert.rejects(read(route, {connection: session.handle('connection', {provider: 'bilibili'})}), {code: 'auth_required'})
+    await assert.rejects(read(route, {connection: undefined}), {code: 'auth_required'})
+  }
+  await assert.rejects(read('netease.daily-songs'), {code: 'permission_denied'})
+  assert.equal(calls.length, 0)
+  for (const route of routes) assert.deepEqual(await read(route), {status: 200, data: {diagnostic: true}})
+  assert.equal(calls.length, 2)
+  for (const [index, [command, input]] of calls.entries()) {
+    assert.equal(command, 'extension_service')
+    assert.equal(input.route, routes[index])
+    assert.deepEqual(input.params, {})
+    assert.equal(input.page, undefined)
+    assert.equal(input.sourceId, 'account')
+    assert.equal(input.credential, 'credential')
+    assert.equal(input.session, undefined)
+    assert.equal(input.request, 'pending-call')
+  }
+})
+
 test('revocation wins over service replies and service errors', async t => {
   const route = 'netease.cloud-songs'
   const session = new PluginSession('app', {id: 'test.author'}, [{name: 'accounts.request', scope: {routes: [route]}}])

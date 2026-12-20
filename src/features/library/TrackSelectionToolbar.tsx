@@ -25,7 +25,7 @@ export function TrackSelectionSlot({selecting, checked, title, focusId, onSelect
   }, [checked, selecting])
   return (
     <div className="track-selection-slot" data-selecting={selecting || undefined}>
-      <div className="track-selection-normal" inert={selecting}>
+      <div className="track-selection-normal ui-tail-actions" inert={selecting}>
         {children}
       </div>
       {selecting && (

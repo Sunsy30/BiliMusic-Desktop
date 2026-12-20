@@ -6,13 +6,9 @@ on:
         description: Android phone and tablet build number
         type: number
         default: 1
-  push:
-    branches: [main]
-    paths: ['scripts/tasks/android.mjs', 'scripts/tasks/run.mjs', 'scripts/tasks/build.mjs', 'scripts/tasks/frontend.mjs', 'packages/plugin-platform/platform.js', 'packages/plugin-sdk/**', 'src/**', 'src-tauri/**', 'native/**', 'scripts/android-*', 'scripts/mobile-version.mjs', 'package*.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', '.editorconfig', '.github/workflows/android.yml']
-  pull_request:
-    paths: ['scripts/tasks/android.mjs', 'scripts/tasks/run.mjs', 'scripts/tasks/build.mjs', 'scripts/tasks/frontend.mjs', 'packages/plugin-platform/platform.js', 'packages/plugin-sdk/**', 'src/**', 'src-tauri/**', 'native/**', 'scripts/android-*', 'scripts/mobile-version.mjs', 'package*.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', '.editorconfig', '.github/workflows/android.yml']
+  workflow_call:
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
+  group: android-preview-${{ github.event.pull_request.number || github.event_name == 'push' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || github.event_name == 'push' }}
 permissions:
   contents: read

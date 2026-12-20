@@ -669,13 +669,15 @@ export class EntryPlayer {
   private async extendTail(q: EntryQueue) {
     if (q.current !== q.entries.at(-1)?.queueEntryId || this.ports.read().repeatMode === 'one') return true
     const intent = this.intent
+    const pause = this.pauseRevision
+    const beforePause = () => this.intent === intent && this.pauseRevision === pause && !this.pausedByUser
     try {
       await this.extend(q)
     } catch (error) {
-      if (this.intent === intent && this.queue?.queueId === q.queueId) this.ports.stopped(error)
+      if (beforePause() && this.queue?.queueId === q.queueId) this.ports.stopped(error)
       return false
     }
-    return this.intent === intent && this.queue?.queueId === q.queueId && this.queue.current === q.current
+    return beforePause() && this.queue?.queueId === q.queueId && this.queue.current === q.current
   }
   async advance(direction: -1 | 1, ended = false) {
     const q = this.queue

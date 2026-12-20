@@ -2,29 +2,41 @@ import {useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEven
 import {Check, GripVertical, ListFilter, LoaderCircle, X} from './icons'
 import {accountEpoch} from '../services/accountScope'
 import {useListPreferences, useSaveListPreferences} from '../services/listPreferences'
-import {rankChanges} from '../services/listOrdering'
+import {rankChanges, type ListPreference} from '../services/listOrdering'
 import {commandErrorMessage} from '../services/desktopApi'
 import {startListDrag, verticalScrollContainer, type DropSide, type ListDrop} from './listDrag'
 import {moveOrderItem, organizerDrop, type OrganizeItem} from './organizerOrder'
 import '../styles/list-organizer.css'
 
 type SaveOrder = (expected: string[], ordered: string[]) => Promise<void>
-type Draft = {items: OrganizeItem[]; expected: string[]; epoch: number}
+type Draft = {items: OrganizeItem[]; expected: string[]; epoch: number; scope: string}
 type Drop = ListDrop & {id: string}
 
-export function useOrganizer(items: OrganizeItem[], label: string, options: {saveOrder?: SaveOrder; expected?: string[]; layout?: 'grid' | 'list'} = {}) {
+function manualOrderChanges(ordered: string[], preferences: ListPreference[], entity?: string) {
+  const changes = rankChanges(ordered, preferences)
+  const rule = entity && preferences.find(row => row.entity === entity)?.sortRule
+  // Persist the visible order and its rule together even if the old ranks already match.
+  if (entity && rule && rule !== 'source:asc') changes.push({entity, sortRule: 'source:asc'})
+  return changes
+}
+
+export function useOrganizer(items: OrganizeItem[], label: string, options: {saveOrder?: SaveOrder; expected?: string[]; layout?: 'grid' | 'list'; scope?: string; manualSortEntity?: string} = {}) {
   const query = useListPreferences(),
     savePreferences = useSaveListPreferences()
+  const scope = options.scope ?? ''
   const [draft, setDraft] = useState<Draft>()
   const [busy, setBusy] = useState(false),
     [error, setError] = useState('')
   const operation = useRef<Draft | undefined>(undefined)
+  const saving = useRef(false)
+  const scopeRef = useRef(scope)
   const drag = useRef<ReturnType<typeof startListDrag<Drop>>>(undefined)
   const draggedId = useRef<string | undefined>(undefined)
   const keyboardFocus = useRef<HTMLButtonElement | undefined>(undefined)
   const canEdit = items.length >= 2 && (Boolean(options.saveOrder) || !query.isPending)
   const cancel = () => {
     operation.current = undefined
+    saving.current = false
     drag.current?.finish()
     keyboardFocus.current = undefined
     setDraft(undefined)
@@ -32,9 +44,15 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
     setBusy(false)
   }
   useEffect(() => {
+    if (scopeRef.current === scope) return
+    scopeRef.current = scope
+    cancel()
+  }, [scope])
+  useEffect(() => {
     window.addEventListener('bilimusic-account-changing', cancel)
     return () => {
       operation.current = undefined
+      saving.current = false
       drag.current?.finish()
       window.removeEventListener('bilimusic-account-changing', cancel)
     }
@@ -47,57 +65,62 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
     button.scrollIntoView({block: 'nearest', inline: 'nearest'})
   }, [draft])
   const start = () => {
-    const next = {items, expected: options.expected ?? items.map(item => item.id), epoch: accountEpoch()}
+    const next = {items, expected: options.expected ?? items.map(item => item.id), epoch: accountEpoch(), scope}
     operation.current = next
+    saving.current = false
     setDraft(next)
     setError('')
   }
+  const activeDraft = draft?.scope === scope ? draft : undefined
   const finish = async () => {
-    if (!draft || busy || drag.current) return
     const token = operation.current
-    if (!token) return
-    const current = () => operation.current === token && token.epoch === accountEpoch()
+    if (!activeDraft || !token || busy || drag.current || saving.current) return
+    const current = () => operation.current === token && token.epoch === accountEpoch() && token.scope === scopeRef.current && token.scope === scope
     const before = options.expected ?? items.map(item => item.id)
     if (!current() || before.length !== token.expected.length || !token.expected.every((id, index) => id === before[index])) {
       setError('列表已变化，请取消后重新整理')
       return
     }
-    if (draft === token) {
+    if (activeDraft === token) {
       cancel()
       return
     }
+    saving.current = true
     setBusy(true)
     setError('')
     try {
-      const ordered = draft.items.map(item => item.id)
+      const ordered = activeDraft.items.map(item => item.id)
       if (options.saveOrder) await options.saveOrder(token.expected, ordered)
       else {
-        const changes = rankChanges(ordered, query.data?.preferences || [])
+        const changes = manualOrderChanges(ordered, query.data?.preferences || [], options.manualSortEntity)
         if (changes.length) await savePreferences(changes)
       }
       if (current()) cancel()
     } catch (cause) {
       if (current()) setError(commandErrorMessage(cause))
     } finally {
-      if (current()) setBusy(false)
+      if (operation.current === token) {
+        saving.current = false
+        setBusy(false)
+      }
     }
   }
   const move = (id: string, target: string, side: DropSide) => {
-    if (!draft) return
-    const next = moveOrderItem(draft.items, id, target, side)
-    if (next !== draft.items) setDraft({...draft, items: next})
+    if (!activeDraft) return
+    const next = moveOrderItem(activeDraft.items, id, target, side)
+    if (next !== activeDraft.items) setDraft({...activeDraft, items: next})
   }
   const {draftById, groupIds} = useMemo(() => {
     const draftById = new Map<string, {group?: string; index: number; name: string}>()
     const groupIds = new Map<string | undefined, string[]>()
-    for (const {id, group, name} of draft?.items ?? []) {
+    for (const {id, group, name} of activeDraft?.items ?? []) {
       const peers = groupIds.get(group) ?? []
       draftById.set(id, {group, name, index: peers.length})
       peers.push(id)
       groupIds.set(group, peers)
     }
     return {draftById, groupIds}
-  }, [draft])
+  }, [activeDraft])
   const onPointerUp = (event: PointerEvent<HTMLElement>) => {
     const pointer = drag.current
     const id = draggedId.current
@@ -109,12 +132,14 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
     if (event.pointerId === drag.current?.pointer) drag.current.finish()
   }
   return {
-    editing: Boolean(draft),
+    editing: Boolean(activeDraft),
+    canEdit,
+    start,
     cancel,
     error,
     // Preserve slots of fixed entries (e.g. linked folders between folders and collections).
     order: <T,>(rows: T[], key: (row: T) => string): T[] => {
-      if (!draft) return rows
+      if (!activeDraft) return rows
       const byId = new Map(rows.map(row => [key(row), row]))
       const byGroup = new Map([...groupIds].map(([group, ids]) => [group, ids.filter(id => byId.has(id))]))
       const indices = new Map<string | undefined, number>()
@@ -128,7 +153,7 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
       })
     },
     listProps: {
-      'data-order-list': draft ? '' : undefined,
+      'data-order-list': activeDraft ? '' : undefined,
       onPointerMove: (event: PointerEvent<HTMLElement>) => {
         if (event.pointerId === drag.current?.pointer) drag.current.move({x: event.clientX, y: event.clientY})
       },
@@ -139,7 +164,7 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
     rowProps: (id: string) => ({'data-order-row': draftById.has(id) ? id : undefined}),
     handle: (id: string, className = 'action-menu-trigger') => {
       const item = draftById.get(id)
-      if (!item || !draft) return
+      if (!item || !activeDraft) return
       const peers = groupIds.get(item.group)!
       const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
         if (event.key === 'Escape' && drag.current) {
@@ -172,7 +197,7 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
             const list = event.currentTarget.closest<HTMLElement>('[data-order-list]')
             const row = event.currentTarget.closest<HTMLElement>('[data-order-row]')
             const token = operation.current
-            if (!list || !row || !token) return
+            if (!list || !row || !token || token.scope !== scopeRef.current || token.epoch !== accountEpoch()) return
             const grid = options.layout === 'grid'
             const rtl = grid && getComputedStyle(list).direction === 'rtl'
             const scroller = verticalScrollContainer(list)
@@ -185,7 +210,7 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
               start: {x: event.clientX, y: event.clientY},
               kind: 'order',
               moveX: grid,
-              valid: () => operation.current === token && token.epoch === accountEpoch(),
+              valid: () => operation.current === token && token.epoch === accountEpoch() && token.scope === scopeRef.current,
               hitTest: (point, origin) =>
                 organizerDrop(list, row, point, origin, grid, rtl, (target, side) => {
                   const peer = draftById.get(target)
@@ -205,8 +230,8 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
       )
     },
     controls: (
-      <span className="organizer-controls" data-editing={Boolean(draft)}>
-        {draft ? (
+      <span className="organizer-controls" data-editing={Boolean(activeDraft)}>
+        {activeDraft ? (
           <>
             <button type="button" title="取消整理" aria-label="取消整理" disabled={busy} onClick={cancel}>
               <X size={17} />

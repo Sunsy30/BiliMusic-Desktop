@@ -99,9 +99,9 @@ export async function startDownloadBatch(tracks: Track[], client: QueryClient, o
   return true
 }
 
-export function removeQueuedTrack(trackId: string) {
+export function removeQueuedTrack(recordId: string) {
   const {queued, active, batch} = getState()
-  const remaining = queued.filter(item => item.track.id !== trackId)
+  const remaining = queued.filter(item => item.id !== recordId)
   if (queued.length === remaining.length) return false
   setState({queued: remaining, busy: Boolean(active || remaining.length), batch: batch && {...batch, total: batch.total - 1}})
   return true

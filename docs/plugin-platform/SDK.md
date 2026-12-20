@@ -128,6 +128,8 @@ type RankedListModel = {
 
 主题可在 JSON 中声明可选的 `material`，由宿主绘制播放封面、壁纸、固定栏、卡片和弹层。原字段保留，可按需添加内描边、圆角及渐变，或用配方复用。详见[主题材质与示例](THEME_MATERIALS.md)。
 
+视觉贡献（`contributes.layouts/widgets/effects/presets`）继续使用 `bmplugin/1` 与宿主 API v2，入口为纯 JSON 文档。R40 起布局文档除旧完整布局外，还支持基于公开内置布局的单层派生（`base` + `adjustments`），并由同一份生成契约约束 SDK、工具与 Rust 安装器。内置目录按界面与版本登记：旧 `mini-player` 只作为音量附件，整窗迷你播放器使用 `mini-player-window`，应用内常驻播放栏使用 `player-bar`，平台限制与公开区域以 `VISUAL.builtinLayouts` 为准。派生 `hide` 在展开结果中以区域节点 `hidden: true` 真正隐藏内容，保留原声明与绑定，撤销调整即可恢复；`optional` 仍只表示空内容折叠。派生规则、平台交集、受保护区域与跨包授权说明见[视觉作者工具](AUTHORING.md#基于内置布局的局部派生r40)，完整元数据与类型见 [PROTOCOLS.md](PROTOCOLS.md#视觉贡献schema-1)。 R42 在 `builtin/player@1`、`builtin/lyrics@1` 与 `builtin/compact-player@1` 中公开顶部、封面、曲目信息、歌词内容、进度与各组操作等独立区域，旧完整布局与既有派生优先级保持不变。 R43 将 `builtin/player-bar@1` 与 `builtin/mini-player-window@1` 补充为常驻播放栏和独立迷你主窗的真实可替换区域；旧 `mini-player` 音量附件、独立歌词窗与既有选择优先级不变。 R44 将 `builtin/large-screen@1` 按大屏真实结构拆分为顶部、封面/视频、曲目、进度、播控、歌词、底部操作与错误提示区域，并由 `builtin/large-screen-dock@1` 统一大屏常驻栏；真实挂载审计、区域降级与树外最小恢复（播放、返回、恢复内置）已生效，正常布局不重复显示安全控条。
+
 ## 3. 生命周期、界面和开发工具
 
 下表签名省略 `Promise<…>`。注册处理函数和事件订阅在 SDK 侧返回清理函数。无显式权限的调用仍受实例、命名空间、限额和参数约束。
@@ -357,7 +359,10 @@ async function cloudPage(sdk, ref, offset = 0) {
 | `netease.similar-songs` | `songid`，分页默认 20、最多 50 | `songs[]` |
 | `netease.toplist` | 无 | `list[]` |
 | `netease.search` | `s` 为 1 至 100 个字符的关键词，`type` 为 1 单曲、10 专辑、100 歌手或 1000 歌单，分页默认 30、最多 100 | `result` 中对应的歌曲、专辑、歌手或歌单及数量 |
+| `netease.account-entitlement` | 无 | 仅 `profile.vipType`、`profile.vipRights.associator.rights / musicPackage.rights / redplus.rights` 及可选的 `profile.vipRights.redVipLevel`，不含账号资料、整对象或 URL |
+| `netease.daily-songs-diagnostic` | 无（宿主固定 `limit=30 / offset=0 / total=true / n=1000`） | 仅 `data.dailySongs[].fee`、`data.dailySongs[].privilege` 的 `fee / st / pl / fl / maxbr`，不含整对象、URL 或 `chargeInfoList` |
 
+- `netease.account-entitlement` 和 `netease.daily-songs-diagnostic` 是固定参数的只读诊断路由，不接受插件传入的 `params` 或 `query`。插件须在 `accounts.request` 的 `routes` 中逐一显式声明，旧授权不会自动获得新增路由。
 - 分页参数是 `limit`（1 至 200，表中另有限制的以表格为准）和 `offset`（0 至 100000，默认 0）。资源 `id` 和 `songid` 接受正安全整数或对应的十进制字符串。批查时直接传数组，由宿主编码。内置远端服务拒绝未声明的参数和请求体。原有 B 站推荐仍使用 `query.page`。
 - [路由清单](../../src/services/applicationServiceRoutes.json) 列出了每个接口允许返回的字段。网易云单次原始响应上限为 2 MiB，返回数组最多 2000 项。大歌单可用 `trackIds` 按当前视图分批查询 `song-detail`。遇到 `rate_limited` 请按 `retryAtMs` 等待，遇到 `auth_required` 或 `verification_required` 请提示用户重新连接或在服务端完成验证。
 - 有 `musicRecords` 的路由会在每个连接保留最近 500 条来源记录。`catalog.matchExternal` 的 `origin` 使用同一连接、`provider: 'netease'` 和字符串 `recordId`。云盘优先使用 `simpleSong.id`，缺少时使用 `songId`。内层文字空白或歌手列表没有可用名称时，按配置依次尝试外层的 `songName`、`artist`、`album`。请使用记录中的原始歌名和歌手进行匹配。执行补全仍需对应的元数据或歌词写权限。

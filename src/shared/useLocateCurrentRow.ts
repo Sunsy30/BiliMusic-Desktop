@@ -1,17 +1,18 @@
 import {useLayoutEffect, useRef, type RefObject} from 'react'
+import {findScrollRoot, measureScrollOcclusion} from './scrollLayout'
 
 function scrollToCurrentRow(host: HTMLElement | null, rowId: string, manual = false) {
   const row = host?.querySelector<HTMLElement>(`[data-current-row="${CSS.escape(rowId)}"]`)
-  if (!row && host?.dispatchEvent && host.ownerDocument?.defaultView) {
+  if (!row) {
+    if (!host?.dispatchEvent || !host.ownerDocument?.defaultView) return false
     const jump = new host.ownerDocument.defaultView.CustomEvent('locate-row', {cancelable: true, detail: rowId})
     return !host.dispatchEvent(jump)
   }
-  const scroller = row?.closest<HTMLElement>('.queue-list, .mini-queue, .mobile-page-content, .stage-scroll, .collection-dialog, .large-dialog, .large-main')
-  if (!row || !scroller?.clientHeight || !row.getClientRects().length) return false
-  const viewport = scroller.getBoundingClientRect()
+  const scroller = findScrollRoot(row)
+  if (!scroller?.clientHeight || !row.getClientRects().length) return false
+  const viewport = measureScrollOcclusion(scroller, row)
   const bounds = row.getBoundingClientRect()
-  const toolbar = row.closest('.library-view')?.querySelector('.playlist-sticky-toolbar') ?? scroller.querySelector('.large-queue-tools, .large-playlist-heading')
-  const top = Math.min(viewport.bottom, Math.max(viewport.top, toolbar?.getBoundingClientRect().bottom ?? viewport.top))
+  const top = viewport.top
   if (manual || bounds.top < top + 8 || bounds.bottom > viewport.bottom - 8) {
     const offset = bounds.top - top - (viewport.bottom - top - row.offsetHeight) / 2
     if (manual && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {

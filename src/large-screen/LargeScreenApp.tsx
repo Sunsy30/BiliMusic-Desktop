@@ -2,7 +2,6 @@ import {EntryList} from '../features/player/EntryList'
 import {ConfirmRemovalDialog} from '../shared/ConfirmRemovalDialog'
 import {LocateCurrentButton} from '../shared/LocateCurrentButton'
 import {useLocateCurrentRow} from '../shared/useLocateCurrentRow'
-import {ThemeControlIcon} from '../shared/ThemeControlIcon'
 import {dispatchBack} from '../shared/overlayStack'
 import {SharedDialogProvider} from '../shared/SharedDialog'
 import {usePageMotion} from '../shared/pageMotion'
@@ -14,7 +13,7 @@ import {FeedbackProvider} from '../features/settings/FeedbackSettings'
 import {LargeDownloadDialogHost} from './DownloadDialog'
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {AlertCircle, ArrowLeft, Cloud, Download, Heart, Home, Library, ListMusic, Play, Search, Settings, Trash2} from '../shared/icons'
+import {AlertCircle, ArrowLeft, Cloud, Download, Heart, Home, Library, Play, Search, Settings, Trash2} from '../shared/icons'
 import type {Track} from '../domain/track'
 import {Artwork} from '../shared/Artwork'
 import {captureBookmark, restoreView, type FocusBookmark} from './navigation'
@@ -35,7 +34,7 @@ import {formatDuration} from '../shared/time'
 import {hydrateSourceTitles} from '../features/player/sourceTitles'
 import {installDirectionalFocus} from './focus'
 import {Card, Failure, LargeLibrary, LargePlaylist, LargeCollection, LargeCreator, LargeSearch, TrackRows, type Route, type LibraryTab} from './Library'
-import {LargeControls, LargePlayer} from './Player'
+import {LargeDock, LargePlayer} from './Player'
 import {LargeDialog} from './LargeDialog'
 import {renderLargeSharedDialog} from './largeSharedDialog'
 import {LargeSettings} from './Settings'
@@ -50,6 +49,7 @@ import {StandardOutlet} from '../features/plugins/StandardView'
 import {EmbeddedExtensionPage} from '../features/plugins/EmbeddedExtensionPage'
 import {PluginPermissionDialog} from '../features/plugins/PluginPermissionDialog'
 import {backEmbeddedView, dismissEmbeddedView, useEmbeddedExtensionView} from '../features/plugins/embeddedView'
+import type {TrackActionRowPrimary} from '../features/library/trackActionModel'
 
 type ReturnPoint = {route: Route; scroll: number; focus?: FocusBookmark}
 export function LargeScreenApp() {
@@ -82,12 +82,11 @@ export function LargeScreenApp() {
   const pageDepth = pluginId ? 2 : extensionsDetail || ['creator', 'collection', 'folder', 'playlist', 'player'].includes(route.kind) ? 1 : 0
   usePageMotion(main, pageKey, pageDepth, false, pageMotion, !embeddedView)
   const [queueOpen, setQueueOpen] = useState(false),
-    [menu, setMenu] = useState<{track: Track; playlistId?: string; queue?: boolean; recent?: boolean; visibilityScope?: string; replaceVideo?: () => void; linked?: LinkedTrackActions}>(),
+    [menu, setMenu] = useState<{track: Track; playlistId?: string; queue?: boolean; recent?: boolean; visibilityScope?: string; replaceVideo?: () => void; linked?: LinkedTrackActions; rowPrimary?: TrackActionRowPrimary}>(),
     [sleep, setSleep] = useState(false)
   const [historyDelete, setHistoryDelete] = useState<Track[]>()
   const current = usePlayerStore(s => s.current),
     queue = usePlayerStore(s => s.queue)
-  const totalRows = usePlayerStore(s => s.occurrences?.entries.length ?? s.queue.length)
   const playbackError = usePlayerStore(s => s.error)
   const playbackFailed = usePlayerStore(s => s.status === 'error')
   const attention = useSyncAttention(s => s.library || s.statistics),
@@ -255,7 +254,7 @@ export function LargeScreenApp() {
   const favoriteCurrent = () => {
     if (current) void favorite(current).catch(e => setActionError(commandErrorMessage(e)))
   }
-  const showMenu = (track: Track, visibilityScope?: string, replaceVideo?: () => void) => setMenu({track, visibilityScope, replaceVideo})
+  const showMenu = (track: Track, visibilityScope?: string, replaceVideo?: () => void, rowPrimary?: TrackActionRowPrimary) => setMenu({track, visibilityScope, replaceVideo, rowPrimary})
   const activePlaylist = route.kind === 'playlist' ? route.playlist : route.kind === 'player' ? route.previewFrom : undefined
   const filterKey = route.kind === 'folder' ? `folder:${route.id}` : activePlaylist ? `playlist:${activePlaylist.id}` : route.kind === 'collection' ? `collection:${route.item.bvid}` : `library:${tab}`
   const filterState: [string, (value: string) => void] = [filters[filterKey] || '', value => setFilters(previous => ({...previous, [filterKey]: value}))]
@@ -327,7 +326,7 @@ export function LargeScreenApp() {
                   playlist={activePlaylist}
                   previewing={route.kind === 'player'}
                   onFavorite={track => void favorite(track).catch(e => setActionError(commandErrorMessage(e)))}
-                  onMore={(track, replaceVideo, linked) => setMenu({track, replaceVideo, linked, playlistId: activePlaylist.biliFolderId ? undefined : activePlaylist.id})}
+                  onMore={(track, replaceVideo, linked, rowPrimary) => setMenu({track, replaceVideo, linked, rowPrimary, playlistId: activePlaylist.biliFolderId ? undefined : activePlaylist.id})}
                   navigate={navigate}
                 />
               </div>
@@ -364,26 +363,15 @@ export function LargeScreenApp() {
           </main>
           {(route.kind !== 'player' || embeddedView) && (
             <footer className="large-dock">
-              <button className="large-dock-song" data-focus="dock-song" disabled={!current} onClick={() => navigate({kind: 'player'})}>
-                <Artwork variant="thumbnail" adaptAspect src={current?.coverUrl} />
-                <span>
-                  <strong>{current?.displayTitle || current?.title || '让音乐开始'}</strong>
-                  <small>{current?.artist || current?.source.uploaderName || '选择一首喜欢的歌'}</small>
-                </span>
-              </button>
-              <LargeControls />
-              <div className="large-dock-actions">
-                <button aria-label="定时暂停" onClick={() => setSleep(true)} disabled={!current}>
-                  定时
-                </button>
-                <button onClick={() => setQueueOpen(true)} aria-label={`播放队列，${queue.length}首`}>
-                  <ThemeControlIcon slot="queue">
-                    <ListMusic />
-                  </ThemeControlIcon>
-                  <span>队列</span>
-                  <small>{totalRows}</small>
-                </button>
-              </div>
+              <LargeDock
+                onOpenPlayer={() => navigate({kind: 'player'})}
+                onBack={() => {
+                  back()
+                }}
+                onSleep={() => setSleep(true)}
+                onQueue={() => setQueueOpen(true)}
+                onFavorite={favoriteCurrent}
+              />
             </footer>
           )}
           {queueOpen && <LargeQueue onClose={() => setQueueOpen(false)} onMore={track => setMenu({track, queue: true})} />}
@@ -396,6 +384,9 @@ export function LargeScreenApp() {
               replaceVideo={menu.replaceVideo}
               linked={menu.linked}
               queue={menu.queue}
+              rowPrimary={menu.rowPrimary}
+              onOpenDownloads={() => navigate({kind: 'offline'})}
+              onNotify={message => setMessage(message)}
               onDeleteHistory={
                 menu.recent
                   ? () => {

@@ -26,10 +26,13 @@ import {
   type VisualSource,
   type VisualUnavailableReason
 } from './rules'
+import {getVisualBuiltinLayout} from './layout'
 
 export type VisualPreferenceScope = 'region' | 'device' | 'global'
 export type VisualPreferenceInput = {readonly target: string; readonly choice: unknown; readonly scope?: VisualPreferenceScope; readonly device?: string}
 export type VisualPreferenceClearInput = {readonly target: string; readonly scope?: VisualPreferenceScope; readonly device?: string}
+export type VisualRestoreBuiltinInput = {readonly target: string; readonly device?: string}
+export type VisualRestoreBuiltinResult = {readonly ok: true; readonly snapshot: VisualSelectionSnapshot} | {readonly ok: false; readonly reason: string}
 export type VisualHostContextInput = Partial<Pick<VisualResolutionContext, 'platform' | 'device' | 'reducedMotion' | 'protectedTargets'>>
 export type VisualDocumentLoader = (request: {readonly pluginId: string; readonly digest: string; readonly category: VisualCategory; readonly id: string}) => Promise<VisualDocumentInput>
 export type VisualHostOptions = {readonly storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>; readonly loadDocument?: VisualDocumentLoader}
@@ -256,6 +259,8 @@ function selectionKey(snapshot: VisualSelectionSnapshot) {
       id: entry.id,
       title: entry.title,
       digest: entry.digest,
+      base: entry.base,
+      builtin: entry.builtin,
       hostControl: entry.hostControl,
       route: entry.route,
       document: entry.document
@@ -530,18 +535,31 @@ function extensionSignature(extensions: readonly VisualExtension[], context: Ret
   ])
 }
 
-function collectRequiredActions(entries: readonly VisualEffectiveEntry[]) {
-  const actions = new Map<string, string>()
+function collectDocumentRequiredActions(value: unknown, actions: Map<string, string>) {
   const visit = (node: unknown) => {
     if (!node || typeof node !== 'object' || Array.isArray(node)) return
     const record = node as Record<string, unknown>
     if (record.type === 'region' && typeof record.id === 'string' && typeof record.requiredAction === 'string') actions.set(record.id, record.requiredAction)
     if (Array.isArray(record.children)) for (const child of record.children) visit(child)
   }
+  visit(value)
+}
+
+// eslint-disable-next-line sonarjs/cognitive-complexity -- Required-action extraction covers plugin layouts and built-in layout entries in one validation helper.
+function collectRequiredActions(entries: readonly VisualEffectiveEntry[]) {
+  const actions = new Map<string, string>()
   for (const entry of entries) {
-    if (entry.kind !== 'plugin' || entry.category !== 'layouts' || !entry.document) continue
-    visit(entry.document.root)
-    if (Array.isArray(entry.document.breakpoints)) for (const point of entry.document.breakpoints) if (point && typeof point === 'object') visit((point as Record<string, unknown>).root)
+    if (entry.kind === 'plugin' && entry.category === 'layouts' && entry.document) {
+      collectDocumentRequiredActions(entry.document.root, actions)
+      if (Array.isArray(entry.document.breakpoints)) {
+        for (const point of entry.document.breakpoints) if (point && typeof point === 'object') collectDocumentRequiredActions((point as Record<string, unknown>).root, actions)
+      }
+      continue
+    }
+    if (entry.kind === 'builtin' && entry.builtin) {
+      const record = getVisualBuiltinLayout(entry.builtin.surface, entry.builtin.version)
+      for (const region of record?.regions ?? []) if (region.requiredAction) actions.set(region.id, region.requiredAction)
+    }
   }
   return actions
 }
@@ -799,6 +817,32 @@ export async function resetVisualPreferences(): Promise<VisualSelectionSnapshot>
   persistIntents()
   state.generation += 1
   return schedulePrepare('preference')
+}
+
+/** Restore one target to the trusted built-in layout for the effective device.
+ * The explicit device preference masks device, global and preset layout
+ * sources while preserving unrelated preferences, other devices, global
+ * intents and user presets. Prepare/commit keeps persistence atomic with the
+ * account session and selection revision. */
+export async function restoreVisualBuiltinPreference(input: VisualRestoreBuiltinInput): Promise<VisualRestoreBuiltinResult> {
+  ensureInitialized()
+  syncSessionEpoch()
+  const target = normalizeVisualTarget(input.target)
+  if (!target) return {ok: false, reason: 'invalid_argument'}
+  const requestedDevice = typeof input.device === 'string' ? input.device.trim() : ''
+  const device = requestedDevice || state.device
+  if (!device || device.length > 64 || device === '__proto__' || device === 'constructor' || device === 'prototype') return {ok: false, reason: 'invalid_argument'}
+  const regions = {...state.intents.regions}
+  if (regions[target]) delete regions[target]
+  const nextIntents = withVisualPreference(normalizeVisualIntents({...state.intents, regions}), 'device', target, {kind: 'builtin'}, device)
+  if (JSON.stringify(nextIntents) === JSON.stringify(state.intents)) return {ok: true, snapshot: state.current}
+  const prepared = await prepareVisualSelection({intents: nextIntents})
+  if (!prepared.ok) {
+    prepared.dispose()
+    return {ok: false, reason: prepared.reason}
+  }
+  if (!commitVisualSelection(prepared)) return {ok: false, reason: 'stale_context'}
+  return {ok: true, snapshot: state.current}
 }
 
 export type VisualUnavailableContribution = {

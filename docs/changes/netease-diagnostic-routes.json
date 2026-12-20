@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "新增网易云音乐账号会员权益和每日推荐诊断只读服务路由。",
+  "detail": "新增 netease.account-entitlement 与 netease.daily-songs-diagnostic；插件需显式授权新路由，宿主仅返回批准的标量叶子字段，不接受插件参数。"
+}

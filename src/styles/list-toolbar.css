@@ -1,8 +1,26 @@
 /* Library controls share sizing and spacing across tabs and the desktop sidebar. */
-.playlist-sticky-toolbar { display:flow-root;min-width:0; }
-.playlist-sticky-toolbar.downloads-toolbar { display:flex; }
-/* Sticky offsets start inside the scroller’s top padding. Keep that space only before scrolling. */
-.playlist-sticky-toolbar,.downloads-toolbar { position:sticky;top:calc(var(--playlist-toolbar-top,0px) - var(--list-scroll-inset,0px));z-index:var(--layer-toolbar);background:var(--playlist-toolbar-background,var(--base)); }
+/* Sticky geometry belongs to layout so plain and material themes share offsets, touch targets and space. */
+.playlist-sticky-toolbar { --playlist-toolbar-radius:var(--bm-overlay-radius,20px);display:flow-root;min-width:0;position:sticky;top:calc(var(--playlist-toolbar-top,0px) - var(--list-scroll-inset,0px));z-index:var(--layer-toolbar);margin:0 -6px 10px;padding:6px;border-radius:20px;background:var(--playlist-toolbar-background,var(--base)); }
+.playlist-sticky-toolbar[data-stuck="true"] { border-radius:0; }
+.playlist-sticky-toolbar.downloads-toolbar { display:flex;height:auto;min-height:44px;padding:6px; }
+.swipe-pages .playlist-sticky-toolbar { margin-left:0;margin-right:0; }
+/* Keep the square backing behind rounded corners while the foreground carries
+   the visible theme surface; no negative stacking or clipping is involved. */
+.playlist-sticky-toolbar.playlist-sticky-toolbar {
+  background:
+    linear-gradient(var(--panel),var(--panel)) left top / var(--playlist-toolbar-radius) var(--playlist-toolbar-radius) no-repeat,
+    linear-gradient(var(--panel),var(--panel)) right top / var(--playlist-toolbar-radius) var(--playlist-toolbar-radius) no-repeat,
+    linear-gradient(var(--panel),var(--panel)) left bottom / var(--playlist-toolbar-radius) var(--playlist-toolbar-radius) no-repeat,
+    linear-gradient(var(--panel),var(--panel)) right bottom / var(--playlist-toolbar-radius) var(--playlist-toolbar-radius) no-repeat;
+}
+.playlist-sticky-toolbar::after {
+  content:'';position:absolute;top:0;right:0;bottom:0;left:0;z-index:0;pointer-events:none;
+  border-radius:var(--playlist-toolbar-radius);
+  background:var(--playlist-toolbar-background,var(--base));
+  box-shadow:var(--playlist-toolbar-shadow,none);
+}
+.playlist-sticky-toolbar::before { z-index:1; }
+.playlist-sticky-toolbar>* { position:relative;z-index:1; }
 .library-toolbar-icons { --library-icon-target:36px;display:flex;align-items:center;justify-content:flex-end;gap:4px;flex:none;min-width:0; }
 .library-toolbar-icons>.action-menu-trigger,
 .library-toolbar-icons>.locate-current-button,
@@ -120,8 +138,7 @@
 }
 @media(max-width:335px) {
   /* Reclaim 8px on each side from the 14px stage gutters for seven 44px controls. */
-  .stage-scroll .library-list-toolbar:not([data-search-open]),
-  .stage-scroll .collection-detail-toolbar.collection-unified-toolbar { margin-left:-8px;margin-right:-8px; }
+  .stage-scroll .library-list-toolbar:not([data-search-open]) { margin-left:-8px;margin-right:-8px; }
 }
 
 .track-selection-toolbar,.track-selection-main,.track-selection-slot { position:relative;display:flow-root;min-width:0; }
@@ -150,9 +167,12 @@
 .playlist-sticky-toolbar .library-list-toolbar,
 .playlist-sticky-toolbar .collection-detail-toolbar.collection-unified-toolbar,
 .playlist-sticky-toolbar .video-parts-toolbar,
-.playlist-sticky-toolbar .collections-heading.collections-tools-only {
+.playlist-sticky-toolbar .collections-heading.collections-tools-only,
+.playlist-sticky-toolbar .collections-directory-heading {
   min-height:38px;
   align-items:center;
+  margin-top:0;
+  margin-bottom:0;
 }
 .playlist-sticky-toolbar .video-parts-toolbar {
   padding:0 2px 0 8px;
@@ -180,7 +200,8 @@
   .playlist-sticky-toolbar .library-list-toolbar,
   .playlist-sticky-toolbar .collection-detail-toolbar.collection-unified-toolbar,
   .playlist-sticky-toolbar .video-parts-toolbar,
-  .playlist-sticky-toolbar .collections-heading.collections-tools-only {
+  .playlist-sticky-toolbar .collections-heading.collections-tools-only,
+  .playlist-sticky-toolbar .collections-directory-heading {
     min-height:var(--control-touch);
   }
   .playlist-sticky-toolbar .collection-primary,

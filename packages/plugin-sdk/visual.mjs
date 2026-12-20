@@ -1,4 +1,4 @@
-export { VISUAL } from './contract.mjs';
+export { VISUAL, VISUAL_BUILTIN_LAYOUTS, expandVisualLayoutDocument, getVisualBuiltinLayout, isVisualDerivedLayoutDocument, listVisualBuiltinLayouts, parseVisualBuiltinLayoutReference, resolveVisualBuiltinLayout, visualBuiltinLayoutReference } from './contract.mjs';
 /** Authoring helpers return their input unchanged; the host contract validates the serialized document. */
 export function defineEffect(document) {
     return document;

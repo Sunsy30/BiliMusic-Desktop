@@ -38,6 +38,7 @@ export function componentHooks() {
       useEffect,
       useLayoutEffect: useEffect,
       useCallback: callback => callback,
+      useMemo: factory => factory(),
       useState(value) {
         const state = useRef(value)
         return [

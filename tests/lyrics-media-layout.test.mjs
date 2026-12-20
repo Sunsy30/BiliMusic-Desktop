@@ -1,3 +1,4 @@
+import '../scripts/test-guard.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {build} from 'esbuild'
@@ -27,7 +28,7 @@ const mocks = {
   videoDiagnostics: `export const getDiagnosticVideoSource=(...args)=>globalThis.mediaLayout.loadVideo(...args);export const videoSourceIssue=cause=>({message:cause.message});`,
   SyncedVideo: `import {createElement,useEffect} from 'react';export const SyncedVideo=({src,onReady,onFailed})=>{useEffect(()=>{onReady(src);globalThis.mediaLayout.failFrame=onFailed},[src,onReady,onFailed]);useEffect(()=>()=>{globalThis.mediaLayout.disposedVideo=src},[src]);return createElement('video',{src});};`,
   trackActionStore: `export const chooseTrackPlaylist=()=>{};`,
-  desktopApi: `${['getDanmaku', 'getVideoSource', 'getStoredLyrics', 'clearStoredLyrics', 'enrichStoredLyricLines', 'getVideoParts', 'getVideoDescription', 'saveStoredLyrics', 'lyricMatchVersion', 'saveLyricsWithMetadata', 'searchMetadataCatalog', 'searchLyrics', 'setStoredLyricsBias'].map(n => 'export const ' + n + '=async()=>null;').join('')}export const commandErrorMessage=String;export const toTrackInput=track=>track;`
+  desktopApi: `${['getDanmaku', 'getVideoSource', 'getStoredLyrics', 'clearStoredLyrics', 'enrichStoredLyricLines', 'getVideoParts', 'getVideoDescription', 'saveStoredLyrics', 'lyricMatchVersion', 'saveLyricsWithMetadata', 'saveLibraryTrack', 'searchMetadataCatalog', 'searchLyrics', 'setStoredLyricsBias'].map(n => 'export const ' + n + '=async()=>null;').join('')}export const commandErrorMessage=String;export const toTrackInput=track=>track;`
 }
 for (const [module, names] of Object.entries({
   SeekRange: ['SeekRange'],

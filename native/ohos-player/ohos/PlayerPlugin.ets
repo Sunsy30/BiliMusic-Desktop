@@ -210,6 +210,7 @@ export class PlayerPlugin {
   private pendingUpgradeUrl: string = '';
   private upgradeAfterPosition: number = 0;
   private upgradeIntent: number = 0;
+  private playbackIntent: number = 0;
   private cancelSourceSwitch: (() => void) | null = null;
   private cancelPreparation: (() => void) | null = null;
   private outputGain: OutputGain = new OutputGain();
@@ -412,6 +413,7 @@ export class PlayerPlugin {
 
   dispatch(raw: string): void {
     const request = JSON.parse(raw) as Request;
+    let intent: number | undefined;
     if (request.plugin === 'ohos-player' && request.command === 'download_directory') {
       void this.downloadDirectory(request.id);
       return;
@@ -463,6 +465,7 @@ export class PlayerPlugin {
     if (request.plugin === 'ohos-player' && request.command === 'play') {
       this.cancelResumeSeek();
       this.cancelResolution(); this.upgradeIntent += 1; this.pendingUpgradeUrl = ''; this.cancelSourceSwitch?.();
+      intent = this.playbackIntent;
     }
     if (request.plugin === 'ohos-player' && (request.command === 'exportLocalBackupToDirectory' || request.command === 'pickLocalBackupFromDirectory')) {
       this.localBackup(request);
@@ -495,11 +498,16 @@ export class PlayerPlugin {
           .catch(() => native.tauriOhosPluginResponse(request.id,false,JSON.stringify({message:'无法停止播放，请重试'} as BridgeError)));
         return;
       }
+      if (args.action === 'resume' || args.action === 'resume-user') intent = this.playbackIntent;
     }
     this.tasks = this.tasks.catch(() => {}).then(async () => {
       try {
         if (this.destroyed) throw new Error('Ability is closed');
         if (request.plugin !== 'ohos-player') throw new Error('Unsupported native plugin');
+        if (intent !== undefined && intent !== this.playbackIntent) {
+          native.tauriOhosPluginResponse(request.id, true, JSON.stringify(new EmptyResult()));
+          return;
+        }
         const result = await this.command(request.command, JSON.parse(request.payload) as Args);
         native.tauriOhosPluginResponse(request.id, true, JSON.stringify(result));
       } catch (error) {
@@ -569,7 +577,7 @@ export class PlayerPlugin {
     return { capabilities:{autonomousQueue:this.queue.accountSession.length>0,seamlessSourceSwitch:true,nativeSleepTimer:true,snapshotRebind:true},engineInstanceId:this.engineInstanceId,sessionId:this.sessionId,diagnosticId:this.diagnosticId,sourceRevision:this.mediaRevision,autonomousQueue:this.queue.accountSession.length>0,queueVersion:this.queue.version,track:this.queue.find(this.id),expandedEntries:this.queue.expanded,revision:this.mediaRevision,sequence:++this.stateSequence,seekRevision:this.seekRevision,id: this.id, status: this.status, position: Math.max(0, (this.pendingSeek >= 0 ? this.pendingSeek : this.player?.currentTime ?? 0) / 1000),
       duration: Math.max(0, (this.player?.duration ?? 0) / 1000), rate: this.rate,
       sleepDeadline: this.sleepingAt, sleepDuration: this.sleepDuration, sleepExpired: this.sleepExpired,
-      stopped: this.id.length === 0, error: this.error || undefined, errorCode: this.error ? this.errorCode || undefined : undefined };
+      stopped: this.player === null, error: this.error || undefined, errorCode: this.error ? this.errorCode || undefined : undefined };
   }
 
   private diagnosticId: string = util.generateRandomUUID(true);
@@ -689,7 +697,11 @@ export class PlayerPlugin {
       void this.control({ action, value }).catch(() => {});
       return;
     }
-    this.tasks = this.tasks.catch(() => {}).then(() => this.control({ action, value })).catch((error: BusinessError) => {
+    const intent = action === 'resume' || action === 'resume-user' ? this.playbackIntent : undefined;
+    this.tasks = this.tasks.catch(() => {}).then(async () => {
+      if (intent !== undefined && intent !== this.playbackIntent) return;
+      await this.control({ action, value });
+    }).catch((error: BusinessError) => {
       this.setPlaybackError('无法控制播放，请重试', mediaErrorCode(error.code) ?? 'native_request_failed'); this.emit();
     });
   }
@@ -733,6 +745,7 @@ export class PlayerPlugin {
         event.hintType !== audio.InterruptHint.INTERRUPT_HINT_UNDUCK) return;
     if (event.hintType === audio.InterruptHint.INTERRUPT_HINT_PAUSE) {
       this.diagnostic('audio-focus', 'succeeded', 'transient_loss');
+      this.interruptionRevision += 1;
       this.resumeAfterInterruption = this.resumeAfterInterruption || this.desiredPlaying;
       if (this.desiredPlaying || this.status !== 'paused') this.interruptionPause = this.control({ action: 'interruptionPause' }).catch(() => {});
     } else if (event.hintType === audio.InterruptHint.INTERRUPT_HINT_STOP) {
@@ -741,7 +754,6 @@ export class PlayerPlugin {
     } else if (event.hintType === audio.InterruptHint.INTERRUPT_HINT_RESUME && event.eventType === audio.InterruptType.INTERRUPT_TYPE_END) {
       this.diagnostic('audio-focus', 'succeeded', 'gain');
       const resume = this.resumeAfterInterruption, revision = this.interruptionRevision;
-      this.resumeAfterInterruption = false;
       if (resume) this.tasks = this.tasks.catch(() => {}).then(async () => {
         await this.interruptionPause;
         if (!this.destroyed && this.player === player && revision === this.interruptionRevision) await this.control({ action: 'resume' });
@@ -1151,10 +1163,11 @@ export class PlayerPlugin {
   private async control(args: Args): Promise<void> {
     const value = typeof args.value === 'number' ? args.value : 0;
     if (args.action === 'pause' || args.action === 'stop') this.cancelResolution(args.action === 'pause');
-    if (args.action === 'pause' || args.action === 'stop' || args.action === 'resume' || args.action === 'resume-user') {
+    if (args.action === 'pause' || args.action === 'stop' || args.action === 'prepare' || args.action === 'resume' || args.action === 'resume-user') {
       this.resumeAfterInterruption = false; this.interruptionRevision += 1;
     }
     if (args.action === 'pause' || args.action === 'stop' || args.action === 'seek') this.upgradeIntent += 1;
+    if (args.action === 'pause' || args.action === 'stop' || args.action === 'prepare' || args.action === 'interruptionPause') this.playbackIntent += 1;
     switch (args.action) {
       case 'prepare': {
         this.cancelResumeSeek();

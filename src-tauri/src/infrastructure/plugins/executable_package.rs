@@ -238,6 +238,16 @@ impl ExecutablePlugin {
         let path = entry.get("entry").and_then(Value::as_str)?;
         serde_json::from_slice(self.asset(path)?).ok()
     }
+
+    /// Returns a full layout document for native consumers, expanding derived
+    /// layouts against the published host catalog before handing it out.
+    pub fn resolved_visual_document(&self, category: &str, id: &str) -> Option<Value> {
+        let document = self.visual_document(category, id)?;
+        if category == "layouts" && visual::is_derived_layout_document(&document) {
+            return visual::expand_layout_document(&self.manifest, &document);
+        }
+        Some(document)
+    }
 }
 
 #[cfg(test)]
