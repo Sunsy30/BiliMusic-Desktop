@@ -6,6 +6,9 @@ type Props = Omit<ComponentProps<typeof RangeControl>, 'ref' | 'value' | 'onChan
   value: number
   duration: number
   trackKey?: string
+  /** Live owner read used at press and commit when the component cannot rely
+   * on a render having refreshed `trackKey`. */
+  readTrackKey?: () => string | undefined
   onSeek: (seconds: number) => void
   onPreview?: (seconds: number | undefined) => void
   onValueChange?: (seconds: number) => void
@@ -23,15 +26,23 @@ const touchSlop = 4
 const longPressMs = 250
 
 // Preview with the pointer; seek once on release. Playback updates cannot pull
-// the thumb back during a drag, and a track change invalidates the old gesture.
-export function SeekRange({value, duration, trackKey, onSeek, onPreview, onValueChange, ...props}: Props) {
+// the thumb back during a drag, and a session/occurrence change invalidates the
+// old gesture even when no render has refreshed the props yet.
+export function SeekRange({value, duration, trackKey, readTrackKey, onSeek, onPreview, onValueChange, ...props}: Props) {
   const input = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState<{key?: string; value: number; scrubbing: boolean}>()
-  const latestKey = useRef(trackKey)
-  latestKey.current = trackKey
-  const latestPreview = useRef(onPreview)
-  latestPreview.current = onPreview
+  const latest = useRef({key: trackKey, readTrackKey, seek: onSeek, preview: onPreview})
+  latest.current = {key: trackKey, readTrackKey, seek: onSeek, preview: onPreview}
   const drag = useRef<Drag | null>(null)
+  const liveKey = () => {
+    const read = latest.current.readTrackKey
+    if (!read) return latest.current.key
+    try {
+      return read()
+    } catch {
+      return undefined
+    }
+  }
   useEffect(() => {
     const range = input.current
     if (!range) return
@@ -45,7 +56,7 @@ export function SeekRange({value, duration, trackKey, onSeek, onPreview, onValue
       const current = drag.current
       drag.current = null
       clearTimeout(current?.holdTimer)
-      if (current && (!current.anchor || current.anchor.moved || current.anchor.longPress)) latestPreview.current?.(undefined)
+      if (current && (!current.anchor || current.anchor.moved || current.anchor.longPress)) latest.current.preview?.(undefined)
     }
   }, [])
   const cancel = () => {
@@ -53,18 +64,22 @@ export function SeekRange({value, duration, trackKey, onSeek, onPreview, onValue
     drag.current = null
     clearTimeout(current?.holdTimer)
     setDraft(undefined)
-    if (current && (!current.anchor || current.anchor.moved || current.anchor.longPress)) onPreview?.(undefined)
+    if (current && (!current.anchor || current.anchor.moved || current.anchor.longPress)) latest.current.preview?.(undefined)
   }
   const cancelPointer = (event: PointerEvent<HTMLInputElement>) => {
     if (drag.current?.pointer === event.pointerId) cancel()
   }
   const preview = (current: Drag) => {
     setDraft({key: current.key, value: current.value, scrubbing: true})
-    latestPreview.current?.(current.value)
+    latest.current.preview?.(current.value)
   }
   const move = (event: PointerEvent<HTMLInputElement>) => {
     const current = drag.current
-    if (!current || current.pointer !== event.pointerId || current.key !== latestKey.current) return
+    if (!current || current.pointer !== event.pointerId) return
+    if (current.key !== liveKey()) {
+      cancel()
+      return
+    }
     const rect = event.currentTarget.getBoundingClientRect()
     const {clientX: x, clientY: y} = event
     const anchor = current.anchor
@@ -101,17 +116,25 @@ export function SeekRange({value, duration, trackKey, onSeek, onPreview, onValue
         if (event.button !== 0 || !Number.isFinite(duration) || duration <= 0) return
         event.preventDefault()
         event.stopPropagation()
-        if (drag.current) return
+        const owner = liveKey()
+        if (drag.current) {
+          if (drag.current.key === owner) return
+          cancel()
+        }
         event.currentTarget.focus({preventScroll: true})
         const startValue = Number.isFinite(value) ? Math.max(0, Math.min(value, duration)) : 0
         const anchor = event.pointerType === 'mouse' ? undefined : {value: startValue, x: event.clientX, y: event.clientY, moved: false, longPress: false, startedAt: Date.now()}
-        const current: Drag = {pointer: event.pointerId, key: trackKey, value: startValue, anchor}
+        const current: Drag = {pointer: event.pointerId, key: owner, value: startValue, anchor}
         drag.current = current
         event.currentTarget.setPointerCapture(event.pointerId)
         if (anchor) {
-          setDraft({key: trackKey, value: startValue, scrubbing: false})
+          setDraft({key: owner, value: startValue, scrubbing: false})
           current.holdTimer = setTimeout(() => {
-            if (drag.current !== current || current.key !== latestKey.current) return
+            if (drag.current !== current) return
+            if (current.key !== liveKey()) {
+              cancel()
+              return
+            }
             anchor.longPress = true
             preview(current)
           }, longPressMs)
@@ -123,24 +146,35 @@ export function SeekRange({value, duration, trackKey, onSeek, onPreview, onValue
       onPointerUp={event => {
         const target = drag.current
         if (target?.pointer !== event.pointerId) return
+        if (target.key !== liveKey()) {
+          cancel()
+          return
+        }
         const anchor = target.anchor
-        if (!anchor) move(event)
+        if (!anchor) {
+          move(event)
+          if (drag.current !== target) return
+          if (target.key !== liveKey()) {
+            cancel()
+            return
+          }
+        }
         cancel()
-        if (target.key !== latestKey.current) return
+        if (target.key !== liveKey()) return
         if (!anchor || anchor.moved) {
-          onSeek(target.value)
+          latest.current.seek(target.value)
         } else {
           const held = anchor.longPress || Date.now() - anchor.startedAt >= longPressMs
           if (!held) {
             const rect = event.currentTarget.getBoundingClientRect()
-            onSeek(progressAtPointerInRect(event.clientX, event.clientY, rect, duration))
+            latest.current.seek(progressAtPointerInRect(event.clientX, event.clientY, rect, duration))
           }
         }
       }}
       onPointerCancel={cancelPointer}
       onLostPointerCapture={cancelPointer}
       onChange={event => {
-        if (!drag.current) (onValueChange ?? onSeek)(Number(event.target.value))
+        if (!drag.current) (onValueChange ?? latest.current.seek)(Number(event.target.value))
       }}
     />
   )

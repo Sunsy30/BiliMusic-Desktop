@@ -17,6 +17,7 @@ import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {ArrowLeft, Captions, Expand, Heart, ListVideo, LoaderCircle, Music2, Pause, Play, Settings2, SkipBack, SkipForward, Sparkles, Search, SlidersHorizontal, Timer, MessageSquareText, RefreshCw, X} from '../shared/icons'
 import {usePlayerStore, logicalPlaybackIdentity, playbackClock, playbackRates, reloadCurrentAudioSource} from '../features/player/playerStore'
+import {currentPlaybackSessionKey, playbackSessionKey} from '../features/player/playbackSession'
 import {PlaybackModeButton} from '../features/player/PlaybackModeButton'
 import {PlaybackSettings} from '../features/lyrics/PlaybackSettings'
 import {TrackTrimDialog, TrackTrimEntry} from '../features/player/TrackTrimDialog'
@@ -90,7 +91,7 @@ export function LargeControls() {
 export function LargeProgress({chapters}: {readonly chapters?: readonly PlaybackChapter[]}) {
   const position = usePlayerStore(s => s.progressSeconds),
     duration = usePlayerStore(s => s.durationSeconds)
-  const id = usePlayerStore(s => s.current?.id)
+  const sessionKey = usePlayerStore(s => playbackSessionKey(logicalPlaybackIdentity(), s))
   const [draft, setDraft] = useState<number | null>(null)
   useEffect(() => {
     if (draft === null) return
@@ -106,7 +107,8 @@ export function LargeProgress({chapters}: {readonly chapters?: readonly Playback
     <div className={`large-progress${draft !== null ? ' adjusting' : ''}`}>
       <ChapterSeekRange
         duration={duration}
-        trackKey={id}
+        trackKey={sessionKey}
+        readTrackKey={currentPlaybackSessionKey}
         chapters={chapters}
         onSeek={seconds => {
           usePlayerStore.getState().seek(seconds)

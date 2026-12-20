@@ -43,6 +43,7 @@ const playerFixture = vi.hoisted(() => {
       shuffled: false,
       repeatMode: 'off',
       rate: 1,
+      occurrences: undefined,
       ...overrides
     })
     notify()
@@ -719,5 +720,204 @@ describe('R41 typed registry and mounted behavior', () => {
     expect(infos.at(-1)?.controls.some(item => item.control === 'playPause' && item.available)).toBe(true)
     expect(infos.at(-1)?.regions.find(region => region.id === 'player.progress')?.control).toBe('seek')
     view.unmount()
+  })
+
+  test('PlayerProgress and VisualHostProgress reject stale drags after replay and A-B-A while a new drag writes once', () => {
+    const trackOne = {id: 'track:1', title: '测试曲目', artist: '测试歌手', liked: false}
+    const trackTwo = {id: 'track:2', title: '下一首', artist: '测试歌手', liked: false}
+    playerFixture.reset({progressSeconds: 30, durationSeconds: 100})
+    const layout = customLayout({type: 'column', children: [{type: 'region', id: 'player.progress', accept: 'progress'}]})
+    const view = render(
+      <>
+        <PlayerProgress />
+        <VisualLayoutView layout={layout} layoutRef="builtin/player@1" surface="player" params={{}} previewWidth={390} />
+      </>
+    )
+    const entries = [
+      {name: 'PlayerProgress', slider: () => view.container.querySelector('.progress input[aria-label="播放进度"]') as HTMLInputElement},
+      {name: 'VisualHostProgress', slider: () => view.container.querySelector('.visual-host-progress input[aria-label="播放进度"]') as HTMLInputElement}
+    ]
+    for (const entry of entries) {
+      playerFixture.session = 0
+      playerFixture.calls.length = 0
+      act(() => {
+        playerFixture.replace({current: {...trackOne}, occurrences: undefined, progressSeconds: 30, durationSeconds: 100})
+      })
+      let slider = entry.slider()
+      prepareRangeSlider(slider)
+
+      fireEvent(slider, pointerEvent('pointerdown', 20, 10))
+      fireEvent(slider, pointerEvent('pointermove', 75, 10))
+      expect(slider.value, `${entry.name} local preview`).toBe('75')
+      act(() => {
+        playerFixture.session += 1
+        playerFixture.replace({current: {...trackOne}, progressSeconds: 0, durationSeconds: 100})
+      })
+      slider = entry.slider()
+      prepareRangeSlider(slider)
+      fireEvent(slider, pointerEvent('pointerup', 75, 10))
+      expect(playerFixture.calls, `${entry.name} same-track replay`).toEqual([])
+
+      fireEvent(slider, pointerEvent('pointerdown', 20, 10))
+      fireEvent(slider, pointerEvent('pointermove', 60, 10))
+      fireEvent(slider, pointerEvent('pointerup', 60, 10))
+      expect(playerFixture.calls, `${entry.name} new drag`).toEqual([['seek', 60]])
+
+      playerFixture.calls.length = 0
+      fireEvent(slider, pointerEvent('pointerdown', 20, 10))
+      fireEvent(slider, pointerEvent('pointermove', 70, 10))
+      act(() => {
+        playerFixture.session += 1
+        playerFixture.replace({current: {...trackTwo}, progressSeconds: 0, durationSeconds: 100})
+      })
+      act(() => {
+        playerFixture.session += 1
+        playerFixture.replace({current: {...trackOne}, progressSeconds: 0, durationSeconds: 100})
+      })
+      slider = entry.slider()
+      prepareRangeSlider(slider)
+      fireEvent(slider, pointerEvent('pointerup', 70, 10))
+      expect(playerFixture.calls, `${entry.name} A-B-A`).toEqual([])
+
+      fireEvent(slider, pointerEvent('pointerdown', 20, 10))
+      fireEvent(slider, pointerEvent('pointermove', 50, 10))
+      fireEvent(slider, pointerEvent('pointerup', 50, 10))
+      expect(playerFixture.calls, `${entry.name} new drag after A-B-A`).toEqual([['seek', 50]])
+    }
+    view.unmount()
+  })
+
+  test('progress commits read the live host session and occurrence without relying on a render refresh', () => {
+    const trackOne = {id: 'track:1', title: '测试曲目', artist: '测试歌手', liked: false}
+    playerFixture.reset({progressSeconds: 30, durationSeconds: 100})
+    const layout = customLayout({type: 'column', children: [{type: 'region', id: 'player.progress', accept: 'progress'}]})
+    const view = render(
+      <>
+        <PlayerProgress />
+        <VisualLayoutView layout={layout} layoutRef="builtin/player@1" surface="player" params={{}} previewWidth={390} />
+      </>
+    )
+    const entries = [
+      {name: 'PlayerProgress', slider: () => view.container.querySelector('.progress input[aria-label="播放进度"]') as HTMLInputElement},
+      {name: 'VisualHostProgress', slider: () => view.container.querySelector('.visual-host-progress input[aria-label="播放进度"]') as HTMLInputElement}
+    ]
+    for (const entry of entries) {
+      playerFixture.session = 0
+      playerFixture.calls.length = 0
+      act(() => {
+        playerFixture.replace({current: {...trackOne}, occurrences: undefined, progressSeconds: 30, durationSeconds: 100})
+      })
+      const slider = entry.slider()
+      prepareRangeSlider(slider)
+
+      fireEvent(slider, pointerEvent('pointerdown', 20, 10))
+      fireEvent(slider, pointerEvent('pointermove', 75, 10))
+      playerFixture.session += 1
+      playerFixture.state.current = {...trackOne}
+      playerFixture.state.progressSeconds = 0
+      fireEvent(slider, pointerEvent('pointerup', 75, 10))
+      expect(playerFixture.calls, `${entry.name} live replay`).toEqual([])
+
+      fireEvent(slider, pointerEvent('pointerdown', 20, 10))
+      fireEvent(slider, pointerEvent('pointermove', 60, 10))
+      fireEvent(slider, pointerEvent('pointerup', 60, 10))
+      expect(playerFixture.calls, `${entry.name} live new drag`).toEqual([['seek', 60]])
+
+      playerFixture.calls.length = 0
+      act(() => {
+        playerFixture.replace({occurrences: {current: 'entry:1'}})
+      })
+      fireEvent(slider, pointerEvent('pointerdown', 20, 10))
+      fireEvent(slider, pointerEvent('pointermove', 80, 10))
+      playerFixture.state.occurrences = {current: 'entry:2'}
+      fireEvent(slider, pointerEvent('pointerup', 80, 10))
+      expect(playerFixture.calls, `${entry.name} live occurrence change`).toEqual([])
+
+      fireEvent(slider, pointerEvent('pointerdown', 20, 10))
+      fireEvent(slider, pointerEvent('pointermove', 65, 10))
+      fireEvent(slider, pointerEvent('pointerup', 65, 10))
+      expect(playerFixture.calls, `${entry.name} live occurrence new drag`).toEqual([['seek', 65]])
+    }
+    view.unmount()
+  })
+
+  test('progress gestures cover touch, cancel, lost capture, unmount, keyboard and old release isolation', () => {
+    const trackOne = {id: 'track:1', title: '测试曲目', artist: '测试歌手', liked: false}
+    playerFixture.reset({progressSeconds: 30, durationSeconds: 100})
+    const layout = customLayout({type: 'column', children: [{type: 'region', id: 'player.progress', accept: 'progress'}]})
+    const view = render(
+      <>
+        <PlayerProgress />
+        <VisualLayoutView layout={layout} layoutRef="builtin/player@1" surface="player" params={{}} previewWidth={390} />
+      </>
+    )
+    const entries = [
+      {name: 'PlayerProgress', slider: () => view.container.querySelector('.progress input[aria-label="播放进度"]') as HTMLInputElement},
+      {name: 'VisualHostProgress', slider: () => view.container.querySelector('.visual-host-progress input[aria-label="播放进度"]') as HTMLInputElement}
+    ]
+    for (const entry of entries) {
+      playerFixture.session = 0
+      playerFixture.calls.length = 0
+      act(() => {
+        playerFixture.replace({current: {...trackOne}, occurrences: undefined, progressSeconds: 30, durationSeconds: 100})
+      })
+      const slider = entry.slider()
+      prepareRangeSlider(slider)
+
+      fireEvent(slider, pointerEvent('pointerdown', 20, 10, 'touch'))
+      fireEvent(slider, pointerEvent('pointermove', 70, 10, 'touch'))
+      fireEvent(slider, pointerEvent('pointerup', 70, 10, 'touch'))
+      // Touch drags are relative to the pressed value (30) after crossing the
+      // 4px slop: 30 + ((70 - (20 + 4)) / 100) * 100 = 76.
+      expect(playerFixture.calls, `${entry.name} touch`).toEqual([['seek', 76]])
+
+      for (const type of ['pointercancel', 'lostpointercapture']) {
+        playerFixture.calls.length = 0
+        fireEvent(slider, pointerEvent('pointerdown', 20, 10))
+        fireEvent(slider, pointerEvent('pointermove', 75, 10))
+        fireEvent(slider, pointerEvent(type, 75, 10))
+        fireEvent(slider, pointerEvent('pointerup', 75, 10))
+        expect(playerFixture.calls, `${entry.name} ${type}`).toEqual([])
+      }
+
+      playerFixture.calls.length = 0
+      fireEvent(slider, pointerEvent('pointerdown', 20, 10))
+      fireEvent(slider, pointerEvent('pointermove', 75, 10))
+      playerFixture.session += 1
+      playerFixture.state.progressSeconds = 0
+      fireEvent(slider, pointerEvent('pointerup', 75, 10))
+      fireEvent.click(slider)
+      expect(playerFixture.calls, `${entry.name} old release`).toEqual([])
+
+      fireEvent(slider, pointerEvent('pointerdown', 20, 10))
+      fireEvent(slider, pointerEvent('pointermove', 65, 10))
+      fireEvent(slider, pointerEvent('pointerup', 65, 10))
+      expect(playerFixture.calls, `${entry.name} keyboard/pointer after stale`).toEqual([['seek', 65]])
+
+      playerFixture.calls.length = 0
+      fireEvent.change(slider, {target: {value: '55'}})
+      expect(playerFixture.calls, `${entry.name} keyboard change`).toEqual([['seek', 55]])
+
+      playerFixture.calls.length = 0
+      fireEvent(slider, pointerEvent('pointerdown', 20, 10))
+      fireEvent(slider, pointerEvent('pointermove', 75, 10))
+      playerFixture.session += 1
+      playerFixture.state.progressSeconds = 0
+      fireEvent(slider, pointerEvent('pointerdown', 30, 10))
+      fireEvent(slider, pointerEvent('pointermove', 60, 10))
+      fireEvent(slider, pointerEvent('pointerup', 60, 10))
+      expect(playerFixture.calls, `${entry.name} new drag replaces stale drag`).toEqual([['seek', 60]])
+    }
+    view.unmount()
+
+    playerFixture.calls.length = 0
+    const temporary = render(<PlayerProgress />)
+    const temporarySlider = temporary.container.querySelector('input[aria-label="播放进度"]') as HTMLInputElement
+    prepareRangeSlider(temporarySlider)
+    fireEvent(temporarySlider, pointerEvent('pointerdown', 20, 10))
+    fireEvent(temporarySlider, pointerEvent('pointermove', 75, 10))
+    temporary.unmount()
+    fireEvent(temporarySlider, pointerEvent('pointerup', 75, 10))
+    expect(playerFixture.calls).toEqual([])
   })
 })

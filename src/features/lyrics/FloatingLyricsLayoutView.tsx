@@ -23,9 +23,10 @@ export type FloatingLyricsLayoutViewProps = {
   readonly onPointerDown?: PointerEventHandler<HTMLDivElement>
 }
 
-/** Read-only standalone lyrics layout. The tree, breakpoints, region roles and
- * surface contract are all owned by the shared VisualLayoutView; this adapter
- * only supplies the trusted window content slots and window affordances. */
+/** Read-only standalone lyrics layout. The tree, breakpoints, region roles,
+ * hidden regions and surface contract are all owned by the shared
+ * VisualLayoutView; this adapter only supplies the trusted window content slots
+ * and window affordances. */
 export function FloatingLyricsLayoutView({layout, title, artist, lyrics, originalLyrics, translation, decoration, params = {}, preview = false, width, className, onPointerDown}: FloatingLyricsLayoutViewProps) {
   const viewportWidth = useViewportWidth()
   const layoutWidth = width ?? viewportWidth

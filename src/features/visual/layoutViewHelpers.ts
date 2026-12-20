@@ -17,9 +17,10 @@ export function stableNodeKey(node: VisualLayoutNode, parentKey: string, index: 
   return `${parentKey}/${node.type}:${index}`
 }
 
-export function walkLayoutTree(root: VisualLayoutNode, visit: (node: VisualLayoutNode) => void): void {
+export function walkLayoutTree(root: VisualLayoutNode, visit: (node: VisualLayoutNode) => void, options: {readonly includeHidden?: boolean} = {}): void {
+  if (!options.includeHidden && root.hidden) return
   visit(root)
-  for (const child of root.children ?? []) walkLayoutTree(child, visit)
+  for (const child of root.children ?? []) walkLayoutTree(child, visit, options)
 }
 
 function spacingValue(value: VisualLayoutNode['gap']): string | undefined {
@@ -80,12 +81,16 @@ export function acceptRoles(accept: VisualLayoutNode['accept']): readonly string
   return typeof accept === 'string' ? [accept] : accept
 }
 
-export function hasRegionRole(root: VisualLayoutNode, id: string, role: string): boolean {
+export function hasRegionRole(root: VisualLayoutNode, id: string, role: string, options: {readonly includeHidden?: boolean} = {}): boolean {
   let found = false
-  walkLayoutTree(root, node => {
-    if (found) return
-    if (node.type === 'region' && node.id && (node.id === id || acceptRoles(node.accept).includes(role))) found = true
-  })
+  walkLayoutTree(
+    root,
+    node => {
+      if (found) return
+      if (node.type === 'region' && node.id && (node.id === id || acceptRoles(node.accept).includes(role))) found = true
+    },
+    options
+  )
   return found
 }
 

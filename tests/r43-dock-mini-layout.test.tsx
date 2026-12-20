@@ -426,6 +426,42 @@ describe('R43 persistent player dock and standalone mini-player window', () => {
     expect(playerFixture.calls).toEqual([])
   })
 
+  test('derived hide removes dock regions from shared rendering and restores the required playback action through the safety rail', () => {
+    playerFixture.reset({progressSeconds: 30, durationSeconds: 100})
+    const hiddenBar = expandVisualLayoutDocument({
+      schema: 1,
+      surface: 'player-bar',
+      base: 'builtin/player-bar@1',
+      adjustments: [
+        {op: 'hide', region: 'player.title'},
+        {op: 'hide', region: 'player.transport'}
+      ],
+      capabilities: ['visual.layout']
+    })
+    expect(hiddenBar.ok).toBe(true)
+    if (!hiddenBar.ok) return
+    const view = render(
+      <VisualLayoutView
+        layout={hiddenBar.document}
+        layoutRef="builtin/player-bar@1"
+        layoutEntry={{target: 'layout:player-bar', kind: 'builtin', source: 'builtin', reference: 'builtin/player-bar@1'}}
+        surface="player-bar"
+        params={{}}
+        slots={{title: <SlotProbe name="hidden-title" />, transport: <SlotProbe name="hidden-transport" />}}
+        callbacks={{onBack: () => undefined, onExpand: () => undefined, onQueue: () => undefined, onFavorite: () => undefined, favoritePending: false}}
+        preview
+        previewWidth={1280}
+      />
+    )
+    expect(view.queryByTestId('hidden-title-probe')).toBeNull()
+    expect(view.queryByTestId('hidden-transport-probe')).toBeNull()
+    expect(view.container.querySelector('[data-region="player.title"]')).toBeNull()
+    expect(view.container.querySelector('[data-region="player.transport"]')).toBeNull()
+    expect(view.container.querySelector('.visual-layout-safety-controls') !== null).toBe(true)
+    expect(view.container.querySelectorAll('[data-focus="visual:play"]').length).toBe(1)
+    view.unmount()
+  })
+
   test('mini-player window renders the main layout without opening volume and keeps one volume path with live commands', async () => {
     playerFixture.reset({progressSeconds: 30, durationSeconds: 100})
     const restored: Array<[boolean | undefined, boolean | undefined]> = []

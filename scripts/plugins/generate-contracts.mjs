@@ -275,7 +275,7 @@ const docs = [
     Object.entries(visual.layoutDerivation.adjustments)
       .map(([op, spec]) => '`' + op + '`（必填 ' + spec.required.map(value => '`' + value + '`').join('、') + (spec.optional.length ? '，可选 ' + spec.optional.map(value => '`' + value + '`').join('、') : '') + '）')
       .join('、') +
-    '。区域与基底只能命中已公开目录，受保护 `requiredAction` 区域不可删除或隐藏；声明平台与基底平台取交集，展开前后都校验节点、深度、数量、能力与引用授权。',
+    '。区域与基底只能命中已公开目录，受保护 `requiredAction` 区域不可删除或隐藏，隐藏结果以区域节点 `hidden: true` 保留原声明与绑定（`optional` 仍只表示空内容折叠，不能与 `hidden` 混用）；声明平台与基底平台取交集，展开前后都校验节点、深度、数量、能力与引用授权。',
   '',
   '## 消息类型',
   '',

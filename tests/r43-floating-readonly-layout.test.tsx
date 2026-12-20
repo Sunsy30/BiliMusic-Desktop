@@ -558,6 +558,106 @@ describe('R43 standalone lyrics window read-only layout assembly', () => {
     }
   })
 
+  test('hidden regions stay out of the shared read-only tree and hidden outer roles do not block visible widget content', () => {
+    const layout = validateFloatingLayoutPayload({
+      target: 'layout:floating-lyrics',
+      source: 'global',
+      reference: 'clear.dream/layouts/floating',
+      plugin: 'clear.dream',
+      id: 'floating',
+      digest: 'clear-digest',
+      root: {
+        type: 'column',
+        children: [
+          {type: 'region', id: 'lyrics.title', accept: 'title', hidden: true},
+          {type: 'region', id: 'lyrics.content', accept: ['text.line', 'text.word'], grow: 1},
+          {type: 'region', id: 'lyrics.accessory', accept: 'widget', optional: true}
+        ]
+      },
+      widgets: [
+        {
+          target: 'region:lyrics.accessory',
+          source: 'preset',
+          reference: 'clear.dream/widgets/lyrics-badge',
+          plugin: 'clear.dream',
+          id: 'lyrics-badge',
+          digest: 'clear-digest',
+          accessibleName: '歌词徽标',
+          root: {type: 'column', children: [{type: 'region', id: 'widget.title', accept: 'title'}]}
+        }
+      ]
+    })
+    expect(layout).toBeDefined()
+    if (!layout) return
+    const preview = render(
+      <FloatingLyricsLayoutView
+        layout={layout}
+        title="隐藏标题测试"
+        artist="测试歌手"
+        lyrics={
+          <div className="floating-lyric-lines">
+            <div className="floating-lyric-line current">当前歌词</div>
+          </div>
+        }
+        translation="当前翻译"
+        preview
+        width={720}
+      />
+    )
+    expect(preview.container.querySelectorAll('[data-region="lyrics.title"]').length).toBe(0)
+    expect(preview.container.querySelector('[data-region="lyrics.content"] .floating-lyric-line.current')?.textContent).toBe('当前歌词')
+    expect(preview.container.querySelectorAll('.floating-layout-widget .floating-layout-title').length).toBe(1)
+    expect(preview.container.querySelector('[data-region="lyrics.accessory"] .floating-layout-title strong')?.textContent).toBe('隐藏标题测试')
+    expect(preview.container.querySelectorAll('button, input, select, textarea, [role="slider"]').length).toBe(0)
+    preview.unmount()
+    expect(storeFixture.hookCalls + storeFixture.getStateCalls + storeFixture.subscribeCalls).toBe(0)
+  })
+
+  test('window drag title does not bring back a title region hidden by the layout', () => {
+    const layout = validateFloatingLayoutPayload({
+      target: 'layout:floating-lyrics',
+      source: 'global',
+      reference: 'clear.dream/layouts/floating',
+      plugin: 'clear.dream',
+      id: 'floating',
+      digest: 'clear-digest',
+      root: {
+        type: 'column',
+        children: [
+          {type: 'region', id: 'lyrics.title', accept: 'title', hidden: true},
+          {type: 'region', id: 'lyrics.content', accept: ['text.line', 'text.word'], grow: 1}
+        ]
+      },
+      widgets: []
+    })
+    expect(layout).toBeDefined()
+    if (!layout) return
+    const frame = {
+      id: 'track-hidden-title',
+      title: '隐藏标题测试',
+      artist: '测试歌手',
+      lines: [
+        {timeMs: 0, text: '上一句'},
+        {timeMs: 1000, text: '你好'},
+        {timeMs: 3000, text: '下一句'}
+      ],
+      position: 1,
+      rate: 1,
+      playing: true,
+      biasMs: 0,
+      subtitles: false,
+      theme: 'dark',
+      fontSize: 28
+    }
+    const surface = render(<FloatingLyricsSurface pluginWindow frame={frame} timeMs={1000} fontSize={28} locked={false} update={() => undefined} control={() => undefined} onDrag={() => undefined} onClose={() => undefined} layout={layout} />)
+    expect(surface.container.querySelector('.floating-drag span')).toBeNull()
+    expect(surface.container.querySelectorAll('[data-region="lyrics.title"]').length).toBe(0)
+    expect(surface.container.querySelectorAll('.floating-layout-title').length).toBe(0)
+    expect(surface.container.querySelector('[data-region="lyrics.content"]')?.textContent).toContain('你好')
+    expect(storeFixture.hookCalls + storeFixture.getStateCalls + storeFixture.subscribeCalls).toBe(0)
+    surface.unmount()
+  })
+
   test('unmounting the read-only surface releases shared layout subscriptions and window listeners', () => {
     const added: EventListenerOrEventListenerObject[] = []
     const removed: EventListenerOrEventListenerObject[] = []

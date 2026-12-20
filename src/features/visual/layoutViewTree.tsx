@@ -40,7 +40,7 @@ function containerGeometry(node: VisualLayoutNode, key: string): LayoutTreeConta
  * only supply region, component and container presentation policies. */
 export function renderLayoutTree(node: VisualLayoutNode, depth: number, key: string, policies: LayoutTreePolicies): ReactNode {
   let result: ReactNode = null
-  if (depth > MAX_LAYOUT_TREE_DEPTH) return result
+  if (depth > MAX_LAYOUT_TREE_DEPTH || node.hidden) return result
   if (isContainerType(node.type)) {
     let hasContent = false
     const children = (node.children ?? []).map((child, index) => {

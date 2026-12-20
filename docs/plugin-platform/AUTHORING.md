@@ -29,7 +29,7 @@
 - `builtin/floating-lyrics@1`：独立悬浮歌词窗（桌面与 Android）；
 - `builtin/large-screen@1`：大屏/车机播放页（车机平台）。
 
-R42 起 `builtin/player@1`、`builtin/lyrics@1` 与 `builtin/compact-player@1` 公开完整页面的真实可替换区域：顶部返回/操作 `player.back`、`player.actions`，专辑区封面与视频舞台 `player.cover`、曲目信息 `player.title`，歌词内容 `player.lyrics`，宿主浮层 `player.overlay`，以及播放栏的 `player.collapse`、`player.favorite`、`player.mode`、`player.transport`（紧凑页为 `player.previous`/`player.primary`/`player.next`）、`player.lyrics_toggle`、`player.queue`、`player.progress`、`player.accessory`、`player.toolbar`、`player.volume`、`player.commands`；紧凑页曲目信息旁另提供 `player.meta_actions`。作者可以只替换其中一个区域（例如只替换 `player.lyrics` 或封面），其余宿主区域、样式与播放会话保持不变；歌词内容区域只承载歌词呈现，不会递归创建播放页。
+R42 起 `builtin/player@1`、`builtin/lyrics@1` 与 `builtin/compact-player@1` 公开完整页面的真实可替换区域：顶部返回/操作 `player.back`、`player.actions`，专辑区封面与视频舞台 `player.cover`、曲目信息 `player.title`，歌词内容 `player.lyrics`，歌词舞台装饰 `player.overlay`，以及播放栏的 `player.collapse`、`player.favorite`、`player.mode`、`player.transport`（紧凑页为 `player.previous`/`player.primary`/`player.next`）、`player.lyrics_toggle`、`player.queue`、`player.progress`、`player.accessory`、`player.toolbar`、`player.volume`、`player.commands`；紧凑页曲目信息旁另提供 `player.meta_actions`。作者可以只替换其中一个区域（例如只替换 `player.lyrics` 或封面），其余宿主区域、样式与播放会话保持不变；歌词内容区域只承载歌词呈现，不会递归创建播放页。`player.overlay` 只承载可替换或移除的舞台装饰，评论、编辑、章节与提示等宿主交互面板由宿主在布局面之外的宿主交互层独立挂载，不依赖 `player.view` 位置；移除或替换该区域不会隐藏这些面板。隐藏区域在角色扫描中跳过，但声明仍计入回退判断，不会在封面模式自动补回隐藏的标题或封面。
 
 R43 起 `builtin/player-bar@1` 公开应用内常驻栏的曲目轨道（`player.title`、`player.favorite`）、宽屏收起过渡（`player.collapse`）、播放模式/播控/歌词切换/队列（`player.mode`、`player.transport`、`player.lyrics_toggle`、`player.queue`）、进度（`player.progress`）与工具/音量/命令（`player.toolbar`、`player.volume`、`player.commands`）；`builtin/mini-player-window@1` 公开窗口操作（`player.collapse`、`player.back`）、封面（`player.cover`）、曲目信息（`player.title`）、喜欢/播控/队列/歌词/音量（`player.favorite`、`player.transport`、`player.queue`、`player.lyrics_toggle`、`player.volume`）与进度（`player.progress`），不再包含 `player.accessory`。旧 `builtin/mini-player@1` 仍只保留音量附件区域与旧挂载语义。
 
@@ -38,7 +38,7 @@ R43 起 `builtin/player-bar@1` 公开应用内常驻栏的曲目轨道（`player
 | `op` | 必填字段 | 含义 |
 | --- | --- | --- |
 | `replace` | `region`, `node` | 用完整布局节点子树替换目标区域 |
-| `hide` | `region` | 将区域设为 `optional: true`，保留节点以便恢复绑定 |
+| `hide` | `region` | 在展开结果中给区域标记 `hidden: true`，真正隐藏内容并保留原声明、绑定与后续调整定位；撤销该调整即可恢复 |
 | `remove` | `region` | 从基底树移除目标区域 |
 | `move` | `region`, `before` 或 `after` 二选一 | 将目标区域移到已公开锚点之前或之后 |
 
@@ -71,7 +71,7 @@ export default defineLayout({
 })
 ```
 
-约束：只支持基于公开内置目录的单层派生；区域和锚点必须已公开，带 `requiredAction` 的受保护安全区域不可隐藏、删除或去掉动作；`replace` 节点按旧布局节点规则校验类型、几何、参数、深度与数量。`platforms` 必须在插件清单平台内：声明时与基底平台取交集，省略时继承清单平台与基底平台的交集，交集为空则拒绝。跨包组件引用继续遵循清单 `dependencies` 与宿主授权检查，未授权引用会在打包/校验阶段或宿主加载/选择阶段被拒绝；不会提升插件权限。展开后的完整布局随记录提供给现有渲染、预览与解析路径，`base` 元数据保留在记录上供编辑器与后续版本迁移使用。
+约束：只支持基于公开内置目录的单层派生；区域和锚点必须已公开，带 `requiredAction` 的受保护安全区域不可隐藏、删除或去掉动作，节点也不能同时声明 `hidden: true` 与 `requiredAction`；`optional` 仍只表示内容为空时允许折叠，`hide` 不会把它改成 `optional`。`replace` 节点按旧布局节点规则校验类型、几何、参数、深度与数量。`platforms` 必须在插件清单平台内：声明时与基底平台取交集，省略时继承清单平台与基底平台的交集，交集为空则拒绝。跨包组件引用继续遵循清单 `dependencies` 与宿主授权检查，未授权引用会在打包/校验阶段或宿主加载/选择阶段被拒绝；不会提升插件权限。展开后的完整布局随记录提供给现有渲染、预览与解析路径（共享渲染与预览都会跳过 `hidden` 区域，节点仍留在文档中以保留绑定并供后续调整定位），`base` 元数据保留在记录上供编辑器与后续版本迁移使用。
 
 ## Vite 模板
 

@@ -52,6 +52,7 @@ import {TouchOptions} from '../../shared/TouchOptions'
 import {ActionMenu} from '../../shared/ActionMenu'
 import {chooseTrackPlaylist} from '../library/trackActionStore'
 import {logicalPlaybackIdentity, playbackClock, playbackRates, reloadCurrentAudioSource, usePlayerStore} from '../player/playerStore'
+import {currentPlaybackSessionKey, playbackSessionKey} from '../player/playbackSession'
 import {commandErrorMessage, getDanmaku, getStoredLyrics, enrichStoredLyricLines, setStoredLyricsBias} from '../../services/desktopApi'
 import {LyricBiasConflict, lyricsWereCleared, type LyricLine, type StoredLyrics} from '../../domain/lyrics'
 import {hasTimedLyrics, lyricSupplementModes, nextLyricSupplement, type LyricSupplement} from '../../domain/lrc'
@@ -100,6 +101,13 @@ export type LyricsLayoutPresentation = {
   readonly nodeRefs: Readonly<Record<string, RefObject<HTMLElement | null>>>
 }
 
+const HOST_INTERACTION_LAYER_STYLE: CSSProperties = {
+  background: 'transparent',
+  display: 'block',
+  contain: 'none',
+  pointerEvents: 'none'
+}
+
 type Props = {
   readonly duplicatePreview?: boolean
   readonly chapters: PlaybackChapters
@@ -122,12 +130,13 @@ type Props = {
   readonly layoutToolbarExtra?: ReactNode
 }
 
-function VideoFullscreenProgress({duration, trackKey, chapters, onPreview, onSeek}: {readonly duration: number; readonly trackKey: string; readonly chapters: PlaybackChapters['items']; readonly onPreview: (seconds: number | undefined) => void; readonly onSeek: (seconds: number) => void}) {
+function VideoFullscreenProgress({duration, chapters, onPreview, onSeek}: {readonly duration: number; readonly chapters: PlaybackChapters['items']; readonly onPreview: (seconds: number | undefined) => void; readonly onSeek: (seconds: number) => void}) {
+  const sessionKey = usePlayerStore(state => playbackSessionKey(logicalPlaybackIdentity(), state))
   const seconds = usePlayerStore(state => state.progressSeconds)
   return (
     <>
       <span>{formatDuration(seconds, duration >= 3600)}</span>
-      <ChapterSeekRange aria-label="视频播放进度" duration={duration} trackKey={trackKey} chapters={chapters} value={Math.min(seconds, duration)} onPreview={onPreview} onSeek={onSeek} />
+      <ChapterSeekRange aria-label="视频播放进度" duration={duration} trackKey={sessionKey} readTrackKey={currentPlaybackSessionKey} chapters={chapters} value={Math.min(seconds, duration)} onPreview={onPreview} onSeek={onSeek} />
     </>
   )
 }
@@ -176,7 +185,9 @@ export function LyricsView({
   const dockLyrics = !isMobile || !compact || tablet
   const dockActionsId = tablet && compact ? 'lyrics-tablet-dock-actions' : 'lyrics-dock-actions'
   const panel = useRef<HTMLElement>(null)
+  const hostInteractionLayer = useRef<HTMLElement>(null)
   usePanelReveal(panel, isMobile ? open : undefined)
+  usePanelReveal(hostInteractionLayer, Boolean(layoutSurface) && open)
   const closeDrag = useVerticalDismiss(motionSurface ?? panel, open && isMobile, onClose, {settle: onSwipeRelease})
   useEffect(() => {
     if (open) panel.current?.querySelector<HTMLButtonElement>('.lyrics-close')?.focus({preventScroll: true})
@@ -1352,7 +1363,6 @@ export function LyricsView({
           </button>
           <VideoFullscreenProgress
             duration={duration}
-            trackKey={current.id}
             chapters={chapters.items}
             onPreview={seconds => {
               setVideoSeeking(seconds !== undefined)
@@ -1783,12 +1793,7 @@ export function LyricsView({
     meta_actions: compactLayoutHost ? metaActionItems : undefined,
     cover: mediaPane,
     lyrics: lyricsScroll,
-    overlay: (
-      <>
-        {stageDecoration}
-        {overlayContent}
-      </>
-    )
+    overlay: stageDecoration ?? undefined
   }
   const layoutPresentation: LyricsLayoutPresentation = {
     panelRef: panel,
@@ -1805,7 +1810,17 @@ export function LyricsView({
     },
     nodeRefs: {'player.view': panel}
   }
-  if (renderLayout) return <>{renderLayout(layoutSlots, layoutPresentation)}</>
+  if (renderLayout)
+    return (
+      <>
+        {renderLayout(layoutSlots, layoutPresentation)}
+        {layoutSurface && (
+          <section ref={hostInteractionLayer} className="lyrics-view lyrics-host-layer" data-lyrics-host-layer={layoutSurface} inert={!open || inert} style={HOST_INTERACTION_LAYER_STYLE}>
+            {overlayContent}
+          </section>
+        )}
+      </>
+    )
   return (
     <section ref={panel} className="lyrics-view" inert={!open || inert} data-lyric-stage={stageState} data-lyric-layout={stageActive ? stageSelection.layout : undefined}>
       {stageDecoration}

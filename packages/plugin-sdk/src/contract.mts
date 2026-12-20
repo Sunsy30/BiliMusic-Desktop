@@ -3089,7 +3089,7 @@ const visualTreeAllowed: Record<string, string[]> = {
   stack: ['type', ...visualTreeGeometry, ...visualTreeContainer],
   grid: ['type', ...visualTreeGeometry, ...visualTreeContainer],
   absolute: ['type', ...visualTreeGeometry, 'children', 'anchor'],
-  region: ['type', ...visualTreeGeometry, 'accept', 'optional', 'requiredAction', 'children'],
+  region: ['type', ...visualTreeGeometry, 'accept', 'optional', 'requiredAction', 'hidden', 'children'],
   component: ['type', ...visualTreeGeometry, 'ref', 'params'],
   widget: ['type', ...visualTreeGeometry, 'ref', 'params'],
   space: ['type', ...visualTreeGeometry],
@@ -3155,6 +3155,10 @@ function visualTreeRegion(node: VisualRecord, field: string): void {
   }
   if (node.optional !== undefined) visualBoolean(node.optional, field + '.optional')
   if (node.requiredAction !== undefined) visualChoice(node.requiredAction, field + '.requiredAction', visualHostControlSet)
+  if (node.hidden !== undefined) {
+    visualBoolean(node.hidden, field + '.hidden')
+    if (node.hidden === true && node.requiredAction !== undefined) visualInvalid(field + '.hidden')
+  }
 }
 
 function visualTreeComponent(node: VisualRecord, field: string, manifest: PluginManifest): void {
@@ -3974,7 +3978,7 @@ export function expandVisualLayoutDocument(document: unknown, options: VisualLay
     const target = baseRegions.get(item.region)
     if (!target) return derivationFailure('reference_denied', field + '.region')
     if (item.op === 'replace') {
-      if (target.requiredAction && (!plain(item.node) || item.node.type !== 'region' || item.node.id !== item.region || item.node.requiredAction !== target.requiredAction)) return derivationFailure('host_protected', field + '.node')
+      if (target.requiredAction && (!plain(item.node) || item.node.type !== 'region' || item.node.id !== item.region || item.node.requiredAction !== target.requiredAction || item.node.hidden === true)) return derivationFailure('host_protected', field + '.node')
       const nodeState: DerivationNodeState = {count: adjustmentNodes, ids: new Set(), regions: new Set()}
       const nodeFailure = derivedNodeCheck(item.node, field + '.node', nodeState, 1, options.manifest)
       if (nodeFailure) return nodeFailure
@@ -4010,7 +4014,8 @@ export function expandVisualLayoutDocument(document: unknown, options: VisualLay
       continue
     }
     if (adjustment.op === 'hide') {
-      located.node.optional = true
+      if (located.node.requiredAction) return derivationFailure('host_protected', field)
+      located.node.hidden = true
       continue
     }
     if (adjustment.op === 'remove') {
