@@ -286,7 +286,7 @@ async function renderDialog(host: Host) {
   origin.textContent = '打开标准页'
   document.body.appendChild(origin)
   origin.focus()
-  assert.equal(document.activeElement, origin)
+  assert.ok(document.activeElement === origin)
   let pageId = ''
   await act(async () => {
     pageId = openStandard(session, declaration, owner, {}, undefined)
@@ -328,7 +328,7 @@ test('real StandardOutlet host exit dismisses the embedded view, restores origin
   try {
     assert.equal(useEmbeddedExtensionView.getState().current?.view, page.id)
     assert.equal(dialog.closest('.dialog-backdrop')!.getAttribute('data-ui-layer'), 'dialog')
-    assert.equal(document.activeElement, view.getByLabelText('显示名称'))
+    assert.ok(document.activeElement === view.getByLabelText('显示名称'))
     assert.equal(hasActiveOverlay(), true)
     assert.ok(document.querySelector('[inert]'))
 
@@ -350,14 +350,14 @@ test('real StandardOutlet host exit dismisses the embedded view, restores origin
     assert.equal(page.status.getState().exited, true)
     assert.equal(page.status.getState().error, false)
     assert.equal(useEmbeddedExtensionView.getState().current, undefined)
-    assert.equal(view.queryByRole('dialog'), null)
+    assert.ok(view.queryByRole('dialog') === null)
     assert.equal(hasActiveOverlay(), false)
-    assert.equal(document.querySelector('[inert]'), null)
+    assert.ok(document.querySelector('[inert]') === null)
     assert.equal(
       host.requests.slice(beforeExit).some(request => request.kind === 'event' || request.kind === 'dispatch'),
       false
     )
-    await waitFor(() => assert.equal(document.activeElement, origin))
+    await waitFor(() => assert.ok(document.activeElement === origin))
 
     await act(async () => {
       heldState.release()
@@ -366,7 +366,7 @@ test('real StandardOutlet host exit dismisses the embedded view, restores origin
     assert.equal(page.runtime.tree.model(DIALOG)?.props.title, TITLE, 'a late state update after host exit must not reach the tree')
     assert.equal(page.status.getState().exited, true)
     assert.equal(page.status.getState().error, false)
-    assert.equal(view.queryByRole('dialog'), null)
+    assert.ok(view.queryByRole('dialog') === null)
     assert.equal(useEmbeddedExtensionView.getState().current, undefined)
   } finally {
     await close()
@@ -391,7 +391,7 @@ test('real StandardOutlet host exit wins over a pending plugin dismiss callback 
     const beforeExit = host.requests.length
     fireEvent.click(view.getByRole('button', {name: '退出页面'}))
     assert.equal(page.status.getState().exited, true)
-    assert.equal(view.queryByRole('dialog'), null)
+    assert.ok(view.queryByRole('dialog') === null)
     assert.equal(useEmbeddedExtensionView.getState().current, undefined)
 
     await act(async () => {
@@ -404,7 +404,7 @@ test('real StandardOutlet host exit wins over a pending plugin dismiss callback 
       'late dismiss results must not dispatch after host exit'
     )
     assert.equal(page.status.getState().exited, true)
-    assert.equal(view.queryByRole('dialog'), null)
+    assert.ok(view.queryByRole('dialog') === null)
     assert.equal(page.runtime.tree.model(DIALOG)?.props.title, TITLE)
   } finally {
     await close()
@@ -418,24 +418,24 @@ test('compact sheet host exit stays enabled and focusable for a non-dismissible 
   try {
     assert.equal(dialog.closest('.dialog-backdrop')!.getAttribute('data-ui-layer'), 'sheet')
     assert.ok(dialog.classList.contains('collection-dialog-mobile-sheet'))
-    assert.equal(view.queryByRole('button', {name: '关闭'}), null)
-    assert.equal(view.queryByRole('button', {name: '收起账户设置'}), null)
+    assert.ok(view.queryByRole('button', {name: '关闭'}) === null)
+    assert.ok(view.queryByRole('button', {name: '收起账户设置'}) === null)
     const exitButton = dialog.querySelector<HTMLButtonElement>('[data-standard-dialog-exit]')
     assert.ok(exitButton)
     assert.equal(exitButton.textContent, '退出页面')
     assert.ok(exitButton.closest('.standard-dialog-actions'))
     assert.equal(exitButton.disabled, false)
     assert.equal(exitButton.getAttribute('aria-disabled'), null)
-    assert.equal(document.activeElement, dialog)
+    assert.ok(document.activeElement === dialog)
     exitButton.focus()
-    assert.equal(document.activeElement, exitButton)
+    assert.ok(document.activeElement === exitButton)
 
     fireEvent.click(exitButton)
     assert.equal(page.status.getState().exited, true)
-    assert.equal(view.queryByRole('dialog'), null)
+    assert.ok(view.queryByRole('dialog') === null)
     assert.equal(useEmbeddedExtensionView.getState().current, undefined)
     assert.equal(hasActiveOverlay(), false)
-    await waitFor(() => assert.equal(document.activeElement, origin))
+    await waitFor(() => assert.ok(document.activeElement === origin))
     assert.equal(
       host.requests.some(request => request.kind === 'event' || request.kind === 'dispatch'),
       false
@@ -457,18 +457,18 @@ test('compact sheet keeps the handle and initial focus while the host exit actio
   const {page, view, dialog, close} = await renderDialog(host)
   try {
     assert.equal(dialog.closest('.dialog-backdrop')!.getAttribute('data-ui-layer'), 'sheet')
-    assert.equal(view.queryByRole('button', {name: '关闭'}), null)
+    assert.ok(view.queryByRole('button', {name: '关闭'}) === null)
     const handle = view.getByRole('button', {name: '收起账户设置'})
     assert.ok(handle.classList.contains('collection-sheet-handle'))
     assert.equal(handle.getAttribute('data-standard-dialog-close'), '')
     const exitButton = view.getByRole('button', {name: '退出页面'})
     assert.ok(dialog.contains(exitButton))
-    assert.equal(document.activeElement, view.getByLabelText('显示名称'), 'initial focus stays on the autofocus input, not the exit action')
+    assert.ok(document.activeElement === view.getByLabelText('显示名称'), 'initial focus stays on the autofocus input, not the exit action')
     exitButton.focus()
-    assert.equal(document.activeElement, exitButton)
+    assert.ok(document.activeElement === exitButton)
     fireEvent.click(exitButton)
     assert.equal(page.status.getState().exited, true)
-    assert.equal(view.queryByRole('dialog'), null)
+    assert.ok(view.queryByRole('dialog') === null)
     assert.equal(useEmbeddedExtensionView.getState().current, undefined)
   } finally {
     await close()
