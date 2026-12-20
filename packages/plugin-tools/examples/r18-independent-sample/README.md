@@ -8,6 +8,8 @@
 - `code/main.js`：纯 JavaScript 的 `browse` 静态榜单与 `resolve` 候选视频源处理函数，以及打开页面、刷新状态与 `player.playList` 播放动作。`player.playList` 对应权限表中的 `player.control`（`actions: ["play"]`）。
 - `code/ui.js`：标准页工厂函数，使用 `Stack`、`Text`、`Button`、`TrackList` 展示榜单，并触发刷新与播放动作。
 
+如需在标准页中加入对话框，可按[对话框组件行为](../../../../docs/plugin-platform/STANDARD_RUNTIME.md#对话框组件行为)使用 `Dialog` 与 `DialogFooter`，并在清单 `views[].components` 中同时声明二者、运行前检查 `standard-ui.overlay`。
+
 ## 独立修改与打包
 
 在 BiliMusic 源码检出中先构建公开工具链，再把样本复制到仓库外的独立目录修改（不要把构建产物提交到样本目录）：
