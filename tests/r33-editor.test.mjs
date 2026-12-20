@@ -86,6 +86,7 @@ window.addEventListener('bilimusic-favorite-toggle', () => {
 })
 const playerCode = `
   export const logicalPlaybackIdentity = () => "test-session"
+  export const entryPlayer = {}
   export const usePlayerStore = selector => {
     globalThis.__r33Player.hooks.push(selector)
     return selector(globalThis.__r33Player.state)

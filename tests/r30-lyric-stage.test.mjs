@@ -820,9 +820,9 @@ test('custom lyric layouts keep decorations outside the scrolling text and relea
   controller.start()
   try {
     assert.ok(region.querySelector(':scope > .lyric-stage-decoration'))
-    assert.equal(root.querySelector('.lyric-stage-decoration'), null)
+    assert.ok(root.querySelector('.lyric-stage-decoration') === null)
   } finally {
     controller.destroy()
   }
-  assert.equal(region.querySelector('.lyric-stage-decoration'), null)
+  assert.ok(region.querySelector('.lyric-stage-decoration') === null)
 })

@@ -36,6 +36,7 @@ globalThis.__r33Player = {
 }
 const playerCode = `
   export const logicalPlaybackIdentity = () => globalThis.__r33Player.session ?? 0
+  export const entryPlayer = {}
   export const usePlayerStore = selector => {
     globalThis.__r33Player.hooks.push(selector)
     return selector(globalThis.__r33Player.state)

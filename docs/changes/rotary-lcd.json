@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["ios", "android", "ohos"],
+  "summary": "银色随身听改用浅色液晶屏和经典按键布局。",
+  "detail": "中心键切换曲目与歌词，MENU 打开播放队列，转动外环选择歌曲后按中心键播放。"
+}
