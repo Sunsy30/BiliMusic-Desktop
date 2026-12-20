@@ -13,10 +13,10 @@ import {useSafeArea, useViewportWidth} from './layoutViewHooks'
 import {VisualPlaybackProvider} from './VisualPlaybackProvider'
 import {useLiveVisualPlayback, usePreviewVisualPlayback, useVisualPlayback, useVisualPlaybackSelector, type VisualPlaybackController} from './visualPlayback'
 import {VisualLayoutViewReadOnly, type VisualReadOnlySlots, type VisualReadOnlyWidget} from './VisualLayoutViewReadOnly'
-import {clearVisualPreference, isVisualSelectionCurrent} from './host'
+import {getVisualSelection, isVisualSelectionCurrent, restoreVisualBuiltinPreference} from './host'
+import {clearVisualLayoutOverride, type VisualComposition} from './composition'
 import {visualExtensionForEntry} from '../motion/visualBridge'
 import {resolveVisualSurfaceLayout} from './layoutSurface'
-import type {VisualComposition} from './composition'
 import type {VisualEffectiveEntry, VisualSelectionSnapshot} from './rules'
 import type {PlaybackChapter} from '../../domain/playbackChapters'
 import {auditLayoutMounts, layoutMountCheckSignature, type LayoutMountAudit, type LayoutMountCheck} from './layoutMountAudit'
@@ -687,12 +687,15 @@ function restoreVisualBuiltin(props: VisualLayoutViewProps) {
   }
   const localPreview = Boolean(props.preview || props.playback?.preview)
   if (localPreview) return
-  if (props.snapshot && isVisualSelectionCurrent(props.snapshot)) {
-    const target = props.layoutEntry?.target ?? `layout:${props.layout?.surface || props.surface}`
-    void clearVisualPreference({target}).catch(() => undefined)
-    return
-  }
-  props.onReset?.()
+  if (props.snapshot && !isVisualSelectionCurrent(props.snapshot)) return
+  const current = getVisualSelection()
+  const target = props.layoutEntry?.target ?? `layout:${props.layout?.surface || props.surface}`
+  const device = props.snapshot?.device ?? current.device
+  void (async () => {
+    const restored = await restoreVisualBuiltinPreference({target, device})
+    if (!restored.ok) return
+    clearVisualLayoutOverride(target, device)
+  })().catch(() => undefined)
 }
 
 function recoveryActiveStatus(status: string): boolean {
@@ -1017,7 +1020,7 @@ function VisualLayoutViewBody({
     observerSyncRef.current?.()
     runAudit()
   })
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (fatal || typeof window === 'undefined' || typeof document === 'undefined') return
     const rootElement = surfaceRef.current
     if (!rootElement) return

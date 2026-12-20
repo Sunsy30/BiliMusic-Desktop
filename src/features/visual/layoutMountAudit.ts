@@ -42,7 +42,7 @@ const ANNOTATED_SELECTOR = '[data-visual-control],[data-visual-binding]'
 const MOUNT_TARGET_SELECTOR = `${INTERACTIVE_SELECTOR},${ANNOTATED_SELECTOR}`
 const MOUNT_STRUCTURE_SELECTOR = `${MOUNT_TARGET_SELECTOR},[data-visual-mount],[data-mount-key]`
 
-export const LAYOUT_MOUNT_VISIBILITY_ATTRIBUTES: readonly string[] = Object.freeze(['style', 'class', 'hidden', 'inert', 'disabled', 'aria-disabled'])
+export const LAYOUT_MOUNT_VISIBILITY_ATTRIBUTES: readonly string[] = Object.freeze(['style', 'class', 'hidden', 'inert', 'disabled', 'aria-disabled', 'data-panel-open', 'data-panel-dragging', 'data-player-moving'])
 export const LAYOUT_MOUNT_STRUCTURE_ATTRIBUTES: readonly string[] = Object.freeze(['data-visual-control', 'data-visual-binding', 'data-visual-mount', 'data-mount-key'])
 
 export type LayoutMountTargets = {

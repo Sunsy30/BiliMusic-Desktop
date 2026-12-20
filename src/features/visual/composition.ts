@@ -226,6 +226,23 @@ export function clearVisualComposition(): VisualComposition {
   return setVisualComposition(emptyComposition())
 }
 
+/** Clear only the layout override for one device and target. Appearance
+ * parameters and overrides for other devices or targets stay intact. */
+export function clearVisualLayoutOverride(targetInput: string, deviceInput: string): VisualComposition {
+  ensureLoaded()
+  const target = normalizeVisualTarget(targetInput)
+  if (!target || !target.startsWith('layout:') || !validDeviceKey(deviceInput)) return currentComposition
+  const key = layoutKey(deviceInput, target)
+  if (!Object.hasOwn(currentComposition.layouts, key)) return currentComposition
+  const layouts = {...currentComposition.layouts}
+  delete layouts[key]
+  return setVisualComposition({
+    version: 1,
+    params: currentComposition.params,
+    layouts
+  })
+}
+
 export function getVisualLayoutOverride(composition: VisualComposition, target: string, device: string): VisualLayoutOverride | undefined {
   const normalizedTarget = normalizeVisualTarget(target)
   if (!normalizedTarget) return undefined

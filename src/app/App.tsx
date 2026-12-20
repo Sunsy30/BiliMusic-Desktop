@@ -17,20 +17,7 @@ import type {VisualNavigationIntent} from '../features/motion/navigationRuntime'
 import {PlayerVolumeAccessory} from '../features/player/VisualVolumeControl'
 import {CompactVolumeControl} from '../features/player/CompactVolumeControl'
 import {CompositionEditorDialog} from '../features/settings/PlayerCompositionSettings'
-import {
-  clearVisualComposition,
-  commitVisualSelection,
-  emptyVisualIntents,
-  getVisualComposition,
-  getVisualSelection,
-  prepareVisualSelection,
-  isBuiltinLayoutSurface,
-  resolveVisualSurface,
-  resolveVisualSurfaceLayout,
-  subscribeVisualComposition,
-  subscribeVisualSelection,
-  type ResolvedVisualSurfaceLayout
-} from '../features/visual/index'
+import {clearVisualLayoutOverride, getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, restoreVisualBuiltinPreference, subscribeVisualComposition, subscribeVisualSelection, type ResolvedVisualSurfaceLayout} from '../features/visual/index'
 import {VisualLayoutView, type VisualHostSlots} from '../features/visual/VisualLayoutView'
 import {ListSkeleton} from '../shared/ListSkeleton'
 import {afterListMotion} from '../shared/navigationListMotion'
@@ -352,15 +339,12 @@ export function App() {
   const normalSurfaceLayout = visualSurfaces.normal
   const miniLayout = visualSurfaces.mini
   const miniWindowLayout = visualSurfaces.miniWindow
-  const resetPlayerComposition = useCallback(() => {
+  const resetPlayerComposition = useCallback((target: string) => {
     void (async () => {
-      const prepared = await prepareVisualSelection({intents: emptyVisualIntents()})
-      if (!prepared.ok) {
-        prepared.dispose()
-        return
-      }
-      if (!commitVisualSelection(prepared)) return
-      clearVisualComposition()
+      const device = getVisualSelection().device
+      const restored = await restoreVisualBuiltinPreference({target, device})
+      if (!restored.ok) return
+      clearVisualLayoutOverride(target, device)
     })().catch(() => undefined)
   }, [])
   const desktopLyrics = !isMobile && immersivePresent
@@ -981,7 +965,7 @@ export function App() {
       chapters={chapters.items}
       progressEndControl={isMobile && !tabletPlayer && chapters.items.length > 0 ? <ChapterTrigger model={chapters} variant="time" /> : undefined}
       onCustomize={surface.entry.kind === 'plugin' ? () => setCompositionEditorOpen(true) : undefined}
-      onReset={surface.entry.kind === 'plugin' ? resetPlayerComposition : undefined}
+      onReset={surface.entry.kind === 'plugin' ? () => resetPlayerComposition(surface.target) : undefined}
       className={className}
     />
   )

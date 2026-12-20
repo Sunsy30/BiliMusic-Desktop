@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import {readFile} from 'node:fs/promises'
-import type {CSSProperties, ReactNode} from 'react'
+import {useSyncExternalStore, type CSSProperties, type ReactNode} from 'react'
 import {act, cleanup, fireEvent, render, waitFor} from '@testing-library/react'
 import {afterEach, describe, expect, test, vi} from 'vitest'
 
@@ -119,8 +119,27 @@ vi.mock('../src/features/player/playerStore', async () => {
 const {compileVisualLayout, getVisualBuiltinLayout} = await import('../src/features/visual/layout')
 const {VisualLayoutView, VisualSurfaceLayout} = await import('../src/features/visual/VisualLayoutView')
 const {PlayerProgress} = await import('../src/features/player/PlayerProgress')
+const {
+  clearVisualComposition,
+  clearVisualLayoutOverride,
+  getVisualComposition,
+  getVisualIntents,
+  getVisualSelection,
+  installVisualComposition,
+  installVisualHost,
+  refreshVisualExtensions,
+  restoreVisualBuiltinPreference,
+  setVisualComposition,
+  setVisualPreference,
+  subscribeVisualComposition,
+  subscribeVisualSelection,
+  whenVisualSelectionSettled
+} = await import('../src/features/visual/index')
+const {resolveVisualSurfaceLayout} = await import('../src/features/visual/layoutSurface')
+const {advanceAccountEpoch} = await import('../src/services/accountScope')
 import type {VisualHostSlots, VisualLayoutMountInfo} from '../src/features/visual/VisualLayoutView'
-import type {VisualEffectiveEntry, VisualSelectionSnapshot} from '../src/features/visual/rules'
+import type {VisualDocumentLoader} from '../src/features/visual/host'
+import type {VisualEffectiveEntry, VisualExtension, VisualSelectionSnapshot} from '../src/features/visual/rules'
 
 const platforms = ['macos', 'windows', 'linux', 'ios', 'android', 'car', 'harmony']
 
@@ -208,6 +227,106 @@ function VisibilityHost({hidden, children}: {readonly hidden: boolean; readonly 
     <div data-testid="visibility-host" style={hidden ? {display: 'none'} : undefined}>
       {children}
     </div>
+  )
+}
+
+const RESTORE_STORAGE_KEY = 'bilimusic.visual.intents.v1'
+
+function restoreMemoryStorage() {
+  const values = new Map<string, string>()
+  return {
+    getItem: (key: string) => values.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      values.set(key, String(value))
+    },
+    removeItem: (key: string) => {
+      values.delete(key)
+    }
+  }
+}
+
+function expectUniqueClickablePlayback(view: ReturnType<typeof render>) {
+  expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull()
+  expect(view.getAllByRole('button', {name: '暂停'})).toHaveLength(1)
+  const playback = view.getByRole('button', {name: '暂停'})
+  expect(playback.getAttribute('data-visual-control')).toBe('playPause')
+  expect(Boolean(playback.getAttribute('data-visual-mount'))).toBe(true)
+  fireEvent.click(playback)
+  expect(playerFixture.calls).toEqual([['toggle']])
+}
+
+function restorePlugin() {
+  const layoutDocument = {
+    schema: 1,
+    surface: 'player',
+    platforms,
+    capabilities: ['visual.layout'],
+    root: {
+      type: 'column',
+      children: [
+        {type: 'region', id: 'player.back', accept: 'control'},
+        {type: 'region', id: 'player.transport', accept: 'control'},
+        {type: 'region', id: 'player.progress', accept: 'progress'}
+      ]
+    }
+  }
+  const presetDocument = {
+    schema: 1,
+    platforms,
+    capabilities: ['visual.presets'],
+    layout: 'test.pkg/layouts/player'
+  }
+  const documents = new Map<string, unknown>([
+    ['test.pkg/layouts/player', layoutDocument],
+    ['test.pkg/presets/fault', presetDocument]
+  ])
+  const manifest: VisualExtension['manifest'] = {
+    id: 'test.pkg',
+    version: '1.0.0',
+    hostApiVersion: 2,
+    platforms,
+    permissions: [{name: 'player.control'}],
+    dependencies: [],
+    contributes: {
+      layouts: [{id: 'player', title: '测试布局', entry: 'layouts/player.json'}],
+      presets: [{id: 'fault', title: '测试预设', entry: 'presets/fault.json'}]
+    }
+  }
+  const loadDocument: VisualDocumentLoader = async request => {
+    const document = documents.get(`${request.pluginId}/${request.category}/${request.id}`)
+    if (!document) throw Object.assign(new Error('not found'), {code: 'not_found'})
+    return {digest: request.digest, document: structuredClone(document)}
+  }
+  return {extension: {manifest, grants: [{name: 'player.control'}], digest: 'test-pkg-digest-1'} satisfies VisualExtension, loadDocument}
+}
+
+async function mountRestoreHost(storage: ReturnType<typeof restoreMemoryStorage>, loadDocument?: VisualDocumentLoader) {
+  const plugin = restorePlugin()
+  const stop = installVisualHost({storage, loadDocument: loadDocument ?? plugin.loadDocument})
+  await refreshVisualExtensions([plugin.extension], {platform: 'macos', device: 'desktop'})
+  await whenVisualSelectionSettled()
+  return {...plugin, storage, stop}
+}
+
+function RestorableSurface() {
+  const snapshot = useSyncExternalStore(subscribeVisualSelection, getVisualSelection, getVisualSelection)
+  const composition = useSyncExternalStore(subscribeVisualComposition, getVisualComposition, getVisualComposition)
+  const resolved = resolveVisualSurfaceLayout(snapshot, composition, ['layout:player'], 'player')
+  if (!resolved) return <div data-testid="restore-no-layout" />
+  const pluginFailed = resolved.entry.kind === 'plugin'
+  return (
+    <VisualLayoutView
+      snapshot={resolved.snapshot ?? snapshot}
+      layout={pluginFailed ? {schema: 1 as const, surface: 'player', root: null as never} : resolved.layout}
+      layoutRef={resolved.layoutRef}
+      layoutEntry={resolved.entry}
+      origin={resolved.origin}
+      surface={resolved.surface}
+      params={resolved.params}
+      override={resolved.override}
+      callbacks={{onBack: () => undefined, onQueue: () => undefined, onFavorite: () => undefined, onDisplayToggle: () => undefined}}
+      previewWidth={390}
+    />
   )
 }
 
@@ -534,6 +653,312 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
     view.unmount()
   })
 
+  test('the real restore action masks a faulty device layout with an explicit device builtin preference and survives reload', async () => {
+    playerFixture.reset()
+    const storage = restoreMemoryStorage()
+    const host = await mountRestoreHost(storage)
+    try {
+      await setVisualPreference({scope: 'device', device: 'desktop', target: 'layout:player', choice: 'test.pkg/layouts/player'})
+      await setVisualPreference({scope: 'global', target: 'region:player.volume', choice: 'off'})
+      await setVisualPreference({scope: 'device', device: 'tablet', target: 'region:player.volume', choice: 'builtin'})
+      expect(getVisualSelection().byTarget['layout:player']).toMatchObject({kind: 'plugin', source: 'device'})
+      const view = render(<RestorableSurface />)
+      expect(view.container.querySelector('[data-layout-recovery="invalid"]')).not.toBeNull()
+      fireEvent.click(view.getByRole('button', {name: '恢复内置'}))
+      await waitFor(() => expect(getVisualSelection().byTarget['layout:player']).toMatchObject({kind: 'builtin', source: 'device'}))
+      expect(getVisualSelection().byTarget['layout:player'].builtin?.reference).toBe('builtin/player@1')
+      expect(getVisualIntents().devices.desktop?.['layout:player']).toEqual({kind: 'builtin'})
+      expect(getVisualIntents().global['region:player.volume']).toEqual({kind: 'off'})
+      expect(getVisualIntents().devices.tablet?.['region:player.volume']).toEqual({kind: 'builtin'})
+      await waitFor(() => expect(view.container.querySelector('[data-layout-recovery]')).toBeNull())
+      expectUniqueClickablePlayback(view)
+      const raw = storage.getItem(RESTORE_STORAGE_KEY)
+      expect(raw).toBeTruthy()
+      const persisted = JSON.parse(raw ?? '{}') as {devices?: Record<string, Record<string, unknown>>; global?: Record<string, unknown>}
+      expect(persisted.devices?.desktop?.['layout:player']).toEqual({kind: 'builtin'})
+      expect(persisted.devices?.tablet?.['region:player.volume']).toEqual({kind: 'builtin'})
+      expect(persisted.global?.['region:player.volume']).toEqual({kind: 'off'})
+      view.unmount()
+    } finally {
+      host.stop()
+    }
+
+    playerFixture.reset()
+    const reloaded = await mountRestoreHost(storage, host.loadDocument)
+    try {
+      expect(getVisualSelection().byTarget['layout:player']).toMatchObject({kind: 'builtin', source: 'device'})
+      expect(getVisualIntents().devices.desktop?.['layout:player']).toEqual({kind: 'builtin'})
+      expect(getVisualIntents().global['region:player.volume']).toEqual({kind: 'off'})
+      expect(getVisualIntents().devices.tablet?.['region:player.volume']).toEqual({kind: 'builtin'})
+      const view = render(<RestorableSurface />)
+      expect(view.container.querySelector('[data-layout-recovery]')).toBeNull()
+      expectUniqueClickablePlayback(view)
+      view.unmount()
+    } finally {
+      reloaded.stop()
+    }
+  })
+
+  test('the real restore action masks a faulty preset layout while keeping the global user preset and unrelated preferences', async () => {
+    playerFixture.reset()
+    const storage = restoreMemoryStorage()
+    const host = await mountRestoreHost(storage)
+    try {
+      await setVisualPreference({scope: 'global', target: 'preset', choice: 'test.pkg/presets/fault'})
+      await setVisualPreference({scope: 'global', target: 'region:player.volume', choice: 'off'})
+      await setVisualPreference({scope: 'device', device: 'tablet', target: 'region:player.volume', choice: 'builtin'})
+      expect(getVisualSelection().byTarget['layout:player']).toMatchObject({kind: 'plugin', source: 'preset'})
+      const view = render(<RestorableSurface />)
+      expect(view.container.querySelector('[data-layout-recovery="invalid"]')).not.toBeNull()
+      fireEvent.click(view.getByRole('button', {name: '恢复内置'}))
+      await waitFor(() => expect(getVisualSelection().byTarget['layout:player']).toMatchObject({kind: 'builtin', source: 'device'}))
+      expect(getVisualSelection().preset?.reference).toBe('test.pkg/presets/fault')
+      expect(getVisualIntents().global.preset).toEqual({kind: 'plugin', ref: 'test.pkg/presets/fault'})
+      expect(getVisualIntents().global['region:player.volume']).toEqual({kind: 'off'})
+      expect(getVisualIntents().devices.tablet?.['region:player.volume']).toEqual({kind: 'builtin'})
+      expect(getVisualIntents().devices.desktop?.['layout:player']).toEqual({kind: 'builtin'})
+      await waitFor(() => expect(view.container.querySelector('[data-layout-recovery]')).toBeNull())
+      expectUniqueClickablePlayback(view)
+      view.unmount()
+    } finally {
+      host.stop()
+    }
+
+    playerFixture.reset()
+    const reloaded = await mountRestoreHost(storage, host.loadDocument)
+    try {
+      expect(getVisualSelection().byTarget.preset).toMatchObject({kind: 'plugin', source: 'global'})
+      expect(getVisualSelection().byTarget['layout:player']).toMatchObject({kind: 'builtin', source: 'device'})
+      expect(getVisualIntents().devices.desktop?.['layout:player']).toEqual({kind: 'builtin'})
+      expect(getVisualIntents().devices.tablet?.['region:player.volume']).toEqual({kind: 'builtin'})
+      const view = render(<RestorableSurface />)
+      expect(view.container.querySelector('[data-layout-recovery]')).toBeNull()
+      expectUniqueClickablePlayback(view)
+      view.unmount()
+    } finally {
+      reloaded.stop()
+    }
+  })
+
+  test('the real restore action masks a faulty global layout without deleting global or other-device preferences', async () => {
+    playerFixture.reset()
+    const storage = restoreMemoryStorage()
+    const host = await mountRestoreHost(storage)
+    try {
+      await setVisualPreference({scope: 'global', target: 'layout:player', choice: 'test.pkg/layouts/player'})
+      await setVisualPreference({scope: 'global', target: 'region:player.volume', choice: 'off'})
+      await setVisualPreference({scope: 'device', device: 'tablet', target: 'region:player.volume', choice: 'builtin'})
+      expect(getVisualSelection().byTarget['layout:player']).toMatchObject({kind: 'plugin', source: 'global'})
+      const view = render(<RestorableSurface />)
+      expect(view.container.querySelector('[data-layout-recovery="invalid"]')).not.toBeNull()
+      fireEvent.click(view.getByRole('button', {name: '恢复内置'}))
+      await waitFor(() => expect(getVisualSelection().byTarget['layout:player']).toMatchObject({kind: 'builtin', source: 'device'}))
+      expect(getVisualIntents().global['layout:player']).toEqual({kind: 'plugin', ref: 'test.pkg/layouts/player'})
+      expect(getVisualIntents().global['region:player.volume']).toEqual({kind: 'off'})
+      expect(getVisualIntents().devices.tablet?.['region:player.volume']).toEqual({kind: 'builtin'})
+      expect(getVisualIntents().devices.desktop?.['layout:player']).toEqual({kind: 'builtin'})
+      await waitFor(() => expect(view.container.querySelector('[data-layout-recovery]')).toBeNull())
+      expectUniqueClickablePlayback(view)
+      view.unmount()
+    } finally {
+      host.stop()
+    }
+
+    playerFixture.reset()
+    const reloaded = await mountRestoreHost(storage, host.loadDocument)
+    try {
+      expect(getVisualSelection().byTarget['layout:player']).toMatchObject({kind: 'builtin', source: 'device'})
+      expect(getVisualIntents().global['layout:player']).toEqual({kind: 'plugin', ref: 'test.pkg/layouts/player'})
+      expect(getVisualIntents().devices.tablet?.['region:player.volume']).toEqual({kind: 'builtin'})
+    } finally {
+      reloaded.stop()
+    }
+  })
+
+  test('builtin restore is atomic on async failure and rejects a stale account session', async () => {
+    const storage = restoreMemoryStorage()
+    const initialIntents = {
+      version: 1,
+      regions: {},
+      devices: {desktop: {'layout:player': 'test.pkg/layouts/player'}},
+      global: {preset: 'test.pkg/presets/fault'}
+    }
+    storage.setItem(RESTORE_STORAGE_KEY, JSON.stringify(initialIntents))
+    const plugin = restorePlugin()
+    const before = storage.getItem(RESTORE_STORAGE_KEY)
+    const failing = installVisualHost({
+      storage,
+      loadDocument: async () => {
+        throw Object.assign(new Error('loader failed'), {code: 'load_failed'})
+      }
+    })
+    try {
+      await refreshVisualExtensions([plugin.extension], {platform: 'macos', device: 'desktop'})
+      await whenVisualSelectionSettled()
+      const failed = await restoreVisualBuiltinPreference({target: 'layout:player', device: 'desktop'})
+      expect(failed.ok).toBe(false)
+      expect(failed.ok === false ? failed.reason : '').toBe('load_failed')
+      expect(getVisualIntents().devices.desktop?.['layout:player']).toEqual({kind: 'plugin', ref: 'test.pkg/layouts/player'})
+      expect(storage.getItem(RESTORE_STORAGE_KEY)).toBe(before)
+    } finally {
+      failing()
+    }
+
+    storage.setItem(RESTORE_STORAGE_KEY, JSON.stringify(initialIntents))
+    const stale = installVisualHost({storage, loadDocument: plugin.loadDocument})
+    try {
+      await refreshVisualExtensions([plugin.extension], {platform: 'macos', device: 'desktop'})
+      await whenVisualSelectionSettled()
+      const pending = restoreVisualBuiltinPreference({target: 'layout:player', device: 'desktop'})
+      advanceAccountEpoch()
+      const rejected = await pending
+      expect(rejected.ok).toBe(false)
+      expect(rejected.ok === false ? rejected.reason : '').toBe('stale_context')
+      expect(getVisualIntents().devices.desktop?.['layout:player']).toEqual({kind: 'plugin', ref: 'test.pkg/layouts/player'})
+      expect(storage.getItem(RESTORE_STORAGE_KEY)).toBe(before)
+    } finally {
+      stale()
+    }
+  })
+
+  test('player recovery clears only the current layout override while the editor resets composition explicitly', async () => {
+    const app = await readFile('src/app/App.tsx', 'utf8')
+    expect(app).toContain('restoreVisualBuiltinPreference')
+    expect(app).toContain('clearVisualLayoutOverride')
+    expect(app).not.toContain('emptyVisualIntents()')
+    expect(app).not.toContain('clearVisualComposition()')
+    const editor = await readFile('src/features/settings/useCompositionEditor.ts', 'utf8')
+    expect(editor).toContain('restoreVisualBuiltinPreference')
+    expect(editor).toContain('clearVisualComposition()')
+    expect(editor).not.toContain('clearVisualLayoutOverride')
+    expect(editor).not.toContain('clearParams')
+    expect(editor).not.toContain('normalizeVisualIntents({version: 1})')
+  })
+
+  test('scoped layout override clearing preserves unrelated composition while full reset is explicit', () => {
+    const storage = restoreMemoryStorage()
+    const stop = installVisualComposition({storage})
+    try {
+      setVisualComposition({
+        version: 1,
+        params: {accent: '#123456'},
+        layouts: {
+          'desktop|layout:player': {layoutRef: 'test.pkg/layouts/player', root: {type: 'column', children: []}},
+          'tablet|layout:player': {layoutRef: 'test.pkg/layouts/player', root: {type: 'column', children: []}}
+        }
+      })
+      clearVisualLayoutOverride('layout:player', 'desktop')
+      expect(getVisualComposition().params).toEqual({accent: '#123456'})
+      expect(Object.hasOwn(getVisualComposition().layouts, 'desktop|layout:player')).toBe(false)
+      expect(Object.hasOwn(getVisualComposition().layouts, 'tablet|layout:player')).toBe(true)
+      expect(storage.getItem('bilimusic.visual.composition.v1')).toContain('tablet|layout:player')
+      clearVisualComposition()
+      expect(getVisualComposition().params).toEqual({})
+      expect(Object.keys(getVisualComposition().layouts)).toHaveLength(0)
+      expect(storage.getItem('bilimusic.visual.composition.v1')).toBeNull()
+    } finally {
+      stop()
+    }
+  })
+
+  test('default restore clears only the current device composition override and preserves the rest across reload', async () => {
+    playerFixture.reset()
+    const storage = restoreMemoryStorage()
+    const compositionStorage = restoreMemoryStorage()
+    const stopComposition = installVisualComposition({storage: compositionStorage})
+    const host = await mountRestoreHost(storage)
+    try {
+      setVisualComposition({
+        version: 1,
+        params: {accent: '#112233'},
+        layouts: {
+          'desktop|layout:player': {layoutRef: 'test.pkg/layouts/player', root: {type: 'column', children: []}},
+          'tablet|layout:player': {layoutRef: 'test.pkg/layouts/player', root: {type: 'column', children: []}}
+        }
+      })
+      await setVisualPreference({scope: 'device', device: 'desktop', target: 'layout:player', choice: 'test.pkg/layouts/player'})
+      await setVisualPreference({scope: 'global', target: 'region:player.volume', choice: 'off'})
+      await setVisualPreference({scope: 'device', device: 'tablet', target: 'region:player.volume', choice: 'builtin'})
+      const view = render(<RestorableSurface />)
+      expect(view.container.querySelector('[data-layout-recovery="invalid"]')).not.toBeNull()
+      fireEvent.click(view.getByRole('button', {name: '恢复内置'}))
+      await waitFor(() => expect(getVisualSelection().byTarget['layout:player']).toMatchObject({kind: 'builtin', source: 'device'}))
+      await waitFor(() => expect(view.container.querySelector('[data-layout-recovery]')).toBeNull())
+      expect(Object.hasOwn(getVisualComposition().layouts, 'desktop|layout:player')).toBe(false)
+      expect(getVisualComposition().layouts['tablet|layout:player']?.layoutRef).toBe('test.pkg/layouts/player')
+      expect(getVisualComposition().params).toEqual({accent: '#112233'})
+      expect(getVisualIntents().global['region:player.volume']).toEqual({kind: 'off'})
+      expect(getVisualIntents().devices.tablet?.['region:player.volume']).toEqual({kind: 'builtin'})
+      expectUniqueClickablePlayback(view)
+      const persisted = JSON.parse(compositionStorage.getItem('bilimusic.visual.composition.v1') ?? '{}') as {params?: Record<string, unknown>; layouts?: Record<string, unknown>}
+      expect(persisted.params).toEqual({accent: '#112233'})
+      expect(Object.hasOwn(persisted.layouts ?? {}, 'desktop|layout:player')).toBe(false)
+      expect(Object.hasOwn(persisted.layouts ?? {}, 'tablet|layout:player')).toBe(true)
+      view.unmount()
+    } finally {
+      host.stop()
+      stopComposition()
+    }
+
+    playerFixture.reset()
+    const stopReloadedComposition = installVisualComposition({storage: compositionStorage})
+    const reloaded = await mountRestoreHost(storage, host.loadDocument)
+    try {
+      expect(getVisualSelection().byTarget['layout:player']).toMatchObject({kind: 'builtin', source: 'device'})
+      expect(getVisualComposition().params).toEqual({accent: '#112233'})
+      expect(Object.hasOwn(getVisualComposition().layouts, 'desktop|layout:player')).toBe(false)
+      expect(getVisualComposition().layouts['tablet|layout:player']?.layoutRef).toBe('test.pkg/layouts/player')
+      const view = render(<RestorableSurface />)
+      expect(view.container.querySelector('[data-layout-recovery]')).toBeNull()
+      expectUniqueClickablePlayback(view)
+      view.unmount()
+    } finally {
+      stopReloadedComposition()
+      reloaded.stop()
+    }
+  })
+
+  test('a stale layout snapshot cannot commit default restore or clear the current composition override', async () => {
+    playerFixture.reset()
+    const storage = restoreMemoryStorage()
+    const compositionStorage = restoreMemoryStorage()
+    const stopComposition = installVisualComposition({storage: compositionStorage})
+    const host = await mountRestoreHost(storage)
+    try {
+      const staleSnapshot = getVisualSelection()
+      await setVisualPreference({scope: 'device', device: 'desktop', target: 'layout:player', choice: 'test.pkg/layouts/player'})
+      setVisualComposition({
+        version: 1,
+        params: {accent: '#445566'},
+        layouts: {'desktop|layout:player': {layoutRef: 'test.pkg/layouts/player', root: {type: 'column', children: []}}}
+      })
+      const intentsBefore = storage.getItem(RESTORE_STORAGE_KEY)
+      const compositionBefore = compositionStorage.getItem('bilimusic.visual.composition.v1')
+      const view = render(
+        <VisualLayoutView
+          snapshot={staleSnapshot}
+          layout={{schema: 1, surface: 'player', root: null as never}}
+          layoutRef="test.pkg/layouts/player"
+          layoutEntry={{target: 'layout:player', kind: 'plugin', source: 'device', reference: 'test.pkg/layouts/player'}}
+          surface="player"
+          params={{}}
+          callbacks={{onBack: () => undefined, onQueue: () => undefined, onFavorite: () => undefined, onDisplayToggle: () => undefined}}
+          previewWidth={390}
+        />
+      )
+      fireEvent.click(view.getByRole('button', {name: '恢复内置'}))
+      await flushAudit()
+      expect(storage.getItem(RESTORE_STORAGE_KEY)).toBe(intentsBefore)
+      expect(compositionStorage.getItem('bilimusic.visual.composition.v1')).toBe(compositionBefore)
+      expect(getVisualIntents().devices.desktop?.['layout:player']).toMatchObject({kind: 'plugin', ref: 'test.pkg/layouts/player'})
+      expect(getVisualComposition().layouts['desktop|layout:player']?.layoutRef).toBe('test.pkg/layouts/player')
+      view.unmount()
+    } finally {
+      host.stop()
+      stopComposition()
+    }
+  })
+
   test('normal built-in layouts show no duplicate safety or recovery controls and preview recovery stays local', async () => {
     playerFixture.reset()
     const infos: VisualLayoutMountInfo[] = []
@@ -628,6 +1053,10 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
           word.style.setProperty('--word-glow', String((index % 10) / 10))
           word.textContent = `逐${index % 10}`
         }
+      }
+      for (const type of ['transitionend', 'transitioncancel', 'animationend', 'animationcancel']) {
+        lyricLine.dispatchEvent(new Event(type, {bubbles: true}))
+        lyricWords[0].dispatchEvent(new Event(type, {bubbles: true}))
       }
       await flushAudit()
       expect(rectSpy).not.toHaveBeenCalled()
@@ -726,6 +1155,92 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
     view.unmount()
   })
 
+  test('entry animation end and cancellation re-audit without resize or polling', async () => {
+    const callbacks = completePlayerCallbacks()
+    const layout = completePlayerLayout()
+    for (const eventName of ['transitionend', 'animationend', 'transitioncancel', 'animationcancel'] as const) {
+      playerFixture.reset()
+      const geometry = {offscreen: true}
+      const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => (geometry.offscreen ? box(0, 2000, 40, 40) : box(10, 10, 40, 40)))
+      try {
+        const view = render(
+          <div data-testid="motion-parent">
+            <VisualLayoutView layout={layout} layoutRef="test/layouts/motion-entry" surface="player" params={{}} callbacks={callbacks} previewWidth={390} />
+          </div>
+        )
+        await flushAudit()
+        await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls [data-focus="visual:play"]')).not.toBeNull())
+        geometry.offscreen = false
+        act(() => {
+          view.getByTestId('motion-parent').dispatchEvent(new Event(eventName, {bubbles: true}))
+        })
+        await flushAudit()
+        await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull())
+        expect(view.getAllByRole('button', {name: '暂停'})).toHaveLength(1)
+        view.unmount()
+      } finally {
+        rectSpy.mockRestore()
+      }
+    }
+  })
+
+  test('parent motion state changes re-audit without waiting for resize', async () => {
+    playerFixture.reset()
+    const geometry = {offscreen: true}
+    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => (geometry.offscreen ? box(0, 2000, 40, 40) : box(10, 10, 40, 40)))
+    try {
+      const view = render(
+        <div data-testid="player-surface-parent" data-player-moving="" style={{'--player-offset': '100%'} as CSSProperties}>
+          <VisualLayoutView layout={completePlayerLayout()} layoutRef="test/layouts/parent-motion" surface="player" params={{}} callbacks={completePlayerCallbacks()} previewWidth={390} />
+        </div>
+      )
+      await flushAudit()
+      await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls [data-focus="visual:play"]')).not.toBeNull())
+      geometry.offscreen = false
+      act(() => {
+        const parent = view.getByTestId('player-surface-parent')
+        parent.style.setProperty('--player-offset', '0px')
+        parent.removeAttribute('data-player-moving')
+      })
+      await flushAudit()
+      await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull())
+      expect(view.getAllByRole('button', {name: '暂停'})).toHaveLength(1)
+      view.unmount()
+    } finally {
+      rectSpy.mockRestore()
+    }
+  })
+
+  test('genuine clipping keeps the safety fill and recovers only when the clipping animation ends', async () => {
+    playerFixture.reset()
+    const geometry = {offscreen: true}
+    const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => (geometry.offscreen ? box(0, 2000, 40, 40) : box(10, 10, 40, 40)))
+    try {
+      const view = render(
+        <div data-testid="clip-parent">
+          <VisualLayoutView layout={completePlayerLayout()} layoutRef="test/layouts/clip-motion" surface="player" params={{}} callbacks={completePlayerCallbacks()} previewWidth={390} />
+        </div>
+      )
+      await flushAudit()
+      await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls [data-focus="visual:play"]')).not.toBeNull())
+      act(() => {
+        view.getByTestId('clip-parent').dispatchEvent(new Event('animationend', {bubbles: true}))
+      })
+      await flushAudit()
+      expect(view.container.querySelector('.visual-layout-safety-controls [data-focus="visual:play"]')).not.toBeNull()
+      geometry.offscreen = false
+      act(() => {
+        view.getByTestId('clip-parent').dispatchEvent(new Event('transitionend', {bubbles: true}))
+      })
+      await flushAudit()
+      await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull())
+      expect(view.getAllByRole('button', {name: '暂停'})).toHaveLength(1)
+      view.unmount()
+    } finally {
+      rectSpy.mockRestore()
+    }
+  })
+
   test('unmount disconnects all observers and removes scroll listeners', async () => {
     playerFixture.reset()
     const mutationInstances: {observed: Set<Element>; disconnected: boolean}[] = []
@@ -763,23 +1278,41 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
     }
     const previousMutation = globalThis.MutationObserver
     const previousResize = globalThis.ResizeObserver
-    const scrollListeners = new Map<EventTarget, EventListenerOrEventListenerObject[]>()
+    type ListenerEntry = {readonly type: string; readonly listener: EventListenerOrEventListenerObject}
+    const scrollListeners = new Map<EventTarget, ListenerEntry[]>()
+    const motionListeners = new Map<EventTarget, ListenerEntry[]>()
+    const motionEventTypes = new Set(['transitionend', 'transitioncancel', 'animationend', 'animationcancel'])
+    const listenerMapFor = (type: string) => (type === 'scroll' ? scrollListeners : motionEventTypes.has(type) ? motionListeners : undefined)
+    const recordAdd = (target: EventTarget, type: string, listener: EventListenerOrEventListenerObject | null) => {
+      const map = listenerMapFor(type)
+      if (!map || !listener) return
+      const entries = map.get(target) ?? []
+      entries.push({type, listener})
+      map.set(target, entries)
+    }
+    const recordRemove = (target: EventTarget, type: string, listener: EventListenerOrEventListenerObject | null) => {
+      const map = listenerMapFor(type)
+      if (!map || !listener) return
+      const entries = map.get(target)
+      if (!entries) return
+      const index = entries.findIndex(entry => entry.type === type && entry.listener === listener)
+      if (index < 0) return
+      entries.splice(index, 1)
+      if (entries.length === 0) map.delete(target)
+    }
+    const activeOwnedListeners = (map: Map<EventTarget, ListenerEntry[]>, identities: ReadonlySet<EventListenerOrEventListenerObject>) => {
+      let count = 0
+      for (const entries of map.values()) for (const entry of entries) if (identities.has(entry.listener)) count++
+      return count
+    }
     const originalAdd = EventTarget.prototype.addEventListener
     const originalRemove = EventTarget.prototype.removeEventListener
     const addSpy = vi.spyOn(EventTarget.prototype, 'addEventListener').mockImplementation(function (this: EventTarget, type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | AddEventListenerOptions) {
-      if (type === 'scroll' && listener) {
-        const listeners = scrollListeners.get(this) ?? []
-        listeners.push(listener)
-        scrollListeners.set(this, listeners)
-      }
+      recordAdd(this, type, listener)
       return originalAdd.call(this, type, listener, options)
     })
     const removeSpy = vi.spyOn(EventTarget.prototype, 'removeEventListener').mockImplementation(function (this: EventTarget, type: string, listener: EventListenerOrEventListenerObject | null, options?: boolean | EventListenerOptions) {
-      if (type === 'scroll' && listener) {
-        const listeners = scrollListeners.get(this)
-        const index = listeners?.indexOf(listener) ?? -1
-        if (index >= 0) listeners?.splice(index, 1)
-      }
+      recordRemove(this, type, listener)
       return originalRemove.call(this, type, listener, options)
     })
     try {
@@ -789,16 +1322,24 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       await flushAudit()
       expect(mutationInstances.length).toBeGreaterThan(0)
       expect(resizeInstances.length).toBeGreaterThan(0)
-      const container = view.container
-      expect([...scrollListeners.entries()].some(([target, listeners]) => target !== container && listeners.length > 0)).toBe(true)
+      const surface = view.container.querySelector('.visual-layout-surface')
+      expect(Boolean(surface)).toBe(true)
+      const surfaceMotion = surface ? (motionListeners.get(surface) ?? []) : []
+      const surfaceScroll = surface ? (scrollListeners.get(surface) ?? []) : []
+      expect(surfaceMotion.length).toBe(4)
+      expect(new Set(surfaceMotion.map(entry => entry.type)).size).toBe(4)
+      expect(surfaceScroll.length).toBe(1)
+      const observerMotionListeners = new Set(surfaceMotion.map(entry => entry.listener))
+      const observerScrollListeners = new Set(surfaceScroll.map(entry => entry.listener))
+      expect(observerMotionListeners.size).toBeGreaterThan(0)
+      expect(observerScrollListeners.size).toBeGreaterThan(0)
+      expect(activeOwnedListeners(motionListeners, observerMotionListeners)).toBeGreaterThan(4)
+      expect(activeOwnedListeners(scrollListeners, observerScrollListeners)).toBeGreaterThan(2)
       view.unmount()
       expect(mutationInstances.every(instance => instance.disconnected && instance.observed.size === 0)).toBe(true)
       expect(resizeInstances.every(instance => instance.disconnected && instance.observed.size === 0)).toBe(true)
-      expect(
-        [...scrollListeners.entries()]
-          .filter(([target, listeners]) => listeners.length > (target === container ? 1 : 0))
-          .map(([target, listeners]) => [target === window ? 'window' : target === document ? 'document' : `${(target as Element).tagName}:${(target as Element).className}:${(target as Element).getAttribute('data-region') ?? ''}:${(target as Element).getAttribute('data-mount-key') ?? ''}`, listeners.length])
-      ).toEqual([])
+      expect(activeOwnedListeners(motionListeners, observerMotionListeners)).toBe(0)
+      expect(activeOwnedListeners(scrollListeners, observerScrollListeners)).toBe(0)
     } finally {
       addSpy.mockRestore()
       removeSpy.mockRestore()

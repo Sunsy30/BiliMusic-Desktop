@@ -12,6 +12,7 @@ type LayoutMountObserverOptions = {
 }
 
 const SAFETY_SELECTOR = '.visual-layout-safety'
+const MOTION_END_EVENTS = ['transitionend', 'transitioncancel', 'animationend', 'animationcancel'] as const
 
 function sameElements(previous: ReadonlySet<Element>, next: ReadonlySet<Element>): boolean {
   if (previous.size !== next.size) return false
@@ -56,6 +57,19 @@ function syncScrollTargets(observed: Set<Element>, elements: ReadonlySet<Element
   }
 }
 
+function syncMotionTargets(observed: Set<Element>, elements: ReadonlySet<Element>, handleMotion: (event: Event) => void) {
+  for (const element of observed) {
+    if (elements.has(element)) continue
+    for (const type of MOTION_END_EVENTS) element.removeEventListener(type, handleMotion)
+    observed.delete(element)
+  }
+  for (const element of elements) {
+    if (observed.has(element)) continue
+    for (const type of MOTION_END_EVENTS) element.addEventListener(type, handleMotion, {passive: true})
+    observed.add(element)
+  }
+}
+
 function observeMutationTargets(observer: MutationObserver | undefined, elements: ReadonlySet<Element>, optionsFor: (element: Element) => MutationObserverInit) {
   observer?.disconnect()
   if (!observer) return
@@ -70,9 +84,12 @@ export function observeLayoutMounts({root, getChecks, onInvalidate}: LayoutMount
   let disposed = false
   const observedResize = new Set<Element>()
   const observedScroll = new Set<Element>()
+  const observedMotion = new Set<Element>()
   let observedElements: ReadonlySet<Element> = new Set()
   let observedContainers: ReadonlySet<Element> = new Set()
+  let observedOuter: ReadonlySet<Element> = new Set()
   const handledScrollEvents = new WeakSet<Event>()
+  const handledMotionEvents = new WeakSet<Event>()
   const invalidate = () => {
     if (!disposed) onInvalidate()
   }
@@ -84,6 +101,13 @@ export function observeLayoutMounts({root, getChecks, onInvalidate}: LayoutMount
       handledScrollEvents.add(event)
       invalidate()
     }
+  }
+  const handleMotion = (event: Event) => {
+    if (disposed || handledMotionEvents.has(event)) return
+    const target = event.target
+    if (!(target instanceof Element) || !observedElements.has(target) || insideSafety(target)) return
+    handledMotionEvents.add(event)
+    invalidate()
   }
   const structuralInvalidation = () => {
     if (disposed) return
@@ -138,12 +162,16 @@ export function observeLayoutMounts({root, getChecks, onInvalidate}: LayoutMount
   function sync() {
     if (disposed) return
     const {elements, containers} = collectLayoutMountTargets(root, getChecks())
+    const outer = new Set<Element>()
+    for (const element of elements) if (!root.contains(element)) outer.add(element)
     syncResizeTargets(resizeObserver, observedResize, elements)
     syncScrollTargets(observedScroll, elements, handleScroll)
+    syncMotionTargets(observedMotion, elements, handleMotion)
     const elementsChanged = !sameElements(observedElements, elements)
     const containersChanged = !sameElements(observedContainers, containers)
-    if (elementsChanged) {
-      observeMutationTargets(visibilityObserver, elements, () => ({attributes: true, attributeFilter: [...LAYOUT_MOUNT_VISIBILITY_ATTRIBUTES], attributeOldValue: true}))
+    const outerChanged = !sameElements(observedOuter, outer)
+    if (elementsChanged || outerChanged) {
+      observeMutationTargets(visibilityObserver, elements, element => (outer.has(element) ? {attributes: true, attributeOldValue: true} : {attributes: true, attributeFilter: [...LAYOUT_MOUNT_VISIBILITY_ATTRIBUTES], attributeOldValue: true}))
     }
     if (elementsChanged || containersChanged) {
       observeMutationTargets(structureObserver, elements, element => (containers.has(element) ? {childList: true, subtree: true} : {childList: true}))
@@ -151,6 +179,7 @@ export function observeLayoutMounts({root, getChecks, onInvalidate}: LayoutMount
       observedElements = new Set(elements)
     }
     observedContainers = new Set(containers)
+    observedOuter = new Set(outer)
   }
 
   function dispose() {
@@ -162,12 +191,17 @@ export function observeLayoutMounts({root, getChecks, onInvalidate}: LayoutMount
     for (const element of observedScroll) element.removeEventListener('scroll', handleScroll)
     observedScroll.clear()
     observedResize.clear()
+    for (const element of observedMotion) {
+      for (const type of MOTION_END_EVENTS) element.removeEventListener(type, handleMotion)
+    }
+    observedMotion.clear()
     visibilityObserver?.disconnect()
     structureObserver?.disconnect()
     bindingObserver?.disconnect()
     resizeObserver?.disconnect()
     observedElements = new Set()
     observedContainers = new Set()
+    observedOuter = new Set()
   }
 
   return {sync, dispose}
