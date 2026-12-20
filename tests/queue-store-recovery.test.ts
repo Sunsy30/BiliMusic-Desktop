@@ -221,6 +221,7 @@ test('a later edit retries after the startup read recovers without committing an
   setupEnvironment(storage)
   const store = await loadStore()
   await waitFor(() => reads === 2, 'initial retry failure')
+  await setImmediate() // Let the failed request settle before simulating a later edit.
   expect(store.getState().queue).toEqual([])
   failRead = false
   store.getState().enqueue([b])
@@ -244,4 +245,31 @@ test('persisted empty fallback is not written as an empty document when no edit 
   expect(writes).toHaveLength(0)
   expect(entries(db).map(row => row.track?.id)).toEqual([a.id])
   expect(JSON.parse(storage.getItem(key) ?? '{"state":{}}').state.queue).toBeUndefined()
+})
+
+test('an edit during a failed initial read shares the hydration retry and commits once', async () => {
+  const {storage} = memoryStorage()
+  const db = oldDb()
+  const writes: Commit[] = []
+  let release!: () => void
+  const gate = new Promise<void>(resolve => {
+    release = resolve
+  })
+  let reads = 0
+  control.read = async () => {
+    if (++reads === 1) {
+      await gate
+      throw new Error('temporary read failure')
+    }
+    return structuredClone(db)
+  }
+  control.commit = databaseWrites(db, writes)
+  setupEnvironment(storage)
+  const store = await loadStore()
+  store.getState().enqueue([b])
+  release()
+  await waitFor(() => writes.length > 0, 'retry commit')
+  expect(reads).toBe(2)
+  expect(writes).toHaveLength(1)
+  expect(entries(db).map(row => row.track?.id)).toEqual([b.id])
 })

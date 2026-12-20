@@ -172,7 +172,7 @@ export class QueueJournal {
   private live(gen: number, epoch: number) {
     return gen === this.generation && epoch === accountEpoch() && this.epoch === epoch
   }
-  async read(key: string, legacy: StorageValue<Draft> | null) {
+  async read(key: string, legacy: StorageValue<Draft> | null, retryOnce = false) {
     const epoch = accountEpoch()
     const retrying = this.failed && !this.ready && this.epoch === epoch
     const pending = retrying ? this.edited : undefined
@@ -185,7 +185,12 @@ export class QueueJournal {
     this.epoch = epoch
     this.loading = true
     try {
-      const saved = await this.load(key, legacy, gen, epoch)
+      // Keep the immediate retry inside the same hydration generation. An edit
+      // arriving meanwhile must not start a second, competing recovery read.
+      const saved = await this.load(key, legacy, gen, epoch).catch(error => {
+        if (!retryOnce || !this.live(gen, epoch)) throw error
+        return this.load(key, legacy, gen, epoch)
+      })
       if (gen !== this.generation) return null
       this.loading = false
       if (!this.live(gen, epoch)) return null
@@ -197,7 +202,7 @@ export class QueueJournal {
         this.loading = false
         if (this.live(gen, epoch)) {
           this.failed = true
-          if (this.edited !== undefined) this.retry()
+          this.scheduleRetry()
         }
       }
       throw error
