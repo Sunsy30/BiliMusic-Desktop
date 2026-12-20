@@ -1779,3 +1779,180 @@ test('Harmony exports to the directory returned by the system download picker', 
     await h.plugin.destroy()
   }
 })
+
+test('Harmony preparation and background resolution report stopped buffering until AVPlayer exists', async () => {
+  const h = setup()
+  try {
+    await h.command('queue', mirror())
+    await h.command('play', {...nativeTracks[0], url: 'http://127.0.0.1:1234/A'})
+    assert.equal((await h.command('control', {action: 'prepare', id: 'prepared', title: '准备'})).ok, true)
+    let snapshot = (await h.command('snapshot')).value
+    assert.equal(snapshot.id, 'prepared')
+    assert.equal(snapshot.status, 'buffering')
+    assert.equal(snapshot.stopped, true)
+    assert.equal(h.events.at(-1).stopped, true)
+    await h.command('control', {action: 'pause'})
+    assert.equal((await h.command('snapshot')).value.status, 'paused')
+
+    await h.command('play', {...nativeTracks[0], url: 'http://127.0.0.1:1234/A'})
+    const create = h.mock.media.createAVPlayer
+    let created = 0
+    h.mock.media.createAVPlayer = async () => {
+      created += 1
+      return create()
+    }
+    h.player.emit('completed')
+    await drain()
+    const request = h.mock.resolveRequests.at(-1)
+    snapshot = (await h.command('snapshot')).value
+    assert.equal(snapshot.id, nativeTracks[1].id)
+    assert.equal(snapshot.status, 'buffering')
+    assert.equal(snapshot.stopped, true)
+    await h.command('control', {action: 'pause'})
+    await answer(h, request.request, nativeTracks[1])
+    assert.equal(created, 0)
+    assert.equal(h.plugin.status, 'paused')
+    assert.equal(h.events.at(-1).status, 'paused')
+  } finally {
+    await h.plugin.destroy()
+  }
+})
+
+test('a second Harmony audio interruption invalidates an earlier queued resume until it ends', async () => {
+  const h = setup()
+  const interrupt = (hintType, eventType = 1) => {
+    for (const cb of h.player.callbacks.audioInterrupt ?? []) cb({hintType, eventType, forceType: 0})
+  }
+  let release
+  try {
+    await h.command('play', {id: 'song', url: 'http://127.0.0.1:1234/media', position: 42})
+    h.plugin.tasks = new Promise(resolve => {
+      release = resolve
+    })
+    interrupt(2)
+    await new Promise(setImmediate)
+    assert.equal(h.player.state, 'paused')
+    interrupt(1, 2)
+    interrupt(2)
+    const muted = h.events.length
+    release()
+    await h.plugin.tasks
+    await drain()
+    assert.equal(h.player.state, 'paused')
+    assert.equal(h.plugin.status, 'paused')
+    assert.ok(h.events.slice(muted).every(event => event.status !== 'playing'))
+    interrupt(1, 2)
+    await h.plugin.tasks
+    await drain()
+    assert.equal(h.player.state, 'playing')
+    assert.equal(h.plugin.status, 'playing')
+  } finally {
+    release?.()
+    await h.plugin.destroy()
+  }
+})
+
+test('rapid Harmony play followed by pause keeps the deferred play from starting', async () => {
+  const h = setup()
+  try {
+    h.plugin.dispatch(JSON.stringify({id: 1001, plugin: 'ohos-player', command: 'play', payload: JSON.stringify({id: 'song', url: 'http://127.0.0.1:1234/media'})}))
+    h.plugin.dispatch(JSON.stringify({id: 1002, plugin: 'ohos-player', command: 'control', payload: JSON.stringify({action: 'pause'})}))
+    await h.plugin.tasks
+    await drain()
+    assert.equal(h.replies.find(reply => reply.id === 1001)?.ok, true)
+    assert.equal(h.replies.find(reply => reply.id === 1002)?.ok, true)
+    assert.equal((await h.command('snapshot')).value.status, 'paused')
+    assert.notEqual(h.player?.state, 'playing')
+    assert.ok(h.events.every(event => event.status !== 'playing'))
+  } finally {
+    await h.plugin.destroy()
+  }
+})
+
+test('a queued Harmony play behind blocked preparation cannot start after pause', async () => {
+  const h = setup(),
+    create = h.mock.media.createAVPlayer
+  let release,
+    waiting = false
+  const barrier = new Promise(resolve => {
+    release = resolve
+  })
+  h.mock.media.createAVPlayer = async () => {
+    const player = await create()
+    player.prepare = async () => {
+      waiting = true
+      await barrier
+      player.emit('prepared')
+    }
+    return player
+  }
+  try {
+    h.plugin.dispatch(JSON.stringify({id: 1003, plugin: 'ohos-player', command: 'play', payload: JSON.stringify({id: 'slow', url: 'http://127.0.0.1:1234/slow'})}))
+    for (let i = 0; i < 8 && !waiting; i++) await new Promise(setImmediate)
+    assert.ok(waiting)
+    h.plugin.dispatch(JSON.stringify({id: 1004, plugin: 'ohos-player', command: 'play', payload: JSON.stringify({id: 'queued', url: 'http://127.0.0.1:1234/queued'})}))
+    h.plugin.dispatch(JSON.stringify({id: 1005, plugin: 'ohos-player', command: 'control', payload: JSON.stringify({action: 'pause'})}))
+    await new Promise(setImmediate)
+    assert.ok(
+      h.replies.some(reply => reply.id === 1005 && reply.ok),
+      'pause is immediate'
+    )
+    release()
+    await h.plugin.tasks
+    await drain()
+    assert.equal(h.replies.find(reply => reply.id === 1004)?.ok, true)
+    assert.equal((await h.command('snapshot')).value.status, 'paused')
+    assert.notEqual(h.player?.state, 'playing')
+    assert.ok(h.events.every(event => event.status !== 'playing'))
+  } finally {
+    release?.()
+    await h.plugin.destroy()
+  }
+})
+
+test('rapid Harmony resume control queued before pause keeps playback paused', async () => {
+  const h = setup()
+  try {
+    await h.command('play', {id: 'song', url: 'http://127.0.0.1:1234/media'})
+    await h.command('control', {action: 'pause'})
+    h.plugin.dispatch(JSON.stringify({id: 1010, plugin: 'ohos-player', command: 'control', payload: JSON.stringify({action: 'resume'})}))
+    h.plugin.dispatch(JSON.stringify({id: 1011, plugin: 'ohos-player', command: 'control', payload: JSON.stringify({action: 'pause'})}))
+    await h.plugin.tasks
+    await drain()
+    assert.equal(h.replies.find(reply => reply.id === 1010)?.ok, true)
+    assert.equal(h.plugin.status, 'paused')
+    assert.equal(h.player.state, 'paused')
+  } finally {
+    await h.plugin.destroy()
+  }
+})
+
+test('AVSession play queued before pause cannot resume Harmony playback', async () => {
+  const h = setup()
+  let release
+  try {
+    await h.command('play', {id: 'song', url: 'http://127.0.0.1:1234/media'})
+    await h.command('control', {action: 'pause'})
+    h.mediaControls.get('play')()
+    h.mediaControls.get('pause')()
+    await drain()
+    assert.equal(h.plugin.status, 'paused')
+    assert.equal(h.player.state, 'paused')
+    h.plugin.tasks = new Promise(resolve => {
+      release = resolve
+    })
+    h.mediaControls.get('play')()
+    await drain()
+    h.mediaControls.get('pause')()
+    await drain()
+    release()
+    await drain()
+    assert.equal(h.plugin.status, 'paused')
+    assert.equal(h.player.state, 'paused')
+    await h.command('control', {action: 'resume'})
+    assert.equal(h.player.state, 'playing')
+  } finally {
+    release?.()
+    await h.plugin.destroy()
+  }
+})
