@@ -788,7 +788,7 @@ describe('R42 real built-in page tree and typed host slots', () => {
     expect(app).toContain('isBuiltinLayoutSurface')
     expect(app).toContain('renderPlayerLayout')
     expect(app).not.toContain('hostOverlay')
-    expect(app).toContain('slots: {lyrics: lyricSlots.lyrics}')
+    expect(app).toContain('slots: {lyrics: lyricSlots.lyrics, top: <strong>BiliMusic</strong>, actions: lyricSlots.pageMenu}')
     expect(app).toContain('chapters={chapters.items}')
     expect(app).not.toContain('fromPlugin')
     expect(app).not.toContain('isBuiltinSurface(')

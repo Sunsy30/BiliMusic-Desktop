@@ -1,7 +1,7 @@
 {
   "format": "bmplugin/1",
   "id": "bilimusic-examples.pocket",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "hostApiVersion": 2,
   "minAppVersion": "0.6.3",
   "platforms": [

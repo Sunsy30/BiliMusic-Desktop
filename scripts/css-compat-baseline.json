@@ -1204,7 +1204,7 @@
           "count": 2
         },
         "css-math-functions": {
-          "count": 2
+          "count": 1
         },
         "flexbox-gap": {
           "count": 8
@@ -1595,7 +1595,7 @@
           "count": 1
         },
         "flexbox-gap": {
-          "count": 2
+          "count": 1
         }
       }
     },
@@ -2202,7 +2202,7 @@
           "count": 2
         },
         "flexbox-gap": {
-          "count": 8
+          "count": 7
         },
         "text-size-adjust": {
           "count": 1
@@ -2440,7 +2440,7 @@
     "src/styles/tablet.css": {
       "chrome105": {
         "css-color-mix": {
-          "count": 4
+          "count": 3
         },
         "viewport-unit-variants": {
           "count": 2
@@ -2448,7 +2448,7 @@
       },
       "chrome91": {
         "css-color-mix": {
-          "count": 4
+          "count": 3
         },
         "css-has": {
           "count": 2
@@ -2459,7 +2459,7 @@
       },
       "safari13": {
         "css-color-mix": {
-          "count": 4
+          "count": 3
         },
         "css-has": {
           "count": 2
@@ -2533,7 +2533,7 @@
           "count": 12
         },
         "css-math-functions": {
-          "count": 5
+          "count": 4
         },
         "css-not-sel-list": {
           "count": 3
@@ -2606,6 +2606,13 @@
         },
         "flexbox-gap": {
           "count": 2
+        }
+      }
+    },
+    "src/styles/visual-composition.css": {
+      "safari13": {
+        "css-touch-action": {
+          "count": 1
         }
       }
     }

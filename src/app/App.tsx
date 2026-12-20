@@ -1113,11 +1113,8 @@ export function App() {
         layoutSurface={mode === 'compact' ? 'compact-player' : 'player'}
         onCustomizeComposition={surface.entry.kind === 'builtin' ? () => openCompositionEditor(surface.target) : undefined}
         renderLayout={(lyricSlots, presentation) => {
-          // External complete layouts keep their generic host controls and
-          // receive only the lyric content slot. Built-in trees and derived
-          // documents validated against their built-in base share the original
-          // page regions, classes and dock slot presentation.
-          if (!builtinPage) return renderVisualLayout(surface, className, {slots: {lyrics: lyricSlots.lyrics}})
+          // External layouts can request the app label and menu independently of built-in page chrome.
+          if (!builtinPage) return renderVisualLayout(surface, className, {slots: {lyrics: lyricSlots.lyrics, top: <strong>BiliMusic</strong>, actions: lyricSlots.pageMenu}})
           const nodeClasses = {
             ...BUILTIN_PAGE_NODE_CLASSES,
             ...(mode === 'compact' ? {} : {'player.dock_track_group': `dock-track-group dock-swipe-${dockSwipePhase}`}),

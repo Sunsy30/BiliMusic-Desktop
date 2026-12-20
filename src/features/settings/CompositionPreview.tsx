@@ -4,7 +4,7 @@ import {compileVisualEffect} from '../visual/compiler'
 import {sampleCompiledPath} from '../visual/sampler'
 import {useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject} from 'react'
 import {Artwork} from '../../shared/Artwork'
-import {ChevronDown, Palette, Settings2} from '../../shared/icons'
+import {ChevronDown, MoreHorizontal, Palette, Settings2} from '../../shared/icons'
 import {VisualHostControl, type VisualHostCallbacks} from '../player/VisualHostControl'
 import {VisualLayoutView, type VisualHostSlots} from '../visual/VisualLayoutView'
 import {isBuiltinLayoutSurface, normalizeVisualLyricScale, resolveEffectiveVisualParams, resolveVisualSurfaceLayout, type VisualCatalogListing, type VisualCompositionState, type VisualSelectionSnapshot} from '../visual/index'
@@ -477,7 +477,7 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
   const builtinPage = isBuiltinLayoutSurface(resolution)
   const hostClasses = previewHostClasses(device, surface, builtinPage)
   const lyricsContent = lyrics ?? (surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} />)
-  const slots = builtinPage ? buildBuiltinSlots(surface, lyricsContent) : {lyrics: lyricsContent}
+  const slots = builtinPage ? buildBuiltinSlots(surface, lyricsContent) : {lyrics: lyricsContent, top: <strong>BiliMusic</strong>, actions: <div className="lyrics-actions visual-page-menu"><MoreHorizontal size={20} aria-hidden="true" /></div>}
   const nodeClasses = builtinPage ? builtinNodeClassesFor(surface) : undefined
   const nodeAttributes = builtinPage && surface !== 'large-screen' && surface !== 'mini-player-window' ? {'player.dock_track_group': {'data-dock-track': 'lyrics'}} : undefined
   const largeBuiltinSurface = surface === 'large-screen' && builtinPage
