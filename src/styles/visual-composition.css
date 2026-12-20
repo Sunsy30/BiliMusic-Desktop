@@ -1890,16 +1890,6 @@
     height: 38px;
   }
 
-  :root[data-platform='desktop'] .desktop-lyrics-surface > .builtin-page-layout .dock-tools [data-region='player.volume'] > .dock-mute-toggle,
-  :root[data-platform='desktop'] .desktop-lyrics-surface > .builtin-page-layout .dock-tools [data-region='player.volume'] > input {
-    display: none;
-  }
-
-  :root[data-layout='mobile'] .builtin-page-layout .dock-tools [data-region='player.volume'] > .dock-mute-toggle,
-  :root[data-layout='mobile'] .builtin-page-layout .dock-tools [data-region='player.volume'] > input {
-    display: none;
-  }
-
   .builtin-page-layout .lyrics-topbar > [data-region='player.actions'] > .lyrics-topbar-status {
     display: none;
   }

@@ -576,6 +576,8 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
     )
     expect(view.queryByTestId('revoked-title')).toBeNull()
     expect(view.queryByTestId('revoked-cover')).toBeNull()
+    expect(view.container.querySelector('[data-region="player.volume"]')).toBeNull()
+    expect(view.container.querySelectorAll('input[aria-label="音量"]')).toHaveLength(0)
     expect(view.container.querySelector('.visual-layout-safety-controls [data-focus="visual:recovery-restore"]')).not.toBeNull()
     fireEvent.click(view.getByRole('button', {name: '暂停'}))
     expect(playerFixture.calls).toEqual([['toggle']])
@@ -609,7 +611,8 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       />
     )
     expect(localView.container.querySelector('.visual-turntable')).toBeNull()
-    expect(localView.container.querySelector('[data-region="player.volume"] input[aria-label="音量"]')).not.toBeNull()
+    expect(localView.container.querySelector('[data-region="player.volume"]')).toBeNull()
+    expect(localView.queryAllByRole('slider', {name: '音量'})).toHaveLength(0)
     expect(localView.container.querySelector('.visual-layout-safety-controls')).toBeNull()
     localView.unmount()
   })
@@ -635,6 +638,9 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
     await waitFor(() => expect(infos.length).toBeGreaterThan(0))
     expect(infos.at(-1)?.layoutRef).toBe('builtin/player@1')
     expect(infos.at(-1)?.origin).toBe('builtin-fallback')
+    expect(view.container.querySelector('[data-region="player.volume"]')).toBeNull()
+    expect(view.queryAllByRole('slider', {name: '音量'})).toHaveLength(0)
+    expect(view.container.querySelector('.visual-layout-safety-controls input[aria-label="音量"]')).toBeNull()
     expect(view.getAllByRole('button', {name: '暂停'})).toHaveLength(1)
     fireEvent.click(view.getByRole('button', {name: '恢复内置'}))
     expect(calls).toEqual(['restore'])
@@ -709,6 +715,27 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       view.unmount()
     } finally {
       reloaded.stop()
+    }
+  })
+
+  test('restoring a faulty layout returns to the built-in default without implicit volume or safety fill', async () => {
+    playerFixture.reset()
+    const storage = restoreMemoryStorage()
+    const host = await mountRestoreHost(storage)
+    try {
+      await setVisualPreference({scope: 'device', device: 'desktop', target: 'layout:player', choice: 'test.pkg/layouts/player'})
+      const view = render(<RestorableSurface />)
+      expect(view.container.querySelector('[data-layout-recovery="invalid"]')).not.toBeNull()
+      fireEvent.click(view.getByRole('button', {name: '恢复内置'}))
+      await waitFor(() => expect(getVisualSelection().byTarget['layout:player']).toMatchObject({kind: 'builtin', source: 'device'}))
+      await waitFor(() => expect(view.container.querySelector('[data-layout-recovery]')).toBeNull())
+      expect(view.container.querySelector('[data-region="player.volume"]')).toBeNull()
+      expect(view.queryAllByRole('slider', {name: '音量'})).toHaveLength(0)
+      expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull()
+      expectUniqueClickablePlayback(view)
+      view.unmount()
+    } finally {
+      host.stop()
     }
   })
 
@@ -983,7 +1010,9 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
     expect(view.getAllByRole('button', {name: '暂停'})).toHaveLength(1)
     expect(view.getAllByRole('button', {name: '返回完整播放页'})).toHaveLength(1)
     expect(Array.from(view.container.querySelectorAll('input[aria-label="播放进度"]')).length).toBe(1)
-    expect(Array.from(view.container.querySelectorAll('input[aria-label="音量"]')).length).toBe(1)
+    expect(view.container.querySelector('[data-region="player.volume"]')).toBeNull()
+    expect(view.queryAllByRole('slider', {name: '音量'})).toHaveLength(0)
+    expect(Array.from(view.container.querySelectorAll('input[aria-label="音量"]')).length).toBe(0)
     view.unmount()
 
     playerFixture.reset()
@@ -1379,7 +1408,7 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       expect(view.getAllByRole('button', {name: '暂停'})).toHaveLength(1)
       expect(view.getAllByRole('button', {name: '返回完整播放页'})).toHaveLength(1)
       expect(Array.from(view.container.querySelectorAll('input[aria-label="播放进度"]')).length).toBe(1)
-      expect(Array.from(view.container.querySelectorAll('input[aria-label="音量"]')).length).toBe(1)
+      expect(Array.from(view.container.querySelectorAll('input[aria-label="音量"]')).length, surface).toBe(surface === 'builtin' ? 0 : 1)
       view.unmount()
     }
   })

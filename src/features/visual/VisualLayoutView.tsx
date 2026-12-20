@@ -5,7 +5,7 @@ import {VisualHostControl, type VisualHostCallbacks} from '../player/VisualHostC
 import {VisualWidgetRuntime} from './VisualWidgetRuntime'
 import {prepareWidgetControls, type WidgetControl, type VisualWidgetActionCallbacks} from './widgetRuntime'
 import type {VisualManifestLike} from './compiler'
-import {type LayoutHostCapability, type VisualLayoutDocument, type VisualLayoutNode, cloneLayoutTree, layoutRegionTarget, normalizeVisualLayoutTree, resolveVisualBuiltinLayout, selectLayoutRoot, visualLayoutTokens} from './layout'
+import {type LayoutHostCapability, type VisualLayoutDocument, type VisualLayoutNode, cloneLayoutTree, getVisualBuiltinLayout, layoutRegionTarget, normalizeVisualLayoutTree, parseVisualBuiltinLayoutReference, resolveVisualBuiltinLayout, selectLayoutRoot, visualLayoutTokens} from './layout'
 import {acceptRoles, hasRegionRole, hasSimultaneousDisplay, hostControlOf, isWidgetEntry, layoutHasLyricsToggle, nodeStyle, requiredCapabilitiesForLayout, safetyStatus} from './layoutViewHelpers'
 import {renderLayoutTree, type LayoutTreePolicies} from './layoutViewTree'
 import {getHostControlSpec, normalizeHostControlParams, resolveHostControlAvailability, resolveHostSlotSpec, resolveVisualRegionPlan, type HostControlId, type HostControlParams, type HostSlotId, type HostSlotSpec, type VisualRegionPlan} from './controlRegistry'
@@ -178,6 +178,7 @@ type RenderContext = {
   readonly playback: VisualPlaybackController
   readonly chapters?: readonly PlaybackChapter[]
   readonly progressEndControl?: ReactNode
+  readonly skipImplicitVolumeRegion: boolean
   readonly scopeRegion?: string
   readonly scopeSource: 'layout' | 'widget'
 }
@@ -570,6 +571,10 @@ class LayoutRegionBoundary extends Component<{readonly resetKey: string; readonl
 }
 
 function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderContext) {
+  if (context.scopeSource === 'layout' && context.skipImplicitVolumeRegion && node.id === 'player.volume' && !node.requiredAction) {
+    context.skippedRegions.push(node.id)
+    return <Fragment key={nodeKey} />
+  }
   const result = regionContent(node, nodeKey, context)
   if (node.optional && result.empty) {
     if (context.scopeSource === 'layout') context.skippedRegions.push(node.id ?? nodeKey)
@@ -665,6 +670,18 @@ function isValidLayoutDocument(layout: VisualLayoutDocument | undefined): boolea
   } catch {
     return false
   }
+}
+
+const IMPLICIT_VOLUME_OMITTED_SURFACES: ReadonlySet<string> = new Set(['player', 'lyrics', 'compact-player'])
+
+function matchesPublishedBuiltinLayout(layoutRef: string, layout: VisualLayoutDocument): boolean {
+  const reference = parseVisualBuiltinLayoutReference(layoutRef)
+  if (!reference || reference.reference !== layoutRef || reference.surface !== layout.surface) return false
+  const record = getVisualBuiltinLayout(reference.surface, reference.version)
+  if (!record || record.reference !== layoutRef || record.surface !== layout.surface) return false
+  const actualRoot = normalizeVisualLayoutTree(layout.root, 'layout.root')
+  const expectedRoot = normalizeVisualLayoutTree(record.document.root, 'layout.root')
+  return Boolean(actualRoot && expectedRoot && JSON.stringify(actualRoot) === JSON.stringify(expectedRoot))
 }
 
 function resolveTrustedBuiltinLayout(surface: string, layoutSurface: unknown, excludeReference?: string) {
@@ -838,15 +855,25 @@ function VisualLayoutViewBody({
     return Boolean(previewManifestFor)
   }
   const layoutAuthorized = localPreview || !activePluginManaged || layoutGuard()
-  // Compact templates expose an optional volume region for explicit bindings.
-  // Omit its implicit control in both the host and preview, including recovery.
-  const compactTemplate = surface === 'compact-player' && (activeLayoutEntry?.kind === 'builtin' || Boolean(activeLayoutEntry?.base))
-  const omitDefaultVolume = compactTemplate && hostControlOf(effectiveSnapshot.byTarget['region:player.volume']) !== 'volume'
+  // Built-in and derived player/lyrics/compact templates expose an optional
+  // volume region only for explicit bindings. Omit its implicit control in
+  // host, preview and recovery paths while keeping explicit host/built-in
+  // volume bindings and widget controls (e.g. turntable) untouched.
+  const volumeTemplate = IMPLICIT_VOLUME_OMITTED_SURFACES.has(surface) && (activeLayoutEntry?.kind === 'builtin' || Boolean(activeLayoutEntry?.base) || (!activeLayoutEntry && matchesPublishedBuiltinLayout(activeLayoutRef, activeLayout)))
+  const volumeEntry = effectiveSnapshot.byTarget['region:player.volume']
+  const explicitHostOrBuiltinVolume = hostControlOf(volumeEntry) === 'volume' || Boolean(volumeEntry && volumeEntry.kind === 'builtin' && !volumeEntry.reason)
+  const explicitWidgetVolume = Boolean(volumeEntry && volumeEntry.kind === 'plugin' && volumeEntry.category === 'widgets')
+  const suppressImplicitVolume = volumeTemplate && !explicitHostOrBuiltinVolume
+  const skipImplicitVolumeRegion = volumeTemplate && !explicitHostOrBuiltinVolume && !explicitWidgetVolume
   const activeSlots = useMemo<VisualHostSlots | undefined>(() => {
-    if (activeRecovery === 'unauthorized') return surface === 'large-screen' || compactTemplate ? {volume: null} : undefined
-    if (omitDefaultVolume) return {...slots, volume: null}
+    if (activeRecovery === 'unauthorized') {
+      if (surface === 'large-screen') return {volume: null}
+      if (volumeTemplate) return suppressImplicitVolume ? {volume: null} : undefined
+      return undefined
+    }
+    if (suppressImplicitVolume) return {...slots, volume: null}
     return slots
-  }, [activeRecovery, surface, slots, compactTemplate, omitDefaultVolume])
+  }, [activeRecovery, surface, slots, suppressImplicitVolume, volumeTemplate])
   const hostSlots = useMemo<VisualHostSlots>(() => ({...(activeRecovery === 'unauthorized' || lyrics === undefined ? {} : {lyrics}), ...activeSlots}), [activeRecovery, activeSlots, lyrics])
   const layoutIdentity = `${activeLayoutRef}:${activeLayoutEntry?.reference ?? ''}:${activeLayoutEntry?.digest ?? ''}:${override?.layoutRef ?? ''}`
   const [displayState, setDisplayState] = useState<{readonly layout: string; readonly mode: 'lyrics' | 'cover'}>(() => ({layout: layoutIdentity, mode: 'lyrics'}))
@@ -918,6 +945,7 @@ function VisualLayoutViewBody({
     playback,
     ...(chapters ? {chapters} : {}),
     ...(progressEndControl !== undefined ? {progressEndControl} : {}),
+    skipImplicitVolumeRegion,
     scopeSource: 'layout'
   }
   const content = root && !fatal ? renderLayoutTree(root, 0, 'root', layoutTreePolicies(context)) : null
@@ -941,7 +969,7 @@ function VisualLayoutViewBody({
   const layoutCapabilities = [...layoutCapabilitySet].sort(compareText)
   const playerBarHost = surface === 'player-bar' && hostLayout && width > 0 ? {mobile: hostLayout === 'mobile', width} : undefined
   const surfaceCapabilities = requiredCapabilitiesForLayout(root, surface, {hostDisplayToggle, ...(playerBarHost ? {playerBarHost} : {})})
-  const requiredCapabilities = compactTemplate ? surfaceCapabilities.filter(capability => capability !== 'volume') : surfaceCapabilities
+  const requiredCapabilities = volumeTemplate ? surfaceCapabilities.filter(capability => capability !== 'volume') : surfaceCapabilities
   const stateUnavailableCapabilities = new Set<LayoutHostCapability>()
   for (const check of layoutChecks) {
     if (check.capability && !check.declaredAvailable && check.declaredReason && ['no_track', 'no_duration', 'not_applicable', 'missing_callback'].includes(check.declaredReason)) stateUnavailableCapabilities.add(check.capability)
