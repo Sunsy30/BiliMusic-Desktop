@@ -339,6 +339,22 @@ function contextFromSnapshot(snapshot: VisualSelectionSnapshot | undefined, cont
   }
 }
 
+export const VISUAL_LYRIC_SCALE_PARAM = 'lyric_scale'
+export const VISUAL_LYRIC_SCALE_MIN = 1
+export const VISUAL_LYRIC_SCALE_MAX = 1.3
+
+/** Normalize the published lyric size ratio to 100%-130%. Percent input is
+ * accepted as a convenience for scroll/slider callers and stored as a ratio. */
+export function normalizeVisualLyricScale(value: unknown): number {
+  let numeric: number
+  if (typeof value === 'number') numeric = value
+  else if (typeof value === 'string' && value.trim()) numeric = Number(value)
+  else return VISUAL_LYRIC_SCALE_MIN
+  if (!Number.isFinite(numeric)) return VISUAL_LYRIC_SCALE_MIN
+  if (numeric > 3) numeric /= 100
+  return Math.max(VISUAL_LYRIC_SCALE_MIN, Math.min(VISUAL_LYRIC_SCALE_MAX, numeric))
+}
+
 function mergePublicParams(target: Record<string, VisualLayoutValue>, source: unknown) {
   if (!isRecord(source)) return
   for (const [key, value] of Object.entries(source)) {
@@ -346,16 +362,27 @@ function mergePublicParams(target: Record<string, VisualLayoutValue>, source: un
   }
 }
 
+function hasExplicitBuiltinPreset(snapshot: VisualSelectionSnapshot | undefined, scope: string): boolean {
+  return snapshot?.intents.devices?.[scope]?.preset?.kind === 'builtin'
+}
+
+function clearMergedParams(params: Record<string, VisualLayoutValue>, sources?: Record<string, string>) {
+  for (const key of Object.keys(params)) delete params[key]
+  if (sources) for (const key of Object.keys(sources)) delete sources[key]
+}
+
 /** Resolve appearance parameters for the current device/window. Preset values
  * form the base, legacy shared params remain readable, and new scoped params
- * override in global -> platform -> device -> window order. */
+ * override in global -> platform -> device -> window order. An explicit builtin
+ * preset at a scope masks inherited values without deleting stored originals. */
 export function resolveEffectiveVisualParams(snapshot: VisualSelectionSnapshot | undefined, composition: VisualComposition, context?: VisualCompositionContext): Record<string, VisualLayoutValue> {
   const result: Record<string, VisualLayoutValue> = {}
   mergePublicParams(result, snapshot?.preset?.params)
   mergePublicParams(result, composition.params)
   const scopeContext = contextFromSnapshot(snapshot, context)
-  if (composition.paramsByScope) {
-    for (const scope of visualAdjustmentScopeChain(scopeContext)) mergePublicParams(result, composition.paramsByScope[scope])
+  for (const scope of visualAdjustmentScopeChain(scopeContext)) {
+    if (hasExplicitBuiltinPreset(snapshot, scope)) clearMergedParams(result)
+    mergePublicParams(result, composition.paramsByScope?.[scope])
   }
   return result
 }
@@ -374,10 +401,17 @@ export function resolveVisualParamsWithSources(snapshot: VisualSelectionSnapshot
   write(snapshot?.preset?.params, 'preset')
   write(composition.params, 'legacy')
   const scopeContext = contextFromSnapshot(snapshot, context)
-  if (composition.paramsByScope) {
-    for (const scope of visualAdjustmentScopeChain(scopeContext)) write(composition.paramsByScope[scope], scope)
+  for (const scope of visualAdjustmentScopeChain(scopeContext)) {
+    if (hasExplicitBuiltinPreset(snapshot, scope)) clearMergedParams(params, sources)
+    write(composition.paramsByScope?.[scope], scope)
   }
   return {params, sources}
+}
+
+/** Effective lyric font scale for one device/window scope. */
+export function resolveVisualLyricScale(snapshot: VisualSelectionSnapshot | undefined, composition: VisualComposition, context?: VisualCompositionContext): number {
+  const params = resolveEffectiveVisualParams(snapshot, composition, context)
+  return normalizeVisualLyricScale(params[VISUAL_LYRIC_SCALE_PARAM])
 }
 
 /** Exact parameter override map for one editing scope, without inheritance. */
@@ -875,6 +909,55 @@ export function exportVisualComposition(intents: VisualIntents, composition: Vis
       layouts: normalizedComposition.layouts,
       ...(normalizedComposition.paramsByScope ? {paramsByScope: normalizedComposition.paramsByScope} : {}),
       ...(normalizedComposition.adjustments ? {adjustments: normalizedComposition.adjustments} : {})
+    }
+  }
+}
+
+function layoutsForScope(composition: VisualComposition, scope: string): Record<string, VisualLayoutOverride> {
+  const layouts: Record<string, VisualLayoutOverride> = {}
+  for (const [key, value] of Object.entries(composition.layouts)) if (layoutEntryDevice(key) === scope) layouts[key] = value
+  return layouts
+}
+
+function adjustmentsForScope(composition: VisualComposition, scope: string): Record<string, readonly VisualRegionAdjustment[]> {
+  return removeAdjustmentEntries(composition.adjustments ?? {}, parsed => parsed.scope !== scope)
+}
+
+/** Export only the public values owned by the current editing scope. Other
+ * devices, windows, global/legacy values and private fields are never copied. */
+export function exportVisualCompositionScope(intents: VisualIntents, composition: VisualComposition, options: VisualCompositionScopeOptions = {}): VisualCompositionExport {
+  const normalizedIntents = normalizeVisualIntents(intents)
+  const normalizedComposition = normalizeVisualComposition(composition)
+  if (options.scope === 'global') {
+    const adjustments = adjustmentsForScope(normalizedComposition, 'global')
+    const scopedParams = normalizedComposition.paramsByScope?.global
+    return {
+      kind: VISUAL_COMPOSITION_KIND,
+      schema: VISUAL_COMPOSITION_SCHEMA,
+      intents: {version: 1, regions: {}, devices: {}, global: normalizedIntents.global},
+      composition: {
+        version: 1,
+        params: normalizedComposition.params,
+        layouts: layoutsForScope(normalizedComposition, 'global'),
+        ...(scopedParams ? {paramsByScope: {global: scopedParams}} : {}),
+        ...(Object.keys(adjustments).length ? {adjustments} : {})
+      }
+    }
+  }
+  const scopeKey = visualCompositionScopeKey({scope: 'device', ...(options.device ? {device: options.device} : {}), ...(options.window ? {window: options.window} : {}), ...(options.platform ? {platform: options.platform} : {})})
+  const deviceIntents = normalizedIntents.devices[scopeKey]
+  const adjustments = adjustmentsForScope(normalizedComposition, scopeKey)
+  const scopedParams = normalizedComposition.paramsByScope?.[scopeKey]
+  return {
+    kind: VISUAL_COMPOSITION_KIND,
+    schema: VISUAL_COMPOSITION_SCHEMA,
+    intents: {version: 1, regions: {}, devices: deviceIntents && Object.keys(deviceIntents).length ? {[scopeKey]: deviceIntents} : {}, global: {}},
+    composition: {
+      version: 1,
+      params: {},
+      layouts: layoutsForScope(normalizedComposition, scopeKey),
+      ...(scopedParams ? {paramsByScope: {[scopeKey]: scopedParams}} : {}),
+      ...(Object.keys(adjustments).length ? {adjustments} : {})
     }
   }
 }

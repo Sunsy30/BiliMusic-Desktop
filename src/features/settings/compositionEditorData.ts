@@ -13,6 +13,7 @@ import {
   type VisualLayoutNode,
   type VisualSelectionSnapshot
 } from '../visual/index'
+import {compositionRegionPublicLabel} from './compositionPanelHelpers'
 
 export type DeclaredParam = {
   readonly id: string
@@ -30,6 +31,14 @@ export type ImportCandidate = {
   readonly prepared: Extract<PreparedVisualSelection, {ok: true}>
   readonly missing: readonly {readonly target: string; readonly reason: string; readonly reference?: string}[]
   readonly warnings: readonly string[]
+  readonly diffs: readonly CompositionDiffItem[]
+  readonly target: ImportTarget
+}
+
+export type ImportTarget = {
+  readonly device: string
+  readonly window: string
+  readonly platform: string
 }
 
 export type Scope = 'region' | 'device' | 'global'
@@ -41,6 +50,73 @@ export const DEVICE_CHOICES = [
   {value: 'car', label: '车机 · 1280×720'},
   {value: 'floating', label: '悬浮窗 · 360×520'}
 ]
+
+export type CompositionTargetOption = {readonly value: string; readonly label: string}
+
+const DESKTOP_PLATFORMS = new Set(['macos', 'windows', 'linux'])
+const MOBILE_PLATFORMS = new Set(['ios', 'android', 'harmony'])
+
+function targetPlatformSupported(platform: string, target: string): boolean {
+  if (target === 'layout:compact-player') return MOBILE_PLATFORMS.has(platform)
+  if (target === 'layout:large-screen') return platform === 'car'
+  if (target === 'layout:floating-lyrics' || target === 'layout:mini-player-window') return DESKTOP_PLATFORMS.has(platform)
+  if (target === 'layout:player' || target === 'layout:lyrics') return platform !== 'car'
+  return false
+}
+
+/** Display positions available on this device/platform only. Phone edits the
+ * compact player, tablet/desktop edit the real playback targets, car edits the
+ * large-screen player, and desktop auxiliary windows edit their own surfaces. */
+function deviceClassFor(platform: string, deviceInput?: string): string {
+  const rawDevice = (deviceInput || '').trim().toLowerCase()
+  if (platform === 'car' || rawDevice === 'car') return 'car'
+  if (rawDevice === 'phone' || rawDevice === 'tablet') return rawDevice
+  return 'desktop'
+}
+
+export function availableTargetsFor(platformInput: string | undefined, deviceInput?: string): readonly CompositionTargetOption[] {
+  const platform = (platformInput || 'linux').trim().toLowerCase()
+  const device = deviceClassFor(platform, deviceInput)
+  const options: CompositionTargetOption[] = []
+  const add = (value: string, label: string) => {
+    if (targetPlatformSupported(platform, value)) options.push({value, label})
+  }
+  if (device === 'car') add('layout:large-screen', '大屏播放页')
+  else if (device === 'phone') add('layout:compact-player', '紧凑播放页')
+  else if (device === 'tablet') {
+    add('layout:compact-player', '紧凑播放页')
+    add('layout:player', '播放页')
+    add('layout:lyrics', '歌词页')
+  } else {
+    add('layout:player', '播放页')
+    add('layout:lyrics', '歌词页')
+    add('layout:floating-lyrics', '独立歌词窗')
+    add('layout:mini-player-window', '迷你播放窗')
+  }
+  if (!options.length) add('layout:player', '播放页')
+  return Object.freeze(options)
+}
+
+export function defaultTargetFor(platform: string | undefined, device: string | undefined, windowName?: string): string {
+  const options = availableTargetsFor(platform, device)
+  if (windowName === 'floating') {
+    const floating = options.find(option => option.value === 'layout:floating-lyrics')
+    if (floating) return floating.value
+  }
+  const rawDevice = (device || '').trim().toLowerCase()
+  let preferred = 'layout:player'
+  if (platform === 'car') preferred = 'layout:large-screen'
+  else if (rawDevice === 'phone') preferred = 'layout:compact-player'
+  if (options.some(option => option.value === preferred)) return preferred
+  return options[0]?.value ?? 'layout:player'
+}
+
+/** Cross-device previews are read-only and must never write to the local scope. */
+export function readOnlyPreviewFor(hostDevice: string | undefined, previewDevice: string): boolean {
+  const host = deviceClassFor('', hostDevice || 'desktop')
+  const preview = deviceClassFor('', previewDevice)
+  return preview !== host
+}
 
 const DEVICE_WIDTH: Readonly<Record<string, number>> = {phone: 390, tablet: 768, desktop: 1280, car: 1280, floating: 360}
 
@@ -349,6 +425,153 @@ export function diffItemKey(item: CompositionDiffItem): string {
   if (item.kind === 'layout') return `layout:${item.device}:${item.target}`
   if (item.kind === 'adjustment') return `adjustment:${item.device}:${item.target}:${item.region}`
   return `binding:${item.scope}:${item.target}`
+}
+
+const IMPORT_DEVICE_LABELS: Readonly<Record<string, string>> = {
+  phone: '手机',
+  tablet: '平板',
+  desktop: '桌面',
+  car: '车机',
+  floating: '悬浮窗'
+}
+
+const IMPORT_LAYOUT_TARGET_LABELS: Readonly<Record<string, string>> = {
+  'layout:player': '播放页',
+  'layout:compact-player': '紧凑播放页',
+  'layout:lyrics': '歌词页',
+  'layout:floating-lyrics': '独立歌词窗',
+  'layout:mini-player': '迷你播放器',
+  'layout:mini-player-window': '迷你播放窗',
+  'layout:player-bar': '常驻播放栏',
+  'layout:large-screen': '大屏播放页',
+  'layout:large-screen-dock': '大屏播放栏'
+}
+
+const IMPORT_HOST_CONTROL_LABELS: Readonly<Record<string, string>> = {
+  playPause: '播放/暂停',
+  play: '播放',
+  pause: '暂停',
+  previous: '上一首',
+  next: '下一首',
+  seek: '播放进度',
+  volume: '音量',
+  queue: '播放队列',
+  favorite: '喜欢',
+  lyrics: '歌词',
+  mode: '播放模式',
+  speed: '播放速度',
+  back: '返回',
+  close: '关闭',
+  expand: '展开',
+  collapse: '收起',
+  cover: '封面',
+  title: '歌曲信息',
+  duration: '时长'
+}
+
+const IMPORT_PARAM_LABELS: Readonly<Record<string, string>> = {
+  accent: '高亮颜色',
+  accent_alt: '辅助强调色',
+  face: '盘面色',
+  face_alpha: '盘面透明度',
+  face_alt: '盘面渐变色',
+  glow: '光晕强度',
+  grooves: '纹路密度',
+  ink: '文字与刻度颜色',
+  rim: '外圈颜色',
+  rim_width: '外圈宽度',
+  show_cover: '中心显示封面',
+  sparkle: '星点数量',
+  ticks: '刻度数量',
+  blur: '背景模糊',
+  caption: '中心短句',
+  lyric_scale: '歌词字号',
+  surface_alpha: '表面透明度'
+}
+
+/** User-facing device label for the import confirmation. Internal device and
+ * window keys never reach the dialog text. */
+export function importDeviceLabel(device: string, windowName?: string): string {
+  const raw = (device || '').trim().toLowerCase()
+  if (!raw) return '当前设备'
+  if (raw === 'global' || raw === '所有设备') return '所有设备'
+  if (raw === 'region' || raw === '当前区域') return '当前区域'
+  if (raw.startsWith('设备覆盖:')) return `此设备覆盖 · ${importDeviceLabel(raw.slice('设备覆盖:'.length))}`
+  const separator = raw.indexOf('@')
+  const baseKey = separator > 0 ? raw.slice(0, separator) : raw
+  const win = (windowName ?? (separator > 0 ? raw.slice(separator + 1) : '')).trim().toLowerCase()
+  if (baseKey === 'floating') return '悬浮窗'
+  const base = IMPORT_DEVICE_LABELS[baseKey] ?? '当前设备'
+  if (win === 'floating') return `${base} · 悬浮窗`
+  if (win && win !== 'main') return `${base} · 独立窗口`
+  return base
+}
+
+export function importDiffScopeLabel(item: CompositionDiffItem): string {
+  if (item.kind === 'binding') return importDeviceLabel(item.scope)
+  if (item.kind === 'params') return importDeviceLabel(item.scope ?? 'global')
+  return importDeviceLabel(item.device)
+}
+
+function importLayoutTargetLabel(target: string): string {
+  return IMPORT_LAYOUT_TARGET_LABELS[target] ?? '播放界面'
+}
+
+function importBindingTargetLabel(target: string): string {
+  if (target === 'preset') return '搭配预设'
+  if (target.startsWith('region:')) return compositionRegionPublicLabel(target.slice('region:'.length))
+  if (target.startsWith('layout:')) return importLayoutTargetLabel(target)
+  return '界面选项'
+}
+
+export function importParamLabel(key: string, declared?: Readonly<Record<string, string>>, index?: number): string {
+  const declaredLabel = declared?.[key]
+  if (declaredLabel) return declaredLabel
+  const known = IMPORT_PARAM_LABELS[key]
+  if (known) return known
+  return index ? `外观参数 ${index}` : '外观参数'
+}
+
+/** Reuse the actual candidate diff entries while replacing internal targets,
+ * region ids, parameter keys and host control refs with readable copy. */
+export function importDiffTargetLabel(item: CompositionDiffItem, declaredParams?: Readonly<Record<string, string>>, paramIndex?: number): string {
+  if (item.kind === 'params') return importParamLabel(item.key, declaredParams, paramIndex)
+  if (item.kind === 'adjustment') return `${importLayoutTargetLabel(item.target)} · ${compositionRegionPublicLabel(item.region)}`
+  if (item.kind === 'layout') return `${importLayoutTargetLabel(item.target)}布局`
+  return importBindingTargetLabel(item.target)
+}
+
+function importChoiceValueLabel(value: string): string {
+  if (value.startsWith('host/controls/')) {
+    const id = value.slice('host/controls/'.length)
+    return `宿主控件 · ${IMPORT_HOST_CONTROL_LABELS[id] ?? '播放控件'}`
+  }
+  if (/^内置 v\d+$/.test(value)) return '内置'
+  return value
+}
+
+function importLayoutValueLabel(value: string): string {
+  if (value === '默认布局') return value
+  const match = /^([^ ]+) \/ (\d+) 项$/.exec(value)
+  if (!match) return value
+  const [, reference, count] = match
+  if (reference.startsWith('builtin/')) {
+    const surface = reference.slice('builtin/'.length).replace(/@\d+$/, '')
+    const targetLabel = importLayoutTargetLabel(`layout:${surface}`)
+    return `内置${targetLabel}布局（${count} 项）`
+  }
+  return `${reference}（${count} 项）`
+}
+
+function sanitizeImportRegionNames(value: string): string {
+  return value.replace(/\b(?:player|lyrics)\.[a-z0-9_]+\b/g, id => compositionRegionPublicLabel(id))
+}
+
+export function importDiffValueLabel(item: CompositionDiffItem, value: string): string {
+  if (item.kind === 'params') return value
+  if (item.kind === 'layout') return importLayoutValueLabel(value)
+  if (item.kind === 'adjustment') return sanitizeImportRegionNames(value)
+  return importChoiceValueLabel(value)
 }
 
 export function footerStatusText(applying: boolean, notice: string, catalogError: string): string {

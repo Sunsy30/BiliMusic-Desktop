@@ -201,3 +201,11 @@ html[data-window="lyrics-unlock"],html[data-window="lyrics-unlock"] body,html[da
 .floating-layout-widget .visual-layout-node { width: 100%; }
 .floating-layout-widget .floating-layout-decoration-mark { width: 100%; max-width: 96px; min-height: 12px; opacity: .42; }
 .floating-layout-widget .visual-host-title { align-items: center; text-align: center; }
+
+/* Shared with the car WebView (chrome66), which only supports the prefixed property. */
+@media (prefers-reduced-transparency: reduce) {
+  .floating-lyrics-window > footer {
+    background: var(--panel);
+    -webkit-backdrop-filter: none;
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["all"],
+  "summary": "播放页内置默认菜单、外部布局入口与大屏/车机设置共用同一搭配编辑器，保留播放连续性与遥控焦点返回。",
+  "detail": "按 R46 接线真实入口：App.tsx 保留外部布局现有自定义/恢复操作和 M11 宿主交互面板独立挂载，内置默认布局的自定义入口放入播放页现有更多菜单，不新增遮挡悬浮条或重复按钮；内置与外部均打开同一 CompositionEditorDialog 并传入当前显示位置作为 initialTarget，编辑期间不打断当前播放。大屏/车机在 LargeSettings 接入 PlayerCompositionSettings large，并在现有播放设置对话框提供可方向键到达的自定义入口，使用 large 与 large-screen 目标打开同一编辑器，关闭后经 LargeDialog 恢复触发点焦点；独立歌词窗与迷你窗仍由主窗编辑器按显示位置编辑。补充 TypeScript 入口接线回归，大屏入口文件不导入 src/app；共享编辑器与预览样式加载及车机 CSS 兼容基线由负责人统一复核。"
+}

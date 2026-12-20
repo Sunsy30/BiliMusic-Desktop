@@ -1076,3 +1076,10 @@
   height: var(--control-touch);
   min-height: var(--control-touch);
 }
+
+@media (prefers-reduced-transparency: reduce) {
+  .qr-expired-overlay {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

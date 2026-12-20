@@ -568,3 +568,17 @@ button:disabled{cursor:default;opacity:.45}
   :root { --motion-feedback:0ms; --motion-panel:0ms; }
 }
 .ui-frame-layer { --playlist-toolbar-background:var(--panel); }
+
+/* Shared with the car WebView (chrome66), which only supports the prefixed property. */
+@media (prefers-reduced-transparency: reduce) {
+  .queue-drawer,
+  .player-dock,
+  .library-toast,
+  .video-fullscreen .video-tools,
+  .lyrics-bias {
+    -webkit-backdrop-filter: none;
+  }
+  .queue-drawer {
+    background: var(--panel);
+  }
+}

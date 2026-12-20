@@ -1,11 +1,15 @@
-import type {ReactNode} from 'react'
-import {Palette} from '../../shared/icons'
-import {VisualLayoutView} from '../visual/VisualLayoutView'
-import {getVisualLayoutOverride, resolveEffectiveVisualParams, resolveVisualSurfaceLayout, type VisualCatalogListing, type VisualCompositionState, type VisualSelectionSnapshot} from '../visual/index'
+import {useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject} from 'react'
+import {Artwork} from '../../shared/Artwork'
+import {ChevronDown, Palette, Settings2} from '../../shared/icons'
+import {VisualHostControl, type VisualHostCallbacks} from '../player/VisualHostControl'
+import {VisualLayoutView, type VisualHostSlots} from '../visual/VisualLayoutView'
+import {isBuiltinLayoutSurface, normalizeVisualLyricScale, resolveEffectiveVisualParams, resolveVisualSurfaceLayout, type VisualCatalogListing, type VisualCompositionState, type VisualSelectionSnapshot} from '../visual/index'
+import {VisualPreviewContext, useVisualPreviewContext} from '../visual/visualPreviewContext'
+import {usePreviewVisualPlayback, useVisualPlaybackSelector} from '../visual/visualPlayback'
 import {FloatingLyricsLayoutPreview} from '../lyrics/FloatingLyricsLayoutView'
 import {buildFloatingLayoutModel, FLOATING_LAYOUT_SURFACE, floatingWindowSnapshot} from '../lyrics/floatingLyricsLayout'
-import {usePreviewVisualPlayback} from '../visual/visualPlayback'
 import {previewExtensionManifest, previewWidthFor} from './compositionEditorData'
+import './composition-preview.css'
 
 export type CompositionPreviewProps = {
   readonly snapshot: VisualSelectionSnapshot
@@ -14,65 +18,477 @@ export type CompositionPreviewProps = {
   readonly catalog?: VisualCatalogListing
   readonly target: string
   readonly lyrics?: ReactNode
+  readonly selectedRegion?: string
+  readonly onSelectRegion?: (id: string) => void
+  readonly lyricScale?: number
 }
 
-export function CompositionPreview({snapshot, state, device, catalog, target, lyrics}: CompositionPreviewProps) {
+type PreviewDimensions = {readonly width: number; readonly height: number}
+
+const PREVIEW_HOST_CALLBACKS: VisualHostCallbacks = Object.freeze({
+  onBack: () => undefined,
+  onExpand: () => undefined
+})
+
+const BUILTIN_PAGE_NODE_CLASSES: Readonly<Record<string, string>> = Object.freeze({
+  'player.view': 'lyrics-view',
+  'player.topbar': 'lyrics-topbar',
+  'player.album': 'lyrics-album-pane',
+  'player.meta': 'lyrics-track-meta',
+  'player.meta_action_row': 'lyrics-meta-actions',
+  'player.dock': 'player-dock',
+  'player.dock_track_group': 'dock-track-group',
+  'player.dock_center': 'dock-center',
+  'player.dock_controls': 'dock-controls',
+  'player.dock_tools': 'dock-tools'
+})
+
+const BUILTIN_WINDOW_NODE_CLASSES: Readonly<Record<string, string>> = Object.freeze({
+  'player.window_actions': 'mini-window-actions',
+  'player.window_controls': 'mini-player-controls',
+  'player.title': 'mini-player-info'
+})
+
+const BUILTIN_LARGE_NODE_CLASSES: Readonly<Record<string, string>> = Object.freeze({
+  'large.header': 'large-player-header',
+  'large.header_actions': 'large-toolbar large-player-actions',
+  'large.body': 'large-player-body',
+  'large.info': 'large-player-info',
+  'large.footer': 'large-player-footer',
+  'large.extras': 'large-player-extras'
+})
+
+function previewDimensionsFor(device: string, surface: string): PreviewDimensions {
+  if (surface === 'large-screen') return {width: 1280, height: 720}
+  if (surface === 'mini-player') return {width: previewWidthFor(device, surface), height: 304}
+  if (surface === 'mini-player-window') return {width: 480, height: 72}
+  if (surface === FLOATING_LAYOUT_SURFACE) return {width: previewWidthFor(device, surface), height: 220}
+  if (surface === 'compact-player' || device === 'phone') return {width: previewWidthFor(device, surface), height: 844}
+  if (device === 'tablet') return {width: previewWidthFor(device, surface), height: 1024}
+  if (device === 'desktop') return {width: previewWidthFor(device, surface), height: 800}
+  return {width: previewWidthFor(device, surface), height: 720}
+}
+
+function useFittedPreviewScale(frameRef: {readonly current: HTMLDivElement | null}, dimensions: PreviewDimensions): {readonly scale: number} {
+  const [scale, setScale] = useState(1)
+  useLayoutEffect(() => {
+    const frame = frameRef.current
+    if (!frame) return
+    const measure = () => {
+      const rect = frame.getBoundingClientRect()
+      const availableWidth = frame.clientWidth || rect.width
+      const availableHeight = frame.clientHeight || rect.height
+      if (availableWidth <= 0 || availableHeight <= 0) return
+      const next = Math.min(availableWidth / dimensions.width, availableHeight / dimensions.height, 1)
+      if (!Number.isFinite(next) || next <= 0) return
+      const bounded = Math.max(0.1, next)
+      setScale(current => (Math.abs(current - bounded) < 0.001 ? current : bounded))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure)
+      return () => window.removeEventListener('resize', measure)
+    }
+    const observer = new ResizeObserver(measure)
+    observer.observe(frame)
+    return () => observer.disconnect()
+  }, [dimensions.height, dimensions.width, frameRef])
+  return {scale}
+}
+
+function previewLyricLines(title: string) {
+  return [
+    {text: `${title} · 第一句`, secondary: '让歌词陪着你', className: 'active'},
+    {text: `${title} · 第二句`, secondary: '在这一刻轻轻响起', className: ''},
+    {text: `${title} · 第三句`, secondary: '把此刻留在心里', className: ''}
+  ]
+}
+
+function PreviewLyricsSample() {
+  const preview = useVisualPreviewContext()
+  const current = useVisualPlaybackSelector(state => state.current)
+  const scale = normalizeVisualLyricScale(preview?.lyricScale ?? 1)
+  const title = current?.title || '清梦测试曲'
+  return (
+    <div className="lyrics-scroll composition-preview-lyrics" data-preview-lyrics="true" data-lyric-scale={scale} style={{'--preview-lyric-scale': String(scale)} as CSSProperties}>
+      <div className="lyric-scroll-content">
+        {previewLyricLines(title).map((line, index) => (
+          <p key={`${index}:${line.text}`} className={line.className || undefined}>
+            <span className="lyric-line-scale">
+              <span className="lyric-line-body">
+                <span className="lyric-original">{line.text}</span>
+              </span>
+              <span className="lyric-secondary">{line.secondary}</span>
+            </span>
+          </p>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function PreviewTitleFields() {
+  const current = useVisualPlaybackSelector(state => state.current)
+  const title = current?.title || '清梦测试曲'
+  const artist = current?.artist || '歌手未知'
+  return (
+    <>
+      <div className="lyrics-meta-heading">
+        <span className="eyebrow coral">NOW PLAYING</span>
+        <h1 className="lyrics-track-title">
+          <span className="lyrics-title-viewport">
+            <span className="lyrics-title-track visual-host-title">
+              <strong>{title}</strong>
+              <small>{artist}</small>
+            </span>
+          </span>
+        </h1>
+      </div>
+      <div className="lyrics-meta-copy">
+        <div className="lyrics-record-meta">
+          <p>{artist}</p>
+        </div>
+      </div>
+    </>
+  )
+}
+
+function PreviewCoverMedia() {
+  const coverUrl = useVisualPlaybackSelector(state => state.current?.coverUrl)
+  return (
+    <div className="lyrics-media">
+      <div className="lyrics-cover">
+        <Artwork src={coverUrl} adaptAspect variant="progressive" />
+      </div>
+    </div>
+  )
+}
+
+function PreviewTopbarActions() {
+  return (
+    <>
+      <span className="lyrics-topbar-status">正在播放</span>
+      <div className="lyrics-actions" />
+    </>
+  )
+}
+
+function PreviewCollapseButton() {
+  const current = useVisualPlaybackSelector(state => state.current)
+  return (
+    <button type="button" className="dock-track" data-visual-control="collapse" data-visual-binding="collapse" aria-label="收起歌词" onClick={() => undefined}>
+      <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect />
+      <span className="dock-track-copy">
+        <strong>{current?.title || '清梦测试曲'}</strong>
+        <small>{current?.artist || '歌手未知'}</small>
+      </span>
+      <span className="dock-lyrics-collapse" aria-hidden="true">
+        <ChevronDown size={16} aria-hidden="true" />
+        <span>收起歌词</span>
+      </span>
+    </button>
+  )
+}
+
+function PreviewProgressSlot({className, compact = false}: Readonly<{className: string; compact?: boolean}>) {
+  return (
+    <div className={className}>
+      <VisualHostControl control="seek" callbacks={PREVIEW_HOST_CALLBACKS} compact={compact} />
+    </div>
+  )
+}
+
+function PreviewLargeTitle() {
+  const current = useVisualPlaybackSelector(state => state.current)
+  return (
+    <div className="large-player-title">
+      <h1>{current?.title || '清梦测试曲'}</h1>
+      <p>{current?.artist || '歌手未知'}</p>
+    </div>
+  )
+}
+
+function PreviewLargeCover() {
+  const coverUrl = useVisualPlaybackSelector(state => state.current?.coverUrl)
+  return (
+    <div className="large-media-stage">
+      <div className="large-media-frame">
+        <Artwork className="large-player-cover" src={coverUrl} adaptAspect variant="progressive" />
+      </div>
+    </div>
+  )
+}
+
+function PreviewLargeLyrics() {
+  const preview = useVisualPreviewContext()
+  const current = useVisualPlaybackSelector(state => state.current)
+  const scale = normalizeVisualLyricScale(preview?.lyricScale ?? 1)
+  const title = current?.title || '清梦测试曲'
+  return (
+    <div className="large-lyrics">
+      <div className="large-lyric-window" data-lyric-scale={scale} style={{'--preview-lyric-scale': String(scale)} as CSSProperties}>
+        {previewLyricLines(title).map(line => (
+          <p key={line.text} className={line.className ? ['large-lyric-line', line.className].join(' ') : 'large-lyric-line'}>
+            {line.text}
+          </p>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function PreviewLargeActions() {
+  return (
+    <button type="button" aria-label="设置" onClick={() => undefined}>
+      <Settings2 size={20} aria-hidden="true" />
+      <span>设置</span>
+    </button>
+  )
+}
+
+function buildBuiltinSlots(surface: string, lyrics: ReactNode): VisualHostSlots {
+  if (surface === 'mini-player') return {lyrics}
+  if (surface === 'large-screen') {
+    return {
+      cover: <PreviewLargeCover />,
+      title: <PreviewLargeTitle />,
+      progress: <PreviewProgressSlot className="large-progress" />,
+      transport: (
+        <div className="large-controls">
+          <VisualHostControl control="previous" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
+          <VisualHostControl control="playPause" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
+          <VisualHostControl control="next" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
+        </div>
+      ),
+      lyrics,
+      volume: null,
+      actions: <PreviewLargeActions />
+    }
+  }
+  if (surface === 'mini-player-window') {
+    return {
+      transport: (
+        <>
+          <VisualHostControl control="previous" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
+          <VisualHostControl control="playPause" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
+          <VisualHostControl control="next" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
+        </>
+      ),
+      volume: <VisualHostControl control="volume" callbacks={PREVIEW_HOST_CALLBACKS} compact />,
+      progress: <PreviewProgressSlot className="mini-player-progress" compact />
+    }
+  }
+  return {
+    top: null,
+    title: <PreviewTitleFields />,
+    actions: <PreviewTopbarActions />,
+    toolbar: <div className="lyrics-dock-actions" />,
+    cover: <PreviewCoverMedia />,
+    lyrics,
+    progress: <PreviewProgressSlot className="progress" />,
+    ...(surface === 'compact-player'
+      ? {}
+      : {
+          transport: (
+            <>
+              <VisualHostControl control="previous" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
+              <VisualHostControl control="playPause" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
+              <VisualHostControl control="next" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
+            </>
+          ),
+          collapse: <PreviewCollapseButton />
+        }),
+    lyrics_toggle: null,
+    commands: null
+  }
+}
+
+function previewHostClasses(device: string, surface: string, builtinPage: boolean): {readonly wrapper: string; readonly surfaceClass: string} {
+  if (surface === 'large-screen') {
+    return {
+      wrapper: 'large-player composition-preview-large',
+      surfaceClass: builtinPage ? 'builtin-large-layout' : 'external-large-layout composition-preview-surface'
+    }
+  }
+  if (surface === 'mini-player-window') {
+    return {
+      wrapper: 'mini-player composition-preview-mini-window',
+      surfaceClass: `${builtinPage ? 'builtin-mini-layout' : 'external-mini-layout'} composition-preview-surface`
+    }
+  }
+  if (surface === 'mini-player') {
+    return {
+      wrapper: 'mini-volume-accessory composition-preview-mini-player',
+      surfaceClass: 'composition-preview-surface'
+    }
+  }
+  if (surface === 'compact-player' || device === 'phone' || device === 'tablet') {
+    const compactClass = surface === 'compact-player' ? 'builtin-compact-layout' : 'builtin-wide-player-layout'
+    const surfaceClass = builtinPage ? `${compactClass} builtin-page-layout composition-preview-surface` : 'composition-preview-surface'
+    return {
+      wrapper: 'mobile-player-surface lyrics-immersive composition-preview-player-host',
+      surfaceClass
+    }
+  }
+  return {
+    wrapper: 'desktop-lyrics-surface lyrics-immersive composition-preview-player-host',
+    surfaceClass: `${builtinPage ? 'desktop-player-layout builtin-page-layout' : 'desktop-player-layout'} composition-preview-surface`.trim()
+  }
+}
+
+function builtinNodeClassesFor(surface: string): Readonly<Record<string, string>> | undefined {
+  if (surface === 'large-screen') return BUILTIN_LARGE_NODE_CLASSES
+  if (surface === 'mini-player-window') return BUILTIN_WINDOW_NODE_CLASSES
+  if (surface === 'mini-player') return undefined
+  return BUILTIN_PAGE_NODE_CLASSES
+}
+
+function PreviewFrame({
+  device,
+  surface,
+  dimensions,
+  scale,
+  fittedScale,
+  frameRef,
+  children
+}: Readonly<{
+  readonly device: string
+  readonly surface: string
+  readonly dimensions: PreviewDimensions
+  readonly scale: number
+  readonly fittedScale: number
+  readonly frameRef: RefObject<HTMLDivElement | null>
+  readonly children: ReactNode
+}>) {
+  const frameStyle = {
+    '--preview-width': `${dimensions.width}px`,
+    '--preview-height': `${dimensions.height}px`,
+    '--preview-lyric-scale': String(scale)
+  } as CSSProperties
+  const viewportStyle = {
+    width: `${Math.round(dimensions.width * fittedScale)}px`,
+    height: `${Math.round(dimensions.height * fittedScale)}px`
+  } satisfies CSSProperties
+  const stageStyle = {
+    width: `${dimensions.width}px`,
+    height: `${dimensions.height}px`,
+    transform: `scale(${fittedScale})`
+  } satisfies CSSProperties
+  return (
+    <div ref={frameRef} className="composition-preview-frame" data-preview-device={device} data-preview-target={surface} data-preview-view="true" data-preview-width={dimensions.width} data-preview-height={dimensions.height} data-preview-lyric-scale={scale} aria-label="搭配预览" style={frameStyle}>
+      <div className="composition-preview-viewport" style={viewportStyle}>
+        <div className="composition-preview-stage" data-preview-stage="true" style={stageStyle}>
+          {children}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function CompositionPreview({snapshot, state, device, catalog, target, lyrics, selectedRegion, onSelectRegion, lyricScale}: CompositionPreviewProps) {
   const playback = usePreviewVisualPlayback()
+  const frameRef = useRef<HTMLDivElement>(null)
   const surface = target.slice('layout:'.length)
-  const width = previewWidthFor(device, surface)
+  const dimensions = previewDimensionsFor(device, surface)
+  const fitted = useFittedPreviewScale(frameRef, dimensions)
+  const scale = normalizeVisualLyricScale(lyricScale ?? 1)
+  const contextValue = useMemo(
+    () => ({
+      device,
+      surface,
+      target,
+      width: dimensions.width,
+      height: dimensions.height,
+      lyricScale: scale,
+      ...(selectedRegion !== undefined ? {selectedRegion} : {}),
+      ...(onSelectRegion ? {onSelectRegion} : {})
+    }),
+    [device, dimensions.height, dimensions.width, onSelectRegion, scale, selectedRegion, surface, target]
+  )
+  const frameProps = {device, surface, dimensions, scale, fittedScale: fitted.scale, frameRef}
   if (surface === FLOATING_LAYOUT_SURFACE) {
     const model = buildFloatingLayoutModel(snapshot, state.composition)
     if (!model) {
       return (
-        <div className="composition-preview-frame" data-preview-device={device} data-preview-target={surface} aria-label="搭配预览">
+        <PreviewFrame {...frameProps}>
           <div className="composition-preview-empty">
             <Palette size={26} aria-hidden="true" />
             <strong>内置悬浮歌词</strong>
             <small>选择外部只读布局后，这里会按真实布局树渲染预览。</small>
           </div>
-        </div>
+        </PreviewFrame>
       )
     }
-    const params = resolveEffectiveVisualParams(floatingWindowSnapshot(snapshot), state.composition)
+    const params = floatingWindowParams(snapshot, state)
     return (
-      <div className="composition-preview-frame" data-preview-device={device} data-preview-target={surface} aria-label="搭配预览">
-        <FloatingLyricsLayoutPreview layout={model} params={params} lyrics={lyrics} width={width} />
-      </div>
+      <PreviewFrame {...frameProps}>
+        <VisualPreviewContext.Provider value={contextValue}>
+          <FloatingLyricsLayoutPreview layout={model} params={params} lyrics={lyrics} width={dimensions.width} />
+        </VisualPreviewContext.Provider>
+      </PreviewFrame>
     )
   }
   const resolution = resolveVisualSurfaceLayout(snapshot, state.composition, [target], surface)
   if (!resolution) {
     return (
-      <div className="composition-preview-frame" data-preview-device={device} data-preview-target={surface} aria-label="搭配预览">
+      <PreviewFrame {...frameProps}>
         <div className="composition-preview-empty">
           <Palette size={26} aria-hidden="true" />
           <strong>内置播放页</strong>
           <small>当前设备不支持该内置布局。</small>
         </div>
-      </div>
+      </PreviewFrame>
     )
   }
-  const override = getVisualLayoutOverride(state.composition, target, device, snapshot.window)
-  const params = resolveEffectiveVisualParams(snapshot, state.composition)
-  return (
-    <div className="composition-preview-frame" data-preview-device={device} data-preview-target={surface} aria-label="搭配预览">
-      <VisualLayoutView
-        snapshot={resolution.snapshot ?? snapshot}
-        layout={resolution.layout}
-        layoutRef={resolution.layoutRef}
-        layoutEntry={resolution.entry}
-        origin={resolution.origin}
-        surface={surface}
-        params={params}
-        override={override?.layoutRef === resolution.layoutRef ? override : undefined}
-        previewWidth={width}
-        preview
-        playback={playback}
-        previewManifestFor={entry => previewExtensionManifest(entry, catalog)}
-        callbacks={{onBack: () => undefined, onExpand: () => undefined}}
-        lyrics={lyrics}
-        className="composition-preview-surface"
-      />
-    </div>
+  const builtinPage = isBuiltinLayoutSurface(resolution)
+  const hostClasses = previewHostClasses(device, surface, builtinPage)
+  const lyricsContent = lyrics ?? (surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample />)
+  const slots = builtinPage ? buildBuiltinSlots(surface, lyricsContent) : {lyrics: lyricsContent}
+  const nodeClasses = builtinPage ? builtinNodeClassesFor(surface) : undefined
+  const nodeAttributes = builtinPage && surface !== 'large-screen' && surface !== 'mini-player-window' ? {'player.dock_track_group': {'data-dock-track': 'lyrics'}} : undefined
+  const largeBuiltinSurface = surface === 'large-screen' && builtinPage
+  const layoutView = (
+    <VisualLayoutView
+      snapshot={resolution.snapshot ?? snapshot}
+      layout={resolution.layout}
+      layoutRef={resolution.layoutRef}
+      layoutEntry={resolution.entry}
+      origin={resolution.origin}
+      surface={surface}
+      params={resolution.params}
+      override={resolution.override}
+      slots={slots}
+      nodeClasses={nodeClasses}
+      nodeAttributes={nodeAttributes}
+      previewWidth={dimensions.width}
+      preview
+      playback={playback}
+      previewManifestFor={entry => previewExtensionManifest(entry, catalog)}
+      callbacks={PREVIEW_HOST_CALLBACKS}
+      lyrics={lyricsContent}
+      selectedRegion={selectedRegion}
+      onSelectRegion={onSelectRegion}
+      className={hostClasses.surfaceClass}
+    />
   )
+  return (
+    <PreviewFrame {...frameProps}>
+      <VisualPreviewContext.Provider value={contextValue}>
+        {largeBuiltinSurface ? (
+          <div className="composition-preview-surface builtin-large-layout" style={{padding: 0, borderRadius: 'inherit'}}>
+            <div className={hostClasses.wrapper}>{layoutView}</div>
+          </div>
+        ) : (
+          <div className={hostClasses.wrapper}>{layoutView}</div>
+        )}
+      </VisualPreviewContext.Provider>
+    </PreviewFrame>
+  )
+}
+
+function floatingWindowParams(snapshot: VisualSelectionSnapshot, state: VisualCompositionState) {
+  // Keep the floating preview on the same window-scoped parameter resolution
+  // as the live standalone window.
+  const windowSnapshot = floatingWindowSnapshot(snapshot)
+  return resolveEffectiveVisualParams(windowSnapshot, state.composition)
 }

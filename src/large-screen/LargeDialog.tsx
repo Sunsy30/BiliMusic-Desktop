@@ -23,6 +23,7 @@ export type LargeDialogProps = {
   readonly children: ReactNode
   readonly drawer?: boolean
   readonly className?: string
+  readonly layerClassName?: string
   readonly presentation?: SharedDialogPresentation
   readonly dismissible?: boolean
   readonly scroll?: SharedDialogScroll
@@ -117,11 +118,11 @@ function largeDialogBody({title, children, footerNode, bodyScroll, structured}: 
   return <>{children}</>
 }
 
-export function LargeDialog({title, description, onClose, children, drawer = false, className = '', presentation, dismissible: dismissibleProp, scroll, footer, initialFocus, onRequestClose, onExit, exitLabel: exitLabelProp, restoreFocus, fallbackFocus}: LargeDialogProps) {
+export function LargeDialog({title, description, onClose, children, drawer = false, className = '', layerClassName = '', presentation, dismissible: dismissibleProp, scroll, footer, initialFocus, onRequestClose, onExit, exitLabel: exitLabelProp, restoreFocus, fallbackFocus}: LargeDialogProps) {
   const ref = useRef<HTMLElement>(null)
   const dismissible = resolveDismissible(dismissibleProp)
   const exitLabel = resolveExitLabel(exitLabelProp)
-  const enhanced = [description, presentation, dismissibleProp, scroll, footer, initialFocus, onRequestClose, onExit, enhancedExitLabel(exitLabelProp), restoreFocus, fallbackFocus].some(value => value !== undefined)
+  const enhanced = [description, presentation, dismissibleProp, scroll, footer, initialFocus, onRequestClose, onExit, enhancedExitLabel(exitLabelProp), restoreFocus, fallbackFocus, layerClassName || undefined].some(value => value !== undefined)
   const [ids] = useState(nextDialogIds)
   const requestClose = useCallback(() => {
     if (!dismissible) return
@@ -164,9 +165,10 @@ export function LargeDialog({title, description, onClose, children, drawer = fal
       {footer}
     </footer>
   ) : null
+  const scrimClass = `large-scrim${drawer ? ' large-drawer-scrim' : ''}`
   return createPortal(
     <div
-      className={`large-scrim${drawer ? ' large-drawer-scrim' : ''}`}
+      className={layerClassName ? `${scrimClass} ${layerClassName}` : scrimClass}
       role="presentation"
       onClick={e => {
         if (e.target === e.currentTarget) requestClose()

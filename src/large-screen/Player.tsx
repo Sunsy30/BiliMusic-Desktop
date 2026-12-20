@@ -53,6 +53,8 @@ import {LargeDialog} from './LargeDialog'
 import type {Navigate} from './Library'
 import {getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurfaceLayout, subscribeVisualComposition, subscribeVisualSelection} from '../features/visual'
 import {VisualLayoutView, type VisualHostSlots} from '../features/visual/VisualLayoutView'
+import {CompositionEditorDialog} from '../features/settings/PlayerCompositionSettings'
+import {useVisualLyricScale} from '../features/visual/lyricScale'
 
 const playerModes = {cover: '音乐', lyrics: '歌词', video: '视频'} as const
 type PlayerMode = keyof typeof playerModes
@@ -257,6 +259,7 @@ export function LargePlayer({
   const lyricsOnly = mode === 'lyrics'
   const [fullscreenRequested, setFullscreen] = useState(false),
     [settings, setSettings] = useState(false),
+    [compositionOpen, setCompositionOpen] = useState(false),
     [trimOpen, setTrimOpen] = useState(false),
     [revision, setRevision] = useState(0)
   const chooseMode = (value: PlayerMode) => {
@@ -679,6 +682,10 @@ export function LargePlayer({
           <div className="large-setting-stack" data-video={video || undefined}>
             <PlaybackSettings track={current} kind="audio" onChanged={reloadCurrentAudioSource} />
             {video && <PlaybackSettings track={current} kind="video" onChanged={() => setRevision(n => n + 1)} />}
+            <button type="button" data-focus="player-composition" onClick={() => setCompositionOpen(true)}>
+              <SlidersHorizontal />
+              <span>自定义播放搭配</span>
+            </button>
             <RateSetting />
             {video && <LargeDanmakuSettings state={danmaku} />}
             <CaptionSetting inSettings />
@@ -702,6 +709,7 @@ export function LargePlayer({
           </div>
         </LargeDialog>
       )}
+      {compositionOpen && <CompositionEditorDialog large initialTarget={largeSurface?.target ?? 'layout:large-screen'} onClose={() => setCompositionOpen(false)} />}
       {current && trimOpen && <TrackTrimDialog key={current.id} track={current} onClose={() => setTrimOpen(false)} />}
     </div>
   )
@@ -761,7 +769,17 @@ function CaptionLanguageSetting() {
   return <TouchOptions icon={<Captions />} label="字幕版本" selected={choice?.language ?? ''} options={choices.map(({language, label}) => ({value: language, label: label || language}))} onChange={select} />
 }
 
+function largeLyricBaseScale() {
+  try {
+    const saved = Number(localStorage.getItem('large-lyrics-size'))
+    return [0.85, 1, 1.2].includes(saved) ? saved : 1
+  } catch {
+    return 1
+  }
+}
+
 function LargeLyrics({track, toolsHost, density, fullStage}: {readonly track: Track; readonly toolsHost: HTMLElement | null; readonly density: ReturnType<typeof playerViewportLayout>['density']; readonly fullStage: boolean}) {
+  const visualLyricScale = useVisualLyricScale()
   const client = useQueryClient(),
     epoch = accountEpoch(),
     key = accountKeyAt(epoch, 'large-lyrics', track.id)
@@ -864,7 +882,7 @@ function LargeLyrics({track, toolsHost, density, fullStage}: {readonly track: Tr
         fontSize = fullStage && scroll.current ? parseFloat(getComputedStyle(scroll.current).fontSize) || 0 : 0
       setViewportSize(previous => (previous.width === width && previous.height === height && previous.fontSize === fontSize ? previous : {width, height, fontSize}))
     })
-  }, [density, fullStage, lines.length])
+  }, [density, fullStage, lines.length, visualLyricScale])
   useEffect(() => {
     resumeFollowing()
   }, [track.id, stored.data, captions.lines, fullStage])
@@ -970,7 +988,7 @@ function LargeLyrics({track, toolsHost, density, fullStage}: {readonly track: Tr
           role="presentation"
           data-supplement={supplementMode}
           data-windowed={lyricRange.windowed || undefined}
-          style={{'--large-lyric-row-height': `${rowHeight}px`, '--large-lyric-inset': `${timed ? Math.max(0, (viewportHeight - rowHeight) / 2) : 0}px`} as CSSProperties}
+          style={{'--large-lyric-row-height': `${rowHeight}px`, '--large-lyric-inset': `${timed ? Math.max(0, (viewportHeight - rowHeight) / 2) : 0}px`, ...(visualLyricScale > 1 ? {'--large-lyric-scale': String(largeLyricBaseScale() * visualLyricScale)} : {})} as CSSProperties}
           onPointerDown={e => {
             gesture.current = {y: e.clientY, moved: false}
             if (e.pointerType !== 'mouse') pauseFollowing()

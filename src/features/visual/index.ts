@@ -43,6 +43,12 @@ export {
   diffVisualComposition,
   diffVisualCompositionByScope,
   exportVisualComposition,
+  exportVisualCompositionScope,
+  normalizeVisualLyricScale,
+  resolveVisualLyricScale,
+  VISUAL_LYRIC_SCALE_MAX,
+  VISUAL_LYRIC_SCALE_MIN,
+  VISUAL_LYRIC_SCALE_PARAM,
   getVisualLayoutFullOverride,
   getVisualComposition,
   getVisualScopeParams,
@@ -285,3 +291,5 @@ export {
   type VisualHostCallbacks,
   type VisualRegionPlan
 } from './controlRegistry'
+
+export {useVisualLyricScale} from './lyricScale'

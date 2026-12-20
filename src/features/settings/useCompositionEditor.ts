@@ -1,11 +1,14 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {
   VISUAL_LAYOUT_REGION_TEMPLATES,
+  VISUAL_LYRIC_SCALE_PARAM,
   addLayoutRegion,
+  clearScopedDraftRegionAdjustment,
+  collectEffectiveVisualAdjustments,
   collectLayoutRegions,
   commitVisualSelectionAsync,
   diffVisualComposition,
-  exportVisualComposition,
+  exportVisualCompositionScope,
   getVisualComposition,
   getVisualEditSnapshot,
   getVisualIntents,
@@ -16,13 +19,17 @@ import {
   mergeVisualCompositionImport,
   missingVisualDependencies,
   moveLayoutRegion,
+  normalizeVisualLyricScale,
   parseVisualCompositionImport,
+  parseVisualLayoutAdjustmentKey,
   prepareVisualSelection,
   resolveEffectiveVisualParams,
   resolveVisualLayout,
+  resolveVisualLyricScale,
   resolveVisualSurfaceLayout,
   restoreVisualScopeDraft,
   selectLayoutRoot,
+  visualAdjustmentScopeChain,
   visualCompositionDraft,
   visualCompositionScopeKey,
   visualCompositionState,
@@ -32,6 +39,7 @@ import {
   withScopedDraftPreset,
   withScopedDraftRegionAdjustment,
   withScopedDraftRegionHide,
+  withScopedDraftRegionRestore,
   type PreparedVisualSelection,
   type VisualCatalogListing,
   type VisualCompositionState,
@@ -44,7 +52,7 @@ import {
   type VisualSelectionSnapshot
 } from '../visual/index'
 import {FLOATING_LAYOUT_REGION_TEMPLATES} from '../lyrics/floatingLyricsLayout'
-import {REASON_LABELS, collectDeclaredParams, deviceWidthFor, downloadJson, useCompositionSnapshot, useVisualSelection, type ImportCandidate, type Scope} from './compositionEditorData'
+import {REASON_LABELS, availableTargetsFor, collectDeclaredParams, defaultTargetFor, deviceWidthFor, downloadJson, readOnlyPreviewFor, useCompositionSnapshot, useVisualSelection, type ImportCandidate, type ImportTarget, type Scope} from './compositionEditorData'
 
 type EditorBaseline = {
   readonly selectionRevision: number
@@ -52,11 +60,7 @@ type EditorBaseline = {
   readonly accountEpoch: number
 }
 
-type EditTarget = {
-  readonly device: string
-  readonly window: string
-  readonly platform: string
-}
+type EditTarget = ImportTarget
 
 type DraftEditContext = {
   readonly scope: 'device' | 'global'
@@ -103,20 +107,11 @@ function compareText(left: string, right: string) {
 }
 
 function findMoveAnchor(root: VisualLayoutNode, id: string, direction: -1 | 1): {readonly before: string} | {readonly after: string} | undefined {
-  let anchorId: string | undefined
-  const visit = (node: VisualLayoutNode) => {
-    const children = node.children
-    if (!children?.length) return
-    const index = children.findIndex(child => child.id === id)
-    if (index >= 0) {
-      const target = children[index + direction]
-      if (target && target.type === 'region' && target.id && target.id !== id) anchorId = target.id
-      return
-    }
-    for (const child of children) visit(child)
-  }
-  visit(root)
-  if (!anchorId) return undefined
+  const ids = collectLayoutRegions(root).map(region => region.id)
+  const index = ids.indexOf(id)
+  if (index < 0) return undefined
+  const anchorId = ids[index + direction]
+  if (!anchorId || anchorId === id) return undefined
   return direction === -1 ? {before: anchorId} : {after: anchorId}
 }
 
@@ -158,12 +153,16 @@ function rehomeLegacyLayouts(layouts: VisualCompositionState['composition']['lay
 }
 
 function rehomeLegacyImport(state: VisualCompositionState, targetScopeKey: string): {readonly state: VisualCompositionState; readonly sourceScope: string} {
-  // Legacy v1 exports kept regions/global intents and params in shared fields.
-  // Re-home those public values into the current device scope only; legacy
-  // global records and other devices must stay untouched.
+  // Legacy v1 exports kept regions/global intents and params in shared fields,
+  // while scoped global exports keep them under paramsByScope.global. Re-home
+  // those public values into the current device scope only; legacy global
+  // records and other devices must stay untouched.
   const legacyIntents = {...state.intents.global, ...state.intents.regions}
   const paramsByScope = {...(state.composition.paramsByScope ?? {})}
-  if (Object.keys(state.composition.params).length) paramsByScope[targetScopeKey] = Object.freeze({...state.composition.params})
+  const globalScoped = paramsByScope.global
+  delete paramsByScope.global
+  const rehomedParams = {...state.composition.params, ...(globalScoped ?? {})}
+  if (Object.keys(rehomedParams).length) paramsByScope[targetScopeKey] = Object.freeze({...paramsByScope[targetScopeKey], ...rehomedParams})
   return {
     sourceScope: targetScopeKey,
     state: visualCompositionState({...state.intents, regions: {}, global: {}, devices: {...state.intents.devices, [targetScopeKey]: legacyIntents}}, {...state.composition, params: {}, layouts: rehomeLegacyLayouts(state.composition.layouts, targetScopeKey), ...(Object.keys(paramsByScope).length ? {paramsByScope} : {})})
@@ -299,24 +298,57 @@ function createParamDraft(draftView: VisualCompositionState, context: DraftEditC
   return withScopedDraftParam(draftView, key, value, {scope: context.scope, device: context.device, window: context.window, platform: context.platform})
 }
 
-function createResetDraft(current: VisualCompositionState, context: DraftEditContext, layoutTarget: string): VisualCompositionState {
-  const baseDraft = visualCompositionDraft(current.intents, current.composition, 'device', context.device, {window: context.window, platform: context.platform})
-  const cleared = restoreVisualScopeDraft(baseDraft, {scope: 'device', device: context.device, window: context.window, platform: context.platform})
-  const next = withScopedDraftChoice(cleared, {
-    target: layoutTarget,
-    choice: {kind: 'builtin'},
-    scope: 'device',
-    device: context.device,
-    window: context.window,
-    platform: context.platform
-  })
-  return normalizeEditorState(next)
+function maskInheritedAdjustmentsDraft(draft: VisualCompositionState, original: VisualCompositionState, context: DraftEditContext): VisualCompositionState {
+  const scopeKey = visualCompositionScopeKey({scope: 'device', device: context.device, window: context.window, platform: context.platform})
+  const chain = visualAdjustmentScopeChain({platform: context.platform, device: context.device, window: context.window})
+  const index = chain.indexOf(scopeKey)
+  if (index <= 0) return draft
+  const lower = new Set(chain.slice(0, index))
+  const seen = new Set<string>()
+  let result = draft
+  for (const [key, list] of Object.entries(original.composition.adjustments ?? {})) {
+    const parsed = parseVisualLayoutAdjustmentKey(key)
+    if (!parsed || !lower.has(parsed.scope)) continue
+    for (const adjustment of list) {
+      if (adjustment.op === 'restore') continue
+      const restoreKey = `${parsed.target}|${parsed.layoutRef}|${adjustment.region}`
+      if (seen.has(restoreKey)) continue
+      seen.add(restoreKey)
+      result = withScopedDraftRegionRestore(result, {
+        scope: 'device',
+        device: context.device,
+        window: context.window,
+        platform: context.platform,
+        target: parsed.target,
+        layoutRef: parsed.layoutRef,
+        region: adjustment.region
+      })
+    }
+  }
+  return result
 }
 
-function prepareEditorCommit(next: VisualCompositionState, baseline: EditorBaseline) {
+function createBuiltinDefaultDraft(current: VisualCompositionState, context: DraftEditContext): VisualCompositionState {
+  const baseDraft = visualCompositionDraft(current.intents, current.composition, 'device', context.device, {window: context.window, platform: context.platform})
+  const cleared = restoreVisualScopeDraft(baseDraft, {scope: 'device', device: context.device, window: context.window, platform: context.platform})
+  const preset = withScopedDraftPreset(
+    cleared,
+    {kind: 'builtin'},
+    {
+      scope: 'device',
+      device: context.device,
+      window: context.window,
+      platform: context.platform
+    }
+  )
+  return normalizeEditorState(maskInheritedAdjustmentsDraft(preset, current, context))
+}
+
+function prepareEditorCommit(next: VisualCompositionState, baseline: EditorBaseline, target: EditTarget) {
   return prepareVisualSelection({
     intents: next.intents,
     composition: next.composition,
+    context: {platform: target.platform, device: target.device, window: target.window},
     baseRevision: baseline.selectionRevision,
     baseStateRevision: baseline.stateRevision,
     expectedAccountEpoch: baseline.accountEpoch
@@ -441,17 +473,20 @@ type ImportFlowOptions = {
   readonly readBaseline: () => EditorBaseline
   readonly readTarget: () => EditTarget
   readonly readCurrentState: () => VisualCompositionState
+  readonly isReadOnly: () => boolean
   readonly onApplied: (state: VisualCompositionState) => void
 }
 
 function useImportFlow(options: ImportFlowOptions) {
   const [open, setOpen] = useState(false)
-  const [text, setText] = useState('')
+  const input = useRef('')
+  const [text, renderText] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [candidate, setCandidate] = useState<ImportCandidate>()
   const candidateRef = useRef<ImportCandidate | undefined>(undefined)
   const flowToken = useRef(0)
+  const confirmingRef = useRef(false)
   const replaceCandidate = useCallback((next: ImportCandidate | undefined) => {
     candidateRef.current?.prepared.dispose()
     candidateRef.current = next
@@ -459,30 +494,42 @@ function useImportFlow(options: ImportFlowOptions) {
   }, [])
   useEffect(
     () => () => {
+      flowToken.current += 1
       candidateRef.current?.prepared.dispose()
       candidateRef.current = undefined
     },
     []
   )
 
-  const close = () => {
+  const setText = (value: string) => {
+    if (confirmingRef.current) return
     flowToken.current += 1
-    setOpen(false)
-    setBusy(false)
+    input.current = value
+    renderText(value)
     replaceCandidate(undefined)
+    setBusy(false)
     setError('')
+  }
+  const close = () => {
+    if (confirmingRef.current) return
     setText('')
+    setOpen(false)
   }
   const parse = async () => {
+    if (confirmingRef.current) return
     const token = ++flowToken.current
+    setBusy(false)
     setError('')
     replaceCandidate(undefined)
-    const parsed = parseVisualCompositionImport(text)
+    const parsed = parseVisualCompositionImport(input.current)
     if (!parsed.ok) {
       setError(parsed.reason)
       return
     }
-    const merged = buildImportMerge(parsed.state, options.readTarget(), options.readCurrentState())
+    const target = options.readTarget()
+    const currentState = options.readCurrentState()
+    const merged = buildImportMerge(parsed.state, target, currentState)
+    const diffs = diffVisualComposition(currentState, merged)
     const baseline = options.readBaseline()
     setBusy(true)
     try {
@@ -495,17 +542,35 @@ function useImportFlow(options: ImportFlowOptions) {
         setError(outcome.error)
         return
       }
-      replaceCandidate({state: merged, prepared: outcome.prepared, missing: missingVisualDependencies(outcome.prepared.snapshot), warnings: parsed.warnings})
+      replaceCandidate({
+        state: merged,
+        prepared: outcome.prepared,
+        missing: missingVisualDependencies(outcome.prepared.snapshot),
+        warnings: parsed.warnings,
+        diffs,
+        target: {device: target.device, window: target.window, platform: target.platform}
+      })
     } catch {
-      setError('无法准备导入的搭配')
+      if (flowToken.current === token) setError('无法准备导入的搭配')
     } finally {
       if (flowToken.current === token) setBusy(false)
     }
   }
   const confirm = async () => {
     const current = candidateRef.current
-    if (!current || busy) return
+    if (!current || busy || confirmingRef.current) return
+    if (options.isReadOnly()) {
+      setError('当前为跨端只读预览，无法导入')
+      return
+    }
+    const target = options.readTarget()
+    if (target.device !== current.target.device || target.window !== current.target.window || target.platform !== current.target.platform) {
+      setError('当前设备或窗口已变化，请重新解析导入内容')
+      replaceCandidate(undefined)
+      return
+    }
     const token = flowToken.current
+    confirmingRef.current = true
     setBusy(true)
     setError('')
     try {
@@ -518,23 +583,27 @@ function useImportFlow(options: ImportFlowOptions) {
       }
       replaceCandidate(undefined)
       setOpen(false)
-      setText('')
+      input.current = ''
+      renderText('')
       setError('')
       options.onApplied(current.state)
     } catch {
-      setError('导入失败：无法保存搭配')
+      if (flowToken.current === token) setError('导入失败：无法保存搭配')
     } finally {
+      confirmingRef.current = false
       if (flowToken.current === token) setBusy(false)
     }
   }
   const handleFile = async (file: File | undefined) => {
-    if (!file) return
-    setError('')
+    if (!file || confirmingRef.current) return
+    setText('')
+    const token = flowToken.current
     const result = await readImportFile(file)
+    if (flowToken.current !== token) return
     if (result.ok) setText(result.text)
     else setError(result.error)
   }
-  return {open, setOpen, text, setText, error, busy, candidate, close, parse, confirm, handleFile}
+  return {open, setOpen, text, setText, error, busy, candidate, readOnly: options.isReadOnly(), close, parse, confirm, handleFile}
 }
 
 export type CompositionImportFlow = ReturnType<typeof useImportFlow>
@@ -546,9 +615,10 @@ export function useCompositionEditor() {
   const [applying, setApplying] = useState(false)
   const [previewDevice, setPreviewDevice] = useState(() => defaultPreviewDevice(hostSnapshot.device))
   const [scope, setScope] = useState<Scope>('device')
-  const [layoutTarget, setLayoutTarget] = useState('layout:player')
+  const initialTarget = defaultTargetFor(hostSnapshot.platform, hostSnapshot.device, hostSnapshot.window)
+  const [layoutTarget, setLayoutTarget] = useState(initialTarget)
   const [selectedRegion, setSelectedRegion] = useState<string>()
-  const [templateId, setTemplateId] = useState(VISUAL_LAYOUT_REGION_TEMPLATES[0].id)
+  const [templateId, setTemplateId] = useState(initialTarget === 'layout:floating-lyrics' ? FLOATING_LAYOUT_REGION_TEMPLATES[0].id : VISUAL_LAYOUT_REGION_TEMPLATES[0].id)
   const [baseline, setBaseline] = useState<EditorBaseline>(() => readEditorBaseline())
   const refreshBaseline = useCallback(() => {
     setBaseline(readEditorBaseline())
@@ -557,6 +627,8 @@ export function useCompositionEditor() {
   const currentPlatform = hostSnapshot.platform || 'linux'
   const currentWindow = hostSnapshot.window || 'main'
   const currentDevice = hostSnapshot.device || 'desktop'
+  const availableTargets = useMemo(() => availableTargetsFor(currentPlatform, currentDevice), [currentPlatform, currentDevice])
+  const readOnlyPreview = readOnlyPreviewFor(currentDevice, previewDevice)
   const editWindow = editWindowFor(previewDevice, currentDevice, currentWindow)
   const editScope: 'device' | 'global' = scope === 'global' ? 'global' : 'device'
   const editContext: DraftEditContext = {scope: editScope, device: previewDevice, window: editWindow, platform: currentPlatform}
@@ -574,23 +646,41 @@ export function useCompositionEditor() {
   const allRegions = effectiveRoot ? collectLayoutRegions(effectiveRoot) : []
   const regions = allRegions.filter(region => !region.hidden)
   const selected = regions.find(region => region.id === selectedRegion) ?? regions[0]
+  const draftPreviewSnapshot = useMemo(() => (preview.snapshot ? {...preview.snapshot, intents: draftState.intents} : undefined), [preview.snapshot, draftState.intents])
+  const draftResolutionContext = {platform: currentPlatform, device: previewDevice, window: editWindow}
   const declaredParams = useMemo(() => collectDeclaredParams(preview.snapshot), [preview.snapshot])
-  const effectiveParams = resolveEffectiveVisualParams(preview.snapshot, draftState.composition)
+  const effectiveParams = resolveEffectiveVisualParams(draftPreviewSnapshot, draftState.composition, draftResolutionContext)
+  const lyricScale = resolveVisualLyricScale(draftPreviewSnapshot, draftState.composition, draftResolutionContext)
   const scopeParams = useMemo(() => getVisualScopeParams(draftState.composition, {scope: editScope, device: previewDevice, window: editWindow, platform: currentPlatform}), [draftState.composition, editScope, previewDevice, editWindow, currentPlatform])
   const diffs = useMemo(() => diffVisualComposition(hostState, draftState), [hostState, draftState])
   const missing = useMemo(() => (preview.snapshot ? missingVisualDependencies(preview.snapshot) : []), [preview.snapshot])
 
-  const updateComposition = (next: VisualCompositionState) => changeDraftState(next)
+  const updateComposition = (next: VisualCompositionState) => {
+    if (readOnlyPreview) return
+    changeDraftState(next)
+  }
   const moveRegion = (id: string, direction: -1 | 1) => {
+    if (readOnlyPreview) return
     const next = createMoveDraft(draftView, editContext, layoutTarget, selectedLayoutRef, effectiveRoot, layoutResolution, id, direction)
     if (next) updateComposition(next)
   }
   const removeRegion = (id: string) => {
+    if (readOnlyPreview) return
     const region = regions.find(item => item.id === id)
     const next = createHideDraft(draftView, editContext, layoutTarget, selectedLayoutRef, region)
     if (next) updateComposition(next)
   }
+  const restoreRegion = (id: string) => {
+    if (readOnlyPreview || !selectedLayoutRef || !allRegions.some(region => region.id === id)) return
+    const scopeKey = visualCompositionScopeKey({scope: editScope, device: previewDevice, window: editWindow, platform: currentPlatform})
+    const collected = collectEffectiveVisualAdjustments(draftState.composition.adjustments, {platform: currentPlatform, device: previewDevice, window: editWindow, target: layoutTarget, layoutRef: selectedLayoutRef})
+    const lowerAffects = collected.layers.some(layer => layer.scope !== scopeKey && layer.adjustments.some(adjustment => adjustment.region === id && adjustment.op !== 'restore'))
+    const options = {scope: editScope, device: previewDevice, window: editWindow, platform: currentPlatform, target: layoutTarget, layoutRef: selectedLayoutRef, region: id}
+    const next = lowerAffects ? withScopedDraftRegionRestore(draftView, options) : clearScopedDraftRegionAdjustment(draftView, options)
+    updateComposition(next)
+  }
   const addRegion = () => {
+    if (readOnlyPreview) return
     const template = regionTemplates.find(item => item.id === templateId) ?? regionTemplates[0]
     const result = createAddDraft({draftView, context: editContext, layoutTarget, selectedLayoutRef, effectiveRoot, layoutResolution, allRegions, template})
     if (!result) return
@@ -598,30 +688,69 @@ export function useCompositionEditor() {
     if (result.added) setSelectedRegion(result.added)
   }
   const setBinding = (regionId: string, value: string) => {
-    updateComposition(createChoiceDraft(draftView, {scope, device: previewDevice, window: editWindow, platform: currentPlatform}, `region:${regionId}`, value))
+    if (readOnlyPreview) return
+    const target = regionId.startsWith('region:') ? regionId : `region:${regionId}`
+    updateComposition(createChoiceDraft(draftView, {scope, device: previewDevice, window: editWindow, platform: currentPlatform}, target, value))
   }
   const setLayoutChoice = (value: string) => {
+    if (readOnlyPreview) return
     updateComposition(createChoiceDraft(draftView, {scope, device: previewDevice, window: editWindow, platform: currentPlatform}, layoutTarget, value))
   }
   const changeLayoutTarget = useCallback((value: string) => {
+    if (typeof value !== 'string' || !value.startsWith('layout:') || value.length <= 'layout:'.length) return
     setLayoutTarget(value)
     setSelectedRegion(undefined)
     setTemplateId(value === 'layout:floating-lyrics' ? FLOATING_LAYOUT_REGION_TEMPLATES[0].id : VISUAL_LAYOUT_REGION_TEMPLATES[0].id)
   }, [])
   const selectPreset = (value: string) => {
+    if (readOnlyPreview) return
     updateComposition(createPresetDraft(draftView, editContext, value))
-    changeLayoutTarget('layout:player')
+    if (!availableTargets.some(option => option.value === layoutTarget)) {
+      changeLayoutTarget(defaultTargetFor(currentPlatform, currentDevice, currentWindow))
+    }
   }
   const changeParam = (key: string, value: VisualLayoutValue | null) => {
+    if (readOnlyPreview) return
     updateComposition(createParamDraft(draftView, editContext, key, value))
   }
+  const changeLyricScale = (scale: number) => {
+    if (readOnlyPreview) return
+    const normalized = normalizeVisualLyricScale(scale)
+    const scopeOptions = {scope: editScope, device: previewDevice, window: editWindow, platform: currentPlatform}
+    const baselineScope = getVisualScopeParams(hostState.composition, scopeOptions)
+    const hasExplicitBaseline = Object.prototype.hasOwnProperty.call(baselineScope, VISUAL_LYRIC_SCALE_PARAM)
+    const inheritedBaseline = resolveVisualLyricScale(hostSnapshot, hostState.composition, {platform: currentPlatform, device: previewDevice, window: editWindow})
+    // Returning to 100% from an inherited 100% baseline restores the draft to
+    // clean instead of persisting an explicit 1 override. An explicit 100%
+    // already stored at this scope (possibly overriding a non-100% inherited
+    // value) must stay explicit, so only clear when the baseline has none.
+    const clearsEdit = normalized === 1 && !hasExplicitBaseline && Math.abs(inheritedBaseline - 1) < 1e-9
+    updateComposition(createParamDraft(draftView, editContext, VISUAL_LYRIC_SCALE_PARAM, clearsEdit ? null : normalized))
+  }
+  const useBuiltinDefault = () => {
+    if (readOnlyPreview) return
+    setScope('device')
+    updateComposition(createBuiltinDefaultDraft(draftState, {...editContext, scope: 'device'}))
+  }
+  const inheritDevice = () => {
+    if (readOnlyPreview) return
+    setScope('device')
+    const scoped = visualCompositionDraft(draftState.intents, draftState.composition, 'device', previewDevice, {window: editWindow, platform: currentPlatform})
+    const next = restoreVisualScopeDraft(scoped, {scope: 'device', device: previewDevice, window: editWindow, platform: currentPlatform})
+    updateComposition(normalizeEditorState(next))
+  }
+  const resetDefaults = useBuiltinDefault
 
   const applyDraft = async () => {
+    if (readOnlyPreview) {
+      setNotice('当前为跨端只读预览，无法保存')
+      return
+    }
     setApplying(true)
     setNotice('')
     let prepared: PreparedVisualSelection | undefined
     try {
-      prepared = await prepareEditorCommit(draftState, baseline)
+      prepared = await prepareEditorCommit(draftState, baseline, editTarget)
       if (!prepared.ok) {
         setNotice(`应用失败：${failureLabel(prepared.reason)}`)
         return
@@ -641,35 +770,13 @@ export function useCompositionEditor() {
       setApplying(false)
     }
   }
-  const resetDefaults = async () => {
-    setApplying(true)
-    setNotice('')
-    let prepared: PreparedVisualSelection | undefined
-    try {
-      const applied = visualCompositionState(getVisualIntents(), getVisualComposition())
-      const next = createResetDraft(applied, editContext, layoutTarget)
-      prepared = await prepareEditorCommit(next, baseline)
-      if (!prepared.ok) {
-        setNotice(`恢复默认失败：${failureLabel(prepared.reason)}`)
-        return
-      }
-      const committed = await commitVisualSelectionAsync(prepared)
-      if (!committed) {
-        setNotice(`恢复默认失败：${failureLabel(getVisualPreparedFailureReason(prepared))}`)
-        return
-      }
-      resetHistory(visualCompositionState(getVisualIntents(), getVisualComposition()))
-      refreshBaseline()
-      setNotice('已恢复为内置播放器')
-    } catch {
-      setNotice('恢复默认失败：无法保存搭配')
-    } finally {
-      prepared?.dispose()
-      setApplying(false)
-    }
-  }
   const exportDraft = () => {
-    const payload = exportVisualComposition(draftState.intents, draftState.composition)
+    const payload = exportVisualCompositionScope(draftState.intents, draftState.composition, {
+      scope: editScope,
+      device: previewDevice,
+      window: editWindow,
+      platform: currentPlatform
+    })
     const text = JSON.stringify(payload, null, 2) + '\n'
     const downloaded = downloadJson('bilimusic-composition.json', text)
     setNotice(downloaded ? '已导出搭配 JSON，仅包含公开引用与外观参数' : '当前环境无法下载文件')
@@ -678,12 +785,26 @@ export function useCompositionEditor() {
     readBaseline: () => baseline,
     readTarget: () => editTarget,
     readCurrentState: () => visualCompositionState(getVisualIntents(), getVisualComposition()),
+    isReadOnly: () => readOnlyPreview,
     onApplied: () => {
       resetHistory(visualCompositionState(getVisualIntents(), getVisualComposition()))
       refreshBaseline()
       setNotice('已导入可用的搭配内容，缺项已回退到内置')
     }
   })
+
+  const undoDraft = () => {
+    if (readOnlyPreview) return
+    undo()
+  }
+  const redoDraft = () => {
+    if (readOnlyPreview) return
+    redo()
+  }
+  const changeDraftSafe = (next: VisualCompositionState) => {
+    if (readOnlyPreview) return
+    changeDraft(next)
+  }
 
   return {
     hostSnapshot,
@@ -700,6 +821,9 @@ export function useCompositionEditor() {
     layoutTarget,
     setLayoutTarget,
     changeLayoutTarget,
+    availableTargets,
+    readOnlyPreview,
+    lyricScale,
     selectedRegion,
     setSelectedRegion,
     templateId,
@@ -714,6 +838,7 @@ export function useCompositionEditor() {
     layoutResolution,
     selectedLayoutRef,
     effectiveRoot,
+    allRegions,
     regions,
     selected,
     declaredParams,
@@ -723,17 +848,21 @@ export function useCompositionEditor() {
     missing,
     adjustmentReport: surfaceResolution?.adjustmentReport,
     overrideScope: editScope,
-    changeDraft,
-    undo,
-    redo,
+    changeDraft: changeDraftSafe,
+    undo: undoDraft,
+    redo: redoDraft,
     discardDraft,
     moveRegion,
     removeRegion,
+    restoreRegion,
     addRegion,
     setBinding,
     setLayoutChoice,
     selectPreset,
     changeParam,
+    changeLyricScale,
+    useBuiltinDefault,
+    inheritDevice,
     applyDraft,
     resetDefaults,
     exportDraft,
