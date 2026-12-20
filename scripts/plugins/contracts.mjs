@@ -612,80 +612,61 @@ const miniPlayerAttachmentRoot = {
 
 const miniPlayerWindowRoot = {
   type: 'column',
-  gap: 'small',
-  padding: 'small',
+  id: 'player.mini',
   children: [
     {
       type: 'row',
-      gap: 'small',
-      align: 'center',
-      children: [builtinRegion('player.title', 'title', {grow: 1}), builtinRegion('player.favorite', 'control')]
+      id: 'player.window_actions',
+      children: [builtinRegion('player.collapse', 'control'), builtinRegion('player.back', 'control')]
     },
+    builtinRegion('player.cover', 'artwork', {optional: true}),
+    builtinRegion('player.title', 'title'),
     {
       type: 'row',
-      gap: 'small',
-      align: 'center',
-      children: [
-        builtinRegion('player.accessory', 'widget', {optional: true, width: 96}),
-        {
-          type: 'column',
-          gap: 'small',
-          grow: 1,
-          children: [
-            builtinRegion('player.progress', 'progress'),
-            {
-              type: 'row',
-              gap: 'small',
-              align: 'center',
-              children: [builtinRegion('player.transport', 'control', {grow: 1}), builtinRegion('player.volume', 'control', {optional: true}), builtinRegion('player.lyrics_toggle', 'control'), builtinRegion('player.queue', 'control'), builtinRegion('player.back', 'control')]
-            }
-          ]
-        }
-      ]
-    }
+      id: 'player.window_controls',
+      children: [builtinRegion('player.favorite', 'control'), builtinRegion('player.transport', 'control'), builtinRegion('player.queue', 'control'), builtinRegion('player.lyrics_toggle', 'control'), builtinRegion('player.volume', 'control', {optional: true})]
+    },
+    builtinRegion('player.progress', 'progress')
   ]
 }
 
 const playerBarRoot = {
   type: 'column',
-  gap: 'small',
-  padding: 'small',
+  id: 'player.bar',
   children: [
     {
       type: 'row',
-      gap: 'small',
-      align: 'center',
-      children: [builtinRegion('player.cover', 'artwork', {optional: true, width: 40, height: 40}), builtinRegion('player.title', 'title', {grow: 1}), builtinRegion('player.favorite', 'control')]
+      id: 'player.bar_track_group',
+      children: [builtinRegion('player.title', 'title'), builtinRegion('player.favorite', 'control')]
     },
     {
       type: 'row',
-      gap: 'small',
-      align: 'center',
-      children: [builtinRegion('player.progress', 'progress', {grow: 1}), builtinRegion('player.transport', 'control'), builtinRegion('player.lyrics_toggle', 'control'), builtinRegion('player.volume', 'control', {optional: true}), builtinRegion('player.queue', 'control')]
+      id: 'player.bar_track_group_lyrics',
+      children: [builtinRegion('player.collapse', 'control', {optional: true})]
+    },
+    {
+      type: 'column',
+      id: 'player.bar_center',
+      children: [
+        {
+          type: 'row',
+          id: 'player.bar_controls',
+          children: [builtinRegion('player.mode', 'control', {optional: true}), builtinRegion('player.transport', 'control'), builtinRegion('player.lyrics_toggle', 'control', {optional: true}), builtinRegion('player.queue', 'control')]
+        },
+        builtinRegion('player.progress', 'progress')
+      ]
+    },
+    {
+      type: 'row',
+      id: 'player.bar_tools',
+      children: [builtinRegion('player.toolbar', 'control', {optional: true}), builtinRegion('player.volume', 'control', {optional: true}), builtinRegion('player.commands', 'control', {optional: true})]
     }
   ]
 }
 
 const floatingLyricsRoot = {
   type: 'column',
-  gap: 'small',
-  padding: 'small',
-  children: [
-    {
-      type: 'row',
-      gap: 'small',
-      align: 'center',
-      children: [builtinRegion('lyrics.title', 'title', {grow: 1}), builtinRegion('lyrics.accessory', 'widget', {optional: true, width: 148})]
-    },
-    {
-      type: 'row',
-      gap: 'small',
-      align: 'center',
-      grow: 1,
-      children: [builtinRegion('lyrics.content', ['text.line', 'text.word'], {grow: 1, minHeight: 48}), builtinRegion('lyrics.background', ['background', 'scene', 'visualizer'], {optional: true, width: 64})]
-    },
-    builtinRegion('lyrics.translation', 'text.translation', {optional: true})
-  ]
+  children: [builtinRegion('lyrics.content', ['text.line', 'text.word'], {grow: 1})]
 }
 
 const largeScreenRoot = {
