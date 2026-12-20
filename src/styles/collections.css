@@ -503,7 +503,6 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
   flex: 0 0 auto;
   width: auto;
   min-width: var(--control-touch, 44px);
@@ -512,6 +511,9 @@
   padding: 0 12px;
   border-radius: var(--radius-control, 10px);
   white-space: nowrap;
+}
+.action-menu-trigger.standard-menu-trigger > * + * {
+  margin-left: 6px;
 }
 .action-menu-trigger.standard-menu-trigger[data-icon-only] {
   width: var(--control-touch, 44px);
@@ -581,7 +583,9 @@
   flex: 1 1 auto;
   min-width: 0;
   flex-direction: column;
-  gap: 2px;
+}
+.action-menu-item-body > * + * {
+  margin-top: 2px;
 }
 .action-menu-item-label {
   min-width: 0;
