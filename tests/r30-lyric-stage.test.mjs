@@ -805,3 +805,24 @@ test('reduced motion and engines without WAAPI keep highlights readable, skip de
     baseController.destroy()
   }
 })
+
+test('custom lyric layouts keep decorations outside the scrolling text and release them on teardown', async () => {
+  const scope = manualScope()
+  const scheduler = api.getSharedVisualScheduler(scope)
+  const {selection, model} = await stageFixture('studio.split/presets/clear-dream-stage')
+  const {root, document} = setupDom(wordsLines, {activeIndex: 0})
+  const region = document.createElement('div')
+  region.dataset.region = 'player.lyrics'
+  root.classList.add('lyrics-scroll')
+  document.body.appendChild(region)
+  region.appendChild(root)
+  const controller = api.createLyricStageController({root, selection, model, scheduler, scope})
+  controller.start()
+  try {
+    assert.ok(region.querySelector(':scope > .lyric-stage-decoration'))
+    assert.equal(root.querySelector('.lyric-stage-decoration'), null)
+  } finally {
+    controller.destroy()
+  }
+  assert.equal(region.querySelector('.lyric-stage-decoration'), null)
+})

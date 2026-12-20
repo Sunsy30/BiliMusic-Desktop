@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "match": {
+    "role": "text.line",
+    "intent": "highlight",
+    "region": "player.lyrics"
+  },
+  "driver": "lyrics.line",
+  "capabilities": [
+    "text.measure",
+    "visual.keyframes"
+  ],
+  "platforms": [
+    "ios",
+    "android",
+    "harmony"
+  ],
+  "tracks": [
+    {
+      "target": "text.line",
+      "property": "opacity",
+      "keys": [
+        [
+          0,
+          0.72
+        ],
+        [
+          0.15,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "easing": "ease-out"
+    }
+  ],
+  "fallback": "host"
+}

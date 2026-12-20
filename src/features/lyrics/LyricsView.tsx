@@ -1,3 +1,4 @@
+import {SeekPreviewWriter} from '../visual/seekPreview'
 import {ChapterSongEditor} from '../chapters/ChapterSongEditor'
 import {chapterAlignmentKey, markChapterAlignmentAttempted, useChapterAutoAlignment} from '../chapters/useChapterAutoAlignment'
 import {boundSong, replaceChapterSong} from '../../domain/chapterSongs'
@@ -806,8 +807,10 @@ export function LyricsView({
   const clickableLyrics = !timingPreview && timeline.timed
   const biasMs = timeline.biasMs
   const lyricClock = useCallback(() => playbackClock() * 1000 - biasMs, [biasMs])
-  const lyricTimeMs = open && timeline.timed && status !== 'playing' ? timeline.timeMsAt(playbackSnapshot.progressSeconds) : 0
-  const liveClock = open && timeline.timed && status === 'playing' ? lyricClock : undefined
+  const [scrub, setScrub] = useState<number>()
+  const previewing = scrub !== undefined && duration > 0 && !timingPreview
+  const lyricTimeMs = previewing ? timeline.timeMsAt(scrub * duration) : open && timeline.timed && status !== 'playing' ? timeline.timeMsAt(playbackSnapshot.progressSeconds) : 0
+  const liveClock = !previewing && open && timeline.timed && status === 'playing' ? lyricClock : undefined
   const clockIndex = useLyricClockIndex(displayLines, liveClock?.() ?? lyricTimeMs, liveClock, timeline.holdUntilNext)
   // Hold the highlighted line through gaps until the next line starts.
   const activeIndex = timeline.timed ? clockIndex : -1
@@ -1546,6 +1549,7 @@ export function LyricsView({
       data-lyric-stage={stageState}
       data-lyric-layout={stageActive ? stageSelection.layout : undefined}
       data-browsing={browsingLyrics || undefined}
+      data-following={(timeline.timed && activeIndex >= 0 && !browsingLyrics && !timingPreview) || undefined}
       style={lyricRange.windowed ? ({'--lyric-window-top': `${lyricRange.topSpacerPx}px`, '--lyric-window-bottom': `${lyricRange.bottomSpacerPx}px`} as CSSProperties) : undefined}
       aria-live={lyricRange.windowed ? undefined : 'polite'}
     >
@@ -1848,7 +1852,7 @@ export function LyricsView({
   if (renderLayout)
     return (
       <>
-        {renderLayout(layoutSlots, layoutPresentation)}
+        <SeekPreviewWriter.Provider value={setScrub}>{renderLayout(layoutSlots, layoutPresentation)}</SeekPreviewWriter.Provider>
         {layoutSurface && (
           <section ref={hostInteractionLayer} className="lyrics-view lyrics-host-layer" data-lyrics-host-layer={layoutSurface} inert={!open || inert} style={HOST_INTERACTION_LAYER_STYLE}>
             {overlayContent}

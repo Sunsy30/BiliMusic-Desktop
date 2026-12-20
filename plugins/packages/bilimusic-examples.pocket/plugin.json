@@ -1,0 +1,36 @@
+{
+  "id": "bilimusic-examples.pocket",
+  "name": "银色随身听",
+  "description": "银色机身与环形转盘，转动定位歌曲进度，轻触切歌或打开播放队列。",
+  "author": "bilimusic",
+  "publisher": "bilimusic-examples",
+  "category": "theme",
+  "keywords": [
+    "播放搭配",
+    "歌词",
+    "银色随身听"
+  ],
+  "repository": "https://github.com/licpp/BiliMusic-Desktop/tree/main/plugins/desktop/bilimusic-examples.pocket",
+  "supportUrl": "https://github.com/licpp/BiliMusic-Desktop/issues",
+  "releases": [
+    {
+      "version": "1.0.0",
+      "hostApiVersion": 2,
+      "format": "bmplugin/1",
+      "permissions": [
+        {
+          "name": "player.control"
+        }
+      ],
+      "platforms": [
+        "ios",
+        "android",
+        "harmony"
+      ],
+      "minAppVersion": "0.6.3",
+      "changelog": [
+        "银色机身与环形转盘，转动定位歌曲进度，轻触切歌或打开播放队列。"
+      ]
+    }
+  ]
+}

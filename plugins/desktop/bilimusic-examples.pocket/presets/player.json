@@ -1,0 +1,34 @@
+{
+  "schema": 1,
+  "layout": "bilimusic-examples.pocket/layouts/player",
+  "bindings": {
+    "player.primary": "host/controls/playPause",
+    "player.accessory": "bilimusic-examples.pocket/widgets/turntable",
+    "player.lyrics": "bilimusic-examples.pocket/effects/line"
+  },
+  "params": {
+    "accent": "#B7E2FF",
+    "accent_alt": "#E4F1FF",
+    "face": "#202737",
+    "face_alt": "#465467",
+    "rim": "#9AA9BC",
+    "ink": "#F6FAFF",
+    "glow": 0.22,
+    "rim_width": 5,
+    "ticks": 0,
+    "grooves": 0,
+    "sparkle": 0,
+    "show_cover": false,
+    "caption": "STEREO",
+    "blur": 0,
+    "surface_alpha": 0.94
+  },
+  "capabilities": [
+    "visual.presets"
+  ],
+  "platforms": [
+    "ios",
+    "android",
+    "harmony"
+  ]
+}

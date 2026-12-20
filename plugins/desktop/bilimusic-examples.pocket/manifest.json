@@ -1,0 +1,53 @@
+{
+  "format": "bmplugin/1",
+  "id": "bilimusic-examples.pocket",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.3",
+  "platforms": [
+    "ios",
+    "android",
+    "harmony"
+  ],
+  "entry": null,
+  "permissions": [
+    {
+      "name": "player.control"
+    }
+  ],
+  "contributes": {
+    "layouts": [
+      {
+        "id": "player",
+        "title": "银色随身听",
+        "entry": "layouts/player.json"
+      },
+      {
+        "id": "lyrics",
+        "title": "银色随身听 · 歌词",
+        "entry": "layouts/lyrics.json"
+      }
+    ],
+    "widgets": [
+      {
+        "id": "turntable",
+        "title": "银色经典转盘",
+        "entry": "widgets/turntable.json"
+      }
+    ],
+    "presets": [
+      {
+        "id": "player",
+        "title": "银色随身听",
+        "entry": "presets/player.json"
+      }
+    ],
+    "effects": [
+      {
+        "id": "line",
+        "title": "液晶屏歌词",
+        "entry": "effects/line.json"
+      }
+    ]
+  }
+}

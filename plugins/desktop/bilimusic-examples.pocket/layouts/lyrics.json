@@ -1,0 +1,83 @@
+{
+  "schema": 1,
+  "surface": "lyrics",
+  "capabilities": [
+    "visual.layout"
+  ],
+  "platforms": [
+    "ios",
+    "android",
+    "harmony"
+  ],
+  "root": {
+    "type": "column",
+    "gap": "small",
+    "padding": "small",
+    "children": [
+      {
+        "type": "column",
+        "id": "player.screen",
+        "grow": 1,
+        "gap": "small",
+        "padding": "small",
+        "children": [
+          {
+            "type": "row",
+            "gap": "small",
+            "align": "center",
+            "children": [
+              {
+                "type": "region",
+                "id": "player.back",
+                "accept": "control"
+              },
+              {
+                "type": "region",
+                "id": "player.title",
+                "accept": "title",
+                "grow": 1
+              }
+            ]
+          },
+          {
+            "type": "region",
+            "id": "player.lyrics",
+            "accept": "text.line",
+            "grow": 1
+          },
+          {
+            "type": "region",
+            "id": "player.progress",
+            "accept": "progress"
+          }
+        ]
+      },
+      {
+        "type": "stack",
+        "id": "player.wheel",
+        "children": [
+          {
+            "type": "region",
+            "id": "player.accessory",
+            "accept": "widget"
+          },
+          {
+            "type": "region",
+            "id": "player.transport",
+            "accept": "control"
+          },
+          {
+            "type": "region",
+            "id": "player.queue",
+            "accept": "control"
+          },
+          {
+            "type": "region",
+            "id": "player.favorite",
+            "accept": "control"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "layout": "bilimusic-examples.dream/layouts/player",
+  "bindings": {
+    "lyrics.boat": "bilimusic-examples.dream/effects/rowboat-path",
+    "lyrics.background": "bilimusic-examples.dream/effects/stardust",
+    "player.primary": "host/controls/playPause",
+    "player.lyrics": "bilimusic-examples.dream/effects/verse"
+  },
+  "params": {
+    "accent": "#FFD89B",
+    "accent_alt": "#A1E0DB",
+    "face": "#07172D",
+    "face_alt": "#315369",
+    "rim": "#4b8d85",
+    "ink": "#FFF1CE",
+    "glow": 0.5,
+    "surface_alpha": 0.54
+  },
+  "capabilities": [
+    "visual.presets"
+  ],
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ]
+}

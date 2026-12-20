@@ -1,0 +1,190 @@
+{
+  "schema": 1,
+  "surfaces": [
+    "compact-player",
+    "player",
+    "lyrics"
+  ],
+  "regions": [
+    "player.accessory"
+  ],
+  "minSize": {
+    "width": 72,
+    "height": 72
+  },
+  "idealSize": {
+    "width": 96,
+    "height": 96
+  },
+  "focusable": true,
+  "accessibleName": "转动调节播放进度",
+  "capabilities": [
+    "visual.widgets",
+    "visual.layout",
+    "visual.gestures",
+    "input.gesture",
+    "input.pointer"
+  ],
+  "platforms": [
+    "ios",
+    "android",
+    "harmony"
+  ],
+  "params": [
+    {
+      "id": "accent",
+      "type": "color",
+      "default": "#dfe8f2",
+      "label": "主强调色"
+    },
+    {
+      "id": "accent_alt",
+      "type": "color",
+      "default": "#9fb4cc",
+      "label": "辅助强调色"
+    },
+    {
+      "id": "face",
+      "type": "color",
+      "default": "#2b3440",
+      "label": "盘面色"
+    },
+    {
+      "id": "face_alt",
+      "type": "color",
+      "default": "#4a5666",
+      "label": "盘面渐变色"
+    },
+    {
+      "id": "rim",
+      "type": "color",
+      "default": "#aebdcc",
+      "label": "外圈颜色"
+    },
+    {
+      "id": "ink",
+      "type": "color",
+      "default": "#f2f6fb",
+      "label": "文字与刻度颜色"
+    },
+    {
+      "id": "glow",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "unit": "ratio",
+      "default": 0.18,
+      "label": "光晕强度"
+    },
+    {
+      "id": "face_alpha",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "unit": "ratio",
+      "default": 1,
+      "label": "盘面透明度"
+    },
+    {
+      "id": "rim_width",
+      "type": "number",
+      "min": 1,
+      "max": 16,
+      "step": 0.5,
+      "unit": "px",
+      "default": 5,
+      "label": "外圈宽度"
+    },
+    {
+      "id": "ticks",
+      "type": "number",
+      "min": 0,
+      "max": 48,
+      "step": 1,
+      "unit": "none",
+      "default": 36,
+      "label": "刻度数量"
+    },
+    {
+      "id": "grooves",
+      "type": "number",
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "unit": "ratio",
+      "default": 0.12,
+      "label": "纹路密度"
+    },
+    {
+      "id": "sparkle",
+      "type": "number",
+      "min": 0,
+      "max": 48,
+      "step": 1,
+      "unit": "none",
+      "default": 0,
+      "label": "星点数量"
+    },
+    {
+      "id": "show_cover",
+      "type": "boolean",
+      "default": false,
+      "label": "中心显示封面"
+    },
+    {
+      "id": "caption",
+      "type": "string",
+      "maxLength": 24,
+      "default": "CLASSIC",
+      "label": "中心短句"
+    },
+    {
+      "id": "blur",
+      "type": "number",
+      "min": 0,
+      "max": 24,
+      "step": 1,
+      "unit": "px",
+      "default": 0,
+      "label": "背景模糊"
+    }
+  ],
+  "root": {
+    "type": "stack",
+    "align": "center",
+    "justify": "center",
+    "children": [
+      {
+        "type": "component",
+        "ref": "host/controls/seek"
+      }
+    ]
+  },
+  "gestures": [
+    {
+      "id": "dial",
+      "kind": "rotation",
+      "axis": "angle",
+      "deadzone": 0.04,
+      "thresholdPx": 6,
+      "continuous": false,
+      "bindings": [
+        {
+          "event": "end",
+          "action": "player.seek",
+          "mapping": {
+            "input": "angle",
+            "inMin": -180,
+            "inMax": 180,
+            "outMin": 0,
+            "outMax": 1,
+            "clamp": true,
+            "step": 0.001
+          }
+        }
+      ]
+    }
+  ]
+}

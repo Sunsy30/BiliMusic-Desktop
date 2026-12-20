@@ -1,0 +1,40 @@
+{
+  "id": "bilimusic-examples.dream",
+  "name": "满船清梦",
+  "description": "月下远山与一叶小舟，随歌声逐句亮起的全屏歌词。",
+  "author": "bilimusic",
+  "publisher": "bilimusic-examples",
+  "category": "theme",
+  "keywords": [
+    "播放搭配",
+    "歌词",
+    "满船清梦"
+  ],
+  "repository": "https://github.com/licpp/BiliMusic-Desktop/tree/main/plugins/desktop/bilimusic-examples.dream",
+  "supportUrl": "https://github.com/licpp/BiliMusic-Desktop/issues",
+  "releases": [
+    {
+      "version": "1.0.0",
+      "hostApiVersion": 2,
+      "format": "bmplugin/1",
+      "permissions": [
+        {
+          "name": "player.control"
+        }
+      ],
+      "platforms": [
+        "macos",
+        "windows",
+        "linux",
+        "ios",
+        "android",
+        "car",
+        "harmony"
+      ],
+      "minAppVersion": "0.6.3",
+      "changelog": [
+        "月下远山与一叶小舟，随歌声逐句亮起的全屏歌词。"
+      ]
+    }
+  ]
+}

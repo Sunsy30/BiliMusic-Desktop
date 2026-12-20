@@ -1,5 +1,6 @@
 /* eslint-disable react-hooks/refs -- Gesture model callbacks read the latest props through a stable ref. */
-import {useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent} from 'react'
+import {SeekPreviewWriter} from '../visual/seekPreview'
+import {useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent} from 'react'
 import type {CompiledWidget, VisualManifestLike} from '../visual/compiler'
 import {Volume2} from '../../shared/icons'
 import {Artwork} from '../../shared/Artwork'
@@ -63,6 +64,12 @@ export function RatioGestureControl({action, widget, manifest, platforms, value,
   latest.current = {value, onChange, onAction, trust, session, onRejected, disabled}
   const [preview, setPreview] = useState<number | undefined>()
   const [dragPointer, setDragPointer] = useState<{readonly kind: VolumeGestureKind; readonly pointerId: number} | undefined>()
+  const writePreview = useContext(SeekPreviewWriter)
+  useEffect(() => {
+    if (action !== 'player.seek' || !writePreview || disabled || preview === undefined) return
+    writePreview(preview)
+    return () => writePreview(undefined)
+  }, [action, disabled, preview, writePreview])
   const platformKey = platforms?.join(',') ?? ''
   const platformList = useMemo(() => (platformKey ? platformKey.split(',') : undefined), [platformKey])
   const models = useMemo(() => {
