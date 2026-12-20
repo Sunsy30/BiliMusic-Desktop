@@ -1522,7 +1522,9 @@
   background: var(--layout-toolbar-face, var(--panel));
   background: color-mix(in srgb, currentColor 6%, var(--layout-toolbar-face, var(--panel)));
   border-radius: 22px;
-  margin-top: 6px;
+  margin: 6px auto 0;
+  width: 100%;
+  max-width: 336px;
 }
 .presentation-boundary + .visual-layout-safety > * { margin-top: 0; }
 .presentation-boundary + .visual-layout-safety button.ui-btn {
@@ -1533,7 +1535,7 @@
 }
 .presentation-boundary + .visual-layout-safety button.ui-btn:active { background: var(--line); }
 .presentation-boundary + .visual-layout-safety .visual-layout-safety-controls { flex-basis: 154px; }
-.presentation-boundary + .visual-layout-safety .visual-host-volume { color: inherit; flex-basis: 104px; }
+.presentation-boundary + .visual-layout-safety .visual-host-volume { color: inherit; flex: 1 1 104px; max-width: 160px; }
 .presentation-boundary + .visual-layout-safety .visual-layout-safety-actions button span { display: none; }
 
 .presentation-keys [data-focus="player.seek-dial"]:active::after,

@@ -60,7 +60,7 @@
 }
 :root[data-extension-theme][data-theme-material~="panel"] .hero,
 :root[data-extension-theme][data-theme-material~="panel"] .library-panel,
-:root[data-theme-material~="panel"] .playlist-card,
+:root[data-theme-material~="panel"] .library-entry[data-surface="card"],
 :root[data-theme-material~="panel"] .account-entry,
 :root[data-extension-theme][data-theme-material~="panel"] .settings-statistics-entry,
 :root[data-theme-material~="panel"] .settings-group-body,
@@ -116,7 +116,7 @@
 :root[data-theme-material~="background"] .library-stage-pager .swipe-pages-fill {
   --playlist-toolbar-background: var(--material-panel, var(--panel));
 }
-/* Material paints the rounded foreground; layout owns the square corner backing and geometry. */
+/* The toolbar frame remains transparent even while pinned. */
 :root[data-theme-material~="background"] .playlist-sticky-toolbar,
 :root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="sticky"] {
   --playlist-toolbar-background: var(--material-panel, var(--panel));

@@ -338,11 +338,8 @@
   z-index: var(--layer-toolbar, 3);
   margin: 0 -6px 8px;
   padding: 6px;
-  border-radius: 20px;
-  background: var(--playlist-toolbar-background, var(--base));
-}
-.stickyHeader[data-stuck='true'] {
-  border-radius: 0;
+  background: transparent;
+  border-radius: var(--playlist-toolbar-radius);
 }
 .stickyHeader > * + * {
   margin-top: 6px;
@@ -368,21 +365,14 @@
   flex: none;
   min-width: 0;
   padding: 10px 16px 6px;
-  background: var(--playlist-toolbar-background, var(--base));
+  background: transparent;
+  border-radius: var(--playlist-toolbar-radius);
 }
 .persistentHeader > * + * {
   margin-top: 6px;
 }
 :root[data-layout='mobile'] .persistentHeader {
   padding: 8px 10px 6px;
-}
-.stickyHeader.stickyHeader,
-.persistentHeader.persistentHeader {
-  background:
-    linear-gradient(var(--panel), var(--panel)) left top / var(--playlist-toolbar-radius) var(--playlist-toolbar-radius) no-repeat,
-    linear-gradient(var(--panel), var(--panel)) right top / var(--playlist-toolbar-radius) var(--playlist-toolbar-radius) no-repeat,
-    linear-gradient(var(--panel), var(--panel)) left bottom / var(--playlist-toolbar-radius) var(--playlist-toolbar-radius) no-repeat,
-    linear-gradient(var(--panel), var(--panel)) right bottom / var(--playlist-toolbar-radius) var(--playlist-toolbar-radius) no-repeat;
 }
 .stickyHeader::after,
 .persistentHeader::after {

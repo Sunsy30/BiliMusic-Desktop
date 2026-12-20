@@ -46,15 +46,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('list, download and standard fixed bars keep a rounded foreground over square corner backing', () => {
+test('list, download and standard fixed bars paint only a rounded foreground', () => {
   const baseToolbar = rule(toolbarCss, '.playlist-sticky-toolbar')
   expect(baseToolbar['--playlist-toolbar-radius']).toBe('var(--bm-overlay-radius,20px)')
-  expect(baseToolbar['border-radius']).toBe('20px')
-  expect(rule(toolbarCss, '.playlist-sticky-toolbar[data-stuck="true"]')['border-radius']).toBe('0')
-  for (const entry of selectorRules(toolbarCss, '.playlist-sticky-toolbar.playlist-sticky-toolbar')) {
-    expect(entry.values.background).toContain('linear-gradient(var(--panel),var(--panel))')
-    expect(entry.values.background.match(/var\(--playlist-toolbar-radius\)/g)).toHaveLength(8)
-  }
+  expect(baseToolbar).toMatchObject({'border-radius': 'var(--playlist-toolbar-radius)', background: 'transparent'})
+  expect(toolbarCss).not.toMatch(/linear-gradient\(var\(--panel\)/)
   const toolbarForeground = rule(toolbarCss, '.playlist-sticky-toolbar::after')
   expect(toolbarForeground).toMatchObject({
     position: 'absolute',
@@ -72,15 +68,13 @@ test('list, download and standard fixed bars keep a rounded foreground over squa
 
   const sticky = rule(standardCss, '.stickyHeader')
   expect(sticky['--playlist-toolbar-radius']).toBe('var(--bm-overlay-radius, 20px)')
-  expect(sticky['border-radius']).toBe('20px')
-  expect(rule(standardCss, ".stickyHeader[data-stuck='true']")).toEqual({'border-radius': '0'})
   const persistent = rule(standardCss, '.persistentHeader')
-  expect(persistent['--playlist-toolbar-radius']).toBe('var(--bm-overlay-radius, 20px)')
-  expect(persistent['border-radius']).toBeUndefined()
-  for (const entry of selectorRules(standardCss, '.stickyHeader.stickyHeader')) {
-    expect(entry.values.background).toContain('linear-gradient(var(--panel), var(--panel))')
-    expect(entry.values.background.match(/var\(--playlist-toolbar-radius\)/g)).toHaveLength(8)
+  for (const header of [sticky, persistent]) {
+    expect(header).toMatchObject({'border-radius': 'var(--playlist-toolbar-radius)', background: 'transparent'})
   }
+  expect(standardCss).not.toMatch(/linear-gradient\(var\(--panel\), var\(--panel\)\) (left|right)/)
+  expect(materialCss).not.toContain('[data-theme-material~="panel"] .playlist-card')
+  expect(materialCss).toContain('[data-theme-material~="panel"] .library-entry[data-surface="card"]')
   for (const selector of ['.stickyHeader::after', '.persistentHeader::after']) {
     expect(rule(standardCss, selector)).toMatchObject({
       position: 'absolute',

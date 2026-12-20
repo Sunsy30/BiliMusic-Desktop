@@ -851,7 +851,8 @@ test('the themed canvas and toolbars use a continuous background during startup 
   assert.doesNotMatch(material, /\.playlist-sticky-toolbar[^{}]*\{[^}]*position:\s*static/)
   assert.match(material, /\.playlist-sticky-toolbar\[data-stuck="true"\]/)
   const toolbar = await readFile('src/styles/list-toolbar.css', 'utf8')
-  assert.match(toolbar, /\.playlist-sticky-toolbar[^{}]*\{[^}]*position:sticky;[^}]*background:var\(--playlist-toolbar-background,var\(--base\)\)/)
+  assert.match(toolbar, /\.playlist-sticky-toolbar[^{}]*\{[^}]*position:sticky;[^}]*background:transparent/)
+  assert.match(toolbar, /\.playlist-sticky-toolbar::after\s*\{[^}]*background:var\(--playlist-toolbar-background,var\(--base\)\)/)
 })
 
 test('recipe replacement is atomic and reset removes all role and trusted tokens', async () => {
