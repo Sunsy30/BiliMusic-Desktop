@@ -244,3 +244,11 @@ img { -webkit-user-drag: none; }
 .rail-button .update-nav-dot[data-alongside-warning],.large-nav .update-nav-dot[data-alongside-warning] { right:auto;left:5px; }
 .feedback-unread-dot { display:inline-block;flex:none;width:7px;height:7px;border-radius:50%;margin-left:6px;vertical-align:middle;background:var(--coral); }
 .update-settings button[aria-disabled="true"] { opacity:.55;cursor:default; }
+
+/* Shared with the car WebView (chrome66), which only supports the prefixed property. */
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-theme="light"] .queue-drawer {
+    background: var(--panel);
+    -webkit-backdrop-filter: none;
+  }
+}

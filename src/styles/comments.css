@@ -192,3 +192,10 @@
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
+
+@media (prefers-reduced-transparency: reduce) {
+  .comment-picture-preview {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

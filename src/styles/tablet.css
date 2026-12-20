@@ -594,3 +594,10 @@
     padding-top: 0;
   }
 }
+
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-layout="mobile"] .mobile-page-scrim {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

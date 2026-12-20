@@ -497,3 +497,11 @@
   .standard-dialog-layer.standard-dialog-force-dialog > .collection-dialog{width:100%;max-width:520px;border-radius:18px}
   .standard-dialog-layer[data-ui-layer="sheet"] > .collection-dialog{width:100%}
 }
+
+/* Shared with the car WebView (chrome66), which only supports the prefixed property. */
+@media (prefers-reduced-transparency: reduce) {
+  .collection-dialog-layer,
+  .action-sheet-scrim {
+    -webkit-backdrop-filter: none;
+  }
+}

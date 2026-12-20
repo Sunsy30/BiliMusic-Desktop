@@ -232,3 +232,12 @@
 }
 
 .lyrics-cover.video-active { background:#111e2b; }
+
+@media (prefers-reduced-transparency: reduce) {
+  .player-dock [data-dock-track="lyrics"] .dock-track,
+  .player-dock [data-dock-track="lyrics"] .dock-heart {
+    background: var(--panel);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

@@ -743,3 +743,59 @@
   outline-offset: 2px;
   border-radius: 6px;
 }
+
+/* The wide tablet player preview is scaled inside the editor even when the
+ * host window is at the portrait breakpoint. Production compact rules hide
+ * the dock track group there, so the favorite region drops out and the safety
+ * fallback replaces it. Restore only what the compact rules removed; shared
+ * base styles keep owning the rest of the dock geometry. */
+@media (max-width: 960px) {
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-surface.builtin-wide-player-layout .player-dock {
+    grid-template-columns: 1fr auto auto;
+    grid-template-rows: 1fr 20px;
+    align-items: center;
+    grid-gap: 4px 12px;
+    width: 100%;
+    max-width: none;
+    justify-self: stretch;
+    padding: 8px 16px;
+  }
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-surface.builtin-wide-player-layout .player-dock .dock-track-group {
+    display: flex;
+    grid-area: 1 / 1;
+    width: auto;
+    justify-self: stretch;
+  }
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-surface.builtin-wide-player-layout .player-dock .dock-track {
+    display: flex;
+  }
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-surface.builtin-wide-player-layout .player-dock .dock-center {
+    display: contents;
+  }
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-surface.builtin-wide-player-layout .player-dock .dock-controls {
+    display: grid;
+    grid-area: 1 / 2;
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-gap: 8px;
+  }
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-surface.builtin-wide-player-layout .player-dock .dock-controls > [data-region] > button {
+    grid-area: auto;
+    width: 32px;
+    height: 36px;
+  }
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-surface.builtin-wide-player-layout .player-dock .dock-controls > [data-region] > .visual-host-control.visual-host-play {
+    width: 38px;
+    height: 38px;
+  }
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-surface.builtin-wide-player-layout .player-dock .progress {
+    grid-area: 2 / 1 / 3 / -1;
+    width: 100%;
+    padding: 0;
+  }
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-surface.builtin-wide-player-layout .player-dock .dock-tools {
+    display: flex;
+    grid-area: 1 / 3;
+    width: auto;
+  }
+}

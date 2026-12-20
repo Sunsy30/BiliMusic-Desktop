@@ -367,3 +367,10 @@
   padding-bottom: 24px;
 }
 .library-stage-pager .library-tab-content > [data-virtual-scroll]::-webkit-scrollbar { display: none; }
+
+@media (prefers-reduced-transparency: reduce) {
+  .player-dock[data-dock-crossfade]::before {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
