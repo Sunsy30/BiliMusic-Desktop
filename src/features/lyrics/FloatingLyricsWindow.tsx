@@ -14,8 +14,38 @@ import {FloatingCenteredLines} from './FloatingCenteredLines'
 import {PluginLyricsStage} from './PluginLyricsStage'
 import {buildWindowStage, validateWindowClock, validateWindowStagePayload, type PluginWindowStagePayload} from './pluginWindowStage'
 import {FloatingLyricsLayoutView} from './FloatingLyricsLayoutView'
-import {buildFloatingLayoutModel, floatingLayoutDeclaresRole, floatingLayoutRendersRole, isFloatingBuiltinLayout, isFloatingLayoutCompact, type FloatingLyricsLayout} from './floatingLyricsLayout'
+import {buildFloatingWindowBuiltin, detectFloatingWindowPlatform, floatingLayoutDeclaresRole, floatingLayoutRendersRole, isFloatingBuiltinLayout, isFloatingLayoutCompact, type FloatingLyricsLayout, type FloatingWindowVisualContext} from './floatingLyricsLayout'
 import {useViewportWidth} from '../visual/layoutViewHooks'
+import {VISUAL_COMPOSITION_STORAGE_KEY} from '../visual/compositionModel'
+import {readVisualStateFromStorage, VISUAL_LEGACY_COMPOSITION_STORAGE_KEY, VISUAL_LEGACY_INTENTS_STORAGE_KEY, VISUAL_STATE_STORAGE_KEY, type VisualState} from '../visual/storage'
+
+const FLOATING_VISUAL_STORAGE_KEYS = new Set<string>([VISUAL_STATE_STORAGE_KEY, VISUAL_LEGACY_INTENTS_STORAGE_KEY, VISUAL_LEGACY_COMPOSITION_STORAGE_KEY, VISUAL_COMPOSITION_STORAGE_KEY])
+
+function readFloatingWindowVisualState(): VisualState {
+  try {
+    return readVisualStateFromStorage(typeof localStorage === 'undefined' ? undefined : localStorage).state
+  } catch {
+    return readVisualStateFromStorage(undefined).state
+  }
+}
+
+function useFloatingWindowVisualState(refreshToken?: unknown): VisualState {
+  const [snapshot, setSnapshot] = useState(() => ({token: refreshToken, state: readFloatingWindowVisualState()}))
+  let state = snapshot.state
+  if (!Object.is(snapshot.token, refreshToken)) {
+    state = readFloatingWindowVisualState()
+    setSnapshot({token: refreshToken, state})
+  }
+  useEffect(() => {
+    const onStorage = (event: StorageEvent) => {
+      if (event.key != null && !FLOATING_VISUAL_STORAGE_KEYS.has(event.key)) return
+      setSnapshot(previous => ({token: previous.token, state: readFloatingWindowVisualState()}))
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+  return state
+}
 
 function useLyricWindowStream(channel: string, snapshotCommand: string, pluginWindow: boolean, onReceive: (value: FloatingFrame) => void) {
   const [frame, setFrame] = useState<FloatingFrame | null>(null),
@@ -310,6 +340,8 @@ export function PluginLyricsWindow() {
       externalUnlock
       layout={builtStage?.layout}
       layoutParams={stage?.params}
+      visualContext={stage ? {platform: stage.platform, device: stage.device} : undefined}
+      visualStateToken={stage}
       stage={selection ? {state: 'active', layout: selection.layout, overlay: !selection.primary, content: stageContent} : undefined}
       frame={frame}
       timeMs={timeMs}
@@ -488,6 +520,8 @@ export function FloatingLyricsSurface({
   stage,
   layout,
   layoutParams,
+  visualContext,
+  visualStateToken,
   fontSize,
   locked,
   activeColor = '#b4f3e9',
@@ -507,6 +541,8 @@ export function FloatingLyricsSurface({
   readonly stage?: {readonly state: 'active' | 'reduced'; readonly layout: string; readonly overlay: boolean; readonly content: ReactNode}
   readonly layout?: FloatingLyricsLayout
   readonly layoutParams?: Readonly<Record<string, unknown>>
+  readonly visualContext?: FloatingWindowVisualContext
+  readonly visualStateToken?: unknown
   readonly fontSize: number
   readonly locked: boolean
   readonly activeColor?: string
@@ -521,7 +557,12 @@ export function FloatingLyricsSurface({
   readonly onClose: () => void
 }) {
   const viewportWidth = useViewportWidth()
-  const effectiveLayout = useMemo(() => layout ?? buildFloatingLayoutModel(undefined), [layout])
+  const visualState = useFloatingWindowVisualState(visualStateToken)
+  const layoutPlatform = visualContext?.platform ?? detectFloatingWindowPlatform()
+  const layoutDevice = visualContext?.device
+  const trustedLayout = useMemo(() => buildFloatingWindowBuiltin(visualState.intents, visualState.composition, {platform: layoutPlatform, ...(layoutDevice ? {device: layoutDevice} : {})}), [layoutDevice, layoutPlatform, visualState.composition, visualState.intents])
+  const effectiveLayout = useMemo(() => layout ?? trustedLayout.layout, [layout, trustedLayout.layout])
+  const effectiveLayoutParams = layout ? layoutParams : (layoutParams ?? trustedLayout.params)
   const [colorsOpen, setColorsOpen] = useState(false)
   const dragStart = (event: ReactPointerEvent) => {
     if (!locked && (event.button === 0 || event.button == null)) onDrag()
@@ -538,7 +579,7 @@ export function FloatingLyricsSurface({
   const lineOptions = {frame: lyricFrame, lines, alignment, displayLanguage, timeMs, clock, fontSize, dragStart, compact: compactLayout}
   const defaultLyrics = stage && !stage.overlay ? stage.content : renderFloatingLines({...lineOptions, renderSlots: compactSlots})
   const originalLyrics = stage && !stage.overlay ? stage.content : renderFloatingLines({...lineOptions, renderSlots: compactOriginalSlots})
-  const mainContent = floatingSurfaceContent({layout: effectiveLayout, layoutParams, stage, defaultLyrics, originalLyrics, frame, activeTranslation, dragStart, lineOptions, slots})
+  const mainContent = floatingSurfaceContent({layout: effectiveLayout, layoutParams: effectiveLayoutParams, stage, defaultLyrics, originalLyrics, frame, activeTranslation, dragStart, lineOptions, slots})
   return (
     <section
       className="floating-lyrics-window"

@@ -3,7 +3,7 @@ import {Palette} from '../../shared/icons'
 import {VisualLayoutView} from '../visual/VisualLayoutView'
 import {getVisualLayoutOverride, resolveEffectiveVisualParams, resolveVisualSurfaceLayout, type VisualCatalogListing, type VisualCompositionState, type VisualSelectionSnapshot} from '../visual/index'
 import {FloatingLyricsLayoutPreview} from '../lyrics/FloatingLyricsLayoutView'
-import {buildFloatingLayoutModel, FLOATING_LAYOUT_SURFACE} from '../lyrics/floatingLyricsLayout'
+import {buildFloatingLayoutModel, FLOATING_LAYOUT_SURFACE, floatingWindowSnapshot} from '../lyrics/floatingLyricsLayout'
 import {usePreviewVisualPlayback} from '../visual/visualPlayback'
 import {previewExtensionManifest, previewWidthFor} from './compositionEditorData'
 
@@ -33,7 +33,7 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
         </div>
       )
     }
-    const params = resolveEffectiveVisualParams(snapshot, state.composition)
+    const params = resolveEffectiveVisualParams(floatingWindowSnapshot(snapshot), state.composition)
     return (
       <div className="composition-preview-frame" data-preview-device={device} data-preview-target={surface} aria-label="搭配预览">
         <FloatingLyricsLayoutPreview layout={model} params={params} lyrics={lyrics} width={width} />
@@ -52,7 +52,7 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
       </div>
     )
   }
-  const override = getVisualLayoutOverride(state.composition, target, device)
+  const override = getVisualLayoutOverride(state.composition, target, device, snapshot.window)
   const params = resolveEffectiveVisualParams(snapshot, state.composition)
   return (
     <div className="composition-preview-frame" data-preview-device={device} data-preview-target={surface} aria-label="搭配预览">

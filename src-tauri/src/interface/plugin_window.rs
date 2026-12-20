@@ -958,6 +958,8 @@ struct StageLayoutInput {
     title: Option<String>,
     #[serde(rename = "override")]
     override_root: Option<Value>,
+    #[serde(rename = "overrideBreakpoints")]
+    override_breakpoints: Option<Value>,
     #[serde(default)]
     widgets: Vec<StageWidgetInput>,
 }
@@ -1429,6 +1431,180 @@ fn sanitize_layout_breakpoints(
     Ok(Some(Value::Array(output)))
 }
 
+fn breakpoint_bounds(point: &Value) -> Option<(i64, Option<i64>)> {
+    let raw = point.as_object()?;
+    let min_width = raw
+        .get("minWidth")
+        .and_then(|value| layout_integer(value, 0, 10_000))?;
+    let max_width = match raw.get("maxWidth") {
+        Some(value) => Some(layout_integer(value, min_width, 10_000)?),
+        None => None,
+    };
+    Some((min_width, max_width))
+}
+
+fn collect_layout_region_roles(
+    value: &Value,
+    regions: &mut HashMap<String, &'static str>,
+) -> Result<(), crate::plugin_runtime::PluginFailure> {
+    let raw = value.as_object().ok_or_else(|| invalid("窗口布局无效"))?;
+    if raw.get("type").and_then(Value::as_str) == Some("region") {
+        let id = raw
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("窗口布局区域无效"))?;
+        let role = raw
+            .get("accept")
+            .and_then(layout_region_role)
+            .ok_or_else(|| invalid("窗口布局区域无效"))?;
+        if regions.insert(id.to_owned(), role).is_some() {
+            return Err(invalid("窗口布局区域重复"));
+        }
+    }
+    if let Some(children) = raw.get("children").and_then(Value::as_array) {
+        for child in children {
+            collect_layout_region_roles(child, regions)?;
+        }
+    }
+    Ok(())
+}
+
+fn validate_layout_override_regions(
+    value: &Value,
+    allowed: &HashMap<String, &'static str>,
+) -> Result<(), crate::plugin_runtime::PluginFailure> {
+    let raw = value.as_object().ok_or_else(|| invalid("窗口布局无效"))?;
+    if raw.get("type").and_then(Value::as_str) == Some("region") {
+        let id = raw
+            .get("id")
+            .and_then(Value::as_str)
+            .ok_or_else(|| invalid("窗口布局区域无效"))?;
+        let role = raw
+            .get("accept")
+            .and_then(layout_region_role)
+            .ok_or_else(|| invalid("窗口布局区域无效"))?;
+        if allowed.get(id).copied() != Some(role) {
+            return Err(invalid("窗口布局区域无效"));
+        }
+    }
+    if let Some(children) = raw.get("children").and_then(Value::as_array) {
+        for child in children {
+            validate_layout_override_regions(child, allowed)?;
+        }
+    }
+    Ok(())
+}
+
+/// Resolve the authorized layout document first, then validate every override
+/// against it. A root-only override keeps the legacy complete-tree semantics
+/// (single tree, no breakpoints); a per-breakpoint override preserves the
+/// authorized breakpoints and replaces only matching widths.
+fn resolve_authorized_layout(
+    document_root: &Value,
+    document_breakpoints: Option<&Value>,
+    override_root: Option<&Value>,
+    override_breakpoints: Option<&Value>,
+) -> Result<(Value, Option<Value>), crate::plugin_runtime::PluginFailure> {
+    let mut original_state = LayoutSanitizeState::default();
+    let original_root = sanitize_layout_node(document_root, true, &mut original_state, 1)
+        .ok_or_else(|| invalid("窗口布局无效"))?;
+    let original_breakpoints =
+        sanitize_layout_breakpoints(document_breakpoints, true, &mut original_state)?;
+    if override_root.is_none() && override_breakpoints.is_none() {
+        return Ok((original_root, original_breakpoints));
+    }
+    let mut override_state = LayoutSanitizeState::default();
+    let override_root = match override_root {
+        Some(root) => Some(
+            sanitize_layout_node(root, true, &mut override_state, 1)
+                .ok_or_else(|| invalid("窗口布局无效"))?,
+        ),
+        None => None,
+    };
+    let override_breakpoints =
+        sanitize_layout_breakpoints(override_breakpoints, true, &mut override_state)?;
+    let Some(replacement_points) = override_breakpoints.as_ref().and_then(Value::as_array) else {
+        let Some(root) = override_root else {
+            return Ok((original_root, original_breakpoints));
+        };
+        let mut authorized = HashMap::new();
+        collect_layout_region_roles(&original_root, &mut authorized)?;
+        if let Some(list) = original_breakpoints.as_ref().and_then(Value::as_array) {
+            for point in list {
+                let point_root = point
+                    .get("root")
+                    .ok_or_else(|| invalid("窗口布局断点无效"))?;
+                collect_layout_region_roles(point_root, &mut authorized)?;
+            }
+        }
+        validate_layout_override_regions(&root, &authorized)?;
+        return Ok((root, None));
+    };
+    let original_points = original_breakpoints
+        .as_ref()
+        .and_then(Value::as_array)
+        .ok_or_else(|| invalid("窗口布局断点无效"))?;
+    if replacement_points.len() > original_points.len() {
+        return Err(invalid("窗口布局断点无效"));
+    }
+    let root = match override_root {
+        Some(root) => {
+            let mut root_regions = HashMap::new();
+            collect_layout_region_roles(&original_root, &mut root_regions)?;
+            validate_layout_override_regions(&root, &root_regions)?;
+            root
+        }
+        None => original_root,
+    };
+    let mut bounds = Vec::with_capacity(original_points.len());
+    let mut point_regions = Vec::with_capacity(original_points.len());
+    for point in original_points {
+        let bound = breakpoint_bounds(point).ok_or_else(|| invalid("窗口布局断点无效"))?;
+        let point_root = point
+            .get("root")
+            .ok_or_else(|| invalid("窗口布局断点无效"))?;
+        let mut regions = HashMap::new();
+        collect_layout_region_roles(point_root, &mut regions)?;
+        bounds.push(bound);
+        point_regions.push(regions);
+    }
+    let mut used = HashSet::new();
+    let mut replacements = HashMap::new();
+    for point in replacement_points {
+        let bound = breakpoint_bounds(point).ok_or_else(|| invalid("窗口布局断点无效"))?;
+        let index = bounds
+            .iter()
+            .position(|candidate| *candidate == bound)
+            .ok_or_else(|| invalid("窗口布局断点无效"))?;
+        if !used.insert(index) {
+            return Err(invalid("窗口布局断点无效"));
+        }
+        let point_root = point
+            .get("root")
+            .ok_or_else(|| invalid("窗口布局断点无效"))?;
+        validate_layout_override_regions(point_root, &point_regions[index])?;
+        replacements.insert(index, point_root.clone());
+    }
+    let final_points: Vec<Value> = original_points
+        .iter()
+        .enumerate()
+        .map(|(index, point)| {
+            let mut point = point.clone();
+            if let Some(root) = replacements.get(&index) {
+                point["root"] = root.clone();
+            }
+            point
+        })
+        .collect();
+    let mut final_state = LayoutSanitizeState::default();
+    let final_root = sanitize_layout_node(&root, true, &mut final_state, 1)
+        .ok_or_else(|| invalid("窗口布局无效"))?;
+    let final_points = Value::Array(final_points);
+    let final_breakpoints =
+        sanitize_layout_breakpoints(Some(&final_points), true, &mut final_state)?;
+    Ok((final_root, final_breakpoints))
+}
+
 fn collect_layout_regions(
     value: &Value,
     regions: &mut HashMap<String, &'static str>,
@@ -1494,9 +1670,12 @@ fn validate_stage_layout_input(
             return Err(invalid("窗口小组件无效"));
         }
     }
+    let mut state = LayoutSanitizeState::default();
     if let Some(root) = &layout.override_root {
-        let mut state = LayoutSanitizeState::default();
         sanitize_layout_node(root, true, &mut state, 1).ok_or_else(|| invalid("窗口布局无效"))?;
+    }
+    if let Some(breakpoints) = &layout.override_breakpoints {
+        sanitize_layout_breakpoints(Some(breakpoints), true, &mut state)?;
     }
     Ok(())
 }
@@ -1647,21 +1826,15 @@ async fn resolve_layout_request(
         return Err(stale_window());
     }
     add_stage_plugin(plugins, &plugin.manifest.id, &plugin.digest, &plugin.grants)?;
-    let mut state = LayoutSanitizeState::default();
-    let (root, breakpoints) = if let Some(override_root) = input.override_root.as_ref() {
-        let root = sanitize_layout_node(override_root, true, &mut state, 1)
-            .ok_or_else(|| invalid("窗口布局无效"))?;
-        (root, None)
-    } else {
-        let document_root = document
-            .get("root")
-            .ok_or_else(|| invalid("窗口布局无效"))?;
-        let root = sanitize_layout_node(document_root, true, &mut state, 1)
-            .ok_or_else(|| invalid("窗口布局无效"))?;
-        let breakpoints =
-            sanitize_layout_breakpoints(document.get("breakpoints"), true, &mut state)?;
-        (root, breakpoints)
-    };
+    let document_root = document
+        .get("root")
+        .ok_or_else(|| invalid("窗口布局无效"))?;
+    let (root, breakpoints) = resolve_authorized_layout(
+        document_root,
+        document.get("breakpoints"),
+        input.override_root.as_ref(),
+        input.override_breakpoints.as_ref(),
+    )?;
     let mut regions = HashMap::new();
     collect_layout_regions(&root, &mut regions)?;
     if let Some(list) = breakpoints.as_ref().and_then(Value::as_array) {
@@ -2919,6 +3092,279 @@ mod tests {
             &json!({"surfaces": ["mini-player"]}),
             "floating-lyrics"
         ));
+
+        let unique_breakpoints = json!([{
+            "minWidth": 600,
+            "root": {
+                "type": "column",
+                "children": [{"type": "region", "id": "lyrics.wide_content", "accept": ["text.line", "text.word"]}]
+            }
+        }]);
+        let with_breakpoints = json!({
+            "revision": 3,
+            "platform": platform,
+            "device": "desktop",
+            "reducedMotion": false,
+            "entries": [],
+            "layout": {
+                "target": "layout:floating-lyrics",
+                "source": "global",
+                "reference": "test.layout/layouts/floating",
+                "plugin": "test.layout",
+                "id": "floating",
+                "digest": "digest-a",
+                "widgets": [],
+                "override": layout_root,
+                "overrideBreakpoints": unique_breakpoints
+            }
+        });
+        assert!(parse_stage_request(&with_breakpoints).is_ok());
+        for invalid_points in [
+            json!([{
+                "minWidth": 600,
+                "root": {"type": "column", "children": [{"type": "region", "id": "lyrics.wide_content", "accept": "control"}]}
+            }]),
+            json!([{
+                "minWidth": 600,
+                "root": {"type": "column", "children": [{"type": "region", "id": "lyrics.wide_content", "accept": "text.line", "script": "alert(1)"}]}
+            }]),
+            json!([{
+                "minWidth": 600,
+                "root": {"type": "column", "children": [{"type": "region", "id": "lyrics.content", "accept": "text.line"}]}
+            }]),
+            json!([]),
+        ] {
+            let invalid = json!({
+                "revision": 3,
+                "platform": platform,
+                "device": "desktop",
+                "reducedMotion": false,
+                "entries": [],
+                "layout": {
+                    "target": "layout:floating-lyrics",
+                    "source": "global",
+                    "reference": "test.layout/layouts/floating",
+                    "plugin": "test.layout",
+                    "id": "floating",
+                    "digest": "digest-a",
+                    "widgets": [],
+                    "override": layout_root,
+                    "overrideBreakpoints": invalid_points
+                }
+            });
+            assert!(parse_stage_request(&invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn floating_layout_breakpoint_overrides_stay_within_authorized_document() {
+        let document_root = json!({
+            "type": "column",
+            "gap": "small",
+            "children": [
+                {"type": "region", "id": "lyrics.title", "accept": "title"},
+                {"type": "region", "id": "lyrics.content", "accept": ["text.line", "text.word"], "grow": 1},
+                {"type": "region", "id": "lyrics.translation", "accept": "text.translation", "optional": true}
+            ]
+        });
+        let document_breakpoints = json!([
+            {
+                "minWidth": 0,
+                "maxWidth": 599,
+                "root": {
+                    "type": "column",
+                    "children": [
+                        {"type": "region", "id": "lyrics.narrow_content", "accept": ["text.line", "text.word"], "grow": 1}
+                    ]
+                }
+            },
+            {
+                "minWidth": 600,
+                "root": {
+                    "type": "column",
+                    "children": [
+                        {"type": "region", "id": "lyrics.wide_title", "accept": "title"},
+                        {"type": "region", "id": "lyrics.wide_content", "accept": ["text.line", "text.word"], "grow": 1}
+                    ]
+                }
+            }
+        ]);
+        let override_root = json!({
+            "type": "column",
+            "gap": "small",
+            "children": [
+                {"type": "region", "id": "lyrics.title", "accept": "title", "hidden": true},
+                {"type": "region", "id": "lyrics.content", "accept": ["text.line", "text.word"], "grow": 1},
+                {"type": "region", "id": "lyrics.translation", "accept": "text.translation", "optional": true}
+            ]
+        });
+        let override_breakpoints = json!([
+            {
+                "minWidth": 0,
+                "maxWidth": 599,
+                "root": {
+                    "type": "column",
+                    "children": [
+                        {"type": "region", "id": "lyrics.narrow_content", "accept": ["text.line", "text.word"], "grow": 1}
+                    ]
+                }
+            },
+            {
+                "minWidth": 600,
+                "root": {
+                    "type": "column",
+                    "children": [
+                        {"type": "region", "id": "lyrics.wide_title", "accept": "title", "hidden": true},
+                        {"type": "region", "id": "lyrics.wide_content", "accept": ["text.line", "text.word"], "grow": 1}
+                    ]
+                }
+            }
+        ]);
+        let (root, breakpoints) = resolve_authorized_layout(
+            &document_root,
+            Some(&document_breakpoints),
+            Some(&override_root),
+            Some(&override_breakpoints),
+        )
+        .unwrap();
+        assert_eq!(root["children"][0]["hidden"], json!(true));
+        let points = breakpoints.unwrap();
+        let points = points.as_array().unwrap();
+        assert_eq!(points.len(), 2);
+        assert_eq!(points[0]["minWidth"], json!(0));
+        assert_eq!(points[0]["maxWidth"], json!(599));
+        assert_eq!(
+            points[0]["root"]["children"][0]["id"],
+            json!("lyrics.narrow_content")
+        );
+        assert_eq!(points[1]["minWidth"], json!(600));
+        assert_eq!(points[1]["root"]["children"][0]["hidden"], json!(true));
+        assert_eq!(
+            points[1]["root"]["children"][1]["id"],
+            json!("lyrics.wide_content")
+        );
+
+        let sparse = json!([{
+            "minWidth": 600,
+            "root": {
+                "type": "column",
+                "children": [
+                    {"type": "region", "id": "lyrics.wide_content", "accept": ["text.line", "text.word"], "grow": 1},
+                    {"type": "region", "id": "lyrics.wide_title", "accept": "title", "hidden": true}
+                ]
+            }
+        }]);
+        let (_, sparse_points) = resolve_authorized_layout(
+            &document_root,
+            Some(&document_breakpoints),
+            Some(&override_root),
+            Some(&sparse),
+        )
+        .unwrap();
+        let sparse_points = sparse_points.unwrap();
+        let sparse_points = sparse_points.as_array().unwrap();
+        assert_eq!(
+            sparse_points[0]["root"]["children"][0]["id"],
+            json!("lyrics.narrow_content")
+        );
+        assert_eq!(
+            sparse_points[1]["root"]["children"][0]["id"],
+            json!("lyrics.wide_content")
+        );
+
+        let legacy_root = json!({
+            "type": "column",
+            "children": [
+                {"type": "region", "id": "lyrics.wide_content", "accept": ["text.line", "text.word"], "grow": 1},
+                {"type": "region", "id": "lyrics.title", "accept": "title", "hidden": true}
+            ]
+        });
+        let (legacy, legacy_breakpoints) = resolve_authorized_layout(
+            &document_root,
+            Some(&document_breakpoints),
+            Some(&legacy_root),
+            None,
+        )
+        .unwrap();
+        assert_eq!(legacy, legacy_root);
+        assert!(legacy_breakpoints.is_none());
+
+        for root in [
+            json!({"type": "column", "children": [{"type": "region", "id": "lyrics.extra", "accept": "title"}]}),
+            json!({"type": "column", "children": [{"type": "region", "id": "lyrics.title", "accept": "text.translation"}]}),
+        ] {
+            assert!(
+                resolve_authorized_layout(
+                    &document_root,
+                    Some(&document_breakpoints),
+                    Some(&root),
+                    None,
+                )
+                .is_err()
+            );
+        }
+        let empty_override_root = json!({"type": "column", "children": []});
+        for points in [
+            json!([{
+                "minWidth": 600,
+                "root": {"type": "column", "children": [{"type": "region", "id": "lyrics.title", "accept": "title"}]}
+            }]),
+            json!([{
+                "minWidth": 800,
+                "root": {"type": "column", "children": [{"type": "region", "id": "lyrics.content", "accept": ["text.line", "text.word"]}]}
+            }]),
+        ] {
+            assert!(
+                resolve_authorized_layout(
+                    &document_root,
+                    Some(&document_breakpoints),
+                    Some(&empty_override_root),
+                    Some(&points),
+                )
+                .is_err()
+            );
+        }
+        assert!(
+            resolve_authorized_layout(
+                &document_root,
+                Some(&document_breakpoints),
+                Some(&json!({"type": "column", "children": [{"type": "region", "id": "lyrics.title", "accept": "title", "script": "alert(1)"}]})),
+                Some(&override_breakpoints),
+            )
+            .is_err()
+        );
+        let mut nodes = Vec::new();
+        for _ in 0..MAX_LAYOUT_NODES {
+            nodes.push(json!({"type": "space"}));
+        }
+        let oversized = json!({"type": "column", "children": nodes});
+        assert!(
+            resolve_authorized_layout(
+                &document_root,
+                Some(&document_breakpoints),
+                Some(&oversized),
+                None
+            )
+            .is_err()
+        );
+        let many_points: Vec<Value> = (0..=MAX_LAYOUT_BREAKPOINTS)
+            .map(|index| {
+                json!({
+                    "minWidth": index * 100,
+                    "root": {"type": "column", "children": [{"type": "region", "id": format!("lyrics.point_{index}"), "accept": "text.line"}]}
+                })
+            })
+            .collect();
+        let many_points = Value::Array(many_points);
+        assert!(
+            resolve_authorized_layout(
+                &document_root,
+                Some(&document_breakpoints),
+                Some(&override_root),
+                Some(&many_points),
+            )
+            .is_err()
+        );
     }
 
     #[test]

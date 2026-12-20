@@ -1,5 +1,18 @@
 import {useSyncExternalStore} from 'react'
-import {collectLayoutRegions, getVisualComposition, getVisualSelection, subscribeVisualComposition, subscribeVisualSelection, type PreparedVisualSelection, type VisualCatalogListing, type VisualCompositionState, type VisualLayoutNode, type VisualSelectionSnapshot} from '../visual/index'
+import {
+  collectLayoutRegions,
+  getVisualComposition,
+  getVisualSelection,
+  subscribeVisualComposition,
+  subscribeVisualSelection,
+  visualDeviceLookupKeys,
+  type PreparedVisualSelection,
+  type VisualCatalogListing,
+  type VisualCompositionDraft,
+  type VisualCompositionState,
+  type VisualLayoutNode,
+  type VisualSelectionSnapshot
+} from '../visual/index'
 
 export type DeclaredParam = {
   readonly id: string
@@ -70,7 +83,16 @@ export const REASON_LABELS: Readonly<Record<string, string>> = {
   surface_mismatch: '布局表面不匹配',
   unavailable: '暂不可用',
   fallback: '使用内置回退',
-  load_failed: '读取失败'
+  load_failed: '读取失败',
+  stale_revision: '搭配已在本机其他窗口更新，请重新打开编辑器',
+  stale_account: '账号已切换，请重新打开编辑器',
+  stale_context: '搭配状态已变化，请重新打开编辑器',
+  write_failed: '写入本机搭配失败',
+  read_only: '当前窗口为只读，无法保存',
+  lock_failed: '无法取得保存锁，请稍后重试',
+  storage_corrupt: '本机搭配数据损坏，未写入',
+  unsupported_version: '本机搭配数据版本不受支持',
+  invalid_state: '本机搭配状态无效'
 }
 
 const PARAM_TYPES = new Set(['number', 'color', 'boolean', 'enum', 'string'])
@@ -135,11 +157,15 @@ export function collectDeclaredParams(snapshot: VisualSelectionSnapshot | undefi
   return [...found.values()]
 }
 
-export function choiceValueFromDraft(intents: VisualCompositionState['intents'], target: string, scope: Scope, device: string): string {
+export function choiceValueFromDraft(intents: VisualCompositionState['intents'], target: string, scope: Scope, device: string, windowName?: string): string {
   let choice
   if (scope === 'region') choice = intents.regions[target]
-  else if (scope === 'device') choice = intents.devices[device]?.[target]
-  else choice = intents.global[target]
+  else if (scope === 'device') {
+    for (const key of visualDeviceLookupKeys(device, windowName)) {
+      choice = intents.devices[key]?.[target]
+      if (choice) break
+    }
+  } else choice = intents.global[target]
   if (!choice) return '__inherit'
   if (choice.kind === 'builtin') return 'builtin'
   if (choice.kind === 'off') return 'off'
@@ -267,12 +293,21 @@ export function scopeOptionsFor(device: string) {
 }
 
 export function presetSelectValueFor(draft: VisualCompositionState) {
-  const raw = choiceValueFromDraft(draft.intents, 'preset', 'global', '')
-  return raw === '__inherit' ? '__builtin' : raw
+  const scoped = draft as Partial<VisualCompositionDraft>
+  const scope: Scope = scoped.scope === 'global' ? 'global' : 'device'
+  const device = typeof scoped.device === 'string' ? scoped.device : ''
+  const windowName = typeof scoped.window === 'string' ? scoped.window : undefined
+  const raw = choiceValueFromDraft(draft.intents, 'preset', scope, device, windowName)
+  if (raw === 'builtin') return '__builtin'
+  if (raw === '__inherit') return '__inherit'
+  return raw
 }
 
 export function presetSelectOptionsFor(catalog: VisualCatalogListing | undefined, value: string) {
-  const options: {value: string; label: string}[] = [{value: '__builtin', label: '内置播放器'}]
+  const options: {value: string; label: string}[] = [
+    {value: '__builtin', label: '内置播放器'},
+    {value: '__inherit', label: '跟随上层 / 预设'}
+  ]
   for (const record of catalog?.available ?? []) {
     if (record.category === 'presets') options.push({value: record.reference, label: `${record.title} · ${record.plugin}`})
   }
@@ -299,17 +334,20 @@ export type CompositionDiffItem = ReturnType<typeof import('../visual/index').di
 export function diffKindLabel(kind: CompositionDiffItem['kind']): string {
   if (kind === 'binding') return '绑定'
   if (kind === 'layout') return '布局树'
+  if (kind === 'adjustment') return '区域调整'
   return '参数'
 }
 
 export function diffTargetLabel(item: CompositionDiffItem): string {
   if (item.kind === 'params') return item.key
+  if (item.kind === 'adjustment') return `${item.target} · ${item.region}`
   return item.target
 }
 
 export function diffItemKey(item: CompositionDiffItem): string {
-  if (item.kind === 'params') return `params:${item.key}`
+  if (item.kind === 'params') return `params:${item.scope ?? 'global'}:${item.key}`
   if (item.kind === 'layout') return `layout:${item.device}:${item.target}`
+  if (item.kind === 'adjustment') return `adjustment:${item.device}:${item.target}:${item.region}`
   return `binding:${item.scope}:${item.target}`
 }
 

@@ -125,7 +125,7 @@ function visualPackage(id, options = {}) {
   }
 }
 
-test('selection hierarchy: region -> device -> global -> preset default -> builtin, explicit off wins, intents survive revocation', async t => {
+test('selection hierarchy: legacy region -> device -> global -> preset default, local device override outranks legacy, explicit off wins, intents survive revocation', async t => {
   const world = worldFor(['river', 'luna', 'studio'])
   const host = await install(world)
   t.after(host.stop)
@@ -142,22 +142,60 @@ test('selection hierarchy: region -> device -> global -> preset default -> built
   assert.equal(snapshot.byTarget['region:navigation.stack.back'].kind, 'plugin')
   assert.ok(snapshot.byTarget['region:navigation.stack.back'].document)
 
+  await visual.setVisualPreference({scope: 'region', target: 'region:navigation.stack.back', choice: 'off'})
+  snapshot = visual.getVisualSelection()
+  assert.equal(snapshot.byTarget['region:navigation.stack.back'].kind, 'off')
+  assert.equal(snapshot.byTarget['region:navigation.stack.back'].source, 'region')
+
   await visual.setVisualPreference({scope: 'device', device: 'desktop', target: 'region:navigation.stack.back', choice: highlight})
   snapshot = visual.getVisualSelection()
   assert.equal(snapshot.byTarget['region:navigation.stack.back'].reference, highlight)
   assert.equal(snapshot.byTarget['region:navigation.stack.back'].source, 'device')
 
-  await visual.setVisualPreference({scope: 'region', target: 'region:navigation.stack.back', choice: 'off'})
+  // Clearing the local override re-inherits the legacy region value.
+  await visual.clearVisualPreference({scope: 'device', device: 'desktop', target: 'region:navigation.stack.back'})
   snapshot = visual.getVisualSelection()
   assert.equal(snapshot.byTarget['region:navigation.stack.back'].kind, 'off')
   assert.equal(snapshot.byTarget['region:navigation.stack.back'].source, 'region')
   assert.deepEqual(snapshot.intents.regions['region:navigation.stack.back'], {kind: 'off'})
 
   await visual.clearVisualPreference({scope: 'region', target: 'region:navigation.stack.back'})
-  await visual.clearVisualPreference({scope: 'device', device: 'desktop', target: 'region:navigation.stack.back'})
+  snapshot = visual.getVisualSelection()
+  assert.equal(snapshot.byTarget['region:navigation.stack.back'].reference, depth)
+  assert.equal(snapshot.byTarget['region:navigation.stack.back'].source, 'global')
   await visual.clearVisualPreference({scope: 'global', target: 'region:navigation.stack.back'})
   snapshot = visual.getVisualSelection()
   assert.equal(snapshot.byTarget['region:navigation.stack.back'], undefined)
+
+  // Legacy v1 device records stay below legacy regions; explicit local device
+  // values form the newer layer above both.
+  const legacyConflict = visual.resolveVisualSelection({
+    intents: visual.normalizeVisualIntents({
+      version: 1,
+      regions: {'region:navigation.stack.back': {kind: 'off'}},
+      inheritedDevices: {desktop: {'region:navigation.stack.back': highlight}},
+      devices: {},
+      global: {}
+    }),
+    extensions: world.extensions,
+    documents: world.documents,
+    context: macContext
+  })
+  assert.equal(legacyConflict.byTarget['region:navigation.stack.back'].kind, 'off')
+  assert.equal(legacyConflict.byTarget['region:navigation.stack.back'].source, 'region')
+  const localConflict = visual.resolveVisualSelection({
+    intents: visual.normalizeVisualIntents({
+      version: 1,
+      regions: {'region:navigation.stack.back': {kind: 'off'}},
+      devices: {desktop: {'region:navigation.stack.back': highlight}},
+      global: {}
+    }),
+    extensions: world.extensions,
+    documents: world.documents,
+    context: macContext
+  })
+  assert.equal(localConflict.byTarget['region:navigation.stack.back'].reference, highlight)
+  assert.equal(localConflict.byTarget['region:navigation.stack.back'].source, 'device')
 
   const preset = 'studio.split/presets/clear-dream'
   await visual.setVisualPreference({scope: 'global', target: 'preset', choice: {kind: 'plugin', ref: preset}})
@@ -511,13 +549,30 @@ test('intent persistence is isolated from effective selection and revocation inv
   const shared = memoryStorage()
   const first = await install(world, {storage: shared})
   await visual.refreshVisualExtensions(world.extensions, macContext)
-  await visual.setVisualPreference({scope: 'global', target: 'preset', choice: 'studio.split/presets/clear-dream'})
-  const raw = shared.getItem('bilimusic.visual.intents.v1')
+  await visual.setVisualPreference({
+    scope: 'global',
+    target: 'preset',
+    choice: {
+      kind: 'plugin',
+      ref: 'studio.split/presets/clear-dream',
+      document: {private: true},
+      digest: 'untrusted-digest',
+      permissions: ['player.control']
+    }
+  })
+  assert.equal(shared.getItem('bilimusic.visual.intents.v1'), null)
+  const raw = shared.getItem('bilimusic.visual.state.v2')
   assert.ok(raw)
   const persisted = JSON.parse(raw)
-  assert.deepEqual(Object.keys(persisted).sort(), ['devices', 'global', 'regions', 'version'])
-  assert.equal(persisted.global.preset.ref, 'studio.split/presets/clear-dream')
-  assert.equal(raw.includes('revision'), false)
+  assert.equal(persisted.version, 2)
+  assert.equal(persisted.revision, 1)
+  assert.deepEqual(persisted.intents.global.preset, {kind: 'plugin', ref: 'studio.split/presets/clear-dream'})
+  const intentsRaw = JSON.stringify(persisted.intents)
+  assert.deepEqual(Object.keys(persisted.intents).sort(), ['devices', 'global', 'regions', 'version'])
+  assert.equal(intentsRaw.includes('revision'), false)
+  assert.equal(intentsRaw.includes('document'), false)
+  assert.equal(intentsRaw.includes('digest'), false)
+  assert.equal(intentsRaw.includes('permissions'), false)
   assert.equal(raw.includes('document'), false)
   assert.equal(raw.includes('digest'), false)
   first.stop()

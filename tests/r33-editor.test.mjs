@@ -113,6 +113,7 @@ const bundle = await build({
       export {CompositionEditor, CompositionEditorDialog} from './src/features/settings/PlayerCompositionSettings'
       export * as visual from './src/features/visual/index'
       export {VisualLayoutView} from './src/features/visual/VisualLayoutView'
+      export {advanceAccountEpoch} from './src/services/accountScope'
     `,
     resolveDir: process.cwd()
   },
@@ -149,27 +150,43 @@ const api = (() => {
 
 const readJson = async path => JSON.parse(await readFile(new URL(path, import.meta.url), 'utf8'))
 
-async function setupHost() {
+const VISUAL_STATE_KEY = 'bilimusic.visual.state.v2'
+const VISUAL_STATE_LOCK_KEY = 'bilimusic.visual.state.v2.lock'
+
+async function setupHost(options = {}) {
+  const {withPlugins = true, globalPreset = withPlugins} = options
   const extensions = []
   const documents = new Map()
-  for (const dir of await readdir(new URL('../plugins/visual', import.meta.url))) {
-    let manifest
-    try {
-      manifest = await readJson(`../plugins/visual/${dir}/manifest.json`)
-    } catch {
-      continue
-    }
-    const grants = (manifest.permissions ?? []).map(permission => ({name: permission.name}))
-    const digest = `${dir}-digest`
-    extensions.push({manifest, grants, digest})
-    for (const category of ['layouts', 'widgets', 'effects', 'presets']) {
-      for (const item of manifest.contributes?.[category] ?? []) {
-        documents.set(`${manifest.id}/${category}/${item.id}`, {digest, document: await readJson(`../plugins/visual/${dir}/${item.entry}`)})
+  if (withPlugins) {
+    for (const dir of await readdir(new URL('../plugins/visual', import.meta.url))) {
+      let manifest
+      try {
+        manifest = await readJson(`../plugins/visual/${dir}/manifest.json`)
+      } catch {
+        continue
+      }
+      const grants = (manifest.permissions ?? []).map(permission => ({name: permission.name}))
+      const digest = `${dir}-digest`
+      extensions.push({manifest, grants, digest})
+      for (const category of ['layouts', 'widgets', 'effects', 'presets']) {
+        for (const item of manifest.contributes?.[category] ?? []) {
+          documents.set(`${manifest.id}/${category}/${item.id}`, {digest, document: await readJson(`../plugins/visual/${dir}/${item.entry}`)})
+        }
       }
     }
   }
   const values = new Map()
-  const storage = {getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key)}
+  const writes = []
+  const control = {failWrites: false}
+  const storage = {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => {
+      if (control.failWrites) throw new Error('storage write failed')
+      values.set(key, String(value))
+      if (key !== VISUAL_STATE_LOCK_KEY) writes.push({key, value: String(value)})
+    },
+    removeItem: key => values.delete(key)
+  }
   const stop = api.visual.installVisualHost({
     storage,
     loadDocument: async request => {
@@ -181,9 +198,11 @@ async function setupHost() {
   const stopComposition = api.visual.installVisualComposition({storage})
   await api.visual.refreshVisualExtensions(extensions, {platform: 'macos', device: 'desktop', reducedMotion: false})
   await api.visual.whenVisualSelectionSettled()
-  await api.visual.setVisualPreference({scope: 'global', target: 'preset', choice: 'clear.dream/presets/player'})
-  await api.visual.whenVisualSelectionSettled()
-  return {stop, stopComposition, storage, values}
+  if (globalPreset) {
+    await api.visual.setVisualPreference({scope: 'global', target: 'preset', choice: 'clear.dream/presets/player'})
+    await api.visual.whenVisualSelectionSettled()
+  }
+  return {stop, stopComposition, storage, values, writes, control}
 }
 
 test.afterEach(async () => {
@@ -203,22 +222,30 @@ test('composition editor previews regions, edits params, reorders with undo/appl
   assert.ok(view.getByRole('region', {name: '实时预览'}) || view.container.querySelector('.composition-stage'))
   assert.ok(view.container.querySelector('.composition-preview-surface [data-region="player.lyrics"]'))
   assert.ok(view.container.querySelector('.composition-preview-surface .visual-turntable'))
-  assert.ok(view.getByLabelText('选择搭配预设').value === 'clear.dream/presets/player')
+  assert.equal(view.getByLabelText('选择搭配预设').value, '__inherit')
 
   const glow = view.getByLabelText('光晕强度')
   fireEvent.change(glow, {target: {value: '0.8'}})
   await waitFor(() => assert.match(view.container.textContent, /glow/))
+  const writesBeforeApply = host.writes.length
   fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
-  await waitFor(() => assert.equal(api.visual.getVisualComposition().params.glow, 0.8))
-  assert.match(host.values.get('bilimusic.visual.composition.v1'), /"glow":0.8/)
+  await waitFor(() => assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.glow, 0.8))
+  assert.deepEqual(api.visual.getVisualComposition().params, {})
+  assert.equal(api.visual.resolveEffectiveVisualParams(api.visual.getVisualSelection(), api.visual.getVisualComposition()).glow, 0.8)
+  assert.equal(host.writes.length, writesBeforeApply + 1)
+  assert.equal(host.writes.at(-1).key, VISUAL_STATE_KEY)
+  const persisted = JSON.parse(host.values.get(VISUAL_STATE_KEY))
+  assert.equal(persisted.version, 2)
+  assert.equal(persisted.composition.paramsByScope.desktop.glow, 0.8)
+  assert.equal(host.values.get('bilimusic.visual.composition.v1'), undefined)
   assert.equal(api.visual.getVisualSelection().byTarget.preset.reference, 'clear.dream/presets/player')
 
   fireEvent.click(view.getByRole('button', {name: '上移 player.title'}))
-  await waitFor(() => assert.match(view.container.textContent, /布局树/))
+  await waitFor(() => assert.match(view.container.textContent, /区域调整/))
   fireEvent.click(view.getByRole('button', {name: '撤销上一步搭配修改'}))
-  await waitFor(() => assert.equal(view.container.textContent.includes('布局树'), false))
+  await waitFor(() => assert.equal(view.container.textContent.includes('区域调整'), false))
   fireEvent.click(view.getByRole('button', {name: '重做下一步搭配修改'}))
-  await waitFor(() => assert.match(view.container.textContent, /布局树/))
+  await waitFor(() => assert.match(view.container.textContent, /区域调整/))
   fireEvent.click(view.getByRole('button', {name: '放弃更改'}))
 
   fireEvent.click(view.getByRole('button', {name: '恢复默认内置搭配'}))
@@ -226,7 +253,12 @@ test('composition editor previews regions, edits params, reorders with undo/appl
   assert.equal(api.visual.getVisualSelection().byTarget['layout:player'].kind, 'builtin')
   assert.equal(api.visual.getVisualIntents().global.preset.ref, 'clear.dream/presets/player')
   assert.deepEqual(api.visual.getVisualComposition().params, {})
+  assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop, undefined)
   assert.equal(Object.keys(api.visual.getVisualComposition().layouts).length, 0)
+  const resetPersisted = JSON.parse(host.values.get(VISUAL_STATE_KEY))
+  assert.deepEqual(resetPersisted.intents.devices.desktop['layout:player'], {kind: 'builtin'})
+  assert.equal(resetPersisted.intents.global.preset.ref, 'clear.dream/presets/player')
+  assert.equal(resetPersisted.composition.paramsByScope?.desktop, undefined)
   await new Promise(resolve => setTimeout(resolve, 20))
 })
 
@@ -246,24 +278,40 @@ test('composition import reports missing dependencies and applies only usable pu
     permissions: [{name: 'player.control'}],
     intents: {
       version: 1,
-      regions: {'region:player.extra': 'missing.pkg/widgets/turntable'},
-      devices: {},
-      global: {preset: 'clear.dream/presets/player'}
+      regions: {},
+      devices: {desktop: {'region:player.extra': 'missing.pkg/widgets/turntable'}},
+      global: {preset: 'other.pkg/presets/should-not-override'}
     },
-    composition: {version: 1, params: {accent: '#334455', 'account-id': 'secret'}, layouts: {}}
+    composition: {
+      version: 1,
+      params: {legacy: 'should-not-override'},
+      layouts: {},
+      paramsByScope: {desktop: {accent: '#334455', 'account-id': 'secret', token: 'secret'}}
+    }
   }
   fireEvent.change(within(dialog).getByLabelText('导入搭配 JSON 内容'), {target: {value: JSON.stringify(payload)}})
+  const writesBeforeParse = host.writes.length
+  const rawBeforeParse = host.values.get(VISUAL_STATE_KEY)
   fireEvent.click(within(dialog).getByRole('button', {name: '解析并检查依赖'}))
   await waitFor(() => assert.match(dialog.textContent, /发现 1 个缺项/))
   assert.match(dialog.textContent, /已忽略权限或私有字段 permissions/)
+  assert.match(dialog.textContent, /已忽略不允许分享的设备外观参数/)
   assert.match(dialog.textContent, /region:player.extra/)
   assert.match(dialog.textContent, /插件未启用或未安装/)
+  assert.equal(host.writes.length, writesBeforeParse)
+  assert.equal(host.values.get(VISUAL_STATE_KEY), rawBeforeParse)
   fireEvent.click(within(dialog).getByRole('button', {name: '应用可用部分'}))
-  await waitFor(() => assert.equal(api.visual.getVisualComposition().params.accent, '#334455'))
-  assert.equal(Object.hasOwn(api.visual.getVisualComposition().params, 'account-id'), false)
+  await waitFor(() => assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.accent, '#334455'))
+  assert.deepEqual(api.visual.getVisualComposition().params, {})
+  assert.equal(Object.hasOwn(api.visual.getVisualComposition().paramsByScope?.desktop ?? {}, 'account-id'), false)
+  assert.equal(Object.hasOwn(api.visual.getVisualComposition().paramsByScope?.desktop ?? {}, 'token'), false)
+  assert.equal(api.visual.getVisualIntents().global.preset.ref, 'clear.dream/presets/player')
   assert.match(view.container.textContent, /已导入可用的搭配内容/)
   assert.equal(api.visual.getVisualSelection().byTarget['region:player.extra'].kind, 'builtin')
   assert.equal(api.visual.getVisualSelection().byTarget.preset.reference, 'clear.dream/presets/player')
+  const persisted = JSON.parse(host.values.get(VISUAL_STATE_KEY))
+  assert.equal(persisted.composition.paramsByScope.desktop.accent, '#334455')
+  assert.equal(persisted.intents.global.preset.ref, 'clear.dream/presets/player')
   await new Promise(resolve => setTimeout(resolve, 20))
 })
 
@@ -282,7 +330,11 @@ test('composition editor configures lyrics and mini-player layout surfaces with 
   await waitFor(() => assert.ok(view.container.querySelector('.composition-preview-surface[data-visual-layout="lyrics"] .composition-region[data-region-id="player.lyrics"]') || view.container.querySelector('.composition-region[data-region-id="player.lyrics"]')))
   fireEvent.click(view.getByRole('button', {name: '上移 player.title'}))
   fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
-  await waitFor(() => assert.ok(api.visual.getVisualComposition().layouts['desktop|layout:lyrics']))
+  const lyricsAdjustmentKey = api.visual.visualLayoutAdjustmentKey('desktop', 'layout:lyrics', 'clear.dream/layouts/lyrics')
+  await waitFor(() => assert.ok(api.visual.getVisualComposition().adjustments?.[lyricsAdjustmentKey]))
+  assert.equal(api.visual.getVisualComposition().layouts['desktop|layout:lyrics'], undefined)
+  assert.deepEqual(api.visual.getVisualComposition().adjustments[lyricsAdjustmentKey], [{op: 'move', region: 'player.title', before: 'player.back'}])
+  assert.equal(api.visual.getVisualIntents().devices.desktop['layout:lyrics'].ref, 'clear.dream/layouts/lyrics')
   assert.equal(api.visual.getVisualSelection().byTarget['layout:lyrics'].reference, 'clear.dream/layouts/lyrics')
   fireEvent.change(view.getByLabelText('选择布局表面'), {target: {value: 'layout:mini-player'}})
   const miniLayoutSelect = view.getByLabelText('选择布局')
@@ -329,9 +381,186 @@ test('composition editor selects, previews and overrides the readonly floating l
 
   fireEvent.click(view.getByRole('button', {name: '下移 lyrics.title'}))
   fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
-  await waitFor(() => assert.ok(api.visual.getVisualComposition().layouts['desktop|layout:floating-lyrics']))
+  const floatingAdjustmentKey = api.visual.visualLayoutAdjustmentKey('desktop', 'layout:floating-lyrics', 'clear.dream/layouts/floating')
+  await waitFor(() => assert.ok(api.visual.getVisualComposition().adjustments?.[floatingAdjustmentKey]))
+  assert.equal(api.visual.getVisualComposition().layouts['desktop|layout:floating-lyrics'], undefined)
+  assert.deepEqual(api.visual.getVisualComposition().adjustments[floatingAdjustmentKey], [{op: 'move', region: 'lyrics.title', after: 'lyrics.accessory'}])
+  assert.equal(api.visual.getVisualIntents().devices.desktop['layout:floating-lyrics'].ref, 'clear.dream/layouts/floating')
   assert.equal(api.visual.getVisualSelection().byTarget['layout:floating-lyrics'].reference, 'clear.dream/layouts/floating')
   assert.equal(api.visual.getVisualSelection().byTarget['region:lyrics.accessory'].reference, 'clear.dream/widgets/lyrics-badge')
+  await new Promise(resolve => setTimeout(resolve, 20))
+})
+
+test('built-in default editor works without plugins using semantic edits, undo/redo, single v2 apply and scoped reset', async t => {
+  const host = await setupHost({withPlugins: false})
+  t.after(() => {
+    host.stop()
+    host.stopComposition()
+  })
+  const view = render(React.createElement(api.CompositionEditor))
+  await waitFor(() => assert.ok(view.container.querySelector('.composition-region[data-region-id="player.accessory"]')))
+  assert.ok(view.container.querySelector('.composition-preview-surface [data-region="player.lyrics"]'))
+  assert.equal(view.getByLabelText('选择搭配预设').value, '__inherit')
+  assert.ok(view.container.querySelector('.composition-region[data-region-id="player.mode"]'))
+  const writesBefore = host.writes.length
+
+  fireEvent.click(view.getByRole('button', {name: '移除 player.accessory'}))
+  await waitFor(() => assert.ok(view.container.querySelector('.composition-region[data-region-id="player.accessory"]') === null))
+  assert.match(view.container.textContent, /区域调整/)
+  fireEvent.click(view.getByRole('button', {name: '撤销上一步搭配修改'}))
+  await waitFor(() => assert.ok(view.container.querySelector('.composition-region[data-region-id="player.accessory"]')))
+  assert.equal(view.container.textContent.includes('区域调整'), false)
+  fireEvent.click(view.getByRole('button', {name: '重做下一步搭配修改'}))
+  await waitFor(() => assert.ok(view.container.querySelector('.composition-region[data-region-id="player.accessory"]') === null))
+  fireEvent.click(view.getByRole('button', {name: '下移 player.mode'}))
+  await waitFor(() => assert.match(view.container.textContent, /player.mode/))
+  assert.equal(host.writes.length, writesBefore)
+
+  fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
+  const adjustmentKey = api.visual.visualLayoutAdjustmentKey('desktop', 'layout:player', 'builtin/player@1')
+  await waitFor(() => assert.ok(api.visual.getVisualComposition().adjustments?.[adjustmentKey]))
+  const adjustments = api.visual.getVisualComposition().adjustments[adjustmentKey]
+  assert.ok(adjustments.some(item => item.op === 'hide' && item.region === 'player.accessory'))
+  assert.ok(adjustments.some(item => item.op === 'move' && item.region === 'player.mode' && item.after === 'player.transport'))
+  assert.equal(Object.keys(api.visual.getVisualComposition().layouts).length, 0)
+  assert.deepEqual(api.visual.getVisualComposition().params, {})
+  assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop, undefined)
+  assert.equal(api.visual.getVisualIntents().devices.desktop?.['layout:player'], undefined)
+  assert.equal(host.writes.length, writesBefore + 1)
+  assert.equal(host.writes.at(-1).key, VISUAL_STATE_KEY)
+  const persisted = JSON.parse(host.values.get(VISUAL_STATE_KEY))
+  assert.equal(persisted.revision, 1)
+  assert.deepEqual(
+    persisted.composition.adjustments[adjustmentKey].map(item => item.op),
+    ['hide', 'move']
+  )
+
+  const writesBeforeReset = host.writes.length
+  fireEvent.click(view.getByRole('button', {name: '恢复默认内置搭配'}))
+  await waitFor(() => assert.deepEqual(api.visual.getVisualIntents().devices.desktop['layout:player'], {kind: 'builtin'}))
+  await waitFor(() => assert.equal(api.visual.getVisualComposition().adjustments, undefined))
+  assert.equal(host.writes.length, writesBeforeReset + 1)
+  const resetPersisted = JSON.parse(host.values.get(VISUAL_STATE_KEY))
+  assert.equal(resetPersisted.revision, 2)
+  assert.deepEqual(resetPersisted.intents.devices.desktop['layout:player'], {kind: 'builtin'})
+  assert.equal(resetPersisted.composition.adjustments, undefined)
+  await new Promise(resolve => setTimeout(resolve, 20))
+})
+
+test('composition editor distinguishes explicit builtin preset from re-inheriting without touching global or other devices', async t => {
+  const host = await setupHost()
+  t.after(() => {
+    host.stop()
+    host.stopComposition()
+  })
+  await api.visual.setVisualPreference({scope: 'device', device: 'tablet', target: 'layout:player', choice: 'builtin'})
+  await api.visual.whenVisualSelectionSettled()
+  const view = render(React.createElement(api.CompositionEditor))
+  await waitFor(() => assert.ok(view.container.querySelector('.composition-region[data-region-id="player.lyrics"]')))
+  assert.equal(view.getByLabelText('选择搭配预设').value, '__inherit')
+
+  fireEvent.change(view.getByLabelText('选择搭配预设'), {target: {value: '__builtin'}})
+  fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
+  await waitFor(() => assert.deepEqual(api.visual.getVisualIntents().devices.desktop?.preset, {kind: 'builtin'}))
+  assert.equal(api.visual.getVisualSelection().byTarget.preset.kind, 'builtin')
+  assert.equal(api.visual.getVisualIntents().global.preset.ref, 'clear.dream/presets/player')
+  assert.deepEqual(api.visual.getVisualIntents().devices.tablet?.['layout:player'], {kind: 'builtin'})
+  assert.equal(JSON.parse(host.values.get(VISUAL_STATE_KEY)).intents.devices.desktop.preset.kind, 'builtin')
+
+  await waitFor(() => assert.equal(view.getByLabelText('选择搭配预设').value, '__builtin'))
+  fireEvent.change(view.getByLabelText('选择搭配预设'), {target: {value: '__inherit'}})
+  fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
+  await waitFor(() => assert.equal(api.visual.getVisualIntents().devices.desktop?.preset, undefined))
+  assert.equal(api.visual.getVisualSelection().byTarget.preset.reference, 'clear.dream/presets/player')
+  assert.equal(api.visual.getVisualIntents().global.preset.ref, 'clear.dream/presets/player')
+  assert.deepEqual(api.visual.getVisualIntents().devices.tablet?.['layout:player'], {kind: 'builtin'})
+  const persisted = JSON.parse(host.values.get(VISUAL_STATE_KEY))
+  assert.equal(persisted.intents.devices.desktop?.preset, undefined)
+  assert.equal(persisted.intents.global.preset.ref, 'clear.dream/presets/player')
+  await new Promise(resolve => setTimeout(resolve, 20))
+})
+
+test('composition import cancel never writes, and import failure keeps the previous valid state', async t => {
+  const host = await setupHost()
+  t.after(() => {
+    host.stop()
+    host.stopComposition()
+  })
+  const view = render(React.createElement(api.CompositionEditor))
+  await waitFor(() => assert.ok(view.container.querySelector('.composition-region[data-region-id="player.lyrics"]')))
+  const rawBefore = host.values.get(VISUAL_STATE_KEY)
+  const writesBefore = host.writes.length
+  fireEvent.click(view.getByRole('button', {name: '导入搭配 JSON'}))
+  const dialog = await view.findByRole('dialog', {name: '导入搭配'})
+  const payload = {
+    kind: 'bilimusic.composition',
+    schema: 1,
+    intents: {version: 1, regions: {}, devices: {desktop: {preset: 'clear.dream/presets/player'}}, global: {}},
+    composition: {version: 1, params: {}, layouts: {}, paramsByScope: {desktop: {accent: '#556677'}}}
+  }
+  fireEvent.change(within(dialog).getByLabelText('导入搭配 JSON 内容'), {target: {value: JSON.stringify(payload)}})
+  fireEvent.click(within(dialog).getByRole('button', {name: '解析并检查依赖'}))
+  await waitFor(() => assert.match(dialog.textContent, /所有引用都可用/))
+  assert.equal(host.writes.length, writesBefore)
+  fireEvent.click(within(dialog).getByRole('button', {name: '取消'}))
+  await waitFor(() => assert.ok(view.queryByRole('dialog', {name: '导入搭配'}) === null))
+  assert.equal(host.values.get(VISUAL_STATE_KEY), rawBefore)
+  assert.equal(host.writes.length, writesBefore)
+  assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.accent, undefined)
+
+  host.control.failWrites = true
+  const glow = view.getByLabelText('光晕强度')
+  fireEvent.change(glow, {target: {value: '0.7'}})
+  fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
+  await waitFor(() => assert.match(view.container.textContent, /应用失败：写入本机搭配失败/))
+  assert.equal(host.values.get(VISUAL_STATE_KEY), rawBefore)
+  assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.glow, undefined)
+  host.control.failWrites = false
+  fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
+  await waitFor(() => assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.glow, 0.7))
+  await new Promise(resolve => setTimeout(resolve, 20))
+})
+
+test('editor apply keeps the opening revision so multi-window and account changes fail without overwriting', async t => {
+  const host = await setupHost()
+  t.after(() => {
+    host.stop()
+    host.stopComposition()
+  })
+  const view = render(React.createElement(api.CompositionEditor))
+  await waitFor(() => assert.ok(view.container.querySelector('.composition-region[data-region-id="player.lyrics"]')))
+  const rawBefore = host.values.get(VISUAL_STATE_KEY)
+  const currentDocument = JSON.parse(rawBefore)
+  const otherWindowRaw = JSON.stringify({...currentDocument, revision: currentDocument.revision + 1})
+  host.values.set(VISUAL_STATE_KEY, otherWindowRaw)
+  const writesBefore = host.writes.length
+  fireEvent.change(view.getByLabelText('光晕强度'), {target: {value: '0.9'}})
+  fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
+  await waitFor(() => assert.match(view.container.textContent, /应用失败：搭配已在本机其他窗口更新/))
+  assert.equal(host.values.get(VISUAL_STATE_KEY), otherWindowRaw)
+  assert.equal(host.writes.length, writesBefore)
+  assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.glow, undefined)
+  view.unmount()
+  host.stop()
+  host.stopComposition()
+  await new Promise(resolve => setTimeout(resolve, 20))
+
+  const accountHost = await setupHost()
+  t.after(() => {
+    accountHost.stop()
+    accountHost.stopComposition()
+  })
+  const accountView = render(React.createElement(api.CompositionEditor))
+  await waitFor(() => assert.ok(accountView.container.querySelector('.composition-region[data-region-id="player.lyrics"]')))
+  const accountRawBefore = accountHost.values.get(VISUAL_STATE_KEY)
+  const accountWritesBefore = accountHost.writes.length
+  api.advanceAccountEpoch()
+  fireEvent.change(accountView.getByLabelText('光晕强度'), {target: {value: '0.9'}})
+  fireEvent.click(accountView.getByRole('button', {name: '应用搭配更改'}))
+  await waitFor(() => assert.match(accountView.container.textContent, /应用失败：搭配状态已变化/))
+  assert.equal(accountHost.values.get(VISUAL_STATE_KEY), accountRawBefore)
+  assert.equal(accountHost.writes.length, accountWritesBefore)
+  assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.glow, undefined)
   await new Promise(resolve => setTimeout(resolve, 20))
 })
 

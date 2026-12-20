@@ -27,22 +27,43 @@ import {
   type VisualUnavailableReason
 } from './rules'
 import {getVisualBuiltinLayout} from './layout'
+import {isVisualFloatingWindowName, normalizeVisualWindow, resolveVisualDeviceContext, VISUAL_DEVICE_MAIN_WINDOW, VISUAL_DEVICE_FLOATING_WINDOW} from './device'
+import {commitVisualState, commitVisualStateAsync, configureVisualStateStore, getVisualState} from './storage'
+import {normalizeVisualComposition, type VisualComposition} from './compositionModel'
+import {clearScopedDraftLayoutState, visualCompositionDraft} from './composition'
 
 export type VisualPreferenceScope = 'region' | 'device' | 'global'
-export type VisualPreferenceInput = {readonly target: string; readonly choice: unknown; readonly scope?: VisualPreferenceScope; readonly device?: string}
-export type VisualPreferenceClearInput = {readonly target: string; readonly scope?: VisualPreferenceScope; readonly device?: string}
-export type VisualRestoreBuiltinInput = {readonly target: string; readonly device?: string}
+export type VisualPreferenceInput = {readonly target: string; readonly choice: unknown; readonly scope?: VisualPreferenceScope; readonly device?: string; readonly window?: string}
+export type VisualPreferenceClearInput = {readonly target: string; readonly scope?: VisualPreferenceScope; readonly device?: string; readonly window?: string}
+export type VisualRestoreBuiltinInput = {
+  readonly target: string
+  readonly device?: string
+  readonly window?: string
+  /** Optional open-session guards. When provided, a stale selection revision,
+   * storage revision or account epoch rejects the restore before writing. */
+  readonly expectedSelectionRevision?: number
+  readonly expectedStateRevision?: number
+  readonly expectedAccountEpoch?: number
+}
 export type VisualRestoreBuiltinResult = {readonly ok: true; readonly snapshot: VisualSelectionSnapshot} | {readonly ok: false; readonly reason: string}
-export type VisualHostContextInput = Partial<Pick<VisualResolutionContext, 'platform' | 'device' | 'reducedMotion' | 'protectedTargets'>>
+export type VisualHostContextInput = Partial<Pick<VisualResolutionContext, 'platform' | 'device' | 'window' | 'reducedMotion' | 'protectedTargets'>> & {readonly deviceHint?: string}
 export type VisualDocumentLoader = (request: {readonly pluginId: string; readonly digest: string; readonly category: VisualCategory; readonly id: string}) => Promise<VisualDocumentInput>
-export type VisualHostOptions = {readonly storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>; readonly loadDocument?: VisualDocumentLoader}
+export type VisualHostOptions = {readonly storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>; readonly loadDocument?: VisualDocumentLoader; readonly window?: string; readonly platform?: string; readonly device?: string; readonly readOnly?: boolean}
 export type VisualHostChangeKind = 'commit' | 'invalidate' | 'dispose'
 export type VisualHostChange = {readonly kind: VisualHostChangeKind; readonly reason: string; readonly previous?: VisualSelectionSnapshot}
 export type VisualSelectionListener = (snapshot: VisualSelectionSnapshot, change: VisualHostChange) => void
 export type PreparedVisualSelection = ({readonly ok: true; readonly snapshot: VisualSelectionSnapshot} | {readonly ok: false; readonly reason: string}) & {readonly dispose: () => void}
-export type VisualPrepareInput = {readonly intents?: VisualIntents; readonly context?: VisualHostContextInput}
-
-const STORAGE_KEY = 'bilimusic.visual.intents.v1'
+export type VisualPrepareInput = {
+  readonly intents?: VisualIntents
+  readonly composition?: VisualComposition
+  readonly context?: VisualHostContextInput
+  /** Open-session baseline. Async preparation and commit stay bound to the
+   * selection/storage revision and account the editor opened with instead of
+   * silently capturing a newer revision and masking a concurrent change. */
+  readonly baseRevision?: number
+  readonly baseStateRevision?: number
+  readonly expectedAccountEpoch?: number
+}
 
 type InternalPrepared = {
   readonly ok: boolean
@@ -52,7 +73,10 @@ type InternalPrepared = {
   readonly session: number
   readonly epoch: number
   readonly baseRevision: number
+  readonly baseStateRevision: number
+  readonly composition?: VisualComposition
   canceled: boolean
+  failureReason?: string
 }
 
 type CacheEntry = {
@@ -67,12 +91,12 @@ type CacheEntry = {
 
 const state: {
   initialized: boolean
-  initializedStorage: boolean
-  storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined
   customLoader: VisualDocumentLoader | undefined
   extensions: readonly VisualExtension[]
   platform: string
   device: string
+  configuredDevice: string | undefined
+  window: string
   reducedMotionMedia: boolean
   reducedMotionOverride: boolean | undefined
   protectedTargets: readonly string[]
@@ -90,12 +114,12 @@ const state: {
   media: MediaQueryList | undefined
 } = {
   initialized: false,
-  initializedStorage: false,
-  storage: undefined,
   customLoader: undefined,
   extensions: [],
   platform: 'linux',
   device: 'desktop',
+  configuredDevice: undefined,
+  window: VISUAL_DEVICE_MAIN_WINDOW,
   reducedMotionMedia: false,
   reducedMotionOverride: undefined,
   protectedTargets: [],
@@ -117,14 +141,6 @@ const preparedInternals = new WeakMap<object, InternalPrepared>()
 let prepareChain: Promise<void> = Promise.resolve()
 let installCounter = 0
 
-function defaultStorage() {
-  try {
-    return typeof localStorage !== 'undefined' ? localStorage : undefined
-  } catch {
-    return undefined
-  }
-}
-
 function mediaPreference() {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return undefined
   try {
@@ -132,19 +148,6 @@ function mediaPreference() {
   } catch {
     return undefined
   }
-}
-
-function defaultDevice(platform: string) {
-  if (platform === 'car') return 'car'
-  if (typeof window !== 'undefined') {
-    const search = typeof location !== 'undefined' ? location.search : ''
-    if (search.includes('window=lyrics') || search.includes('window=tray')) return 'floating'
-    const width = typeof window.innerWidth === 'number' ? window.innerWidth : 0
-    if (width > 0 && width <= 600) return 'phone'
-    if (width > 0 && width <= 1024) return 'tablet'
-  }
-  if (platform === 'ios' || platform === 'android' || platform === 'harmony') return 'phone'
-  return 'desktop'
 }
 
 function compareText(left: string, right: string) {
@@ -188,27 +191,13 @@ function extensionDigest(extension: VisualExtension) {
   return typeof extension.digest === 'string' && extension.digest ? extension.digest : extension.manifest.version
 }
 
-function contextFromState(): Required<Pick<VisualResolutionContext, 'platform' | 'device' | 'reducedMotion'>> & {readonly protectedTargets: readonly string[]} {
+function contextFromState(): Required<Pick<VisualResolutionContext, 'platform' | 'device' | 'reducedMotion'>> & {readonly window: string; readonly protectedTargets: readonly string[]} {
   return {
     platform: state.platform,
     device: state.device,
+    window: state.window,
     reducedMotion: state.reducedMotionOverride ?? state.reducedMotionMedia,
     protectedTargets: state.protectedTargets
-  }
-}
-
-function loadIntentsFromStorage() {
-  if (!state.initializedStorage) {
-    state.initializedStorage = true
-    const storage = state.storage ?? defaultStorage()
-    if (storage) {
-      try {
-        const raw = storage.getItem(STORAGE_KEY)
-        state.intents = raw ? normalizeVisualIntents(JSON.parse(raw)) : emptyVisualIntents()
-      } catch {
-        // Keep the in-memory preferences when storage is unavailable or malformed.
-      }
-    }
   }
 }
 
@@ -216,19 +205,8 @@ function ensureInitialized() {
   if (state.initialized) return
   state.initialized = true
   state.sessionEpoch = accountEpoch()
-  loadIntentsFromStorage()
+  state.intents = getVisualState().intents
   state.current = emptyVisualSelection(state.intents, contextFromState(), state.revision)
-}
-
-function persistIntents() {
-  const storage = state.storage ?? defaultStorage()
-  if (!storage) return
-  try {
-    if (Object.keys(state.intents.regions).length === 0 && Object.keys(state.intents.global).length === 0 && Object.keys(state.intents.devices).length === 0) storage.removeItem(STORAGE_KEY)
-    else storage.setItem(STORAGE_KEY, JSON.stringify(state.intents))
-  } catch {
-    // Preferences remain available in memory.
-  }
 }
 
 function notify(snapshot: VisualSelectionSnapshot, change: VisualHostChange) {
@@ -245,6 +223,7 @@ function selectionKey(snapshot: VisualSelectionSnapshot) {
   return JSON.stringify({
     platform: snapshot.platform,
     device: snapshot.device,
+    window: snapshot.window,
     reducedMotion: snapshot.reducedMotion,
     intents: snapshot.intents,
     preset: snapshot.preset ? {reference: snapshot.preset.reference, digest: snapshot.preset.digest, params: snapshot.preset.params, layout: snapshot.preset.layout, bindings: snapshot.preset.bindings} : undefined,
@@ -443,8 +422,8 @@ async function loadSelectionDocument(extension: VisualExtension, parsed: Extract
   }
 }
 
-async function buildPrepared(intents: VisualIntents, extensions: readonly VisualExtension[], context: VisualResolutionContext, baseRevision: number, generation: number, session: number, epoch: number): Promise<InternalPrepared> {
-  const base = {generation, session, epoch, baseRevision, canceled: false}
+async function buildPrepared(intents: VisualIntents, extensions: readonly VisualExtension[], context: VisualResolutionContext, baseRevision: number, baseStateRevision: number, generation: number, session: number, epoch: number, composition?: VisualComposition): Promise<InternalPrepared> {
+  const base = {generation, session, epoch, baseRevision, baseStateRevision, ...(composition !== undefined ? {composition} : {}), canceled: false}
   try {
     const documents = await loadSelectionDocuments(intents, extensions, context, generation, session, epoch)
     if (!stillCurrent(generation, session, epoch)) return {...base, ok: false, reason: 'stale_context'}
@@ -469,21 +448,84 @@ function publicPrepared(internal: InternalPrepared): PreparedVisualSelection {
   return prepared
 }
 
-function commitInternal(internal: InternalPrepared, reason: string, kind: VisualHostChangeKind = 'commit') {
-  if (!internal.ok || !internal.snapshot || internal.canceled) return false
-  if (state.generation !== internal.generation || state.session !== internal.session || accountEpoch() !== internal.epoch || state.revision !== internal.baseRevision) return false
+function commitInternal(internal: InternalPrepared, reason: string, kind: VisualHostChangeKind = 'commit'): {readonly ok: boolean; readonly reason?: string} {
+  if (!internal.ok || !internal.snapshot || internal.canceled) return {ok: false, reason: internal.reason ?? 'unavailable'}
+  if (state.generation !== internal.generation || state.session !== internal.session || accountEpoch() !== internal.epoch || state.revision !== internal.baseRevision) return {ok: false, reason: 'stale_context'}
   const snapshot = internal.snapshot
   const intentsChanged = JSON.stringify(state.intents) !== JSON.stringify(snapshot.intents)
-  if (intentsChanged) {
-    state.intents = normalizeVisualIntents(snapshot.intents)
-    persistIntents()
+  const compositionChanged = internal.composition !== undefined && JSON.stringify(internal.composition) !== JSON.stringify(getVisualState().composition)
+  if (intentsChanged || compositionChanged) {
+    const nextIntents = normalizeVisualIntents(snapshot.intents)
+    const committed = commitVisualState({
+      baseRevision: internal.baseStateRevision,
+      ...(intentsChanged ? {intents: nextIntents} : {}),
+      ...(compositionChanged && internal.composition ? {composition: internal.composition} : {})
+    })
+    if (!committed.ok) {
+      internal.failureReason = committed.reason
+      return {ok: false, reason: committed.reason}
+    }
+    state.intents = committed.state.intents
   }
   const previous = state.current
   state.revision += 1
   const next = snapshot.revision === state.revision ? snapshot : withRevision(snapshot, state.revision)
   state.current = next
   notify(next, {kind, reason, previous})
-  return true
+  return {ok: true}
+}
+
+async function commitInternalAsync(internal: InternalPrepared, reason: string, kind: VisualHostChangeKind = 'commit'): Promise<{readonly ok: boolean; readonly reason?: string}> {
+  if (!internal.ok || !internal.snapshot || internal.canceled) {
+    const failure = internal.reason ?? 'unavailable'
+    internal.failureReason = failure
+    return {ok: false, reason: failure}
+  }
+  if (state.generation !== internal.generation || state.session !== internal.session || accountEpoch() !== internal.epoch || state.revision !== internal.baseRevision) {
+    internal.failureReason = 'stale_context'
+    return {ok: false, reason: 'stale_context'}
+  }
+  const snapshot = internal.snapshot
+  const intentsChanged = JSON.stringify(state.intents) !== JSON.stringify(snapshot.intents)
+  const compositionChanged = internal.composition !== undefined && JSON.stringify(internal.composition) !== JSON.stringify(getVisualState().composition)
+  if (intentsChanged || compositionChanged) {
+    const nextIntents = normalizeVisualIntents(snapshot.intents)
+    const committed = await commitVisualStateAsync({
+      baseRevision: internal.baseStateRevision,
+      ...(intentsChanged ? {intents: nextIntents} : {}),
+      ...(compositionChanged && internal.composition ? {composition: internal.composition} : {}),
+      expectedAccountEpoch: internal.epoch,
+      validate: () => !internal.canceled && state.generation === internal.generation && state.session === internal.session && state.revision === internal.baseRevision && accountEpoch() === internal.epoch
+    })
+    if (!committed.ok) {
+      internal.failureReason = committed.reason
+      return {ok: false, reason: committed.reason}
+    }
+    if (internal.canceled || state.generation !== internal.generation || state.session !== internal.session || accountEpoch() !== internal.epoch || state.revision !== internal.baseRevision) return {ok: false, reason: 'stale_context'}
+    state.intents = committed.state.intents
+  }
+  const previous = state.current
+  state.revision += 1
+  const next = snapshot.revision === state.revision ? snapshot : withRevision(snapshot, state.revision)
+  state.current = next
+  notify(next, {kind, reason, previous})
+  return {ok: true}
+}
+
+function commitPrepared(prepared: PreparedVisualSelection, reason: string, kind: VisualHostChangeKind = 'commit'): {readonly ok: boolean; readonly reason?: string} {
+  ensureInitialized()
+  if (!prepared || typeof prepared !== 'object') return {ok: false, reason: 'invalid_argument'}
+  const internal = preparedInternals.get(prepared)
+  if (!internal) return {ok: false, reason: 'invalid_argument'}
+  return commitInternal(internal, reason, kind)
+}
+
+async function commitPreparedAsync(prepared: PreparedVisualSelection, reason: string, kind: VisualHostChangeKind = 'commit'): Promise<{readonly ok: boolean; readonly reason?: string}> {
+  ensureInitialized()
+  if (!prepared || typeof prepared !== 'object') return {ok: false, reason: 'invalid_argument'}
+  const internal = preparedInternals.get(prepared)
+  if (!internal) return {ok: false, reason: 'invalid_argument'}
+  return commitInternalAsync(internal, reason, kind)
 }
 
 async function applyCurrentSelection(reason: string) {
@@ -493,6 +535,7 @@ async function applyCurrentSelection(reason: string) {
   const session = state.session
   const epoch = accountEpoch()
   const baseRevision = state.revision
+  const baseStateRevision = getVisualState().revision
   const intents = state.intents
   const context = contextFromState()
   const extensions = state.extensions
@@ -501,7 +544,7 @@ async function applyCurrentSelection(reason: string) {
     const outcome = await executeWithCapabilityGuard({
       checkBefore: () => assessCapabilityAccess({available: true, authorized: true, executionValid: usable()}),
       checkAfter: () => assessCapabilityAccess({available: true, authorized: true, executionValid: usable()}),
-      run: () => buildPrepared(intents, extensions, context, baseRevision, generation, session, epoch),
+      run: () => buildPrepared(intents, extensions, context, baseRevision, baseStateRevision, generation, session, epoch),
       commit: candidate => {
         if (candidate.ok) commitInternal(candidate, reason, 'commit')
       }
@@ -530,6 +573,7 @@ function extensionSignature(extensions: readonly VisualExtension[], context: Ret
     extensions.map(extension => [extension.manifest.id, extensionDigest(extension), extension.manifest.version, extension.grants ?? null, extension.manifest.contributes ?? null, extension.manifest.dependencies ?? null, extension.manifest.platforms ?? null, extension.manifest.permissions ?? null]),
     context.platform,
     context.device,
+    context.window,
     context.reducedMotion,
     context.protectedTargets
   ])
@@ -601,13 +645,22 @@ function currentEntriesInvalid(extensions: readonly VisualExtension[], context: 
 }
 
 export function installVisualHost(options: VisualHostOptions = {}) {
-  ensureInitialized()
+  const platform = typeof options.platform === 'string' && options.platform.trim() ? options.platform.trim() : 'linux'
+  const explicitDevice = typeof options.device === 'string' && options.device.trim() ? options.device.trim() : undefined
+  const initialContext = resolveVisualDeviceContext({
+    platform,
+    ...(explicitDevice ? {device: explicitDevice} : {}),
+    window: normalizeVisualWindow(options.window)
+  })
+  const readOnly = options.readOnly === true || (options.readOnly !== false && isVisualFloatingWindowName(options.window))
+  const stopStore = configureVisualStateStore({storage: options.storage, readOnly})
+  state.initialized = true
   state.sessionEpoch = accountEpoch()
-  if (options.storage) {
-    state.storage = options.storage
-    state.initializedStorage = false
-    loadIntentsFromStorage()
-  }
+  state.platform = initialContext.platform
+  state.device = initialContext.device
+  state.configuredDevice = explicitDevice
+  state.window = initialContext.window
+  state.intents = getVisualState().intents
   state.customLoader = options.loadDocument
   state.prepareEnabled = true
   const token = ++installCounter
@@ -654,6 +707,7 @@ export function installVisualHost(options: VisualHostOptions = {}) {
     const empty = emptyVisualSelection(state.intents, contextFromState(), 0)
     publish(empty, {kind: 'dispose', reason: 'host_stopped'}, true)
     state.listeners.clear()
+    stopStore()
   }
 }
 
@@ -663,12 +717,13 @@ export function refreshVisualExtensions(extensionsInput: unknown, contextInput: 
   const extensions = normalizeExtensions(extensionsInput)
   const previousSignature = extensionSignature(state.extensions, contextFromState())
   const platform = typeof contextInput.platform === 'string' && contextInput.platform ? contextInput.platform : state.platform
-  const device = requestedDevice(contextInput, platform)
+  const {device, window} = requestedVisualDevice(contextInput, platform)
   if (typeof contextInput.reducedMotion === 'boolean') state.reducedMotionOverride = contextInput.reducedMotion
   const protectedTargets = contextInput.protectedTargets !== undefined ? normalizeProtectedTargets(contextInput.protectedTargets) : state.protectedTargets
   const nextContext = {
     platform,
     device,
+    window,
     reducedMotion: state.reducedMotionOverride ?? state.reducedMotionMedia,
     protectedTargets
   }
@@ -677,6 +732,8 @@ export function refreshVisualExtensions(extensionsInput: unknown, contextInput: 
   state.extensions = extensions
   state.platform = platform
   state.device = device
+  if (typeof contextInput.device === 'string' && contextInput.device.trim()) state.configuredDevice = contextInput.device.trim()
+  state.window = window
   state.protectedTargets = protectedTargets
   state.generation += 1
   pruneCache()
@@ -688,10 +745,64 @@ export function refreshVisualExtensions(extensionsInput: unknown, contextInput: 
   return schedulePrepare('extensions')
 }
 
-function requestedDevice(contextInput: VisualHostContextInput, platform: string) {
-  if (typeof contextInput.device === 'string' && contextInput.device) return contextInput.device
-  if (platform === state.platform && state.device) return state.device
-  return defaultDevice(platform)
+function requestedVisualDevice(contextInput: VisualHostContextInput, platform: string) {
+  const samePlatform = platform === state.platform
+  const explicitDevice = typeof contextInput.device === 'string' && contextInput.device ? contextInput.device : undefined
+  const deviceInput = explicitDevice ?? (samePlatform ? state.device : state.configuredDevice)
+  const windowInput = typeof contextInput.window === 'string' && contextInput.window ? contextInput.window : state.window
+  const requested = resolveVisualDeviceContext({
+    platform,
+    ...(deviceInput ? {device: deviceInput} : {}),
+    ...(windowInput ? {window: windowInput} : {}),
+    ...(typeof contextInput.deviceHint === 'string' && contextInput.deviceHint ? {deviceHint: contextInput.deviceHint} : {})
+  })
+  return {device: requested.device, window: requested.window}
+}
+
+function preferenceWindow(explicitDevice: string, explicitWindow: string): string {
+  if (!explicitDevice) return explicitWindow || state.window
+  if (explicitWindow) return explicitWindow
+  return explicitDevice === VISUAL_DEVICE_FLOATING_WINDOW ? VISUAL_DEVICE_FLOATING_WINDOW : VISUAL_DEVICE_MAIN_WINDOW
+}
+
+function preferenceDeviceContext(input: {readonly device?: string; readonly window?: string}) {
+  const explicitDevice = typeof input.device === 'string' ? input.device.trim() : ''
+  const explicitWindow = typeof input.window === 'string' ? input.window.trim() : ''
+  const rawDevice = explicitDevice || state.device
+  const rawWindow = preferenceWindow(explicitDevice, explicitWindow)
+  return resolveVisualDeviceContext({platform: state.platform, device: rawDevice, window: rawWindow})
+}
+
+function preferenceDeviceKey(input: {readonly device?: string; readonly window?: string}) {
+  return preferenceDeviceContext(input).scopeKey
+}
+
+function deviceForPreference(input: {readonly device?: string; readonly window?: string}, scope: VisualPreferenceScope) {
+  return scope === 'device' ? preferenceDeviceKey(input) : ''
+}
+
+type PreferenceGuard = {readonly epoch: number; readonly token: number; readonly generation: number; readonly session: number}
+
+function preferenceGuard(): PreferenceGuard {
+  return {epoch: accountEpoch(), token: state.installToken, generation: state.generation, session: state.session}
+}
+
+function preferenceGuardCurrent(guard: PreferenceGuard) {
+  return guard.token === state.installToken && guard.generation === state.generation && guard.session === state.session && guard.epoch === accountEpoch()
+}
+
+async function persistPreference(nextIntents: VisualIntents, guard: PreferenceGuard): Promise<boolean> {
+  const current = getVisualState()
+  const committed = await commitVisualStateAsync({
+    baseRevision: current.revision,
+    intents: nextIntents,
+    expectedAccountEpoch: guard.epoch,
+    validate: () => preferenceGuardCurrent(guard)
+  })
+  if (!committed.ok) return false
+  if (!preferenceGuardCurrent(guard)) return false
+  state.intents = committed.state.intents
+  return true
 }
 
 export function invalidateVisualExtensions(ids: ReadonlySet<string>) {
@@ -758,26 +869,64 @@ export async function prepareVisualSelection(input: VisualPrepareInput = {}): Pr
   syncSessionEpoch()
   const intents = input.intents ? normalizeVisualIntents(input.intents) : state.intents
   const baseContext = contextFromState()
-  const context = {
-    platform: input.context?.platform ?? baseContext.platform,
+  const platform = input.context?.platform ?? baseContext.platform
+  const deviceContext = resolveVisualDeviceContext({
+    platform,
     device: input.context?.device ?? baseContext.device,
+    window: input.context?.window ?? baseContext.window
+  })
+  const context = {
+    platform,
+    device: deviceContext.device,
+    window: deviceContext.window,
     reducedMotion: input.context?.reducedMotion ?? baseContext.reducedMotion,
     protectedTargets: input.context?.protectedTargets !== undefined ? normalizeProtectedTargets(input.context.protectedTargets) : baseContext.protectedTargets
   }
   const generation = state.generation
   const session = state.session
-  const epoch = accountEpoch()
-  const baseRevision = state.revision
-  const internal = await buildPrepared(intents, state.extensions, context, baseRevision, generation, session, epoch)
+  const currentEpoch = accountEpoch()
+  const epoch = input.expectedAccountEpoch ?? currentEpoch
+  const baseRevision = input.baseRevision ?? state.revision
+  const currentStateRevision = getVisualState().revision
+  const baseStateRevision = input.baseStateRevision ?? currentStateRevision
+  const reject = (reason: string): PreparedVisualSelection => {
+    const internal: InternalPrepared = {
+      ok: false,
+      reason,
+      generation,
+      session,
+      epoch,
+      baseRevision,
+      baseStateRevision,
+      ...(input.composition !== undefined ? {composition: normalizeVisualComposition(input.composition)} : {}),
+      canceled: false
+    }
+    return publicPrepared(internal)
+  }
+  if (currentEpoch !== epoch) return reject('stale_context')
+  if (baseRevision !== state.revision) return reject('stale_context')
+  if (baseStateRevision !== currentStateRevision) return reject('stale_revision')
+  const composition = input.composition !== undefined ? normalizeVisualComposition(input.composition) : undefined
+  const internal = await buildPrepared(intents, state.extensions, context, baseRevision, baseStateRevision, generation, session, epoch, composition)
   return publicPrepared(internal)
 }
 
 export function commitVisualSelection(prepared: PreparedVisualSelection) {
-  ensureInitialized()
-  if (!prepared || typeof prepared !== 'object') return false
+  return commitPrepared(prepared, 'prepared', 'commit').ok
+}
+
+export async function commitVisualSelectionAsync(prepared: PreparedVisualSelection) {
+  return (await commitPreparedAsync(prepared, 'prepared', 'commit')).ok
+}
+
+/** Failure reason for the latest commit attempt on a prepared selection, or the
+ * preparation failure reason when the selection could not be prepared. */
+export function getVisualPreparedFailureReason(prepared: PreparedVisualSelection): string | undefined {
+  if (!prepared || typeof prepared !== 'object') return 'invalid_argument'
   const internal = preparedInternals.get(prepared)
-  if (!internal) return false
-  return commitInternal(internal, 'prepared', 'commit')
+  if (!internal) return 'invalid_argument'
+  if (!internal.ok) return internal.reason ?? 'unavailable'
+  return internal.failureReason
 }
 
 export function whenVisualSelectionSettled() {
@@ -789,10 +938,13 @@ export async function setVisualPreference(input: VisualPreferenceInput): Promise
   syncSessionEpoch()
   const normalizedTarget = normalizeVisualTarget(input.target)
   if (!normalizedTarget) return state.current
-  const scope = input.scope ?? (normalizedTarget === 'preset' || normalizedTarget.startsWith('layout:') ? 'global' : 'region')
-  const device = input.device ?? (scope === 'device' ? state.device : '')
-  state.intents = withVisualPreference(state.intents, scope, normalizedTarget, input.choice, device)
-  persistIntents()
+  const guard = preferenceGuard()
+  const scope = input.scope ?? 'device'
+  const device = deviceForPreference(input, scope)
+  const nextIntents = withVisualPreference(state.intents, scope, normalizedTarget, input.choice, device)
+  if (JSON.stringify(nextIntents) === JSON.stringify(state.intents)) return state.current
+  if (!(await persistPreference(nextIntents, guard))) return state.current
+  if (!preferenceGuardCurrent(guard)) return state.current
   state.generation += 1
   return schedulePrepare('preference')
 }
@@ -802,10 +954,13 @@ export async function clearVisualPreference(input: VisualPreferenceClearInput): 
   syncSessionEpoch()
   const normalizedTarget = normalizeVisualTarget(input.target)
   if (!normalizedTarget) return state.current
-  const scope = input.scope ?? (normalizedTarget === 'preset' || normalizedTarget.startsWith('layout:') ? 'global' : 'region')
-  const device = input.device ?? (scope === 'device' ? state.device : '')
-  state.intents = withVisualPreference(state.intents, scope, normalizedTarget, null, device)
-  persistIntents()
+  const guard = preferenceGuard()
+  const scope = input.scope ?? 'device'
+  const device = deviceForPreference(input, scope)
+  const nextIntents = withVisualPreference(state.intents, scope, normalizedTarget, null, device)
+  if (JSON.stringify(nextIntents) === JSON.stringify(state.intents)) return state.current
+  if (!(await persistPreference(nextIntents, guard))) return state.current
+  if (!preferenceGuardCurrent(guard)) return state.current
   state.generation += 1
   return schedulePrepare('preference')
 }
@@ -813,10 +968,32 @@ export async function clearVisualPreference(input: VisualPreferenceClearInput): 
 export async function resetVisualPreferences(): Promise<VisualSelectionSnapshot> {
   ensureInitialized()
   syncSessionEpoch()
-  state.intents = emptyVisualIntents()
-  persistIntents()
+  const guard = preferenceGuard()
+  const nextIntents = emptyVisualIntents()
+  if (JSON.stringify(nextIntents) === JSON.stringify(state.intents)) return state.current
+  if (!(await persistPreference(nextIntents, guard))) return state.current
+  if (!preferenceGuardCurrent(guard)) return state.current
   state.generation += 1
   return schedulePrepare('preference')
+}
+
+const RESERVED_DEVICE_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
+
+function restoreTargetComposition(intents: VisualIntents, current: VisualComposition, target: string, deviceContext: ReturnType<typeof preferenceDeviceContext>): VisualComposition {
+  if (!target.startsWith('layout:')) return current
+  const compositionDraft = visualCompositionDraft(intents, current, 'device', deviceContext.device, {window: deviceContext.window, platform: deviceContext.platform})
+  return clearScopedDraftLayoutState(compositionDraft, {
+    scope: 'device',
+    device: deviceContext.device,
+    window: deviceContext.window,
+    platform: deviceContext.platform,
+    target
+  }).composition
+}
+
+function restoreContextIsStale(input: VisualRestoreBuiltinInput): boolean {
+  if (typeof input.expectedAccountEpoch === 'number' && accountEpoch() !== input.expectedAccountEpoch) return true
+  return typeof input.expectedSelectionRevision === 'number' && state.revision !== input.expectedSelectionRevision
 }
 
 /** Restore one target to the trusted built-in layout for the effective device.
@@ -830,18 +1007,31 @@ export async function restoreVisualBuiltinPreference(input: VisualRestoreBuiltin
   const target = normalizeVisualTarget(input.target)
   if (!target) return {ok: false, reason: 'invalid_argument'}
   const requestedDevice = typeof input.device === 'string' ? input.device.trim() : ''
-  const device = requestedDevice || state.device
-  if (!device || device.length > 64 || device === '__proto__' || device === 'constructor' || device === 'prototype') return {ok: false, reason: 'invalid_argument'}
-  const regions = {...state.intents.regions}
-  if (regions[target]) delete regions[target]
-  const nextIntents = withVisualPreference(normalizeVisualIntents({...state.intents, regions}), 'device', target, {kind: 'builtin'}, device)
-  if (JSON.stringify(nextIntents) === JSON.stringify(state.intents)) return {ok: true, snapshot: state.current}
-  const prepared = await prepareVisualSelection({intents: nextIntents})
+  if (RESERVED_DEVICE_KEYS.has(requestedDevice)) return {ok: false, reason: 'invalid_argument'}
+  const deviceContext = preferenceDeviceContext({device: requestedDevice || undefined, window: input.window})
+  const device = deviceContext.scopeKey
+  if (!device) return {ok: false, reason: 'invalid_argument'}
+  const nextIntents = withVisualPreference(state.intents, 'device', target, {kind: 'builtin'}, device)
+  const currentComposition = getVisualState().composition
+  const nextComposition = restoreTargetComposition(nextIntents, currentComposition, target, deviceContext)
+  if (JSON.stringify(nextIntents) === JSON.stringify(state.intents) && JSON.stringify(nextComposition) === JSON.stringify(currentComposition)) {
+    return {ok: true, snapshot: state.current}
+  }
+  if (restoreContextIsStale(input)) return {ok: false, reason: 'stale_context'}
+  const prepared = await prepareVisualSelection({
+    intents: nextIntents,
+    composition: nextComposition,
+    context: {platform: deviceContext.platform, device: deviceContext.device, window: deviceContext.window},
+    ...(typeof input.expectedSelectionRevision === 'number' ? {baseRevision: input.expectedSelectionRevision} : {}),
+    ...(typeof input.expectedStateRevision === 'number' ? {baseStateRevision: input.expectedStateRevision} : {}),
+    ...(typeof input.expectedAccountEpoch === 'number' ? {expectedAccountEpoch: input.expectedAccountEpoch} : {})
+  })
   if (!prepared.ok) {
     prepared.dispose()
     return {ok: false, reason: prepared.reason}
   }
-  if (!commitVisualSelection(prepared)) return {ok: false, reason: 'stale_context'}
+  const committed = await commitPreparedAsync(prepared, 'preference', 'commit')
+  if (!committed.ok) return {ok: false, reason: committed.reason ?? 'stale_context'}
   return {ok: true, snapshot: state.current}
 }
 
@@ -954,7 +1144,7 @@ export async function listVisualContributions(contextInput: VisualHostContextInp
   ensureInitialized()
   syncSessionEpoch()
   const platform = typeof contextInput.platform === 'string' && contextInput.platform ? contextInput.platform : state.platform
-  const device = requestedDevice(contextInput, platform)
+  const {device, window} = requestedVisualDevice(contextInput, platform)
   const reducedMotion = typeof contextInput.reducedMotion === 'boolean' ? contextInput.reducedMotion : (state.reducedMotionOverride ?? state.reducedMotionMedia)
   const protectedTargets = contextInput.protectedTargets !== undefined ? normalizeProtectedTargets(contextInput.protectedTargets) : state.protectedTargets
   const generation = state.generation
@@ -965,7 +1155,7 @@ export async function listVisualContributions(contextInput: VisualHostContextInp
   const documents = new Map<string, VisualDocumentInput>()
   await loadDeclaredDocuments(items, generation, session, epoch, documents)
   if (!stillCurrent(generation, session, epoch)) throw Object.assign(new Error('Visual catalog context changed'), {code: 'stale_context'})
-  const catalog = buildVisualCatalog({extensions, documents, context: {platform, device, reducedMotion, protectedTargets}})
+  const catalog = buildVisualCatalog({extensions, documents, context: {platform, device, window, reducedMotion, protectedTargets}})
   const available: VisualContributionRecord[] = []
   const unavailable: VisualUnavailableContribution[] = []
   for (const item of items) {

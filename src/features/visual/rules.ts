@@ -1,6 +1,7 @@
 import {VISUAL, validateVisualDocument} from '../../../packages/plugin-sdk/contract.mjs'
 import {assessCapabilityAccess, selectCapabilityProvider, sortCapabilityProviders, type CapabilityProviderDescriptor} from '../../domain/capabilitySelection'
 import {expandVisualLayoutDocument, getVisualBuiltinLayout, isVisualDerivedLayoutDocument, type VisualBuiltinLayoutReference} from './layout'
+import {resolveVisualDeviceContext, VISUAL_DEVICE_MAIN_WINDOW, visualDeviceKeys} from './device'
 
 export type VisualCategory = 'layouts' | 'widgets' | 'effects' | 'presets'
 
@@ -26,6 +27,10 @@ export type VisualIntents = {
   readonly regions: Readonly<Record<string, VisualChoice>>
   readonly devices: Readonly<Record<string, Readonly<Record<string, VisualChoice>>>>
   readonly global: Readonly<Record<string, VisualChoice>>
+  /** Device-scoped records inherited from legacy v1 data. They stay in the
+   * legacy layer (region > device > global > preset) and are never
+   * overwritten when the current device edits or clears its local override. */
+  readonly inheritedDevices?: Readonly<Record<string, Readonly<Record<string, VisualChoice>>>>
 }
 
 export type VisualReference = {readonly kind: 'plugin'; readonly reference: string; readonly namespace: string; readonly category: VisualCategory; readonly id: string} | {readonly kind: 'host'; readonly reference: string; readonly id: string}
@@ -93,6 +98,7 @@ export type VisualSelectionSnapshot = {
   readonly revision: number
   readonly platform: string
   readonly device: string
+  readonly window?: string
   readonly reducedMotion: boolean
   readonly intents: VisualIntents
   readonly entries: readonly VisualEffectiveEntry[]
@@ -104,6 +110,7 @@ export type VisualSelectionSnapshot = {
 export type VisualResolutionContext = {
   readonly platform: string
   readonly device?: string
+  readonly window?: string
   readonly reducedMotion?: boolean
   readonly protectedTargets?: readonly string[]
 }
@@ -126,7 +133,7 @@ export type VisualContributionRecord = {
 export type VisualAssessment = {readonly ok: true; readonly record: VisualContributionRecord} | {readonly ok: false; readonly reason: VisualUnavailableReason}
 
 export type VisualCatalog = {
-  readonly context: Required<Pick<VisualResolutionContext, 'platform' | 'device' | 'reducedMotion'>> & {readonly protectedTargets: readonly string[]}
+  readonly context: Required<Pick<VisualResolutionContext, 'platform' | 'device' | 'reducedMotion'>> & {readonly window: string; readonly protectedTargets: readonly string[]}
   readonly extensions: ReadonlyMap<string, VisualExtension>
   readonly records: ReadonlyMap<string, VisualContributionRecord>
   readonly providers: readonly VisualProviderRecord[]
@@ -304,7 +311,8 @@ export function normalizeVisualIntents(value: unknown): VisualIntents {
   const regions = freezeChoiceMap(raw.regions)
   const global = freezeChoiceMap(raw.global)
   const devices = isPlainRecord(raw.devices) ? normalizeIntentDevices(raw.devices) : Object.freeze({})
-  return freezeIntents(regions, global, devices)
+  const inheritedDevices = isPlainRecord(raw.inheritedDevices) ? normalizeIntentDevices(raw.inheritedDevices) : Object.freeze({})
+  return freezeIntents(regions, global, devices, inheritedDevices)
 }
 
 function normalizeIntentDevices(value: Record<string, unknown>) {
@@ -317,8 +325,14 @@ function normalizeIntentDevices(value: Record<string, unknown>) {
   return Object.freeze(devices)
 }
 
-function freezeIntents(regions: Readonly<Record<string, VisualChoice>>, global: Readonly<Record<string, VisualChoice>>, devices: Readonly<Record<string, Readonly<Record<string, VisualChoice>>>>): VisualIntents {
-  return Object.freeze({version: 1 as const, regions, devices, global})
+function freezeIntents(regions: Readonly<Record<string, VisualChoice>>, global: Readonly<Record<string, VisualChoice>>, devices: Readonly<Record<string, Readonly<Record<string, VisualChoice>>>>, inheritedDevices?: Readonly<Record<string, Readonly<Record<string, VisualChoice>>>>): VisualIntents {
+  return Object.freeze({
+    version: 1 as const,
+    regions,
+    devices,
+    global,
+    ...(inheritedDevices && Object.keys(inheritedDevices).length ? {inheritedDevices} : {})
+  })
 }
 
 export function emptyVisualIntents(): VisualIntents {
@@ -340,8 +354,8 @@ export function withVisualPreference(intents: VisualIntents, scope: 'region' | '
     else delete copy[target]
     return copy
   }
-  if (scope === 'region') return freezeIntents(Object.freeze(apply(next.regions)), next.global, next.devices)
-  if (scope === 'global') return freezeIntents(next.regions, Object.freeze(apply(next.global)), next.devices)
+  if (scope === 'region') return freezeIntents(Object.freeze(apply(next.regions)), next.global, next.devices, next.inheritedDevices)
+  if (scope === 'global') return freezeIntents(next.regions, Object.freeze(apply(next.global)), next.devices, next.inheritedDevices)
   const key = device.trim()
   if (!key || key.length > 64 || DANGEROUS_KEYS.has(key)) return intents
   const devices = {...next.devices}
@@ -349,7 +363,7 @@ export function withVisualPreference(intents: VisualIntents, scope: 'region' | '
   const updated = apply(existing)
   if (Object.keys(updated).length) devices[key] = Object.freeze(updated)
   else delete devices[key]
-  return freezeIntents(next.regions, next.global, Object.freeze(devices))
+  return freezeIntents(next.regions, next.global, Object.freeze(devices), next.inheritedDevices)
 }
 
 function freezeValue<T>(value: T): T {
@@ -575,7 +589,11 @@ type PluginReference = Extract<VisualReference, {kind: 'plugin'}>
 
 function normalizeContext(context: VisualResolutionContext): NormalizedContext {
   const platform = typeof context.platform === 'string' && context.platform ? context.platform : 'linux'
-  const device = typeof context.device === 'string' && context.device ? context.device : platform
+  const deviceContext = resolveVisualDeviceContext({
+    platform,
+    ...(typeof context.device === 'string' && context.device ? {device: context.device} : {}),
+    ...(typeof context.window === 'string' && context.window ? {window: context.window} : {})
+  })
   const protectedTargets = new Set<string>()
   for (const target of context.protectedTargets ?? []) {
     if (typeof target !== 'string') continue
@@ -585,7 +603,7 @@ function normalizeContext(context: VisualResolutionContext): NormalizedContext {
       if (normalized) protectedTargets.add(normalized)
     }
   }
-  return {platform, device, reducedMotion: Boolean(context.reducedMotion), protectedTargets: [...protectedTargets].sort(compareText)}
+  return {platform, device: deviceContext.device, window: deviceContext.window, reducedMotion: Boolean(context.reducedMotion), protectedTargets: [...protectedTargets].sort(compareText)}
 }
 
 function normalizeExtensionsMap(input: readonly VisualExtension[]) {
@@ -923,20 +941,42 @@ function builtinEntry(target: string, reason?: VisualUnavailableReason, source: 
 }
 
 type PresetDefault = {readonly choice?: VisualChoice; readonly reason?: VisualUnavailableReason}
-type TargetLayer = {readonly source: VisualSource; readonly choice: VisualChoice}
+type TargetLayer = {readonly source: VisualSource; readonly choice: VisualChoice; readonly rank: number; readonly local: boolean}
 type LayerResult = {readonly kind: 'entry'; readonly entry: VisualEffectiveEntry} | {readonly kind: 'skip'; readonly reason: VisualUnavailableReason}
+type TargetResolution = {readonly entry: VisualEffectiveEntry; readonly rank: number; readonly local: boolean}
 
-function collectTargetLayers(intents: VisualIntents, target: string, deviceKeys: readonly string[], presetDefault: PresetDefault | undefined, allowPresetDefaults: boolean) {
+const RANK_LOCAL_DEVICE = 0
+const RANK_LOCAL_PRESET = 1
+const RANK_LEGACY_REGION = 2
+const RANK_LEGACY_DEVICE = 3
+const RANK_LEGACY_GLOBAL = 4
+const RANK_LEGACY_PRESET = 5
+const RANK_BUILTIN = 6
+
+function collectTargetLayers(intents: VisualIntents, target: string, deviceKeys: readonly string[], presetDefault: PresetDefault | undefined, allowPresetDefaults: boolean, localPreset: boolean) {
   const layers: TargetLayer[] = []
-  const regionChoice = intents.regions[target]
-  if (regionChoice) layers.push({source: 'region', choice: regionChoice})
+  // Local overrides form a newer layer: this device's direct choice outranks
+  // the values supplied by its explicit preset, and both outrank the legacy
+  // inheritance layer. The legacy layer keeps v1 priority verbatim:
+  // region > device > global > preset.
   for (const key of deviceKeys) {
     const deviceChoice = intents.devices[key]?.[target]
-    if (deviceChoice) layers.push({source: 'device', choice: deviceChoice})
+    if (deviceChoice) layers.push({source: 'device', choice: deviceChoice, rank: RANK_LOCAL_DEVICE, local: true})
+  }
+  if (allowPresetDefaults && localPreset && presetDefault?.choice) {
+    layers.push({source: 'preset', choice: presetDefault.choice, rank: RANK_LOCAL_PRESET, local: true})
+  }
+  const regionChoice = intents.regions[target]
+  if (regionChoice) layers.push({source: 'region', choice: regionChoice, rank: RANK_LEGACY_REGION, local: false})
+  for (const key of deviceKeys) {
+    const inheritedChoice = intents.inheritedDevices?.[key]?.[target]
+    if (inheritedChoice) layers.push({source: 'device', choice: inheritedChoice, rank: RANK_LEGACY_DEVICE, local: false})
   }
   const globalChoice = intents.global[target]
-  if (globalChoice) layers.push({source: 'global', choice: globalChoice})
-  if (allowPresetDefaults && presetDefault?.choice) layers.push({source: 'preset', choice: presetDefault.choice})
+  if (globalChoice) layers.push({source: 'global', choice: globalChoice, rank: RANK_LEGACY_GLOBAL, local: false})
+  if (allowPresetDefaults && !localPreset && presetDefault?.choice) {
+    layers.push({source: 'preset', choice: presetDefault.choice, rank: RANK_LEGACY_PRESET, local: false})
+  }
   return layers
 }
 
@@ -1004,20 +1044,22 @@ function evaluateLayer(target: string, layer: TargetLayer, catalog: VisualCatalo
   return pluginChoiceResult(target, layer.source, layer.choice.ref, catalog, requiredAction, requiredHostControl)
 }
 
-function resolveTarget(target: string, intents: VisualIntents, catalog: VisualCatalog, deviceKeys: readonly string[], requiredActions: ReadonlyMap<string, string>, presetDefaults: ReadonlyMap<string, PresetDefault>, allowPresetDefaults: boolean): VisualEffectiveEntry {
-  if (catalog.context.protectedTargets.includes(target) || catalog.context.protectedTargets.includes('*')) return builtinEntry(target, 'host_protected')
+function resolveTargetDetailed(target: string, intents: VisualIntents, catalog: VisualCatalog, deviceKeys: readonly string[], requiredActions: ReadonlyMap<string, string>, presetDefaults: ReadonlyMap<string, PresetDefault>, allowPresetDefaults: boolean, localPreset: boolean): TargetResolution {
+  if (catalog.context.protectedTargets.includes(target) || catalog.context.protectedTargets.includes('*')) {
+    return {entry: builtinEntry(target, 'host_protected'), rank: RANK_BUILTIN, local: false}
+  }
   const presetDefault = allowPresetDefaults ? presetDefaults.get(target) : undefined
-  const layers = collectTargetLayers(intents, target, deviceKeys, presetDefault, allowPresetDefaults)
+  const layers = collectTargetLayers(intents, target, deviceKeys, presetDefault, allowPresetDefaults, localPreset)
   const requiredAction = target.startsWith('region:') ? requiredActions.get(target.slice(7)) : undefined
   const requiredHostControl = requiredAction ? `host/controls/${requiredAction}` : undefined
   let firstReason: VisualUnavailableReason | undefined
   for (const layer of layers) {
     const outcome = evaluateLayer(target, layer, catalog, requiredAction, requiredHostControl)
-    if (outcome.kind === 'entry') return outcome.entry
+    if (outcome.kind === 'entry') return {entry: outcome.entry, rank: layer.rank, local: layer.local}
     firstReason ??= outcome.reason
   }
   firstReason ??= presetDefault?.reason ?? 'fallback'
-  return builtinEntry(target, firstReason, 'builtin', requiredHostControl)
+  return {entry: builtinEntry(target, firstReason, 'builtin', requiredHostControl), rank: RANK_BUILTIN, local: false}
 }
 
 function presetDependencyAllowed(record: VisualContributionRecord, namespace: string, platform: string) {
@@ -1095,7 +1137,10 @@ function collectTargetSet(intents: VisualIntents, deviceKeys: readonly string[])
   }
   addTargets(intents.regions)
   addTargets(intents.global)
-  for (const key of deviceKeys) addTargets(intents.devices[key])
+  for (const key of deviceKeys) {
+    addTargets(intents.devices[key])
+    addTargets(intents.inheritedDevices?.[key])
+  }
   return targets
 }
 
@@ -1110,48 +1155,75 @@ function applyLayoutRequiredActions(entry: VisualEffectiveEntry, requiredActions
   }
 }
 
-function resolveLayoutTargets(targets: ReadonlySet<string>, intents: VisualIntents, catalog: VisualCatalog, deviceKeys: readonly string[], defaults: ReadonlyMap<string, PresetDefault>, allowPresetDefaults: boolean, entries: Map<string, VisualEffectiveEntry>) {
+function resolveLayoutTargets(targets: ReadonlySet<string>, intents: VisualIntents, catalog: VisualCatalog, deviceKeys: readonly string[], defaults: ReadonlyMap<string, PresetDefault>, allowPresetDefaults: boolean, localPreset: boolean, entries: Map<string, VisualEffectiveEntry>, ranks: Map<string, number>) {
   const requiredActions = new Map<string, string>()
   const layoutTargets = [...targets].filter(target => target.startsWith('layout:')).sort(compareText)
   for (const target of layoutTargets) {
-    const entry = resolveTarget(target, intents, catalog, deviceKeys, new Map(), defaults, allowPresetDefaults)
-    entries.set(target, entry)
-    applyLayoutRequiredActions(entry, requiredActions)
+    const resolved = resolveTargetDetailed(target, intents, catalog, deviceKeys, new Map(), defaults, allowPresetDefaults, localPreset)
+    entries.set(target, resolved.entry)
+    ranks.set(target, resolved.rank)
+    applyLayoutRequiredActions(resolved.entry, requiredActions)
   }
   return requiredActions
 }
 
-function resolveRemainingTargets(targets: ReadonlySet<string>, intents: VisualIntents, catalog: VisualCatalog, deviceKeys: readonly string[], defaults: ReadonlyMap<string, PresetDefault>, allowPresetDefaults: boolean, requiredActions: ReadonlyMap<string, string>, entries: Map<string, VisualEffectiveEntry>) {
+function resolveRemainingTargets(
+  targets: ReadonlySet<string>,
+  intents: VisualIntents,
+  catalog: VisualCatalog,
+  deviceKeys: readonly string[],
+  defaults: ReadonlyMap<string, PresetDefault>,
+  allowPresetDefaults: boolean,
+  localPreset: boolean,
+  requiredActions: ReadonlyMap<string, string>,
+  entries: Map<string, VisualEffectiveEntry>,
+  ranks: Map<string, number>
+) {
   const remaining = [...targets].filter(target => target !== VISUAL_TARGET_PRESET && !target.startsWith('layout:')).sort(compareText)
-  for (const target of remaining) entries.set(target, resolveTarget(target, intents, catalog, deviceKeys, requiredActions, defaults, allowPresetDefaults))
+  for (const target of remaining) {
+    const resolved = resolveTargetDetailed(target, intents, catalog, deviceKeys, requiredActions, defaults, allowPresetDefaults, localPreset)
+    entries.set(target, resolved.entry)
+    ranks.set(target, resolved.rank)
+  }
 }
 
 export function resolveVisualSelection(input: {readonly intents: VisualIntents; readonly extensions: readonly VisualExtension[]; readonly documents: ReadonlyMap<string, VisualDocumentInput>; readonly context: VisualResolutionContext; readonly revision?: number}): VisualSelectionSnapshot {
   const intents = normalizeVisualIntents(input.intents)
   const catalog = buildVisualCatalog({extensions: input.extensions, documents: input.documents, context: input.context})
   const context = catalog.context
-  const deviceKeys = [...new Set([context.device, context.platform])]
+  const deviceKeys = visualDeviceKeys({platform: context.platform, device: context.device, window: context.window})
   const targets = collectTargetSet(intents, deviceKeys)
   const presetIntent = targets.has(VISUAL_TARGET_PRESET)
   const entries = new Map<string, VisualEffectiveEntry>()
+  const ranks = new Map<string, number>()
   if (presetIntent) {
     targets.add(VISUAL_TARGET_PRESET)
     const emptyDefaults = new Map<string, PresetDefault>()
-    const presetEntry = resolveTarget(VISUAL_TARGET_PRESET, intents, catalog, deviceKeys, new Map(), emptyDefaults, false)
-    entries.set(VISUAL_TARGET_PRESET, presetEntry)
-    const {defaults, preset} = presetDefaultsFrom(catalog, presetEntry, context.platform)
+    const presetResolution = resolveTargetDetailed(VISUAL_TARGET_PRESET, intents, catalog, deviceKeys, new Map(), emptyDefaults, false, false)
+    entries.set(VISUAL_TARGET_PRESET, presetResolution.entry)
+    ranks.set(VISUAL_TARGET_PRESET, presetResolution.rank)
+    const {defaults, preset} = presetDefaultsFrom(catalog, presetResolution.entry, context.platform)
+    const localPreset = Boolean(preset) && presetResolution.local
     for (const target of defaults.keys()) targets.add(target)
-    const requiredActions = resolveLayoutTargets(targets, intents, catalog, deviceKeys, defaults, true, entries)
-    resolveRemainingTargets(targets, intents, catalog, deviceKeys, defaults, true, requiredActions, entries)
-    return freezeSnapshot(intents, context, input.revision ?? 0, entries, preset, [])
+    const requiredActions = resolveLayoutTargets(targets, intents, catalog, deviceKeys, defaults, true, localPreset, entries, ranks)
+    resolveRemainingTargets(targets, intents, catalog, deviceKeys, defaults, true, localPreset, requiredActions, entries, ranks)
+    return freezeSnapshot(intents, context, input.revision ?? 0, entries, preset, [], ranks)
   }
   const emptyDefaults = new Map<string, PresetDefault>()
-  const requiredActions = resolveLayoutTargets(targets, intents, catalog, deviceKeys, emptyDefaults, false, entries)
-  resolveRemainingTargets(targets, intents, catalog, deviceKeys, emptyDefaults, false, requiredActions, entries)
-  return freezeSnapshot(intents, context, input.revision ?? 0, entries, undefined, [])
+  const requiredActions = resolveLayoutTargets(targets, intents, catalog, deviceKeys, emptyDefaults, false, false, entries, ranks)
+  resolveRemainingTargets(targets, intents, catalog, deviceKeys, emptyDefaults, false, false, requiredActions, entries, ranks)
+  return freezeSnapshot(intents, context, input.revision ?? 0, entries, undefined, [], ranks)
 }
 
-function freezeSnapshot(intents: VisualIntents, context: Required<Pick<VisualResolutionContext, 'platform' | 'device' | 'reducedMotion'>>, revision: number, entriesMap: Map<string, VisualEffectiveEntry>, preset: ActiveVisualPreset | undefined, conflicts: VisualTransitionConflict[]): VisualSelectionSnapshot {
+function freezeSnapshot(
+  intents: VisualIntents,
+  context: Required<Pick<VisualResolutionContext, 'platform' | 'device' | 'reducedMotion'>> & {readonly window: string},
+  revision: number,
+  entriesMap: Map<string, VisualEffectiveEntry>,
+  preset: ActiveVisualPreset | undefined,
+  conflicts: VisualTransitionConflict[],
+  ranks: ReadonlyMap<string, number>
+): VisualSelectionSnapshot {
   const groups = new Map<string, VisualEffectiveEntry[]>()
   for (const entry of entriesMap.values()) {
     if (entry.kind !== 'plugin' || entry.category !== 'effects' || !entry.route) continue
@@ -1160,11 +1232,10 @@ function freezeSnapshot(intents: VisualIntents, context: Required<Pick<VisualRes
     list.push(entry)
     groups.set(entry.route, list)
   }
-  const sourceRank: Record<VisualSource, number> = {region: 0, device: 1, global: 2, preset: 3, builtin: 4}
   const nextConflicts = [...conflicts]
   for (const [route, group] of [...groups].sort(([left], [right]) => compareText(left, right))) {
     if (group.length <= 1) continue
-    const ordered = [...group].sort((left, right) => sourceRank[left.source] - sourceRank[right.source] || compareText(left.target, right.target) || compareText(left.reference ?? '', right.reference ?? ''))
+    const ordered = [...group].sort((left, right) => (ranks.get(left.target) ?? RANK_BUILTIN) - (ranks.get(right.target) ?? RANK_BUILTIN) || compareText(left.target, right.target) || compareText(left.reference ?? '', right.reference ?? ''))
     const kept = ordered[0]
     for (const dropped of ordered.slice(1)) {
       entriesMap.set(dropped.target, builtinEntry(dropped.target, 'duplicate_transition'))
@@ -1177,6 +1248,7 @@ function freezeSnapshot(intents: VisualIntents, context: Required<Pick<VisualRes
     revision,
     platform: context.platform,
     device: context.device,
+    ...(context.window !== VISUAL_DEVICE_MAIN_WINDOW ? {window: context.window} : {}),
     reducedMotion: context.reducedMotion,
     intents,
     entries: Object.freeze(entries),
@@ -1193,6 +1265,7 @@ export function emptyVisualSelection(intents: VisualIntents, context: VisualReso
     revision,
     platform: normalized.platform,
     device: normalized.device,
+    ...(normalized.window !== VISUAL_DEVICE_MAIN_WINDOW ? {window: normalized.window} : {}),
     reducedMotion: normalized.reducedMotion,
     intents: safeIntents,
     entries: EMPTY_ENTRIES,
@@ -1208,6 +1281,7 @@ const EMPTY_CONFLICTS: readonly VisualTransitionConflict[] = Object.freeze([])
 export function visualIntentPluginReferences(intents: VisualIntents, context: VisualResolutionContext): string[] {
   const normalized = normalizeVisualIntents(intents)
   const normalizedContext = normalizeContext(context)
+  const deviceKeys = visualDeviceKeys({platform: normalizedContext.platform, device: normalizedContext.device, window: normalizedContext.window})
   const references = new Set<string>()
   const add = (map: Readonly<Record<string, VisualChoice>> | undefined) => {
     if (!map) return
@@ -1221,7 +1295,10 @@ export function visualIntentPluginReferences(intents: VisualIntents, context: Vi
   }
   add(normalized.regions)
   add(normalized.global)
-  for (const key of [...new Set([normalizedContext.device, normalizedContext.platform])]) add(normalized.devices[key])
+  for (const key of deviceKeys) {
+    add(normalized.devices[key])
+    add(normalized.inheritedDevices?.[key])
+  }
   return [...references].sort(compareText)
 }
 

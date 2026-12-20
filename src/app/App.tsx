@@ -17,7 +17,7 @@ import type {VisualNavigationIntent} from '../features/motion/navigationRuntime'
 import {PlayerVolumeAccessory} from '../features/player/VisualVolumeControl'
 import {CompactVolumeControl} from '../features/player/CompactVolumeControl'
 import {CompositionEditorDialog} from '../features/settings/PlayerCompositionSettings'
-import {clearVisualLayoutOverride, getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, restoreVisualBuiltinPreference, subscribeVisualComposition, subscribeVisualSelection, type ResolvedVisualSurfaceLayout} from '../features/visual/index'
+import {getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, restoreVisualBuiltinPreference, subscribeVisualComposition, subscribeVisualSelection, type ResolvedVisualSurfaceLayout} from '../features/visual/index'
 import {VisualLayoutView, type VisualHostSlots} from '../features/visual/VisualLayoutView'
 import {ListSkeleton} from '../shared/ListSkeleton'
 import {afterListMotion} from '../shared/navigationListMotion'
@@ -339,12 +339,16 @@ export function App() {
   const normalSurfaceLayout = visualSurfaces.normal
   const miniLayout = visualSurfaces.mini
   const miniWindowLayout = visualSurfaces.miniWindow
-  const resetPlayerComposition = useCallback((target: string) => {
+  const resetPlayerComposition = useCallback((target: string, expectedSelectionRevision?: number) => {
+    const selection = getVisualSelection()
+    if (expectedSelectionRevision !== undefined && expectedSelectionRevision !== selection.revision) return
     void (async () => {
-      const device = getVisualSelection().device
-      const restored = await restoreVisualBuiltinPreference({target, device})
-      if (!restored.ok) return
-      clearVisualLayoutOverride(target, device)
+      await restoreVisualBuiltinPreference({
+        target,
+        device: selection.device,
+        ...(selection.window ? {window: selection.window} : {}),
+        ...(expectedSelectionRevision !== undefined ? {expectedSelectionRevision} : {})
+      })
     })().catch(() => undefined)
   }, [])
   const desktopLyrics = !isMobile && immersivePresent
@@ -965,7 +969,7 @@ export function App() {
       chapters={chapters.items}
       progressEndControl={isMobile && !tabletPlayer && chapters.items.length > 0 ? <ChapterTrigger model={chapters} variant="time" /> : undefined}
       onCustomize={surface.entry.kind === 'plugin' ? () => setCompositionEditorOpen(true) : undefined}
-      onReset={surface.entry.kind === 'plugin' ? () => resetPlayerComposition(surface.target) : undefined}
+      onReset={surface.entry.kind === 'plugin' ? () => resetPlayerComposition(surface.target, surface.snapshot?.revision ?? visualSelection.revision) : undefined}
       className={className}
     />
   )
