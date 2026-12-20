@@ -257,6 +257,9 @@ struct Budget {
     forced: Arc<AtomicBool>,
     instance_cancelled: Arc<AtomicBool>,
     current: Arc<Mutex<Option<Arc<InvocationState>>>>,
+    // Bench harness only; production always uses INTERPRETER_BUDGET.
+    #[cfg(test)]
+    interpreter_budget: Duration,
 }
 
 impl Budget {
@@ -295,6 +298,8 @@ impl Budget {
             forced,
             instance_cancelled: cancelled,
             current,
+            #[cfg(test)]
+            interpreter_budget: INTERPRETER_BUDGET,
         }
     }
 
@@ -317,9 +322,18 @@ impl Budget {
         self.forced.store(false, Ordering::Relaxed);
     }
 
+    #[cfg(test)]
+    fn set_interpreter_budget(&mut self, budget: Duration) {
+        self.interpreter_budget = budget;
+    }
+
     fn set(&self) {
         self.expired.store(false, Ordering::Relaxed);
-        *self.deadline.lock().expect("worker clock") = Some(Instant::now() + INTERPRETER_BUDGET);
+        #[cfg(test)]
+        let budget = self.interpreter_budget;
+        #[cfg(not(test))]
+        let budget = INTERPRETER_BUDGET;
+        *self.deadline.lock().expect("worker clock") = Some(Instant::now() + budget);
     }
 
     fn clear(&self) {
@@ -804,6 +818,7 @@ fn run_with(
 }
 
 #[cfg(test)]
+#[derive(Default)]
 struct WorkerMemoryUsage {
     malloc_size: i64,
     memory_used_size: i64,
@@ -819,10 +834,12 @@ fn run_measured(
     cancelled: Arc<AtomicBool>,
     startup_mode: u8,
     stats: Arc<codec::NativeCodecStats>,
-) -> io::Result<WorkerMemoryUsage> {
+    interpreter_budget: Duration,
+) -> io::Result<(WorkerMemoryUsage, Option<String>)> {
     let startup = read_startup(&mut input)?;
     let startup_mode = super::native_codec::normalize_mode(startup_mode);
-    let (runtime, budget) = create_runtime(cancelled)?;
+    let (runtime, mut budget) = create_runtime(cancelled)?;
+    budget.set_interpreter_budget(interpreter_budget);
     let input = HostInput::spawn(input);
     let to_io = |_| io::Error::other("cannot initialize plug-in runtime");
     let context = Context::full(&runtime).map_err(to_io)?;
@@ -839,14 +856,19 @@ fn run_measured(
         )
     });
     let usage = runtime.memory_usage();
-    result?;
-    Ok(WorkerMemoryUsage {
+    let memory = WorkerMemoryUsage {
         malloc_size: usage.malloc_size,
         memory_used_size: usage.memory_used_size,
         malloc_count: usage.malloc_count,
         str_size: usage.str_size,
         obj_size: usage.obj_size,
-    })
+    };
+    Ok((
+        memory,
+        result
+            .err()
+            .map(|error| format!("worker session failed: {error}")),
+    ))
 }
 
 #[cfg(test)]
@@ -1280,6 +1302,30 @@ mod tests {
     fn next_worker_frame(rx: &mpsc::Receiver<WorkerFrame>) -> WorkerFrame {
         rx.recv_timeout(Duration::from_secs(3))
             .expect("worker did not emit an expected frame")
+    }
+
+    fn try_next_worker_frame(
+        rx: &mpsc::Receiver<WorkerFrame>,
+        timeout: Duration,
+    ) -> Result<WorkerFrame, String> {
+        match rx.recv_timeout(timeout) {
+            Ok(frame) => Ok(frame),
+            Err(mpsc::RecvTimeoutError::Timeout) => Err(format!(
+                "worker frame timed out after {} ms",
+                timeout.as_millis()
+            )),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err("worker session ended before emitting a frame".into())
+            }
+        }
+    }
+
+    fn try_send_host_frame(tx: &mpsc::Sender<Vec<u8>>, frame: &HostFrame) -> Result<(), String> {
+        let mut bytes = Vec::new();
+        protocol::write(&mut bytes, frame)
+            .map_err(|error| format!("could not encode worker frame: {error}"))?;
+        tx.send(bytes)
+            .map_err(|_| "worker session ended before accepting a request".to_string())
     }
 
     #[test]
@@ -1928,17 +1974,20 @@ mod tests {
     struct BenchWorker {
         stats: Arc<codec::NativeCodecStats>,
         mode: u8,
+        wait_timeout: Duration,
+        startup_error: Option<String>,
         input: mpsc::Sender<Vec<u8>>,
         output: mpsc::Receiver<WorkerFrame>,
-        thread: thread::JoinHandle<io::Result<WorkerMemoryUsage>>,
+        thread: thread::JoinHandle<io::Result<(WorkerMemoryUsage, Option<String>)>>,
     }
 
     impl BenchWorker {
-        fn start(source: &str, activation: Value, mode: u8) -> Self {
+        fn start(source: &str, activation: Value, mode: u8, interpreter_budget: Duration) -> Self {
             let stats = Arc::new(codec::NativeCodecStats::default());
             let (input_tx, input_rx) = mpsc::channel();
             let (output_tx, output_rx) = mpsc::channel();
             let worker_stats = Arc::clone(&stats);
+            let wait_timeout = interpreter_budget + Duration::from_secs(5);
             let thread = thread::spawn(move || {
                 run_measured(
                     ChannelInput {
@@ -1953,9 +2002,10 @@ mod tests {
                     Arc::new(AtomicBool::new(false)),
                     mode,
                     worker_stats,
+                    interpreter_budget,
                 )
             });
-            send_host_frame(
+            let startup_error = match try_send_host_frame(
                 &input_tx,
                 &HostFrame::Start {
                     protocol: API_VERSION,
@@ -1963,14 +2013,29 @@ mod tests {
                     activation,
                     preparing: false,
                 },
-            );
-            assert!(matches!(
-                next_worker_frame(&output_rx),
-                WorkerFrame::Ready { protocol, outcome: Ok(_) } if protocol == API_VERSION
-            ));
+            ) {
+                Err(error) => Some(error),
+                Ok(()) => match try_next_worker_frame(&output_rx, wait_timeout) {
+                    Ok(WorkerFrame::Ready {
+                        protocol,
+                        outcome: Ok(_),
+                    }) if protocol == API_VERSION => None,
+                    Ok(WorkerFrame::Ready {
+                        protocol,
+                        outcome: Err(failure),
+                    }) => Some(format!(
+                        "worker startup failed (protocol {protocol}): {}: {}",
+                        failure.code, failure.message
+                    )),
+                    Ok(frame) => Some(format!("unexpected startup frame: {frame:?}")),
+                    Err(error) => Some(error),
+                },
+            };
             Self {
                 stats,
                 mode,
+                wait_timeout,
+                startup_error,
                 input: input_tx,
                 output: output_rx,
                 thread,
@@ -1978,7 +2043,10 @@ mod tests {
         }
 
         fn call(&self, id: u64, method: &str, args: Value) -> (Value, Option<String>) {
-            send_host_frame(
+            if let Some(error) = &self.startup_error {
+                return (Value::Null, Some(error.clone()));
+            }
+            if let Err(error) = try_send_host_frame(
                 &self.input,
                 &HostFrame::Invoke {
                     id,
@@ -1986,22 +2054,26 @@ mod tests {
                     args,
                     native_codec: self.mode,
                 },
-            );
+            ) {
+                return (Value::Null, Some(error));
+            }
             loop {
-                match next_worker_frame(&self.output) {
-                    WorkerFrame::Call { id: call_id, .. } => {
-                        send_host_frame(
+                match try_next_worker_frame(&self.output, self.wait_timeout) {
+                    Ok(WorkerFrame::Call { id: call_id, .. }) => {
+                        if let Err(error) = try_send_host_frame(
                             &self.input,
                             &HostFrame::Complete {
                                 id: call_id,
                                 outcome: Ok(Value::Null),
                             },
-                        );
+                        ) {
+                            return (Value::Null, Some(error));
+                        }
                     }
-                    WorkerFrame::Return {
+                    Ok(WorkerFrame::Return {
                         id: return_id,
                         outcome,
-                    } if return_id == id => {
+                    }) if return_id == id => {
                         return match outcome {
                             Ok(value) => (value, None),
                             Err(failure) => (
@@ -2010,14 +2082,27 @@ mod tests {
                             ),
                         };
                     }
-                    other => return (Value::Null, Some(format!("unexpected frame: {other:?}"))),
+                    Ok(other) => {
+                        return (Value::Null, Some(format!("unexpected frame: {other:?}")));
+                    }
+                    Err(error) => return (Value::Null, Some(error)),
                 }
             }
         }
 
-        fn finish(self) -> io::Result<WorkerMemoryUsage> {
+        fn finish(self) -> (WorkerMemoryUsage, Option<String>) {
             drop(self.input);
-            self.thread.join().unwrap()
+            match self.thread.join() {
+                Ok(Ok((memory, session_error))) => (memory, session_error),
+                Ok(Err(error)) => (
+                    WorkerMemoryUsage::default(),
+                    Some(format!("worker measurement failed: {error}")),
+                ),
+                Err(_) => (
+                    WorkerMemoryUsage::default(),
+                    Some("worker thread panicked".into()),
+                ),
+            }
         }
     }
 
@@ -2098,6 +2183,7 @@ mod tests {
 
     fn logic_run(
         mode: u8,
+        interpreter_budget: Duration,
     ) -> (
         Option<f64>,
         Option<String>,
@@ -2105,22 +2191,33 @@ mod tests {
         codec::NativeCodecSnapshot,
         Value,
     ) {
-        let worker = BenchWorker::start(LOGIC_BENCH_SOURCE, json!({"reason": "command"}), mode);
+        let worker = BenchWorker::start(
+            LOGIC_BENCH_SOURCE,
+            json!({"reason": "command"}),
+            mode,
+            interpreter_budget,
+        );
         let started = std::time::Instant::now();
-        let (value, error) = worker.call(
+        let (value, timed_error) = worker.call(
             1,
             "command",
             json!({"id": "timed", "args": null, "context": {}}),
         );
         let elapsed = started.elapsed().as_secs_f64() * 1000.0;
-        let (verified, verify_error) = worker.call(
-            2,
-            "command",
-            json!({"id": "verify", "args": null, "context": {}}),
-        );
+        // A timed-out invocation can end the worker session by design; only
+        // verify while the session is still alive.
+        let (verified, verify_error) = if timed_error.is_none() {
+            worker.call(
+                2,
+                "command",
+                json!({"id": "verify", "args": null, "context": {}}),
+            )
+        } else {
+            (Value::Null, None)
+        };
         let stats = worker.stats.snapshot();
-        let memory = worker.finish().unwrap();
-        let error = error.or(verify_error).or_else(|| {
+        let (memory, finish_error) = worker.finish();
+        let error = timed_error.or(verify_error).or(finish_error).or_else(|| {
             (verified["failed"] == json!(true)).then(|| format!("verify failed: {verified}"))
         });
         (Some(elapsed), error, memory, stats, value)
@@ -2128,6 +2225,7 @@ mod tests {
 
     fn standard_run(
         mode: u8,
+        interpreter_budget: Duration,
     ) -> (
         Option<f64>,
         Option<String>,
@@ -2139,6 +2237,7 @@ mod tests {
             "export function activate(){}",
             json!({"reason": "standard"}),
             mode,
+            interpreter_budget,
         );
         let open_args = json!({
             "page": "bench",
@@ -2147,40 +2246,61 @@ mod tests {
             "message": {"kind": "open", "value": null}
         });
         let (_, open_error) = worker.call(1, "$standard", open_args);
-        let started = std::time::Instant::now();
-        let (value, error) = worker.call(
-            2,
-            "$standard",
-            json!({"page": "bench", "message": {"kind": "state", "action": "timed"}}),
-        );
-        let elapsed = started.elapsed().as_secs_f64() * 1000.0;
-        let (verified, verify_error) = worker.call(
-            3,
-            "$standard",
-            json!({"page": "bench", "message": {"kind": "state", "action": "verify"}}),
-        );
+        let (elapsed, value, timed_error, verified, verify_error) = if open_error.is_some() {
+            (None, Value::Null, None, Value::Null, None)
+        } else {
+            let started = std::time::Instant::now();
+            let (value, timed_error) = worker.call(
+                2,
+                "$standard",
+                json!({"page": "bench", "message": {"kind": "state", "action": "timed"}}),
+            );
+            let elapsed = started.elapsed().as_secs_f64() * 1000.0;
+            let (verified, verify_error) = if timed_error.is_none() {
+                worker.call(
+                    3,
+                    "$standard",
+                    json!({"page": "bench", "message": {"kind": "state", "action": "verify"}}),
+                )
+            } else {
+                (Value::Null, None)
+            };
+            (Some(elapsed), value, timed_error, verified, verify_error)
+        };
         let stats = worker.stats.snapshot();
-        let memory = worker.finish().unwrap();
-        let error = open_error.or(error).or(verify_error).or_else(|| {
-            (verified["failed"] == json!(true)).then(|| format!("verify failed: {verified}"))
-        });
-        (Some(elapsed), error, memory, stats, value)
+        let (memory, finish_error) = worker.finish();
+        let error = open_error
+            .or(timed_error)
+            .or(verify_error)
+            .or(finish_error)
+            .or_else(|| {
+                (verified["failed"] == json!(true)).then(|| format!("verify failed: {verified}"))
+            });
+        (elapsed, error, memory, stats, value)
     }
 
-    fn bench_baseline(context: &str) -> WorkerMemoryUsage {
+    fn bench_baseline(
+        context: &str,
+        interpreter_budget: Duration,
+    ) -> (WorkerMemoryUsage, Option<String>) {
         match context {
             "logic" => {
-                let worker =
-                    BenchWorker::start(LOGIC_BENCH_SOURCE, json!({"reason": "command"}), 0);
-                worker.finish().unwrap()
+                let worker = BenchWorker::start(
+                    LOGIC_BENCH_SOURCE,
+                    json!({"reason": "command"}),
+                    0,
+                    interpreter_budget,
+                );
+                worker.finish()
             }
             "standard" => {
                 let worker = BenchWorker::start(
                     "export function activate(){}",
                     json!({"reason": "standard"}),
                     0,
+                    interpreter_budget,
                 );
-                let (_, error) = worker.call(
+                let (_, open_error) = worker.call(
                     1,
                     "$standard",
                     json!({
@@ -2190,23 +2310,86 @@ mod tests {
                         "message": {"kind": "open", "value": null}
                     }),
                 );
-                assert!(error.is_none(), "{error:?}");
-                worker.finish().unwrap()
+                let (memory, finish_error) = worker.finish();
+                (memory, open_error.or(finish_error))
             }
             _ => unreachable!(),
         }
     }
 
-    fn percentile(values: &[f64], percent: usize) -> f64 {
-        let mut sorted = values.to_vec();
-        sorted.sort_by(|left, right| left.total_cmp(right));
-        let rank = ((percent * sorted.len()).div_ceil(100)).max(1);
-        sorted[rank.min(sorted.len()) - 1]
+    const BENCH_BUDGET_ENV: &str = "BILIMUSIC_CODEC_BENCH_BUDGET_MS";
+
+    fn bench_interpreter_budget() -> Duration {
+        match std::env::var(BENCH_BUDGET_ENV) {
+            Err(std::env::VarError::NotPresent) => INTERPRETER_BUDGET,
+            Err(error) => panic!("invalid {BENCH_BUDGET_ENV}: {error}"),
+            Ok(value) => {
+                let millis = value
+                    .trim()
+                    .parse::<u64>()
+                    .expect("BILIMUSIC_CODEC_BENCH_BUDGET_MS must be a positive integer");
+                assert!(
+                    millis > 0,
+                    "BILIMUSIC_CODEC_BENCH_BUDGET_MS must be positive"
+                );
+                Duration::from_millis(millis)
+            }
+        }
+    }
+
+    fn bench_summary(runs: &[Value], mode: &str) -> Value {
+        let mut timings = Vec::new();
+        let mut failures = 0;
+        for run in runs.iter().filter(|run| run["mode"] == mode) {
+            if run["failed"] == false
+                && let Some(ms) = run["elapsed_ms"].as_f64()
+            {
+                timings.push(ms);
+            } else {
+                failures += 1;
+            }
+        }
+        timings.sort_by(f64::total_cmp);
+        let percentile = |percent: usize| {
+            let rank = (percent * timings.len()).div_ceil(100);
+            timings.get(rank.checked_sub(1)?).copied()
+        };
+        json!({
+            "count": timings.len(),
+            "failures": failures,
+            "p50_ms": percentile(50),
+            "p95_ms": percentile(95),
+            "min_ms": timings.first(),
+            "max_ms": timings.last(),
+        })
     }
 
     #[test]
-    #[ignore = "manual QuickJS codec benchmark; set BILIMUSIC_CODEC_BENCH_OUT to write JSON"]
+    fn bench_summary_excludes_failures_and_handles_no_samples() {
+        let runs = [
+            json!({"mode":"js","failed":true,"elapsed_ms":null}),
+            json!({"mode":"native","failed":true,"elapsed_ms":999.0}),
+            json!({"mode":"native","failed":false,"elapsed_ms":5.0}),
+            json!({"mode":"native","failed":false,"elapsed_ms":1.0}),
+        ];
+        assert_eq!(
+            bench_summary(&runs, "js"),
+            json!({
+                "count":0,"failures":1,"p50_ms":null,"p95_ms":null,"min_ms":null,"max_ms":null
+            })
+        );
+        assert_eq!(
+            bench_summary(&runs, "native"),
+            json!({
+                "count":2,"failures":1,"p50_ms":1.0,"p95_ms":5.0,"min_ms":1.0,"max_ms":5.0
+            })
+        );
+    }
+
+    #[test]
+    #[ignore = "manual QuickJS codec benchmark; set BILIMUSIC_CODEC_BENCH_OUT to write JSON and optional BILIMUSIC_CODEC_BENCH_BUDGET_MS to override the interpreter budget"]
     fn measure_native_codec_against_js_in_quickjs_contexts() {
+        let interpreter_budget = bench_interpreter_budget();
         let phases = [
             ("A0", 0u8),
             ("B", 3),
@@ -2228,20 +2411,22 @@ mod tests {
                 "standard_input_bytes": STANDARD_BENCH_SIZE,
                 "quickjs_heap_limit_bytes": HEAP_LIMIT,
                 "native_buffer_limit_bytes": 48 * 1024 * 1024,
+                "interpreter_budget_ms": interpreter_budget.as_millis() as u64,
+                "budget_override_env": BENCH_BUDGET_ENV,
                 "rss_note": "use external /usr/bin/time -l around this ignored test for process peak RSS",
             }),
         );
         let expected_encoded = plugin_platform_codec::base64::encoded_len(1024 * 1024).unwrap();
         let mut contexts = serde_json::Map::new();
         for context in ["logic", "standard"] {
-            let baseline = bench_baseline(context);
+            let (baseline, baseline_error) = bench_baseline(context, interpreter_budget);
             let mut runs = Vec::new();
             for (phase, mode) in phases {
                 for iteration in 1..=30 {
                     let (elapsed, mut error, memory, stats, value) = if context == "logic" {
-                        logic_run(mode)
+                        logic_run(mode, interpreter_budget)
                     } else {
-                        standard_run(mode)
+                        standard_run(mode, interpreter_budget)
                     };
                     let failed = if context == "logic" {
                         value["encodedLength"].as_u64() != Some(expected_encoded as u64)
@@ -2282,35 +2467,17 @@ mod tests {
                     }));
                 }
             }
-            let mut summaries = serde_json::Map::new();
-            for (mode, label) in [("js", "js"), ("native", "native")] {
-                let timings: Vec<f64> = runs
-                    .iter()
-                    .filter(|run| run["mode"] == mode && run["elapsed_ms"].is_f64())
-                    .filter_map(|run| run["elapsed_ms"].as_f64())
-                    .collect();
-                let failures = runs
-                    .iter()
-                    .filter(|run| run["mode"] == mode && run["failed"] == true)
-                    .count();
-                summaries.insert(
-                    label.into(),
-                    json!({
-                        "count": timings.len(),
-                        "failures": failures,
-                        "p50_ms": percentile(&timings, 50),
-                        "p95_ms": percentile(&timings, 95),
-                        "min_ms": timings.iter().copied().fold(f64::INFINITY, f64::min),
-                        "max_ms": timings.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-                    }),
-                );
-            }
+            let summaries = json!({
+                "js": bench_summary(&runs, "js"),
+                "native": bench_summary(&runs, "native"),
+            });
             contexts.insert(
                 context.into(),
                 json!({
                     "input_bytes": if context == "logic" { 1024 * 1024 } else { STANDARD_BENCH_SIZE },
                     "baseline_js_heap_used_bytes": baseline.memory_used_size,
                     "baseline_js_heap_malloc_bytes": baseline.malloc_size,
+                    "baseline_error": baseline_error,
                     "runs": runs,
                     "summary": summaries,
                 }),
@@ -2323,6 +2490,33 @@ mod tests {
         } else {
             println!("{text}");
         }
+    }
+
+    #[test]
+    fn bench_worker_reports_timeout_without_panicking() {
+        let worker = BenchWorker::start(
+            r#"
+                export function activate(sdk) {
+                    sdk.commands.bind('spin', () => { while (true) {} });
+                }
+            "#,
+            json!({"reason": "command"}),
+            0,
+            Duration::from_millis(50),
+        );
+        let (value, error) = worker.call(
+            1,
+            "command",
+            json!({"id": "spin", "args": null, "context": {}}),
+        );
+        let stats = worker.stats.snapshot();
+        let (memory, finish_error) = worker.finish();
+        assert_eq!(value, Value::Null);
+        let error = error.expect("timed out benchmark run should record an error");
+        assert!(error.contains("timeout"), "{error}");
+        assert_eq!(finish_error, None);
+        assert!(memory.memory_used_size > 0);
+        assert_eq!(stats.calls, 0);
     }
 
     #[test]
