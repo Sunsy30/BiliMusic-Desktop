@@ -1,3 +1,4 @@
+import '../scripts/test-guard.mjs'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
@@ -383,7 +384,7 @@ test('plugin window reuses the R30 lyric stage for two authors, samples host anc
     })
     await waitFor(() => assert.equal(document.querySelector('.floating-lyrics-window')?.hasAttribute('data-lyric-stage'), false))
     assert.ok(document.querySelectorAll('.floating-lyric-line').length >= 2)
-    assert.equal(document.querySelector('.lyric-stage-decoration'), null)
+    assert.ok(document.querySelector('.lyric-stage-decoration') === null)
 
     // Reduced motion and malformed payloads never activate the stage.
     await act(async () => {

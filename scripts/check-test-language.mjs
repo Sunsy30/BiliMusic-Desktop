@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {checkDomAssertions} from './check-dom-assertions.mjs'
 // New tests must be TypeScript. Existing JavaScript tests are grandfathered in
 // test-language-allowlist.json; an entry must be removed when its file is
 // migrated or deleted so the allowlist can only shrink.
@@ -30,3 +31,4 @@ if (stale.length) {
   for (const file of stale) console.error(`  ${file}`)
 }
 if (rejected.length || stale.length) process.exit(1)
+checkDomAssertions(files)

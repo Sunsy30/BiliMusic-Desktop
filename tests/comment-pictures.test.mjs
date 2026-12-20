@@ -94,14 +94,14 @@ test('nested and picture-only comments show images below the header or text with
   const items = [comment(1, {replyCount: 1, replies: [nested]}), comment(3, {message: '', pictures: pictures(1)})]
   fixture(items, ({getAllByRole, getByRole}) => {
     const [root, reply, pictureOnly] = getAllByRole('article')
-    assert.equal(root.querySelector('.comment-row.nested'), reply)
+    assert.ok(root.querySelector('.comment-row.nested') === reply)
     assert.ok(reply.querySelector('.comment-body-reply + .comment-pictures'))
-    assert.equal(pictureOnly.querySelector('.comment-body-reply'), null)
+    assert.ok(pictureOnly.querySelector('.comment-body-reply') === null)
     assert.ok(pictureOnly.querySelector('header + .comment-pictures'))
     fireEvent.click(within(reply).getByRole('button', {name: '预览图片 1'}))
     const dialog = getByRole('dialog', {name: '评论图片预览'})
     assert.equal(within(dialog).getByRole('img').src, nested.pictures[0].url)
-    assert.equal(within(dialog).queryByRole('button', {name: '下一张'}), null)
+    assert.ok(within(dialog).queryByRole('button', {name: '下一张'}) === null)
   })
 })
 
@@ -112,16 +112,16 @@ test('the lightbox opens at the selected image, cycles by button and arrow key, 
     const open = () => {
       fireEvent.click(trigger)
       const dialog = getByRole('dialog', {name: dialogName})
-      assert.equal(dialog.closest('.comment-picture-preview').parentElement, document.body)
+      assert.ok(dialog.closest('.comment-picture-preview').parentElement === document.body)
       assert.equal(bubbledClicks(), 0)
       assert.equal(root.hasAttribute('inert'), true)
-      assert.equal(document.activeElement, within(dialog).getByRole('button', {name: '关闭图片预览'}))
+      assert.ok(document.activeElement === within(dialog).getByRole('button', {name: '关闭图片预览'}))
       return dialog
     }
     const closed = () => {
-      assert.equal(queryByRole('dialog', {name: dialogName}), null)
+      assert.ok(queryByRole('dialog', {name: dialogName}) === null)
       assert.equal(root.hasAttribute('inert'), false)
-      assert.equal(document.activeElement, trigger)
+      assert.ok(document.activeElement === trigger)
       assert.equal(panelCloses(), 0)
     }
     const dialog = open()

@@ -1073,7 +1073,7 @@ test('dialog wires plugin source selection, unavailable label and built-in reset
   fireEvent.click(view.getByRole('menuitemradio', {name: '全部平台'}))
   assert.equal(label(), '全部平台')
   assert.equal(view.getByRole('menuitemradio', {name: '全部平台'}).getAttribute('aria-checked'), 'true')
-  await waitFor(() => assert.equal(view.queryByText('Demo Lyrics · 逐行'), null))
+  await waitFor(() => assert.ok(view.queryByText('Demo Lyrics · 逐行') === null))
 
   await act(async () => {
     fixture.setExtensions([makeExtension({digest: 'digest-b'})])
@@ -1293,7 +1293,7 @@ test('dialog never falls back to built-in when selected plugin disappears, revok
   assert.equal(calls.find(call => call.command === 'extension_cancel').args.requestId, firstId)
   pending.get(firstId).resolve([pluginResultItem])
   await waitFor(() => assert.match(view.getByRole('alert').textContent, /授权已撤销/))
-  assert.equal(view.queryByText('红豆'), null)
+  assert.ok(view.queryByText('红豆') === null)
   assert.equal(builtInCalls, 0)
 
   // Re-grant and search -> same-key re-registration MID-FLIGHT -> cancels and rejects late payload
@@ -1311,7 +1311,7 @@ test('dialog never falls back to built-in when selected plugin disappears, revok
   assert.equal(calls.filter(call => call.command === 'extension_cancel')[1].args.requestId, secondId)
   pending.get(secondId).resolve([pluginResultItem])
   await waitFor(() => assert.match(view.getByRole('alert').textContent, /重新注册或更新/))
-  assert.equal(view.queryByText('红豆'), null)
+  assert.ok(view.queryByText('红豆') === null)
   assert.equal(builtInCalls, 0)
 })
 
@@ -1408,7 +1408,7 @@ test('dialog blocks stale plugin candidates on same-tick click after uninstall, 
     })
 
     assert.equal(pickCalls, 0, `stale plugin candidate must not invoke onPick after ${mode}`)
-    assert.equal(view.queryByText('红豆'), null, `stale candidate remained visible after ${mode}`)
+    assert.ok(view.queryByText('红豆') === null, `stale candidate remained visible after ${mode}`)
     assert.match(document.querySelector('[data-source-label]')?.textContent ?? '', /Demo Lyrics（不可用）/)
     assert.ok(view.getByRole('alert').textContent.length > 0)
     assert.equal(builtInCalls, 0)
@@ -1458,7 +1458,7 @@ test('dialog blocks stale plugin candidates on same-tick click after uninstall, 
     })
 
     assert.equal(saveCalls, 0, `stale plugin candidate must not invoke saveTrackLyrics after ${mode}`)
-    assert.equal(view.queryByText('红豆'), null)
+    assert.ok(view.queryByText('红豆') === null)
     assert.match(document.querySelector('[data-source-label]')?.textContent ?? '', /Demo Lyrics（不可用）/)
     assert.equal(builtInCalls, 0)
     view.unmount()

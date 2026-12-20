@@ -54,7 +54,7 @@ test('收起的配置行只渲染摘要，首次展开才挂载内容', () => {
   const details = container.querySelector('details')
   assert.ok(details.classList.contains('settings-card'), 'disclosures use the shared settings row')
   assert.equal(details.open, false, 'collapsed by default')
-  assert.equal(queryByText('展开后的编辑器'), null, 'the body is not in the DOM before the first expansion')
+  assert.ok(queryByText('展开后的编辑器') === null, 'the body is not in the DOM before the first expansion')
 
   toggleDisclosure(container, true)
   assert.ok(queryByText('展开后的编辑器'))
@@ -70,7 +70,7 @@ test('文字大小摘要在收起时展示当前百分比，展开后可以调�
   assert.ok(details.classList.contains('settings-disclosure'))
   assert.equal(details.open, false, '文字大小 starts collapsed')
   assert.ok(getByText('当前 100%'), 'the summary carries the current scale')
-  assert.equal(queryByRole('slider'), null, 'the slider is not mounted while collapsed')
+  assert.ok(queryByRole('slider') === null, 'the slider is not mounted while collapsed')
 
   toggleDisclosure(container, true)
   const slider = getByRole('slider')
@@ -109,7 +109,7 @@ test('插件主题与文字大小共用同一行结构，展开前不渲染选�
   assert.ok(details.classList.contains('settings-disclosure'), '插件主题 is a disclosure')
   assert.equal(details.open, false, '插件主题 starts collapsed')
   assert.ok(getByText('默认'), 'the summary shows the selected theme')
-  assert.equal(queryByRole('button', {name: '夜间主题'}), null, 'options are not mounted while collapsed')
+  assert.ok(queryByRole('button', {name: '夜间主题'}) === null, 'options are not mounted while collapsed')
 
   toggleDisclosure(container, true)
   const option = getByRole('button', {name: '夜间主题'})
@@ -125,7 +125,7 @@ test('主题展开后显示平台支持的模式，切换时更新摘要和说�
       useThemeStore.setState({preference: 'dark'})
       const view = testing.render(createElement(ThemeSettings, {large}))
       assert.ok(view.getByText('当前 深色'))
-      assert.equal(view.queryByRole('group', {name: '主题外观'}), null)
+      assert.ok(view.queryByRole('group', {name: '主题外观'}) === null)
       const details = toggleDisclosure(view.container, true)
       assert.equal(details.querySelector('summary').getAttribute('data-focus'), large ? 'settings-theme-disclosure' : null)
       const group = testing.within(view.getByRole('group', {name: '主题外观'}))
@@ -145,7 +145,7 @@ test('主题展开后显示平台支持的模式，切换时更新摘要和说�
 test('响度均衡展开后保留模式顺序，切换时更新摘要和说明', async () => {
   const view = testing.render(createElement(LoudnessSettings, {large: true}))
   assert.ok(view.getByText('当前 关闭'))
-  assert.equal(view.queryByRole('group', {name: '响度均衡模式'}), null)
+  assert.ok(view.queryByRole('group', {name: '响度均衡模式'}) === null)
   const details = toggleDisclosure(view.container, true)
   assert.equal(details.querySelector('summary').getAttribute('data-focus'), 'loudness-disclosure')
   const group = testing.within(view.getByRole('group', {name: '响度均衡模式'}))
