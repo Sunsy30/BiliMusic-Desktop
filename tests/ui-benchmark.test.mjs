@@ -1,3 +1,4 @@
+import '../scripts/test-guard.mjs'
 import {JSDOM} from 'jsdom'
 import assert from 'node:assert/strict'
 import test from 'node:test'

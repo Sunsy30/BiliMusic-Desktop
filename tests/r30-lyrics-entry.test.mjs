@@ -1,3 +1,4 @@
+import '../scripts/test-guard.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
@@ -373,7 +374,7 @@ test('LyricsView entry wires real visual selection, lyric stage actions, source/
     assert.ok(decoration.querySelector('[data-stage-target="progress"]'))
     assert.ok(decoration.querySelector('[data-stage-target="self.star-1"]'))
     assert.ok(decoration.querySelector('.lyric-stage-path-marker[data-stage-path="river"]'))
-    assert.equal(document.querySelector('.lyrics-open') ?? null, null)
+    assert.ok((document.querySelector('.lyrics-open') ?? null) === null)
     assert.ok(document.querySelector('.lyrics-close'))
     assert.ok(document.querySelector('.video-mode-toggle'))
     assert.ok(document.querySelector('.lyrics-supplement-toggle'))

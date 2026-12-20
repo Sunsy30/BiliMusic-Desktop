@@ -70,7 +70,7 @@ test('clearing the search restores the input during the click and cancels a pend
     input.props.onBlur()
     document.activeElement = clear
     clear.props.onClick()
-    assert.equal(document.activeElement, field)
+    assert.ok(document.activeElement === field)
     t.mock.timers.tick(120)
     assert.deepEqual(calls, ['clear', ['focus', {preventScroll: true}]])
   } finally {

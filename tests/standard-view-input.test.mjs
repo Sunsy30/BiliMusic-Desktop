@@ -102,8 +102,8 @@ test('the default keeps the label accessible without rendering it', () => {
   const {page} = makePage({props: inputProps})
   const view = render(createElement(StandardView, {page}))
   const input = view.getByLabelText('搜索歌曲')
-  assert.equal(view.container.querySelector('label'), null)
-  assert.equal(within(view.container).queryByText('搜索歌曲'), null)
+  assert.ok(view.container.querySelector('label') === null)
+  assert.ok(within(view.container).queryByText('搜索歌曲') === null)
   assert.equal(input.getAttribute('aria-label'), '搜索歌曲')
   assert.ok(view.container.querySelector('[data-back-to-top="true"]'))
 })
@@ -325,7 +325,7 @@ test('native input attributes map from props and reject over-limit values', () =
 test('clear button visibility, accessible name and DOM order', () => {
   const {page, setProps} = makePage({props: {label: '搜索歌曲', value: '', clearable: true, leadingIcon: {kind: 'host', id: 'search'}}, actions: {input: true, clear: true}})
   const view = render(createElement(StandardView, {page}))
-  assert.equal(view.queryByRole('button', {name: '清空搜索歌曲'}), null, 'an empty field does not show clear')
+  assert.ok(view.queryByRole('button', {name: '清空搜索歌曲'}) === null, 'an empty field does not show clear')
   const input = view.getByLabelText('搜索歌曲')
   fireEvent.change(input, {target: {value: '歌'}})
   const row = view.container.querySelector('.inputRow')
@@ -333,7 +333,7 @@ test('clear button visibility, accessible name and DOM order', () => {
   assert.equal(button.tagName, 'BUTTON')
   assert.equal(button.getAttribute('type'), 'button')
   assert.equal(button.getAttribute('data-focus'), 'standard-1-clear')
-  assert.equal(button.parentElement, row)
+  assert.ok(button.parentElement === row)
   assert.deepEqual(
     Array.from(row.children).map(node => node.className),
     ['inputLeading', 'input', 'inputClear']
@@ -342,9 +342,9 @@ test('clear button visibility, accessible name and DOM order', () => {
   assert.equal(row.children[0].querySelector('[data-resource-icon="host:search"]').getAttribute('data-icon-owner'), 'test.ui')
   assert.equal(button.querySelector('[data-resource-icon="host:x"]').getAttribute('data-icon-size'), '16')
   act(() => setProps({disabled: true}))
-  assert.equal(view.queryByRole('button', {name: '清空搜索歌曲'}), null, 'disabled hides clear')
+  assert.ok(view.queryByRole('button', {name: '清空搜索歌曲'}) === null, 'disabled hides clear')
   act(() => setProps({disabled: false, clearable: false}))
-  assert.equal(view.queryByRole('button', {name: '清空搜索歌曲'}), null, 'clearable false hides clear')
+  assert.ok(view.queryByRole('button', {name: '清空搜索歌曲'}) === null, 'clearable false hides clear')
 })
 
 test('clearing sends input then clear serially, focuses the input and only reaches registered actions', async () => {
@@ -364,7 +364,7 @@ test('clearing sends input then clear serially, focuses the input and only reach
   const button = view.getByRole('button', {name: '清空搜索歌曲'})
   fireEvent.click(button)
   assert.equal(input.value, '')
-  assert.equal(document.activeElement, input)
+  assert.ok(document.activeElement === input)
   assert.deepEqual(harness.calls, [{node: 1, event: 'input', value: ''}], 'clear waits for input to settle')
   release()
   await waitFor(() =>
@@ -393,7 +393,7 @@ test('the native clear button keeps keyboard Enter and Space activation', async 
   const view = render(createElement(StandardView, {page}))
   const activate = (button, key) => {
     button.focus()
-    assert.equal(document.activeElement, button)
+    assert.ok(document.activeElement === button)
     const event = new KeyboardEvent('keydown', {key, bubbles: true, cancelable: true})
     assert.equal(button.dispatchEvent(event), true, 'keydown must not be cancelled before native activation')
     // jsdom does not synthesize the browser's default button activation from keydown.
@@ -436,7 +436,7 @@ test('description, invalid state and leadingIcon map to accessible structure wit
   assert.equal(description.textContent, '按歌名搜索')
   assert.equal(description.className, 'fieldDescription')
   assert.equal(view.container.querySelector('.field').hasAttribute('data-invalid'), true)
-  assert.equal(within(view.container).queryByRole('alert'), null, 'invalid never inserts a live alert')
+  assert.ok(within(view.container).queryByRole('alert') === null, 'invalid never inserts a live alert')
   fireEvent.change(input, {target: {value: '晴天'}})
   fireEvent.keyDown(input, {key: 'Enter'})
   assert.deepEqual(calls, [
@@ -447,7 +447,7 @@ test('description, invalid state and leadingIcon map to accessible structure wit
   act(() => setProps({invalid: false, description: undefined}))
   assert.equal(input.hasAttribute('aria-invalid'), false)
   assert.equal(input.hasAttribute('aria-describedby'), false)
-  assert.equal(view.container.querySelector('.fieldDescription'), null)
+  assert.ok(view.container.querySelector('.fieldDescription') === null)
   assert.equal(view.container.querySelector('.field').hasAttribute('data-invalid'), false)
 })
 
@@ -468,12 +468,12 @@ test('autofocus focuses the first focusable Input in tree order once per active 
   const view = render(createElement(StandardView, {page}))
   const first = view.getByLabelText('第一个')
   const second = view.getByLabelText('第二个')
-  assert.equal(document.activeElement, first)
+  assert.ok(document.activeElement === first)
   assert.equal(first.getAttribute('data-dialog-autofocus'), '')
   assert.equal(view.getByLabelText('禁用').hasAttribute('data-dialog-autofocus'), false)
   second.focus()
   act(() => tree.notify('commit'))
-  assert.equal(document.activeElement, second, 'later tree commits do not steal focus again')
+  assert.ok(document.activeElement === second, 'later tree commits do not steal focus again')
 })
 
 test('inactive or hidden pages do not autofocus until visible', () => {
@@ -485,18 +485,18 @@ test('inactive or hidden pages do not autofocus until visible', () => {
   const inactive = makePage({models, rows, roots: [1]})
   const view = render(createElement(StandardView, {page: inactive.page, active: false}))
   const input = view.getByLabelText('搜索')
-  assert.notEqual(document.activeElement, input)
+  assert.ok(document.activeElement !== input)
   view.rerender(createElement(StandardView, {page: inactive.page, active: true}))
-  assert.equal(document.activeElement, input)
+  assert.ok(document.activeElement === input)
   view.unmount()
 
   const hidden = makePage({models: {1: models[1], 2: models[2]}, rows: {1: {children: [2], actions: {}}, 2: {children: [], actions: {}}}, roots: [1], visible: false})
   const hiddenView = render(createElement(StandardView, {page: hidden.page}))
   const hiddenInput = hiddenView.getByLabelText('搜索')
-  assert.notEqual(document.activeElement, hiddenInput)
+  assert.ok(document.activeElement !== hiddenInput)
   act(() => hidden.setVisible(true))
   hiddenView.rerender(createElement(StandardView, {page: hidden.page}))
-  assert.equal(document.activeElement, hiddenInput)
+  assert.ok(document.activeElement === hiddenInput)
 })
 
 test('page autofocus skips Dialog subtrees and suppresses background focus when a Dialog exists', () => {
@@ -508,7 +508,7 @@ test('page autofocus skips Dialog subtrees and suppresses background focus when 
   const rows = {1: {children: [2, 3], actions: {}}, 2: {children: [], actions: {}}, 3: {children: [], actions: {}}}
   const {page} = makePage({models, rows, roots: [1]})
   const view = render(createElement(StandardView, {page}))
-  assert.notEqual(document.activeElement, view.getByLabelText('背景'))
+  assert.ok(document.activeElement !== view.getByLabelText('背景'))
 })
 
 test('Input CSS keeps flex layout, touch targets and native text selection', async () => {
