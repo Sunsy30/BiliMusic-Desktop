@@ -1,5 +1,6 @@
 import {useState, type ReactNode} from 'react'
-import {usePlayerStore} from './playerStore'
+import {logicalPlaybackIdentity, usePlayerStore} from './playerStore'
+import {currentPlaybackSessionKey, playbackSessionKey} from './playbackSession'
 import {ChapterSeekRange} from '../chapters/ChapterSeekRange'
 import type {PlaybackChapter} from '../../domain/playbackChapters'
 import {formatDuration} from '../../shared/time'
@@ -8,6 +9,8 @@ export type PlaybackProgressBarProps = {
   readonly position: number
   readonly duration: number
   readonly trackId?: string
+  readonly sessionKey?: string
+  readonly getSessionKey?: () => string | undefined
   readonly onSeek: (seconds: number) => void
   readonly chapters?: readonly PlaybackChapter[]
   readonly endControl?: ReactNode
@@ -21,15 +24,28 @@ export type PlaybackProgressBarProps = {
 
 /** Shared progress surface for dock/page progress and the official host
  * progress control. SeekRange owns pointer gestures, chapter preview and
- * cancellation; both entry points only subscribe to their own time fields. */
-export function PlaybackProgressBar({position, duration, trackId, onSeek, chapters, endControl, className = 'progress', ariaLabel = '播放进度', compact = false, chapterTime = false, focus, disabled = false}: PlaybackProgressBarProps) {
-  const [preview, setPreview] = useState<{id?: string; seconds: number}>()
-  const shown = preview && preview.id === trackId ? preview.seconds : position
+ * cancellation; both entry points only subscribe to their own time fields and
+ * bind gestures to the real playback session plus occurrence instead of track id. */
+export function PlaybackProgressBar({position, duration, trackId, sessionKey, getSessionKey, onSeek, chapters, endControl, className = 'progress', ariaLabel = '播放进度', compact = false, chapterTime = false, focus, disabled = false}: PlaybackProgressBarProps) {
+  const progressKey = sessionKey ?? trackId
+  const [preview, setPreview] = useState<{key?: string; seconds: number}>()
+  const shown = preview && preview.key === progressKey ? preview.seconds : position
   const classes = compact ? `${className} visual-host-progress-compact` : className
   return (
     <div className={classes} data-chapter-time={chapterTime ? true : undefined}>
       <small>{formatDuration(shown, duration >= 3600)}</small>
-      <ChapterSeekRange aria-label={ariaLabel} data-focus={focus} duration={duration} trackKey={trackId} value={Math.max(0, Math.min(position, duration || 0))} disabled={disabled} chapters={chapters} onPreview={seconds => setPreview(seconds === undefined ? undefined : {id: trackId, seconds})} onSeek={onSeek} />
+      <ChapterSeekRange
+        aria-label={ariaLabel}
+        data-focus={focus}
+        duration={duration}
+        trackKey={progressKey}
+        readTrackKey={getSessionKey}
+        value={Math.max(0, Math.min(position, duration || 0))}
+        disabled={disabled}
+        chapters={chapters}
+        onPreview={seconds => setPreview(seconds === undefined ? undefined : {key: progressKey, seconds})}
+        onSeek={onSeek}
+      />
       {endControl || <small>{formatDuration(duration)}</small>}
     </div>
   )
@@ -39,5 +55,6 @@ export function PlayerProgress({chapters, endControl}: {readonly chapters?: read
   const position = usePlayerStore(state => state.progressSeconds)
   const duration = usePlayerStore(state => state.durationSeconds)
   const id = usePlayerStore(state => state.current?.id)
-  return <PlaybackProgressBar className="progress" chapterTime={Boolean(endControl)} position={position} duration={duration} trackId={id} chapters={chapters} endControl={endControl} onSeek={seconds => usePlayerStore.getState().seek(seconds)} />
+  const sessionKey = usePlayerStore(state => playbackSessionKey(logicalPlaybackIdentity(), state))
+  return <PlaybackProgressBar className="progress" chapterTime={Boolean(endControl)} position={position} duration={duration} trackId={id} sessionKey={sessionKey} getSessionKey={currentPlaybackSessionKey} chapters={chapters} endControl={endControl} onSeek={seconds => usePlayerStore.getState().seek(seconds)} />
 }

@@ -1526,6 +1526,36 @@ export const visualCases = [
   featureSample,
   visualArchiveCase({id: 'layout-derived-sample', sample: 'derived', category: 'layouts', document: clone(derivedLayout), contribution: 'derived'}),
   visualArchiveCase({
+    id: 'layout-derived-hide-title',
+    sample: 'derived',
+    category: 'layouts',
+    document: {schema: 1, surface: 'player', base: 'builtin/player@1', adjustments: [{op: 'hide', region: 'player.title'}], capabilities: ['visual.layout']},
+    contribution: 'derived'
+  }),
+  visualArchiveCase({
+    id: 'layout-hidden-region',
+    sample: 'derived',
+    category: 'layouts',
+    document: {schema: 1, surface: 'player', capabilities: ['visual.layout'], root: {type: 'column', children: [{type: 'region', id: 'player.title', accept: 'title', hidden: true}]}},
+    contribution: 'derived'
+  }),
+  visualArchiveCase({
+    id: 'layout-hidden-required-action',
+    sample: 'derived',
+    category: 'layouts',
+    document: {schema: 1, surface: 'player', capabilities: ['visual.layout'], root: {type: 'region', id: 'player.primary', accept: 'control', requiredAction: 'playPause', hidden: true}},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-hidden-invalid-type',
+    sample: 'derived',
+    category: 'layouts',
+    document: {schema: 1, surface: 'player', capabilities: ['visual.layout'], root: {type: 'region', id: 'player.title', accept: 'title', hidden: 'yes'}},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
     id: 'layout-derived-base-object',
     sample: 'derived',
     category: 'layouts',

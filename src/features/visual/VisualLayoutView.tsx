@@ -471,7 +471,7 @@ function renderComponent(node: VisualLayoutNode, nodeKey: string, context: Rende
 }
 
 function renderLayoutNode(node: VisualLayoutNode, depth: number, key: string, context: RenderContext): ReactNode {
-  if (depth > 12) return <Fragment key={key} />
+  if (depth > 12 || node.hidden) return <Fragment key={key} />
   if (isContainerType(node.type)) {
     const extraClass = node.id ? context.nodeClasses?.[node.id] : undefined
     const attributes = node.id ? context.nodeAttributes?.[node.id] : undefined
