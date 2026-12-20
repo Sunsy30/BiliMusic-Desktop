@@ -14,7 +14,7 @@ import {FloatingCenteredLines} from './FloatingCenteredLines'
 import {PluginLyricsStage} from './PluginLyricsStage'
 import {buildWindowStage, validateWindowClock, validateWindowStagePayload, type PluginWindowStagePayload} from './pluginWindowStage'
 import {FloatingLyricsLayoutView} from './FloatingLyricsLayoutView'
-import {buildFloatingLayoutModel, floatingLayoutRendersRole, isFloatingBuiltinLayout, isFloatingLayoutCompact, type FloatingLyricsLayout} from './floatingLyricsLayout'
+import {buildFloatingLayoutModel, floatingLayoutDeclaresRole, floatingLayoutRendersRole, isFloatingBuiltinLayout, isFloatingLayoutCompact, type FloatingLyricsLayout} from './floatingLyricsLayout'
 import {useViewportWidth} from '../visual/layoutViewHooks'
 
 function useLyricWindowStream(channel: string, snapshotCommand: string, pluginWindow: boolean, onReceive: (value: FloatingFrame) => void) {
@@ -421,7 +421,8 @@ function layoutSurfaceState(layout: FloatingLyricsLayout | undefined, viewportWi
   if (compactLayout) compactSlots = displayLanguage === 'bilingual' && !layoutHasTranslation ? slots : singleFloatingSlot(slots)
   const compactOriginalSlots = compactLayout ? singleFloatingSlot(originalSlots) : originalSlots
   const layoutTitleVisible = Boolean(layout && floatingLayoutRendersRole(layout, 'title', viewportWidth))
-  const showDragTitle = !layout || builtinLayout || (!compactLayout && !layoutTitleVisible)
+  const layoutTitleDeclared = Boolean(layout && floatingLayoutDeclaresRole(layout, 'title', viewportWidth))
+  const showDragTitle = !layout || builtinLayout || (!compactLayout && !layoutTitleVisible && !layoutTitleDeclared)
   return {compactLayout, compactSlots, compactOriginalSlots, showDragTitle}
 }
 

@@ -1,5 +1,6 @@
 import {createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore} from 'react'
-import {usePlayerStore} from '../player/playerStore'
+import {logicalPlaybackIdentity, usePlayerStore} from '../player/playerStore'
+import {currentPlaybackSessionKey, playbackSessionKey} from '../player/playbackSession'
 
 export type VisualPlaybackTrack = {
   readonly id: string
@@ -24,6 +25,8 @@ export type VisualPlaybackState = {
   readonly shuffled: boolean
   readonly repeatMode: VisualPlaybackRepeatMode
   readonly rate: number
+  /** Real playback session plus active occurrence, used to bind progress gestures. */
+  readonly sessionKey?: string
 }
 
 export type VisualPlaybackActions = {
@@ -53,6 +56,7 @@ type LiveVisualPlaybackCallbacks = {
 
 type PreviewPlaybackState = VisualPlaybackState & {
   readonly queue: readonly VisualPlaybackTrack[]
+  readonly sessionVersion: number
 }
 
 type PreviewPlaybackAction =
@@ -151,7 +155,9 @@ function capturePreviewPlayback(): PreviewPlaybackState {
     shuffled: Boolean(raw.shuffled),
     repeatMode,
     rate: finiteNumber(raw.rate, 1),
-    queue
+    queue,
+    sessionVersion: 0,
+    sessionKey: 'preview:0'
   }
 }
 
@@ -161,12 +167,15 @@ function stepPreviewTrack(state: PreviewPlaybackState, direction: -1 | 1): Previ
     if (index >= 0) {
       const next = state.queue[(index + direction + state.queue.length) % state.queue.length]
       if (next) {
+        const sessionVersion = state.sessionVersion + 1
         return {
           ...state,
           current: {...next},
           progressSeconds: 0,
           durationSeconds: next.durationSeconds ?? state.durationSeconds,
-          status: state.status === 'idle' ? 'playing' : state.status
+          status: state.status === 'idle' ? 'playing' : state.status,
+          sessionVersion,
+          sessionKey: `preview:${sessionVersion}`
         }
       }
     }
@@ -220,6 +229,25 @@ function previewPlaybackReducer(state: PreviewPlaybackState, action: PreviewPlay
       return togglePreviewFavorite(state)
     default:
       return state
+  }
+}
+
+function liveVisualPlaybackState(): VisualPlaybackState {
+  const raw = usePlayerStore.getState() as unknown as Record<string, unknown>
+  const status = typeof raw.status === 'string' && PLAYBACK_STATUSES.has(raw.status) ? (raw.status as VisualPlaybackStatus) : 'idle'
+  const repeatMode = typeof raw.repeatMode === 'string' && REPEAT_MODES.has(raw.repeatMode) ? (raw.repeatMode as VisualPlaybackRepeatMode) : 'off'
+  const sessionKey = playbackSessionKey(logicalPlaybackIdentity(), raw)
+  return {
+    current: raw.current && typeof raw.current === 'object' ? (raw.current as VisualPlaybackTrack) : null,
+    status,
+    progressSeconds: Math.max(0, finiteNumber(raw.progressSeconds, 0)),
+    durationSeconds: Math.max(0, finiteNumber(raw.durationSeconds, 0)),
+    volume: clamp01(finiteNumber(raw.volume, 0)),
+    queueOpen: Boolean(raw.queueOpen),
+    shuffled: Boolean(raw.shuffled),
+    repeatMode,
+    rate: finiteNumber(raw.rate, 1),
+    sessionKey
   }
 }
 
@@ -346,6 +374,9 @@ export function useLiveVisualPlayback(callbacks: LiveVisualPlaybackCallbacks = {
       },
       get volume() {
         return clamp01(finiteNumber(readRaw().volume, 0))
+      },
+      get sessionKey() {
+        return currentPlaybackSessionKey()
       }
     }),
     [current, status, durationSeconds, queueOpen, shuffled, repeatMode, rate]
@@ -378,7 +409,7 @@ export function useLiveVisualPlayback(callbacks: LiveVisualPlaybackCallbacks = {
       preview: false,
       state,
       actions,
-      getState: () => state,
+      getState: liveVisualPlaybackState,
       subscribe
     }),
     [state, actions, subscribe]

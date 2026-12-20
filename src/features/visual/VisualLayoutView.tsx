@@ -885,7 +885,10 @@ function VisualLayoutViewBody({
     }
     return plans
   }, [effectiveSnapshot, surface, params, previewManifestFor])
-  const displayContent = root ? displayContentFor(effectiveDisplayMode, hostSlots.lyrics, !hasRegionRole(root, 'player.cover', 'artwork'), !hasRegionRole(root, 'player.title', 'title')) : null
+  // Hidden regions are intentionally absent from the rendered tree and role
+  // scans. Suppress the compact fallback cover/title when a declaration is
+  // hidden so mirroring the old page cannot bring back content the layout hid.
+  const displayContent = root ? displayContentFor(effectiveDisplayMode, hostSlots.lyrics, !hasRegionRole(root, 'player.cover', 'artwork', {includeHidden: true}), !hasRegionRole(root, 'player.title', 'title', {includeHidden: true})) : null
   const context: RenderContext = {
     snapshot: effectiveSnapshot,
     snapshotProvided,

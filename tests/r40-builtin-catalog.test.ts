@@ -1,5 +1,7 @@
 import {describe, expect, test} from 'vitest'
+import {validateVisualDocument} from '../packages/plugin-sdk/contract.mjs'
 import {collectLayoutRegions, compileVisualLayout, expandVisualLayoutDocument, getVisualBuiltinLayout, listVisualBuiltinLayouts, parseVisualBuiltinLayoutReference, resolveVisualBuiltinLayout, VISUAL_BUILTIN_LAYOUTS, visualBuiltinLayoutReference} from '../src/features/visual/layout'
+import {floatingLayoutDeclaresRole, floatingLayoutRendersRole, parseFloatingLayoutDocument} from '../src/features/lyrics/floatingLyricsLayout'
 import {resolveVisualSurface, resolveVisualSurfaceLayout, visualSurfaceLayoutTargets} from '../src/features/visual/layoutSurface'
 import {buildVisualCatalog, emptyVisualIntents, normalizeVisualIntents, resolveVisualSelection} from '../src/features/visual/rules'
 
@@ -51,6 +53,8 @@ const baseDerivedDocument = (overrides: Record<string, unknown> = {}) => ({
   capabilities: ['visual.layout'],
   ...overrides
 })
+
+const validateLayout = (document: unknown) => validateVisualDocument(pluginManifest({contributes: {layouts: [{id: 'derived', title: '派生布局', entry: 'layouts/derived.json'}]}}) as never, 'layouts', document)
 
 function layoutWorld(document: unknown, options: {manifest?: Record<string, unknown>; extraExtensions?: Record<string, unknown>[]; extraDocuments?: [string, unknown][]} = {}) {
   const manifest = options.manifest ?? pluginManifest({contributes: {layouts: [{id: 'derived', title: '派生布局', entry: 'layouts/derived.json'}]}})
@@ -138,7 +142,8 @@ describe('versioned built-in layout catalog', () => {
     const regions = collectLayoutRegions(compiled.layout.root)
     const byId = new Map(regions.map(region => [region.id, region]))
     expect(byId.get('player.volume')?.accept).toBe('widget')
-    expect(byId.get('player.lyrics_toggle')?.optional).toBe(true)
+    expect(byId.get('player.lyrics_toggle')?.hidden).toBe(true)
+    expect(byId.get('player.lyrics_toggle')?.optional).toBe(false)
     expect(byId.has('player.queue')).toBe(false)
     const ordered = regions.map(region => region.id)
     expect(ordered.indexOf('player.favorite')).toBeLessThan(ordered.indexOf('player.back'))
@@ -146,6 +151,53 @@ describe('versioned built-in layout catalog', () => {
     const direct = compileVisualLayout(baseDerivedDocument())
     expect(direct.ok).toBe(true)
     if (direct.ok) expect(direct.layout.surface).toBe('player')
+  })
+
+  test('hide marks regions hidden without rewriting optional and restores declarations when undone', () => {
+    const base = getVisualBuiltinLayout('player')
+    const derived = {
+      schema: 1,
+      surface: 'player',
+      base: 'builtin/player@1',
+      adjustments: [
+        {op: 'hide', region: 'player.title'},
+        {op: 'hide', region: 'player.accessory'},
+        {op: 'move', region: 'player.title', before: 'player.back'}
+      ],
+      platforms: ALL_PLATFORMS,
+      capabilities: ['visual.layout']
+    }
+    const derivedBefore = JSON.stringify(derived)
+    const baseBefore = JSON.stringify(base?.document)
+    expect(() => validateLayout(derived)).not.toThrow()
+    const expanded = expandVisualLayoutDocument(derived)
+    expect(expanded.ok).toBe(true)
+    if (!expanded.ok) return
+    expect(() => validateLayout(expanded.document)).not.toThrow()
+    const regions = new Map(collectLayoutRegions(expanded.document.root).map(region => [region.id, region]))
+    expect(regions.get('player.title')?.hidden).toBe(true)
+    expect(regions.get('player.title')?.optional).toBe(false)
+    expect(regions.get('player.title')?.node.optional).toBeUndefined()
+    expect(regions.get('player.title')?.accept).toBe('title')
+    expect(regions.get('player.accessory')?.hidden).toBe(true)
+    expect(regions.get('player.accessory')?.optional).toBe(true)
+    expect(regions.get('player.accessory')?.node.optional).toBe(true)
+    const ordered = collectLayoutRegions(expanded.document.root).map(region => region.id)
+    expect(ordered.indexOf('player.title')).toBeLessThan(ordered.indexOf('player.back'))
+    expect(JSON.stringify(derived)).toBe(derivedBefore)
+    expect(JSON.stringify(base?.document)).toBe(baseBefore)
+    const restored = expandVisualLayoutDocument({...derived, adjustments: [{op: 'move', region: 'player.title', before: 'player.back'}]})
+    expect(restored.ok).toBe(true)
+    if (!restored.ok) return
+    const restoredRegions = new Map(collectLayoutRegions(restored.document.root).map(region => [region.id, region]))
+    expect(restoredRegions.get('player.title')?.hidden).toBe(false)
+    expect(restoredRegions.get('player.title')?.node.hidden).toBeUndefined()
+    expect(restoredRegions.get('player.title')?.accept).toBe('title')
+    expect(restoredRegions.get('player.accessory')?.hidden).toBe(false)
+    expect(restoredRegions.get('player.accessory')?.optional).toBe(true)
+    const compiled = compileVisualLayout(derived)
+    expect(compiled.ok).toBe(true)
+    if (compiled.ok) expect(collectLayoutRegions(compiled.layout.root).find(region => region.id === 'player.title')?.hidden).toBe(true)
   })
 
   test('old full layout documents keep their behavior while derived references load through manifests', () => {
@@ -201,6 +253,12 @@ describe('versioned built-in layout catalog', () => {
       ['unknown field', baseDerivedDocument({extra: true}), 'invalid_document'],
       ['unpublished region', baseDerivedDocument({adjustments: [{op: 'hide', region: 'player.missing'}]}), 'reference_denied'],
       ['unpublished anchor', baseDerivedDocument({adjustments: [{op: 'move', region: 'player.favorite', before: 'player.missing'}]}), 'reference_denied'],
+      ['protected hide', baseDerivedDocument({surface: 'compact-player', base: {kind: 'builtin', surface: 'compact-player', version: 1}, adjustments: [{op: 'hide', region: 'player.primary'}]}), 'host_protected'],
+      [
+        'protected hidden replace',
+        baseDerivedDocument({surface: 'compact-player', base: {kind: 'builtin', surface: 'compact-player', version: 1}, adjustments: [{op: 'replace', region: 'player.primary', node: {type: 'region', id: 'player.primary', accept: 'control', requiredAction: 'playPause', hidden: true}}]}),
+        'host_protected'
+      ],
       ['protected remove', baseDerivedDocument({surface: 'compact-player', base: {kind: 'builtin', surface: 'compact-player', version: 1}, adjustments: [{op: 'remove', region: 'player.primary'}]}), 'host_protected'],
       ['protected replace', baseDerivedDocument({surface: 'compact-player', base: {kind: 'builtin', surface: 'compact-player', version: 1}, adjustments: [{op: 'replace', region: 'player.primary', node: {type: 'region', id: 'player.primary', accept: 'control'}}]}), 'host_protected'],
       ['unsupported capability', baseDerivedDocument({capabilities: ['visual.layout', 'render.worker']}), 'capability_unavailable'],
@@ -237,6 +295,98 @@ describe('versioned built-in layout catalog', () => {
     const cycleCatalog = buildVisualCatalog({extensions: cycleWorld.extensions as never, documents: cycleWorld.documents as never, context: {platform: 'macos'}})
     expect(cycleCatalog.assess('test.pkg/layouts/derived')).toMatchObject({ok: false, reason: 'reference_cycle'})
     expect(expandVisualLayoutDocument(baseDerivedDocument()).ok).toBe(true)
+    expect(() => validateLayout({schema: 1, surface: 'player', platforms: ALL_PLATFORMS, capabilities: ['visual.layout'], root: {type: 'region', id: 'player.primary', accept: 'control', requiredAction: 'playPause', hidden: true}})).toThrow()
+    expect(() => validateLayout({schema: 1, surface: 'player', platforms: ALL_PLATFORMS, capabilities: ['visual.layout'], root: {type: 'region', id: 'player.title', accept: 'title', hidden: 'yes'}})).toThrow()
+    expect(compileVisualLayout({schema: 1, surface: 'player', platforms: ALL_PLATFORMS, capabilities: ['visual.layout'], root: {type: 'region', id: 'player.primary', accept: 'control', requiredAction: 'playPause', hidden: true}}).ok).toBe(false)
+  })
+})
+
+describe('hidden layout bindings and required actions', () => {
+  test('hide keeps bindings and required actions addressable in resolved snapshots', () => {
+    const manifest = pluginManifest({contributes: {layouts: [{id: 'compact', title: '紧凑派生', entry: 'layouts/compact.json'}]}})
+    const document = {schema: 1, surface: 'compact-player', base: 'builtin/compact-player@1', adjustments: [{op: 'hide', region: 'player.title'}], platforms: MOBILE_PLATFORMS, capabilities: ['visual.layout']}
+    const documents = new Map([['test.pkg/layouts/compact', {digest: 'test-digest', document}]])
+    const snapshot = resolveVisualSelection({
+      intents: normalizeVisualIntents({
+        version: 1,
+        regions: {'region:player.title': {kind: 'host', ref: 'host/controls/title'}},
+        devices: {},
+        global: {'layout:compact-player': {kind: 'plugin', ref: 'test.pkg/layouts/compact'}}
+      }),
+      extensions: [{manifest, grants: [], digest: 'test-digest'}] as never,
+      documents: documents as never,
+      context: {platform: 'ios', device: 'phone'}
+    })
+    const entry = snapshot.byTarget['layout:compact-player']
+    expect(entry.kind).toBe('plugin')
+    expect(entry.reference).toBe('test.pkg/layouts/compact')
+    const regions = collectLayoutRegions(entry.document?.root as never)
+    expect(regions.find(region => region.id === 'player.title')?.hidden).toBe(true)
+    expect(regions.find(region => region.id === 'player.primary')?.requiredAction).toBe('playPause')
+    expect(regions.find(region => region.id === 'player.primary')?.hidden).toBe(false)
+    expect(snapshot.byTarget['region:player.title']?.reference).toBe('host/controls/title')
+  })
+
+  test('floating layout parsing accepts hidden markers and treats hidden roles as absent', () => {
+    const derived = {
+      schema: 1,
+      surface: 'floating-lyrics',
+      base: 'builtin/floating-lyrics@1',
+      adjustments: [{op: 'hide', region: 'lyrics.content'}],
+      platforms: ALL_PLATFORMS,
+      capabilities: ['visual.layout']
+    }
+    const expanded = expandVisualLayoutDocument(derived)
+    expect(expanded.ok).toBe(true)
+    if (!expanded.ok) return
+    const parsed = parseFloatingLayoutDocument(expanded.document.root, expanded.document.breakpoints, true)
+    expect(parsed).toBeDefined()
+    if (!parsed) return
+    expect(floatingLayoutRendersRole({root: parsed.root, ...(parsed.breakpoints ? {breakpoints: parsed.breakpoints} : {}), widgets: []}, 'lyrics', 720)).toBe(false)
+    const restored = expandVisualLayoutDocument({...derived, adjustments: []})
+    expect(restored.ok).toBe(true)
+    if (!restored.ok) return
+    const restoredParsed = parseFloatingLayoutDocument(restored.document.root, restored.document.breakpoints, true)
+    expect(restoredParsed).toBeDefined()
+    if (!restoredParsed) return
+    expect(floatingLayoutRendersRole({root: restoredParsed.root, ...(restoredParsed.breakpoints ? {breakpoints: restoredParsed.breakpoints} : {}), widgets: []}, 'lyrics', 720)).toBe(true)
+
+    const hiddenParsed = parseFloatingLayoutDocument(
+      {
+        type: 'column',
+        children: [
+          {type: 'region', id: 'lyrics.title', accept: 'title', hidden: true},
+          {type: 'region', id: 'lyrics.accessory', accept: 'widget', optional: true, hidden: true},
+          {type: 'region', id: 'lyrics.content', accept: ['text.line', 'text.word']}
+        ]
+      },
+      undefined,
+      true
+    )
+    expect(hiddenParsed).toBeDefined()
+    if (!hiddenParsed) return
+    const hiddenLayout = {root: hiddenParsed.root, ...(hiddenParsed.breakpoints ? {breakpoints: hiddenParsed.breakpoints} : {}), widgets: []}
+    expect(floatingLayoutRendersRole(hiddenLayout, 'title', 720)).toBe(false)
+    expect(floatingLayoutRendersRole(hiddenLayout, 'widget', 720)).toBe(false)
+    expect(floatingLayoutDeclaresRole(hiddenLayout, 'title', 720)).toBe(true)
+    expect(floatingLayoutRendersRole(hiddenLayout, 'lyrics', 720)).toBe(true)
+    const restoredDocument = parseFloatingLayoutDocument(
+      {
+        type: 'column',
+        children: [
+          {type: 'region', id: 'lyrics.title', accept: 'title'},
+          {type: 'region', id: 'lyrics.accessory', accept: 'widget', optional: true},
+          {type: 'region', id: 'lyrics.content', accept: ['text.line', 'text.word']}
+        ]
+      },
+      undefined,
+      true
+    )
+    expect(restoredDocument).toBeDefined()
+    if (!restoredDocument) return
+    const restoredLayout = {root: restoredDocument.root, ...(restoredDocument.breakpoints ? {breakpoints: restoredDocument.breakpoints} : {}), widgets: []}
+    expect(floatingLayoutRendersRole(restoredLayout, 'title', 720)).toBe(true)
+    expect(floatingLayoutRendersRole(restoredLayout, 'widget', 720)).toBe(true)
   })
 })
 

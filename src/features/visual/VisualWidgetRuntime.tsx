@@ -69,7 +69,11 @@ function VisualWidgetControl({
 export function VisualWidgetRuntime({entry, snapshot, surface, compact = false, controls, disabled = false, params, callbacks = {}, onAvailable, guard}: VisualWidgetRuntimeViewProps) {
   const playback = useVisualPlayback()
   const preview = playback.preview || controls[0]?.preview
-  const session = () => (playback.preview ? snapshot.revision : `${accountEpoch()}:${snapshot.revision}:${logicalPlaybackIdentity()}`)
+  const session = () => {
+    const state = playback.getState?.() ?? playback.state
+    if (playback.preview) return `${snapshot.revision}:${state.sessionKey ?? state.current?.id ?? ''}`
+    return `${accountEpoch()}:${snapshot.revision}:${state.sessionKey ?? logicalPlaybackIdentity()}`
+  }
   const trusted = () => !disabled && (!guard || guard()) && (preview || (isVisualSelectionCurrent(snapshot) && visualExtensionForEntry(entry, snapshot) !== undefined))
   const dispatch = (action: string, value?: number | string | boolean) => {
     if (trusted()) dispatchVisualWidgetAction(action, value, playback, callbacks)

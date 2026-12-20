@@ -23,6 +23,7 @@ export interface VisualLocalActionGatewayOptions {
 export interface VisualLocalActionGateway {
   readonly revoked: boolean
   dispatch(action: string, value?: unknown): VisualActionDispatchResult
+  bindSession?(): void
   revoke(): void
   stats(): {readonly dispatched: number; readonly rejected: number; readonly revoked: boolean}
 }
@@ -37,7 +38,7 @@ function safeCall<T>(callback: () => T, fallback: T): T {
 
 export function createLocalActionGateway(options: VisualLocalActionGatewayOptions): VisualLocalActionGateway {
   if (typeof options.dispatch !== 'function') throw new VisualRuntimeError('invalid_gesture', 'Local action sink must be a function')
-  const initialSession = options.session ? safeCall(options.session, undefined) : undefined
+  let boundSession = options.session ? safeCall(options.session, undefined) : undefined
   let revoked = false
   let dispatched = 0
   let rejected = 0
@@ -60,7 +61,7 @@ export function createLocalActionGateway(options: VisualLocalActionGatewayOption
     dispatch(action, value) {
       if (revoked) return reject(action, 'revoked', 'Visual action gateway has been revoked')
       if (options.isTrusted && !safeCall(options.isTrusted, false)) return reject(action, 'stale_session', 'Visual action source is no longer trusted')
-      if (options.session && safeCall(options.session, undefined) !== initialSession) return reject(action, 'stale_session', 'Visual action session has changed')
+      if (options.session && safeCall(options.session, undefined) !== boundSession) return reject(action, 'stale_session', 'Visual action session has changed')
       const validation = validateVisualAction(action, value, {manifest: options.manifest, platforms: options.platforms})
       if (!validation.ok) return reject(action, validation.reason, validation.message)
       try {
@@ -70,6 +71,9 @@ export function createLocalActionGateway(options: VisualLocalActionGatewayOption
       }
       dispatched++
       return Object.freeze({accepted: true, action: validation.action, ...(validation.value === undefined ? {} : {value: validation.value})})
+    },
+    bindSession() {
+      boundSession = options.session ? safeCall(options.session, undefined) : undefined
     },
     revoke() {
       revoked = true

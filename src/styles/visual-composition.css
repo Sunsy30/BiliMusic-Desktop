@@ -1706,6 +1706,16 @@
   display: none;
 }
 
+/* Host-owned interaction panels live in a sibling layer outside the layout
+   surface; only their own panels accept pointer input. */
+.lyrics-host-layer > * {
+  pointer-events: auto;
+}
+
+.visual-layout-surface:not(.builtin-page-layout) + .lyrics-host-layer[data-panel-open] {
+  transform: none;
+}
+
 .builtin-page-layout .lyrics-view {
   display: grid;
   min-height: 0;

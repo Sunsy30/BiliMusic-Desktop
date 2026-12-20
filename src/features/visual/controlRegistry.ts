@@ -104,7 +104,7 @@ const SLOT_LIST: readonly HostSlotSpec[] = Object.freeze([
   slot('primary', '主播放按钮', '播放或暂停当前曲目', ['playPause'], ['player.primary', 'lyrics.primary']),
   slot('collapse', '收起播放页', '收起当前完整播放页', ['collapse'], ['player.collapse']),
   slot('commands', '扩展命令', '播放页工具栏中的扩展命令入口', [], ['player.commands']),
-  slot('overlay', '播放页浮层', '评论、章节、编辑与提示等宿主浮层', [], ['player.overlay']),
+  slot('overlay', '歌词舞台装饰', '只承载可替换或移除的舞台装饰；评论、编辑与提示等宿主交互面板独立挂载', [], ['player.overlay']),
   slot('error', '大屏播放错误', '大屏播放页的错误与重试提示', [], ['player.error'])
 ])
 
