@@ -19,7 +19,38 @@ export type VisualHostCallbacks = {
 
 export type HostControlId = 'playPause' | 'play' | 'pause' | 'previous' | 'next' | 'seek' | 'volume' | 'queue' | 'favorite' | 'lyrics' | 'mode' | 'speed' | 'back' | 'close' | 'expand' | 'collapse' | 'cover' | 'title' | 'duration'
 
-export type HostSlotId = 'top' | 'back' | 'title' | 'favorite' | 'actions' | 'toolbar' | 'meta_actions' | 'cover' | 'lyrics' | 'progress' | 'transport' | 'previous' | 'next' | 'volume' | 'lyrics_toggle' | 'queue' | 'mode' | 'primary' | 'collapse' | 'commands' | 'overlay'
+export type HostSlotId =
+  | 'top'
+  | 'back'
+  | 'title'
+  | 'heading'
+  | 'favorite'
+  | 'actions'
+  | 'toolbar'
+  | 'replace_video'
+  | 'collection'
+  | 'meta_actions'
+  | 'cover'
+  | 'lyrics'
+  | 'progress'
+  | 'transport'
+  | 'previous'
+  | 'next'
+  | 'volume'
+  | 'lyrics_toggle'
+  | 'queue'
+  | 'lyrics_queue'
+  | 'lyrics_chapter'
+  | 'lyrics_progress'
+  | 'lyrics_transport'
+  | 'lyrics_tools'
+  | 'lyrics_error'
+  | 'mode'
+  | 'primary'
+  | 'collapse'
+  | 'commands'
+  | 'overlay'
+  | 'error'
 
 // Host-owned content slots are trusted React content supplied by the host
 // wrapper, never by plugin documents or component parameters. Each slot is
@@ -47,9 +78,12 @@ const SLOT_LIST: readonly HostSlotSpec[] = Object.freeze([
   slot('top', '顶部播放栏', '宿主顶部栏内容与操作', [], ['player.top', 'lyrics.top']),
   slot('back', '返回或收起', '关闭当前播放页或返回上一级', ['back'], ['player.back', 'lyrics.back']),
   slot('title', '曲目信息', '显示当前曲目名称、歌手与来源信息', ['title'], ['player.title', 'lyrics.title']),
+  slot('heading', '大屏标题', '大屏歌词模式的标题与歌手信息', ['title'], ['player.heading']),
   slot('favorite', '喜欢当前歌曲', '喜欢或取消喜欢当前曲目', ['favorite'], ['player.favorite', 'lyrics.favorite']),
   slot('actions', '页面操作菜单', '打开播放设置、睡眠定时等页面操作', [], ['player.actions', 'lyrics.actions']),
   slot('toolbar', '播放页附加工具', '章节、评论、字幕与附加操作', [], ['player.toolbar', 'lyrics.toolbar']),
+  slot('replace_video', '更换视频', '更换大屏当前视频关联', [], ['player.replace_video']),
+  slot('collection', '选集', '打开大屏当前视频合集或分 P', [], ['player.collection']),
   slot('meta_actions', '曲目信息附加操作', '紧凑页曲目信息旁的字幕、视频与评论入口', [], ['player.meta_actions']),
   slot('cover', '封面与视频舞台', '显示封面、视频、字幕、弹幕与全屏控件', ['cover'], ['player.cover', 'lyrics.cover']),
   slot('lyrics', '歌词内容', '只渲染歌词内容，不递归装配播放页', [], ['player.lyrics', 'player.display', 'lyrics.content']),
@@ -60,11 +94,18 @@ const SLOT_LIST: readonly HostSlotSpec[] = Object.freeze([
   slot('volume', '音量', '调整当前输出音量', ['volume'], ['player.volume', 'lyrics.volume']),
   slot('lyrics_toggle', '歌词切换', '在歌词与封面显示之间切换', ['lyrics'], ['player.lyrics_toggle', 'player.display_toggle', 'lyrics.lyrics_toggle']),
   slot('queue', '播放队列', '打开或收起播放队列', ['queue'], ['player.queue', 'lyrics.queue']),
+  slot('lyrics_queue', '大屏歌词队列', '大屏歌词模式的播放队列入口', ['queue'], ['player.lyrics_queue']),
+  slot('lyrics_chapter', '大屏歌词章节', '大屏歌词模式的章节入口', [], ['player.lyrics_chapter']),
+  slot('lyrics_progress', '大屏歌词进度', '大屏歌词模式的播放进度', ['seek'], ['player.lyrics_progress']),
+  slot('lyrics_transport', '大屏歌词播控', '大屏歌词模式的上一首、播放暂停与下一首', ['previous', 'playPause', 'next'], ['player.lyrics_transport']),
+  slot('lyrics_tools', '大屏歌词工具', '大屏歌词的匹配与偏移工具栏', [], ['player.lyrics_tools']),
+  slot('lyrics_error', '大屏歌词错误', '大屏歌词模式的播放错误与重试提示', [], ['player.lyrics_error']),
   slot('mode', '播放模式', '循环切换顺序、列表循环、单曲循环与随机播放', ['mode'], ['player.mode', 'lyrics.mode']),
   slot('primary', '主播放按钮', '播放或暂停当前曲目', ['playPause'], ['player.primary', 'lyrics.primary']),
   slot('collapse', '收起播放页', '收起当前完整播放页', ['collapse'], ['player.collapse']),
   slot('commands', '扩展命令', '播放页工具栏中的扩展命令入口', [], ['player.commands']),
-  slot('overlay', '播放页浮层', '评论、章节、编辑与提示等宿主浮层', [], ['player.overlay'])
+  slot('overlay', '播放页浮层', '评论、章节、编辑与提示等宿主浮层', [], ['player.overlay']),
+  slot('error', '大屏播放错误', '大屏播放页的错误与重试提示', [], ['player.error'])
 ])
 
 const SLOT_BY_REGION: ReadonlyMap<string, HostSlotSpec> = (() => {
@@ -235,6 +276,16 @@ const REGION_PLAN: Readonly<Record<string, VisualRegionPlan>> = Object.freeze({
   'player.meta_actions': Object.freeze({kind: 'slot', slot: 'meta_actions'}),
   'player.commands': Object.freeze({kind: 'slot', slot: 'commands'}),
   'player.overlay': Object.freeze({kind: 'slot', slot: 'overlay'}),
+  'player.heading': Object.freeze({kind: 'slot', slot: 'heading'}),
+  'player.replace_video': Object.freeze({kind: 'slot', slot: 'replace_video'}),
+  'player.collection': Object.freeze({kind: 'slot', slot: 'collection'}),
+  'player.lyrics_queue': Object.freeze({kind: 'slot', slot: 'lyrics_queue'}),
+  'player.lyrics_chapter': Object.freeze({kind: 'slot', slot: 'lyrics_chapter'}),
+  'player.lyrics_progress': Object.freeze({kind: 'slot', slot: 'lyrics_progress'}),
+  'player.lyrics_transport': Object.freeze({kind: 'slot', slot: 'lyrics_transport'}),
+  'player.lyrics_tools': Object.freeze({kind: 'slot', slot: 'lyrics_tools'}),
+  'player.lyrics_error': Object.freeze({kind: 'slot', slot: 'lyrics_error'}),
+  'player.error': Object.freeze({kind: 'slot', slot: 'error'}),
   'player.collapse': Object.freeze({kind: 'control', control: 'collapse'}),
   'player.accessory': Object.freeze({kind: 'widget'}),
   'lyrics.accessory': Object.freeze({kind: 'widget'}),
@@ -339,10 +390,27 @@ export const SAFETY_ORDER: readonly {readonly capability: LayoutHostCapability; 
   {capability: 'queue', control: 'queue', label: '播放队列'}
 ])
 
-export function safetyStatus(capabilities: ReadonlySet<LayoutHostCapability>) {
-  const missingControls = SAFETY_ORDER.filter(item => !capabilities.has(item.capability))
-  const missingSeek = !capabilities.has('seek')
-  const missingVolume = !capabilities.has('volume')
+const ALL_REQUIRED_CAPABILITIES: readonly LayoutHostCapability[] = Object.freeze(['back', 'previous', 'play', 'next', 'favorite', 'lyrics', 'queue', 'seek', 'volume'])
+
+// A surface may intentionally omit a platform capability (for example the car
+// large-screen surface has no host volume slot). That is tracked separately
+// from capabilities that were actually verified as mounted and usable.
+const REQUIRED_CAPABILITIES_BY_SURFACE: Readonly<Record<string, readonly LayoutHostCapability[]>> = Object.freeze({
+  'large-screen': Object.freeze(['back', 'previous', 'play', 'next', 'favorite', 'lyrics', 'queue', 'seek'] as const),
+  'large-screen-dock': Object.freeze(['previous', 'play', 'next', 'queue'] as const),
+  'player-bar': Object.freeze(['previous', 'play', 'next', 'favorite', 'queue', 'seek', 'volume'] as const),
+  'mini-player': Object.freeze(['volume'] as const)
+})
+
+export function requiredCapabilitiesForSurface(surface: string): readonly LayoutHostCapability[] {
+  return Object.hasOwn(REQUIRED_CAPABILITIES_BY_SURFACE, surface) ? REQUIRED_CAPABILITIES_BY_SURFACE[surface] : ALL_REQUIRED_CAPABILITIES
+}
+
+export function safetyStatus(capabilities: ReadonlySet<LayoutHostCapability>, required: readonly LayoutHostCapability[] = ALL_REQUIRED_CAPABILITIES) {
+  const requiredSet = new Set(required)
+  const missingControls = SAFETY_ORDER.filter(item => requiredSet.has(item.capability) && !capabilities.has(item.capability))
+  const missingSeek = requiredSet.has('seek') && !capabilities.has('seek')
+  const missingVolume = requiredSet.has('volume') && !capabilities.has('volume')
   return {missingControls, missingSeek, missingVolume, hasSafetyControls: missingControls.length > 0 || missingSeek || missingVolume}
 }
 

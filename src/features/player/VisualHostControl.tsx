@@ -19,6 +19,7 @@ type HostControlProps = {
   readonly authorized?: boolean
   readonly chapters?: readonly PlaybackChapter[]
   readonly progressEndControl?: ReactNode
+  readonly mountId?: string
 }
 
 type CurrentTrack = VisualPlaybackTrack | null
@@ -41,9 +42,21 @@ function parameterLabel(spec: HostControlSpec | undefined, params: HostControlPa
   return typeof value === 'string' && value.length > 0 ? value : fallback
 }
 
-function IconButton({className, focus, label, title, disabled, pressed, busy, onClick, children}: Readonly<{className: string; focus?: string; label: string; title?: string; disabled?: boolean; pressed?: boolean; busy?: boolean; onClick: () => void; children: ReactNode}>) {
+function IconButton({
+  className,
+  focus,
+  label,
+  title,
+  disabled,
+  pressed,
+  busy,
+  onClick,
+  mountId,
+  control,
+  children
+}: Readonly<{className: string; focus?: string; label: string; title?: string; disabled?: boolean; pressed?: boolean; busy?: boolean; onClick: () => void; mountId?: string; control?: string; children: ReactNode}>) {
   return (
-    <button type="button" className={className} data-focus={focus} aria-label={label} title={title ?? label} aria-pressed={pressed} aria-busy={busy || undefined} disabled={disabled} onClick={onClick}>
+    <button type="button" className={className} data-visual-mount={mountId} data-visual-control={control} data-visual-binding={control} data-focus={focus} aria-label={label} title={title ?? label} aria-pressed={pressed} aria-busy={busy || undefined} disabled={disabled} onClick={onClick}>
       {children}
     </button>
   )
@@ -66,27 +79,32 @@ function modeDescriptor(shuffled: boolean, repeat: VisualPlaybackRepeatMode) {
   return {label: '顺序播放', Icon: ListOrdered}
 }
 
-function CoverControl({current}: Readonly<{current: CurrentTrack}>) {
+function CoverControl({current, mountId}: Readonly<{current: CurrentTrack; mountId?: string}>) {
   return (
-    <span className="visual-host-cover" aria-hidden="true">
+    <span className="visual-host-cover" data-visual-mount={mountId} data-visual-control="cover" data-visual-binding="cover" aria-hidden="true">
       <Artwork src={current?.coverUrl} adaptAspect />
     </span>
   )
 }
 
-function TitleControl({current}: Readonly<{current: CurrentTrack}>) {
+function TitleControl({current, mountId}: Readonly<{current: CurrentTrack; mountId?: string}>) {
   return (
-    <span className="visual-host-title">
+    <span className="visual-host-title" data-visual-mount={mountId} data-visual-control="title" data-visual-binding="title">
       <strong>{current?.title || '尚未播放'}</strong>
       <small>{current ? current.artist || '歌手未知' : '选择歌曲，开始聆听'}</small>
     </span>
   )
 }
 
-function SimpleDisplay({control, duration, rate}: Readonly<{control: 'duration' | 'speed'; duration: number; rate: number}>) {
-  if (control === 'duration') return <span className="visual-host-duration">{formatDuration(duration)}</span>
+function SimpleDisplay({control, duration, rate, mountId}: Readonly<{control: 'duration' | 'speed'; duration: number; rate: number; mountId?: string}>) {
+  if (control === 'duration')
+    return (
+      <span className="visual-host-duration" data-visual-mount={mountId} data-visual-control="duration" data-visual-binding="duration">
+        {formatDuration(duration)}
+      </span>
+    )
   return (
-    <span className="visual-host-speed" aria-label={`播放速度 ${rate}x`}>
+    <span className="visual-host-speed" data-visual-mount={mountId} data-visual-control="speed" data-visual-binding="speed" aria-label={`播放速度 ${rate}x`}>
       {rate}x
     </span>
   )
@@ -99,9 +117,10 @@ export type VisualHostProgressProps = {
   readonly params?: unknown
   readonly guard?: () => boolean
   readonly authorized?: boolean
+  readonly mountId?: string
 }
 
-export function VisualHostProgress({compact = false, chapters, endControl, params, guard, authorized}: VisualHostProgressProps) {
+export function VisualHostProgress({compact = false, chapters, endControl, params, guard, authorized, mountId}: VisualHostProgressProps) {
   const playback = useVisualPlayback()
   const position = useVisualPlaybackSelector(state => state.progressSeconds)
   const duration = useVisualPlaybackSelector(state => state.durationSeconds)
@@ -116,7 +135,7 @@ export function VisualHostProgress({compact = false, chapters, endControl, param
     if (!availability.available) return
     playback.actions.seek(seconds)
   }
-  return <PlaybackProgressBar className="visual-host-progress" compact={compact} position={position} duration={duration} trackId={id} onSeek={onSeek} chapters={chapters} endControl={endControl} ariaLabel={label} focus={spec?.focus} disabled={authorized === false} />
+  return <PlaybackProgressBar className="visual-host-progress" compact={compact} position={position} duration={duration} trackId={id} onSeek={onSeek} chapters={chapters} endControl={endControl} ariaLabel={label} focus={spec?.focus} disabled={authorized === false} mountId={mountId} controlId="seek" />
 }
 
 export type VisualHostVolumeProps = {
@@ -124,9 +143,10 @@ export type VisualHostVolumeProps = {
   readonly params?: unknown
   readonly guard?: () => boolean
   readonly authorized?: boolean
+  readonly mountId?: string
 }
 
-export function VisualHostVolume({compact = false, params, guard, authorized}: VisualHostVolumeProps) {
+export function VisualHostVolume({compact = false, params, guard, authorized, mountId}: VisualHostVolumeProps) {
   const playback = useVisualPlayback()
   const volume = useVisualPlaybackSelector(state => state.volume)
   const spec = getHostControlSpec('volume')
@@ -135,7 +155,7 @@ export function VisualHostVolume({compact = false, params, guard, authorized}: V
   const percent = Math.round(Math.max(0, Math.min(1, volume)) * 100)
   const volumeClass = compact ? 'visual-host-volume visual-host-volume-compact' : 'visual-host-volume'
   return (
-    <div className={volumeClass}>
+    <div className={volumeClass} data-visual-mount={mountId} data-visual-control="volume" data-visual-binding="volume">
       <Volume2 size={16} aria-hidden="true" />
       <RangeControl
         data-focus={spec?.focus}
@@ -179,17 +199,20 @@ type ControlRenderContext = {
   readonly disabled: boolean
   readonly focus: string
   readonly run: (action: () => void) => void
+  readonly mountId?: string
 }
 
 type ControlRenderer = (context: ControlRenderContext) => ReactElement
 
 function renderPlay(context: ControlRenderContext) {
-  const {spec, playback, params, className, active, disabled, focus, run} = context
+  const {spec, playback, params, className, active, disabled, focus, run, mountId} = context
   const label = playLabel(spec, active, params)
   return (
     <IconButton
       className={`${className} visual-host-play`}
       focus={focus}
+      mountId={mountId}
+      control={spec.id}
       label={label}
       disabled={disabled}
       onClick={() =>
@@ -206,11 +229,13 @@ function renderPlay(context: ControlRenderContext) {
 }
 
 function renderStep(context: ControlRenderContext) {
-  const {spec, playback, params, className, disabled, focus, run} = context
+  const {spec, playback, params, className, disabled, focus, run, mountId} = context
   return (
     <IconButton
       className={className}
       focus={focus}
+      mountId={mountId}
+      control={spec.id}
       label={parameterLabel(spec, params, spec.purpose)}
       disabled={disabled}
       onClick={() =>
@@ -226,12 +251,14 @@ function renderStep(context: ControlRenderContext) {
 }
 
 function renderFavorite(context: ControlRenderContext) {
-  const {spec, playback, callbacks, params, className, current, disabled, focus, run} = context
+  const {spec, playback, callbacks, params, className, current, disabled, focus, run, mountId} = context
   const liked = Boolean(current?.liked)
   return (
     <IconButton
       className={`${className}${liked ? ' visual-host-liked' : ''}`}
       focus={focus}
+      mountId={mountId}
+      control={spec.id}
       label={parameterLabel(spec, params, liked ? '取消喜欢' : '喜欢当前歌曲')}
       title={parameterLabel(spec, params, liked ? '取消喜欢' : '喜欢')}
       pressed={liked}
@@ -245,62 +272,71 @@ function renderFavorite(context: ControlRenderContext) {
 }
 
 function renderQueue(context: ControlRenderContext) {
-  const {spec, playback, params, className, disabled, focus, run} = context
+  const {spec, playback, params, className, disabled, focus, run, mountId} = context
   return (
-    <IconButton className={`${className}${playback.state.queueOpen ? ' visual-host-active' : ''}`} focus={focus} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => playback.actions.toggleQueue())}>
+    <IconButton className={`${className}${playback.state.queueOpen ? ' visual-host-active' : ''}`} focus={focus} mountId={mountId} control={spec.id} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => playback.actions.toggleQueue())}>
       <ListMusic size={18} aria-hidden="true" />
     </IconButton>
   )
 }
 
 function renderLyrics(context: ControlRenderContext) {
-  const {spec, callbacks, params, className, disabled, focus, run} = context
+  const {spec, callbacks, params, className, disabled, focus, run, mountId} = context
   return (
-    <IconButton className={`${className}${callbacks.displayMode === 'lyrics' ? ' visual-host-active' : ''}`} focus={focus} label={parameterLabel(spec, params, spec.purpose)} pressed={callbacks.displayMode === 'lyrics'} disabled={disabled} onClick={() => run(() => callbacks.onDisplayToggle?.())}>
+    <IconButton
+      className={`${className}${callbacks.displayMode === 'lyrics' ? ' visual-host-active' : ''}`}
+      focus={focus}
+      mountId={mountId}
+      control={spec.id}
+      label={parameterLabel(spec, params, spec.purpose)}
+      pressed={callbacks.displayMode === 'lyrics'}
+      disabled={disabled}
+      onClick={() => run(() => callbacks.onDisplayToggle?.())}
+    >
       <Captions size={18} aria-hidden="true" />
     </IconButton>
   )
 }
 
 function renderBack(context: ControlRenderContext) {
-  const {spec, callbacks, params, className, disabled, focus, run} = context
+  const {spec, callbacks, params, className, disabled, focus, run, mountId} = context
   return (
-    <IconButton className={className} focus={focus} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => (callbacks.onBack ?? callbacks.onExpand)?.())}>
+    <IconButton className={className} focus={focus} mountId={mountId} control={spec.id} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => (callbacks.onBack ?? callbacks.onExpand)?.())}>
       <ChevronDown size={20} aria-hidden="true" />
     </IconButton>
   )
 }
 
 function renderExpand(context: ControlRenderContext) {
-  const {spec, callbacks, params, className, disabled, focus, run} = context
+  const {spec, callbacks, params, className, disabled, focus, run, mountId} = context
   return (
-    <IconButton className={className} focus={focus} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => (callbacks.onExpand ?? callbacks.onBack)?.())}>
+    <IconButton className={className} focus={focus} mountId={mountId} control={spec.id} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => (callbacks.onExpand ?? callbacks.onBack)?.())}>
       <ChevronDown size={20} aria-hidden="true" />
     </IconButton>
   )
 }
 
 function renderMode(context: ControlRenderContext) {
-  const {spec, playback, params, className, disabled, focus, run} = context
+  const {spec, playback, params, className, disabled, focus, run, mountId} = context
   const {label, Icon} = modeDescriptor(playback.state.shuffled, playback.state.repeatMode)
   return (
-    <IconButton className={className} focus={focus} label={parameterLabel(spec, params, `播放模式：${label}，点击切换`)} title={label} disabled={disabled} onClick={() => run(() => playback.actions.cyclePlaybackMode())}>
+    <IconButton className={className} focus={focus} mountId={mountId} control={spec.id} label={parameterLabel(spec, params, `播放模式：${label}，点击切换`)} title={label} disabled={disabled} onClick={() => run(() => playback.actions.cyclePlaybackMode())}>
       <Icon size={18} aria-hidden="true" />
     </IconButton>
   )
 }
 
 function renderCover(context: ControlRenderContext) {
-  return <CoverControl current={context.current} />
+  return <CoverControl current={context.current} mountId={context.mountId} />
 }
 
 function renderTitle(context: ControlRenderContext) {
-  return <TitleControl current={context.current} />
+  return <TitleControl current={context.current} mountId={context.mountId} />
 }
 
 function renderSimpleDisplay(context: ControlRenderContext) {
   const control = context.spec.id === 'speed' ? 'speed' : 'duration'
-  return <SimpleDisplay control={control} duration={context.playback.state.durationSeconds} rate={context.playback.state.rate} />
+  return <SimpleDisplay control={control} duration={context.playback.state.durationSeconds} rate={context.playback.state.rate} mountId={context.mountId} />
 }
 
 const CONTROL_RENDERERS: Readonly<Partial<Record<HostControlId, ControlRenderer>>> = Object.freeze({
@@ -323,12 +359,12 @@ const CONTROL_RENDERERS: Readonly<Partial<Record<HostControlId, ControlRenderer>
   speed: renderSimpleDisplay
 })
 
-export function VisualHostControl({control, callbacks = {}, compact = false, params, guard, authorized, chapters, progressEndControl}: Readonly<HostControlProps>): ReactElement {
+export function VisualHostControl({control, callbacks = {}, compact = false, params, guard, authorized, chapters, progressEndControl, mountId}: Readonly<HostControlProps>): ReactElement {
   const playback = useVisualPlayback()
   const spec = getHostControlSpec(control)
   if (!spec) return <></>
-  if (spec.id === 'seek') return <VisualHostProgress compact={compact} params={params} guard={guard} authorized={authorized} chapters={chapters} endControl={progressEndControl} />
-  if (spec.id === 'volume') return <VisualHostVolume compact={compact} params={params} guard={guard} authorized={authorized} />
+  if (spec.id === 'seek') return <VisualHostProgress compact={compact} params={params} guard={guard} authorized={authorized} chapters={chapters} endControl={progressEndControl} mountId={mountId} />
+  if (spec.id === 'volume') return <VisualHostVolume compact={compact} params={params} guard={guard} authorized={authorized} mountId={mountId} />
   const normalized = normalizeHostControlParams(spec.id, params)
   const current = playback.state.current
   const status = playback.state.status
@@ -354,6 +390,7 @@ export function VisualHostControl({control, callbacks = {}, compact = false, par
     current,
     disabled: availability.disabled,
     focus: spec.focus,
+    mountId,
     run: action => runIfAvailable(spec, playback, callbacks, normalized, guard, action)
   })
 }

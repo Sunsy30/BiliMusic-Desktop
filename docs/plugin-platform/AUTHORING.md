@@ -33,6 +33,10 @@ R42 起 `builtin/player@1`、`builtin/lyrics@1` 与 `builtin/compact-player@1` �
 
 R43 起 `builtin/player-bar@1` 公开应用内常驻栏的曲目轨道（`player.title`、`player.favorite`）、宽屏收起过渡（`player.collapse`）、播放模式/播控/歌词切换/队列（`player.mode`、`player.transport`、`player.lyrics_toggle`、`player.queue`）、进度（`player.progress`）与工具/音量/命令（`player.toolbar`、`player.volume`、`player.commands`）；`builtin/mini-player-window@1` 公开窗口操作（`player.collapse`、`player.back`）、封面（`player.cover`）、曲目信息（`player.title`）、喜欢/播控/队列/歌词/音量（`player.favorite`、`player.transport`、`player.queue`、`player.lyrics_toggle`、`player.volume`）与进度（`player.progress`），不再包含 `player.accessory`。旧 `builtin/mini-player@1` 仍只保留音量附件区域与旧挂载语义。
 
+R44 起 `builtin/large-screen@1` 按旧大屏页拆分为真实可替换区域：顶部返回/标题/工具（`player.back`、`player.heading`、`player.toolbar`、`player.queue`、`player.replace_video`、`player.lyrics_toggle`）、封面与视频舞台（`player.cover`）、曲目信息（`player.title`）、进度与播控（`player.progress`、`player.transport`）、错误提示（`player.error`）、歌词内容（`player.lyrics`），以及底部进度/喜欢/播放模式/选集/歌词队列/歌词章节/操作/音量和歌词模式播控与工具（`player.lyrics_progress`、`player.favorite`、`player.mode`、`player.collection`、`player.lyrics_queue`、`player.lyrics_chapter`、`player.actions`、`player.volume`、`player.lyrics_transport`、`player.lyrics_tools`、`player.lyrics_error`）。内置与经真实契约验证基底的派生布局保留方向焦点、视频容器、`data-focus`、章节、睡眠、播放设置和播放会话；完整外部布局使用通用宿主控件与安全控条，不能读取宿主专属插槽。大屏不依赖手机组合样式或普通应用模块，无插件冷启动仍解析该内置布局。
+
+`builtin/large-screen-dock@1` 公开大屏常驻播放栏的曲目（`player.title`）、播控（`player.transport`）、操作（`player.actions`）与队列（`player.queue`）区域；大屏外壳保留导航与底部栏容器，布局替换不再经过旧的并行控件路径。内置大屏不要求宿主音量能力，`player.volume` 在宿主侧显式省略时不登记为已挂载能力，也不会补出安全音量控件。布局解析失败或不授权会回退受信内置文档；单个区域组件异常或撤权只降级该区域；整树渲染异常由宿主树外最小控条提供播放/暂停、返回与恢复内置，正常可用布局不出现重复控制。
+
 派生文档只允许字段 `schema`、`surface`、`base`、`adjustments`、`platforms`、`capabilities`，其中 `base` 可写规范对象或引用字符串。`adjustments` 按顺序支持：
 
 | `op` | 必填字段 | 含义 |

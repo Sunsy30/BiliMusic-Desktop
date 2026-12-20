@@ -444,6 +444,8 @@
       "tests/large-screen.test.mjs",
       "tests/large-screen-select.test.mjs",
       "tests/large-player-navigation.test.mjs",
+      "tests/r44-large-screen-layout.test.tsx",
+      "tests/r44-layout-recovery.test.tsx",
       "tests/track-actions-r39.test.ts",
       "tests/track-actions-ui-r39.test.tsx",
       "tests/r39-info-entry-points.test.tsx"

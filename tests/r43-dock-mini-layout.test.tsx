@@ -291,7 +291,9 @@ describe('R43 persistent player dock and standalone mini-player window', () => {
     expect(info?.layoutRef).toBe('builtin/player-bar@1')
     expect(info?.origin).toBe('builtin-default')
     expect(info?.regions.map(region => region.id)).toEqual(expect.arrayContaining(['player.title', 'player.favorite', 'player.mode', 'player.transport', 'player.queue', 'player.progress', 'player.toolbar', 'player.volume', 'player.commands']))
-    expect(info?.capabilities).toEqual(expect.arrayContaining(['back', 'previous', 'play', 'next', 'favorite', 'lyrics', 'queue', 'seek', 'volume']))
+    expect(info?.capabilities).toEqual(['favorite', 'next', 'play', 'previous', 'queue', 'seek', 'volume'])
+    expect(info?.capabilities).not.toContain('back')
+    expect(info?.capabilities).not.toContain('lyrics')
     expect(info?.safety.shown).toBe(false)
 
     fireEvent.click(view.getByRole('button', {name: '暂停'}))
@@ -327,7 +329,13 @@ describe('R43 persistent player dock and standalone mini-player window', () => {
       title: <SlotProbe name="derived-title" onMount={() => mounts++} />,
       favorite: <SlotProbe name="derived-favorite" />,
       collapse: null,
-      transport: <SlotProbe name="derived-transport" />,
+      transport: (
+        <>
+          <button type="button">上一首</button>
+          <button type="button">播放</button>
+          <button type="button">下一首</button>
+        </>
+      ),
       lyrics_toggle: null,
       queue: <SlotProbe name="derived-queue" />,
       progress: <SlotProbe name="derived-progress" />,

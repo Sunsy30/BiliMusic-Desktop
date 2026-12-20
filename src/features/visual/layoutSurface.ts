@@ -39,7 +39,8 @@ export const VISUAL_SURFACE_LAYOUT_CANDIDATES: Readonly<Record<string, readonly 
   'mini-player': Object.freeze(['layout:mini-player']),
   'mini-player-window': Object.freeze(['layout:mini-player-window']),
   'floating-lyrics': Object.freeze(['layout:floating-lyrics']),
-  'large-screen': Object.freeze(['layout:large-screen'])
+  'large-screen': Object.freeze(['layout:large-screen']),
+  'large-screen-dock': Object.freeze(['layout:large-screen-dock'])
 })
 
 export function visualSurfaceLayoutTargets(surface: string): readonly string[] {

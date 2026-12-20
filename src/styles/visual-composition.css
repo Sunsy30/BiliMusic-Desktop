@@ -2326,3 +2326,11 @@
     grid-area: 1 / 4;
   }
 }
+
+/* R44 whole-tree recovery and local region fallback. These rules never rely
+   on layout-tree content so recovery controls remain reachable on their own. */
+.visual-layout-region-fallback { display:flex;min-width:0;min-height:0; }
+.visual-layout-recovery { display:flex;flex-wrap:wrap;align-items:center;justify-content:center; }
+.visual-layout-recovery>*+* { margin-left:6px; }
+.visual-layout-recovery-surface { align-items:center;justify-content:center;padding:24px;text-align:center; }
+.visual-layout-recovery-message { display:grid;grid-row-gap:6px;margin-bottom:12px;color:var(--muted); }

@@ -13,9 +13,9 @@ import {accountKeyAt} from '../services/queryKeys'
 import {createPortal} from 'react-dom'
 import {fitMediaFrame, centeredLyricScroll, playerViewportLayout, lyricRowCount, observePlayerBox} from './playerLayout'
 import {progressKeyAction} from './playerNavigation'
-import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties} from 'react'
+import {useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {ArrowLeft, Captions, Expand, Heart, ListVideo, LoaderCircle, Music2, Pause, Play, Settings2, SkipBack, SkipForward, Sparkles, Search, SlidersHorizontal, Timer, MessageSquareText, RefreshCw, X} from '../shared/icons'
+import {ArrowLeft, Captions, Expand, Heart, ListMusic, ListVideo, LoaderCircle, Music2, Pause, Play, Settings2, SkipBack, SkipForward, Sparkles, Search, SlidersHorizontal, Timer, MessageSquareText, RefreshCw, X} from '../shared/icons'
 import {usePlayerStore, logicalPlaybackIdentity, playbackClock, playbackRates, reloadCurrentAudioSource} from '../features/player/playerStore'
 import {PlaybackModeButton} from '../features/player/PlaybackModeButton'
 import {PlaybackSettings} from '../features/lyrics/PlaybackSettings'
@@ -50,9 +50,20 @@ import type {Track} from '../domain/track'
 import {LargeLyricSearch} from './LyricSearch'
 import {LargeDialog} from './LargeDialog'
 import type {Navigate} from './Library'
+import {getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurfaceLayout, subscribeVisualComposition, subscribeVisualSelection} from '../features/visual'
+import {VisualLayoutView, type VisualHostSlots} from '../features/visual/VisualLayoutView'
 
 const playerModes = {cover: '音乐', lyrics: '歌词', video: '视频'} as const
 type PlayerMode = keyof typeof playerModes
+
+const BUILTIN_LARGE_NODE_CLASSES: Readonly<Record<string, string>> = Object.freeze({
+  'large.header': 'large-player-header',
+  'large.header_actions': 'large-toolbar large-player-actions',
+  'large.body': 'large-player-body',
+  'large.info': 'large-player-info',
+  'large.footer': 'large-player-footer',
+  'large.extras': 'large-player-extras'
+})
 
 export function LargeControls() {
   const status = usePlayerStore(s => s.status),
@@ -60,12 +71,12 @@ export function LargeControls() {
   const busy = status === 'resolving' || status === 'buffering'
   return (
     <div className="large-controls">
-      <button className="large-icon" aria-label="上一首" disabled={!current} onClick={() => void usePlayerStore.getState().previous()}>
+      <button className="large-icon" data-visual-control="previous" data-visual-binding="previous" aria-label="上一首" disabled={!current} onClick={() => void usePlayerStore.getState().previous()}>
         <ThemeControlIcon slot="previous">
           <SkipBack />
         </ThemeControlIcon>
       </button>
-      <button className="large-play" data-primary-focus aria-label={status === 'playing' || busy ? '暂停' : '播放'} disabled={!current} onClick={() => void usePlayerStore.getState().toggle()}>
+      <button className="large-play" data-visual-control="playPause" data-visual-binding="playPause" data-primary-focus aria-label={status === 'playing' || busy ? '暂停' : '播放'} disabled={!current} onClick={() => void usePlayerStore.getState().toggle()}>
         {busy ? (
           <LoaderCircle className="spin" />
         ) : status === 'playing' ? (
@@ -78,7 +89,7 @@ export function LargeControls() {
           </ThemeControlIcon>
         )}
       </button>
-      <button className="large-icon" aria-label="下一首" disabled={!current} onClick={() => void usePlayerStore.getState().next()}>
+      <button className="large-icon" data-visual-control="next" data-visual-binding="next" aria-label="下一首" disabled={!current} onClick={() => void usePlayerStore.getState().next()}>
         <ThemeControlIcon slot="next">
           <SkipForward />
         </ThemeControlIcon>
@@ -103,7 +114,7 @@ export function LargeProgress({chapters}: {readonly chapters?: readonly Playback
     return () => window.removeEventListener('bilimusic-back', back, true)
   }, [draft])
   return (
-    <div className={`large-progress${draft !== null ? ' adjusting' : ''}`}>
+    <div className={`large-progress${draft !== null ? ' adjusting' : ''}`} data-visual-control="seek" data-visual-binding="seek">
       <ChapterSeekRange
         duration={duration}
         trackKey={id}
@@ -148,6 +159,67 @@ export function LargeProgress({chapters}: {readonly chapters?: readonly Playback
   )
 }
 
+export function LargeDock({onOpenPlayer, onBack, onSleep, onQueue, onFavorite}: {readonly onOpenPlayer: () => void; readonly onBack?: () => void; readonly onSleep: () => void; readonly onQueue: () => void; readonly onFavorite: () => void}) {
+  const visualSelection = useSyncExternalStore(subscribeVisualSelection, getVisualSelection, getVisualSelection)
+  const visualComposition = useSyncExternalStore(subscribeVisualComposition, getVisualComposition, getVisualComposition)
+  const current = usePlayerStore(s => s.current)
+  const queue = usePlayerStore(s => s.queue)
+  const totalRows = usePlayerStore(s => s.occurrences?.entries.length ?? s.queue.length)
+  const surface = useMemo(() => resolveVisualSurfaceLayout(visualSelection, visualComposition, 'large-screen-dock') ?? resolveVisualSurfaceLayout(undefined, visualComposition, 'large-screen-dock'), [visualSelection, visualComposition])
+  const builtinPage = isBuiltinLayoutSurface(surface)
+  const slots: VisualHostSlots = {
+    title: (
+      <button type="button" className="large-dock-song" data-focus="dock-song" data-visual-control="title" data-visual-binding="title" disabled={!current} onClick={onOpenPlayer}>
+        <Artwork variant="thumbnail" adaptAspect src={current?.coverUrl} />
+        <span>
+          <strong>{current?.displayTitle || current?.title || '让音乐开始'}</strong>
+          <small>{current?.artist || current?.source.uploaderName || '选择一首喜欢的歌'}</small>
+        </span>
+      </button>
+    ),
+    transport: <LargeControls />,
+    actions: (
+      <button aria-label="定时暂停" onClick={onSleep} disabled={!current}>
+        定时
+      </button>
+    ),
+    queue: (
+      <button data-visual-control="queue" data-visual-binding="queue" onClick={onQueue} aria-label={`播放队列，${queue.length}首`}>
+        <ThemeControlIcon slot="queue">
+          <ListMusic />
+        </ThemeControlIcon>
+        <span>队列</span>
+        <small>{totalRows}</small>
+      </button>
+    )
+  }
+  const dockCallbacks = {
+    ...(onBack ? {onBack} : {}),
+    onExpand: onOpenPlayer,
+    onQueue,
+    onFavorite
+  }
+  if (!surface) {
+    return <VisualLayoutView layout={{schema: 1, surface: 'large-screen-dock', root: null as never}} layoutRef="builtin/unresolved" surface="large-screen-dock" params={{}} callbacks={dockCallbacks} className="builtin-large-dock-layout" recovery="invalid" />
+  }
+  return (
+    <VisualLayoutView
+      snapshot={surface.snapshot ?? visualSelection}
+      layout={surface.layout}
+      layoutRef={surface.layoutRef}
+      layoutEntry={surface.entry}
+      origin={surface.origin}
+      surface={surface.surface}
+      params={surface.params}
+      override={surface.override}
+      slots={builtinPage ? slots : undefined}
+      nodeClasses={builtinPage ? {'large.dock_actions': 'large-dock-actions'} : undefined}
+      callbacks={dockCallbacks}
+      className={builtinPage ? 'builtin-large-dock-layout' : 'external-large-dock-layout'}
+    />
+  )
+}
+
 export function LargePlayer({
   onBack,
   onQueue,
@@ -167,6 +239,8 @@ export function LargePlayer({
 }) {
   const sourceClient = useQueryClient()
   const chapters = usePlaybackChapters(true)
+  const visualSelection = useSyncExternalStore(subscribeVisualSelection, getVisualSelection, getVisualSelection)
+  const visualComposition = useSyncExternalStore(subscribeVisualComposition, getVisualComposition, getVisualComposition)
   const [replacingVideo, setReplacingVideo] = useState<Track | null>(null)
   const current = usePlayerStore(s => s.current),
     error = usePlayerStore(s => s.error)
@@ -183,6 +257,12 @@ export function LargePlayer({
     [settings, setSettings] = useState(false),
     [trimOpen, setTrimOpen] = useState(false),
     [revision, setRevision] = useState(0)
+  const chooseMode = (value: PlayerMode) => {
+    setMode(value)
+    setFullscreen(false)
+    localStorage.setItem('lyrics-media-mode', value)
+  }
+  const largeSurface = useMemo(() => resolveVisualSurfaceLayout(visualSelection, visualComposition, 'large-screen') ?? resolveVisualSurfaceLayout(undefined, visualComposition, 'large-screen'), [visualSelection, visualComposition])
   const trigger = useRef<HTMLButtonElement>(null),
     [shown, setShown] = useState(true),
     [activity, setActivity] = useState(0)
@@ -319,7 +399,7 @@ export function LargePlayer({
   }
   const backLabel = duplicatePreview ? '返回查重' : '返回浏览'
   const backButton = (
-    <button className="large-text-button" data-focus="player-back" aria-label={backLabel} onClick={onBack}>
+    <button className="large-text-button" data-visual-control="back" data-visual-binding="back" data-focus="player-back" aria-label={backLabel} onClick={onBack}>
       <ArrowLeft />
       <span>{backLabel}</span>
     </button>
@@ -327,7 +407,7 @@ export function LargePlayer({
   if (!current) return <header className="large-player-header">{backButton}</header>
   const title = chapters.song?.title || current.displayTitle || current.title
   const queueButton = (
-    <button aria-label="队列" onClick={onQueue}>
+    <button data-visual-control="queue" data-visual-binding="queue" aria-label="队列" onClick={onQueue}>
       <ThemeControlIcon slot="queue" vectorSlot="list-video">
         <ListVideo />
       </ThemeControlIcon>
@@ -362,187 +442,212 @@ export function LargePlayer({
       )}
     </>
   )
+  const modeSwitch = (
+    <div className="large-player-modes" role="group" aria-label="播放界面" data-visual-control="lyrics" data-visual-binding="display.toggle">
+      {(Object.keys(playerModes) as PlayerMode[]).map(value => (
+        <button key={value} type="button" data-focus={`player-${value === 'cover' ? 'music' : value}`} data-focus-down={value === 'video' && video ? 'video-fullscreen' : undefined} aria-pressed={mode === value} onClick={() => chooseMode(value)}>
+          {playerModes[value]}
+        </button>
+      ))}
+    </div>
+  )
+  const headerHeading = (
+    <div className="large-player-heading">
+      <h1 title={title}>{title}</h1>
+      <p>{chapters.song?.artist ?? trackSubtitle(current)}</p>
+    </div>
+  )
+  const replaceVideoButton =
+    current.importedEntry?.trackId === current.id ? (
+      <button aria-label="更换视频" onClick={() => setReplacingVideo(current)}>
+        <RefreshCw />
+        <span>更换视频</span>
+      </button>
+    ) : null
+  const mediaPane = (
+    <div className="large-media-stage" ref={mediaStage}>
+      <div
+        className="large-media-frame"
+        style={stageSize.width ? mediaFit : undefined}
+        onLoadedMetadataCapture={e => {
+          const element = e.target
+          if (element instanceof HTMLVideoElement && element.videoWidth && element.videoHeight) setVideoAspect({trackId: current.id, ratio: element.videoWidth / element.videoHeight})
+        }}
+      >
+        {video ? (
+          <div
+            className={`large-video${fullscreen ? ' expanded' : ''}`}
+            role={fullscreen ? 'dialog' : undefined}
+            aria-modal={fullscreen ? true : undefined}
+            aria-label={fullscreen ? '全屏视频' : '视频小窗'}
+            onPointerMove={fullscreen ? reveal : undefined}
+            onKeyDownCapture={
+              fullscreen
+                ? e => {
+                    if (!shown) {
+                      e.preventDefault()
+                      e.stopPropagation()
+                      reveal()
+                    } else reveal()
+                  }
+                : undefined
+            }
+          >
+            {frame}
+            {videoReady && danmaku.visible && danmaku.query.data && <DanmakuCanvas items={danmaku.query.data} scale={danmaku.size} opacity={danmaku.opacity} density={2 ** (danmaku.density - 3)} />}
+            {!fullscreen && (
+              <button
+                tabIndex={-1}
+                aria-hidden="true"
+                className="large-video-tap"
+                onClick={() => {
+                  setFullscreen(true)
+                  reveal()
+                }}
+              />
+            )}
+            {fullscreen && (
+              <>
+                <button className="large-video-surface" tabIndex={shown ? -1 : 0} aria-label="显示视频播放控制" onClick={reveal} />
+                <div className="large-video-controls" hidden={!shown} onFocus={reveal}>
+                  <header>
+                    <button
+                      onClick={() => {
+                        setFullscreen(false)
+                      }}
+                    >
+                      <ArrowLeft />
+                      退出全屏
+                    </button>
+                    <strong>{chapters.song?.title ?? current.title}</strong>
+                    <button aria-pressed={danmaku.visible} aria-label={danmaku.visible ? '关闭弹幕' : '显示弹幕'} onClick={danmaku.toggle}>
+                      <MessageSquareText />
+                      弹幕
+                    </button>
+                    <ChapterTrigger model={chapters} variant="text" />
+                    <button onClick={() => setSettings(true)}>
+                      <Settings2 />
+                      播放设置
+                    </button>
+                  </header>
+                  <LargeProgress chapters={chapters.items} />
+                  <LargeControls />
+                </div>
+              </>
+            )}
+          </div>
+        ) : (
+          <Artwork adaptAspect variant="progressive" className="large-player-cover" src={current.coverUrl} onAspectRatio={ratio => setCoverAspect({url: current.coverUrl, ratio})} />
+        )}
+      </div>
+      {video && !fullscreen && (
+        <button
+          ref={trigger}
+          className="large-video-open"
+          aria-label="全屏播放视频"
+          data-focus="video-fullscreen"
+          data-focus-left="player-back"
+          data-focus-up="player-back"
+          style={{'--large-frame-right': `${(stageSize.width - mediaFit.width) / 2}px`, '--large-frame-bottom': `${(stageSize.height - mediaFit.height) / 2}px`} as CSSProperties}
+          onClick={() => {
+            setFullscreen(true)
+            reveal()
+          }}
+        >
+          <Expand />
+          <span>全屏</span>
+        </button>
+      )}
+    </div>
+  )
+  const titleBlock = (
+    <div className="large-player-title">
+      <h1 title={wideMedia ? title : undefined}>{title}</h1>
+      <p>{chapters.song?.artist ?? trackSubtitle(current)}</p>
+    </div>
+  )
+  const progressElement = <LargeProgress chapters={chapters.items} />
+  const controlsElement = <LargeControls />
+  const favoriteButton = (
+    <button className={current.liked ? 'liked' : ''} data-visual-control="favorite" data-visual-binding="favorite" aria-pressed={current.liked} aria-label={current.liked ? '取消喜欢' : '喜欢'} onClick={onFavorite}>
+      <Heart fill={current.liked ? 'currentColor' : 'none'} />
+    </button>
+  )
+  const collectionButton = (
+    <button aria-label="选集" onClick={() => navigate({kind: 'collection', item: {bvid: current.source.bvid, title: current.videoTitle || current.title, coverUrl: current.coverUrl || '', uploaderName: current.source.uploaderName || '', folderId: ''}})}>
+      <ListVideo />
+      <span>选集</span>
+    </button>
+  )
+  const settingsButton = (
+    <button aria-label="设置" onClick={() => setSettings(true)}>
+      <Settings2 />
+      <span>设置</span>
+    </button>
+  )
+  const moreButton = (
+    <button aria-label="当前歌曲更多操作" onClick={() => onMore(current)}>
+      ···
+    </button>
+  )
+  const lyricsContent = chapters.directoryOpen && !fullscreen && !lyricsOnly ? <LargeChapterDirectory model={chapters} /> : <LargeLyrics track={current} toolsHost={lyricTools} density={density} fullStage={lyricsOnly} />
+  const lyricsToolsHost = <div className="large-lyrics-tools-host" ref={setLyricTools} />
+  const largeSlots: VisualHostSlots = {
+    back: backButton,
+    ...(lyricsOnly ? {heading: headerHeading} : {}),
+    ...(!lyricsOnly ? {toolbar: <ChapterTrigger model={chapters} variant="text" />} : {}),
+    queue: lyricsOnly ? null : queueButton,
+    ...(!lyricsOnly && replaceVideoButton ? {replace_video: replaceVideoButton} : {}),
+    lyrics_toggle: modeSwitch,
+    cover: lyricsOnly ? null : mediaPane,
+    title: lyricsOnly ? null : titleBlock,
+    progress: lyricsOnly ? null : progressElement,
+    transport: lyricsOnly ? null : controlsElement,
+    ...(!lyricsOnly && issue ? {error: issue} : {}),
+    lyrics: lyricsContent,
+    favorite: favoriteButton,
+    mode: <PlaybackModeButton />,
+    ...(!lyricsOnly ? {collection: collectionButton} : {}),
+    ...(lyricsOnly ? {lyrics_queue: queueButton, lyrics_chapter: <ChapterTrigger model={chapters} variant="text" />, lyrics_progress: progressElement, lyrics_transport: controlsElement} : {}),
+    actions: (
+      <>
+        {settingsButton}
+        {!lyricsOnly && moreButton}
+      </>
+    ),
+    volume: null,
+    lyrics_tools: lyricsToolsHost,
+    ...(lyricsOnly && issue ? {lyrics_error: issue} : {})
+  }
+  const builtinPage = isBuiltinLayoutSurface(largeSurface)
+  const largeNodeClasses = lyricsOnly ? {...BUILTIN_LARGE_NODE_CLASSES, 'large.info': ''} : BUILTIN_LARGE_NODE_CLASSES
+  const layoutCallbacks = {
+    onBack,
+    onExpand: onBack,
+    onQueue,
+    onFavorite,
+    onDisplayToggle: () => chooseMode(mode === 'lyrics' ? 'cover' : 'lyrics')
+  }
   return (
     <div ref={player} className={`large-player${fullscreen ? ' is-fullscreen' : ''}`} data-mode={mode} data-density={density} data-wide-media={(wideMedia && !lyricsOnly) || undefined} data-media-error={mediaIssue ? true : undefined}>
       <LyricsBackdrop cover={lyricsOnly ? undefined : current.coverUrl} />
-      <header className="large-player-header">
-        {backButton}
-        {lyricsOnly ? (
-          <div className="large-player-heading">
-            <h1 title={title}>{title}</h1>
-            <p>{chapters.song?.artist ?? trackSubtitle(current)}</p>
-          </div>
-        ) : (
-          <div className="large-toolbar large-player-actions">
-            <ChapterTrigger model={chapters} variant="text" />
-            {queueButton}
-            {current.importedEntry?.trackId === current.id && (
-              <button aria-label="更换视频" onClick={() => setReplacingVideo(current)}>
-                <RefreshCw />
-                <span>更换视频</span>
-              </button>
-            )}
-          </div>
-        )}
-        <div className="large-player-modes" role="group" aria-label="播放界面">
-          {(Object.keys(playerModes) as PlayerMode[]).map(value => (
-            <button
-              key={value}
-              type="button"
-              data-focus={`player-${value === 'cover' ? 'music' : value}`}
-              data-focus-down={value === 'video' && video ? 'video-fullscreen' : undefined}
-              aria-pressed={mode === value}
-              onClick={() => {
-                setMode(value)
-                setFullscreen(false)
-                localStorage.setItem('lyrics-media-mode', value)
-              }}
-            >
-              {playerModes[value]}
-            </button>
-          ))}
-        </div>
-      </header>
-      <div className="large-player-body">
-        {!lyricsOnly && (
-          <section className="large-player-info">
-            <div className="large-media-stage" ref={mediaStage}>
-              <div
-                className="large-media-frame"
-                style={stageSize.width ? mediaFit : undefined}
-                onLoadedMetadataCapture={e => {
-                  const element = e.target
-                  if (element instanceof HTMLVideoElement && element.videoWidth && element.videoHeight) setVideoAspect({trackId: current.id, ratio: element.videoWidth / element.videoHeight})
-                }}
-              >
-                {video ? (
-                  <div
-                    className={`large-video${fullscreen ? ' expanded' : ''}`}
-                    role={fullscreen ? 'dialog' : undefined}
-                    aria-modal={fullscreen ? true : undefined}
-                    aria-label={fullscreen ? '全屏视频' : '视频小窗'}
-                    onPointerMove={fullscreen ? reveal : undefined}
-                    onKeyDownCapture={
-                      fullscreen
-                        ? e => {
-                            if (!shown) {
-                              e.preventDefault()
-                              e.stopPropagation()
-                              reveal()
-                            } else reveal()
-                          }
-                        : undefined
-                    }
-                  >
-                    {frame}
-                    {videoReady && danmaku.visible && danmaku.query.data && <DanmakuCanvas items={danmaku.query.data} scale={danmaku.size} opacity={danmaku.opacity} density={2 ** (danmaku.density - 3)} />}
-                    {!fullscreen && (
-                      <button
-                        tabIndex={-1}
-                        aria-hidden="true"
-                        className="large-video-tap"
-                        onClick={() => {
-                          setFullscreen(true)
-                          reveal()
-                        }}
-                      />
-                    )}
-                    {fullscreen && (
-                      <>
-                        <button className="large-video-surface" tabIndex={shown ? -1 : 0} aria-label="显示视频播放控制" onClick={reveal} />
-                        <div className="large-video-controls" hidden={!shown} onFocus={reveal}>
-                          <header>
-                            <button
-                              onClick={() => {
-                                setFullscreen(false)
-                              }}
-                            >
-                              <ArrowLeft />
-                              退出全屏
-                            </button>
-                            <strong>{chapters.song?.title ?? current.title}</strong>
-                            <button aria-pressed={danmaku.visible} aria-label={danmaku.visible ? '关闭弹幕' : '显示弹幕'} onClick={danmaku.toggle}>
-                              <MessageSquareText />
-                              弹幕
-                            </button>
-                            <ChapterTrigger model={chapters} variant="text" />
-                            <button onClick={() => setSettings(true)}>
-                              <Settings2 />
-                              播放设置
-                            </button>
-                          </header>
-                          <LargeProgress chapters={chapters.items} />
-                          <LargeControls />
-                        </div>
-                      </>
-                    )}
-                  </div>
-                ) : (
-                  <Artwork adaptAspect variant="progressive" className="large-player-cover" src={current.coverUrl} onAspectRatio={ratio => setCoverAspect({url: current.coverUrl, ratio})} />
-                )}
-              </div>
-              {video && !fullscreen && (
-                <button
-                  ref={trigger}
-                  className="large-video-open"
-                  aria-label="全屏播放视频"
-                  data-focus="video-fullscreen"
-                  data-focus-left="player-back"
-                  data-focus-up="player-back"
-                  style={{'--large-frame-right': `${(stageSize.width - mediaFit.width) / 2}px`, '--large-frame-bottom': `${(stageSize.height - mediaFit.height) / 2}px`} as CSSProperties}
-                  onClick={() => {
-                    setFullscreen(true)
-                    reveal()
-                  }}
-                >
-                  <Expand />
-                  <span>全屏</span>
-                </button>
-              )}
-            </div>
-            <div className="large-player-title">
-              <h1 title={wideMedia ? title : undefined}>{title}</h1>
-              <p>{chapters.song?.artist ?? trackSubtitle(current)}</p>
-            </div>
-            <LargeProgress chapters={chapters.items} />
-            <LargeControls />
-            {issue}
-          </section>
-        )}
-        {chapters.directoryOpen && !fullscreen && !lyricsOnly ? <LargeChapterDirectory model={chapters} /> : <LargeLyrics track={current} toolsHost={lyricTools} density={density} fullStage={lyricsOnly} />}
-      </div>
-      <footer className="large-player-footer">
-        {lyricsOnly && <LargeProgress chapters={chapters.items} />}
-        <div className="large-player-extras">
-          <button className={current.liked ? 'liked' : ''} aria-pressed={current.liked} aria-label={current.liked ? '取消喜欢' : '喜欢'} onClick={onFavorite}>
-            <Heart fill={current.liked ? 'currentColor' : 'none'} />
-          </button>
-          <PlaybackModeButton />
-          {lyricsOnly ? (
-            <>
-              {queueButton}
-              <ChapterTrigger model={chapters} variant="text" />
-            </>
-          ) : (
-            <button aria-label="选集" onClick={() => navigate({kind: 'collection', item: {bvid: current.source.bvid, title: current.videoTitle || current.title, coverUrl: current.coverUrl || '', uploaderName: current.source.uploaderName || '', folderId: ''}})}>
-              <ListVideo />
-              <span>选集</span>
-            </button>
-          )}
-          <button aria-label="设置" onClick={() => setSettings(true)}>
-            <Settings2 />
-            <span>设置</span>
-          </button>
-          {!lyricsOnly && (
-            <button aria-label="当前歌曲更多操作" onClick={() => onMore(current)}>
-              ···
-            </button>
-          )}
-        </div>
-        {lyricsOnly && <LargeControls />}
-        <div className="large-lyrics-tools-host" ref={setLyricTools} />
-        {lyricsOnly && issue}
-      </footer>
+      {largeSurface ? (
+        <VisualLayoutView
+          snapshot={largeSurface.snapshot ?? visualSelection}
+          layout={largeSurface.layout}
+          layoutRef={largeSurface.layoutRef}
+          layoutEntry={largeSurface.entry}
+          origin={largeSurface.origin}
+          surface={largeSurface.surface}
+          params={largeSurface.params}
+          override={largeSurface.override}
+          slots={builtinPage ? largeSlots : {lyrics: largeSlots.lyrics}}
+          nodeClasses={builtinPage ? largeNodeClasses : undefined}
+          callbacks={layoutCallbacks}
+          chapters={chapters.items}
+          className={builtinPage ? 'builtin-large-layout' : 'external-large-layout'}
+        />
+      ) : null}
       {chapters.directoryOpen && (fullscreen || lyricsOnly) && (
         <LargeDialog title="章节" drawer className="large-chapters-dialog" onClose={chapters.close}>
           <ChapterRows

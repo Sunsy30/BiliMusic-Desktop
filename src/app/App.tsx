@@ -986,14 +986,14 @@ export function App() {
     />
   )
   const dockPreviousButton = () => (
-    <button data-playback-space-pointer aria-label="上一首" onClick={() => void previous()}>
+    <button data-visual-control="previous" data-visual-binding="previous" data-playback-space-pointer aria-label="上一首" onClick={() => void previous()}>
       <ThemeControlIcon slot="previous">
         <SkipBack size={19} fill="currentColor" />
       </ThemeControlIcon>
     </button>
   )
   const dockPlayButton = () => (
-    <button data-playback-space-pointer data-playback-toggle aria-label={status === 'playing' || status === 'buffering' || status === 'resolving' ? '暂停' : '播放'} className="play-toggle" onClick={() => void toggle()}>
+    <button data-visual-control="playPause" data-visual-binding="playPause" data-playback-space-pointer data-playback-toggle aria-label={status === 'playing' || status === 'buffering' || status === 'resolving' ? '暂停' : '播放'} className="play-toggle" onClick={() => void toggle()}>
       {status === 'playing' || status === 'buffering' || status === 'resolving' ? (
         <ThemeControlIcon slot="pause">
           <Pause fill="currentColor" />
@@ -1006,14 +1006,14 @@ export function App() {
     </button>
   )
   const dockNextButton = () => (
-    <button data-playback-space-pointer aria-label="下一首" onClick={() => void next()}>
+    <button data-visual-control="next" data-visual-binding="next" data-playback-space-pointer aria-label="下一首" onClick={() => void next()}>
       <ThemeControlIcon slot="next">
         <SkipForward size={19} fill="currentColor" />
       </ThemeControlIcon>
     </button>
   )
   const dockQueueButton = (attachRef: boolean) => (
-    <button ref={attachRef ? queueTrigger : undefined} className={queueOpen ? 'queue-control active' : 'queue-control'} aria-label="播放队列" aria-expanded={queueOpen} onClick={toggleQueue}>
+    <button ref={attachRef ? queueTrigger : undefined} data-visual-control="queue" data-visual-binding="queue" className={queueOpen ? 'queue-control active' : 'queue-control'} aria-label="播放队列" aria-expanded={queueOpen} onClick={toggleQueue}>
       <ThemeControlIcon slot="queue">
         <ListMusic size={18} />
       </ThemeControlIcon>
@@ -1023,6 +1023,8 @@ export function App() {
     <button
       type="button"
       className="dock-track"
+      data-visual-control="collapse"
+      data-visual-binding="collapse"
       onClick={event => {
         if (event.detail && suppressDockClick.current) {
           suppressDockClick.current = false
@@ -1148,9 +1150,11 @@ export function App() {
       />
     )
   }
-  const barTrackButton = (showCollapse: boolean) => (
+  const barTrackButton = (showCollapse: boolean, control: 'title' | 'collapse' = 'title') => (
     <button
       className="dock-track"
+      data-visual-control={control}
+      data-visual-binding={control}
       onClick={event => {
         if (event.detail && suppressDockClick.current) {
           suppressDockClick.current = false
@@ -1179,7 +1183,16 @@ export function App() {
     </button>
   )
   const barHeartButton = () => (
-    <button className={current?.liked ? 'dock-heart liked' : 'dock-heart'} disabled={!current} aria-busy={favoritePending} aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'} aria-pressed={Boolean(current?.liked)} onClick={() => void toggleCurrentFavorite()}>
+    <button
+      className={current?.liked ? 'dock-heart liked' : 'dock-heart'}
+      data-visual-control="favorite"
+      data-visual-binding="favorite"
+      disabled={!current}
+      aria-busy={favoritePending}
+      aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'}
+      aria-pressed={Boolean(current?.liked)}
+      onClick={() => void toggleCurrentFavorite()}
+    >
       <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
     </button>
   )
@@ -1195,7 +1208,7 @@ export function App() {
       favorite: barHeartButton(),
       collapse: wideTabletDock ? (
         <>
-          {barTrackButton(true)}
+          {barTrackButton(true, 'collapse')}
           {barHeartButton()}
         </>
       ) : null,

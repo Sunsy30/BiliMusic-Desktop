@@ -17,17 +17,19 @@ export type PlaybackProgressBarProps = {
   readonly chapterTime?: boolean
   readonly focus?: string
   readonly disabled?: boolean
+  readonly mountId?: string
+  readonly controlId?: string
 }
 
 /** Shared progress surface for dock/page progress and the official host
  * progress control. SeekRange owns pointer gestures, chapter preview and
  * cancellation; both entry points only subscribe to their own time fields. */
-export function PlaybackProgressBar({position, duration, trackId, onSeek, chapters, endControl, className = 'progress', ariaLabel = '播放进度', compact = false, chapterTime = false, focus, disabled = false}: PlaybackProgressBarProps) {
+export function PlaybackProgressBar({position, duration, trackId, onSeek, chapters, endControl, className = 'progress', ariaLabel = '播放进度', compact = false, chapterTime = false, focus, disabled = false, mountId, controlId}: PlaybackProgressBarProps) {
   const [preview, setPreview] = useState<{id?: string; seconds: number}>()
   const shown = preview && preview.id === trackId ? preview.seconds : position
   const classes = compact ? `${className} visual-host-progress-compact` : className
   return (
-    <div className={classes} data-chapter-time={chapterTime ? true : undefined}>
+    <div className={classes} data-chapter-time={chapterTime ? true : undefined} data-visual-mount={mountId} data-visual-control={controlId ?? 'seek'} data-visual-binding="seek">
       <small>{formatDuration(shown, duration >= 3600)}</small>
       <ChapterSeekRange aria-label={ariaLabel} data-focus={focus} duration={duration} trackKey={trackId} value={Math.max(0, Math.min(position, duration || 0))} disabled={disabled} chapters={chapters} onPreview={seconds => setPreview(seconds === undefined ? undefined : {id: trackId, seconds})} onSeek={onSeek} />
       {endControl || <small>{formatDuration(duration)}</small>}
