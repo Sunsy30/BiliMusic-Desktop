@@ -633,15 +633,34 @@ function softColor(value: string, alpha: number): string {
   return `rgba(${red}, ${green}, ${blue}, ${Math.max(0, Math.min(1, alpha))})`
 }
 
-export function visualLayoutTokens(params: Readonly<Record<string, unknown>> = {}): Record<string, string | number> {
+// Host recovery controls may follow an opaque palette only when it stays readable.
+function toolbarPalette(face: string, ink: string) {
+  const fallback = {'--layout-toolbar-face': 'var(--panel)', '--layout-toolbar-ink': 'var(--ink)'}
+  if (![face, ink].every(color => /^#[0-9a-f]{6}$/i.test(color))) return fallback
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map(offset => {
+      const channel = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const a = luminance(face)
+  const b = luminance(ink)
+  if ((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05) < 6) return fallback
+  return {'--layout-toolbar-face': face, '--layout-toolbar-ink': ink}
+}
+
+export function visualLayoutTokens(params: Readonly<Record<string, unknown>> = {}, presentation?: VisualLayoutDocument['presentation']): Record<string, string | number> {
   const accent = tokenColor(params, 'accent', 'var(--cyan)')
   const accentAlt = tokenColor(params, 'accent_alt', 'var(--cyan)')
   const face = tokenColor(params, 'face', 'var(--panel)')
   const faceAlt = tokenColor(params, 'face_alt', 'var(--panel-raised)')
   const rim = tokenColor(params, 'rim', 'var(--line)')
   const ink = tokenColor(params, 'ink', 'var(--ink)')
+  const surfaceColor = presentation?.rules.find(rule => rule.part === 'surface' && !rule.node && !rule.minWidth && !rule.maxHeight)?.set.color
   const surfaceAlpha = tokenNumber(params, 'surface_alpha', 0.72, 0, 1)
   return {
+    ...(surfaceColor === 'var(--layout-face)' ? toolbarPalette(ink, face) : toolbarPalette(face, ink)),
     '--layout-accent-soft': softColor(accent, 0.48),
     '--layout-face-soft': softColor(face, surfaceAlpha),
     '--layout-rim-soft': softColor(rim, 0.78),

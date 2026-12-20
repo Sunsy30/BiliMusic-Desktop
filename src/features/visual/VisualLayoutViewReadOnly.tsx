@@ -187,7 +187,7 @@ export function VisualLayoutViewReadOnly({layout, layoutRef, surface, params = {
   const width = previewWidth ?? viewportWidth
   const selected = useMemo(() => selectLayoutRoot(layout, width), [layout, width])
   const root = useMemo(() => (override && override.layoutRef === layoutRef ? cloneLayoutTree(override.root) : selected), [override, layoutRef, selected])
-  const tokens = useMemo(() => visualLayoutTokens(params), [params])
+  const tokens = useMemo(() => visualLayoutTokens(params, layout.presentation), [params, layout.presentation])
   const widgetMap = useMemo(() => new Map((readOnlyWidgets ?? []).map(widget => [widget.target, widget])), [readOnlyWidgets])
   const primaryRoles = useMemo(() => {
     const roles = new Set<ReadOnlyVisualRegionRole>()

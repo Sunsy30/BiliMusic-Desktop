@@ -271,7 +271,7 @@ export function CreatorsView({
           </p>
         )}
         {loading && !sidebar && <ListSkeleton label={followed ? '正在读取关注' : '正在搜索 UP 主'} />}
-        <RowGroup divided={false} ref={rowsRef}>
+        <RowGroup divided={false} ref={rowsRef} className={sidebar ? undefined : 'creator-entries'}>
           {rendered.rows.map(item => (
             <CreatorEntry key={item.bvid} item={{...item, ...savedCreators.get(item.bvid)}} editable={savedCreators.has(item.bvid)} onOpen={onOpen} sidebar={sidebar} folders={folders} />
           ))}

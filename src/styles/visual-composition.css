@@ -1518,21 +1518,22 @@
 .presentation-keys[data-menu=true] [data-visual-volume-widget] { visibility: hidden; pointer-events: none; }
 .presentation-picker { position: relative; width: 100%; height: 100%; touch-action: none; }
 .presentation-boundary + .visual-layout-safety {
-  color: var(--ink);
-  background: var(--panel);
+  color: var(--layout-toolbar-ink, var(--ink));
+  background: var(--layout-toolbar-face, var(--panel));
+  background: color-mix(in srgb, currentColor 6%, var(--layout-toolbar-face, var(--panel)));
   border-radius: 22px;
   margin-top: 6px;
 }
 .presentation-boundary + .visual-layout-safety > * { margin-top: 0; }
 .presentation-boundary + .visual-layout-safety button.ui-btn {
   background: transparent;
-  color: var(--ink);
+  color: inherit;
   border-color: transparent;
   box-shadow: none;
 }
 .presentation-boundary + .visual-layout-safety button.ui-btn:active { background: var(--line); }
 .presentation-boundary + .visual-layout-safety .visual-layout-safety-controls { flex-basis: 154px; }
-.presentation-boundary + .visual-layout-safety .visual-host-volume { flex-basis: 104px; }
+.presentation-boundary + .visual-layout-safety .visual-host-volume { color: inherit; flex-basis: 104px; }
 .presentation-boundary + .visual-layout-safety .visual-layout-safety-actions button span { display: none; }
 
 .presentation-keys [data-focus="player.seek-dial"]:active::after,

@@ -2,6 +2,7 @@
 .creators-tools { display:flex;align-items:center;justify-content:space-between;gap:12px; }
 .creator-actions { display:flex;align-items:center;gap:6px; }
 .creator-actions .action-menu-trigger { border:0;background:transparent;color:var(--muted); }
+.creator-entries { row-gap:var(--layout-card-gap); }
 .creator-row > .creator-open { min-width:0;flex:1; }
 .creator-copy strong,.creator-copy small { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .creator-menu-label { display:block;padding:8px 10px;color:var(--muted);font-size:var(--text-11); }

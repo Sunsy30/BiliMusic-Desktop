@@ -5,7 +5,7 @@
 .listening-statistics .listening-period { position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));isolation:isolate;gap:0;padding:4px;border:1px solid var(--line);border-radius:13px;background:var(--base);margin:0 0 22px; }
 .listening-period > .segmented-tab-indicator { display:block; }
 .listening-statistics-dialog .listening-period > .segmented-tab-indicator,
-.listening-statistics-page .listening-period > .segmented-tab-indicator { border-radius:9px;background:var(--panel-raised);box-shadow:inset 0 1px 0 rgba(255,255,255,.06);transition:transform 160ms ease; }
+.listening-statistics-page .listening-period > .segmented-tab-indicator { border-radius:9px;background:var(--panel-raised);box-shadow:inset 0 1px 0 rgba(255,255,255,.06); }
 :root[data-theme="light"] .listening-statistics .listening-period { background:var(--panel-raised);border-color:var(--line); }
 :root[data-theme="light"] .listening-statistics-dialog .listening-period > .segmented-tab-indicator,
 :root[data-theme="light"] .listening-statistics-page .listening-period > .segmented-tab-indicator { background:var(--panel);box-shadow:0 2px 8px rgba(26,48,74,.09); }

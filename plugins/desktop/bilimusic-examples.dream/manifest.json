@@ -1,7 +1,7 @@
 {
   "format": "bmplugin/1",
   "id": "bilimusic-examples.dream",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "hostApiVersion": 2,
   "minAppVersion": "0.6.3",
   "platforms": [

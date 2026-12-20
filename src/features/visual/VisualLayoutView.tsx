@@ -887,7 +887,7 @@ function VisualLayoutViewBody({
       return undefined
     }
   }, [override, activeLayoutRef, selected])
-  const tokens = useMemo(() => visualLayoutTokens(params), [params])
+  const tokens = useMemo(() => visualLayoutTokens(params, activeLayout.presentation), [params, activeLayout.presentation])
   const effectiveSnapshot = snapshot ?? EMPTY_SNAPSHOT
   const snapshotProvided = snapshot !== undefined
   const activePluginEntry = activeLayoutEntry ?? findLayoutEntry(snapshot, activeLayoutRef)

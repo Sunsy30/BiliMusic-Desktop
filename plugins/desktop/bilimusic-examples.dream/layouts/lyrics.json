@@ -123,7 +123,7 @@
       {
         "part": "surface",
         "set": {
-          "background": "var(--layout-face)"
+          "background": "radial-gradient(ellipse at 20% 12%, var(--layout-face-alt), transparent 67%), radial-gradient(ellipse at 84% 92%, #10303b, transparent 60%), var(--layout-face)"
         }
       },
       {
@@ -131,9 +131,7 @@
         "part": "node",
         "set": {
           "isolation": "isolate",
-          "position": "relative",
-          "background": "radial-gradient(ellipse at 20% 12%, var(--layout-face-alt), transparent 67%), radial-gradient(ellipse at 84% 98%, #10303b, transparent 60%)",
-          "border-radius": "18px"
+          "position": "relative"
         }
       },
       {
@@ -197,6 +195,29 @@
         "set": {
           "stroke": "#83CFCF",
           "opacity": ".18"
+        }
+      },
+      {
+        "node": "stage",
+        "part": "transport",
+        "set": {
+          "gap": "14px"
+        }
+      },
+      {
+        "node": "stage",
+        "part": "transport",
+        "minWidth": 360,
+        "set": {
+          "gap": "22px"
+        }
+      },
+      {
+        "node": "stage",
+        "part": "transport",
+        "minWidth": 700,
+        "set": {
+          "gap": "30px"
         }
       }
     ]

@@ -294,8 +294,8 @@
 .library-stage-pager .library-tab-content > [data-virtual-scroll],
 .swipe-pages-fill .swipe-pane-content { overscroll-behavior:contain;scrollbar-width:none; }
 /* The gesture already animates the indicator. Only taps should start a CSS transition. */
-.swipe-pages:not([data-animate-tab-tap]) .segmented-tab-indicator,
-.swipe-pages[data-navigation-drag] .segmented-tab-indicator { transition:none; }
+.swipe-pages:not([data-animate-tab-tap]) > .segmented-tabs > .segmented-tab-indicator,
+.swipe-pages[data-navigation-drag] > .segmented-tabs > .segmented-tab-indicator { transition:none; }
 :root[data-layout="mobile"] .swipe-pages .segmented-tabs button[role="tab"] { font-weight:600; }
 @media (prefers-reduced-motion:no-preference) {
   [data-edge-back][data-navigation-drag] {

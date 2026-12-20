@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs'
 import {expect, test} from 'vitest'
 import {parseLayoutPresentation, validateVisualDocument} from '../packages/plugin-sdk/contract.mjs'
 import {compilePartRules} from '../src/features/visual/layoutPartRules'
-import {compileVisualLayout} from '../src/features/visual/layout'
+import {compileVisualLayout, visualLayoutTokens} from '../src/features/visual/layout'
 import {requiredVisualActionPermissions} from '../src/features/visual/rules'
 
 const load = (name: string, file: string) => JSON.parse(readFileSync('plugins/desktop/bilimusic-examples.' + name + '/' + file + '.json', 'utf8'))
@@ -45,4 +45,12 @@ test('layout transitions cannot play on pointer movement or reference missing pa
     expect(() => parseLayoutPresentation({rules: [], navigation: {...nav, pages: {lyrics}}})).toThrow()
   }
   expect(parseLayoutPresentation({rules: [], navigation: {...nav, pages: {lyrics: {select: 'track'}, track: {select: 'back'}}}}).navigation?.initial).toBe('lyrics')
+})
+
+test('host recovery actions only inherit opaque contrasting colors', () => {
+  expect(visualLayoutTokens({face: '#07111B', ink: '#C9F6F2'})['--layout-toolbar-ink']).toBe('#C9F6F2')
+  expect(visualLayoutTokens({face: '#202737', ink: '#F6FAFF'}, load('pocket', 'layouts/player').presentation)['--layout-toolbar-face']).toBe('#F6FAFF')
+  for (const face of ['#eeeeee', '#00000000', 'transparent', 'var(--panel)']) {
+    expect(visualLayoutTokens({face, ink: '#ffffff'})).toMatchObject({'--layout-toolbar-ink': 'var(--ink)', '--layout-toolbar-face': 'var(--panel)'})
+  }
 })
