@@ -1,4 +1,4 @@
-use super::super::contracts_generated::MINIMUM_APP;
+use super::super::contracts_generated::{LAYOUT_DERIVATION_MINIMUM_APP, VISUAL_MINIMUM_APP};
 use super::super::schema::Platform;
 use super::super::visual_generated::VISUAL_JSON;
 use super::{ExecutableManifest, local_id, package_path};
@@ -1769,6 +1769,15 @@ pub(super) fn expand_layout_document(
     manifest: &ExecutableManifest,
     document: &Value,
 ) -> Option<Value> {
+    let (major, minor, patch) = LAYOUT_DERIVATION_MINIMUM_APP;
+    if (
+        manifest.min_app_version.major,
+        manifest.min_app_version.minor,
+        manifest.min_app_version.patch,
+    ) < (major, minor, patch)
+    {
+        return None;
+    }
     let serialized = serde_json::to_vec(document).ok()?;
     if serialized.len() > limit("documentBytes") {
         return None;
@@ -1901,6 +1910,15 @@ pub(super) fn expand_layout_document(
                     regions: BTreeSet::new(),
                 };
                 tree(&node, manifest, &mut replacement_context, 1)?;
+                let mut replacement_regions = BTreeSet::new();
+                collect_region_ids(&node, &mut replacement_regions);
+                // M11 allowed `replace` sub-trees to add differently named legal regions; base-registered regions stay reserved even after hide/remove.
+                if replacement_regions
+                    .iter()
+                    .any(|id| id != region && base_regions.contains_key(id))
+                {
+                    return None;
+                }
                 replacement_nodes = replacement_context.count;
                 prepared.push(PreparedAdjustment::Replace {
                     region: region.to_owned(),
@@ -2510,7 +2528,19 @@ pub(super) fn validate(manifest: &ExecutableManifest, resources: &Resources) -> 
                 return None;
             }
             let raw_document: Value = serde_json::from_slice(bytes).ok()?;
-            let document = if category == "layouts" && is_derived_layout_document(&raw_document) {
+            let derived = category == "layouts" && is_derived_layout_document(&raw_document);
+            if derived {
+                let (major, minor, patch) = LAYOUT_DERIVATION_MINIMUM_APP;
+                if (
+                    manifest.min_app_version.major,
+                    manifest.min_app_version.minor,
+                    manifest.min_app_version.patch,
+                ) < (major, minor, patch)
+                {
+                    return None;
+                }
+            }
+            let document = if derived {
                 let expanded = expand_layout_document(manifest, &raw_document)?;
                 validate_document(manifest, category, &expanded)?;
                 expanded
@@ -2529,7 +2559,7 @@ pub(super) fn validate(manifest: &ExecutableManifest, resources: &Resources) -> 
     }
     validate_expansion(manifest, &widget_roots, &layouts)?;
     if has_visual {
-        let (major, minor, patch) = MINIMUM_APP;
+        let (major, minor, patch) = VISUAL_MINIMUM_APP;
         if manifest.host_api_version != 2
             || (
                 manifest.min_app_version.major,
@@ -3031,7 +3061,8 @@ mod tests {
 
     #[test]
     fn derived_hide_marks_hidden_keeps_declarations_and_restores_when_removed() {
-        let manifest = visual_manifest(&[], &["derived"]);
+        let mut manifest = visual_manifest(&[], &["derived"]);
+        manifest["minAppVersion"] = json!("0.6.3");
         let derived = json!({
             "schema": 1,
             "surface": "player",
@@ -3131,6 +3162,7 @@ mod tests {
         );
 
         let mut mobile_manifest = visual_manifest(&[], &["derived"]);
+        mobile_manifest["minAppVersion"] = json!("0.6.3");
         mobile_manifest["platforms"] = json!(["ios"]);
         let protected = json!({
             "schema": 1,

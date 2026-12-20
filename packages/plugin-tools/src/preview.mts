@@ -32,8 +32,16 @@ export interface PreviewContribution {
   reference: string
 }
 
+export interface PreviewLayoutInfo {
+  kind: 'full' | 'derived'
+  base?: string
+  adjustments?: readonly string[]
+}
+
 export interface PreviewDocument extends PreviewContribution {
   document?: unknown
+  expandedDocument?: unknown
+  layout?: PreviewLayoutInfo
   error?: PreviewError
   budget?: ReturnType<typeof authoring.analyzeVisualBudget>
 }
@@ -68,6 +76,17 @@ function errorInfo(error: unknown): PreviewError {
   return {code: 'invalid_argument', message: typeof error === 'string' && error ? error : 'Invalid visual document'}
 }
 
+function layoutAdjustmentOps(document: unknown): string[] {
+  if (!document || typeof document !== 'object' || Array.isArray(document)) return []
+  const adjustments = (document as {adjustments?: unknown}).adjustments
+  if (!Array.isArray(adjustments)) return []
+  const ops: string[] = []
+  for (const item of adjustments) {
+    if (item && typeof item === 'object' && typeof (item as {op?: unknown}).op === 'string') ops.push((item as {op: string}).op)
+  }
+  return ops
+}
+
 function contributionList(manifest: PluginManifest): PreviewContribution[] {
   const list: PreviewContribution[] = []
   for (const category of categories) {
@@ -84,28 +103,82 @@ function contributionList(manifest: PluginManifest): PreviewContribution[] {
   return list
 }
 
+async function readContributionJson(path: string): Promise<{ok: true; document: unknown} | {ok: false; error: PreviewError}> {
+  try {
+    return {ok: true, document: JSON.parse(await readFile(path, 'utf8'))}
+  } catch (error) {
+    return {ok: false, error: errorInfo(error)}
+  }
+}
+
+function validateContribution(manifest: PluginManifest, item: PreviewContribution, document: unknown): PreviewError | undefined {
+  try {
+    contract.validateVisualDocument(manifest, item.category, document)
+    return undefined
+  } catch (error) {
+    return errorInfo(error)
+  }
+}
+
+type LayoutExpansion = {
+  expandedDocument?: unknown
+  layoutInfo?: PreviewLayoutInfo
+  validationError?: PreviewError
+}
+
+function expandLayoutContribution(manifest: PluginManifest, document: unknown): LayoutExpansion {
+  if (!contract.isVisualDerivedLayoutDocument(document)) {
+    return {expandedDocument: document, layoutInfo: {kind: 'full'}}
+  }
+  const expanded = contract.expandVisualLayoutDocument(document, {manifestPlatforms: manifest.platforms, manifest})
+  if (expanded.ok) {
+    return {
+      expandedDocument: expanded.document,
+      layoutInfo: {kind: 'derived', base: expanded.base.reference, adjustments: layoutAdjustmentOps(document)}
+    }
+  }
+  return {
+    validationError: {
+      code: 'invalid_document',
+      message: `Invalid derived visual layout: ${expanded.reason}`,
+      ...(expanded.field ? {field: expanded.field} : {})
+    }
+  }
+}
+
+function contributionBudget(item: PreviewContribution, document: unknown, expandedDocument: unknown): ReturnType<typeof authoring.analyzeVisualBudget> | undefined {
+  try {
+    const target = item.category === 'layouts' && expandedDocument !== undefined ? expandedDocument : document
+    return authoring.analyzeVisualBudget(target, item.category)
+  } catch {
+    return undefined
+  }
+}
+
 async function readContribution(directory: string, manifest: PluginManifest, item: PreviewContribution): Promise<PreviewDocument> {
   const path = resolve(directory, item.entry)
   if (!path.startsWith(`${resolve(directory)}${sep}`)) return {...item, error: {code: 'invalid_argument', message: 'Invalid contribution path'}}
-  let document: unknown
-  try {
-    document = JSON.parse(await readFile(path, 'utf8'))
-  } catch (error) {
-    return {...item, error: errorInfo(error)}
+  const parsed = await readContributionJson(path)
+  if (!parsed.ok) return {...item, error: parsed.error}
+  const document = parsed.document
+  let validationError = validateContribution(manifest, item, document)
+  let expandedDocument: unknown
+  let layoutInfo: PreviewLayoutInfo | undefined
+  if (!validationError && item.category === 'layouts') {
+    const expanded = expandLayoutContribution(manifest, document)
+    validationError = expanded.validationError
+    expandedDocument = expanded.expandedDocument
+    layoutInfo = expanded.layoutInfo
   }
-  let validationError: PreviewError | undefined
-  try {
-    contract.validateVisualDocument(manifest, item.category, document)
-  } catch (error) {
-    validationError = errorInfo(error)
+  const budget = contributionBudget(item, document, expandedDocument)
+  return {
+    ...item,
+    document,
+    ...(expandedDocument === undefined ? {} : {expandedDocument}),
+    ...(layoutInfo ? {layout: layoutInfo} : {}),
+    ...(validationError ? {error: validationError} : {}),
+    ...(budget ? {budget} : {})
   }
-  let budget: ReturnType<typeof authoring.analyzeVisualBudget> | undefined
-  try {
-    budget = authoring.analyzeVisualBudget(document, item.category)
-  } catch {
-    budget = undefined
-  }
-  return {...item, document, ...(validationError ? {error: validationError} : {}), ...(budget ? {budget} : {})}
 }
 
 function staticHeaders(type: string): Record<string, string> {

@@ -306,6 +306,8 @@ const protocolChecks = {
     WindowOpenInput: checkWindowOpenInput
 };
 export const PROTOCOL_MIN_APP = '0.6.0';
+export const VISUAL_MIN_APP = '0.6.0';
+export const VISUAL_LAYOUT_DERIVATION_MIN_APP = '0.6.3';
 export const PROTOCOL_VERSIONS = Object.freeze({ 'bilimusic.content.browse': 1, 'bilimusic.content.resolve': 1, 'standard-ui': 2, 'standard-navigation': 1, 'player.queue-entries': 1 });
 export const PROTOCOL_LIMITS = Object.freeze({ 'pageEntries': 200, 'batchBytes': 65536, 'unacknowledged': 4, 'nodes': 4096, 'depth': 32, 'icons': 64, 'navigationDepth': 8, 'navigationBytes': 131072 });
 export const STANDARD_UI_FEATURES = Object.freeze(['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu']);
@@ -1402,6 +1404,7 @@ export const VISUAL = {
     ],
     'layoutDerivation': {
         'schema': 1,
+        'minimumApp': '0.6.3',
         'maxVersion': 10000,
         'strictSurfacePlatforms': ['mini-player-window', 'player-bar'],
         'documentKeys': ['schema', 'surface', 'base', 'adjustments', 'platforms', 'capabilities'],
@@ -2151,6 +2154,9 @@ const visualUnsupportedSet = new Set(VISUAL.unsupportedCapabilities);
 const visualActionMap = new Map(Object.entries(VISUAL.actions).map(([key, value]) => [key, value]));
 const visualHostControlSet = new Set(VISUAL.hostControls);
 const visualHostCategorySet = new Set(VISUAL.hostRefCategories);
+export function isVisualHostControl(value) {
+    return typeof value === 'string' && visualHostControlSet.has(value);
+}
 const visualEasingSet = new Set(VISUAL.easings);
 const visualNodeOpSet = new Set(VISUAL.nodeOps);
 const visualParamTypeSet = new Set(VISUAL.paramTypes);
@@ -3357,7 +3363,7 @@ function visualValidateLayouts(context) {
 function visualPresetLayout(value, field, manifest) {
     if (value === undefined)
         return false;
-    visualRef(value, field, { manifest, categories: ['layouts'] });
+    visualRef(value, field, { manifest, categories: ['layouts'], allowHost: false });
     return true;
 }
 function visualPresetBindings(value, field, manifest) {
@@ -3438,6 +3444,27 @@ const layoutDerivation = VISUAL.layoutDerivation;
 const derivationDocumentKeySet = new Set(layoutDerivation.documentKeys);
 const derivationBaseKeySet = new Set(layoutDerivation.baseKeys);
 const builtinReferencePattern = /^builtin\/([a-z][a-z0-9-]{0,63})@([1-9]\d{0,4})$/;
+function visualVersionParts(value) {
+    if (typeof value !== 'string')
+        return undefined;
+    const raw = value.split('.');
+    if (raw.length !== 3 || raw.some(part => part !== '0' && !/^[1-9]\d{0,8}$/.test(part)))
+        return undefined;
+    const parts = raw.map(Number);
+    if (parts.some(part => !Number.isSafeInteger(part) || part < 0))
+        return undefined;
+    return parts;
+}
+export function visualVersionAtLeast(version, minimum) {
+    const left = visualVersionParts(version);
+    const right = visualVersionParts(minimum);
+    if (!left || !right)
+        return false;
+    return left[0] > right[0] || (left[0] === right[0] && (left[1] > right[1] || (left[1] === right[1] && left[2] >= right[2])));
+}
+export function visualDocumentMinimumApp(category, document) {
+    return category === 'layouts' && isVisualDerivedLayoutDocument(document) ? VISUAL_LAYOUT_DERIVATION_MIN_APP : VISUAL_MIN_APP;
+}
 function deepFreezeContract(value) {
     if (Array.isArray(value)) {
         for (const item of value)
@@ -3834,6 +3861,8 @@ export function expandVisualLayoutDocument(document, options = {}) {
         return derivationFailure('invalid_document', 'layout.surface');
     if (!Object.hasOwn(document, 'base'))
         return derivationFailure('invalid_document', 'layout.base');
+    if (options.manifest?.minAppVersion !== undefined && !visualVersionAtLeast(options.manifest.minAppVersion, VISUAL_LAYOUT_DERIVATION_MIN_APP))
+        return derivationFailure('invalid_document', 'minAppVersion');
     const base = normalizeDerivedBase(document.base, options.reference);
     if (!base.ok)
         return base;
@@ -3891,6 +3920,10 @@ export function expandVisualLayoutDocument(document, options = {}) {
             const nodeFailure = derivedNodeCheck(item.node, field + '.node', nodeState, 1, options.manifest);
             if (nodeFailure)
                 return nodeFailure;
+            // M11 allowed `replace` sub-trees to add differently named legal regions; base-registered regions stay reserved even after hide/remove.
+            for (const regionId of derivedRegionIds(item.node))
+                if (regionId !== item.region && baseRegions.has(regionId))
+                    return derivationFailure('reference_denied', field + '.node');
             adjustmentNodes = nodeState.count;
             prepared.push({ op: 'replace', region: item.region, node: JSON.parse(JSON.stringify(item.node)) });
             continue;
@@ -3993,6 +4026,9 @@ export function validateVisualDocument(manifest, category, document) {
         visualInvalid(category, 'Visual document exceeds its size limit');
     const raw = document;
     if (category === 'layouts' && isVisualDerivedLayoutDocument(raw)) {
+        if (manifest.minAppVersion !== undefined && !visualVersionAtLeast(manifest.minAppVersion, VISUAL_LAYOUT_DERIVATION_MIN_APP)) {
+            visualInvalid('minAppVersion', 'Derived visual layouts require app ' + VISUAL_LAYOUT_DERIVATION_MIN_APP);
+        }
         const expanded = expandVisualLayoutDocument(document, { manifestPlatforms: manifest.platforms, manifest });
         if (!expanded.ok)
             visualInvalid(expanded.field ?? category, 'Invalid derived visual layout: ' + expanded.reason);

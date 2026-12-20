@@ -1,5 +1,5 @@
 import {PLUGIN_VIEW_TARGETS, validMinimumWebView} from './webview.mjs'
-import type {ErrorCode, Json, LyricsSearchMatch, MethodName, PermissionName, Platform, PluginManifest, ProtocolPayloads} from './sdk.mjs'
+import type {ErrorCode, Json, LyricsSearchMatch, MethodName, PermissionName, Platform, PluginManifest, ProtocolPayloads, VisualHostControl, VisualSurface} from './sdk.mjs'
 
 export {PLUGIN_VIEW_TARGETS}
 export const HOST_API_VERSION = 2
@@ -563,6 +563,8 @@ const protocolChecks: Record<keyof ProtocolPayloads, Check> = {
   WindowOpenInput: checkWindowOpenInput
 }
 export const PROTOCOL_MIN_APP = '0.6.0'
+export const VISUAL_MIN_APP = '0.6.0'
+export const VISUAL_LAYOUT_DERIVATION_MIN_APP = '0.6.3'
 export const PROTOCOL_VERSIONS = Object.freeze({'bilimusic.content.browse': 1, 'bilimusic.content.resolve': 1, 'standard-ui': 2, 'standard-navigation': 1, 'player.queue-entries': 1} as const)
 export const PROTOCOL_LIMITS = Object.freeze({'pageEntries': 200, 'batchBytes': 65536, 'unacknowledged': 4, 'nodes': 4096, 'depth': 32, 'icons': 64, 'navigationDepth': 8, 'navigationBytes': 131072} as const)
 export const STANDARD_UI_FEATURES = Object.freeze(['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu'] as const)
@@ -1659,6 +1661,7 @@ export const VISUAL = {
   ],
   'layoutDerivation': {
     'schema': 1,
+    'minimumApp': '0.6.3',
     'maxVersion': 10000,
     'strictSurfacePlatforms': ['mini-player-window', 'player-bar'],
     'documentKeys': ['schema', 'surface', 'base', 'adjustments', 'platforms', 'capabilities'],
@@ -2421,7 +2424,7 @@ function assertProtocolDeclarations(manifest: PluginManifest, contributes: Contr
 // Visual contribution validation (R26). The metadata comes from
 // scripts/plugins/contracts.mjs through the generated VISUAL constant so the
 // SDK, CLI, Rust host and shared fixtures use the same closed catalog.
-type VisualCategory = 'layouts' | 'widgets' | 'effects' | 'presets'
+export type VisualCategory = 'layouts' | 'widgets' | 'effects' | 'presets'
 type VisualRecord = Record<string, unknown>
 type VisualBounds = {min?: number; max?: number}
 type VisualCounts = {min: number; max: number}
@@ -2455,6 +2458,10 @@ const visualUnsupportedSet = new Set<string>(VISUAL.unsupportedCapabilities)
 const visualActionMap = new Map<string, VisualActionMeta>(Object.entries(VISUAL.actions).map(([key, value]) => [key, value as VisualActionMeta]))
 const visualHostControlSet = new Set<string>(VISUAL.hostControls)
 const visualHostCategorySet = new Set<string>(VISUAL.hostRefCategories)
+
+export function isVisualHostControl(value: unknown): value is VisualHostControl {
+  return typeof value === 'string' && visualHostControlSet.has(value)
+}
 const visualEasingSet = new Set<string>(VISUAL.easings)
 const visualNodeOpSet = new Set<string>(VISUAL.nodeOps)
 const visualParamTypeSet = new Set<string>(VISUAL.paramTypes)
@@ -3558,7 +3565,7 @@ function visualValidateLayouts(context: VisualDocumentContext): void {
 
 function visualPresetLayout(value: unknown, field: string, manifest: PluginManifest): boolean {
   if (value === undefined) return false
-  visualRef(value, field, {manifest, categories: ['layouts']})
+  visualRef(value, field, {manifest, categories: ['layouts'], allowHost: false})
   return true
 }
 
@@ -3668,6 +3675,7 @@ export type VisualLayoutExpansionOptions = {
 
 export type VisualLayoutManifestContext = {
   readonly id: string
+  readonly minAppVersion?: string
   readonly dependencies?: readonly {readonly id: string}[]
   readonly contributes?: {
     readonly layouts?: readonly {readonly id: string}[]
@@ -3694,6 +3702,7 @@ export type ResolvedVisualBuiltinLayout =
 const builtinLayoutCatalog = VISUAL.builtinLayouts as readonly VisualBuiltinLayoutRecord[]
 const layoutDerivation = VISUAL.layoutDerivation as {
   readonly schema: number
+  readonly minimumApp: string
   readonly maxVersion: number
   readonly strictSurfacePlatforms: readonly string[]
   readonly documentKeys: readonly string[]
@@ -3703,6 +3712,26 @@ const layoutDerivation = VISUAL.layoutDerivation as {
 const derivationDocumentKeySet = new Set(layoutDerivation.documentKeys)
 const derivationBaseKeySet = new Set(layoutDerivation.baseKeys)
 const builtinReferencePattern = /^builtin\/([a-z][a-z0-9-]{0,63})@([1-9]\d{0,4})$/
+
+function visualVersionParts(value: string): readonly [number, number, number] | undefined {
+  if (typeof value !== 'string') return undefined
+  const raw = value.split('.')
+  if (raw.length !== 3 || raw.some(part => part !== '0' && !/^[1-9]\d{0,8}$/.test(part))) return undefined
+  const parts = raw.map(Number)
+  if (parts.some(part => !Number.isSafeInteger(part) || part < 0)) return undefined
+  return parts as unknown as readonly [number, number, number]
+}
+
+export function visualVersionAtLeast(version: string, minimum: string): boolean {
+  const left = visualVersionParts(version)
+  const right = visualVersionParts(minimum)
+  if (!left || !right) return false
+  return left[0] > right[0] || (left[0] === right[0] && (left[1] > right[1] || (left[1] === right[1] && left[2] >= right[2])))
+}
+
+export function visualDocumentMinimumApp(category: VisualCategory, document: unknown): string {
+  return category === 'layouts' && isVisualDerivedLayoutDocument(document) ? VISUAL_LAYOUT_DERIVATION_MIN_APP : VISUAL_MIN_APP
+}
 
 function deepFreezeContract<T>(value: T): T {
   if (Array.isArray(value)) {
@@ -3728,7 +3757,7 @@ function validBuiltinVersion(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= layoutDerivation.maxVersion
 }
 
-function validBuiltinSurface(value: unknown): value is string {
+function validBuiltinSurface(value: unknown): value is VisualSurface {
   return typeof value === 'string' && visualSurfaceSet.has(value)
 }
 
@@ -4036,6 +4065,7 @@ export function expandVisualLayoutDocument(document: unknown, options: VisualLay
   if (document.schema !== VISUAL.schema) return derivationFailure('invalid_document', 'layout.schema')
   if (!validBuiltinSurface(document.surface)) return derivationFailure('invalid_document', 'layout.surface')
   if (!Object.hasOwn(document, 'base')) return derivationFailure('invalid_document', 'layout.base')
+  if (options.manifest?.minAppVersion !== undefined && !visualVersionAtLeast(options.manifest.minAppVersion, VISUAL_LAYOUT_DERIVATION_MIN_APP)) return derivationFailure('invalid_document', 'minAppVersion')
   const base = normalizeDerivedBase(document.base, options.reference)
   if (!base.ok) return base
   if (base.value.surface !== document.surface) return derivationFailure('surface_mismatch', 'layout.surface')
@@ -4074,6 +4104,8 @@ export function expandVisualLayoutDocument(document: unknown, options: VisualLay
       const nodeState: DerivationNodeState = {count: adjustmentNodes, ids: new Set(), regions: new Set()}
       const nodeFailure = derivedNodeCheck(item.node, field + '.node', nodeState, 1, options.manifest)
       if (nodeFailure) return nodeFailure
+      // M11 allowed `replace` sub-trees to add differently named legal regions; base-registered regions stay reserved even after hide/remove.
+      for (const regionId of derivedRegionIds(item.node as Record<string, unknown>)) if (regionId !== item.region && baseRegions.has(regionId)) return derivationFailure('reference_denied', field + '.node')
       adjustmentNodes = nodeState.count
       prepared.push({op: 'replace', region: item.region, node: JSON.parse(JSON.stringify(item.node)) as Record<string, unknown>})
       continue
@@ -4157,6 +4189,9 @@ export function validateVisualDocument(manifest: PluginManifest, category: Visua
   if (new TextEncoder().encode(serialized).length > VISUAL.limits.documentBytes) visualInvalid(category, 'Visual document exceeds its size limit')
   const raw = document as VisualRecord
   if (category === 'layouts' && isVisualDerivedLayoutDocument(raw)) {
+    if (manifest.minAppVersion !== undefined && !visualVersionAtLeast(manifest.minAppVersion, VISUAL_LAYOUT_DERIVATION_MIN_APP)) {
+      visualInvalid('minAppVersion', 'Derived visual layouts require app ' + VISUAL_LAYOUT_DERIVATION_MIN_APP)
+    }
     const expanded = expandVisualLayoutDocument(document, {manifestPlatforms: manifest.platforms, manifest})
     if (!expanded.ok) visualInvalid(expanded.field ?? category, 'Invalid derived visual layout: ' + expanded.reason)
     validateVisualDocument(manifest, 'layouts', expanded.document)

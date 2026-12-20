@@ -878,6 +878,7 @@ export const visual = {
   builtinLayouts: visualBuiltinLayouts,
   layoutDerivation: {
     schema: 1,
+    minimumApp: '0.6.3',
     maxVersion: 10000,
     strictSurfacePlatforms: ['mini-player-window', 'player-bar'],
     documentKeys: ['schema', 'surface', 'base', 'adjustments', 'platforms', 'capabilities'],
@@ -1328,7 +1329,7 @@ const derivedManifest = {
   id: 'thirdparty.derived',
   version: '1.0.0',
   hostApiVersion: 2,
-  minAppVersion: '0.6.0',
+  minAppVersion: '0.6.3',
   platforms: fullPlatforms,
   entry: null,
   permissions: [],
@@ -1553,6 +1554,15 @@ export const visualCases = [
   featureSample,
   visualArchiveCase({id: 'layout-derived-sample', sample: 'derived', category: 'layouts', document: clone(derivedLayout), contribution: 'derived'}),
   visualArchiveCase({
+    id: 'layout-derived-version-too-low',
+    sample: 'derived',
+    category: 'layouts',
+    document: clone(derivedLayout),
+    contribution: 'derived',
+    manifest: {...clone(derivedManifest), minAppVersion: '0.6.2'},
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
     id: 'layout-derived-hide-title',
     sample: 'derived',
     category: 'layouts',
@@ -1753,6 +1763,94 @@ export const visualCases = [
     },
     contribution: 'derived',
     error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-replace-region-id',
+    sample: 'derived',
+    category: 'layouts',
+    document: {...clone(derivedLayout), adjustments: [{op: 'replace', region: 'player.volume', node: {type: 'region', id: 'player.title', accept: 'title'}}]},
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-replace-nested-region',
+    sample: 'derived',
+    category: 'layouts',
+    document: {
+      schema: 1,
+      surface: 'player',
+      base: 'builtin/player@1',
+      adjustments: [
+        {op: 'remove', region: 'player.queue'},
+        {op: 'replace', region: 'player.accessory', node: {type: 'column', children: [{type: 'region', id: 'player.queue', accept: 'control'}]}}
+      ],
+      capabilities: ['visual.layout']
+    },
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-replace-hidden-base-region',
+    sample: 'derived',
+    category: 'layouts',
+    document: {
+      schema: 1,
+      surface: 'player',
+      base: 'builtin/player@1',
+      adjustments: [
+        {op: 'hide', region: 'player.commands'},
+        {op: 'replace', region: 'player.volume', node: {type: 'region', id: 'player.commands', accept: 'control', optional: true}}
+      ],
+      capabilities: ['visual.layout']
+    },
+    contribution: 'derived',
+    error: 'invalid_argument'
+  }),
+  visualArchiveCase({
+    id: 'layout-derived-replace-added-regions',
+    sample: 'derived',
+    category: 'layouts',
+    document: {
+      schema: 1,
+      surface: 'floating-lyrics',
+      base: 'builtin/floating-lyrics@1',
+      adjustments: [
+        {
+          op: 'replace',
+          region: 'lyrics.content',
+          node: {
+            type: 'column',
+            gap: 'small',
+            padding: 'small',
+            children: [
+              {
+                type: 'row',
+                gap: 'small',
+                align: 'center',
+                children: [
+                  {type: 'region', id: 'lyrics.title', accept: 'title', grow: 1},
+                  {type: 'region', id: 'lyrics.accessory', accept: 'widget', optional: true, width: 148}
+                ]
+              },
+              {
+                type: 'row',
+                gap: 'small',
+                align: 'center',
+                grow: 1,
+                children: [
+                  {type: 'region', id: 'lyrics.content', accept: ['text.line', 'text.word'], grow: 1, minHeight: 48},
+                  {type: 'region', id: 'lyrics.background', accept: ['background', 'scene', 'visualizer'], optional: true, width: 64}
+                ]
+              },
+              {type: 'region', id: 'lyrics.translation', accept: 'text.translation', optional: true}
+            ]
+          }
+        }
+      ],
+      platforms: ['macos', 'windows', 'linux', 'android'],
+      capabilities: ['visual.layout']
+    },
+    contribution: 'derived'
   }),
   visualArchiveCase({
     id: 'layout-derived-platform-not-in-manifest',
@@ -2144,6 +2242,7 @@ export const visualCases = [
   visualArchiveCase({id: 'preset-sensitive-param-key', sample: 'studio', category: 'presets', document: {...basePreset, capabilities: ['visual.presets'], params: {accountToken: 'x'}}, contribution: 'clear-dream', error: 'invalid_argument'}),
   visualArchiveCase({id: 'preset-url-param', sample: 'studio', category: 'presets', document: {...basePreset, capabilities: ['visual.presets'], params: {accent: 'https://example.com/a'}}, contribution: 'clear-dream', error: 'invalid_argument'}),
   visualArchiveCase({id: 'preset-bad-layout-category', sample: 'studio', category: 'presets', document: {...basePreset, capabilities: ['visual.presets'], layout: 'luna.type/effects/word-highlight'}, contribution: 'clear-dream', error: 'invalid_argument'}),
+  visualArchiveCase({id: 'preset-host-control-layout', sample: 'studio', category: 'presets', document: {...basePreset, capabilities: ['visual.presets'], layout: 'host/controls/playPause'}, contribution: 'clear-dream', error: 'invalid_argument'}),
   visualArchiveCase({id: 'manifest-entry-missing', sample: 'river', category: 'effects', document: baseDepth, contribution: 'depth', error: 'invalid_argument', dropFile: 'effects/depth.json'}),
   visualArchiveCase({id: 'manifest-entry-too-large', sample: 'river', category: 'effects', document: {...baseDepth, padding: 'x'.repeat(70000)}, contribution: 'depth', error: 'invalid_argument'}),
   visualArchiveCase({

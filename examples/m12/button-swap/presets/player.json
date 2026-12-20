@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "layout": "example-author-a.button-swap/layouts/player",
+  "capabilities": [
+    "visual.presets"
+  ]
+}

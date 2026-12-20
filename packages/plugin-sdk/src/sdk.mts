@@ -400,6 +400,9 @@ export type VisualGestureKind = 'rotation' | 'drag' | 'tap' | 'press' | 'wheel' 
 export type VisualGestureEvent = 'start' | 'update' | 'end' | 'cancel' | 'tap' | 'press'
 export type VisualStateEvent = 'pointer.down' | 'pointer.move' | 'pointer.up' | 'pointer.cancel' | 'key.down' | 'key.up' | 'focus' | 'blur' | 'gesture.start' | 'gesture.update' | 'gesture.end' | 'gesture.cancel' | 'gesture.tap' | 'timeout' | 'enter' | 'leave' | 'disabled' | 'enabled' | 'release'
 export type VisualParamType = 'number' | 'color' | 'boolean' | 'enum' | 'string'
+export type VisualHostControl = 'playPause' | 'play' | 'pause' | 'previous' | 'next' | 'seek' | 'volume' | 'queue' | 'favorite' | 'lyrics' | 'mode' | 'speed' | 'back' | 'close' | 'expand' | 'collapse' | 'cover' | 'title' | 'duration'
+export type VisualHostReference = `host/${VisualHostRefCategory}/${VisualHostControl}`
+export type VisualHostRefCategory = 'controls'
 export type ProtocolPayloads = {
   IconReference: IconReference
   IconDeclaration: IconDeclaration

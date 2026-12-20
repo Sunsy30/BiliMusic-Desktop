@@ -1,6 +1,6 @@
 # BiliMusic Plugin SDK
 
-1.10.0 在 R40 中导出内置布局目录、派生布局类型与展开校验辅助函数，供授权作者基于公开基底做局部替换；`hide` 以节点 `hidden: true` 保留原声明与绑定并真正隐藏内容，`optional` 继续只表示空内容折叠；宿主、工具与安装器共用同一份生成契约。
+1.10.0 在 R40 中导出内置布局目录、派生布局类型与展开校验辅助函数，供授权作者基于公开基底做局部替换；`hide` 以节点 `hidden: true` 保留原声明与绑定并真正隐藏内容，`optional` 继续只表示空内容折叠；宿主、工具与安装器共用同一份生成契约。基于内置布局的派生布局要求清单 `minAppVersion` 不低于 `0.6.3`（`VISUAL.layoutDerivation.minimumApp` / `VISUAL_LAYOUT_DERIVATION_MIN_APP`），旧完整布局、组件、动效与预设继续按 `0.6.0` 校验，既有作者无需迁移；`VISUAL.hostControls` 与 `host/controls/<id>` 是宿主控件的唯一公开白名单。派生布局的 `replace` 子树可保留目标区域、替换为组件或新增不同名合法区域，但不得占用基底其他已登记区域 ID（即使该区域此前已被隐藏或移除）。
 
 1.9.0 增加 `@bilimusic/plugin-sdk/visual` 与 `@bilimusic/plugin-sdk/authoring` 子路径：提供视觉贡献文档类型与恒等定义辅助函数，以及曲线采样、预算估算和预览降级规则。纯视觉和构建工具可以只引入需要的子路径。
 
