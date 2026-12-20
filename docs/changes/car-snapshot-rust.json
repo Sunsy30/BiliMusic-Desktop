@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["android-large", "android-large-armv7"],
+  "summary": "修复车机与 TV 隔离构建缺少本地 Rust 依赖的问题。",
+  "detail": "复制共享 crates 目录，并在全平台发布预检中离线递归核对车机构建的本地 Rust 依赖。"
+}
