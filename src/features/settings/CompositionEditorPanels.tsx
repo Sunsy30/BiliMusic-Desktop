@@ -9,6 +9,23 @@ import type {VisualLayoutValue} from '../visual/index'
 
 export type CompositionOption = {readonly value: string; readonly label: string}
 
+const PRESET_FOCUS_INSET = 6
+
+function revealPresetFocus(button: HTMLButtonElement) {
+  button.scrollIntoView?.({block: 'nearest', inline: 'nearest'})
+  const track = button.closest<HTMLElement>('.composition-preset-track')
+  if (!track) return
+  const trackRect = track.getBoundingClientRect()
+  const buttonRect = button.getBoundingClientRect()
+  if (trackRect.width <= 0 || buttonRect.width <= 0) return
+  // Leave room inside the scrollport for the 2px focus outline and its 2px offset.
+  const inset = Math.min(PRESET_FOCUS_INSET, trackRect.width / 4)
+  const left = trackRect.left + inset
+  const right = trackRect.right - inset
+  if (buttonRect.left < left) track.scrollLeft -= left - buttonRect.left
+  else if (buttonRect.right > right) track.scrollLeft += buttonRect.right - right
+}
+
 export function CompositionPresetBar({
   value,
   installed,
@@ -29,16 +46,26 @@ export function CompositionPresetBar({
   return (
     <section className="composition-presets" aria-label="搭配预设">
       <div className="composition-preset-track">
-        <button type="button" className={`ui-btn ui-btn-ghost composition-preset${defaultActive ? ' selected' : ''}`} aria-pressed={defaultActive} disabled={disabled} data-focus="composition-preset-default" onClick={onDefault}>
+        <button type="button" className={`ui-btn ui-btn-ghost composition-preset${defaultActive ? ' selected' : ''}`} aria-pressed={defaultActive} disabled={disabled} data-focus="composition-preset-default" onFocus={event => revealPresetFocus(event.currentTarget)} onClick={onDefault}>
           <span>默认</span>
         </button>
-        <button type="button" className={`ui-btn ui-btn-ghost composition-preset${mineActive ? ' selected' : ''}`} aria-pressed={mineActive} disabled={disabled} data-focus="composition-preset-mine" onClick={onMine}>
+        <button type="button" className={`ui-btn ui-btn-ghost composition-preset${mineActive ? ' selected' : ''}`} aria-pressed={mineActive} disabled={disabled} data-focus="composition-preset-mine" onFocus={event => revealPresetFocus(event.currentTarget)} onClick={onMine}>
           <span>我的搭配</span>
         </button>
         {installed.map((option, index) => {
           const active = value === option.value && !defaultActive && !mineActive
           return (
-            <button key={option.value} type="button" className={`ui-btn ui-btn-ghost composition-preset${active ? ' selected' : ''}`} aria-pressed={active} disabled={disabled} title={option.label} data-focus={`composition-preset-${index}`} onClick={() => onSelect(option.value)}>
+            <button
+              key={option.value}
+              type="button"
+              className={`ui-btn ui-btn-ghost composition-preset${active ? ' selected' : ''}`}
+              aria-pressed={active}
+              disabled={disabled}
+              title={option.label}
+              data-focus={`composition-preset-${index}`}
+              onFocus={event => revealPresetFocus(event.currentTarget)}
+              onClick={() => onSelect(option.value)}
+            >
               <span>{option.label}</span>
             </button>
           )
