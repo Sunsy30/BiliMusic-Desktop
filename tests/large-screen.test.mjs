@@ -501,6 +501,9 @@ test('the isolated car build carries and builds the same plugin packages as the 
   const buildSteps = command => command.split(' && ').filter(step => step.startsWith('pnpm run build:plugin-'))
   const required = buildSteps(commands.build.join(' && '))
   assert.deepEqual(buildSteps(commands['build-large-screen'].join(' && ')), required)
+  for (const input of ['tsconfig.test.json', 'vitest.config.ts', 'tests', 'docs/plugin-platform/examples']) {
+    assert.ok(snapshot.includes(`'${input}'`), `car snapshot needs ${input} for test typechecking`)
+  }
   assert.ok(snapshot.includes("'packages'"), 'copy the workspace, including Rust-only plugin dependencies')
   assert.ok(required.includes('pnpm run build:plugin-sdk'))
   assert.ok(required.includes('pnpm run build:plugin-ui'))

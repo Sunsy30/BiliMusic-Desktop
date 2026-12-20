@@ -120,6 +120,8 @@
       "src/features/player/VolumeDialControl.tsx": "component",
       "src/features/player/CompactVolumeControl.tsx": "component",
       "src/features/player/VisualHostControl.tsx": "component",
+      "src/features/visual/LayoutNavigator.tsx": "component",
+      "src/features/visual/LayoutPresentationBoundary.tsx": "component",
       "src/features/visual/VisualLayoutView.tsx": "component",
       "src/features/visual/VisualLayoutViewReadOnly.tsx": "component",
       "src/features/visual/layoutViewTree.tsx": "component",
