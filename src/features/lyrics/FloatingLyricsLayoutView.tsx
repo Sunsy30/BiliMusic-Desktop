@@ -30,6 +30,7 @@ function isPrimaryRole(role: FloatingLayoutRegionRole): boolean {
 }
 
 function collectPrimaryRoles(root: VisualLayoutNode, roles: Set<FloatingLayoutRegionRole>) {
+  if (root.hidden) return
   if (root.type === 'region') {
     const role = floatingLayoutRegionRole(root)
     if (role === 'widget') return
@@ -137,6 +138,7 @@ function renderRegion(node: VisualLayoutNode, context: RenderContext): ReactNode
 
 function renderNode(node: VisualLayoutNode, context: RenderContext): ReactNode {
   let result: ReactNode = null
+  if (node.hidden) return result
   if (node.type === 'space') {
     result = <div className="visual-layout-space" style={nodeStyle(node)} aria-hidden="true" />
   } else if (node.type === 'region') {

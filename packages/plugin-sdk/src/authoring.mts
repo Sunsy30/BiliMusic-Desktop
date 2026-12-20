@@ -1,4 +1,4 @@
-import {VISUAL} from './contract.mjs'
+import {VISUAL, expandVisualLayoutDocument, isVisualDerivedLayoutDocument} from './contract.mjs'
 import type {VisualEasing, VisualProperty} from './sdk.mjs'
 
 /** A cubic-bezier easing input. */
@@ -574,8 +574,13 @@ export function analyzeVisualBudget(document: unknown, category?: 'effects' | 'w
   addMetric(metrics, 'params', asArray(document.params).length, VISUAL.limits.params)
   if (key === 'effects') addEffectMetrics(document, metrics)
   else if (key === 'widgets') addWidgetMetrics(document, metrics)
-  else if (key === 'layouts') addLayoutMetrics(document, metrics)
-  else addPresetMetrics(document, metrics)
+  else if (key === 'layouts') {
+    if (isVisualDerivedLayoutDocument(document)) {
+      const expanded = expandVisualLayoutDocument(document)
+      if (expanded.ok) addLayoutMetrics(expanded.document, metrics)
+      else addMetric(metrics, 'layoutNodes', 0, VISUAL.limits.layoutNodes)
+    } else addLayoutMetrics(document, metrics)
+  } else addPresetMetrics(document, metrics)
   const hints: BudgetHint[] = []
   for (const [name, value] of Object.entries(metrics)) pushHint(hints, `visual.${name}`, `document.${name}`, `视觉文档 ${name}`, value)
   return {category: key, metrics, hints}

@@ -1,4 +1,15 @@
-import {VISUAL} from '../../../packages/plugin-sdk/contract.mjs'
+import {
+  VISUAL,
+  VISUAL_BUILTIN_LAYOUTS as SHARED_BUILTIN_LAYOUTS,
+  expandVisualLayoutDocument as expandSharedVisualLayoutDocument,
+  getVisualBuiltinLayout as getSharedVisualBuiltinLayout,
+  isVisualDerivedLayoutDocument as sharedIsVisualDerivedLayoutDocument,
+  listVisualBuiltinLayouts as listSharedVisualBuiltinLayouts,
+  parseVisualBuiltinLayoutReference as parseSharedBuiltinLayoutReference,
+  resolveVisualBuiltinLayout as resolveSharedBuiltinLayout,
+  visualBuiltinLayoutReference as sharedBuiltinLayoutReference
+} from '../../../packages/plugin-sdk/contract.mjs'
+import type {VisualEffectiveEntry, VisualUnavailableReason} from './rules'
 
 export type VisualLayoutSpacing = 'none' | 'small' | 'medium' | 'large' | number
 export type VisualLayoutAlign = 'start' | 'center' | 'end' | 'stretch'
@@ -30,6 +41,7 @@ export type VisualLayoutNode = {
   readonly anchor?: VisualLayoutAnchor
   readonly accept?: string | readonly string[]
   readonly optional?: boolean
+  readonly hidden?: boolean
   readonly requiredAction?: string
   readonly ref?: string
   readonly params?: VisualLayoutScalarMap
@@ -55,6 +67,7 @@ export type VisualLayoutRegion = {
   readonly id: string
   readonly accept: string | readonly string[]
   readonly optional: boolean
+  readonly hidden: boolean
   readonly requiredAction?: string
   readonly node: VisualLayoutNode
 }
@@ -62,6 +75,76 @@ export type VisualLayoutRegion = {
 export type VisualLayoutParseResult = {readonly ok: true; readonly layout: VisualLayoutDocument} | {readonly ok: false; readonly reason: string}
 
 export type VisualLayoutOverride = {readonly layoutRef: string; readonly root: VisualLayoutNode}
+
+export type VisualBuiltinLayoutReference = {
+  readonly kind: 'builtin'
+  readonly surface: string
+  readonly version: number
+  readonly reference: string
+}
+
+export type VisualLayoutDerivedAdjustment =
+  | {readonly op: 'replace'; readonly region: string; readonly node: VisualLayoutNode}
+  | {readonly op: 'hide'; readonly region: string}
+  | {readonly op: 'remove'; readonly region: string}
+  | {readonly op: 'move'; readonly region: string; readonly before?: string; readonly after?: string}
+
+export type VisualLayoutDerivedDocument = {
+  readonly schema: 1
+  readonly surface: string
+  readonly base: VisualBuiltinLayoutReference | string
+  readonly adjustments: readonly VisualLayoutDerivedAdjustment[]
+  readonly platforms?: readonly string[]
+  readonly capabilities?: readonly string[]
+}
+
+export type VisualBuiltinLayoutRecord = {
+  readonly kind: 'builtin'
+  readonly schema: 1
+  readonly reference: string
+  readonly surface: string
+  readonly version: number
+  readonly title: string
+  readonly default: boolean
+  readonly document: VisualLayoutDocument
+  readonly regions: readonly {
+    readonly id: string
+    readonly accept: string | readonly string[]
+    readonly optional: boolean
+    readonly requiredAction?: string
+  }[]
+  readonly capabilities: readonly string[]
+  readonly platforms: readonly string[]
+}
+
+export type VisualLayoutExpansionOptions = {
+  readonly reference?: string
+  readonly manifestPlatforms?: readonly string[]
+  readonly manifest?: {
+    readonly id: string
+    readonly dependencies?: readonly {readonly id: string}[]
+    readonly contributes?: {
+      readonly layouts?: readonly {readonly id: string}[]
+      readonly widgets?: readonly {readonly id: string}[]
+      readonly effects?: readonly {readonly id: string}[]
+      readonly presets?: readonly {readonly id: string}[]
+    }
+  }
+}
+
+export type VisualLayoutExpansionResult = {readonly ok: true; readonly document: VisualLayoutDocument; readonly base: VisualBuiltinLayoutReference; readonly derived: true} | {readonly ok: false; readonly reason: VisualUnavailableReason; readonly field?: string}
+
+export type ResolvedVisualBuiltinLayout =
+  | {
+      readonly ok: true
+      readonly entry: VisualEffectiveEntry
+      readonly layout: VisualLayoutDocument
+      readonly surface: string
+      readonly version: number
+      readonly reference: string
+      readonly record: VisualBuiltinLayoutRecord
+    }
+  | {readonly ok: false; readonly reason: VisualUnavailableReason}
 
 const NODE_TYPES: ReadonlySet<string> = new Set(VISUAL.layoutNodeTypes)
 const ROLE_NAMES: ReadonlySet<string> = new Set(Object.keys(VISUAL.roles))
@@ -171,7 +254,7 @@ function pointSize(node: Record<string, unknown>, field: string): Record<string,
   return result
 }
 
-const ALLOWED_FIELDS = new Set(['type', 'id', 'grow', 'width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'safeArea', 'clip', 'gap', 'padding', 'align', 'justify', 'wrap', 'columns', 'minColumnWidth', 'anchor', 'accept', 'optional', 'requiredAction', 'ref', 'params', 'children'])
+const ALLOWED_FIELDS = new Set(['type', 'id', 'grow', 'width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'safeArea', 'clip', 'gap', 'padding', 'align', 'justify', 'wrap', 'columns', 'minColumnWidth', 'anchor', 'accept', 'optional', 'hidden', 'requiredAction', 'ref', 'params', 'children'])
 
 type NormalizeState = {count: number; ids: Set<string>; regions: Set<string>}
 
@@ -196,7 +279,7 @@ function acceptValue(value: unknown, field: string): string | readonly string[] 
   return typeof value === 'string' ? acceptSingle(value, field) : acceptList(value, field)
 }
 
-const NODE_LAYOUT_FIELDS = ['accept', 'optional', 'requiredAction'] as const
+const NODE_LAYOUT_FIELDS = ['accept', 'optional', 'hidden', 'requiredAction'] as const
 const NODE_CONTAINER_FIELDS = ['gap', 'padding', 'align', 'justify', 'wrap', 'columns', 'minColumnWidth'] as const
 
 type NodeHeader = {readonly raw: Record<string, unknown>; readonly type: VisualLayoutNodeType; readonly node: Record<string, unknown>}
@@ -225,6 +308,13 @@ function applyNodeId(raw: Record<string, unknown>, field: string, state: Normali
   node.id = raw.id
 }
 
+function applyRegionHidden(raw: Record<string, unknown>, field: string, node: Record<string, unknown>) {
+  if (raw.hidden === undefined) return
+  const hidden = boolean(raw.hidden, `${field}.hidden`)
+  if (hidden && node.requiredAction !== undefined) throw new Error(`${field}.hidden`)
+  if (hidden) node.hidden = true
+}
+
 function applyRegionFields(raw: Record<string, unknown>, type: VisualLayoutNodeType, field: string, node: Record<string, unknown>, state: NormalizeState) {
   if (type !== 'region') {
     for (const key of NODE_LAYOUT_FIELDS) if (raw[key] !== undefined) throw new Error(`${field}.${key}`)
@@ -237,6 +327,7 @@ function applyRegionFields(raw: Record<string, unknown>, type: VisualLayoutNodeT
   node.accept = acceptValue(raw.accept, `${field}.accept`)
   if (raw.optional !== undefined) node.optional = boolean(raw.optional, `${field}.optional`)
   if (raw.requiredAction !== undefined) node.requiredAction = choice(raw.requiredAction, `${field}.requiredAction`, HOST_CONTROLS)
+  applyRegionHidden(raw, field, node)
 }
 
 function applyContainerFields(raw: Record<string, unknown>, field: string, node: Record<string, unknown>) {
@@ -338,7 +429,7 @@ function normalizeBreakpoints(value: unknown, state: NormalizeState): readonly V
   return value.map((item, index) => normalizeBreakpoint(item, index, state, widths))
 }
 
-export function compileVisualLayout(document: unknown): VisualLayoutParseResult {
+function compileFullLayout(document: unknown): VisualLayoutParseResult {
   try {
     const {raw, surface} = layoutDocumentRaw(document)
     const state: NormalizeState = {count: 0, ids: new Set(), regions: new Set()}
@@ -350,6 +441,18 @@ export function compileVisualLayout(document: unknown): VisualLayoutParseResult 
   } catch (error) {
     return {ok: false, reason: error instanceof Error ? error.message : 'layout'}
   }
+}
+
+export function isVisualDerivedLayoutDocument(value: unknown): value is VisualLayoutDerivedDocument {
+  return sharedIsVisualDerivedLayoutDocument(value)
+}
+
+export function compileVisualLayout(document: unknown): VisualLayoutParseResult {
+  if (isVisualDerivedLayoutDocument(document)) {
+    const expanded = expandVisualLayoutDocument(document)
+    return expanded.ok ? {ok: true, layout: expanded.document} : {ok: false, reason: expanded.field ?? expanded.reason}
+  }
+  return compileFullLayout(document)
 }
 
 export function selectLayoutRoot(layout: VisualLayoutDocument, width: number): VisualLayoutNode {
@@ -371,6 +474,7 @@ export function collectLayoutRegions(root: VisualLayoutNode): VisualLayoutRegion
         id: node.id,
         accept: node.accept ?? 'widget',
         optional: Boolean(node.optional),
+        hidden: Boolean(node.hidden),
         ...(node.requiredAction ? {requiredAction: node.requiredAction} : {}),
         node
       })
@@ -571,7 +675,43 @@ export function visualLayoutTokens(params: Readonly<Record<string, unknown>> = {
   }
 }
 
-export type ResolvedVisualLayout = {readonly entry: import('./rules').VisualEffectiveEntry; readonly layout: VisualLayoutDocument}
+function compileFailureReason(reason: string): VisualUnavailableReason {
+  if (reason.includes('.depth')) return 'reference_depth'
+  if (reason.includes('.count')) return 'unavailable'
+  return 'invalid_document'
+}
+
+export const VISUAL_BUILTIN_LAYOUTS: readonly VisualBuiltinLayoutRecord[] = SHARED_BUILTIN_LAYOUTS as unknown as readonly VisualBuiltinLayoutRecord[]
+
+export function listVisualBuiltinLayouts(surface?: string): readonly VisualBuiltinLayoutRecord[] {
+  return listSharedVisualBuiltinLayouts(surface) as unknown as readonly VisualBuiltinLayoutRecord[]
+}
+
+export function getVisualBuiltinLayout(surface: string, version?: number): VisualBuiltinLayoutRecord | undefined {
+  return getSharedVisualBuiltinLayout(surface, version) as unknown as VisualBuiltinLayoutRecord | undefined
+}
+
+export function visualBuiltinLayoutReference(surface: string, version: number): string {
+  return sharedBuiltinLayoutReference(surface, version)
+}
+
+export function parseVisualBuiltinLayoutReference(value: unknown): VisualBuiltinLayoutReference | undefined {
+  return parseSharedBuiltinLayoutReference(value)
+}
+
+export function resolveVisualBuiltinLayout(surface: string, options: {readonly version?: number; readonly platform?: string} = {}): ResolvedVisualBuiltinLayout {
+  return resolveSharedBuiltinLayout(surface, options) as unknown as ResolvedVisualBuiltinLayout
+}
+
+export function expandVisualLayoutDocument(document: unknown, options: VisualLayoutExpansionOptions = {}): VisualLayoutExpansionResult {
+  const expanded = expandSharedVisualLayoutDocument(document, options)
+  if (!expanded.ok) return {ok: false, reason: expanded.reason as VisualUnavailableReason, ...(expanded.field ? {field: expanded.field} : {})}
+  const compiled = compileFullLayout(expanded.document)
+  if (!compiled.ok) return {ok: false, reason: compileFailureReason(compiled.reason), field: compiled.reason}
+  return {ok: true, document: compiled.layout, base: expanded.base, derived: true}
+}
+
+export type ResolvedVisualLayout = {readonly entry: VisualEffectiveEntry; readonly layout: VisualLayoutDocument}
 
 export function resolveVisualLayout(snapshot: import('./rules').VisualSelectionSnapshot | undefined, target: string): ResolvedVisualLayout | undefined {
   if (!snapshot) return undefined

@@ -1,0 +1,33 @@
+{
+  "format": "bmplugin/1",
+  "id": "thirdparty.derived",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.0",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "car",
+    "harmony"
+  ],
+  "entry": null,
+  "permissions": [],
+  "dependencies": [
+    {
+      "id": "studio.split",
+      "range": ">=1.0.0"
+    }
+  ],
+  "contributes": {
+    "layouts": [
+      {
+        "id": "player",
+        "title": "局部替换 · 转盘与精简控制",
+        "entry": "layouts/player.json"
+      }
+    ]
+  }
+}

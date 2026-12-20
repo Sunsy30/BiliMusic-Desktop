@@ -1215,7 +1215,7 @@ fn tree(
     allowed.extend(geometry);
     let required: Vec<&str> = match kind {
         "region" => {
-            allowed.extend(["accept", "optional", "requiredAction", "children"]);
+            allowed.extend(["accept", "optional", "hidden", "requiredAction", "children"]);
             vec!["type", "id", "accept"]
         }
         "component" | "widget" => {
@@ -1358,6 +1358,12 @@ fn tree(
                 return None;
             }
         }
+        if let Some(value) = map.get("hidden") {
+            let hidden = boolean(value)?;
+            if hidden && map.contains_key("requiredAction") {
+                return None;
+            }
+        }
     }
     if kind == "component" || kind == "widget" {
         validate_ref(manifest, &map["ref"], &["widgets", "effects"], true)?;
@@ -1497,6 +1503,529 @@ fn tracks(
         }
     }
     Some(())
+}
+
+fn layout_derivation() -> &'static Value {
+    &visual()["layoutDerivation"]
+}
+
+fn builtin_record(surface: &str, version: u64) -> Option<&'static Value> {
+    catalog_array("builtinLayouts").iter().find(|record| {
+        record.get("surface").and_then(Value::as_str) == Some(surface)
+            && record.get("version").and_then(Value::as_u64) == Some(version)
+    })
+}
+
+fn catalog_key_allowed(list: &[Value], key: &str) -> bool {
+    list.iter().any(|item| item.as_str() == Some(key))
+}
+
+fn max_builtin_version() -> u64 {
+    layout_derivation()
+        .get("maxVersion")
+        .and_then(Value::as_u64)
+        .unwrap_or(0)
+}
+
+pub(super) fn is_derived_layout_document(document: &Value) -> bool {
+    document
+        .as_object()
+        .is_some_and(|map| map.contains_key("base") || map.contains_key("adjustments"))
+}
+
+fn parse_builtin_reference_text(
+    text: &str,
+    current_reference: Option<&str>,
+) -> Option<(String, u64)> {
+    if current_reference.is_some_and(|reference| reference == text) {
+        return None;
+    }
+    let rest = text.strip_prefix("builtin/")?;
+    let (surface, version_text) = rest.split_once('@')?;
+    if version_text.is_empty()
+        || version_text.starts_with('0')
+        || !version_text.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return None;
+    }
+    let version: u64 = version_text.parse().ok()?;
+    if version < 1 || version > max_builtin_version() {
+        return None;
+    }
+    if !contains_str(catalog_array("surfaces"), surface) {
+        return None;
+    }
+    let record = builtin_record(surface, version)?;
+    if record.get("reference").and_then(Value::as_str) != Some(text) {
+        return None;
+    }
+    Some((surface.to_owned(), version))
+}
+
+fn normalize_builtin_base(value: &Value, current_reference: Option<&str>) -> Option<(String, u64)> {
+    if let Some(text) = value.as_str() {
+        return parse_builtin_reference_text(text, current_reference);
+    }
+    let map = object(value)?;
+    let base_keys = layout_derivation().get("baseKeys")?.as_array()?;
+    if map.keys().any(|key| {
+        matches!(key.as_str(), "__proto__" | "constructor" | "prototype")
+            || !catalog_key_allowed(base_keys, key)
+    }) {
+        return None;
+    }
+    if let Some(kind) = map.get("kind")
+        && kind.as_str() != Some("builtin")
+    {
+        return None;
+    }
+    if !map.contains_key("surface") && !map.contains_key("version") {
+        let reference = map.get("reference")?.as_str()?;
+        return normalize_builtin_base(&Value::String(reference.to_owned()), current_reference);
+    }
+    let surface = map.get("surface")?.as_str()?;
+    let version = integer(map.get("version")?, 1, max_builtin_version() as i64)? as u64;
+    if !contains_str(catalog_array("surfaces"), surface) {
+        return None;
+    }
+    let reference = format!("builtin/{surface}@{version}");
+    if let Some(value) = map.get("reference")
+        && value.as_str() != Some(reference.as_str())
+    {
+        return None;
+    }
+    if current_reference == Some(reference.as_str()) {
+        return None;
+    }
+    let record = builtin_record(surface, version)?;
+    if record.get("reference").and_then(Value::as_str) != Some(reference.as_str()) {
+        return None;
+    }
+    Some((surface.to_owned(), version))
+}
+
+fn builtin_regions(record: &Value) -> Vec<(String, Option<String>)> {
+    record
+        .get("regions")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|region| {
+                    let id = region.get("id")?.as_str()?.to_owned();
+                    let action = region
+                        .get("requiredAction")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned);
+                    Some((id, action))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn find_region_path(node: &Value, id: &str, path: &mut Vec<usize>) -> bool {
+    if node.get("type").and_then(Value::as_str) == Some("region")
+        && node.get("id").and_then(Value::as_str) == Some(id)
+    {
+        return true;
+    }
+    if let Some(children) = node.get("children").and_then(Value::as_array) {
+        for (index, child) in children.iter().enumerate() {
+            path.push(index);
+            if find_region_path(child, id, path) {
+                return true;
+            }
+            path.pop();
+        }
+    }
+    false
+}
+
+fn locate_region(roots: &[Value], id: &str) -> Option<(usize, Vec<usize>)> {
+    for (root_index, root) in roots.iter().enumerate() {
+        let mut path = Vec::new();
+        if find_region_path(root, id, &mut path) {
+            return Some((root_index, path));
+        }
+    }
+    None
+}
+
+fn node_at_path<'a>(root: &'a Value, path: &[usize]) -> Option<&'a Value> {
+    let mut node = root;
+    for &index in path {
+        node = node.get("children")?.as_array()?.get(index)?;
+    }
+    Some(node)
+}
+
+fn node_at_path_mut<'a>(node: &'a mut Value, path: &[usize]) -> Option<&'a mut Value> {
+    if let Some((&index, rest)) = path.split_first() {
+        let children = node.get_mut("children")?.as_array_mut()?;
+        let child = children.get_mut(index)?;
+        return node_at_path_mut(child, rest);
+    }
+    Some(node)
+}
+
+fn replace_at_path(root: &mut Value, path: &[usize], replacement: Value) -> bool {
+    if path.is_empty() {
+        *root = replacement;
+        return true;
+    }
+    let Some((&index, parent_path)) = path.split_last() else {
+        return false;
+    };
+    let Some(parent) = node_at_path_mut(root, parent_path) else {
+        return false;
+    };
+    let Some(slot) = parent
+        .get_mut("children")
+        .and_then(Value::as_array_mut)
+        .and_then(|children| children.get_mut(index))
+    else {
+        return false;
+    };
+    *slot = replacement;
+    true
+}
+
+fn remove_at_path(root: &mut Value, path: &[usize]) -> Option<Value> {
+    let (&index, parent_path) = path.split_last()?;
+    let parent = node_at_path_mut(root, parent_path)?;
+    let children = parent.get_mut("children")?.as_array_mut()?;
+    if index >= children.len() {
+        return None;
+    }
+    Some(children.remove(index))
+}
+
+fn insert_at_path(root: &mut Value, path: &[usize], item: Value) -> bool {
+    let Some((&index, parent_path)) = path.split_last() else {
+        return false;
+    };
+    let Some(parent) = node_at_path_mut(root, parent_path) else {
+        return false;
+    };
+    let Some(children) = parent.get_mut("children").and_then(Value::as_array_mut) else {
+        return false;
+    };
+    if index > children.len() {
+        return false;
+    }
+    children.insert(index, item);
+    true
+}
+
+fn collect_region_ids(node: &Value, ids: &mut BTreeSet<String>) {
+    if node.get("type").and_then(Value::as_str) == Some("region")
+        && let Some(id) = node.get("id").and_then(Value::as_str)
+    {
+        ids.insert(id.to_owned());
+    }
+    if let Some(children) = node.get("children").and_then(Value::as_array) {
+        for child in children {
+            collect_region_ids(child, ids);
+        }
+    }
+}
+
+fn collect_required_actions(node: &Value, actions: &mut BTreeMap<String, String>) {
+    if node.get("type").and_then(Value::as_str) == Some("region")
+        && let (Some(id), Some(action)) = (
+            node.get("id").and_then(Value::as_str),
+            node.get("requiredAction").and_then(Value::as_str),
+        )
+    {
+        actions.insert(id.to_owned(), action.to_owned());
+    }
+    if let Some(children) = node.get("children").and_then(Value::as_array) {
+        for child in children {
+            collect_required_actions(child, actions);
+        }
+    }
+}
+
+enum PreparedAdjustment {
+    Replace {
+        region: String,
+        node: Value,
+    },
+    Hide {
+        region: String,
+    },
+    Remove {
+        region: String,
+    },
+    Move {
+        region: String,
+        anchor: String,
+        after: bool,
+    },
+}
+
+#[allow(clippy::too_many_lines)]
+pub(super) fn expand_layout_document(
+    manifest: &ExecutableManifest,
+    document: &Value,
+) -> Option<Value> {
+    let serialized = serde_json::to_vec(document).ok()?;
+    if serialized.len() > limit("documentBytes") {
+        return None;
+    }
+    let map = object(document)?;
+    let derivation = layout_derivation();
+    let document_keys = derivation.get("documentKeys")?.as_array()?;
+    for key in map.keys() {
+        if !catalog_key_allowed(document_keys, key) {
+            return None;
+        }
+    }
+    if map.get("schema").and_then(Value::as_u64) != Some(1) {
+        return None;
+    }
+    let surface = map.get("surface")?.as_str()?;
+    if !contains_str(catalog_array("surfaces"), surface) {
+        return None;
+    }
+    let (base_surface, base_version) = normalize_builtin_base(map.get("base")?, None)?; // Package-level self references are plugin refs and denied below.
+    if base_surface != surface {
+        return None;
+    }
+    let record = builtin_record(&base_surface, base_version)?;
+    let manifest_platforms: Vec<String> = manifest
+        .platforms
+        .iter()
+        .map(|platform| platform_name(*platform).to_owned())
+        .collect();
+    let base_platforms: Vec<String> = record
+        .get("platforms")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let effective_platforms: Vec<String> = if let Some(value) = map.get("platforms") {
+        let list = value.as_array()?;
+        if list.is_empty() || list.len() > catalog_array("platforms").len() {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        let mut result = Vec::new();
+        for entry in list {
+            let name = entry.as_str()?;
+            if !contains_str(catalog_array("platforms"), name)
+                || !seen.insert(name.to_owned())
+                || !manifest_platforms.iter().any(|platform| platform == name)
+            {
+                return None;
+            }
+            if base_platforms.iter().any(|platform| platform == name) {
+                result.push(name.to_owned());
+            }
+        }
+        result
+    } else {
+        manifest_platforms
+            .iter()
+            .filter(|platform| base_platforms.iter().any(|base| base == *platform))
+            .cloned()
+            .collect()
+    };
+    if effective_platforms.is_empty() {
+        return None;
+    }
+    let adjustments = map.get("adjustments")?.as_array()?;
+    if adjustments.len() > limit("layoutNodes") {
+        return None;
+    }
+    let base_document = record.get("document")?;
+    let mut breakpoints: Vec<Value> = base_document
+        .get("breakpoints")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut roots = Vec::with_capacity(1 + breakpoints.len());
+    roots.push(base_document.get("root")?.clone());
+    for point in &breakpoints {
+        roots.push(point.get("root")?.clone());
+    }
+    let base_regions: BTreeMap<String, Option<String>> =
+        builtin_regions(record).into_iter().collect();
+    let mut base_actions = BTreeMap::new();
+    for root in &roots {
+        collect_required_actions(root, &mut base_actions);
+    }
+    let mut prepared = Vec::new();
+    let mut replacement_nodes = 0usize;
+    for item in adjustments {
+        let adjustment = object(item)?;
+        let op = adjustment.get("op")?.as_str()?;
+        let meta = derivation
+            .get("adjustments")?
+            .as_object()?
+            .get(op)?
+            .as_object()?;
+        let required = meta.get("required")?.as_array()?;
+        let optional = meta.get("optional")?.as_array()?;
+        for key in required {
+            if !adjustment.contains_key(key.as_str()?) {
+                return None;
+            }
+        }
+        for key in adjustment.keys() {
+            if matches!(key.as_str(), "__proto__" | "constructor" | "prototype")
+                || (!catalog_key_allowed(required, key) && !catalog_key_allowed(optional, key))
+            {
+                return None;
+            }
+        }
+        let region = adjustment.get("region")?.as_str()?;
+        region_id(&Value::String(region.to_owned()))?;
+        let protected = base_regions.get(region)?;
+        match op {
+            "replace" => {
+                let node = adjustment.get("node")?.clone();
+                if let Some(action) = protected
+                    && (node.get("type").and_then(Value::as_str) != Some("region")
+                        || node.get("id").and_then(Value::as_str) != Some(region)
+                        || node.get("requiredAction").and_then(Value::as_str)
+                            != Some(action.as_str())
+                        || node.get("hidden").and_then(Value::as_bool) == Some(true))
+                {
+                    return None;
+                }
+                let mut replacement_context = TreeContext {
+                    count: replacement_nodes,
+                    ids: BTreeSet::new(),
+                    regions: BTreeSet::new(),
+                };
+                tree(&node, manifest, &mut replacement_context, 1)?;
+                replacement_nodes = replacement_context.count;
+                prepared.push(PreparedAdjustment::Replace {
+                    region: region.to_owned(),
+                    node,
+                });
+            }
+            "hide" => {
+                if protected.is_some() {
+                    return None;
+                }
+                prepared.push(PreparedAdjustment::Hide {
+                    region: region.to_owned(),
+                });
+            }
+            "remove" => {
+                if protected.is_some() {
+                    return None;
+                }
+                prepared.push(PreparedAdjustment::Remove {
+                    region: region.to_owned(),
+                });
+            }
+            "move" => {
+                let before = adjustment.get("before").and_then(Value::as_str);
+                let after = adjustment.get("after").and_then(Value::as_str);
+                if before.is_some() == after.is_some() {
+                    return None;
+                }
+                let anchor = before.or(after)?;
+                region_id(&Value::String(anchor.to_owned()))?;
+                if anchor == region || !base_regions.contains_key(anchor) {
+                    return None;
+                }
+                let (root_index, path) = locate_region(&roots, region)?;
+                let target = node_at_path(&roots[root_index], &path)?;
+                let mut ids = BTreeSet::new();
+                collect_region_ids(target, &mut ids);
+                if ids.contains(anchor) {
+                    return None;
+                }
+                prepared.push(PreparedAdjustment::Move {
+                    region: region.to_owned(),
+                    anchor: anchor.to_owned(),
+                    after: after.is_some(),
+                });
+            }
+            _ => return None,
+        }
+    }
+    for adjustment in prepared {
+        match adjustment {
+            PreparedAdjustment::Replace { region, node } => {
+                let (root_index, path) = locate_region(&roots, &region)?;
+                if !replace_at_path(&mut roots[root_index], &path, node) {
+                    return None;
+                }
+            }
+            PreparedAdjustment::Hide { region } => {
+                let (root_index, path) = locate_region(&roots, &region)?;
+                let node = node_at_path_mut(&mut roots[root_index], &path)?;
+                if node.get("requiredAction").is_some() {
+                    return None;
+                }
+                node.as_object_mut()?
+                    .insert("hidden".to_owned(), Value::Bool(true));
+            }
+            PreparedAdjustment::Remove { region } => {
+                let (root_index, path) = locate_region(&roots, &region)?;
+                if path.is_empty() {
+                    return None;
+                }
+                remove_at_path(&mut roots[root_index], &path)?;
+            }
+            PreparedAdjustment::Move {
+                region,
+                anchor,
+                after,
+            } => {
+                let (root_index, path) = locate_region(&roots, &region)?;
+                if path.is_empty() {
+                    return None;
+                }
+                let moved = remove_at_path(&mut roots[root_index], &path)?;
+                let (anchor_root, mut anchor_path) = locate_region(&roots, &anchor)?;
+                if anchor_path.is_empty() {
+                    return None;
+                }
+                if after {
+                    *anchor_path.last_mut()? += 1;
+                }
+                if !insert_at_path(&mut roots[anchor_root], &anchor_path, moved) {
+                    return None;
+                }
+            }
+        }
+    }
+    let mut expanded_actions = BTreeMap::new();
+    for root in &roots {
+        collect_required_actions(root, &mut expanded_actions);
+    }
+    for (region, action) in &base_actions {
+        if expanded_actions.get(region) != Some(action) {
+            return None;
+        }
+    }
+    for (index, point) in breakpoints.iter_mut().enumerate() {
+        point
+            .as_object_mut()?
+            .insert("root".to_owned(), roots[index + 1].clone());
+    }
+    let mut expanded = Map::new();
+    expanded.insert("schema".to_owned(), Value::from(1));
+    expanded.insert("surface".to_owned(), Value::String(surface.to_owned()));
+    expanded.insert("root".to_owned(), roots[0].clone());
+    if !breakpoints.is_empty() {
+        expanded.insert("breakpoints".to_owned(), Value::Array(breakpoints));
+    }
+    expanded.insert(
+        "platforms".to_owned(),
+        Value::Array(effective_platforms.into_iter().map(Value::String).collect()),
+    );
+    if let Some(capabilities) = map.get("capabilities") {
+        expanded.insert("capabilities".to_owned(), capabilities.clone());
+    }
+    Some(Value::Object(expanded))
 }
 
 fn validate_document(
@@ -1693,6 +2222,18 @@ fn validate_document(
             let surface = map["surface"].as_str()?;
             if !contains_str(catalog_array("surfaces"), surface) {
                 return None;
+            }
+            let strict = visual()["layoutDerivation"]["strictSurfacePlatforms"]
+                .as_array()
+                .is_some_and(|list| contains_str(list, surface));
+            if strict && let Some(record) = builtin_record(surface, 1) {
+                let allowed = record.get("platforms")?.as_array()?;
+                if !platforms
+                    .iter()
+                    .all(|platform| contains_str(allowed, platform))
+                {
+                    return None;
+                }
             }
             let mut context = TreeContext {
                 count: 0,
@@ -1968,8 +2509,15 @@ pub(super) fn validate(manifest: &ExecutableManifest, resources: &Resources) -> 
             if bytes.len() > limit("documentBytes") {
                 return None;
             }
-            let document: Value = serde_json::from_slice(bytes).ok()?;
-            validate_document(manifest, category, &document)?;
+            let raw_document: Value = serde_json::from_slice(bytes).ok()?;
+            let document = if category == "layouts" && is_derived_layout_document(&raw_document) {
+                let expanded = expand_layout_document(manifest, &raw_document)?;
+                validate_document(manifest, category, &expanded)?;
+                expanded
+            } else {
+                validate_document(manifest, category, &raw_document)?;
+                raw_document
+            };
             match category {
                 "widgets" => {
                     widget_roots.insert(id.to_owned(), document.get("root")?.clone());
@@ -1999,7 +2547,86 @@ pub(super) fn validate(manifest: &ExecutableManifest, resources: &Resources) -> 
 mod tests {
     use super::super::{DesktopRelease, schema, verify_executable};
     use serde_json::{Value, json};
-    use std::io::{Cursor, Write};
+    use std::{
+        fs,
+        io::{Cursor, Write},
+        path::Path,
+    };
+
+    fn package_release(manifest: &Value, bytes: &[u8]) -> DesktopRelease {
+        let mut release_manifest = manifest.clone();
+        for key in ["contributes", "entry", "id"] {
+            release_manifest.as_object_mut().unwrap().remove(key);
+        }
+        release_manifest["sha256"] = json!(schema::sha256(bytes));
+        release_manifest["size"] = json!(bytes.len());
+        release_manifest["changelog"] = json!([]);
+        serde_json::from_value(release_manifest).unwrap()
+    }
+
+    #[test]
+    fn external_derived_author_package_installs_and_rejects_unauthorized_refs() {
+        let authors = Path::new(env!("CARGO_MANIFEST_DIR")).join("../plugins/visual-r34/authors");
+        let root = fs::read_dir(authors)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| {
+                path.join("manifest.json").is_file() && path.join("layouts/player.json").is_file()
+            })
+            .expect("derived author fixture exists");
+        let manifest: Value =
+            serde_json::from_str(&fs::read_to_string(root.join("manifest.json")).unwrap()).unwrap();
+        let plugin_id = manifest["id"]
+            .as_str()
+            .expect("fixture manifest declares an id");
+        let layout: Value =
+            serde_json::from_str(&fs::read_to_string(root.join("layouts/player.json")).unwrap())
+                .unwrap();
+        let package = |document_manifest: &Value| -> Vec<u8> {
+            let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+            let options = zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored);
+            writer.start_file("manifest.json", options).unwrap();
+            writer
+                .write_all(&serde_json::to_vec(document_manifest).unwrap())
+                .unwrap();
+            writer.start_file("layouts/player.json", options).unwrap();
+            writer
+                .write_all(&serde_json::to_vec(&layout).unwrap())
+                .unwrap();
+            writer.finish().unwrap().into_inner()
+        };
+        let bytes = package(&manifest);
+        let release = package_release(&manifest, &bytes);
+        let plugin = verify_executable(&bytes, plugin_id, &release)
+            .expect("valid external derived package must install");
+        assert!(
+            plugin
+                .visual_document("layouts", "player")
+                .unwrap()
+                .get("base")
+                .is_some()
+        );
+        let expanded = plugin
+            .resolved_visual_document("layouts", "player")
+            .expect("native consumers receive the expanded layout");
+        assert!(expanded.get("root").is_some());
+        assert!(expanded.get("base").is_none());
+        let expected_widget = layout["adjustments"][0]["node"]["children"][0]["ref"]
+            .as_str()
+            .expect("fixture declares the cross-package widget reference");
+        assert!(expanded.to_string().contains(expected_widget));
+
+        let mut unauthorized = manifest.clone();
+        unauthorized["dependencies"] = json!([]);
+        let invalid_bytes = package(&unauthorized);
+        let invalid_release = package_release(&unauthorized, &invalid_bytes);
+        assert!(
+            verify_executable(&invalid_bytes, plugin_id, &invalid_release).is_none(),
+            "unauthorized cross-package references must be rejected"
+        );
+    }
 
     #[test]
     fn visual_manifest_archive_cases_match_sdk_and_rust() {
@@ -2039,10 +2666,46 @@ mod tests {
             let plugin = verify_executable(&bytes, manifest["id"].as_str().unwrap(), &release);
             let expected = case["error"].is_null();
             assert_eq!(plugin.is_some(), expected, "{}", case["id"]);
-            if case["id"] == "widget-sample" {
-                let plugin = plugin.unwrap();
+            if case["id"] == "widget-sample"
+                && let Some(plugin) = plugin.as_ref()
+            {
                 assert!(plugin.visual_document("widgets", "dial").is_some());
                 assert!(plugin.visual_document("widgets", "missing").is_none());
+            }
+            if case["id"] == "layout-derived-sample"
+                && let Some(plugin) = plugin.as_ref()
+            {
+                let raw = plugin.visual_document("layouts", "derived").unwrap();
+                assert!(raw.get("base").is_some());
+                let expanded = plugin
+                    .resolved_visual_document("layouts", "derived")
+                    .unwrap();
+                assert!(expanded.get("root").is_some());
+                assert!(expanded.get("base").is_none());
+                assert!(expanded.get("adjustments").is_none());
+                assert!(
+                    !serde_json::to_string(&expanded)
+                        .unwrap()
+                        .contains("\"player.queue\"")
+                );
+            }
+            if case["id"] == "layout-derived-cross-package-authorized"
+                && let Some(plugin) = plugin.as_ref()
+            {
+                let expanded = plugin
+                    .resolved_visual_document("layouts", "derived")
+                    .unwrap();
+                let expected_widget = files
+                    .get("layouts/derived.json")
+                    .and_then(|document| {
+                        document["adjustments"][0]["node"]["children"][0]["ref"].as_str()
+                    })
+                    .expect("fixture declares the cross-package widget reference");
+                assert!(
+                    serde_json::to_string(&expanded)
+                        .unwrap()
+                        .contains(expected_widget)
+                );
             }
         }
     }
@@ -2117,6 +2780,13 @@ mod tests {
     }
 
     fn verify_visual(manifest: &Value, files: &[(String, Value)]) -> bool {
+        verify_visual_plugin(manifest, files).is_some()
+    }
+
+    fn verify_visual_plugin(
+        manifest: &Value,
+        files: &[(String, Value)],
+    ) -> Option<super::super::ExecutablePlugin> {
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
@@ -2139,7 +2809,36 @@ mod tests {
         release_manifest["size"] = json!(bytes.len());
         release_manifest["changelog"] = json!([]);
         let release: DesktopRelease = serde_json::from_value(release_manifest).unwrap();
-        verify_executable(&bytes, manifest["id"].as_str().unwrap(), &release).is_some()
+        verify_executable(&bytes, manifest["id"].as_str().unwrap(), &release)
+    }
+
+    fn find_visual_region<'a>(value: &'a Value, id: &str) -> Option<&'a Value> {
+        if value.get("type").and_then(Value::as_str) == Some("region")
+            && value.get("id").and_then(Value::as_str) == Some(id)
+        {
+            return Some(value);
+        }
+        value
+            .get("children")
+            .and_then(Value::as_array)
+            .and_then(|children| {
+                children
+                    .iter()
+                    .find_map(|child| find_visual_region(child, id))
+            })
+    }
+
+    fn visual_region_ids(value: &Value, ids: &mut Vec<String>) {
+        if value.get("type").and_then(Value::as_str) == Some("region")
+            && let Some(id) = value.get("id").and_then(Value::as_str)
+        {
+            ids.push(id.to_owned());
+        }
+        if let Some(children) = value.get("children").and_then(Value::as_array) {
+            for child in children {
+                visual_region_ids(child, ids);
+            }
+        }
     }
 
     fn visual_widget_files(widgets: Vec<(String, Value)>) -> Vec<(String, Value)> {
@@ -2328,5 +3027,125 @@ mod tests {
             ),
         )];
         assert!(verify_visual(&manifest, &files));
+    }
+
+    #[test]
+    fn derived_hide_marks_hidden_keeps_declarations_and_restores_when_removed() {
+        let manifest = visual_manifest(&[], &["derived"]);
+        let derived = json!({
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+                {"op": "hide", "region": "player.title"},
+                {"op": "move", "region": "player.favorite", "before": "player.back"}
+            ],
+            "capabilities": ["visual.layout"]
+        });
+        let files = vec![("layouts/derived.json".to_owned(), derived)];
+        let plugin =
+            verify_visual_plugin(&manifest, &files).expect("derived hide package installs");
+        let raw = plugin.visual_document("layouts", "derived").unwrap();
+        assert!(raw.get("base").is_some());
+        let expanded = plugin
+            .resolved_visual_document("layouts", "derived")
+            .expect("expanded layout is available");
+        let title = find_visual_region(&expanded["root"], "player.title")
+            .expect("hidden region is retained");
+        assert_eq!(title.get("hidden").and_then(Value::as_bool), Some(true));
+        assert!(
+            title.get("optional").is_none(),
+            "hide must not rewrite optional"
+        );
+        assert_eq!(title.get("accept").and_then(Value::as_str), Some("title"));
+        let mut ids = Vec::new();
+        visual_region_ids(&expanded["root"], &mut ids);
+        assert!(
+            ids.iter().position(|id| id == "player.favorite").unwrap()
+                < ids.iter().position(|id| id == "player.back").unwrap()
+        );
+        assert!(
+            ids.iter().position(|id| id == "player.back").unwrap()
+                < ids.iter().position(|id| id == "player.title").unwrap()
+        );
+
+        let restored_doc = json!({
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+                {"op": "move", "region": "player.favorite", "before": "player.back"}
+            ],
+            "capabilities": ["visual.layout"]
+        });
+        let restored_plugin = verify_visual_plugin(
+            &manifest,
+            &[("layouts/derived.json".to_owned(), restored_doc)],
+        )
+        .expect("restored package installs");
+        let restored = restored_plugin
+            .resolved_visual_document("layouts", "derived")
+            .unwrap();
+        let mut restored_ids = Vec::new();
+        visual_region_ids(&restored["root"], &mut restored_ids);
+        assert_eq!(ids, restored_ids);
+        let restored_title = find_visual_region(&restored["root"], "player.title").unwrap();
+        assert!(restored_title.get("hidden").is_none());
+        assert_eq!(
+            restored_title.get("accept").and_then(Value::as_str),
+            Some("title")
+        );
+
+        let hidden_full = visual_layout_file(
+            json!({"type": "region", "id": "player.title", "accept": "title", "hidden": true}),
+            None,
+        );
+        assert!(
+            verify_visual_plugin(
+                &manifest,
+                &[("layouts/derived.json".to_owned(), hidden_full)]
+            )
+            .is_some()
+        );
+        let hidden_action = visual_layout_file(
+            json!({"type": "region", "id": "player.primary", "accept": "control", "requiredAction": "playPause", "hidden": true}),
+            None,
+        );
+        assert!(
+            verify_visual_plugin(
+                &manifest,
+                &[("layouts/derived.json".to_owned(), hidden_action)]
+            )
+            .is_none()
+        );
+        let invalid_hidden = visual_layout_file(
+            json!({"type": "region", "id": "player.title", "accept": "title", "hidden": "yes"}),
+            None,
+        );
+        assert!(
+            verify_visual_plugin(
+                &manifest,
+                &[("layouts/derived.json".to_owned(), invalid_hidden)]
+            )
+            .is_none()
+        );
+
+        let mut mobile_manifest = visual_manifest(&[], &["derived"]);
+        mobile_manifest["platforms"] = json!(["ios"]);
+        let protected = json!({
+            "schema": 1,
+            "surface": "compact-player",
+            "base": "builtin/compact-player@1",
+            "adjustments": [{"op": "hide", "region": "player.primary"}],
+            "platforms": ["ios"],
+            "capabilities": ["visual.layout"]
+        });
+        assert!(
+            verify_visual_plugin(
+                &mobile_manifest,
+                &[("layouts/derived.json".to_owned(), protected)]
+            )
+            .is_none()
+        );
     }
 }

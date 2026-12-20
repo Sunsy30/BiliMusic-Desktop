@@ -26,6 +26,7 @@ import {
   type VisualSource,
   type VisualUnavailableReason
 } from './rules'
+import {getVisualBuiltinLayout} from './layout'
 
 export type VisualPreferenceScope = 'region' | 'device' | 'global'
 export type VisualPreferenceInput = {readonly target: string; readonly choice: unknown; readonly scope?: VisualPreferenceScope; readonly device?: string}
@@ -256,6 +257,8 @@ function selectionKey(snapshot: VisualSelectionSnapshot) {
       id: entry.id,
       title: entry.title,
       digest: entry.digest,
+      base: entry.base,
+      builtin: entry.builtin,
       hostControl: entry.hostControl,
       route: entry.route,
       document: entry.document
@@ -530,18 +533,31 @@ function extensionSignature(extensions: readonly VisualExtension[], context: Ret
   ])
 }
 
-function collectRequiredActions(entries: readonly VisualEffectiveEntry[]) {
-  const actions = new Map<string, string>()
+function collectDocumentRequiredActions(value: unknown, actions: Map<string, string>) {
   const visit = (node: unknown) => {
     if (!node || typeof node !== 'object' || Array.isArray(node)) return
     const record = node as Record<string, unknown>
     if (record.type === 'region' && typeof record.id === 'string' && typeof record.requiredAction === 'string') actions.set(record.id, record.requiredAction)
     if (Array.isArray(record.children)) for (const child of record.children) visit(child)
   }
+  visit(value)
+}
+
+// eslint-disable-next-line sonarjs/cognitive-complexity -- Required-action extraction covers plugin layouts and built-in layout entries in one validation helper.
+function collectRequiredActions(entries: readonly VisualEffectiveEntry[]) {
+  const actions = new Map<string, string>()
   for (const entry of entries) {
-    if (entry.kind !== 'plugin' || entry.category !== 'layouts' || !entry.document) continue
-    visit(entry.document.root)
-    if (Array.isArray(entry.document.breakpoints)) for (const point of entry.document.breakpoints) if (point && typeof point === 'object') visit((point as Record<string, unknown>).root)
+    if (entry.kind === 'plugin' && entry.category === 'layouts' && entry.document) {
+      collectDocumentRequiredActions(entry.document.root, actions)
+      if (Array.isArray(entry.document.breakpoints)) {
+        for (const point of entry.document.breakpoints) if (point && typeof point === 'object') collectDocumentRequiredActions((point as Record<string, unknown>).root, actions)
+      }
+      continue
+    }
+    if (entry.kind === 'builtin' && entry.builtin) {
+      const record = getVisualBuiltinLayout(entry.builtin.surface, entry.builtin.version)
+      for (const region of record?.regions ?? []) if (region.requiredAction) actions.set(region.id, region.requiredAction)
+    }
   }
   return actions
 }
