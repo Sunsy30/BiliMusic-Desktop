@@ -3,7 +3,7 @@
   "id": "thirdparty.derived",
   "version": "1.0.0",
   "hostApiVersion": 2,
-  "minAppVersion": "0.6.0",
+  "minAppVersion": "0.6.3",
   "platforms": [
     "macos",
     "windows",

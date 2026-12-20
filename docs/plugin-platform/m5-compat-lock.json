@@ -152,8 +152,8 @@
         "bytes": 13459
       },
       "tests/fixtures/ui-plugin/protocols.json": {
-        "sha256": "3b6cf199079de7639481ca4321e80b3693ef4b21735aa180fff2a1a446997716",
-        "bytes": 725947
+        "sha256": "42fb6dc21db10da1f9cbb258a27b61958b16ca4c9fe5ff11d14dad3fffaa323a",
+        "bytes": 743244
       }
     }
   }

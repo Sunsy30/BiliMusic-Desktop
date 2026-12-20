@@ -1,0 +1,33 @@
+{
+  "format": "bmplugin/1",
+  "id": "example-author-a.button-swap",
+  "version": "1.0.0",
+  "hostApiVersion": 2,
+  "minAppVersion": "0.6.3",
+  "platforms": [
+    "macos",
+    "windows",
+    "linux",
+    "ios",
+    "android",
+    "harmony"
+  ],
+  "entry": null,
+  "permissions": [],
+  "contributes": {
+    "layouts": [
+      {
+        "id": "player",
+        "title": "播放页 · 展开按钮替换",
+        "entry": "layouts/player.json"
+      }
+    ],
+    "presets": [
+      {
+        "id": "player",
+        "title": "换按钮 · 派生播放页",
+        "entry": "presets/player.json"
+      }
+    ]
+  }
+}

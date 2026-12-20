@@ -1,6 +1,41 @@
-import type {Platform, VisualCapability, VisualDriver, VisualEasing, VisualGestureEvent, VisualGestureKind, VisualIntent, VisualMaskKind, VisualNodeOp, VisualParamType, VisualPathKind, VisualProperty, VisualRole, VisualStateEvent, VisualSurface} from './sdk.mjs'
+import type {
+  Platform,
+  VisualCapability,
+  VisualDriver,
+  VisualEasing,
+  VisualGestureEvent,
+  VisualGestureKind,
+  VisualHostControl,
+  VisualHostRefCategory,
+  VisualHostReference,
+  VisualIntent,
+  VisualMaskKind,
+  VisualNodeOp,
+  VisualParamType,
+  VisualPathKind,
+  VisualProperty,
+  VisualRole,
+  VisualStateEvent,
+  VisualSurface
+} from './sdk.mjs'
 
-export {VISUAL, VISUAL_BUILTIN_LAYOUTS, expandVisualLayoutDocument, getVisualBuiltinLayout, isVisualDerivedLayoutDocument, listVisualBuiltinLayouts, parseVisualBuiltinLayoutReference, resolveVisualBuiltinLayout, visualBuiltinLayoutReference} from './contract.mjs'
+export {
+  VISUAL,
+  VISUAL_BUILTIN_LAYOUTS,
+  VISUAL_LAYOUT_DERIVATION_MIN_APP,
+  VISUAL_MIN_APP,
+  expandVisualLayoutDocument,
+  getVisualBuiltinLayout,
+  isVisualDerivedLayoutDocument,
+  isVisualHostControl,
+  listVisualBuiltinLayouts,
+  parseVisualBuiltinLayoutReference,
+  resolveVisualBuiltinLayout,
+  visualBuiltinLayoutReference,
+  visualDocumentMinimumApp,
+  visualVersionAtLeast
+} from './contract.mjs'
+export type {ResolvedVisualBuiltinLayout, VisualBuiltinLayoutRecord, VisualBuiltinLayoutRegion, VisualCategory, VisualLayoutExpansionOptions, VisualLayoutExpansionReason, VisualLayoutExpansionResult, VisualLayoutManifestContext} from './contract.mjs'
 
 /** A scalar or color value that can be used as a visual parameter default. */
 export type VisualScalar = number | boolean | string
@@ -125,7 +160,8 @@ export type VisualEffectDocument = VisualDocumentCommon & {
   gestures?: readonly VisualGestureDeclaration[]
 }
 
-export type VisualLayoutNodeDeclaration = {
+/** A layout node declaration. The default requiredAction remains string for existing authors; use VisualStrictLayoutNodeDeclaration for host-control narrowing. */
+export type VisualLayoutNodeDeclaration<RequiredAction extends string = string> = {
   type: 'row' | 'column' | 'stack' | 'grid' | 'absolute' | 'region' | 'component' | 'widget' | 'space' | 'canvas'
   id?: string
   grow?: number
@@ -149,11 +185,14 @@ export type VisualLayoutNodeDeclaration = {
   optional?: boolean
   /** Host expansion marker for a region hidden by a derived `hide` adjustment. */
   hidden?: boolean
-  requiredAction?: string
+  requiredAction?: RequiredAction
   ref?: string
   params?: Readonly<Record<string, VisualScalar>>
-  children?: readonly VisualLayoutNodeDeclaration[]
+  children?: readonly VisualLayoutNodeDeclaration<RequiredAction>[]
 }
+
+/** Strict opt-in layout node declaration that limits requiredAction to published host controls. */
+export type VisualStrictLayoutNodeDeclaration = VisualLayoutNodeDeclaration<VisualHostControl>
 
 export type VisualLayoutBreakpointDeclaration = {
   minWidth: number
@@ -161,7 +200,7 @@ export type VisualLayoutBreakpointDeclaration = {
   root: VisualLayoutNodeDeclaration
 }
 
-/** A reference to one published host built-in layout. */
+/** Authoring input for a versioned host built-in layout base. */
 export type VisualBuiltinLayoutReference = {
   kind?: 'builtin'
   surface: VisualSurface
@@ -169,13 +208,33 @@ export type VisualBuiltinLayoutReference = {
   reference?: string
 }
 
+/** Alias for the authoring input of a versioned host built-in layout base. */
+export type VisualBuiltinLayoutBaseInput = VisualBuiltinLayoutReference
+
+/** A derived layout adjustment. Move keeps the legacy optional before/after shape for existing authors. */
 export type VisualLayoutDerivedAdjustment = {op: 'replace'; region: string; node: VisualLayoutNodeDeclaration} | {op: 'hide'; region: string} | {op: 'remove'; region: string} | {op: 'move'; region: string; before?: string; after?: string}
+
+/** Strict opt-in derived layout adjustment that requires exactly one move anchor and published host controls. */
+export type VisualStrictLayoutDerivedAdjustment = {op: 'replace'; region: string; node: VisualStrictLayoutNodeDeclaration} | {op: 'hide'; region: string} | {op: 'remove'; region: string} | {op: 'move'; region: string; before: string; after?: never} | {op: 'move'; region: string; after: string; before?: never}
 
 /** A layout tree assembled by the host for one surface or device breakpoint. */
 export type VisualLayoutDocument = VisualDocumentCommon & {
   surface: VisualSurface
   root: VisualLayoutNodeDeclaration
   breakpoints?: readonly VisualLayoutBreakpointDeclaration[]
+}
+
+export type VisualStrictLayoutBreakpointDeclaration = {
+  minWidth: number
+  maxWidth?: number
+  root: VisualStrictLayoutNodeDeclaration
+}
+
+/** Strict opt-in layout document using strict node declarations. */
+export type VisualStrictLayoutDocument = VisualDocumentCommon & {
+  surface: VisualSurface
+  root: VisualStrictLayoutNodeDeclaration
+  breakpoints?: readonly VisualStrictLayoutBreakpointDeclaration[]
 }
 
 /** A single-level derived layout based on a published host built-in layout. */
@@ -186,7 +245,17 @@ export type VisualLayoutDerivedDocument = VisualDocumentCommon & {
   adjustments: readonly VisualLayoutDerivedAdjustment[]
 }
 
+/** Strict opt-in derived layout using strict node and adjustment declarations. */
+export type VisualStrictLayoutDerivedDocument = VisualDocumentCommon & {
+  schema: 1
+  surface: VisualSurface
+  base: VisualBuiltinLayoutReference | string
+  adjustments: readonly VisualStrictLayoutDerivedAdjustment[]
+}
+
 export type VisualLayoutDocumentInput = VisualLayoutDocument | VisualLayoutDerivedDocument
+
+export type VisualStrictLayoutDocumentInput = VisualStrictLayoutDocument | VisualStrictLayoutDerivedDocument
 
 /** A standard UI widget document with layout root and optional gestures. */
 export type VisualWidgetDocument = VisualDocumentCommon & {
@@ -282,4 +351,4 @@ export function defineStates(states: VisualStateMachineDeclaration): VisualState
   return states
 }
 
-export type {VisualCapability, VisualDriver, VisualEasing, VisualGestureEvent, VisualGestureKind, VisualIntent, VisualMaskKind, VisualNodeOp, VisualParamType, VisualPathKind, VisualProperty, VisualRole, VisualStateEvent, VisualSurface}
+export type {VisualCapability, VisualDriver, VisualEasing, VisualGestureEvent, VisualGestureKind, VisualHostControl, VisualHostRefCategory, VisualHostReference, VisualIntent, VisualMaskKind, VisualNodeOp, VisualParamType, VisualPathKind, VisualProperty, VisualRole, VisualStateEvent, VisualSurface}

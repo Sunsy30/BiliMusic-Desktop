@@ -92,8 +92,50 @@ type ProjectInfo = {
   contributions: Contribution[]
   budget?: BudgetReport
 }
+type LayoutNode = {
+  type?: string
+  id?: string
+  ref?: string
+  hidden?: boolean
+  optional?: boolean
+  accept?: string | readonly string[]
+  requiredAction?: string
+  gap?: string | number
+  padding?: string | number
+  grow?: number
+  width?: number
+  height?: number
+  minWidth?: number
+  maxWidth?: number
+  minHeight?: number
+  maxHeight?: number
+  align?: string
+  justify?: string
+  wrap?: boolean
+  columns?: number
+  clip?: boolean
+  safeArea?: boolean
+  children?: readonly LayoutNode[]
+}
+type LayoutBreakpoint = {
+  minWidth?: number
+  maxWidth?: number
+  root?: LayoutNode
+}
+type LayoutDocument = {
+  surface?: string
+  root?: LayoutNode
+  breakpoints?: readonly LayoutBreakpoint[]
+}
+type LayoutInfo = {
+  kind: 'full' | 'derived'
+  base?: string
+  adjustments?: readonly string[]
+}
 type DocumentPayload = Contribution & {
   document?: unknown
+  expandedDocument?: unknown
+  layout?: LayoutInfo
   error?: {code: string; message: string; field?: string}
   budget?: BudgetReport
 }
@@ -122,6 +164,7 @@ const state = {
   gpu: true,
   reducedMotion: false,
   longText: false,
+  device: 'mobile' as 'mobile' | 'tablet' | 'car' | 'desktop',
   timer: undefined as number | undefined,
   targets: new Map<string, HTMLElement>(),
   extraNodes: [] as Element[],
@@ -641,27 +684,325 @@ function renderWidgetMeta(meta: HTMLDListElement, compiled: CompiledWidget): voi
   addMetaRow(meta, '手势', compiled.gestures.length ? `${compiled.gestures.length} 组` : '无')
 }
 
+const deviceWidths: Readonly<Record<string, number>> = {mobile: 360, tablet: 768, car: 960, desktop: 1280}
+const controlLabels: Readonly<Record<string, string>> = {
+  playPause: '播放 / 暂停',
+  play: '播放',
+  pause: '暂停',
+  previous: '上一首',
+  next: '下一首',
+  seek: '进度',
+  volume: '音量',
+  queue: '队列',
+  favorite: '收藏',
+  lyrics: '歌词',
+  mode: '模式',
+  speed: '倍速',
+  back: '返回',
+  close: '关闭',
+  expand: '展开',
+  collapse: '收起',
+  cover: '封面',
+  title: '标题',
+  duration: '时长'
+}
+const regionControlLabels: Readonly<Record<string, string>> = {
+  'player.back': '返回',
+  'player.actions': '更多',
+  'player.favorite': '收藏',
+  'player.mode': '模式',
+  'player.transport': '播放 / 暂停',
+  'player.lyrics_toggle': '歌词',
+  'player.queue': '队列',
+  'player.collapse': '收起',
+  'player.toolbar': '工具',
+  'player.volume': '音量',
+  'player.commands': '命令',
+  'player.overlay': '弹层',
+  'player.accessory': '小组件',
+  'player.progress': '进度',
+  'player.cover': '封面',
+  'player.title': '标题',
+  'player.lyrics': '歌词'
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function controlLabel(value: string | undefined, fallback: string): string {
+  if (!value) return fallback
+  return controlLabels[value] ?? fallback
+}
+
+function layoutSpacing(value: string | number | undefined): string | undefined {
+  if (typeof value === 'number') return `${value}px`
+  if (value === 'none') return '0px'
+  if (value === 'small') return '8px'
+  if (value === 'medium') return '12px'
+  if (value === 'large') return '16px'
+  return undefined
+}
+
+function applyNodeSize(target: HTMLElement, node: LayoutNode): void {
+  if (typeof node.grow === 'number') target.style.flexGrow = String(node.grow)
+  if (typeof node.width === 'number') target.style.width = `${node.width}px`
+  if (typeof node.height === 'number') target.style.height = `${node.height}px`
+  if (typeof node.minWidth === 'number') target.style.minWidth = `${node.minWidth}px`
+  if (typeof node.maxWidth === 'number') target.style.maxWidth = `${node.maxWidth}px`
+  if (typeof node.minHeight === 'number') target.style.minHeight = `${node.minHeight}px`
+  if (typeof node.maxHeight === 'number') target.style.maxHeight = `${node.maxHeight}px`
+}
+
+function applyContainerLayout(target: HTMLElement, type: string, node: LayoutNode): void {
+  if (type === 'row' || type === 'column') {
+    target.style.display = 'flex'
+    target.style.flexDirection = type === 'row' ? 'row' : 'column'
+    if (node.wrap) target.style.flexWrap = 'wrap'
+  } else if (type === 'grid') {
+    target.style.display = 'grid'
+    target.style.gridTemplateColumns = `repeat(${Math.max(1, node.columns ?? 2)}, minmax(0, 1fr))`
+  } else if (type === 'stack' || type === 'absolute') {
+    target.style.display = 'grid'
+    target.style.gridTemplateColumns = 'minmax(0, 1fr)'
+  }
+  const gap = layoutSpacing(node.gap)
+  if (gap) target.style.gap = gap
+  const padding = layoutSpacing(node.padding)
+  if (padding) target.style.padding = padding
+  if (node.align) target.style.alignItems = node.align
+  if (node.justify) target.style.justifyContent = node.justify === 'between' ? 'space-between' : node.justify
+}
+
+function regionAcceptValues(node: LayoutNode): string[] {
+  if (Array.isArray(node.accept)) return [...node.accept]
+  if (typeof node.accept === 'string') return [node.accept]
+  return []
+}
+
+function regionPlaceholder(node: LayoutNode): HTMLElement {
+  const accepts = regionAcceptValues(node)
+  const id = node.id ?? 'region'
+  if (accepts.includes('text.line') || accepts.includes('text.word') || id === 'player.lyrics' || id === 'lyrics.content') {
+    const box = el('div', 'layout-preview-lyrics')
+    box.append(el('p', 'layout-lyric-line previous', '城市把灯光放得很低'), el('p', 'layout-lyric-line active', '夜班列车 还没有到站'), el('p', 'layout-lyric-line next', '我在站台数着回声'))
+    return box
+  }
+  if (accepts.includes('artwork') || id.includes('cover') || id.includes('artwork')) {
+    const cover = el('div', 'layout-preview-cover', '封面')
+    cover.dataset.role = 'artwork'
+    return cover
+  }
+  if (accepts.includes('title') || id.includes('title')) {
+    const title = el('div', 'layout-preview-title')
+    title.append(el('strong', undefined, '午夜过站'), el('span', undefined, '示例歌手 · 现场版'))
+    return title
+  }
+  if (accepts.includes('progress') || id === 'player.progress') {
+    const progress = el('div', 'layout-preview-progress')
+    progress.append(el('span', 'layout-preview-progress-fill'))
+    return progress
+  }
+  if (accepts.includes('control') || node.requiredAction) {
+    const control = el('div', 'layout-preview-control', regionControlLabels[id] ?? controlLabel(node.requiredAction, id))
+    control.dataset.control = node.requiredAction ?? id
+    return control
+  }
+  if (accepts.includes('widget') || id === 'player.accessory') {
+    return el('div', 'layout-preview-widget-placeholder', '小组件区域')
+  }
+  const label = accepts.length ? `${id} · ${accepts.join(' / ')}` : id
+  return el('div', 'layout-preview-placeholder', label)
+}
+
+function renderLayoutComponent(node: LayoutNode, kind: 'component' | 'widget', replaced: ReadonlySet<string>): HTMLElement {
+  const element = el('div', `layout-preview-node layout-preview-${kind}`)
+  const ref = typeof node.ref === 'string' ? node.ref : ''
+  if (ref) element.dataset.ref = ref
+  if (node.id) element.dataset.layoutId = node.id
+  applyNodeSize(element, node)
+  if (ref.startsWith('host/controls/')) {
+    const control = ref.slice('host/controls/'.length)
+    const button = el('div', 'ui-btn ui-btn-small layout-preview-control', controlLabel(control, control))
+    button.dataset.control = control
+    element.append(button)
+  } else {
+    element.append(el('span', 'layout-component-kind', kind === 'widget' ? '小组件' : '组件'), el('strong', 'layout-component-ref', ref || '未命名引用'))
+  }
+  const children = Array.isArray(node.children) ? node.children : []
+  for (const child of children) {
+    const rendered = renderLayoutChild(child, replaced)
+    if (rendered) element.append(rendered)
+  }
+  return element
+}
+
+function renderLayoutRegion(node: LayoutNode, replaced: ReadonlySet<string>): HTMLElement {
+  const element = el('div', 'layout-preview-node layout-preview-region')
+  const id = typeof node.id === 'string' ? node.id : undefined
+  if (id) {
+    element.dataset.region = id
+    element.dataset.layoutId = id
+    element.append(el('span', 'layout-region-label', id))
+  }
+  const accepts = regionAcceptValues(node)
+  if (accepts.length) element.dataset.accept = accepts.join(' ')
+  if (node.optional) element.dataset.optional = 'true'
+  if (node.requiredAction) element.dataset.requiredAction = node.requiredAction
+  applyNodeSize(element, node)
+  if (id && replaced.has(id)) {
+    element.classList.add('is-replaced')
+    element.dataset.replaced = 'true'
+    element.append(el('span', 'layout-replace-badge', '局部替换'))
+  }
+  const children = Array.isArray(node.children) ? node.children : []
+  const renderedChildren: HTMLElement[] = []
+  for (const child of children) {
+    const rendered = renderLayoutChild(child, replaced)
+    if (rendered) renderedChildren.push(rendered)
+  }
+  if (renderedChildren.length) element.append(...renderedChildren)
+  else element.append(regionPlaceholder(node))
+  return element
+}
+
+function renderLayoutChild(node: LayoutNode, replaced: ReadonlySet<string>): HTMLElement | undefined {
+  if (!node || typeof node !== 'object' || node.hidden === true) return undefined
+  const type = typeof node.type === 'string' ? node.type : 'column'
+  if (type === 'region') return renderLayoutRegion(node, replaced)
+  if (type === 'component' || type === 'widget') return renderLayoutComponent(node, type, replaced)
+  if (type === 'space') {
+    const spacer = el('div', 'layout-preview-node layout-preview-space')
+    applyNodeSize(spacer, node)
+    return spacer
+  }
+  if (type === 'canvas') {
+    const canvas = el('div', 'layout-preview-node layout-preview-canvas', 'Canvas 画布')
+    applyNodeSize(canvas, node)
+    return canvas
+  }
+  const container = el('div', `layout-preview-node layout-preview-${type}`)
+  if (node.id) container.dataset.layoutId = node.id
+  applyNodeSize(container, node)
+  applyContainerLayout(container, type, node)
+  const children = Array.isArray(node.children) ? node.children : []
+  for (const child of children) {
+    const rendered = renderLayoutChild(child, replaced)
+    if (rendered) container.append(rendered)
+  }
+  return container
+}
+
+function isLayoutBreakpoint(value: unknown): value is LayoutBreakpoint & {minWidth: number} {
+  if (!value || typeof value !== 'object') return false
+  return typeof (value as {minWidth?: unknown}).minWidth === 'number'
+}
+
+function breakpointMatches(point: LayoutBreakpoint & {minWidth: number}, width: number): boolean {
+  if (point.minWidth > width) return false
+  if (typeof point.maxWidth === 'number' && width > point.maxWidth) return false
+  return true
+}
+
+function selectPreviewLayoutRoot(layout: LayoutDocument, width: number): LayoutNode | undefined {
+  let selected: LayoutBreakpoint | undefined
+  if (Array.isArray(layout.breakpoints)) {
+    for (const point of layout.breakpoints) {
+      if (!isLayoutBreakpoint(point)) continue
+      if (!breakpointMatches(point, width)) continue
+      if (!selected || point.minWidth > (selected.minWidth ?? 0)) selected = point
+    }
+  }
+  return selected?.root ?? layout.root
+}
+
+function replacedRegionIds(document: unknown): Set<string> {
+  const ids = new Set<string>()
+  if (!isRecord(document) || !Array.isArray(document.adjustments)) return ids
+  for (const item of document.adjustments) {
+    if (isRecord(item) && item.op === 'replace' && typeof item.region === 'string') ids.add(item.region)
+  }
+  return ids
+}
+
+function renderLayoutPreview(): void {
+  const shell = byId('layout-preview-shell')
+  const container = byId('layout-preview')
+  const stageShell = byId('stage-shell')
+  const status = byId('layout-preview-status')
+  const doc = state.doc
+  container.replaceChildren()
+  container.removeAttribute('data-surface')
+  container.removeAttribute('data-derived')
+  if (!doc || doc.category !== 'layouts' || doc.error || !isRecord(doc.expandedDocument)) {
+    shell.hidden = true
+    stageShell.hidden = false
+    status.textContent = '未选择'
+    return
+  }
+  shell.hidden = false
+  stageShell.hidden = true
+  const layout = doc.expandedDocument as LayoutDocument
+  const width = deviceWidths[state.device] ?? 360
+  const root = selectPreviewLayoutRoot(layout, width)
+  const replaced = replacedRegionIds(doc.document)
+  const adjustments = doc.layout?.adjustments ?? []
+  status.textContent = doc.layout?.kind === 'derived' ? `派生 · ${doc.layout.base ?? '内置基底'} · ${adjustments.length} 项调整` : `完整布局 · ${layout.surface ?? doc.id}`
+  container.dataset.surface = layout.surface ?? ''
+  container.dataset.device = state.device
+  if (doc.layout?.kind === 'derived') container.dataset.derived = 'true'
+  const rendered = root ? renderLayoutChild(root, replaced) : undefined
+  if (rendered) container.append(rendered)
+  else container.append(el('p', 'hint', '布局没有可显示的节点'))
+}
+
+function renderCompileError(alert: HTMLDivElement, error: DocumentPayload['error']): void {
+  alert.hidden = !error
+  alert.textContent = ''
+  if (!error) return
+  const field = error.field ? ` @ ${error.field}` : ''
+  alert.textContent = `宿主校验拒绝 ${error.code}${field}：${error.message}`
+}
+
+function renderLayoutSelectionMeta(meta: HTMLDListElement, doc: DocumentPayload): void {
+  const layout = doc.layout
+  if (doc.error || doc.category !== 'layouts' || !layout) return
+  addMetaRow(meta, '布局来源', layout.kind === 'derived' ? '派生内置布局' : '完整布局')
+  if (layout.base) addMetaRow(meta, '内置基底', layout.base)
+  if (layout.adjustments?.length) addMetaRow(meta, '局部调整', `${layout.adjustments.length} 项 · ${layout.adjustments.join(' / ')}`)
+  if (doc.expandedDocument) addMetaRow(meta, '展开结果', '按宿主共享规则展开，预览显示真实替换')
+}
+
+function renderValidationMeta(meta: HTMLDListElement, doc: DocumentPayload): void {
+  const compiled = state.compiled
+  if (compiled?.kind === 'effect') {
+    renderEffectMeta(meta, compiled)
+    return
+  }
+  if (compiled?.kind === 'widget') {
+    renderWidgetMeta(meta, compiled)
+    return
+  }
+  if (doc.error) return
+  if (doc.category === 'layouts' && doc.expandedDocument) {
+    addMetaRow(meta, '校验', '宿主契约校验通过；已展开布局')
+    return
+  }
+  addMetaRow(meta, '校验', doc.category === 'presets' ? '宿主契约校验通过；采样按效果或小组件使用' : '未编译')
+}
+
 function renderSelection(): void {
   const meta = byId<HTMLDListElement>('selection-meta')
   meta.replaceChildren()
   const doc = state.doc
   byId('selection-reference').textContent = doc?.reference ?? '未选择'
-  const alert = byId<HTMLDivElement>('compile-error')
-  const error = doc?.error
-  alert.hidden = !error
-  alert.textContent = ''
-  if (error) {
-    const field = error.field ? ` @ ${error.field}` : ''
-    alert.textContent = `宿主校验拒绝 ${error.code}${field}：${error.message}`
-  }
+  renderCompileError(byId<HTMLDivElement>('compile-error'), doc?.error)
   if (!doc) return
   addMetaRow(meta, '类别', `${categoryLabels[doc.category]} · ${doc.id}`)
   addMetaRow(meta, '标题', doc.title)
   addMetaRow(meta, '入口', doc.entry)
-  const compiled = state.compiled
-  if (compiled?.kind === 'effect') renderEffectMeta(meta, compiled)
-  else if (compiled?.kind === 'widget') renderWidgetMeta(meta, compiled)
-  else if (!error) addMetaRow(meta, '校验', doc.category === 'layouts' || doc.category === 'presets' ? '宿主契约校验通过；采样按效果或小组件使用' : '未编译')
+  renderLayoutSelectionMeta(meta, doc)
+  renderValidationMeta(meta, doc)
 }
 
 function renderBudgetRow(container: HTMLElement, name: string, value: BudgetMeasurement): void {
@@ -777,6 +1118,7 @@ async function selectContribution(reference: string): Promise<void> {
   setStageTargets()
   compileCurrent()
   renderSelection()
+  renderLayoutPreview()
   renderBudget()
   updateFallbackUi()
   updateProgressUi()
@@ -862,7 +1204,10 @@ function bindControls(): void {
   const select = byId<HTMLSelectElement>('contribution')
   select.addEventListener('change', () => void selectContribution(select.value))
   byId<HTMLSelectElement>('device').addEventListener('change', event => {
-    byId('stage-shell').dataset.device = (event.target as HTMLSelectElement).value
+    const value = (event.target as HTMLSelectElement).value
+    state.device = value === 'tablet' || value === 'car' || value === 'desktop' ? value : 'mobile'
+    byId('stage-shell').dataset.device = state.device
+    renderLayoutPreview()
   })
   byId<HTMLSelectElement>('theme').addEventListener('change', event => {
     document.documentElement.dataset.theme = (event.target as HTMLSelectElement).value
@@ -873,7 +1218,10 @@ function bindControls(): void {
       apply(input.checked)
       applyStageScenario()
       if (hasEffect()) createExecutor(state.playing)
-      else updateFallbackUi()
+      else {
+        renderLayoutPreview()
+        updateFallbackUi()
+      }
     })
   }
   toggle('fixed-clock', checked => {

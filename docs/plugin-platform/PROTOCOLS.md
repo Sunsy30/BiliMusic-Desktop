@@ -162,7 +162,33 @@
 
 ### 公开基底派生布局
 
-派生布局只允许单层引用已公开内置基底，并通过 `adjustments` 修改已公开区域：文档字段 `schema`、`surface`、`base`、`adjustments`、`platforms`、`capabilities`，基底字段 `kind`、`surface`、`version`、`reference`；`base` 可使用 `{kind: "builtin", surface, version}` 或 `"builtin/<surface>@<version>"`。调整操作：`replace`（必填 `op`、`region`、`node`）、`hide`（必填 `op`、`region`）、`remove`（必填 `op`、`region`）、`move`（必填 `op`、`region`，可选 `before`、`after`）。区域与基底只能命中已公开目录，受保护 `requiredAction` 区域不可删除或隐藏，隐藏结果以区域节点 `hidden: true` 保留原声明与绑定（`optional` 仍只表示空内容折叠，不能与 `hidden` 混用）；声明平台与基底平台取交集，展开前后都校验节点、深度、数量、能力与引用授权。
+基于内置布局的派生布局使用新的内置引用能力，清单 `minAppVersion` 必须不低于 `0.6.3`；旧完整布局、effects、widgets 与 presets 继续按 0.6.0 校验，既有作者无需迁移。
+
+派生布局只允许单层引用已公开内置基底，并通过 `adjustments` 修改已公开区域：文档字段 `schema`、`surface`、`base`、`adjustments`、`platforms`、`capabilities`，基底字段 `kind`、`surface`、`version`、`reference`；`base` 可使用 `{kind: "builtin", surface, version}` 或 `"builtin/<surface>@<version>"`。调整操作：`replace`（必填 `op`、`region`、`node`）、`hide`（必填 `op`、`region`）、`remove`（必填 `op`、`region`）、`move`（必填 `op`、`region`，可选 `before`、`after`）。区域与基底只能命中已公开目录，受保护 `requiredAction` 区域不可删除或隐藏，`replace` 子树可保留目标区域、替换为组件或增加不同名的合法区域，但不得占用基底其他已登记区域 ID（即使此前已 `hide` 或 `remove`），隐藏结果以区域节点 `hidden: true` 保留原声明与绑定（`optional` 仍只表示空内容折叠，不能与 `hidden` 混用）；声明平台与基底平台取交集，展开前后都校验节点、深度、数量、能力与引用授权。
+
+### 公开宿主控件引用
+
+`host/controls/<id>` 只接受以下公开宿主控件 ID（`VISUAL.hostControls`），其他宿主命名空间、私有引用或未知控件一律拒绝；区域 `requiredAction` 必须命中同一白名单，preset 的 `layout` 字段只能是插件布局引用，不能指向宿主控件。
+
+- `host/controls/playPause`
+- `host/controls/play`
+- `host/controls/pause`
+- `host/controls/previous`
+- `host/controls/next`
+- `host/controls/seek`
+- `host/controls/volume`
+- `host/controls/queue`
+- `host/controls/favorite`
+- `host/controls/lyrics`
+- `host/controls/mode`
+- `host/controls/speed`
+- `host/controls/back`
+- `host/controls/close`
+- `host/controls/expand`
+- `host/controls/collapse`
+- `host/controls/cover`
+- `host/controls/title`
+- `host/controls/duration`
 
 ## 消息类型
 
@@ -227,4 +253,7 @@ export type VisualGestureKind = "rotation" | "drag" | "tap" | "press" | "wheel" 
 export type VisualGestureEvent = "start" | "update" | "end" | "cancel" | "tap" | "press"
 export type VisualStateEvent = "pointer.down" | "pointer.move" | "pointer.up" | "pointer.cancel" | "key.down" | "key.up" | "focus" | "blur" | "gesture.start" | "gesture.update" | "gesture.end" | "gesture.cancel" | "gesture.tap" | "timeout" | "enter" | "leave" | "disabled" | "enabled" | "release"
 export type VisualParamType = "number" | "color" | "boolean" | "enum" | "string"
+export type VisualHostControl = "playPause" | "play" | "pause" | "previous" | "next" | "seek" | "volume" | "queue" | "favorite" | "lyrics" | "mode" | "speed" | "back" | "close" | "expand" | "collapse" | "cover" | "title" | "duration"
+export type VisualHostReference = `host/${VisualHostRefCategory}/${VisualHostControl}`
+export type VisualHostRefCategory = "controls"
 ```

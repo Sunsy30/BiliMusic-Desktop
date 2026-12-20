@@ -79,11 +79,16 @@ types.push(
   'export type VisualGestureKind = ' + visualUnion(visual.gestureKinds),
   'export type VisualGestureEvent = ' + visualUnion(visual.gestureEvents),
   'export type VisualStateEvent = ' + visualUnion(visual.stateEvents),
-  'export type VisualParamType = ' + visualUnion(visual.paramTypes)
+  'export type VisualParamType = ' + visualUnion(visual.paramTypes),
+  'export type VisualHostControl = ' + visualUnion(visual.hostControls),
+  'export type VisualHostReference = `host/${VisualHostRefCategory}/${VisualHostControl}`',
+  'export type VisualHostRefCategory = ' + visualUnion(visual.hostRefCategories)
 )
 types.push('export type ProtocolPayloads = {' + names.map(name => name + ':' + name).join(',') + '}')
 checks.push('const protocolChecks: Record<keyof ProtocolPayloads, Check> = {' + names.map(name => name + ':check' + name).join(',') + '}')
 checks.push('export const PROTOCOL_MIN_APP = ' + json(minimumApp))
+checks.push('export const VISUAL_MIN_APP = ' + json(visual.minimumApp))
+checks.push('export const VISUAL_LAYOUT_DERIVATION_MIN_APP = ' + json(visual.layoutDerivation.minimumApp))
 checks.push('export const PROTOCOL_VERSIONS = Object.freeze(' + json(protocols) + ' as const)')
 checks.push('export const PROTOCOL_LIMITS = Object.freeze(' + json(limits) + ' as const)')
 checks.push('export const STANDARD_UI_FEATURES = Object.freeze(' + json(standardUiFeatures) + ' as const)')
@@ -148,6 +153,10 @@ await save(registryPath, code)
 const rust = [
   '// ' + header,
   'pub(super) const MINIMUM_APP: (u64, u64, u64) = (' + minimumApp.split('.').join(', ') + ');',
+  '#[allow(dead_code)]',
+  'pub(super) const VISUAL_MINIMUM_APP: (u64, u64, u64) = (' + visual.minimumApp.split('.').join(', ') + ');',
+  '#[allow(dead_code)]',
+  'pub(super) const LAYOUT_DERIVATION_MINIMUM_APP: (u64, u64, u64) = (' + visual.layoutDerivation.minimumApp.split('.').join(', ') + ');',
   'pub(super) const ICON_LIMIT: usize = ' + limits.icons + ';',
   'pub(super) const COMPONENTS: &[&str] = &[',
   ...Object.keys(components).map(key => '    ' + json(key) + ','),
@@ -267,6 +276,8 @@ const docs = [
   '',
   '### 公开基底派生布局',
   '',
+  '基于内置布局的派生布局使用新的内置引用能力，清单 `minAppVersion` 必须不低于 `' + visual.layoutDerivation.minimumApp + '`；旧完整布局、effects、widgets 与 presets 继续按 ' + visual.minimumApp + ' 校验，既有作者无需迁移。',
+  '',
   '派生布局只允许单层引用已公开内置基底，并通过 `adjustments` 修改已公开区域：文档字段 ' +
     visual.layoutDerivation.documentKeys.map(value => '`' + value + '`').join('、') +
     '，基底字段 ' +
@@ -275,7 +286,13 @@ const docs = [
     Object.entries(visual.layoutDerivation.adjustments)
       .map(([op, spec]) => '`' + op + '`（必填 ' + spec.required.map(value => '`' + value + '`').join('、') + (spec.optional.length ? '，可选 ' + spec.optional.map(value => '`' + value + '`').join('、') : '') + '）')
       .join('、') +
-    '。区域与基底只能命中已公开目录，受保护 `requiredAction` 区域不可删除或隐藏，隐藏结果以区域节点 `hidden: true` 保留原声明与绑定（`optional` 仍只表示空内容折叠，不能与 `hidden` 混用）；声明平台与基底平台取交集，展开前后都校验节点、深度、数量、能力与引用授权。',
+    '。区域与基底只能命中已公开目录，受保护 `requiredAction` 区域不可删除或隐藏，`replace` 子树可保留目标区域、替换为组件或增加不同名的合法区域，但不得占用基底其他已登记区域 ID（即使此前已 `hide` 或 `remove`），隐藏结果以区域节点 `hidden: true` 保留原声明与绑定（`optional` 仍只表示空内容折叠，不能与 `hidden` 混用）；声明平台与基底平台取交集，展开前后都校验节点、深度、数量、能力与引用授权。',
+  '',
+  '### 公开宿主控件引用',
+  '',
+  '`host/controls/<id>` 只接受以下公开宿主控件 ID（`VISUAL.hostControls`），其他宿主命名空间、私有引用或未知控件一律拒绝；区域 `requiredAction` 必须命中同一白名单，preset 的 `layout` 字段只能是插件布局引用，不能指向宿主控件。',
+  '',
+  ...visual.hostControls.map(value => '- `host/controls/' + value + '`'),
   '',
   '## 消息类型',
   '',

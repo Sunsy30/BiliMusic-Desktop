@@ -10,7 +10,22 @@ test('core forwards the SDK contract surface by reference', () => {
   assert.equal(core.PACKAGE_FORMAT, contract.PACKAGE_FORMAT)
   assert.equal(core.PLUGIN_PLATFORMS, contract.PLUGIN_PLATFORMS)
   assert.equal(core.PLUGIN_VIEW_TARGETS, contract.PLUGIN_VIEW_TARGETS)
-  for (const name of ['VISUAL_BUILTIN_LAYOUTS', 'expandVisualLayoutDocument', 'getVisualBuiltinLayout', 'isVisualDerivedLayoutDocument', 'listVisualBuiltinLayouts', 'parseVisualBuiltinLayoutReference', 'resolveVisualBuiltinLayout', 'validateVisualDocument', 'visualBuiltinLayoutReference'] as const) {
+  for (const name of [
+    'VISUAL_BUILTIN_LAYOUTS',
+    'VISUAL_LAYOUT_DERIVATION_MIN_APP',
+    'VISUAL_MIN_APP',
+    'expandVisualLayoutDocument',
+    'getVisualBuiltinLayout',
+    'isVisualDerivedLayoutDocument',
+    'isVisualHostControl',
+    'listVisualBuiltinLayouts',
+    'parseVisualBuiltinLayoutReference',
+    'resolveVisualBuiltinLayout',
+    'validateVisualDocument',
+    'visualBuiltinLayoutReference',
+    'visualDocumentMinimumApp',
+    'visualVersionAtLeast'
+  ] as const) {
     assert.equal(core[name], contract[name])
   }
 })

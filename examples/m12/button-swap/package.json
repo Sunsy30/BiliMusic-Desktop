@@ -1,0 +1,20 @@
+{
+  "name": "example-author-a-button-swap",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "vite build",
+    "validate": "bilimusic-plugin validate .",
+    "preview": "bilimusic-plugin preview .",
+    "build": "vite build && bilimusic-plugin build ."
+  },
+  "dependencies": {
+    "@bilimusic/plugin-sdk": "file:../../../packages/plugin-sdk",
+    "@bilimusic/plugin-tools": "file:../../../packages/plugin-tools"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "vite": "^7.1.7"
+  }
+}

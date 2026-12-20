@@ -11,14 +11,19 @@ export const {
   PLUGIN_VIEW_TARGETS,
   VISUAL,
   VISUAL_BUILTIN_LAYOUTS,
+  VISUAL_LAYOUT_DERIVATION_MIN_APP,
+  VISUAL_MIN_APP,
   expandVisualLayoutDocument,
   getVisualBuiltinLayout,
   isVisualDerivedLayoutDocument,
+  isVisualHostControl,
   listVisualBuiltinLayouts,
   parseVisualBuiltinLayoutReference,
   resolveVisualBuiltinLayout,
   validateVisualDocument,
-  visualBuiltinLayoutReference
+  visualBuiltinLayoutReference,
+  visualDocumentMinimumApp,
+  visualVersionAtLeast
 } = contract
 
-export type {ContractName} from '@bilimusic/plugin-sdk/contract'
+export type {ContractName, ResolvedVisualBuiltinLayout, VisualBuiltinLayoutRecord, VisualBuiltinLayoutReference, VisualBuiltinLayoutRegion, VisualCategory, VisualLayoutExpansionOptions, VisualLayoutExpansionResult, VisualLayoutManifestContext} from '@bilimusic/plugin-sdk/contract'
