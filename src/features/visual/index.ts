@@ -12,6 +12,7 @@ export {
   prepareVisualSelection,
   refreshVisualExtensions,
   resetVisualPreferences,
+  restoreVisualBuiltinPreference,
   setVisualPreference,
   subscribeVisualSelection,
   whenVisualSelectionSettled,
@@ -24,6 +25,8 @@ export {
   type VisualPreferenceClearInput,
   type VisualPreferenceInput,
   type VisualPreferenceScope,
+  type VisualRestoreBuiltinInput,
+  type VisualRestoreBuiltinResult,
   type VisualPrepareInput,
   type VisualCatalogListing,
   type VisualSelectionListener,
@@ -31,6 +34,7 @@ export {
 } from './host'
 
 export {
+  clearVisualLayoutOverride,
   clearVisualComposition,
   diffVisualComposition,
   exportVisualComposition,

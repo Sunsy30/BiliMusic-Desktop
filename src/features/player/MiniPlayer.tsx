@@ -36,7 +36,7 @@ const BUILTIN_WINDOW_NODE_CLASSES: Readonly<Record<string, string>> = Object.fre
 
 function MiniHideButton({onHide}: {readonly onHide: () => void}) {
   return (
-    <button type="button" title="隐藏播放器" aria-label="隐藏播放器" onClick={onHide}>
+    <button type="button" data-visual-control="collapse" data-visual-binding="collapse" title="隐藏播放器" aria-label="隐藏播放器" onClick={onHide}>
       <X size={13} />
     </button>
   )
@@ -44,7 +44,7 @@ function MiniHideButton({onHide}: {readonly onHide: () => void}) {
 
 function MiniRestoreButton({busy, onRestore}: {readonly busy: boolean; readonly onRestore: () => void}) {
   return (
-    <button type="button" title="恢复完整窗口" aria-label="恢复完整窗口" disabled={busy} onClick={onRestore}>
+    <button type="button" data-visual-control="back" data-visual-binding="back" title="恢复完整窗口" aria-label="恢复完整窗口" disabled={busy} onClick={onRestore}>
       <Maximize2 size={12} />
     </button>
   )
@@ -53,7 +53,7 @@ function MiniRestoreButton({busy, onRestore}: {readonly busy: boolean; readonly 
 function MiniArtworkButton({busy, onToggle}: {readonly busy: boolean; readonly onToggle: () => void}) {
   const current = usePlayerStore(state => state.current)
   return (
-    <button className="mini-artwork-button" title="切换歌词显示" aria-label="切换歌词显示" disabled={!current || busy} onClick={onToggle}>
+    <button className="mini-artwork-button" data-visual-control="cover" data-visual-binding="lyrics" title="切换歌词显示" aria-label="切换歌词显示" disabled={!current || busy} onClick={onToggle}>
       <Artwork src={current?.coverUrl} adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
     </button>
   )
@@ -77,7 +77,18 @@ function MiniInfo({hidden, lyricsVisible}: {readonly hidden: boolean; readonly l
 function MiniFavoriteButton({favoritePending, onFavorite}: {readonly favoritePending: boolean; readonly onFavorite: () => void}) {
   const current = usePlayerStore(state => state.current)
   return (
-    <button className={current?.liked ? 'liked' : ''} type="button" disabled={!current} aria-busy={favoritePending} aria-pressed={Boolean(current?.liked)} title={current?.liked ? '取消喜欢' : '喜欢'} aria-label={current?.liked ? '取消喜欢' : '喜欢'} onClick={onFavorite}>
+    <button
+      className={current?.liked ? 'liked' : ''}
+      type="button"
+      data-visual-control="favorite"
+      data-visual-binding="favorite"
+      disabled={!current}
+      aria-busy={favoritePending}
+      aria-pressed={Boolean(current?.liked)}
+      title={current?.liked ? '取消喜欢' : '喜欢'}
+      aria-label={current?.liked ? '取消喜欢' : '喜欢'}
+      onClick={onFavorite}
+    >
       <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
     </button>
   )
@@ -89,13 +100,13 @@ function MiniTransport() {
   const active = status === 'playing' || status === 'resolving' || status === 'buffering'
   return (
     <>
-      <button type="button" data-playback-space-pointer title="上一首" aria-label="上一首" disabled={!current} onClick={() => void usePlayerStore.getState().previous()}>
+      <button type="button" data-visual-control="previous" data-visual-binding="previous" data-playback-space-pointer title="上一首" aria-label="上一首" disabled={!current} onClick={() => void usePlayerStore.getState().previous()}>
         <SkipBack size={17} fill="currentColor" />
       </button>
-      <button type="button" data-playback-space-pointer data-playback-toggle className="mini-play-toggle" title={active ? '暂停' : '播放'} aria-label={active ? '暂停' : '播放'} disabled={!current} onClick={() => void usePlayerStore.getState().toggle()}>
+      <button type="button" data-visual-control="playPause" data-visual-binding="playPause" data-playback-space-pointer data-playback-toggle className="mini-play-toggle" title={active ? '暂停' : '播放'} aria-label={active ? '暂停' : '播放'} disabled={!current} onClick={() => void usePlayerStore.getState().toggle()}>
         {active ? <Pause size={21} fill="currentColor" /> : <Play size={21} fill="currentColor" />}
       </button>
-      <button type="button" data-playback-space-pointer title="下一首" aria-label="下一首" disabled={!current} onClick={() => void usePlayerStore.getState().next()}>
+      <button type="button" data-visual-control="next" data-visual-binding="next" data-playback-space-pointer title="下一首" aria-label="下一首" disabled={!current} onClick={() => void usePlayerStore.getState().next()}>
         <SkipForward size={17} fill="currentColor" />
       </button>
     </>
@@ -104,7 +115,7 @@ function MiniTransport() {
 
 function MiniQueueButton({busy, open, triggerRef, onToggle}: {readonly busy: boolean; readonly open: boolean; readonly triggerRef: RefObject<HTMLButtonElement | null>; readonly onToggle: () => void}) {
   return (
-    <button ref={triggerRef} type="button" title="迷你播放队列" aria-label="迷你播放队列" aria-expanded={open} disabled={busy} onClick={onToggle}>
+    <button ref={triggerRef} type="button" data-visual-control="queue" data-visual-binding="queue" title="迷你播放队列" aria-label="迷你播放队列" aria-expanded={open} disabled={busy} onClick={onToggle}>
       <ListMusic size={17} />
     </button>
   )
@@ -113,7 +124,7 @@ function MiniQueueButton({busy, open, triggerRef, onToggle}: {readonly busy: boo
 function MiniLyricsButton({busy, visible, onToggle}: {readonly busy: boolean; readonly visible: boolean; readonly onToggle: () => void}) {
   const current = usePlayerStore(state => state.current)
   return (
-    <button type="button" title="显示歌词" aria-label="显示歌词" aria-pressed={visible} disabled={!current || busy} onClick={onToggle}>
+    <button type="button" data-visual-control="lyrics" data-visual-binding="lyrics" title="显示歌词" aria-label="显示歌词" aria-pressed={visible} disabled={!current || busy} onClick={onToggle}>
       <Captions size={17} />
     </button>
   )
@@ -176,7 +187,7 @@ function MiniVolumeGroup(props: {
   const volume = usePlayerStore(state => state.volume)
   const volumeWheel = useVolumeWheel()
   return (
-    <div ref={volumeWheel} className="mini-volume-group">
+    <div ref={volumeWheel} className="mini-volume-group" data-visual-control="volume" data-visual-binding="volume">
       <button ref={triggerRef} type="button" title="音量" aria-label="音量" aria-expanded={open} onClick={onToggle}>
         <Volume2 size={18} />
       </button>
@@ -414,7 +425,7 @@ function MiniProgress() {
   const position = usePlayerStore(state => state.progressSeconds)
   const duration = usePlayerStore(state => state.durationSeconds)
   return (
-    <div className="mini-player-progress" title={`${formatDuration(position)} / ${formatDuration(duration)}`}>
+    <div className="mini-player-progress" data-visual-control="seek" data-visual-binding="seek" title={`${formatDuration(position)} / ${formatDuration(duration)}`}>
       <RangeControl data-playback-space-range aria-label="迷你播放器播放进度" min={0} max={Math.max(1, duration)} step={0.1} value={Math.min(position, duration || 0)} onChange={event => usePlayerStore.getState().seek(Number(event.target.value))} />
     </div>
   )

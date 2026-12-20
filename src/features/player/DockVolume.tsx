@@ -12,7 +12,7 @@ export function DockVolume() {
   return (
     <>
       <DockMuteButton buttonRef={wheelRef} />
-      <RangeControl ref={wheelRef} data-playback-space-range aria-label="音量" min="0" max="1" step="0.01" value={volume} onChange={event => setVolume(Number(event.target.value))} />
+      <RangeControl ref={wheelRef} data-playback-space-range data-visual-control="volume" data-visual-binding="volume" aria-label="音量" min="0" max="1" step="0.01" value={volume} onChange={event => setVolume(Number(event.target.value))} />
     </>
   )
 }

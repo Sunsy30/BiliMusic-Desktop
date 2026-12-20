@@ -17,20 +17,7 @@ import type {VisualNavigationIntent} from '../features/motion/navigationRuntime'
 import {PlayerVolumeAccessory} from '../features/player/VisualVolumeControl'
 import {CompactVolumeControl} from '../features/player/CompactVolumeControl'
 import {CompositionEditorDialog} from '../features/settings/PlayerCompositionSettings'
-import {
-  clearVisualComposition,
-  commitVisualSelection,
-  emptyVisualIntents,
-  getVisualComposition,
-  getVisualSelection,
-  prepareVisualSelection,
-  isBuiltinLayoutSurface,
-  resolveVisualSurface,
-  resolveVisualSurfaceLayout,
-  subscribeVisualComposition,
-  subscribeVisualSelection,
-  type ResolvedVisualSurfaceLayout
-} from '../features/visual/index'
+import {clearVisualLayoutOverride, getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, restoreVisualBuiltinPreference, subscribeVisualComposition, subscribeVisualSelection, type ResolvedVisualSurfaceLayout} from '../features/visual/index'
 import {VisualLayoutView, type VisualHostSlots} from '../features/visual/VisualLayoutView'
 import {ListSkeleton} from '../shared/ListSkeleton'
 import {afterListMotion} from '../shared/navigationListMotion'
@@ -352,15 +339,12 @@ export function App() {
   const normalSurfaceLayout = visualSurfaces.normal
   const miniLayout = visualSurfaces.mini
   const miniWindowLayout = visualSurfaces.miniWindow
-  const resetPlayerComposition = useCallback(() => {
+  const resetPlayerComposition = useCallback((target: string) => {
     void (async () => {
-      const prepared = await prepareVisualSelection({intents: emptyVisualIntents()})
-      if (!prepared.ok) {
-        prepared.dispose()
-        return
-      }
-      if (!commitVisualSelection(prepared)) return
-      clearVisualComposition()
+      const device = getVisualSelection().device
+      const restored = await restoreVisualBuiltinPreference({target, device})
+      if (!restored.ok) return
+      clearVisualLayoutOverride(target, device)
     })().catch(() => undefined)
   }, [])
   const desktopLyrics = !isMobile && immersivePresent
@@ -981,19 +965,19 @@ export function App() {
       chapters={chapters.items}
       progressEndControl={isMobile && !tabletPlayer && chapters.items.length > 0 ? <ChapterTrigger model={chapters} variant="time" /> : undefined}
       onCustomize={surface.entry.kind === 'plugin' ? () => setCompositionEditorOpen(true) : undefined}
-      onReset={surface.entry.kind === 'plugin' ? resetPlayerComposition : undefined}
+      onReset={surface.entry.kind === 'plugin' ? () => resetPlayerComposition(surface.target) : undefined}
       className={className}
     />
   )
   const dockPreviousButton = () => (
-    <button data-playback-space-pointer aria-label="上一首" onClick={() => void previous()}>
+    <button data-visual-control="previous" data-visual-binding="previous" data-playback-space-pointer aria-label="上一首" onClick={() => void previous()}>
       <ThemeControlIcon slot="previous">
         <SkipBack size={19} fill="currentColor" />
       </ThemeControlIcon>
     </button>
   )
   const dockPlayButton = () => (
-    <button data-playback-space-pointer data-playback-toggle aria-label={status === 'playing' || status === 'buffering' || status === 'resolving' ? '暂停' : '播放'} className="play-toggle" onClick={() => void toggle()}>
+    <button data-visual-control="playPause" data-visual-binding="playPause" data-playback-space-pointer data-playback-toggle aria-label={status === 'playing' || status === 'buffering' || status === 'resolving' ? '暂停' : '播放'} className="play-toggle" onClick={() => void toggle()}>
       {status === 'playing' || status === 'buffering' || status === 'resolving' ? (
         <ThemeControlIcon slot="pause">
           <Pause fill="currentColor" />
@@ -1006,14 +990,14 @@ export function App() {
     </button>
   )
   const dockNextButton = () => (
-    <button data-playback-space-pointer aria-label="下一首" onClick={() => void next()}>
+    <button data-visual-control="next" data-visual-binding="next" data-playback-space-pointer aria-label="下一首" onClick={() => void next()}>
       <ThemeControlIcon slot="next">
         <SkipForward size={19} fill="currentColor" />
       </ThemeControlIcon>
     </button>
   )
   const dockQueueButton = (attachRef: boolean) => (
-    <button ref={attachRef ? queueTrigger : undefined} className={queueOpen ? 'queue-control active' : 'queue-control'} aria-label="播放队列" aria-expanded={queueOpen} onClick={toggleQueue}>
+    <button ref={attachRef ? queueTrigger : undefined} data-visual-control="queue" data-visual-binding="queue" className={queueOpen ? 'queue-control active' : 'queue-control'} aria-label="播放队列" aria-expanded={queueOpen} onClick={toggleQueue}>
       <ThemeControlIcon slot="queue">
         <ListMusic size={18} />
       </ThemeControlIcon>
@@ -1023,6 +1007,8 @@ export function App() {
     <button
       type="button"
       className="dock-track"
+      data-visual-control="collapse"
+      data-visual-binding="collapse"
       onClick={event => {
         if (event.detail && suppressDockClick.current) {
           suppressDockClick.current = false
@@ -1148,9 +1134,11 @@ export function App() {
       />
     )
   }
-  const barTrackButton = (showCollapse: boolean) => (
+  const barTrackButton = (showCollapse: boolean, control: 'title' | 'collapse' = 'title') => (
     <button
       className="dock-track"
+      data-visual-control={control}
+      data-visual-binding={control}
       onClick={event => {
         if (event.detail && suppressDockClick.current) {
           suppressDockClick.current = false
@@ -1179,7 +1167,16 @@ export function App() {
     </button>
   )
   const barHeartButton = () => (
-    <button className={current?.liked ? 'dock-heart liked' : 'dock-heart'} disabled={!current} aria-busy={favoritePending} aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'} aria-pressed={Boolean(current?.liked)} onClick={() => void toggleCurrentFavorite()}>
+    <button
+      className={current?.liked ? 'dock-heart liked' : 'dock-heart'}
+      data-visual-control="favorite"
+      data-visual-binding="favorite"
+      disabled={!current}
+      aria-busy={favoritePending}
+      aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'}
+      aria-pressed={Boolean(current?.liked)}
+      onClick={() => void toggleCurrentFavorite()}
+    >
       <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
     </button>
   )
@@ -1187,6 +1184,7 @@ export function App() {
     const detailDock = isMobile && !compactPlayer && lyricsOpen
     const browseDock = true
     const phoneChapters = detailDock && isMobile && !tabletPlayer && chapters.items.length > 0
+    const barInactive = miniMode || browseInert || (queueSheet && queueOpen)
     const barSurface = visualSurfaces.bar
     const barBuiltin = isBuiltinLayoutSurface(barSurface)
     const attachQueueRef = isMobile ? !compactPlayer || !lyricsOpen : !desktopLyrics
@@ -1195,7 +1193,7 @@ export function App() {
       favorite: barHeartButton(),
       collapse: wideTabletDock ? (
         <>
-          {barTrackButton(true)}
+          {barTrackButton(true, 'collapse')}
           {barHeartButton()}
         </>
       ) : null,
@@ -1244,7 +1242,7 @@ export function App() {
         data-dock-crossfade={(browseDock && (!isMobile || tabletPlayer)) || undefined}
         data-dock-lyrics-open={(browseDock && lyricsOpen) || undefined}
         data-wide-tablet-dock={(browseDock && wideTabletDock) || undefined}
-        inert={(queueSheet && queueOpen) || ((compactPlayer || !isMobile) && browseInert)}
+        inert={barInactive}
         onPointerDown={startDockSwipe}
         onPointerMove={moveDockSwipe}
         onPointerUp={event => settleDockSwipe(event, true, performance.now() + 1200)}
@@ -1268,6 +1266,8 @@ export function App() {
             surface={barSurface.surface}
             params={barSurface.params}
             override={barSurface.override}
+            hostLayout={barBuiltin ? (isMobile ? 'mobile' : 'desktop') : undefined}
+            inactive={barInactive}
             slots={barBuiltin ? barSlots : undefined}
             nodeClasses={barBuiltin ? barNodeClasses : undefined}
             nodeAttributes={barBuiltin ? barNodeAttributes : undefined}

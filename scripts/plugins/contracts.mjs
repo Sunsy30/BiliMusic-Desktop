@@ -671,27 +671,70 @@ const floatingLyricsRoot = {
 
 const largeScreenRoot = {
   type: 'column',
-  gap: 'medium',
-  padding: 'medium',
+  id: 'large.player',
   children: [
     {
       type: 'row',
-      gap: 'small',
-      align: 'center',
-      children: [builtinRegion('player.back', 'control'), builtinRegion('player.title', 'title', {grow: 1}), builtinRegion('player.favorite', 'control'), builtinRegion('player.queue', 'control')]
+      id: 'large.header',
+      children: [
+        builtinRegion('player.back', 'control'),
+        builtinRegion('player.heading', 'title', {optional: true, grow: 1}),
+        {
+          type: 'row',
+          id: 'large.header_actions',
+          children: [builtinRegion('player.toolbar', 'control', {optional: true}), builtinRegion('player.queue', 'control', {optional: true}), builtinRegion('player.replace_video', 'control', {optional: true})]
+        },
+        builtinRegion('player.lyrics_toggle', 'control')
+      ]
     },
-    {
-      type: 'column',
-      gap: 'small',
-      grow: 1,
-      children: [builtinRegion('player.cover', 'artwork', {optional: true, grow: 1}), builtinRegion('player.lyrics', 'text.line', {grow: 1, minHeight: 160})]
-    },
-    builtinRegion('player.progress', 'progress'),
     {
       type: 'row',
-      gap: 'small',
-      align: 'center',
-      children: [builtinRegion('player.transport', 'control', {grow: 1}), builtinRegion('player.volume', 'control', {optional: true}), builtinRegion('player.lyrics_toggle', 'control')]
+      id: 'large.body',
+      children: [
+        {
+          type: 'column',
+          id: 'large.info',
+          children: [builtinRegion('player.cover', 'artwork', {optional: true}), builtinRegion('player.title', 'title'), builtinRegion('player.progress', 'progress'), builtinRegion('player.transport', 'control'), builtinRegion('player.error', 'control', {optional: true})]
+        },
+        builtinRegion('player.lyrics', 'text.line', {grow: 1})
+      ]
+    },
+    {
+      type: 'row',
+      id: 'large.footer',
+      children: [
+        builtinRegion('player.lyrics_progress', 'progress', {optional: true}),
+        {
+          type: 'row',
+          id: 'large.extras',
+          children: [
+            builtinRegion('player.favorite', 'control'),
+            builtinRegion('player.mode', 'control', {optional: true}),
+            builtinRegion('player.collection', 'control', {optional: true}),
+            builtinRegion('player.lyrics_queue', 'control', {optional: true}),
+            builtinRegion('player.lyrics_chapter', 'control', {optional: true}),
+            builtinRegion('player.actions', 'control', {optional: true}),
+            builtinRegion('player.volume', 'control', {optional: true})
+          ]
+        },
+        builtinRegion('player.lyrics_transport', 'control', {optional: true}),
+        builtinRegion('player.lyrics_tools', 'control', {optional: true}),
+        builtinRegion('player.lyrics_error', 'control', {optional: true})
+      ]
+    }
+  ]
+}
+
+const largeScreenDockRoot = {
+  type: 'row',
+  id: 'large.dock',
+  children: [
+    builtinRegion('player.title', 'title'),
+    builtinRegion('player.transport', 'control'),
+    {
+      type: 'row',
+      id: 'large.dock_actions',
+      children: [builtinRegion('player.actions', 'control', {optional: true}), builtinRegion('player.queue', 'control')]
     }
   ]
 }
@@ -751,7 +794,8 @@ const builtinLayoutDefinitions = [
   {surface: 'player-bar', title: '内置常驻播放栏', platforms: appPlatforms, root: playerBarRoot},
   {surface: 'compact-player', title: '内置紧凑播放页', platforms: mobilePlatforms, root: compactPlayerLayoutRoot},
   {surface: 'floating-lyrics', title: '内置悬浮歌词页', platforms: floatingPlatforms, root: floatingLyricsRoot},
-  {surface: 'large-screen', title: '内置大屏播放页', platforms: ['car'], root: largeScreenRoot}
+  {surface: 'large-screen', title: '内置大屏播放页', platforms: ['car'], root: largeScreenRoot},
+  {surface: 'large-screen-dock', title: '内置大屏常驻播放栏', platforms: ['car'], root: largeScreenDockRoot}
 ]
 const builtinLayoutDefaults = new Map()
 for (const definition of builtinLayoutDefinitions) builtinLayoutDefaults.set(definition.surface, Math.max(builtinLayoutDefaults.get(definition.surface) ?? 0, 1))
@@ -828,7 +872,7 @@ export const visual = {
     'plugin.surface': role('plugin', ['state', 'param', 'signal', 'visibility'], ['opacity', 'scale', 'translateX', 'translateY', 'radiusPx', 'color'])
   },
   intents: ['back', 'forward', 'push', 'pop', 'tab', 'open', 'close', 'enter', 'exit', 'highlight', 'reveal', 'select', 'press', 'hover', 'focus', 'progress', 'theme', 'visibility'],
-  surfaces: ['player', 'lyrics', 'immersive', 'mini-player', 'mini-player-window', 'player-bar', 'compact-player', 'floating-lyrics', 'large-screen', 'queue', 'navigation', 'overlay', 'plugin-page'],
+  surfaces: ['player', 'lyrics', 'immersive', 'mini-player', 'mini-player-window', 'player-bar', 'compact-player', 'floating-lyrics', 'large-screen', 'large-screen-dock', 'queue', 'navigation', 'overlay', 'plugin-page'],
   builtinLayouts: visualBuiltinLayouts,
   layoutDerivation: {
     schema: 1,

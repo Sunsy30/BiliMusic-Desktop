@@ -218,6 +218,197 @@ afterEach(() => {
 })
 
 describe('R42 real built-in page tree and typed host slots', () => {
+  test('compact defaults keep the comment action clear without an implicit or safety volume control', () => {
+    playerFixture.reset()
+    const comment = <button type="button">查看评论</button>
+    for (const preview of [false, true]) {
+      const view = render(<VisualSurfaceLayout surface="compact-player" preview={preview} previewWidth={390} slots={{meta_actions: comment, volume: preview ? undefined : <button className="compact-volume-toggle">音量</button>}} />)
+      expect(view.getByRole('button', {name: '查看评论'})).toBeTruthy()
+      expect(view.container.querySelectorAll('[data-region="player.volume"], [data-focus="visual:volume"], .compact-volume-toggle')).toHaveLength(0)
+      view.unmount()
+    }
+    const snapshot = snapshotWithEntries([{target: 'region:player.volume', source: 'region', kind: 'host', reference: 'host/controls/volume'}], {platform: 'ios'})
+    const view = render(<VisualSurfaceLayout surface="compact-player" snapshot={snapshot} preview previewWidth={320} />)
+    expect(view.container.querySelectorAll('[data-region="player.volume"] [data-focus="visual:volume"]')).toHaveLength(1)
+  })
+
+  test('built-in player, lyrics and compact templates omit implicit volume in live and preview mounts', async () => {
+    const callbacks = {onBack: () => undefined, onExpand: () => undefined, onQueue: () => undefined, onFavorite: () => undefined, onDisplayToggle: () => undefined}
+    for (const surface of ['player', 'lyrics', 'compact-player'] as const) {
+      playerFixture.reset()
+      const platform = surface === 'compact-player' ? 'ios' : 'macos'
+      const snapshot = snapshotWithEntries([], {platform, device: surface === 'compact-player' ? 'phone' : 'desktop'})
+      for (const preview of [false, true]) {
+        const infos: VisualLayoutMountInfo[] = []
+        const view = render(
+          <VisualSurfaceLayout
+            surface={surface}
+            snapshot={snapshot}
+            preview={preview}
+            previewWidth={surface === 'compact-player' ? 390 : 1280}
+            slots={{
+              volume: (
+                <button type="button" className="compact-volume-toggle">
+                  音量
+                </button>
+              )
+            }}
+            callbacks={callbacks}
+            onMountInfo={info => infos.push(info)}
+          />
+        )
+        expect(view.container.querySelectorAll(`[data-region="player.volume"], [data-focus="visual:volume"], .compact-volume-toggle`), surface).toHaveLength(0)
+        expect(view.queryAllByRole('slider', {name: '音量'}), surface).toHaveLength(0)
+        await waitFor(() => expect(infos.length).toBeGreaterThan(0))
+        const info = infos.at(-1)
+        expect(info?.requiredCapabilities, surface).not.toContain('volume')
+        expect(info?.capabilities, surface).not.toContain('volume')
+        expect(info?.safety.shown, surface).toBe(false)
+        expect(view.container.querySelector('.visual-layout-safety-controls'), surface).toBeNull()
+        view.unmount()
+      }
+    }
+  })
+
+  test('derived player, lyrics and compact templates omit implicit volume in live and preview mounts', () => {
+    const callbacks = {onBack: () => undefined, onExpand: () => undefined, onQueue: () => undefined, onFavorite: () => undefined, onDisplayToggle: () => undefined}
+    for (const surface of ['player', 'lyrics', 'compact-player'] as const) {
+      playerFixture.reset()
+      const derived = expandVisualLayoutDocument({
+        schema: 1,
+        surface,
+        base: `builtin/${surface}@1`,
+        adjustments: [{op: 'replace', region: 'player.mode', node: {type: 'component', ref: 'host/controls/mode'}}],
+        capabilities: ['visual.layout']
+      })
+      expect(derived.ok, surface).toBe(true)
+      if (!derived.ok) continue
+      const layoutRef = `test.pkg/layouts/${surface}`
+      const entry: VisualEffectiveEntry = {
+        target: `layout:${surface}`,
+        kind: 'plugin',
+        source: 'global',
+        reference: layoutRef,
+        plugin: 'test.pkg',
+        category: 'layouts',
+        id: surface,
+        title: '派生页面',
+        digest: 'derived-digest',
+        document: derived.document,
+        base: derived.base
+      }
+      for (const preview of [false, true]) {
+        const view = render(
+          <VisualLayoutView
+            layout={derived.document}
+            layoutRef={layoutRef}
+            layoutEntry={entry}
+            origin="selection"
+            surface={surface}
+            params={{}}
+            slots={{
+              volume: (
+                <button type="button" className="compact-volume-toggle">
+                  音量
+                </button>
+              )
+            }}
+            callbacks={callbacks}
+            preview={preview}
+            previewWidth={surface === 'compact-player' ? 390 : 1280}
+          />
+        )
+        expect(view.container.querySelectorAll('[data-region="player.volume"], [data-focus="visual:volume"], .compact-volume-toggle'), surface).toHaveLength(0)
+        expect(view.queryAllByRole('slider', {name: '音量'}), surface).toHaveLength(0)
+        expect(view.container.querySelector('.visual-layout-safety-controls'), surface).toBeNull()
+        view.unmount()
+      }
+    }
+  })
+
+  test('explicit host and built-in volume bindings stay available in player, lyrics and compact templates', async () => {
+    const callbacks = {onBack: () => undefined, onExpand: () => undefined, onQueue: () => undefined, onFavorite: () => undefined, onDisplayToggle: () => undefined}
+    for (const surface of ['player', 'lyrics', 'compact-player'] as const) {
+      const platform = surface === 'compact-player' ? 'ios' : 'macos'
+      for (const binding of [
+        {target: 'region:player.volume', kind: 'host' as const, source: 'region' as const, reference: 'host/controls/volume', hostControl: 'volume'},
+        {target: 'region:player.volume', kind: 'builtin' as const, source: 'region' as const}
+      ]) {
+        playerFixture.reset({volume: 0.5})
+        const snapshot = snapshotWithEntries([binding], {platform, device: surface === 'compact-player' ? 'phone' : 'desktop'})
+        const infos: VisualLayoutMountInfo[] = []
+        const view = render(<VisualSurfaceLayout surface={surface} snapshot={snapshot} previewWidth={surface === 'compact-player' ? 390 : 1280} callbacks={callbacks} onMountInfo={info => infos.push(info)} />)
+        const volume = view.container.querySelector('[data-region="player.volume"] [data-focus="visual:volume"]') as HTMLInputElement
+        expect(volume, surface).not.toBeNull()
+        expect(view.container.querySelectorAll('[data-region="player.volume"] [data-focus="visual:volume"]'), surface).toHaveLength(1)
+        fireEvent.change(volume, {target: {value: '0.8'}})
+        expect(playerFixture.calls, surface).toEqual([['setVolume', 0.8]])
+        await waitFor(() => expect(infos.length).toBeGreaterThan(0))
+        expect(infos.at(-1)?.safety.shown, surface).toBe(false)
+        expect(view.container.querySelector('.visual-layout-safety-controls'), surface).toBeNull()
+        view.unmount()
+      }
+    }
+  })
+
+  test('explicit author turntable bindings stay authorized in player, lyrics and compact templates', async () => {
+    const dial = await readJson('studio.split/widgets/dial.json')
+    const widgetDocument = {...dial, surfaces: ['player', 'lyrics', 'compact-player']}
+    const manifest = pluginManifest({
+      permissions: [{name: 'player.control'}],
+      contributes: {widgets: [{id: 'dial', title: '音量转盘', entry: 'widgets/dial.json'}]}
+    })
+    const callbacks = {onBack: () => undefined, onExpand: () => undefined, onQueue: () => undefined, onFavorite: () => undefined, onDisplayToggle: () => undefined}
+    for (const surface of ['player', 'lyrics', 'compact-player'] as const) {
+      playerFixture.reset({volume: 0.5})
+      const context = surface === 'compact-player' ? {platform: 'ios', device: 'phone', reducedMotion: false} : {platform: 'macos', device: 'desktop', reducedMotion: false}
+      const stop = visualHost.installVisualHost({
+        storage: memoryStorage(),
+        loadDocument: async request => {
+          if (request.pluginId !== 'test.pkg' || request.category !== 'widgets' || request.id !== 'dial') throw Object.assign(new Error('not found'), {code: 'not_found'})
+          return {digest: request.digest, document: structuredClone(widgetDocument)}
+        }
+      })
+      try {
+        await visualHost.refreshVisualExtensions([{manifest, grants: [{name: 'player.control'}], digest: 'dial-digest'} as never], context)
+        await visualHost.setVisualPreference({scope: 'global', target: 'region:player.volume', choice: 'test.pkg/widgets/dial'})
+        await visualHost.whenVisualSelectionSettled()
+        const snapshot = visualHost.getVisualSelection()
+        expect(snapshot.byTarget['region:player.volume']?.reference, surface).toBe('test.pkg/widgets/dial')
+        const view = render(<VisualSurfaceLayout surface={surface} snapshot={snapshot} callbacks={callbacks} previewWidth={surface === 'compact-player' ? 390 : 1280} />)
+        expect(view.container.querySelectorAll('[data-region="player.volume"] .visual-turntable'), surface).toHaveLength(1)
+        expect(view.container.querySelectorAll('[data-region="player.volume"] input[aria-label="音量"]'), surface).toHaveLength(0)
+        expect(view.container.querySelector('.visual-layout-safety-controls'), surface).toBeNull()
+        const dialElement = view.container.querySelector('[data-focus="volume-dial"]') as HTMLElement
+        fireEvent.keyDown(dialElement, {key: 'ArrowRight'})
+        await waitFor(() => expect(view.container.querySelector('[data-focus="volume-dial"]')?.getAttribute('aria-valuenow'), surface).toBe('51'))
+        expect(playerFixture.calls, surface).toEqual([['setVolume', 0.51]])
+
+        await visualHost.refreshVisualExtensions([{manifest, grants: [], digest: 'dial-digest'} as never], context)
+        await visualHost.whenVisualSelectionSettled()
+        const revoked = visualHost.getVisualSelection()
+        view.rerender(<VisualSurfaceLayout surface={surface} snapshot={revoked} callbacks={callbacks} previewWidth={surface === 'compact-player' ? 390 : 1280} />)
+        expect(view.container.querySelector('.visual-turntable'), surface).toBeNull()
+        expect(view.container.querySelector('[data-region="player.volume"]'), surface).toBeNull()
+        expect(view.queryAllByRole('slider', {name: '音量'}), surface).toHaveLength(0)
+        expect(view.container.querySelector('.visual-layout-safety-controls'), surface).toBeNull()
+        view.unmount()
+      } finally {
+        stop()
+      }
+    }
+  })
+
+  test('other built-in surfaces keep their implicit volume behavior', () => {
+    const callbacks = {onBack: () => undefined, onExpand: () => undefined, onQueue: () => undefined, onFavorite: () => undefined, onDisplayToggle: () => undefined}
+    for (const surface of ['player-bar', 'mini-player', 'mini-player-window']) {
+      const view = render(<VisualSurfaceLayout surface={surface} preview previewWidth={1280} callbacks={callbacks} />)
+      expect(view.container.querySelector('[data-region="player.volume"]'), surface).not.toBeNull()
+      expect(view.container.querySelectorAll('[data-region="player.volume"] input[aria-label="音量"]'), surface).toHaveLength(1)
+      view.unmount()
+    }
+  })
+
   test('built-in player, lyrics and compact trees publish independently replaceable host regions', () => {
     const required = ['player.back', 'player.title', 'player.favorite', 'player.cover', 'player.lyrics', 'player.progress', 'player.actions', 'player.toolbar', 'player.mode', 'player.volume', 'player.queue', 'player.accessory']
     for (const surface of ['player', 'lyrics']) {
@@ -316,9 +507,14 @@ describe('R42 real built-in page tree and typed host slots', () => {
     expect(info?.layoutRef).toBe('builtin/player@1')
     expect(info?.origin).toBe('builtin-default')
     expect(info?.slots.map(slot => slot.slot)).toEqual(expect.arrayContaining(['back', 'title', 'favorite', 'actions', 'toolbar', 'cover', 'lyrics']))
-    expect(info?.slots.every(slot => slot.provided)).toBe(true)
+    expect(info?.slots.filter(slot => slot.slot !== 'volume').every(slot => slot.provided)).toBe(true)
+    expect(info?.slots.some(slot => slot.slot === 'volume' && slot.provided)).toBe(false)
     expect(info?.regions.map(region => region.id)).toEqual(expect.arrayContaining(['player.back', 'player.actions', 'player.favorite', 'player.cover', 'player.title', 'player.lyrics', 'player.progress', 'player.transport', 'player.queue']))
-    expect(info?.capabilities).toEqual(expect.arrayContaining(['back', 'previous', 'play', 'next', 'favorite', 'lyrics', 'queue', 'seek', 'volume']))
+    expect(info?.capabilities).toEqual(expect.arrayContaining(['back', 'previous', 'play', 'next', 'favorite', 'lyrics', 'queue', 'seek']))
+    expect(info?.capabilities).not.toContain('volume')
+    expect(info?.regions.map(region => region.id)).not.toContain('player.volume')
+    expect(view.container.querySelector('[data-region="player.volume"]')).toBeNull()
+    expect(view.queryAllByRole('slider', {name: '音量'})).toHaveLength(0)
     expect(info?.safety.shown).toBe(false)
     expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull()
     expect(view.container.querySelector('.chapter-seek')).not.toBeNull()

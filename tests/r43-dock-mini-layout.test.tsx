@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
-import {useEffect, useState} from 'react'
+import {type CSSProperties, useEffect, useState} from 'react'
 import {act, cleanup, fireEvent, render, waitFor} from '@testing-library/react'
 import {afterEach, describe, expect, test, vi} from 'vitest'
 
@@ -145,6 +145,7 @@ vi.mock('../src/services/desktopApi', async importOriginal => {
 
 const {compileVisualLayout, expandVisualLayoutDocument, getVisualBuiltinLayout} = await import('../src/features/visual/layout')
 const {resolveVisualSurfaceLayout} = await import('../src/features/visual/layoutSurface')
+const {requiredCapabilitiesForPlayerBarHost} = await import('../src/features/visual/controlRegistry')
 const {VisualLayoutView, VisualSurfaceLayout} = await import('../src/features/visual/VisualLayoutView')
 const {PlayerProgress} = await import('../src/features/player/PlayerProgress')
 const {MiniPlayer} = await import('../src/features/player/MiniPlayer')
@@ -194,6 +195,34 @@ function SlotProbe({name, onMount, onRender}: {readonly name: string; readonly o
       <output data-testid={`${name}-clock`}>{clock}</output>
     </div>
   )
+}
+
+function dockHostSlots({hideTransport = false, hideVolume = false}: {readonly hideTransport?: boolean; readonly hideVolume?: boolean} = {}): VisualHostSlots {
+  const hidden: CSSProperties = {display: 'none'}
+  return {
+    title: (
+      <div data-testid="dock-title" data-visual-control="title" data-visual-binding="title">
+        曲目
+      </div>
+    ),
+    favorite: (
+      <button type="button" data-visual-control="favorite" data-visual-binding="favorite" aria-label="喜欢当前歌曲">
+        喜欢
+      </button>
+    ),
+    collapse: null,
+    transport: (
+      <>
+        <button type="button" data-visual-control="previous" data-visual-binding="previous" aria-label="上一首" style={hideTransport ? hidden : undefined} />
+        <button type="button" data-visual-control="playPause" data-visual-binding="playPause" className="play-toggle" aria-label="播放" />
+        <button type="button" data-visual-control="next" data-visual-binding="next" aria-label="下一首" style={hideTransport ? hidden : undefined} />
+      </>
+    ),
+    lyrics_toggle: null,
+    queue: <button type="button" data-visual-control="queue" data-visual-binding="queue" className="queue-control" aria-label="播放队列" />,
+    progress: <input type="range" data-visual-control="seek" data-visual-binding="seek" aria-label="播放进度" min={0} max={100} defaultValue={30} />,
+    volume: <input type="range" data-visual-control="volume" data-visual-binding="volume" aria-label="音量" min={0} max={1} step={0.01} defaultValue={0.5} style={hideVolume ? hidden : undefined} />
+  }
 }
 
 afterEach(() => {
@@ -291,7 +320,9 @@ describe('R43 persistent player dock and standalone mini-player window', () => {
     expect(info?.layoutRef).toBe('builtin/player-bar@1')
     expect(info?.origin).toBe('builtin-default')
     expect(info?.regions.map(region => region.id)).toEqual(expect.arrayContaining(['player.title', 'player.favorite', 'player.mode', 'player.transport', 'player.queue', 'player.progress', 'player.toolbar', 'player.volume', 'player.commands']))
-    expect(info?.capabilities).toEqual(expect.arrayContaining(['back', 'previous', 'play', 'next', 'favorite', 'lyrics', 'queue', 'seek', 'volume']))
+    expect(info?.capabilities).toEqual(['favorite', 'next', 'play', 'previous', 'queue', 'seek', 'volume'])
+    expect(info?.capabilities).not.toContain('back')
+    expect(info?.capabilities).not.toContain('lyrics')
     expect(info?.safety.shown).toBe(false)
 
     fireEvent.click(view.getByRole('button', {name: '暂停'}))
@@ -327,7 +358,13 @@ describe('R43 persistent player dock and standalone mini-player window', () => {
       title: <SlotProbe name="derived-title" onMount={() => mounts++} />,
       favorite: <SlotProbe name="derived-favorite" />,
       collapse: null,
-      transport: <SlotProbe name="derived-transport" />,
+      transport: (
+        <>
+          <button type="button">上一首</button>
+          <button type="button">播放</button>
+          <button type="button">下一首</button>
+        </>
+      ),
       lyrics_toggle: null,
       queue: <SlotProbe name="derived-queue" />,
       progress: <SlotProbe name="derived-progress" />,
@@ -366,6 +403,123 @@ describe('R43 persistent player dock and standalone mini-player window', () => {
     expect(document.activeElement).toBe(input)
     expect(mounts).toBe(1)
     view.unmount()
+  })
+
+  test('persistent bar required capabilities follow host breakpoints without faking mounted controls', () => {
+    expect(requiredCapabilitiesForPlayerBarHost({mobile: true, width: 320})).toEqual(['play', 'favorite', 'queue', 'seek'])
+    expect(requiredCapabilitiesForPlayerBarHost({mobile: true, width: 390})).toEqual(['play', 'favorite', 'queue', 'seek'])
+    expect(requiredCapabilitiesForPlayerBarHost({mobile: true, width: 640})).toEqual(['previous', 'play', 'next', 'favorite', 'queue', 'seek'])
+    expect(requiredCapabilitiesForPlayerBarHost({mobile: true, width: 960})).toEqual(['previous', 'play', 'next', 'favorite', 'queue', 'seek'])
+    expect(requiredCapabilitiesForPlayerBarHost({mobile: true, width: 961})).toEqual(['previous', 'play', 'next', 'favorite', 'queue', 'seek', 'volume'])
+    expect(requiredCapabilitiesForPlayerBarHost({mobile: false, width: 600})).toEqual(['previous', 'play', 'next', 'queue', 'seek'])
+    expect(requiredCapabilitiesForPlayerBarHost({mobile: false, width: 601})).toEqual(['previous', 'play', 'next', 'favorite', 'queue', 'seek'])
+    expect(requiredCapabilitiesForPlayerBarHost({mobile: false, width: 900})).toEqual(['previous', 'play', 'next', 'favorite', 'queue', 'seek'])
+    expect(requiredCapabilitiesForPlayerBarHost({mobile: false, width: 961})).toEqual(['previous', 'play', 'next', 'favorite', 'queue', 'seek', 'volume'])
+    expect(requiredCapabilitiesForPlayerBarHost({mobile: false, width: 0})).toEqual(['previous', 'play', 'next', 'favorite', 'queue', 'seek', 'volume'])
+  })
+
+  test('built-in mobile bar adapts to phone, tablet and wide breakpoints on resize and releases its viewport subscription', async () => {
+    const previousWidth = window.innerWidth
+    const added: EventListenerOrEventListenerObject[] = []
+    const removed: EventListenerOrEventListenerObject[] = []
+    const originalAdd = window.addEventListener.bind(window)
+    const originalRemove = window.removeEventListener.bind(window)
+    const addSpy = vi.spyOn(window, 'addEventListener').mockImplementation((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+      if (type === 'resize' || type === 'bilimusic-viewport') added.push(listener)
+      originalAdd(type, listener, options)
+    })
+    const removeSpy = vi.spyOn(window, 'removeEventListener').mockImplementation((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+      if (type === 'resize' || type === 'bilimusic-viewport') removed.push(listener)
+      originalRemove(type, listener, options)
+    })
+    try {
+      Object.defineProperty(window, 'innerWidth', {value: 390, configurable: true, writable: true})
+      playerFixture.reset({progressSeconds: 30, durationSeconds: 100})
+      const infos: VisualLayoutMountInfo[] = []
+      const callbacks = {onBack: () => undefined, onExpand: () => undefined, onQueue: () => undefined, onFavorite: () => undefined, favoritePending: false}
+      const view = render(<VisualSurfaceLayout surface="player-bar" hostLayout="mobile" slots={dockHostSlots({hideTransport: true, hideVolume: true})} callbacks={callbacks} onMountInfo={info => infos.push(info)} />)
+      await waitFor(() => expect(infos.length).toBeGreaterThan(0))
+      expect(infos.at(-1)?.requiredCapabilities).toEqual(['play', 'favorite', 'queue', 'seek'])
+      expect(infos.at(-1)?.layoutCapabilities).toEqual(['favorite', 'play', 'queue', 'seek'])
+      expect(infos.at(-1)?.capabilities).toEqual(['favorite', 'play', 'queue', 'seek'])
+      expect(infos.at(-1)?.safety.shown).toBe(false)
+      expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull()
+
+      Object.defineProperty(window, 'innerWidth', {value: 768, configurable: true, writable: true})
+      act(() => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      await waitFor(() => expect(infos.at(-1)?.requiredCapabilities).toEqual(['previous', 'play', 'next', 'favorite', 'queue', 'seek']))
+      expect(infos.at(-1)?.layoutCapabilities).not.toContain('previous')
+      expect(infos.at(-1)?.layoutCapabilities).not.toContain('next')
+      expect(infos.at(-1)?.layoutCapabilities).not.toContain('volume')
+      expect(infos.at(-1)?.capabilities).not.toContain('volume')
+      expect(infos.at(-1)?.safety.controls.map(item => item.capability)).toEqual(['previous', 'next'])
+      expect(view.getAllByRole('button', {name: '上一首'})).toHaveLength(1)
+      expect(view.getAllByRole('button', {name: '下一首'})).toHaveLength(1)
+      expect(view.queryByRole('slider', {name: '音量'})).toBeNull()
+
+      Object.defineProperty(window, 'innerWidth', {value: 1280, configurable: true, writable: true})
+      act(() => {
+        window.dispatchEvent(new Event('resize'))
+      })
+      await waitFor(() => expect(infos.at(-1)?.requiredCapabilities).toEqual(['previous', 'play', 'next', 'favorite', 'queue', 'seek', 'volume']))
+      expect(infos.at(-1)?.safety.controls.map(item => item.capability)).toEqual(['previous', 'next', 'volume'])
+      expect(view.getAllByRole('slider', {name: '音量'})).toHaveLength(1)
+      expect(view.container.querySelectorAll('input[aria-label="音量"]')).toHaveLength(2)
+
+      view.unmount()
+      expect(removed).toEqual(expect.arrayContaining(added))
+    } finally {
+      addSpy.mockRestore()
+      removeSpy.mockRestore()
+      Object.defineProperty(window, 'innerWidth', {value: previousWidth, configurable: true, writable: true})
+    }
+  })
+
+  test('desktop and external bar layouts still fill missing required controls while narrow desktop adapts intentionally hidden volume', async () => {
+    playerFixture.reset({progressSeconds: 30, durationSeconds: 100})
+    const callbacks = {onBack: () => undefined, onExpand: () => undefined, onQueue: () => undefined, onFavorite: () => undefined, favoritePending: false}
+    const desktopInfos: VisualLayoutMountInfo[] = []
+    const desktop = render(<VisualSurfaceLayout surface="player-bar" hostLayout="desktop" slots={dockHostSlots({hideTransport: true, hideVolume: true})} callbacks={callbacks} previewWidth={1280} onMountInfo={info => desktopInfos.push(info)} />)
+    await waitFor(() => expect(desktopInfos.length).toBeGreaterThan(0))
+    expect(desktopInfos.at(-1)?.requiredCapabilities).toEqual(['previous', 'play', 'next', 'favorite', 'queue', 'seek', 'volume'])
+    expect(desktopInfos.at(-1)?.layoutCapabilities).not.toContain('previous')
+    expect(desktopInfos.at(-1)?.layoutCapabilities).not.toContain('next')
+    expect(desktopInfos.at(-1)?.layoutCapabilities).not.toContain('volume')
+    expect(desktopInfos.at(-1)?.capabilities).toEqual(expect.arrayContaining(['previous', 'next', 'volume']))
+    expect(desktopInfos.at(-1)?.safety.shown).toBe(true)
+    expect(desktop.getAllByRole('button', {name: '上一首'})).toHaveLength(1)
+    expect(desktop.getAllByRole('button', {name: '下一首'})).toHaveLength(1)
+    expect(desktop.container.querySelectorAll('.visual-layout-safety-controls input[aria-label="音量"]')).toHaveLength(1)
+    desktop.unmount()
+
+    const narrowInfos: VisualLayoutMountInfo[] = []
+    const narrow = render(<VisualSurfaceLayout surface="player-bar" hostLayout="desktop" slots={dockHostSlots({hideVolume: true})} callbacks={callbacks} previewWidth={900} onMountInfo={info => narrowInfos.push(info)} />)
+    await waitFor(() => expect(narrowInfos.length).toBeGreaterThan(0))
+    expect(narrowInfos.at(-1)?.requiredCapabilities).toEqual(['previous', 'play', 'next', 'favorite', 'queue', 'seek'])
+    expect(narrowInfos.at(-1)?.layoutCapabilities).not.toContain('volume')
+    expect(narrowInfos.at(-1)?.capabilities).not.toContain('volume')
+    expect(narrowInfos.at(-1)?.safety.shown).toBe(false)
+    expect(narrow.container.querySelector('.visual-layout-safety-controls')).toBeNull()
+    narrow.unmount()
+
+    const externalCompiled = compileVisualLayout({
+      schema: 1,
+      surface: 'player-bar',
+      platforms,
+      capabilities: ['visual.layout'],
+      root: {type: 'column', children: [{type: 'region', id: 'player.title', accept: 'title'}]}
+    })
+    expect(externalCompiled.ok).toBe(true)
+    if (!externalCompiled.ok) return
+    const externalInfos: VisualLayoutMountInfo[] = []
+    const external = render(<VisualLayoutView layout={externalCompiled.layout} layoutRef="test.pkg/layouts/bar-missing" surface="player-bar" params={{}} callbacks={callbacks} previewWidth={390} onMountInfo={info => externalInfos.push(info)} />)
+    await waitFor(() => expect(externalInfos.length).toBeGreaterThan(0))
+    expect(externalInfos.at(-1)?.requiredCapabilities).toEqual(['previous', 'play', 'next', 'favorite', 'queue', 'seek', 'volume'])
+    expect(externalInfos.at(-1)?.safety.shown).toBe(true)
+    expect(external.container.querySelector('.visual-layout-safety-controls')).not.toBeNull()
+    external.unmount()
   })
 
   test('revoked plugin layouts do not mount dock host slots and previews never call the live player', async () => {
@@ -609,6 +763,7 @@ describe('R43 persistent player dock and standalone mini-player window', () => {
     const mini = await readFile('src/features/player/MiniPlayer.tsx', 'utf8')
     expect(app).toContain("resolveVisualSurfaceLayout(visualSelection, visualComposition, 'player-bar')")
     expect(app).toContain("resolveVisualSurfaceLayout(visualSelection, visualComposition, 'mini-player-window')")
+    expect(app).toContain("hostLayout={barBuiltin ? (isMobile ? 'mobile' : 'desktop') : undefined}")
     expect(app).toContain("['layout:mini-player']")
     expect(app).toContain('BUILTIN_BAR_NODE_CLASSES')
     expect(app).toContain('builtin-bar-layout')

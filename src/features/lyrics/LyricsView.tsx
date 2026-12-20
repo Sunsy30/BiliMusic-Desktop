@@ -1158,7 +1158,7 @@ export function LyricsView({
 
   const stageDecoration = stageActive && !stageSelection.reducedMotion ? <div ref={stageDecorationRef} className="lyric-stage-decoration" aria-hidden="true" /> : null
   const backButton = (
-    <button type="button" className="lyrics-close" data-focus="visual:back" {...closeDrag} aria-label={duplicatePreview ? '返回查重' : '收起歌词'} title={duplicatePreview ? '返回查重' : '收起歌词'}>
+    <button type="button" className="lyrics-close" data-visual-control="back" data-visual-binding="back" data-focus="visual:back" {...closeDrag} aria-label={duplicatePreview ? '返回查重' : '收起歌词'} title={duplicatePreview ? '返回查重' : '收起歌词'}>
       <ChevronDown />
     </button>
   )
@@ -1380,12 +1380,22 @@ export function LyricsView({
     </div>
   )
   const favoriteButton = (
-    <button className={current.liked ? 'liked' : ''} data-focus="visual:favorite" aria-label={current.liked ? '取消喜欢' : '喜欢这首歌'} aria-pressed={Boolean(current.liked)} aria-busy={favoritePending} onClick={onFavorite}>
+    <button className={current.liked ? 'liked' : ''} data-visual-control="favorite" data-visual-binding="favorite" data-focus="visual:favorite" aria-label={current.liked ? '取消喜欢' : '喜欢这首歌'} aria-pressed={Boolean(current.liked)} aria-busy={favoritePending} onClick={onFavorite}>
       <Heart size={20} fill={current.liked ? 'currentColor' : 'none'} />
     </button>
   )
   const favoriteDockButton = (
-    <button className={current.liked ? 'dock-heart liked' : 'dock-heart'} disabled={!current} aria-busy={favoritePending} aria-label={current.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'} aria-pressed={Boolean(current.liked)} data-focus="visual:favorite" onClick={onFavorite}>
+    <button
+      className={current.liked ? 'dock-heart liked' : 'dock-heart'}
+      data-visual-control="favorite"
+      data-visual-binding="favorite"
+      disabled={!current}
+      aria-busy={favoritePending}
+      aria-label={current.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'}
+      aria-pressed={Boolean(current.liked)}
+      data-focus="visual:favorite"
+      onClick={onFavorite}
+    >
       <Heart size={19} fill={current.liked ? 'currentColor' : 'none'} />
     </button>
   )

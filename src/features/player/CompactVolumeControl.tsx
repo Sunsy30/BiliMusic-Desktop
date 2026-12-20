@@ -30,7 +30,7 @@ export function CompactVolumeControl() {
     }
   }, [open])
   return (
-    <div ref={root} className="compact-volume">
+    <div ref={root} className="compact-volume" data-visual-control="volume" data-visual-binding="volume">
       <button ref={trigger} type="button" className="ui-btn ui-btn-ghost compact-volume-toggle" aria-label={`音量 ${percent}%`} aria-expanded={open} data-focus="compact:volume" onClick={() => setOpen(value => !value)}>
         <Volume2 size={18} aria-hidden="true" />
       </button>

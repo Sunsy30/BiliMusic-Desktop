@@ -31,6 +31,8 @@ import {getVisualBuiltinLayout} from './layout'
 export type VisualPreferenceScope = 'region' | 'device' | 'global'
 export type VisualPreferenceInput = {readonly target: string; readonly choice: unknown; readonly scope?: VisualPreferenceScope; readonly device?: string}
 export type VisualPreferenceClearInput = {readonly target: string; readonly scope?: VisualPreferenceScope; readonly device?: string}
+export type VisualRestoreBuiltinInput = {readonly target: string; readonly device?: string}
+export type VisualRestoreBuiltinResult = {readonly ok: true; readonly snapshot: VisualSelectionSnapshot} | {readonly ok: false; readonly reason: string}
 export type VisualHostContextInput = Partial<Pick<VisualResolutionContext, 'platform' | 'device' | 'reducedMotion' | 'protectedTargets'>>
 export type VisualDocumentLoader = (request: {readonly pluginId: string; readonly digest: string; readonly category: VisualCategory; readonly id: string}) => Promise<VisualDocumentInput>
 export type VisualHostOptions = {readonly storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>; readonly loadDocument?: VisualDocumentLoader}
@@ -815,6 +817,32 @@ export async function resetVisualPreferences(): Promise<VisualSelectionSnapshot>
   persistIntents()
   state.generation += 1
   return schedulePrepare('preference')
+}
+
+/** Restore one target to the trusted built-in layout for the effective device.
+ * The explicit device preference masks device, global and preset layout
+ * sources while preserving unrelated preferences, other devices, global
+ * intents and user presets. Prepare/commit keeps persistence atomic with the
+ * account session and selection revision. */
+export async function restoreVisualBuiltinPreference(input: VisualRestoreBuiltinInput): Promise<VisualRestoreBuiltinResult> {
+  ensureInitialized()
+  syncSessionEpoch()
+  const target = normalizeVisualTarget(input.target)
+  if (!target) return {ok: false, reason: 'invalid_argument'}
+  const requestedDevice = typeof input.device === 'string' ? input.device.trim() : ''
+  const device = requestedDevice || state.device
+  if (!device || device.length > 64 || device === '__proto__' || device === 'constructor' || device === 'prototype') return {ok: false, reason: 'invalid_argument'}
+  const regions = {...state.intents.regions}
+  if (regions[target]) delete regions[target]
+  const nextIntents = withVisualPreference(normalizeVisualIntents({...state.intents, regions}), 'device', target, {kind: 'builtin'}, device)
+  if (JSON.stringify(nextIntents) === JSON.stringify(state.intents)) return {ok: true, snapshot: state.current}
+  const prepared = await prepareVisualSelection({intents: nextIntents})
+  if (!prepared.ok) {
+    prepared.dispose()
+    return {ok: false, reason: prepared.reason}
+  }
+  if (!commitVisualSelection(prepared)) return {ok: false, reason: 'stale_context'}
+  return {ok: true, snapshot: state.current}
 }
 
 export type VisualUnavailableContribution = {

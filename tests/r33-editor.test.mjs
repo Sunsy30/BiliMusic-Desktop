@@ -222,7 +222,9 @@ test('composition editor previews regions, edits params, reorders with undo/appl
   fireEvent.click(view.getByRole('button', {name: '放弃更改'}))
 
   fireEvent.click(view.getByRole('button', {name: '恢复默认内置搭配'}))
-  await waitFor(() => assert.equal(api.visual.getVisualIntents().global.preset, undefined))
+  await waitFor(() => assert.deepEqual(api.visual.getVisualIntents().devices.desktop['layout:player'], {kind: 'builtin'}))
+  assert.equal(api.visual.getVisualSelection().byTarget['layout:player'].kind, 'builtin')
+  assert.equal(api.visual.getVisualIntents().global.preset.ref, 'clear.dream/presets/player')
   assert.deepEqual(api.visual.getVisualComposition().params, {})
   assert.equal(Object.keys(api.visual.getVisualComposition().layouts).length, 0)
   await new Promise(resolve => setTimeout(resolve, 20))

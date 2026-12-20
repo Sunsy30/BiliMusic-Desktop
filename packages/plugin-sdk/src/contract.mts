@@ -925,7 +925,7 @@ export const VISUAL = {
     'plugin.surface': {'family': 'plugin', 'inputs': ['state', 'param', 'signal', 'visibility'], 'properties': ['opacity', 'scale', 'translateX', 'translateY', 'radiusPx', 'color']}
   },
   'intents': ['back', 'forward', 'push', 'pop', 'tab', 'open', 'close', 'enter', 'exit', 'highlight', 'reveal', 'select', 'press', 'hover', 'focus', 'progress', 'theme', 'visibility'],
-  'surfaces': ['player', 'lyrics', 'immersive', 'mini-player', 'mini-player-window', 'player-bar', 'compact-player', 'floating-lyrics', 'large-screen', 'queue', 'navigation', 'overlay', 'plugin-page'],
+  'surfaces': ['player', 'lyrics', 'immersive', 'mini-player', 'mini-player-window', 'player-bar', 'compact-player', 'floating-lyrics', 'large-screen', 'large-screen-dock', 'queue', 'navigation', 'overlay', 'plugin-page'],
   'builtinLayouts': [
     {
       'kind': 'builtin',
@@ -1130,15 +1130,28 @@ export const VISUAL = {
       'capabilities': ['visual.layout'],
       'regions': [
         {'id': 'player.back', 'accept': 'control', 'optional': false},
-        {'id': 'player.title', 'accept': 'title', 'optional': false},
-        {'id': 'player.favorite', 'accept': 'control', 'optional': false},
-        {'id': 'player.queue', 'accept': 'control', 'optional': false},
+        {'id': 'player.heading', 'accept': 'title', 'optional': true},
+        {'id': 'player.toolbar', 'accept': 'control', 'optional': true},
+        {'id': 'player.queue', 'accept': 'control', 'optional': true},
+        {'id': 'player.replace_video', 'accept': 'control', 'optional': true},
+        {'id': 'player.lyrics_toggle', 'accept': 'control', 'optional': false},
         {'id': 'player.cover', 'accept': 'artwork', 'optional': true},
-        {'id': 'player.lyrics', 'accept': 'text.line', 'optional': false},
+        {'id': 'player.title', 'accept': 'title', 'optional': false},
         {'id': 'player.progress', 'accept': 'progress', 'optional': false},
         {'id': 'player.transport', 'accept': 'control', 'optional': false},
+        {'id': 'player.error', 'accept': 'control', 'optional': true},
+        {'id': 'player.lyrics', 'accept': 'text.line', 'optional': false},
+        {'id': 'player.lyrics_progress', 'accept': 'progress', 'optional': true},
+        {'id': 'player.favorite', 'accept': 'control', 'optional': false},
+        {'id': 'player.mode', 'accept': 'control', 'optional': true},
+        {'id': 'player.collection', 'accept': 'control', 'optional': true},
+        {'id': 'player.lyrics_queue', 'accept': 'control', 'optional': true},
+        {'id': 'player.lyrics_chapter', 'accept': 'control', 'optional': true},
+        {'id': 'player.actions', 'accept': 'control', 'optional': true},
         {'id': 'player.volume', 'accept': 'control', 'optional': true},
-        {'id': 'player.lyrics_toggle', 'accept': 'control', 'optional': false}
+        {'id': 'player.lyrics_transport', 'accept': 'control', 'optional': true},
+        {'id': 'player.lyrics_tools', 'accept': 'control', 'optional': true},
+        {'id': 'player.lyrics_error', 'accept': 'control', 'optional': true}
       ],
       'document': {
         'schema': 1,
@@ -1147,38 +1160,104 @@ export const VISUAL = {
         'capabilities': ['visual.layout'],
         'root': {
           'type': 'column',
-          'gap': 'medium',
-          'padding': 'medium',
+          'id': 'large.player',
           'children': [
             {
               'type': 'row',
-              'gap': 'small',
-              'align': 'center',
+              'id': 'large.header',
               'children': [
                 {'type': 'region', 'id': 'player.back', 'accept': 'control'},
-                {'type': 'region', 'id': 'player.title', 'accept': 'title', 'grow': 1},
-                {'type': 'region', 'id': 'player.favorite', 'accept': 'control'},
-                {'type': 'region', 'id': 'player.queue', 'accept': 'control'}
+                {'type': 'region', 'id': 'player.heading', 'accept': 'title', 'optional': true, 'grow': 1},
+                {
+                  'type': 'row',
+                  'id': 'large.header_actions',
+                  'children': [
+                    {'type': 'region', 'id': 'player.toolbar', 'accept': 'control', 'optional': true},
+                    {'type': 'region', 'id': 'player.queue', 'accept': 'control', 'optional': true},
+                    {'type': 'region', 'id': 'player.replace_video', 'accept': 'control', 'optional': true}
+                  ]
+                },
+                {'type': 'region', 'id': 'player.lyrics_toggle', 'accept': 'control'}
               ]
             },
-            {
-              'type': 'column',
-              'gap': 'small',
-              'grow': 1,
-              'children': [
-                {'type': 'region', 'id': 'player.cover', 'accept': 'artwork', 'optional': true, 'grow': 1},
-                {'type': 'region', 'id': 'player.lyrics', 'accept': 'text.line', 'grow': 1, 'minHeight': 160}
-              ]
-            },
-            {'type': 'region', 'id': 'player.progress', 'accept': 'progress'},
             {
               'type': 'row',
-              'gap': 'small',
-              'align': 'center',
+              'id': 'large.body',
               'children': [
-                {'type': 'region', 'id': 'player.transport', 'accept': 'control', 'grow': 1},
-                {'type': 'region', 'id': 'player.volume', 'accept': 'control', 'optional': true},
-                {'type': 'region', 'id': 'player.lyrics_toggle', 'accept': 'control'}
+                {
+                  'type': 'column',
+                  'id': 'large.info',
+                  'children': [
+                    {'type': 'region', 'id': 'player.cover', 'accept': 'artwork', 'optional': true},
+                    {'type': 'region', 'id': 'player.title', 'accept': 'title'},
+                    {'type': 'region', 'id': 'player.progress', 'accept': 'progress'},
+                    {'type': 'region', 'id': 'player.transport', 'accept': 'control'},
+                    {'type': 'region', 'id': 'player.error', 'accept': 'control', 'optional': true}
+                  ]
+                },
+                {'type': 'region', 'id': 'player.lyrics', 'accept': 'text.line', 'grow': 1}
+              ]
+            },
+            {
+              'type': 'row',
+              'id': 'large.footer',
+              'children': [
+                {'type': 'region', 'id': 'player.lyrics_progress', 'accept': 'progress', 'optional': true},
+                {
+                  'type': 'row',
+                  'id': 'large.extras',
+                  'children': [
+                    {'type': 'region', 'id': 'player.favorite', 'accept': 'control'},
+                    {'type': 'region', 'id': 'player.mode', 'accept': 'control', 'optional': true},
+                    {'type': 'region', 'id': 'player.collection', 'accept': 'control', 'optional': true},
+                    {'type': 'region', 'id': 'player.lyrics_queue', 'accept': 'control', 'optional': true},
+                    {'type': 'region', 'id': 'player.lyrics_chapter', 'accept': 'control', 'optional': true},
+                    {'type': 'region', 'id': 'player.actions', 'accept': 'control', 'optional': true},
+                    {'type': 'region', 'id': 'player.volume', 'accept': 'control', 'optional': true}
+                  ]
+                },
+                {'type': 'region', 'id': 'player.lyrics_transport', 'accept': 'control', 'optional': true},
+                {'type': 'region', 'id': 'player.lyrics_tools', 'accept': 'control', 'optional': true},
+                {'type': 'region', 'id': 'player.lyrics_error', 'accept': 'control', 'optional': true}
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      'kind': 'builtin',
+      'schema': 1,
+      'reference': 'builtin/large-screen-dock@1',
+      'surface': 'large-screen-dock',
+      'version': 1,
+      'title': '内置大屏常驻播放栏',
+      'default': true,
+      'platforms': ['car'],
+      'capabilities': ['visual.layout'],
+      'regions': [
+        {'id': 'player.title', 'accept': 'title', 'optional': false},
+        {'id': 'player.transport', 'accept': 'control', 'optional': false},
+        {'id': 'player.actions', 'accept': 'control', 'optional': true},
+        {'id': 'player.queue', 'accept': 'control', 'optional': false}
+      ],
+      'document': {
+        'schema': 1,
+        'surface': 'large-screen-dock',
+        'platforms': ['car'],
+        'capabilities': ['visual.layout'],
+        'root': {
+          'type': 'row',
+          'id': 'large.dock',
+          'children': [
+            {'type': 'region', 'id': 'player.title', 'accept': 'title'},
+            {'type': 'region', 'id': 'player.transport', 'accept': 'control'},
+            {
+              'type': 'row',
+              'id': 'large.dock_actions',
+              'children': [
+                {'type': 'region', 'id': 'player.actions', 'accept': 'control', 'optional': true},
+                {'type': 'region', 'id': 'player.queue', 'accept': 'control'}
               ]
             }
           ]

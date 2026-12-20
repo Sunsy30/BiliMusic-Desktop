@@ -1,24 +1,26 @@
-import {Fragment, useEffect, useMemo, useState, type CSSProperties, type PointerEventHandler, type ReactNode, type Ref} from 'react'
+import {Component, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEventHandler, type ReactNode, type Ref} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {RotateCcw, SlidersHorizontal} from '../../shared/icons'
 import {VisualHostControl, type VisualHostCallbacks} from '../player/VisualHostControl'
 import {VisualWidgetRuntime} from './VisualWidgetRuntime'
 import {prepareWidgetControls, type WidgetControl, type VisualWidgetActionCallbacks} from './widgetRuntime'
 import type {VisualManifestLike} from './compiler'
-import {type LayoutHostCapability, type VisualLayoutDocument, type VisualLayoutNode, cloneLayoutTree, layoutRegionTarget, normalizeVisualLayoutTree, selectLayoutRoot, visualLayoutTokens} from './layout'
-import {acceptRoles, hasRegionRole, hostControlOf, isWidgetEntry, nodeStyle, safetyStatus} from './layoutViewHelpers'
+import {type LayoutHostCapability, type VisualLayoutDocument, type VisualLayoutNode, cloneLayoutTree, getVisualBuiltinLayout, layoutRegionTarget, normalizeVisualLayoutTree, parseVisualBuiltinLayoutReference, resolveVisualBuiltinLayout, selectLayoutRoot, visualLayoutTokens} from './layout'
+import {acceptRoles, hasRegionRole, hasSimultaneousDisplay, hostControlOf, isWidgetEntry, layoutHasLyricsToggle, nodeStyle, requiredCapabilitiesForLayout, safetyStatus} from './layoutViewHelpers'
 import {renderLayoutTree, type LayoutTreePolicies} from './layoutViewTree'
 import {getHostControlSpec, normalizeHostControlParams, resolveHostControlAvailability, resolveHostSlotSpec, resolveVisualRegionPlan, type HostControlId, type HostControlParams, type HostSlotId, type HostSlotSpec, type VisualRegionPlan} from './controlRegistry'
 import {useSafeArea, useViewportWidth} from './layoutViewHooks'
 import {VisualPlaybackProvider} from './VisualPlaybackProvider'
-import {useLiveVisualPlayback, usePreviewVisualPlayback, useVisualPlayback, type VisualPlaybackController} from './visualPlayback'
+import {useLiveVisualPlayback, usePreviewVisualPlayback, useVisualPlayback, useVisualPlaybackSelector, type VisualPlaybackController} from './visualPlayback'
 import {VisualLayoutViewReadOnly, type VisualReadOnlySlots, type VisualReadOnlyWidget} from './VisualLayoutViewReadOnly'
-import {isVisualSelectionCurrent} from './host'
+import {getVisualSelection, isVisualSelectionCurrent, restoreVisualBuiltinPreference} from './host'
+import {clearVisualLayoutOverride, type VisualComposition} from './composition'
 import {visualExtensionForEntry} from '../motion/visualBridge'
 import {resolveVisualSurfaceLayout} from './layoutSurface'
-import type {VisualComposition} from './composition'
 import type {VisualEffectiveEntry, VisualSelectionSnapshot} from './rules'
 import type {PlaybackChapter} from '../../domain/playbackChapters'
+import {auditLayoutMounts, layoutMountCheckSignature, layoutSurfaceInert, type LayoutMountAudit, type LayoutMountCheck} from './layoutMountAudit'
+import {observeLayoutMounts} from './layoutMountObserver'
 
 // Compatibility re-export for existing R33 imports; layout.ts and visual/index.ts remain the primary entry points.
 // eslint-disable-next-line react-refresh/only-export-components
@@ -40,6 +42,7 @@ export type VisualMountedRegion = {
 export type VisualMountedControl = {
   readonly control: string
   readonly key?: string
+  readonly checkKey?: string
   readonly region?: string
   readonly ref?: string
   readonly source: 'layout' | 'widget' | 'safety'
@@ -79,6 +82,7 @@ export type VisualLayoutMountInfo = {
   readonly widgets: readonly VisualMountedWidget[]
   readonly capabilities: readonly LayoutHostCapability[]
   readonly layoutCapabilities: readonly LayoutHostCapability[]
+  readonly requiredCapabilities: readonly LayoutHostCapability[]
   readonly actions: readonly string[]
   readonly skippedRegions: readonly string[]
   readonly safety: {
@@ -106,6 +110,8 @@ export type VisualLayoutViewProps = {
   readonly callbacks?: VisualHostCallbacks
   readonly onCustomize?: () => void
   readonly onReset?: () => void
+  /** Restore the trusted built-in layout after a whole-tree failure. */
+  readonly onRestoreBuiltin?: () => void
   readonly previewManifestFor?: (entry: VisualEffectiveEntry) => VisualManifestLike | undefined
   readonly preview?: boolean
   readonly previewWidth?: number
@@ -113,6 +119,10 @@ export type VisualLayoutViewProps = {
   readonly className?: string
   readonly layoutEntry?: VisualEffectiveEntry
   readonly origin?: VisualLayoutOrigin
+  /** Host platform layout used by the persistent bar to derive required
+   * capabilities from the controls its responsive presentation really shows.
+   * It never marks a capability as mounted. */
+  readonly hostLayout?: 'mobile' | 'desktop'
   readonly chapters?: readonly PlaybackChapter[]
   readonly progressEndControl?: ReactNode
   readonly onMountInfo?: (info: VisualLayoutMountInfo) => void
@@ -125,6 +135,14 @@ export type VisualLayoutViewProps = {
   readonly readOnlyDecoration?: ReactNode
   readonly surfaceAttributes?: Readonly<Record<string, string | number | boolean | undefined>>
   readonly onPointerDown?: PointerEventHandler<HTMLDivElement>
+  /** Host-owned resident surface is intentionally covered or hidden (for
+   * example the persistent player bar behind an open player surface). It
+   * stays mounted for transitions but must not add a safety rail or recovery
+   * controls while inactive. */
+  readonly inactive?: boolean
+  /** Internal marker used when the trusted built-in tree is already a recovery
+   * fallback for an invalid, unauthorized or render-failed layout. */
+  readonly recovery?: 'invalid' | 'unauthorized' | 'render'
 }
 
 export type {VisualReadOnlySlotContext, VisualReadOnlySlotRenderer, VisualReadOnlySlots, VisualReadOnlyWidget} from './VisualLayoutViewReadOnly'
@@ -135,6 +153,7 @@ type RenderContext = {
   readonly snapshot: VisualSelectionSnapshot
   readonly snapshotProvided: boolean
   readonly surface: string
+  readonly layoutRef: string
   readonly params: Readonly<Record<string, unknown>>
   readonly mergedCallbacks: VisualHostCallbacks
   readonly widgetCallbacks: VisualWidgetActionCallbacks
@@ -145,6 +164,8 @@ type RenderContext = {
   readonly nodeRefs?: Readonly<Record<string, Ref<HTMLElement | null>>>
   readonly controls: ReadonlyMap<VisualEffectiveEntry, readonly WidgetControl[]>
   readonly capabilities: Set<LayoutHostCapability>
+  readonly checks: LayoutMountCheck[]
+  readonly mountSequence: {value: number}
   readonly regions: VisualMountedRegion[]
   readonly mountedControls: VisualMountedControl[]
   readonly mountedSlots: VisualMountedSlot[]
@@ -157,6 +178,7 @@ type RenderContext = {
   readonly playback: VisualPlaybackController
   readonly chapters?: readonly PlaybackChapter[]
   readonly progressEndControl?: ReactNode
+  readonly skipImplicitVolumeRegion: boolean
   readonly scopeRegion?: string
   readonly scopeSource: 'layout' | 'widget'
 }
@@ -219,12 +241,34 @@ function widgetTrustedForMount(entry: VisualEffectiveEntry, context: RenderConte
   return visualExtensionForEntry(entry, context.snapshot) !== undefined
 }
 
+function mountCheckSource(source: RenderContext['scopeSource'] | 'safety', scopeSource: RenderContext['scopeSource']): LayoutMountCheck['source'] {
+  if (source === 'safety') return 'safety'
+  if (scopeSource === 'widget') return 'widget'
+  return 'layout'
+}
+
+// eslint-disable-next-line sonarjs/cognitive-complexity -- Host control registration binds typed params, availability, mount checks and audit metadata in one place.
 function registerControl(
   control: unknown,
   context: RenderContext,
   source: RenderContext['scopeSource'] | 'safety',
   nodeKey: string,
-  options: {readonly region?: string; readonly ref?: string; readonly params?: unknown; readonly focus?: string} = {}
+  options: {
+    readonly region?: string
+    readonly ref?: string
+    readonly params?: unknown
+    readonly focus?: string
+    readonly key?: string
+    readonly mountId?: string
+    readonly slot?: HostSlotId
+    readonly expectedControls?: readonly HostControlId[]
+    readonly expectedIndex?: number
+    readonly binding?: string
+    readonly kind?: LayoutMountCheck['kind']
+    readonly capabilityActive?: boolean
+    readonly interactive?: boolean
+    readonly authorize?: () => boolean
+  } = {}
 ): {readonly canonical?: HostControlId; readonly availability?: ReturnType<typeof resolveHostControlAvailability>} {
   const spec = getHostControlSpec(control)
   if (!spec) return {}
@@ -237,10 +281,40 @@ function registerControl(
     params
   })
   if (availability.available) for (const capability of availability.capabilities) context.capabilities.add(capability)
+  const kind = options.kind ?? 'control'
+  const key = options.key ?? options.mountId ?? `${nodeKey}:${spec.id}:${++context.mountSequence.value}`
+  const capabilityActive = options.capabilityActive ?? availability.available
+  if (spec.capability || options.slot) {
+    context.checks.push({
+      key,
+      control: spec.id,
+      ...(spec.capability ? {capability: spec.capability} : {}),
+      actions: availability.actions,
+      source: mountCheckSource(source, context.scopeSource),
+      ...(options.region ? {region: options.region} : {}),
+      ...(options.ref ? {ref: options.ref} : {}),
+      ...(availability.focus ? {focus: availability.focus} : {}),
+      ...(options.focus ? {focus: options.focus} : {}),
+      params,
+      nodeKey,
+      kind,
+      ...(options.mountId ? {mountId: options.mountId} : {}),
+      ...(options.slot ? {slot: options.slot} : {}),
+      ...(options.expectedControls ? {expectedControls: options.expectedControls} : {}),
+      ...(options.expectedIndex !== undefined ? {expectedIndex: options.expectedIndex} : {}),
+      ...(options.binding ? {binding: options.binding} : {}),
+      interactive: options.interactive ?? spec.interactive,
+      capabilityActive,
+      declaredAvailable: availability.available,
+      ...(availability.reason ? {declaredReason: availability.reason} : {}),
+      authorize: options.authorize ?? context.guard
+    })
+  }
   context.mountedControls.push(
     Object.freeze({
       control: spec.id,
       key: nodeKey,
+      checkKey: key,
       ...(options.region ? {region: options.region} : {}),
       ...(options.ref ? {ref: options.ref} : {}),
       source: source === 'safety' ? 'safety' : context.scopeSource,
@@ -259,15 +333,17 @@ function registerControl(
 function controlResult(control: unknown, context: RenderContext, source: RenderContext['scopeSource'] | 'safety', nodeKey: string, options: {readonly region?: string; readonly ref?: string; readonly params?: unknown} = {}): RenderResult {
   const spec = getHostControlSpec(control)
   if (!spec) return EMPTY_RESULT
-  registerControl(spec.id, context, source, nodeKey, options)
+  const mountId = `${nodeKey}:${spec.id}:${++context.mountSequence.value}`
+  registerControl(spec.id, context, source, nodeKey, {...options, mountId, key: mountId, kind: 'control'})
   return {
-    content: <VisualHostControl control={spec.id} callbacks={context.mergedCallbacks} compact params={options.params} guard={context.guard} authorized={context.authorized} chapters={context.chapters} progressEndControl={context.progressEndControl} />,
+    content: <VisualHostControl control={spec.id} callbacks={context.mergedCallbacks} compact params={options.params} guard={context.guard} authorized={context.authorized} chapters={context.chapters} progressEndControl={context.progressEndControl} mountId={mountId} />,
     empty: false,
     contentKind: 'control',
     control: spec.id
   }
 }
 
+// eslint-disable-next-line sonarjs/cognitive-complexity -- One widget exposes only its verified full-range ratio controls.
 function recordWidgetControls(entry: VisualEffectiveEntry, regionId: string, nodeKey: string, controls: readonly WidgetControl[], available: boolean, context: RenderContext) {
   const durationReady = context.playback.state.durationSeconds > 0
   for (const control of controls) {
@@ -275,10 +351,34 @@ function recordWidgetControls(entry: VisualEffectiveEntry, regionId: string, nod
     const usable = available && (capability !== 'seek' || durationReady)
     const capabilityAvailable = usable && control.fullRange
     if (capabilityAvailable) context.capabilities.add(capability)
+    const key = `${nodeKey}:widget:${control.action}:${regionId}`
+    const controlId: HostControlId = capability === 'volume' ? 'volume' : 'seek'
+    context.checks.push({
+      key,
+      control: controlId,
+      capability,
+      actions: usable ? [control.action] : [],
+      source: 'widget',
+      region: regionId,
+      ref: entry.reference,
+      focus: capability === 'volume' ? 'volume-dial' : `${control.action}-dial`,
+      params: Object.freeze({}),
+      nodeKey,
+      kind: 'widget',
+      expectedControls: [controlId],
+      expectedIndex: 0,
+      binding: control.action,
+      interactive: true,
+      capabilityActive: capabilityAvailable,
+      declaredAvailable: usable,
+      ...(available ? {} : {declaredReason: 'unauthorized_or_missing'}),
+      authorize: () => context.guard() && widgetTrustedForMount(entry, context, controls)
+    })
     context.mountedControls.push(
       Object.freeze({
         control: control.action,
         key: `${nodeKey}:${control.action}`,
+        checkKey: key,
         region: regionId,
         ref: entry.reference,
         source: 'widget',
@@ -308,12 +408,14 @@ function widgetContent(entry: VisualEffectiveEntry, regionId: string, nodeKey: s
   )
   if (controls.length) {
     recordWidgetControls(entry, regionId, nodeKey, controls, available, context)
+    if (!available) return EMPTY_RESULT
     return {
       content: <VisualWidgetRuntime entry={entry} snapshot={context.snapshot} surface={context.surface} region={regionId} compact controls={controls} params={context.params} callbacks={context.widgetCallbacks} guard={context.guard} />,
       empty: false,
       contentKind: 'widget'
     }
   }
+  if (!available) return EMPTY_RESULT
   const widgetRoot = normalizeVisualLayoutTree(entry.document.root, 'widget.root')
   if (!widgetRoot) return EMPTY_RESULT
   const childContext: RenderContext = {
@@ -362,14 +464,22 @@ function hostSlotResult(spec: HostSlotSpec, nodeKey: string, context: RenderCont
   // derived built-in layout) only receives them while its own authorization
   // is still valid; revoked or stale plugin layouts cannot mount host actions.
   const raw = context.authorized ? context.hostSlots[spec.id] : undefined
-  let singleControl: HostControlId | undefined
-  for (const control of spec.controls) {
-    const registered = registerControl(control, context, context.scopeSource, `${nodeKey}:${control}`, {region: regionId})
-    if (spec.controls.length === 1) singleControl = registered.canonical
-  }
   const provided = raw !== null && raw !== undefined
   context.mountedSlots.push(Object.freeze({slot: spec.id, region: regionId, key: nodeKey, provided}))
-  if (!provided) return {...EMPTY_RESULT, ...(singleControl ? {control: singleControl} : {})}
+  if (!provided) return EMPTY_RESULT
+  let singleControl: HostControlId | undefined
+  for (const [index, control] of spec.controls.entries()) {
+    const registered = registerControl(control, context, context.scopeSource, nodeKey, {
+      region: regionId,
+      key: `${nodeKey}:slot:${spec.id}:${control}`,
+      slot: spec.id,
+      kind: 'slot',
+      expectedControls: spec.controls,
+      expectedIndex: index,
+      interactive: getHostControlSpec(control)?.interactive ?? true
+    })
+    if (spec.controls.length === 1) singleControl = registered.canonical
+  }
   return {
     content: slotContent(spec.id, context),
     empty: false,
@@ -384,14 +494,22 @@ function namedSlotRegionResult(plan: VisualRegionPlan, slotSpec: HostSlotSpec | 
   // A legal widget binding for the region replaces the host content. It is
   // checked before the named host slot so a widget never gets swallowed by
   // the default lyrics placeholder.
-  if (isWidgetEntry(entry)) return widgetContent(entry, id, nodeKey, context)
+  if (isWidgetEntry(entry)) {
+    const controls = context.controls.get(entry)
+    if (controls && context.authorized && widgetTrustedForMount(entry, context, controls)) return widgetContent(entry, id, nodeKey, context)
+    if (controls) context.widgets.push(Object.freeze({reference: entry.reference ?? '', region: id, key: nodeKey, available: false, controls: Object.freeze(controls.map(control => control.action))}))
+  }
   if (!context.authorized) return EMPTY_RESULT
   if (slotSpec && context.hostSlots[slotSpec.id] !== undefined) return hostSlotResult(slotSpec, nodeKey, context, id)
   return plan.slot === 'lyrics' ? slotResult(nodeKey, context, id, 'lyrics') : EMPTY_RESULT
 }
 
 function replacementRegionResult(entry: VisualEffectiveEntry | undefined, slotSpec: HostSlotSpec | undefined, id: string, nodeKey: string, context: RenderContext): RenderResult | undefined {
-  if (isWidgetEntry(entry)) return widgetContent(entry, id, nodeKey, context)
+  if (isWidgetEntry(entry)) {
+    const controls = context.controls.get(entry)
+    if (controls && context.authorized && widgetTrustedForMount(entry, context, controls)) return widgetContent(entry, id, nodeKey, context)
+    if (controls) context.widgets.push(Object.freeze({reference: entry.reference ?? '', region: id, key: nodeKey, available: false, controls: Object.freeze(controls.map(control => control.action))}))
+  }
   if (slotSpec && context.scopeSource === 'layout' && context.authorized && context.hostSlots[slotSpec.id] !== undefined) return hostSlotResult(slotSpec, nodeKey, context, id)
   return undefined
 }
@@ -435,7 +553,28 @@ function componentContent(node: VisualLayoutNode, nodeKey: string, context: Rend
   return EMPTY_RESULT
 }
 
+class LayoutRegionBoundary extends Component<{readonly resetKey: string; readonly children?: ReactNode}, {failed: boolean}> {
+  state = {failed: false}
+
+  static getDerivedStateFromError() {
+    return {failed: true}
+  }
+
+  componentDidUpdate(previous: {readonly resetKey: string}) {
+    if (this.state.failed && previous.resetKey !== this.props.resetKey) this.setState({failed: false})
+  }
+
+  render() {
+    if (this.state.failed) return <div className="visual-layout-region-fallback" data-layout-fallback="region" role="status" aria-label="区域暂不可用" />
+    return <>{this.props.children}</>
+  }
+}
+
 function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderContext) {
+  if (context.scopeSource === 'layout' && context.skipImplicitVolumeRegion && node.id === 'player.volume' && !node.requiredAction) {
+    context.skippedRegions.push(node.id)
+    return <Fragment key={nodeKey} />
+  }
   const result = regionContent(node, nodeKey, context)
   if (node.optional && result.empty) {
     if (context.scopeSource === 'layout') context.skippedRegions.push(node.id ?? nodeKey)
@@ -457,9 +596,20 @@ function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderCo
   const extraClass = node.id ? context.nodeClasses?.[node.id] : undefined
   const attributes = node.id ? context.nodeAttributes?.[node.id] : undefined
   const hostRef = node.id ? (context.nodeRefs?.[node.id] as Ref<HTMLDivElement> | undefined) : undefined
+  const resetKey = `${context.layoutRef}:${nodeKey}:${context.snapshot.revision}`
   return (
-    <div key={nodeKey} ref={hostRef} className={classNames('visual-layout-node', 'visual-layout-region', node.clip && 'visual-layout-clip', node.safeArea && 'visual-layout-safe', extraClass)} data-region={node.id} data-accept={accept} data-layout-id={node.id} style={nodeStyle(node)} {...attributes}>
-      {result.content}
+    <div
+      key={nodeKey}
+      ref={hostRef}
+      className={classNames('visual-layout-node', 'visual-layout-region', node.clip && 'visual-layout-clip', node.safeArea && 'visual-layout-safe', extraClass)}
+      data-region={node.id}
+      data-accept={accept}
+      data-layout-id={node.id}
+      data-mount-key={nodeKey}
+      style={nodeStyle(node)}
+      {...attributes}
+    >
+      <LayoutRegionBoundary resetKey={resetKey}>{result.content}</LayoutRegionBoundary>
     </div>
   )
 }
@@ -470,9 +620,10 @@ function renderComponent(node: VisualLayoutNode, nodeKey: string, context: Rende
   const extraClass = node.id ? context.nodeClasses?.[node.id] : undefined
   const attributes = node.id ? context.nodeAttributes?.[node.id] : undefined
   const hostRef = node.id ? (context.nodeRefs?.[node.id] as Ref<HTMLDivElement> | undefined) : undefined
+  const resetKey = `${context.layoutRef}:${nodeKey}:${context.snapshot.revision}`
   return (
-    <div key={nodeKey} ref={hostRef} className={classNames('visual-layout-node', 'visual-layout-component', node.clip && 'visual-layout-clip', extraClass)} data-ref={node.ref} style={nodeStyle(node)} {...attributes}>
-      {result.content}
+    <div key={nodeKey} ref={hostRef} className={classNames('visual-layout-node', 'visual-layout-component', node.clip && 'visual-layout-clip', extraClass)} data-ref={node.ref} data-mount-key={nodeKey} style={nodeStyle(node)} {...attributes}>
+      <LayoutRegionBoundary resetKey={resetKey}>{result.content}</LayoutRegionBoundary>
     </div>
   )
 }
@@ -505,6 +656,115 @@ function displayContentFor(displayMode: 'lyrics' | 'cover', lyrics: ReactNode, s
   )
 }
 
+function isValidLayoutDocument(layout: VisualLayoutDocument | undefined): boolean {
+  try {
+    if (!layout || typeof layout !== 'object' || layout.schema !== 1) return false
+    if (!normalizeVisualLayoutTree(layout.root)) return false
+    if (layout.breakpoints !== undefined) {
+      if (!Array.isArray(layout.breakpoints)) return false
+      for (const point of layout.breakpoints) {
+        if (!point || typeof point !== 'object' || !normalizeVisualLayoutTree((point as {readonly root?: unknown}).root)) return false
+      }
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
+const IMPLICIT_VOLUME_OMITTED_SURFACES: ReadonlySet<string> = new Set(['player', 'lyrics', 'compact-player'])
+
+function matchesPublishedBuiltinLayout(layoutRef: string, layout: VisualLayoutDocument): boolean {
+  const reference = parseVisualBuiltinLayoutReference(layoutRef)
+  if (!reference || reference.reference !== layoutRef || reference.surface !== layout.surface) return false
+  const record = getVisualBuiltinLayout(reference.surface, reference.version)
+  if (!record || record.reference !== layoutRef || record.surface !== layout.surface) return false
+  const actualRoot = normalizeVisualLayoutTree(layout.root, 'layout.root')
+  const expectedRoot = normalizeVisualLayoutTree(record.document.root, 'layout.root')
+  return Boolean(actualRoot && expectedRoot && JSON.stringify(actualRoot) === JSON.stringify(expectedRoot))
+}
+
+function resolveTrustedBuiltinLayout(surface: string, layoutSurface: unknown, excludeReference?: string) {
+  const candidates = new Set<string>()
+  if (typeof surface === 'string' && surface) candidates.add(surface)
+  if (typeof layoutSurface === 'string' && layoutSurface) candidates.add(layoutSurface)
+  for (const candidate of candidates) {
+    const resolved = resolveVisualBuiltinLayout(candidate)
+    if (!resolved.ok) continue
+    if (excludeReference && resolved.reference === excludeReference) continue
+    return {layout: resolved.layout, layoutRef: resolved.reference, entry: resolved.entry}
+  }
+  return undefined
+}
+
+function restoreVisualBuiltin(props: VisualLayoutViewProps) {
+  if (props.onRestoreBuiltin) {
+    props.onRestoreBuiltin()
+    return
+  }
+  const localPreview = Boolean(props.preview || props.playback?.preview)
+  if (localPreview) return
+  if (props.snapshot && !isVisualSelectionCurrent(props.snapshot)) return
+  const current = getVisualSelection()
+  const target = props.layoutEntry?.target ?? `layout:${props.layout?.surface || props.surface}`
+  const device = props.snapshot?.device ?? current.device
+  void (async () => {
+    const restored = await restoreVisualBuiltinPreference({target, device})
+    if (!restored.ok) return
+    clearVisualLayoutOverride(target, device)
+  })().catch(() => undefined)
+}
+
+function recoveryActiveStatus(status: string): boolean {
+  return status === 'playing' || status === 'buffering' || status === 'resolving'
+}
+
+function resolveActiveRecovery(recovery: VisualLayoutViewProps['recovery'], needsFallback: boolean, hasFallback: boolean, unauthorized: boolean): VisualLayoutViewProps['recovery'] {
+  if (recovery) return recovery
+  if (!needsFallback || !hasFallback) return undefined
+  return unauthorized ? 'unauthorized' : 'invalid'
+}
+
+function VisualRecoveryControls({surface, callbacks, onRestore, showPlay, showBack, showRestore}: {readonly surface: string; readonly callbacks?: VisualHostCallbacks; readonly onRestore: () => void; readonly showPlay: boolean; readonly showBack: boolean; readonly showRestore: boolean}) {
+  const playback = useVisualPlayback()
+  const current = useVisualPlaybackSelector(state => state.current)
+  const status = useVisualPlaybackSelector(state => state.status)
+  const active = recoveryActiveStatus(status)
+  const back = callbacks?.onBack ?? callbacks?.onExpand
+  return (
+    <div className="visual-layout-recovery visual-layout-safety-controls" role="group" aria-label="播放恢复控制" data-recovery-surface={surface}>
+      {showPlay && (
+        <button type="button" className="ui-btn ui-btn-ghost visual-host-control visual-host-play visual-layout-recovery-play" data-focus="visual:recovery-play" data-primary-focus aria-label={active ? '暂停' : '播放'} title={active ? '暂停' : '播放'} disabled={!current} onClick={() => playback.actions.toggle()}>
+          {active ? '暂停' : '播放'}
+        </button>
+      )}
+      {showBack && (
+        <button type="button" className="ui-btn ui-btn-ghost visual-host-control visual-layout-recovery-back" data-focus="visual:recovery-back" aria-label="返回" title="返回" disabled={!back} onClick={() => back?.()}>
+          返回
+        </button>
+      )}
+      {showRestore && (
+        <button type="button" className="ui-btn ui-btn-ghost visual-host-control visual-layout-recovery-restore" data-focus="visual:recovery-restore" aria-label="恢复内置" title="恢复内置" onClick={onRestore}>
+          恢复内置
+        </button>
+      )}
+    </div>
+  )
+}
+
+function VisualLayoutFatalRecovery({surface, callbacks, preview, className, onRestore}: Readonly<{surface: string; callbacks?: VisualHostCallbacks; preview?: boolean; className?: string; onRestore: () => void}>) {
+  return (
+    <div className={classNames('visual-layout-surface', `visual-layout-surface-${surface}`, 'visual-layout-recovery-surface', className)} data-visual-layout={surface} data-layout-preview={preview || undefined} data-layout-recovery="fatal">
+      <div className="visual-layout-recovery-message" role="status">
+        <strong>播放布局暂不可用</strong>
+        <small>仍可使用最小播放控制</small>
+      </div>
+      <VisualRecoveryControls surface={surface} callbacks={callbacks} onRestore={onRestore} showPlay showBack showRestore={!preview} />
+    </div>
+  )
+}
+
+// eslint-disable-next-line sonarjs/cognitive-complexity -- The shared view body coordinates mount auditing, recovery fallback and safety rails in one render pass.
 function VisualLayoutViewBody({
   snapshot,
   layout,
@@ -520,48 +780,119 @@ function VisualLayoutViewBody({
   callbacks = {},
   onCustomize,
   onReset,
+  onRestoreBuiltin,
   previewManifestFor,
   preview = false,
   previewWidth,
   className,
   layoutEntry,
   origin,
+  hostLayout,
   chapters,
   progressEndControl,
-  onMountInfo
+  onMountInfo,
+  inactive = false,
+  recovery
 }: VisualLayoutViewProps) {
   const playback = useVisualPlayback()
   const localPreview = preview || playback.preview
   const viewportWidth = useViewportWidth()
   const safeArea = useSafeArea()
   const width = previewWidth ?? viewportWidth
-  const [displayMode, setDisplayMode] = useState<'lyrics' | 'cover'>('lyrics')
-  const selected = useMemo(() => selectLayoutRoot(layout, width), [layout, width])
-  const root = useMemo(() => (override && override.layoutRef === layoutRef ? cloneLayoutTree(override.root) : selected), [override, layoutRef, selected])
-  const tokens = useMemo(() => visualLayoutTokens(params), [params])
-  const effectiveSnapshot = snapshot ?? EMPTY_SNAPSHOT
-  const snapshotProvided = snapshot !== undefined
-  const pluginLayoutEntry = layoutEntry ?? findLayoutEntry(snapshot, layoutRef)
-  const pluginManaged = Boolean(pluginLayoutEntry && pluginLayoutEntry.kind === 'plugin' && pluginLayoutEntry.category === 'layouts')
-  const layoutGuard = () => {
+  const layoutValid = useMemo(() => isValidLayoutDocument(layout), [layout])
+  const originalPluginEntry = layoutEntry ?? findLayoutEntry(snapshot, layoutRef)
+  const originalPluginManaged = Boolean(originalPluginEntry && originalPluginEntry.kind === 'plugin' && originalPluginEntry.category === 'layouts')
+  const originalGuard = () => {
     if (localPreview) return true
-    if (!pluginManaged || !pluginLayoutEntry) return true
+    if (!originalPluginManaged || !originalPluginEntry) return true
     if (!snapshot) return true
-    if (isVisualSelectionCurrent(snapshot)) return visualExtensionForEntry(pluginLayoutEntry, snapshot) !== undefined
+    if (isVisualSelectionCurrent(snapshot)) return visualExtensionForEntry(originalPluginEntry, snapshot) !== undefined
     // Host-provided preview manifests remain the explicit fixture path for
     // editor/test previews that are not installed in the visual host.
     return Boolean(previewManifestFor)
   }
-  const layoutAuthorized = localPreview || !pluginManaged || layoutGuard()
-  const hostSlots = useMemo<VisualHostSlots>(() => ({...(lyrics !== undefined ? {lyrics} : {}), ...slots}), [slots, lyrics])
+  const originalAuthorized = localPreview || !originalPluginManaged || originalGuard()
+  const unauthorized = !originalAuthorized
+  const needsFallback = !layoutValid || unauthorized
+  const fallbackBuiltin = useMemo(() => {
+    if (!needsFallback) return undefined
+    const resolved = resolveTrustedBuiltinLayout(surface, layout?.surface)
+    if (!resolved) return undefined
+    return {...resolved, origin: 'builtin-fallback' as const}
+  }, [needsFallback, layout?.surface, surface])
+  const fatal = needsFallback && !fallbackBuiltin
+  const activeLayout = needsFallback && fallbackBuiltin ? fallbackBuiltin.layout : layout
+  const activeLayoutRef = needsFallback && fallbackBuiltin ? fallbackBuiltin.layoutRef : layoutRef
+  const activeLayoutEntry = needsFallback && fallbackBuiltin ? fallbackBuiltin.entry : layoutEntry
+  const activeOrigin = needsFallback && fallbackBuiltin ? fallbackBuiltin.origin : origin
+  const activeRecovery = resolveActiveRecovery(recovery, needsFallback, Boolean(fallbackBuiltin), unauthorized)
+  const selected = useMemo(() => {
+    if (fatal) return undefined
+    try {
+      return selectLayoutRoot(activeLayout, width)
+    } catch {
+      return undefined
+    }
+  }, [activeLayout, fatal, width])
+  const root = useMemo(() => {
+    if (!selected) return undefined
+    try {
+      return override && override.layoutRef === activeLayoutRef ? cloneLayoutTree(override.root) : selected
+    } catch {
+      return undefined
+    }
+  }, [override, activeLayoutRef, selected])
+  const tokens = useMemo(() => visualLayoutTokens(params), [params])
+  const effectiveSnapshot = snapshot ?? EMPTY_SNAPSHOT
+  const snapshotProvided = snapshot !== undefined
+  const activePluginEntry = activeLayoutEntry ?? findLayoutEntry(snapshot, activeLayoutRef)
+  const activePluginManaged = Boolean(activePluginEntry && activePluginEntry.kind === 'plugin' && activePluginEntry.category === 'layouts')
+  const layoutGuard = () => {
+    if (localPreview) return true
+    if (!activePluginManaged || !activePluginEntry) return true
+    if (!snapshot) return true
+    if (isVisualSelectionCurrent(snapshot)) return visualExtensionForEntry(activePluginEntry, snapshot) !== undefined
+    return Boolean(previewManifestFor)
+  }
+  const layoutAuthorized = localPreview || !activePluginManaged || layoutGuard()
+  // Built-in and derived player/lyrics/compact templates expose an optional
+  // volume region only for explicit bindings. Omit its implicit control in
+  // host, preview and recovery paths while keeping explicit host/built-in
+  // volume bindings and widget controls (e.g. turntable) untouched.
+  const volumeTemplate = IMPLICIT_VOLUME_OMITTED_SURFACES.has(surface) && (activeLayoutEntry?.kind === 'builtin' || Boolean(activeLayoutEntry?.base) || (!activeLayoutEntry && matchesPublishedBuiltinLayout(activeLayoutRef, activeLayout)))
+  const volumeEntry = effectiveSnapshot.byTarget['region:player.volume']
+  const explicitHostOrBuiltinVolume = hostControlOf(volumeEntry) === 'volume' || Boolean(volumeEntry && volumeEntry.kind === 'builtin' && !volumeEntry.reason)
+  const explicitWidgetVolume = Boolean(volumeEntry && volumeEntry.kind === 'plugin' && volumeEntry.category === 'widgets')
+  const suppressImplicitVolume = volumeTemplate && !explicitHostOrBuiltinVolume
+  const skipImplicitVolumeRegion = volumeTemplate && !explicitHostOrBuiltinVolume && !explicitWidgetVolume
+  const activeSlots = useMemo<VisualHostSlots | undefined>(() => {
+    if (activeRecovery === 'unauthorized') {
+      if (surface === 'large-screen') return {volume: null}
+      if (volumeTemplate) return suppressImplicitVolume ? {volume: null} : undefined
+      return undefined
+    }
+    if (suppressImplicitVolume) return {...slots, volume: null}
+    return slots
+  }, [activeRecovery, surface, slots, suppressImplicitVolume, volumeTemplate])
+  const hostSlots = useMemo<VisualHostSlots>(() => ({...(activeRecovery === 'unauthorized' || lyrics === undefined ? {} : {lyrics}), ...activeSlots}), [activeRecovery, activeSlots, lyrics])
+  const layoutIdentity = `${activeLayoutRef}:${activeLayoutEntry?.reference ?? ''}:${activeLayoutEntry?.digest ?? ''}:${override?.layoutRef ?? ''}`
+  const [displayState, setDisplayState] = useState<{readonly layout: string; readonly mode: 'lyrics' | 'cover'}>(() => ({layout: layoutIdentity, mode: 'lyrics'}))
+  const displayMode = displayState.layout === layoutIdentity ? displayState.mode : 'lyrics'
+  const hostDisplayToggle = typeof callbacks.onDisplayToggle === 'function' || (hostSlots.lyrics_toggle !== undefined && hostSlots.lyrics_toggle !== null)
+  const canDisplayToggle = hostDisplayToggle || Boolean(root && layoutHasLyricsToggle(root, {hostSlotProvided: hostSlots.lyrics_toggle !== undefined && hostSlots.lyrics_toggle !== null, hostSlotOmitted: hostSlots.lyrics_toggle === null}))
+  const effectiveDisplayMode = root && displayMode === 'cover' && hasSimultaneousDisplay(root) && !canDisplayToggle ? 'lyrics' : displayMode
   const mergedCallbacks: VisualHostCallbacks = useMemo(() => {
     const base = localPreview ? {...callbacks, onBack: undefined, onExpand: undefined, onQueue: undefined, onFavorite: undefined} : callbacks
     return {
       ...base,
-      displayMode,
-      onDisplayToggle: () => setDisplayMode(mode => (mode === 'lyrics' ? 'cover' : 'lyrics'))
+      displayMode: effectiveDisplayMode,
+      onDisplayToggle: () =>
+        setDisplayState(previous => {
+          const current = previous.layout === layoutIdentity ? previous.mode : 'lyrics'
+          return {layout: layoutIdentity, mode: current === 'lyrics' ? 'cover' : 'lyrics'}
+        })
     }
-  }, [callbacks, displayMode, localPreview])
+  }, [callbacks, effectiveDisplayMode, layoutIdentity, localPreview])
   const widgetCallbacks: VisualWidgetActionCallbacks = useMemo(
     () => ({
       onDisplayToggle: mergedCallbacks.onDisplayToggle,
@@ -581,18 +912,15 @@ function VisualLayoutViewBody({
     }
     return plans
   }, [effectiveSnapshot, surface, params, previewManifestFor])
-  const coverRole = hasRegionRole(root, 'player.cover', 'artwork')
-  const titleRole = hasRegionRole(root, 'player.title', 'title')
-  // Hidden regions are intentionally absent. Keep fallback cover/title
-  // suppressed for hidden declarations so mirroring the old page cannot bring
-  // back a title or cover the layout explicitly hid.
-  const coverHidden = !coverRole && hasRegionRole(root, 'player.cover', 'artwork', {includeHidden: true})
-  const titleHidden = !titleRole && hasRegionRole(root, 'player.title', 'title', {includeHidden: true})
-  const displayContent = displayContentFor(displayMode, hostSlots.lyrics, !coverRole && !coverHidden, !titleRole && !titleHidden)
+  // Hidden regions are intentionally absent from the rendered tree and role
+  // scans. Suppress the compact fallback cover/title when a declaration is
+  // hidden so mirroring the old page cannot bring back content the layout hid.
+  const displayContent = root ? displayContentFor(effectiveDisplayMode, hostSlots.lyrics, !hasRegionRole(root, 'player.cover', 'artwork', {includeHidden: true}), !hasRegionRole(root, 'player.title', 'title', {includeHidden: true})) : null
   const context: RenderContext = {
     snapshot: effectiveSnapshot,
     snapshotProvided,
     surface,
+    layoutRef: activeLayoutRef,
     params,
     mergedCallbacks,
     widgetCallbacks,
@@ -603,6 +931,8 @@ function VisualLayoutViewBody({
     ...(nodeRefs ? {nodeRefs} : {}),
     controls,
     capabilities: new Set(),
+    checks: [],
+    mountSequence: {value: 0},
     regions: [],
     mountedControls: [],
     mountedSlots: [],
@@ -615,22 +945,45 @@ function VisualLayoutViewBody({
     playback,
     ...(chapters ? {chapters} : {}),
     ...(progressEndControl !== undefined ? {progressEndControl} : {}),
+    skipImplicitVolumeRegion,
     scopeSource: 'layout'
   }
-  // Build the tree and its safety rail in one pass. A declaration alone cannot
-  // suppress a fallback when a widget is unavailable, unauthorized or a
-  // callback/permission is missing.
-  // The root key stays stable across layout replacement so host slots (video,
-  // lyrics scroller, clocks) keep their React identity when only the layout
-  // document changes.
-  const content = renderLayoutTree(root, 0, 'root', layoutTreePolicies(context))
-  const layoutCapabilities = [...context.capabilities].sort(compareText)
-  const safetyStatusState = safetyStatus(context.capabilities)
-  const mountedMainControls = new Set(context.mountedControls.filter(item => item.source !== 'safety').map(item => item.control))
-  const missingSafetyControls = safetyStatusState.missingControls.filter(item => !mountedMainControls.has(item.control))
-  const missingSafetySeek = safetyStatusState.missingSeek && !mountedMainControls.has('seek')
-  const missingSafetyVolume = safetyStatusState.missingVolume && !mountedMainControls.has('volume')
-  const showSafetyControls = missingSafetyControls.length > 0 || missingSafetySeek || missingSafetyVolume
+  const content = root && !fatal ? renderLayoutTree(root, 0, 'root', layoutTreePolicies(context)) : null
+  const layoutChecks = [...context.checks]
+  const [auditState, setAuditState] = useState<{
+    readonly checksSignature: string
+    readonly resultSignature: string
+    readonly surfaceInert: boolean
+    readonly results: ReadonlyMap<string, LayoutMountAudit>
+  } | null>(null)
+  const surfaceRef = useRef<HTMLDivElement>(null)
+  const observerSyncRef = useRef<(() => void) | null>(null)
+  const isMountedCheck = (check: LayoutMountCheck): boolean => {
+    const audited = auditState?.results.get(check.key)
+    return audited ? audited.effective : check.declaredAvailable
+  }
+  const layoutCapabilitySet = new Set<LayoutHostCapability>()
+  for (const check of layoutChecks) {
+    if (check.capability && check.capabilityActive && isMountedCheck(check)) layoutCapabilitySet.add(check.capability)
+  }
+  const layoutCapabilities = [...layoutCapabilitySet].sort(compareText)
+  const playerBarHost = surface === 'player-bar' && hostLayout && width > 0 ? {mobile: hostLayout === 'mobile', width} : undefined
+  const surfaceCapabilities = requiredCapabilitiesForLayout(root, surface, {hostDisplayToggle, ...(playerBarHost ? {playerBarHost} : {})})
+  const requiredCapabilities = volumeTemplate ? surfaceCapabilities.filter(capability => capability !== 'volume') : surfaceCapabilities
+  const stateUnavailableCapabilities = new Set<LayoutHostCapability>()
+  for (const check of layoutChecks) {
+    if (check.capability && !check.declaredAvailable && check.declaredReason && ['no_track', 'no_duration', 'not_applicable', 'missing_callback'].includes(check.declaredReason)) stateUnavailableCapabilities.add(check.capability)
+  }
+  const rawSafetyStatus = safetyStatus(layoutCapabilitySet, requiredCapabilities)
+  const missingSafetyControls = rawSafetyStatus.missingControls.filter(item => !stateUnavailableCapabilities.has(item.capability))
+  const missingSafetySeek = rawSafetyStatus.missingSeek && !stateUnavailableCapabilities.has('seek')
+  const missingSafetyVolume = rawSafetyStatus.missingVolume && !stateUnavailableCapabilities.has('volume')
+  // A host modal can inert the whole surface root or one of its ancestors.
+  // While blocked, the audit still reports the real DOM state (no capability
+  // is faked), but the safety rail must not duplicate controls behind the
+  // modal. Partial inert nodes inside the surface are not blocked.
+  const surfaceInert = auditState?.surfaceInert === true
+  const showSafetyControls = !inactive && !surfaceInert && (missingSafetyControls.length > 0 || missingSafetySeek || missingSafetyVolume)
   const safetyContent = showSafetyControls ? (
     <div className="visual-layout-safety-controls" role="toolbar" aria-label="安全播放控制">
       {missingSafetyControls.map(item => (
@@ -640,33 +993,92 @@ function VisualLayoutViewBody({
       {missingSafetyVolume && controlResult('volume', context, 'safety', 'safety:volume', {region: 'safety'}).content}
     </div>
   ) : null
+  const allChecks = context.checks
+  const allChecksSignature = allChecks.map(layoutMountCheckSignature).join('|')
+  const checkByKey = new Map(allChecks.map(check => [check.key, check]))
+  const auditedControls = context.mountedControls.map(item => {
+    const check = item.checkKey ? checkByKey.get(item.checkKey) : undefined
+    const mounted = check ? isMountedCheck(check) : item.available
+    const auditedReason = check ? auditState?.results.get(check.key)?.reason : undefined
+    const available = Boolean(item.available && mounted)
+    const reason = available ? undefined : (item.reason ?? auditedReason ?? 'not_mounted')
+    return Object.freeze({
+      ...item,
+      available,
+      ...(reason ? {reason} : {})
+    })
+  })
+  const finalCapabilitySet = new Set(layoutCapabilitySet)
+  for (const check of allChecks) {
+    if (check.source === 'safety' && check.capability && check.capabilityActive && isMountedCheck(check)) finalCapabilitySet.add(check.capability)
+  }
+  const capabilities = [...finalCapabilitySet].sort(compareText)
   const mountInfo: VisualLayoutMountInfo = {
-    layoutRef,
+    layoutRef: activeLayoutRef,
     surface,
     preview: localPreview,
-    ...(origin ? {origin} : {}),
+    ...(activeOrigin ? {origin: activeOrigin} : {}),
     regions: context.regions,
-    controls: context.mountedControls,
+    controls: auditedControls,
     slots: context.mountedSlots,
     widgets: context.widgets,
-    capabilities: [...context.capabilities].sort(compareText),
+    capabilities,
     layoutCapabilities,
-    actions: [...new Set(context.mountedControls.flatMap(item => (item.available ? item.actions : [])))].sort(compareText),
+    requiredCapabilities,
+    actions: [...new Set(auditedControls.flatMap(item => (item.available ? item.actions : [])))].sort(compareText),
     skippedRegions: context.skippedRegions,
     safety: {
       shown: Boolean(safetyContent),
-      controls: context.mountedControls.filter(item => item.source === 'safety').map(item => ({capability: item.capabilities[0] ?? item.control, control: item.control, available: item.available})),
-      seek: context.mountedControls.some(item => item.source === 'safety' && item.control === 'seek'),
-      volume: context.mountedControls.some(item => item.source === 'safety' && item.control === 'volume')
+      controls: auditedControls.filter(item => item.source === 'safety').map(item => ({capability: item.capabilities[0] ?? item.control, control: item.control, available: item.available})),
+      seek: auditedControls.some(item => item.source === 'safety' && item.control === 'seek'),
+      volume: auditedControls.some(item => item.source === 'safety' && item.control === 'volume')
     }
   }
   const mountInfoKey = JSON.stringify(mountInfo)
+  const auditCurrent = auditState?.checksSignature === allChecksSignature
+  const runtimeRef = useRef<{checks: readonly LayoutMountCheck[]; checksSignature: string; fatal: boolean}>({checks: [], checksSignature: '', fatal: false})
+  const committedAuditRef = useRef<{trigger: string; audited: boolean}>({trigger: '', audited: false})
+  const auditTrigger = `${allChecksSignature}|${fatal ? '1' : '0'}|${layoutAuthorized ? '1' : '0'}|${localPreview ? '1' : '0'}|${inactive ? '1' : '0'}|${activeRecovery ?? ''}|${activeLayoutRef}|${surface}|${effectiveSnapshot.revision}|${activePluginEntry?.reference ?? ''}|${activePluginEntry?.digest ?? ''}|${width}|${safeArea.top}:${safeArea.right}:${safeArea.bottom}:${safeArea.left}`
+  const runAudit = useCallback(() => {
+    if (runtimeRef.current.fatal) return
+    const surface = surfaceRef.current
+    const surfaceInert = layoutSurfaceInert(surface)
+    const results = auditLayoutMounts(surface, runtimeRef.current.checks)
+    const resultSignature = JSON.stringify([...results.entries()].map(([key, value]) => [key, value.effective, value.reason ?? '', value.binding ?? '']))
+    setAuditState(previous => (previous && previous.checksSignature === runtimeRef.current.checksSignature && previous.resultSignature === resultSignature && previous.surfaceInert === surfaceInert ? previous : {checksSignature: runtimeRef.current.checksSignature, resultSignature, surfaceInert, results}))
+  }, [setAuditState])
+  // Recheck real DOM state only when the audited declarations/authority change
+  // or a targeted geometry/DOM invalidation arrives; unrelated renders do not
+  // traverse or measure the tree.
+  useLayoutEffect(() => {
+    runtimeRef.current = {checks: allChecks, checksSignature: allChecksSignature, fatal}
+    const previous = committedAuditRef.current
+    const needsAudit = !fatal && (!previous.audited || previous.trigger !== auditTrigger)
+    committedAuditRef.current = {trigger: auditTrigger, audited: !fatal}
+    if (!needsAudit) return
+    observerSyncRef.current?.()
+    runAudit()
+  })
+  useLayoutEffect(() => {
+    if (fatal || typeof window === 'undefined' || typeof document === 'undefined') return
+    const rootElement = surfaceRef.current
+    if (!rootElement) return
+    const observer = observeLayoutMounts({root: rootElement, getChecks: () => runtimeRef.current.checks, onInvalidate: runAudit})
+    observerSyncRef.current = observer.sync
+    observer.sync()
+    return () => {
+      if (observerSyncRef.current === observer.sync) observerSyncRef.current = null
+      observer.dispose()
+    }
+  }, [fatal, runAudit])
   useEffect(() => {
-    onMountInfo?.(mountInfo)
+    if (fatal || !onMountInfo || !auditCurrent) return
+    onMountInfo(mountInfo)
     // The serialized snapshot is the stable identity for mount callbacks; the
     // object itself is rebuilt on every render together with the tree.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mountInfo is represented by mountInfoKey
-  }, [onMountInfo, mountInfoKey])
+  }, [onMountInfo, mountInfoKey, fatal, auditCurrent])
+  const restoreBuiltin = () => restoreVisualBuiltin({layout, layoutRef, surface, layoutEntry, snapshot, preview, playback, onReset, onRestoreBuiltin})
   const surfaceStyle = {
     ...tokens,
     '--layout-safe-top': `${safeArea.top}px`,
@@ -675,29 +1087,89 @@ function VisualLayoutViewBody({
     '--layout-safe-left': `${safeArea.left}px`
   } as CSSProperties
   const surfaceClass = classNames('visual-layout-surface', `visual-layout-surface-${surface}`, className)
+  if (fatal || !root) {
+    if (inactive) return null
+    return <VisualLayoutFatalRecovery surface={surface} callbacks={mergedCallbacks} preview={localPreview} className={className} onRestore={restoreBuiltin} />
+  }
   return (
-    <div className={surfaceClass} data-visual-layout={layout.surface} data-layout-preview={localPreview || undefined} style={surfaceStyle}>
+    <div ref={surfaceRef} className={surfaceClass} data-visual-layout={activeLayout.surface} data-layout-preview={localPreview || undefined} data-layout-recovery={activeRecovery || undefined} style={surfaceStyle}>
       {content}
-      <div className="visual-layout-safety" role="group" aria-label="播放页安全控条">
-        {safetyContent}
-        {(onCustomize || onReset) && (
-          <div className="visual-layout-safety-actions">
-            {onCustomize && (
-              <button type="button" className="ui-btn ui-btn-ghost visual-layout-customize" data-focus="visual:customize" aria-label="自定义播放搭配" title="自定义播放搭配" onClick={onCustomize}>
-                <SlidersHorizontal size={16} aria-hidden="true" />
-                <span>自定义</span>
-              </button>
-            )}
-            {onReset && (
-              <button type="button" className="ui-btn ui-btn-ghost visual-layout-reset" data-focus="visual:reset" aria-label="恢复默认搭配" title="恢复默认搭配" onClick={onReset}>
-                <RotateCcw size={15} aria-hidden="true" />
-                <span>恢复默认</span>
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+      {!inactive && (
+        <div className="visual-layout-safety" role="group" aria-label="播放页安全控条">
+          {safetyContent}
+          {activeRecovery && !localPreview && <VisualRecoveryControls surface={surface} callbacks={mergedCallbacks} onRestore={restoreBuiltin} showPlay={false} showBack={false} showRestore />}
+          {(onCustomize || onReset) && !activeRecovery && (
+            <div className="visual-layout-safety-actions">
+              {onCustomize && (
+                <button type="button" className="ui-btn ui-btn-ghost visual-layout-customize" data-focus="visual:customize" aria-label="自定义播放搭配" title="自定义播放搭配" onClick={onCustomize}>
+                  <SlidersHorizontal size={16} aria-hidden="true" />
+                  <span>自定义</span>
+                </button>
+              )}
+              {onReset && (
+                <button type="button" className="ui-btn ui-btn-ghost visual-layout-reset" data-focus="visual:reset" aria-label="恢复默认搭配" title="恢复默认搭配" onClick={onReset}>
+                  <RotateCcw size={15} aria-hidden="true" />
+                  <span>恢复默认</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
+  )
+}
+
+class SingleTreeBoundary extends Component<{readonly resetKey: string; readonly fallback: ReactNode; readonly children?: ReactNode}, {failed: boolean}> {
+  state = {failed: false}
+
+  static getDerivedStateFromError() {
+    return {failed: true}
+  }
+
+  componentDidUpdate(previous: {readonly resetKey: string}) {
+    if (this.state.failed && previous.resetKey !== this.props.resetKey) this.setState({failed: false})
+  }
+
+  render() {
+    return this.state.failed ? <>{this.props.fallback}</> : <>{this.props.children}</>
+  }
+}
+
+class LayoutTreeBoundary extends Component<{readonly resetKey: string; readonly fallback: ReactNode | null; readonly fatalFallback: ReactNode; readonly children?: ReactNode}, {failed: boolean}> {
+  state = {failed: false}
+
+  static getDerivedStateFromError() {
+    return {failed: true}
+  }
+
+  componentDidUpdate(previous: {readonly resetKey: string}) {
+    if (this.state.failed && previous.resetKey !== this.props.resetKey) this.setState({failed: false})
+  }
+
+  render() {
+    if (!this.state.failed) return <>{this.props.children}</>
+    if (!this.props.fallback) return <>{this.props.fatalFallback}</>
+    return (
+      <SingleTreeBoundary resetKey={this.props.resetKey} fallback={this.props.fatalFallback}>
+        {this.props.fallback}
+      </SingleTreeBoundary>
+    )
+  }
+}
+
+function VisualLayoutTreeHost(props: VisualLayoutViewProps) {
+  const fallbackBuiltin = useMemo(() => {
+    if (!isValidLayoutDocument(props.layout)) return undefined
+    return resolveTrustedBuiltinLayout(props.surface, props.layout?.surface, props.layoutRef)
+  }, [props.layout, props.layoutRef, props.surface])
+  const resetKey = `${props.layoutRef}:${props.snapshot?.revision ?? 0}:${props.layoutEntry?.reference ?? ''}:${props.layoutEntry?.digest ?? ''}`
+  const fatalFallback = <VisualLayoutFatalRecovery surface={props.surface} callbacks={props.callbacks} preview={Boolean(props.preview || props.playback?.preview)} className={props.className} onRestore={() => restoreVisualBuiltin(props)} />
+  const fallback = fallbackBuiltin ? <VisualLayoutViewBody {...props} layout={fallbackBuiltin.layout} layoutRef={fallbackBuiltin.layoutRef} layoutEntry={fallbackBuiltin.entry} origin="builtin-fallback" recovery="render" onRestoreBuiltin={() => restoreVisualBuiltin(props)} /> : null
+  return (
+    <LayoutTreeBoundary resetKey={resetKey} fallback={fallback} fatalFallback={fatalFallback}>
+      <VisualLayoutViewBody {...props} />
+    </LayoutTreeBoundary>
   )
 }
 
@@ -705,7 +1177,7 @@ function LiveVisualLayoutView(props: VisualLayoutViewProps) {
   const playback = useLiveVisualPlayback(props.callbacks)
   return (
     <VisualPlaybackProvider playback={playback}>
-      <VisualLayoutViewBody {...props} />
+      <VisualLayoutTreeHost {...props} />
     </VisualPlaybackProvider>
   )
 }
@@ -714,7 +1186,7 @@ function LocalPreviewVisualLayoutView(props: VisualLayoutViewProps) {
   const playback = usePreviewVisualPlayback()
   return (
     <VisualPlaybackProvider playback={playback}>
-      <VisualLayoutViewBody {...props} />
+      <VisualLayoutTreeHost {...props} />
     </VisualPlaybackProvider>
   )
 }
@@ -751,7 +1223,7 @@ export function VisualLayoutView(props: VisualLayoutViewProps) {
     if (props.playback?.preview) {
       return (
         <VisualPlaybackProvider playback={props.playback}>
-          <VisualLayoutViewBody {...props} />
+          <VisualLayoutTreeHost {...props} />
         </VisualPlaybackProvider>
       )
     }
@@ -760,7 +1232,7 @@ export function VisualLayoutView(props: VisualLayoutViewProps) {
   if (props.playback) {
     return (
       <VisualPlaybackProvider playback={props.playback}>
-        <VisualLayoutViewBody {...props} />
+        <VisualLayoutTreeHost {...props} />
       </VisualPlaybackProvider>
     )
   }
@@ -778,6 +1250,8 @@ export type VisualSurfaceLayoutProps = Omit<VisualLayoutViewProps, 'snapshot' | 
  * render it with the same VisualLayoutView, including snapshot-free cold starts. */
 export function VisualSurfaceLayout({surface, snapshot, composition, targets, ...rest}: VisualSurfaceLayoutProps) {
   const resolved = useMemo(() => (targets ? resolveVisualSurfaceLayout(snapshot, composition, targets, surface) : resolveVisualSurfaceLayout(snapshot, composition, surface)), [snapshot, composition, targets, surface])
-  if (!resolved) return null
+  if (!resolved) {
+    return <VisualLayoutView {...rest} layout={{schema: 1, surface, root: null as never}} layoutRef="builtin/unresolved" surface={surface} params={{}} recovery="invalid" onRestoreBuiltin={rest.onRestoreBuiltin} />
+  }
   return <VisualLayoutView {...rest} snapshot={resolved.snapshot} layout={resolved.layout} layoutRef={resolved.layoutRef} surface={resolved.surface} params={resolved.params} override={resolved.override} layoutEntry={resolved.entry} origin={resolved.origin} />
 }

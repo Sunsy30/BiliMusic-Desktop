@@ -482,9 +482,100 @@ test('playback icon selectors are compatible with Chrome 66 and cover both host 
     assert.ok(app.includes(`<ThemeControlIcon slot="${name}"`))
     assert.ok(player.includes(`<ThemeControlIcon slot="${name}"`))
   }
-  assert.ok(car.includes('<ThemeControlIcon slot="queue"'))
+  assert.match(car, /<footer className="large-dock">[\s\S]*?<LargeDock\b/)
+  assert.doesNotMatch(car, /ThemeControlIcon/)
   assert.match(entry, /styles\/extension-theme\.css/)
   assert.match(css, /-webkit-mask:/)
+
+  const {createRequire} = await import('node:module')
+  const require = createRequire(import.meta.url)
+  const globals = ['window', 'document', 'localStorage']
+  const previous = new Map(globals.map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)]))
+  try {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: Object.assign(new EventTarget(), {
+        innerWidth: 1280,
+        innerHeight: 720,
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+        matchMedia: query => ({media: query, matches: false, addEventListener() {}, removeEventListener() {}})
+      })
+    })
+    Object.defineProperty(globalThis, 'document', {
+      configurable: true,
+      writable: true,
+      value: {documentElement: {}, querySelector: () => null, addEventListener() {}, removeEventListener() {}, visibilityState: 'visible'}
+    })
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      writable: true,
+      value: {getItem: () => null, setItem() {}, removeItem() {}}
+    })
+    globalThis.largeDockState = {
+      current: {id: 'track:1', title: '大屏曲目', artist: '车机歌手', coverUrl: '', liked: false, source: {uploaderName: 'UP'}},
+      queue: [{id: 'track:1'}],
+      occurrences: undefined,
+      status: 'playing',
+      progressSeconds: 10,
+      durationSeconds: 100,
+      volume: 0.5,
+      muted: false,
+      toggle() {},
+      previous() {},
+      next() {},
+      seek() {},
+      setVolume() {},
+      toggleMute() {},
+      toggleQueue() {},
+      cyclePlaybackMode() {},
+      setPlaybackMode() {}
+    }
+    const mocks = {
+      playerStore: `export const usePlayerStore=selector=>selector(globalThis.largeDockState);usePlayerStore.getState=()=>globalThis.largeDockState;export const logicalPlaybackIdentity=()=>1,playbackClock=()=>0,playbackRates=[1],reloadCurrentAudioSource=()=>{},playbackIntent=()=>undefined,updatePlaybackFavorites=async()=>{},entryPlayer={},adoptSeasonQueue=()=>{},seasonPlaybackQueue=()=>[],updatePlaybackQueue=()=>{};`
+    }
+    const bundle = await build({
+      stdin: {contents: "export {LargeDock} from './src/large-screen/Player.tsx'", resolveDir: process.cwd(), loader: 'tsx'},
+      bundle: true,
+      write: false,
+      platform: 'node',
+      format: 'cjs',
+      jsx: 'automatic',
+      loader: {'.css': 'empty'},
+      packages: 'external',
+      logLevel: 'silent',
+      plugins: [
+        {
+          name: 'large-dock-player-store',
+          setup(builder) {
+            builder.onResolve({filter: /.*/}, args => {
+              const name = args.path.split('/').at(-1)
+              if (Object.hasOwn(mocks, name)) return {path: name, namespace: 'large-dock'}
+            })
+            builder.onLoad({filter: /.*/, namespace: 'large-dock'}, args => ({contents: mocks[args.path], loader: 'js'}))
+          }
+        }
+      ]
+    })
+    const module = {exports: {}}
+    new Function('require', 'module', 'exports', bundle.outputFiles[0].text)(require, module, module.exports)
+    const React = require('react')
+    const {renderToStaticMarkup} = require('react-dom/server')
+    const markup = renderToStaticMarkup(React.createElement(module.exports.LargeDock, {onOpenPlayer() {}, onSleep() {}, onQueue() {}, onFavorite() {}}))
+    assert.ok(markup.includes('data-visual-layout="large-screen-dock"'))
+    for (const region of ['player.title', 'player.transport', 'player.actions', 'player.queue']) assert.ok(markup.includes(`data-region="${region}"`), region)
+    assert.match(markup, /<button[^>]*data-visual-control="queue"[^>]*>[\s\S]*?<span class="theme-control-icon" data-theme-icon="queue"/)
+    assert.equal([...markup.matchAll(/data-visual-control="queue"/g)].length, 1)
+  } finally {
+    delete globalThis.largeDockState
+    for (const [name, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+      else delete globalThis[name]
+    }
+  }
 })
 
 test('immersive lyric surfaces do not inherit an opaque plugin lyric or dock background', async () => {
