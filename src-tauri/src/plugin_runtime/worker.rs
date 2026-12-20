@@ -2337,11 +2337,53 @@ mod tests {
         }
     }
 
-    fn percentile(values: &[f64], percent: usize) -> f64 {
-        let mut sorted = values.to_vec();
-        sorted.sort_by(|left, right| left.total_cmp(right));
-        let rank = ((percent * sorted.len()).div_ceil(100)).max(1);
-        sorted[rank.min(sorted.len()) - 1]
+    fn bench_summary(runs: &[Value], mode: &str) -> Value {
+        let mut timings = Vec::new();
+        let mut failures = 0;
+        for run in runs.iter().filter(|run| run["mode"] == mode) {
+            if run["failed"] == false
+                && let Some(ms) = run["elapsed_ms"].as_f64()
+            {
+                timings.push(ms);
+            } else {
+                failures += 1;
+            }
+        }
+        timings.sort_by(f64::total_cmp);
+        let percentile = |percent: usize| {
+            let rank = (percent * timings.len()).div_ceil(100);
+            timings.get(rank.checked_sub(1)?).copied()
+        };
+        json!({
+            "count": timings.len(),
+            "failures": failures,
+            "p50_ms": percentile(50),
+            "p95_ms": percentile(95),
+            "min_ms": timings.first(),
+            "max_ms": timings.last(),
+        })
+    }
+
+    #[test]
+    fn bench_summary_excludes_failures_and_handles_no_samples() {
+        let runs = [
+            json!({"mode":"js","failed":true,"elapsed_ms":null}),
+            json!({"mode":"native","failed":true,"elapsed_ms":999.0}),
+            json!({"mode":"native","failed":false,"elapsed_ms":5.0}),
+            json!({"mode":"native","failed":false,"elapsed_ms":1.0}),
+        ];
+        assert_eq!(
+            bench_summary(&runs, "js"),
+            json!({
+                "count":0,"failures":1,"p50_ms":null,"p95_ms":null,"min_ms":null,"max_ms":null
+            })
+        );
+        assert_eq!(
+            bench_summary(&runs, "native"),
+            json!({
+                "count":2,"failures":1,"p50_ms":1.0,"p95_ms":5.0,"min_ms":1.0,"max_ms":5.0
+            })
+        );
     }
 
     #[test]
@@ -2425,29 +2467,10 @@ mod tests {
                     }));
                 }
             }
-            let mut summaries = serde_json::Map::new();
-            for (mode, label) in [("js", "js"), ("native", "native")] {
-                let timings: Vec<f64> = runs
-                    .iter()
-                    .filter(|run| run["mode"] == mode && run["elapsed_ms"].is_f64())
-                    .filter_map(|run| run["elapsed_ms"].as_f64())
-                    .collect();
-                let failures = runs
-                    .iter()
-                    .filter(|run| run["mode"] == mode && run["failed"] == true)
-                    .count();
-                summaries.insert(
-                    label.into(),
-                    json!({
-                        "count": timings.len(),
-                        "failures": failures,
-                        "p50_ms": percentile(&timings, 50),
-                        "p95_ms": percentile(&timings, 95),
-                        "min_ms": timings.iter().copied().fold(f64::INFINITY, f64::min),
-                        "max_ms": timings.iter().copied().fold(f64::NEG_INFINITY, f64::max),
-                    }),
-                );
-            }
+            let summaries = json!({
+                "js": bench_summary(&runs, "js"),
+                "native": bench_summary(&runs, "native"),
+            });
             contexts.insert(
                 context.into(),
                 json!({
