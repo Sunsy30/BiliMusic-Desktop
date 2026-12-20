@@ -212,15 +212,7 @@ function findCompositionReturnFocus(): HTMLElement | null {
     const style = getComputedStyle(node)
     return style.display !== 'none' && style.visibility !== 'hidden' && style.opacity !== '0'
   }
-  const selectors = [
-    '[data-focus="settings-composition-edit"]',
-    'button.composition-setting',
-    '[data-focus="player-composition"]',
-    '[data-focus="visual:customize"]',
-    'button[aria-label="自定义播放搭配"]',
-    'button.action-menu-trigger[aria-label="播放设置"]',
-    'button.action-menu-trigger[aria-label="歌词页面更多操作"]'
-  ]
+  const selectors = ['[data-focus="settings-composition-edit"]', 'button.composition-setting', '[data-focus="player-composition"]', '[data-focus="visual:customize"]', 'button[aria-label="自定义播放搭配"]', 'button.action-menu-trigger[aria-label="播放设置"]', 'button.action-menu-trigger[aria-label="歌词页面更多操作"]']
   for (const selector of selectors) {
     for (const node of Array.from(document.querySelectorAll<HTMLElement>(selector))) {
       if (visible(node)) return node
@@ -251,10 +243,14 @@ export function PlayerCompositionSettings({large = false}: Readonly<{large?: boo
           setOpen(true)
         }}
       >
-        <span className="settings-icon"><Palette size={20} aria-hidden="true" /></span>
+        <span className="settings-icon">
+          <Palette size={20} aria-hidden="true" />
+        </span>
         <span>
           <strong>播放搭配</strong>
-          <small>当前 {label} · {deviceName}</small>
+          <small>
+            当前 {label} · {deviceName}
+          </small>
         </span>
         <ChevronRight size={18} aria-hidden="true" />
       </button>

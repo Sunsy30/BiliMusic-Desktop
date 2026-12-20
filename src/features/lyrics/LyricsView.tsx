@@ -814,9 +814,12 @@ export function LyricsView({
   const lyricClock = useCallback(() => playbackClock() * 1000 - biasMs, [biasMs])
   const scrubKey = usePlayerStore(state => playbackSessionKey(logicalPlaybackIdentity(), state))
   const [scrubPreview, setScrubPreview] = useState<{key: string; ratio: number}>()
-  const setScrub = useCallback((ratio?: number) => {
-    setScrubPreview(ratio === undefined ? undefined : {key: scrubKey, ratio})
-  }, [scrubKey])
+  const setScrub = useCallback(
+    (ratio?: number) => {
+      setScrubPreview(ratio === undefined ? undefined : {key: scrubKey, ratio})
+    },
+    [scrubKey]
+  )
   const scrub = scrubPreview?.key === scrubKey ? scrubPreview.ratio : undefined
   const previewing = scrub !== undefined && duration > 0 && !timingPreview
   const lyricTimeMs = previewing ? timeline.timeMsAt(scrub * duration) : open && timeline.timed && status !== 'playing' ? timeline.timeMsAt(playbackSnapshot.progressSeconds) : 0

@@ -148,10 +148,14 @@ function PreviewLyricsSample({snapshot, catalog}: Pick<CompositionPreviewProps, 
                     <>
                       <span ref={path.draw} aria-hidden="true" />
                       {path.glyphs.map(glyph => (
-                        <span className="lyric-cluster" key={glyph.index} style={{left: glyph.x + '%', top: glyph.y + '%'}}>{glyph.text}</span>
+                        <span className="lyric-cluster" key={glyph.index} style={{left: glyph.x + '%', top: glyph.y + '%'}}>
+                          {glyph.text}
+                        </span>
                       ))}
                     </>
-                  ) : line.text}
+                  ) : (
+                    line.text
+                  )}
                 </span>
               </span>
               <span className="lyric-secondary">{line.secondary}</span>
@@ -477,7 +481,17 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
   const builtinPage = isBuiltinLayoutSurface(resolution)
   const hostClasses = previewHostClasses(device, surface, builtinPage)
   const lyricsContent = lyrics ?? (surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} />)
-  const slots = builtinPage ? buildBuiltinSlots(surface, lyricsContent) : {lyrics: lyricsContent, top: <strong>BiliMusic</strong>, actions: <div className="lyrics-actions visual-page-menu"><MoreHorizontal size={20} aria-hidden="true" /></div>}
+  const slots = builtinPage
+    ? buildBuiltinSlots(surface, lyricsContent)
+    : {
+        lyrics: lyricsContent,
+        top: <strong>BiliMusic</strong>,
+        actions: (
+          <div className="lyrics-actions visual-page-menu">
+            <MoreHorizontal size={20} aria-hidden="true" />
+          </div>
+        )
+      }
   const nodeClasses = builtinPage ? builtinNodeClassesFor(surface) : undefined
   const nodeAttributes = builtinPage && surface !== 'large-screen' && surface !== 'mini-player-window' ? {'player.dock_track_group': {'data-dock-track': 'lyrics'}} : undefined
   const largeBuiltinSurface = surface === 'large-screen' && builtinPage

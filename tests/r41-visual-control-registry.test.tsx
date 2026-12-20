@@ -608,7 +608,11 @@ describe('R41 typed registry and mounted behavior', () => {
       </>
     )
     const view = render(surface())
-    for (const [ratio, seconds, time] of [[0.75, '75', '1:15'], [0, '0', '0:00'], [undefined, '30', '0:30']] as const) {
+    for (const [ratio, seconds, time] of [
+      [0.75, '75', '1:15'],
+      [0, '0', '0:00'],
+      [undefined, '30', '0:30']
+    ] as const) {
       view.rerender(surface(ratio))
       const sliders = view.getAllByRole('slider', {name: '播放进度'}) as HTMLInputElement[]
       expect(sliders.map(slider => slider.value)).toEqual(['30', seconds])

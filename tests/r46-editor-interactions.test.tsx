@@ -156,8 +156,21 @@ window.addEventListener('bilimusic-favorite-toggle', () => {
 })
 
 const {CompositionEditor} = await import('../src/features/settings/PlayerCompositionSettings')
-const {getVisualComposition, getVisualIntents, getVisualSelection, installVisualComposition, installVisualHost, refreshVisualExtensions, resolveVisualLyricScale, resolveVisualSurfaceLayout, restoreVisualBuiltinPreference, setVisualComposition, setVisualPreference, visualLayoutAdjustmentKey, whenVisualSelectionSettled} =
-  await import('../src/features/visual/index')
+const {
+  getVisualComposition,
+  getVisualIntents,
+  getVisualSelection,
+  installVisualComposition,
+  installVisualHost,
+  refreshVisualExtensions,
+  resolveVisualLyricScale,
+  resolveVisualSurfaceLayout,
+  restoreVisualBuiltinPreference,
+  setVisualComposition,
+  setVisualPreference,
+  visualLayoutAdjustmentKey,
+  whenVisualSelectionSettled
+} = await import('../src/features/visual/index')
 
 const VISUAL_STATE_KEY = 'bilimusic.visual.state.v2'
 const VISUAL_STATE_LOCK_KEY = 'bilimusic.visual.state.v2.lock'

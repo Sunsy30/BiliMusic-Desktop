@@ -298,7 +298,10 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
   const installWithComposition = async (version: string, action: () => Promise<boolean>) => {
     const activate = beginCompositionInstall(entry.id, version)
     const success = await action()
-    if (success && activate) void activate().then(setApplied).catch(() => setApplied(undefined))
+    if (success && activate)
+      void activate()
+        .then(setApplied)
+        .catch(() => setApplied(undefined))
     return success
   }
   const [plannedVersion, setPlannedVersion] = useState<string>()
@@ -358,12 +361,21 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
         {active && applied && (
           <div className="plugin-message" role="status">
             已应用「{applied.title}」
-            <button type="button" className="ui-btn ui-btn-ghost" onClick={() => {
-              setApplied(undefined)
-              void applied.undo().then(ok => {
-                if (!ok) reportError('搭配已变化，请在播放搭配中选择')
-              }).catch(() => reportError('无法撤销，请在播放搭配中选择'))
-            }}>撤销</button>
+            <button
+              type="button"
+              className="ui-btn ui-btn-ghost"
+              onClick={() => {
+                setApplied(undefined)
+                void applied
+                  .undo()
+                  .then(ok => {
+                    if (!ok) reportError('搭配已变化，请在播放搭配中选择')
+                  })
+                  .catch(() => reportError('无法撤销，请在播放搭配中选择'))
+              }}
+            >
+              撤销
+            </button>
           </div>
         )}
         <p className="plugin-detail-description">{entry.description}</p>

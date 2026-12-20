@@ -645,7 +645,9 @@ function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderCo
       {...attributes}
       {...selectionProps}
     >
-      <LayoutRegionBoundary resetKey={resetKey}><NavigationSlot id={node.id}>{result.content}</NavigationSlot></LayoutRegionBoundary>
+      <LayoutRegionBoundary resetKey={resetKey}>
+        <NavigationSlot id={node.id}>{result.content}</NavigationSlot>
+      </LayoutRegionBoundary>
     </div>
   )
 }
@@ -1151,10 +1153,16 @@ function VisualLayoutViewBody({
       {layoutAuthorized && !inactive && activeLayout.presentation ? (
         <LayoutPresentationBoundary key={activeLayoutRef} presentation={activeLayout.presentation}>
           {activeLayout.presentation.navigation ? (
-            <LayoutNavigator config={activeLayout.presentation.navigation} guard={layoutGuard} preview={localPreview}>{content}</LayoutNavigator>
-          ) : content}
+            <LayoutNavigator config={activeLayout.presentation.navigation} guard={layoutGuard} preview={localPreview}>
+              {content}
+            </LayoutNavigator>
+          ) : (
+            content
+          )}
         </LayoutPresentationBoundary>
-      ) : content}
+      ) : (
+        content
+      )}
       {!inactive && (
         <div className="visual-layout-safety" role="group" aria-label="播放页安全控条">
           {safetyContent}

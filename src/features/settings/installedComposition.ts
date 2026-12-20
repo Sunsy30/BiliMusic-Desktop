@@ -1,18 +1,6 @@
 import {accountEpoch} from '../../services/accountScope'
 import {isPluginActive, usePluginStore} from '../../services/pluginRegistry'
-import {
-  commitVisualSelectionAsync,
-  getVisualEditSnapshot,
-  getVisualExtensions,
-  getVisualSelection,
-  listVisualContributions,
-  prepareVisualSelection,
-  resolveVisualSurfaceLayout,
-  subscribeVisualSelection,
-  whenVisualSelectionSettled,
-  withScopedDraftPreset,
-  type VisualSelectionSnapshot
-} from '../visual/index'
+import {commitVisualSelectionAsync, getVisualEditSnapshot, getVisualExtensions, getVisualSelection, listVisualContributions, prepareVisualSelection, resolveVisualSurfaceLayout, subscribeVisualSelection, whenVisualSelectionSettled, withScopedDraftPreset, type VisualSelectionSnapshot} from '../visual/index'
 
 export type InstalledComposition = {title: string; undo: () => Promise<boolean>}
 

@@ -8,13 +8,15 @@ test('refreshing the catalog within 30 minutes also refreshes release dates for 
   let updated = false
   vi.mocked(invoke).mockImplementation(async command => {
     const entry = (id: string, version: string, publishedAt: number) => ({
-      id, author: 'example', name: id, category: 'tool', keywords: [], description: '',
+      id,
+      author: 'example',
+      name: id,
+      category: 'tool',
+      keywords: [],
+      description: '',
       releases: [{version, publishedAt, hostApiVersion: 2, format: 'bmplugin/1', platforms: ['ios'], minAppVersion: '0.6.0'}]
     })
-    const index = {schemaVersion: 4, issuedAt: 30, authors: [], revoked: [], plugins: [
-      entry('example.first', '1.0.0', 20),
-      updated ? entry('example.second', '1.0.1', 30) : entry('example.second', '1.0.0', 10)
-    ]}
+    const index = {schemaVersion: 4, issuedAt: 30, authors: [], revoked: [], plugins: [entry('example.first', '1.0.0', 20), updated ? entry('example.second', '1.0.1', 30) : entry('example.second', '1.0.0', 10)]}
     if (command === 'plugin_market_display') return index
     if (command === 'plugin_market_stats') return {}
     return {desktopCatalog: index, platform: 'ios', status: 'online', appVersion: '0.6.3'}
