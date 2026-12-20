@@ -225,7 +225,7 @@ test('layout renderer assembles regions, host controls and turntable, toggles ly
   assert.ok(view.getByRole('button', {name: '播放队列'}))
   assert.ok(view.getByRole('button', {name: '取消喜欢'}))
   assert.ok(view.getByRole('slider', {name: '播放进度'}))
-  assert.equal(view.container.querySelector('.visual-layout-safety-controls'), null, 'complete layout does not show fallback controls')
+  assert.ok(view.container.querySelector('.visual-layout-safety-controls') === null, 'complete layout does not show fallback controls')
   fireEvent.click(view.getByRole('button', {name: '自定义播放搭配'}))
   fireEvent.click(view.getByRole('button', {name: '恢复默认搭配'}))
   assert.equal(customized, 1)
@@ -280,7 +280,7 @@ test('missing optional dependency collapses its region while required controls a
       previewWidth: 390
     })
   )
-  assert.equal(view.container.querySelector('[data-region="player.accessory"]'), null)
+  assert.ok(view.container.querySelector('[data-region="player.accessory"]') === null)
   assert.ok(view.container.querySelector('.visual-layout-safety-controls'))
   for (const label of ['返回完整播放页', '上一首', '下一首', '取消喜欢', '切换歌词与封面', '播放队列']) assert.ok(view.getByRole('button', {name: label}), label)
   assert.ok(view.getByRole('slider', {name: '播放进度'}))
@@ -368,8 +368,8 @@ test('built-in compact volume popover adjusts volume and closes with Esc returni
   fireEvent.change(slider, {target: {value: '0.72'}})
   assert.ok(Math.abs(globalThis.__r33Player.volumeCalls.at(-1) - 0.72) < 1e-9)
   fireEvent.keyDown(window, {key: 'Escape'})
-  await waitFor(() => assert.equal(view.queryByRole('slider', {name: '音量'}), null))
-  assert.equal(document.activeElement, trigger)
+  await waitFor(() => assert.ok(view.queryByRole('slider', {name: '音量'}) === null))
+  assert.ok(document.activeElement === trigger)
   view.unmount()
 })
 

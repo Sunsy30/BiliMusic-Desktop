@@ -1,3 +1,4 @@
+import '../scripts/test-guard.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
@@ -537,7 +538,7 @@ test('basic lyric stage does not load advanced renderers or audio analysis', asy
     await settle()
     assert.equal(loads, 0)
     assert.equal(providerOpens, 0)
-    assert.equal(decoration.querySelector('.lyric-stage-drawing'), null)
+    assert.ok(decoration.querySelector('.lyric-stage-drawing') === null)
     assert.ok(decoration.querySelector('[data-stage-target="text.word"]') === null)
     assert.equal(controller.stats().drawing.length, 0)
     assert.equal(controller.stats().audio.consumers, 0)

@@ -1,3 +1,4 @@
+import '../scripts/test-guard.mjs'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import test from 'node:test'
@@ -69,11 +70,11 @@ test('linked-folder selection preserves its toolbar and cards and portals action
   const byline = cards[0].querySelector('.result-byline')
 
   fireEvent.click(within(toolbar).getByRole('button', {name: '多选'}))
-  assert.equal(toolbar, view.container.querySelector('.track-selection-toolbar'))
+  assert.ok(toolbar === view.container.querySelector('.track-selection-toolbar'))
   assert.deepEqual(view.getAllByRole('article'), cards)
-  assert.equal(cards[0].querySelector('.result-cover'), cover)
-  assert.equal(view.getByText(videos[0].title), title)
-  assert.equal(cards[0].querySelector('.result-byline'), byline)
+  assert.ok(cards[0].querySelector('.result-cover') === cover)
+  assert.ok(view.getByText(videos[0].title) === title)
+  assert.ok(cards[0].querySelector('.result-byline') === byline)
   assert(view.getByText('已选 0 个视频'))
   assert.equal(pill(), null)
 
@@ -83,7 +84,7 @@ test('linked-folder selection preserves its toolbar and cards and portals action
   fireEvent.click(checkbox.closest('label'))
   assert.equal(checkbox.checked, true)
   assert(view.getByText('已选 1 个视频（全部分 P）'))
-  assert.equal(pill().parentElement, page)
+  assert.ok(pill().parentElement === page)
   const bulk = within(pill()).getByRole('group', {name: '视频批量操作'})
   assert.deepEqual(
     within(bulk)
@@ -111,8 +112,8 @@ test('shared track batch actions appear after select all and disappear after cle
   const search = view.getByRole('searchbox', {name: '搜索分 P'})
   const enter = within(toolbar).getByRole('button', {name: '多选'})
   fireEvent.click(enter)
-  assert.equal(within(toolbar).getByRole('searchbox', {name: '搜索分 P'}), search)
-  assert.equal(search.closest('[inert]'), null)
+  assert.ok(within(toolbar).getByRole('searchbox', {name: '搜索分 P'}) === search)
+  assert.ok(search.closest('[inert]') === null)
   assert(view.getByText('已选 0 首'))
   assert.equal(pill(), null)
   fireEvent.click(view.getByRole('button', {name: '全选'}))
@@ -144,9 +145,9 @@ test('a compact playlist keeps its active search when selection is completed', t
   fireEvent.click(toolbar.getByRole('button', {name: '全选'}))
   assert(toolbar.getByText('已选 1 首'))
   fireEvent.click(toolbar.getByRole('button', {name: '完成'}))
-  assert.equal(toolbar.getByRole('searchbox'), search)
+  assert.ok(toolbar.getByRole('searchbox') === search)
   assert.equal(search.value, '来信')
-  assert.equal(view.queryByText('城市漫游'), null)
+  assert.ok(view.queryByText('城市漫游') === null)
 })
 
 test('floating grid wraps six visible actions and keeps progress outside the action group', () => {
@@ -160,7 +161,7 @@ test('floating grid wraps six visible actions and keeps progress outside the act
   view.rerender(createElement(Actions, {count: 6}))
   assert.equal(group.hasAttribute('data-wrap'), true)
   assert.equal(group.querySelectorAll(':scope > button > svg').length, 6)
-  assert.equal(within(group).queryByRole('status'), null)
+  assert.ok(within(group).queryByRole('status') === null)
   assert.equal(within(pill()).getByRole('status').textContent, '匹配中 1/2')
 })
 

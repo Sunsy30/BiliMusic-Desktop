@@ -157,7 +157,7 @@ test('large download dialog cancel clears the request when idle', async () => {
   assert.ok(screen.getByRole('dialog', {name: '下载歌曲'}))
   fireEvent.click(screen.getByRole('button', {name: '取消'}))
   assert.equal(useDownloadRequest.getState().request, null)
-  await waitFor(() => assert.equal(screen.queryByRole('dialog'), null))
+  await waitFor(() => assert.ok(screen.queryByRole('dialog') === null))
 })
 
 test('large download dialog ignores cancel while a download batch is starting', async () => {
@@ -189,7 +189,7 @@ test('large download dialog saves options and clears the request after a success
   fireEvent.click(screen.getByRole('button', {name: '原始封装'}))
   fireEvent.click(screen.getByRole('button', {name: '开始下载'}))
   await waitFor(() => assert.equal(useDownloadRequest.getState().request, null))
-  await waitFor(() => assert.equal(screen.queryByRole('dialog'), null))
+  await waitFor(() => assert.ok(screen.queryByRole('dialog') === null))
   assert.deepEqual(JSON.parse(localStorage.getItem(downloadOptionsStorageKey)), {audioId: 30280, exportFormat: 'original'})
   await waitFor(() => assert.equal(useDownloadBatch.getState().busy, false))
 })

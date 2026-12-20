@@ -117,5 +117,5 @@ test('账号会话切换后不向刚创建的歌单收藏', async t => {
   const picker = openCreate()
   await testing.act(async () => testing.fireEvent.click(picker.getByRole('button', {name: '创建并收藏'})))
   assert.equal(add.mock.callCount(), 0)
-  assert.equal(picker.queryByRole('button', {name: '重试收藏'}), null)
+  assert.ok(picker.queryByRole('button', {name: '重试收藏'}) === null)
 })

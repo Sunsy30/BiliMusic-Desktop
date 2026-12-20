@@ -48,12 +48,12 @@ function fixture(run, layout = 'large', value = 'first') {
   const press = key => fireEvent.keyDown(document.activeElement, {key})
   const assertClosed = () => {
     assert.equal(trigger.getAttribute('aria-expanded'), 'false')
-    assert.equal(view.queryByRole('listbox'), null)
+    assert.ok(view.queryByRole('listbox') === null)
   }
   const assertActive = name => {
     assert.equal(trigger.getAttribute('aria-expanded'), 'true')
     assert.equal(trigger.getAttribute('aria-activedescendant'), view.getByRole('option', {name}).id)
-    assert.equal(document.activeElement, trigger)
+    assert.ok(document.activeElement === trigger)
   }
   try {
     run({trigger, above, below, press, assertClosed, assertActive, changes})
@@ -73,7 +73,7 @@ test('closed large-screen select lets both vertical arrows move focus across row
       trigger.focus()
       press(key)
       assertClosed()
-      assert.equal(document.activeElement, destination)
+      assert.ok(document.activeElement === destination)
     }
   })
 })
@@ -95,7 +95,7 @@ for (const confirm of ['Enter', ' ']) {
       assert.equal(press(confirm), false)
       assertClosed()
       assert.deepEqual(changes, ['last'])
-      assert.equal(document.activeElement, trigger)
+      assert.ok(document.activeElement === trigger)
     })
   })
 }
@@ -108,7 +108,7 @@ for (const key of ['ArrowLeft', 'ArrowRight', 'Escape']) {
       assertActive('First')
       assert.equal(press(key), false)
       assertClosed()
-      assert.equal(document.activeElement, trigger)
+      assert.ok(document.activeElement === trigger)
       assert.deepEqual(changes, [])
     })
   })
@@ -123,12 +123,12 @@ for (const focusMoved of [false, true]) {
         if (focusMoved) {
           // Deliver back before React commits the close scheduled by blur.
           below.focus()
-          assert.equal(document.activeElement, below)
+          assert.ok(document.activeElement === below)
         }
         assert.equal(dispatchBack(), true)
       })
       assertClosed()
-      assert.equal(document.activeElement, trigger)
+      assert.ok(document.activeElement === trigger)
       assert.deepEqual(changes, [])
       assert.equal(dispatchBack(), false)
     })
