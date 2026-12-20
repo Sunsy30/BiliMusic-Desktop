@@ -136,16 +136,34 @@ class TextEncoder {
   encode(input: string = ''): Uint8Array {
     const text = String(input)
     if (nativeCodecBridge && (nativeTextMode & 1) !== 0) return nativeCodecBridge.textEncode(text)
-    const bytes: number[] = []
+    const chunkSize = 16 * 1024
+    const chunks: Uint8Array[] = []
+    let buffer = new Uint8Array(chunkSize)
+    let length = 0
+    const flush = () => {
+      if (length === 0) return
+      chunks.push(buffer.subarray(0, length))
+      buffer = new Uint8Array(chunkSize)
+      length = 0
+    }
     for (const character of text) {
       let value = character.codePointAt(0)!
       if (value >= 0xd800 && value <= 0xdfff) value = 0xfffd
-      if (value < 0x80) bytes.push(value)
-      else if (value < 0x800) bytes.push(0xc0 | (value >> 6), 0x80 | (value & 0x3f))
-      else if (value < 0x10000) bytes.push(0xe0 | (value >> 12), 0x80 | ((value >> 6) & 0x3f), 0x80 | (value & 0x3f))
-      else bytes.push(0xf0 | (value >> 18), 0x80 | ((value >> 12) & 0x3f), 0x80 | ((value >> 6) & 0x3f), 0x80 | (value & 0x3f))
+      const width = utf8Width(value)
+      if (length + width > buffer.length) flush()
+      writeUtf8Scalar(buffer, length, value, width)
+      length += width
     }
-    return Uint8Array.from(bytes)
+    flush()
+    let total = 0
+    for (const chunk of chunks) total += chunk.length
+    const output = new Uint8Array(total)
+    let offset = 0
+    for (const chunk of chunks) {
+      output.set(chunk, offset)
+      offset += chunk.length
+    }
+    return output
   }
 
   /**
@@ -215,15 +233,26 @@ class TextDecoder {
     if (options?.stream) throw new TypeError('Streaming text decoding is unavailable')
     const bytes = ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength) : new Uint8Array(input as ArrayBuffer)
     if (nativeCodecBridge && (nativeTextMode & 1) !== 0) return nativeCodecBridge.textDecode(bytes, this.fatal, this.ignoreBOM)
-    const text: string[] = []
+    const chunkSize = 4096
+    const chunks: string[] = []
+    let pending: number[] = []
+    const flush = () => {
+      if (pending.length === 0) return
+      chunks.push(String.fromCodePoint.apply(null, pending))
+      pending = []
+    }
+    const emit = (value: number) => {
+      pending.push(value)
+      if (pending.length >= chunkSize) flush()
+    }
     const replace = () => {
       if (this.fatal) throw new TypeError('Invalid UTF-8 input')
-      text.push('\uFFFD')
+      emit(0xfffd)
     }
     for (let index = 0; index < bytes.length;) {
       const first = bytes[index++]
       if (first < 0x80) {
-        text.push(String.fromCharCode(first))
+        emit(first)
         continue
       }
       const count = utf8SequenceLength(first)
@@ -237,10 +266,12 @@ class TextDecoder {
         replace()
         continue
       }
-      text.push(String.fromCodePoint(decoded.value))
+      emit(decoded.value)
     }
-    if (!this.ignoreBOM && text[0] === '\uFEFF') text.shift()
-    return text.join('')
+    flush()
+    const text = chunks.join('')
+    if (!this.ignoreBOM && text.charCodeAt(0) === 0xfeff) return text.slice(1)
+    return text
   }
 }
 

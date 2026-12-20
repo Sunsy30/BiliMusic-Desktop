@@ -1925,6 +1925,81 @@ mod tests {
         worker.finish();
     }
 
+    #[test]
+    fn js_text_codec_chunks_stay_within_heap_budget_across_modes() {
+        let source = r#"
+            const DECODE_SIZE = 1024 * 1024
+            const ENCODE_SIZE = 1024 * 1024
+            const CSV_SIZE = 1301424
+            export function activate(sdk) {
+                sdk.commands.bind('decode', () => {
+                    const bytes = new Uint8Array(DECODE_SIZE)
+                    for (let index = 0; index < bytes.length; index++) bytes[index] = 97 + (index % 26)
+                    const text = new TextDecoder('utf-8', {fatal: true}).decode(bytes)
+                    let mismatched = 0
+                    for (let index = 0; index < text.length; index++) {
+                        if (text.charCodeAt(index) !== bytes[index]) mismatched++
+                    }
+                    return {length: text.length, mismatched, first: text.charCodeAt(0), last: text.charCodeAt(text.length - 1)}
+                })
+                const encodeAscii = size => {
+                    const text = 'a'.repeat(size)
+                    const bytes = new TextEncoder().encode(text)
+                    let mismatched = 0
+                    for (let index = 0; index < bytes.length; index += 4093) {
+                        if (bytes[index] !== 0x61) mismatched++
+                    }
+                    return {length: bytes.length, mismatched, first: bytes[0], last: bytes[bytes.length - 1]}
+                }
+                sdk.commands.bind('encode', () => encodeAscii(ENCODE_SIZE))
+                sdk.commands.bind('encode-csv', () => encodeAscii(CSV_SIZE))
+            }
+        "#;
+        let expected = [
+            (
+                "decode",
+                json!({
+                    "length": 1024 * 1024,
+                    "mismatched": 0,
+                    "first": 97,
+                    "last": 97 + ((1024 * 1024 - 1) % 26)
+                }),
+            ),
+            (
+                "encode",
+                json!({"length": 1024 * 1024, "mismatched": 0, "first": 97, "last": 97}),
+            ),
+            (
+                "encode-csv",
+                json!({"length": 1301424, "mismatched": 0, "first": 97, "last": 97}),
+            ),
+        ];
+        let worker = ObservedWorker::start(source, 0);
+        let mut id = 1;
+        let mut text_calls = 0;
+        for mode in [0_u8, 1, 3] {
+            for (command, expected_value) in &expected {
+                worker.invoke(id, command, mode);
+                let value = match next_worker_frame(&worker.output) {
+                    WorkerFrame::Return {
+                        id: returned,
+                        outcome: Ok(value),
+                    } if returned == id => value,
+                    other => panic!("mode {mode} command {command} failed: {other:?}"),
+                };
+                assert_eq!(&value, expected_value, "mode {mode} command {command}");
+                if mode & 1 != 0 {
+                    text_calls += 1;
+                }
+                let stats = worker.stats.snapshot();
+                assert_eq!(stats.text_calls, text_calls, "mode {mode} command {command}");
+                assert_eq!(stats.base64_calls, 0);
+                id += 1;
+            }
+        }
+        worker.finish();
+    }
+
     struct BenchWorker {
         stats: Arc<codec::NativeCodecStats>,
         mode: u8,

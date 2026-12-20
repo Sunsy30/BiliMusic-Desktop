@@ -1,0 +1,8 @@
+{
+  "kind": "fixed",
+  "platforms": [
+    "all"
+  ],
+  "summary": "修复插件沙箱对大段文本编码解码时在受限堆内存下失败的问题。",
+  "detail": "插件平台的 TextDecoder.decode 与 TextEncoder.encode 回退实现改为有界分块处理，避免在 48MiB QuickJS 堆内为逐字符或全量字节分配中间对象；保持 UTF-8、BOM、fatal、多字节边界与 native 桥接语义不变，native codec 仍默认关闭。关联 #206、#207。"
+}
