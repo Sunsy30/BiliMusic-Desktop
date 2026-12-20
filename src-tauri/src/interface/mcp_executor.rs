@@ -2,17 +2,20 @@
 //!
 //! The policy layer decides whether a call runs; this module carries it out.
 //! Plugin tools are routed through a [`ToolCaller`] into the running instance
-//! and the result is returned as structured content. Built-in `bm.*` tools get
-//! their executors with MCP-08b; until then they are rejected here.
+//! and the result is returned as structured content. Built-in `bm.*` tools go
+//! to the host session ([`BuiltinCaller`]) instead of a plugin.
 //!
 //! Keep the registration approved by policy intact across the dispatch boundary.
 //! A plugin can replace a tool even within the same instance.
 
 use crate::{
     infrastructure::bmmcp::{
+        gateway::AuthorizedSession,
         policy::ToolExecutor,
         registry::{RegisteredTool, ToolOwner},
+        search::{TOOL_SEARCH_NAME, ToolSearch},
     },
+    interface::mcp_builtin::BuiltinCaller,
     plugin_runtime::PluginFailure,
 };
 use rmcp::{
@@ -31,17 +34,28 @@ pub(crate) trait ToolCaller: Send + Sync + 'static {
         &'a self,
         tool: RegisteredTool,
         input: Value,
+        session: AuthorizedSession,
         cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>>;
 }
 
 pub(crate) struct HostExecutor {
     caller: Arc<dyn ToolCaller>,
+    builtins: Arc<dyn BuiltinCaller>,
+    search: Arc<ToolSearch>,
 }
 
 impl HostExecutor {
-    pub(crate) fn new(caller: Arc<dyn ToolCaller>) -> Self {
-        Self { caller }
+    pub(crate) fn new(
+        caller: Arc<dyn ToolCaller>,
+        builtins: Arc<dyn BuiltinCaller>,
+        search: Arc<ToolSearch>,
+    ) -> Self {
+        Self {
+            caller,
+            builtins,
+            search,
+        }
     }
 }
 
@@ -50,16 +64,40 @@ impl ToolExecutor for HostExecutor {
         &'a self,
         tool: RegisteredTool,
         arguments: Option<Map<String, Value>>,
+        session: Option<AuthorizedSession>,
         cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>> {
         Box::pin(async move {
-            let ToolOwner::Plugin { .. } = tool.owner() else {
-                return Err(McpError::invalid_params("内置工具尚未接入", None));
-            };
+            let owner = tool.owner().clone();
+            let name = tool.name().to_owned();
+            // `bm.tool_search` reads the live registry, so it runs in the host
+            // instead of asking the window.
+            if owner == ToolOwner::Builtin && name == TOOL_SEARCH_NAME {
+                return self
+                    .search
+                    .execute(tool, arguments, session, cancellation)
+                    .await;
+            }
             let input = arguments.map_or(Value::Null, Value::Object);
-            match self.caller.call(tool, input, cancellation).await {
+            let Some(session) = session else {
+                return Ok(failure_response(&PluginFailure::new(
+                    "stale_context",
+                    "缺少账号会话授权",
+                )));
+            };
+            let result = match owner {
+                ToolOwner::Plugin { .. } => {
+                    self.caller.call(tool, input, session, cancellation).await
+                }
+                ToolOwner::Builtin => {
+                    self.builtins
+                        .call(&name, input, session, cancellation)
+                        .await
+                }
+            };
+            match result {
                 Ok(value) => Ok(response(value)),
-                // Plugin failures are tool-level errors: the client's model
+                // Tool failures are tool-level errors: the client's model
                 // sees the reason and can retry or change approach.
                 Err(failure) => Ok(failure_response(&failure)),
             }
@@ -112,9 +150,42 @@ mod tests {
             &'a self,
             tool: RegisteredTool,
             input: Value,
+            session: AuthorizedSession,
             cancellation: CancellationToken,
         ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>> {
+            assert_eq!(session.as_str(), "account-a");
             self.calls.lock().unwrap().push((tool, input, cancellation));
+            Box::pin(ready(self.result.clone()))
+        }
+    }
+
+    struct FakeBuiltins {
+        calls: Mutex<Vec<(String, Value)>>,
+        result: Result<Value, PluginFailure>,
+    }
+
+    impl FakeBuiltins {
+        fn new(result: Result<Value, PluginFailure>) -> Arc<Self> {
+            Arc::new(Self {
+                calls: Mutex::new(Vec::new()),
+                result,
+            })
+        }
+
+        fn unused() -> Arc<Self> {
+            Self::new(Err(PluginFailure::new("unexpected", "不应调用内置工具")))
+        }
+    }
+
+    impl BuiltinCaller for FakeBuiltins {
+        fn call<'a>(
+            &'a self,
+            name: &str,
+            input: Value,
+            _session: AuthorizedSession,
+            _cancellation: CancellationToken,
+        ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>> {
+            self.calls.lock().unwrap().push((name.to_owned(), input));
             Box::pin(ready(self.result.clone()))
         }
     }
@@ -151,14 +222,42 @@ mod tests {
         result
     }
 
+    struct NoGrants;
+
+    impl crate::infrastructure::bmmcp::policy::GrantLookup for NoGrants {
+        fn enabled(&self, _plugin_id: &str) -> bool {
+            false
+        }
+
+        fn granted(&self, _plugin_id: &str, _permission: &str) -> bool {
+            false
+        }
+    }
+
+    fn executor(caller: Arc<Fake>, builtins: Arc<FakeBuiltins>) -> HostExecutor {
+        HostExecutor::new(
+            caller,
+            builtins,
+            Arc::new(ToolSearch::new(
+                Arc::new(ToolRegistry::new()),
+                Arc::new(NoGrants),
+            )),
+        )
+    }
+
+    fn session() -> Option<AuthorizedSession> {
+        Some(AuthorizedSession::new("account-a"))
+    }
+
     #[tokio::test]
     async fn routes_plugin_tools_to_their_owner() {
         let fake = Fake::new(Ok(json!({"items": [1, 2]})));
-        let executor = HostExecutor::new(fake.clone());
+        let executor = executor(fake.clone(), FakeBuiltins::unused());
         let response = executor
             .execute(
                 plugin_tool(),
                 Some(Map::from_iter([("query".to_owned(), json!("x"))])),
+                session(),
                 CancellationToken::new(),
             )
             .await
@@ -183,9 +282,9 @@ mod tests {
             let tools = ToolRegistry::new();
             let approved = register_tool(&tools, "one");
             let fake = Fake::new(Ok(Value::Null));
-            let executor = HostExecutor::new(fake.clone());
+            let executor = executor(fake.clone(), FakeBuiltins::unused());
             let token = CancellationToken::new();
-            let queued = executor.execute(approved.clone(), None, token.clone());
+            let queued = executor.execute(approved.clone(), None, session(), token.clone());
 
             assert!(tools.unregister(approved.owner(), approved.name()));
             let replacement = register_tool(&tools, instance);
@@ -203,9 +302,9 @@ mod tests {
 
     #[tokio::test]
     async fn scalar_results_stay_text_only() {
-        let executor = HostExecutor::new(Fake::new(Ok(json!("done"))));
+        let executor = executor(Fake::new(Ok(json!("done"))), FakeBuiltins::unused());
         let response = executor
-            .execute(plugin_tool(), None, CancellationToken::new())
+            .execute(plugin_tool(), None, session(), CancellationToken::new())
             .await
             .unwrap();
         let result = complete(response);
@@ -215,27 +314,70 @@ mod tests {
 
     #[tokio::test]
     async fn plugin_failures_are_tool_level_errors() {
-        let executor = HostExecutor::new(Fake::new(Err(PluginFailure::new(
-            "busy",
-            "插件执行队列已满",
-        ))));
+        let executor = executor(
+            Fake::new(Err(PluginFailure::new("busy", "插件执行队列已满"))),
+            FakeBuiltins::unused(),
+        );
         let response = executor
-            .execute(plugin_tool(), None, CancellationToken::new())
+            .execute(plugin_tool(), None, session(), CancellationToken::new())
             .await
             .unwrap();
         assert_eq!(complete(response).is_error, Some(true));
     }
 
     #[tokio::test]
-    async fn builtin_tools_are_not_routed_to_plugins() {
+    async fn builtin_tools_go_to_the_host_session() {
         let fake = Fake::new(Ok(Value::Null));
-        let executor = HostExecutor::new(fake.clone());
-        assert!(
-            executor
-                .execute(builtin_tool(), None, CancellationToken::new())
-                .await
-                .is_err()
+        let builtins = FakeBuiltins::new(Ok(json!({"status": "playing"})));
+        let executor = executor(fake.clone(), builtins.clone());
+        let response = executor
+            .execute(builtin_tool(), None, session(), CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(
+            complete(response).structured_content,
+            Some(json!({"status": "playing"}))
         );
         assert!(fake.calls.lock().unwrap().is_empty());
+        let calls = builtins.calls.lock().unwrap();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].0, "bm.player_state");
+        assert_eq!(calls[0].1, Value::Null);
+    }
+
+    #[tokio::test]
+    async fn builtin_failures_are_tool_level_errors() {
+        let builtins = FakeBuiltins::new(Err(PluginFailure::new("timeout", "窗口没有响应")));
+        let executor = executor(Fake::new(Ok(Value::Null)), builtins);
+        let response = executor
+            .execute(builtin_tool(), None, session(), CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(complete(response).is_error, Some(true));
+    }
+
+    #[tokio::test]
+    async fn plugin_calls_require_the_gateway_session() {
+        let fake = Fake::new(Ok(Value::Null));
+        let executor = executor(fake.clone(), FakeBuiltins::unused());
+        let response = executor
+            .execute(plugin_tool(), None, None, CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(complete(response).is_error, Some(true));
+        assert!(fake.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn builtins_refuse_calls_without_an_authorized_session() {
+        let builtins = FakeBuiltins::unused();
+        let executor = executor(Fake::new(Ok(Value::Null)), builtins.clone());
+        let response = executor
+            .execute(builtin_tool(), None, None, CancellationToken::new())
+            .await
+            .unwrap();
+        let result = complete(response);
+        assert_eq!(result.is_error, Some(true));
+        assert!(builtins.calls.lock().unwrap().is_empty());
     }
 }

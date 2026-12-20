@@ -10,7 +10,11 @@ pub mod linked_folders;
 #[cfg(all(desktop, not(target_env = "ohos")))]
 pub mod local_playlist;
 #[cfg_attr(not(test), expect(dead_code))]
+mod mcp_builtin;
+#[cfg_attr(not(test), expect(dead_code))]
 mod mcp_executor;
+#[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+pub mod mcp_host;
 pub mod media;
 pub mod playback;
 pub mod playback_cache;

@@ -374,6 +374,20 @@ export const commands = {
 	 */
 	pluginBlobClear: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<BlobUsage>("plugin_blob_clear", { id }, options),
 	pluginTool: (request: string, operation: ToolOperation_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Value>("plugin_tool", { request, operation }, options),
+	mcpStatus: (options?: InvokeOptions) => __TAURI_INVOKE<McpStatus_Serialize>("mcp_status", undefined, options),
+	/**
+	 *  Starts listening and returns the new token once; starting an already
+	 *  listening service is a no-op that does not repeat the token.
+	 */
+	mcpStart: (port: number | null, options?: InvokeOptions) => __TAURI_INVOKE<McpStatus_Serialize>("mcp_start", { port }, options),
+	mcpStop: (options?: InvokeOptions) => __TAURI_INVOKE<McpStatus_Serialize>("mcp_stop", undefined, options),
+	/**  Replaces the token while listening; the old one stops working at once. */
+	mcpRotateToken: (options?: InvokeOptions) => __TAURI_INVOKE<string>("mcp_rotate_token", undefined, options),
+	/**
+	 *  Resolves a pending built-in call. Returns `false` when the call had
+	 *  already timed out or been cancelled, so the window can stop tracking it.
+	 */
+	mcpComplete: (request: string, result: Value | null, error: McpAnswer | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("mcp_complete", { request, result, error }, options),
 	playbackQueueRead: (backup: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<Value>("playback_queue_read", { backup }, options),
 	playbackQueueCommit: (session: string, change: Commit_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("playback_queue_commit", { session, change }, options),
 	playbackQueueResolve: (target: Target, ticket: string, options?: InvokeOptions) => __TAURI_INVOKE<Value>("playback_queue_resolve", { target, ticket }, options),
@@ -2214,6 +2228,31 @@ export type MatchSnapshot_Serialize = {
 	pairVersion: string,
 	protected: boolean,
 	trackExists: boolean,
+};
+
+/**  One answer from the main window for a built-in tool call. */
+export type McpAnswer = {
+	code: string,
+	message: string,
+};
+
+/**  One snapshot of the service for the settings UI. */
+export type McpStatus = McpStatus_Serialize | McpStatus_Deserialize;
+
+/**  One snapshot of the service for the settings UI. */
+export type McpStatus_Deserialize = {
+	state: string,
+	endpoint?: string | null,
+	/**  Only present when this call generated the token (start or rotate). */
+	token?: string | null,
+};
+
+/**  One snapshot of the service for the settings UI. */
+export type McpStatus_Serialize = {
+	state: string,
+	endpoint: string | null,
+	/**  Only present when this call generated the token (start or rotate). */
+	token?: string,
 };
 
 export type MediaOptions = MediaOptions_Serialize | MediaOptions_Deserialize;

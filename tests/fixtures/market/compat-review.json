@@ -298,7 +298,7 @@
       "expected": {"latest": "2.0.0", "installable": "2.0.0", "incompatible": null}
     },
     {
-      "id": "required-mcp-remains-unsupported",
+      "id": "required-mcp-installable-with-host-support",
       "plugin": "community.mcp",
       "snapshot": {
         "catalog": {"revoked": []},
@@ -309,7 +309,7 @@
         "executableHost": true,
         "executablePermissions": ["mcp.serve"]
       },
-      "expected": {"latest": "2.0.0", "installable": "1.0.0", "incompatible": null}
+      "expected": {"latest": "2.0.0", "installable": "2.0.0", "incompatible": null}
     },
     {
       "id": "required-mcp-falls-back-without-native-declaration",
@@ -462,7 +462,7 @@
       "expected": {"available": false, "granted": false, "reason": "platform_excluded"}
     },
     {
-      "id": "mcp-serve-missing-implementation",
+      "id": "mcp-serve-available-with-host-support",
       "plugin": "community.mcp",
       "release": "2.0.0",
       "snapshot": {
@@ -473,7 +473,7 @@
       },
       "permission": {"name": "mcp.serve"},
       "authorized": true,
-      "expected": {"available": false, "granted": false, "reason": "implementation_missing"}
+      "expected": {"available": true, "granted": true}
     },
     {
       "id": "runtime-disabled-view-missing-implementation",
