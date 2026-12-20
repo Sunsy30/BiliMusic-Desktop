@@ -60,7 +60,13 @@ const {StandardView} = await loadComponent('src/features/plugins/StandardView.ts
       'badge',
       'badgeIcon',
       'badgeLabel',
-      'icon'
+      'icon',
+      'button',
+      'buttonIcon',
+      'buttonLabel',
+      'spinner',
+      'iconButton',
+      'pressable'
     ].map(name => [name, name])
   )
 })
@@ -410,4 +416,208 @@ test('Badge and Icon keep labels accessible and mark decorative icons', () => {
   assert.equal(icons[2].querySelector('[data-resource-icon]').getAttribute('data-resource-icon'), 'plugin:mark')
   assert.equal(icons[2].querySelector('[data-resource-icon]').getAttribute('data-icon-owner'), 'test.ui')
   assert.equal(icons[2].querySelector('[data-resource-icon]').getAttribute('data-icon-size'), '20')
+})
+
+test('Button maps legacy tones and new variants into shared styles and keeps busy and disabled clicks local', () => {
+  const models = {
+    1: {component: 'Stack', props: {}},
+    2: {component: 'Button', props: {label: '旧次操作', tone: 'secondary', icon: {kind: 'host', id: 'calendar'}}},
+    3: {component: 'Button', props: {label: '主操作', variant: 'primary', tone: 'danger', size: 'compact', full: true, accessibleLabel: '保存到歌单'}},
+    4: {component: 'Button', props: {label: '默认'}},
+    5: {component: 'Button', props: {label: '次要', variant: 'secondary'}},
+    6: {component: 'Button', props: {label: '危险', variant: 'danger', icon: {kind: 'host', id: 'trash'}}},
+    7: {component: 'Button', props: {label: '处理中', busy: true}},
+    8: {component: 'Button', props: {label: '禁用', disabled: true}}
+  }
+  const rows = {
+    1: {children: [2, 3, 4, 5, 6, 7, 8], actions: {}},
+    2: {children: [], actions: {}},
+    3: {children: [], actions: {}},
+    4: {children: [], actions: {}},
+    5: {children: [], actions: {}},
+    6: {children: [], actions: {}},
+    7: {children: [], actions: {}},
+    8: {children: [], actions: {}}
+  }
+  const events = []
+  const testPage = treePage(models, rows)
+  testPage.event = async (...args) => events.push(args)
+  const view = render(createElement(StandardView, {page: testPage}))
+  const buttons = [...view.container.querySelectorAll('button')]
+  assert.equal(buttons.length, 7)
+
+  const legacy = buttons[0]
+  assert.match(legacy.className, /\bbutton\b/)
+  assert.match(legacy.className, /\bui-btn\b/)
+  assert.match(legacy.className, /\bui-btn-ghost\b/)
+  assert.equal(legacy.getAttribute('data-variant'), 'ghost')
+  assert.equal(legacy.getAttribute('data-tone'), 'secondary')
+  assert.equal(legacy.getAttribute('data-material-role'), 'control')
+  assert.equal(legacy.getAttribute('data-size'), 'default')
+  assert.equal(legacy.getAttribute('data-full'), null)
+  assert.equal(legacy.querySelector('[data-resource-icon="host:calendar"]') !== null, true)
+  assert.equal(legacy.querySelector('.buttonIcon')?.getAttribute('aria-hidden'), 'true')
+  assert.equal(legacy.querySelector('.buttonLabel')?.textContent, '旧次操作')
+
+  const primary = buttons[1]
+  assert.match(primary.className, /\bui-btn-primary\b/)
+  assert.equal(primary.getAttribute('data-variant'), 'primary')
+  assert.equal(primary.getAttribute('data-tone'), null)
+  assert.equal(primary.getAttribute('data-material-role'), 'control')
+  assert.equal(primary.getAttribute('data-size'), 'compact')
+  assert.equal(primary.getAttribute('data-full'), 'true')
+  assert.equal(primary.getAttribute('aria-label'), '保存到歌单')
+
+  assert.match(buttons[2].className, /\bui-btn\b/)
+  assert.equal(buttons[2].className.includes('ui-btn-primary'), false)
+  assert.equal(buttons[2].getAttribute('data-variant'), 'default')
+  assert.equal(buttons[2].getAttribute('data-material-role'), null)
+  assert.equal(buttons[2].getAttribute('data-tone'), null)
+  assert.match(buttons[3].className, /\bui-btn-secondary\b/)
+  assert.equal(buttons[3].getAttribute('data-material-role'), 'control')
+  assert.match(buttons[4].className, /\bui-btn-danger\b/)
+  assert.equal(buttons[4].getAttribute('data-variant'), 'danger')
+  assert.equal(buttons[4].querySelector('[data-resource-icon="host:trash"]') !== null, true)
+
+  const busy = buttons[5]
+  assert.equal(busy.getAttribute('data-busy'), 'true')
+  assert.equal(busy.getAttribute('aria-busy'), 'true')
+  assert.equal(busy.getAttribute('aria-disabled'), 'true')
+  assert.equal(busy.querySelector('.spinner')?.getAttribute('aria-hidden'), 'true')
+  assert.equal(busy.querySelector('.buttonIcon') === null, true)
+  assert.equal(buttons[6].disabled, true)
+
+  fireEvent.click(legacy)
+  fireEvent.click(buttons[2])
+  fireEvent.click(buttons[3])
+  fireEvent.click(busy)
+  fireEvent.click(buttons[6])
+  assert.deepEqual(events, [
+    [2, 'press', undefined],
+    [4, 'press', undefined],
+    [5, 'press', undefined]
+  ])
+})
+
+test('IconButton exposes its provided label as aria-label and title and keeps the shared button target', () => {
+  const models = {
+    1: {component: 'Stack', props: {direction: 'row', gap: 'small'}},
+    2: {component: 'IconButton', props: {icon: {kind: 'host', id: 'play'}, label: '播放歌曲'}},
+    3: {component: 'IconButton', props: {icon: {kind: 'host', id: 'trash'}, label: '删除歌曲', tone: 'danger', size: 'compact'}},
+    4: {component: 'IconButton', props: {icon: {kind: 'host', id: 'settings'}, label: '设置', tone: 'ghost', busy: true}},
+    5: {component: 'IconButton', props: {icon: {kind: 'host', id: 'x'}, label: '关闭', disabled: true}}
+  }
+  const rows = {
+    1: {children: [2, 3, 4, 5], actions: {}},
+    2: {children: [], actions: {}},
+    3: {children: [], actions: {}},
+    4: {children: [], actions: {}},
+    5: {children: [], actions: {}}
+  }
+  const events = []
+  const testPage = treePage(models, rows)
+  testPage.event = async (...args) => events.push(args)
+  const view = render(createElement(StandardView, {page: testPage}))
+  const buttons = [...view.container.querySelectorAll('button')]
+  assert.equal(buttons.length, 4)
+
+  const play = buttons[0]
+  assert.match(play.className, /\bbutton\b/)
+  assert.match(play.className, /\biconButton\b/)
+  assert.match(play.className, /\bui-btn\b/)
+  assert.equal(play.getAttribute('aria-label'), '播放歌曲')
+  assert.equal(play.getAttribute('title'), '播放歌曲')
+  assert.equal(play.getAttribute('data-variant'), 'default')
+  assert.equal(play.getAttribute('data-material-role'), 'control')
+  assert.equal(play.getAttribute('data-focus'), 'standard-2')
+  assert.equal(play.querySelector('[data-resource-icon="host:play"]')?.getAttribute('data-icon-size'), '18')
+  assert.equal(play.textContent, '')
+
+  const danger = buttons[1]
+  assert.match(danger.className, /\bui-btn-danger\b/)
+  assert.equal(danger.getAttribute('data-variant'), 'danger')
+  assert.equal(danger.getAttribute('data-size'), 'compact')
+  assert.equal(danger.querySelector('[data-resource-icon="host:trash"]')?.getAttribute('data-icon-size'), '16')
+
+  const busy = buttons[2]
+  assert.match(busy.className, /\bui-btn-ghost\b/)
+  assert.equal(busy.getAttribute('aria-busy'), 'true')
+  assert.equal(busy.getAttribute('aria-disabled'), 'true')
+  assert.equal(busy.querySelector('.spinner')?.getAttribute('aria-hidden'), 'true')
+  assert.equal(buttons[3].disabled, true)
+  assert.equal(buttons[3].getAttribute('aria-label'), '关闭')
+
+  fireEvent.click(play)
+  fireEvent.click(danger)
+  fireEvent.click(busy)
+  fireEvent.click(buttons[3])
+  assert.deepEqual(events, [
+    [2, 'press', undefined],
+    [3, 'press', undefined]
+  ])
+})
+
+test('Pressable renders button semantics, dismisses disabled activation, and limits doublePress to desktop pointers', () => {
+  const models = {
+    1: {component: 'Stack', props: {}},
+    2: {component: 'Pressable', props: {label: '每日推荐', current: true}},
+    3: {component: 'Pressable', props: {label: '新歌速递'}},
+    4: {component: 'Pressable', props: {label: '已禁用', disabled: true}},
+    5: {component: 'Text', props: {value: '每日推荐'}}
+  }
+  const rows = {
+    1: {children: [2, 3, 4], actions: {}},
+    2: {children: [5], actions: {}},
+    3: {children: [], actions: {}},
+    4: {children: [], actions: {}},
+    5: {children: [], actions: {}}
+  }
+  const events = []
+  const testPage = treePage(models, rows)
+  testPage.event = async (...args) => events.push(args)
+  const view = render(createElement(StandardView, {page: testPage}))
+  const [current, plain, disabled] = [...view.container.querySelectorAll('.pressable')]
+  assert.equal(current.getAttribute('role'), 'button')
+  assert.equal(current.getAttribute('tabindex'), '0')
+  assert.equal(current.getAttribute('aria-label'), '每日推荐')
+  assert.equal(current.getAttribute('aria-current'), 'true')
+  assert.equal(current.getAttribute('data-current'), 'true')
+  assert.equal(current.getAttribute('data-focus'), 'standard-2')
+  assert.equal(current.getAttribute('data-material-role'), 'row')
+  assert.equal(current.textContent, '每日推荐')
+  assert.equal(plain.getAttribute('aria-current'), null)
+  assert.equal(plain.hasAttribute('data-current'), false)
+  assert.equal(disabled.getAttribute('tabindex'), '-1')
+  assert.equal(disabled.getAttribute('aria-disabled'), 'true')
+  assert.equal(disabled.getAttribute('data-disabled'), 'true')
+  assert.equal(current.getAttribute('data-disabled'), null)
+
+  fireEvent.click(current)
+  fireEvent.click(disabled)
+  fireEvent.keyDown(current, {key: 'Enter'})
+  fireEvent.keyDown(current, {key: ' '})
+  fireEvent.keyDown(current, {key: 'Enter', repeat: true})
+  fireEvent.keyDown(within(current).getByText('每日推荐'), {key: 'Enter'})
+  fireEvent.keyDown(disabled, {key: 'Enter'})
+  assert.deepEqual(events, [
+    [2, 'press', undefined],
+    [2, 'press', undefined],
+    [2, 'press', undefined]
+  ])
+
+  events.length = 0
+  fireEvent.doubleClick(current)
+  const touch = new MouseEvent('dblclick', {bubbles: true})
+  Object.defineProperty(touch, 'pointerType', {value: 'touch'})
+  fireEvent(current, touch)
+  const original = window.matchMedia
+  window.matchMedia = query => ({media: query, matches: query === '(pointer: coarse)', addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {}})
+  try {
+    fireEvent.doubleClick(current)
+    fireEvent.doubleClick(disabled)
+  } finally {
+    if (original === undefined) delete window.matchMedia
+    else window.matchMedia = original
+  }
+  assert.deepEqual(events, [[2, 'doublePress', undefined]])
 })

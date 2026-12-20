@@ -407,6 +407,85 @@ const noticeIcons: Readonly<Record<'info' | 'success' | 'warning' | 'error', Ico
   error: {kind: 'host', id: 'circle-alert'}
 }
 type Target = {page: StandardPage; id: number}
+type ButtonVariant = NonNullable<PropsOf<'Button'>['variant']>
+function buttonVariant(props: PropsOf<'Button'>): ButtonVariant {
+  if (props.variant) return props.variant
+  if (props.tone === 'secondary') return 'ghost'
+  if (props.tone === 'primary') return 'primary'
+  if (props.tone === 'danger') return 'danger'
+  return 'default'
+}
+function buttonVariantClass(variant: ButtonVariant) {
+  if (variant === 'primary') return 'ui-btn ui-btn-primary'
+  if (variant === 'secondary') return 'ui-btn ui-btn-secondary'
+  if (variant === 'ghost') return 'ui-btn ui-btn-ghost'
+  if (variant === 'danger') return 'ui-btn ui-btn-danger'
+  return 'ui-btn'
+}
+function desktopDoublePress(event: {nativeEvent: MouseEvent}) {
+  const pointerType = (event.nativeEvent as MouseEvent & {pointerType?: string}).pointerType
+  if (pointerType === 'touch') return false
+  try {
+    return !(typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches)
+  } catch {
+    return true
+  }
+}
+function StandardMenu({page, id, focus, props}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'Menu'>}>) {
+  const trigger = props.trigger
+  const hasTriggerLabel = Boolean(trigger?.label) && !trigger?.iconOnly
+  const triggerText = hasTriggerLabel ? trigger?.label : undefined
+  const triggerIcon = trigger?.icon ? <ResourceIcon owner={page.owner} icon={trigger.icon} size={18} /> : undefined
+  return (
+    <ActionMenu label={props.label} sheet heading={props.title} description={props.description} triggerText={triggerText} triggerFocus={focus} triggerClassName="standard-menu-trigger" icon={triggerIcon}>
+      {close =>
+        props.items.map((item, index) => {
+          const descriptionId = item.description ? `${page.id}-menu-${id}-item-${index}-desc` : undefined
+          const labelId = item.description ? `${page.id}-menu-${id}-item-${index}-label` : undefined
+          return (
+            <button
+              type="button"
+              key={item.id}
+              role={item.checked === undefined ? 'menuitem' : 'menuitemcheckbox'}
+              aria-checked={item.checked === undefined ? undefined : item.checked}
+              aria-labelledby={labelId}
+              aria-describedby={descriptionId}
+              className={'action-menu-item' + (item.tone === 'danger' ? ' action-menu-item-danger' : '')}
+              data-tone={item.tone}
+              data-focus={focus + '-' + item.id}
+              disabled={item.disabled}
+              onClick={() => {
+                close()
+                void page.event(id, 'select', item.id)
+              }}
+            >
+              {item.icon && (
+                <span className="action-menu-item-icon" aria-hidden="true">
+                  <ResourceIcon owner={page.owner} icon={item.icon} size={18} />
+                </span>
+              )}
+              <span className="action-menu-item-body">
+                <span id={labelId} className="action-menu-item-label">
+                  {item.label}
+                </span>
+                {item.description && (
+                  <span id={descriptionId} className="action-menu-item-description">
+                    {item.description}
+                  </span>
+                )}
+              </span>
+              {item.checked && (
+                <span className="action-menu-item-check" aria-hidden="true">
+                  <ResourceIcon owner={page.owner} icon={{kind: 'host', id: 'check'}} size={16} />
+                </span>
+              )}
+            </button>
+          )
+        })
+      }
+    </ActionMenu>
+  )
+}
 function wrapMode(wrap: boolean | undefined) {
   if (wrap === undefined) return undefined
   return wrap ? 'wrap' : 'nowrap'
@@ -487,6 +566,112 @@ function IconView({page, props}: Readonly<{page: StandardPage; props: PropsOf<'I
     </span>
   )
 }
+function emitPageEvent(page: StandardPage, id: number, event: string, data?: unknown) {
+  void page.event(id, event, data)
+}
+const iconButtonToneClasses = {default: 'ui-btn', ghost: 'ui-btn ui-btn-ghost', danger: 'ui-btn ui-btn-danger'} as const
+function ButtonView({page, id, focus, props}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'Button'>}>) {
+  const variant = buttonVariant(props)
+  const busy = Boolean(props.busy)
+  return (
+    <button
+      type="button"
+      data-material-role={props.variant !== undefined || variant === 'ghost' ? 'control' : undefined}
+      className={`${css.button} ${buttonVariantClass(variant)}`}
+      data-variant={variant}
+      data-size={props.size ?? 'default'}
+      data-full={props.full || undefined}
+      data-busy={busy || undefined}
+      data-focus={focus}
+      data-tone={props.variant === undefined ? props.tone : undefined}
+      aria-label={props.accessibleLabel}
+      aria-busy={busy || undefined}
+      aria-disabled={busy || undefined}
+      disabled={props.disabled}
+      onClick={() => {
+        if (props.disabled || busy) return
+        emitPageEvent(page, id, 'press')
+      }}
+    >
+      {busy ? (
+        <span className={css.spinner} aria-hidden="true" />
+      ) : (
+        props.icon && (
+          <span className={css.buttonIcon} aria-hidden="true">
+            <ResourceIcon owner={page.owner} icon={props.icon} />
+          </span>
+        )
+      )}
+      <span className={css.buttonLabel}>{props.label}</span>
+    </button>
+  )
+}
+function IconButtonView({page, id, focus, props}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'IconButton'>}>) {
+  const tone = props.tone ?? 'default'
+  const busy = Boolean(props.busy)
+  return (
+    <button
+      type="button"
+      data-material-role="control"
+      className={`${css.button} ${css.iconButton} ${iconButtonToneClasses[tone]}`}
+      data-variant={tone}
+      data-size={props.size ?? 'default'}
+      data-busy={busy || undefined}
+      data-focus={focus}
+      data-tone={tone === 'default' ? undefined : tone}
+      aria-label={props.label}
+      title={props.label}
+      aria-busy={busy || undefined}
+      aria-disabled={busy || undefined}
+      disabled={props.disabled}
+      onClick={() => {
+        if (props.disabled || busy) return
+        emitPageEvent(page, id, 'press')
+      }}
+    >
+      {busy ? (
+        <span className={css.spinner} aria-hidden="true" />
+      ) : (
+        <span className={css.buttonIcon} aria-hidden="true">
+          <ResourceIcon owner={page.owner} icon={props.icon} size={props.size === 'compact' ? 16 : 18} />
+        </span>
+      )}
+    </button>
+  )
+}
+function PressableView({page, id, focus, props, nodes}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'Pressable'>; nodes: readonly number[]}>) {
+  return (
+    <div
+      className={css.pressable}
+      role="button"
+      tabIndex={props.disabled ? -1 : 0}
+      aria-label={props.label}
+      aria-disabled={props.disabled ? 'true' : undefined}
+      aria-current={props.current ? 'true' : undefined}
+      data-disabled={props.disabled || undefined}
+      data-current={props.current || undefined}
+      data-focus={focus}
+      data-material-role="row"
+      onClick={() => {
+        if (!props.disabled) emitPageEvent(page, id, 'press')
+      }}
+      onKeyDown={event => {
+        if (props.disabled || event.repeat || event.target !== event.currentTarget) return
+        if (event.key !== 'Enter' && event.key !== ' ') return
+        event.preventDefault()
+        emitPageEvent(page, id, 'press')
+      }}
+      onDoubleClick={event => {
+        if (props.disabled || !desktopDoublePress(event)) return
+        emitPageEvent(page, id, 'doublePress')
+      }}
+    >
+      {nodes.map(node => (
+        <NodeView key={node} page={page} id={node} />
+      ))}
+    </div>
+  )
+}
 function Frame({page, id}: Readonly<Target>) {
   const tree = page.runtime.tree
   const row = useSyncExternalStore(
@@ -539,12 +724,11 @@ function Frame({page, id}: Readonly<Target>) {
     case 'Icon':
       return <IconView page={page} props={value.props} />
     case 'Button':
-      return (
-        <button type="button" data-material-role={value.props.tone === 'secondary' ? 'control' : undefined} className={value.props.tone === 'secondary' ? 'ui-btn ui-btn-ghost' : 'ui-btn'} data-focus={focus} data-tone={value.props.tone} disabled={value.props.disabled} onClick={() => emit('press')}>
-          {value.props.icon && <ResourceIcon owner={page.owner} icon={value.props.icon} />}
-          {value.props.label}
-        </button>
-      )
+      return <ButtonView page={page} id={id} focus={focus} props={value.props} />
+    case 'IconButton':
+      return <IconButtonView page={page} id={id} focus={focus} props={value.props} />
+    case 'Pressable':
+      return <PressableView page={page} id={id} focus={focus} props={value.props} nodes={row.children} />
     case 'Input':
       return <StandardInput page={page} id={id} focus={focus} props={value.props} />
     case 'Tabs':
@@ -568,28 +752,7 @@ function Frame({page, id}: Readonly<Target>) {
     case 'VideoPicker':
       return <ContentList key={value.props.snapshot} page={page} id={id} model={value} />
     case 'Menu':
-      return (
-        <ActionMenu label={value.props.label} sheet>
-          {close =>
-            value.props.items.map(item => (
-              <button
-                type="button"
-                key={item.id}
-                className="ui-btn ui-btn-ghost"
-                data-focus={focus + '-' + item.id}
-                disabled={item.disabled}
-                onClick={() => {
-                  close()
-                  emit('select', item.id)
-                }}
-              >
-                {item.icon && <ResourceIcon owner={page.owner} icon={item.icon} />}
-                {item.label}
-              </button>
-            ))
-          }
-        </ActionMenu>
-      )
+      return <StandardMenu page={page} id={id} focus={focus} props={value.props} />
     case 'Skeleton':
       return <Skeleton variant={value.props.variant} rows={value.props.rows} />
     case 'Status':
@@ -637,7 +800,7 @@ function isChromeControl(tree: StandardPage['runtime']['tree'], id: number, dept
   if (depth > 4) return false
   const model = tree.model(id)
   if (!model) return false
-  if (model.component === 'Tabs' || model.component === 'Input' || model.component === 'Button' || model.component === 'Menu' || model.component === 'Icon' || model.component === 'Divider') return true
+  if (model.component === 'Tabs' || model.component === 'Input' || model.component === 'Button' || model.component === 'IconButton' || model.component === 'Menu' || model.component === 'Icon' || model.component === 'Divider') return true
   if (model.component !== 'Stack') return false
   const row = tree.row(id)
   if (!row || !row.children.length) return false

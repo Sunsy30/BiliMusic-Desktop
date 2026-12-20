@@ -16,7 +16,7 @@
 | Stack | (direction?, gap?, padding?, align?, justify?, wrap?, grow?) | — | 允许 | — |
 | Grid | (columns, gap?, align?) 或 (minColumnWidth, gap?, align?) | — | 允许 | — |
 | Text | (value, tone?, lines?, variant?, weight?, align?, nowrap?, headingLevel?, semantic?, accessibleLabel?) | — | 无 | — |
-| Button | (label, icon?, disabled?, tone?) | press | 无 | — |
+| Button | (label, icon?, disabled?, tone?, variant?, size?, full?, busy?, accessibleLabel?) | press | 无 | — |
 | Input | (label, value, placeholder?, disabled?, labelPosition?, draftOwner?, resetKey?, maxLength?, clearable?, leadingIcon?, autofocus?, description?, invalid?, inputMode?, enterKeyHint?, autoComplete?) | input, submit, clear | 无 | — |
 | Tabs | (items, selected) | change | 无 | — |
 | Skeleton | (variant, rows?) | — | 无 | — |
@@ -24,13 +24,15 @@
 | TrackRow | (snapshot, sourceEntryId, rank?) | press, menu, selectVideo | 无 | bilimusic.content.browse |
 | TrackList | (snapshot, ranked?) | range, press, menu, selectVideo | 无 | bilimusic.content.browse |
 | VideoPicker | (snapshot, sourceEntryId) | select, cancel | 无 | catalog.search |
-| Menu | (label, items) | select | 无 | — |
+| Menu | (label, items, title?, description?, trigger?) | select | 无 | — |
 | Status | (state, message?) | retry, refresh | 无 | — |
 | Divider | (orientation?) | — | 无 | — |
 | Surface | (variant?, padding?) | — | 允许 | — |
 | Notice | (tone, title?, message?, icon?) | — | 允许 | — |
 | Badge | (label, tone?, icon?, variant?) | — | 无 | — |
 | Icon | (icon, label?, size?, tone?) | — | 无 | — |
+| IconButton | (icon, label, tone?, disabled?, busy?, size?) | press | 无 | — |
+| Pressable | (label, disabled?, current?) | press, doublePress | 允许 | — |
 | Dialog | (title, description?, presentation?, dismissible?, scroll?) | dismiss | 允许 | — |
 | DialogFooter | () | — | 允许 | — |
 
@@ -41,6 +43,8 @@
 - `standard-ui.icons`
 - `standard-ui.input`
 - `standard-ui.overlay`
+- `standard-ui.controls`
+- `standard-ui.menu`
 
 ## 标准组件语义
 
@@ -55,11 +59,15 @@
 - `Input.description` 由宿主生成 id 关联 `aria-describedby`，`invalid` 映射 `aria-invalid="true"` 与错误样式，不插入 `role="alert"`。`autofocus` 仅在页面可见且激活时聚焦树遍历顺序中首个可聚焦输入框，并跳过 `Dialog` 子树；使用新属性或 `clear` 事件前检查 `standard-ui.input`。
 - `Dialog` 由节点存在控制打开与关闭：宿主不自行删除插件节点；`dismiss` 与 `dismissible` 只表示插件是否允许取消当前操作，不代表宿主页面退出。允许取消时，关闭按钮、Esc/系统返回、遮罩点击与移动端下滑/把手统一请求 `dismiss`，请求在途时合并重复请求，不保留宿主关闭计时，插件动作返回新树移除节点后才关闭；`dismissible: false` 时隐藏关闭按钮与把手，并拦截上述取消路径，不派发 `dismiss`。无论 `dismissible` 取值，宿主始终提供独立的“退出页面”控件（不依赖插件再次发送消息或 `dismiss` 回执，且不被 `dismissible: false` 禁用）：触发后立即关闭并退出页面，解除背景锁定、恢复焦点与背景交互，并锁定已退出的页面和对话框状态，迟到或重复的插件回调、节点更新不得重新打开对话框或保留节点；普通版、大屏与车机版遵循同一约束。对话框打开期间背景保持锁定、不穿透。`presentation: "auto"` 在桌面为对话框、紧凑布局为 sheet；`"dialog"` 强制对话框；`"sheet"` 在移动端为 sheet，在车机/大屏确定性降级为对话框。`scroll: "body"` 固定标题与 footer、内容区滚动，`"panel"` 整个面板滚动。标题与可选 `description` 分别关联 `aria-labelledby`/`aria-describedby`。每个标准页最多一个 `Dialog`，且只能作为根的直接子节点；插件不能设置 `trusted`、`zIndex`、`portal`、样式或任意 ARIA 属性，标准 Dialog 永不标记为宿主信任层。使用前检查 `standard-ui.overlay`。
 - `DialogFooter` 无属性、不产生事件，只能作为 `Dialog` 的直接子节点且每个 `Dialog` 最多一个；要求至少一个子节点，子树首版只允许 `Button` 与 `Stack`，且至少包含一个 `Button`（状态文案放在 Dialog 内容区）。`Dialog` 与 `DialogFooter` 都必须在 manifest `components` 中显式声明；只声明 `Dialog` 而使用 `DialogFooter` 会在树校验中被拒绝。插件不能添加独立 `Sheet`（由 `Dialog.presentation` 表达）；`Dialog` 的初始焦点依次为首个可见可聚焦的 `Input.autofocus`、首个启用的内容或页脚交互控件、关闭按钮、面板容器；页面级 `Input.autofocus` 跳过 `Dialog` 子树。
-- 当前批次不提供 `Stack`/`Grid` 响应式隐藏或横向滚动语义；`Tabs` 仅按宿主默认换行布局，不提供横向滚动或 `SourceTabs` 溢出语义。插件不能通过自定义样式绕过，响应式隐藏与紧凑布局留到后续 PR-3（Pressable/ListItem 与布局扩展）定义。
+- `Button` 继续接受旧 `tone`（`primary`、`secondary`、`accent`、`danger`）并映射到现有宿主按钮样式；新 `variant`（`default`、`primary`、`secondary`、`ghost`、`danger`）、`size`（`compact`、`default`）、`full`、`busy` 与 `accessibleLabel` 由宿主渲染。同时提供 `variant` 与旧 `tone` 时以 `variant` 为准；`accessibleLabel` 仅用于补充可见文字不足以表达的上下文，不替换可见 label。`busy` 时显示进度标记、设置 `aria-busy` 且不派发重复 `press`；当前 `busy` 是插件显式属性，宿主动作 in-flight 自动 busy 留待 Phase 4 接入，标准页不会提前启用异步动作通道。使用新属性前检查 `standard-ui.controls`。
+- `IconButton` 是必须提供 `icon` 与 `label` 的纯图标按钮：`label` 作为 `aria-label` 与 title，由插件提供含业务上下文的完整文案；`icon` 使用严格 `IconReference` 校验，`tone` 为 `default`、`ghost` 或 `danger`，`size` 为 `compact` 或 `default`，`disabled`/`busy` 语义与 `Button` 一致并始终保留 44px 触控目标。使用前确认宿主 `components` 包含 `IconButton` 并检查 `standard-ui.controls`。
+- `Pressable` 渲染 button 语义的非按钮外观容器，必须提供可访问名称 `label`，子节点只能是布局与装饰内容，宿主在树校验中拒绝其子树内的交互组件（`Button`、`IconButton`、`Input`、`Tabs`、`Menu`、`Pressable`、`TrackRow`、`TrackList`、`VideoPicker`、`Status`、`Dialog`、`DialogFooter`）；支持 `disabled`、`current`（`aria-current="true"` 与当前态样式）、`press` 事件以及仅桌面指针触发的可选 `doublePress` 事件（触屏不触发；键盘 Enter/Space 等价触发 `press`）。`label` 由插件提供完整上下文；使用前确认宿主 `components` 包含 `Pressable` 并检查 `standard-ui.controls`。当前不提供 `ListItem`/`MediaTile`。
+- `Menu` 保留必填 `label` 作为触发器可访问名称与缺省面板标题，兼容旧 `items` 的 `id`/`label`/`icon`/`disabled`；新增可选面板 `title`、`description`，可选 `trigger`（`icon` 使用严格 `IconReference`、`label` 为可见触发器文字、`iconOnly` 强制仅图标），以及 item 的 `description`、`tone`（`default`/`danger`）与 `checked`。`checked` 为布尔值时 item 以 `role="menuitemcheckbox"` 与 `aria-checked` 暴露；item `description` 与面板 `description` 分别通过 `aria-describedby` 关联；`tone: "danger"` 使用危险项语义样式，但仍派发统一的 `select` 事件。宿主复用共享 `ActionMenu` 的桌面对齐、紧凑/移动端底部 sheet、焦点进入/返回、Esc/遮罩/滚动关闭与方向键/Home/End 导航；车机继续提供稳定 `data-focus`。旧插件的 `Menu` 默认仅图标触发器与列表行为保持不变。使用新属性或新 item 字段前检查 `standard-ui.menu`。
+- 当前批次不提供 `Stack`/`Grid` 响应式隐藏或横向滚动语义；`Tabs` 仅按宿主默认换行布局，不提供横向滚动或 `SourceTabs` 溢出语义，也不提供 `ListItem`/`MediaTile`。插件不能通过自定义样式绕过，响应式隐藏、紧凑布局与通用行/媒体按钮留给后续评审定义。
 
 ## 宿主图标槽位白名单
 
-兼容旧包时，视图、命令、入口、Button 和 Menu 继续接受符合原协议的本地宿主图标 ID。找不到对应槽位时显示原有占位或省略图标，不加载外部资源。插件自带图标仍须声明并通过归属校验。
+兼容旧包时，视图、命令、入口、Button 和 Menu.items[].icon 继续接受符合原协议的本地宿主图标 ID。找不到对应槽位时显示原有占位或省略图标，不加载外部资源。`IconButton.icon`、`Menu.trigger.icon` 与 `Icon` 等新字段使用严格 `IconReference`，宿主槽位必须位于下表白名单；插件自带图标仍须声明并通过归属校验。
 
 `IconReference` 使用 `{kind: "host", id}` 时，`id` 必须是下表列出的 143 个宿主槽位名，新组件和项目构建对其他值返回 `invalid_argument`；列表中的每个槽位都由宿主 `ResourceIcon` 实际渲染。`{kind: "plugin", id}` 引用插件 `contributes.icons` 声明的图标。常见业务别名映射：`calendar` → `calendar-days`、`close` → `x`、`down` → `chevron-down`、`list` → `list-music`、`more` → `more-horizontal`。另有 9 个仅供主题映射的槽位（`folder-pattern-1`…`folder-pattern-8`、`theme-system`）保留在 SDK 的 `ICON_SLOTS`（共 152 项）中，不属于宿主图标引用白名单。
 
@@ -148,7 +156,7 @@
 ```ts
 export type IconReference = {kind:"host",id:"activity" | "album" | "arrow-down" | "arrow-down-to-line" | "arrow-down-up" | "arrow-left" | "arrow-right" | "arrow-up" | "arrow-up-circle" | "arrow-up-down" | "arrow-up-from-line" | "arrow-up-right" | "audio-lines" | "bookmark" | "bookmark-plus" | "calendar-days" | "captions" | "chart-no-axes-column" | "chart-no-axes-column-increasing" | "check" | "chevron-down" | "chevron-left" | "chevron-right" | "chevron-up" | "circle-alert" | "circle-check" | "clipboard-paste" | "clock" | "cloud" | "columns2" | "copy" | "disc" | "download" | "expand" | "external-link" | "eye" | "eye-off" | "file-audio" | "file-text" | "filter" | "flame" | "folder" | "folder-heart" | "folder-input" | "folder-open" | "folder-output" | "folder-plus" | "folder-sync" | "gauge" | "globe" | "grip-horizontal" | "grip-vertical" | "hard-drive" | "headphones" | "heart" | "history" | "home" | "image" | "image-plus" | "info" | "keyboard" | "languages" | "layers" | "library" | "link2" | "list-checks" | "list-music" | "list-ordered" | "list-plus" | "list-tree" | "list-video" | "loader" | "locate-fixed" | "lock" | "log-in" | "log-out" | "maximize" | "menu" | "message-circle" | "message-square-plus" | "message-square-text" | "minimize" | "minus" | "monitor" | "monitor-play" | "moon" | "more-horizontal" | "more-vertical" | "move" | "music" | "palette" | "panel-bottom-close" | "pause" | "pencil" | "picture-in-picture" | "play" | "plus" | "power" | "puzzle" | "qr-code" | "radio" | "refresh" | "repeat" | "repeat-1" | "rotate-ccw" | "rotate-cw" | "scan-search" | "search" | "search-x" | "send" | "settings" | "settings2" | "shapes" | "share" | "shield-check" | "shuffle" | "skip-back" | "skip-forward" | "sliders" | "smartphone" | "smile" | "sparkles" | "square" | "square-check" | "star" | "sun" | "timer" | "trash" | "triangle-alert" | "tv" | "tv-minimal-play" | "type" | "unlink2" | "unlock" | "user" | "user-minus" | "user-plus" | "volume" | "volume-x" | "wand-sparkles" | "waves" | "x" | "zap"} | {kind:"plugin",id:string}
 export type IconDeclaration = {id:string,entry:string,name:string}
-export type ViewDeclaration = {id:string,title:string,presentation:"page" | "panel" | "dialog",entry:string,renderer?:"webview",skeleton?:"list" | "detail" | "grid",icon?:IconReference} | {id:string,title:string,presentation:"page" | "panel" | "dialog",renderer:"standard",registration:string,uiEntry:string,skeleton?:"list" | "detail" | "grid",icon?:IconReference,fallback?:string,components?:Array<"Stack" | "Grid" | "Text" | "Button" | "Input" | "Tabs" | "Skeleton" | "Artwork" | "TrackRow" | "TrackList" | "VideoPicker" | "Menu" | "Status" | "Divider" | "Surface" | "Notice" | "Badge" | "Icon" | "Dialog" | "DialogFooter">}
+export type ViewDeclaration = {id:string,title:string,presentation:"page" | "panel" | "dialog",entry:string,renderer?:"webview",skeleton?:"list" | "detail" | "grid",icon?:IconReference} | {id:string,title:string,presentation:"page" | "panel" | "dialog",renderer:"standard",registration:string,uiEntry:string,skeleton?:"list" | "detail" | "grid",icon?:IconReference,fallback?:string,components?:Array<"Stack" | "Grid" | "Text" | "Button" | "Input" | "Tabs" | "Skeleton" | "Artwork" | "TrackRow" | "TrackList" | "VideoPicker" | "Menu" | "Status" | "Divider" | "Surface" | "Notice" | "Badge" | "Icon" | "IconButton" | "Pressable" | "Dialog" | "DialogFooter">}
 export type BrowseRequest = {directory:string,sort?:string,filters?:Array<{key:string,value:string}>,listRevision?:string,cursor?:string,limit?:number,orderOffset?:number,entries?:Array<string>}
 export type ContentPlayback = {kind:"source",source:{provider:"bilibili",videoId:string,partId?:string,part?:number}} | {kind:"track",track:string} | {kind:"resolve",resolver:string} | {kind:"match",title:string,artists:Array<string>,durationMs?:number,album?:string}
 export type ContentEntry = {sourceEntryId:string,title:string,artists?:Array<string>,album?:string,artwork?:string,durationMs?:number,subtitle?:string,rank?:number,artistCredit?:string,artworkUrls?:Array<string>,playback?:ContentPlayback,directory?:string}
@@ -164,7 +172,7 @@ export type QueueEntryEdit = {kind:"addList",snapshot:string,where:"next" | "las
 export type StackProps = {direction?:"row" | "column",gap?:"none" | "small" | "medium" | "large",padding?:"none" | "small" | "medium" | "large",align?:"start" | "center" | "end" | "stretch",justify?:"start" | "center" | "end" | "between",wrap?:boolean,grow?:boolean}
 export type GridProps = {columns:number,gap?:"none" | "small" | "medium" | "large",align?:"start" | "center" | "end" | "stretch"} | {minColumnWidth:number,gap?:"none" | "small" | "medium" | "large",align?:"start" | "center" | "end" | "stretch"}
 export type TextProps = {value:string,tone?:"primary" | "secondary" | "accent" | "danger",lines?:number,variant?:"display" | "heading" | "title" | "body" | "label" | "caption" | "eyebrow",weight?:"normal" | "medium" | "semibold" | "bold",align?:"start" | "center" | "end",nowrap?:boolean,headingLevel?:number,semantic?:"time",accessibleLabel?:string}
-export type ButtonProps = {label:string,icon?:IconReference,disabled?:boolean,tone?:"primary" | "secondary" | "accent" | "danger"}
+export type ButtonProps = {label:string,icon?:IconReference,disabled?:boolean,tone?:"primary" | "secondary" | "accent" | "danger",variant?:"default" | "primary" | "secondary" | "ghost" | "danger",size?:"compact" | "default",full?:boolean,busy?:boolean,accessibleLabel?:string}
 export type InputProps = {label:string,value:string,placeholder?:string,disabled?:boolean,labelPosition?:"hidden" | "above",draftOwner?:"host" | "plugin",resetKey?:string | number,maxLength?:number,clearable?:boolean,leadingIcon?:IconReference,autofocus?:boolean,description?:string,invalid?:boolean,inputMode?:"text" | "search" | "numeric",enterKeyHint?:"search" | "go" | "send" | "done",autoComplete?:"off" | "on"}
 export type TabsProps = {items:Array<{id:string,label:string}>,selected:string}
 export type SkeletonProps = {variant:"list" | "detail" | "grid",rows?:number}
@@ -172,16 +180,18 @@ export type ArtworkProps = {artwork:string,label:string,shape?:"cover" | "avatar
 export type TrackRowProps = {snapshot:string,sourceEntryId:string,rank?:number}
 export type TrackListProps = {snapshot:string,ranked?:boolean}
 export type VideoPickerProps = {snapshot:string,sourceEntryId:string}
-export type MenuProps = {label:string,items:Array<{id:string,label:string,icon?:IconReference,disabled?:boolean}>}
+export type MenuProps = {label:string,items:Array<{id:string,label:string,icon?:IconReference,disabled?:boolean,description?:string,tone?:"default" | "danger",checked?:boolean}>,title?:string,description?:string,trigger?:{icon?:IconReference,label?:string,iconOnly?:boolean}}
 export type StatusProps = {state:"loading" | "empty" | "error" | "stale" | "ready",message?:string}
 export type DividerProps = {orientation?:"horizontal" | "vertical"}
 export type SurfaceProps = {variant?:"plain" | "card" | "group" | "featured" | "inset" | "accent",padding?:"none" | "small" | "medium" | "large"}
 export type NoticeProps = {tone:"info" | "success" | "warning" | "error",title?:string,message?:string,icon?:IconReference}
 export type BadgeProps = {label:string,tone?:"neutral" | "accent" | "success" | "warning" | "danger" | "info",icon?:IconReference,variant?:"soft" | "outline" | "solid"}
 export type IconProps = {icon:IconReference,label?:string,size?:"small" | "medium" | "large",tone?:"primary" | "secondary" | "accent" | "danger"}
+export type IconButtonProps = {icon:IconReference,label:string,tone?:"default" | "ghost" | "danger",disabled?:boolean,busy?:boolean,size?:"compact" | "default"}
+export type PressableProps = {label:string,disabled?:boolean,current?:boolean}
 export type DialogProps = {title:string,description?:string,presentation?:"auto" | "dialog" | "sheet",dismissible?:boolean,scroll?:"body" | "panel"}
 export type DialogFooterProps = Record<string, never>
-export type StandardNode = {component:"Stack",props:StackProps} | {component:"Grid",props:GridProps} | {component:"Text",props:TextProps} | {component:"Button",props:ButtonProps} | {component:"Input",props:InputProps} | {component:"Tabs",props:TabsProps} | {component:"Skeleton",props:SkeletonProps} | {component:"Artwork",props:ArtworkProps} | {component:"TrackRow",props:TrackRowProps} | {component:"TrackList",props:TrackListProps} | {component:"VideoPicker",props:VideoPickerProps} | {component:"Menu",props:MenuProps} | {component:"Status",props:StatusProps} | {component:"Divider",props:DividerProps} | {component:"Surface",props:SurfaceProps} | {component:"Notice",props:NoticeProps} | {component:"Badge",props:BadgeProps} | {component:"Icon",props:IconProps} | {component:"Dialog",props:DialogProps} | {component:"DialogFooter",props:DialogFooterProps}
+export type StandardNode = {component:"Stack",props:StackProps} | {component:"Grid",props:GridProps} | {component:"Text",props:TextProps} | {component:"Button",props:ButtonProps} | {component:"Input",props:InputProps} | {component:"Tabs",props:TabsProps} | {component:"Skeleton",props:SkeletonProps} | {component:"Artwork",props:ArtworkProps} | {component:"TrackRow",props:TrackRowProps} | {component:"TrackList",props:TrackListProps} | {component:"VideoPicker",props:VideoPickerProps} | {component:"Menu",props:MenuProps} | {component:"Status",props:StatusProps} | {component:"Divider",props:DividerProps} | {component:"Surface",props:SurfaceProps} | {component:"Notice",props:NoticeProps} | {component:"Badge",props:BadgeProps} | {component:"Icon",props:IconProps} | {component:"IconButton",props:IconButtonProps} | {component:"Pressable",props:PressableProps} | {component:"Dialog",props:DialogProps} | {component:"DialogFooter",props:DialogFooterProps}
 export type StandardChange = {kind:"create",node:number,value:StandardNode} | {kind:"insert",parent:number,node:number,index:number} | {kind:"move",parent:number,node:number,index:number} | {kind:"remove",node:number} | {kind:"text",node:number,value:string} | {kind:"update",node:number,value:StandardNode} | {kind:"listen",node:number,event:string,action:string} | {kind:"unlisten",node:number,event:string}
 export type StandardBatch = {page:string,sequence:number,revision:string,baseRevision:string,changes:Array<StandardChange>}
 export type StandardReply = {kind:"ack",page:string,sequence:number,revision:string} | {kind:"resync",page:string,sequence:number,revision:string}

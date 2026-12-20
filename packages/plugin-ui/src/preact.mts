@@ -32,6 +32,8 @@ export const Surface = hostComponent('Surface')
 export const Notice = hostComponent('Notice')
 export const Badge = hostComponent('Badge')
 export const Icon = hostComponent('Icon')
+export const IconButton = hostComponent('IconButton')
+export const Pressable = hostComponent('Pressable')
 export const Dialog = hostComponent('Dialog')
 export const DialogFooter = hostComponent('DialogFooter')
 
@@ -54,6 +56,8 @@ export const components: {[K in keyof Models]: ComponentType<Models[K]>} = {
   Notice,
   Badge,
   Icon,
+  IconButton,
+  Pressable,
   Dialog,
   DialogFooter
 }

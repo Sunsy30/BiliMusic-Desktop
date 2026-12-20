@@ -167,7 +167,7 @@ export type ViewDeclaration =
       skeleton?: 'list' | 'detail' | 'grid'
       icon?: IconReference
       fallback?: string
-      components?: Array<'Stack' | 'Grid' | 'Text' | 'Button' | 'Input' | 'Tabs' | 'Skeleton' | 'Artwork' | 'TrackRow' | 'TrackList' | 'VideoPicker' | 'Menu' | 'Status' | 'Divider' | 'Surface' | 'Notice' | 'Badge' | 'Icon' | 'Dialog' | 'DialogFooter'>
+      components?: Array<'Stack' | 'Grid' | 'Text' | 'Button' | 'Input' | 'Tabs' | 'Skeleton' | 'Artwork' | 'TrackRow' | 'TrackList' | 'VideoPicker' | 'Menu' | 'Status' | 'Divider' | 'Surface' | 'Notice' | 'Badge' | 'Icon' | 'IconButton' | 'Pressable' | 'Dialog' | 'DialogFooter'>
     }
 export type BrowseRequest = {directory: string; sort?: string; filters?: Array<{key: string; value: string}>; listRevision?: string; cursor?: string; limit?: number; orderOffset?: number; entries?: Array<string>}
 export type ContentPlayback = {kind: 'source'; source: {provider: 'bilibili'; videoId: string; partId?: string; part?: number}} | {kind: 'track'; track: string} | {kind: 'resolve'; resolver: string} | {kind: 'match'; title: string; artists: Array<string>; durationMs?: number; album?: string}
@@ -197,7 +197,7 @@ export type TextProps = {
   semantic?: 'time'
   accessibleLabel?: string
 }
-export type ButtonProps = {label: string; icon?: IconReference; disabled?: boolean; tone?: 'primary' | 'secondary' | 'accent' | 'danger'}
+export type ButtonProps = {label: string; icon?: IconReference; disabled?: boolean; tone?: 'primary' | 'secondary' | 'accent' | 'danger'; variant?: 'default' | 'primary' | 'secondary' | 'ghost' | 'danger'; size?: 'compact' | 'default'; full?: boolean; busy?: boolean; accessibleLabel?: string}
 export type InputProps = {
   label: string
   value: string
@@ -222,13 +222,15 @@ export type ArtworkProps = {artwork: string; label: string; shape?: 'cover' | 'a
 export type TrackRowProps = {snapshot: string; sourceEntryId: string; rank?: number}
 export type TrackListProps = {snapshot: string; ranked?: boolean}
 export type VideoPickerProps = {snapshot: string; sourceEntryId: string}
-export type MenuProps = {label: string; items: Array<{id: string; label: string; icon?: IconReference; disabled?: boolean}>}
+export type MenuProps = {label: string; items: Array<{id: string; label: string; icon?: IconReference; disabled?: boolean; description?: string; tone?: 'default' | 'danger'; checked?: boolean}>; title?: string; description?: string; trigger?: {icon?: IconReference; label?: string; iconOnly?: boolean}}
 export type StatusProps = {state: 'loading' | 'empty' | 'error' | 'stale' | 'ready'; message?: string}
 export type DividerProps = {orientation?: 'horizontal' | 'vertical'}
 export type SurfaceProps = {variant?: 'plain' | 'card' | 'group' | 'featured' | 'inset' | 'accent'; padding?: 'none' | 'small' | 'medium' | 'large'}
 export type NoticeProps = {tone: 'info' | 'success' | 'warning' | 'error'; title?: string; message?: string; icon?: IconReference}
 export type BadgeProps = {label: string; tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | 'info'; icon?: IconReference; variant?: 'soft' | 'outline' | 'solid'}
 export type IconProps = {icon: IconReference; label?: string; size?: 'small' | 'medium' | 'large'; tone?: 'primary' | 'secondary' | 'accent' | 'danger'}
+export type IconButtonProps = {icon: IconReference; label: string; tone?: 'default' | 'ghost' | 'danger'; disabled?: boolean; busy?: boolean; size?: 'compact' | 'default'}
+export type PressableProps = {label: string; disabled?: boolean; current?: boolean}
 export type DialogProps = {title: string; description?: string; presentation?: 'auto' | 'dialog' | 'sheet'; dismissible?: boolean; scroll?: 'body' | 'panel'}
 export type DialogFooterProps = Record<string, never>
 export type StandardNode =
@@ -250,6 +252,8 @@ export type StandardNode =
   | {component: 'Notice'; props: NoticeProps}
   | {component: 'Badge'; props: BadgeProps}
   | {component: 'Icon'; props: IconProps}
+  | {component: 'IconButton'; props: IconButtonProps}
+  | {component: 'Pressable'; props: PressableProps}
   | {component: 'Dialog'; props: DialogProps}
   | {component: 'DialogFooter'; props: DialogFooterProps}
 export type StandardChange =
@@ -430,6 +434,8 @@ export type ProtocolPayloads = {
   NoticeProps: NoticeProps
   BadgeProps: BadgeProps
   IconProps: IconProps
+  IconButtonProps: IconButtonProps
+  PressableProps: PressableProps
   DialogProps: DialogProps
   DialogFooterProps: DialogFooterProps
   StandardNode: StandardNode

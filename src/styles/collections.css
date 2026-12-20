@@ -497,3 +497,115 @@
   .standard-dialog-layer.standard-dialog-force-dialog > .collection-dialog{width:100%;max-width:520px;border-radius:18px}
   .standard-dialog-layer[data-ui-layer="sheet"] > .collection-dialog{width:100%}
 }
+
+/* Standard Menu controls reuse the shared ActionMenu overlay and focus stack. */
+.action-menu-trigger.standard-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  width: auto;
+  min-width: var(--control-touch, 44px);
+  height: auto;
+  min-height: var(--control-touch, 44px);
+  padding: 0 12px;
+  border-radius: var(--radius-control, 10px);
+  white-space: nowrap;
+}
+.action-menu-trigger.standard-menu-trigger[data-icon-only] {
+  width: var(--control-touch, 44px);
+  min-width: var(--control-touch, 44px);
+  padding: 0;
+}
+.action-menu-trigger-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-13);
+  font-weight: 600;
+}
+.action-menu-intro {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px 6px;
+}
+.action-menu-title {
+  color: var(--ink);
+  font-size: var(--text-14);
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.action-menu-description {
+  color: var(--muted);
+  font-size: var(--text-12);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.action-menu-sheet-description {
+  padding: 0 10px 8px;
+}
+.action-menu-panel > button.action-menu-item,
+.touch-sheet-body > button.action-menu-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: var(--control-touch, 44px);
+  padding: 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  font-size: var(--text-13);
+  cursor: pointer;
+}
+.action-menu-item:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.action-menu-item[data-tone='danger'] {
+  color: var(--danger, var(--coral));
+}
+.action-menu-item-icon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-right: 10px;
+  line-height: 0;
+}
+.action-menu-item-body {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.action-menu-item-label {
+  min-width: 0;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.action-menu-item-description {
+  color: var(--muted);
+  font-size: var(--text-12);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.action-menu-item-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-left: 10px;
+  color: var(--cyan);
+  line-height: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .action-menu-item,
+  .action-menu-trigger.standard-menu-trigger {
+    transition: none;
+  }
+}

@@ -17,6 +17,8 @@ export const bindings = {
     'Notice': { 'events': [], 'children': true },
     'Badge': { 'events': [], 'children': false },
     'Icon': { 'events': [], 'children': false },
+    'IconButton': { 'events': ['press'], 'children': false },
+    'Pressable': { 'events': ['press', 'doublePress'], 'children': true },
     'Dialog': { 'events': ['dismiss'], 'children': true },
     'DialogFooter': { 'events': [], 'children': true }
 };

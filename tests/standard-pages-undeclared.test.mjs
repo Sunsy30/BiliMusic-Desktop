@@ -5,7 +5,7 @@ import {create} from 'zustand'
 import {components, preactView} from '@bilimusic/plugin-ui/preact'
 import {loadComponent} from './helpers/component-fixture.mjs'
 
-const {Badge, Button, Dialog, DialogFooter, Divider, Icon, Input, Menu, Notice, Stack, Surface, Text} = components
+const {Badge, Button, Dialog, DialogFooter, Divider, Icon, IconButton, Input, Menu, Notice, Pressable, Stack, Surface, Text} = components
 const view = preactView(() => h(Stack, null, h(Button, {label: '刷新'})))
 const pageId = '11111111-1111-4111-8111-111111111111'
 
@@ -115,12 +115,23 @@ test('new primitives remain subject to the manifest component whitelist', async 
   assert.equal(warn.mock.calls[0].arguments[1].component, 'Notice')
 })
 
-test('Notice, Badge, Icon and Input accept declared plugin icons', async t => {
+test('Notice, Badge, Icon, Input, IconButton and Menu trigger accept declared plugin icons', async t => {
   const manifest = {id: 'test.standard', version: '1.0.0', contributes: {icons: [{id: 'mark'}]}}
   const owner = {manifest, iconDocuments: {mark: {}}}
-  const declared = preactView(() => h(Stack, {gap: 'small'}, h(Notice, {tone: 'info', icon: {kind: 'plugin', id: 'mark'}}), h(Badge, {label: '标', icon: {kind: 'plugin', id: 'mark'}}), h(Icon, {icon: {kind: 'plugin', id: 'mark'}}), h(Input, {label: '搜索', value: '', leadingIcon: {kind: 'plugin', id: 'mark'}})))
+  const declared = preactView(() =>
+    h(
+      Stack,
+      {gap: 'small'},
+      h(Notice, {tone: 'info', icon: {kind: 'plugin', id: 'mark'}}),
+      h(Badge, {label: '标', icon: {kind: 'plugin', id: 'mark'}}),
+      h(Icon, {icon: {kind: 'plugin', id: 'mark'}}),
+      h(Input, {label: '搜索', value: '', leadingIcon: {kind: 'plugin', id: 'mark'}}),
+      h(IconButton, {icon: {kind: 'plugin', id: 'mark'}, label: '收藏'}),
+      h(Menu, {label: '更多', items: [{id: 'mark', label: '操作', icon: {kind: 'plugin', id: 'mark'}}], trigger: {icon: {kind: 'plugin', id: 'mark'}, iconOnly: true}})
+    )
+  )
   const ui = await declared(pageId, undefined)
-  const {page, messages} = await open(t, ['Stack', 'Notice', 'Badge', 'Icon', 'Input'], {ui, manifest, owner})
+  const {page, messages} = await open(t, ['Stack', 'Notice', 'Badge', 'Icon', 'Input', 'IconButton', 'Menu'], {ui, manifest, owner})
   assert.deepEqual(messages, ['open', 'ack'])
   assert.equal(page.status.getState().error, false)
   assert.equal(page.runtime.tree.failure, undefined)
@@ -196,7 +207,9 @@ for (const [name, render] of [
   ['Notice', () => h(Notice, {tone: 'warning', icon: {kind: 'plugin', id: 'missing'}})],
   ['Badge', () => h(Badge, {label: '新', icon: {kind: 'plugin', id: 'missing'}})],
   ['Icon', () => h(Icon, {icon: {kind: 'plugin', id: 'missing'}})],
-  ['Input', () => h(Input, {label: '搜索', value: '', leadingIcon: {kind: 'plugin', id: 'missing'}})]
+  ['Input', () => h(Input, {label: '搜索', value: '', leadingIcon: {kind: 'plugin', id: 'missing'}})],
+  ['IconButton', () => h(IconButton, {icon: {kind: 'plugin', id: 'missing'}, label: '操作'})],
+  ['Menu', () => h(Menu, {label: '更多', items: [{id: 'play', label: '播放'}], trigger: {icon: {kind: 'plugin', id: 'missing'}}})]
 ]) {
   test(name + ' rejects an icon that the plugin did not declare', async t => {
     const manifest = {id: 'test.standard', version: '1.0.0', contributes: {icons: [{id: 'mark'}]}}
@@ -208,6 +221,58 @@ for (const [name, render] of [
     assert.equal(page.runtime.tree.failure.code, 'invalid_argument')
   })
 }
+
+for (const id of ['calendar', 'theme-system', 'folder-pattern-1']) {
+  test('IconButton rejects an invalid or theme-only host icon at runtime: ' + id, async t => {
+    const invalid = preactView(() => h(IconButton, {icon: {kind: 'host', id}, label: '播放'}))
+    const ui = await invalid(pageId, undefined)
+    const {page} = await open(t, ['IconButton'], {ui})
+    assert.equal(page.status.getState().error, true)
+    assert.equal(page.runtime.tree.failure.code, 'invalid_argument')
+  })
+  test('Menu trigger rejects an invalid or theme-only host icon at runtime: ' + id, async t => {
+    const invalid = preactView(() => h(Menu, {label: '更多', items: [{id: 'play', label: '播放'}], trigger: {icon: {kind: 'host', id}}}))
+    const ui = await invalid(pageId, undefined)
+    const {page} = await open(t, ['Menu'], {ui})
+    assert.equal(page.status.getState().error, true)
+    assert.equal(page.runtime.tree.failure.code, 'invalid_argument')
+  })
+}
+
+test('IconButton, Pressable and Menu register their reviewed events at runtime', async t => {
+  const controls = preactView(() =>
+    h(
+      Stack,
+      {gap: 'small'},
+      h(IconButton, {icon: {kind: 'host', id: 'play'}, label: '播放', onPress: () => 'play'}),
+      h(Pressable, {label: '每日推荐', current: true, onPress: () => 'open', onDoublePress: () => 'play'}, h(Text, {value: '每日推荐'})),
+      h(Menu, {label: '更多', title: '播放选项', description: '选择播放方式', items: [{id: 'play', label: '播放', description: '立即播放', checked: true}], trigger: {label: '选项'}, onSelect: value => value})
+    )
+  )
+  const ui = await controls(pageId, undefined)
+  const {page, messages} = await open(t, ['Stack', 'IconButton', 'Pressable', 'Text', 'Menu'], {ui})
+  assert.deepEqual(messages, ['open', 'ack'])
+  assert.equal(page.status.getState().error, false)
+  assert.equal(page.runtime.tree.failure, undefined)
+  assert.deepEqual(Object.keys(page.runtime.tree.row(2).actions), ['press'])
+  assert.deepEqual(Object.keys(page.runtime.tree.row(3).actions).sort(), ['doublePress', 'press'])
+  assert.deepEqual(Object.keys(page.runtime.tree.row(5).actions), ['select'])
+})
+
+test('Pressable and IconButton stay subject to the manifest component whitelist', async t => {
+  for (const [name, render] of [
+    ['IconButton', () => h(IconButton, {icon: {kind: 'host', id: 'play'}, label: '播放'})],
+    ['Pressable', () => h(Pressable, {label: '推荐'})]
+  ]) {
+    const warn = t.mock.method(console, 'warn', () => {})
+    const view = preactView(render)
+    const {page} = await open(t, ['Stack'], {ui: await view(pageId, undefined)})
+    assert.equal(page.status.getState().error, true, name)
+    assert.equal(page.runtime.tree.failure.message.includes(`组件 ${name} 未在 manifest.components 中声明`), true)
+    assert.equal(warn.mock.calls.length, 1, name)
+    warn.mock.restore()
+  }
+})
 
 test('Dialog can be declared without DialogFooter and renders through the whitelist', async t => {
   const content = preactView(() => h(Dialog, {title: '确认'}, h(Button, {label: '确定'})))

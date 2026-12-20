@@ -24,6 +24,9 @@ function textUpdate(current: StandardNode, change: Extract<StandardChange, {kind
   return {component: 'Text', props: {...current.props, value: change.value}}
 }
 const key = (id: number) => (id ? String(id) : ROOT_ID)
+// Pressable renders one button-semantics surface; nested interactive controls
+// would create ambiguous focus and activation targets inside it.
+const INTERACTIVE_COMPONENTS = new Set<StandardNode['component']>(['Button', 'IconButton', 'Input', 'Tabs', 'Menu', 'Pressable', 'TrackRow', 'TrackList', 'VideoPicker', 'Status', 'Dialog', 'DialogFooter'])
 
 // Plan every mutation privately. No listener, receiver or host capability is
 // touched until the final fragment has passed validation.
@@ -194,6 +197,17 @@ class Transaction {
     }
     if (dialog) this.validateDialogFooters(dialog)
   }
+  private validatePressables() {
+    for (const row of this.graph.rows.values()) {
+      if (row.value.component !== 'Pressable') continue
+      const pending = row.children.slice()
+      while (pending.length) {
+        const child = this.get(pending.pop()!)
+        if (INTERACTIVE_COMPONENTS.has(child.value.component)) reject('Pressable 不能包含交互子组件')
+        pending.push(...child.children)
+      }
+    }
+  }
   check() {
     const used = new Set<string>()
     for (const row of this.graph.rows.values()) {
@@ -204,6 +218,7 @@ class Transaction {
       }
     }
     this.validateDialogs()
+    this.validatePressables()
   }
 }
 
@@ -328,7 +343,7 @@ export class StandardTree {
     const generation = this.generation
     let consumed = false
     const props = row.value.props
-    if (('disabled' in props && props.disabled) || ('sourceEntryId' in props && props.sourceEntryId !== entry)) stopped()
+    if (('disabled' in props && props.disabled) || ('busy' in props && props.busy) || ('sourceEntryId' in props && props.sourceEntryId !== entry)) stopped()
     return (value?: unknown) => {
       if (consumed || this.closed || this.pending || this.recovery || this.generation !== generation || !this.allowed(row.value)) stopped()
       consumed = true
