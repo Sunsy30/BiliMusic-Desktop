@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs'
 import {expect, test} from 'vitest'
 import {parseLayoutPresentation, validateVisualDocument} from '../packages/plugin-sdk/contract.mjs'
-import {compilePartRules} from '../src/features/visual/LayoutPresentationBoundary'
+import {compilePartRules} from '../src/features/visual/layoutPartRules'
 import {compileVisualLayout} from '../src/features/visual/layout'
 import {requiredVisualActionPermissions} from '../src/features/visual/rules'
 

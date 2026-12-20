@@ -1,4 +1,5 @@
-import {LayoutPresentationBoundary, presentationBackdrop} from './LayoutPresentationBoundary'
+import {presentationBackdrop} from './layoutPartRules'
+import {LayoutPresentationBoundary} from './LayoutPresentationBoundary'
 import {useMemo, type CSSProperties, type PointerEventHandler, type ReactNode} from 'react'
 import {cloneLayoutTree, layoutRegionTarget, normalizeVisualLayoutTree, selectLayoutRoot, visualLayoutTokens, type VisualLayoutDocument, type VisualLayoutNode, type VisualLayoutOverride} from './layout'
 import {nodeStyle, walkLayoutTree} from './layoutViewHelpers'

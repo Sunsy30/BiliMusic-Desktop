@@ -8,6 +8,8 @@ import {useVisualPlayback} from './visualPlayback'
 import type {LayoutNavigation, LayoutPage as Mode} from '../../../packages/plugin-sdk/contract.mjs'
 type Navigation = {
   config: LayoutNavigation
+  index: number
+  count: number
   mode: Mode
   lyrics: () => void
   select: () => void
@@ -17,7 +19,7 @@ type Navigation = {
 const actionLabels = {track: '显示曲目', lyrics: '显示歌词', queue: '播放队列', confirm: '播放选中歌曲', back: '返回'}
 const Context = createContext<Navigation | null>(null)
 
-export function LayoutNavigator({children, guard, preview, config}: {config: LayoutNavigation; children: ReactNode; preview: boolean; guard: () => boolean}) {
+export function LayoutNavigator({children, guard, preview, config}: Readonly<{config: LayoutNavigation; children: ReactNode; preview: boolean; guard: () => boolean}>) {
   const playback = useVisualPlayback()
   const [page, setPage] = useState<Mode>(config.initial)
   const previous = useRef<Mode>(config.initial)
@@ -56,6 +58,17 @@ export function LayoutNavigator({children, guard, preview, config}: {config: Lay
     } else return
     dispatch('after')
   }
+  const trackDisplay =
+    mode === 'track' ? (
+      <div className="presentation-track">
+        <Artwork src={current?.coverUrl} className="presentation-cover" variant="progressive" />
+        <div>
+          <small>{playing >= 0 && count > 0 ? playing + 1 + ' / ' + count : ''}</small>
+          <strong>{current?.title || '暂无歌曲'}</strong>
+          <span>{current?.artist}</span>
+        </div>
+      </div>
+    ) : null
   const display =
     mode === 'queue' ? (
       <div className="presentation-list">
@@ -69,18 +82,13 @@ export function LayoutNavigator({children, guard, preview, config}: {config: Lay
         })}
         {!count && '暂无歌曲'}
       </div>
-    ) : mode === 'track' ? (
-      <div className="presentation-track">
-        <Artwork src={current?.coverUrl} className="presentation-cover" variant="progressive" />
-        <div>
-          <small>{playing >= 0 && count > 0 ? playing + 1 + ' / ' + count : ''}</small>
-          <strong>{current?.title || '暂无歌曲'}</strong>
-          <span>{current?.artist}</span>
-        </div>
-      </div>
-    ) : null
+    ) : (
+      trackDisplay
+    )
   const value: Navigation = {
     config,
+    index,
+    count,
     mode,
     display,
     lyrics: () => dispatch('seek'),
@@ -94,24 +102,25 @@ export function LayoutNavigator({children, guard, preview, config}: {config: Lay
   )
 }
 
-export function NavigationSlot({children, id}: {children: ReactNode; id?: string}) {
+export function NavigationSlot({children, id}: Readonly<{children: ReactNode; id?: string}>) {
   const navigation = useContext(Context)
-  if (!navigation || !id) return children
+  if (!navigation || !id) return <>{children}</>
   if (id === navigation.config.display) return <PageContent>{children}</PageContent>
   if (id === navigation.config.heading) return <PageTitle>{children}</PageTitle>
-  return children
+  return <>{children}</>
 }
 
-function PageTitle({children}: {children: ReactNode}) {
+function PageTitle({children}: Readonly<{children: ReactNode}>) {
   const navigation = useContext(Context)
   const {state} = useVisualPlayback()
-  if (!navigation || navigation.mode === 'lyrics') return children
-  return <strong className="presentation-title">{navigation.mode === 'queue' ? '播放队列' : state.status === 'paused' ? '已暂停' : '正在播放'}</strong>
+  if (!navigation || navigation.mode === 'lyrics') return <>{children}</>
+  const status = state.status === 'paused' ? '已暂停' : '正在播放'
+  return <strong className="presentation-title">{navigation.mode === 'queue' ? '播放队列' : status}</strong>
 }
 
-function PageContent({children}: {children: ReactNode}) {
+function PageContent({children}: Readonly<{children: ReactNode}>) {
   const navigation = useContext(Context)
-  if (!navigation) return children
+  if (!navigation) return <>{children}</>
   return (
     <>
       <div className="presentation-lyrics" style={{visibility: navigation.mode === 'lyrics' ? 'visible' : 'hidden'}}>
@@ -122,13 +131,16 @@ function PageContent({children}: {children: ReactNode}) {
   )
 }
 
-export function NavigationInput({children, id}: {children: ReactNode; id?: string}) {
+export function NavigationInput({children, id}: Readonly<{children: ReactNode; id?: string}>) {
   const navigation = useContext(Context)
   const last = useRef<number | null>(null)
-  if (!navigation || id !== navigation.config.input) return children
+  if (!navigation || id !== navigation.config.input) return <>{children}</>
   const axis = navigation.config.axis ?? 'vertical'
   const step = navigation.config.step ?? (axis === 'rotate' ? 0.4 : 0.15)
-  const coordinate = (x: number, y: number, b: DOMRect) => (axis === 'rotate' ? Math.atan2(y, x) : axis === 'horizontal' ? x / b.width : y / b.height)
+  const coordinate = (x: number, y: number, b: DOMRect) => {
+    if (axis === 'rotate') return Math.atan2(y, x)
+    return axis === 'horizontal' ? x / b.width : y / b.height
+  }
   const menu = navigation.mode === 'queue'
   return (
     <>
@@ -144,7 +156,11 @@ export function NavigationInput({children, id}: {children: ReactNode; id?: strin
       {menu && (
         <div
           className="presentation-picker"
-          role="group"
+          role="slider"
+          aria-valuemin={1}
+          aria-valuemax={Math.max(1, navigation.count)}
+          aria-valuenow={navigation.index + 1}
+          aria-disabled={!navigation.count}
           aria-label="选择歌曲"
           tabIndex={0}
           onKeyDown={e => {

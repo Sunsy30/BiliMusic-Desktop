@@ -1,4 +1,5 @@
-import {LayoutPresentationBoundary, presentationBackdrop} from './LayoutPresentationBoundary'
+import {presentationBackdrop} from './layoutPartRules'
+import {LayoutPresentationBoundary} from './LayoutPresentationBoundary'
 import {LayoutNavigator, NavigationSlot, NavigationInput} from './LayoutNavigator'
 import {Component, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEventHandler, type ReactNode, type Ref} from 'react'
 import {Artwork} from '../../shared/Artwork'

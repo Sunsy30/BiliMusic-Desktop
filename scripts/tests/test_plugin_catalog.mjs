@@ -92,7 +92,14 @@ test('scheduled v4 renewal verifies both live mirrors and resumes after an inter
   const rejectedOutput = join(root, 'short-renewal')
   await assert.rejects(renewDesktopV4({...signing, previous: shortAuthorization, output: rejectedOutput}), /cannot authorize a full 90-day catalog/)
   await assert.rejects(stat(rejectedOutput), {code: 'ENOENT'})
-  assert.equal(original.plugins.length, 12)
+  const expected = new Map()
+  for (const folder of await readdir(join(source, 'packages'), {withFileTypes: true})) {
+    if (!folder.isDirectory()) continue
+    const {id, releases} = JSON.parse(await readFile(join(source, 'packages', folder.name, 'plugin.json'), 'utf8'))
+    const packages = releases.filter(item => item.format === 'bmplugin/1')
+    if (packages.length) expected.set(id, new Map(packages.map(item => [item.version, item.platforms])))
+  }
+  assert.deepEqual(original.plugins.map(entry => entry.id).sort(), [...expected.keys()].sort())
   const glass = original.plugins.find(entry => entry.id === 'bilimusic-examples.cover-glass')
   assert.equal(glass.author, 'bilimusic-examples')
   assert.equal(glass.releases[0].version, '1.1.0')
@@ -103,10 +110,11 @@ test('scheduled v4 renewal verifies both live mirrors and resumes after an inter
   assert.equal(material.author, 'bilimusic-examples')
   assert.equal(Object.hasOwn(material, 'publisher'), false)
   for (const entry of original.plugins) {
-    const declared = entry.id === 'bilimusic.safe-area' ? ['android', 'harmony'] : ['bilimusic-examples.file-converter', 'bilimusic-examples.audio-waveform'].includes(entry.id) ? ['macos'] : PLUGIN_PLATFORMS
+    const declared = expected.get(entry.id)
+    assert.deepEqual(entry.releases.map(item => item.version).sort(), [...declared.keys()].sort())
     for (const release of entry.releases) {
       assert.equal(release.format, 'bmplugin/1')
-      assert.deepEqual(release.platforms, declared)
+      assert.deepEqual(release.platforms, declared.get(release.version))
     }
   }
   await buildCatalog({...options, output: join(root, 'legacy')})
