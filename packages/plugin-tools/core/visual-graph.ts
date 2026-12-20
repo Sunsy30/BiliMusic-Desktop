@@ -1,7 +1,7 @@
 import type {PluginManifest} from '@bilimusic/plugin-sdk'
 import {contract} from './sdk-source.js'
 
-const {VISUAL} = contract
+const {VISUAL, expandVisualLayoutDocument, isVisualDerivedLayoutDocument} = contract
 const MAX_DEPTH = VISUAL.limits.depth
 const MAX_NODES = VISUAL.limits.layoutNodes
 const NODE_CAP = MAX_NODES + 1
@@ -78,9 +78,12 @@ function measureWidget(state: ExpansionState, id: string): ExpandedSize {
 
 function checkLayout(state: ExpansionState, id: string, document: unknown): void {
   const item = record(document)
-  const roots: unknown[] = [item.root]
-  if (Array.isArray(item.breakpoints)) {
-    for (const breakpoint of item.breakpoints) roots.push(record(breakpoint).root)
+  const expanded = isVisualDerivedLayoutDocument(item) ? expandVisualLayoutDocument(item, {manifestPlatforms: state.manifest.platforms, manifest: state.manifest}) : ({ok: true, document: item} as const)
+  if (!expanded.ok) throw new Error(`Invalid derived visual layout ${id}: ${expanded.reason}`)
+  const layout = record(expanded.document)
+  const roots: unknown[] = [layout.root]
+  if (Array.isArray(layout.breakpoints)) {
+    for (const breakpoint of layout.breakpoints) roots.push(record(breakpoint).root)
   }
   let total = 0
   for (const root of roots) {

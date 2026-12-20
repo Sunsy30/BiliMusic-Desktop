@@ -185,7 +185,16 @@ export function RatioGestureControl({action, widget, manifest, platforms, value,
   const progressStyle = {...turntableSkinStyle(appearance), '--volume-progress': `${percent}%`} as CSSProperties
   const touchActionStyle = supportsTouchActionNone() ? ({touchAction: 'none'} as CSSProperties) : undefined
   return (
-    <section className={`visual-volume-control visual-turntable${compact ? ' visual-volume-compact' : ''}`} data-visual-volume-widget="" data-turntable="" data-show-cover={appearance.showCover && artwork ? 'true' : undefined} data-surface={surface} aria-label={dialName} style={progressStyle}>
+    <section
+      className={`visual-volume-control visual-turntable${compact ? ' visual-volume-compact' : ''}`}
+      data-visual-volume-widget=""
+      data-visual-binding={action}
+      data-turntable=""
+      data-show-cover={appearance.showCover && artwork ? 'true' : undefined}
+      data-surface={surface}
+      aria-label={dialName}
+      style={progressStyle}
+    >
       <header className="visual-volume-heading">
         <span>{dialName}</span>
         <small>{percent}%</small>

@@ -1,5 +1,7 @@
 # BiliMusic Plugin Tools
 
+1.8.0 使用 SDK 1.10.0 同步 R40 派生布局校验：`validate`、`build`、`budget` 与 Vite 作者插件接受并校验基于公开内置基底的局部派生布局（含以 `hidden: true` 真正隐藏且保留声明的 `hide` 调整），报告展开后的节点预算。
+
 1.6.0 构建标准页时只外置宿主提供的裸 `preact`，`preact/hooks`、`preact/jsx-runtime` 与 `preact/jsx-dev-runtime` 由工具链按固定 11.3.0 打入 UI 入口。作者项目可以不声明 Preact。若在 `package.json` 中声明，每处都须精确写为 `"preact": "11.3.0"`，已安装副本须为 11.3.0；`preact/compat` 等其他 `preact/*` 子路径在构建期以 `standard_preact_subpath` 拒绝。纯逻辑和自定义 WebView 项目不受影响。详见[标准页运行时](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/STANDARD_RUNTIME.md#标准页运行时版本与导入限制)。
 
 1.7.0 使用 SDK 1.9.0 增加视觉作者工具：`@bilimusic/plugin-tools/vite` 编译 `src/{effects,widgets,layouts,presets}` 源码到包内 JSON；`bilimusic-plugin curve`、`atlas`、`budget` 和 `preview` 分别转换曲线、转换图集、提示预算并启动复用宿主真实编译与采样的本地预览；`init --template visual-vite` 生成离线可构建的 Vite 模板。详见[视觉作者工具](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/AUTHORING.md)。
@@ -8,7 +10,7 @@
 
 1.3.0 使用 SDK 1.5.0 校验主题材质配置，可构建带有材质声明的纯主题包。参见[主题材质与迁移示例](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/THEME_MATERIALS.md)。
 
-1.2.0 可分别构建业务入口、标准页和 HTML。标准页的 `uiEntry` 引用输出路径，例如 `code/ui.js`，可从 `code/ui.tsx` 编译。项目安装 `@bilimusic/plugin-ui` 并按框架安装依赖。详见[入口配置](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/DEVELOPER.md#页面与内容入口)。
+1.2.0 可分别构建业务入口、标准页和 HTML。标准页的 `uiEntry` 引用输出路径，例如 `code/ui.js`，可从 `code/ui.tsx` 编译。项目安装 `@bilimusic/plugin-ui` 并按框架安装依赖。标准页的 `Dialog` 与 `DialogFooter` 按同样流程编译；使用时须在视图声明的 `components` 白名单同时列出二者，并在运行时检查 `standard-ui.overlay`，详见[入口配置](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/DEVELOPER.md#页面与内容入口)与[对话框组件行为](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/STANDARD_RUNTIME.md#对话框组件行为)。
 
 使用 Node.js 22 或更新版本和 npm。
 

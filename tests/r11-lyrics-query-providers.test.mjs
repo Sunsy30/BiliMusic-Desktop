@@ -57,6 +57,7 @@ const coreBuild = await build({
                   }
                 }
                 export const dispatchProviderExtension = (...args) => globalThis.r11Core.dispatch(...args)
+                export const providerExpectedRegistration = () => undefined
                 export const __setHostExtensions = extensions => {
                   state.extensions = extensions
                   for (const listener of [...listeners]) listener(state)
@@ -876,6 +877,7 @@ const uiMockContents = {
     useDesktopExtensions.getState = () => state
     useDesktopExtensions.subscribe = subscribe
     export const dispatchProviderExtension = (...args) => globalThis.r11Ui.dispatch(...args)
+    export const providerExpectedRegistration = () => undefined
     export const __setHostExtensions = extensions => {
       state.extensions = extensions
       for (const listener of [...listeners]) listener(state)

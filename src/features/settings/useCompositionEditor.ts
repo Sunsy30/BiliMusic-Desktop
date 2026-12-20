@@ -2,6 +2,7 @@ import {useCallback, useEffect, useMemo, useState} from 'react'
 import {
   VISUAL_LAYOUT_REGION_TEMPLATES,
   addLayoutRegion,
+  clearVisualComposition,
   cloneLayoutTree,
   collectLayoutRegions,
   commitVisualSelection,
@@ -10,16 +11,16 @@ import {
   getVisualComposition,
   getVisualIntents,
   getVisualLayoutOverride,
+  getVisualSelection,
   listVisualContributions,
   missingVisualDependencies,
   moveLayoutRegion,
   removeLayoutRegion,
-  normalizeVisualComposition,
-  normalizeVisualIntents,
   parseVisualCompositionImport,
   prepareVisualSelection,
   resolveEffectiveVisualParams,
   resolveVisualLayout,
+  restoreVisualBuiltinPreference,
   selectLayoutRoot,
   setVisualComposition,
   visualCompositionState,
@@ -297,19 +298,14 @@ export function useCompositionEditor() {
     setApplying(true)
     setNotice('')
     try {
-      const emptyState = visualCompositionState(normalizeVisualIntents({version: 1}), normalizeVisualComposition({version: 1}))
-      const prepared = await prepareVisualSelection({intents: emptyState.intents})
-      if (!prepared.ok) {
-        prepared.dispose()
-        setNotice(`恢复默认失败：${prepared.reason}`)
+      const device = getVisualSelection().device
+      const restored = await restoreVisualBuiltinPreference({target: layoutTarget, device})
+      if (!restored.ok) {
+        setNotice(`恢复默认失败：${REASON_LABELS[restored.reason] ?? restored.reason}`)
         return
       }
-      if (!commitVisualSelection(prepared)) {
-        setNotice('恢复默认失败：搭配选择已变化')
-        return
-      }
-      setVisualComposition(emptyState.composition)
-      setDraft(emptyState)
+      clearVisualComposition()
+      setDraft(visualCompositionState(getVisualIntents(), getVisualComposition()))
       setPast([])
       setFuture([])
       setNotice('已恢复为内置播放器')

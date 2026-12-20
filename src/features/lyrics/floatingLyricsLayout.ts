@@ -1,6 +1,7 @@
-import {compileVisualLayout} from '../visual/layout'
-import type {VisualLayoutBreakpoint, VisualLayoutNode, VisualLayoutRegionTemplate} from '../visual/layout'
-import {getVisualLayoutOverride, type VisualComposition} from '../visual/composition'
+import {resolveReadOnlyVisualRegionRole, type ReadOnlyVisualRegionRole} from '../visual/controlRegistry'
+import type {VisualBuiltinLayoutReference, VisualLayoutBreakpoint, VisualLayoutDocument, VisualLayoutNode, VisualLayoutRegionTemplate} from '../visual/layout'
+import {resolveVisualSurfaceLayout, type ResolvedVisualSurfaceLayout} from '../visual/layoutSurface'
+import type {VisualComposition} from '../visual/composition'
 import type {VisualEffectiveEntry, VisualSelectionSnapshot, VisualSource} from '../visual/rules'
 
 export const FLOATING_LAYOUT_TARGET = 'layout:floating-lyrics'
@@ -22,24 +23,13 @@ const ANCHORS = new Set(['top-left', 'top', 'top-right', 'left', 'center', 'righ
 const SPACING_NAMES = new Set(['none', 'small', 'medium', 'large'])
 const SIZING_FIELDS = ['grow', 'width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'safeArea', 'clip'] as const
 const CONTAINER_FIELDS = ['gap', 'padding', 'align', 'justify', 'wrap', 'columns', 'minColumnWidth'] as const
-const REGION_NODE_FIELDS = new Set(['type', ...SIZING_FIELDS, 'id', 'accept', 'optional'])
+const REGION_NODE_FIELDS = new Set(['type', ...SIZING_FIELDS, 'id', 'accept', 'optional', 'hidden'])
 const CONTAINER_NODE_FIELDS = new Set(['type', ...SIZING_FIELDS, ...CONTAINER_FIELDS, 'children', 'anchor', 'id'])
 const SPACE_NODE_FIELDS = new Set(['type', ...SIZING_FIELDS, 'id'])
 const PAYLOAD_FIELDS = new Set(['target', 'source', 'reference', 'plugin', 'id', 'digest', 'root', 'breakpoints', 'widgets'])
 const WIDGET_FIELDS = new Set(['target', 'source', 'reference', 'plugin', 'id', 'digest', 'accessibleName', 'root'])
 const BREAKPOINT_FIELDS = new Set(['minWidth', 'maxWidth', 'root'])
-const ALLOWED_ROLES: Readonly<Record<string, FloatingLayoutRegionRole>> = {
-  title: 'title',
-  'text.line': 'lyrics',
-  'text.word': 'lyrics',
-  'text.translation': 'translation',
-  background: 'decoration',
-  scene: 'decoration',
-  visualizer: 'decoration',
-  widget: 'widget'
-}
-
-export type FloatingLayoutRegionRole = 'title' | 'lyrics' | 'translation' | 'decoration' | 'widget'
+export type FloatingLayoutRegionRole = ReadOnlyVisualRegionRole
 
 export type FloatingLayoutWidgetRequest = {
   readonly target: string
@@ -78,22 +68,29 @@ export type FloatingLyricsLayout = {
   readonly target: typeof FLOATING_LAYOUT_TARGET
   readonly source: VisualSource
   readonly reference: string
-  readonly plugin: string
-  readonly id: string
-  readonly digest: string
+  readonly plugin?: string
+  readonly id?: string
+  readonly digest?: string
   readonly root: VisualLayoutNode
   readonly breakpoints?: readonly VisualLayoutBreakpoint[]
   readonly widgets: readonly FloatingLayoutWidget[]
+  readonly origin?: ResolvedVisualSurfaceLayout['origin']
+  readonly base?: VisualBuiltinLayoutReference
 }
 
 type TreeState = {count: number; ids: Set<string>}
 type ParsedDocument = {root: VisualLayoutNode; breakpoints?: readonly VisualLayoutBreakpoint[]}
 type LayoutHeader = {source: VisualSource; reference: string; plugin: string; id: string; digest: string}
-type SelectionLayout = {
+type FloatingSelection = {
   readonly entry: VisualEffectiveEntry
-  readonly parsed: ParsedDocument
+  readonly reference: string
+  readonly origin: ResolvedVisualSurfaceLayout['origin']
+  readonly base?: VisualBuiltinLayoutReference
+  readonly root: VisualLayoutNode
+  readonly breakpoints?: readonly VisualLayoutBreakpoint[]
   readonly override?: VisualLayoutNode
   readonly widgetTargets: readonly string[]
+  readonly layout: VisualLayoutDocument
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -144,13 +141,7 @@ function acceptRoles(value: unknown): readonly string[] | undefined {
 function regionRoleFromAccept(value: unknown): FloatingLayoutRegionRole | undefined {
   const roles = acceptRoles(value)
   if (!roles) return undefined
-  const categories = new Set<FloatingLayoutRegionRole>()
-  for (const role of roles) {
-    const category = ALLOWED_ROLES[role]
-    if (!category) return undefined
-    categories.add(category)
-  }
-  return categories.size === 1 ? [...categories][0] : undefined
+  return resolveReadOnlyVisualRegionRole(roles)
 }
 
 export function floatingLayoutRegionRole(node: VisualLayoutNode): FloatingLayoutRegionRole | undefined {
@@ -230,6 +221,11 @@ function normalizeRegion(raw: Record<string, unknown>, output: Record<string, un
   if (optional !== undefined) {
     if (typeof optional !== 'boolean') return undefined
     output.optional = optional
+  }
+  const hidden = raw.hidden
+  if (hidden !== undefined) {
+    if (typeof hidden !== 'boolean') return undefined
+    if (hidden) output.hidden = true
   }
   return output as unknown as VisualLayoutNode
 }
@@ -372,6 +368,7 @@ export function parseFloatingLayoutDocument(rootInput: unknown, breakpointsInput
 
 function collectWidgetTargets(root: VisualLayoutNode, targets: Set<string>) {
   const visit = (node: VisualLayoutNode) => {
+    if (node.hidden) return
     if (node.type === 'region' && node.id && floatingLayoutRegionRole(node) === 'widget') targets.add(`region:${node.id}`)
     for (const child of node.children ?? []) visit(child)
   }
@@ -421,37 +418,73 @@ function sanitizeWidget(snapshot: VisualSelectionSnapshot, target: string): Floa
   }
 }
 
-function layoutEntryFor(snapshot: VisualSelectionSnapshot): VisualEffectiveEntry | undefined {
-  const entry = entryFor(snapshot, FLOATING_LAYOUT_TARGET)
-  if (!entry || entry.kind !== 'plugin' || entry.category !== 'layouts' || !entry.document) return undefined
-  if (!entry.plugin || !entry.id || !entry.reference || !entry.digest || !SOURCES.has(entry.source)) return undefined
-  if (!PLUGIN_ID.test(entry.plugin) || !LOCAL_ID.test(entry.id) || entry.reference !== `${entry.plugin}/layouts/${entry.id}`) return undefined
-  return entry
+function validPluginLayoutEntry(entry: VisualEffectiveEntry): boolean {
+  if (entry.kind !== 'plugin' || entry.category !== 'layouts' || !entry.document) return false
+  if (!entry.plugin || !entry.id || !entry.reference || !entry.digest || !SOURCES.has(entry.source)) return false
+  return PLUGIN_ID.test(entry.plugin) && LOCAL_ID.test(entry.id) && entry.reference === `${entry.plugin}/layouts/${entry.id}`
 }
 
-function resolveSelection(snapshot: VisualSelectionSnapshot | undefined, composition?: VisualComposition): SelectionLayout | undefined {
-  if (!snapshot) return undefined
-  const entry = layoutEntryFor(snapshot)
-  if (!entry) return undefined
-  const compiled = compileVisualLayout(entry.document)
-  if (!compiled.ok || compiled.layout.surface !== FLOATING_LAYOUT_SURFACE) return undefined
-  const parsed = parseFloatingLayoutDocument(compiled.layout.root, compiled.layout.breakpoints, true)
+function selectionSnapshot(snapshot: VisualSelectionSnapshot): VisualSelectionSnapshot {
+  const byTarget: Record<string, VisualEffectiveEntry> = {...snapshot.byTarget}
+  let missing = false
+  for (const entry of snapshot.entries) {
+    if (byTarget[entry.target]) continue
+    byTarget[entry.target] = entry
+    missing = true
+  }
+  return missing ? {...snapshot, byTarget} : snapshot
+}
+
+function selectionFromResolution(resolution: ResolvedVisualSurfaceLayout): FloatingSelection | undefined {
+  if (resolution.surface !== FLOATING_LAYOUT_SURFACE || resolution.layout.surface !== FLOATING_LAYOUT_SURFACE) return undefined
+  const parsed = parseFloatingLayoutDocument(resolution.layout.root, resolution.layout.breakpoints, true)
   if (!parsed) return undefined
-  const candidate = composition ? getVisualLayoutOverride(composition, FLOATING_LAYOUT_TARGET, snapshot.device) : undefined
-  const override = candidate && candidate.layoutRef === entry.reference ? normalizeFloatingLayoutNode(candidate.root, true) : undefined
+  const override = resolution.override ? normalizeFloatingLayoutNode(resolution.override.root, true) : undefined
   const widgetTargets = override ? new Set<string>() : collectDocumentWidgetTargets(parsed)
   if (override) collectWidgetTargets(override, widgetTargets)
-  return {entry, parsed, override, widgetTargets: [...widgetTargets]}
+  const entry = resolution.entry
+  const base = resolution.base ?? entry.base
+  const root = override ?? parsed.root
+  const breakpoints = override ? undefined : parsed.breakpoints
+  return {
+    entry,
+    reference: resolution.layoutRef,
+    origin: resolution.origin,
+    ...(base ? {base} : {}),
+    root,
+    ...(override ? {override} : {}),
+    ...(breakpoints ? {breakpoints} : {}),
+    widgetTargets: [...widgetTargets],
+    layout: resolution.layout
+  }
+}
+
+function builtinFloatingSelection(snapshot?: VisualSelectionSnapshot): FloatingSelection | undefined {
+  const contextSnapshot = snapshot ? {...snapshot, intents: {...snapshot.intents, regions: {}, devices: {}, global: {}}, entries: [], byTarget: {}, preset: undefined, conflicts: []} : undefined
+  const resolution = resolveVisualSurfaceLayout(contextSnapshot, undefined, FLOATING_LAYOUT_SURFACE)
+  return resolution ? selectionFromResolution(resolution) : undefined
+}
+
+function resolveFloatingSelection(snapshot: VisualSelectionSnapshot | undefined, composition?: VisualComposition): FloatingSelection | undefined {
+  const resolution = resolveVisualSurfaceLayout(snapshot ? selectionSnapshot(snapshot) : undefined, composition, FLOATING_LAYOUT_SURFACE)
+  if (!resolution) return undefined
+  if (resolution.entry.kind === 'plugin') {
+    if (!validPluginLayoutEntry(resolution.entry)) return builtinFloatingSelection(snapshot)
+    return selectionFromResolution(resolution) ?? builtinFloatingSelection(snapshot)
+  }
+  if (resolution.entry.kind !== 'builtin') return builtinFloatingSelection(snapshot)
+  return selectionFromResolution(resolution)
 }
 
 export function buildFloatingLayoutRequest(snapshot: VisualSelectionSnapshot | undefined, composition?: VisualComposition): FloatingLayoutRequest | undefined {
-  const selection = resolveSelection(snapshot, composition)
-  if (!selection) return undefined
+  if (!snapshot) return undefined
+  const selection = resolveFloatingSelection(snapshot, composition)
+  if (!selection || selection.entry.kind !== 'plugin') return undefined
   const widgets: FloatingLayoutWidgetRequest[] = []
   for (const target of selection.widgetTargets) {
     if (widgets.length >= FLOATING_WIDGET_LIMIT) break
-    const entry = widgetEntryFor(snapshot!, target)
-    if (!entry || !sanitizeWidget(snapshot!, target)) continue
+    const entry = widgetEntryFor(snapshot, target)
+    if (!entry || !sanitizeWidget(snapshot, target)) continue
     widgets.push({
       target,
       source: entry.source,
@@ -477,27 +510,25 @@ export function buildFloatingLayoutRequest(snapshot: VisualSelectionSnapshot | u
 }
 
 export function buildFloatingLayoutModel(snapshot: VisualSelectionSnapshot | undefined, composition?: VisualComposition): FloatingLyricsLayout | undefined {
-  const selection = resolveSelection(snapshot, composition)
+  const selection = resolveFloatingSelection(snapshot, composition)
   if (!selection) return undefined
-  const root = selection.override ?? selection.parsed.root
-  const breakpoints = selection.override ? undefined : selection.parsed.breakpoints
   const widgets: FloatingLayoutWidget[] = []
   for (const target of selection.widgetTargets) {
     if (widgets.length >= FLOATING_WIDGET_LIMIT) break
-    const widget = sanitizeWidget(snapshot!, target)
+    const widget = snapshot ? sanitizeWidget(snapshot, target) : undefined
     if (widget) widgets.push(widget)
   }
   const entry = selection.entry
   return {
     target: FLOATING_LAYOUT_TARGET,
     source: entry.source,
-    reference: entry.reference!,
-    plugin: entry.plugin!,
-    id: entry.id!,
-    digest: entry.digest!,
-    root,
-    ...(breakpoints ? {breakpoints} : {}),
-    widgets
+    reference: selection.reference,
+    ...(entry.kind === 'plugin' && entry.plugin && entry.id && entry.digest ? {plugin: entry.plugin, id: entry.id, digest: entry.digest} : {}),
+    root: selection.root,
+    ...(selection.breakpoints ? {breakpoints: selection.breakpoints} : {}),
+    widgets,
+    origin: selection.origin,
+    ...(selection.base ? {base: selection.base} : {})
   }
 }
 
@@ -566,7 +597,10 @@ export function validateFloatingLayoutPayload(value: unknown): FloatingLyricsLay
 
 export function floatingLayoutHasRole(layout: FloatingLyricsLayout, role: FloatingLayoutRegionRole, width?: number): boolean {
   const root = selectFloatingLayoutRoot(layout, width ?? 0)
-  const visit = (node: VisualLayoutNode): boolean => (node.type === 'region' && floatingLayoutRegionRole(node) === role) || (node.children ?? []).some(child => visit(child))
+  const visit = (node: VisualLayoutNode): boolean => {
+    if (node.hidden) return false
+    return (node.type === 'region' && floatingLayoutRegionRole(node) === role) || (node.children ?? []).some(child => visit(child))
+  }
   return visit(root)
 }
 
@@ -575,8 +609,22 @@ export function isFloatingLayoutCompact(width: number): boolean {
 }
 
 function rootHasRole(root: VisualLayoutNode, role: FloatingLayoutRegionRole): boolean {
+  if (root.hidden) return false
   if (root.type === 'region' && floatingLayoutRegionRole(root) === role) return true
   return (root.children ?? []).some(child => rootHasRole(child, role))
+}
+
+function rootDeclaresRole(root: VisualLayoutNode, role: FloatingLayoutRegionRole): boolean {
+  if (root.type === 'region' && floatingLayoutRegionRole(root) === role) return true
+  return (root.children ?? []).some(child => rootDeclaresRole(child, role))
+}
+
+export function floatingLayoutDeclaresRole(layout: Pick<FloatingLyricsLayout, 'root' | 'breakpoints' | 'widgets'>, role: FloatingLayoutRegionRole, width?: number): boolean {
+  const root = selectFloatingLayoutRoot(layout, width ?? 0)
+  if (rootDeclaresRole(root, role)) return true
+  const targets = new Set<string>()
+  collectWidgetTargets(root, targets)
+  return layout.widgets.some(widget => targets.has(widget.target) && rootDeclaresRole(widget.root, role))
 }
 
 export function floatingLayoutRendersRole(layout: Pick<FloatingLyricsLayout, 'root' | 'breakpoints' | 'widgets'>, role: FloatingLayoutRegionRole, width?: number): boolean {
@@ -585,6 +633,13 @@ export function floatingLayoutRendersRole(layout: Pick<FloatingLyricsLayout, 'ro
   const targets = new Set<string>()
   collectWidgetTargets(root, targets)
   return layout.widgets.some(widget => targets.has(widget.target) && rootHasRole(widget.root, role))
+}
+
+/** The built-in floating template keeps the legacy two-line window appearance
+ * (drag title, two lyric rows and no separate title/decoration/translation
+ * regions). Imported author layouts are not compacted or rewritten here. */
+export function isFloatingBuiltinLayout(layout: Pick<FloatingLyricsLayout, 'source' | 'plugin'> | undefined): boolean {
+  return Boolean(layout && layout.source === 'builtin' && !layout.plugin)
 }
 
 export function selectFloatingLayoutRoot(layout: Pick<FloatingLyricsLayout, 'root' | 'breakpoints'>, width: number): VisualLayoutNode {

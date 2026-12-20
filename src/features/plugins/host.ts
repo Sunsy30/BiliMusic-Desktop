@@ -20,7 +20,7 @@ import {musicHandlers, playerSnapshot, trackInfo, type Handler} from './music'
 import {downloadInfo, libraryHandlers} from './library'
 import {audioCaptureAvailable, disconnectedAccountView, ioHandlers} from './io'
 import {appearance, createApplicationHandlers, disposeHostedState, reconcileScheduledTasks, suspendScheduledTasks} from './workspace'
-import {declaredProviderRecords, invalidateDeclaredPlugin, invalidateProviderScope, providerScope} from './providerGenerations'
+import {declaredProviderRecords, invalidateDeclaredPlugin, invalidateProviderScope, providerBinding, providerScope} from './providerGenerations'
 import {notificationHandlers} from './notifications'
 import {requestSystemNotificationPermission, systemNotificationPermission} from '../../services/systemNotifications'
 import {checkCall, createUserWaitWindow, failure, PluginCallError, PluginSession, record, requireAction, string, whileWaitingForUser, type Call, type Data, type Grant, type PluginManifest} from './context'
@@ -221,6 +221,19 @@ const ports = {
   isInstalled: (id: string) => useDesktopExtensions.getState().extensions.some(item => item.manifest.id === id),
   sessionInstance: (plugin: string) => [...sessions.values()].find(item => item.manifest.id === plugin && !item.signal.aborted)?.instance
 }
+
+/** null marks an explicit unregistration. Legacy callbacks without a token
+ * return undefined and initial registrations use the SDK's first-bind guard. */
+export function providerExpectedRegistration(plugin: string, id: string, contract: string, version: number): string | undefined | null {
+  const state = providerScope(ports)
+  const record = declaredProviderRecords(state, ports.installed()).find(entry => entry.provider === plugin && entry.id === id && entry.contract === contract && entry.version === version)
+  if (!record) return undefined
+  const binding = providerBinding(state, record, record.providerInstance ?? ports.sessionInstance(plugin))
+  if (binding.kind === 'bound') return binding.callbackToken
+  if (binding.kind === 'initial') return '$initial'
+  return null
+}
+
 type StorageChange = 'write' | 'delete' | 'quota' | 'cleanup' | 'gc' | 'migration'
 type StorageBatch = {next?: StorageChange}
 const pendingStorage = new WeakMap<PluginSession, StorageBatch>()

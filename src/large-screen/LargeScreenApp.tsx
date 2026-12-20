@@ -2,7 +2,6 @@ import {EntryList} from '../features/player/EntryList'
 import {ConfirmRemovalDialog} from '../shared/ConfirmRemovalDialog'
 import {LocateCurrentButton} from '../shared/LocateCurrentButton'
 import {useLocateCurrentRow} from '../shared/useLocateCurrentRow'
-import {ThemeControlIcon} from '../shared/ThemeControlIcon'
 import {dispatchBack} from '../shared/overlayStack'
 import {SharedDialogProvider} from '../shared/SharedDialog'
 import {usePageMotion} from '../shared/pageMotion'
@@ -14,7 +13,7 @@ import {FeedbackProvider} from '../features/settings/FeedbackSettings'
 import {LargeDownloadDialogHost} from './DownloadDialog'
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import {AlertCircle, ArrowLeft, Cloud, Download, Heart, Home, Library, ListMusic, Play, Search, Settings, Trash2} from '../shared/icons'
+import {AlertCircle, ArrowLeft, Cloud, Download, Heart, Home, Library, Play, Search, Settings, Trash2} from '../shared/icons'
 import type {Track} from '../domain/track'
 import {Artwork} from '../shared/Artwork'
 import {captureBookmark, restoreView, type FocusBookmark} from './navigation'
@@ -35,7 +34,7 @@ import {formatDuration} from '../shared/time'
 import {hydrateSourceTitles} from '../features/player/sourceTitles'
 import {installDirectionalFocus} from './focus'
 import {Card, Failure, LargeLibrary, LargePlaylist, LargeCollection, LargeCreator, LargeSearch, TrackRows, type Route, type LibraryTab} from './Library'
-import {LargeControls, LargePlayer} from './Player'
+import {LargeDock, LargePlayer} from './Player'
 import {LargeDialog} from './LargeDialog'
 import {renderLargeSharedDialog} from './largeSharedDialog'
 import {LargeSettings} from './Settings'
@@ -88,7 +87,6 @@ export function LargeScreenApp() {
   const [historyDelete, setHistoryDelete] = useState<Track[]>()
   const current = usePlayerStore(s => s.current),
     queue = usePlayerStore(s => s.queue)
-  const totalRows = usePlayerStore(s => s.occurrences?.entries.length ?? s.queue.length)
   const playbackError = usePlayerStore(s => s.error)
   const playbackFailed = usePlayerStore(s => s.status === 'error')
   const attention = useSyncAttention(s => s.library || s.statistics),
@@ -365,26 +363,15 @@ export function LargeScreenApp() {
           </main>
           {(route.kind !== 'player' || embeddedView) && (
             <footer className="large-dock">
-              <button className="large-dock-song" data-focus="dock-song" disabled={!current} onClick={() => navigate({kind: 'player'})}>
-                <Artwork variant="thumbnail" adaptAspect src={current?.coverUrl} />
-                <span>
-                  <strong>{current?.displayTitle || current?.title || '让音乐开始'}</strong>
-                  <small>{current?.artist || current?.source.uploaderName || '选择一首喜欢的歌'}</small>
-                </span>
-              </button>
-              <LargeControls />
-              <div className="large-dock-actions">
-                <button aria-label="定时暂停" onClick={() => setSleep(true)} disabled={!current}>
-                  定时
-                </button>
-                <button onClick={() => setQueueOpen(true)} aria-label={`播放队列，${queue.length}首`}>
-                  <ThemeControlIcon slot="queue">
-                    <ListMusic />
-                  </ThemeControlIcon>
-                  <span>队列</span>
-                  <small>{totalRows}</small>
-                </button>
-              </div>
+              <LargeDock
+                onOpenPlayer={() => navigate({kind: 'player'})}
+                onBack={() => {
+                  back()
+                }}
+                onSleep={() => setSleep(true)}
+                onQueue={() => setQueueOpen(true)}
+                onFavorite={favoriteCurrent}
+              />
             </footer>
           )}
           {queueOpen && <LargeQueue onClose={() => setQueueOpen(false)} onMore={track => setMenu({track, queue: true})} />}

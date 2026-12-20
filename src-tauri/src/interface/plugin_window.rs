@@ -1170,7 +1170,7 @@ fn layout_allowed_key(node_type: &str, key: &str) -> bool {
         ),
         "absolute" => matches!(key, "anchor" | "children"),
         "canvas" => key == "children",
-        "region" => matches!(key, "accept" | "optional"),
+        "region" => matches!(key, "accept" | "optional" | "hidden"),
         _ => false,
     }
 }
@@ -1291,6 +1291,12 @@ fn sanitize_layout_node(
                 return None;
             }
             output.insert("optional".into(), optional.clone());
+        }
+        if let Some(hidden) = raw.get("hidden") {
+            let hidden = hidden.as_bool()?;
+            if hidden {
+                output.insert("hidden".into(), Value::Bool(true));
+            }
         }
         return Some(Value::Object(output));
     }
@@ -1428,6 +1434,9 @@ fn collect_layout_regions(
     regions: &mut HashMap<String, &'static str>,
 ) -> Result<(), crate::plugin_runtime::PluginFailure> {
     let raw = value.as_object().ok_or_else(|| invalid("窗口布局无效"))?;
+    if raw.get("hidden").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
     if raw.get("type").and_then(Value::as_str) == Some("region") {
         let id = raw
             .get("id")
@@ -1629,7 +1638,7 @@ async fn resolve_layout_request(
         return Err(stale_window());
     }
     let document = plugin
-        .visual_document("layouts", &input.id)
+        .resolved_visual_document("layouts", &input.id)
         .ok_or_else(stale_window)?;
     if document.get("schema").and_then(Value::as_u64) != Some(1)
         || document.get("surface").and_then(Value::as_str) != Some("floating-lyrics")
@@ -2790,7 +2799,7 @@ mod tests {
             "children": [
                 {"type": "region", "id": "lyrics.title", "accept": "title"},
                 {"type": "region", "id": "lyrics.content", "accept": ["text.line", "text.word"]},
-                {"type": "region", "id": "lyrics.translation", "accept": "text.translation", "optional": true},
+                {"type": "region", "id": "lyrics.translation", "accept": "text.translation", "optional": true, "hidden": true},
                 {"type": "region", "id": "lyrics.background", "accept": ["background", "scene", "visualizer"], "optional": true},
                 {"type": "region", "id": "lyrics.accessory", "accept": "widget", "optional": true}
             ]
@@ -2828,12 +2837,27 @@ mod tests {
             sanitized["children"][1]["accept"],
             json!(["text.line", "text.word"])
         );
+        assert_eq!(sanitized["children"][2]["hidden"], json!(true));
+        assert_eq!(sanitized["children"][2]["optional"], json!(true));
+        let mut visible_regions = HashMap::new();
+        collect_layout_regions(&sanitized, &mut visible_regions).unwrap();
+        assert!(!visible_regions.contains_key("lyrics.translation"));
+        assert!(visible_regions.contains_key("lyrics.title"));
+        assert!(visible_regions.contains_key("lyrics.accessory"));
+        let hidden_only = json!({"type": "column", "children": [{"type": "region", "id": "lyrics.title", "accept": "title", "hidden": true}]});
+        let hidden_only_clean =
+            sanitize_layout_node(&hidden_only, true, &mut LayoutSanitizeState::default(), 1)
+                .unwrap();
+        let mut no_regions = HashMap::new();
+        collect_layout_regions(&hidden_only_clean, &mut no_regions).unwrap();
+        assert!(no_regions.is_empty());
 
         let control_root = json!({"type": "column", "children": [{"type": "region", "id": "lyrics.control", "accept": "control"}]});
         let required_root = json!({"type": "column", "children": [{"type": "region", "id": "lyrics.control", "accept": "title", "requiredAction": "playPause"}]});
         let component_root = json!({"type": "column", "children": [{"type": "component", "ref": "host/controls/playPause"}]});
         let dom_root = json!({"type": "column", "children": [{"type": "region", "id": "lyrics.title", "accept": "title", "html": "<div>unsafe</div>", "style": "position:fixed"}]});
         let action_root = json!({"type": "column", "children": [{"type": "region", "id": "lyrics.title", "accept": "title", "action": "player.toggle"}]});
+        let hidden_bad_root = json!({"type": "column", "children": [{"type": "region", "id": "lyrics.title", "accept": "title", "hidden": "yes"}]});
         let widget_root = json!({"type": "column", "children": [{"type": "region", "id": "lyrics.accessory", "accept": "widget"}]});
         for invalid_root in [
             control_root,
@@ -2841,6 +2865,7 @@ mod tests {
             component_root,
             dom_root,
             action_root,
+            hidden_bad_root,
         ] {
             let invalid = json!({
                 "revision": 3,

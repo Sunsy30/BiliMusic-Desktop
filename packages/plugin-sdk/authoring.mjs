@@ -1,4 +1,4 @@
-import { VISUAL } from './contract.mjs';
+import { VISUAL, expandVisualLayoutDocument, isVisualDerivedLayoutDocument } from './contract.mjs';
 const easingNameSet = new Set(VISUAL.easings);
 const builtinBeziers = Object.freeze({
     ease: [0.25, 0.1, 0.25, 1],
@@ -485,8 +485,17 @@ export function analyzeVisualBudget(document, category) {
         addEffectMetrics(document, metrics);
     else if (key === 'widgets')
         addWidgetMetrics(document, metrics);
-    else if (key === 'layouts')
-        addLayoutMetrics(document, metrics);
+    else if (key === 'layouts') {
+        if (isVisualDerivedLayoutDocument(document)) {
+            const expanded = expandVisualLayoutDocument(document);
+            if (expanded.ok)
+                addLayoutMetrics(expanded.document, metrics);
+            else
+                addMetric(metrics, 'layoutNodes', 0, VISUAL.limits.layoutNodes);
+        }
+        else
+            addLayoutMetrics(document, metrics);
+    }
     else
         addPresetMetrics(document, metrics);
     const hints = [];

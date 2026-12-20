@@ -353,7 +353,7 @@ test('host stage request resolves readonly floating layout references, overrides
 
   const missing = floatingSnapshot({entries: floatingSnapshot().entries.filter(entry => entry.target !== 'layout:floating-lyrics')})
   assert.equal(stageApi.buildHostStageRequest(missing).layout, undefined)
-  assert.equal(stageApi.buildFloatingLayoutModel(missing), undefined)
+  assert.equal(stageApi.buildFloatingLayoutModel(missing)?.reference, 'builtin/floating-lyrics@1')
   assert.equal(stageApi.buildHostStageRequest(missing).entries.length, 1, 'unselected layout falls back to effects/base lyrics')
 
   const revoked = floatingSnapshot({
@@ -421,7 +421,7 @@ test('independent window payload validates readonly layout trees and rejects con
   assert.equal(stageApi.validateFloatingLayoutPayload({...layout, root: {type: 'column', children: [{type: 'region', id: 'lyrics.title', accept: 'title', requiredAction: 'playPause'}]}}), undefined)
 })
 
-test('independent window surface keeps only the close control and exposes no playback controls without a layout', async () => {
+test('independent window surface keeps only the close control and exposes no playback controls with the default layout', async () => {
   let controls = 0
   const view = render(
     React.createElement(windowApi.FloatingLyricsSurface, {
@@ -441,8 +441,17 @@ test('independent window surface keeps only the close control and exposes no pla
     buttons.map(button => button.getAttribute('aria-label')),
     ['关闭歌词窗口']
   )
-  assert.equal(view.container.querySelectorAll('input, select, textarea, [role="slider"], [data-region]').length, 0)
-  assert.ok(view.container.querySelector('.visual-layout-surface, .visual-host-control, .visual-turntable') === null)
+  assert.equal(view.container.querySelectorAll('input, select, textarea, [role="slider"]').length, 0)
+  assert.equal(view.container.querySelector('.floating-layout-surface')?.getAttribute('data-floating-layout'), 'builtin/floating-lyrics@1')
+  assert.deepEqual(
+    [...view.container.querySelectorAll('[data-region]')].map(node => node.getAttribute('data-region')),
+    ['lyrics.content']
+  )
+  assert.equal(view.container.querySelector('.floating-drag span')?.textContent, '测试歌曲')
+  assert.equal(view.container.querySelectorAll('.floating-layout-title').length, 0)
+  assert.equal(view.container.querySelectorAll('.floating-lyric-line').length, 2)
+  assert.equal(view.container.querySelector('.floating-lyric-line')?.textContent, '测试歌曲')
+  assert.equal(view.container.querySelectorAll('.visual-host-control, .visual-turntable').length, 0)
   assert.equal(controls, 0)
   view.unmount()
 })
@@ -499,8 +508,8 @@ test('independent window renders authorized readonly floating layout and falls b
   assert.equal(view.container.querySelectorAll('.floating-layout-translation').length, 1)
   assert.equal(view.container.querySelectorAll('.floating-lyric-line').length, 2)
   assert.equal(view.container.querySelector('.floating-drag')?.textContent, '')
-  assert.ok(view.container.querySelector('.floating-layout-surface button, .floating-layout-surface input, .floating-layout-surface select, .floating-layout-surface textarea, .floating-layout-surface [role="slider"]') === null)
-  assert.ok(view.container.querySelector('.floating-layout-surface .visual-host-control, .floating-layout-surface .visual-turntable') === null)
+  assert.equal(view.container.querySelectorAll('.floating-layout-surface button, .floating-layout-surface input, .floating-layout-surface select, .floating-layout-surface textarea, .floating-layout-surface [role="slider"]').length, 0)
+  assert.equal(view.container.querySelectorAll('.floating-layout-surface .visual-host-control, .floating-layout-surface .visual-turntable').length, 0)
   assert.deepEqual(
     [...view.container.querySelectorAll('button')].map(button => button.getAttribute('aria-label')),
     ['关闭歌词窗口']
@@ -512,9 +521,15 @@ test('independent window renders authorized readonly floating layout and falls b
   assert.equal(controls, 0)
 
   view.rerender(React.createElement(windowApi.FloatingLyricsSurface, props))
-  assert.ok(view.container.querySelector('.floating-layout-surface') === null)
+  // Compare primitive values only. Formatting a failed DOM equality traverses React's Fiber graph.
+  assert.equal(view.container.querySelector('.floating-lyrics-window')?.getAttribute('data-floating-layout-surface'), 'builtin/floating-lyrics@1')
+  assert.equal(view.container.querySelectorAll('.floating-layout-surface').length, 1)
   assert.ok(view.container.querySelectorAll('.floating-lyric-line').length >= 2)
   assert.equal(view.container.querySelector('.floating-lyric-line.current')?.textContent, '你好')
+  assert.equal(view.container.querySelectorAll('.floating-layout-title').length, 0)
+  assert.equal(view.container.querySelector('.floating-drag')?.textContent, '测试歌曲')
+  assert.equal(view.container.querySelectorAll('[data-region]').length, 1)
+  assert.equal(view.container.querySelector('[data-region]')?.getAttribute('data-region'), 'lyrics.content')
   assert.equal(controls, 0)
   view.unmount()
 })
@@ -695,10 +710,11 @@ test('R33 host layout wiring covers app surfaces, readonly window layout and kee
   const rustWindow = await read('src-tauri/src/interface/plugin_window.rs')
   const editorPreview = await read('src/features/settings/CompositionPreview.tsx')
   const editorData = await read('src/features/settings/compositionEditorData.ts')
-  assert.ok(app.includes("resolveVisualSurface(visualSelection, visualComposition, ['layout:player']"))
+  assert.ok(app.includes("resolveVisualSurfaceLayout(visualSelection, visualComposition, ['layout:lyrics', 'layout:player']"))
   assert.ok(app.includes("['layout:compact-player', 'layout:player']"))
-  assert.ok(app.includes("['layout:lyrics']"))
   assert.ok(app.includes("['layout:mini-player']"))
+  assert.ok(app.includes('isBuiltinLayoutSurface'))
+  assert.equal(app.includes('isBuiltinSurface('), false)
   assert.equal(app.includes('floating-lyrics'), false)
   assert.match(stage, /const STAGE_TARGET = \/\^region:\(\?:player\\\.lyrics\|lyrics\\\./)
   assert.match(stage, /entry\.kind !== 'plugin' \|\| entry\.category !== 'effects' \|\| !isPluginWindowStageTarget\(entry\.target\)/)
@@ -718,8 +734,11 @@ test('R33 host layout wiring covers app surfaces, readonly window layout and kee
   assert.match(rustWindow, /document_surface_allows/)
   assert.match(rustWindow, /add_stage_plugin/)
   assert.match(rustWindow, /floating-lyrics/)
-  for (const source of [host, stage, windowComponent, stageComponent, layoutModel, layoutView]) {
-    assert.doesNotMatch(source, /VisualLayoutView|VisualHostControl|VisualWidgetRuntime|layoutHostCapabilities/)
+  const readonlyView = await read('src/features/visual/VisualLayoutViewReadOnly.tsx')
+  assert.ok(layoutView.includes('<VisualLayoutViewReadOnly'))
+  assert.ok(readonlyView.includes('resolveReadOnlyVisualRegionPlan'))
+  for (const source of [host, stage, windowComponent, stageComponent, layoutModel, layoutView, readonlyView]) {
+    assert.doesNotMatch(source, /['"][^'"]*\/VisualLayoutView(?:\.tsx)?['"]|VisualHostControl|VisualWidgetRuntime|layoutHostCapabilities/)
     assert.doesNotMatch(source, /dangerouslySetInnerHTML/)
   }
   assert.doesNotMatch(layoutView, /<button|<input|<select|<textarea|onClick|role="slider"|VisualHostControl|VisualWidgetRuntime|layoutHostCapabilities/)

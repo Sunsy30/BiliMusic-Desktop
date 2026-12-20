@@ -1719,6 +1719,7 @@ export const usePlayerStore = create<PlayerState>()(
         return oldDefault && Math.abs(saved.volume - 0.7) < 1e-6 ? {...saved, volume: 1} : saved
       },
       merge: (persisted, initial) => {
+        if (!persisted || typeof persisted !== 'object') return initial
         const saved = persisted as Partial<PlayerState> & {autoResume?: boolean; queueOrder?: string[]; hiddenQueueTracks?: Track[]}
         shuffleDeck = new ShuffleDeck(Math.random, saved.shuffleState)
         const normalize = (track: Track) => withTrackTitle({...track, coverUrl: track.coverUrl?.replace(/^http:\/\//, 'https://')})

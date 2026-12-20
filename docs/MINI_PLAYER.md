@@ -15,3 +15,9 @@
 - 前端测试和构建、Rust 编译检查通过。Windows 使用同一组跨平台窗口 API，尚未进行 Windows 实机窗口验证。
 
 本次更新：macOS 使用透明原生窗口与 16px 内容层圆角；收起/展开队列不创建第二个播放器。真实 Apple AVFoundation 播放探针确认音频 Range 不得截短，音频仍按 256 KB 分段缓存。
+
+## R43 布局装配
+
+- 主迷你窗经 `resolveVisualSurfaceLayout(..., 'mini-player-window')` 与 `VisualLayoutView` 装配，默认不打开音量也显示窗口操作、封面、曲目信息与歌词行、喜欢、播控、队列、歌词切换、音量与进度等真实区域；内置与经契约验证基底的派生布局复用宿主组件，旧完整外部布局使用通用控件。
+- 旧 `mini-player` 目标仍只作为音量附件：点击音量时才打开旧布局或 `PlayerVolumeAccessory` 转盘，保留队列互斥、Esc 焦点恢复、窗口高度与 `data-volume-expanded` 语义；主窗内置布局不再包含 `player.accessory`，避免与旧附件重复显示转盘或音量。
+- 窗口拖拽、隐藏、恢复、面板收缩与窗口置顶/尺寸快照仍由外壳与原生层持有，播放会话、时钟与队列不在布局树内；回归见 `tests/r43-dock-mini-layout.test.tsx` 与既有 `tests/r33-mini.test.mjs`、`tests/mini-player-lyrics.test.mjs`。
