@@ -341,7 +341,7 @@ test('organizer commits one draft on pointer-up, saves once, and retains focus f
   const key = {currentTarget: button, key: 'ArrowDown', preventDefault() {}, stopPropagation() {}}
   organizer.handle('0').props.onKeyDown(key)
   organizer = render()
-  assert.equal(fixture.document.activeElement, button)
+  assert.ok(fixture.document.activeElement === button)
   assert.deepEqual(ids(organizer.order(items, row => row.id)).slice(0, 4), ['1', '2', '3', '0'])
   const buttons = organizer.controls.props.children.props.children
   buttons[1].props.onClick()

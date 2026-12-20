@@ -1,3 +1,4 @@
+import '../scripts/test-guard.mjs'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import test from 'node:test'
@@ -46,7 +47,7 @@ test('preview and palette precede language, alignment and size, with lock contro
   const view = await open()
   const [top, bottom] = view.container.querySelectorAll('.floating-settings-row')
   const preview = within(top).getByLabelText('悬浮歌词样式预览')
-  assert.equal(top.firstElementChild, preview)
+  assert.ok(top.firstElementChild === preview)
   assert.equal(preview.style.getPropertyValue('--preview-font-size'), '48px')
   assert.equal(preview.querySelectorAll('.floating-lyric-viewport').length, 2)
   assert(within(top).getByRole('group', {name: '歌词配色'}))
@@ -61,10 +62,10 @@ test('system-disabled colors leave one preview in the first row', async () => {
   const view = await open({colorSupported: false, lockSupported: false})
   const [top, bottom] = view.container.querySelectorAll('.floating-settings-row')
   assert.equal(top.children.length, 1)
-  assert.equal(top.firstElementChild, view.getByLabelText('悬浮歌词样式预览'))
-  assert.equal(view.queryByRole('group', {name: '歌词配色'}), null)
+  assert.ok(top.firstElementChild === view.getByLabelText('悬浮歌词样式预览'))
+  assert.ok(view.queryByRole('group', {name: '歌词配色'}) === null)
   assert(within(bottom).getByRole('slider', {name: '悬浮歌词字号'}))
-  assert.equal(view.queryByRole('checkbox', {name: '锁定悬浮歌词位置'}), null)
+  assert.ok(view.queryByRole('checkbox', {name: '锁定悬浮歌词位置'}) === null)
 })
 
 test('a finished long scrolling sentence stays highlighted beside the final active short row', () => {
