@@ -147,6 +147,8 @@ export type VisualLayoutNodeDeclaration = {
   anchor?: 'top-left' | 'top' | 'top-right' | 'left' | 'center' | 'right' | 'bottom-left' | 'bottom' | 'bottom-right'
   accept?: VisualRole | readonly VisualRole[]
   optional?: boolean
+  /** Host expansion marker for a region hidden by a derived `hide` adjustment. */
+  hidden?: boolean
   requiredAction?: string
   ref?: string
   params?: Readonly<Record<string, VisualScalar>>

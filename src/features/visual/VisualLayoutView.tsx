@@ -410,7 +410,7 @@ function renderComponent(node: VisualLayoutNode, nodeKey: string, context: Rende
 }
 
 function renderLayoutNode(node: VisualLayoutNode, depth: number, key: string, context: RenderContext): ReactNode {
-  if (depth > 12) return <Fragment key={key} />
+  if (depth > 12 || node.hidden) return <Fragment key={key} />
   if (isContainerType(node.type)) {
     const className = classNames('visual-layout-node', `visual-layout-${node.type}`, node.clip && 'visual-layout-clip', node.safeArea && 'visual-layout-safe')
     return (

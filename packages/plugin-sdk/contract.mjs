@@ -2750,7 +2750,7 @@ const visualTreeAllowed = {
     stack: ['type', ...visualTreeGeometry, ...visualTreeContainer],
     grid: ['type', ...visualTreeGeometry, ...visualTreeContainer],
     absolute: ['type', ...visualTreeGeometry, 'children', 'anchor'],
-    region: ['type', ...visualTreeGeometry, 'accept', 'optional', 'requiredAction', 'children'],
+    region: ['type', ...visualTreeGeometry, 'accept', 'optional', 'requiredAction', 'hidden', 'children'],
     component: ['type', ...visualTreeGeometry, 'ref', 'params'],
     widget: ['type', ...visualTreeGeometry, 'ref', 'params'],
     space: ['type', ...visualTreeGeometry],
@@ -2835,6 +2835,11 @@ function visualTreeRegion(node, field) {
         visualBoolean(node.optional, field + '.optional');
     if (node.requiredAction !== undefined)
         visualChoice(node.requiredAction, field + '.requiredAction', visualHostControlSet);
+    if (node.hidden !== undefined) {
+        visualBoolean(node.hidden, field + '.hidden');
+        if (node.hidden === true && node.requiredAction !== undefined)
+            visualInvalid(field + '.hidden');
+    }
 }
 function visualTreeComponent(node, field, manifest) {
     visualRef(node.ref, field + '.ref', { manifest, categories: ['widgets', 'effects'] });
@@ -3703,7 +3708,7 @@ export function expandVisualLayoutDocument(document, options = {}) {
         if (!target)
             return derivationFailure('reference_denied', field + '.region');
         if (item.op === 'replace') {
-            if (target.requiredAction && (!plain(item.node) || item.node.type !== 'region' || item.node.id !== item.region || item.node.requiredAction !== target.requiredAction))
+            if (target.requiredAction && (!plain(item.node) || item.node.type !== 'region' || item.node.id !== item.region || item.node.requiredAction !== target.requiredAction || item.node.hidden === true))
                 return derivationFailure('host_protected', field + '.node');
             const nodeState = { count: adjustmentNodes, ids: new Set(), regions: new Set() };
             const nodeFailure = derivedNodeCheck(item.node, field + '.node', nodeState, 1, options.manifest);
@@ -3748,7 +3753,9 @@ export function expandVisualLayoutDocument(document, options = {}) {
             continue;
         }
         if (adjustment.op === 'hide') {
-            located.node.optional = true;
+            if (located.node.requiredAction)
+                return derivationFailure('host_protected', field);
+            located.node.hidden = true;
             continue;
         }
         if (adjustment.op === 'remove') {

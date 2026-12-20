@@ -1215,7 +1215,7 @@ fn tree(
     allowed.extend(geometry);
     let required: Vec<&str> = match kind {
         "region" => {
-            allowed.extend(["accept", "optional", "requiredAction", "children"]);
+            allowed.extend(["accept", "optional", "hidden", "requiredAction", "children"]);
             vec!["type", "id", "accept"]
         }
         "component" | "widget" => {
@@ -1355,6 +1355,12 @@ fn tree(
         if let Some(action) = map.get("requiredAction") {
             let action = action.as_str()?;
             if !contains_str(catalog_array("hostControls"), action) {
+                return None;
+            }
+        }
+        if let Some(value) = map.get("hidden") {
+            let hidden = boolean(value)?;
+            if hidden && map.contains_key("requiredAction") {
                 return None;
             }
         }
@@ -1880,13 +1886,15 @@ pub(super) fn expand_layout_document(
         match op {
             "replace" => {
                 let node = adjustment.get("node")?.clone();
-                if let Some(action) = protected
-                    && (node.get("type").and_then(Value::as_str) != Some("region")
+                if let Some(action) = protected {
+                    if node.get("type").and_then(Value::as_str) != Some("region")
                         || node.get("id").and_then(Value::as_str) != Some(region)
                         || node.get("requiredAction").and_then(Value::as_str)
-                            != Some(action.as_str()))
-                {
-                    return None;
+                            != Some(action.as_str())
+                        || node.get("hidden").and_then(Value::as_bool) == Some(true)
+                    {
+                        return None;
+                    }
                 }
                 let mut replacement_context = TreeContext {
                     count: replacement_nodes,
@@ -1954,8 +1962,11 @@ pub(super) fn expand_layout_document(
             PreparedAdjustment::Hide { region } => {
                 let (root_index, path) = locate_region(&roots, &region)?;
                 let node = node_at_path_mut(&mut roots[root_index], &path)?;
+                if node.get("requiredAction").is_some() {
+                    return None;
+                }
                 node.as_object_mut()?
-                    .insert("optional".to_owned(), Value::Bool(true));
+                    .insert("hidden".to_owned(), Value::Bool(true));
             }
             PreparedAdjustment::Remove { region } => {
                 let (root_index, path) = locate_region(&roots, &region)?;
@@ -2770,6 +2781,13 @@ mod tests {
     }
 
     fn verify_visual(manifest: &Value, files: &[(String, Value)]) -> bool {
+        verify_visual_plugin(manifest, files).is_some()
+    }
+
+    fn verify_visual_plugin(
+        manifest: &Value,
+        files: &[(String, Value)],
+    ) -> Option<super::super::ExecutablePlugin> {
         let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Stored);
@@ -2792,7 +2810,36 @@ mod tests {
         release_manifest["size"] = json!(bytes.len());
         release_manifest["changelog"] = json!([]);
         let release: DesktopRelease = serde_json::from_value(release_manifest).unwrap();
-        verify_executable(&bytes, manifest["id"].as_str().unwrap(), &release).is_some()
+        verify_executable(&bytes, manifest["id"].as_str().unwrap(), &release)
+    }
+
+    fn find_visual_region<'a>(value: &'a Value, id: &str) -> Option<&'a Value> {
+        if value.get("type").and_then(Value::as_str) == Some("region")
+            && value.get("id").and_then(Value::as_str) == Some(id)
+        {
+            return Some(value);
+        }
+        value
+            .get("children")
+            .and_then(Value::as_array)
+            .and_then(|children| {
+                children
+                    .iter()
+                    .find_map(|child| find_visual_region(child, id))
+            })
+    }
+
+    fn visual_region_ids(value: &Value, ids: &mut Vec<String>) {
+        if value.get("type").and_then(Value::as_str) == Some("region")
+            && let Some(id) = value.get("id").and_then(Value::as_str)
+        {
+            ids.push(id.to_owned());
+        }
+        if let Some(children) = value.get("children").and_then(Value::as_array) {
+            for child in children {
+                visual_region_ids(child, ids);
+            }
+        }
     }
 
     fn visual_widget_files(widgets: Vec<(String, Value)>) -> Vec<(String, Value)> {
@@ -2981,5 +3028,125 @@ mod tests {
             ),
         )];
         assert!(verify_visual(&manifest, &files));
+    }
+
+    #[test]
+    fn derived_hide_marks_hidden_keeps_declarations_and_restores_when_removed() {
+        let manifest = visual_manifest(&[], &["derived"]);
+        let derived = json!({
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+                {"op": "hide", "region": "player.title"},
+                {"op": "move", "region": "player.favorite", "before": "player.back"}
+            ],
+            "capabilities": ["visual.layout"]
+        });
+        let files = vec![("layouts/derived.json".to_owned(), derived)];
+        let plugin =
+            verify_visual_plugin(&manifest, &files).expect("derived hide package installs");
+        let raw = plugin.visual_document("layouts", "derived").unwrap();
+        assert!(raw.get("base").is_some());
+        let expanded = plugin
+            .resolved_visual_document("layouts", "derived")
+            .expect("expanded layout is available");
+        let title = find_visual_region(&expanded["root"], "player.title")
+            .expect("hidden region is retained");
+        assert_eq!(title.get("hidden").and_then(Value::as_bool), Some(true));
+        assert!(
+            title.get("optional").is_none(),
+            "hide must not rewrite optional"
+        );
+        assert_eq!(title.get("accept").and_then(Value::as_str), Some("title"));
+        let mut ids = Vec::new();
+        visual_region_ids(&expanded["root"], &mut ids);
+        assert!(
+            ids.iter().position(|id| id == "player.favorite").unwrap()
+                < ids.iter().position(|id| id == "player.back").unwrap()
+        );
+        assert!(
+            ids.iter().position(|id| id == "player.back").unwrap()
+                < ids.iter().position(|id| id == "player.title").unwrap()
+        );
+
+        let restored_doc = json!({
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+                {"op": "move", "region": "player.favorite", "before": "player.back"}
+            ],
+            "capabilities": ["visual.layout"]
+        });
+        let restored_plugin = verify_visual_plugin(
+            &manifest,
+            &[("layouts/derived.json".to_owned(), restored_doc)],
+        )
+        .expect("restored package installs");
+        let restored = restored_plugin
+            .resolved_visual_document("layouts", "derived")
+            .unwrap();
+        let mut restored_ids = Vec::new();
+        visual_region_ids(&restored["root"], &mut restored_ids);
+        assert_eq!(ids, restored_ids);
+        let restored_title = find_visual_region(&restored["root"], "player.title").unwrap();
+        assert!(restored_title.get("hidden").is_none());
+        assert_eq!(
+            restored_title.get("accept").and_then(Value::as_str),
+            Some("title")
+        );
+
+        let hidden_full = visual_layout_file(
+            json!({"type": "region", "id": "player.title", "accept": "title", "hidden": true}),
+            None,
+        );
+        assert!(
+            verify_visual_plugin(
+                &manifest,
+                &[("layouts/derived.json".to_owned(), hidden_full)]
+            )
+            .is_some()
+        );
+        let hidden_action = visual_layout_file(
+            json!({"type": "region", "id": "player.primary", "accept": "control", "requiredAction": "playPause", "hidden": true}),
+            None,
+        );
+        assert!(
+            verify_visual_plugin(
+                &manifest,
+                &[("layouts/derived.json".to_owned(), hidden_action)]
+            )
+            .is_none()
+        );
+        let invalid_hidden = visual_layout_file(
+            json!({"type": "region", "id": "player.title", "accept": "title", "hidden": "yes"}),
+            None,
+        );
+        assert!(
+            verify_visual_plugin(
+                &manifest,
+                &[("layouts/derived.json".to_owned(), invalid_hidden)]
+            )
+            .is_none()
+        );
+
+        let mut mobile_manifest = visual_manifest(&[], &["derived"]);
+        mobile_manifest["platforms"] = json!(["ios"]);
+        let protected = json!({
+            "schema": 1,
+            "surface": "compact-player",
+            "base": "builtin/compact-player@1",
+            "adjustments": [{"op": "hide", "region": "player.primary"}],
+            "platforms": ["ios"],
+            "capabilities": ["visual.layout"]
+        });
+        assert!(
+            verify_visual_plugin(
+                &mobile_manifest,
+                &[("layouts/derived.json".to_owned(), protected)]
+            )
+            .is_none()
+        );
     }
 }
