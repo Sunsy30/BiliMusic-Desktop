@@ -3,6 +3,7 @@ import {cleanup, fireEvent, render, waitFor} from '@testing-library/react'
 import {afterEach, expect, test, vi} from 'vitest'
 import type {FloatingLyricsLayout} from '../src/features/lyrics/floatingLyricsLayout'
 import type {VisualLayoutDocument, VisualLayoutNode} from '../src/features/visual/layout'
+import type {VisualDocumentLoader} from '../src/features/visual/host'
 import type {VisualEffectiveEntry, VisualSelectionSnapshot} from '../src/features/visual/rules'
 
 type PlayerMockTrack = {id: string; title: string; artist: string; coverUrl: string; liked: boolean}
@@ -94,6 +95,8 @@ vi.mock('../src/features/player/playerStore', () => ({
 }))
 
 const {VisualLayoutView} = await import('../src/features/visual/VisualLayoutView')
+const visualHost = await import('../src/features/visual/index')
+const {resolveVisualSurfaceLayout} = await import('../src/features/visual/layoutSurface')
 const {FloatingLyricsLayoutPreview} = await import('../src/features/lyrics/FloatingLyricsLayoutView')
 const {collectLayoutRegions, expandVisualLayoutDocument} = await import('../src/features/visual/layout')
 
@@ -171,6 +174,19 @@ function layoutSnapshot(document: VisualLayoutDocument, extraEntries: readonly V
   }
 }
 
+function memoryStorage(): Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> {
+  const values = new Map<string, string>()
+  return {
+    getItem: key => values.get(key) ?? null,
+    setItem: (key, value) => {
+      values.set(key, String(value))
+    },
+    removeItem: key => {
+      values.delete(key)
+    }
+  }
+}
+
 afterEach(() => cleanup())
 
 test('hide removes a titled region from live and preview rendering and restores it when undone', () => {
@@ -196,26 +212,76 @@ test('hide removes a titled region from live and preview rendering and restores 
   restoredView.unmount()
 })
 
-test('hide keeps the original optional declaration and binding while suppressing bound content', () => {
+test('hide keeps the original optional declaration and binding while suppressing bound content', async () => {
   resetPlayer()
-  const binding: VisualEffectiveEntry = {target: 'region:player.accessory', kind: 'host', source: 'global', reference: 'host/controls/title', hostControl: 'title'}
-  const hidden = expandedDocument('player', [{op: 'hide', region: 'player.accessory'}])
-  const hiddenAccessory = collectLayoutRegions(hidden.root).find(region => region.id === 'player.accessory')
-  expect(hiddenAccessory?.hidden).toBe(true)
-  expect(hiddenAccessory?.optional).toBe(true)
-  expect(hiddenAccessory?.node.optional).toBe(true)
-  const hiddenSnapshot = layoutSnapshot(hidden, [binding])
-  const hiddenView = render(<VisualLayoutView snapshot={hiddenSnapshot} layout={hidden} layoutRef="test.pkg/layouts/derived" surface="player" previewWidth={390} lyrics={<div>歌词</div>} />)
-  expect(hiddenView.container.querySelectorAll('[data-region="player.accessory"]').length).toBe(0)
-  expect(hiddenSnapshot.byTarget['region:player.accessory'] === binding).toBe(true)
-  hiddenView.unmount()
+  const manifest = {
+    id: 'test.pkg',
+    version: '1.0.0',
+    hostApiVersion: 2,
+    platforms: PLATFORMS,
+    permissions: [],
+    dependencies: [],
+    contributes: {
+      layouts: [{id: 'derived', title: '隐藏测试', entry: 'layouts/derived.json'}]
+    }
+  }
+  const documents = new Map([['test.pkg/layouts/derived', {digest: 'digest-r40', document: derivedDocument('player', [{op: 'hide', region: 'player.accessory'}])}]])
+  const loadDocument: VisualDocumentLoader = async request => {
+    const found = documents.get(`${request.pluginId}/${request.category}/${request.id}`)
+    if (!found) throw Object.assign(new Error('not found'), {code: 'not_found'})
+    return {digest: found.digest, document: structuredClone(found.document)}
+  }
+  const stop = visualHost.installVisualHost({storage: memoryStorage(), loadDocument})
+  try {
+    await visualHost.refreshVisualExtensions([{manifest, grants: [], digest: 'digest-r40'}] as never, {platform: 'macos', device: 'desktop', reducedMotion: false})
+    await visualHost.setVisualPreference({scope: 'global', target: 'layout:player', choice: 'test.pkg/layouts/derived'})
+    await visualHost.setVisualPreference({scope: 'region', target: 'region:player.accessory', choice: 'host/controls/title'})
+    await visualHost.whenVisualSelectionSettled()
 
-  const restored = expandedDocument('player', [])
-  const restoredView = render(<VisualLayoutView snapshot={layoutSnapshot(restored, [binding])} layout={restored} layoutRef="test.pkg/layouts/derived" surface="player" previewWidth={390} lyrics={<div>歌词</div>} />)
-  const accessory = restoredView.container.querySelector('[data-region="player.accessory"]')
-  expect(accessory !== null).toBe(true)
-  expect(accessory?.textContent?.includes('有标题的曲目')).toBe(true)
-  restoredView.unmount()
+    const hiddenSnapshot = visualHost.getVisualSelection()
+    expect(visualHost.isVisualSelectionCurrent(hiddenSnapshot)).toBe(true)
+    expect(hiddenSnapshot.byTarget['region:player.accessory']).toMatchObject({kind: 'host', reference: 'host/controls/title', hostControl: 'title'})
+    const hiddenResolved = resolveVisualSurfaceLayout(hiddenSnapshot, undefined, 'player')
+    expect(hiddenResolved?.origin).toBe('selection')
+    expect(hiddenResolved?.layoutRef).toBe('test.pkg/layouts/derived')
+    expect(hiddenResolved?.entry.kind).toBe('plugin')
+    if (!hiddenResolved) throw new Error('隐藏派生布局解析失败')
+    const hiddenAccessory = collectLayoutRegions(hiddenResolved.layout.root).find(region => region.id === 'player.accessory')
+    expect(hiddenAccessory?.hidden).toBe(true)
+    expect(hiddenAccessory?.optional).toBe(true)
+    expect(hiddenAccessory?.node.optional).toBe(true)
+    const hiddenView = render(<VisualLayoutView snapshot={hiddenSnapshot} layout={hiddenResolved.layout} layoutRef={hiddenResolved.layoutRef} layoutEntry={hiddenResolved.entry} origin={hiddenResolved.origin} surface={hiddenResolved.surface} params={hiddenResolved.params} previewWidth={390} lyrics={<div>歌词</div>} />)
+    expect(hiddenView.container.querySelector('[data-layout-recovery]') === null).toBe(true)
+    expect(hiddenView.container.querySelector('[data-focus="visual:recovery-restore"]') === null).toBe(true)
+    expect(hiddenView.container.querySelectorAll('[data-region="player.accessory"]').length).toBe(0)
+    expect(hiddenSnapshot.byTarget['region:player.accessory']?.reference).toBe('host/controls/title')
+    hiddenView.unmount()
+
+    documents.set('test.pkg/layouts/derived', {digest: 'digest-r40-restored', document: derivedDocument('player', [])})
+    await visualHost.refreshVisualExtensions([{manifest: {...manifest, version: '1.0.1'}, grants: [], digest: 'digest-r40-restored'}] as never, {platform: 'macos', device: 'desktop', reducedMotion: false})
+    await visualHost.whenVisualSelectionSettled()
+    const restoredSnapshot = visualHost.getVisualSelection()
+    expect(visualHost.isVisualSelectionCurrent(restoredSnapshot)).toBe(true)
+    expect(visualHost.getVisualIntents().regions['region:player.accessory']).toEqual({kind: 'host', ref: 'host/controls/title'})
+    expect(restoredSnapshot.byTarget['layout:player']).toMatchObject({kind: 'plugin', reference: 'test.pkg/layouts/derived'})
+    expect(restoredSnapshot.byTarget['region:player.accessory']).toMatchObject({kind: 'host', reference: 'host/controls/title', hostControl: 'title'})
+    const restoredResolved = resolveVisualSurfaceLayout(restoredSnapshot, undefined, 'player')
+    expect(restoredResolved?.origin).toBe('selection')
+    expect(restoredResolved?.layoutRef).toBe('test.pkg/layouts/derived')
+    expect(restoredResolved?.entry.kind).toBe('plugin')
+    if (!restoredResolved) throw new Error('恢复派生布局解析失败')
+    const restoredView = render(
+      <VisualLayoutView snapshot={restoredSnapshot} layout={restoredResolved.layout} layoutRef={restoredResolved.layoutRef} layoutEntry={restoredResolved.entry} origin={restoredResolved.origin} surface={restoredResolved.surface} params={restoredResolved.params} previewWidth={390} lyrics={<div>歌词</div>} />
+    )
+    expect(restoredView.container.querySelector('[data-layout-recovery]') === null).toBe(true)
+    expect(restoredView.container.querySelector('[data-focus="visual:recovery-restore"]') === null).toBe(true)
+    const accessory = restoredView.container.querySelector('[data-region="player.accessory"]')
+    expect(accessory !== null).toBe(true)
+    expect(accessory?.textContent?.includes('有标题的曲目')).toBe(true)
+    restoredView.unmount()
+  } finally {
+    stop()
+  }
 })
 
 test('hiding a transport region keeps required playback actions reachable through the safety rail', async () => {
