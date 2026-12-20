@@ -1,5 +1,6 @@
 import {
   VISUAL,
+  parseLayoutPresentation,
   VISUAL_BUILTIN_LAYOUTS as SHARED_BUILTIN_LAYOUTS,
   expandVisualLayoutDocument as expandSharedVisualLayoutDocument,
   getVisualBuiltinLayout as getSharedVisualBuiltinLayout,
@@ -59,6 +60,7 @@ export type VisualLayoutDocument = {
   readonly schema: 1
   readonly surface: string
   readonly root: VisualLayoutNode
+  readonly presentation?: ReturnType<typeof parseLayoutPresentation>
   readonly breakpoints?: readonly VisualLayoutBreakpoint[]
   readonly platforms?: readonly string[]
   readonly capabilities?: readonly string[]
@@ -399,7 +401,7 @@ export function normalizeVisualLayoutTree(value: unknown, field = 'layout'): Vis
   }
 }
 
-const LAYOUT_DOCUMENT_KEYS = new Set(['schema', 'surface', 'root', 'breakpoints', 'platforms', 'capabilities', 'layout'])
+const LAYOUT_DOCUMENT_KEYS = new Set(['schema', 'surface', 'root', 'presentation', 'breakpoints', 'platforms', 'capabilities', 'layout'])
 const BREAKPOINT_KEYS = new Set(['minWidth', 'maxWidth', 'root'])
 
 function layoutDocumentRaw(document: unknown) {
@@ -438,7 +440,7 @@ function compileFullLayout(document: unknown): VisualLayoutParseResult {
     const breakpoints = normalizeBreakpoints(raw.breakpoints, state)
     const platforms = raw.platforms === undefined ? undefined : (raw.platforms as string[])
     const capabilities = raw.capabilities === undefined ? undefined : (raw.capabilities as string[])
-    return {ok: true, layout: {schema: 1, surface, root, ...(breakpoints.length ? {breakpoints} : {}), ...(platforms ? {platforms} : {}), ...(capabilities ? {capabilities} : {})}}
+    return {ok: true, layout: {schema: 1, surface, root, ...(raw.presentation !== undefined ? {presentation: parseLayoutPresentation(raw.presentation)} : {}), ...(breakpoints.length ? {breakpoints} : {}), ...(platforms ? {platforms} : {}), ...(capabilities ? {capabilities} : {})}}
   } catch (error) {
     return {ok: false, reason: error instanceof Error ? error.message : 'layout'}
   }

@@ -2046,6 +2046,159 @@ pub(super) fn expand_layout_document(
     Some(Value::Object(expanded))
 }
 
+fn part_value(value: &str, spec: &Value) -> Option<()> {
+    if value.is_empty()
+        || value.len() > 384
+        || value.contains("/*")
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" #.,%()+*/-".contains(&b))
+    {
+        return None;
+    }
+    let mut depth = 0;
+    for (i, c) in value.char_indices() {
+        if c == '(' {
+            depth += 1;
+            let function = value[..i]
+                .trim_end()
+                .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                .next()?;
+            if depth > 5 || !contains_str(spec["functions"].as_array()?, function) {
+                return None;
+            }
+        } else if c == ')' {
+            depth -= 1;
+            if depth < 0 {
+                return None;
+            }
+        }
+    }
+    for token in value.split(|c: char| !c.is_ascii_alphanumeric() && c != '-') {
+        if token.starts_with("--") && !contains_str(spec["tokens"].as_array()?, token) {
+            return None;
+        }
+        if matches!(
+            token.to_ascii_lowercase().as_str(),
+            "fixed" | "sticky" | "inherit" | "unset" | "revert" | "initial"
+        ) {
+            return None;
+        }
+    }
+    (depth == 0).then_some(())
+}
+
+fn validate_presentation(value: &Value) -> Option<()> {
+    let spec = &visual()["presentation"];
+    let p = closed(value, &["rules"], &["navigation"])?;
+    let rules = p["rules"].as_array()?;
+    if rules.len() > 96 {
+        return None;
+    }
+    let id = |v: &Value| {
+        let s = v.as_str()?;
+        (s.len() <= 64
+            && s.as_bytes().first()?.is_ascii_alphabetic()
+            && s.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b)))
+        .then_some(())
+    };
+    for rule in rules {
+        let r = closed(
+            rule,
+            &["part", "set"],
+            &["node", "shape", "minWidth", "maxHeight"],
+        )?;
+        if !contains_str(spec["parts"].as_array()?, r["part"].as_str()?) {
+            return None;
+        }
+        for k in ["node", "shape"] {
+            if let Some(v) = r.get(k) {
+                id(v)?;
+            }
+        }
+        for k in ["minWidth", "maxHeight"] {
+            if let Some(v) = r.get(k) {
+                integer(v, 1, 10000)?;
+            }
+        }
+        let props = object(&r["set"])?;
+        if r["part"] == "node" && !r.contains_key("node") {
+            return None;
+        }
+        if r["part"] == "surface"
+            && (r.contains_key("node")
+                || r.contains_key("shape")
+                || props.keys().any(|k| k != "background" && k != "color"))
+        {
+            return None;
+        }
+        if props.len() > 24 {
+            return None;
+        }
+        for (key, v) in props {
+            if !contains_str(spec["properties"].as_array()?, key) {
+                return None;
+            }
+            part_value(v.as_str()?, spec)?;
+        }
+    }
+    if let Some(nav) = p.get("navigation") {
+        let n = closed(
+            nav,
+            &["display", "input", "initial", "pages"],
+            &["heading", "label", "step", "rows", "axis"],
+        )?;
+        if let Some(v) = n.get("axis")
+            && !matches!(v.as_str()?, "rotate" | "horizontal" | "vertical")
+        {
+            return None;
+        }
+        id(&n["display"])?;
+        id(&n["input"])?;
+        if let Some(v) = n.get("heading") {
+            id(v)?;
+        }
+        if let Some(v) = n.get("rows") {
+            integer(v, 1, 12)?;
+        }
+        if let Some(v) = n.get("step") {
+            number(v, 0.1, 3.)?;
+        }
+        if let Some(v) = n.get("label") {
+            let s = v.as_str()?;
+            if s.is_empty()
+                || s.chars().count() > 12
+                || !s
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == ' ' || ('一'..='鿿').contains(&c))
+            {
+                return None;
+            }
+        }
+        let pages = object(&n["pages"])?;
+        pages.get(n["initial"].as_str()?)?;
+        for (name, page) in pages {
+            if !contains_str(spec["pages"].as_array()?, name) {
+                return None;
+            }
+            for (event, target) in object(page)? {
+                if !contains_str(spec["events"].as_array()?, event) {
+                    return None;
+                }
+                let t = target.as_str()?;
+                if t != "back"
+                    && !pages.contains_key(t)
+                    && !(name == "queue" && event == "select" && t == "confirm")
+                {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
 fn validate_document(
     manifest: &ExecutableManifest,
     category: &str,
@@ -2079,7 +2232,10 @@ fn validate_document(
                 "gestures",
             ],
         ),
-        "layouts" => (vec!["schema", "surface", "root"], vec!["breakpoints"]),
+        "layouts" => (
+            vec!["schema", "surface", "root"],
+            vec!["breakpoints", "presentation"],
+        ),
         _ => (
             vec!["schema"],
             vec!["layout", "bindings", "params", "variants"],
@@ -2237,6 +2393,22 @@ fn validate_document(
         }
         "layouts" => {
             required_capabilities.insert("visual.layout".to_owned());
+            if let Some(v) = map.get("presentation") {
+                validate_presentation(v)?;
+                if v.pointer("/navigation/pages/queue").is_some() {
+                    let request = manifest
+                        .permissions
+                        .iter()
+                        .find(|item| item.name == "player.control" && item.required)?;
+                    if let Some(allowed) = request.platforms.as_ref()
+                        && !platforms.iter().all(|platform| {
+                            allowed.iter().any(|item| platform_name(*item) == *platform)
+                        })
+                    {
+                        return None;
+                    }
+                }
+            }
             let surface = map["surface"].as_str()?;
             if !contains_str(catalog_array("surfaces"), surface) {
                 return None;
@@ -2529,7 +2701,7 @@ pub(super) fn validate(manifest: &ExecutableManifest, resources: &Resources) -> 
             }
             let raw_document: Value = serde_json::from_slice(bytes).ok()?;
             let derived = category == "layouts" && is_derived_layout_document(&raw_document);
-            if derived {
+            if derived || (category == "layouts" && raw_document.get("presentation").is_some()) {
                 let (major, minor, patch) = LAYOUT_DERIVATION_MINIMUM_APP;
                 if (
                     manifest.min_app_version.major,
@@ -2991,6 +3163,21 @@ mod tests {
             &visual_manifest(&deep_ids, &[]),
             &visual_widget_files(deep)
         ));
+    }
+
+    #[test]
+    fn presentation_is_bounded_and_cannot_load_remote_resources() {
+        let valid = json!({"rules":[{"part":"surface","set":{"background":"linear-gradient(90deg, var(--layout-face), #ccc)"}}],
+          "navigation":{"display":"text","input":"keys","initial":"lyrics","pages":{"lyrics":{"menu":"queue"},"queue":{"select":"confirm","menu":"back"}}}});
+        assert!(super::validate_presentation(&valid).is_some());
+        for bad in ["url(x)", "fixed", "image-set(x)", "var(--secret)", "red;}"] {
+            assert!(
+                super::validate_presentation(
+                    &json!({"rules":[{"part":"surface","set":{"background":bad}}]})
+                )
+                .is_none()
+            );
+        }
     }
 
     #[test]

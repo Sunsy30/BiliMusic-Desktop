@@ -390,7 +390,7 @@ function addGestureCapabilities(document: Record<string, unknown>, required: Set
     if (!isPlainRecord(gesture)) continue
     required.add(gestureInputCapability(gesture.kind))
   }
-  for (const {meta} of gestureActionBindings(document)) if (meta.capability) required.add(meta.capability)
+  for (const {meta} of visualActionBindings(document)) if (meta.capability) required.add(meta.capability)
 }
 
 function gestureInputCapability(kind: unknown) {
@@ -460,8 +460,11 @@ export function collectRequiredVisualCapabilities(category: VisualCategory, docu
   return [...required].sort(compareText)
 }
 
-function gestureActionBindings(document: Record<string, unknown>) {
+function visualActionBindings(document: Record<string, unknown>) {
   const result: {readonly action: string; readonly meta: VisualActionMetadata}[] = []
+  const presentation = document.presentation
+  const nav = isPlainRecord(presentation) ? presentation.navigation : undefined
+  if (isPlainRecord(nav) && isPlainRecord(nav.pages) && isPlainRecord(nav.pages.queue)) result.push({action: 'player.play', meta: VISUAL_ACTIONS['player.play']})
   const gestures = Array.isArray(document.gestures) ? document.gestures : []
   for (const gesture of gestures) {
     if (!isPlainRecord(gesture) || !Array.isArray(gesture.bindings)) continue
@@ -476,7 +479,7 @@ function gestureActionBindings(document: Record<string, unknown>) {
 
 export function requiredVisualActionPermissions(document: Record<string, unknown>): string[] {
   const permissions = new Set<string>()
-  for (const {meta} of gestureActionBindings(document)) if (meta.permission) permissions.add(meta.permission)
+  for (const {meta} of visualActionBindings(document)) if (meta.permission) permissions.add(meta.permission)
   return [...permissions].sort(compareText)
 }
 
@@ -674,7 +677,7 @@ function capabilityReason(document: Record<string, unknown>, category: VisualCat
 
 function permissionReason(manifest: VisualManifest, document: Record<string, unknown>, grants: readonly VisualGrant[] | undefined, platform: string): VisualUnavailableReason | undefined {
   const granted = grants ?? []
-  for (const {action, meta} of gestureActionBindings(document)) {
+  for (const {action, meta} of visualActionBindings(document)) {
     const permission = meta.permission
     if (!permission) continue
     const request = manifest.permissions?.find(entry => entry.name === permission && entry.required !== false)

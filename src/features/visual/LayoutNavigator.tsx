@@ -1,0 +1,184 @@
+import {createContext, useContext, useMemo, useRef, useState, type ReactNode} from 'react'
+import {Artwork} from '../../shared/Artwork'
+import {entryPlayer, usePlayerStore} from '../player/playerStore'
+import {rowLabel, visibleRows} from '../player/entryPlayer'
+import {VisualPlaybackProvider} from './VisualPlaybackProvider'
+import {useVisualPlayback} from './visualPlayback'
+
+import type {LayoutNavigation, LayoutPage as Mode} from '../../../packages/plugin-sdk/contract.mjs'
+type Navigation = {
+  config: LayoutNavigation
+  mode: Mode
+  lyrics: () => void
+  select: () => void
+  move: (delta: number) => void
+  display: ReactNode
+}
+const actionLabels = {track: '显示曲目', lyrics: '显示歌词', queue: '播放队列', confirm: '播放选中歌曲', back: '返回'}
+const Context = createContext<Navigation | null>(null)
+
+export function LayoutNavigator({children, guard, preview, config}: {config: LayoutNavigation; children: ReactNode; preview: boolean; guard: () => boolean}) {
+  const playback = useVisualPlayback()
+  const [page, setPage] = useState<Mode>(config.initial)
+  const previous = useRef<Mode>(config.initial)
+  const [selection, setSelection] = useState<{index: number; source: unknown} | null>(null)
+  const current = playback.state.current
+  const queue = usePlayerStore(s => (preview ? undefined : s.queue))
+  const entries = usePlayerStore(s => (preview ? undefined : s.occurrences))
+  const rows = useMemo(() => entries && visibleRows(entries), [entries])
+  const count = rows?.length ?? queue?.length ?? (current ? 1 : 0)
+  const playing = useMemo(() => (rows ? rows.findIndex(row => row.queueEntryId === entries?.current) : (queue?.findIndex(track => track.id === current?.id) ?? 0)), [queue, current?.id, rows, entries])
+  const source = entries ?? queue
+  const cursor = selection?.source === source ? (selection?.index ?? null) : null
+  const setCursor = (i: number | null) => setSelection(i === null ? null : {index: i, source})
+  const mode = page
+  const index = Math.min(Math.max(0, count - 1), cursor ?? Math.max(0, playing))
+  const size = config.rows ?? 5
+  const start = Math.max(0, Math.min(index - Math.floor((size - 1) / 2), count - size))
+  function dispatch(event: 'menu' | 'select' | 'seek' | 'after') {
+    if (!guard()) return
+    const target = config.pages[mode]?.[event]
+    if (!target) return
+    if (target === 'confirm') return choose(index)
+    const next = target === 'back' ? previous.current : target
+    previous.current = mode
+    setCursor(next === 'queue' ? Math.max(0, playing) : null)
+    setPage(next)
+  }
+  const toggleQueue = config.pages[mode]?.menu ? () => dispatch('menu') : playback.actions.toggleQueue
+  function choose(i: number) {
+    if (!guard() || preview || i < 0 || i >= count) return
+    if (entries && rows) {
+      if (entryPlayer.queue !== entries) return
+      void entryPlayer.select(rows[i].queueEntryId)
+    } else if (queue && usePlayerStore.getState().queue === queue) {
+      void usePlayerStore.getState().play(queue[i])
+    } else return
+    dispatch('after')
+  }
+  const display =
+    mode === 'queue' ? (
+      <div className="presentation-list">
+        {Array.from({length: Math.min(count, size)}, (_, n) => {
+          const i = start + n
+          return (
+            <button type="button" className="ui-btn ui-btn-ghost" key={i} aria-pressed={i === index} disabled={preview} onClick={() => choose(i)}>
+              {rows ? rowLabel(rows[i], i) : queue?.[i]?.displayTitle || queue?.[i]?.title || current?.title}
+            </button>
+          )
+        })}
+        {!count && '暂无歌曲'}
+      </div>
+    ) : mode === 'track' ? (
+      <div className="presentation-track">
+        <Artwork src={current?.coverUrl} className="presentation-cover" variant="progressive" />
+        <div>
+          <small>{playing >= 0 && count > 0 ? playing + 1 + ' / ' + count : ''}</small>
+          <strong>{current?.title || '暂无歌曲'}</strong>
+          <span>{current?.artist}</span>
+        </div>
+      </div>
+    ) : null
+  const value: Navigation = {
+    config,
+    mode,
+    display,
+    lyrics: () => dispatch('seek'),
+    select: () => dispatch('select'),
+    move: delta => setSelection(s => ({source, index: Math.max(0, Math.min(count - 1, (s && s.source === source ? s.index : index) + delta))}))
+  }
+  return (
+    <Context.Provider value={value}>
+      <VisualPlaybackProvider playback={{...playback, actions: {...playback.actions, toggleQueue}}}>{children}</VisualPlaybackProvider>
+    </Context.Provider>
+  )
+}
+
+export function NavigationSlot({children, id}: {children: ReactNode; id?: string}) {
+  const navigation = useContext(Context)
+  if (!navigation || !id) return children
+  if (id === navigation.config.display) return <PageContent>{children}</PageContent>
+  if (id === navigation.config.heading) return <PageTitle>{children}</PageTitle>
+  return children
+}
+
+function PageTitle({children}: {children: ReactNode}) {
+  const navigation = useContext(Context)
+  const {state} = useVisualPlayback()
+  if (!navigation || navigation.mode === 'lyrics') return children
+  return <strong className="presentation-title">{navigation.mode === 'queue' ? '播放队列' : state.status === 'paused' ? '已暂停' : '正在播放'}</strong>
+}
+
+function PageContent({children}: {children: ReactNode}) {
+  const navigation = useContext(Context)
+  if (!navigation) return children
+  return (
+    <>
+      <div className="presentation-lyrics" style={{visibility: navigation.mode === 'lyrics' ? 'visible' : 'hidden'}}>
+        {children}
+      </div>
+      {navigation.display}
+    </>
+  )
+}
+
+export function NavigationInput({children, id}: {children: ReactNode; id?: string}) {
+  const navigation = useContext(Context)
+  const last = useRef<number | null>(null)
+  if (!navigation || id !== navigation.config.input) return children
+  const axis = navigation.config.axis ?? 'vertical'
+  const step = navigation.config.step ?? (axis === 'rotate' ? 0.4 : 0.15)
+  const coordinate = (x: number, y: number, b: DOMRect) => (axis === 'rotate' ? Math.atan2(y, x) : axis === 'horizontal' ? x / b.width : y / b.height)
+  const menu = navigation.mode === 'queue'
+  return (
+    <>
+      <div
+        className="presentation-keys"
+        data-menu={menu}
+        onPointerDownCapture={e => {
+          if (!menu && (e.target as Element).closest('[data-focus="player.seek-dial"]')) navigation.lyrics()
+        }}
+      >
+        {children}
+      </div>
+      {menu && (
+        <div
+          className="presentation-picker"
+          role="group"
+          aria-label="选择歌曲"
+          tabIndex={0}
+          onKeyDown={e => {
+            if (e.key === 'Enter') navigation.select()
+            else if (['ArrowUp', 'ArrowDown', 'ArrowRight', 'ArrowLeft'].includes(e.key)) navigation.move(e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 1)
+            else return
+            e.preventDefault()
+            e.stopPropagation()
+          }}
+          onPointerDown={e => {
+            if (!e.isPrimary) return
+            e.currentTarget.setPointerCapture(e.pointerId)
+            const b = e.currentTarget.getBoundingClientRect()
+            last.current = coordinate(e.clientX - b.x - b.width / 2, e.clientY - b.y - b.height / 2, b)
+          }}
+          onLostPointerCapture={() => {
+            last.current = null
+          }}
+          onPointerMove={e => {
+            if (last.current === null || !e.currentTarget.hasPointerCapture(e.pointerId)) return
+            const b = e.currentTarget.getBoundingClientRect()
+            const x = e.clientX - b.x - b.width / 2,
+              y = e.clientY - b.y - b.height / 2
+            if (axis === 'rotate' && Math.hypot(x, y) < 1) return
+            const d = coordinate(x, y, b) - last.current
+            const steps = Math.trunc((axis === 'rotate' ? Math.atan2(Math.sin(d), Math.cos(d)) : d) / step)
+            if (steps) {
+              navigation.move(steps)
+              last.current += steps * step
+            }
+          }}
+        />
+      )}
+      {navigation.config.pages[navigation.mode]?.select && <button type="button" className="ui-btn presentation-select" aria-label={actionLabels[navigation.config.pages[navigation.mode]!.select!]} onClick={navigation.select} />}
+    </>
+  )
+}

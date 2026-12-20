@@ -1,4 +1,5 @@
-import {RotaryPlayer, RotaryWheel, RotaryDisplay, RotaryTitle} from './RotaryPlayer'
+import {LayoutPresentationBoundary, presentationBackdrop} from './LayoutPresentationBoundary'
+import {LayoutNavigator, NavigationSlot, NavigationInput} from './LayoutNavigator'
 import {Component, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEventHandler, type ReactNode, type Ref} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {RotateCcw, SlidersHorizontal} from '../../shared/icons'
@@ -643,7 +644,7 @@ function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderCo
       {...attributes}
       {...selectionProps}
     >
-      <LayoutRegionBoundary resetKey={resetKey}>{node.id === 'player.lyrics' ? <RotaryDisplay>{result.content}</RotaryDisplay> : node.id === 'player.title' ? <RotaryTitle>{result.content}</RotaryTitle> : result.content}</LayoutRegionBoundary>
+      <LayoutRegionBoundary resetKey={resetKey}><NavigationSlot id={node.id}>{result.content}</NavigationSlot></LayoutRegionBoundary>
     </div>
   )
 }
@@ -670,7 +671,7 @@ function layoutTreePolicies(context: RenderContext): LayoutTreePolicies {
       const hostRef = node.id ? (context.nodeRefs?.[node.id] as Ref<HTMLDivElement> | undefined) : undefined
       return (
         <div key={key} ref={hostRef} className={classNames(className, extraClass)} data-anchor={node.anchor} data-layout-id={node.id} style={style} {...attributes}>
-          {node.id === 'player.wheel' ? <RotaryWheel>{children}</RotaryWheel> : children}
+          <NavigationInput id={node.id}>{children}</NavigationInput>
         </div>
       )
     },
@@ -1129,6 +1130,7 @@ function VisualLayoutViewBody({
   }, [onMountInfo, mountInfoKey, fatal, auditCurrent])
   const restoreBuiltin = () => restoreVisualBuiltin({layout, layoutRef, surface, layoutEntry, snapshot, preview, playback, onReset, onRestoreBuiltin})
   const surfaceStyle = {
+    background: presentationBackdrop(layoutAuthorized && !inactive ? activeLayout.presentation : undefined),
     ...tokens,
     '--layout-safe-top': `${safeArea.top}px`,
     '--layout-safe-right': `${safeArea.right}px`,
@@ -1142,9 +1144,13 @@ function VisualLayoutViewBody({
   }
   return (
     <div ref={surfaceRef} className={surfaceClass} data-visual-layout={activeLayout.surface} data-layout-preview={localPreview || undefined} data-layout-recovery={activeRecovery || undefined} style={surfaceStyle}>
-      {layoutAuthorized && !inactive && root?.children?.some(n => n.type === 'stack' && n.id === 'player.wheel' && n.children?.some(c => c.id === 'player.queue')) &&
-        root.children.some(n => n.type === 'column' && n.id === 'player.screen' && n.children?.some(c => c.id === 'player.lyrics'))
-        ? <RotaryPlayer key={activeLayoutRef} guard={layoutGuard} preview={localPreview}>{content}</RotaryPlayer> : content}
+      {layoutAuthorized && !inactive && activeLayout.presentation ? (
+        <LayoutPresentationBoundary key={activeLayoutRef} presentation={activeLayout.presentation}>
+          {activeLayout.presentation.navigation ? (
+            <LayoutNavigator config={activeLayout.presentation.navigation} guard={layoutGuard} preview={localPreview}>{content}</LayoutNavigator>
+          ) : content}
+        </LayoutPresentationBoundary>
+      ) : content}
       {!inactive && (
         <div className="visual-layout-safety" role="group" aria-label="播放页安全控条">
           {safetyContent}

@@ -1,3 +1,4 @@
+import {LayoutPresentationBoundary, presentationBackdrop} from './LayoutPresentationBoundary'
 import {useMemo, type CSSProperties, type PointerEventHandler, type ReactNode} from 'react'
 import {cloneLayoutTree, layoutRegionTarget, normalizeVisualLayoutTree, selectLayoutRoot, visualLayoutTokens, type VisualLayoutDocument, type VisualLayoutNode, type VisualLayoutOverride} from './layout'
 import {nodeStyle, walkLayoutTree} from './layoutViewHelpers'
@@ -201,6 +202,7 @@ export function VisualLayoutViewReadOnly({layout, layoutRef, surface, params = {
     state: {renderedPrimary: new Set(), primaryRoles, decorationPlaced: false, insideWidget: false}
   }
   const surfaceStyle = {
+    background: presentationBackdrop(authorized ? layout.presentation : undefined),
     ...tokens,
     '--layout-safe-top': `${safeArea.top}px`,
     '--layout-safe-right': `${safeArea.right}px`,
@@ -210,7 +212,7 @@ export function VisualLayoutViewReadOnly({layout, layoutRef, surface, params = {
   const surfaceClass = classNames('visual-layout-surface', `visual-layout-surface-${surface}`, className)
   return (
     <div className={surfaceClass} data-visual-layout={layout.surface} data-layout-preview={preview || undefined} style={surfaceStyle} onPointerDown={onPointerDown} {...surfaceAttributes}>
-      {authorized ? renderLayoutTree(root, 0, 'root', readOnlyTreePolicies(context)) : null}
+      {authorized ? <LayoutPresentationBoundary presentation={layout.presentation}>{renderLayoutTree(root, 0, 'root', readOnlyTreePolicies(context))}</LayoutPresentationBoundary> : null}
     </div>
   )
 }

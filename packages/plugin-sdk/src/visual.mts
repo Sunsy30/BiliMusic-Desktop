@@ -221,6 +221,7 @@ export type VisualStrictLayoutDerivedAdjustment = {op: 'replace'; region: string
 export type VisualLayoutDocument = VisualDocumentCommon & {
   surface: VisualSurface
   root: VisualLayoutNodeDeclaration
+  presentation?: import('./contract.mjs').LayoutPresentation
   breakpoints?: readonly VisualLayoutBreakpointDeclaration[]
 }
 
@@ -234,6 +235,7 @@ export type VisualStrictLayoutBreakpointDeclaration = {
 export type VisualStrictLayoutDocument = VisualDocumentCommon & {
   surface: VisualSurface
   root: VisualStrictLayoutNodeDeclaration
+  presentation?: import('./contract.mjs').LayoutPresentation
   breakpoints?: readonly VisualStrictLayoutBreakpointDeclaration[]
 }
 

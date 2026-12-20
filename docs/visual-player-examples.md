@@ -5,14 +5,31 @@
 - [满船清梦](../plugins/desktop/bilimusic-examples.dream)使用当前行的时间轴驱动字色和缩放。歌词区域长按或滚动浏览时可以查看上下文。没有时间轴时保留全文。关闭动效后保留可读歌词。
 - [银色随身听](../plugins/desktop/bilimusic-examples.pocket)支持 iOS、Android 和鸿蒙。中心键切换曲目与歌词，转动外环预览歌词，松手跳转。按 MENU 打开或退出当前播放队列，转动外环选择歌曲，按中心键确认，也可直接点选。左、右切歌，下方播放或暂停，右下角收藏。
 
-两个示例均为声明式包。布局节点的以下可选 ID 用于复用宿主样式，不提供新权限。
+## 在其他布局中复用
 
-|节点|用途|
-|---|---|
-|column · player.ambient|用 face、face_alt、ink、accent 设置舞台底色和月光，跟随播放时突出当前句。背景路径 fill-far、fill-mid、fill-near 提供三层景深，fill-accent-1 和 fill-accent-2 使用强调色，line- 前缀表示描线。|
-|column · player.screen|以固定对比度显示曲目、歌词和进度。|
-|stack · player.wheel|组合 player.accessory 的旋转进度组件、player.transport、player.queue 与 player.favorite。播放器仍负责鉴权和执行，转动预览只影响当前歌词页面。|
+从 1.0.1 起，两个示例都在插件包内声明样式和交互。布局节点 ID 由作者命名。宿主不会根据名称选择外观。移除插件后，播放器恢复内置布局。
 
-当根布局同时包含上述显示屏（含 player.lyrics）和转盘（含 player.queue）时，宿主在显示屏内呈现当前队列。队列内容不传给插件，预览只使用预览曲目。
+在完整布局文档中添加可选的 `presentation`。例如，给布局树中 ID 为 `display` 的容器添加圆角和渐变背景。
 
-通过插件 CLI 的 build 命令构建目录下的 manifest.json 及其引用文件。外部作者可替换曲线、配色、控件组合和时间轨道，发布前需使用自己的命名空间。
+```json
+{
+  "presentation": {
+    "rules": [
+      {
+        "node": "display",
+        "part": "node",
+        "set": {
+          "border-radius": "9px",
+          "background": "linear-gradient(140deg, #e5eef7, #fafcff)"
+        }
+      }
+    ]
+  }
+}
+```
+
+规则可按节点或图形及其语义部件设置样式，使用 `minWidth` 和 `maxHeight` 适配视口。每个布局最多 96 条规则，每条最多 24 个属性。仅支持[契约](../scripts/plugins/contracts.mjs)列出的属性、函数和变量，不接受自定义选择器、脚本或远程资源。
+
+[交互示例](../plugins/desktop/bilimusic-examples.pocket/layouts/player.json)中的 `presentation.navigation` 将显示槽位和输入区域关联起来。通过 `pages` 配置 track、lyrics、queue 的切换关系，`axis` 可选 rotate、horizontal、vertical。队列由宿主呈现，预览使用示例数据。确认播放需要 player.control 权限，插件拿不到队列内容。
+
+使用包含本次布局契约的 CLI 运行 build，打包 manifest.json 及引用文件。发布自己的插件时请替换命名空间。
