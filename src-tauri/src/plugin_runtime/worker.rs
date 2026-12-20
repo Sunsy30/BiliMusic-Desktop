@@ -2471,11 +2471,27 @@ mod tests {
 
     #[test]
     fn bench_worker_reports_timeout_without_panicking() {
-        let (elapsed, error, memory, stats, value) = logic_run(0, Duration::from_millis(500));
-        assert!(elapsed.is_some());
+        let worker = BenchWorker::start(
+            r#"
+                export function activate(sdk) {
+                    sdk.commands.bind('spin', () => { while (true) {} });
+                }
+            "#,
+            json!({"reason": "command"}),
+            0,
+            Duration::from_millis(50),
+        );
+        let (value, error) = worker.call(
+            1,
+            "command",
+            json!({"id": "spin", "args": null, "context": {}}),
+        );
+        let stats = worker.stats.snapshot();
+        let (memory, finish_error) = worker.finish();
         assert_eq!(value, Value::Null);
         let error = error.expect("timed out benchmark run should record an error");
         assert!(error.contains("timeout"), "{error}");
+        assert_eq!(finish_error, None);
         assert!(memory.memory_used_size > 0);
         assert_eq!(stats.calls, 0);
     }
