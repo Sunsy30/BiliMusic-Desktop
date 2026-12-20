@@ -1,0 +1,5 @@
+{
+  "kind": "fixed",
+  "platforms": ["ios", "android", "ohos"],
+  "summary": "银色随身听 1.0.2 缩小顶部留白，增加播放信息和歌词的显示空间。"
+}
