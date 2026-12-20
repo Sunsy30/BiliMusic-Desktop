@@ -1,4 +1,4 @@
-import {useEffect, useRef, useState, type ComponentProps, type PointerEvent} from 'react'
+import {useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type PointerEvent} from 'react'
 import {progressAtPointerInRect, relativeProgressInRect} from '../domain/playbackProgress'
 import {RangeControl} from './RangeControl'
 
@@ -25,6 +25,28 @@ type Drag = {
 const touchSlop = 4
 const longPressMs = 250
 
+function moveDrag(current: Drag, event: PointerEvent<HTMLInputElement>, duration: number): boolean {
+  const rect = event.currentTarget.getBoundingClientRect()
+  const {clientX: x, clientY: y} = event
+  const anchor = current.anchor
+  if (!anchor) {
+    current.value = progressAtPointerInRect(x, y, rect, duration)
+    return true
+  }
+  if (!anchor.moved) {
+    const rotated = rect.height > rect.width
+    const delta = rotated ? y - anchor.y : x - anchor.x
+    if (Math.abs(delta) <= touchSlop) return false
+    clearTimeout(current.holdTimer)
+    const offset = Math.sign(delta) * touchSlop
+    if (rotated) anchor.y += offset
+    else anchor.x += offset
+    anchor.moved = true
+  }
+  current.value = relativeProgressInRect(anchor.value, anchor.x, anchor.y, x, y, rect, duration)
+  return true
+}
+
 // Preview with the pointer; seek once on release. Playback updates cannot pull
 // the thumb back during a drag, and a session/occurrence change invalidates the
 // old gesture even when no render has refreshed the props yet.
@@ -32,7 +54,9 @@ export function SeekRange({value, duration, trackKey, readTrackKey, onSeek, onPr
   const input = useRef<HTMLInputElement>(null)
   const [draft, setDraft] = useState<{key?: string; value: number; scrubbing: boolean}>()
   const latest = useRef({key: trackKey, readTrackKey, seek: onSeek, preview: onPreview})
-  latest.current = {key: trackKey, readTrackKey, seek: onSeek, preview: onPreview}
+  useLayoutEffect(() => {
+    latest.current = {key: trackKey, readTrackKey, seek: onSeek, preview: onPreview}
+  })
   const drag = useRef<Drag | null>(null)
   const liveKey = () => {
     const read = latest.current.readTrackKey
@@ -80,25 +104,7 @@ export function SeekRange({value, duration, trackKey, readTrackKey, onSeek, onPr
       cancel()
       return
     }
-    const rect = event.currentTarget.getBoundingClientRect()
-    const {clientX: x, clientY: y} = event
-    const anchor = current.anchor
-    if (anchor) {
-      const rotated = rect.height > rect.width
-      if (!anchor.moved) {
-        const delta = rotated ? y - anchor.y : x - anchor.x
-        if (Math.abs(delta) <= touchSlop) return
-        clearTimeout(current.holdTimer)
-        const offset = Math.sign(delta) * touchSlop
-        if (rotated) anchor.y += offset
-        else anchor.x += offset
-        anchor.moved = true
-      }
-      current.value = relativeProgressInRect(anchor.value, anchor.x, anchor.y, x, y, rect, duration)
-    } else {
-      current.value = progressAtPointerInRect(x, y, rect, duration)
-    }
-    preview(current)
+    if (moveDrag(current, event, duration)) preview(current)
   }
   const activeDraft = draft?.key === trackKey ? draft : undefined
   return (

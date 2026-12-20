@@ -16,9 +16,9 @@ export function playbackOccurrenceKey(state: PlaybackSessionState | null | undef
 
 /** Gesture ownership is bound to the real playback session and the occurrence
  * appearing at that time. A track id alone cannot distinguish a replay or A-B-A. */
-export function playbackSessionKey(session: unknown, state: PlaybackSessionState | null | undefined): string {
+export function playbackSessionKey(session: string, state: PlaybackSessionState | null | undefined): string {
   const trackId = state?.current?.id
-  return `${String(session ?? '')}\u0000${playbackOccurrenceKey(state)}\u0000${typeof trackId === 'string' ? trackId : ''}`
+  return `${session}\u0000${playbackOccurrenceKey(state)}\u0000${typeof trackId === 'string' ? trackId : ''}`
 }
 
 /** Read straight from the live player store so commit checks never depend on a

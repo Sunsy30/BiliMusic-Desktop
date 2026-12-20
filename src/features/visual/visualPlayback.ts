@@ -236,7 +236,7 @@ function liveVisualPlaybackState(): VisualPlaybackState {
   const raw = usePlayerStore.getState() as unknown as Record<string, unknown>
   const status = typeof raw.status === 'string' && PLAYBACK_STATUSES.has(raw.status) ? (raw.status as VisualPlaybackStatus) : 'idle'
   const repeatMode = typeof raw.repeatMode === 'string' && REPEAT_MODES.has(raw.repeatMode) ? (raw.repeatMode as VisualPlaybackRepeatMode) : 'off'
-  const sessionKey = playbackSessionKey(logicalPlaybackIdentity(), raw as {current?: {id?: string} | null; occurrences?: {current?: string} | null})
+  const sessionKey = playbackSessionKey(logicalPlaybackIdentity(), raw)
   return {
     current: raw.current && typeof raw.current === 'object' ? (raw.current as VisualPlaybackTrack) : null,
     status,
