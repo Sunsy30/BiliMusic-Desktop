@@ -5,7 +5,7 @@ import {meetsWebViewMinimum} from '../../packages/plugin-sdk/webview.mjs'
 import {compareVersions} from '../shared/version'
 import type {IconThemeSelection} from './extensionIconTheme'
 import {permissionLabels as generatedPermissionLabels} from './permissionLabels.generated'
-import {readPluginDisplayIndex} from './pluginMarketDisplay'
+import {pluginDisplayFor, readPluginDisplayIndex} from './pluginMarketDisplay'
 import {clearLegacyPluginStorage, legacyPluginStorage} from './pluginPrivateStorage'
 
 export type PluginPlatform = Platform
@@ -128,9 +128,9 @@ export const pluginPlatformLabels: Readonly<Record<PluginPlatform, string>> = {
   harmony: '鸿蒙'
 }
 
-export type PluginSort = 'recommended' | 'rating' | 'popular'
+export type PluginSort = 'latest' | 'recommended' | 'rating' | 'popular'
 export type PluginPlatformFilter = PluginPlatform | 'current' | 'all'
-export const pluginSortLabels: Readonly<Record<PluginSort, string>> = {recommended: '综合', rating: '高评分', popular: '热门'}
+export const pluginSortLabels: Readonly<Record<PluginSort, string>> = {latest: '最新', recommended: '综合', rating: '高评分', popular: '热门'}
 
 const recommendedRatingPrior = 4.2
 const recommendedRatingWeight = 3
@@ -166,13 +166,30 @@ function rankRecommendedTier(entries: PluginEntry[], stats: PluginStats | undefi
     .map(item => item.entry)
 }
 
-export function marketPlugins(snapshot: PluginSnapshot | undefined, query: string, category: PluginCategory | 'all', platform: PluginPlatformFilter, sort: PluginSort, stats?: PluginStats) {
+export function marketPlugins(snapshot: PluginSnapshot | undefined, query: string, category: PluginCategory | 'all', platform: PluginPlatformFilter, sort: PluginSort, stats?: PluginStats, display?: ReturnType<typeof readPluginDisplayIndex>) {
   const catalog = snapshot?.catalog
   const entries = matchingPlugins(catalog, query, category).filter(entry => {
     if (!snapshot || platform === 'all') return true
     if (platform === 'current') return Boolean(pluginReleases(snapshot, entry).installable)
     return entry.releases.some(release => release.platforms.includes(platform) && !catalog?.revoked.some(row => row.id === entry.id && row.version === release.version))
   })
+  if (sort === 'latest' && snapshot) {
+    // Use presentation dates only for signed, visible versions. Equal or absent dates keep catalog order.
+    const dated = entries.map(entry => {
+      const times = pluginDisplayFor(display, entry)?.publishedAt
+      const release = platform === 'current' ? pluginReleases(snapshot, entry).installable : undefined
+      if (release) return {entry, time: times?.get(release.version) ?? 0}
+      let time = 0
+      for (const item of entry.releases) {
+        if (platform !== 'all' && platform !== 'current' && !item.platforms.includes(platform)) continue
+        if (catalog?.revoked.some(row => row.id === entry.id && row.version === item.version)) continue
+        time = Math.max(time, times?.get(item.version) ?? 0)
+      }
+      return {entry, time}
+    })
+    dated.sort((a, b) => b.time - a.time)
+    return dated.map(item => item.entry)
+  }
   if (sort === 'recommended') {
     const practical: PluginEntry[] = []
     const examples: PluginEntry[] = []

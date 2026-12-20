@@ -57,3 +57,10 @@ test('GitHub handles keep the legacy 39-character and hyphen rules', () => {
   assert.equal(handle('a'.repeat(39)), 'https://github.com/' + 'a'.repeat(39))
   for (const name of ['a'.repeat(40), '-a', 'a-', 'a'.repeat(100000)]) assert.equal(handle(name), undefined, String(name).slice(0, 10))
 })
+
+test('market dates must be positive integer seconds within the index issue time', () => {
+  const entry = {id: 'demo.theme', author: 'demo'}
+  const releases = [null, 0, -1, 10.1, '10', 101, 99].map((publishedAt, index) => ({version: String(index), publishedAt}))
+  const index = readPluginDisplayIndex({schemaVersion: 4, issuedAt: 100, authors: [], plugins: [{...entry, releases}]})
+  assert.deepEqual([...pluginDisplayFor(index, entry).publishedAt], [['6', 99]])
+})

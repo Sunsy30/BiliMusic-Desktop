@@ -233,3 +233,21 @@ test('a seen update stays read after restarting with a cached catalogue', async 
   assert.equal(second.unreadPluginUpdates(second.usePluginStore.getState()), 0)
   assert.equal(second.usePluginStore.getState().seen.get(id), '1.1.0')
 })
+
+test('latest ranks updates by applicable release date without statistics or example demotion', () => {
+  const other = {...entry, id: 'demo.theme', author: 'demo', releases: [release('1.0.0')]}
+  const market = {...snapshot, catalog: {...catalog, plugins: [other, entry]}}
+  const display = new Map([
+    [id, {publisher: entry.author, display: {publishedAt: new Map([['1.2.0', 40], ['1.1.0', 30], ['1.0.0', 10], ['9.0.0', 99]])}}],
+    [other.id, {publisher: other.author, display: {publishedAt: new Map([['1.0.0', 20]])}}]
+  ])
+  const sorted = platform => marketPlugins(market, '', 'all', platform, 'latest', undefined, display)
+  assert.deepEqual(sorted('current'), [entry, other])
+  market.catalog.revoked = [{id, version: '1.1.0'}]
+  assert.deepEqual(sorted('current'), [other, entry])
+  assert.deepEqual(sorted('car'), [other, entry])
+  assert.deepEqual(sorted('all'), [entry, other])
+  display.get(id).publisher = 'different'
+  assert.deepEqual(sorted('all'), [other, entry])
+  assert.deepEqual(marketPlugins(market, '', 'all', 'all', 'latest'), [other, entry])
+})

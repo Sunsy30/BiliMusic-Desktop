@@ -1,5 +1,6 @@
 type Person = {name: string; url?: string}
 export type PluginDisplay = {
+  publishedAt?: ReadonlyMap<string, number>
   official: boolean
   author?: {description?: string; url?: string}
   maintainers: Person[]
@@ -39,6 +40,16 @@ function maintainers(value: unknown): Person[] {
   })
 }
 
+function publicationTimes(releases: unknown, issuedAt: unknown) {
+  const publishedAt = new Map<string, number>()
+  for (const raw of Array.isArray(releases) ? releases : []) {
+    const release = record(raw)
+    const time = release.publishedAt
+    if (typeof release.version === 'string' && typeof time === 'number' && Number.isSafeInteger(time) && time > 0 && typeof issuedAt === 'number' && time <= issuedAt) publishedAt.set(release.version, time)
+  }
+  return publishedAt
+}
+
 export function readPluginDisplayIndex(input: unknown) {
   const index = record(input)
   if (index.schemaVersion !== 4 || !Array.isArray(index.authors) || !Array.isArray(index.plugins)) return
@@ -53,9 +64,11 @@ export function readPluginDisplayIndex(input: unknown) {
     if (typeof row.id !== 'string' || !pluginIdPattern.test(row.id) || typeof row.author !== 'string') continue
     const author = authors.get(row.author)
     const organization = record(author?.organization)
+    const publishedAt = publicationTimes(row.releases, index.issuedAt)
     plugins.set(row.id, {
       publisher: row.author,
       display: {
+        ...(publishedAt.size && {publishedAt}),
         official: organization.id === 'bilimusic' && organization.official === true,
         author: author && {description: text(author.description, 500), url: pluginDisplayLink(author.url) ?? pluginDisplayLink(author.homepage)},
         maintainers: maintainers(row.maintainers ?? author?.maintainers),

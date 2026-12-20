@@ -81,11 +81,11 @@ export function ExtensionsSettings({pluginId, onOpenPlugin, visible = true}: Rea
   }, [visible, updates, tab, pluginId, unread])
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState<PluginCategory | 'all'>('all')
-  const [sort, setSort] = useState<PluginSort>('recommended')
+  const [sort, setSort] = useState<PluginSort>('latest')
   const [platform, setPlatform] = useState<PluginPlatformFilter>('current')
   const categories = Object.entries(pluginMarketCategories).filter(([id]) => snapshot?.catalog?.plugins.some(entry => pluginMarketCategory(entry.category) === id))
   const visibleCategory = categories.some(([id]) => id === category) ? category : 'all'
-  const entries = marketPlugins(snapshot, query, visibleCategory, platform, sort, stats)
+  const entries = marketPlugins(snapshot, query, visibleCategory, platform, sort, stats, displayIndex)
   const hasInstalled = Boolean(snapshot?.installed.length)
   const marketStatus = snapshot?.status
   const {refresh, clearError} = usePluginStore.getState()

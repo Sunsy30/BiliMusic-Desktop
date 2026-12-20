@@ -73,7 +73,11 @@ export async function readSourceAuthors(source) {
   )
 }
 
-function websiteIndex(catalog, authors, plugins, releaseUrls = new Map()) {
+function websiteIndex(catalog, authors, plugins, releaseUrls = new Map(), previous) {
+  const published = new Map()
+  for (const plugin of previous?.plugins ?? []) {
+    for (const release of plugin.releases) published.set(plugin.id + '/' + release.version, release.publishedAt)
+  }
   const attribution = new Map(authors.map(author => [author.id, author]))
   return {
     ...catalog,
@@ -85,8 +89,11 @@ function websiteIndex(catalog, authors, plugins, releaseUrls = new Map()) {
       const {repository, supportUrl, maintainers = attribution.get(plugin.author)?.maintainers} = plugins.get(plugin.id) ?? {}
       const organization = attribution.get(plugin.author)?.organization
       const releases = plugin.releases.map(release => {
-        const releaseUrl = releaseUrls.get(`${plugin.id}/${release.version}`)
-        return releaseUrl ? {...release, releaseUrl} : release
+        const key = plugin.id + '/' + release.version
+        const releaseUrl = releaseUrls.get(key)
+        // The publisher assigns the date. An old release without a known date stays undated.
+        const publishedAt = published.has(key) ? published.get(key) : catalog.issuedAt
+        return {...release, ...(releaseUrl && {releaseUrl}), ...(publishedAt && {publishedAt})}
       })
       return {...plugin, ...(organization && {organization}), ...(maintainers && {maintainers}), ...(repository && {repository}), ...(supportUrl && {supportUrl}), releases}
     })
@@ -106,7 +113,8 @@ function indexProjection(index) {
     validateOwnership({maintainers, repository, supportUrl})
     return {
       ...plugin,
-      releases: releases.map(({releaseUrl, ...release}) => {
+      releases: releases.map(({releaseUrl, publishedAt, ...release}) => {
+        if (publishedAt !== undefined && (!Number.isSafeInteger(publishedAt) || publishedAt <= 0 || publishedAt > index.issuedAt)) throw new Error('Invalid release publication time')
         if (releaseUrl !== undefined) validateReleaseUrl(releaseUrl)
         return release
       })
@@ -698,8 +706,9 @@ export async function buildDesktopV4({source, output, privateKey, recoveryPublic
   const {epoch, keyId} = current.trust
   const catalog = checkDesktopCatalog({...desktop, schemaVersion: 4, epoch, keyId, issuedAt: now}, current.trust, now, false)
   let floor
+  let prior
   if (previous) {
-    const prior = await verifyDesktopV4(directoryReader(previous), root, now, true)
+    prior = await verifyDesktopV4(directoryReader(previous), root, now, true)
     if (epoch < prior.trust.epoch || (epoch === prior.trust.epoch && current.digest !== prior.digest)) {
       throw new Error('Desktop trust cannot go backward or change within an epoch')
     }
@@ -716,7 +725,7 @@ export async function buildDesktopV4({source, output, privateKey, recoveryPublic
   }
   validateNewServiceReferences(catalog, floor)
   registry.content.set('trust-desktop.json', trustBytes)
-  return writeDesktopV4(target, registry.content, catalog, signer, root, websiteIndex(catalog, registry.authors, registry.ownership, registry.releaseUrls))
+  return writeDesktopV4(target, registry.content, catalog, signer, root, websiteIndex(catalog, registry.authors, registry.ownership, registry.releaseUrls, prior?.index))
 }
 
 export async function renewDesktopV4({previous, output, privateKey, recoveryPublicKey, extendLifetime = false, revoke, metadataSource}) {
@@ -778,7 +787,7 @@ export async function renewDesktopV4({previous, output, privateKey, recoveryPubl
       if (metadata.id !== id || sourcePluginPublisher(metadata, registeredAuthors) !== author) throw new Error(`Metadata source differs from signed ownership: ${id}`)
       plugins.set(id, metadata)
     }
-    index = websiteIndex(renewed, authors, plugins, releaseUrls)
+    index = websiteIndex(renewed, authors, plugins, releaseUrls, authority.index)
   }
   return writeDesktopV4(target, content, renewed, signer, root, index)
 }
