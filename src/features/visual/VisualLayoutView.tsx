@@ -186,6 +186,7 @@ function renderComponent(node: VisualLayoutNode, context: LayoutRenderContext) {
 
 function renderLayoutNode(node: VisualLayoutNode, depth: number, context: LayoutRenderContext): ReactNode {
   if (depth > 12) return <></>
+  if (node.hidden) return <></>
   if (isContainerType(node.type)) {
     const className = classNames('visual-layout-node', `visual-layout-${node.type}`, node.clip && 'visual-layout-clip', node.safeArea && 'visual-layout-safe')
     return (

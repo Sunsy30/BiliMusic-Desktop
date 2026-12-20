@@ -22,7 +22,7 @@ const ANCHORS = new Set(['top-left', 'top', 'top-right', 'left', 'center', 'righ
 const SPACING_NAMES = new Set(['none', 'small', 'medium', 'large'])
 const SIZING_FIELDS = ['grow', 'width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'safeArea', 'clip'] as const
 const CONTAINER_FIELDS = ['gap', 'padding', 'align', 'justify', 'wrap', 'columns', 'minColumnWidth'] as const
-const REGION_NODE_FIELDS = new Set(['type', ...SIZING_FIELDS, 'id', 'accept', 'optional'])
+const REGION_NODE_FIELDS = new Set(['type', ...SIZING_FIELDS, 'id', 'accept', 'optional', 'hidden'])
 const CONTAINER_NODE_FIELDS = new Set(['type', ...SIZING_FIELDS, ...CONTAINER_FIELDS, 'children', 'anchor', 'id'])
 const SPACE_NODE_FIELDS = new Set(['type', ...SIZING_FIELDS, 'id'])
 const PAYLOAD_FIELDS = new Set(['target', 'source', 'reference', 'plugin', 'id', 'digest', 'root', 'breakpoints', 'widgets'])
@@ -231,6 +231,11 @@ function normalizeRegion(raw: Record<string, unknown>, output: Record<string, un
     if (typeof optional !== 'boolean') return undefined
     output.optional = optional
   }
+  const hidden = raw.hidden
+  if (hidden !== undefined) {
+    if (typeof hidden !== 'boolean') return undefined
+    if (hidden) output.hidden = true
+  }
   return output as unknown as VisualLayoutNode
 }
 
@@ -372,6 +377,7 @@ export function parseFloatingLayoutDocument(rootInput: unknown, breakpointsInput
 
 function collectWidgetTargets(root: VisualLayoutNode, targets: Set<string>) {
   const visit = (node: VisualLayoutNode) => {
+    if (node.hidden) return
     if (node.type === 'region' && node.id && floatingLayoutRegionRole(node) === 'widget') targets.add(`region:${node.id}`)
     for (const child of node.children ?? []) visit(child)
   }
@@ -566,7 +572,10 @@ export function validateFloatingLayoutPayload(value: unknown): FloatingLyricsLay
 
 export function floatingLayoutHasRole(layout: FloatingLyricsLayout, role: FloatingLayoutRegionRole, width?: number): boolean {
   const root = selectFloatingLayoutRoot(layout, width ?? 0)
-  const visit = (node: VisualLayoutNode): boolean => (node.type === 'region' && floatingLayoutRegionRole(node) === role) || (node.children ?? []).some(child => visit(child))
+  const visit = (node: VisualLayoutNode): boolean => {
+    if (node.hidden) return false
+    return (node.type === 'region' && floatingLayoutRegionRole(node) === role) || (node.children ?? []).some(child => visit(child))
+  }
   return visit(root)
 }
 
@@ -575,6 +584,7 @@ export function isFloatingLayoutCompact(width: number): boolean {
 }
 
 function rootHasRole(root: VisualLayoutNode, role: FloatingLayoutRegionRole): boolean {
+  if (root.hidden) return false
   if (root.type === 'region' && floatingLayoutRegionRole(root) === role) return true
   return (root.children ?? []).some(child => rootHasRole(child, role))
 }

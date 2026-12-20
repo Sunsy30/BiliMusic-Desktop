@@ -41,6 +41,7 @@ export type VisualLayoutNode = {
   readonly anchor?: VisualLayoutAnchor
   readonly accept?: string | readonly string[]
   readonly optional?: boolean
+  readonly hidden?: boolean
   readonly requiredAction?: string
   readonly ref?: string
   readonly params?: VisualLayoutScalarMap
@@ -66,6 +67,7 @@ export type VisualLayoutRegion = {
   readonly id: string
   readonly accept: string | readonly string[]
   readonly optional: boolean
+  readonly hidden: boolean
   readonly requiredAction?: string
   readonly node: VisualLayoutNode
 }
@@ -252,7 +254,7 @@ function pointSize(node: Record<string, unknown>, field: string): Record<string,
   return result
 }
 
-const ALLOWED_FIELDS = new Set(['type', 'id', 'grow', 'width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'safeArea', 'clip', 'gap', 'padding', 'align', 'justify', 'wrap', 'columns', 'minColumnWidth', 'anchor', 'accept', 'optional', 'requiredAction', 'ref', 'params', 'children'])
+const ALLOWED_FIELDS = new Set(['type', 'id', 'grow', 'width', 'height', 'minWidth', 'maxWidth', 'minHeight', 'maxHeight', 'safeArea', 'clip', 'gap', 'padding', 'align', 'justify', 'wrap', 'columns', 'minColumnWidth', 'anchor', 'accept', 'optional', 'hidden', 'requiredAction', 'ref', 'params', 'children'])
 
 type NormalizeState = {count: number; ids: Set<string>; regions: Set<string>}
 
@@ -277,7 +279,7 @@ function acceptValue(value: unknown, field: string): string | readonly string[] 
   return typeof value === 'string' ? acceptSingle(value, field) : acceptList(value, field)
 }
 
-const NODE_LAYOUT_FIELDS = ['accept', 'optional', 'requiredAction'] as const
+const NODE_LAYOUT_FIELDS = ['accept', 'optional', 'hidden', 'requiredAction'] as const
 const NODE_CONTAINER_FIELDS = ['gap', 'padding', 'align', 'justify', 'wrap', 'columns', 'minColumnWidth'] as const
 
 type NodeHeader = {readonly raw: Record<string, unknown>; readonly type: VisualLayoutNodeType; readonly node: Record<string, unknown>}
@@ -318,6 +320,11 @@ function applyRegionFields(raw: Record<string, unknown>, type: VisualLayoutNodeT
   node.accept = acceptValue(raw.accept, `${field}.accept`)
   if (raw.optional !== undefined) node.optional = boolean(raw.optional, `${field}.optional`)
   if (raw.requiredAction !== undefined) node.requiredAction = choice(raw.requiredAction, `${field}.requiredAction`, HOST_CONTROLS)
+  if (raw.hidden !== undefined) {
+    const hidden = boolean(raw.hidden, `${field}.hidden`)
+    if (hidden && node.requiredAction !== undefined) throw new Error(`${field}.hidden`)
+    if (hidden) node.hidden = true
+  }
 }
 
 function applyContainerFields(raw: Record<string, unknown>, field: string, node: Record<string, unknown>) {
@@ -464,6 +471,7 @@ export function collectLayoutRegions(root: VisualLayoutNode): VisualLayoutRegion
         id: node.id,
         accept: node.accept ?? 'widget',
         optional: Boolean(node.optional),
+        hidden: Boolean(node.hidden),
         ...(node.requiredAction ? {requiredAction: node.requiredAction} : {}),
         node
       })

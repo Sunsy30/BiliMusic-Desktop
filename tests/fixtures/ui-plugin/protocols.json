@@ -7056,6 +7056,225 @@
         "error": null
       },
       {
+        "id": "layout-derived-hide-title",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "base": "builtin/player@1",
+            "adjustments": [
+              {
+                "op": "hide",
+                "region": "player.title"
+              }
+            ],
+            "capabilities": [
+              "visual.layout"
+            ]
+          }
+        },
+        "error": null
+      },
+      {
+        "id": "layout-hidden-region",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "capabilities": [
+              "visual.layout"
+            ],
+            "root": {
+              "type": "column",
+              "children": [
+                {
+                  "type": "region",
+                  "id": "player.title",
+                  "accept": "title",
+                  "hidden": true
+                }
+              ]
+            }
+          }
+        },
+        "error": null
+      },
+      {
+        "id": "layout-hidden-required-action",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "capabilities": [
+              "visual.layout"
+            ],
+            "root": {
+              "type": "region",
+              "id": "player.primary",
+              "accept": "control",
+              "requiredAction": "playPause",
+              "hidden": true
+            }
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
+        "id": "layout-hidden-invalid-type",
+        "category": "layouts",
+        "manifest": {
+          "format": "bmplugin/1",
+          "id": "thirdparty.derived",
+          "version": "1.0.0",
+          "hostApiVersion": 2,
+          "minAppVersion": "0.6.0",
+          "platforms": [
+            "macos",
+            "windows",
+            "linux",
+            "ios",
+            "android",
+            "car",
+            "harmony"
+          ],
+          "entry": null,
+          "permissions": [],
+          "dependencies": [
+            {
+              "id": "studio.split",
+              "range": ">=1.0.0"
+            }
+          ],
+          "contributes": {
+            "layouts": [
+              {
+                "id": "derived",
+                "title": "第三方局部派生",
+                "entry": "layouts/derived.json"
+              }
+            ]
+          }
+        },
+        "files": {
+          "layouts/derived.json": {
+            "schema": 1,
+            "surface": "player",
+            "capabilities": [
+              "visual.layout"
+            ],
+            "root": {
+              "type": "region",
+              "id": "player.title",
+              "accept": "title",
+              "hidden": "yes"
+            }
+          }
+        },
+        "error": "invalid_argument"
+      },
+      {
         "id": "layout-derived-base-object",
         "category": "layouts",
         "manifest": {
