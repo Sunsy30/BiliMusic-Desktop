@@ -1,4 +1,4 @@
-import {Fragment, useEffect, useMemo, useState, type CSSProperties, type ReactNode, type Ref} from 'react'
+import {Fragment, useEffect, useMemo, useState, type CSSProperties, type PointerEventHandler, type ReactNode, type Ref} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {RotateCcw, SlidersHorizontal} from '../../shared/icons'
 import {VisualHostControl, type VisualHostCallbacks} from '../player/VisualHostControl'
@@ -6,11 +6,13 @@ import {VisualWidgetRuntime} from './VisualWidgetRuntime'
 import {prepareWidgetControls, type WidgetControl, type VisualWidgetActionCallbacks} from './widgetRuntime'
 import type {VisualManifestLike} from './compiler'
 import {type LayoutHostCapability, type VisualLayoutDocument, type VisualLayoutNode, cloneLayoutTree, layoutRegionTarget, normalizeVisualLayoutTree, selectLayoutRoot, visualLayoutTokens} from './layout'
-import {acceptRoles, hasRegionRole, hostControlOf, isContainerType, isWidgetEntry, nodeStyle, safetyStatus} from './layoutViewHelpers'
+import {acceptRoles, hasRegionRole, hostControlOf, isWidgetEntry, nodeStyle, safetyStatus} from './layoutViewHelpers'
+import {renderLayoutTree, type LayoutTreePolicies} from './layoutViewTree'
 import {getHostControlSpec, normalizeHostControlParams, resolveHostControlAvailability, resolveHostSlotSpec, resolveVisualRegionPlan, type HostControlId, type HostControlParams, type HostSlotId, type HostSlotSpec, type VisualRegionPlan} from './controlRegistry'
 import {useSafeArea, useViewportWidth} from './layoutViewHooks'
 import {VisualPlaybackProvider} from './VisualPlaybackProvider'
 import {useLiveVisualPlayback, usePreviewVisualPlayback, useVisualPlayback, type VisualPlaybackController} from './visualPlayback'
+import {VisualLayoutViewReadOnly, type VisualReadOnlySlots, type VisualReadOnlyWidget} from './VisualLayoutViewReadOnly'
 import {isVisualSelectionCurrent} from './host'
 import {visualExtensionForEntry} from '../motion/visualBridge'
 import {resolveVisualSurfaceLayout} from './layoutSurface'
@@ -114,7 +116,18 @@ export type VisualLayoutViewProps = {
   readonly chapters?: readonly PlaybackChapter[]
   readonly progressEndControl?: ReactNode
   readonly onMountInfo?: (info: VisualLayoutMountInfo) => void
+  /** Read-only projection used by isolated surfaces such as the standalone
+   * lyrics window and its editor preview: no playback store, host controls,
+   * command dispatch, safety rail or plugin script runtime is mounted. */
+  readonly readOnly?: boolean
+  readonly readOnlySlots?: VisualReadOnlySlots
+  readonly readOnlyWidgets?: readonly VisualReadOnlyWidget[]
+  readonly readOnlyDecoration?: ReactNode
+  readonly surfaceAttributes?: Readonly<Record<string, string | number | boolean | undefined>>
+  readonly onPointerDown?: PointerEventHandler<HTMLDivElement>
 }
+
+export type {VisualReadOnlySlotContext, VisualReadOnlySlotRenderer, VisualReadOnlySlots, VisualReadOnlyWidget} from './VisualLayoutViewReadOnly'
 
 type RenderResult = {readonly content: ReactNode; readonly empty: boolean; readonly contentKind?: VisualMountedRegion['content']; readonly control?: string}
 
@@ -186,12 +199,6 @@ function compareText(left: string, right: string): number {
   if (left < right) return -1
   if (left > right) return 1
   return 0
-}
-
-function stableNodeKey(node: VisualLayoutNode, parentKey: string, index: number): string {
-  if (node.id) return `${parentKey}/id:${node.id}`
-  if (node.ref) return `${parentKey}/ref:${node.ref}`
-  return `${parentKey}/${node.type}:${index}`
 }
 
 function findLayoutEntry(snapshot: VisualSelectionSnapshot | undefined, layoutRef: string): VisualEffectiveEntry | undefined {
@@ -318,7 +325,7 @@ function widgetContent(entry: VisualEffectiveEntry, regionId: string, nodeKey: s
     scopeSource: 'widget'
   }
   return {
-    content: <div className="visual-widget-standard">{renderLayoutNode(widgetRoot, 0, `${nodeKey}/widget`, childContext)}</div>,
+    content: <div className="visual-widget-standard">{renderLayoutTree(widgetRoot, 0, `${nodeKey}/widget`, layoutTreePolicies(childContext))}</div>,
     empty: false,
     contentKind: 'widget'
   }
@@ -470,25 +477,21 @@ function renderComponent(node: VisualLayoutNode, nodeKey: string, context: Rende
   )
 }
 
-function renderLayoutNode(node: VisualLayoutNode, depth: number, key: string, context: RenderContext): ReactNode {
-  if (depth > 12 || node.hidden) return <Fragment key={key} />
-  if (isContainerType(node.type)) {
-    const extraClass = node.id ? context.nodeClasses?.[node.id] : undefined
-    const attributes = node.id ? context.nodeAttributes?.[node.id] : undefined
-    const hostRef = node.id ? (context.nodeRefs?.[node.id] as Ref<HTMLDivElement> | undefined) : undefined
-    const className = classNames('visual-layout-node', `visual-layout-${node.type}`, node.clip && 'visual-layout-clip', node.safeArea && 'visual-layout-safe', extraClass)
-    return (
-      <div key={key} ref={hostRef} className={className} data-anchor={node.anchor} data-layout-id={node.id} style={nodeStyle(node)} {...attributes}>
-        {(node.children ?? []).map((child, index) => (
-          <Fragment key={stableNodeKey(child, key, index)}>{renderLayoutNode(child, depth + 1, stableNodeKey(child, key, index), context)}</Fragment>
-        ))}
-      </div>
-    )
+function layoutTreePolicies(context: RenderContext): LayoutTreePolicies {
+  return {
+    container: ({node, key, className, style, children}) => {
+      const extraClass = node.id ? context.nodeClasses?.[node.id] : undefined
+      const attributes = node.id ? context.nodeAttributes?.[node.id] : undefined
+      const hostRef = node.id ? (context.nodeRefs?.[node.id] as Ref<HTMLDivElement> | undefined) : undefined
+      return (
+        <div key={key} ref={hostRef} className={classNames(className, extraClass)} data-anchor={node.anchor} data-layout-id={node.id} style={style} {...attributes}>
+          {children}
+        </div>
+      )
+    },
+    region: (node, nodeKey) => renderRegion(node, nodeKey, context),
+    component: (node, nodeKey) => renderComponent(node, nodeKey, context)
   }
-  if (node.type === 'space') return <div key={key} className="visual-layout-space" style={nodeStyle(node)} aria-hidden="true" />
-  if (node.type === 'region') return renderRegion(node, key, context)
-  if (node.type === 'component' || node.type === 'widget') return renderComponent(node, key, context)
-  return <Fragment key={key} />
 }
 
 function displayContentFor(displayMode: 'lyrics' | 'cover', lyrics: ReactNode, showCover: boolean, showTitle: boolean): ReactNode {
@@ -620,7 +623,7 @@ function VisualLayoutViewBody({
   // The root key stays stable across layout replacement so host slots (video,
   // lyrics scroller, clocks) keep their React identity when only the layout
   // document changes.
-  const content = renderLayoutNode(root, 0, 'root', context)
+  const content = renderLayoutTree(root, 0, 'root', layoutTreePolicies(context))
   const layoutCapabilities = [...context.capabilities].sort(compareText)
   const safetyStatusState = safetyStatus(context.capabilities)
   const mountedMainControls = new Set(context.mountedControls.filter(item => item.source !== 'safety').map(item => item.control))
@@ -717,6 +720,33 @@ function LocalPreviewVisualLayoutView(props: VisualLayoutViewProps) {
 }
 
 export function VisualLayoutView(props: VisualLayoutViewProps) {
+  if (props.readOnly) {
+    const localPreview = Boolean(props.preview || props.playback?.preview)
+    const pluginLayoutEntry = props.layoutEntry ?? findLayoutEntry(props.snapshot, props.layoutRef)
+    const pluginManaged = Boolean(pluginLayoutEntry && pluginLayoutEntry.kind === 'plugin' && pluginLayoutEntry.category === 'layouts')
+    let authorized = true
+    if (!localPreview && pluginManaged && pluginLayoutEntry && props.snapshot) {
+      authorized = isVisualSelectionCurrent(props.snapshot) ? visualExtensionForEntry(pluginLayoutEntry, props.snapshot) !== undefined : Boolean(props.previewManifestFor)
+    }
+    return (
+      <VisualLayoutViewReadOnly
+        layout={props.layout}
+        layoutRef={props.layoutRef}
+        surface={props.surface}
+        params={props.params}
+        override={props.override}
+        preview={localPreview}
+        previewWidth={props.previewWidth}
+        className={props.className}
+        readOnlySlots={props.readOnlySlots}
+        readOnlyWidgets={props.readOnlyWidgets}
+        readOnlyDecoration={props.readOnlyDecoration}
+        surfaceAttributes={props.surfaceAttributes}
+        onPointerDown={props.onPointerDown}
+        authorized={authorized}
+      />
+    )
+  }
   if (props.preview) {
     if (props.playback?.preview) {
       return (

@@ -2,7 +2,7 @@
 import {cleanup, fireEvent, render, waitFor} from '@testing-library/react'
 import {afterEach, expect, test, vi} from 'vitest'
 import type {FloatingLyricsLayout} from '../src/features/lyrics/floatingLyricsLayout'
-import type {VisualLayoutDocument} from '../src/features/visual/layout'
+import type {VisualLayoutDocument, VisualLayoutNode} from '../src/features/visual/layout'
 import type {VisualEffectiveEntry, VisualSelectionSnapshot} from '../src/features/visual/rules'
 
 type PlayerMockTrack = {id: string; title: string; artist: string; coverUrl: string; liked: boolean}
@@ -236,16 +236,26 @@ test('hiding a transport region keeps required playback actions reachable throug
   view.unmount()
 })
 
-test('floating lyrics preview skips a hidden title region and shows it again without the adjustment', () => {
-  const hidden = expandedDocument('floating-lyrics', [{op: 'hide', region: 'lyrics.title'}])
-  const hiddenModel: FloatingLyricsLayout = {target: 'layout:floating-lyrics', source: 'global', reference: 'test.pkg/layouts/floating', plugin: 'test.pkg', id: 'floating', digest: 'digest-r40', root: hidden.root, widgets: []}
+test('floating lyrics preview skips a hidden title region and shows it again when the layout is no longer hidden', () => {
+  const root: VisualLayoutNode = {
+    type: 'column',
+    children: [
+      {type: 'region', id: 'lyrics.title', accept: 'title'},
+      {type: 'region', id: 'lyrics.content', accept: ['text.line', 'text.word']}
+    ]
+  }
+  const hiddenRoot: VisualLayoutNode = {
+    ...root,
+    children: (root.children ?? []).map(child => (child.type === 'region' && child.id === 'lyrics.title' ? {...child, hidden: true} : child))
+  }
+  const hiddenModel: FloatingLyricsLayout = {target: 'layout:floating-lyrics', source: 'global', reference: 'test.pkg/layouts/floating', plugin: 'test.pkg', id: 'floating', digest: 'digest-r40', root: hiddenRoot, widgets: []}
   const hiddenView = render(<FloatingLyricsLayoutPreview layout={hiddenModel} width={720} />)
   expect(hiddenView.container.querySelectorAll('.floating-layout-title').length).toBe(0)
   expect(hiddenView.container.querySelectorAll('[data-region="lyrics.title"]').length).toBe(0)
+  expect(hiddenView.container.querySelectorAll('[data-region="lyrics.content"]').length).toBe(1)
   hiddenView.unmount()
 
-  const restored = expandedDocument('floating-lyrics', [])
-  const restoredModel = {...hiddenModel, root: restored.root}
+  const restoredModel = {...hiddenModel, root}
   const restoredView = render(<FloatingLyricsLayoutPreview layout={restoredModel} width={720} />)
   expect(restoredView.container.querySelectorAll('.floating-layout-title').length).toBe(1)
   expect(restoredView.container.querySelector('.floating-layout-title')?.textContent?.includes('清梦测试曲')).toBe(true)

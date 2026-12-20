@@ -1,7 +1,7 @@
 import {describe, expect, test} from 'vitest'
 import {validateVisualDocument} from '../packages/plugin-sdk/contract.mjs'
 import {collectLayoutRegions, compileVisualLayout, expandVisualLayoutDocument, getVisualBuiltinLayout, listVisualBuiltinLayouts, parseVisualBuiltinLayoutReference, resolveVisualBuiltinLayout, VISUAL_BUILTIN_LAYOUTS, visualBuiltinLayoutReference} from '../src/features/visual/layout'
-import {floatingLayoutRendersRole, parseFloatingLayoutDocument} from '../src/features/lyrics/floatingLyricsLayout'
+import {floatingLayoutDeclaresRole, floatingLayoutRendersRole, parseFloatingLayoutDocument} from '../src/features/lyrics/floatingLyricsLayout'
 import {resolveVisualSurface, resolveVisualSurfaceLayout, visualSurfaceLayoutTargets} from '../src/features/visual/layoutSurface'
 import {buildVisualCatalog, emptyVisualIntents, normalizeVisualIntents, resolveVisualSelection} from '../src/features/visual/rules'
 
@@ -337,10 +337,7 @@ describe('hidden layout bindings and required actions', () => {
       schema: 1,
       surface: 'floating-lyrics',
       base: 'builtin/floating-lyrics@1',
-      adjustments: [
-        {op: 'hide', region: 'lyrics.title'},
-        {op: 'hide', region: 'lyrics.accessory'}
-      ],
+      adjustments: [{op: 'hide', region: 'lyrics.content'}],
       platforms: ALL_PLATFORMS,
       capabilities: ['visual.layout']
     }
@@ -350,14 +347,51 @@ describe('hidden layout bindings and required actions', () => {
     const parsed = parseFloatingLayoutDocument(expanded.document.root, expanded.document.breakpoints, true)
     expect(parsed).toBeDefined()
     if (!parsed) return
-    expect(floatingLayoutRendersRole({root: parsed.root, ...(parsed.breakpoints ? {breakpoints: parsed.breakpoints} : {}), widgets: []}, 'title', 720)).toBe(false)
+    expect(floatingLayoutRendersRole({root: parsed.root, ...(parsed.breakpoints ? {breakpoints: parsed.breakpoints} : {}), widgets: []}, 'lyrics', 720)).toBe(false)
     const restored = expandVisualLayoutDocument({...derived, adjustments: []})
     expect(restored.ok).toBe(true)
     if (!restored.ok) return
     const restoredParsed = parseFloatingLayoutDocument(restored.document.root, restored.document.breakpoints, true)
     expect(restoredParsed).toBeDefined()
     if (!restoredParsed) return
-    expect(floatingLayoutRendersRole({root: restoredParsed.root, ...(restoredParsed.breakpoints ? {breakpoints: restoredParsed.breakpoints} : {}), widgets: []}, 'title', 720)).toBe(true)
+    expect(floatingLayoutRendersRole({root: restoredParsed.root, ...(restoredParsed.breakpoints ? {breakpoints: restoredParsed.breakpoints} : {}), widgets: []}, 'lyrics', 720)).toBe(true)
+
+    const hiddenParsed = parseFloatingLayoutDocument(
+      {
+        type: 'column',
+        children: [
+          {type: 'region', id: 'lyrics.title', accept: 'title', hidden: true},
+          {type: 'region', id: 'lyrics.accessory', accept: 'widget', optional: true, hidden: true},
+          {type: 'region', id: 'lyrics.content', accept: ['text.line', 'text.word']}
+        ]
+      },
+      undefined,
+      true
+    )
+    expect(hiddenParsed).toBeDefined()
+    if (!hiddenParsed) return
+    const hiddenLayout = {root: hiddenParsed.root, ...(hiddenParsed.breakpoints ? {breakpoints: hiddenParsed.breakpoints} : {}), widgets: []}
+    expect(floatingLayoutRendersRole(hiddenLayout, 'title', 720)).toBe(false)
+    expect(floatingLayoutRendersRole(hiddenLayout, 'widget', 720)).toBe(false)
+    expect(floatingLayoutDeclaresRole(hiddenLayout, 'title', 720)).toBe(true)
+    expect(floatingLayoutRendersRole(hiddenLayout, 'lyrics', 720)).toBe(true)
+    const restoredDocument = parseFloatingLayoutDocument(
+      {
+        type: 'column',
+        children: [
+          {type: 'region', id: 'lyrics.title', accept: 'title'},
+          {type: 'region', id: 'lyrics.accessory', accept: 'widget', optional: true},
+          {type: 'region', id: 'lyrics.content', accept: ['text.line', 'text.word']}
+        ]
+      },
+      undefined,
+      true
+    )
+    expect(restoredDocument).toBeDefined()
+    if (!restoredDocument) return
+    const restoredLayout = {root: restoredDocument.root, ...(restoredDocument.breakpoints ? {breakpoints: restoredDocument.breakpoints} : {}), widgets: []}
+    expect(floatingLayoutRendersRole(restoredLayout, 'title', 720)).toBe(true)
+    expect(floatingLayoutRendersRole(restoredLayout, 'widget', 720)).toBe(true)
   })
 })
 

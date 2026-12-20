@@ -11,6 +11,18 @@ export function isContainerType(type: VisualLayoutNode['type']): boolean {
   return CONTAINER_TYPES.has(type)
 }
 
+export function stableNodeKey(node: VisualLayoutNode, parentKey: string, index: number): string {
+  if (node.id) return `${parentKey}/id:${node.id}`
+  if (node.ref) return `${parentKey}/ref:${node.ref}`
+  return `${parentKey}/${node.type}:${index}`
+}
+
+export function walkLayoutTree(root: VisualLayoutNode, visit: (node: VisualLayoutNode) => void, options: {readonly includeHidden?: boolean} = {}): void {
+  if (!options.includeHidden && root.hidden) return
+  visit(root)
+  for (const child of root.children ?? []) walkLayoutTree(child, visit, options)
+}
+
 function spacingValue(value: VisualLayoutNode['gap']): string | undefined {
   if (value === undefined) return undefined
   if (typeof value === 'number') return `${value}px`
@@ -70,12 +82,16 @@ export function acceptRoles(accept: VisualLayoutNode['accept']): readonly string
 }
 
 export function hasRegionRole(root: VisualLayoutNode, id: string, role: string, options: {readonly includeHidden?: boolean} = {}): boolean {
-  const visit = (node: VisualLayoutNode): boolean => {
-    if (!options.includeHidden && node.hidden) return false
-    if (node.type === 'region' && node.id && (node.id === id || acceptRoles(node.accept).includes(role))) return true
-    return (node.children ?? []).some(visit)
-  }
-  return visit(root)
+  let found = false
+  walkLayoutTree(
+    root,
+    node => {
+      if (found) return
+      if (node.type === 'region' && node.id && (node.id === id || acceptRoles(node.accept).includes(role))) found = true
+    },
+    options
+  )
+  return found
 }
 
 export function isWidgetEntry(entry: VisualEffectiveEntry | undefined): entry is VisualEffectiveEntry {

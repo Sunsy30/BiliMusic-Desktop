@@ -284,6 +284,46 @@ export function resolveVisualRegionPlan(id: string | undefined, accept: readonly
   return resolveRolePlan(accept, requiredAction)
 }
 
+// Read-only surfaces (independent lyrics window and its editor preview) reuse
+// the same registered region semantics but can only project read-only content
+// slots and declarative widget trees. The role is derived from the public
+// accept contract, never from a host-specific region id or plugin id.
+export type ReadOnlyVisualRegionRole = 'title' | 'lyrics' | 'translation' | 'decoration' | 'widget'
+
+export type ReadOnlyVisualRegionPlan = {readonly kind: 'slot'; readonly slot: 'title' | 'lyrics' | 'translation'} | {readonly kind: 'decoration'} | {readonly kind: 'widget'}
+
+const READ_ONLY_REGION_ACCEPT: Readonly<Record<string, ReadOnlyVisualRegionRole>> = Object.freeze({
+  title: 'title',
+  'text.line': 'lyrics',
+  'text.word': 'lyrics',
+  'text.translation': 'translation',
+  background: 'decoration',
+  scene: 'decoration',
+  visualizer: 'decoration',
+  widget: 'widget'
+})
+
+export function resolveReadOnlyVisualRegionPlan(accept: string | readonly string[] | undefined): ReadOnlyVisualRegionPlan | undefined {
+  const roles = typeof accept === 'string' ? [accept] : (accept ?? [])
+  if (!roles.length) return undefined
+  let selected: ReadOnlyVisualRegionRole | undefined
+  for (const role of roles) {
+    const category = READ_ONLY_REGION_ACCEPT[role]
+    if (!category) return undefined
+    if (selected && selected !== category) return undefined
+    selected = category
+  }
+  if (!selected) return undefined
+  if (selected === 'decoration' || selected === 'widget') return {kind: selected}
+  return {kind: 'slot', slot: selected}
+}
+
+export function resolveReadOnlyVisualRegionRole(accept: string | readonly string[] | undefined): ReadOnlyVisualRegionRole | undefined {
+  const plan = resolveReadOnlyVisualRegionPlan(accept)
+  if (!plan) return undefined
+  return plan.kind === 'slot' ? plan.slot : plan.kind
+}
+
 export function regionControlFor(id: string): HostControlId | undefined {
   const plan = Object.hasOwn(REGION_PLAN, id) ? REGION_PLAN[id] : undefined
   return plan?.kind === 'control' ? plan.control : undefined

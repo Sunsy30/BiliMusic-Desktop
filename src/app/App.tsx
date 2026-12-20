@@ -147,6 +147,14 @@ const BUILTIN_PAGE_NODE_CLASSES: Readonly<Record<string, string>> = Object.freez
   'player.dock_tools': 'dock-tools'
 })
 
+const BUILTIN_BAR_NODE_CLASSES: Readonly<Record<string, string>> = Object.freeze({
+  'player.bar_track_group': 'dock-track-group',
+  'player.bar_track_group_lyrics': 'dock-track-group',
+  'player.bar_center': 'dock-center',
+  'player.bar_controls': 'dock-controls',
+  'player.bar_tools': 'dock-tools'
+})
+
 function normalizeNormalSurface(resolved: ResolvedVisualSurfaceLayout | undefined): ResolvedVisualSurfaceLayout | undefined {
   if (!resolved || resolved.origin === 'builtin-default') return resolved
   let targetSurface: string | undefined
@@ -335,12 +343,15 @@ export function App() {
     return {
       compact: compactPlayer ? resolveVisualSurfaceLayout(visualSelection, visualComposition, ['layout:compact-player', 'layout:player'], 'compact-player') : undefined,
       normal: normalizeNormalSurface(resolveVisualSurfaceLayout(visualSelection, visualComposition, ['layout:lyrics', 'layout:player'], isMobile ? 'lyrics' : 'player')),
-      mini: resolveVisualSurface(visualSelection, visualComposition, ['layout:mini-player'], 'mini-player')
+      mini: resolveVisualSurface(visualSelection, visualComposition, ['layout:mini-player'], 'mini-player'),
+      miniWindow: resolveVisualSurfaceLayout(visualSelection, visualComposition, 'mini-player-window'),
+      bar: resolveVisualSurfaceLayout(visualSelection, visualComposition, 'player-bar')
     }
   }, [compactPlayer, visualSelection, visualComposition])
   const compactLayout = visualSurfaces.compact
   const normalSurfaceLayout = visualSurfaces.normal
   const miniLayout = visualSurfaces.mini
+  const miniWindowLayout = visualSurfaces.miniWindow
   const resetPlayerComposition = useCallback(() => {
     void (async () => {
       const prepared = await prepareVisualSelection({intents: emptyVisualIntents()})
@@ -1137,101 +1148,135 @@ export function App() {
       />
     )
   }
-  const renderDockTrack = (showCollapse: boolean, inactive = false) => (
-    <div
-      className={`dock-track-group dock-swipe-${dockSwipePhase}`}
-      data-dock-track={showCollapse ? 'lyrics' : 'browse'}
-      inert={inactive}
-      onAnimationEnd={event => {
-        if (event.target === event.currentTarget) setDockSwipePhase('idle')
+  const barTrackButton = (showCollapse: boolean) => (
+    <button
+      className="dock-track"
+      onClick={event => {
+        if (event.detail && suppressDockClick.current) {
+          suppressDockClick.current = false
+          return
+        }
+        if (lyricsOpen) setLyricsOpen(false)
+        else showLyrics(event.currentTarget, !compactPlayer || event.detail === 0)
       }}
-      onContextMenu={event => {
-        if (current) showTrackMenu(event, current, undefined, undefined, {rowPrimary: 'none'})
-      }}
+      disabled={!current}
+      aria-expanded={lyricsOpen}
+      aria-label={lyricsOpen ? (duplicatePreview ? '返回查重' : '收起歌词') : '打开歌词'}
     >
-      <button
-        className="dock-track"
-        onClick={event => {
-          if (event.detail && suppressDockClick.current) {
-            suppressDockClick.current = false
-            return
-          }
-          if (lyricsOpen) setLyricsOpen(false)
-          else showLyrics(event.currentTarget, !compactPlayer || event.detail === 0)
-        }}
-        disabled={!current}
-        aria-expanded={lyricsOpen}
-        aria-label={lyricsOpen ? (duplicatePreview ? '返回查重' : '收起歌词') : '打开歌词'}
-      >
-        {!(wideTabletDock && showCollapse) && (
-          <>
-            <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
-            <span className="dock-track-copy">
-              <strong>{chapters.song?.title || current?.title || '尚未播放'}</strong>
-              <small>{current ? playingArtist : '从音乐库选择歌曲'}</small>
-            </span>
-          </>
-        )}
-        <span className="dock-lyrics-collapse" aria-hidden="true">
-          <ChevronDown size={16} />
-          <span>{duplicatePreview ? '返回查重' : '收起歌词'}</span>
-        </span>
-      </button>
-      <button className={current?.liked ? 'dock-heart liked' : 'dock-heart'} disabled={!current} aria-busy={favoritePending} aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'} aria-pressed={Boolean(current?.liked)} onClick={() => void toggleCurrentFavorite()}>
-        <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
-      </button>
-    </div>
+      {!(wideTabletDock && showCollapse) && (
+        <>
+          <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
+          <span className="dock-track-copy">
+            <strong>{chapters.song?.title || current?.title || '尚未播放'}</strong>
+            <small>{current ? playingArtist : '从音乐库选择歌曲'}</small>
+          </span>
+        </>
+      )}
+      <span className="dock-lyrics-collapse" aria-hidden="true">
+        <ChevronDown size={16} />
+        <span>{duplicatePreview ? '返回查重' : '收起歌词'}</span>
+      </span>
+    </button>
   )
-  const renderDock = (expanded = false, immersiveDesktop = false) => {
-    const detailDock = expanded || immersiveDesktop || (isMobile && !compactPlayer && lyricsOpen)
-    const browseDock = !expanded && !immersiveDesktop
+  const barHeartButton = () => (
+    <button className={current?.liked ? 'dock-heart liked' : 'dock-heart'} disabled={!current} aria-busy={favoritePending} aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'} aria-pressed={Boolean(current?.liked)} onClick={() => void toggleCurrentFavorite()}>
+      <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
+    </button>
+  )
+  const renderDock = () => {
+    const detailDock = isMobile && !compactPlayer && lyricsOpen
+    const browseDock = true
     const phoneChapters = detailDock && isMobile && !tabletPlayer && chapters.items.length > 0
-    return (
-      <footer
-        className="player-dock"
-        data-mini-dock={(compactPlayer && !expanded) || undefined}
-        data-tablet-lyrics-dock={(expanded && tabletPlayer) || undefined}
-        data-dock-crossfade={(browseDock && (!isMobile || tabletPlayer)) || undefined}
-        data-dock-lyrics-open={(browseDock && lyricsOpen) || undefined}
-        data-wide-tablet-dock={(browseDock && wideTabletDock) || undefined}
-        inert={(queueSheet && queueOpen) || (expanded || immersiveDesktop ? !lyricsOpen : (compactPlayer || !isMobile) && browseInert)}
-        {...(!expanded
-          ? {
-              onPointerDown: startDockSwipe,
-              onPointerMove: moveDockSwipe,
-              onPointerUp: (event: ReactPointerEvent<HTMLElement>) => settleDockSwipe(event, true, performance.now() + 1200),
-              onPointerCancel: (event: ReactPointerEvent<HTMLElement>) => settleDockSwipe(event, false, 0),
-              onLostPointerCapture: (event: ReactPointerEvent<HTMLElement>) => settleDockSwipe(event, false, 0)
-            }
-          : {})}
-      >
-        {!expanded && renderDockTrack(immersiveDesktop, wideTabletDock && lyricsOpen)}
-        {browseDock && wideTabletDock && renderDockTrack(true, !lyricsOpen)}
-        <div className="dock-center">
-          {queueFeedback && (!compactPlayer || expanded === lyricsOpen) && (
+    const barSurface = visualSurfaces.bar
+    const barBuiltin = isBuiltinLayoutSurface(barSurface)
+    const attachQueueRef = isMobile ? !compactPlayer || !lyricsOpen : !desktopLyrics
+    const barSlots: VisualHostSlots = {
+      title: barTrackButton(false),
+      favorite: barHeartButton(),
+      collapse: wideTabletDock ? (
+        <>
+          {barTrackButton(true)}
+          {barHeartButton()}
+        </>
+      ) : null,
+      mode: <PlaybackModeButton />,
+      transport: (
+        <>
+          {dockPreviousButton()}
+          {dockPlayButton()}
+          {dockNextButton()}
+        </>
+      ),
+      lyrics_toggle: null,
+      queue: dockQueueButton(attachQueueRef),
+      progress: (
+        <>
+          {queueFeedback && (!compactPlayer || !lyricsOpen) && (
             <div className="queue-switch-notice" key={queueFeedback.serial} role="status">
               <ListMusic size={15} />
               <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>
             </div>
           )}
-          <div className="dock-controls">
-            <PlaybackModeButton />
-            {dockPreviousButton()}
-            {dockPlayButton()}
-            {dockNextButton()}
-            {dockQueueButton((isMobile ? !compactPlayer || expanded === lyricsOpen : immersiveDesktop === desktopLyrics) ? true : false)}
-          </div>
           <PlayerProgress chapters={detailDock ? chapters.items : undefined} endControl={phoneChapters ? <ChapterTrigger model={chapters} variant="time" /> : undefined} />
-        </div>
-        {!expanded && (
-          <div className="dock-tools">
-            {(isMobile || immersiveDesktop) && <div id="lyrics-dock-actions" className="lyrics-dock-actions" inert={wideTabletDock && !lyricsOpen} />}
-            <DockVolume />
-            {!isMobile && current && <ExtensionCommands placement="player.toolbar" getSelection={() => ({tracks: [current]})} />}
-          </div>
-        )}
-        {expanded && tabletPlayer && <div id="lyrics-tablet-dock-actions" className="lyrics-dock-actions" />}
-        {expanded && compactPlayer && !compactLayout && <CompactVolumeControl />}
+        </>
+      ),
+      toolbar: isMobile ? <div id="lyrics-dock-actions" className="lyrics-dock-actions" inert={wideTabletDock && !lyricsOpen} /> : undefined,
+      volume: <DockVolume />,
+      commands: !isMobile && current ? <ExtensionCommands placement="player.toolbar" getSelection={() => ({tracks: [current]})} /> : undefined
+    }
+    const barNodeClasses = barBuiltin
+      ? {
+          ...BUILTIN_BAR_NODE_CLASSES,
+          'player.bar_track_group': `dock-track-group dock-swipe-${dockSwipePhase}`,
+          'player.bar_track_group_lyrics': `dock-track-group dock-swipe-${dockSwipePhase}`
+        }
+      : undefined
+    const barNodeAttributes = barBuiltin
+      ? {
+          'player.bar_track_group': {'data-dock-track': 'browse', inert: wideTabletDock && lyricsOpen ? true : undefined},
+          'player.bar_track_group_lyrics': {'data-dock-track': 'lyrics', inert: !lyricsOpen ? true : undefined}
+        }
+      : undefined
+    return (
+      <footer
+        className="player-dock"
+        data-mini-dock={compactPlayer || undefined}
+        data-dock-crossfade={(browseDock && (!isMobile || tabletPlayer)) || undefined}
+        data-dock-lyrics-open={(browseDock && lyricsOpen) || undefined}
+        data-wide-tablet-dock={(browseDock && wideTabletDock) || undefined}
+        inert={(queueSheet && queueOpen) || ((compactPlayer || !isMobile) && browseInert)}
+        onPointerDown={startDockSwipe}
+        onPointerMove={moveDockSwipe}
+        onPointerUp={event => settleDockSwipe(event, true, performance.now() + 1200)}
+        onPointerCancel={event => settleDockSwipe(event, false, 0)}
+        onLostPointerCapture={event => settleDockSwipe(event, false, 0)}
+        onAnimationEnd={event => {
+          const target = event.target
+          if (target instanceof Element && target.classList.contains('dock-track-group')) setDockSwipePhase('idle')
+        }}
+        onContextMenu={event => {
+          if (current && (event.target as Element).closest('.dock-track-group')) showTrackMenu(event, current, undefined, undefined, {rowPrimary: 'none'})
+        }}
+      >
+        {barSurface ? (
+          <VisualLayoutView
+            snapshot={barSurface.snapshot ?? visualSelection}
+            layout={barSurface.layout}
+            layoutRef={barSurface.layoutRef}
+            layoutEntry={barSurface.entry}
+            origin={barSurface.origin}
+            surface={barSurface.surface}
+            params={barSurface.params}
+            override={barSurface.override}
+            slots={barBuiltin ? barSlots : undefined}
+            nodeClasses={barBuiltin ? barNodeClasses : undefined}
+            nodeAttributes={barBuiltin ? barNodeAttributes : undefined}
+            callbacks={layoutCallbacks}
+            chapters={detailDock ? chapters.items : undefined}
+            progressEndControl={phoneChapters ? <ChapterTrigger model={chapters} variant="time" /> : undefined}
+            className={barBuiltin ? 'builtin-bar-layout' : 'external-bar-layout'}
+          />
+        ) : null}
       </footer>
     )
   }
@@ -1905,6 +1950,7 @@ export function App() {
           onError={cause => setActionError(commandErrorMessage(cause))}
           volumeAccessory={PlayerVolumeAccessory}
           layoutSurface={miniLayout}
+          windowSurface={miniWindowLayout}
         />
       )}
       {miniMode && (actionError || playbackError) && (
