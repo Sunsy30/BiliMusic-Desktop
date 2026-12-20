@@ -347,11 +347,15 @@ test('plugin window reuses the R30 lyric stage for two authors, samples host anc
     // Pause/seek followed by local playback sampling advances from the last host anchor.
     await act(async () => {
       emitEvent('plugin-window-clock', clock({sequence: 3, position: 1.75, playing: true}))
-      await new Promise(resolve => setTimeout(resolve, 30))
-      emitEvent('plugin-window-clock', clock({sequence: 4, position: 1.81, playing: true}))
-      await new Promise(resolve => setTimeout(resolve, 90))
     })
-    assert.ok(parseFloat(document.querySelector('.lyric-original[data-stage-active] [data-stage-word="1"]').style.getPropertyValue('--word-progress')) > 50)
+    await act(async () => {
+      emitEvent('plugin-window-clock', clock({sequence: 4, position: 1.81, playing: true}))
+    })
+    // React commits the anchor before the presentation scheduler samples the next frame.
+    await waitFor(() => {
+      const word = document.querySelector('.lyric-original[data-stage-active] [data-stage-word="1"]')
+      assert.ok(word && parseFloat(word.style.getPropertyValue('--word-progress')) > 50)
+    })
     await act(async () => {
       emitEvent('plugin-window-clock', clock({sequence: 5, position: 1.8, playing: false}))
       await new Promise(resolve => setImmediate(resolve))
