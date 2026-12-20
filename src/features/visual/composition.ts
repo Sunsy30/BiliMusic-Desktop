@@ -1183,3 +1183,51 @@ function choiceForTarget(intents: VisualIntents, target: string, context: {reado
 export function choiceText(value: unknown): string {
   return choiceLabel(value)
 }
+
+type BuiltinDraftContext = {readonly device: string; readonly window: string; readonly platform: string}
+
+function maskInheritedAdjustmentsDraft(draft: VisualCompositionState, original: VisualCompositionState, context: BuiltinDraftContext): VisualCompositionState {
+  const scopeKey = visualCompositionScopeKey({scope: 'device', device: context.device, window: context.window, platform: context.platform})
+  const chain = visualAdjustmentScopeChain({platform: context.platform, device: context.device, window: context.window})
+  const index = chain.indexOf(scopeKey)
+  if (index <= 0) return draft
+  const lower = new Set(chain.slice(0, index))
+  const seen = new Set<string>()
+  let result = draft
+  for (const [key, list] of Object.entries(original.composition.adjustments ?? {})) {
+    const parsed = parseVisualLayoutAdjustmentKey(key)
+    if (!parsed || !lower.has(parsed.scope)) continue
+    for (const adjustment of list) {
+      if (adjustment.op === 'restore') continue
+      const restoreKey = `${parsed.target}|${parsed.layoutRef}|${adjustment.region}`
+      if (seen.has(restoreKey)) continue
+      seen.add(restoreKey)
+      result = withScopedDraftRegionRestore(result, {
+        scope: 'device',
+        device: context.device,
+        window: context.window,
+        platform: context.platform,
+        target: parsed.target,
+        layoutRef: parsed.layoutRef,
+        region: adjustment.region
+      })
+    }
+  }
+  return result
+}
+
+export function createBuiltinDefaultDraft(current: VisualCompositionState, context: BuiltinDraftContext): VisualCompositionState {
+  const baseDraft = visualCompositionDraft(current.intents, current.composition, 'device', context.device, {window: context.window, platform: context.platform})
+  const cleared = restoreVisualScopeDraft(baseDraft, {scope: 'device', device: context.device, window: context.window, platform: context.platform})
+  const preset = withScopedDraftPreset(
+    cleared,
+    {kind: 'builtin'},
+    {
+      scope: 'device',
+      device: context.device,
+      window: context.window,
+      platform: context.platform
+    }
+  )
+  return maskInheritedAdjustmentsDraft(preset, current, context)
+}

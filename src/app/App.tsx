@@ -348,12 +348,12 @@ export function App() {
   const normalSurfaceLayout = visualSurfaces.normal
   const miniLayout = visualSurfaces.mini
   const miniWindowLayout = visualSurfaces.miniWindow
-  const [resetRequest, setResetRequest] = useState<{target: string; revision: number} | null>(null)
+  const [resetRequest, setResetRequest] = useState<{revision: number} | null>(null)
   const confirmPlayerReset = async () => {
     const selection = getVisualSelection()
     if (!resetRequest || selection.revision !== resetRequest.revision) throw new Error('搭配已变化，请重新确认')
     const result = await restoreVisualBuiltinPreference({
-      target: resetRequest.target,
+      target: 'preset',
       device: selection.device,
       ...(selection.window ? {window: selection.window} : {}),
       expectedSelectionRevision: resetRequest.revision
@@ -978,7 +978,7 @@ export function App() {
       chapters={chapters.items}
       progressEndControl={isMobile && !tabletPlayer && chapters.items.length > 0 ? <ChapterTrigger model={chapters} variant="time" /> : undefined}
       onCustomize={surface.entry.kind === 'plugin' ? () => openCompositionEditor(surface.target) : undefined}
-      onReset={surface.entry.kind === 'plugin' ? () => setResetRequest({target: surface.target, revision: surface.snapshot?.revision ?? visualSelection.revision}) : undefined}
+      onReset={surface.entry.kind === 'plugin' ? () => setResetRequest({revision: surface.snapshot?.revision ?? visualSelection.revision}) : undefined}
       className={className}
     />
   )
@@ -1838,7 +1838,7 @@ export function App() {
 
         {resetRequest && (
           <ConfirmRemovalDialog title="恢复默认搭配？" confirmLabel="恢复默认" onClose={() => setResetRequest(null)} onConfirm={confirmPlayerReset}>
-            当前播放页将换回内置布局。已安装的搭配可在「我的 → 播放搭配」中重新选择并应用。
+            当前设备的播放布局、小组件、特效和搭配参数将恢复默认。已安装的搭配可在「我的 → 播放搭配」中重新选择并应用。
           </ConfirmRemovalDialog>
         )}
         {confirmQueueClear && (

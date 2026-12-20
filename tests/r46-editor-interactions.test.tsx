@@ -156,7 +156,7 @@ window.addEventListener('bilimusic-favorite-toggle', () => {
 })
 
 const {CompositionEditor} = await import('../src/features/settings/PlayerCompositionSettings')
-const {getVisualComposition, getVisualIntents, getVisualSelection, installVisualComposition, installVisualHost, refreshVisualExtensions, resolveVisualLyricScale, resolveVisualSurfaceLayout, setVisualComposition, setVisualPreference, visualLayoutAdjustmentKey, whenVisualSelectionSettled} =
+const {getVisualComposition, getVisualIntents, getVisualSelection, installVisualComposition, installVisualHost, refreshVisualExtensions, resolveVisualLyricScale, resolveVisualSurfaceLayout, restoreVisualBuiltinPreference, setVisualComposition, setVisualPreference, visualLayoutAdjustmentKey, whenVisualSelectionSettled} =
   await import('../src/features/visual/index')
 
 const VISUAL_STATE_KEY = 'bilimusic.visual.state.v2'
@@ -674,6 +674,37 @@ describe('R46 editor real interactions', () => {
       expect(getVisualIntents().devices.desktop?.preset).toEqual({kind: 'plugin', ref: 'clear.dream/presets/player'})
       expect(host.writes).toHaveLength(1)
       expect(persistedVisualState(host).intents?.devices?.desktop?.preset).toEqual({kind: 'plugin', ref: 'clear.dream/presets/player'})
+    } finally {
+      cleanup()
+      host.stop()
+    }
+  })
+
+  test.each(['preset', 'layout:player'])('reapply a preset directly after resetting %s', async target => {
+    const host = await setupHost({withPlugins: true, globalPreset: false})
+    try {
+      await setVisualPreference({scope: 'device', device: 'tablet', target: 'layout:player', choice: 'builtin'})
+      await setVisualPreference({scope: 'device', device: 'desktop', target: 'preset', choice: 'clear.dream/presets/player'})
+      await whenVisualSelectionSettled()
+      const before = host.writes.length
+      expect((await restoreVisualBuiltinPreference({target, device: 'desktop'})).ok).toBe(true)
+      expect(host.writes).toHaveLength(before + 1)
+      if (target === 'preset') {
+        expect(getVisualSelection().preset).toBeUndefined()
+        expect(getVisualIntents().devices.desktop).toEqual({preset: {kind: 'builtin'}})
+      } else {
+        // Older clients wrote only a layout pin and left the preset selected.
+        expect(getVisualIntents().devices.desktop?.['layout:player']).toEqual({kind: 'builtin'})
+      }
+      const view = render(<CompositionEditor />)
+      await waitFor(() => expect(view.container.querySelector('.composition-preview-surface')?.className).toContain('builtin-page-layout'))
+      fireEvent.click(findButton(view.container, '满船清梦 · clear.dream'))
+      await waitFor(() => expect(view.container.querySelector('.composition-preview-surface .visual-turntable')).not.toBeNull())
+      fireEvent.click(requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-apply"]'))
+      await waitFor(() => expect(getVisualSelection().byTarget['layout:player']?.reference).toBe('clear.dream/layouts/player'))
+      expect(getVisualIntents().devices.desktop?.['layout:player']).toBeUndefined()
+      expect(getVisualIntents().devices.tablet?.['layout:player']).toEqual({kind: 'builtin'})
+      expect(host.writes).toHaveLength(before + 2)
     } finally {
       cleanup()
       host.stop()

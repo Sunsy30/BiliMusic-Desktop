@@ -1852,6 +1852,9 @@ export function LyricsView({
     nodeAttributes: {
       'player.view': {
         inert: !open || inert ? true : undefined,
+        // A layout swap can mount a new panel while open stays true.
+        // The mobile surface owns the slide, so this panel is interactive immediately.
+        'data-panel-open': isMobile && open ? '' : undefined,
         'data-lyric-stage': stageState,
         'data-lyric-layout': stageActive ? stageSelection.layout : undefined
       },
