@@ -2,9 +2,10 @@ import {spawnSync} from 'node:child_process'
 import {mkdtempSync, rmSync, writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join, resolve} from 'node:path'
+import {pathToFileURL} from 'node:url'
 import {expect, test} from 'vitest'
 
-const guard = resolve('scripts/test-guard.mjs')
+const guard = pathToFileURL(resolve('scripts/test-guard.mjs')).href
 
 test.each(['memory', 'timeout'])(
   'a blocked test stops on %s and cannot immediately retry',
