@@ -101,6 +101,13 @@ export type LyricsLayoutPresentation = {
   readonly nodeRefs: Readonly<Record<string, RefObject<HTMLElement | null>>>
 }
 
+const HOST_INTERACTION_LAYER_STYLE: CSSProperties = {
+  background: 'transparent',
+  display: 'block',
+  contain: 'none',
+  pointerEvents: 'none'
+}
+
 type Props = {
   readonly duplicatePreview?: boolean
   readonly chapters: PlaybackChapters
@@ -178,7 +185,9 @@ export function LyricsView({
   const dockLyrics = !isMobile || !compact || tablet
   const dockActionsId = tablet && compact ? 'lyrics-tablet-dock-actions' : 'lyrics-dock-actions'
   const panel = useRef<HTMLElement>(null)
+  const hostInteractionLayer = useRef<HTMLElement>(null)
   usePanelReveal(panel, isMobile ? open : undefined)
+  usePanelReveal(hostInteractionLayer, Boolean(layoutSurface) && open)
   const closeDrag = useVerticalDismiss(motionSurface ?? panel, open && isMobile, onClose, {settle: onSwipeRelease})
   useEffect(() => {
     if (open) panel.current?.querySelector<HTMLButtonElement>('.lyrics-close')?.focus({preventScroll: true})
@@ -1784,12 +1793,7 @@ export function LyricsView({
     meta_actions: compactLayoutHost ? metaActionItems : undefined,
     cover: mediaPane,
     lyrics: lyricsScroll,
-    overlay: (
-      <>
-        {stageDecoration}
-        {overlayContent}
-      </>
-    )
+    overlay: stageDecoration ?? undefined
   }
   const layoutPresentation: LyricsLayoutPresentation = {
     panelRef: panel,
@@ -1806,7 +1810,17 @@ export function LyricsView({
     },
     nodeRefs: {'player.view': panel}
   }
-  if (renderLayout) return <>{renderLayout(layoutSlots, layoutPresentation)}</>
+  if (renderLayout)
+    return (
+      <>
+        {renderLayout(layoutSlots, layoutPresentation)}
+        {layoutSurface && (
+          <section ref={hostInteractionLayer} className="lyrics-view lyrics-host-layer" data-lyrics-host-layer={layoutSurface} inert={!open || inert} style={HOST_INTERACTION_LAYER_STYLE}>
+            {overlayContent}
+          </section>
+        )}
+      </>
+    )
   return (
     <section ref={panel} className="lyrics-view" inert={!open || inert} data-lyric-stage={stageState} data-lyric-layout={stageActive ? stageSelection.layout : undefined}>
       {stageDecoration}

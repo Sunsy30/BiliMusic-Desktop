@@ -578,7 +578,14 @@ function VisualLayoutViewBody({
     }
     return plans
   }, [effectiveSnapshot, surface, params, previewManifestFor])
-  const displayContent = displayContentFor(displayMode, hostSlots.lyrics, !hasRegionRole(root, 'player.cover', 'artwork'), !hasRegionRole(root, 'player.title', 'title'))
+  const coverRole = hasRegionRole(root, 'player.cover', 'artwork')
+  const titleRole = hasRegionRole(root, 'player.title', 'title')
+  // Hidden regions are intentionally absent. Keep fallback cover/title
+  // suppressed for hidden declarations so mirroring the old page cannot bring
+  // back a title or cover the layout explicitly hid.
+  const coverHidden = !coverRole && hasRegionRole(root, 'player.cover', 'artwork', {includeHidden: true})
+  const titleHidden = !titleRole && hasRegionRole(root, 'player.title', 'title', {includeHidden: true})
+  const displayContent = displayContentFor(displayMode, hostSlots.lyrics, !coverRole && !coverHidden, !titleRole && !titleHidden)
   const context: RenderContext = {
     snapshot: effectiveSnapshot,
     snapshotProvided,

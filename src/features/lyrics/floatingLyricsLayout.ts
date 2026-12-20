@@ -589,6 +589,19 @@ function rootHasRole(root: VisualLayoutNode, role: FloatingLayoutRegionRole): bo
   return (root.children ?? []).some(child => rootHasRole(child, role))
 }
 
+function rootDeclaresRole(root: VisualLayoutNode, role: FloatingLayoutRegionRole): boolean {
+  if (root.type === 'region' && floatingLayoutRegionRole(root) === role) return true
+  return (root.children ?? []).some(child => rootDeclaresRole(child, role))
+}
+
+export function floatingLayoutDeclaresRole(layout: Pick<FloatingLyricsLayout, 'root' | 'breakpoints' | 'widgets'>, role: FloatingLayoutRegionRole, width?: number): boolean {
+  const root = selectFloatingLayoutRoot(layout, width ?? 0)
+  if (rootDeclaresRole(root, role)) return true
+  const targets = new Set<string>()
+  collectWidgetTargets(root, targets)
+  return layout.widgets.some(widget => targets.has(widget.target) && rootDeclaresRole(widget.root, role))
+}
+
 export function floatingLayoutRendersRole(layout: Pick<FloatingLyricsLayout, 'root' | 'breakpoints' | 'widgets'>, role: FloatingLayoutRegionRole, width?: number): boolean {
   const root = selectFloatingLayoutRoot(layout, width ?? 0)
   if (rootHasRole(root, role)) return true
