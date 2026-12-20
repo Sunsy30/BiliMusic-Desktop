@@ -308,6 +308,13 @@ function applyNodeId(raw: Record<string, unknown>, field: string, state: Normali
   node.id = raw.id
 }
 
+function applyRegionHidden(raw: Record<string, unknown>, field: string, node: Record<string, unknown>) {
+  if (raw.hidden === undefined) return
+  const hidden = boolean(raw.hidden, `${field}.hidden`)
+  if (hidden && node.requiredAction !== undefined) throw new Error(`${field}.hidden`)
+  if (hidden) node.hidden = true
+}
+
 function applyRegionFields(raw: Record<string, unknown>, type: VisualLayoutNodeType, field: string, node: Record<string, unknown>, state: NormalizeState) {
   if (type !== 'region') {
     for (const key of NODE_LAYOUT_FIELDS) if (raw[key] !== undefined) throw new Error(`${field}.${key}`)
@@ -320,11 +327,7 @@ function applyRegionFields(raw: Record<string, unknown>, type: VisualLayoutNodeT
   node.accept = acceptValue(raw.accept, `${field}.accept`)
   if (raw.optional !== undefined) node.optional = boolean(raw.optional, `${field}.optional`)
   if (raw.requiredAction !== undefined) node.requiredAction = choice(raw.requiredAction, `${field}.requiredAction`, HOST_CONTROLS)
-  if (raw.hidden !== undefined) {
-    const hidden = boolean(raw.hidden, `${field}.hidden`)
-    if (hidden && node.requiredAction !== undefined) throw new Error(`${field}.hidden`)
-    if (hidden) node.hidden = true
-  }
+  applyRegionHidden(raw, field, node)
 }
 
 function applyContainerFields(raw: Record<string, unknown>, field: string, node: Record<string, unknown>) {
