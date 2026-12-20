@@ -131,6 +131,11 @@ export type VisualLayoutViewProps = {
   readonly readOnlyDecoration?: ReactNode
   readonly surfaceAttributes?: Readonly<Record<string, string | number | boolean | undefined>>
   readonly onPointerDown?: PointerEventHandler<HTMLDivElement>
+  /** Host-owned resident surface is intentionally covered or hidden (for
+   * example the persistent player bar behind an open player surface). It
+   * stays mounted for transitions but must not add a safety rail or recovery
+   * controls while inactive. */
+  readonly inactive?: boolean
   /** Internal marker used when the trusted built-in tree is already a recovery
    * fallback for an invalid, unauthorized or render-failed layout. */
   readonly recovery?: 'invalid' | 'unauthorized' | 'render'
@@ -761,6 +766,7 @@ function VisualLayoutViewBody({
   chapters,
   progressEndControl,
   onMountInfo,
+  inactive = false,
   recovery
 }: VisualLayoutViewProps) {
   const playback = useVisualPlayback()
@@ -916,7 +922,7 @@ function VisualLayoutViewBody({
   const missingSafetyControls = rawSafetyStatus.missingControls.filter(item => !stateUnavailableCapabilities.has(item.capability))
   const missingSafetySeek = rawSafetyStatus.missingSeek && !stateUnavailableCapabilities.has('seek')
   const missingSafetyVolume = rawSafetyStatus.missingVolume && !stateUnavailableCapabilities.has('volume')
-  const showSafetyControls = missingSafetyControls.length > 0 || missingSafetySeek || missingSafetyVolume
+  const showSafetyControls = !inactive && (missingSafetyControls.length > 0 || missingSafetySeek || missingSafetyVolume)
   const safetyContent = showSafetyControls ? (
     <div className="visual-layout-safety-controls" role="toolbar" aria-label="安全播放控制">
       {missingSafetyControls.map(item => (
@@ -971,7 +977,7 @@ function VisualLayoutViewBody({
   const auditCurrent = auditState?.checksSignature === allChecksSignature
   const runtimeRef = useRef<{checks: readonly LayoutMountCheck[]; checksSignature: string; fatal: boolean}>({checks: [], checksSignature: '', fatal: false})
   const committedAuditRef = useRef<{trigger: string; audited: boolean}>({trigger: '', audited: false})
-  const auditTrigger = `${allChecksSignature}|${fatal ? '1' : '0'}|${layoutAuthorized ? '1' : '0'}|${localPreview ? '1' : '0'}|${activeRecovery ?? ''}|${activeLayoutRef}|${surface}|${effectiveSnapshot.revision}|${activePluginEntry?.reference ?? ''}|${activePluginEntry?.digest ?? ''}|${width}|${safeArea.top}:${safeArea.right}:${safeArea.bottom}:${safeArea.left}`
+  const auditTrigger = `${allChecksSignature}|${fatal ? '1' : '0'}|${layoutAuthorized ? '1' : '0'}|${localPreview ? '1' : '0'}|${inactive ? '1' : '0'}|${activeRecovery ?? ''}|${activeLayoutRef}|${surface}|${effectiveSnapshot.revision}|${activePluginEntry?.reference ?? ''}|${activePluginEntry?.digest ?? ''}|${width}|${safeArea.top}:${safeArea.right}:${safeArea.bottom}:${safeArea.left}`
   const runAudit = useCallback(() => {
     if (runtimeRef.current.fatal) return
     const results = auditLayoutMounts(surfaceRef.current, runtimeRef.current.checks)
@@ -1019,31 +1025,34 @@ function VisualLayoutViewBody({
   } as CSSProperties
   const surfaceClass = classNames('visual-layout-surface', `visual-layout-surface-${surface}`, className)
   if (fatal || !root) {
+    if (inactive) return null
     return <VisualLayoutFatalRecovery surface={surface} callbacks={mergedCallbacks} preview={localPreview} className={className} onRestore={restoreBuiltin} />
   }
   return (
     <div ref={surfaceRef} className={surfaceClass} data-visual-layout={activeLayout.surface} data-layout-preview={localPreview || undefined} data-layout-recovery={activeRecovery || undefined} style={surfaceStyle}>
       {content}
-      <div className="visual-layout-safety" role="group" aria-label="播放页安全控条">
-        {safetyContent}
-        {activeRecovery && !localPreview && <VisualRecoveryControls surface={surface} callbacks={mergedCallbacks} onRestore={restoreBuiltin} showPlay={false} showBack={false} showRestore />}
-        {(onCustomize || onReset) && !activeRecovery && (
-          <div className="visual-layout-safety-actions">
-            {onCustomize && (
-              <button type="button" className="ui-btn ui-btn-ghost visual-layout-customize" data-focus="visual:customize" aria-label="自定义播放搭配" title="自定义播放搭配" onClick={onCustomize}>
-                <SlidersHorizontal size={16} aria-hidden="true" />
-                <span>自定义</span>
-              </button>
-            )}
-            {onReset && (
-              <button type="button" className="ui-btn ui-btn-ghost visual-layout-reset" data-focus="visual:reset" aria-label="恢复默认搭配" title="恢复默认搭配" onClick={onReset}>
-                <RotateCcw size={15} aria-hidden="true" />
-                <span>恢复默认</span>
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+      {!inactive && (
+        <div className="visual-layout-safety" role="group" aria-label="播放页安全控条">
+          {safetyContent}
+          {activeRecovery && !localPreview && <VisualRecoveryControls surface={surface} callbacks={mergedCallbacks} onRestore={restoreBuiltin} showPlay={false} showBack={false} showRestore />}
+          {(onCustomize || onReset) && !activeRecovery && (
+            <div className="visual-layout-safety-actions">
+              {onCustomize && (
+                <button type="button" className="ui-btn ui-btn-ghost visual-layout-customize" data-focus="visual:customize" aria-label="自定义播放搭配" title="自定义播放搭配" onClick={onCustomize}>
+                  <SlidersHorizontal size={16} aria-hidden="true" />
+                  <span>自定义</span>
+                </button>
+              )}
+              {onReset && (
+                <button type="button" className="ui-btn ui-btn-ghost visual-layout-reset" data-focus="visual:reset" aria-label="恢复默认搭配" title="恢复默认搭配" onClick={onReset}>
+                  <RotateCcw size={15} aria-hidden="true" />
+                  <span>恢复默认</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   )
 }

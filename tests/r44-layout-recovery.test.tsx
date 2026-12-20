@@ -829,4 +829,54 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       view.unmount()
     }
   })
+
+  test('inactive covered player bar stays mounted without a safety rail or recovery entry', async () => {
+    playerFixture.reset()
+    const calls: string[] = []
+    const callbacks = completePlayerCallbacks(calls)
+    const Dock = ({inactive}: {readonly inactive: boolean}) => (
+      <footer className="player-dock" data-testid="player-dock" inert={inactive}>
+        <VisualSurfaceLayout surface="player-bar" inactive={inactive} callbacks={callbacks} previewWidth={390} />
+      </footer>
+    )
+    const view = render(<Dock inactive />)
+    await flushAudit()
+    expect(view.container.querySelector('[data-testid="player-dock"]')?.hasAttribute('inert')).toBe(true)
+    expect(view.container.querySelector('.visual-layout-surface[data-visual-layout="player-bar"]')).not.toBeNull()
+    expect(view.container.querySelector('[data-visual-control="queue"]')).not.toBeNull()
+    expect(view.container.querySelector('.visual-layout-safety')).toBeNull()
+    expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull()
+    expect(view.container.querySelector('[data-layout-recovery]')).toBeNull()
+
+    view.rerender(<Dock inactive={false} />)
+    await flushAudit()
+    expect(view.container.querySelector('[data-testid="player-dock"]')?.hasAttribute('inert')).toBe(false)
+    expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull()
+    expect(view.container.querySelector('.visual-layout-safety')?.children.length).toBe(0)
+    const queue = view.container.querySelector('[data-visual-control="queue"]') as HTMLElement
+    fireEvent.click(queue)
+    expect(calls).toEqual(['queue'])
+    view.unmount()
+
+    const fatalProps = {layout: {schema: 1 as const, surface: 'unknown-surface', root: null as never}, layoutRef: 'test/layouts/hidden-fatal', surface: 'unknown-surface', params: {}, callbacks: completePlayerCallbacks(), previewWidth: 390}
+    const fatal = render(<VisualLayoutView {...fatalProps} inactive />)
+    await flushAudit()
+    expect(fatal.container.querySelector('[data-layout-recovery]')).toBeNull()
+    fatal.rerender(<VisualLayoutView {...fatalProps} inactive={false} />)
+    await flushAudit()
+    expect(fatal.container.querySelector('[data-layout-recovery="fatal"]')).not.toBeNull()
+    fatal.unmount()
+  })
+
+  test('App marks a hidden or covered resident player bar inert and inactive', async () => {
+    const app = await readFile('src/app/App.tsx', 'utf8')
+    expect(app).toContain('const barInactive = miniMode || browseInert || (queueSheet && queueOpen)')
+    const dockStart = app.indexOf('className="player-dock"')
+    const dockEnd = app.indexOf('</footer>', dockStart)
+    expect(dockStart).toBeGreaterThanOrEqual(0)
+    expect(dockEnd).toBeGreaterThan(dockStart)
+    const dock = app.slice(dockStart, dockEnd)
+    expect(dock).toContain('inert={barInactive}')
+    expect(dock).toContain('inactive={barInactive}')
+  })
 })

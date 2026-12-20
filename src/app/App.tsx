@@ -1200,6 +1200,7 @@ export function App() {
     const detailDock = isMobile && !compactPlayer && lyricsOpen
     const browseDock = true
     const phoneChapters = detailDock && isMobile && !tabletPlayer && chapters.items.length > 0
+    const barInactive = miniMode || browseInert || (queueSheet && queueOpen)
     const barSurface = visualSurfaces.bar
     const barBuiltin = isBuiltinLayoutSurface(barSurface)
     const attachQueueRef = isMobile ? !compactPlayer || !lyricsOpen : !desktopLyrics
@@ -1257,7 +1258,7 @@ export function App() {
         data-dock-crossfade={(browseDock && (!isMobile || tabletPlayer)) || undefined}
         data-dock-lyrics-open={(browseDock && lyricsOpen) || undefined}
         data-wide-tablet-dock={(browseDock && wideTabletDock) || undefined}
-        inert={(queueSheet && queueOpen) || ((compactPlayer || !isMobile) && browseInert)}
+        inert={barInactive}
         onPointerDown={startDockSwipe}
         onPointerMove={moveDockSwipe}
         onPointerUp={event => settleDockSwipe(event, true, performance.now() + 1200)}
@@ -1281,6 +1282,7 @@ export function App() {
             surface={barSurface.surface}
             params={barSurface.params}
             override={barSurface.override}
+            inactive={barInactive}
             slots={barBuiltin ? barSlots : undefined}
             nodeClasses={barBuiltin ? barNodeClasses : undefined}
             nodeAttributes={barBuiltin ? barNodeAttributes : undefined}
