@@ -60,6 +60,11 @@
         "children": [
           {
             "type": "region",
+            "id": "player.mode",
+            "accept": "control"
+          },
+          {
+            "type": "region",
             "id": "player.transport",
             "accept": "control",
             "grow": 1
@@ -201,13 +206,13 @@
         "node": "stage",
         "part": "transport",
         "set": {
-          "gap": "14px"
+          "gap": "2px"
         }
       },
       {
         "node": "stage",
         "part": "transport",
-        "minWidth": 360,
+        "minWidth": 380,
         "set": {
           "gap": "22px"
         }
