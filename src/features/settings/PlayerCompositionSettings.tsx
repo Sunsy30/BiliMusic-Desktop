@@ -2,7 +2,6 @@ import {useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} f
 import {ArrowLeft, Check, ChevronDown, ChevronRight, Layers, Palette, Shapes, SlidersHorizontal, Type} from '../../shared/icons'
 import {Select} from '../../shared/Select'
 import {SharedDialog} from '../../shared/SharedDialog'
-import {SettingsDisclosure} from './SettingsDisclosure'
 import {CompositionPreview} from './CompositionPreview'
 import {CompositionImportDialog, CompositionLayoutPanel} from './CompositionPanels'
 import {CompositionAdvancedPanel, CompositionCloseButton, CompositionExitConfirm, CompositionLyricsPanel, CompositionMoreMenu, CompositionPresetBar} from './CompositionEditorPanels'
@@ -215,7 +214,7 @@ function findCompositionReturnFocus(): HTMLElement | null {
   }
   const selectors = [
     '[data-focus="settings-composition-edit"]',
-    '.composition-setting-entry button[aria-label="编辑当前搭配"]',
+    'button.composition-setting',
     '[data-focus="player-composition"]',
     '[data-focus="visual:customize"]',
     'button[aria-label="自定义播放搭配"]',
@@ -238,25 +237,29 @@ export function PlayerCompositionSettings({large = false}: Readonly<{large?: boo
   const label = activePresetLabel(snapshot, catalog)
   const deviceName = DEVICE_CHOICES.find(choice => choice.value === snapshot.device)?.label.split(' · ')[0] ?? snapshot.device
   return (
-    <SettingsDisclosure className="composition-setting" icon={<Palette aria-hidden="true" />} title="播放搭配" description={`当前 ${label} · ${deviceName}`} summaryFocus={large ? 'settings-composition-disclosure' : undefined}>
-      <div className="composition-setting-entry">
-        <button
-          ref={editButton}
-          type="button"
-          className="ui-btn ui-btn-secondary"
-          data-focus={large ? 'settings-composition-edit' : undefined}
-          aria-label="编辑当前搭配"
-          onClick={() => {
-            editButton.current?.focus({preventScroll: true})
-            setOpen(true)
-          }}
-        >
-          <Palette size={16} aria-hidden="true" />
-          编辑当前搭配
-        </button>
-      </div>
+    <>
+      <button
+        ref={editButton}
+        type="button"
+        className="settings-card settings-navigation composition-setting"
+        data-material-role="surface"
+        data-surface="card"
+        data-focus={large ? 'settings-composition-edit' : undefined}
+        aria-haspopup="dialog"
+        onClick={() => {
+          editButton.current?.focus({preventScroll: true})
+          setOpen(true)
+        }}
+      >
+        <span className="settings-icon"><Palette size={20} aria-hidden="true" /></span>
+        <span>
+          <strong>播放搭配</strong>
+          <small>当前 {label} · {deviceName}</small>
+        </span>
+        <ChevronRight size={18} aria-hidden="true" />
+      </button>
       {open && <CompositionEditorDialog onClose={() => setOpen(false)} large={large} fallbackFocus={() => editButton.current} />}
-    </SettingsDisclosure>
+    </>
   )
 }
 

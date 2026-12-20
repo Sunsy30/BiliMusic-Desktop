@@ -771,6 +771,8 @@ class PlayerPlugin(
                             .requestApplyInsets(it)
                     }
                 }
+            } else if (args.action == "selectionFeedback") {
+                activity.window.decorView.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
             } else if (args.action == "systemTheme") {
                 val theme = systemTheme(activity.applicationContext.resources.configuration)
                 invoke.resolve(JSObject().put("theme", theme))

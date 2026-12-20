@@ -770,11 +770,20 @@ describe('R42 real built-in page tree and typed host slots', () => {
     expect(rule(composition, ":root[data-layout='mobile'] .builtin-page-layout .player-dock .dock-controls > [data-region='player.primary'] > button,")).toContain('width: 44px; height: 44px')
   })
 
+  test('compact playback never mounts a wide built-in tree after reset or plugin loss', () => {
+    for (const entry of [{kind: 'builtin', source: 'device'}, {kind: 'builtin', source: 'builtin', reason: 'inactive'}] as const) {
+      const snapshot = snapshotWithEntries([{...entry, target: 'layout:player'}], {platform: 'ios', device: 'phone'})
+      const page = resolveVisualSurfaceLayout(snapshot, undefined, 'compact-player')
+      expect(page?.layoutRef).toBe('builtin/compact-player@1')
+      expect(page?.target).toBe('layout:compact-player')
+    }
+  })
+
   test('App uses one surface resolver and one LyricsView host path with no whole-page fallback', async () => {
     const app = await readFile('src/app/App.tsx', 'utf8')
     expect(app).toContain('resolveVisualSurfaceLayout')
     expect(app).toContain("['layout:lyrics', 'layout:player']")
-    expect(app).toContain("['layout:compact-player', 'layout:player']")
+    expect(app).toContain("resolveVisualSurfaceLayout(visualSelection, visualComposition, 'compact-player')")
     expect(app).toContain("['layout:mini-player']")
     expect(app).toContain('isBuiltinLayoutSurface')
     expect(app).toContain('renderPlayerLayout')

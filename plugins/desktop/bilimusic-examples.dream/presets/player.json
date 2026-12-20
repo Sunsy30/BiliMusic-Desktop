@@ -5,15 +5,15 @@
     "lyrics.boat": "bilimusic-examples.dream/effects/rowboat-path",
     "lyrics.background": "bilimusic-examples.dream/effects/stardust",
     "player.primary": "host/controls/playPause",
-    "player.lyrics": "bilimusic-examples.dream/effects/verse"
+    "lyrics.path": "bilimusic-examples.dream/effects/verse"
   },
   "params": {
-    "accent": "#FFD89B",
-    "accent_alt": "#A1E0DB",
-    "face": "#07172D",
-    "face_alt": "#315369",
-    "rim": "#4b8d85",
-    "ink": "#FFF1CE",
+    "accent": "#62E7EF",
+    "accent_alt": "#83CFCF",
+    "face": "#07111B",
+    "face_alt": "#153040",
+    "rim": "#40717C",
+    "ink": "#C9F6F2",
     "glow": 0.5,
     "surface_alpha": 0.54
   },

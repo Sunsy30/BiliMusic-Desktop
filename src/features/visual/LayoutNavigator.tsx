@@ -1,4 +1,5 @@
-import {createContext, useContext, useMemo, useRef, useState, type ReactNode} from 'react'
+import {selectionFeedback} from '../../services/selectionFeedback'
+import {createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {entryPlayer, usePlayerStore} from '../player/playerStore'
 import {rowLabel, visibleRows} from '../player/entryPlayer'
@@ -35,6 +36,11 @@ export function LayoutNavigator({children, guard, preview, config}: Readonly<{co
   const setCursor = (i: number | null) => setSelection(i === null ? null : {index: i, source})
   const mode = page
   const index = Math.min(Math.max(0, count - 1), cursor ?? Math.max(0, playing))
+  const lastPick = useRef(selection)
+  useEffect(() => {
+    if (!preview && mode === 'queue' && selection && lastPick.current && selection.source === lastPick.current.source && selection.index !== lastPick.current.index) selectionFeedback()
+    lastPick.current = selection
+  }, [mode, preview, selection])
   const size = config.rows ?? 5
   const start = Math.max(0, Math.min(index - Math.floor((size - 1) / 2), count - size))
   function dispatch(event: 'menu' | 'select' | 'seek' | 'after') {
@@ -131,6 +137,12 @@ function PageContent({children}: Readonly<{children: ReactNode}>) {
   )
 }
 
+function markDialPosition(ring: HTMLElement, x: number, y: number) {
+  const rect = ring.getBoundingClientRect()
+  const angle = Math.atan2(y - rect.top - rect.height / 2, x - rect.left - rect.width / 2)
+  ring.style.setProperty('--dial-angle', (angle + Math.PI / 2) + 'rad')
+}
+
 export function NavigationInput({children, id}: Readonly<{children: ReactNode; id?: string}>) {
   const navigation = useContext(Context)
   const last = useRef<number | null>(null)
@@ -146,6 +158,11 @@ export function NavigationInput({children, id}: Readonly<{children: ReactNode; i
     <>
       <div
         className="presentation-keys"
+        onPointerMoveCapture={event => {
+          if (!event.isPrimary || !event.buttons || axis !== 'rotate') return
+          const ring = (event.target as Element).closest<HTMLElement>('[data-focus="player.seek-dial"]')
+          if (ring) markDialPosition(ring, event.clientX, event.clientY)
+        }}
         data-menu={menu}
         onPointerDownCapture={e => {
           if (!menu && (e.target as Element).closest('[data-focus="player.seek-dial"]')) navigation.lyrics()
@@ -156,6 +173,7 @@ export function NavigationInput({children, id}: Readonly<{children: ReactNode; i
       {menu && (
         <div
           className="presentation-picker"
+          data-axis={axis}
           role="slider"
           aria-valuemin={1}
           aria-valuemax={Math.max(1, navigation.count)}
@@ -185,6 +203,7 @@ export function NavigationInput({children, id}: Readonly<{children: ReactNode; i
             const x = e.clientX - b.x - b.width / 2,
               y = e.clientY - b.y - b.height / 2
             if (axis === 'rotate' && Math.hypot(x, y) < 1) return
+            if (axis === 'rotate') markDialPosition(e.currentTarget, e.clientX, e.clientY)
             const d = coordinate(x, y, b) - last.current
             const steps = Math.trunc((axis === 'rotate' ? Math.atan2(Math.sin(d), Math.cos(d)) : d) / step)
             if (steps) {

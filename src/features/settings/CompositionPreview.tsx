@@ -1,3 +1,7 @@
+import {appendLyricPathLayer, resolveLyricStage} from '../lyrics/lyricStageRuntime'
+import {graphemeClusters, layoutClustersOnPath} from '../lyrics/lyricStage'
+import {compileVisualEffect} from '../visual/compiler'
+import {sampleCompiledPath} from '../visual/sampler'
 import {useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {ChevronDown, Palette, Settings2} from '../../shared/icons'
@@ -96,27 +100,59 @@ function useFittedPreviewScale(frameRef: {readonly current: HTMLDivElement | nul
   return {scale}
 }
 
-function previewLyricLines(title: string) {
-  return [
-    {text: `${title} · 第一句`, secondary: '让歌词陪着你', className: 'active'},
-    {text: `${title} · 第二句`, secondary: '在这一刻轻轻响起', className: ''},
-    {text: `${title} · 第三句`, secondary: '把此刻留在心里', className: ''}
-  ]
+const sampleLines = [
+  {text: '晚风掠过山间', secondary: 'Evening breeze', className: ''},
+  {text: '星光落在水面', secondary: 'Starlight on the water', className: 'active'},
+  {text: '夜色渐渐温柔', secondary: 'A gentle night', className: ''}
+]
+
+// Sample a single frame without starting a playback clock in the editor.
+function previewPath(snapshot: VisualSelectionSnapshot, catalog: CompositionPreviewProps['catalog']) {
+  const stage = resolveLyricStage(snapshot)
+  if (stage.layout !== 'path' || stage.reducedMotion) return
+  const entry = snapshot.entries.find(item => item.target === stage.primary?.target)
+  if (!entry?.document) return
+  const manifest = previewExtensionManifest(entry, catalog)
+  if (!manifest) return
+  let compiled: ReturnType<typeof compileVisualEffect>
+  try {
+    compiled = compileVisualEffect(entry.document, {manifest, params: snapshot.preset?.params})
+  } catch {
+    return
+  }
+  const path = compiled.paths.values().next().value
+  if (!path) return
+  return {
+    draw: (root: HTMLSpanElement | null) => {
+      if (!root) return
+      root.replaceChildren()
+      appendLyricPathLayer(root.ownerDocument, root, compiled)
+    },
+    glyphs: layoutClustersOnPath(graphemeClusters(sampleLines[1].text), offset => sampleCompiledPath(path, offset))
+  }
 }
 
-function PreviewLyricsSample() {
+function PreviewLyricsSample({snapshot, catalog}: Pick<CompositionPreviewProps, 'snapshot' | 'catalog'>) {
   const preview = useVisualPreviewContext()
-  const current = useVisualPlaybackSelector(state => state.current)
+  const path = useMemo(() => previewPath(snapshot, catalog), [snapshot, catalog])
   const scale = normalizeVisualLyricScale(preview?.lyricScale ?? 1)
-  const title = current?.title || '清梦测试曲'
   return (
-    <div className="lyrics-scroll composition-preview-lyrics" data-preview-lyrics="true" data-lyric-scale={scale} style={{'--preview-lyric-scale': String(scale)} as CSSProperties}>
+    <div className="lyrics-scroll composition-preview-lyrics" data-preview-lyrics="true" data-lyric-stage={path ? 'active' : undefined} data-lyric-scale={scale} style={{'--preview-lyric-scale': String(scale)} as CSSProperties}>
       <div className="lyric-scroll-content">
-        {previewLyricLines(title).map((line, index) => (
+        {sampleLines.map((line, index) => (
           <p key={`${index}:${line.text}`} className={line.className || undefined}>
             <span className="lyric-line-scale">
               <span className="lyric-line-body">
-                <span className="lyric-original">{line.text}</span>
+                <span className="lyric-original" data-stage-typography={path && line.className ? 'path' : undefined}>
+                  {path && line.className ? (
+                    <>
+                      <span ref={path.draw} aria-hidden="true" />
+                      {path.glyphs.map(glyph => (
+                        <span className="lyric-cluster" key={glyph.index} style={{left: glyph.x + '%', top: glyph.y + '%'}}>{glyph.text}</span>
+                      ))}
+                    </>
+                  ) : line.text}
+                </span>
               </span>
               <span className="lyric-secondary">{line.secondary}</span>
             </span>
@@ -221,13 +257,11 @@ function PreviewLargeCover() {
 
 function PreviewLargeLyrics() {
   const preview = useVisualPreviewContext()
-  const current = useVisualPlaybackSelector(state => state.current)
   const scale = normalizeVisualLyricScale(preview?.lyricScale ?? 1)
-  const title = current?.title || '清梦测试曲'
   return (
     <div className="large-lyrics">
       <div className="large-lyric-window" data-lyric-scale={scale} style={{'--preview-lyric-scale': String(scale)} as CSSProperties}>
-        {previewLyricLines(title).map(line => (
+        {sampleLines.map(line => (
           <p key={line.text} className={line.className ? ['large-lyric-line', line.className].join(' ') : 'large-lyric-line'}>
             {line.text}
           </p>
@@ -428,7 +462,7 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
       </PreviewFrame>
     )
   }
-  const resolution = resolveVisualSurfaceLayout(snapshot, state.composition, [target], surface)
+  const resolution = resolveVisualSurfaceLayout(snapshot, state.composition, surface)
   if (!resolution) {
     return (
       <PreviewFrame {...frameProps}>
@@ -442,7 +476,7 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
   }
   const builtinPage = isBuiltinLayoutSurface(resolution)
   const hostClasses = previewHostClasses(device, surface, builtinPage)
-  const lyricsContent = lyrics ?? (surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample />)
+  const lyricsContent = lyrics ?? (surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} />)
   const slots = builtinPage ? buildBuiltinSlots(surface, lyricsContent) : {lyrics: lyricsContent}
   const nodeClasses = builtinPage ? builtinNodeClassesFor(surface) : undefined
   const nodeAttributes = builtinPage && surface !== 'large-screen' && surface !== 'mini-player-window' ? {'player.dock_track_group': {'data-dock-track': 'lyrics'}} : undefined

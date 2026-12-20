@@ -639,8 +639,9 @@ export function useCompositionEditor() {
 
   const layoutSurface = layoutTarget.slice('layout:'.length)
   const regionTemplates: readonly VisualLayoutRegionTemplate[] = layoutSurface === 'floating-lyrics' ? FLOATING_LAYOUT_REGION_TEMPLATES : VISUAL_LAYOUT_REGION_TEMPLATES
-  const layoutResolution = resolveVisualLayout(preview.snapshot, layoutTarget)
-  const surfaceResolution = useMemo(() => resolveVisualSurfaceLayout(preview.snapshot, draftState.composition, [layoutTarget], layoutSurface), [preview.snapshot, draftState.composition, layoutTarget, layoutSurface])
+  const surfaceResolution = useMemo(() => resolveVisualSurfaceLayout(preview.snapshot, draftState.composition, layoutSurface), [preview.snapshot, draftState.composition, layoutSurface])
+  const effectiveTarget = surfaceResolution?.target ?? layoutTarget
+  const layoutResolution = resolveVisualLayout(preview.snapshot, effectiveTarget)
   const selectedLayoutRef = surfaceResolution?.layoutRef ?? layoutResolution?.entry.reference ?? ''
   const effectiveRoot = surfaceResolution ? selectLayoutRoot(surfaceResolution.layout, deviceWidthFor(previewDevice)) : undefined
   const allRegions = effectiveRoot ? collectLayoutRegions(effectiveRoot) : []
@@ -661,28 +662,28 @@ export function useCompositionEditor() {
   }
   const moveRegion = (id: string, direction: -1 | 1) => {
     if (readOnlyPreview) return
-    const next = createMoveDraft(draftView, editContext, layoutTarget, selectedLayoutRef, effectiveRoot, layoutResolution, id, direction)
+    const next = createMoveDraft(draftView, editContext, effectiveTarget, selectedLayoutRef, effectiveRoot, layoutResolution, id, direction)
     if (next) updateComposition(next)
   }
   const removeRegion = (id: string) => {
     if (readOnlyPreview) return
     const region = regions.find(item => item.id === id)
-    const next = createHideDraft(draftView, editContext, layoutTarget, selectedLayoutRef, region)
+    const next = createHideDraft(draftView, editContext, effectiveTarget, selectedLayoutRef, region)
     if (next) updateComposition(next)
   }
   const restoreRegion = (id: string) => {
     if (readOnlyPreview || !selectedLayoutRef || !allRegions.some(region => region.id === id)) return
     const scopeKey = visualCompositionScopeKey({scope: editScope, device: previewDevice, window: editWindow, platform: currentPlatform})
-    const collected = collectEffectiveVisualAdjustments(draftState.composition.adjustments, {platform: currentPlatform, device: previewDevice, window: editWindow, target: layoutTarget, layoutRef: selectedLayoutRef})
+    const collected = collectEffectiveVisualAdjustments(draftState.composition.adjustments, {platform: currentPlatform, device: previewDevice, window: editWindow, target: effectiveTarget, layoutRef: selectedLayoutRef})
     const lowerAffects = collected.layers.some(layer => layer.scope !== scopeKey && layer.adjustments.some(adjustment => adjustment.region === id && adjustment.op !== 'restore'))
-    const options = {scope: editScope, device: previewDevice, window: editWindow, platform: currentPlatform, target: layoutTarget, layoutRef: selectedLayoutRef, region: id}
+    const options = {scope: editScope, device: previewDevice, window: editWindow, platform: currentPlatform, target: effectiveTarget, layoutRef: selectedLayoutRef, region: id}
     const next = lowerAffects ? withScopedDraftRegionRestore(draftView, options) : clearScopedDraftRegionAdjustment(draftView, options)
     updateComposition(next)
   }
   const addRegion = () => {
     if (readOnlyPreview) return
     const template = regionTemplates.find(item => item.id === templateId) ?? regionTemplates[0]
-    const result = createAddDraft({draftView, context: editContext, layoutTarget, selectedLayoutRef, effectiveRoot, layoutResolution, allRegions, template})
+    const result = createAddDraft({draftView, context: editContext, layoutTarget: effectiveTarget, selectedLayoutRef, effectiveRoot, layoutResolution, allRegions, template})
     if (!result) return
     updateComposition(result.state)
     if (result.added) setSelectedRegion(result.added)

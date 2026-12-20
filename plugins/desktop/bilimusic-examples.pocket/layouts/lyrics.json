@@ -97,8 +97,8 @@
           "background": "linear-gradient(140deg, #e5eef7, #fafcff 59%, #e5edf5)",
           "box-shadow": "0 1px 2px #fff, inset 0 1px 5px #15223866",
           "overflow": "hidden",
-          "max-height": "min(70vw, 390px)",
-          "margin-block": "auto"
+          "max-height": "min(78vw, 410px)",
+          "margin-block": "0 auto"
         }
       },
       {
@@ -590,6 +590,13 @@
         "maxHeight": 610,
         "set": {
           "flex": "1"
+        }
+      },
+      {
+        "node": "frame",
+        "part": "node",
+        "set": {
+          "padding": "6px 8px"
         }
       }
     ],

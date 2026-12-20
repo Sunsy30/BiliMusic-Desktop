@@ -3,6 +3,7 @@ import WebKit
 
 /// All window overrides and observer tokens belong to the attached WebView.
 final class PlayerWindow {
+    private lazy var selectionFeedback = UISelectionFeedbackGenerator()
     private weak var webview: WKWebView?
     private var notifications: [NSObjectProtocol] = []
     /// The orientation restored when the fullscreen player exits.
@@ -70,6 +71,9 @@ final class PlayerWindow {
 
     func handle(_ args: ControlArgs) -> Bool {
         switch args.action {
+        case "selectionFeedback":
+            selectionFeedback.selectionChanged()
+            selectionFeedback.prepare()
         case "theme":
             let preference = args.theme ?? (args.value == 1 ? "light" : "dark")
             let normalized = ["light", "dark", "system"].contains(preference) ? preference : "dark"

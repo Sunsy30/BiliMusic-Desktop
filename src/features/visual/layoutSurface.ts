@@ -118,6 +118,10 @@ export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | u
   for (const target of targets) {
     const entry = snapshot?.byTarget[target]
     if (!entry) continue
+    // Standalone plugin pages own their controls. A built-in (or a derived
+    // tree) must match the slots supplied by the compact host, even when
+    // another surface was explicitly reset or its plugin is unavailable.
+    if (surface === 'compact-player' && target !== visualLayoutTarget(surface) && (entry.kind === 'builtin' || entry.base)) continue
     // An off target keeps the legacy candidate path moving and, when nothing
     // else is selected, falls through to the trusted built-in below instead of
     // leaving the player surface empty.

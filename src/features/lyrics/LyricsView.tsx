@@ -1,3 +1,4 @@
+import {selectionFeedback} from '../../services/selectionFeedback'
 import {SeekPreviewWriter} from '../visual/seekPreview'
 import {ChapterSongEditor} from '../chapters/ChapterSongEditor'
 import {chapterAlignmentKey, markChapterAlignmentAttempted, useChapterAutoAlignment} from '../chapters/useChapterAutoAlignment'
@@ -814,6 +815,12 @@ export function LyricsView({
   const clockIndex = useLyricClockIndex(displayLines, liveClock?.() ?? lyricTimeMs, liveClock, timeline.holdUntilNext)
   // Hold the highlighted line through gaps until the next line starts.
   const activeIndex = timeline.timed ? clockIndex : -1
+  const lastScrubLine = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    const line = open && previewing && activeIndex >= 0 ? activeIndex : undefined
+    if (line !== undefined && lastScrubLine.current !== undefined && line !== lastScrubLine.current) selectionFeedback()
+    lastScrubLine.current = line
+  }, [open, previewing, activeIndex])
   const displayTitle = timeline.title
   const displayArtist = timeline.artist
   const tallStageLayout = stageActive && stageSelection.layout !== 'horizontal'

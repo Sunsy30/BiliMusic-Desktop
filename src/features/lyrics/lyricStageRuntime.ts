@@ -27,6 +27,24 @@ export type LyricStageResolution = {
   readonly errors: readonly string[]
 }
 
+export function appendLyricPathLayer(document: Document, root: HTMLElement, compiled: CompiledEffect): void {
+  if (!compiled.paths.size) return
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+  svg.setAttribute('class', 'lyric-stage-paths')
+  svg.setAttribute('viewBox', '0 0 100 100')
+  svg.setAttribute('preserveAspectRatio', 'none')
+  svg.setAttribute('aria-hidden', 'true')
+  for (const [id, path] of compiled.paths) {
+    const line = document.createElementNS(svg.namespaceURI, 'path')
+    line.setAttribute('class', 'lyric-stage-path-line')
+    line.setAttribute('d', compiledPathCss(path))
+    line.setAttribute('vector-effect', 'non-scaling-stroke')
+    line.setAttribute('data-stage-path', id)
+    svg.appendChild(line)
+  }
+  root.appendChild(svg)
+}
+
 export function lyricStageState(active: boolean, reducedMotion: boolean): 'active' | 'reduced' | undefined {
   if (!active) return undefined
   return reducedMotion ? 'reduced' : 'active'
@@ -478,24 +496,6 @@ export class LyricStageController {
     return element
   }
 
-  private createPathLayer(document: Document, root: HTMLElement, compiled: CompiledEffect): void {
-    if (!compiled.paths.size) return
-    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
-    svg.setAttribute('class', 'lyric-stage-paths')
-    svg.setAttribute('viewBox', '0 0 100 100')
-    svg.setAttribute('preserveAspectRatio', 'none')
-    svg.setAttribute('aria-hidden', 'true')
-    for (const [id, path] of compiled.paths) {
-      const line = document.createElementNS(svg.namespaceURI, 'path')
-      line.setAttribute('class', 'lyric-stage-path-line')
-      line.setAttribute('d', compiledPathCss(path))
-      line.setAttribute('vector-effect', 'non-scaling-stroke')
-      line.setAttribute('data-stage-path', id)
-      svg.appendChild(line)
-    }
-    root.appendChild(svg)
-  }
-
   private setupDomExecution(execution: EffectExecution): void {
     if (execution.domReady) return
     execution.domReady = true
@@ -503,7 +503,7 @@ export class LyricStageController {
     const decorationRoot = this.decorationRoot
     if (!decorationRoot) return
     const {compiled} = execution
-    this.createPathLayer(document, decorationRoot, compiled)
+    appendLyricPathLayer(document, decorationRoot, compiled)
     const targets: Record<string, VisualTargetBinding> = {}
     for (const target of uniqueTargets(compiled)) {
       const tracks = tracksForTarget(compiled, target)

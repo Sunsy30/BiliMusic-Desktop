@@ -258,6 +258,12 @@
   backdrop-filter: var(--bm-chrome-header-filter, var(--bm-chrome-filter, none));
 }
 
+/* Match the adjacent library pane without clipping search suggestions. */
+:root[data-layout='desktop'][data-extension-theme][data-theme-paint~='surface'] .app-shell .topbar {
+  --header-corner: var(--bm-chrome-header-radius, var(--bm-surface-radius, var(--radius-panel, 14px)));
+  border-radius: var(--header-corner) var(--header-corner) 0 0;
+}
+
 /* The route is clipped for swipe navigation. Paint the inset on the shell
    using the same gradient coordinates, without moving the header or its hit targets. */
 :root[data-layout='mobile'][data-theme-paint~='chrome-header'] .app-shell:not(.lyrics-immersive)::before {

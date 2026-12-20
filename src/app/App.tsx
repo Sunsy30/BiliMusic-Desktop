@@ -337,7 +337,7 @@ export function App() {
   const visualComposition = useSyncExternalStore(subscribeVisualComposition, getVisualComposition, getVisualComposition)
   const visualSurfaces = useMemo(() => {
     return {
-      compact: compactPlayer ? resolveVisualSurfaceLayout(visualSelection, visualComposition, ['layout:compact-player', 'layout:player'], 'compact-player') : undefined,
+      compact: compactPlayer ? resolveVisualSurfaceLayout(visualSelection, visualComposition, 'compact-player') : undefined,
       normal: normalizeNormalSurface(resolveVisualSurfaceLayout(visualSelection, visualComposition, ['layout:lyrics', 'layout:player'], isMobile ? 'lyrics' : 'player')),
       mini: resolveVisualSurface(visualSelection, visualComposition, ['layout:mini-player'], 'mini-player'),
       miniWindow: resolveVisualSurfaceLayout(visualSelection, visualComposition, 'mini-player-window'),

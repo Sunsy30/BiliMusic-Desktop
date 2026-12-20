@@ -32,6 +32,7 @@ import {
 import {ExtensionCommands} from '../plugins/Contributions'
 import {hasExtensionHost, useDesktopExtensions} from '../plugins/host'
 import {DiagnosticTimeline} from './DiagnosticTimeline'
+import {beginCompositionInstall, type InstalledComposition} from './installedComposition'
 import {PluginInstallPlan} from './PluginInstallPlan'
 import {pluginDisplayFor, type PluginDisplay} from '../../services/pluginMarketDisplay'
 import {PluginCommunityLine, PluginDetails, PluginIcon, PluginOwnershipBadge, PluginRatingSelector} from './PluginDetails'
@@ -293,6 +294,13 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
   const {install, setEnabled, uninstall, rate, grantPermission, revokePermission, rollback, clearError, reportError} = usePluginStore.getState()
   const permissions = snapshot ? applicablePluginPermissions(installedRelease, snapshot.platform) : []
   const developmentError = usePluginStore(state => state.developmentErrors?.[entry.id])
+  const [applied, setApplied] = useState<InstalledComposition>()
+  const installWithComposition = async (version: string, action: () => Promise<boolean>) => {
+    const activate = beginCompositionInstall(entry.id, version)
+    const success = await action()
+    if (success && activate) void activate().then(setApplied).catch(() => setApplied(undefined))
+    return success
+  }
   const [plannedVersion, setPlannedVersion] = useState<string>()
   const [checkingRollback, setCheckingRollback] = useState(false)
 
@@ -347,6 +355,17 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
         </div>
       </header>
       <DialogScrollRegion label="插件介绍">
+        {active && applied && (
+          <div className="plugin-message" role="status">
+            已应用「{applied.title}」
+            <button type="button" className="ui-btn ui-btn-ghost" onClick={() => {
+              setApplied(undefined)
+              void applied.undo().then(ok => {
+                if (!ok) reportError('搭配已变化，请在播放搭配中选择')
+              }).catch(() => reportError('无法撤销，请在播放搭配中选择'))
+            }}>撤销</button>
+          </div>
+        )}
         <p className="plugin-detail-description">{entry.description}</p>
         {reviewPermissions && (ready || busy === entry.id) && <p className="plugin-permission-note">{needsConsent.map(pluginPermissionLabel).join('、')}</p>}
         {installed?.executable && <ExtensionCommands plugin={entry.id} placement="plugin.tools" />}
@@ -397,7 +416,7 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
         {installed?.trusted && installed.compatible && !installed.revoked && <PluginRatingSelector name={entry.name} score={stats?.myRatings[entry.id] ?? 0} disabled={Boolean(busy)} pending={busy === `rate:${entry.id}`} onRate={score => void rate(entry.id, score)} />}
         <PluginDetails entry={entry} release={release} platform={snapshot?.platform} display={display} />
       </DialogScrollRegion>
-      {plannedVersion && <PluginInstallPlan target={entry.id} version={plannedVersion} onClose={() => setPlannedVersion(undefined)} />}
+      {plannedVersion && <PluginInstallPlan target={entry.id} version={plannedVersion} install={installWithComposition} onClose={() => setPlannedVersion(undefined)} />}
       <footer className="plugin-detail-actions" ref={actions}>
         {target && ready && (
           <button
@@ -412,7 +431,7 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
                 setPlannedVersion(target.version)
                 return
               }
-              void install(entry.id, target.version).then(installed => {
+              void installWithComposition(target.version, () => install(entry.id, target.version)).then(installed => {
                 if (!installed) return
                 focusAfterAction(previous)
               })

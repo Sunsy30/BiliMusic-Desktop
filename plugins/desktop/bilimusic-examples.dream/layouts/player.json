@@ -78,53 +78,9 @@
     "rules": [
       {
         "node": "stage",
-        "part": "node",
-        "set": {
-          "isolation": "isolate",
-          "position": "relative",
-          "border-radius": "20px",
-          "background": "radial-gradient(ellipse at 20% 15%, var(--layout-accent-soft), transparent 55%), var(--layout-face)"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "background",
-        "set": {
-          "position": "absolute",
-          "inset": "0",
-          "z-index": "-1",
-          "pointer-events": "none",
-          "background": "radial-gradient(circle at 78% 21%, var(--layout-ink) 0 12px, transparent 13px), radial-gradient(circle at 78% 21%, var(--layout-accent-soft), transparent 14%), radial-gradient(ellipse at 75% 108%, var(--layout-accent-soft), transparent 52%)"
-        }
-      },
-      {
-        "node": "stage",
         "part": "heading.secondary",
         "set": {
           "color": "var(--layout-ink)"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "lyrics.context",
-        "set": {
-          "opacity": "0",
-          "visibility": "hidden",
-          "pointer-events": "none"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "lyrics.following",
-        "set": {
-          "font-family": "serif",
-          "font-size": "clamp(24px, min(7vw, 6vh), 70px)",
-          "font-weight": "800",
-          "letter-spacing": ".055em",
-          "text-align": "center",
-          "text-wrap": "balance",
-          "line-height": "1.45",
-          "text-shadow": "0 2px 10px var(--layout-face)"
         }
       },
       {
@@ -141,120 +97,6 @@
           "position": "absolute",
           "inset": "0",
           "pointer-events": "none"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "fill-far",
-        "set": {
-          "fill": "var(--layout-face)",
-          "stroke": "none"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "fill-mid",
-        "set": {
-          "fill": "var(--layout-face)",
-          "stroke": "none"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "fill-near",
-        "set": {
-          "fill": "var(--layout-face)",
-          "stroke": "none"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "fill-accent-1",
-        "set": {
-          "fill": "var(--layout-face)",
-          "stroke": "none"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "fill-accent-2",
-        "set": {
-          "fill": "var(--layout-face)",
-          "stroke": "none"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "fill-far",
-        "set": {
-          "opacity": ".38"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "fill-mid",
-        "set": {
-          "opacity": ".56"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "fill-near",
-        "set": {
-          "opacity": ".94"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "fill-accent-1",
-        "set": {
-          "fill": "var(--layout-accent)",
-          "opacity": ".95"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "fill-accent-2",
-        "set": {
-          "fill": "var(--layout-accent)",
-          "opacity": ".95"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "line-wake",
-        "set": {
-          "stroke": "var(--layout-ink)",
-          "opacity": ".75"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "line-birds",
-        "set": {
-          "stroke": "var(--layout-ink)",
-          "opacity": ".75"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "line-flight",
-        "set": {
-          "stroke": "var(--layout-ink)",
-          "opacity": ".75"
         }
       },
       {
@@ -288,21 +130,73 @@
         "node": "stage",
         "part": "node",
         "set": {
-          "background": "radial-gradient(ellipse at 25% 14%, var(--layout-face-alt), transparent 55%), linear-gradient(172deg, var(--layout-face) 20%, var(--layout-face-alt) 61%, var(--layout-face) 87%)"
+          "isolation": "isolate",
+          "position": "relative",
+          "background": "radial-gradient(ellipse at 20% 12%, var(--layout-face-alt), transparent 67%), radial-gradient(ellipse at 84% 98%, #10303b, transparent 60%)",
+          "border-radius": "18px"
         }
       },
       {
         "node": "stage",
-        "part": "decoration",
+        "part": "background",
         "set": {
-          "background": "radial-gradient(circle, var(--layout-ink) .65px, transparent 1px) 0 0 / 83px 99px, radial-gradient(circle, var(--layout-accent) .8px, transparent 1px) 15px 6px / 133px 127px"
+          "position": "absolute",
+          "inset": "0",
+          "z-index": "-1",
+          "pointer-events": "none",
+          "background": "radial-gradient(circle at 79% 17%, #eaffff 0 2px, #94fdfb55 3px, transparent 15px), radial-gradient(circle, #bbfcff77 .7px, transparent 1px) 0 0 / 79px 91px, radial-gradient(circle, #95ebff55 .6px, transparent 1px) 32px 19px / 53px 67px"
         }
       },
       {
         "node": "stage",
-        "part": "paths",
+        "part": "lyrics.context",
         "set": {
-          "mask-image": "linear-gradient(to bottom, black 88%, transparent)"
+          "opacity": ".46",
+          "color": "var(--layout-ink)"
+        }
+      },
+      {
+        "node": "stage",
+        "part": "lyrics.following",
+        "set": {
+          "font-weight": "700",
+          "text-align": "center",
+          "color": "var(--layout-accent)"
+        }
+      },
+      {
+        "node": "stage",
+        "part": "lyrics.translation",
+        "set": {
+          "color": "var(--layout-ink)",
+          "font-size": "var(--text-14)"
+        }
+      },
+      {
+        "node": "stage",
+        "part": "shape",
+        "shape": "arc",
+        "set": {
+          "stroke": "#83CFCF",
+          "opacity": ".36"
+        }
+      },
+      {
+        "node": "stage",
+        "part": "shape",
+        "shape": "tide",
+        "set": {
+          "stroke": "#83CFCF",
+          "opacity": ".36"
+        }
+      },
+      {
+        "node": "stage",
+        "part": "shape",
+        "shape": "wake",
+        "set": {
+          "stroke": "#83CFCF",
+          "opacity": ".18"
         }
       }
     ]

@@ -711,7 +711,7 @@ test('R33 host layout wiring covers app surfaces, readonly window layout and kee
   const editorPreview = await read('src/features/settings/CompositionPreview.tsx')
   const editorData = await read('src/features/settings/compositionEditorData.ts')
   assert.ok(app.includes("resolveVisualSurfaceLayout(visualSelection, visualComposition, ['layout:lyrics', 'layout:player']"))
-  assert.ok(app.includes("['layout:compact-player', 'layout:player']"))
+  assert.ok(app.includes("resolveVisualSurfaceLayout(visualSelection, visualComposition, 'compact-player')"))
   assert.ok(app.includes("['layout:mini-player']"))
   assert.ok(app.includes('isBuiltinLayoutSurface'))
   assert.equal(app.includes('isBuiltinSurface('), false)

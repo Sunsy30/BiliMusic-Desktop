@@ -1,14 +1,15 @@
 {
   "schema": 1,
   "match": {
-    "role": "text.line",
+    "role": "text.word",
     "intent": "highlight",
-    "region": "player.lyrics"
+    "region": "lyrics.path"
   },
-  "driver": "lyrics.line",
+  "driver": "lyrics.word",
   "capabilities": [
-    "text.measure",
-    "visual.keyframes"
+    "lyrics.word",
+    "visual.keyframes",
+    "visual.paths"
   ],
   "platforms": [
     "macos",
@@ -19,44 +20,113 @@
     "car",
     "harmony"
   ],
+  "paths": [
+    {
+      "id": "arc",
+      "kind": "quadratic",
+      "from": [
+        6,
+        68
+      ],
+      "control": [
+        50,
+        10
+      ],
+      "to": [
+        94,
+        68
+      ]
+    }
+  ],
   "tracks": [
     {
-      "target": "text.line",
+      "target": "text.word",
       "property": "color",
       "keys": [
         [
           0,
-          "#F8B365"
-        ],
-        [
-          0.32,
-          "#FFEABF"
+          "#8FA5B7"
         ],
         [
           1,
-          "#FFF5DD"
+          "#63EBF3"
         ]
       ],
       "easing": "ease-out"
     },
     {
-      "target": "text.line",
+      "target": "text.word",
       "property": "scale",
       "keys": [
         [
           0,
-          0.92
-        ],
-        [
-          0.14,
           1
         ],
         [
           1,
-          1.035
+          1.08
         ]
       ],
       "easing": "ease-out"
+    },
+    {
+      "target": "text.translation",
+      "property": "opacity",
+      "keys": [
+        [
+          0,
+          0.12
+        ],
+        [
+          0.72,
+          1
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "easing": "ease-out",
+      "offset": 0.12
+    },
+    {
+      "target": "text.translation",
+      "property": "translateY",
+      "keys": [
+        [
+          0,
+          4
+        ],
+        [
+          0.7,
+          0
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "easing": "ease-out",
+      "offset": 0.12
+    },
+    {
+      "target": "path.arc",
+      "property": "opacity",
+      "keys": [
+        [
+          0,
+          0.25
+        ],
+        [
+          0.5,
+          0.5
+        ],
+        [
+          1,
+          0.25
+        ]
+      ],
+      "easing": "ease-in-out"
     }
   ],
   "fallback": "host"

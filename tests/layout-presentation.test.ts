@@ -9,7 +9,7 @@ const load = (name: string, file: string) => JSON.parse(readFileSync('plugins/de
 test('layout style, path names and navigation belong to the package', () => {
   for (const name of ['dream', 'pocket']) {
     const manifest = load(name, 'manifest')
-    const layout = JSON.parse(JSON.stringify(load(name, 'layouts/player')).replaceAll('"stage"', '"custom"').replaceAll(':"input"', ':"custom"').replaceAll('fill-far', 'renamed'))
+    const layout = JSON.parse(JSON.stringify(load(name, 'layouts/player')).replaceAll('"stage"', '"custom"').replaceAll(':"input"', ':"custom"').replaceAll('tide', 'renamed'))
     validateVisualDocument({...manifest, id: 'other.author'}, 'layouts', layout)
     const compiled = compileVisualLayout(layout)
     if (!compiled.ok) throw Error(compiled.reason)

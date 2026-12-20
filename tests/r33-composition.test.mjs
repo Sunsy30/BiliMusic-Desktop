@@ -361,7 +361,7 @@ test('surface resolution wires lyrics and mini-player layouts independently with
 test('production wiring covers normal, lyrics, compact and mini surfaces without whole-file lint disables', async () => {
   const app = await readFile(new URL('../src/app/App.tsx', import.meta.url), 'utf8')
   assert.ok(app.includes("'layout:player'"))
-  assert.ok(app.includes("'layout:compact-player'"))
+  assert.ok(app.includes("'compact-player'"))
   assert.ok(app.includes("'layout:lyrics'"))
   assert.ok(app.includes("'layout:mini-player'"))
   assert.ok(app.includes('renderVisualLayout'))

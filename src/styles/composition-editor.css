@@ -2,22 +2,8 @@
  * Overlay safe-area and viewport geometry come from viewport.css (.ui-frame-layer).
  * Host page layouts stay in visual-composition.css and large-screen.css. */
 /* Composition editor: preview-first layout with compact entries and contextual panels. */
-.composition-setting-entry {
-  display: grid;
-  min-width: 0;
-}
-
-.composition-setting-entry .ui-btn {
-  display: inline-grid;
-  grid-auto-flow: column;
-  align-items: center;
-  justify-items: center;
-  gap: 6px;
-  justify-self: start;
-  min-height: 36px;
-  padding: 6px 12px;
-  border-radius: 10px;
-  font-size: var(--text-12);
+.composition-editor:not(.composition-editor-large) button.ui-select {
+  font-size: var(--text-13);
 }
 
 .composition-editor {
@@ -1508,7 +1494,6 @@
 }
 
 @media (max-width: 960px), (pointer: coarse) {
-  .composition-setting-entry .ui-btn,
   .composition-import-dialog .ui-btn,
   .composition-editor .ui-btn,
   .composition-editor button,
@@ -1574,7 +1559,6 @@
   min-height: var(--large-target, 48px);
 }
 
-:root[data-layout='large'] .composition-setting-entry .ui-btn,
 :root[data-layout='large'] .composition-confirm-actions .ui-btn,
 .large-dialog.composition-confirm-dialog .ui-btn {
   min-height: var(--large-target, 48px);

@@ -6,7 +6,7 @@ import {describePluginPermissionScope} from '../plugins/pluginPermissionScope'
 import {commandErrorMessage} from '../../services/userErrors'
 import {pluginPermissionLabel, usePluginStore, type PluginInstallPlan as InstallPlan} from '../../services/pluginRegistry'
 
-export function PluginInstallPlan({target, version, onClose}: Readonly<{target: string; version: string; onClose: () => void}>) {
+export function PluginInstallPlan({target, version, install, onClose}: Readonly<{target: string; version: string; install: (version: string, action: () => Promise<boolean>) => Promise<boolean>; onClose: () => void}>) {
   const [omitted, setOmitted] = useState<string[]>([])
   const [grantsOff, setGrantsOff] = useState<string[]>([])
   const [plan, setPlan] = useState<InstallPlan>()
@@ -58,7 +58,7 @@ export function PluginInstallPlan({target, version, onClose}: Readonly<{target: 
     if (!plan || busy) return
     const account = accountEpoch()
     const grants = Object.fromEntries(plan.packages.filter(row => !row.alreadyActive).map(row => [row.id, row.permissions.filter(permission => permission.required !== false || !grantsOff.includes(`${row.id}:${permission.name}`)).map(({name, scope}) => ({name, scope}))]))
-    if ((await usePluginStore.getState().applyInstallPlan({id: plan.id, target, version, omitted, grants})) && account === accountEpoch()) onClose()
+    if ((await install(version, () => usePluginStore.getState().applyInstallPlan({id: plan.id, target, version, omitted, grants}))) && account === accountEpoch()) onClose()
   }
 
   return (
