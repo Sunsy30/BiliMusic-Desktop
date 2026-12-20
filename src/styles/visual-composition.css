@@ -711,6 +711,26 @@
   padding: calc(4px + var(--layout-safe-top, 0px)) calc(14px + var(--layout-safe-right, 0px)) calc(12px + var(--layout-safe-bottom, 0px)) calc(14px + var(--layout-safe-left, 0px));
 }
 
+.mobile-player-surface .visual-host-control,
+.mobile-player-surface .lyrics-close,
+.mobile-player-surface .compact-volume-toggle,
+.mobile-player-surface .lyrics-actions > button,
+.mobile-player-surface .lyrics-actions .action-menu-trigger,
+.mobile-player-surface .lyrics-meta-actions > [data-region] > button,
+.mobile-player-surface .visual-layout-customize,
+.mobile-player-surface .visual-layout-reset {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+:root[data-layout='mobile'] .mobile-player-surface .lyrics-topbar {
+  grid-template-columns: 44px minmax(0, 1fr);
+}
+
+:root[data-layout='mobile'] .mobile-player-surface .lyrics-topbar[data-duplicate-preview] {
+  grid-template-columns: minmax(44px, 1fr) max-content minmax(44px, 1fr);
+}
+
 .desktop-lyrics-surface > .visual-layout-surface {
   grid-column: 1 / -1;
   grid-row: 1 / -1;
@@ -2014,8 +2034,8 @@
   :root[data-layout='mobile'] .builtin-page-layout .player-dock .dock-controls > [data-region='player.transport'] > button:nth-child(2) {
     grid-area: 2 / 3;
     justify-self: center;
-    width: 42px;
-    height: 42px;
+    width: 44px;
+    height: 44px;
   }
 
   :root[data-layout='mobile'] .builtin-page-layout .player-dock .dock-controls > [data-region='player.next'] > button,

@@ -1,6 +1,9 @@
 /* One continuous cover layer for the complete window, including playback chrome. */
 :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive > .immersive-backdrop { position:fixed;inset:0;z-index:18; }
 .desktop-lyrics-surface.lyrics-immersive > .immersive-backdrop { position:absolute;z-index:-1; }
+/* The compact mobile surface owns the complete page; keep its cover layer
+   behind both built-in and external layout content instead of above controls. */
+.mobile-player-surface.lyrics-immersive > .immersive-backdrop { position:absolute;z-index:-1; }
 :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .lyrics-view { background:transparent; }
 :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .lyrics-topbar,:is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .lyrics-album-pane { border-color:transparent; }
 :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .lyrics-topbar .action-menu-trigger { border:0;background:transparent;box-shadow:none; }

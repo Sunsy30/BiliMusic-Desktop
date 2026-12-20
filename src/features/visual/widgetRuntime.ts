@@ -110,7 +110,10 @@ export function validateVisualWidgetAction(action: string, value: unknown, entry
 }
 
 // A renderer owns one value domain. Never mix the dial's initial value with
-// a different slider action, or report bindings that were not mounted.
+// a different slider action, or report bindings that were not mounted. A
+// widget may declare both a dial and a horizontal bar for the same action;
+// they share one renderer/model so only one control exists and each pointer
+// or keyboard operation dispatches one command.
 const RATIO_CONTROLS = [
   {action: 'player.setVolume', capability: 'volume', label: '音量', commit: 'live', read: (state: VisualPlaybackController['state']) => state.volume},
   {action: 'player.seek', capability: 'seek', label: '播放进度', commit: 'end', read: (state: VisualPlaybackController['state']) => (state.durationSeconds > 0 ? state.progressSeconds / state.durationSeconds : 0)}
@@ -140,6 +143,13 @@ function ratioGesture(gesture: CompiledGesture, control: RatioControl): Compiled
   return {...gesture, continuous: event === 'update', bindings: [{...binding, event}, ...taps]}
 }
 
+function selectRatioGestures(gestures: readonly CompiledGesture[]): readonly CompiledGesture[] {
+  const dial = gestures.find(gesture => gesture.kind === 'rotation' || gesture.axis === 'angle')
+  const bar = gestures.find(gesture => gesture.kind !== 'rotation' && gesture.axis !== 'angle')
+  if (dial) return bar ? [dial, bar] : [dial]
+  return bar ? [bar] : []
+}
+
 export function prepareWidgetControls(entry: VisualEffectiveEntry, snapshot: VisualSelectionSnapshot, surface: string, params: Readonly<Record<string, unknown>>, previewManifest?: VisualManifestLike): readonly WidgetControl[] | undefined {
   const manifest = visualWidgetManifest(entry, snapshot, previewManifest)
   const widget = compileRuntimeWidget(entry, snapshot, params, previewManifest)
@@ -150,12 +160,14 @@ export function prepareWidgetControls(entry: VisualEffectiveEntry, snapshot: Vis
   const controls: WidgetControl[] = []
   for (const control of RATIO_CONTROLS) {
     const gestures = widget.gestures.map(gesture => ratioGesture(gesture, control)).filter((item): item is CompiledGesture => Boolean(item))
-    const selected = gestures.find(item => item.kind === 'rotation') ?? gestures[0]
-    const mapping = selected?.bindings[0]?.mapping
+    const activeGestures = selectRatioGestures(gestures)
+    const selected = activeGestures[0]
+    if (!selected) continue
+    const mapping = selected.bindings[0]?.mapping
     if (!mapping) continue
     const reachesInput = selected.kind === 'rotation' ? mapping.input === 'angle' && mapping.inMin === -180 && mapping.inMax === 180 : (mapping.input === 'progress' || mapping.input === 'value') && mapping.inMin === 0 && mapping.inMax === 1
     const fullRange = reachesInput && Math.min(mapping.outMin, mapping.outMax) === 0 && Math.max(mapping.outMin, mapping.outMax) === 1
-    controls.push({...control, fullRange, widget: {...widget, gestures: [selected]}, manifest, preview: Boolean(previewManifest && !visualExtensionForEntry(entry, snapshot))})
+    controls.push({...control, fullRange, widget: {...widget, gestures: activeGestures}, manifest, preview: Boolean(previewManifest && !visualExtensionForEntry(entry, snapshot))})
   }
   return controls
 }
