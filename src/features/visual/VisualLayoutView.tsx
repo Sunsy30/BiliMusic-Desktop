@@ -19,7 +19,7 @@ import {visualExtensionForEntry} from '../motion/visualBridge'
 import {resolveVisualSurfaceLayout} from './layoutSurface'
 import type {VisualEffectiveEntry, VisualSelectionSnapshot} from './rules'
 import type {PlaybackChapter} from '../../domain/playbackChapters'
-import {auditLayoutMounts, layoutMountCheckSignature, type LayoutMountAudit, type LayoutMountCheck} from './layoutMountAudit'
+import {auditLayoutMounts, layoutMountCheckSignature, layoutSurfaceInert, type LayoutMountAudit, type LayoutMountCheck} from './layoutMountAudit'
 import {observeLayoutMounts} from './layoutMountObserver'
 
 // Compatibility re-export for existing R33 imports; layout.ts and visual/index.ts remain the primary entry points.
@@ -925,6 +925,7 @@ function VisualLayoutViewBody({
   const [auditState, setAuditState] = useState<{
     readonly checksSignature: string
     readonly resultSignature: string
+    readonly surfaceInert: boolean
     readonly results: ReadonlyMap<string, LayoutMountAudit>
   } | null>(null)
   const surfaceRef = useRef<HTMLDivElement>(null)
@@ -949,7 +950,12 @@ function VisualLayoutViewBody({
   const missingSafetyControls = rawSafetyStatus.missingControls.filter(item => !stateUnavailableCapabilities.has(item.capability))
   const missingSafetySeek = rawSafetyStatus.missingSeek && !stateUnavailableCapabilities.has('seek')
   const missingSafetyVolume = rawSafetyStatus.missingVolume && !stateUnavailableCapabilities.has('volume')
-  const showSafetyControls = !inactive && (missingSafetyControls.length > 0 || missingSafetySeek || missingSafetyVolume)
+  // A host modal can inert the whole surface root or one of its ancestors.
+  // While blocked, the audit still reports the real DOM state (no capability
+  // is faked), but the safety rail must not duplicate controls behind the
+  // modal. Partial inert nodes inside the surface are not blocked.
+  const surfaceInert = auditState?.surfaceInert === true
+  const showSafetyControls = !inactive && !surfaceInert && (missingSafetyControls.length > 0 || missingSafetySeek || missingSafetyVolume)
   const safetyContent = showSafetyControls ? (
     <div className="visual-layout-safety-controls" role="toolbar" aria-label="安全播放控制">
       {missingSafetyControls.map(item => (
@@ -1007,9 +1013,11 @@ function VisualLayoutViewBody({
   const auditTrigger = `${allChecksSignature}|${fatal ? '1' : '0'}|${layoutAuthorized ? '1' : '0'}|${localPreview ? '1' : '0'}|${inactive ? '1' : '0'}|${activeRecovery ?? ''}|${activeLayoutRef}|${surface}|${effectiveSnapshot.revision}|${activePluginEntry?.reference ?? ''}|${activePluginEntry?.digest ?? ''}|${width}|${safeArea.top}:${safeArea.right}:${safeArea.bottom}:${safeArea.left}`
   const runAudit = useCallback(() => {
     if (runtimeRef.current.fatal) return
-    const results = auditLayoutMounts(surfaceRef.current, runtimeRef.current.checks)
+    const surface = surfaceRef.current
+    const surfaceInert = layoutSurfaceInert(surface)
+    const results = auditLayoutMounts(surface, runtimeRef.current.checks)
     const resultSignature = JSON.stringify([...results.entries()].map(([key, value]) => [key, value.effective, value.reason ?? '', value.binding ?? '']))
-    setAuditState(previous => (previous && previous.checksSignature === runtimeRef.current.checksSignature && previous.resultSignature === resultSignature ? previous : {checksSignature: runtimeRef.current.checksSignature, resultSignature, results}))
+    setAuditState(previous => (previous && previous.checksSignature === runtimeRef.current.checksSignature && previous.resultSignature === resultSignature && previous.surfaceInert === surfaceInert ? previous : {checksSignature: runtimeRef.current.checksSignature, resultSignature, surfaceInert, results}))
   }, [setAuditState])
   // Recheck real DOM state only when the audited declarations/authority change
   // or a targeted geometry/DOM invalidation arrives; unrelated renders do not

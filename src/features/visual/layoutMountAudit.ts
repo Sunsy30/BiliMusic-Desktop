@@ -90,6 +90,17 @@ export function collectLayoutMountTargets(root: Element, checks: readonly Layout
   return {elements, containers}
 }
 
+/** True only when the whole layout surface is inert, either on the surface
+ * root itself (host sibling lock) or on an ancestor (host app/modal lock).
+ * Inert descendants stay local: the safety rail sits beside them and must
+ * still fill the controls those regions really stop providing. */
+export function layoutSurfaceInert(root: Element | null): boolean {
+  for (let current = root; current; current = current.parentElement) {
+    if (current.hasAttribute('inert') || (current as HTMLElement).inert === true) return true
+  }
+  return false
+}
+
 export function isMountStructureNode(node: Node): boolean {
   if (node.nodeType !== 1) return false
   const element = node as Element

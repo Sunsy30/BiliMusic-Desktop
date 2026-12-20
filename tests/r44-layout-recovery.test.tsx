@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import {readFile} from 'node:fs/promises'
-import {useSyncExternalStore, type CSSProperties, type ReactNode} from 'react'
+import {useRef, useSyncExternalStore, type CSSProperties, type ReactNode} from 'react'
 import {act, cleanup, fireEvent, render, waitFor} from '@testing-library/react'
 import {afterEach, describe, expect, test, vi} from 'vitest'
+import {lockDialogBackground} from '../src/shared/overlayStack'
+import {useModalFocus} from '../src/shared/useModalFocus'
 
 type PlayerCall = [string, ...unknown[]]
 
@@ -220,6 +222,17 @@ function completePlayerLayout() {
 
 function completePlayerCallbacks(calls: string[] = []) {
   return {onBack: () => calls.push('back'), onQueue: () => calls.push('queue'), onFavorite: () => calls.push('favorite'), onDisplayToggle: () => calls.push('display')}
+}
+
+function HostModalDialog({open}: {readonly open: boolean}) {
+  const dialog = useRef<HTMLDivElement>(null)
+  useModalFocus(dialog, open)
+  if (!open) return null
+  return (
+    <div ref={dialog} role="dialog" aria-modal="true" aria-label="测试对话框">
+      <button type="button">关闭测试对话框</button>
+    </div>
+  )
 }
 
 function VisibilityHost({hidden, children}: {readonly hidden: boolean; readonly children: ReactNode}) {
@@ -1586,5 +1599,88 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
     const dock = app.slice(dockStart, dockEnd)
     expect(dock).toContain('inert={barInactive}')
     expect(dock).toContain('inactive={barInactive}')
+  })
+
+  test('host dialog inert on the layout surface pauses the safety fill and resumes auditing on close', async () => {
+    playerFixture.reset()
+    const layout = completePlayerLayout()
+    const infos: VisualLayoutMountInfo[] = []
+    const renderHost = (open: boolean) => (
+      <div data-testid="modal-host">
+        <VisualLayoutView layout={layout} layoutRef="test/layouts/modal-inert" surface="player" params={{}} callbacks={completePlayerCallbacks()} previewWidth={390} onMountInfo={info => infos.push(info)} />
+        <div data-testid="host-interaction-layer">
+          <HostModalDialog open={open} />
+        </div>
+      </div>
+    )
+    const view = render(renderHost(false))
+    await flushAudit()
+    await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull())
+    const surface = view.container.querySelector('.visual-layout-surface') as HTMLElement
+    expect(surface.hasAttribute('inert')).toBe(false)
+
+    view.rerender(renderHost(true))
+    await waitFor(() => expect(surface.hasAttribute('inert')).toBe(true))
+    await flushAudit()
+    await waitFor(() => expect(infos.at(-1)?.layoutCapabilities).not.toContain('play'))
+    expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull()
+    expect(infos.at(-1)?.safety.shown).toBe(false)
+    expect(infos.at(-1)?.controls.find(item => item.control === 'playPause')?.available).toBe(false)
+
+    view.rerender(renderHost(false))
+    await waitFor(() => expect(surface.hasAttribute('inert')).toBe(false))
+    await flushAudit()
+    await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull())
+    await waitFor(() => expect(infos.at(-1)?.layoutCapabilities).toContain('play'))
+    expectUniqueClickablePlayback(view)
+    view.unmount()
+  })
+
+  test('host inert lock on an ancestor pauses the safety fill and immediately resumes it after release', async () => {
+    playerFixture.reset()
+    const layout = customLayout({type: 'column', children: [{type: 'region', id: 'player.mode', accept: 'control'}]})
+    const view = render(
+      <div data-testid="locked-host-root">
+        <VisualLayoutView layout={layout} layoutRef="test/layouts/ancestor-lock" surface="player" params={{}} callbacks={completePlayerCallbacks()} previewWidth={390} />
+      </div>
+    )
+    await flushAudit()
+    await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls [data-focus="visual:play"]')).not.toBeNull())
+    const root = view.getByTestId('locked-host-root')
+    let release: () => void = () => undefined
+    act(() => {
+      release = lockDialogBackground(root)
+    })
+    await waitFor(() => expect(root.hasAttribute('inert')).toBe(true))
+    await flushAudit()
+    await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull())
+    act(() => release())
+    await waitFor(() => expect(root.hasAttribute('inert')).toBe(false))
+    await flushAudit()
+    await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls [data-focus="visual:play"]')).not.toBeNull())
+    expect(view.getAllByRole('button', {name: '暂停'})).toHaveLength(1)
+    view.unmount()
+  })
+
+  test('local inert inside the active surface still fills missing controls', async () => {
+    playerFixture.reset()
+    const view = render(<VisualLayoutView layout={completePlayerLayout()} layoutRef="test/layouts/local-inert" surface="player" params={{}} callbacks={completePlayerCallbacks()} previewWidth={390} />)
+    await flushAudit()
+    await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull())
+    const surface = view.container.querySelector('.visual-layout-surface') as HTMLElement
+    const region = view.container.querySelector('[data-region="player.transport"]') as HTMLElement
+    act(() => {
+      region.setAttribute('inert', '')
+    })
+    await flushAudit()
+    await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls [data-focus="visual:play"]')).not.toBeNull())
+    expect(surface.hasAttribute('inert')).toBe(false)
+    act(() => {
+      region.removeAttribute('inert')
+    })
+    await flushAudit()
+    await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull())
+    expect(view.getAllByRole('button', {name: '暂停'})).toHaveLength(1)
+    view.unmount()
   })
 })
