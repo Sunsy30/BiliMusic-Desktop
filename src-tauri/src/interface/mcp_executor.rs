@@ -10,6 +10,7 @@
 
 use crate::{
     infrastructure::bmmcp::{
+        gateway::AuthorizedSession,
         policy::ToolExecutor,
         registry::{RegisteredTool, ToolOwner},
         search::{TOOL_SEARCH_NAME, ToolSearch},
@@ -62,6 +63,7 @@ impl ToolExecutor for HostExecutor {
         &'a self,
         tool: RegisteredTool,
         arguments: Option<Map<String, Value>>,
+        session: Option<AuthorizedSession>,
         cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>> {
         Box::pin(async move {
@@ -70,12 +72,25 @@ impl ToolExecutor for HostExecutor {
             // `bm.tool_search` reads the live registry, so it runs in the host
             // instead of asking the window.
             if owner == ToolOwner::Builtin && name == TOOL_SEARCH_NAME {
-                return self.search.execute(tool, arguments, cancellation).await;
+                return self
+                    .search
+                    .execute(tool, arguments, session, cancellation)
+                    .await;
             }
             let input = arguments.map_or(Value::Null, Value::Object);
             let result = match owner {
                 ToolOwner::Plugin { .. } => self.caller.call(tool, input, cancellation).await,
-                ToolOwner::Builtin => self.builtins.call(&name, input, cancellation).await,
+                ToolOwner::Builtin => {
+                    let Some(session) = session else {
+                        return Ok(failure_response(&PluginFailure::new(
+                            "stale_context",
+                            "缺少账号会话授权",
+                        )));
+                    };
+                    self.builtins
+                        .call(&name, input, session, cancellation)
+                        .await
+                }
             };
             match result {
                 Ok(value) => Ok(response(value)),
@@ -162,6 +177,7 @@ mod tests {
             &'a self,
             name: &str,
             input: Value,
+            _session: AuthorizedSession,
             _cancellation: CancellationToken,
         ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>> {
             self.calls.lock().unwrap().push((name.to_owned(), input));
@@ -224,6 +240,10 @@ mod tests {
         )
     }
 
+    fn session() -> Option<AuthorizedSession> {
+        Some(AuthorizedSession::new("account-a"))
+    }
+
     #[tokio::test]
     async fn routes_plugin_tools_to_their_owner() {
         let fake = Fake::new(Ok(json!({"items": [1, 2]})));
@@ -232,6 +252,7 @@ mod tests {
             .execute(
                 plugin_tool(),
                 Some(Map::from_iter([("query".to_owned(), json!("x"))])),
+                session(),
                 CancellationToken::new(),
             )
             .await
@@ -258,7 +279,7 @@ mod tests {
             let fake = Fake::new(Ok(Value::Null));
             let executor = executor(fake.clone(), FakeBuiltins::unused());
             let token = CancellationToken::new();
-            let queued = executor.execute(approved.clone(), None, token.clone());
+            let queued = executor.execute(approved.clone(), None, session(), token.clone());
 
             assert!(tools.unregister(approved.owner(), approved.name()));
             let replacement = register_tool(&tools, instance);
@@ -278,7 +299,7 @@ mod tests {
     async fn scalar_results_stay_text_only() {
         let executor = executor(Fake::new(Ok(json!("done"))), FakeBuiltins::unused());
         let response = executor
-            .execute(plugin_tool(), None, CancellationToken::new())
+            .execute(plugin_tool(), None, session(), CancellationToken::new())
             .await
             .unwrap();
         let result = complete(response);
@@ -293,7 +314,7 @@ mod tests {
             FakeBuiltins::unused(),
         );
         let response = executor
-            .execute(plugin_tool(), None, CancellationToken::new())
+            .execute(plugin_tool(), None, session(), CancellationToken::new())
             .await
             .unwrap();
         assert_eq!(complete(response).is_error, Some(true));
@@ -305,7 +326,7 @@ mod tests {
         let builtins = FakeBuiltins::new(Ok(json!({"status": "playing"})));
         let executor = executor(fake.clone(), builtins.clone());
         let response = executor
-            .execute(builtin_tool(), None, CancellationToken::new())
+            .execute(builtin_tool(), None, session(), CancellationToken::new())
             .await
             .unwrap();
         assert_eq!(
@@ -324,9 +345,22 @@ mod tests {
         let builtins = FakeBuiltins::new(Err(PluginFailure::new("timeout", "窗口没有响应")));
         let executor = executor(Fake::new(Ok(Value::Null)), builtins);
         let response = executor
-            .execute(builtin_tool(), None, CancellationToken::new())
+            .execute(builtin_tool(), None, session(), CancellationToken::new())
             .await
             .unwrap();
         assert_eq!(complete(response).is_error, Some(true));
+    }
+
+    #[tokio::test]
+    async fn builtins_refuse_calls_without_an_authorized_session() {
+        let builtins = FakeBuiltins::unused();
+        let executor = executor(Fake::new(Ok(Value::Null)), builtins.clone());
+        let response = executor
+            .execute(builtin_tool(), None, None, CancellationToken::new())
+            .await
+            .unwrap();
+        let result = complete(response);
+        assert_eq!(result.is_error, Some(true));
+        assert!(builtins.calls.lock().unwrap().is_empty());
     }
 }

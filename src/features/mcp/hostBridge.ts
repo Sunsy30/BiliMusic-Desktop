@@ -8,6 +8,7 @@ import {candidateLines} from '../../domain/lrc'
 import * as library from '../../services/desktopApi'
 import {searchLyrics, searchMetadataCatalog} from '../../services/desktopApi'
 import {searchReplacementVideos} from '../../services/playlistImport'
+import {accountEpoch} from '../../services/accountScope'
 import {dispatchMcpRequest, plainTrack, type McpPorts, type McpRequest} from './dispatch'
 
 /** Host → window request for a built-in `bm.*` tool call. */
@@ -99,28 +100,69 @@ const ports: McpPorts = {playerState, queue, catalog, library: libraryPage}
 
 let epoch = 0
 
+const STALE_CONTEXT = {code: 'stale_context', message: '账号会话已切换，结果已丢弃'}
+
 /** Installs the host bridge in the main window. Returns an uninstaller. */
 export function installMcpHostBridge() {
   if (!isTauri()) return () => undefined
   const current = ++epoch
   const inFlight = new Map<string, AbortController>()
   const complete = (request: string, result?: unknown, error?: {code: string; message: string}) => invoke('mcp_complete', error ? {request, error} : {request, result}).catch(() => undefined)
+  const discard = (request: string) => complete(request, undefined, STALE_CONTEXT)
+  const stillCurrent = async (startedEpoch: number, expected: string) => {
+    if (accountEpoch() !== startedEpoch) return false
+    try {
+      return (await invoke<string>('account_session')) === expected
+    } catch {
+      return false
+    }
+  }
+  const accountChanging = () => {
+    for (const [request, controller] of inFlight) {
+      if (controller.signal.aborted) continue
+      controller.abort()
+      inFlight.delete(request)
+      void discard(request)
+    }
+  }
+  window.addEventListener('bilimusic-account-changing', accountChanging)
   const listeners = Promise.all([
     listen<McpRequest>(MCP_REQUEST_EVENT, ({payload}) => {
       const controller = new AbortController()
       inFlight.set(payload.request, controller)
-      void dispatchMcpRequest(ports, payload, controller.signal)
-        .then(result => {
-          if (controller.signal.aborted) return undefined
-          return complete(payload.request, result)
-        })
-        .catch((error: unknown) => {
+      const startedEpoch = accountEpoch()
+      void (async () => {
+        if (!(await stillCurrent(startedEpoch, payload.expectedAccountSession))) {
           if (controller.signal.aborted) return
-          const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'internal'
-          const message = error instanceof Error && error.message ? error.message : '内置工具执行失败'
-          return complete(payload.request, undefined, {code, message})
-        })
-        .finally(() => inFlight.delete(payload.request))
+          inFlight.delete(payload.request)
+          await discard(payload.request)
+          return
+        }
+        const result = await dispatchMcpRequest(ports, payload, controller.signal)
+        if (controller.signal.aborted) return
+        if (!(await stillCurrent(startedEpoch, payload.expectedAccountSession))) {
+          if (controller.signal.aborted) return
+          inFlight.delete(payload.request)
+          await discard(payload.request)
+          return
+        }
+        if (controller.signal.aborted) return
+        inFlight.delete(payload.request)
+        await complete(payload.request, result)
+      })().catch(async (error: unknown) => {
+        if (controller.signal.aborted) return
+        if (!(await stillCurrent(startedEpoch, payload.expectedAccountSession))) {
+          if (controller.signal.aborted) return
+          inFlight.delete(payload.request)
+          await discard(payload.request)
+          return
+        }
+        if (controller.signal.aborted) return
+        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : 'internal'
+        const message = error instanceof Error && error.message ? error.message : '内置工具执行失败'
+        inFlight.delete(payload.request)
+        await complete(payload.request, undefined, {code, message})
+      })
     }),
     listen<{request: string}>(MCP_CANCELLED_EVENT, ({payload}) => {
       inFlight.get(payload.request)?.abort()
@@ -129,6 +171,7 @@ export function installMcpHostBridge() {
   ])
   return () => {
     if (current !== epoch) return
+    window.removeEventListener('bilimusic-account-changing', accountChanging)
     for (const controller of inFlight.values()) controller.abort()
     inFlight.clear()
     void listeners.then(stops => stops.forEach(stop => stop()))

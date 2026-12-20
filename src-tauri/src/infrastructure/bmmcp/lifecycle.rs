@@ -205,14 +205,14 @@ mod tests {
     use crate::infrastructure::bmmcp::{
         gateway::DEFAULT_RATE_WINDOW,
         registry::ToolRegistry,
-        test_support::{AllowAll, Echo, descriptor},
+        test_support::{AllowAll, Echo, TestAccounts, descriptor},
     };
     use rmcp::{ErrorData as McpError, model::CallToolResponse};
     use serde_json::{Map, Value, json};
     use std::{future::Future, pin::Pin, sync::Mutex};
 
     fn gateway() -> Arc<Gateway> {
-        Gateway::new(60, DEFAULT_RATE_WINDOW)
+        Gateway::new(60, DEFAULT_RATE_WINDOW, TestAccounts::new("session-a"))
     }
 
     fn service_with_tools() -> (McpService, Arc<Gateway>) {
@@ -305,6 +305,7 @@ mod tests {
             &'a self,
             _tool: super::super::registry::RegisteredTool,
             _arguments: Option<Map<String, Value>>,
+            _session: Option<super::super::gateway::AuthorizedSession>,
             cancellation: CancellationToken,
         ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>> {
             *self

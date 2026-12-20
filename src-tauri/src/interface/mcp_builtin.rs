@@ -14,8 +14,9 @@
 //! also drops late work on its side.
 
 use crate::{
-    infrastructure::bmmcp::registry::{
-        ToolConfirm, ToolDescriptor, ToolRegistry, ToolRegistryError, ToolRisk,
+    infrastructure::bmmcp::{
+        gateway::AuthorizedSession,
+        registry::{ToolConfirm, ToolDescriptor, ToolRegistry, ToolRegistryError, ToolRisk},
     },
     plugin_runtime::PluginFailure,
 };
@@ -45,13 +46,21 @@ pub(crate) trait BuiltinCaller: Send + Sync + 'static {
         &'a self,
         name: &str,
         input: Value,
+        session: AuthorizedSession,
         cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>>;
 }
 
-/// Delivers requests to the main window.
+/// Delivers requests to the main window and reads the current account session.
 pub(crate) trait FrontendRequests: Send + Sync + 'static {
-    fn request(&self, request: &str, tool: &str, arguments: &Value) -> Result<(), PluginFailure>;
+    fn account_session(&self) -> Result<String, PluginFailure>;
+    fn request(
+        &self,
+        request: &str,
+        tool: &str,
+        arguments: &Value,
+        expected_account_session: &str,
+    ) -> Result<(), PluginFailure>;
     fn cancel(&self, request: &str) -> Result<(), PluginFailure>;
 }
 
@@ -70,11 +79,18 @@ impl FrontendReply {
     }
 }
 
+struct PendingReply {
+    reply: oneshot::Sender<FrontendReply>,
+    account_session: String,
+}
+
 /// The dedicated host session for built-in tools: one pending entry per call,
-/// answered by `complete`, dropped on cancel or timeout.
+/// answered by `complete`, dropped on cancel or timeout. Each call is bound to
+/// the account session it was authorized under; a reply arriving after an
+/// account switch or re-login is replaced with `stale_context`.
 pub(crate) struct FrontendSession {
     requests: Arc<dyn FrontendRequests>,
-    pending: Mutex<HashMap<String, oneshot::Sender<FrontendReply>>>,
+    pending: Mutex<HashMap<String, PendingReply>>,
     timeout: Duration,
 }
 
@@ -92,12 +108,20 @@ impl FrontendSession {
     }
 
     /// Resolves a pending call. Returns `false` when the call was already
-    /// cancelled, timed out or never existed.
+    /// cancelled, timed out or never existed. A reply from an earlier account
+    /// session never reaches the caller.
     pub(crate) fn complete(&self, request: &str, reply: FrontendReply) -> bool {
-        let Some(send) = lock(&self.pending).remove(request) else {
+        let Some(pending) = lock(&self.pending).remove(request) else {
             return false;
         };
-        send.send(reply).is_ok()
+        let reply = match self.requests.account_session() {
+            Ok(current) if current == pending.account_session => reply,
+            _ => FrontendReply::Err {
+                code: "stale_context".to_owned(),
+                message: "账号会话已切换，结果已丢弃".to_owned(),
+            },
+        };
+        pending.reply.send(reply).is_ok()
     }
 
     fn forget(&self, request: &str) {
@@ -110,6 +134,7 @@ impl BuiltinCaller for FrontendSession {
         &'a self,
         name: &str,
         input: Value,
+        session: AuthorizedSession,
         cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>> {
         let name = name.to_owned();
@@ -120,10 +145,26 @@ impl BuiltinCaller for FrontendSession {
                     format!("未知的内置工具：{name}"),
                 ));
             }
+            let expected_account_session = session.as_str().to_owned();
+            if self.requests.account_session()? != expected_account_session {
+                return Err(PluginFailure::new(
+                    "stale_context",
+                    "账号会话已切换，请重新发起 MCP 调用",
+                ));
+            }
             let request = uuid::Uuid::new_v4().simple().to_string();
             let (send, receive) = oneshot::channel();
-            lock(&self.pending).insert(request.clone(), send);
-            if let Err(failure) = self.requests.request(&request, &name, &input) {
+            lock(&self.pending).insert(
+                request.clone(),
+                PendingReply {
+                    reply: send,
+                    account_session: expected_account_session.clone(),
+                },
+            );
+            if let Err(failure) =
+                self.requests
+                    .request(&request, &name, &input, &expected_account_session)
+            {
                 self.forget(&request);
                 return Err(failure);
             }
@@ -248,30 +289,57 @@ mod tests {
         time::Duration,
     };
 
-    #[derive(Default)]
     struct FakeRequests {
         requests: StdMutex<Vec<(String, String, Value)>>,
+        expected_accounts: StdMutex<Vec<String>>,
         cancelled: StdMutex<Vec<String>>,
+        account: StdMutex<String>,
         fail: bool,
         delivered: Arc<AtomicUsize>,
+    }
+
+    impl Default for FakeRequests {
+        fn default() -> Self {
+            Self {
+                requests: StdMutex::new(Vec::new()),
+                expected_accounts: StdMutex::new(Vec::new()),
+                cancelled: StdMutex::new(Vec::new()),
+                account: StdMutex::new("account-a".to_owned()),
+                fail: false,
+                delivered: Arc::new(AtomicUsize::new(0)),
+            }
+        }
     }
 
     impl FakeRequests {
         fn recording() -> Arc<Self> {
             Arc::new(Self::default())
         }
+
+        fn set_account(&self, account_session: &str) {
+            *self.account.lock().unwrap() = account_session.to_owned();
+        }
     }
 
     impl FrontendRequests for FakeRequests {
+        fn account_session(&self) -> Result<String, PluginFailure> {
+            Ok(self.account.lock().unwrap().clone())
+        }
+
         fn request(
             &self,
             request: &str,
             tool: &str,
             arguments: &Value,
+            expected_account_session: &str,
         ) -> Result<(), PluginFailure> {
             if self.fail {
                 return Err(PluginFailure::new("disconnected", "窗口已关闭"));
             }
+            self.expected_accounts
+                .lock()
+                .unwrap()
+                .push(expected_account_session.to_owned());
             self.requests.lock().unwrap().push((
                 request.to_owned(),
                 tool.to_owned(),
@@ -285,6 +353,10 @@ mod tests {
             self.cancelled.lock().unwrap().push(request.to_owned());
             Ok(())
         }
+    }
+
+    fn authorized(account_session: &str) -> AuthorizedSession {
+        AuthorizedSession::new(account_session)
     }
 
     fn descriptor_names() -> Vec<String> {
@@ -315,7 +387,12 @@ mod tests {
             let session = session.clone();
             tokio::spawn(async move {
                 session
-                    .call(QUEUE_READ, json!({"cursor": "2"}), CancellationToken::new())
+                    .call(
+                        QUEUE_READ,
+                        json!({"cursor": "2"}),
+                        authorized("account-a"),
+                        CancellationToken::new(),
+                    )
                     .await
             })
         };
@@ -325,6 +402,10 @@ mod tests {
         let (request, tool, arguments) = requests.requests.lock().unwrap()[0].clone();
         assert_eq!(tool, QUEUE_READ);
         assert_eq!(arguments, json!({"cursor": "2"}));
+        assert_eq!(
+            requests.expected_accounts.lock().unwrap().as_slice(),
+            ["account-a"]
+        );
         assert!(session.complete(&request, FrontendReply::Ok(json!({"items": []}))));
         assert_eq!(call.await.unwrap().unwrap(), json!({"items": []}));
     }
@@ -337,7 +418,12 @@ mod tests {
             let session = session.clone();
             tokio::spawn(async move {
                 session
-                    .call(PLAYER_STATE, Value::Null, CancellationToken::new())
+                    .call(
+                        PLAYER_STATE,
+                        Value::Null,
+                        authorized("account-a"),
+                        CancellationToken::new(),
+                    )
                     .await
             })
         };
@@ -358,11 +444,102 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn account_switch_discards_the_inflight_library_reply() {
+        let requests = FakeRequests::recording();
+        let session = Arc::new(FrontendSession::new(requests.clone()));
+        let call = {
+            let session = session.clone();
+            tokio::spawn(async move {
+                session
+                    .call(
+                        LIBRARY_READ,
+                        json!({"kind": "recent"}),
+                        authorized("account-a"),
+                        CancellationToken::new(),
+                    )
+                    .await
+            })
+        };
+        while requests.delivered.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        let request = requests.requests.lock().unwrap()[0].0.clone();
+        // Switching accounts replaces the database session. The old request
+        // may finish, but its personal data must not reach the caller.
+        requests.set_account("account-b");
+        assert!(session.complete(
+            &request,
+            FrontendReply::Ok(json!({"items": [{"title": "账号 A 的最近播放"}]})),
+        ));
+        let failure = call.await.unwrap().unwrap_err();
+        assert_eq!(failure.code, "stale_context");
+        assert!(!failure.message.contains("账号 A"));
+    }
+
+    #[tokio::test]
+    async fn same_account_relogin_also_discards_the_inflight_reply() {
+        let requests = Arc::new(FakeRequests {
+            account: StdMutex::new("account-a:login-1".to_owned()),
+            ..Default::default()
+        });
+        let session = Arc::new(FrontendSession::new(requests.clone()));
+        let call = {
+            let session = session.clone();
+            tokio::spawn(async move {
+                session
+                    .call(
+                        LIBRARY_READ,
+                        json!({"kind": "recent"}),
+                        authorized("account-a:login-1"),
+                        CancellationToken::new(),
+                    )
+                    .await
+            })
+        };
+        while requests.delivered.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        let request = requests.requests.lock().unwrap()[0].0.clone();
+        // Logging back into the same account opens a new connection with a
+        // new session token, so the earlier login's reply is stale too.
+        requests.set_account("account-a:login-2");
+        assert!(session.complete(
+            &request,
+            FrontendReply::Ok(json!({"items": [{"title": "上次登录的最近播放"}]})),
+        ));
+        let failure = call.await.unwrap().unwrap_err();
+        assert_eq!(failure.code, "stale_context");
+    }
+
+    #[tokio::test]
+    async fn stale_authorization_never_reaches_the_frontend() {
+        let requests = FakeRequests::recording();
+        requests.set_account("account-b");
+        let session = FrontendSession::new(requests.clone());
+        let failure = session
+            .call(
+                LIBRARY_READ,
+                Value::Null,
+                authorized("account-a"),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, "stale_context");
+        assert!(requests.requests.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn unknown_tools_never_reach_the_frontend() {
         let requests = FakeRequests::recording();
         let session = FrontendSession::new(requests.clone());
         let failure = session
-            .call("bm.player_pause", Value::Null, CancellationToken::new())
+            .call(
+                "bm.player_pause",
+                Value::Null,
+                authorized("account-a"),
+                CancellationToken::new(),
+            )
             .await
             .unwrap_err();
         assert_eq!(failure.code, "not_found");
@@ -377,7 +554,16 @@ mod tests {
         let call = {
             let session = session.clone();
             let cancellation = cancellation.clone();
-            tokio::spawn(async move { session.call(LIBRARY_READ, Value::Null, cancellation).await })
+            tokio::spawn(async move {
+                session
+                    .call(
+                        LIBRARY_READ,
+                        Value::Null,
+                        authorized("account-a"),
+                        cancellation,
+                    )
+                    .await
+            })
         };
         while requests.delivered.load(Ordering::SeqCst) == 0 {
             tokio::task::yield_now().await;
@@ -406,6 +592,7 @@ mod tests {
             .call(
                 CATALOG_SEARCH,
                 json!({"query": "x"}),
+                authorized("account-a"),
                 CancellationToken::new(),
             )
             .await
@@ -422,7 +609,12 @@ mod tests {
         };
         let session = FrontendSession::new(Arc::new(requests));
         let failure = session
-            .call(PLAYER_STATE, Value::Null, CancellationToken::new())
+            .call(
+                PLAYER_STATE,
+                Value::Null,
+                authorized("account-a"),
+                CancellationToken::new(),
+            )
             .await
             .unwrap_err();
         assert_eq!(failure.code, "disconnected");

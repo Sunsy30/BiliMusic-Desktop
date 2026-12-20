@@ -19,11 +19,11 @@
 use super::{
     mcp_builtin::{FrontendReply, FrontendRequests, FrontendSession},
     mcp_executor::{HostExecutor, ToolCaller},
-    plugin_platform::{PluginHost, main_window},
+    plugin_platform::{PluginHost, current_account, main_window},
 };
 use crate::{
     infrastructure::bmmcp::{
-        gateway::{DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW, Gateway},
+        gateway::{AccountSessions, DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW, Gateway},
         lifecycle::{McpService, ServiceError, ServiceState},
         policy::{ConfirmRequest, Confirmer, GrantLookup, PolicyInvoker},
         registry::{RegisteredTool, ToolRegistryError},
@@ -115,12 +115,27 @@ struct MainWindowRequests {
 }
 
 impl FrontendRequests for MainWindowRequests {
-    fn request(&self, request: &str, tool: &str, arguments: &Value) -> Result<(), PluginFailure> {
+    fn account_session(&self) -> Result<String, PluginFailure> {
+        current_account(&self.app)
+    }
+
+    fn request(
+        &self,
+        request: &str,
+        tool: &str,
+        arguments: &Value,
+        expected_account_session: &str,
+    ) -> Result<(), PluginFailure> {
         self.app
             .emit_to(
                 "main",
                 REQUEST_EVENT,
-                json!({"request": request, "tool": tool, "arguments": arguments}),
+                json!({
+                    "request": request,
+                    "tool": tool,
+                    "arguments": arguments,
+                    "expectedAccountSession": expected_account_session,
+                }),
             )
             .map_err(|_| PluginFailure::new("disconnected", "主窗口不可用"))
     }
@@ -129,6 +144,17 @@ impl FrontendRequests for MainWindowRequests {
         self.app
             .emit_to("main", CANCELLED_EVENT, json!({"request": request}))
             .map_err(|_| PluginFailure::new("disconnected", "主窗口不可用"))
+    }
+}
+
+/// Reads the live account session for token and call authorization.
+struct AppAccountSessions {
+    app: AppHandle,
+}
+
+impl AccountSessions for AppAccountSessions {
+    fn current(&self) -> Option<String> {
+        current_account(&self.app).ok()
     }
 }
 
@@ -165,7 +191,11 @@ impl McpHost {
             Arc::new(DenyConfirmer),
             executor,
         ));
-        let gateway = Gateway::new(DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW);
+        let gateway = Gateway::new(
+            DEFAULT_RATE_LIMIT,
+            DEFAULT_RATE_WINDOW,
+            Arc::new(AppAccountSessions { app: app.clone() }),
+        );
         let service = Arc::new(McpService::new(tools, invoker, grants, gateway.clone()));
         Ok(Self {
             service,
@@ -216,6 +246,10 @@ fn state_label(state: ServiceState) -> &'static str {
     }
 }
 
+fn account_session_failure() -> PluginFailure {
+    PluginFailure::new("internal", "无法读取当前账号会话")
+}
+
 fn service_failure(error: ServiceError) -> PluginFailure {
     match error {
         ServiceError::PortInUse { port } => {
@@ -248,12 +282,14 @@ pub async fn mcp_start(
     if host.service.state().await == ServiceState::Listening {
         return Ok(host.status(None).await);
     }
-    // A previous stop revoked the token; issue one for this session.
-    if host.gateway.token().is_none() {
-        host.gateway.rotate();
+    // A previous stop revoked the token, and an account switch or re-login
+    // makes the old one stale; bind the token to the current account session.
+    if !host.gateway.ensure_current() {
+        return Err(account_session_failure());
     }
+    let token = host.gateway.token().ok_or_else(account_session_failure)?;
     host.service.start(port).await.map_err(service_failure)?;
-    Ok(host.status(host.gateway.token()).await)
+    Ok(host.status(Some(token)).await)
 }
 
 #[tauri::command]
@@ -279,7 +315,7 @@ pub async fn mcp_rotate_token(
     if host.service.state().await != ServiceState::Listening {
         return Err(PluginFailure::new("invalid_state", "MCP 服务未在监听"));
     }
-    Ok(host.gateway.rotate())
+    host.gateway.rotate().ok_or_else(account_session_failure)
 }
 
 /// One answer from the main window for a built-in tool call.
@@ -324,6 +360,7 @@ mod tests {
     use super::*;
     use crate::infrastructure::bmmcp::policy::ToolExecutor;
     use crate::infrastructure::bmmcp::{
+        gateway::AuthorizedSession,
         registry::{ToolConfirm, ToolDescriptor, ToolOwner, ToolRegistry, ToolRisk},
         test_support::descriptor,
     };
@@ -372,6 +409,7 @@ mod tests {
             &'a self,
             _name: &str,
             _input: Value,
+            _session: AuthorizedSession,
             _cancellation: CancellationToken,
         ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>> {
             self.calls.fetch_add(1, Ordering::SeqCst);
@@ -386,6 +424,10 @@ mod tests {
         tools: Arc<ToolRegistry>,
     ) -> HostExecutor {
         HostExecutor::new(caller, builtins, Arc::new(ToolSearch::new(tools, grants)))
+    }
+
+    fn session() -> Option<AuthorizedSession> {
+        Some(AuthorizedSession::new("account-a"))
     }
 
     #[test]
@@ -442,6 +484,7 @@ mod tests {
         let response = tauri::async_runtime::block_on(executor.execute(
             tool,
             Some(Map::new()),
+            session(),
             CancellationToken::new(),
         ))
         .unwrap();
@@ -484,6 +527,7 @@ mod tests {
         let response = tauri::async_runtime::block_on(executor.execute(
             tool,
             Some(arguments),
+            session(),
             CancellationToken::new(),
         ))
         .unwrap();
@@ -508,9 +552,13 @@ mod tests {
         let builtins = Arc::new(CountingBuiltins::default());
         let executor = executor(grants, caller, builtins.clone(), tools.clone());
         let tool = tools.get("bm.player_state").unwrap();
-        let response =
-            tauri::async_runtime::block_on(executor.execute(tool, None, CancellationToken::new()))
-                .unwrap();
+        let response = tauri::async_runtime::block_on(executor.execute(
+            tool,
+            None,
+            session(),
+            CancellationToken::new(),
+        ))
+        .unwrap();
         assert_eq!(builtins.calls.load(Ordering::SeqCst), 1);
         let CallToolResponse::Complete(result) = response else {
             panic!("expected a result");

@@ -3,7 +3,13 @@ import type {Track} from '../../domain/track'
 import {withTrackTitle} from '../../domain/sourceTitle'
 
 /** One request the host sends for a built-in `bm.*` tool call. */
-export type McpRequest = {request: string; tool: string; arguments?: unknown}
+export type McpRequest = {
+  request: string
+  tool: string
+  arguments?: unknown
+  /** Account session captured by the host when the call was authorized. */
+  expectedAccountSession: string
+}
 
 /** What the bridge needs from the app; tests supply fakes. */
 export type McpPorts = {

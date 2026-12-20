@@ -8,6 +8,7 @@
 //! registry changes.
 
 use super::{
+    gateway::AuthorizedSession,
     policy::{GrantLookup, ToolExecutor},
     registry::{
         MAX_PAGE_SIZE, RegisteredTool, ToolConfirm, ToolDescriptor, ToolRegistry,
@@ -117,6 +118,7 @@ impl ToolExecutor for ToolSearch {
         &'a self,
         _tool: RegisteredTool,
         arguments: Option<Map<String, Value>>,
+        _session: Option<AuthorizedSession>,
         _cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>> {
         Box::pin(std::future::ready(self.search(arguments)))

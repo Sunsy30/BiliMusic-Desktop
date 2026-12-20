@@ -49,7 +49,7 @@ function ports(overrides: Partial<McpPorts> = {}) {
 }
 
 function request(tool: string, args?: unknown): McpRequest {
-  return {request: 'r', tool, arguments: args}
+  return {request: 'r', tool, arguments: args, expectedAccountSession: 'account-a'}
 }
 
 test('player state rejects arguments', async () => {
