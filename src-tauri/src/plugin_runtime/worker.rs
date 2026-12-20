@@ -1992,7 +1992,10 @@ mod tests {
                     text_calls += 1;
                 }
                 let stats = worker.stats.snapshot();
-                assert_eq!(stats.text_calls, text_calls, "mode {mode} command {command}");
+                assert_eq!(
+                    stats.text_calls, text_calls,
+                    "mode {mode} command {command}"
+                );
                 assert_eq!(stats.base64_calls, 0);
                 id += 1;
             }

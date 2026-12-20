@@ -439,38 +439,23 @@ test('optional host codec bridge is consumed, hidden and selected by the host ho
 test('TextDecoder chunked fallback handles chunk boundaries, BOM, invalid input and large inputs', () => {
   const context = platform()
   for (const size of [4095, 4096, 4097, 1048576]) {
-    const result = execute(
-      context,
-      `const bytes = new Uint8Array(${size}).fill(0x61); const output = new TextDecoder('utf-8', {fatal: true}).decode(bytes); return {ok: output.length === ${size} && output === 'a'.repeat(${size}), length: output.length}`
-    )
+    const result = execute(context, `const bytes = new Uint8Array(${size}).fill(0x61); const output = new TextDecoder('utf-8', {fatal: true}).decode(bytes); return {ok: output.length === ${size} && output === 'a'.repeat(${size}), length: output.length}`)
     assert.deepEqual(result, {ok: true, length: size}, `ASCII decode size ${size}`)
   }
 
   const mixed = 'a'.repeat(4095) + 'é€😀' + 'b'.repeat(4097)
   const mixedBytes = Array.from(Buffer.from(mixed, 'utf8'))
-  const mixedResult = execute(
-    context,
-    `const bytes = Uint8Array.from(${JSON.stringify(mixedBytes)}); const output = new TextDecoder('utf-8', {fatal: true}).decode(bytes); return {ok: output === ${JSON.stringify(mixed)}, length: output.length}`
-  )
+  const mixedResult = execute(context, `const bytes = Uint8Array.from(${JSON.stringify(mixedBytes)}); const output = new TextDecoder('utf-8', {fatal: true}).decode(bytes); return {ok: output === ${JSON.stringify(mixed)}, length: output.length}`)
   assert.deepEqual(mixedResult, {ok: true, length: mixed.length})
 
   const invalid = Buffer.concat([Buffer.alloc(4095, 0x61), Buffer.from([0xff]), Buffer.alloc(4097, 0x62)])
   const invalidBytes = Array.from(invalid)
-  const invalidResult = execute(
-    context,
-    `const bytes = Uint8Array.from(${JSON.stringify(invalidBytes)}); const output = new TextDecoder('utf-8').decode(bytes); return {ok: output === ${JSON.stringify('a'.repeat(4095) + '\uFFFD' + 'b'.repeat(4097))}, length: output.length}`
-  )
+  const invalidResult = execute(context, `const bytes = Uint8Array.from(${JSON.stringify(invalidBytes)}); const output = new TextDecoder('utf-8').decode(bytes); return {ok: output === ${JSON.stringify('a'.repeat(4095) + '\uFFFD' + 'b'.repeat(4097))}, length: output.length}`)
   assert.deepEqual(invalidResult, {ok: true, length: 8193})
-  const fatalResult = execute(
-    context,
-    `const bytes = Uint8Array.from(${JSON.stringify(invalidBytes)}); const output = new TextDecoder('utf-8', {fatal: true}).decode(bytes); return {ok: output.length > 0}`
-  )
+  const fatalResult = execute(context, `const bytes = Uint8Array.from(${JSON.stringify(invalidBytes)}); const output = new TextDecoder('utf-8', {fatal: true}).decode(bytes); return {ok: output.length > 0}`)
   assert.deepEqual(fatalResult, {ok: false, error: 'TypeError', message: 'Invalid UTF-8 input'})
 
-  const trailingInvalid = execute(
-    context,
-    `const bytes = new Uint8Array(4097).fill(0x61); bytes[bytes.length - 1] = 0xff; const output = new TextDecoder('utf-8', {fatal: true}).decode(bytes); return {ok: output.length > 0}`
-  )
+  const trailingInvalid = execute(context, `const bytes = new Uint8Array(4097).fill(0x61); bytes[bytes.length - 1] = 0xff; const output = new TextDecoder('utf-8', {fatal: true}).decode(bytes); return {ok: output.length > 0}`)
   assert.deepEqual(trailingInvalid, {ok: false, error: 'TypeError', message: 'Invalid UTF-8 input'})
 
   const bomResult = execute(
@@ -493,10 +478,7 @@ test('TextDecoder chunked fallback handles chunk boundaries, BOM, invalid input 
   )
   assert.deepEqual(largeMixedResult, {ok: true, length: 524285, expectedLength: 524285})
 
-  const largeReplacement = execute(
-    context,
-    `const bytes = new Uint8Array(1048576).fill(0xff); const output = new TextDecoder('utf-8').decode(bytes); return {ok: output === '\\uFFFD'.repeat(1048576), length: output.length}`
-  )
+  const largeReplacement = execute(context, `const bytes = new Uint8Array(1048576).fill(0xff); const output = new TextDecoder('utf-8').decode(bytes); return {ok: output === '\\uFFFD'.repeat(1048576), length: output.length}`)
   assert.deepEqual(largeReplacement, {ok: true, length: 1048576})
 })
 
