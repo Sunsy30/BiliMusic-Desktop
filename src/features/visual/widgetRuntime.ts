@@ -1,7 +1,8 @@
 import {visualExtensionForEntry} from '../motion/visualBridge'
 import type {VisualEffectiveEntry, VisualSelectionSnapshot} from './rules'
 import {compileVisualWidget, type CompiledWidget, type CompiledGesture, validateVisualAction, type VisualManifestLike} from './compiler'
-import type {VisualPlaybackController, VisualPlaybackMode} from './visualPlayback'
+import type {VisualPlaybackController} from './visualPlayback'
+import {resolveVisualWidgetCommand} from './controlRegistry'
 
 export type VisualWidgetActionValue = string | number | boolean | undefined
 
@@ -13,86 +14,60 @@ export type VisualWidgetActionCallbacks = {
   readonly onFavorite?: () => void
 }
 
-const DISPLAY_ACTIONS = new Set(['display.next', 'display.previous', 'display.toggle'])
-const DISPLAY_MODES = new Set(['lyrics', 'stage', 'cover'])
-const PLAY_CONTROLS = new Set(['player.toggle', 'player.playPause'])
-const FAVORITE_ACTIONS = new Set(['player.favorite', 'player.toggleFavorite'])
-const BACK_ACTIONS = new Set(['host.back', 'host.close', 'host.collapse'])
-const PLAYBACK_MODES = new Set<string>(['ordered', 'repeat', 'single', 'shuffle'])
-
-function seekToRatio(playback: VisualPlaybackController, value: VisualWidgetActionValue) {
-  const duration = playback.state.durationSeconds
-  if (typeof value !== 'number' || duration <= 0) return
-  playback.actions.seek(Math.max(0, Math.min(duration, value * duration)))
+function isActiveStatus(status: string): boolean {
+  return status === 'playing' || status === 'buffering' || status === 'resolving'
 }
 
-function dispatchPlayerAction(playback: VisualPlaybackController, action: string, value: VisualWidgetActionValue): boolean {
-  if (action === 'player.setVolume' && typeof value === 'number') {
-    playback.actions.setVolume(value)
-    return true
+function dispatchCommand(playback: VisualPlaybackController, action: string, value: VisualWidgetActionValue, callbacks: VisualWidgetActionCallbacks): boolean {
+  const command = resolveVisualWidgetCommand(action, value)
+  if (!command) return false
+  switch (command.type) {
+    case 'display-toggle':
+      callbacks.onDisplayToggle?.()
+      return true
+    case 'player-toggle':
+      playback.actions.toggle()
+      return true
+    case 'player-play':
+      if (!isActiveStatus(playback.state.status)) playback.actions.toggle()
+      return true
+    case 'player-pause':
+      if (isActiveStatus(playback.state.status)) playback.actions.toggle()
+      return true
+    case 'player-next':
+      playback.actions.next()
+      return true
+    case 'player-previous':
+      playback.actions.previous()
+      return true
+    case 'player-seek': {
+      const duration = playback.state.durationSeconds
+      if (duration > 0) playback.actions.seek(Math.max(0, Math.min(duration, command.ratio * duration)))
+      return true
+    }
+    case 'player-set-volume':
+      playback.actions.setVolume(command.value)
+      return true
+    case 'player-set-mode':
+      playback.actions.setPlaybackMode(command.mode)
+      return true
+    case 'player-favorite':
+      playback.actions.toggleFavorite()
+      return true
+    case 'host-back':
+      ;(callbacks.onBack ?? callbacks.onExpand)?.()
+      return true
+    case 'host-expand':
+      ;(callbacks.onExpand ?? callbacks.onBack)?.()
+      return true
+    case 'host-queue':
+      playback.actions.toggleQueue()
+      return true
   }
-  if (PLAY_CONTROLS.has(action)) {
-    playback.actions.toggle()
-    return true
-  }
-  if (action === 'player.play') {
-    if (playback.state.status !== 'playing') playback.actions.toggle()
-    return true
-  }
-  if (action === 'player.pause') {
-    if (playback.state.status === 'playing') playback.actions.toggle()
-    return true
-  }
-  if (action === 'player.next') {
-    playback.actions.next()
-    return true
-  }
-  if (action === 'player.previous') {
-    playback.actions.previous()
-    return true
-  }
-  if (action === 'player.seek') {
-    seekToRatio(playback, value)
-    return true
-  }
-  if (action === 'player.setMode' && typeof value === 'string' && PLAYBACK_MODES.has(value)) {
-    playback.actions.setPlaybackMode(value as VisualPlaybackMode)
-    return true
-  }
-  if (FAVORITE_ACTIONS.has(action)) {
-    playback.actions.toggleFavorite()
-    return true
-  }
-  return false
-}
-
-function dispatchHostAction(playback: VisualPlaybackController, action: string, callbacks: VisualWidgetActionCallbacks): boolean {
-  if (BACK_ACTIONS.has(action)) {
-    ;(callbacks.onBack ?? callbacks.onExpand)?.()
-    return true
-  }
-  if (action === 'host.expand') {
-    ;(callbacks.onExpand ?? callbacks.onBack)?.()
-    return true
-  }
-  if (action === 'host.openQueue') {
-    playback.actions.toggleQueue()
-    return true
-  }
-  return false
 }
 
 export function dispatchVisualWidgetAction(action: string, value: VisualWidgetActionValue, playback: VisualPlaybackController, callbacks: VisualWidgetActionCallbacks = {}) {
-  if (DISPLAY_ACTIONS.has(action)) {
-    callbacks.onDisplayToggle?.()
-    return
-  }
-  if (action === 'display.set') {
-    if (typeof value === 'string' && DISPLAY_MODES.has(value)) callbacks.onDisplayToggle?.()
-    return
-  }
-  if (dispatchPlayerAction(playback, action, value)) return
-  dispatchHostAction(playback, action, callbacks)
+  dispatchCommand(playback, action, value, callbacks)
 }
 
 export type VisualWidgetRuntimeProps = {
@@ -147,6 +122,11 @@ export type WidgetControl = RatioControl & {
   readonly manifest: VisualManifestLike
   readonly preview: boolean
   readonly fullRange: boolean
+}
+
+export function widgetControlValue(control: Pick<WidgetControl, 'action'>, state: VisualPlaybackController['state']): number {
+  if (control.action === 'player.setVolume') return state.volume
+  return state.durationSeconds > 0 ? state.progressSeconds / state.durationSeconds : 0
 }
 
 function ratioGesture(gesture: CompiledGesture, control: RatioControl): CompiledGesture | undefined {

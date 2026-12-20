@@ -1,0 +1,386 @@
+import type {LayoutHostCapability} from './layout'
+
+// Central, typed registry for the official host controls and the host-owned
+// region semantics. External documents may select these public entries, but
+// they can never provide host content, rename a control into another action or
+// claim a capability that the mounted host cannot actually perform.
+
+export type VisualHostCallbacks = {
+  readonly onBack?: () => void
+  readonly onDisplayToggle?: () => void
+  readonly onCustomize?: () => void
+  readonly onExpand?: () => void
+  readonly onQueue?: () => void
+  readonly onFavorite?: () => void
+  readonly favoritePending?: boolean
+  readonly displayMode?: 'lyrics' | 'cover'
+  readonly compact?: boolean
+}
+
+export type HostControlId = 'playPause' | 'play' | 'pause' | 'previous' | 'next' | 'seek' | 'volume' | 'queue' | 'favorite' | 'lyrics' | 'mode' | 'speed' | 'back' | 'close' | 'expand' | 'collapse' | 'cover' | 'title' | 'duration'
+
+export type HostControlParamSpec = {readonly kind: 'string'; readonly maxLength: number} | {readonly kind: 'boolean'} | {readonly kind: 'number'; readonly min: number; readonly max: number}
+
+type HostControlParamValue = string | number | boolean
+
+export type HostControlParams = Readonly<Record<string, HostControlParamValue>>
+
+export type HostControlKind = 'toggle' | 'play' | 'pause' | 'step' | 'slider' | 'volume' | 'action' | 'mode' | 'display' | 'back' | 'expand'
+
+export type HostControlSpec = {
+  readonly id: HostControlId
+  readonly aliases: readonly string[]
+  readonly kind: HostControlKind
+  readonly purpose: string
+  readonly description: string
+  readonly params: Readonly<Record<string, HostControlParamSpec>>
+  readonly focus: string
+  readonly capability?: LayoutHostCapability
+  readonly capabilities: readonly LayoutHostCapability[]
+  readonly actions: readonly string[]
+  readonly interactive: boolean
+}
+
+const LABEL_PARAM: Readonly<Record<string, HostControlParamSpec>> = Object.freeze({
+  label: Object.freeze({kind: 'string' as const, maxLength: 40})
+})
+
+function spec(id: HostControlId, kind: HostControlKind, purpose: string, description: string, focus: string, capability: LayoutHostCapability | undefined, actions: readonly string[], aliases: readonly string[] = [], interactive = true): HostControlSpec {
+  return Object.freeze({
+    id,
+    aliases: Object.freeze([...aliases]),
+    kind,
+    purpose,
+    description,
+    params: interactive ? LABEL_PARAM : Object.freeze({}),
+    focus,
+    ...(capability ? {capability} : {}),
+    capabilities: Object.freeze(capability ? [capability] : []),
+    actions: Object.freeze([...actions]),
+    interactive
+  })
+}
+
+const SPEC_LIST: readonly HostControlSpec[] = Object.freeze([
+  spec('playPause', 'toggle', '播放或暂停', '切换当前曲目的播放状态', 'visual:play', 'play', ['player.toggle'], ['toggle']),
+  spec('play', 'play', '播放', '仅当当前不在播放时开始播放', 'visual:play', 'play', ['player.play']),
+  spec('pause', 'pause', '暂停', '仅当当前正在播放时暂停', 'visual:play', 'play', ['player.pause']),
+  spec('previous', 'step', '上一首', '切换到上一首或回到当前曲目开头', 'visual:previous', 'previous', ['player.previous']),
+  spec('next', 'step', '下一首', '切换到队列中的下一首', 'visual:next', 'next', ['player.next']),
+  spec('seek', 'slider', '播放进度', '预览并提交当前曲目的播放位置', 'visual:progress', 'seek', ['player.seek'], ['progress']),
+  spec('volume', 'volume', '音量', '调整当前输出音量', 'visual:volume', 'volume', ['player.setVolume']),
+  spec('queue', 'action', '播放队列', '打开或收起播放队列', 'visual:queue', 'queue', ['host.openQueue']),
+  spec('favorite', 'action', '喜欢当前歌曲', '喜欢或取消喜欢当前曲目', 'visual:favorite', 'favorite', ['player.toggleFavorite'], ['toggleFavorite']),
+  spec('lyrics', 'display', '切换歌词与封面', '在歌词与封面显示之间切换', 'visual:lyrics-toggle', 'lyrics', ['display.toggle'], ['display']),
+  spec('mode', 'mode', '播放模式', '循环切换顺序、列表循环、单曲循环与随机播放', 'visual:mode', undefined, ['player.setMode']),
+  spec('speed', 'mode', '播放速度', '显示当前播放速度', 'visual:speed', undefined, [], [], false),
+  spec('back', 'back', '返回完整播放页', '收起当前播放页或返回上一级', 'visual:back', 'back', ['host.back']),
+  spec('close', 'back', '关闭播放页', '关闭当前播放页', 'visual:back', 'back', ['host.close']),
+  spec('expand', 'expand', '展开播放页', '展开当前播放页', 'visual:expand', 'back', ['host.expand']),
+  spec('collapse', 'back', '收起播放页', '收起当前播放页', 'visual:back', 'back', ['host.collapse']),
+  spec('cover', 'display', '封面', '显示当前曲目封面', 'visual:cover', undefined, [], [], false),
+  spec('title', 'display', '曲目信息', '显示当前曲目名称与歌手', 'visual:title', undefined, [], [], false),
+  spec('duration', 'display', '总时长', '显示当前曲目总时长', 'visual:duration', undefined, [], [], false)
+])
+
+const SPEC_BY_ID: ReadonlyMap<string, HostControlSpec> = new Map(SPEC_LIST.map(item => [item.id, item]))
+const SPEC_BY_INPUT: ReadonlyMap<string, HostControlSpec> = (() => {
+  const map = new Map<string, HostControlSpec>()
+  for (const item of SPEC_LIST) {
+    map.set(item.id, item)
+    map.set(`host/controls/${item.id}`, item)
+    for (const alias of item.aliases) {
+      map.set(alias, item)
+      map.set(`host/controls/${alias}`, item)
+    }
+  }
+  return map
+})()
+
+export const HOST_CONTROL_SPECS: readonly HostControlSpec[] = SPEC_LIST
+
+export function listHostControlSpecs(): readonly HostControlSpec[] {
+  return SPEC_LIST
+}
+
+/** Resolve a public host control id, legacy internal alias or trusted host/controls reference. */
+export function resolveHostControlId(value: unknown): HostControlId | undefined {
+  if (typeof value !== 'string' || !value || value.length > 96) return undefined
+  return SPEC_BY_INPUT.get(value)?.id
+}
+
+export function getHostControlSpec(value: unknown): HostControlSpec | undefined {
+  const id = resolveHostControlId(value)
+  return id ? SPEC_BY_ID.get(id) : undefined
+}
+
+export function hostControlReference(value: unknown): string | undefined {
+  const id = resolveHostControlId(value)
+  return id ? `host/controls/${id}` : undefined
+}
+
+export function hostControlCapability(value: unknown): LayoutHostCapability | undefined {
+  return getHostControlSpec(value)?.capability
+}
+
+function normalizeParamEntry(schema: HostControlParamSpec, entry: unknown): HostControlParamValue | undefined {
+  let value: HostControlParamValue | undefined
+  if (schema.kind === 'string') {
+    if (typeof entry === 'string' && entry.length > 0 && entry.length <= schema.maxLength && !/\p{Cc}/u.test(entry)) value = entry
+  } else if (schema.kind === 'boolean') {
+    if (typeof entry === 'boolean') value = entry
+  } else if (typeof entry === 'number' && Number.isFinite(entry) && entry >= schema.min && entry <= schema.max) {
+    value = entry
+  }
+  return value
+}
+
+export function normalizeHostControlParams(value: unknown, raw: unknown): HostControlParams {
+  const specValue = getHostControlSpec(value)
+  if (!specValue || !raw || typeof raw !== 'object' || Array.isArray(raw)) return Object.freeze({})
+  const result: Record<string, HostControlParamValue> = {}
+  for (const [key, entry] of Object.entries(raw as Record<string, unknown>)) {
+    const schema = Object.hasOwn(specValue.params, key) ? specValue.params[key] : undefined
+    if (!schema) continue
+    const normalized = normalizeParamEntry(schema, entry)
+    if (normalized !== undefined) result[key] = normalized
+  }
+  return Object.freeze(result)
+}
+
+// Typed region plans replace scattered id/accept/requiredAction alias maps.
+export type VisualRegionPlan =
+  | {readonly kind: 'slot'; readonly slot: 'lyrics'}
+  | {readonly kind: 'widget'; readonly fallbackControl?: HostControlId}
+  | {readonly kind: 'control'; readonly control: HostControlId; readonly allowedRequired?: readonly HostControlId[]; readonly fallback?: HostControlId}
+  | {readonly kind: 'transport'; readonly controls: readonly HostControlId[]}
+
+const TRANSPORT_CONTROLS: readonly HostControlId[] = Object.freeze(['previous', 'playPause', 'next'])
+const PRIMARY_ALLOWED: readonly HostControlId[] = Object.freeze(SPEC_LIST.map(item => item.id))
+
+const REGION_PLAN: Readonly<Record<string, VisualRegionPlan>> = Object.freeze({
+  'player.lyrics': Object.freeze({kind: 'slot', slot: 'lyrics'}),
+  'player.display': Object.freeze({kind: 'slot', slot: 'lyrics'}),
+  'lyrics.content': Object.freeze({kind: 'slot', slot: 'lyrics'}),
+  'player.accessory': Object.freeze({kind: 'widget'}),
+  'lyrics.accessory': Object.freeze({kind: 'widget'}),
+  'player.primary': Object.freeze({kind: 'control', control: 'playPause', allowedRequired: PRIMARY_ALLOWED}),
+  'player.transport': Object.freeze({kind: 'transport', controls: TRANSPORT_CONTROLS}),
+  'player.controls': Object.freeze({kind: 'transport', controls: TRANSPORT_CONTROLS}),
+  'player.volume': Object.freeze({kind: 'control', control: 'volume'}),
+  'player.progress': Object.freeze({kind: 'control', control: 'seek'}),
+  'player.favorite': Object.freeze({kind: 'control', control: 'favorite'}),
+  'player.lyrics_toggle': Object.freeze({kind: 'control', control: 'lyrics'}),
+  'player.display_toggle': Object.freeze({kind: 'control', control: 'lyrics'}),
+  'player.queue': Object.freeze({kind: 'control', control: 'queue'}),
+  'player.back': Object.freeze({kind: 'control', control: 'back'}),
+  'player.cover': Object.freeze({kind: 'control', control: 'cover'}),
+  'player.title': Object.freeze({kind: 'control', control: 'title'})
+})
+
+export function resolveVisualRegionPlan(id: string | undefined, accept: readonly string[], requiredAction?: string): VisualRegionPlan | undefined {
+  if (id && Object.hasOwn(REGION_PLAN, id)) {
+    const base = REGION_PLAN[id]
+    if (base.kind === 'control' && base.allowedRequired && requiredAction) {
+      const required = resolveHostControlId(requiredAction)
+      if (required && base.allowedRequired.includes(required)) return Object.freeze({...base, control: required})
+    }
+    return base
+  }
+  if (accept.includes('text.line') || accept.includes('text.word')) return REGION_PLAN['player.lyrics']
+  if (accept.includes('widget')) return REGION_PLAN['player.accessory']
+  if (accept.includes('progress')) return REGION_PLAN['player.progress']
+  if (accept.includes('control')) {
+    const required = resolveHostControlId(requiredAction)
+    return required ? Object.freeze({...REGION_PLAN['player.primary'], control: required} as VisualRegionPlan) : REGION_PLAN['player.primary']
+  }
+  return undefined
+}
+
+export function regionControlFor(id: string): HostControlId | undefined {
+  const plan = Object.hasOwn(REGION_PLAN, id) ? REGION_PLAN[id] : undefined
+  return plan?.kind === 'control' ? plan.control : undefined
+}
+
+export const SAFETY_ORDER: readonly {readonly capability: LayoutHostCapability; readonly control: HostControlId; readonly label: string}[] = Object.freeze([
+  {capability: 'back', control: 'back', label: '返回完整播放页'},
+  {capability: 'previous', control: 'previous', label: '上一首'},
+  {capability: 'play', control: 'playPause', label: '播放或暂停'},
+  {capability: 'next', control: 'next', label: '下一首'},
+  {capability: 'favorite', control: 'favorite', label: '喜欢当前歌曲'},
+  {capability: 'lyrics', control: 'lyrics', label: '切换歌词与封面'},
+  {capability: 'queue', control: 'queue', label: '播放队列'}
+])
+
+export function safetyStatus(capabilities: ReadonlySet<LayoutHostCapability>) {
+  const missingControls = SAFETY_ORDER.filter(item => !capabilities.has(item.capability))
+  const missingSeek = !capabilities.has('seek')
+  const missingVolume = !capabilities.has('volume')
+  return {missingControls, missingSeek, missingVolume, hasSafetyControls: missingControls.length > 0 || missingSeek || missingVolume}
+}
+
+export type HostControlStateView = {
+  readonly current: {readonly id: string} | null
+  readonly status: string
+  readonly durationSeconds: number
+}
+
+export type HostControlAvailabilityReason = 'unknown_control' | 'unauthorized' | 'missing_callback' | 'no_track' | 'no_duration' | 'not_applicable'
+
+export type HostControlAvailability = {
+  readonly control: HostControlId | undefined
+  readonly available: boolean
+  readonly disabled: boolean
+  readonly reason?: HostControlAvailabilityReason
+  readonly capabilities: readonly LayoutHostCapability[]
+  readonly actions: readonly string[]
+  readonly focus?: string
+  readonly params: HostControlParams
+}
+
+export type HostControlRuntime = {
+  readonly preview: boolean
+  readonly state: HostControlStateView
+  readonly callbacks: VisualHostCallbacks
+  readonly authorized: boolean
+  readonly params?: unknown
+}
+
+function isActiveStatus(status: string): boolean {
+  return status === 'playing' || status === 'buffering' || status === 'resolving'
+}
+
+function unavailable(spec: HostControlSpec, reason: HostControlAvailabilityReason, params: HostControlParams): HostControlAvailability {
+  return Object.freeze({control: spec.id, available: false, disabled: true, reason, capabilities: Object.freeze([]), actions: Object.freeze([]), focus: spec.focus, params})
+}
+
+function available(spec: HostControlSpec, params: HostControlParams): HostControlAvailability {
+  return Object.freeze({
+    control: spec.id,
+    available: true,
+    disabled: false,
+    capabilities: spec.capabilities,
+    actions: spec.actions,
+    focus: spec.focus,
+    params
+  })
+}
+
+type AvailabilityDecision = {readonly ok: true} | {readonly ok: false; readonly reason: HostControlAvailabilityReason}
+
+const AVAILABLE_DECISION: AvailabilityDecision = Object.freeze({ok: true})
+const decision = (ok: boolean, reason: HostControlAvailabilityReason): AvailabilityDecision => (ok ? AVAILABLE_DECISION : {ok: false, reason})
+
+function playbackDecision(spec: HostControlSpec, runtime: HostControlRuntime): AvailabilityDecision | undefined {
+  const current = Boolean(runtime.state.current)
+  if (!['play', 'pause', 'playPause', 'previous', 'next'].includes(spec.id)) return undefined
+  if (!current) return decision(false, 'no_track')
+  if (spec.id === 'play') return decision(!isActiveStatus(runtime.state.status), 'not_applicable')
+  if (spec.id === 'pause') return decision(isActiveStatus(runtime.state.status), 'not_applicable')
+  return AVAILABLE_DECISION
+}
+
+function callbackDecision(spec: HostControlSpec, runtime: HostControlRuntime): AvailabilityDecision | undefined {
+  const callbacks = runtime.callbacks
+  if (spec.id === 'seek') return decision(runtime.state.durationSeconds > 0, 'no_duration')
+  if (spec.id === 'favorite' || spec.id === 'lyrics') {
+    if (!runtime.state.current) return decision(false, 'no_track')
+    const callback = spec.id === 'favorite' ? callbacks.onFavorite : callbacks.onDisplayToggle
+    return decision(runtime.preview || Boolean(callback), 'missing_callback')
+  }
+  if (spec.id === 'back' || spec.id === 'close' || spec.id === 'collapse' || spec.id === 'expand') {
+    const callback = spec.id === 'expand' ? (callbacks.onExpand ?? callbacks.onBack) : (callbacks.onBack ?? callbacks.onExpand)
+    return decision(Boolean(callback), 'missing_callback')
+  }
+  return undefined
+}
+
+function displayDecision(spec: HostControlSpec, runtime: HostControlRuntime): AvailabilityDecision {
+  if (spec.id === 'title' || spec.id === 'cover') return decision(Boolean(runtime.state.current), 'no_track')
+  return AVAILABLE_DECISION
+}
+
+/** Availability is computed from the real callbacks, authorization and current
+ * playback state so a disabled or unauthorized control never claims a capability. */
+export function resolveHostControlAvailability(control: string | HostControlSpec | undefined, runtime: HostControlRuntime): HostControlAvailability {
+  const spec = typeof control === 'string' ? getHostControlSpec(control) : control
+  if (!spec) return Object.freeze({control: undefined, available: false, disabled: true, reason: 'unknown_control', capabilities: Object.freeze([]), actions: Object.freeze([]), params: Object.freeze({})})
+  const params = normalizeHostControlParams(spec.id, runtime.params)
+  if (!runtime.authorized) return unavailable(spec, 'unauthorized', params)
+  const result = playbackDecision(spec, runtime) ?? callbackDecision(spec, runtime) ?? displayDecision(spec, runtime)
+  return result.ok ? available(spec, params) : unavailable(spec, result.reason, params)
+}
+
+/** Single source for widget gesture command mapping; host controls use the
+ * same registry action names, while the actual player commands stay owned by
+ * the store outside the layout tree. */
+export type VisualWidgetCommand =
+  | {readonly type: 'display-toggle'; readonly value?: string}
+  | {readonly type: 'player-toggle'}
+  | {readonly type: 'player-play'}
+  | {readonly type: 'player-pause'}
+  | {readonly type: 'player-next'}
+  | {readonly type: 'player-previous'}
+  | {readonly type: 'player-seek'; readonly ratio: number}
+  | {readonly type: 'player-set-volume'; readonly value: number}
+  | {readonly type: 'player-set-mode'; readonly mode: 'ordered' | 'repeat' | 'single' | 'shuffle'}
+  | {readonly type: 'player-favorite'}
+  | {readonly type: 'host-back'}
+  | {readonly type: 'host-expand'}
+  | {readonly type: 'host-queue'}
+
+const DISPLAY_ACTIONS = new Set(['display.next', 'display.previous', 'display.toggle'])
+const DISPLAY_MODES = new Set(['lyrics', 'stage', 'cover'])
+const PLAYBACK_MODES = new Set(['ordered', 'repeat', 'single', 'shuffle'])
+const SIMPLE_WIDGET_COMMANDS: Readonly<Record<string, VisualWidgetCommand>> = Object.freeze({
+  'player.toggle': Object.freeze({type: 'player-toggle' as const}),
+  'player.playPause': Object.freeze({type: 'player-toggle' as const}),
+  'player.play': Object.freeze({type: 'player-play' as const}),
+  'player.pause': Object.freeze({type: 'player-pause' as const}),
+  'player.next': Object.freeze({type: 'player-next' as const}),
+  'player.previous': Object.freeze({type: 'player-previous' as const}),
+  'player.favorite': Object.freeze({type: 'player-favorite' as const}),
+  'player.toggleFavorite': Object.freeze({type: 'player-favorite' as const}),
+  'host.back': Object.freeze({type: 'host-back' as const}),
+  'host.close': Object.freeze({type: 'host-back' as const}),
+  'host.collapse': Object.freeze({type: 'host-back' as const}),
+  'host.expand': Object.freeze({type: 'host-expand' as const}),
+  'host.openQueue': Object.freeze({type: 'host-queue' as const})
+})
+
+type VisualWidgetParameterValue = string | number | boolean
+
+type ParameterCommand = (value?: VisualWidgetParameterValue) => VisualWidgetCommand | undefined
+
+function seekWidgetCommand(value?: VisualWidgetParameterValue): VisualWidgetCommand | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? {type: 'player-seek', ratio: Math.max(0, Math.min(1, value))} : undefined
+}
+
+function volumeWidgetCommand(value?: VisualWidgetParameterValue): VisualWidgetCommand | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? {type: 'player-set-volume', value: Math.max(0, Math.min(1, value))} : undefined
+}
+
+function modeWidgetCommand(value?: VisualWidgetParameterValue): VisualWidgetCommand | undefined {
+  return typeof value === 'string' && PLAYBACK_MODES.has(value) ? {type: 'player-set-mode', mode: value as 'ordered' | 'repeat' | 'single' | 'shuffle'} : undefined
+}
+
+function displaySetWidgetCommand(value?: VisualWidgetParameterValue): VisualWidgetCommand | undefined {
+  return typeof value === 'string' && DISPLAY_MODES.has(value) ? {type: 'display-toggle', value} : undefined
+}
+
+const PARAMETER_WIDGET_COMMANDS: Readonly<Record<string, ParameterCommand>> = Object.freeze({
+  'player.seek': seekWidgetCommand,
+  'player.setVolume': volumeWidgetCommand,
+  'player.setMode': modeWidgetCommand,
+  'display.set': displaySetWidgetCommand
+})
+
+function widgetCommandFor(action: string, value?: VisualWidgetParameterValue): VisualWidgetCommand | undefined {
+  if (DISPLAY_ACTIONS.has(action)) return {type: 'display-toggle'}
+  if (Object.hasOwn(PARAMETER_WIDGET_COMMANDS, action)) return PARAMETER_WIDGET_COMMANDS[action](value)
+  return Object.hasOwn(SIMPLE_WIDGET_COMMANDS, action) ? SIMPLE_WIDGET_COMMANDS[action] : undefined
+}
+
+export function resolveVisualWidgetCommand(action: string, value?: VisualWidgetParameterValue): VisualWidgetCommand | undefined {
+  return widgetCommandFor(action, value)
+}

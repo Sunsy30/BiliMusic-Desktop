@@ -245,6 +245,7 @@ export function createRatioGestureModel(options: RatioModelOptions): VisualVolum
       const gesture = gestureFor(kind)
       if (!gesture) return false
       if (activeRuntime) cancel(active, 'replaced')
+      gateway.bindSession?.()
       const runtime = runtimeFor(kind, gesture)
       active = kind
       activeRuntime = runtime
@@ -293,6 +294,7 @@ export function createRatioGestureModel(options: RatioModelOptions): VisualVolum
       const gesture = gestureFor(kind)
       if (!gesture) return undefined
       if (activeRuntime) cancel(active, 'keyboard')
+      gateway.bindSession?.()
       const runtime = runtimeFor(kind, gesture)
       try {
         return runtime.step(direction, times)
