@@ -56,8 +56,10 @@
 :root[data-layout="desktop"] .library-gallery-item > .action-menu-trigger { grid-column:2;grid-row:1;align-self:end;justify-self:end;position:static;width:44px;height:44px;min-width:44px;min-height:44px;border:0;border-radius:9px;background:transparent;color:var(--muted); }
 @media (hover: hover) and (pointer: fine) { :root[data-layout="desktop"] .library-gallery-item > .action-menu-trigger:hover { background:var(--material-panel, var(--panel-raised));color:var(--ink); } }
 @media(prefers-reduced-motion:reduce) { :root[data-layout="desktop"] .library-gallery-item > .playlist-card { transition:none; } }
-:root[data-layout="mobile"] .library-gallery { gap:var(--layout-card-gap); }
-:root[data-layout="mobile"] .library-gallery .library-entry:not(.library-entry-sidebar) { padding:4px var(--layout-row-inline); }
+:root[data-layout="mobile"] .library-gallery,
+:root[data-layout="mobile"] .creator-entries { row-gap:var(--layout-row-gap); }
+:root[data-layout="mobile"] .library-gallery .library-entry:not(.library-entry-sidebar),
+:root[data-layout="mobile"] .creator-entries .creator-entry { padding:2px var(--layout-row-inline); }
 :root[data-layout="mobile"] .library-gallery .playlist-card { min-height:56px; gap:var(--space-sm) var(--space-md); padding:4px 0; }
 
 /* R37 consecutive part rows share the same row inset and stop being stacked cards. */

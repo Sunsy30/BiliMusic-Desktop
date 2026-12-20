@@ -240,8 +240,7 @@
   :root[data-theme-paint~='surface-tile'] .settings-card > .settings-icon,
   :root[data-theme-paint~='surface-tile'] .settings-card > summary > .settings-icon { --glass-rim: var(--bm-surface-tile-rim); }
   :root[data-theme-material~='background'][data-theme-paint~='surface-glass'] .playlist-sticky-toolbar[data-stuck='true'],
-  :root[data-theme-material~='background'][data-theme-paint~='surface-glass'] .standard-sticky-header[data-stuck='true'],
-  :root[data-theme-material~='background'][data-theme-paint~='surface-glass'] .standard-sticky-header[data-sticky-mode='persistent'] {
+  :root[data-theme-material~='background'][data-theme-paint~='surface-glass'] .standard-sticky-header[data-stuck='true'] {
     --glass-rim: var(--bm-surface-card-rim, var(--bm-surface-rim, var(--bm-chrome-rim, none)));
   }
   :root[data-theme-paint~='surface-glass'] [data-material-role='surface'][data-surface]:not(.playlist-sticky-toolbar):not(.downloads-toolbar):not(.standard-sticky-header):not(.track-selection-toolbar),
@@ -253,8 +252,7 @@
   :root[data-theme-paint~='surface-tile'] .settings-card > .settings-icon::before,
   :root[data-theme-paint~='surface-tile'] .settings-card > summary > .settings-icon::before,
   :root[data-theme-material~='background'][data-theme-paint~='surface-glass'] .playlist-sticky-toolbar[data-stuck='true']::before,
-  :root[data-theme-material~='background'][data-theme-paint~='surface-glass'] .standard-sticky-header[data-stuck='true']::before,
-  :root[data-theme-material~='background'][data-theme-paint~='surface-glass'] .standard-sticky-header[data-sticky-mode='persistent']::before {
+  :root[data-theme-material~='background'][data-theme-paint~='surface-glass'] .standard-sticky-header[data-stuck='true']::before {
     content: '';
     position: absolute;
     inset: 0;

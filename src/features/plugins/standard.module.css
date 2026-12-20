@@ -358,15 +358,22 @@
   margin-left: 0;
   margin-right: 0;
 }
+/* Outside the scroller, the page canvas already backs this header. */
 .persistentHeader {
-  --playlist-toolbar-radius: var(--bm-overlay-radius, 20px);
   position: relative;
   z-index: var(--layer-toolbar, 3);
   flex: none;
   min-width: 0;
   padding: 10px 16px 6px;
   background: transparent;
-  border-radius: var(--playlist-toolbar-radius);
+}
+.persistentHeader .inputRow {
+  background: var(--material-panel, var(--panel));
+}
+.persistentHeader .tabs {
+  --bm-control-fill: transparent;
+  --bm-control-shadow: none;
+  margin-bottom: 0;
 }
 .persistentHeader > * + * {
   margin-top: 6px;
@@ -374,8 +381,7 @@
 :root[data-layout='mobile'] .persistentHeader {
   padding: 8px 10px 6px;
 }
-.stickyHeader::after,
-.persistentHeader::after {
+.stickyHeader::after {
   content: '';
   position: absolute;
   top: 0;
@@ -388,12 +394,10 @@
   background: var(--playlist-toolbar-background, var(--base));
   box-shadow: var(--playlist-toolbar-shadow, none);
 }
-.stickyHeader::before,
-.persistentHeader::before {
+.stickyHeader::before {
   z-index: 1;
 }
-.stickyHeader > *,
-.persistentHeader > * {
+.stickyHeader > * {
   position: relative;
   z-index: 1;
 }
