@@ -224,7 +224,7 @@
   transition:none;
 }
 @media (prefers-reduced-motion:reduce) {
-  .mobile-player-surface { transform:translate3d(0,var(--player-offset,100%),0); }
+  .mobile-player-surface { transform:translate3d(0,var(--player-offset,100%),0);transition-property:none; }
 }
 @media (prefers-reduced-motion:no-preference) {
   :root[data-layout="mobile"] .dock-track-group { transform:translate3d(var(--dock-drag-x,0px),0,0); }

@@ -1548,3 +1548,8 @@
   background: radial-gradient(circle at 50% 4%, var(--cyan) 0 3px, transparent 4px);
   transform: rotate(var(--dial-angle, 0rad));
 }
+
+/* The built-in dock sits on the app surface, even with a dark full-page preset. */
+.player-dock > .builtin-bar-layout .dock-track-copy {
+  color: var(--ink);
+}

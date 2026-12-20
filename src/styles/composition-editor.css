@@ -1138,7 +1138,7 @@
   margin-top: 0;
 }
 
-.collection-dialog.composition-confirm-dialog,
+.collection-dialog.composition-confirm-dialog:not(.collection-dialog-mobile-sheet),
 .large-dialog.composition-confirm-dialog {
   width: calc(100vw - 32px);
   max-width: 420px;

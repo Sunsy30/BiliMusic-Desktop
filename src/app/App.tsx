@@ -348,18 +348,18 @@ export function App() {
   const normalSurfaceLayout = visualSurfaces.normal
   const miniLayout = visualSurfaces.mini
   const miniWindowLayout = visualSurfaces.miniWindow
-  const resetPlayerComposition = useCallback((target: string, expectedSelectionRevision?: number) => {
+  const [resetRequest, setResetRequest] = useState<{target: string; revision: number} | null>(null)
+  const confirmPlayerReset = async () => {
     const selection = getVisualSelection()
-    if (expectedSelectionRevision !== undefined && expectedSelectionRevision !== selection.revision) return
-    void (async () => {
-      await restoreVisualBuiltinPreference({
-        target,
-        device: selection.device,
-        ...(selection.window ? {window: selection.window} : {}),
-        ...(expectedSelectionRevision !== undefined ? {expectedSelectionRevision} : {})
-      })
-    })().catch(() => undefined)
-  }, [])
+    if (!resetRequest || selection.revision !== resetRequest.revision) throw new Error('搭配已变化，请重新确认')
+    const result = await restoreVisualBuiltinPreference({
+      target: resetRequest.target,
+      device: selection.device,
+      ...(selection.window ? {window: selection.window} : {}),
+      expectedSelectionRevision: resetRequest.revision
+    })
+    if (!result.ok) throw new Error('未能恢复默认搭配，请重试')
+  }
   const desktopLyrics = !isMobile && immersivePresent
   const desktopLyricsSurface = useRef<HTMLDivElement>(null)
   usePanelReveal(desktopLyricsSurface, lyricsOpen && !miniMode)
@@ -978,7 +978,7 @@ export function App() {
       chapters={chapters.items}
       progressEndControl={isMobile && !tabletPlayer && chapters.items.length > 0 ? <ChapterTrigger model={chapters} variant="time" /> : undefined}
       onCustomize={surface.entry.kind === 'plugin' ? () => openCompositionEditor(surface.target) : undefined}
-      onReset={surface.entry.kind === 'plugin' ? () => resetPlayerComposition(surface.target, surface.snapshot?.revision ?? visualSelection.revision) : undefined}
+      onReset={surface.entry.kind === 'plugin' ? () => setResetRequest({target: surface.target, revision: surface.snapshot?.revision ?? visualSelection.revision}) : undefined}
       className={className}
     />
   )
@@ -1836,6 +1836,11 @@ export function App() {
           <QueueList open={queueOpen} visible={queuePresent} sorting={queueSorting} locateHost={queueLocateHost} />
         </aside>
 
+        {resetRequest && (
+          <ConfirmRemovalDialog title="恢复默认搭配？" confirmLabel="恢复默认" onClose={() => setResetRequest(null)} onConfirm={confirmPlayerReset}>
+            当前播放页将换回内置布局。已安装的搭配可在「我的 → 播放搭配」中重新选择并应用。
+          </ConfirmRemovalDialog>
+        )}
         {confirmQueueClear && (
           <ConfirmRemovalDialog title="清空播放队列" confirmLabel="清空队列" onClose={() => setConfirmQueueClear(false)} onConfirm={clearQueue}>
             清空当前播放队列？正在播放的歌曲会继续播放。
@@ -1849,7 +1854,7 @@ export function App() {
           </div>
         )}
         {mobilePlayer.present && (
-          <div ref={mobilePlayer.ref} className="mobile-player-surface lyrics-immersive" inert={!lyricsOpen || (queueSheet && queueOpen)}>
+          <div ref={mobilePlayer.ref} data-player-moving="" className="mobile-player-surface lyrics-immersive" inert={!lyricsOpen || (queueSheet && queueOpen)}>
             <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" />
             {compactLayout ? renderPlayerLayout(compactLayout, isBuiltinLayoutSurface(compactLayout) ? 'builtin-page-layout builtin-compact-layout' : undefined, 'compact') : null}
           </div>

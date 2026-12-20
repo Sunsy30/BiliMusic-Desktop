@@ -1093,6 +1093,9 @@ function VisualLayoutViewBody({
   const runAudit = useCallback(() => {
     if (runtimeRef.current.fatal) return
     const surface = surfaceRef.current
+    // A moving player can be entirely outside the viewport. Keep declared
+    // fallbacks until the mount observer sees the host clear its motion flag.
+    if (surface?.closest('.mobile-player-surface[data-player-moving]')) return
     const surfaceInert = layoutSurfaceInert(surface)
     const results = auditLayoutMounts(surface, runtimeRef.current.checks)
     const resultSignature = JSON.stringify([...results.entries()].map(([key, value]) => [key, value.effective, value.reason ?? '', value.binding ?? '']))

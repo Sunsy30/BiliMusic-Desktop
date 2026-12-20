@@ -687,6 +687,9 @@ export function LyricsView({
         storedBiasMs: stored?.biasMs || 0,
         syncedLyrics,
         chapter: chapter ? {index: chapter.index, title: chapter.title, artist: chapter.artist, lines: chapter.lines, timed: chapter.timed, biasDeltaMs: chapterBiasDelta} : undefined,
+        // In a scrolling transcript the last cue remains the reading anchor.
+        // Floating captions still respect explicit end times.
+        holdUntilNext: true,
         subtitles: {active: subtitles.active, lines: subtitles.lines}
       }),
     [playbackSnapshot, lines, stored?.biasMs, syncedLyrics, chapter, chapterBiasDelta, subtitles.active, subtitles.lines]

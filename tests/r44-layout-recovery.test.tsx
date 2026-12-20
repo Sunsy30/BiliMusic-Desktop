@@ -1241,25 +1241,27 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
     }
   })
 
-  test('parent motion state changes re-audit without waiting for resize', async () => {
+  test('mobile entrance defers clipping checks until the slide settles', async () => {
     playerFixture.reset()
     const geometry = {offscreen: true}
     const rectSpy = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(() => (geometry.offscreen ? box(0, 2000, 40, 40) : box(10, 10, 40, 40)))
     try {
       const view = render(
-        <div data-testid="player-surface-parent" data-player-moving="" style={{'--player-offset': '100%'} as CSSProperties}>
+        <div className="mobile-player-surface" data-testid="player-surface-parent" data-player-moving="" style={{'--player-offset': '100%'} as CSSProperties}>
           <VisualLayoutView layout={completePlayerLayout()} layoutRef="test/layouts/parent-motion" surface="player" params={{}} callbacks={completePlayerCallbacks()} previewWidth={390} />
         </div>
       )
       await flushAudit()
-      await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls [data-focus="visual:play"]')).not.toBeNull())
-      geometry.offscreen = false
+      expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull()
       act(() => {
         const parent = view.getByTestId('player-surface-parent')
         parent.style.setProperty('--player-offset', '0px')
         parent.removeAttribute('data-player-moving')
       })
       await flushAudit()
+      await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls [data-focus="visual:play"]')).not.toBeNull())
+      geometry.offscreen = false
+      window.dispatchEvent(new Event('resize'))
       await waitFor(() => expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull())
       expect(view.getAllByRole('button', {name: '暂停'})).toHaveLength(1)
       view.unmount()

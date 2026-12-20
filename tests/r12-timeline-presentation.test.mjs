@@ -804,10 +804,10 @@ test('presentation swaps stay isolated from lyric loading, persistence, audio an
       assert.equal(globalThis.r12Ui.models.at(-1).timeline.title, '章节零歌')
     }
 
-    // Subtitle override uses zero bias, clears highlight during gaps (endTimeMs=1200 at 1.5s)
-    // in BOTH playing and paused states, matching floating lyrics exactly.
+    // A gap after the second cue must not return the reader to the first.
     const gappedSubtitles = [
-      {timeMs: 0, endTimeMs: 1200, text: '字幕甲'},
+      {timeMs: 0, endTimeMs: 450, text: '开头'},
+      {timeMs: 600, endTimeMs: 1200, text: '字幕甲'},
       {timeMs: 2200, endTimeMs: 3000, text: '字幕乙'}
     ]
     globalThis.r12Ui.subtitles = {
@@ -822,17 +822,19 @@ test('presentation swaps stay isolated from lyric loading, persistence, audio an
     for (const status of ['playing', 'paused']) {
       setPlayback({status, progressSeconds: 1.5})
       swap(undefined)
-      assert.equal(defaultActive(), '', `LyricsView must clear subtitle highlight in gap while ${status}`)
+      assert.match(defaultActive(), /字幕甲/)
       swap(customRenderer)
       const gapModel = globalThis.r12Ui.models.at(-1)
       assert.equal(gapModel.timeline.source, 'subtitles')
       assert.equal(gapModel.timeline.biasMs, 0)
-      assert.equal(gapModel.timeline.holdUntilNext, false)
+      assert.equal(gapModel.timeline.holdUntilNext, true)
       assert.equal(gapModel.timeline.timeMsAt(), 1500)
-      assert.equal(gapModel.timeline.lineIndexAt(), -1)
-      assert.equal(gapModel.activeIndex, -1)
-      assert.equal(custom()?.getAttribute('data-active-index'), '-1')
-      // Match floating lyrics runtime resolution on the exact same playback snapshot:
+      assert.equal(gapModel.timeline.lineIndexAt(), 1)
+      assert.equal(gapModel.activeIndex, 1)
+      assert.equal(custom()?.getAttribute('data-active-index'), '1')
+      assert.equal(gapModel.timeline.lineIndexAt(2.2), 2)
+      assert.equal(gapModel.timeline.lineIndexAt(0.2), 0)
+      // Standalone floating captions remain time bounded.
       const floatingTimeline = core.resolveLyricTimeline({
         playback: core.createLyricPlaybackSnapshot({current: track, status, progressSeconds: 1.5, durationSeconds: 240, rate: 1}, 'session-ui-1', () => 1.5),
         storedLines: lines,
