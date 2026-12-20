@@ -1178,10 +1178,25 @@
   word-break: normal;
 }
 
+.collection-dialog.composition-import-dialog {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.collection-dialog.composition-import-dialog > header {
+  flex: none;
+}
+
 .composition-import {
   display: grid;
+  flex: 1 1 auto;
   gap: 10px;
   min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-right: 2px;
 }
 
 .composition-import-note {
@@ -1247,9 +1262,16 @@
   font-size: var(--text-12);
 }
 
+.composition-import-readonly {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-12);
+  line-height: 1.6;
+}
+
 .composition-import-preview {
   display: grid;
-  gap: 6px;
+  gap: 8px;
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -1257,6 +1279,75 @@
   font-size: var(--text-12);
   overflow-wrap: break-word;
   word-break: normal;
+}
+
+.composition-import-preview:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+
+.composition-import-summary {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.composition-import-device {
+  margin: 0;
+  color: var(--muted);
+}
+
+.composition-import-device strong {
+  color: var(--ink);
+}
+
+.composition-import-missing {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.composition-import-fallback {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-11);
+  line-height: 1.5;
+}
+
+.composition-import-diff-panel {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.composition-import-diff-panel h4 {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-12);
+}
+
+.composition-import-diff-panel .composition-import-diffs {
+  max-height: none;
+  min-height: 0;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: visible;
+}
+
+.composition-import-diff-panel .composition-import-diffs:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 1px;
+}
+
+.composition-import-diffs .composition-diff {
+  max-height: none;
+  padding: 4px;
+  overflow: visible;
+}
+
+.composition-import-preview > p {
+  margin: 0;
 }
 
 @media (min-width: 641px) and (max-width: 960px) {
@@ -1400,11 +1491,13 @@
 
 @media (max-width: 960px), (pointer: coarse) {
   .composition-setting-entry .ui-btn,
+  .composition-import-dialog .ui-btn,
   .composition-editor .ui-btn,
   .composition-editor button,
   .composition-editor .composition-color input,
   .composition-editor input[type='range'],
   .composition-editor .composition-text,
+  .composition-import-dialog .composition-import-field textarea,
   .composition-editor .composition-import-field textarea {
     min-height: 44px;
   }

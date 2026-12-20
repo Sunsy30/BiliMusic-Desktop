@@ -220,6 +220,7 @@ export function CompositionMoreMenu({
   }, [open])
   const run = (action: () => void) => {
     close()
+    trigger.current?.focus({preventScroll: true})
     action()
   }
   return (

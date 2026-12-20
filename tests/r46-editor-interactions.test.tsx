@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import {readFile, readdir} from 'node:fs/promises'
 import {join} from 'node:path'
-import {cleanup, fireEvent, render, screen, waitFor, within} from '@testing-library/react'
+import {cleanup, fireEvent, render, waitFor} from '@testing-library/react'
 import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
 
 type PlayerCall = [string, ...unknown[]]
@@ -267,22 +267,29 @@ async function setupHost(options: {withPlugins?: boolean; globalPreset?: boolean
       return {digest: request.digest, document: structuredClone(found.document)}
     }
   })
-  const stopComposition = installVisualComposition({storage})
-  await refreshVisualExtensions(extensions, {platform: 'macos', device: 'desktop', reducedMotion: false})
-  await whenVisualSelectionSettled()
-  if (globalPreset) {
-    await setVisualPreference({scope: 'global', target: 'preset', choice: 'clear.dream/presets/player'})
+  let stopComposition: (() => void) | undefined
+  try {
+    stopComposition = installVisualComposition({storage})
+    await refreshVisualExtensions(extensions, {platform: 'macos', device: 'desktop', reducedMotion: false})
     await whenVisualSelectionSettled()
-  }
-  return {
-    stop: () => {
-      stopHost()
-      stopComposition()
-    },
-    storage,
-    values,
-    writes,
-    control
+    if (globalPreset) {
+      await setVisualPreference({scope: 'global', target: 'preset', choice: 'clear.dream/presets/player'})
+      await whenVisualSelectionSettled()
+    }
+    return {
+      stop: () => {
+        stopComposition?.()
+        stopHost()
+      },
+      storage,
+      values,
+      writes,
+      control
+    }
+  } catch (error) {
+    stopComposition?.()
+    stopHost()
+    throw error
   }
 }
 
@@ -312,18 +319,128 @@ function categoryPanel(container: HTMLElement, id: string) {
 }
 
 async function chooseSelectOption(container: HTMLElement, label: string, optionName: string) {
-  const trigger = within(container).getByRole('combobox', {name: label})
+  const trigger = Array.from(container.querySelectorAll<HTMLButtonElement>('button[role="combobox"]')).find(button => button.getAttribute('aria-label') === label)
+  if (!trigger) throw new Error(`missing select ${label}`)
   fireEvent.click(trigger)
-  const listbox = await screen.findByRole('listbox', {name: label})
-  fireEvent.click(within(listbox).getByRole('option', {name: optionName}))
+  let listbox: HTMLElement | undefined
+  await waitFor(() => {
+    listbox = Array.from(document.querySelectorAll<HTMLElement>('[role="listbox"]')).find(element => element.getAttribute('aria-label') === label)
+    expect(listbox).toBeDefined()
+  })
+  const option = listbox ? Array.from(listbox.querySelectorAll<HTMLButtonElement>('button[role="option"]')).find(button => (button.textContent ?? '').trim() === optionName) : undefined
+  if (!option) throw new Error(`missing option ${optionName}`)
+  fireEvent.click(option)
   await waitFor(() => expect(trigger.getAttribute('aria-expanded')).toBe('false'))
 }
 
+function requiredElement<T extends Element>(root: ParentNode, selector: string): T {
+  const element = root.querySelector<T>(selector)
+  if (!element) throw new Error(`missing ${selector}`)
+  return element
+}
+
+async function findElement<T extends Element>(root: ParentNode, selector: string): Promise<T> {
+  let element: T | null = null
+  await waitFor(() => {
+    element = root.querySelector<T>(selector)
+    expect(element).not.toBeNull()
+  })
+  if (!element) throw new Error(`missing ${selector}`)
+  return element as T
+}
+
+function findButton(root: ParentNode, name: string): HTMLButtonElement {
+  for (const button of root.querySelectorAll<HTMLButtonElement>('button')) {
+    if (button.getAttribute('aria-label') === name || button.getAttribute('title') === name || (button.textContent ?? '').trim() === name) return button
+  }
+  throw new Error(`missing button ${name}`)
+}
+
+async function findDialog(className: string, title: string): Promise<HTMLElement> {
+  const dialog = await findElement<HTMLElement>(document, `.${className}[role="dialog"][aria-modal="true"]`)
+  const labelledBy = dialog.getAttribute('aria-labelledby')
+  const label = (labelledBy ? document.getElementById(labelledBy)?.textContent : undefined) ?? dialog.getAttribute('aria-label') ?? dialog.querySelector('h3')?.textContent
+  expect(label).toBe(title)
+  return dialog
+}
+
+async function findMoreMenu(): Promise<HTMLElement> {
+  const menu = await findElement<HTMLElement>(document, '.composition-more-menu[role="menu"]')
+  expect(menu.getAttribute('aria-label')).toBe('更多搭配操作')
+  return menu
+}
+
 async function runMoreMenuAction(name: string) {
-  const trigger = screen.getByRole('button', {name: '更多搭配操作'})
+  const trigger = requiredElement<HTMLButtonElement>(document, '[data-focus="composition-more"]')
+  expect(trigger.getAttribute('aria-label')).toBe('更多搭配操作')
   if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
-  const menu = await screen.findByRole('menu', {name: '更多搭配操作'})
-  fireEvent.click(within(menu).getByRole('menuitem', {name}))
+  const menu = await findMoreMenu()
+  fireEvent.click(findButton(menu, name))
+}
+
+function renderedOutputWithoutUserInput(root: ParentNode): string {
+  const parts: string[] = []
+  const visit = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (node.nodeValue) parts.push(node.nodeValue)
+      return
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return
+    const element = node as Element
+    if (element.tagName === 'TEXTAREA' || element.tagName === 'INPUT' || element.tagName === 'SCRIPT' || element.tagName === 'STYLE') return
+    for (const child of Array.from(element.childNodes)) visit(child)
+  }
+  visit(root as Node)
+  return parts.join('')
+}
+
+function readBlobText(blob: Blob): Promise<string> {
+  if (typeof blob.text === 'function') return blob.text()
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(typeof reader.result === 'string' ? reader.result : '')
+    reader.onerror = () => reject(reader.error ?? new Error('unable to read exported blob'))
+    reader.readAsText(blob)
+  })
+}
+
+function restoreProperty(target: object, name: string, descriptor: PropertyDescriptor | undefined) {
+  if (descriptor) Object.defineProperty(target, name, descriptor)
+  else Reflect.deleteProperty(target, name)
+}
+
+async function captureExportText(action: () => void): Promise<string> {
+  const createDescriptor = Object.getOwnPropertyDescriptor(URL, 'createObjectURL')
+  const revokeDescriptor = Object.getOwnPropertyDescriptor(URL, 'revokeObjectURL')
+  const clickDescriptor = Object.getOwnPropertyDescriptor(HTMLAnchorElement.prototype, 'click')
+  let exported: Blob | undefined
+  let downloadName: string | undefined
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    writable: true,
+    value: (blob: Blob) => {
+      exported = blob
+      return 'blob:r46-composition-export'
+    }
+  })
+  Object.defineProperty(URL, 'revokeObjectURL', {configurable: true, writable: true, value: () => undefined})
+  Object.defineProperty(HTMLAnchorElement.prototype, 'click', {
+    configurable: true,
+    writable: true,
+    value(this: HTMLAnchorElement) {
+      downloadName = this.download
+    }
+  })
+  try {
+    action()
+    if (!exported) throw new Error('missing exported composition blob')
+    expect(downloadName).toBe('bilimusic-composition.json')
+    return await readBlobText(exported)
+  } finally {
+    restoreProperty(URL, 'createObjectURL', createDescriptor)
+    restoreProperty(URL, 'revokeObjectURL', revokeDescriptor)
+    restoreProperty(HTMLAnchorElement.prototype, 'click', clickDescriptor)
+  }
 }
 
 function previewSurface(container: HTMLElement) {
@@ -390,7 +507,8 @@ describe('R46 editor real interactions', () => {
       await waitFor(() => expect(view.container.querySelector('.composition-preview-frame')?.getAttribute('data-preview-lyric-scale')).toBe('1.3'))
       expect(view.container.querySelector('.composition-preview-lyrics')?.getAttribute('data-lyric-scale')).toBe('1.3')
       expect(host.writes).toHaveLength(0)
-      const apply = view.getByRole('button', {name: '应用搭配更改'}) as HTMLButtonElement
+      const apply = requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-apply"]')
+      expect(apply.getAttribute('aria-label')).toBe('应用搭配更改')
       expect(apply.hasAttribute('disabled')).toBe(false)
       fireEvent.click(apply)
       await waitFor(() => expect(getVisualComposition().paramsByScope?.desktop?.lyric_scale).toBeCloseTo(1.3))
@@ -409,7 +527,7 @@ describe('R46 editor real interactions', () => {
     }
   })
 
-  test('built-in buttons swap, hidden regions restore before and after apply, and semantic edits persist', async () => {
+  test('built-in buttons swap updates preview and persists bindings only on apply', async () => {
     const host = await setupHost({withPlugins: false})
     try {
       const view = render(<CompositionEditor />)
@@ -425,17 +543,10 @@ describe('R46 editor real interactions', () => {
       expect(view.container.querySelector('.composition-preview-surface [data-region="player.favorite"] [data-focus="visual:queue"]')).not.toBeNull()
       expect(host.writes).toHaveLength(0)
 
-      fireEvent.click(view.getByRole('button', {name: '移除 player.mode'}))
-      await waitFor(() => expect(view.container.querySelector('.composition-region[data-region-id="player.mode"]')).toBeNull())
-      expect(view.container.querySelector('.composition-hidden-region[data-hidden-region-id="player.mode"]')).not.toBeNull()
-      await waitFor(() => expect(view.container.querySelector('.composition-preview-surface [data-region="player.mode"]')).toBeNull())
-      fireEvent.click(view.getByRole('button', {name: '还原 player.mode'}))
-      await waitFor(() => expect(view.container.querySelector('.composition-region[data-region-id="player.mode"]')).not.toBeNull())
-      await waitFor(() => expect(view.container.querySelector('.composition-preview-surface [data-region="player.mode"]')).not.toBeNull())
-      expect(view.container.querySelector('.composition-hidden-region[data-hidden-region-id="player.mode"]')).toBeNull()
-      expect(host.writes).toHaveLength(0)
-
-      fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
+      const apply = requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-apply"]')
+      expect(apply.getAttribute('aria-label')).toBe('应用搭配更改')
+      expect(apply.hasAttribute('disabled')).toBe(false)
+      fireEvent.click(apply)
       await waitFor(() => expect(getVisualIntents().devices.desktop?.['region:player.favorite']).toEqual({kind: 'host', ref: 'host/controls/queue'}))
       await waitFor(() => expect(getVisualIntents().devices.desktop?.['region:player.queue']).toEqual({kind: 'host', ref: 'host/controls/favorite'}))
       await waitFor(() => expect(getVisualSelection().byTarget['region:player.favorite']).toMatchObject({kind: 'host', hostControl: 'queue'}))
@@ -443,15 +554,46 @@ describe('R46 editor real interactions', () => {
       expect(getVisualComposition().adjustments).toBeUndefined()
       expect(host.writes).toHaveLength(1)
 
-      fireEvent.click(view.getByRole('button', {name: '移除 player.mode'}))
+      view.unmount()
+      const restoredView = render(<CompositionEditor />)
+      await waitFor(() => expect(restoredView.container.querySelector('.composition-preview-surface [data-region="player.favorite"] [data-focus="visual:queue"]')).not.toBeNull())
+      expect(restoredView.container.querySelector('.composition-preview-surface [data-region="player.queue"] [data-focus="visual:favorite"]')).not.toBeNull()
+      expect(host.writes).toHaveLength(1)
+    } finally {
+      cleanup()
+      host.stop()
+    }
+  })
+
+  test('hidden regions restore before and after apply and stay restored across reload', async () => {
+    const host = await setupHost({withPlugins: false})
+    try {
+      const view = render(<CompositionEditor />)
+      await waitFor(() => expect(view.container.querySelector('.composition-preview-surface [data-region="player.mode"]')).not.toBeNull())
+      openCategory(view.container, 'layout')
+      await waitFor(() => expect(view.container.querySelector('.composition-region[data-region-id="player.mode"]')).not.toBeNull())
+
+      fireEvent.click(findButton(view.container, '移除 player.mode'))
+      await waitFor(() => expect(view.container.querySelector('.composition-region[data-region-id="player.mode"]')).toBeNull())
+      expect(view.container.querySelector('.composition-hidden-region[data-hidden-region-id="player.mode"]')).not.toBeNull()
+      await waitFor(() => expect(view.container.querySelector('.composition-preview-surface [data-region="player.mode"]')).toBeNull())
+      fireEvent.click(findButton(view.container, '还原 player.mode'))
+      await waitFor(() => expect(view.container.querySelector('.composition-region[data-region-id="player.mode"]')).not.toBeNull())
+      await waitFor(() => expect(view.container.querySelector('.composition-preview-surface [data-region="player.mode"]')).not.toBeNull())
+      expect(view.container.querySelector('.composition-hidden-region[data-hidden-region-id="player.mode"]')).toBeNull()
+      expect(host.writes).toHaveLength(0)
+
+      fireEvent.click(findButton(view.container, '移除 player.mode'))
       await waitFor(() => expect(view.container.querySelector('.composition-hidden-region[data-hidden-region-id="player.mode"]')).not.toBeNull())
-      fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
+      const apply = requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-apply"]')
+      expect(apply.getAttribute('aria-label')).toBe('应用搭配更改')
+      expect(apply.hasAttribute('disabled')).toBe(false)
+      fireEvent.click(apply)
       const adjustmentKey = visualLayoutAdjustmentKey('desktop', 'layout:player', 'builtin/player@1')
       if (!adjustmentKey) throw new Error('missing adjustment key')
       await waitFor(() => expect(getVisualComposition().adjustments?.[adjustmentKey]).toEqual([{op: 'hide', region: 'player.mode'}]))
-      expect(host.writes).toHaveLength(2)
+      expect(host.writes).toHaveLength(1)
       expect(persistedVisualState(host).composition?.adjustments?.[adjustmentKey]).toEqual([{op: 'hide', region: 'player.mode'}])
-      expect(getVisualIntents().devices.desktop?.['region:player.favorite']).toEqual({kind: 'host', ref: 'host/controls/queue'})
 
       view.unmount()
       const restoredView = render(<CompositionEditor />)
@@ -459,16 +601,16 @@ describe('R46 editor real interactions', () => {
       await waitFor(() => expect(restoredView.container.querySelector('.composition-hidden-region[data-hidden-region-id="player.mode"]')).not.toBeNull())
       expect(restoredView.container.querySelector('.composition-region[data-region-id="player.mode"]')).toBeNull()
       await waitFor(() => expect(restoredView.container.querySelector('.composition-preview-surface [data-region="player.mode"]')).toBeNull())
-      expect(restoredView.container.querySelector('.composition-preview-surface [data-region="player.favorite"] [data-focus="visual:queue"]')).not.toBeNull()
-      expect(restoredView.container.querySelector('.composition-preview-surface [data-region="player.queue"] [data-focus="visual:favorite"]')).not.toBeNull()
-      fireEvent.click(restoredView.getByRole('button', {name: '还原 player.mode'}))
+      expect(host.writes).toHaveLength(1)
+      fireEvent.click(findButton(restoredView.container, '还原 player.mode'))
       await waitFor(() => expect(restoredView.container.querySelector('.composition-preview-surface [data-region="player.mode"]')).not.toBeNull())
-      expect(host.writes).toHaveLength(2)
-      fireEvent.click(restoredView.getByRole('button', {name: '应用搭配更改'}))
+      expect(host.writes).toHaveLength(1)
+      const restoredApply = requiredElement<HTMLButtonElement>(restoredView.container, '[data-focus="composition-apply"]')
+      expect(restoredApply.hasAttribute('disabled')).toBe(false)
+      fireEvent.click(restoredApply)
       await waitFor(() => expect(getVisualComposition().adjustments).toBeUndefined())
-      expect(host.writes).toHaveLength(3)
+      expect(host.writes).toHaveLength(2)
       expect(persistedVisualState(host).composition?.adjustments).toBeUndefined()
-      expect(getVisualIntents().devices.desktop?.['region:player.favorite']).toEqual({kind: 'host', ref: 'host/controls/queue'})
     } finally {
       cleanup()
       host.stop()
@@ -482,24 +624,29 @@ describe('R46 editor real interactions', () => {
       const view = render(<CompositionEditor onClose={onClose} />)
       await waitFor(() => expect(view.container.querySelector('.composition-region[data-region-id="player.mode"]')).not.toBeNull())
       openCategory(view.container, 'layout')
-      fireEvent.click(view.getByRole('button', {name: '移除 player.mode'}))
+      fireEvent.click(findButton(view.container, '移除 player.mode'))
       await waitFor(() => expect(view.container.querySelector('.composition-hidden-region[data-hidden-region-id="player.mode"]')).not.toBeNull())
       expect(host.writes).toHaveLength(0)
 
-      fireEvent.click(view.getByRole('button', {name: '关闭搭配编辑器'}))
-      const confirm = await screen.findByRole('dialog', {name: '放弃未保存的修改？'})
+      const closeButton = () => {
+        const button = requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-close"]')
+        expect(button.getAttribute('aria-label')).toBe('关闭搭配编辑器')
+        return button
+      }
+      fireEvent.click(closeButton())
+      const confirm = await findDialog('composition-confirm-dialog', '放弃未保存的修改？')
       expect(confirm.textContent).toContain('当前有 1 项搭配修改还没有应用')
-      fireEvent.click(within(confirm).getByRole('button', {name: '继续编辑'}))
-      await waitFor(() => expect(screen.queryByRole('dialog', {name: '放弃未保存的修改？'})).toBeNull())
+      fireEvent.click(findButton(confirm, '继续编辑'))
+      await waitFor(() => expect(document.querySelector('.composition-confirm-dialog')).toBeNull())
       expect(onClose).not.toHaveBeenCalled()
       expect(view.container.querySelector('.composition-hidden-region[data-hidden-region-id="player.mode"]')).not.toBeNull()
       expect(host.writes).toHaveLength(0)
 
-      fireEvent.click(view.getByRole('button', {name: '关闭搭配编辑器'}))
-      const confirmAgain = await screen.findByRole('dialog', {name: '放弃未保存的修改？'})
-      fireEvent.click(within(confirmAgain).getByRole('button', {name: '放弃修改'}))
+      fireEvent.click(closeButton())
+      const confirmAgain = await findDialog('composition-confirm-dialog', '放弃未保存的修改？')
+      fireEvent.click(findButton(confirmAgain, '放弃修改'))
       await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1))
-      await waitFor(() => expect(screen.queryByRole('dialog', {name: '放弃未保存的修改？'})).toBeNull())
+      await waitFor(() => expect(document.querySelector('.composition-confirm-dialog')).toBeNull())
       expect(host.writes).toHaveLength(0)
       expect(getVisualComposition().adjustments).toBeUndefined()
     } finally {
@@ -513,13 +660,14 @@ describe('R46 editor real interactions', () => {
     try {
       const view = render(<CompositionEditor />)
       await waitFor(() => expect(view.container.querySelector('.composition-preview-surface [data-region="player.title"]')).not.toBeNull())
-      const preset = await view.findByRole('button', {name: '满船清梦 · clear.dream'})
+      const preset = findButton(view.container, '满船清梦 · clear.dream')
       expect(host.writes).toHaveLength(0)
       fireEvent.click(preset)
       await waitFor(() => expect(preset.getAttribute('aria-pressed')).toBe('true'))
       await waitFor(() => expect(view.container.querySelector('.composition-preview-surface .visual-turntable')).not.toBeNull())
       expect(host.writes).toHaveLength(0)
-      const apply = view.getByRole('button', {name: '应用搭配更改'}) as HTMLButtonElement
+      const apply = requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-apply"]')
+      expect(apply.getAttribute('aria-label')).toBe('应用搭配更改')
       expect(apply.hasAttribute('disabled')).toBe(false)
       fireEvent.click(apply)
       await waitFor(() => expect(getVisualSelection().byTarget.preset.reference).toBe('clear.dream/presets/player'))
@@ -555,13 +703,17 @@ describe('R46 editor real interactions', () => {
       const writesBefore = host.writes.length
       const view = render(<CompositionEditor />)
       await waitFor(() => expect(view.container.querySelector('.composition-preview-surface [data-region="player.title"]')).not.toBeNull())
-      expect(view.getByRole('button', {name: '我的搭配'}).getAttribute('aria-pressed')).toBe('true')
+      const mine = () => requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-preset-mine"]')
+      const builtin = () => requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-preset-default"]')
+      const apply = () => requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-apply"]')
+      expect((mine().textContent ?? '').trim()).toBe('我的搭配')
+      expect(mine().getAttribute('aria-pressed')).toBe('true')
 
-      fireEvent.click(view.getByRole('button', {name: '默认'}))
-      await waitFor(() => expect(view.getByRole('button', {name: '默认'}).getAttribute('aria-pressed')).toBe('true'))
+      fireEvent.click(builtin())
+      await waitFor(() => expect(builtin().getAttribute('aria-pressed')).toBe('true'))
       expect(host.writes).toHaveLength(writesBefore)
       await waitFor(() => expect(view.container.querySelector('.composition-preview-surface')?.className).toContain('builtin-page-layout'))
-      fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
+      fireEvent.click(apply())
       await waitFor(() => expect(getVisualIntents().devices.desktop?.preset).toEqual({kind: 'builtin'}))
       await waitFor(() => expect(getVisualSelection().byTarget.preset.kind).toBe('builtin'))
       await waitFor(() => {
@@ -573,11 +725,11 @@ describe('R46 editor real interactions', () => {
       expect(persistedVisualState(host).intents?.devices?.desktop?.preset).toEqual({kind: 'builtin'})
       expect(otherDeviceState()).toBe(otherBefore)
 
-      await waitFor(() => expect(view.getByRole('button', {name: '我的搭配'}).getAttribute('aria-pressed')).toBe('false'))
-      fireEvent.click(view.getByRole('button', {name: '我的搭配'}))
-      await waitFor(() => expect(view.getByRole('button', {name: '我的搭配'}).getAttribute('aria-pressed')).toBe('true'))
+      await waitFor(() => expect(mine().getAttribute('aria-pressed')).toBe('false'))
+      fireEvent.click(mine())
+      await waitFor(() => expect(mine().getAttribute('aria-pressed')).toBe('true'))
       expect(host.writes).toHaveLength(writesBefore + 1)
-      fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
+      fireEvent.click(apply())
       await waitFor(() => expect(getVisualIntents().devices.desktop?.preset).toBeUndefined())
       await waitFor(() => expect(getVisualSelection().byTarget.preset.reference).toBe('clear.dream/presets/player'))
       expect(host.writes).toHaveLength(writesBefore + 2)
@@ -587,8 +739,8 @@ describe('R46 editor real interactions', () => {
       openCategory(view.container, 'advanced')
       await chooseSelectOption(categoryPanel(view.container, 'advanced'), '选择预览设备', '手机 · 390px')
       await waitFor(() => expect(view.container.querySelector('.composition-readonly-badge')?.textContent).toBe('只读预览'))
-      expect((view.getByRole('button', {name: '默认'}) as HTMLButtonElement).hasAttribute('disabled')).toBe(true)
-      expect((view.getByRole('button', {name: '应用搭配更改'}) as HTMLButtonElement).hasAttribute('disabled')).toBe(true)
+      expect(builtin().hasAttribute('disabled')).toBe(true)
+      expect(apply().hasAttribute('disabled')).toBe(true)
       expect(host.writes).toHaveLength(writesBefore + 2)
     } finally {
       cleanup()
@@ -606,32 +758,51 @@ describe('R46 editor real interactions', () => {
         schema: 1,
         permissions: [{name: 'player.control'}],
         intents: {version: 1, regions: {}, devices: {desktop: {'region:player.favorite': 'host/controls/queue'}}, global: {}},
-        composition: {version: 1, params: {legacy: 'should-not-override'}, layouts: {}, paramsByScope: {desktop: {accent: '#334455', 'account-id': 'secret', token: 'secret'}}}
+        composition: {
+          version: 1,
+          params: {legacy: 'should-not-override'},
+          layouts: {},
+          paramsByScope: {desktop: {accent: '#334455', 'account-id': 'private-account-value', token: 'private-token-value'}}
+        }
       }
       const rawBefore = host.values.get(VISUAL_STATE_KEY)
       const writesBefore = host.writes.length
       await runMoreMenuAction('导入搭配 JSON')
-      const dialog = await screen.findByRole('dialog', {name: '导入搭配'})
-      fireEvent.change(within(dialog).getByLabelText('导入搭配 JSON 内容'), {target: {value: JSON.stringify(payload)}})
-      fireEvent.click(within(dialog).getByRole('button', {name: '解析并检查依赖'}))
-      await waitFor(() => expect(dialog.textContent).toContain('所有引用都可用'))
-      expect(dialog.textContent).toContain('已忽略权限或私有字段 permissions')
-      expect(dialog.textContent).toContain('已忽略不允许分享的设备外观参数')
+      const dialog = await findDialog('composition-import-dialog', '导入搭配')
+      const textarea = requiredElement<HTMLTextAreaElement>(dialog, 'textarea[aria-label="导入搭配 JSON 内容"]')
+      fireEvent.change(textarea, {target: {value: JSON.stringify(payload)}})
+      fireEvent.click(findButton(dialog, '解析并检查依赖'))
+      await waitFor(() => expect(renderedOutputWithoutUserInput(dialog)).toContain('所有引用都可用'))
+      const rendered = renderedOutputWithoutUserInput(dialog)
+      expect(rendered).toContain('已忽略权限或私有字段 permissions')
+      expect(rendered).toContain('已忽略不允许分享的设备外观参数')
+      expect(rendered).not.toContain('private-account-value')
+      expect(rendered).not.toContain('private-token-value')
+      expect(rendered).not.toContain('should-not-override')
+      expect(textarea.value).toContain('private-account-value')
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('private-account-value')
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('private-token-value')
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('should-not-override')
       expect(host.writes).toHaveLength(writesBefore)
       expect(host.values.get(VISUAL_STATE_KEY)).toBe(rawBefore)
-      fireEvent.click(within(dialog).getByRole('button', {name: '取消'}))
-      await waitFor(() => expect(screen.queryByRole('dialog', {name: '导入搭配'})).toBeNull())
+      fireEvent.click(findButton(dialog, '取消'))
+      await waitFor(() => expect(document.querySelector('.composition-import-dialog')).toBeNull())
       expect(host.writes).toHaveLength(writesBefore)
       expect(getVisualComposition().paramsByScope?.desktop?.accent).toBeUndefined()
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('private-account-value')
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('private-token-value')
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('should-not-override')
 
       await runMoreMenuAction('导入搭配 JSON')
-      const confirmDialog = await screen.findByRole('dialog', {name: '导入搭配'})
-      fireEvent.change(within(confirmDialog).getByLabelText('导入搭配 JSON 内容'), {target: {value: JSON.stringify(payload)}})
-      fireEvent.click(within(confirmDialog).getByRole('button', {name: '解析并检查依赖'}))
-      await waitFor(() => expect(confirmDialog.textContent).toContain('所有引用都可用'))
-      fireEvent.click(within(confirmDialog).getByRole('button', {name: '应用可用部分'}))
+      const confirmDialog = await findDialog('composition-import-dialog', '导入搭配')
+      const confirmTextarea = requiredElement<HTMLTextAreaElement>(confirmDialog, 'textarea[aria-label="导入搭配 JSON 内容"]')
+      fireEvent.change(confirmTextarea, {target: {value: JSON.stringify(payload)}})
+      fireEvent.click(findButton(confirmDialog, '解析并检查依赖'))
+      await waitFor(() => expect(renderedOutputWithoutUserInput(confirmDialog)).toContain('所有引用都可用'))
+      fireEvent.click(findButton(confirmDialog, '应用可用部分'))
       await waitFor(() => expect(getVisualComposition().paramsByScope?.desktop?.accent).toBe('#334455'))
       await waitFor(() => expect(getVisualSelection().byTarget['region:player.favorite']).toMatchObject({kind: 'host', hostControl: 'queue'}))
+      await waitFor(() => expect(view.container.querySelector('.composition-preview-surface [data-region="player.favorite"] [data-focus="visual:queue"]')).not.toBeNull())
       expect(getVisualComposition().params).toEqual({})
       expect(getVisualComposition().paramsByScope?.desktop).not.toHaveProperty('account-id')
       expect(getVisualComposition().paramsByScope?.desktop).not.toHaveProperty('token')
@@ -639,6 +810,142 @@ describe('R46 editor real interactions', () => {
       const persisted = persistedVisualState(host)
       expect(persisted.composition?.paramsByScope?.desktop?.accent).toBe('#334455')
       expect(persisted.composition?.paramsByScope?.desktop).not.toHaveProperty('token')
+      const previewRendered = renderedOutputWithoutUserInput(previewSurface(view.container))
+      expect(previewRendered).not.toContain('private-account-value')
+      expect(previewRendered).not.toContain('private-token-value')
+      expect(previewRendered).not.toContain('should-not-override')
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('private-account-value')
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('private-token-value')
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('should-not-override')
+
+      const moreTrigger = requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-more"]')
+      fireEvent.click(moreTrigger)
+      const menu = await findMoreMenu()
+      const exportedText = await captureExportText(() => fireEvent.click(findButton(menu, '导出当前搭配 JSON')))
+      const exported = JSON.parse(exportedText) as {
+        readonly composition?: {readonly params?: Record<string, unknown>; readonly paramsByScope?: {readonly desktop?: Record<string, unknown>}}
+      }
+      expect(exported.composition?.params).toEqual({})
+      expect(exported.composition?.paramsByScope?.desktop).toEqual({accent: '#334455'})
+      expect(exportedText).not.toContain('private-account-value')
+      expect(exportedText).not.toContain('private-token-value')
+      expect(exportedText).not.toContain('should-not-override')
+      expect(exportedText).not.toContain('account-id')
+      expect(exportedText).not.toContain('token')
+    } finally {
+      cleanup()
+      host.stop()
+    }
+  })
+
+  test('import confirmation lists candidate diffs, device and fallback before apply while hiding private payload values', async () => {
+    const host = await setupHost({withPlugins: false})
+    try {
+      const view = render(<CompositionEditor />)
+      await waitFor(() => expect(view.container.querySelector('.composition-preview-surface [data-region="player.title"]')).not.toBeNull())
+      const trigger = requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-more"]')
+      expect(trigger.getAttribute('aria-label')).toBe('更多搭配操作')
+      trigger.focus()
+      fireEvent.click(trigger)
+      const menu = await findMoreMenu()
+      const importItem = findButton(menu, '导入搭配 JSON')
+      importItem.focus()
+      fireEvent.click(importItem)
+      const dialog = await findDialog('composition-import-dialog', '导入搭配')
+      await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+
+      const payload = {
+        kind: 'bilimusic.composition',
+        schema: 1,
+        permissions: [{name: 'player.control'}],
+        intents: {
+          version: 1,
+          regions: {},
+          devices: {desktop: {'region:player.favorite': 'host/controls/queue', 'region:player.extra': 'missing.pkg/widgets/turntable'}},
+          global: {}
+        },
+        composition: {
+          version: 1,
+          params: {legacy: 'should-not-override'},
+          layouts: {},
+          paramsByScope: {desktop: {accent: '#334455', lyric_scale: 1.2, 'account-id': 'private-account-value', token: 'private-token-value'}}
+        }
+      }
+      const source = requiredElement<HTMLTextAreaElement>(dialog, 'textarea[aria-label="导入搭配 JSON 内容"]')
+      fireEvent.change(source, {target: {value: JSON.stringify(payload)}})
+      fireEvent.click(findButton(dialog, '解析并检查依赖'))
+      await waitFor(() => expect(renderedOutputWithoutUserInput(dialog)).toContain('发现 1 个缺项'))
+      const rendered = renderedOutputWithoutUserInput(dialog)
+      expect(rendered).toContain('当前设备：桌面')
+      expect(rendered).toContain('回退到内置内容')
+      expect(rendered).toContain('已忽略权限或私有字段 permissions')
+      expect(rendered).toContain('已忽略权限或私有字段 token')
+      expect(rendered).toContain('已忽略不允许分享的设备外观参数')
+      expect(rendered).toContain('#334455')
+      expect(rendered).not.toContain('private-account-value')
+      expect(rendered).not.toContain('private-token-value')
+      expect(rendered).not.toContain('should-not-override')
+      expect(source.value).toContain('private-account-value')
+      expect(source.value).toContain('private-token-value')
+      expect(source.value).toContain('should-not-override')
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('private-account-value')
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('private-token-value')
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('should-not-override')
+
+      const diffPanel = dialog.querySelector<HTMLElement>('.composition-import-diff-panel')
+      expect(diffPanel).not.toBeNull()
+      if (!diffPanel) throw new Error('missing import diff panel')
+      expect(diffPanel.textContent).toContain('喜欢')
+      expect(diffPanel.textContent).toContain('跟随上层')
+      expect(diffPanel.textContent).toContain('宿主控件 · 播放队列')
+      expect(diffPanel.textContent).toContain('高亮颜色')
+      expect(diffPanel.textContent).toContain('#334455')
+      expect(diffPanel.textContent).toContain('歌词字号')
+      expect(diffPanel.textContent).toContain('1.2')
+      expect(diffPanel.textContent).not.toContain('region:')
+      expect(diffPanel.textContent).not.toContain('host/controls/')
+      expect(diffPanel.textContent).not.toContain('desktop')
+      expect(diffPanel.textContent).not.toContain('accent')
+      expect(diffPanel.textContent).not.toContain('lyric_scale')
+      await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
+      const diffsRegion = requiredElement<HTMLElement>(dialog, '.composition-import-diffs[role="region"][aria-label="将产生的更改"]')
+      expect(diffsRegion.getAttribute('tabindex')).toBe('0')
+      expect(host.writes).toHaveLength(0)
+
+      fireEvent.click(findButton(dialog, '取消'))
+      await waitFor(() => expect(document.querySelector('.composition-import-dialog')).toBeNull())
+      expect(host.writes).toHaveLength(0)
+      await waitFor(() => expect(document.activeElement).toBe(trigger))
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('private-account-value')
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('private-token-value')
+      expect(renderedOutputWithoutUserInput(view.container)).not.toContain('should-not-override')
+    } finally {
+      cleanup()
+      host.stop()
+    }
+  })
+
+  test('import confirmation shows the no-diff state and keeps apply disabled until there is a change', async () => {
+    const host = await setupHost({withPlugins: false})
+    try {
+      const view = render(<CompositionEditor />)
+      await waitFor(() => expect(view.container.querySelector('.composition-preview-surface [data-region="player.title"]')).not.toBeNull())
+      await runMoreMenuAction('导入搭配 JSON')
+      const dialog = await findDialog('composition-import-dialog', '导入搭配')
+      const textarea = requiredElement<HTMLTextAreaElement>(dialog, 'textarea[aria-label="导入搭配 JSON 内容"]')
+      fireEvent.change(textarea, {
+        target: {value: JSON.stringify({kind: 'bilimusic.composition', schema: 1, intents: {version: 1, regions: {}, devices: {}, global: {}}, composition: {version: 1, params: {}, layouts: {}}})}
+      })
+      fireEvent.click(findButton(dialog, '解析并检查依赖'))
+      await waitFor(() => expect(renderedOutputWithoutUserInput(dialog)).toContain('所有引用都可用'))
+      const rendered = renderedOutputWithoutUserInput(dialog)
+      expect(rendered).toContain('当前设备：桌面')
+      expect(rendered).toContain('无差异')
+      const noDiffApply = findButton(dialog, '应用可用部分')
+      expect(noDiffApply.hasAttribute('disabled')).toBe(true)
+      fireEvent.click(findButton(dialog, '取消'))
+      await waitFor(() => expect(document.querySelector('.composition-import-dialog')).toBeNull())
+      expect(host.writes).toHaveLength(0)
     } finally {
       cleanup()
       host.stop()

@@ -52,7 +52,7 @@ import {
   type VisualSelectionSnapshot
 } from '../visual/index'
 import {FLOATING_LAYOUT_REGION_TEMPLATES} from '../lyrics/floatingLyricsLayout'
-import {REASON_LABELS, availableTargetsFor, collectDeclaredParams, defaultTargetFor, deviceWidthFor, downloadJson, readOnlyPreviewFor, useCompositionSnapshot, useVisualSelection, type ImportCandidate, type Scope} from './compositionEditorData'
+import {REASON_LABELS, availableTargetsFor, collectDeclaredParams, defaultTargetFor, deviceWidthFor, downloadJson, readOnlyPreviewFor, useCompositionSnapshot, useVisualSelection, type ImportCandidate, type ImportTarget, type Scope} from './compositionEditorData'
 
 type EditorBaseline = {
   readonly selectionRevision: number
@@ -60,11 +60,7 @@ type EditorBaseline = {
   readonly accountEpoch: number
 }
 
-type EditTarget = {
-  readonly device: string
-  readonly window: string
-  readonly platform: string
-}
+type EditTarget = ImportTarget
 
 type DraftEditContext = {
   readonly scope: 'device' | 'global'
@@ -489,6 +485,7 @@ function useImportFlow(options: ImportFlowOptions) {
   const [candidate, setCandidate] = useState<ImportCandidate>()
   const candidateRef = useRef<ImportCandidate | undefined>(undefined)
   const flowToken = useRef(0)
+  const confirmingRef = useRef(false)
   const replaceCandidate = useCallback((next: ImportCandidate | undefined) => {
     candidateRef.current?.prepared.dispose()
     candidateRef.current = next
@@ -519,8 +516,9 @@ function useImportFlow(options: ImportFlowOptions) {
       setError(parsed.reason)
       return
     }
+    const target = options.readTarget()
     const currentState = options.readCurrentState()
-    const merged = buildImportMerge(parsed.state, options.readTarget(), currentState)
+    const merged = buildImportMerge(parsed.state, target, currentState)
     const diffs = diffVisualComposition(currentState, merged)
     const baseline = options.readBaseline()
     setBusy(true)
@@ -534,7 +532,14 @@ function useImportFlow(options: ImportFlowOptions) {
         setError(outcome.error)
         return
       }
-      replaceCandidate({state: merged, prepared: outcome.prepared, missing: missingVisualDependencies(outcome.prepared.snapshot), warnings: parsed.warnings, diffs})
+      replaceCandidate({
+        state: merged,
+        prepared: outcome.prepared,
+        missing: missingVisualDependencies(outcome.prepared.snapshot),
+        warnings: parsed.warnings,
+        diffs,
+        target: {device: target.device, window: target.window, platform: target.platform}
+      })
     } catch {
       setError('无法准备导入的搭配')
     } finally {
@@ -543,12 +548,19 @@ function useImportFlow(options: ImportFlowOptions) {
   }
   const confirm = async () => {
     const current = candidateRef.current
-    if (!current || busy) return
+    if (!current || busy || confirmingRef.current) return
     if (options.isReadOnly()) {
       setError('当前为跨端只读预览，无法导入')
       return
     }
+    const target = options.readTarget()
+    if (target.device !== current.target.device || target.window !== current.target.window || target.platform !== current.target.platform) {
+      setError('当前设备或窗口已变化，请重新解析导入内容')
+      replaceCandidate(undefined)
+      return
+    }
     const token = flowToken.current
+    confirmingRef.current = true
     setBusy(true)
     setError('')
     try {
@@ -567,6 +579,7 @@ function useImportFlow(options: ImportFlowOptions) {
     } catch {
       setError('导入失败：无法保存搭配')
     } finally {
+      confirmingRef.current = false
       if (flowToken.current === token) setBusy(false)
     }
   }
@@ -577,7 +590,7 @@ function useImportFlow(options: ImportFlowOptions) {
     if (result.ok) setText(result.text)
     else setError(result.error)
   }
-  return {open, setOpen, text, setText, error, busy, candidate, close, parse, confirm, handleFile}
+  return {open, setOpen, text, setText, error, busy, candidate, readOnly: options.isReadOnly(), close, parse, confirm, handleFile}
 }
 
 export type CompositionImportFlow = ReturnType<typeof useImportFlow>

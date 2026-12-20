@@ -1,10 +1,30 @@
+import {useEffect, useMemo, useRef} from 'react'
 import {ArrowDown, ArrowUp, Plus, RotateCcw, Trash2} from '../../shared/icons'
 import {Select} from '../../shared/Select'
 import {SharedDialog} from '../../shared/SharedDialog'
+import {DialogScrollRegion} from '../../shared/DialogScrollRegion'
 import {VISUAL_LAYOUT_REGION_TEMPLATES, collectLayoutRegions, resolveVisualLayout, type VisualCatalogListing, type VisualCompositionState, type VisualLayoutRegionTemplate, type VisualLayoutValue, type VisualSelectionSnapshot} from '../visual/index'
 import type {CompositionImportFlow} from './useCompositionEditor'
 import {compositionRegionLabel, isWidgetRegion, isWidgetTemplate} from './compositionPanelHelpers'
-import {REASON_LABELS, bindingLabel, bindingOptions, choiceValueFromDraft, diffItemKey, diffKindLabel, diffTargetLabel, hexColorValue, layoutOptions, type CompositionDiffItem, type DeclaredParam, type Scope} from './compositionEditorData'
+import {
+  REASON_LABELS,
+  bindingLabel,
+  bindingOptions,
+  choiceValueFromDraft,
+  collectDeclaredParams,
+  diffItemKey,
+  diffKindLabel,
+  diffTargetLabel,
+  hexColorValue,
+  importDeviceLabel,
+  importDiffScopeLabel,
+  importDiffTargetLabel,
+  importDiffValueLabel,
+  layoutOptions,
+  type CompositionDiffItem,
+  type DeclaredParam,
+  type Scope
+} from './compositionEditorData'
 
 type LayoutRegion = ReturnType<typeof collectLayoutRegions>[number]
 
@@ -341,10 +361,46 @@ export function CompositionDiffPanel({diffs}: Readonly<{diffs: readonly Composit
   )
 }
 
+function ImportDiffList({diffs, declaredParams}: Readonly<{diffs: readonly CompositionDiffItem[]; declaredParams: Readonly<Record<string, string>>}>) {
+  return (
+    <DialogScrollRegion label="将产生的更改" className="composition-import-diffs">
+      <ul className="composition-diff">
+        {diffs.map((item, index) => (
+          <li key={diffItemKey(item)}>
+            <span className="composition-diff-kind">
+              {diffKindLabel(item.kind)} · {importDiffScopeLabel(item)}
+            </span>
+            <strong>{importDiffTargetLabel(item, declaredParams, index + 1)}</strong>
+            <span className="composition-diff-change">
+              <del>{importDiffValueLabel(item, item.before)}</del>
+              <ins>{importDiffValueLabel(item, item.after)}</ins>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </DialogScrollRegion>
+  )
+}
+
 export function CompositionImportDialog({flow}: Readonly<{flow: CompositionImportFlow}>) {
   const candidate = flow.candidate
+  const previewRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (candidate) previewRef.current?.focus({preventScroll: true})
+  }, [candidate])
+  const declaredParams = useMemo(() => {
+    const snapshot = candidate?.prepared?.snapshot
+    const labels: Record<string, string> = {}
+    if (!snapshot) return labels
+    for (const param of collectDeclaredParams(snapshot)) {
+      if (param.label && !Object.prototype.hasOwnProperty.call(labels, param.id)) labels[param.id] = param.label
+    }
+    return labels
+  }, [candidate])
+  const target = candidate?.target
+  const readOnly = Boolean(flow.readOnly)
   return (
-    <SharedDialog trusted title="导入搭配" className="composition-import-dialog" mobileSheet onClose={flow.close}>
+    <SharedDialog trusted title="导入搭配" className="composition-import-dialog" mobileSheet initialFocus={panel => panel.querySelector<HTMLElement>('textarea') ?? panel.querySelector<HTMLElement>('.composition-import-actions button') ?? panel.querySelector<HTMLElement>('button')} onClose={flow.close}>
       <div className="composition-import">
         <p className="composition-import-note">导入只读取公开贡献引用、允许的外观参数和布局树；不会带入账号、缓存、路径或权限。缺少依赖时会列出缺项，其余部分可继续使用。</p>
         <label className="composition-file">
@@ -367,33 +423,50 @@ export function CompositionImportDialog({flow}: Readonly<{flow: CompositionImpor
             {flow.busy ? '解析中…' : '解析并检查依赖'}
           </button>
         </div>
+        {readOnly && (
+          <p className="composition-import-readonly" role="status">
+            当前为跨端只读预览，无法导入或保存。
+          </p>
+        )}
         {flow.error && (
           <p className="composition-import-error" role="alert">
             {flow.error}
           </p>
         )}
         {candidate && (
-          <div className="composition-import-preview" role="status">
-            <strong>{candidate.missing.length ? `发现 ${candidate.missing.length} 个缺项` : '所有引用都可用'}</strong>
+          <div ref={previewRef} className="composition-import-preview" role="region" aria-label="导入确认结果" tabIndex={-1}>
+            <div className="composition-import-summary" role="status">
+              <p className="composition-import-device">
+                当前设备：<strong>{importDeviceLabel(target?.device ?? '', target?.window)}</strong>
+              </p>
+              <strong>{candidate.missing.length ? `发现 ${candidate.missing.length} 个缺项` : '所有引用都可用'}</strong>
+            </div>
             {candidate.warnings.map(warning => (
               <p key={warning}>{warning}</p>
             ))}
             {candidate.missing.length > 0 && (
-              <ul>
-                {candidate.missing.map(item => (
-                  <li key={`${item.target}:${item.reason}`}>
-                    <span>{item.target}</span>
-                    {item.reference && <small>{item.reference}</small>}
-                    <em>{REASON_LABELS[item.reason] ?? item.reason}</em>
-                  </li>
-                ))}
-              </ul>
+              <div className="composition-import-missing">
+                <p className="composition-import-fallback">以下引用缺失，应用时对应项将回退到内置内容：</p>
+                <ul>
+                  {candidate.missing.map(item => (
+                    <li key={`${item.target}:${item.reason}`}>
+                      <span>{item.target}</span>
+                      {item.reference && <small>{item.reference}</small>}
+                      <em>{REASON_LABELS[item.reason] ?? item.reason}</em>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             )}
+            <section className="composition-import-diff-panel" aria-label="导入差异">
+              <h4>将产生的更改</h4>
+              {candidate.diffs.length === 0 ? <p className="composition-empty">无差异：导入内容与当前设备已有搭配一致，没有需要应用的更改。</p> : <ImportDiffList diffs={candidate.diffs} declaredParams={declaredParams} />}
+            </section>
             <div className="composition-import-actions">
               <button type="button" className="ui-btn ui-btn-ghost" onClick={flow.close}>
                 取消
               </button>
-              <button type="button" className="ui-btn ui-btn-primary" onClick={() => void flow.confirm()}>
+              <button type="button" className="ui-btn ui-btn-primary" disabled={flow.busy || readOnly || candidate.diffs.length === 0} onClick={() => void flow.confirm()}>
                 应用可用部分
               </button>
             </div>

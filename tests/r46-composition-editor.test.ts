@@ -404,4 +404,81 @@ describe('R46 composition editor hook', () => {
       host.stop()
     }
   })
+
+  test('import confirmation keeps read-only, target and session guards before commit', async () => {
+    const host = startHost()
+    try {
+      await settleHost()
+      const {result} = renderHook(() => useCompositionEditor())
+      await waitFor(() => expect(result.current.regions.some(region => region.id === 'player.accessory')).toBe(true))
+      const payload = JSON.stringify({
+        kind: 'bilimusic.composition',
+        schema: 1,
+        intents: {version: 1, regions: {}, devices: {desktop: {'region:player.favorite': 'host/controls/queue'}}, global: {}},
+        composition: {version: 1, params: {}, layouts: {}, paramsByScope: {desktop: {accent: '#556677'}}}
+      })
+      const writesBefore = host.tracked.writes.length
+
+      act(() => {
+        result.current.setPreviewDevice('phone')
+        result.current.importFlow.setOpen(true)
+        result.current.importFlow.setText(payload)
+      })
+      expect(result.current.readOnlyPreview).toBe(true)
+      expect(result.current.importFlow.readOnly).toBe(true)
+      await act(async () => {
+        await result.current.importFlow.parse()
+      })
+      expect(result.current.importFlow.candidate?.diffs.length).toBeGreaterThan(0)
+      expect(result.current.importFlow.candidate?.target.device).toBe('phone')
+      expect(host.tracked.writes).toHaveLength(writesBefore)
+      await act(async () => {
+        await result.current.importFlow.confirm()
+      })
+      expect(result.current.importFlow.error).toContain('只读')
+      expect(host.tracked.writes).toHaveLength(writesBefore)
+      expect(result.current.importFlow.candidate?.diffs.length).toBeGreaterThan(0)
+
+      act(() => result.current.importFlow.close())
+      act(() => {
+        result.current.setPreviewDevice('desktop')
+        result.current.importFlow.setOpen(true)
+        result.current.importFlow.setText(payload)
+      })
+      await act(async () => {
+        await result.current.importFlow.parse()
+      })
+      expect(result.current.importFlow.candidate?.target).toEqual({device: 'desktop', window: 'main', platform: 'macos'})
+
+      act(() => result.current.setPreviewDevice('floating'))
+      await act(async () => {
+        await result.current.importFlow.confirm()
+      })
+      expect(result.current.importFlow.error).toContain('当前设备或窗口已变化')
+      expect(result.current.importFlow.candidate).toBeUndefined()
+      expect(host.tracked.writes).toHaveLength(writesBefore)
+
+      act(() => {
+        result.current.setPreviewDevice('desktop')
+        result.current.importFlow.setOpen(true)
+        result.current.importFlow.setText(payload)
+      })
+      await act(async () => {
+        await result.current.importFlow.parse()
+      })
+      expect(result.current.importFlow.candidate?.diffs.length).toBeGreaterThan(0)
+      act(() => {
+        setVisualComposition(normalizeVisualComposition({version: 1, params: {accent: '#000000'}, layouts: {}}))
+      })
+      const writesBeforeStale = host.tracked.writes.length
+      await act(async () => {
+        await result.current.importFlow.confirm()
+      })
+      expect(result.current.importFlow.error).toContain('导入失败')
+      expect(result.current.importFlow.candidate).toBeUndefined()
+      expect(host.tracked.writes).toHaveLength(writesBeforeStale)
+    } finally {
+      host.stop()
+    }
+  })
 })
