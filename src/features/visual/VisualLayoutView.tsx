@@ -6,9 +6,9 @@ import {VisualWidgetRuntime} from './VisualWidgetRuntime'
 import {prepareWidgetControls, type WidgetControl, type VisualWidgetActionCallbacks} from './widgetRuntime'
 import type {VisualManifestLike} from './compiler'
 import {type LayoutHostCapability, type VisualLayoutDocument, type VisualLayoutNode, cloneLayoutTree, layoutRegionTarget, normalizeVisualLayoutTree, resolveVisualBuiltinLayout, selectLayoutRoot, visualLayoutTokens} from './layout'
-import {acceptRoles, hasRegionRole, hostControlOf, isWidgetEntry, nodeStyle, safetyStatus} from './layoutViewHelpers'
+import {acceptRoles, hasRegionRole, hasSimultaneousDisplay, hostControlOf, isWidgetEntry, layoutHasLyricsToggle, nodeStyle, requiredCapabilitiesForLayout, safetyStatus} from './layoutViewHelpers'
 import {renderLayoutTree, type LayoutTreePolicies} from './layoutViewTree'
-import {getHostControlSpec, normalizeHostControlParams, requiredCapabilitiesForSurface, resolveHostControlAvailability, resolveHostSlotSpec, resolveVisualRegionPlan, type HostControlId, type HostControlParams, type HostSlotId, type HostSlotSpec, type VisualRegionPlan} from './controlRegistry'
+import {getHostControlSpec, normalizeHostControlParams, resolveHostControlAvailability, resolveHostSlotSpec, resolveVisualRegionPlan, type HostControlId, type HostControlParams, type HostSlotId, type HostSlotSpec, type VisualRegionPlan} from './controlRegistry'
 import {useSafeArea, useViewportWidth} from './layoutViewHooks'
 import {VisualPlaybackProvider} from './VisualPlaybackProvider'
 import {useLiveVisualPlayback, usePreviewVisualPlayback, useVisualPlayback, useVisualPlaybackSelector, type VisualPlaybackController} from './visualPlayback'
@@ -119,6 +119,10 @@ export type VisualLayoutViewProps = {
   readonly className?: string
   readonly layoutEntry?: VisualEffectiveEntry
   readonly origin?: VisualLayoutOrigin
+  /** Host platform layout used by the persistent bar to derive required
+   * capabilities from the controls its responsive presentation really shows.
+   * It never marks a capability as mounted. */
+  readonly hostLayout?: 'mobile' | 'desktop'
   readonly chapters?: readonly PlaybackChapter[]
   readonly progressEndControl?: ReactNode
   readonly onMountInfo?: (info: VisualLayoutMountInfo) => void
@@ -763,6 +767,7 @@ function VisualLayoutViewBody({
   className,
   layoutEntry,
   origin,
+  hostLayout,
   chapters,
   progressEndControl,
   onMountInfo,
@@ -774,7 +779,6 @@ function VisualLayoutViewBody({
   const viewportWidth = useViewportWidth()
   const safeArea = useSafeArea()
   const width = previewWidth ?? viewportWidth
-  const [displayMode, setDisplayMode] = useState<'lyrics' | 'cover'>('lyrics')
   const layoutValid = useMemo(() => isValidLayoutDocument(layout), [layout])
   const originalPluginEntry = layoutEntry ?? findLayoutEntry(snapshot, layoutRef)
   const originalPluginManaged = Boolean(originalPluginEntry && originalPluginEntry.kind === 'plugin' && originalPluginEntry.category === 'layouts')
@@ -836,14 +840,24 @@ function VisualLayoutViewBody({
     return slots
   }, [activeRecovery, surface, slots])
   const hostSlots = useMemo<VisualHostSlots>(() => ({...(activeRecovery === 'unauthorized' || lyrics === undefined ? {} : {lyrics}), ...activeSlots}), [activeRecovery, activeSlots, lyrics])
+  const layoutIdentity = `${activeLayoutRef}:${activeLayoutEntry?.reference ?? ''}:${activeLayoutEntry?.digest ?? ''}:${override?.layoutRef ?? ''}`
+  const [displayState, setDisplayState] = useState<{readonly layout: string; readonly mode: 'lyrics' | 'cover'}>(() => ({layout: layoutIdentity, mode: 'lyrics'}))
+  const displayMode = displayState.layout === layoutIdentity ? displayState.mode : 'lyrics'
+  const hostDisplayToggle = typeof callbacks.onDisplayToggle === 'function' || (hostSlots.lyrics_toggle !== undefined && hostSlots.lyrics_toggle !== null)
+  const canDisplayToggle = hostDisplayToggle || Boolean(root && layoutHasLyricsToggle(root, {hostSlotProvided: hostSlots.lyrics_toggle !== undefined && hostSlots.lyrics_toggle !== null, hostSlotOmitted: hostSlots.lyrics_toggle === null}))
+  const effectiveDisplayMode = root && displayMode === 'cover' && hasSimultaneousDisplay(root) && !canDisplayToggle ? 'lyrics' : displayMode
   const mergedCallbacks: VisualHostCallbacks = useMemo(() => {
     const base = localPreview ? {...callbacks, onBack: undefined, onExpand: undefined, onQueue: undefined, onFavorite: undefined} : callbacks
     return {
       ...base,
-      displayMode,
-      onDisplayToggle: () => setDisplayMode(mode => (mode === 'lyrics' ? 'cover' : 'lyrics'))
+      displayMode: effectiveDisplayMode,
+      onDisplayToggle: () =>
+        setDisplayState(previous => {
+          const current = previous.layout === layoutIdentity ? previous.mode : 'lyrics'
+          return {layout: layoutIdentity, mode: current === 'lyrics' ? 'cover' : 'lyrics'}
+        })
     }
-  }, [callbacks, displayMode, localPreview])
+  }, [callbacks, effectiveDisplayMode, layoutIdentity, localPreview])
   const widgetCallbacks: VisualWidgetActionCallbacks = useMemo(
     () => ({
       onDisplayToggle: mergedCallbacks.onDisplayToggle,
@@ -863,7 +877,7 @@ function VisualLayoutViewBody({
     }
     return plans
   }, [effectiveSnapshot, surface, params, previewManifestFor])
-  const displayContent = root ? displayContentFor(displayMode, hostSlots.lyrics, !hasRegionRole(root, 'player.cover', 'artwork'), !hasRegionRole(root, 'player.title', 'title')) : null
+  const displayContent = root ? displayContentFor(effectiveDisplayMode, hostSlots.lyrics, !hasRegionRole(root, 'player.cover', 'artwork'), !hasRegionRole(root, 'player.title', 'title')) : null
   const context: RenderContext = {
     snapshot: effectiveSnapshot,
     snapshotProvided,
@@ -913,7 +927,8 @@ function VisualLayoutViewBody({
     if (check.capability && check.capabilityActive && isMountedCheck(check)) layoutCapabilitySet.add(check.capability)
   }
   const layoutCapabilities = [...layoutCapabilitySet].sort(compareText)
-  const requiredCapabilities = requiredCapabilitiesForSurface(surface)
+  const playerBarHost = surface === 'player-bar' && hostLayout && width > 0 ? {mobile: hostLayout === 'mobile', width} : undefined
+  const requiredCapabilities = requiredCapabilitiesForLayout(root, surface, {hostDisplayToggle, ...(playerBarHost ? {playerBarHost} : {})})
   const stateUnavailableCapabilities = new Set<LayoutHostCapability>()
   for (const check of layoutChecks) {
     if (check.capability && !check.declaredAvailable && check.declaredReason && ['no_track', 'no_duration', 'not_applicable', 'missing_callback'].includes(check.declaredReason)) stateUnavailableCapabilities.add(check.capability)

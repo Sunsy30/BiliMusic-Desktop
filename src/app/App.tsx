@@ -1282,6 +1282,7 @@ export function App() {
             surface={barSurface.surface}
             params={barSurface.params}
             override={barSurface.override}
+            hostLayout={barBuiltin ? (isMobile ? 'mobile' : 'desktop') : undefined}
             inactive={barInactive}
             slots={barBuiltin ? barSlots : undefined}
             nodeClasses={barBuiltin ? barNodeClasses : undefined}

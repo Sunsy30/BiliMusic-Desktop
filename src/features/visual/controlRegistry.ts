@@ -406,6 +406,33 @@ export function requiredCapabilitiesForSurface(surface: string): readonly Layout
   return Object.hasOwn(REQUIRED_CAPABILITIES_BY_SURFACE, surface) ? REQUIRED_CAPABILITIES_BY_SURFACE[surface] : ALL_REQUIRED_CAPABILITIES
 }
 
+export type PlayerBarHostProfile = {
+  readonly mobile: boolean
+  readonly width: number
+}
+
+/** The persistent bar mirrors the host's existing responsive presentation.
+ * Narrow phone docks intentionally omit transport/volume, tablet portrait
+ * docks restore transport but keep tools hidden, and narrow desktop docks
+ * hide volume (plus the heart on very narrow windows). Required capabilities
+ * follow those real host controls instead of treating CSS-hidden desktop
+ * controls as missing. Mounted capabilities are still audited separately. */
+export function requiredCapabilitiesForPlayerBarHost(profile: PlayerBarHostProfile): readonly LayoutHostCapability[] {
+  const required = REQUIRED_CAPABILITIES_BY_SURFACE['player-bar']
+  if (!Number.isFinite(profile.width) || profile.width <= 0) return required
+  const hidden = new Set<LayoutHostCapability>()
+  if (profile.width <= 960) hidden.add('volume')
+  if (profile.mobile) {
+    if (profile.width < 640) {
+      hidden.add('previous')
+      hidden.add('next')
+    }
+  } else if (profile.width <= 600) {
+    hidden.add('favorite')
+  }
+  return required.filter(capability => !hidden.has(capability))
+}
+
 export function safetyStatus(capabilities: ReadonlySet<LayoutHostCapability>, required: readonly LayoutHostCapability[] = ALL_REQUIRED_CAPABILITIES) {
   const requiredSet = new Set(required)
   const missingControls = SAFETY_ORDER.filter(item => requiredSet.has(item.capability) && !capabilities.has(item.capability))

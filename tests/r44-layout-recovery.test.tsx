@@ -868,6 +868,173 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
     fatal.unmount()
   })
 
+  test('simultaneous built-in cover and lyrics display keeps the invalid lyrics switch out of safety requirements', async () => {
+    const layoutCallbacks = {onBack: () => undefined, onQueue: () => undefined, onFavorite: () => undefined}
+    const slots = {
+      cover: <div data-testid="simultaneous-cover">封面</div>,
+      lyrics: <div data-testid="simultaneous-lyrics">歌词</div>,
+      lyrics_toggle: null
+    }
+    const derived = compileVisualLayout({
+      schema: 1,
+      surface: 'player',
+      base: 'builtin/player@1',
+      adjustments: [{op: 'replace', region: 'player.mode', node: {type: 'component', ref: 'host/controls/mode'}}],
+      capabilities: ['visual.layout']
+    })
+    expect(derived.ok).toBe(true)
+    if (!derived.ok) return
+    for (const variant of ['builtin-player', 'derived-player', 'builtin-compact'] as const) {
+      playerFixture.reset()
+      const infos: VisualLayoutMountInfo[] = []
+      const onMountInfo = (info: VisualLayoutMountInfo) => infos.push(info)
+      const mount = () => {
+        if (variant === 'builtin-player') return render(<VisualSurfaceLayout surface="player" slots={slots} callbacks={layoutCallbacks} previewWidth={1280} onMountInfo={onMountInfo} />)
+        if (variant === 'derived-player') return render(<VisualLayoutView layout={derived.layout} layoutRef="test.derived/layouts/player" surface="player" params={{}} slots={slots} callbacks={layoutCallbacks} previewWidth={1280} onMountInfo={onMountInfo} />)
+        return render(<VisualSurfaceLayout surface="compact-player" slots={slots} callbacks={layoutCallbacks} previewWidth={390} onMountInfo={onMountInfo} />)
+      }
+      const view = mount()
+      await flushAudit()
+      await waitFor(() => expect(infos.length).toBeGreaterThan(0))
+      const info = infos.at(-1)
+      expect(view.getByTestId('simultaneous-cover')).toBeTruthy()
+      expect(view.getByTestId('simultaneous-lyrics')).toBeTruthy()
+      expect(info?.requiredCapabilities).not.toContain('lyrics')
+      expect(info?.capabilities).not.toContain('lyrics')
+      expect(info?.safety.shown).toBe(false)
+      expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull()
+      expect(view.container.querySelector('[data-focus="visual:lyrics-toggle"]')).toBeNull()
+      expect(view.queryByRole('button', {name: '切换歌词与封面'})).toBeNull()
+      view.unmount()
+    }
+  })
+
+  test('external lyrics-only layouts still receive a working lyrics switch in the safety fill', async () => {
+    playerFixture.reset()
+    const infos: VisualLayoutMountInfo[] = []
+    const layout = customLayout({type: 'column', children: [{type: 'region', id: 'player.lyrics', accept: 'text.line'}]})
+    const view = render(
+      <VisualLayoutView layout={layout} layoutRef="test/layouts/lyrics-only" surface="player" params={{}} lyrics={<div data-testid="external-lyrics">歌词</div>} callbacks={{onBack: () => undefined, onQueue: () => undefined, onFavorite: () => undefined}} previewWidth={1280} onMountInfo={info => infos.push(info)} />
+    )
+    await waitFor(() => expect(infos.length).toBeGreaterThan(0))
+    const info = infos.at(-1)
+    expect(info?.requiredCapabilities).toContain('lyrics')
+    expect(info?.safety.controls.map(item => item.control)).toContain('lyrics')
+    const safetyToggle = view.container.querySelector('.visual-layout-safety-controls [data-focus="visual:lyrics-toggle"]') as HTMLElement
+    expect(safetyToggle).not.toBeNull()
+    fireEvent.click(safetyToggle)
+    expect(view.container.querySelector('.visual-cover-display')).not.toBeNull()
+    expect(view.queryByTestId('external-lyrics')).toBeNull()
+    view.unmount()
+  })
+
+  test('a layout that declares a required lyrics switch keeps the safety fill when the switch is not provided', async () => {
+    playerFixture.reset()
+    const infos: VisualLayoutMountInfo[] = []
+    const layout = customLayout({
+      type: 'column',
+      children: [
+        {type: 'region', id: 'player.cover', accept: 'artwork'},
+        {type: 'region', id: 'player.lyrics', accept: 'text.line'},
+        {type: 'region', id: 'player.lyrics_toggle', accept: 'control'}
+      ]
+    })
+    const view = render(
+      <VisualLayoutView
+        layout={layout}
+        layoutRef="test/layouts/required-switch"
+        surface="player"
+        params={{}}
+        slots={{cover: <div>封面</div>, lyrics: <div>歌词</div>, lyrics_toggle: null}}
+        callbacks={{onBack: () => undefined, onQueue: () => undefined, onFavorite: () => undefined}}
+        previewWidth={1280}
+        onMountInfo={info => infos.push(info)}
+      />
+    )
+    await waitFor(() => expect(infos.length).toBeGreaterThan(0))
+    const info = infos.at(-1)
+    expect(info?.requiredCapabilities).toContain('lyrics')
+    expect(info?.layoutCapabilities).not.toContain('lyrics')
+    expect(info?.safety.controls.map(item => item.control)).toContain('lyrics')
+    expect(view.container.querySelector('.visual-layout-safety-controls [data-focus="visual:lyrics-toggle"]')).not.toBeNull()
+    view.unmount()
+  })
+
+  test('switching from a cover-toggled external layout to simultaneous cover and lyrics restores lyrics while preserving external toggle behavior', async () => {
+    playerFixture.reset()
+    const callbacks = {onBack: () => undefined, onQueue: () => undefined, onFavorite: () => undefined}
+    const externalLayout = customLayout({
+      type: 'column',
+      children: [
+        {type: 'region', id: 'player.back', accept: 'control'},
+        {type: 'region', id: 'player.transport', accept: 'control'},
+        {type: 'region', id: 'player.favorite', accept: 'control'},
+        {type: 'region', id: 'player.lyrics', accept: 'text.line'},
+        {type: 'region', id: 'player.lyrics_toggle', accept: 'control'},
+        {type: 'region', id: 'player.queue', accept: 'control'},
+        {type: 'region', id: 'player.progress', accept: 'progress'},
+        {type: 'region', id: 'player.volume', accept: 'control'}
+      ]
+    })
+    const builtinPlayer = getVisualBuiltinLayout('player')
+    expect(builtinPlayer).toBeDefined()
+    const view = render(<VisualLayoutView layout={externalLayout} layoutRef="test/layouts/cover-toggle" surface="player" params={{}} lyrics={<div data-testid="external-lyrics">外部歌词</div>} callbacks={callbacks} previewWidth={1280} />)
+    expect(view.getByTestId('external-lyrics')).toBeTruthy()
+    const toggle = view.getByRole('button', {name: '切换歌词与封面'})
+    fireEvent.click(toggle)
+    expect(view.container.querySelector('.visual-cover-display')).not.toBeNull()
+    expect(view.queryByTestId('external-lyrics')).toBeNull()
+
+    view.rerender(<VisualLayoutView layout={externalLayout} layoutRef="test/layouts/cover-toggle" surface="player" params={{}} lyrics={<div data-testid="external-lyrics">外部歌词</div>} callbacks={{onBack: () => undefined, onQueue: () => undefined, onFavorite: () => undefined}} previewWidth={1280} />)
+    expect(view.container.querySelector('.visual-cover-display')).not.toBeNull()
+    fireEvent.click(view.getByRole('button', {name: '切换歌词与封面'}))
+    expect(view.getByTestId('external-lyrics')).toBeTruthy()
+    expect(view.container.querySelector('.visual-cover-display')).toBeNull()
+    fireEvent.click(view.getByRole('button', {name: '切换歌词与封面'}))
+    expect(view.container.querySelector('.visual-cover-display')).not.toBeNull()
+
+    view.rerender(<VisualLayoutView layout={builtinPlayer!.document} layoutRef="builtin/player@1" surface="player" params={{}} slots={{cover: <div data-testid="builtin-cover">封面</div>, lyrics: <div data-testid="builtin-lyrics">内置歌词</div>, lyrics_toggle: null}} callbacks={callbacks} previewWidth={1280} />)
+    expect(view.getByTestId('builtin-cover')).toBeTruthy()
+    expect(view.getByTestId('builtin-lyrics')).toBeTruthy()
+    expect(view.container.querySelector('.visual-cover-display')).toBeNull()
+    expect(view.queryByRole('button', {name: '切换歌词与封面'})).toBeNull()
+    view.unmount()
+  })
+
+  test('a simultaneous no-toggle layout ignores a stale cover state when only the active layout tree changes', async () => {
+    playerFixture.reset()
+    const callbacks = {onBack: () => undefined, onQueue: () => undefined, onFavorite: () => undefined}
+    const layoutRef = 'test/layouts/mutable-cover'
+    const coverToggleLayout = customLayout({
+      type: 'column',
+      children: [
+        {type: 'region', id: 'player.back', accept: 'control'},
+        {type: 'region', id: 'player.transport', accept: 'control'},
+        {type: 'region', id: 'player.favorite', accept: 'control'},
+        {type: 'region', id: 'player.lyrics', accept: 'text.line'},
+        {type: 'region', id: 'player.lyrics_toggle', accept: 'control'},
+        {type: 'region', id: 'player.queue', accept: 'control'},
+        {type: 'region', id: 'player.progress', accept: 'progress'},
+        {type: 'region', id: 'player.volume', accept: 'control'}
+      ]
+    })
+    const simultaneousLayout = customLayout({
+      type: 'column',
+      children: [
+        {type: 'region', id: 'player.cover', accept: 'artwork'},
+        {type: 'region', id: 'player.lyrics', accept: 'text.line'}
+      ]
+    })
+    const view = render(<VisualLayoutView layout={coverToggleLayout} layoutRef={layoutRef} surface="player" params={{}} lyrics={<div data-testid="external-lyrics">外部歌词</div>} callbacks={callbacks} previewWidth={1280} />)
+    fireEvent.click(view.getByRole('button', {name: '切换歌词与封面'}))
+    expect(view.container.querySelector('.visual-cover-display')).not.toBeNull()
+    view.rerender(<VisualLayoutView layout={simultaneousLayout} layoutRef={layoutRef} surface="player" params={{}} slots={{cover: <div data-testid="simultaneous-cover">封面</div>, lyrics: <div data-testid="simultaneous-lyrics">歌词</div>, lyrics_toggle: null}} callbacks={callbacks} previewWidth={1280} />)
+    expect(view.getByTestId('simultaneous-cover')).toBeTruthy()
+    expect(view.getByTestId('simultaneous-lyrics')).toBeTruthy()
+    expect(view.container.querySelector('.visual-cover-display')).toBeNull()
+    view.unmount()
+  })
+
   test('App marks a hidden or covered resident player bar inert and inactive', async () => {
     const app = await readFile('src/app/App.tsx', 'utf8')
     expect(app).toContain('const barInactive = miniMode || browseInert || (queueSheet && queueOpen)')

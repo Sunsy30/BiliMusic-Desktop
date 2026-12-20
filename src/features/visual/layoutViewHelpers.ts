@@ -1,7 +1,7 @@
 import type {CSSProperties} from 'react'
-import type {VisualLayoutNode} from './layout'
+import type {LayoutHostCapability, VisualLayoutNode} from './layout'
 import type {VisualEffectiveEntry} from './rules'
-import {SAFETY_ORDER, regionControlFor, resolveHostControlId, safetyStatus} from './controlRegistry'
+import {SAFETY_ORDER, regionControlFor, requiredCapabilitiesForPlayerBarHost, requiredCapabilitiesForSurface, resolveHostControlId, resolveVisualRegionPlan, safetyStatus, type PlayerBarHostProfile} from './controlRegistry'
 
 export {regionControlFor, SAFETY_ORDER, safetyStatus}
 
@@ -87,6 +87,45 @@ export function hasRegionRole(root: VisualLayoutNode, id: string, role: string):
     if (node.type === 'region' && node.id && (node.id === id || acceptRoles(node.accept).includes(role))) found = true
   })
   return found
+}
+
+export function hasSimultaneousDisplay(root: VisualLayoutNode): boolean {
+  return hasRegionRole(root, 'player.cover', 'artwork') && hasRegionRole(root, 'player.lyrics', 'text.line')
+}
+
+export function layoutRequiresLyricsToggle(root: VisualLayoutNode): boolean {
+  let required = false
+  walkLayoutTree(root, node => {
+    if (required || node.type !== 'region' || !node.id || node.optional) return
+    const plan = resolveVisualRegionPlan(node.id, acceptRoles(node.accept), node.requiredAction)
+    if (plan?.kind === 'control' && plan.control === 'lyrics') required = true
+  })
+  return required
+}
+
+export function layoutHasLyricsToggle(root: VisualLayoutNode, options: {readonly hostSlotProvided?: boolean; readonly hostSlotOmitted?: boolean} = {}): boolean {
+  if (options.hostSlotProvided) return true
+  let found = false
+  walkLayoutTree(root, node => {
+    if (found || node.type !== 'region') return
+    const plan = resolveVisualRegionPlan(node.id, acceptRoles(node.accept), node.requiredAction)
+    if (plan?.kind !== 'control' || plan.control !== 'lyrics') return
+    if (node.optional && options.hostSlotOmitted) return
+    found = true
+  })
+  return found
+}
+
+/** Required capabilities follow what the active layout can actually display.
+ * A layout that presents cover and lyrics together has no exclusive display
+ * to switch unless the host supplied a real switch or the document requires
+ * one. In that case the lyrics toggle capability stays required so the safety
+ * rail can restore a missing or clipped switch without faking a mounted
+ * control. */
+export function requiredCapabilitiesForLayout(root: VisualLayoutNode | undefined, surface: string, options: {readonly hostDisplayToggle?: boolean; readonly playerBarHost?: PlayerBarHostProfile} = {}): readonly LayoutHostCapability[] {
+  const required = surface === 'player-bar' && options.playerBarHost ? requiredCapabilitiesForPlayerBarHost(options.playerBarHost) : requiredCapabilitiesForSurface(surface)
+  if (!root || options.hostDisplayToggle || layoutRequiresLyricsToggle(root) || !hasSimultaneousDisplay(root)) return required
+  return required.filter(capability => capability !== 'lyrics')
 }
 
 export function isWidgetEntry(entry: VisualEffectiveEntry | undefined): entry is VisualEffectiveEntry {

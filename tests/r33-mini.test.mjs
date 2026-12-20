@@ -182,7 +182,7 @@ test('mini player renders a configured expanded layout while keeping queue mutua
   assert.equal(queueButtons().length, 1, 'the real mini-player-window owns the only queue button')
   assert.ok(queueButtons()[0].closest('.mini-player-controls'))
   assert.equal(queueControlCount(), 1)
-  assert.equal(view.queryByRole('button', {name: '播放队列'}), null)
+  assert.ok(view.queryByRole('button', {name: '播放队列'}) === null)
   fireEvent.click(volume)
   await waitFor(() => assert.ok(view.container.querySelector('.mini-volume-accessory [data-visual-layout="mini-player"]')))
   assert.equal(root.hasAttribute('data-volume-expanded'), true)
