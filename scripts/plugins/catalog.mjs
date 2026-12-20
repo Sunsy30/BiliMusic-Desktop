@@ -91,8 +91,8 @@ function websiteIndex(catalog, authors, plugins, releaseUrls = new Map(), previo
       const releases = plugin.releases.map(release => {
         const key = plugin.id + '/' + release.version
         const releaseUrl = releaseUrls.get(key)
-        // The publisher assigns the date. An old release without a known date stays undated.
-        const publishedAt = published.has(key) ? published.get(key) : catalog.issuedAt
+        // Only the marketplace assigns publication times. Preserve them when renewing a live index.
+        const publishedAt = published.get(key)
         return {...release, ...(releaseUrl && {releaseUrl}), ...(publishedAt && {publishedAt})}
       })
       return {...plugin, ...(organization && {organization}), ...(maintainers && {maintainers}), ...(repository && {repository}), ...(supportUrl && {supportUrl}), releases}

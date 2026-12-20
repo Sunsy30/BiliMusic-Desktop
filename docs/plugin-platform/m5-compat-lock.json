@@ -140,8 +140,8 @@
         "bytes": 10410
       },
       "scripts/plugins/catalog.mjs": {
-        "sha256": "dd53fc1a112ec33373d7731b9aa95ba9626cb012cdae9aa700c90c87b85cec83",
-        "bytes": 48619
+        "sha256": "fbe13e07995d5d67a86635fb882c1d67e94045157a2b93df852a96991ddbe830",
+        "bytes": 48586
       },
       "scripts/plugins/schema.mjs": {
         "sha256": "e64d3c23f395e191076ac6a2760fa7b19bc59b7306a93446088eeedc707148ea",
