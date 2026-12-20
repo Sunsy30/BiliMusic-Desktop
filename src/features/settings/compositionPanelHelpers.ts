@@ -38,6 +38,12 @@ export function compositionRegionLabel(id: string) {
   return tail || id
 }
 
+/** Public-facing region name for import confirmation copy. Unknown ids stay
+ * hidden instead of leaking internal region identifiers into the dialog. */
+export function compositionRegionPublicLabel(id: string) {
+  return REGION_LABELS[id] ?? '布局区域'
+}
+
 function acceptsWidget(accept: string | readonly string[]) {
   return typeof accept === 'string' ? accept === 'widget' : accept.includes('widget')
 }
