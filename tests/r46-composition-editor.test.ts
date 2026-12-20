@@ -405,6 +405,58 @@ describe('R46 composition editor hook', () => {
     }
   })
 
+  test('import edits invalidate prepared and pending results, including late files', async () => {
+    const host = startHost()
+    try {
+      await settleHost()
+      const {result} = renderHook(() => useCompositionEditor())
+      await waitFor(() => expect(result.current.regions.some(region => region.id === 'player.accessory')).toBe(true))
+      const payload = JSON.stringify({
+        kind: 'bilimusic.composition',
+        schema: 1,
+        intents: {version: 1, regions: {}, devices: {desktop: {'region:player.favorite': 'host/controls/queue'}}, global: {}},
+        composition: {version: 1, params: {}, layouts: {}, paramsByScope: {desktop: {accent: '#556677'}}}
+      })
+      const writesBefore = host.tracked.writes.length
+
+      act(() => result.current.importFlow.setText(payload))
+      await act(async () => {
+        await result.current.importFlow.parse()
+      })
+      expect(result.current.importFlow.candidate).toBeDefined()
+      act(() => result.current.importFlow.setText('{invalid'))
+      await act(async () => {
+        await result.current.importFlow.confirm()
+      })
+      expect(host.tracked.writes).toHaveLength(writesBefore)
+      expect(result.current.importFlow.candidate).toBeUndefined()
+      await act(async () => {
+        result.current.importFlow.setText(payload)
+        const pending = result.current.importFlow.parse()
+        result.current.importFlow.setText('new')
+        await pending
+      })
+      expect(result.current.importFlow.candidate).toBeUndefined()
+      expect(result.current.importFlow.busy).toBe(false)
+      const file = new File([], 'layout.json')
+      file.text = async () => payload
+      await act(async () => {
+        const pending = result.current.importFlow.handleFile(file)
+        result.current.importFlow.setText('newer')
+        await pending
+      })
+      expect(result.current.importFlow.text).toBe('newer')
+      await act(async () => {
+        const pending = result.current.importFlow.handleFile(file)
+        result.current.importFlow.close()
+        await pending
+      })
+      expect(result.current.importFlow.text).toBe('')
+    } finally {
+      host.stop()
+    }
+  })
+
   test('import confirmation keeps read-only, target and session guards before commit', async () => {
     const host = startHost()
     try {

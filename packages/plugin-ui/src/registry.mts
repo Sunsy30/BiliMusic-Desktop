@@ -162,7 +162,7 @@ export type TextProps = {
   semantic?: 'time'
   accessibleLabel?: string
 }
-export type ButtonProps = {label: string; icon?: IconReference; disabled?: boolean; tone?: 'primary' | 'secondary' | 'accent' | 'danger'}
+export type ButtonProps = {label: string; icon?: IconReference; disabled?: boolean; tone?: 'primary' | 'secondary' | 'accent' | 'danger'; variant?: 'default' | 'primary' | 'secondary' | 'ghost' | 'danger'; size?: 'compact' | 'default'; full?: boolean; busy?: boolean; accessibleLabel?: string}
 export type InputProps = {
   label: string
   value: string
@@ -187,13 +187,15 @@ export type ArtworkProps = {artwork: string; label: string; shape?: 'cover' | 'a
 export type TrackRowProps = {snapshot: string; sourceEntryId: string; rank?: number}
 export type TrackListProps = {snapshot: string; ranked?: boolean}
 export type VideoPickerProps = {snapshot: string; sourceEntryId: string}
-export type MenuProps = {label: string; items: Array<{id: string; label: string; icon?: IconReference; disabled?: boolean}>}
+export type MenuProps = {label: string; items: Array<{id: string; label: string; icon?: IconReference; disabled?: boolean; description?: string; tone?: 'default' | 'danger'; checked?: boolean}>; title?: string; description?: string; trigger?: {icon?: IconReference; label?: string; iconOnly?: boolean}}
 export type StatusProps = {state: 'loading' | 'empty' | 'error' | 'stale' | 'ready'; message?: string}
 export type DividerProps = {orientation?: 'horizontal' | 'vertical'}
 export type SurfaceProps = {variant?: 'plain' | 'card' | 'group' | 'featured' | 'inset' | 'accent'; padding?: 'none' | 'small' | 'medium' | 'large'}
 export type NoticeProps = {tone: 'info' | 'success' | 'warning' | 'error'; title?: string; message?: string; icon?: IconReference}
 export type BadgeProps = {label: string; tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | 'info'; icon?: IconReference; variant?: 'soft' | 'outline' | 'solid'}
 export type IconProps = {icon: IconReference; label?: string; size?: 'small' | 'medium' | 'large'; tone?: 'primary' | 'secondary' | 'accent' | 'danger'}
+export type IconButtonProps = {icon: IconReference; label: string; tone?: 'default' | 'ghost' | 'danger'; disabled?: boolean; busy?: boolean; size?: 'compact' | 'default'}
+export type PressableProps = {label: string; disabled?: boolean; current?: boolean}
 export type DialogProps = {title: string; description?: string; presentation?: 'auto' | 'dialog' | 'sheet'; dismissible?: boolean; scroll?: 'body' | 'panel'}
 export type DialogFooterProps = Record<string, never>
 export type Models = {
@@ -215,6 +217,8 @@ export type Models = {
   Notice: NoticeProps & {}
   Badge: BadgeProps & {}
   Icon: IconProps & {}
+  IconButton: IconButtonProps & {onPress?: (value: void) => unknown}
+  Pressable: PressableProps & {onPress?: (value: void) => unknown; onDoublePress?: (value: void) => unknown}
   Dialog: DialogProps & {onDismiss?: (value: void) => unknown}
   DialogFooter: DialogFooterProps & {}
 }
@@ -237,6 +241,8 @@ export const bindings = {
   'Notice': {'events': [], 'children': true},
   'Badge': {'events': [], 'children': false},
   'Icon': {'events': [], 'children': false},
+  'IconButton': {'events': ['press'], 'children': false},
+  'Pressable': {'events': ['press', 'doublePress'], 'children': true},
   'Dialog': {'events': ['dismiss'], 'children': true},
   'DialogFooter': {'events': [], 'children': true}
 } as const

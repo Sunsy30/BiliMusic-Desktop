@@ -11,6 +11,7 @@
 //! MCP-11, so until then the transport is exercised by tests only.
 
 use super::{
+    gateway::AuthorizedSession,
     policy::GrantLookup,
     registry::{MAX_PAGE_SIZE, RegisteredTool, ToolRegistry},
 };
@@ -42,6 +43,7 @@ pub(crate) trait ToolInvoker: Send + Sync + 'static {
         &'a self,
         tool: RegisteredTool,
         arguments: Option<Map<String, Value>>,
+        session: Option<AuthorizedSession>,
         cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>>;
 }
@@ -106,6 +108,13 @@ impl ServerHandler for ToolServer {
         if context.ct.is_cancelled() {
             return Err(McpError::internal_error("调用已取消", None));
         }
+        // The gateway stores the account session it authorized in the HTTP
+        // request extensions; rmcp forwards the HTTP parts to this context.
+        let session = context
+            .extensions
+            .get::<axum::http::request::Parts>()
+            .and_then(|parts| parts.extensions.get::<AuthorizedSession>())
+            .cloned();
         // The invoker receives a token that follows both the request and the
         // service lifetime. Stopping the service must also release a call that
         // is still waiting for the user or running in an executor.
@@ -120,7 +129,7 @@ impl ServerHandler for ToolServer {
             _ = self.shutdown.cancelled() => {
                 return Err(McpError::internal_error("服务已停止", None));
             }
-            result = self.invoker.invoke(tool, request.arguments, call_cancel) => result?,
+            result = self.invoker.invoke(tool, request.arguments, session, call_cancel) => result?,
         };
         let size = serde_json::to_vec(&ServerResult::from(response.clone()))
             .map_err(|error| McpError::internal_error(error.to_string(), None))?
@@ -206,6 +215,7 @@ mod tests {
             &'a self,
             _tool: RegisteredTool,
             _arguments: Option<Map<String, Value>>,
+            _session: Option<AuthorizedSession>,
             cancellation: CancellationToken,
         ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>> {
             Box::pin(async move {
@@ -284,6 +294,7 @@ mod tests {
             &'a self,
             _tool: RegisteredTool,
             _arguments: Option<Map<String, Value>>,
+            _session: Option<AuthorizedSession>,
             _cancellation: CancellationToken,
         ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>> {
             let text = "x".repeat(MAX_MESSAGE_BYTES + 1);

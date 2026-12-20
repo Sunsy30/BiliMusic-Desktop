@@ -13,6 +13,7 @@
 //! is exercised with fakes until then. Audit records land with MCP-06b.
 
 use super::audit::{AuditDecision, AuditEntry, AuditLog};
+use super::gateway::AuthorizedSession;
 use super::registry::{
     RegisteredTool, ToolConfirm, ToolDescriptor, ToolOwner, ToolRegistry, ToolRisk,
 };
@@ -81,6 +82,7 @@ pub(crate) trait ToolExecutor: Send + Sync + 'static {
         &'a self,
         tool: RegisteredTool,
         arguments: Option<Map<String, Value>>,
+        session: Option<AuthorizedSession>,
         cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>>;
 }
@@ -128,6 +130,17 @@ impl PolicyInvoker {
         arguments: Option<Map<String, Value>>,
         cancellation: CancellationToken,
     ) -> Result<CallToolResponse, McpError> {
+        self.run_with_session(tool, arguments, None, cancellation)
+            .await
+    }
+
+    async fn run_with_session(
+        &self,
+        tool: RegisteredTool,
+        arguments: Option<Map<String, Value>>,
+        session: Option<AuthorizedSession>,
+        cancellation: CancellationToken,
+    ) -> Result<CallToolResponse, McpError> {
         let started = Instant::now();
         let mut audit = AuditGuard::new(
             self.audit.clone(),
@@ -136,7 +149,7 @@ impl PolicyInvoker {
             tool.descriptor().risk,
             started,
         );
-        let (result, decision) = self.evaluate(tool, arguments, cancellation).await;
+        let (result, decision) = self.evaluate(tool, arguments, session, cancellation).await;
         audit.finish(decision, result.as_ref().err().map(|error| error.code.0));
         result
     }
@@ -145,6 +158,7 @@ impl PolicyInvoker {
         &self,
         tool: RegisteredTool,
         arguments: Option<Map<String, Value>>,
+        session: Option<AuthorizedSession>,
         cancellation: CancellationToken,
     ) -> (Result<CallToolResponse, McpError>, AuditDecision) {
         if cancellation.is_cancelled() {
@@ -217,7 +231,7 @@ impl PolicyInvoker {
             _ = cancellation.cancelled() => return cancelled_call(),
             result = self
                 .executor
-                .execute(tool, arguments, cancellation.clone()) => result,
+                .execute(tool, arguments, session, cancellation.clone()) => result,
         };
         (result, AuditDecision::Allowed)
     }
@@ -325,9 +339,10 @@ impl ToolInvoker for PolicyInvoker {
         &'a self,
         tool: RegisteredTool,
         arguments: Option<Map<String, Value>>,
+        session: Option<AuthorizedSession>,
         cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>> {
-        Box::pin(self.run(tool, arguments, cancellation))
+        Box::pin(self.run_with_session(tool, arguments, session, cancellation))
     }
 }
 
@@ -386,6 +401,7 @@ mod tests {
             &'a self,
             tool: RegisteredTool,
             _arguments: Option<Map<String, Value>>,
+            _session: Option<AuthorizedSession>,
             _cancellation: CancellationToken,
         ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>> {
             self.calls.fetch_add(1, Ordering::SeqCst);
@@ -965,6 +981,7 @@ mod tests {
             &'a self,
             _tool: RegisteredTool,
             _arguments: Option<Map<String, Value>>,
+            _session: Option<AuthorizedSession>,
             cancellation: CancellationToken,
         ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>> {
             self.calls.fetch_add(1, Ordering::SeqCst);

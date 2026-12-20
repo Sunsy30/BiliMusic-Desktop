@@ -1,7 +1,7 @@
 //! 回环 HTTP 测试夹具，供传输层与访问边界测试共用。
 
 use super::{
-    gateway::Gateway,
+    gateway::{AccountSessions, AuthorizedSession, Gateway},
     policy::GrantLookup,
     registry::{RegisteredTool, ToolConfirm, ToolDescriptor, ToolRegistry, ToolRisk},
     transport::{ToolInvoker, service},
@@ -14,7 +14,7 @@ use serde_json::{Map, Value, json};
 use std::{
     future::{Future, ready},
     pin::Pin,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -31,6 +31,37 @@ impl GrantLookup for AllowAll {
     }
 }
 
+/// 测试用账号会话来源，可通过 `switch` 模拟切号或同账号重登。
+pub(crate) struct TestAccounts {
+    current: Mutex<String>,
+}
+
+impl TestAccounts {
+    pub(crate) fn new(session: &str) -> Arc<Self> {
+        Arc::new(Self {
+            current: Mutex::new(session.to_owned()),
+        })
+    }
+
+    pub(crate) fn switch(&self, session: &str) {
+        *self
+            .current
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = session.to_owned();
+    }
+}
+
+impl AccountSessions for TestAccounts {
+    fn current(&self) -> Option<String> {
+        Some(
+            self.current
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+        )
+    }
+}
+
 /// 回显 `echo` 参数的工具实现。
 pub(crate) struct Echo;
 
@@ -39,6 +70,7 @@ impl ToolInvoker for Echo {
         &'a self,
         tool: RegisteredTool,
         arguments: Option<Map<String, Value>>,
+        _session: Option<AuthorizedSession>,
         _cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>> {
         let name = tool.name().to_owned();

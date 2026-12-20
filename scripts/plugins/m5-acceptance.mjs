@@ -495,6 +495,7 @@ async function loadRuntimeModules(rootDir) {
                 export const startListeningStatistics = noop
                 export const startPreloadingNextTrack = noop
                 export const installExtensionHost = noop
+                export const installMcpHostBridge = noop
                 export const installSafeAreaPlugins = noop
                 export const startCloudSync = noop
                 export const startFeedbackUpdateChecks = noop

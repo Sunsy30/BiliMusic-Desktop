@@ -3,7 +3,7 @@
 export const minimumApp = '0.6.0'
 export const protocols = {'bilimusic.content.browse': 1, 'bilimusic.content.resolve': 1, 'standard-ui': 2, 'standard-navigation': 1, 'player.queue-entries': 1}
 export const limits = {pageEntries: 200, batchBytes: 65536, unacknowledged: 4, nodes: 4096, depth: 32, icons: 64, navigationDepth: 8, navigationBytes: 131072}
-export const standardUiFeatures = ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay']
+export const standardUiFeatures = ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu']
 // Theme mapping slots stay stable for extension icon themes; the host icon
 // reference whitelist excludes slots that only themes resolve.
 export const iconThemeSlots = [
@@ -211,7 +211,7 @@ export const components = {
       {tone, lines: count(8, 1), variant: choice('display', 'heading', 'title', 'body', 'label', 'caption', 'eyebrow'), weight: choice('normal', 'medium', 'semibold', 'bold'), align: choice('start', 'center', 'end'), nowrap: flag, headingLevel: count(4, 2), semantic: choice('time'), accessibleLabel: label}
     )
   ),
-  Button: component(object({label}, {icon: legacyIcon, disabled: flag, tone}), ['press']),
+  Button: component(object({label}, {icon: legacyIcon, disabled: flag, tone, variant: choice('default', 'primary', 'secondary', 'ghost', 'danger'), size: choice('compact', 'default'), full: flag, busy: flag, accessibleLabel: label}), ['press']),
   Input: component(
     refine(
       object(
@@ -243,13 +243,15 @@ export const components = {
   TrackRow: component(object({snapshot: ref, sourceEntryId: ref}, {rank: count()}), ['press', 'menu', 'selectVideo'], false, 'bilimusic.content.browse'),
   TrackList: component(object({snapshot: ref}, {ranked: flag}), ['range', 'press', 'menu', 'selectVideo'], false, 'bilimusic.content.browse'),
   VideoPicker: component(object({snapshot: ref, sourceEntryId: ref}), ['select', 'cancel'], false, 'catalog.search'),
-  Menu: component(object({label, items: list(object({id, label}, {icon: legacyIcon, disabled: flag}), 32, 1)}), ['select']),
+  Menu: component(object({label, items: list(object({id, label}, {icon: legacyIcon, disabled: flag, description: label, tone: choice('default', 'danger'), checked: flag}), 32, 1)}, {title: label, description: label, trigger: object({}, {icon, label, iconOnly: flag})}), ['select']),
   Status: component(object({state: choice('loading', 'empty', 'error', 'stale', 'ready')}, {message: label}), ['retry', 'refresh']),
   Divider: component(object({}, {orientation: choice('horizontal', 'vertical')})),
   Surface: component(object({}, {variant: choice('plain', 'card', 'group', 'featured', 'inset', 'accent'), padding: space}), [], true),
   Notice: component(object({tone: choice('info', 'success', 'warning', 'error')}, {title: label, message: label, icon}), [], true),
   Badge: component(object({label}, {tone: choice('neutral', 'accent', 'success', 'warning', 'danger', 'info'), icon, variant: choice('soft', 'outline', 'solid')})),
   Icon: component(object({icon}, {label: text(160, 1), size: choice('small', 'medium', 'large'), tone})),
+  IconButton: component(object({icon, label}, {tone: choice('default', 'ghost', 'danger'), disabled: flag, busy: flag, size: choice('compact', 'default')}), ['press']),
+  Pressable: component(object({label}, {disabled: flag, current: flag}), ['press', 'doublePress'], true),
   Dialog: component(
     object(
       {title: text(512, 1)},
@@ -293,8 +295,8 @@ export const shapes = {
     op('remove', {node}),
     op('text', {node, value: text(4096, 0)}),
     op('update', {node, value: 'StandardNode'}),
-    op('listen', {node, event: id, action: ref}),
-    op('unlisten', {node, event: id})
+    op('listen', {node, event: 'eventId', action: ref}),
+    op('unlisten', {node, event: 'eventId'})
   ),
   StandardBatch: object({...identity, baseRevision: revision, changes: list('StandardChange', limits.nodes, 1)}),
   StandardReply: union(op('ack', identity), op('resync', identity)),

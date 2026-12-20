@@ -435,3 +435,101 @@ test('optional host codec bridge is consumed, hidden and selected by the host ho
     ['decode', [7, 8], true, true]
   ])
 })
+
+test('TextDecoder chunked fallback handles chunk boundaries, BOM, invalid input and large inputs', () => {
+  const context = platform()
+  for (const size of [4095, 4096, 4097, 1048576]) {
+    const result = execute(context, `const bytes = new Uint8Array(${size}).fill(0x61); const output = new TextDecoder('utf-8', {fatal: true}).decode(bytes); return {ok: output.length === ${size} && output === 'a'.repeat(${size}), length: output.length}`)
+    assert.deepEqual(result, {ok: true, length: size}, `ASCII decode size ${size}`)
+  }
+
+  const mixed = 'a'.repeat(4095) + 'é€😀' + 'b'.repeat(4097)
+  const mixedBytes = Array.from(Buffer.from(mixed, 'utf8'))
+  const mixedResult = execute(context, `const bytes = Uint8Array.from(${JSON.stringify(mixedBytes)}); const output = new TextDecoder('utf-8', {fatal: true}).decode(bytes); return {ok: output === ${JSON.stringify(mixed)}, length: output.length}`)
+  assert.deepEqual(mixedResult, {ok: true, length: mixed.length})
+
+  const invalid = Buffer.concat([Buffer.alloc(4095, 0x61), Buffer.from([0xff]), Buffer.alloc(4097, 0x62)])
+  const invalidBytes = Array.from(invalid)
+  const invalidResult = execute(context, `const bytes = Uint8Array.from(${JSON.stringify(invalidBytes)}); const output = new TextDecoder('utf-8').decode(bytes); return {ok: output === ${JSON.stringify('a'.repeat(4095) + '\uFFFD' + 'b'.repeat(4097))}, length: output.length}`)
+  assert.deepEqual(invalidResult, {ok: true, length: 8193})
+  const fatalResult = execute(context, `const bytes = Uint8Array.from(${JSON.stringify(invalidBytes)}); const output = new TextDecoder('utf-8', {fatal: true}).decode(bytes); return {ok: output.length > 0}`)
+  assert.deepEqual(fatalResult, {ok: false, error: 'TypeError', message: 'Invalid UTF-8 input'})
+
+  const trailingInvalid = execute(context, `const bytes = new Uint8Array(4097).fill(0x61); bytes[bytes.length - 1] = 0xff; const output = new TextDecoder('utf-8', {fatal: true}).decode(bytes); return {ok: output.length > 0}`)
+  assert.deepEqual(trailingInvalid, {ok: false, error: 'TypeError', message: 'Invalid UTF-8 input'})
+
+  const bomResult = execute(
+    context,
+    `const bytes = new Uint8Array(5003); bytes.fill(0x61, 3); bytes.set([0xef, 0xbb, 0xbf], 0); const stripped = new TextDecoder('utf-8', {fatal: true}).decode(bytes); const kept = new TextDecoder('utf-8', {fatal: true, ignoreBOM: true}).decode(bytes); return {ok: stripped === 'a'.repeat(5000) && kept === '\\uFEFF' + 'a'.repeat(5000), strippedLength: stripped.length, keptLength: kept.length}`
+  )
+  assert.deepEqual(bomResult, {ok: true, strippedLength: 5000, keptLength: 5001})
+
+  const largeMixedResult = evaluate(
+    context,
+    `(() => {
+      const pattern = [0x61, 0xc3, 0xa9, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x98, 0x80];
+      const repeats = 104857;
+      const bytes = new Uint8Array(pattern.length * repeats);
+      for (let index = 0; index < bytes.length; index++) bytes[index] = pattern[index % pattern.length];
+      const output = new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+      const expected = 'a\\u00e9\\u20ac\\ud83d\\ude00'.repeat(repeats);
+      return {ok: output === expected, length: output.length, expectedLength: expected.length};
+    })()`
+  )
+  assert.deepEqual(largeMixedResult, {ok: true, length: 524285, expectedLength: 524285})
+
+  const largeReplacement = execute(context, `const bytes = new Uint8Array(1048576).fill(0xff); const output = new TextDecoder('utf-8').decode(bytes); return {ok: output === '\\uFFFD'.repeat(1048576), length: output.length}`)
+  assert.deepEqual(largeReplacement, {ok: true, length: 1048576})
+})
+
+test('TextEncoder chunked fallback handles chunk boundaries, surrogates and large inputs', () => {
+  const context = platform()
+  for (const size of [16383, 16384, 16385, 1048576, 1301424]) {
+    const result = evaluate(
+      context,
+      `(() => {
+        const bytes = new TextEncoder().encode('a'.repeat(${size}));
+        let ok = bytes.length === ${size};
+        for (let index = 0; ok && index < bytes.length; index++) if (bytes[index] !== 0x61) ok = false;
+        return {ok, length: bytes.length};
+      })()`
+    )
+    assert.deepEqual(result, {ok: true, length: size}, `ASCII encode size ${size}`)
+  }
+
+  const encodeMatches = (text, label) => {
+    const expected = Array.from(Buffer.from(text, 'utf8'))
+    const result = evaluate(
+      context,
+      `(() => {
+        const expected = ${JSON.stringify(expected)};
+        const bytes = new TextEncoder().encode(${JSON.stringify(text)});
+        let ok = bytes.length === expected.length;
+        for (let index = 0; ok && index < bytes.length; index++) if (bytes[index] !== expected[index]) ok = false;
+        return {ok, length: bytes.length};
+      })()`
+    )
+    assert.deepEqual(result, {ok: true, length: expected.length}, label)
+  }
+
+  encodeMatches('a'.repeat(16383) + 'é', 'two-byte character at chunk boundary')
+  encodeMatches('a'.repeat(16383) + '€', 'three-byte character at chunk boundary')
+  encodeMatches('a'.repeat(16381) + '😀', 'four-byte character at chunk boundary')
+  encodeMatches('a'.repeat(16383) + '\ud800' + 'b', 'lone high surrogate at chunk boundary')
+  encodeMatches('a'.repeat(16382) + '\udc00€', 'lone low surrogate at chunk boundary')
+  encodeMatches('', 'empty encode')
+  encodeMatches('aé€😀'.repeat(4000), 'mixed text across multiple chunks')
+
+  const largeMixed = evaluate(
+    context,
+    `(() => {
+      const pattern = [0x61, 0xc3, 0xa9, 0xe2, 0x82, 0xac, 0xf0, 0x9f, 0x98, 0x80];
+      const repeats = 300000;
+      const bytes = new TextEncoder().encode('a\\u00e9\\u20ac\\ud83d\\ude00'.repeat(repeats));
+      let ok = bytes.length === repeats * pattern.length;
+      for (let index = 0; ok && index < bytes.length; index++) if (bytes[index] !== pattern[index % pattern.length]) ok = false;
+      return {ok, length: bytes.length};
+    })()`
+  )
+  assert.deepEqual(largeMixed, {ok: true, length: 3000000})
+})

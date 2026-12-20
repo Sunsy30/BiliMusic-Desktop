@@ -85,7 +85,7 @@ function saveRoute(session: PluginSession, id: string, route: Route) {
     accountSaved(session, -routeMemoryBytes(removed))
   }
 }
-const navigationEvents = new Set(['press', 'select', 'menu', 'selectVideo', 'submit', 'change'])
+const navigationEvents = new Set(['press', 'doublePress', 'select', 'menu', 'selectVideo', 'submit', 'change'])
 type PageState = {loading: boolean; error: boolean; route: number; exited: boolean}
 export const useStandardPages = create<{pages: StandardPage[]}>(() => ({pages: []}))
 const pages = () => useStandardPages.getState().pages
@@ -255,9 +255,10 @@ export class StandardPage {
       case 'Input':
         return validIcon(this.owner, node.props.leadingIcon)
       case 'Button':
+      case 'IconButton':
         return validIcon(this.owner, node.props.icon)
       case 'Menu':
-        return node.props.items.every(item => validIcon(this.owner, item.icon))
+        return node.props.items.every(item => validIcon(this.owner, item.icon)) && validIcon(this.owner, node.props.trigger?.icon)
       case 'Notice':
       case 'Badge':
         return !node.props.icon || validIcon(this.owner, node.props.icon)

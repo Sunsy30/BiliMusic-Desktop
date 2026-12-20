@@ -24,6 +24,8 @@ pub(super) const COMPONENTS: &[&str] = &[
     "Notice",
     "Badge",
     "Icon",
+    "IconButton",
+    "Pressable",
     "Dialog",
     "DialogFooter",
 ];

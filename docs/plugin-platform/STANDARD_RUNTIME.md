@@ -41,7 +41,7 @@ export default preactView(({state}) => h(Stack, {gap: 'small'}, h(Text, {value: 
 
 当前标准页视图运行在只提供受限元素树、同步渲染和微任务队列的独立上下文中。`useState` 与 `useLayoutEffect` 当前可用；`useEffect` 当前不可用，计时器、异步状态和按页面调度的异步任务依赖尚未发布的 `standard-ui.timers` 与 `standard-ui.async-state`，当前视图内不可用。不要在视图代码中调用 `useEffect`、`setTimeout` 或依赖原型协议预留行为；把异步逻辑放在业务入口，通过已授权的 SDK 能力处理，再把结果作为页面状态经 `update` 或 `state` 传回。
 
-页面不应假定未列出的能力存在。打开页面前检查 `host.getInfo()` 的 `protocols['standard-ui']`、`components` 与 `features`；当前交付的粗粒度 feature 为 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons`、`standard-ui.input` 与 `standard-ui.overlay`，使用新 Input 属性或 `clear` 事件前须确认 `standard-ui.input`，使用 `Dialog` 或 `DialogFooter` 前须确认 `standard-ui.overlay` 且同时在清单 `components` 白名单声明所需组件。清单 `minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部 feature 或组件：运行前必须按 `protocols['standard-ui']`、`components` 与 `features` 检查所需能力，缺少所需项时提供降级页面或自定义页，或把所需能力对应的首个应用版本写入 `minAppVersion`；插件不应预先提高 `minAppVersion` 到尚未发布的版本号，而应保留 feature 检查与降级路径。清单 `components` 白名单只能声明实际使用、且本次宿主 `components` 中包含的组件；旧宿主保留 `standard-ui: 1` 兼容，缺少新组件或 feature 时提供降级页面或自定义页。
+页面不应假定未列出的能力存在。打开页面前检查 `host.getInfo()` 的 `protocols['standard-ui']`、`components` 与 `features`；当前交付的粗粒度 feature 为 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons`、`standard-ui.input`、`standard-ui.overlay`、`standard-ui.controls` 与 `standard-ui.menu`：使用新 Input 属性或 `clear` 事件前须确认 `standard-ui.input`，使用 Dialog 前须确认 `standard-ui.overlay`，使用扩展 Button/IconButton 属性或新增 Pressable 前须确认 `standard-ui.controls`，使用扩展 Menu 属性前须确认 `standard-ui.menu`。使用 `Dialog` 或 `DialogFooter` 前须确认 `standard-ui.overlay` 且同时在清单 `components` 白名单声明所需组件。清单 `minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部 feature 或组件：运行前必须按 `protocols['standard-ui']`、`components` 与 `features` 检查所需能力，缺少所需项时提供降级页面或自定义页，或把所需能力对应的首个应用版本写入 `minAppVersion`；插件不应预先提高 `minAppVersion` 到尚未发布的版本号，而应保留 feature 检查与降级路径。清单 `components` 白名单只能声明实际使用、且本次宿主 `components` 中包含的组件；旧宿主保留 `standard-ui: 1` 兼容，缺少新组件或 feature 时提供降级页面或自定义页。
 
 ## 输入组件行为
 
@@ -55,6 +55,13 @@ export default preactView(({state}) => h(Stack, {gap: 'small'}, h(Text, {value: 
 - `description` 由宿主生成稳定 id 并通过 `aria-describedby` 关联；`invalid` 映射 `aria-invalid="true"` 与错误样式，不插入 `role="alert"`。`labelPosition: "above"` 使用关联的 `<label>`，隐藏标签时使用 `aria-label`。
 - `autofocus` 不暴露任意聚焦方法：页面可见且激活时，宿主按树遍历顺序聚焦首个可聚焦输入框；隐藏或未激活页面不抢焦点。扫描会跳过 `Dialog` 子树，且树中存在标准 `Dialog` 时不会自动聚焦背景控件。
 - 页面历史只为未声明 `draftOwner: "plugin"` 的旧插件保留输入草稿。接管输入状态的插件离开再返回页面时，输入框显示插件当前 `value`；需要保留输入内容时，应把业务状态写入页面状态并通过 `value`/`resetKey` 回传。
+
+## 控件与菜单行为
+
+- `Button` 保留旧 `tone`/`icon`，新增 `variant`（`default`、`primary`、`secondary`、`ghost`、`danger`，显式提供时优先于旧 `tone`）、`size`（`compact`、`default`）、`full`、`busy` 与可访问名称 `accessibleLabel`。`IconButton` 必填 `label` 并映射 `aria-label` 与 `title`，支持 `tone`（`default`、`ghost`、`danger`）、`size`、`busy` 与 `disabled`；两者的图标字段使用严格 `IconReference`。`busy` 期间宿主阻止本地重复 `press` 并暴露 `aria-busy`；由宿主管理的在途异步忙碌状态留待异步状态阶段（Phase 4）接入，本批只预留合同字段。可点击控件和菜单项的触控目标不小于 44px。
+- `Pressable` 是带 button 语义的整行容器：点击以及 Enter/Space 派发 `press`，桌面指针双击派发 `doublePress`，触摸与粗指针设备忽略双击；`disabled` 与 `current` 映射到可访问状态。`Pressable` 不能包含交互子组件，校验在构建期和运行期都会拒绝嵌套。
+- `Menu` 复用共享 ActionMenu 的焦点、遮罩与键盘行为：桌面锚定弹出，窄屏或触控布局使用底部 sheet。支持 `title`/`description`、触发器图标与仅图标触发器，以及菜单项的 `description`、`tone: "danger"` 和 `checked` 勾选状态；项使用 `menuitem`/`menuitemcheckbox` 语义，标签与描述分别关联，危险项保留错误色和可访问描述。方向键、Home/End 跳过禁用项并循环，关闭后焦点回到触发器。
+- `listen`/`unlisten` 的 `event` 接受 camelCase 组件事件名（如 `doublePress`、`selectVideo`），与组件事件声明保持一致。
 
 ## 对话框组件行为
 
