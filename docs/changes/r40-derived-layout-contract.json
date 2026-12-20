@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["all"],
+  "summary": "同步 R40 派生布局契约到 SDK、作者工具、生成物、兼容锁与 Rust 安装校验器。",
+  "detail": "将内置布局目录和派生调整规则纳入 scripts/plugins/contracts.mjs 单一契约源，生成 SDK VISUAL/类型、Rust VISUAL_JSON、共享夹具与 PROTOCOLS.md；新增 mini-player-window 与 player-bar 表面并修正各内置布局真实平台约束，旧 mini-player 保持附件语义。SDK 导出目录查询、派生类型/展开校验与统一 validateVisualDocument 支持，hide 展开为区域节点 hidden: true 而不再改写 optional，展开与替换同时拒绝 hidden 与 requiredAction 组合；工具链 accept/validate/build/budget/Vite 预览校验派生布局并展开节点预算；Rust 安装器按生成元数据校验基底、区域、平台交集、受保护动作与展开后布局，在浮窗解析路径展开派生文档并保留隐藏标记供只读渲染跳过；合并受保护区域替换判断的嵌套条件以通过 clippy，行为不变。同步共享夹具新增隐藏/恢复与非法 hidden 正负例、兼容锁、SDK 1.10.0/工具 1.8.0 文档，补充 SDK、宿主渲染/预览（tests/r40-derived-hide.test.tsx）与 Rust 对照测试及第三方派生包真实编译、打包、安装候选校验、宿主加载、未授权跨包引用拒绝；隐藏 accessory 回归通过宿主真实当前授权快照渲染实时路径并明确断言非回退，验证隐藏区域不挂载、撤销后恢复显示且原绑定保留。"
+}

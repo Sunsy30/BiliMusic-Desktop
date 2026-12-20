@@ -1,10 +1,12 @@
 # BiliMusic Plugin SDK
 
+1.10.0 在 R40 中导出内置布局目录、派生布局类型与展开校验辅助函数，供授权作者基于公开基底做局部替换；`hide` 以节点 `hidden: true` 保留原声明与绑定并真正隐藏内容，`optional` 继续只表示空内容折叠；宿主、工具与安装器共用同一份生成契约。
+
 1.9.0 增加 `@bilimusic/plugin-sdk/visual` 与 `@bilimusic/plugin-sdk/authoring` 子路径：提供视觉贡献文档类型与恒等定义辅助函数，以及曲线采样、预算估算和预览降级规则。纯视觉和构建工具可以只引入需要的子路径。
 
 1.5.0 包含插件私有 Blob 存储、用量变更订阅和主题材质类型。参见[主题材质与迁移示例](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/THEME_MATERIALS.md)。
 
-1.2.0 增加内容目录、标准页和按列表位置播放的契约。通过 `host.getInfo().protocols` 与 `capabilities` 检查能力与授权。列表中的同一首歌可以有多个 `sourceEntryId`，入队后使用 `queueEntryId` 区分。见[入口配置](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/DEVELOPER.md#页面与内容入口)。
+1.2.0 增加内容目录、标准页和按列表位置播放的契约。通过 `host.getInfo().protocols` 与 `capabilities` 检查能力与授权。列表中的同一首歌可以有多个 `sourceEntryId`，入队后使用 `queueEntryId` 区分。标准页的 `Dialog`、`DialogFooter` 与 `dismiss` 事件属于 `standard-ui.overlay`，使用前按 `features` 与 `components` 检查并在视图 `components` 白名单声明，见[对话框组件行为](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/STANDARD_RUNTIME.md#对话框组件行为)与[入口配置](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/DEVELOPER.md#页面与内容入口)。
 
 用 `npm install @bilimusic/plugin-sdk` 安装。GitHub Releases 的 SDK tarball 可用 `npm install ./bilimusic-plugin-sdk-<版本>.tgz` 安装。
 

@@ -398,7 +398,7 @@ importers:
   packages/plugin-tools:
     dependencies:
       '@bilimusic/plugin-sdk':
-        specifier: 1.9.0
+        specifier: 1.10.0
         version: link:../plugin-sdk
       '@iconify/utils':
         specifier: 3.1.7

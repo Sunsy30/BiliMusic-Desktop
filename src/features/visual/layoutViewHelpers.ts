@@ -1,34 +1,26 @@
 import type {CSSProperties} from 'react'
-import {type LayoutHostCapability, type VisualLayoutNode} from './layout'
+import type {LayoutHostCapability, VisualLayoutNode} from './layout'
 import type {VisualEffectiveEntry} from './rules'
+import {SAFETY_ORDER, regionControlFor, requiredCapabilitiesForPlayerBarHost, requiredCapabilitiesForSurface, resolveHostControlId, resolveVisualRegionPlan, safetyStatus, type PlayerBarHostProfile} from './controlRegistry'
 
-export const SAFETY_ORDER: readonly {readonly capability: LayoutHostCapability; readonly control: string; readonly label: string}[] = [
-  {capability: 'back', control: 'back', label: '返回完整播放页'},
-  {capability: 'previous', control: 'previous', label: '上一首'},
-  {capability: 'play', control: 'playPause', label: '播放或暂停'},
-  {capability: 'next', control: 'next', label: '下一首'},
-  {capability: 'favorite', control: 'favorite', label: '喜欢当前歌曲'},
-  {capability: 'lyrics', control: 'lyrics', label: '切换歌词与封面'},
-  {capability: 'queue', control: 'queue', label: '播放队列'}
-]
+export {regionControlFor, SAFETY_ORDER, safetyStatus}
 
 const CONTAINER_TYPES = new Set(['row', 'column', 'stack', 'grid', 'absolute', 'canvas'])
-const REGION_CONTROL: Readonly<Record<string, string>> = {
-  'player.favorite': 'favorite',
-  'player.lyrics_toggle': 'lyrics',
-  'player.display_toggle': 'lyrics',
-  'player.queue': 'queue',
-  'player.back': 'back',
-  'player.cover': 'cover',
-  'player.title': 'title'
-}
 
 export function isContainerType(type: VisualLayoutNode['type']): boolean {
   return CONTAINER_TYPES.has(type)
 }
 
-export function regionControlFor(id: string): string | undefined {
-  return REGION_CONTROL[id]
+export function stableNodeKey(node: VisualLayoutNode, parentKey: string, index: number): string {
+  if (node.id) return `${parentKey}/id:${node.id}`
+  if (node.ref) return `${parentKey}/ref:${node.ref}`
+  return `${parentKey}/${node.type}:${index}`
+}
+
+export function walkLayoutTree(root: VisualLayoutNode, visit: (node: VisualLayoutNode) => void, options: {readonly includeHidden?: boolean} = {}): void {
+  if (!options.includeHidden && root.hidden) return
+  visit(root)
+  for (const child of root.children ?? []) walkLayoutTree(child, visit, options)
 }
 
 function spacingValue(value: VisualLayoutNode['gap']): string | undefined {
@@ -89,19 +81,56 @@ export function acceptRoles(accept: VisualLayoutNode['accept']): readonly string
   return typeof accept === 'string' ? [accept] : accept
 }
 
-export function hasRegionRole(root: VisualLayoutNode, id: string, role: string): boolean {
-  const visit = (node: VisualLayoutNode): boolean => {
-    if (node.type === 'region' && node.id && (node.id === id || acceptRoles(node.accept).includes(role))) return true
-    return (node.children ?? []).some(visit)
-  }
-  return visit(root)
+export function hasRegionRole(root: VisualLayoutNode, id: string, role: string, options: {readonly includeHidden?: boolean} = {}): boolean {
+  let found = false
+  walkLayoutTree(
+    root,
+    node => {
+      if (found) return
+      if (node.type === 'region' && node.id && (node.id === id || acceptRoles(node.accept).includes(role))) found = true
+    },
+    options
+  )
+  return found
 }
 
-export function safetyStatus(capabilities: ReadonlySet<LayoutHostCapability>) {
-  const missingControls = SAFETY_ORDER.filter(item => !capabilities.has(item.capability))
-  const missingSeek = !capabilities.has('seek')
-  const missingVolume = !capabilities.has('volume')
-  return {missingControls, missingSeek, missingVolume, hasSafetyControls: missingControls.length > 0 || missingSeek || missingVolume}
+export function hasSimultaneousDisplay(root: VisualLayoutNode): boolean {
+  return hasRegionRole(root, 'player.cover', 'artwork') && hasRegionRole(root, 'player.lyrics', 'text.line')
+}
+
+export function layoutRequiresLyricsToggle(root: VisualLayoutNode): boolean {
+  let required = false
+  walkLayoutTree(root, node => {
+    if (required || node.type !== 'region' || !node.id || node.optional) return
+    const plan = resolveVisualRegionPlan(node.id, acceptRoles(node.accept), node.requiredAction)
+    if (plan?.kind === 'control' && plan.control === 'lyrics') required = true
+  })
+  return required
+}
+
+export function layoutHasLyricsToggle(root: VisualLayoutNode, options: {readonly hostSlotProvided?: boolean; readonly hostSlotOmitted?: boolean} = {}): boolean {
+  if (options.hostSlotProvided) return true
+  let found = false
+  walkLayoutTree(root, node => {
+    if (found || node.type !== 'region') return
+    const plan = resolveVisualRegionPlan(node.id, acceptRoles(node.accept), node.requiredAction)
+    if (plan?.kind !== 'control' || plan.control !== 'lyrics') return
+    if (node.optional && options.hostSlotOmitted) return
+    found = true
+  })
+  return found
+}
+
+/** Required capabilities follow what the active layout can actually display.
+ * A layout that presents cover and lyrics together has no exclusive display
+ * to switch unless the host supplied a real switch or the document requires
+ * one. In that case the lyrics toggle capability stays required so the safety
+ * rail can restore a missing or clipped switch without faking a mounted
+ * control. */
+export function requiredCapabilitiesForLayout(root: VisualLayoutNode | undefined, surface: string, options: {readonly hostDisplayToggle?: boolean; readonly playerBarHost?: PlayerBarHostProfile} = {}): readonly LayoutHostCapability[] {
+  const required = surface === 'player-bar' && options.playerBarHost ? requiredCapabilitiesForPlayerBarHost(options.playerBarHost) : requiredCapabilitiesForSurface(surface)
+  if (!root || options.hostDisplayToggle || layoutRequiresLyricsToggle(root) || !hasSimultaneousDisplay(root)) return required
+  return required.filter(capability => capability !== 'lyrics')
 }
 
 export function isWidgetEntry(entry: VisualEffectiveEntry | undefined): entry is VisualEffectiveEntry {
@@ -109,6 +138,11 @@ export function isWidgetEntry(entry: VisualEffectiveEntry | undefined): entry is
 }
 
 export function hostControlOf(entry: VisualEffectiveEntry | undefined): string | undefined {
-  if (!entry || entry.kind !== 'host') return undefined
-  return typeof entry.hostControl === 'string' && entry.hostControl ? entry.hostControl : undefined
+  if (!entry || (entry.kind !== 'host' && entry.kind !== 'builtin')) return undefined
+  // Only host-origin entries can bind a host control. A plugin document or
+  // arbitrary declaration field can never impersonate a host control entry.
+  if (entry.reference && !entry.reference.startsWith('host/controls/')) return undefined
+  const fromReference = entry.reference ? resolveHostControlId(entry.reference) : undefined
+  if (entry.kind === 'host') return fromReference
+  return resolveHostControlId(entry.hostControl) ?? fromReference
 }

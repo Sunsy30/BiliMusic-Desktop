@@ -2,7 +2,7 @@
 
 [返回插件平台文档](README.md) · [开发者指南](DEVELOPER.md) · [SDK 接口契约](SDK.md)
 
-本页说明视觉贡献（效果、小组件、布局、预设）的作者工具链：SDK 子路径、Vite 模板、曲线与图集转换、预算提示和本地预览。工具只生成并校验 R26 视觉契约已经支持的 JSON 文档，不改变契约与校验器，也不要求宿主加载第三方图形引擎或代码。
+本页说明视觉贡献（效果、小组件、布局、预设）的作者工具链：SDK 子路径、Vite 模板、曲线与图集转换、预算提示和本地预览。工具只生成并校验宿主视觉契约已经支持的 JSON 文档，不要求宿主加载第三方图形引擎或代码。R40 在 R26 完整布局之外增加了公开基底派生布局、版本化内置布局目录和整窗迷你窗/常驻播放栏表面。
 
 ## SDK 子路径
 
@@ -10,11 +10,74 @@
 
 | 子路径 | 适用场景 | 主要内容 |
 | --- | --- | --- |
-| `@bilimusic/plugin-sdk/visual` | 纯视觉数据、TS 模板 | `defineEffect`、`defineWidget`、`defineLayout`、`definePreset`、`defineTrack`、`defineParam`、`defineNode`、`definePath`、`defineMask`、`defineGesture`、`defineStates` 与对应文档类型；同时重导出宿主 `VISUAL` 元数据 |
+| `@bilimusic/plugin-sdk/visual` | 纯视觉数据、TS 模板 | `defineEffect`、`defineWidget`、`defineLayout`、`definePreset`、`defineTrack`、`defineParam`、`defineNode`、`definePath`、`defineMask`、`defineGesture`、`defineStates` 与对应文档类型；`VisualLayoutDerivedDocument` 等派生类型；同时重导出宿主 `VISUAL` 元数据及 `VISUAL_BUILTIN_LAYOUTS`、`getVisualBuiltinLayout`、`listVisualBuiltinLayouts`、`parseVisualBuiltinLayoutReference`、`visualBuiltinLayoutReference`、`resolveVisualBuiltinLayout`、`expandVisualLayoutDocument`、`isVisualDerivedLayoutDocument` |
 | `@bilimusic/plugin-sdk/authoring` | 构建工具、CLI、预览器 | `convertCurve`、`cubicBezier`、`evaluateCurveKeys`、`analyzeVisualBudget`、`previewScenario` 和相关类型 |
 | 原有 `./`、`./view`、`./contract`、`./theme`、`./permissions`、`./limits` | 业务逻辑、自定义页面、目录/主题数据 | 保持原接口与行为不变 |
 
 `define*` 是带类型的恒等辅助函数：TS 源码负责作者侧提示，序列化后的 JSON 仍由宿主契约完整校验。`VISUAL` 是 SDK 与宿主共用的冻结元数据，工具不定义第二份角色、属性、驱动或上限表。
+
+## 基于内置布局的局部派生（R40）
+
+作者可以只替换内置布局中的公开区域，而不必复制完整播放页。内置布局按界面与版本登记，使用规范引用 `builtin/<surface>@<version>`：
+
+- `builtin/player@1`：完整播放页；
+- `builtin/compact-player@1`：手机/平板/鸿蒙紧凑页（移动平台）；
+- `builtin/lyrics@1`、`builtin/immersive@1`：歌词与沉浸页；
+- `builtin/mini-player@1`：旧迷你窗音量附件目标（仅桌面平台，不占用整窗）；
+- `builtin/mini-player-window@1`：独立整窗迷你播放器（仅桌面平台）；
+- `builtin/player-bar@1`：应用内常驻播放栏；
+- `builtin/floating-lyrics@1`：独立悬浮歌词窗（桌面与 Android）；
+- `builtin/large-screen@1`：大屏/车机播放页（车机平台）。
+
+R42 起 `builtin/player@1`、`builtin/lyrics@1` 与 `builtin/compact-player@1` 公开完整页面的真实可替换区域：顶部返回/操作 `player.back`、`player.actions`，专辑区封面与视频舞台 `player.cover`、曲目信息 `player.title`，歌词内容 `player.lyrics`，歌词舞台装饰 `player.overlay`，以及播放栏的 `player.collapse`、`player.favorite`、`player.mode`、`player.transport`（紧凑页为 `player.previous`/`player.primary`/`player.next`）、`player.lyrics_toggle`、`player.queue`、`player.progress`、`player.accessory`、`player.toolbar`、`player.volume`、`player.commands`；紧凑页曲目信息旁另提供 `player.meta_actions`。作者可以只替换其中一个区域（例如只替换 `player.lyrics` 或封面），其余宿主区域、样式与播放会话保持不变；歌词内容区域只承载歌词呈现，不会递归创建播放页。`player.overlay` 只承载可替换或移除的舞台装饰，评论、编辑、章节与提示等宿主交互面板由宿主在布局面之外的宿主交互层独立挂载，不依赖 `player.view` 位置；移除或替换该区域不会隐藏这些面板。隐藏区域在角色扫描中跳过，但声明仍计入回退判断，不会在封面模式自动补回隐藏的标题或封面。
+
+R44 起上述 `player`、`lyrics` 与 `compact-player` 内置及派生模板中的 `player.volume` 是显式绑定区域：默认布局、预览、无效或撤权回退不渲染隐式音量，也不由安全控条补位；显式绑定 `host/controls/volume` 或音量小组件（含转盘）后仍按授权渲染并可操作，撤权后回到无音量默认。旧独立外部布局、常驻栏、迷你窗、大屏与独立悬浮歌词的音量与补位行为保持不变。
+
+R43 起 `builtin/player-bar@1` 公开应用内常驻栏的曲目轨道（`player.title`、`player.favorite`）、宽屏收起过渡（`player.collapse`）、播放模式/播控/歌词切换/队列（`player.mode`、`player.transport`、`player.lyrics_toggle`、`player.queue`）、进度（`player.progress`）与工具/音量/命令（`player.toolbar`、`player.volume`、`player.commands`）；`builtin/mini-player-window@1` 公开窗口操作（`player.collapse`、`player.back`）、封面（`player.cover`）、曲目信息（`player.title`）、喜欢/播控/队列/歌词/音量（`player.favorite`、`player.transport`、`player.queue`、`player.lyrics_toggle`、`player.volume`）与进度（`player.progress`），不再包含 `player.accessory`。旧 `builtin/mini-player@1` 仍只保留音量附件区域与旧挂载语义。
+
+R44 起 `builtin/large-screen@1` 按旧大屏页拆分为真实可替换区域：顶部返回/标题/工具（`player.back`、`player.heading`、`player.toolbar`、`player.queue`、`player.replace_video`、`player.lyrics_toggle`）、封面与视频舞台（`player.cover`）、曲目信息（`player.title`）、进度与播控（`player.progress`、`player.transport`）、错误提示（`player.error`）、歌词内容（`player.lyrics`），以及底部进度/喜欢/播放模式/选集/歌词队列/歌词章节/操作/音量和歌词模式播控与工具（`player.lyrics_progress`、`player.favorite`、`player.mode`、`player.collection`、`player.lyrics_queue`、`player.lyrics_chapter`、`player.actions`、`player.volume`、`player.lyrics_transport`、`player.lyrics_tools`、`player.lyrics_error`）。内置与经真实契约验证基底的派生布局保留方向焦点、视频容器、`data-focus`、章节、睡眠、播放设置和播放会话；完整外部布局使用通用宿主控件与安全控条，不能读取宿主专属插槽。大屏不依赖手机组合样式或普通应用模块，无插件冷启动仍解析该内置布局。
+
+`builtin/large-screen-dock@1` 公开大屏常驻播放栏的曲目（`player.title`）、播控（`player.transport`）、操作（`player.actions`）与队列（`player.queue`）区域；大屏外壳保留导航与底部栏容器，布局替换不再经过旧的并行控件路径。内置大屏不要求宿主音量能力，`player.volume` 在宿主侧显式省略时不登记为已挂载能力，也不会补出安全音量控件。布局解析失败或不授权会回退受信内置文档；单个区域组件异常或撤权只降级该区域；整树渲染异常由宿主树外最小控条提供播放/暂停、返回与恢复内置，正常可用布局不出现重复控制。
+
+派生文档只允许字段 `schema`、`surface`、`base`、`adjustments`、`platforms`、`capabilities`，其中 `base` 可写规范对象或引用字符串。`adjustments` 按顺序支持：
+
+| `op` | 必填字段 | 含义 |
+| --- | --- | --- |
+| `replace` | `region`, `node` | 用完整布局节点子树替换目标区域 |
+| `hide` | `region` | 在展开结果中给区域标记 `hidden: true`，真正隐藏内容并保留原声明、绑定与后续调整定位；撤销该调整即可恢复 |
+| `remove` | `region` | 从基底树移除目标区域 |
+| `move` | `region`, `before` 或 `after` 二选一 | 将目标区域移到已公开锚点之前或之后 |
+
+示例：
+
+```ts
+import {defineLayout} from '@bilimusic/plugin-sdk/visual'
+
+export default defineLayout({
+  schema: 1,
+  surface: 'player',
+  base: 'builtin/player@1',
+  adjustments: [
+    {
+      op: 'replace',
+      region: 'player.accessory',
+      node: {
+        type: 'region',
+        id: 'player.accessory',
+        accept: 'widget',
+        optional: true,
+        children: [{type: 'component', ref: 'author.dial/widgets/dial'}]
+      }
+    },
+    {op: 'hide', region: 'player.lyrics_toggle'},
+    {op: 'move', region: 'player.favorite', before: 'player.back'},
+    {op: 'remove', region: 'player.queue'}
+  ],
+  capabilities: ['visual.layout']
+})
+```
+
+约束：只支持基于公开内置目录的单层派生；区域和锚点必须已公开，带 `requiredAction` 的受保护安全区域不可隐藏、删除或去掉动作，节点也不能同时声明 `hidden: true` 与 `requiredAction`；`optional` 仍只表示内容为空时允许折叠，`hide` 不会把它改成 `optional`。`replace` 节点按旧布局节点规则校验类型、几何、参数、深度与数量。`platforms` 必须在插件清单平台内：声明时与基底平台取交集，省略时继承清单平台与基底平台的交集，交集为空则拒绝。跨包组件引用继续遵循清单 `dependencies` 与宿主授权检查，未授权引用会在打包/校验阶段或宿主加载/选择阶段被拒绝；不会提升插件权限。展开后的完整布局随记录提供给现有渲染、预览与解析路径（共享渲染与预览都会跳过 `hidden` 区域，节点仍留在文档中以保留绑定并供后续调整定位），`base` 元数据保留在记录上供编辑器与后续版本迁移使用。
 
 ## Vite 模板
 
@@ -129,7 +192,8 @@ bilimusic-plugin preview my-plugin --port 0
 
 ## 负例与边界
 
-- 不修改 R26 契约或校验器；工具输出仍需通过宿主 `validateVisualDocument` 与包归档校验。
+- 工具输出仍需通过宿主 `validateVisualDocument`、派生展开与包归档校验；R40 的目录/派生规则由同一份生成契约驱动 SDK、工具与 Rust 安装器。
+- 旧 `mini-player` 目标仅挂载为音量附件，整窗布局必须使用 `mini-player-window`；常驻播放栏使用 `player-bar`，不要以旧完整布局冒充这些新目标。
 - 曲线超过关键帧上限、图集点/路径超限、栅格纹理超预算都会在 `warnings` 或 `report` 中明确标出，不把有损结果标成无损。
 - 预览与 Vite 插件只在本地运行，不访问账号凭据、网络资源或宿主私有数据；预览 API 只读当前工程清单与视觉文档。
 - 六套预设与八种效果的样本包、生产接线和冻结报告见 [冻结演练与作者样本](FREEZE_DRILL.md)。

@@ -12,6 +12,7 @@ export {
   prepareVisualSelection,
   refreshVisualExtensions,
   resetVisualPreferences,
+  restoreVisualBuiltinPreference,
   setVisualPreference,
   subscribeVisualSelection,
   whenVisualSelectionSettled,
@@ -24,6 +25,8 @@ export {
   type VisualPreferenceClearInput,
   type VisualPreferenceInput,
   type VisualPreferenceScope,
+  type VisualRestoreBuiltinInput,
+  type VisualRestoreBuiltinResult,
   type VisualPrepareInput,
   type VisualCatalogListing,
   type VisualSelectionListener,
@@ -31,6 +34,7 @@ export {
 } from './host'
 
 export {
+  clearVisualLayoutOverride,
   clearVisualComposition,
   diffVisualComposition,
   exportVisualComposition,
@@ -64,21 +68,36 @@ export {
   cloneLayoutTree,
   collectLayoutRegions,
   compileVisualLayout,
+  expandVisualLayoutDocument,
+  getVisualBuiltinLayout,
   isPublicVisualParamKey,
   isPublicVisualScalar,
+  isVisualDerivedLayoutDocument,
   isVisualRegionId,
   layoutRegionTarget,
+  listVisualBuiltinLayouts,
   moveLayoutRegion,
   normalizePublicScalarMap,
   normalizeVisualLayoutTree,
+  parseVisualBuiltinLayoutReference,
   removeLayoutRegion,
+  resolveVisualBuiltinLayout,
   resolveVisualLayout,
   selectLayoutRoot,
+  VISUAL_BUILTIN_LAYOUTS,
   VISUAL_LAYOUT_REGION_TEMPLATES,
+  visualBuiltinLayoutReference,
   type VisualLayoutAnchor,
   type VisualLayoutBreakpoint,
+  type VisualBuiltinLayoutRecord,
+  type VisualBuiltinLayoutReference,
   type VisualLayoutDocument,
+  type VisualLayoutDerivedAdjustment,
+  type VisualLayoutDerivedDocument,
+  type VisualLayoutExpansionOptions,
+  type VisualLayoutExpansionResult,
   type ResolvedVisualLayout,
+  type ResolvedVisualBuiltinLayout,
   type VisualLayoutNode,
   type VisualLayoutOverride,
   type VisualLayoutParseResult,
@@ -88,7 +107,7 @@ export {
   type VisualLayoutValue
 } from './layout'
 
-export {resolveVisualSurface, type ResolvedVisualSurface} from './layoutSurface'
+export {isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, VISUAL_SURFACE_LAYOUT_CANDIDATES, visualSurfaceLayoutTargets, type ResolvedVisualSurface, type ResolvedVisualSurfaceLayout} from './layoutSurface'
 
 export {
   buildVisualCatalog,
@@ -134,3 +153,30 @@ export {
 export {createVisualPresenter, type VisualMountStatus, type VisualPresentationBudget, type VisualPresentationFailure, type VisualPresentationPhase, type VisualPresentationStats, type VisualPresenter, type VisualPresenterOptions, type VisualRoleMount, type VisualRoleMountOptions} from './presentation'
 
 export {createVisualTaskProgressController, visualTaskEffectActive, type VisualTaskProgressController, type VisualTaskProgressControllerOptions, type VisualTaskProgressControllerStats} from './taskProgress'
+
+export {
+  HOST_SLOT_SPECS,
+  HOST_CONTROL_SPECS,
+  SAFETY_ORDER,
+  getHostControlSpec,
+  hostControlCapability,
+  hostControlReference,
+  listHostSlotSpecs,
+  listHostControlSpecs,
+  normalizeHostControlParams,
+  regionControlFor,
+  resolveHostControlAvailability,
+  resolveHostControlId,
+  resolveHostSlotSpec,
+  resolveVisualRegionPlan,
+  resolveVisualWidgetCommand,
+  safetyStatus,
+  type HostControlAvailability,
+  type HostControlId,
+  type HostControlParams,
+  type HostControlSpec,
+  type HostSlotId,
+  type HostSlotSpec,
+  type VisualHostCallbacks,
+  type VisualRegionPlan
+} from './controlRegistry'

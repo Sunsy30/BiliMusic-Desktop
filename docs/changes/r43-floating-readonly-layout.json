@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["all"],
+  "summary": "独立歌词窗口改由共用只读布局装配，内置默认、插件、派生与预览复用解析和区域注册。",
+  "detail": "按 R43 将独立歌词窗口的 FloatingLyricsLayoutView 手工渲染树替换为共用只读布局视图：新增 VisualLayoutViewReadOnly 并从 VisualLayoutView 的 readOnly 模式委托，复用布局文档、断点、安全区、节点样式和公开 accept 区域注册；树遍历、容器几何与稳定节点 key 集中于 layoutViewTree 的 renderLayoutTree，交互与只读模式只注入区域、组件和容器呈现策略，保持单一树递归。只读模式不挂载播放上下文、VisualHostControl、VisualWidgetRuntime、命令派发或安全控条，保持窗口隔离。floatingLyricsLayout 的舞台请求、预览模型与只读布局统一经 resolveVisualSurfaceLayout 解析，内置默认 builtin/floating-lyrics@1 在无插件冷启、无帧数据和非法布局降级时直接可用，外部完整布局与基于内置基底的派生布局保留只读规范化、覆盖、小组件过滤与授权/失败回退。共享布局树与只读角色扫描跳过 hidden 区域，隐藏声明仍参与角色/回退判断，隐藏外层的角色不会屏蔽只读小组件，窗口拖动手柄曲名不会补回被隐藏的标题，节点仍保留绑定与恢复定位。FloatingLyricsSurface 在无外部布局时使用内置默认，保留锁定、拖动、置顶、穿透、关闭与现有样式和 R30 歌词舞台效果，只读视图卸载后释放视口/安全区监听；新增 TypeScript 回归覆盖内置默认、预览、插件与派生布局、非法降级、只读小组件、隐藏区域与窗口拖动手柄标题回退、窗口交互、共用布局树与容器策略及播放 store 零调用，并同步 UI 清单与既有窗口布局守护测试。"
+}

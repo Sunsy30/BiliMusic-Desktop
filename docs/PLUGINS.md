@@ -6,7 +6,7 @@ BiliMusic 0.5.0 起提供跨端可执行插件平台。主题、交互页面、�
 
 [官网插件市场](https://bilimusic.cn/plugins) · [开发者指南](plugin-platform/DEVELOPER.md) · [SDK 接口契约](plugin-platform/SDK.md) · [包格式与分发](plugin-platform/PACKAGE.md)
 
-0.6.0 开发版支持直接提供歌曲目录、使用宿主控件的标准页和自定义网页。三种入口可共享同一套数据与列表播放能力。见[页面与内容入口](plugin-platform/DEVELOPER.md#页面与内容入口)及[官网示例](https://bilimusic.cn/plugins#examples)。
+0.6.0 开发版支持直接提供歌曲目录、使用宿主控件的标准页和自定义网页。三种入口可共享同一套数据与列表播放能力。标准页另提供 `Dialog` 与 `DialogFooter` 覆盖层组件，支持插件侧取消事件、`dismissible` 防误关、宿主独立的“退出页面”控件、固定标题页脚与面板滚动，以及车机/大屏上的对话框降级；使用前按 `host.getInfo().features` 检查 `standard-ui.overlay`，见[对话框组件行为](plugin-platform/STANDARD_RUNTIME.md#对话框组件行为)。入口说明见[页面与内容入口](plugin-platform/DEVELOPER.md#页面与内容入口)及[官网示例](https://bilimusic.cn/plugins#examples)。
 
 ## 创建和提交新插件
 

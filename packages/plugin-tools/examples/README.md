@@ -4,6 +4,8 @@
 
 在 BiliMusic 源码检出中运行下列命令前，先执行 `pnpm run build:plugin-tools`；CLI 与目录脚本依赖 `packages/plugin-tools/dist` 构建产物。
 
+标准页示例使用公开的 `@bilimusic/plugin-ui` 组件，并在清单 `views[].components` 中显式声明白名单。需要对话框时使用 `Dialog` 与 `DialogFooter`，同时把二者加入白名单并先检查 `host.getInfo().features` 中的 `standard-ui.overlay`；宿主的独立“退出页面”控件、`dismiss`/`dismissible`、焦点与滚动规则见[对话框组件行为](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/STANDARD_RUNTIME.md#对话框组件行为)。
+
 - 命令 `node packages/plugin-tools/dist/cli.mjs init <空目录> --id test-author.chapters` 创建章节编辑器 `1.0.0`。建立临时目录、安装、选择含可编辑章节的分 P 并验证保存。将 [新版时间轴解析](chapters-update/timeline.js) 复制到 `code/timeline.js`，把清单版本升到 `1.0.1`。再安装后，粘贴 `0:01.250|序曲` 应将起点保存为 1250 毫秒。回退验证旧版解析与此前已保存的章节。
 - [文件转换](file-converter/manifest.json) 从宿主选择 TSV 文件，插件解析并显示转义后的 CSV，可复制或导出。覆盖取消选取、拒绝剪贴板权限和重选导出路径。
 - [视觉掠光](visual-reveal/manifest.json) 是纯 JSON 视觉插件示例，用 `bilimusic-plugin preview` 复用宿主真实编译和采样查看回放、回拖、无封面、无频段与无 GPU 降级，再用 `budget` 查看预算提示。

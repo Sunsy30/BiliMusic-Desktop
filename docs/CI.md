@@ -28,3 +28,18 @@
 - 正式发布和手动发布工作流独立运行。自动检查不上传正式发布资产。
 
 修改 [路由规则](../scripts/ci-build-scope.mjs) 时运行 `node --test tests/ci-build-scope.test.mjs`。对新增路径明确归类前，保留全量检查。
+
+## 测试资源保护
+
+应用测试使用 `pnpm test`。定位失败时先单独运行对应文件，例如：
+
+```sh
+pnpm run test:node tests/r33-window-layout-guard.test.mjs
+pnpm run test:vitest tests/standard-dialog.test.ts
+```
+
+两个测试框架依次运行，各自最多并行 3 个测试文件。Node 测试入口的 V8 老生代上限为 768 MiB。独立监测线程每 50 ms 检查测试进程的常驻内存和运行时间，默认达到 1024 MiB 或 180 秒即终止该进程，输出文件名、进程号和原因。采样有延迟，RSS 不包含已换出内存和独立子进程，不能当作整机硬限制。Vitest 使用隔离的 fork 进程，关闭框架重试。
+
+本地触发保护时，查看 `artifacts/test-guard/` 中的记录。同一测试文件未修改时，60 秒内再次启动会立即报错。修复测试后可以直接复验。普通断言失败不触发冷却。CI 不复用本地冷却记录。监测器回归测试通过单次子进程的 `BM_TEST_RSS_MB` 和 `BM_TEST_TIMEOUT_MS` 降低阈值，避免真实分配大量内存。
+
+Node 断言失败时可能递归展开 React 节点。检查节点是否存在用 `assert.ok(root.querySelector(selector) !== null)`，比较焦点用 `assert.ok(document.activeElement === trigger)`。需要上下文时提供简短的字符串消息。运行 `node scripts/check-test-language.mjs` 检查常见节点查询、焦点属性和局部变量的直接比较。

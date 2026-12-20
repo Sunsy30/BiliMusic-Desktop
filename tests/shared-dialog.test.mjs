@@ -1,3 +1,4 @@
+import '../scripts/test-guard.mjs'
 import assert from 'node:assert/strict'
 import {readFile} from 'node:fs/promises'
 import {createRequire} from 'node:module'
@@ -114,9 +115,9 @@ test('SharedDialog defaults to CollectionDialog with scroll layout, canClose and
 
   closeState.allow = true
   fireEvent.click(closeButton)
-  assert.equal(view.queryByRole('dialog'), null)
+  assert.ok(view.queryByRole('dialog') === null)
   assert.equal(closed.length, 1)
-  assert.equal(document.activeElement, trigger)
+  assert.ok(document.activeElement === trigger)
 })
 
 test('SharedDialogProvider renders the large-screen dialog with scroll layout and canClose', () => {
@@ -140,18 +141,18 @@ test('SharedDialogProvider renders the large-screen dialog with scroll layout an
 
   closeState.allow = true
   fireEvent.click(closeButton)
-  assert.equal(view.queryByRole('dialog'), null)
+  assert.ok(view.queryByRole('dialog') === null)
   assert.equal(closed.length, 1)
-  assert.equal(document.activeElement, trigger)
+  assert.ok(document.activeElement === trigger)
 })
 
 test('large-screen shared dialog closes on Escape and restores trigger focus', () => {
   const {view, trigger, closed} = mount(renderLargeSharedDialog)
   assert.ok(view.getByRole('dialog', {name: '共享对话框'}).classList.contains('large-dialog'))
   fireEvent.keyDown(window, {key: 'Escape'})
-  assert.equal(view.queryByRole('dialog'), null)
+  assert.ok(view.queryByRole('dialog') === null)
   assert.equal(closed.length, 1)
-  assert.equal(document.activeElement, trigger)
+  assert.ok(document.activeElement === trigger)
 })
 
 const settingsDialogs = ['src/features/settings/DiagnosticsSettings.tsx', 'src/features/settings/FeedbackSettings.tsx', 'src/features/settings/LocalDataSettings.tsx', 'src/features/settings/PluginDetails.tsx', 'src/features/settings/UpdateSettings.tsx']

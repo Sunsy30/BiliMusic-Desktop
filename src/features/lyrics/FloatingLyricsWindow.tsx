@@ -14,7 +14,7 @@ import {FloatingCenteredLines} from './FloatingCenteredLines'
 import {PluginLyricsStage} from './PluginLyricsStage'
 import {buildWindowStage, validateWindowClock, validateWindowStagePayload, type PluginWindowStagePayload} from './pluginWindowStage'
 import {FloatingLyricsLayoutView} from './FloatingLyricsLayoutView'
-import {floatingLayoutRendersRole, isFloatingLayoutCompact, type FloatingLyricsLayout} from './floatingLyricsLayout'
+import {buildFloatingLayoutModel, floatingLayoutDeclaresRole, floatingLayoutRendersRole, isFloatingBuiltinLayout, isFloatingLayoutCompact, type FloatingLyricsLayout} from './floatingLyricsLayout'
 import {useViewportWidth} from '../visual/layoutViewHooks'
 
 function useLyricWindowStream(channel: string, snapshotCommand: string, pluginWindow: boolean, onReceive: (value: FloatingFrame) => void) {
@@ -414,13 +414,15 @@ function singleFloatingSlot(slots: FloatingLineSlots): FloatingLineSlots {
 }
 
 function layoutSurfaceState(layout: FloatingLyricsLayout | undefined, viewportWidth: number, displayLanguage: string, slots: FloatingLineSlots, originalSlots: FloatingLineSlots) {
-  const compactLayout = Boolean(layout && isFloatingLayoutCompact(viewportWidth))
+  const builtinLayout = isFloatingBuiltinLayout(layout)
+  const compactLayout = Boolean(layout && !builtinLayout && isFloatingLayoutCompact(viewportWidth))
   const layoutHasTranslation = Boolean(layout && floatingLayoutRendersRole(layout, 'translation', viewportWidth))
   let compactSlots = slots
   if (compactLayout) compactSlots = displayLanguage === 'bilingual' && !layoutHasTranslation ? slots : singleFloatingSlot(slots)
   const compactOriginalSlots = compactLayout ? singleFloatingSlot(originalSlots) : originalSlots
   const layoutTitleVisible = Boolean(layout && floatingLayoutRendersRole(layout, 'title', viewportWidth))
-  const showDragTitle = !layout || (!compactLayout && !layoutTitleVisible)
+  const layoutTitleDeclared = Boolean(layout && floatingLayoutDeclaresRole(layout, 'title', viewportWidth))
+  const showDragTitle = !layout || builtinLayout || (!compactLayout && !layoutTitleVisible && !layoutTitleDeclared)
   return {compactLayout, compactSlots, compactOriginalSlots, showDragTitle}
 }
 
@@ -448,9 +450,21 @@ function floatingSurfaceContent({
   readonly slots: FloatingLineSlots
 }): ReactNode {
   if (layout) {
-    return (
+    const view = (
       <FloatingLyricsLayoutView layout={layout} title={frame?.title || '开始播放，让歌词陪着你'} artist={frame?.artist || ''} lyrics={defaultLyrics} originalLyrics={originalLyrics} translation={activeTranslation} decoration={stage?.overlay ? stage.content : undefined} params={layoutParams} onPointerDown={dragStart} />
     )
+    // The legacy two-line window renders a stage overlay beside the lyric rows.
+    // Keep that overlay behaviour without adding a decoration region to the
+    // built-in default template; author layouts still place it via their tree.
+    if (isFloatingBuiltinLayout(layout) && stage?.overlay) {
+      return (
+        <>
+          {stage.content}
+          {view}
+        </>
+      )
+    }
+    return view
   }
   if (stage && !stage.overlay) {
     return (
@@ -507,6 +521,7 @@ export function FloatingLyricsSurface({
   readonly onClose: () => void
 }) {
   const viewportWidth = useViewportWidth()
+  const effectiveLayout = useMemo(() => layout ?? buildFloatingLayoutModel(undefined), [layout])
   const [colorsOpen, setColorsOpen] = useState(false)
   const dragStart = (event: ReactPointerEvent) => {
     if (!locked && (event.button === 0 || event.button == null)) onDrag()
@@ -515,22 +530,22 @@ export function FloatingLyricsSurface({
     displayLanguage = effectiveFloatingLanguage(lines, language),
     slots = floatingDisplaySlots(lines, timeMs, Boolean(frame?.subtitles), displayLanguage),
     originalSlots = displayLanguage === 'original' ? slots : floatingDisplaySlots(lines, timeMs, Boolean(frame?.subtitles), 'original')
-  const {compactLayout, compactSlots, compactOriginalSlots, showDragTitle} = layoutSurfaceState(layout, viewportWidth, displayLanguage, slots, originalSlots)
+  const {compactLayout, compactSlots, compactOriginalSlots, showDragTitle} = layoutSurfaceState(effectiveLayout, viewportWidth, displayLanguage, slots, originalSlots)
   const hasTranslation = hasLyricTranslation(lines)
   const mode = floatingLanguages.findIndex(item => item.id === language)
   const activeTranslation = activeFloatingTranslation(lines, timeMs, Boolean(frame?.subtitles))
-  const lyricFrame = layout && frame ? {...frame, title: '', artist: ''} : frame
+  const lyricFrame = effectiveLayout && frame && !isFloatingBuiltinLayout(effectiveLayout) ? {...frame, title: '', artist: ''} : frame
   const lineOptions = {frame: lyricFrame, lines, alignment, displayLanguage, timeMs, clock, fontSize, dragStart, compact: compactLayout}
   const defaultLyrics = stage && !stage.overlay ? stage.content : renderFloatingLines({...lineOptions, renderSlots: compactSlots})
   const originalLyrics = stage && !stage.overlay ? stage.content : renderFloatingLines({...lineOptions, renderSlots: compactOriginalSlots})
-  const mainContent = floatingSurfaceContent({layout, layoutParams, stage, defaultLyrics, originalLyrics, frame, activeTranslation, dragStart, lineOptions, slots})
+  const mainContent = floatingSurfaceContent({layout: effectiveLayout, layoutParams, stage, defaultLyrics, originalLyrics, frame, activeTranslation, dragStart, lineOptions, slots})
   return (
     <section
       className="floating-lyrics-window"
       data-locked={locked}
       data-colors-open={colorsOpen && !locked}
       data-plugin-window={pluginWindow || undefined}
-      data-floating-layout-surface={layout?.reference}
+      data-floating-layout-surface={effectiveLayout?.reference}
       data-lyric-stage={stage?.state}
       data-lyric-layout={stage?.layout}
       aria-label={pluginWindow ? '独立歌词窗口' : '双行悬浮歌词'}

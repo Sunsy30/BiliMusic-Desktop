@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "补齐标准页对话框与页脚组件的公开文档，并增加真实标准页退出与紧凑移动 sheet 的集成回归。",
+  "detail": "在 plugin-ui README、标准页运行时、开发者指南、插件总览、SDK 与工具包 README 及示例说明中补充 Dialog、DialogFooter 与 standard-ui.overlay：声明 components 白名单与 feature 检查、dismiss/dismissible 仅控制插件侧取消、宿主独立的“退出页面”控件及其页面与对话框退出锁、auto/dialog/sheet 呈现与大屏/车机降级、body/panel 滚动、初始焦点顺序与关闭后的焦点恢复。新增 tests/standard-dialog-host-exit.test.ts，通过真实 openStandard、StandardPage、StandardOutlet 与 embeddedView 验证退出页面时关闭嵌入视图并恢复原焦点、忽略迟到的 dismiss 回调与节点更新，以及紧凑 sheet 中退出按钮始终可用、可聚焦且不抢占自动聚焦输入框的初始焦点。仅更新文档与回归测试，不改变宿主运行时行为。"
+}

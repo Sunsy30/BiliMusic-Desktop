@@ -69,8 +69,8 @@ node scripts/plugins/freeze34-chrome.mjs --packages /tmp/bilimusic-freeze34/pack
 脚本在执行换包演练前记录并复核：
 
 - 宿主源码摘要（`src`、`src-tauri/src`、`scripts/plugins`、锁文件和协议样本）；
-- SDK 摘要与版本（`@bilimusic/plugin-sdk@1.9.0`）；
-- CLI 摘要与版本（`@bilimusic/plugin-tools@1.7.0`）；
+- SDK 摘要与版本（`@bilimusic/plugin-sdk@1.10.0`）；
+- CLI 摘要与版本（`@bilimusic/plugin-tools@1.8.0`）；
 - 市场实际规则与投稿约定摘要（`--market` 指定只读的 `BiliMusic-Plugins` 检出；记录提交、规则文件与文档摘要、包与运行时限额、L0/L1/L2 及视觉贡献 L1 人工复核约定、允许投稿路径和版本记录规则）；
 - `docs/plugin-platform/m5-compat-lock.json` 与 `m5-compat-matrix.mjs --check` 结果。
 

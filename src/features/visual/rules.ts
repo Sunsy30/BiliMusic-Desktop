@@ -1,5 +1,6 @@
 import {VISUAL, validateVisualDocument} from '../../../packages/plugin-sdk/contract.mjs'
 import {assessCapabilityAccess, selectCapabilityProvider, sortCapabilityProviders, type CapabilityProviderDescriptor} from '../../domain/capabilitySelection'
+import {expandVisualLayoutDocument, getVisualBuiltinLayout, isVisualDerivedLayoutDocument, type VisualBuiltinLayoutReference} from './layout'
 
 export type VisualCategory = 'layouts' | 'widgets' | 'effects' | 'presets'
 
@@ -19,7 +20,7 @@ export type VisualManifest = {
 export type VisualExtension = {readonly manifest: VisualManifest; readonly grants?: readonly VisualGrant[]; readonly digest?: string}
 export type VisualDocumentInput = {readonly digest?: string; readonly document: unknown}
 
-export type VisualChoice = {readonly kind: 'plugin'; readonly ref: string} | {readonly kind: 'host'; readonly ref: string} | {readonly kind: 'builtin'} | {readonly kind: 'off'}
+export type VisualChoice = {readonly kind: 'plugin'; readonly ref: string} | {readonly kind: 'host'; readonly ref: string} | {readonly kind: 'builtin'; readonly version?: number} | {readonly kind: 'off'}
 export type VisualIntents = {
   readonly version: 1
   readonly regions: Readonly<Record<string, VisualChoice>>
@@ -64,6 +65,8 @@ export type VisualEffectiveEntry = {
   readonly title?: string
   readonly digest?: string
   readonly document?: Readonly<Record<string, unknown>>
+  readonly base?: VisualBuiltinLayoutReference
+  readonly builtin?: VisualBuiltinLayoutReference
   readonly hostControl?: string
   readonly route?: string
 }
@@ -114,6 +117,7 @@ export type VisualContributionRecord = {
   readonly digest: string
   readonly extension: VisualExtension
   readonly document: Readonly<Record<string, unknown>>
+  readonly base?: VisualBuiltinLayoutReference
   readonly platforms: readonly string[]
   readonly requiredCapabilities: readonly string[]
   readonly requiredPermissions: readonly string[]
@@ -256,6 +260,12 @@ export function parseVisualReference(value: unknown): VisualReference | undefine
   return {kind: 'plugin', reference: value, namespace, category: category as VisualCategory, id}
 }
 
+function normalizeBuiltinChoice(version: unknown): VisualChoice | undefined {
+  if (version === undefined) return {kind: 'builtin'}
+  if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1 || version > VISUAL.layoutDerivation.maxVersion) return undefined
+  return {kind: 'builtin', version}
+}
+
 export function normalizeVisualChoice(value: unknown): VisualChoice | undefined {
   if (typeof value === 'string') {
     if (value === 'off') return {kind: 'off'}
@@ -266,7 +276,7 @@ export function normalizeVisualChoice(value: unknown): VisualChoice | undefined 
   }
   if (!isPlainRecord(value) || typeof value.kind !== 'string') return undefined
   if (value.kind === 'off') return {kind: 'off'}
-  if (value.kind === 'builtin') return {kind: 'builtin'}
+  if (value.kind === 'builtin') return normalizeBuiltinChoice(value.version)
   if (value.kind === 'plugin' || value.kind === 'host') {
     const parsed = parseVisualReference(value.ref)
     if (!parsed || parsed.kind !== value.kind) return undefined
@@ -476,6 +486,11 @@ function documentPlatforms(manifest: VisualManifest, document: Record<string, un
   return stringList(manifest.platforms)
 }
 
+function visitLayoutAdjustmentNodes(adjustments: unknown, visit: (node: unknown) => void) {
+  if (!Array.isArray(adjustments)) return
+  for (const adjustment of adjustments) if (isPlainRecord(adjustment) && adjustment.op === 'replace') visit(adjustment.node)
+}
+
 export function collectDocumentReferences(category: VisualCategory, document: Record<string, unknown>): string[] {
   const references = new Set<string>()
   const visit = (node: unknown) => {
@@ -486,6 +501,7 @@ export function collectDocumentReferences(category: VisualCategory, document: Re
   if (category === 'layouts') {
     visit(document.root)
     if (Array.isArray(document.breakpoints)) for (const point of document.breakpoints) if (isPlainRecord(point)) visit(point.root)
+    visitLayoutAdjustmentNodes(document.adjustments, visit)
   } else if (category === 'widgets') {
     visit(document.root)
   }
@@ -552,6 +568,7 @@ type LoadedContribution = {
   readonly declaration: VisualContribution
   readonly documentInput: VisualDocumentInput
   readonly document: Record<string, unknown>
+  readonly base?: VisualBuiltinLayoutReference
 }
 
 type PluginReference = Extract<VisualReference, {kind: 'plugin'}>
@@ -599,14 +616,27 @@ function findContributionDeclaration(manifest: VisualManifest, category: VisualC
   return undefined
 }
 
-function validateContributionDocument(manifest: VisualManifest, category: VisualCategory, document: unknown) {
-  if (!isPlainRecord(document)) return false
+type PreparedContributionDocument = {readonly ok: true; readonly document: Record<string, unknown>; readonly base?: VisualBuiltinLayoutReference} | {readonly ok: false; readonly reason: VisualUnavailableReason}
+
+function validateFullContributionDocument(manifest: VisualManifest, category: VisualCategory, document: unknown): boolean {
   try {
     validateVisualDocument(manifest as unknown as Parameters<typeof validateVisualDocument>[0], category, document)
     return true
   } catch {
     return false
   }
+}
+
+function prepareContributionDocument(manifest: VisualManifest, category: VisualCategory, document: unknown, reference: string): PreparedContributionDocument {
+  if (!isPlainRecord(document)) return {ok: false, reason: 'invalid_document'}
+  if (category === 'layouts' && isVisualDerivedLayoutDocument(document)) {
+    const expanded = expandVisualLayoutDocument(document, {reference, manifestPlatforms: manifest.platforms, manifest})
+    if (!expanded.ok) return {ok: false, reason: expanded.reason}
+    if (!validateFullContributionDocument(manifest, category, expanded.document)) return {ok: false, reason: 'invalid_document'}
+    return {ok: true, document: {...expanded.document}, base: expanded.base}
+  }
+  if (!validateFullContributionDocument(manifest, category, document)) return {ok: false, reason: 'invalid_document'}
+  return {ok: true, document}
 }
 
 function capabilitySupported(name: string, platform: string) {
@@ -662,8 +692,9 @@ function findLoadedContribution(state: CatalogState, parsed: PluginReference): {
   if (!declaration) return {ok: false, reason: 'not_found'}
   const documentInput = state.documents.get(parsed.reference)
   if (!documentInput) return {ok: false, reason: 'not_found'}
-  if (!validateContributionDocument(manifest, parsed.category, documentInput.document)) return {ok: false, reason: 'invalid_document'}
-  return {ok: true, value: {extension, manifest, declaration, documentInput, document: documentInput.document as Record<string, unknown>}}
+  const prepared = prepareContributionDocument(manifest, parsed.category, documentInput.document, parsed.reference)
+  if (!prepared.ok) return {ok: false, reason: prepared.reason}
+  return {ok: true, value: {extension, manifest, declaration, documentInput, document: prepared.document, ...(prepared.base ? {base: prepared.base} : {})}}
 }
 
 function contributionDigest(loaded: LoadedContribution) {
@@ -689,6 +720,7 @@ function createContributionRecord(reference: string, parsed: PluginReference, lo
     digest: contributionDigest(loaded),
     extension: loaded.extension,
     document: freezeValue(loaded.document),
+    ...(loaded.base ? {base: loaded.base} : {}),
     platforms: documentPlatforms(loaded.manifest, loaded.document),
     requiredCapabilities: collectRequiredVisualCapabilities(parsed.category, loaded.document),
     requiredPermissions: requiredVisualActionPermissions(loaded.document)
@@ -871,8 +903,23 @@ function freezeEntry(entry: VisualEffectiveEntry): VisualEffectiveEntry {
   return Object.freeze({...entry})
 }
 
-function builtinEntry(target: string, reason?: VisualUnavailableReason, source: VisualSource = 'builtin', hostControl?: string): VisualEffectiveEntry {
-  return freezeEntry({target, kind: 'builtin', source, ...(reason ? {reason} : {}), ...(hostControl ? {hostControl} : {})})
+function builtinLayoutMetadata(target: string, version?: number): VisualBuiltinLayoutReference | undefined {
+  if (!target.startsWith('layout:')) return undefined
+  const record = getVisualBuiltinLayout(target.slice('layout:'.length), version)
+  if (!record) return undefined
+  return Object.freeze({kind: 'builtin' as const, surface: record.surface, version: record.version, reference: record.reference})
+}
+
+function builtinEntry(target: string, reason?: VisualUnavailableReason, source: VisualSource = 'builtin', hostControl?: string, version?: number): VisualEffectiveEntry {
+  const builtin = builtinLayoutMetadata(target, version)
+  return freezeEntry({
+    target,
+    kind: 'builtin',
+    source,
+    ...(reason ? {reason} : {}),
+    ...(hostControl ? {hostControl} : {}),
+    ...(builtin ? {builtin} : {})
+  })
 }
 
 type PresetDefault = {readonly choice?: VisualChoice; readonly reason?: VisualUnavailableReason}
@@ -904,7 +951,8 @@ function pluginEntry(target: string, source: VisualSource, record: VisualContrib
     id: record.id,
     title: record.title,
     digest: record.digest,
-    document: record.document
+    document: record.document,
+    ...(record.base ? {base: record.base} : {})
   }
   const route = record.category === 'effects' ? effectRoute(record.document) : undefined
   return freezeEntry(route ? {...entry, route} : entry)
@@ -945,6 +993,11 @@ function evaluateLayer(target: string, layer: TargetLayer, catalog: VisualCatalo
     return entryLayer(freezeEntry({target, kind: 'off', source: layer.source}))
   }
   if (layer.choice.kind === 'builtin') {
+    if (target.startsWith('layout:')) {
+      const builtin = builtinLayoutMetadata(target, layer.choice.version)
+      if (!builtin) return skipLayer('not_found')
+      return entryLayer(freezeEntry({target, kind: 'builtin', source: layer.source, builtin, ...(requiredHostControl ? {hostControl: requiredHostControl} : {})}))
+    }
     return entryLayer(freezeEntry({target, kind: 'builtin', source: layer.source, ...(requiredHostControl ? {hostControl: requiredHostControl} : {})}))
   }
   if (layer.choice.kind === 'host') return hostChoiceResult(target, layer.source, layer.choice.ref, requiredAction)
@@ -1046,14 +1099,24 @@ function collectTargetSet(intents: VisualIntents, deviceKeys: readonly string[])
   return targets
 }
 
+function applyLayoutRequiredActions(entry: VisualEffectiveEntry, requiredActions: Map<string, string>) {
+  if (entry.kind === 'plugin' && entry.category === 'layouts' && entry.document) {
+    for (const [region, action] of layoutRequiredActions(entry.document)) requiredActions.set(region, action)
+    return
+  }
+  if (entry.kind === 'builtin' && entry.builtin) {
+    const record = getVisualBuiltinLayout(entry.builtin.surface, entry.builtin.version)
+    for (const region of record?.regions ?? []) if (region.requiredAction) requiredActions.set(region.id, region.requiredAction)
+  }
+}
+
 function resolveLayoutTargets(targets: ReadonlySet<string>, intents: VisualIntents, catalog: VisualCatalog, deviceKeys: readonly string[], defaults: ReadonlyMap<string, PresetDefault>, allowPresetDefaults: boolean, entries: Map<string, VisualEffectiveEntry>) {
   const requiredActions = new Map<string, string>()
   const layoutTargets = [...targets].filter(target => target.startsWith('layout:')).sort(compareText)
   for (const target of layoutTargets) {
     const entry = resolveTarget(target, intents, catalog, deviceKeys, new Map(), defaults, allowPresetDefaults)
     entries.set(target, entry)
-    if (entry.kind !== 'plugin' || entry.category !== 'layouts' || !entry.document) continue
-    for (const [region, action] of layoutRequiredActions(entry.document)) requiredActions.set(region, action)
+    applyLayoutRequiredActions(entry, requiredActions)
   }
   return requiredActions
 }
