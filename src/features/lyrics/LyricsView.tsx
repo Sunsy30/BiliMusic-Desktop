@@ -52,6 +52,7 @@ import {TouchOptions} from '../../shared/TouchOptions'
 import {ActionMenu} from '../../shared/ActionMenu'
 import {chooseTrackPlaylist} from '../library/trackActionStore'
 import {logicalPlaybackIdentity, playbackClock, playbackRates, reloadCurrentAudioSource, usePlayerStore} from '../player/playerStore'
+import {currentPlaybackSessionKey, playbackSessionKey} from '../player/playbackSession'
 import {commandErrorMessage, getDanmaku, getStoredLyrics, enrichStoredLyricLines, setStoredLyricsBias} from '../../services/desktopApi'
 import {LyricBiasConflict, lyricsWereCleared, type LyricLine, type StoredLyrics} from '../../domain/lyrics'
 import {hasTimedLyrics, lyricSupplementModes, nextLyricSupplement, type LyricSupplement} from '../../domain/lrc'
@@ -99,12 +100,13 @@ type Props = {
   readonly renderPresentation?: LyricPresentationRenderer
 }
 
-function VideoFullscreenProgress({duration, trackKey, chapters, onPreview, onSeek}: {readonly duration: number; readonly trackKey: string; readonly chapters: PlaybackChapters['items']; readonly onPreview: (seconds: number | undefined) => void; readonly onSeek: (seconds: number) => void}) {
+function VideoFullscreenProgress({duration, chapters, onPreview, onSeek}: {readonly duration: number; readonly chapters: PlaybackChapters['items']; readonly onPreview: (seconds: number | undefined) => void; readonly onSeek: (seconds: number) => void}) {
   const seconds = usePlayerStore(state => state.progressSeconds)
+  const sessionKey = usePlayerStore(state => playbackSessionKey(logicalPlaybackIdentity(), state))
   return (
     <>
       <span>{formatDuration(seconds, duration >= 3600)}</span>
-      <ChapterSeekRange aria-label="视频播放进度" duration={duration} trackKey={trackKey} chapters={chapters} value={Math.min(seconds, duration)} onPreview={onPreview} onSeek={onSeek} />
+      <ChapterSeekRange aria-label="视频播放进度" duration={duration} trackKey={sessionKey} readTrackKey={currentPlaybackSessionKey} chapters={chapters} value={Math.min(seconds, duration)} onPreview={onPreview} onSeek={onSeek} />
     </>
   )
 }
@@ -1325,7 +1327,6 @@ export function LyricsView({open = true, duplicatePreview, chapters, fullscreenR
               </button>
               <VideoFullscreenProgress
                 duration={duration}
-                trackKey={current.id}
                 chapters={chapters.items}
                 onPreview={seconds => {
                   setVideoSeeking(seconds !== undefined)

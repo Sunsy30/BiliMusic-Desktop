@@ -106,17 +106,25 @@ export function VisualHostProgress({compact = false, chapters, endControl, param
   const position = useVisualPlaybackSelector(state => state.progressSeconds)
   const duration = useVisualPlaybackSelector(state => state.durationSeconds)
   const id = useVisualPlaybackSelector(state => state.current?.id)
+  const sessionKey = useVisualPlaybackSelector(state => state.sessionKey ?? state.current?.id)
   const spec = getHostControlSpec('seek')
   const normalized = normalizeHostControlParams('seek', params)
   const label = parameterLabel(spec, normalized, '播放进度')
+  const readState = () => playback.getState?.() ?? playback.state
   const onSeek = (seconds: number) => {
+    if (authorized === false) return
     if (guard && !safeGuard(guard)) return
-    if (duration <= 0) return
-    const availability = resolveHostControlAvailability(spec, {preview: playback.preview, state: {current: playback.state.current, status: playback.state.status, durationSeconds: duration}, callbacks: {}, authorized: true, params})
+    const latest = readState()
+    if (latest.durationSeconds <= 0) return
+    const availability = resolveHostControlAvailability(spec, {preview: playback.preview, state: {current: latest.current, status: latest.status, durationSeconds: latest.durationSeconds}, callbacks: {}, authorized: true, params})
     if (!availability.available) return
     playback.actions.seek(seconds)
   }
-  return <PlaybackProgressBar className="visual-host-progress" compact={compact} position={position} duration={duration} trackId={id} onSeek={onSeek} chapters={chapters} endControl={endControl} ariaLabel={label} focus={spec?.focus} disabled={authorized === false} />
+  const getSessionKey = () => {
+    const latest = readState()
+    return latest.sessionKey ?? latest.current?.id
+  }
+  return <PlaybackProgressBar className="visual-host-progress" compact={compact} position={position} duration={duration} trackId={id} sessionKey={sessionKey} getSessionKey={getSessionKey} onSeek={onSeek} chapters={chapters} endControl={endControl} ariaLabel={label} focus={spec?.focus} disabled={authorized === false} />
 }
 
 export type VisualHostVolumeProps = {
