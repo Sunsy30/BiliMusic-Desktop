@@ -127,6 +127,7 @@
       "src/features/visual/VisualWidgetRuntime.tsx": "component",
       "src/styles/visual-motion.css": "styles",
       "src/styles/visual-composition.css": "styles",
+      "src/styles/composition-editor.css": "styles",
       "src/styles/material-roles.css": "styles",
       "src/styles/theme-material.css": "styles"
     },
@@ -148,7 +149,8 @@
       "tests/window-shortcuts.test.mjs",
       "tests/r29-runtime-shared.test.mjs",
       "tests/r29-volume-dial.test.mjs",
-      "tests/r42-player-layout-migration.test.tsx"
+      "tests/r42-player-layout-migration.test.tsx",
+      "tests/r46-entry-wiring.test.ts"
     ]
   },
   {
@@ -446,6 +448,7 @@
       "tests/large-player-navigation.test.mjs",
       "tests/r44-large-screen-layout.test.tsx",
       "tests/r44-layout-recovery.test.tsx",
+      "tests/r46-entry-wiring.test.ts",
       "tests/track-actions-r39.test.ts",
       "tests/track-actions-ui-r39.test.tsx",
       "tests/r39-info-entry-points.test.tsx"
@@ -586,7 +589,8 @@
       "tests/r30-lyric-stage.test.mjs",
       "tests/r30-lyrics-entry.test.mjs",
       "tests/r31-visual-drawing.test.mjs",
-      "tests/r42-lyrics-layout-slots.test.tsx"
+      "tests/r42-lyrics-layout-slots.test.tsx",
+      "tests/r46-entry-wiring.test.ts"
     ]
   },
   {
@@ -939,12 +943,14 @@
       "src/features/settings/TextSizeSettings.tsx": "component",
       "src/features/settings/ListDividerSettings.tsx": "component",
       "src/features/settings/ThemeSettings.tsx": "component",
+      "src/features/settings/CompositionEditorPanels.tsx": "overlay",
       "src/features/settings/CompositionPanels.tsx": "overlay",
       "src/features/settings/CompositionPreview.tsx": "component",
       "src/features/settings/PlayerCompositionSettings.tsx": "overlay",
       "src/features/settings/UpdateSettings.tsx": "overlay",
       "src/features/settings/WidgetSettings.tsx": "component",
       "src/features/settings/WindowCloseSettings.tsx": "component",
+      "src/features/settings/composition-preview.css": "styles",
       "src/features/settings/diagnostics.css": "styles",
       "src/features/settings/extensions-settings.css": "styles",
       "src/features/settings/feedback-settings.css": "styles",
@@ -960,7 +966,9 @@
       "tests/settings-rows.test.mjs",
       "tests/floating-lyrics-settings-layout.test.mjs",
       "tests/storage-overview-settings.test.tsx",
-      "tests/rows-layout-compat.test.ts"
+      "tests/rows-layout-compat.test.ts",
+      "tests/r46-composition-editor.test.ts",
+      "tests/r46-preview.test.tsx"
     ]
   },
   {

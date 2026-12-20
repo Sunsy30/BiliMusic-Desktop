@@ -1,5 +1,6 @@
 import {SongRecognitionSettings} from '../features/settings/SongRecognitionSettings'
 import {ThemeSettings} from '../features/settings/ThemeSettings'
+import {PlayerCompositionSettings} from '../features/settings/PlayerCompositionSettings'
 import {TextSizeSettings} from '../features/settings/TextSizeSettings'
 import {PluginThemeSetting} from '../features/settings/PluginThemeSetting'
 import {PluginIconThemeSetting} from '../features/settings/PluginIconThemeSetting'
@@ -87,6 +88,7 @@ export function LargeSettings({onOpenExtensions, onOpenPluginSettings, loginRequ
       <section className="large-setting-section large-surface">
         <h2>外观与显示</h2>
         <ThemeSettings large />
+        <PlayerCompositionSettings large />
         <TextSizeSettings large />
         <PluginThemeSetting large />
         <PluginIconThemeSetting large />

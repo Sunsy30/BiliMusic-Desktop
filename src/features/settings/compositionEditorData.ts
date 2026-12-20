@@ -30,6 +30,7 @@ export type ImportCandidate = {
   readonly prepared: Extract<PreparedVisualSelection, {ok: true}>
   readonly missing: readonly {readonly target: string; readonly reason: string; readonly reference?: string}[]
   readonly warnings: readonly string[]
+  readonly diffs: readonly CompositionDiffItem[]
 }
 
 export type Scope = 'region' | 'device' | 'global'
@@ -41,6 +42,73 @@ export const DEVICE_CHOICES = [
   {value: 'car', label: '车机 · 1280×720'},
   {value: 'floating', label: '悬浮窗 · 360×520'}
 ]
+
+export type CompositionTargetOption = {readonly value: string; readonly label: string}
+
+const DESKTOP_PLATFORMS = new Set(['macos', 'windows', 'linux'])
+const MOBILE_PLATFORMS = new Set(['ios', 'android', 'harmony'])
+
+function targetPlatformSupported(platform: string, target: string): boolean {
+  if (target === 'layout:compact-player') return MOBILE_PLATFORMS.has(platform)
+  if (target === 'layout:large-screen') return platform === 'car'
+  if (target === 'layout:floating-lyrics' || target === 'layout:mini-player-window') return DESKTOP_PLATFORMS.has(platform)
+  if (target === 'layout:player' || target === 'layout:lyrics') return platform !== 'car'
+  return false
+}
+
+/** Display positions available on this device/platform only. Phone edits the
+ * compact player, tablet/desktop edit the real playback targets, car edits the
+ * large-screen player, and desktop auxiliary windows edit their own surfaces. */
+function deviceClassFor(platform: string, deviceInput?: string): string {
+  const rawDevice = (deviceInput || '').trim().toLowerCase()
+  if (platform === 'car' || rawDevice === 'car') return 'car'
+  if (rawDevice === 'phone' || rawDevice === 'tablet') return rawDevice
+  return 'desktop'
+}
+
+export function availableTargetsFor(platformInput: string | undefined, deviceInput?: string): readonly CompositionTargetOption[] {
+  const platform = (platformInput || 'linux').trim().toLowerCase()
+  const device = deviceClassFor(platform, deviceInput)
+  const options: CompositionTargetOption[] = []
+  const add = (value: string, label: string) => {
+    if (targetPlatformSupported(platform, value)) options.push({value, label})
+  }
+  if (device === 'car') add('layout:large-screen', '大屏播放页')
+  else if (device === 'phone') add('layout:compact-player', '紧凑播放页')
+  else if (device === 'tablet') {
+    add('layout:compact-player', '紧凑播放页')
+    add('layout:player', '播放页')
+    add('layout:lyrics', '歌词页')
+  } else {
+    add('layout:player', '播放页')
+    add('layout:lyrics', '歌词页')
+    add('layout:floating-lyrics', '独立歌词窗')
+    add('layout:mini-player-window', '迷你播放窗')
+  }
+  if (!options.length) add('layout:player', '播放页')
+  return Object.freeze(options)
+}
+
+export function defaultTargetFor(platform: string | undefined, device: string | undefined, windowName?: string): string {
+  const options = availableTargetsFor(platform, device)
+  if (windowName === 'floating') {
+    const floating = options.find(option => option.value === 'layout:floating-lyrics')
+    if (floating) return floating.value
+  }
+  const rawDevice = (device || '').trim().toLowerCase()
+  let preferred = 'layout:player'
+  if (platform === 'car') preferred = 'layout:large-screen'
+  else if (rawDevice === 'phone') preferred = 'layout:compact-player'
+  if (options.some(option => option.value === preferred)) return preferred
+  return options[0]?.value ?? 'layout:player'
+}
+
+/** Cross-device previews are read-only and must never write to the local scope. */
+export function readOnlyPreviewFor(hostDevice: string | undefined, previewDevice: string): boolean {
+  const host = deviceClassFor('', hostDevice || 'desktop')
+  const preview = deviceClassFor('', previewDevice)
+  return preview !== host
+}
 
 const DEVICE_WIDTH: Readonly<Record<string, number>> = {phone: 390, tablet: 768, desktop: 1280, car: 1280, floating: 360}
 

@@ -3,9 +3,12 @@ import {Select} from '../../shared/Select'
 import {SharedDialog} from '../../shared/SharedDialog'
 import {VISUAL_LAYOUT_REGION_TEMPLATES, collectLayoutRegions, resolveVisualLayout, type VisualCatalogListing, type VisualCompositionState, type VisualLayoutRegionTemplate, type VisualLayoutValue, type VisualSelectionSnapshot} from '../visual/index'
 import type {CompositionImportFlow} from './useCompositionEditor'
+import {compositionRegionLabel, isWidgetRegion, isWidgetTemplate} from './compositionPanelHelpers'
 import {REASON_LABELS, bindingLabel, bindingOptions, choiceValueFromDraft, diffItemKey, diffKindLabel, diffTargetLabel, hexColorValue, layoutOptions, type CompositionDiffItem, type DeclaredParam, type Scope} from './compositionEditorData'
 
 type LayoutRegion = ReturnType<typeof collectLayoutRegions>[number]
+
+export type CompositionRegionMode = 'all' | 'widgets'
 
 export type CompositionLayoutPanelProps = {
   readonly draft: VisualCompositionState
@@ -24,10 +27,14 @@ export type CompositionLayoutPanelProps = {
   readonly missingCount: number
   readonly templateId: string
   readonly templates?: readonly VisualLayoutRegionTemplate[]
+  readonly hiddenRegions?: readonly LayoutRegion[]
+  readonly mode?: CompositionRegionMode
+  readonly disabled?: boolean
   readonly onLayoutChoice: (value: string) => void
   readonly onSelectRegion: (id: string) => void
   readonly onMove: (id: string, direction: -1 | 1) => void
   readonly onRemove: (id: string) => void
+  readonly onRestoreRegion?: (id: string) => void
   readonly onAdd: () => void
   readonly onTemplateChange: (id: string) => void
   readonly onBind: (id: string, value: string) => void
@@ -38,65 +45,184 @@ function regionBindingLabel(choice: string, entry: ReturnType<typeof resolveVisu
   return bindingLabel(choice, effective)
 }
 
-export function CompositionLayoutPanel(props: CompositionLayoutPanelProps) {
-  const {draft, catalog, layoutTarget, layoutSurface, layoutResolution, previewSnapshot, previewDevice, previewWindow, previewError, scope, regions, selected, selectedLayoutRef, missingCount, templateId, templates = VISUAL_LAYOUT_REGION_TEMPLATES} = props
-  const currentLayoutValue = choiceValueFromDraft(draft.intents, layoutTarget, scope, previewDevice, previewWindow)
-  const selectedBinding = selected ? choiceValueFromDraft(draft.intents, `region:${selected.id}`, scope, previewDevice, previewWindow) : '__inherit'
-  const optionsForRegion = selected ? bindingOptions(selected, catalog, layoutSurface) : []
-  if (selected && !optionsForRegion.some(option => option.value === selectedBinding)) optionsForRegion.push({value: selectedBinding, label: `当前：${selectedBinding}`})
+function RegionRows({
+  regions,
+  allRegions,
+  selectedId,
+  draft,
+  previewDevice,
+  previewWindow,
+  scope,
+  previewSnapshot,
+  disabled,
+  mode,
+  onSelectRegion,
+  onMove,
+  onRemove
+}: Readonly<{
+  regions: readonly LayoutRegion[]
+  allRegions: readonly LayoutRegion[]
+  selectedId?: string
+  draft: VisualCompositionState
+  previewDevice: string
+  previewWindow?: string
+  scope: Scope
+  previewSnapshot: VisualSelectionSnapshot
+  disabled: boolean
+  mode: CompositionRegionMode
+  onSelectRegion: (id: string) => void
+  onMove: (id: string, direction: -1 | 1) => void
+  onRemove: (id: string) => void
+}>) {
   return (
-    <section className="composition-panel" aria-label="布局与区域">
-      <h4>布局与区域</h4>
-      <Select label="选择布局" value={currentLayoutValue} options={layoutOptions(catalog, layoutSurface)} onChange={props.onLayoutChoice} />
-      {missingCount > 0 && layoutResolution === undefined && <p className="composition-warning">当前布局缺失或不适用于此表面，已保留播放、返回与恢复入口。</p>}
+    <div className="composition-region-list" role="list" aria-label={mode === 'widgets' ? '小组件列表' : '布局区域'}>
+      {regions.map(region => {
+        const current = selectedId === region.id
+        const choice = choiceValueFromDraft(draft.intents, `region:${region.id}`, scope, previewDevice, previewWindow)
+        const entry = previewSnapshot?.byTarget[`region:${region.id}`]
+        const reason = entry?.kind === 'builtin' ? entry.reason : undefined
+        const fullIndex = allRegions.findIndex(item => item.id === region.id)
+        return (
+          <div key={region.id} className={`composition-region${current ? ' selected' : ''}`} role="listitem" data-region-id={region.id} data-material-role="row">
+            <button type="button" className="ui-btn ui-btn-ghost composition-region-main" aria-pressed={current} title={region.id} data-focus={`composition-region-${region.id}`} onClick={() => onSelectRegion(region.id)}>
+              <span className="composition-region-name">{compositionRegionLabel(region.id)}</span>
+              <small>{regionBindingLabel(choice, entry)}</small>
+              {reason && <em>{REASON_LABELS[reason] ?? reason}</em>}
+            </button>
+            <div className="composition-region-tools">
+              <button type="button" className="ui-btn ui-btn-ghost" aria-label={`上移 ${region.id}`} disabled={disabled || fullIndex <= 0} onClick={() => onMove(region.id, -1)}>
+                <ArrowUp size={14} aria-hidden="true" />
+              </button>
+              <button type="button" className="ui-btn ui-btn-ghost" aria-label={`下移 ${region.id}`} disabled={disabled || fullIndex < 0 || fullIndex >= allRegions.length - 1} onClick={() => onMove(region.id, 1)}>
+                <ArrowDown size={14} aria-hidden="true" />
+              </button>
+              <button type="button" className="ui-btn ui-btn-ghost" aria-label={`移除 ${region.id}`} title={region.requiredAction ? '宿主保护必需动作，不能移除' : '隐藏区域'} disabled={disabled || Boolean(region.requiredAction)} onClick={() => onRemove(region.id)}>
+                <Trash2 size={14} aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+        )
+      })}
+      {!regions.length && <p className="composition-empty">{mode === 'widgets' ? '当前布局没有可用的小组件区域。' : '这个布局没有开放区域。'}</p>}
+    </div>
+  )
+}
+
+function HiddenRegionRows({
+  regions,
+  disabled,
+  onRestoreRegion
+}: Readonly<{
+  regions: readonly LayoutRegion[]
+  disabled: boolean
+  onRestoreRegion: (id: string) => void
+}>) {
+  if (!regions.length) return null
+  return (
+    <div className="composition-hidden-regions" role="list" aria-label="已隐藏的区域">
+      {regions.map(region => (
+        <div key={region.id} className="composition-hidden-region" role="listitem" data-hidden-region-id={region.id}>
+          <span className="composition-hidden-region-name">{compositionRegionLabel(region.id)}</span>
+          <button type="button" className="ui-btn ui-btn-ghost" disabled={disabled} aria-label={`还原 ${region.id}`} data-focus={`composition-restore-${region.id}`} onClick={() => onRestoreRegion(region.id)}>
+            <RotateCcw size={14} aria-hidden="true" />
+            还原
+          </button>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+function BindingEditor({
+  region,
+  value,
+  options,
+  disabled,
+  onBind
+}: Readonly<{
+  region?: LayoutRegion
+  value: string
+  options: {value: string; label: string}[]
+  disabled: boolean
+  onBind: (id: string, value: string) => void
+}>) {
+  if (!region) return null
+  return (
+    <div className="composition-binding">
+      <span className="composition-selected-label">正在编辑 {compositionRegionLabel(region.id)}</span>
+      <Select label={`${region.id} 的绑定`} value={value} options={options} disabled={disabled || Boolean(region.requiredAction)} onChange={next => onBind(region.id, next)} data-focus="composition-binding" />
+      {region.requiredAction && <small>宿主保护：{region.requiredAction} 始终可用。</small>}
+    </div>
+  )
+}
+
+function AddRegionControl({
+  templates,
+  templateId,
+  mode,
+  disabled,
+  onTemplateChange,
+  onAdd
+}: Readonly<{
+  templates: readonly VisualLayoutRegionTemplate[]
+  templateId: string
+  mode: CompositionRegionMode
+  disabled: boolean
+  onTemplateChange: (id: string) => void
+  onAdd: () => void
+}>) {
+  if (!templates.length) return null
+  const value = templates.some(template => template.id === templateId) ? templateId : (templates[0]?.id ?? '')
+  return (
+    <div className="composition-add">
+      <Select label={mode === 'widgets' ? '选择要添加的小组件区域' : '选择要添加的区域'} value={value} options={templates.map(template => ({value: template.id, label: `${template.label} · ${template.description}`}))} disabled={disabled} onChange={onTemplateChange} data-focus="composition-add-template" />
+      <button type="button" className="ui-btn ui-btn-secondary" disabled={disabled} onClick={onAdd} aria-label="添加所选区域" data-focus="composition-add-region">
+        <Plus size={15} aria-hidden="true" />
+        添加区域
+      </button>
+    </div>
+  )
+}
+
+export function CompositionLayoutPanel(props: CompositionLayoutPanelProps) {
+  const {draft, catalog, layoutTarget, layoutSurface, previewSnapshot, previewDevice, previewWindow, scope, selected, selectedLayoutRef, templateId, disabled = false} = props
+  const mode = props.mode ?? 'all'
+  const templates = props.templates ?? VISUAL_LAYOUT_REGION_TEMPLATES
+  const listedRegions = mode === 'widgets' ? props.regions.filter(isWidgetRegion) : props.regions
+  const templateChoices = mode === 'widgets' ? templates.filter(isWidgetTemplate) : templates
+  const hiddenRegions = (props.hiddenRegions ?? []).filter(region => mode === 'all' || isWidgetRegion(region))
+  const activeSelected = mode === 'widgets' && !(selected && isWidgetRegion(selected)) ? listedRegions[0] : selected
+  const currentLayoutValue = mode === 'all' ? choiceValueFromDraft(draft.intents, layoutTarget, scope, previewDevice, previewWindow) : 'builtin'
+  const selectedBinding = activeSelected ? choiceValueFromDraft(draft.intents, `region:${activeSelected.id}`, scope, previewDevice, previewWindow) : '__inherit'
+  const optionsForRegion = activeSelected ? bindingOptions(activeSelected, catalog, layoutSurface) : []
+  if (activeSelected && !optionsForRegion.some(option => option.value === selectedBinding)) optionsForRegion.push({value: selectedBinding, label: `当前：${selectedBinding}`})
+  return (
+    <section className="composition-panel" aria-label={mode === 'widgets' ? '小组件区域' : '布局与区域'}>
+      {mode === 'all' && <Select label="选择布局" value={currentLayoutValue} options={layoutOptions(catalog, layoutSurface)} disabled={disabled} onChange={props.onLayoutChoice} data-focus="composition-layout" />}
+      {mode === 'all' && props.missingCount > 0 && props.layoutResolution === undefined && <p className="composition-warning">当前布局缺失或不适用于此位置，已保留播放、返回与恢复入口。</p>}
       {selectedLayoutRef && (
         <div className="composition-regions">
-          <div className="composition-region-list" role="list" aria-label="布局区域">
-            {regions.map((region, index) => {
-              const current = selected?.id === region.id
-              const choice = choiceValueFromDraft(draft.intents, `region:${region.id}`, scope, previewDevice, previewWindow)
-              const entry = previewSnapshot?.byTarget[`region:${region.id}`]
-              const reason = entry?.kind === 'builtin' ? entry.reason : undefined
-              return (
-                <div key={region.id} className={`composition-region${current ? ' selected' : ''}`} role="listitem" data-region-id={region.id}>
-                  <button type="button" className="composition-region-main" aria-pressed={current} onClick={() => props.onSelectRegion(region.id)}>
-                    <span className="composition-region-name">{region.id}</span>
-                    <small>{regionBindingLabel(choice, entry)}</small>
-                    {reason && <em>{REASON_LABELS[reason] ?? reason}</em>}
-                  </button>
-                  <div className="composition-region-tools">
-                    <button type="button" className="ui-btn ui-btn-ghost" aria-label={`上移 ${region.id}`} disabled={index === 0} onClick={() => props.onMove(region.id, -1)}>
-                      <ArrowUp size={14} aria-hidden="true" />
-                    </button>
-                    <button type="button" className="ui-btn ui-btn-ghost" aria-label={`下移 ${region.id}`} disabled={index === regions.length - 1} onClick={() => props.onMove(region.id, 1)}>
-                      <ArrowDown size={14} aria-hidden="true" />
-                    </button>
-                    <button type="button" className="ui-btn ui-btn-ghost" aria-label={`移除 ${region.id}`} title={region.requiredAction ? '宿主保护必需动作，不能移除' : '移除区域'} disabled={Boolean(region.requiredAction)} onClick={() => props.onRemove(region.id)}>
-                      <Trash2 size={14} aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-              )
-            })}
-            {!regions.length && <p className="composition-empty">这个布局没有开放区域。</p>}
-          </div>
-          {selected && (
-            <div className="composition-binding">
-              <span className="composition-selected-label">正在编辑 {selected.id}</span>
-              <Select label={`${selected.id} 的绑定`} value={selectedBinding} options={optionsForRegion} disabled={Boolean(selected.requiredAction)} onChange={value => props.onBind(selected.id, value)} />
-              {selected.requiredAction && <small>宿主保护：{selected.requiredAction} 始终可用。</small>}
-            </div>
-          )}
-          <div className="composition-add">
-            <Select label="选择要添加的区域" value={templateId} options={templates.map(template => ({value: template.id, label: `${template.label} · ${template.description}`}))} onChange={props.onTemplateChange} />
-            <button type="button" className="ui-btn ui-btn-secondary" onClick={props.onAdd} aria-label="添加所选区域">
-              <Plus size={15} aria-hidden="true" />
-              添加区域
-            </button>
-          </div>
+          <RegionRows
+            regions={listedRegions}
+            allRegions={props.regions}
+            selectedId={activeSelected?.id}
+            draft={draft}
+            previewDevice={previewDevice}
+            previewWindow={previewWindow}
+            scope={scope}
+            previewSnapshot={previewSnapshot}
+            disabled={disabled}
+            mode={mode}
+            onSelectRegion={props.onSelectRegion}
+            onMove={props.onMove}
+            onRemove={props.onRemove}
+          />
+          <BindingEditor region={activeSelected} value={selectedBinding} options={optionsForRegion} disabled={disabled} onBind={props.onBind} />
+          <AddRegionControl templates={templateChoices} templateId={templateId} mode={mode} disabled={disabled} onTemplateChange={props.onTemplateChange} onAdd={props.onAdd} />
+          {props.onRestoreRegion && <HiddenRegionRows regions={hiddenRegions} disabled={disabled} onRestoreRegion={props.onRestoreRegion} />}
         </div>
       )}
-      {!selectedLayoutRef && !previewError && <p className="composition-empty">当前是内置布局。选择外部布局后可在此按区域增删、排序和换装。</p>}
+      {!selectedLayoutRef && !props.previewError && <p className="composition-empty">当前显示位置暂时没有可编辑的布局。</p>}
     </section>
   )
 }
@@ -111,7 +237,7 @@ function textValue(value: VisualLayoutValue | undefined, fallback: DeclaredParam
   return String(fallback ?? '')
 }
 
-function ParamControl({param, value, onChange}: Readonly<{param: DeclaredParam; value: VisualLayoutValue | undefined; onChange: (value: VisualLayoutValue | null) => void}>) {
+function ParamControl({param, value, disabled, onChange}: Readonly<{param: DeclaredParam; value: VisualLayoutValue | undefined; disabled: boolean; onChange: (value: VisualLayoutValue | null) => void}>) {
   const label = param.label ?? param.id
   if (param.type === 'number') {
     const min = param.min ?? 0
@@ -119,7 +245,7 @@ function ParamControl({param, value, onChange}: Readonly<{param: DeclaredParam; 
     const step = param.step ?? 0.01
     return (
       <div className="composition-number">
-        <input id={`composition-param-${param.id}`} type="range" min={min} max={max} step={step} value={typeof value === 'number' ? value : Number(param.default)} onChange={event => onChange(Number(event.target.value))} />
+        <input id={`composition-param-${param.id}`} type="range" min={min} max={max} step={step} value={typeof value === 'number' ? value : Number(param.default)} disabled={disabled} onChange={event => onChange(Number(event.target.value))} />
         <output htmlFor={`composition-param-${param.id}`}>{numberText(value, param.default)}</output>
       </div>
     )
@@ -127,12 +253,13 @@ function ParamControl({param, value, onChange}: Readonly<{param: DeclaredParam; 
   if (param.type === 'color') {
     return (
       <div className="composition-color">
-        <input id={`composition-param-${param.id}`} type="color" value={hexColorValue(value)} onChange={event => onChange(event.target.value)} />
+        <input id={`composition-param-${param.id}`} type="color" value={hexColorValue(value)} disabled={disabled} onChange={event => onChange(event.target.value)} />
         <input
           type="text"
           aria-label={`${label} 颜色值`}
           value={textValue(value, param.default)}
           maxLength={16}
+          disabled={disabled}
           onChange={event => {
             const next = event.target.value.trim()
             if (/^#[\da-fA-F]{3,8}$/.test(next)) onChange(next)
@@ -144,26 +271,27 @@ function ParamControl({param, value, onChange}: Readonly<{param: DeclaredParam; 
   if (param.type === 'boolean') {
     return (
       <label className="composition-switch">
-        <input id={`composition-param-${param.id}`} type="checkbox" checked={value === true} onChange={event => onChange(event.target.checked)} />
+        <input id={`composition-param-${param.id}`} type="checkbox" checked={value === true} disabled={disabled} onChange={event => onChange(event.target.checked)} />
         <span>{value === true ? '开启' : '关闭'}</span>
       </label>
     )
   }
-  if (param.type === 'enum') return <Select label={label} value={textValue(value, param.default)} options={(param.values ?? []).map(option => ({value: option, label: option}))} onChange={next => onChange(next)} />
-  return <input id={`composition-param-${param.id}`} className="composition-text" type="text" maxLength={32} value={textValue(value, param.default)} onChange={event => onChange(event.target.value)} />
+  if (param.type === 'enum') return <Select label={label} value={textValue(value, param.default)} options={(param.values ?? []).map(option => ({value: option, label: option}))} disabled={disabled} onChange={next => onChange(next)} />
+  return <input id={`composition-param-${param.id}`} className="composition-text" type="text" maxLength={32} value={textValue(value, param.default)} disabled={disabled} onChange={event => onChange(event.target.value)} />
 }
 
 export type CompositionParamsPanelProps = {
   readonly params: readonly DeclaredParam[]
   readonly effectiveParams: Readonly<Record<string, VisualLayoutValue>>
   readonly overrides: Readonly<Record<string, VisualLayoutValue>>
+  readonly disabled?: boolean
   readonly onChange: (key: string, value: VisualLayoutValue | null) => void
 }
 
-export function CompositionParamsPanel({params, effectiveParams, overrides, onChange}: CompositionParamsPanelProps) {
+export function CompositionParamsPanel({params, effectiveParams, overrides, disabled = false, onChange}: CompositionParamsPanelProps) {
   return (
-    <section className="composition-panel" aria-label="外观参数">
-      <h4>外观参数</h4>
+    <section className="composition-panel composition-params-panel" aria-label="精细参数" data-material-role="surface" data-surface="card">
+      <h4>精细参数</h4>
       {params.length === 0 && <p className="composition-empty">当前搭配没有声明可调参数。</p>}
       <div className="composition-params">
         {params.map(param => {
@@ -175,12 +303,12 @@ export function CompositionParamsPanel({params, effectiveParams, overrides, onCh
               <div className="composition-param-label">
                 <label htmlFor={`composition-param-${param.id}`}>{label}</label>
                 {overridden && (
-                  <button type="button" className="ui-btn ui-btn-ghost" aria-label={`重置参数 ${label}`} title="恢复预设值" onClick={() => onChange(param.id, null)}>
+                  <button type="button" className="ui-btn ui-btn-ghost" aria-label={`重置参数 ${label}`} title="恢复预设值" disabled={disabled} onClick={() => onChange(param.id, null)}>
                     <RotateCcw size={13} aria-hidden="true" />
                   </button>
                 )}
               </div>
-              <ParamControl param={param} value={value} onChange={next => onChange(param.id, next)} />
+              <ParamControl param={param} value={value} disabled={disabled} onChange={next => onChange(param.id, next)} />
             </div>
           )
         })}
@@ -191,7 +319,7 @@ export function CompositionParamsPanel({params, effectiveParams, overrides, onCh
 
 export function CompositionDiffPanel({diffs}: Readonly<{diffs: readonly CompositionDiffItem[]}>) {
   return (
-    <section className="composition-panel composition-diff-panel" aria-label="预览差异">
+    <section className="composition-panel composition-diff-panel" aria-label="预览差异" data-material-role="surface" data-surface="card">
       <h4>预览差异</h4>
       {diffs.length === 0 ? (
         <p className="composition-empty">与已应用的搭配一致。</p>

@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["all"],
+  "summary": "搭配编辑器改为预览优先的分区界面，设置只保留当前摘要和入口，手机全页、平板桌面按容器分栏。",
+  "detail": "按 R46 重做编辑器产品界面：设置页只显示当前搭配摘要与编辑入口；CompositionEditorDialog 保留 onClose 并支持 initialTarget 与 large。同一编辑器在手机以独立全页覆盖底栏，按容器宽度在单栏与预览/编辑分栏间切换，车机/TV 通过 data-focus 与加大热区保留遥控方向键路径。首屏先放真实预览，再横向选择默认/我的搭配/已装预设，下方以图标与简短摘要行进入布局与按钮、歌词与动效、小组件，高级设置折叠跨端只读预览、精细参数、保存范围、差异与恢复默认/重新继承，更多菜单折叠重做、导入、导出。布局和小组件列表及预览区域都可选择、换装、排序、隐藏和还原隐藏项，保留原有布局选择、区域添加、保存范围、参数、导入导出与应用能力；撤销常驻，未保存退出先提示确认。所有控件使用语义主题变量、材质角色、安全区与键盘焦点，触屏目标至少 44px，减少动效下关闭过渡。界面适配 hook 新增的 availableTargets、readOnlyPreview、restoreRegion、inheritDevice、useBuiltinDefault、changeLyricScale、lyricScale 与 exportDraft，layoutTarget 通过 changeLayoutTarget 切换，previewDevice 只出现在高级设置，并向 CompositionPreview 传递区域选择与歌词缩放。未修改 hook、预览实现与 App 入口；验证由负责人统一执行。"
+}

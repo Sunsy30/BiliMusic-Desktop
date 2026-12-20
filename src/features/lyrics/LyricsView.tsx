@@ -24,6 +24,7 @@ import {useLyricClockIndex} from './useLyricClockIndex'
 import {touchDirection, type TouchDirection} from '../../shared/touchDirection'
 import {listen} from '@tauri-apps/api/event'
 import {useCompactLayout, useTabletWidth} from '../../shared/useCompactLayout'
+import {useVisualLyricScale} from '../visual/lyricScale'
 import {SleepTimerEntry} from '../player/SleepTimer'
 import {TrackTrimDialog, TrackTrimEntry} from '../player/TrackTrimDialog'
 import {SeasonBrowser} from '../collections/SeasonBrowser'
@@ -124,6 +125,7 @@ type Props = {
   readonly onFavorite: () => void
   readonly favoritePending: boolean
   readonly onOpenCollection: (item: Collection) => void
+  readonly onCustomizeComposition?: () => void
   readonly renderPresentation?: LyricPresentationRenderer
   readonly renderLayout?: (slots: LyricsLayoutSlots, presentation?: LyricsLayoutPresentation) => ReactNode
   readonly layoutSurface?: string
@@ -139,6 +141,13 @@ function VideoFullscreenProgress({duration, chapters, onPreview, onSeek}: {reado
       <ChapterSeekRange aria-label="视频播放进度" duration={duration} trackKey={sessionKey} readTrackKey={currentPlaybackSessionKey} chapters={chapters} value={Math.min(seconds, duration)} onPreview={onPreview} onSeek={onSeek} />
     </>
   )
+}
+
+function lyricLineFontSize(scale: number, mobile: boolean, compact: boolean): string | undefined {
+  if (scale <= 1) return undefined
+  let base = 'clamp(20px, 2.3vw, 30px)'
+  if (mobile) base = compact ? '19px' : 'clamp(20px, 2.3vw, 29px)'
+  return `calc(${base} * ${scale})`
 }
 
 function LyricInterlude({lines, biasMs}: {readonly lines: readonly LyricLine[]; readonly biasMs: number}) {
@@ -170,6 +179,7 @@ export function LyricsView({
   onFavorite,
   favoritePending,
   onOpenCollection,
+  onCustomizeComposition,
   renderPresentation,
   renderLayout,
   layoutSurface,
@@ -179,6 +189,8 @@ export function LyricsView({
   const [lyricsFocus, setLyricsFocus] = useState(false)
   const accessoryMode = lyricsFocus ? 'lyrics' : 'cover'
   const compact = useCompactLayout()
+  const visualLyricScale = useVisualLyricScale()
+  const lyricFontSize = lyricLineFontSize(visualLyricScale, isMobile, compact)
   const tablet = useTabletWidth() && isMobile
   const layoutHost = Boolean(renderLayout)
   const compactLayoutHost = layoutSurface === 'compact-player'
@@ -1188,6 +1200,19 @@ export function LyricsView({
                   <span>更换视频</span>
                 </button>
               )}
+              {onCustomizeComposition && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    close()
+                    onCustomizeComposition()
+                  }}
+                >
+                  <SlidersHorizontal size={18} aria-hidden="true" />
+                  <span>自定义播放搭配</span>
+                </button>
+              )}
               {compact && (
                 <>
                   <PlaybackRateEntry
@@ -1575,7 +1600,7 @@ export function LyricsView({
                         else lineRefs.current.delete(index)
                       }}
                       data-lyric-index={lyricRange.windowed ? index : undefined}
-                      style={{'--lyric-blur': isOHOS ? undefined : `${visual.blurPx}px`, '--lyric-opacity': String(visual.opacity)} as CSSProperties}
+                      style={{'--lyric-blur': isOHOS ? undefined : `${visual.blurPx}px`, '--lyric-opacity': String(visual.opacity), ...(lyricFontSize ? {fontSize: lyricFontSize} : {})} as CSSProperties}
                       data-lyric-clickable={clickableLyrics || undefined}
                       data-playback-space-pointer={(!timingPreview && clickableLyrics) || undefined}
                       className={`${index === activeIndex ? 'active' : index < activeIndex ? 'past' : ''}${timingPreview && hoveredLine === index ? ' timing-target' : ''}${browsingLyrics && clickableLyrics && browseTarget === index ? ' browse-target' : ''}`}

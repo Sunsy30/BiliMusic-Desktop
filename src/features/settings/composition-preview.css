@@ -1,0 +1,745 @@
+/* Standalone preview presentation. The layout, host slots, node classes and
+ * built-in area styles come from the production renderer; this file only fits
+ * that real surface into the editor's scaled viewport and adds editor-only
+ * selection feedback. Large-screen presentation is scoped here instead of
+ * loading the car stylesheet into the standard app. */
+
+.composition-preview-frame[data-preview-view='true'] {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  isolation: isolate;
+}
+
+.composition-preview-frame[data-preview-view='true'] > .composition-preview-viewport {
+  position: relative;
+  max-width: 100%;
+  max-height: 100%;
+  overflow: hidden;
+  border-radius: inherit;
+  justify-self: center;
+  align-self: center;
+}
+
+.composition-preview-frame[data-preview-view='true'] > .composition-preview-viewport > .composition-preview-stage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--base);
+  color: var(--ink);
+  transform-origin: top left;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-stage > .composition-preview-surface {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Reuse the production page wrappers as containing blocks instead of their
+ * fixed full-window positioning. */
+.composition-preview-frame[data-preview-view='true'] .composition-preview-stage > .composition-preview-player-host.desktop-lyrics-surface,
+.composition-preview-frame[data-preview-view='true'] .composition-preview-stage > .composition-preview-player-host.mobile-player-surface {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 1fr;
+  width: 100%;
+  height: 100%;
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+  background: var(--base);
+  color: var(--ink);
+  border-radius: inherit;
+  overflow: hidden;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-stage > .composition-preview-player-host.desktop-lyrics-surface {
+  grid-template-rows: 1fr 80px;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-stage > .composition-preview-player-host.mobile-player-surface {
+  grid-template-rows: 1fr;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-stage > .composition-preview-player-host > .composition-preview-surface {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-stage > .composition-preview-mini-window.mini-player {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  box-sizing: border-box;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-stage > .composition-preview-mini-player.mini-volume-accessory {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-stage > .composition-preview-mini-player > .visual-layout-surface {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+}
+
+/* The production built-in pages hide the topbar only for legacy generic
+ * plugin previews. Keep the real topbar visible for real page trees. */
+.composition-preview-frame[data-preview-view='true'] .composition-preview-surface .lyrics-view > .lyrics-topbar {
+  display: grid;
+}
+
+.composition-preview-frame[data-preview-view='true'] .desktop-lyrics-surface > .composition-preview-surface.builtin-page-layout .lyrics-view {
+  position: absolute;
+  top: var(--layout-safe-top, 0px);
+  right: var(--layout-safe-right, 0px);
+  bottom: calc(80px + var(--layout-safe-bottom, 0px));
+  left: var(--layout-safe-left, 0px);
+  width: auto;
+  height: auto;
+}
+
+.composition-preview-frame[data-preview-view='true'] .mobile-player-surface > .composition-preview-surface.builtin-page-layout .lyrics-view {
+  position: absolute;
+  top: var(--layout-safe-top, 0px);
+  right: var(--layout-safe-right, 0px);
+  bottom: calc(88px + var(--layout-safe-bottom, 0px));
+  left: var(--layout-safe-left, 0px);
+  width: auto;
+  height: auto;
+}
+
+/* Center the deterministic sample lyric block in the scaled page. The real
+ * page centers its live active line with a measured spacer; preview markup
+ * ships the spacer inline and only needs to opt out of the empty-state
+ * padding. */
+.composition-preview-frame[data-preview-view='true'] .composition-preview-surface .composition-preview-lyrics.lyrics-scroll {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 10px 7%;
+  overflow: hidden;
+  --lyric-spacer: 0px;
+  --lyric-spacer-top: 0px;
+  --lyric-spacer-bottom: 0px;
+  --lyric-window-top: 0px;
+  --lyric-window-bottom: 0px;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-lyrics.lyrics-scroll::before,
+.composition-preview-frame[data-preview-view='true'] .composition-preview-lyrics.lyrics-scroll::after {
+  display: none;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-lyrics .lyric-scroll-content {
+  display: grid;
+  grid-gap: 10px;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-lyrics.lyrics-scroll .lyric-line-scale {
+  font-size: calc(30px * var(--preview-lyric-scale, 1));
+}
+@media (max-width: 1304px) {
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-lyrics.lyrics-scroll .lyric-line-scale {
+    font-size: calc(2.3vw * var(--preview-lyric-scale, 1));
+  }
+}
+@media (max-width: 869px) {
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-lyrics.lyrics-scroll .lyric-line-scale {
+    font-size: calc(20px * var(--preview-lyric-scale, 1));
+  }
+}
+@supports (font-size: clamp(1px, 1vw, 2px)) {
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-lyrics.lyrics-scroll .lyric-line-scale {
+    font-size: calc(clamp(20px, 2.3vw, 30px) * var(--preview-lyric-scale, 1));
+  }
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-lyrics p {
+  margin: 0;
+  padding: 8px 12px;
+}
+
+/* Keep the shared title markup readable while retaining the host title hooks. */
+.composition-preview-frame[data-preview-view='true'] .builtin-page-layout .lyrics-track-title .lyrics-title-track.visual-host-title {
+  display: inline-flex;
+  width: auto;
+  color: inherit;
+}
+
+.composition-preview-frame[data-preview-view='true'] .builtin-page-layout .lyrics-track-title .lyrics-title-track.visual-host-title strong {
+  font-size: inherit;
+  line-height: inherit;
+}
+
+.composition-preview-frame[data-preview-view='true'] .builtin-page-layout .lyrics-track-title .lyrics-title-track.visual-host-title small {
+  display: none;
+}
+
+/* Built-in page controls reuse the shared host control output. Reset the
+ * generic floating control box so the production dock/topbar geometry applies. */
+.composition-preview-frame[data-preview-view='true'] .builtin-page-layout .lyrics-topbar > [data-region='player.back'] > .visual-host-control {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  min-width: 34px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.composition-preview-frame[data-preview-view='true'] .builtin-page-layout .player-dock [data-region='player.favorite'] > .visual-host-control {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  min-width: 32px;
+  height: 36px;
+  min-height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.composition-preview-frame[data-preview-view='true'] .builtin-page-layout .player-dock [data-region='player.favorite'] > .visual-host-control.visual-host-liked {
+  color: var(--coral);
+}
+
+.composition-preview-frame[data-preview-view='true'] .builtin-page-layout .dock-controls > [data-region] > .visual-host-control {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--ink);
+}
+
+.composition-preview-frame[data-preview-view='true'] .builtin-page-layout .dock-controls > [data-region] > .visual-host-control.visual-host-play {
+  border-radius: 50%;
+  background: var(--cyan);
+  color: var(--extension-accent-foreground, var(--on-accent));
+}
+
+.composition-preview-frame[data-preview-view='true'] .desktop-lyrics-surface .builtin-page-layout .dock-controls > [data-region] > .visual-host-control.visual-host-play {
+  width: 38px;
+  height: 38px;
+}
+
+.composition-preview-frame[data-preview-view='true'] .progress {
+  display: block;
+}
+
+.composition-preview-frame[data-preview-view='true'] .progress > .visual-host-progress {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  grid-gap: 8px;
+  width: 100%;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Mini-player window preview controls reuse the compact control slot while
+ * keeping the window's own geometry. */
+.composition-preview-frame[data-preview-view='true'] .composition-preview-mini-window [data-region='player.cover'] > .visual-host-cover {
+  display: block;
+  width: 42px;
+  height: 42px;
+  overflow: hidden;
+  border-radius: 9px;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-mini-window [data-region='player.cover'] > .visual-host-cover .artwork,
+.composition-preview-frame[data-preview-view='true'] .composition-preview-mini-window [data-region='player.cover'] > .visual-host-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-mini-window .mini-player-controls > [data-region] > .visual-host-control {
+  width: 24px;
+  min-width: 24px;
+  height: 24px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-mini-window .mini-player-controls > [data-region] > .visual-host-control.visual-host-play {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  min-height: 30px;
+  color: var(--ink);
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-mini-window .mini-player-progress > .visual-host-progress {
+  display: grid;
+  grid-template-columns: 1fr;
+  align-items: center;
+  width: 100%;
+  height: 12px;
+  min-width: 0;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-mini-window .mini-player-progress > .visual-host-progress > small {
+  display: none;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-mini-window .mini-player-progress input[type='range'] {
+  width: 100%;
+  height: 12px;
+  margin: 0;
+}
+
+/* Floating standalone lyrics preview keeps its shared read-only tree and
+ * applies the editor's lyric scale through the preview variable. */
+.composition-preview-frame[data-preview-view='true'][data-preview-target='floating-lyrics'] .composition-preview-stage > .floating-layout-surface.composition-preview-surface {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
+  padding: 14px;
+  overflow: hidden;
+}
+
+.composition-preview-frame[data-preview-view='true'][data-preview-target='floating-lyrics'] .composition-preview-stage .floating-layout-preview,
+.composition-preview-frame[data-preview-view='true'][data-preview-target='floating-lyrics'] .composition-preview-stage .floating-layout-preview .floating-lyric-line {
+  font-size: calc(var(--floating-font-size, 28px) * var(--preview-lyric-scale, 1));
+}
+
+/* Large-screen / car preview presentation. The standalone car stylesheet
+ * defines these rules under its own root layout attribute, so preview keeps a
+ * scoped copy here and never loads large-screen.css into the standard app. */
+.composition-preview-frame[data-preview-view='true'] .composition-preview-stage > .composition-preview-large.large-player {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  grid-gap: 12px;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  padding: 18px 34px 20px;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-radius: inherit;
+  background: var(--base);
+  color: var(--ink);
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large > .builtin-large-layout,
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .builtin-large-layout > [data-layout-id='large.player'],
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .builtin-large-layout .visual-layout-region {
+  display: contents;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .builtin-large-layout > .visual-layout-safety:empty {
+  display: none;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .builtin-large-layout > .visual-layout-safety {
+  grid-column: 1 / -1;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 16px;
+  background: var(--panel);
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large > .external-large-layout {
+  position: relative;
+  grid-row: 1 / -1;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .visual-host-control {
+  display: inline-grid;
+  place-items: center;
+  width: auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .visual-host-control > svg {
+  width: 20px;
+  height: 20px;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-header {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+  align-items: center;
+  justify-content: start;
+  grid-gap: 12px;
+  min-width: 0;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-actions {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+  align-items: center;
+  grid-gap: 8px;
+  margin-left: auto;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-body {
+  display: grid;
+  grid-template-columns: 1fr 1.05fr;
+  grid-gap: 32px;
+  align-items: stretch;
+  min-width: 0;
+  min-height: 0;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-body > * {
+  min-width: 0;
+  min-height: 0;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-info {
+  display: grid;
+  grid-template-columns: 1fr;
+  grid-template-rows: 1fr auto auto auto auto;
+  grid-template-areas: 'media' 'title' 'progress' 'controls' 'error';
+  min-width: 0;
+  min-height: 0;
+  text-align: center;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-media-stage {
+  grid-area: media;
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-height: 360px;
+  align-self: end;
+  overflow: hidden;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-media-frame {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 240px;
+  height: 240px;
+  max-width: 100%;
+  max-height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-cover {
+  width: 100%;
+  height: 100%;
+  border-radius: 22px;
+  background: transparent;
+  box-shadow: 0 16px 46px var(--line);
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-title {
+  grid-area: title;
+  min-width: 0;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-title h1 {
+  margin: 10px 0 6px;
+  color: var(--ink);
+  font-size: var(--text-23);
+  line-height: 1.35;
+  overflow-wrap: break-word;
+  overflow: hidden;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-title p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-13);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-progress {
+  grid-area: progress;
+  min-width: 0;
+  margin: 10px 0 16px;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-progress > .visual-host-progress {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  grid-gap: 8px;
+  width: 100%;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-11);
+  font-variant-numeric: tabular-nums;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-progress small {
+  display: block;
+  font-size: inherit;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-progress input[type='range'] {
+  width: 100%;
+  height: 28px;
+  margin: 0;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-controls {
+  grid-area: controls;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+  align-items: center;
+  justify-content: center;
+  grid-gap: 16px;
+  justify-self: center;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-controls > .visual-host-control {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  min-width: 56px;
+  height: 56px;
+  min-height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-controls > .visual-host-control.visual-host-play {
+  width: 66px;
+  min-width: 66px;
+  height: 66px;
+  min-height: 66px;
+  background: var(--coral);
+  color: var(--base);
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-controls > .visual-host-control svg {
+  width: 24px;
+  height: 24px;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-controls > .visual-host-control.visual-host-play svg {
+  width: 28px;
+  height: 28px;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-lyrics {
+  position: relative;
+  display: grid;
+  grid-template-rows: 1fr;
+  align-items: center;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  padding: 8px 0;
+  overflow: hidden;
+  text-align: center;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-lyric-window {
+  display: grid;
+  grid-template-rows: repeat(3, 1fr);
+  align-items: center;
+  height: 100%;
+  min-height: 0;
+  grid-gap: 6px;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-lyric-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  padding: 6px 12px;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: calc(28px * var(--preview-lyric-scale, 1));
+  font-weight: 500;
+  line-height: 1.65;
+  text-align: center;
+}
+@media (max-width: 1333px) {
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-lyric-line {
+    font-size: calc(2.1vw * var(--preview-lyric-scale, 1));
+  }
+}
+@media (max-width: 1000px) {
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-lyric-line {
+    font-size: calc(21px * var(--preview-lyric-scale, 1));
+  }
+}
+@supports (font-size: clamp(1px, 1vw, 2px)) {
+  .composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-lyric-line {
+    font-size: calc(clamp(21px, 2.1vw, 28px) * var(--preview-lyric-scale, 1));
+  }
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-lyric-line.past {
+  color: var(--faint);
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-lyric-line.active {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-footer {
+  display: grid;
+  grid-template-columns: 1fr 1.05fr;
+  grid-gap: 32px;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-extras {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: max-content;
+  align-items: center;
+  justify-content: center;
+  grid-gap: 8px;
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-extras button {
+  display: inline-grid;
+  place-items: center;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-extras .visual-host-control {
+  display: inline-grid;
+  place-items: center;
+  width: auto;
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-extras .visual-host-liked {
+  color: var(--coral);
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-extras button > span {
+  margin-left: 6px;
+}
+
+/* Region selection is editor-only. Built-in page regions use display:contents
+ * so the selected outline lands on the real child box. */
+.composition-preview-frame[data-preview-view='true'] .visual-layout-region[data-preview-selectable='true'] {
+  cursor: pointer;
+}
+
+.composition-preview-frame[data-preview-view='true'] .visual-layout-region[data-preview-selectable='true']:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+
+.composition-preview-frame[data-preview-view='true'] .visual-layout-region[data-preview-selected='true'] {
+  outline: 2px solid var(--cyan);
+  outline-offset: -2px;
+}
+
+.composition-preview-frame[data-preview-view='true'] .builtin-page-layout .visual-layout-region[data-preview-selected='true'],
+.composition-preview-frame[data-preview-view='true'] .builtin-large-layout .visual-layout-region[data-preview-selected='true'],
+.composition-preview-frame[data-preview-view='true'] .builtin-mini-layout .visual-layout-region[data-preview-selected='true'] {
+  outline: none;
+}
+
+.composition-preview-frame[data-preview-view='true'] .builtin-page-layout .visual-layout-region[data-preview-selected='true'] > *,
+.composition-preview-frame[data-preview-view='true'] .builtin-large-layout .visual-layout-region[data-preview-selected='true'] > *,
+.composition-preview-frame[data-preview-view='true'] .builtin-mini-layout .visual-layout-region[data-preview-selected='true'] > * {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+  border-radius: 6px;
+}

@@ -150,7 +150,12 @@ export function installDirectionalFocus(options: {onEdit?: () => void} = {}) {
       nav = document.querySelector<HTMLElement>('.large-nav'),
       dock = document.querySelector<HTMLElement>('.large-dock')
     const modal = scope !== document.querySelector('.large-shell')
-    const region = current.closest<HTMLElement>(regionSelector) || (main && inContent(current, main) ? main : scope)
+    // A modal dialog renders its own editor/preview controls. Do not let
+    // nested player regions (for example the preview player inside the car
+    // composition editor) capture direction keys and trap focus away from
+    // the dialog's other options.
+    let region = scope
+    if (!modal) region = current.closest<HTMLElement>(regionSelector) || (main && inContent(current, main) ? main : scope)
     const wideControl = !modal && current.closest('.large-player[data-wide-media]') && current.closest(playerControlRow)
     const fullLyricStage = !modal && current.closest('.large-player[data-mode="lyrics"]')
     const lyricFooter = fullLyricStage && region.matches('.large-player-footer')
@@ -245,7 +250,10 @@ export function installDirectionalFocus(options: {onEdit?: () => void} = {}) {
     }
     const vertical = event.key === 'ArrowUp' || event.key === 'ArrowDown'
     const candidates = vertical
-      ? elements.filter(el => (region === main ? inContent(el, main) : region.contains(el)))
+      ? elements.filter(el => {
+          if (modal) return true
+          return region === main ? inContent(el, main) : region.contains(el)
+        })
       : elements.filter(el => {
           if (modal) return true
           if (region === nav || region === dock) return region.contains(el)

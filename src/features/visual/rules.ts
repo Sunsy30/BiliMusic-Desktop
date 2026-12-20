@@ -953,12 +953,22 @@ const RANK_LEGACY_GLOBAL = 4
 const RANK_LEGACY_PRESET = 5
 const RANK_BUILTIN = 6
 
+function hasExplicitBuiltinPreset(intents: VisualIntents, deviceKeys: readonly string[]): boolean {
+  for (const key of deviceKeys) {
+    const preset = intents.devices[key]?.preset
+    if (preset) return preset.kind === 'builtin'
+  }
+  return false
+}
+
 function collectTargetLayers(intents: VisualIntents, target: string, deviceKeys: readonly string[], presetDefault: PresetDefault | undefined, allowPresetDefaults: boolean, localPreset: boolean) {
   const layers: TargetLayer[] = []
+  const barrier = hasExplicitBuiltinPreset(intents, deviceKeys)
   // Local overrides form a newer layer: this device's direct choice outranks
   // the values supplied by its explicit preset, and both outrank the legacy
   // inheritance layer. The legacy layer keeps v1 priority verbatim:
-  // region > device > global > preset.
+  // region > device > global > preset. An explicit local builtin preset also
+  // masks the legacy layer without deleting its stored values.
   for (const key of deviceKeys) {
     const deviceChoice = intents.devices[key]?.[target]
     if (deviceChoice) layers.push({source: 'device', choice: deviceChoice, rank: RANK_LOCAL_DEVICE, local: true})
@@ -966,6 +976,7 @@ function collectTargetLayers(intents: VisualIntents, target: string, deviceKeys:
   if (allowPresetDefaults && localPreset && presetDefault?.choice) {
     layers.push({source: 'preset', choice: presetDefault.choice, rank: RANK_LOCAL_PRESET, local: true})
   }
+  if (barrier) return layers
   const regionChoice = intents.regions[target]
   if (regionChoice) layers.push({source: 'region', choice: regionChoice, rank: RANK_LEGACY_REGION, local: false})
   for (const key of deviceKeys) {
@@ -1049,9 +1060,11 @@ function resolveTargetDetailed(target: string, intents: VisualIntents, catalog: 
     return {entry: builtinEntry(target, 'host_protected'), rank: RANK_BUILTIN, local: false}
   }
   const presetDefault = allowPresetDefaults ? presetDefaults.get(target) : undefined
+  const barrier = hasExplicitBuiltinPreset(intents, deviceKeys)
   const layers = collectTargetLayers(intents, target, deviceKeys, presetDefault, allowPresetDefaults, localPreset)
   const requiredAction = target.startsWith('region:') ? requiredActions.get(target.slice(7)) : undefined
   const requiredHostControl = requiredAction ? `host/controls/${requiredAction}` : undefined
+  if (barrier && !layers.length) return {entry: builtinEntry(target, undefined, 'builtin', requiredHostControl), rank: RANK_BUILTIN, local: false}
   let firstReason: VisualUnavailableReason | undefined
   for (const layer of layers) {
     const outcome = evaluateLayer(target, layer, catalog, requiredAction, requiredHostControl)

@@ -324,6 +324,15 @@ export function App() {
     if (!lyricsOpen && !lyricsPresent) setDuplicatePreview(false)
   }, [lyricsOpen, lyricsPresent])
   const [compositionEditorOpen, setCompositionEditorOpen] = useState(false)
+  const [compositionEditorTarget, setCompositionEditorTarget] = useState<string>()
+  const openCompositionEditor = useCallback((target?: string) => {
+    setCompositionEditorTarget(target)
+    setCompositionEditorOpen(true)
+  }, [])
+  const closeCompositionEditor = useCallback(() => {
+    setCompositionEditorOpen(false)
+    setCompositionEditorTarget(undefined)
+  }, [])
   const visualSelection = useSyncExternalStore(subscribeVisualSelection, getVisualSelection, getVisualSelection)
   const visualComposition = useSyncExternalStore(subscribeVisualComposition, getVisualComposition, getVisualComposition)
   const visualSurfaces = useMemo(() => {
@@ -968,7 +977,7 @@ export function App() {
       callbacks={layoutCallbacks}
       chapters={chapters.items}
       progressEndControl={isMobile && !tabletPlayer && chapters.items.length > 0 ? <ChapterTrigger model={chapters} variant="time" /> : undefined}
-      onCustomize={surface.entry.kind === 'plugin' ? () => setCompositionEditorOpen(true) : undefined}
+      onCustomize={surface.entry.kind === 'plugin' ? () => openCompositionEditor(surface.target) : undefined}
       onReset={surface.entry.kind === 'plugin' ? () => resetPlayerComposition(surface.target, surface.snapshot?.revision ?? visualSelection.revision) : undefined}
       className={className}
     />
@@ -1102,6 +1111,7 @@ export function App() {
         favoritePending={favoritePending}
         onOpenCollection={item => openCollection(item, 'lyrics')}
         layoutSurface={mode === 'compact' ? 'compact-player' : 'player'}
+        onCustomizeComposition={surface.entry.kind === 'builtin' ? () => openCompositionEditor(surface.target) : undefined}
         renderLayout={(lyricSlots, presentation) => {
           // External complete layouts keep their generic host controls and
           // receive only the lyric content slot. Built-in trees and derived
@@ -1862,7 +1872,7 @@ export function App() {
           </div>
         )}
         <SleepTimer open={sleepTimerOpen} onClose={() => setSleepTimerOpen(false)} />
-        {compositionEditorOpen && <CompositionEditorDialog onClose={() => setCompositionEditorOpen(false)} />}
+        {compositionEditorOpen && <CompositionEditorDialog onClose={closeCompositionEditor} {...(compositionEditorTarget ? {initialTarget: compositionEditorTarget} : {})} />}
         {isMobile &&
           immersivePresent &&
           !compactPlayer &&

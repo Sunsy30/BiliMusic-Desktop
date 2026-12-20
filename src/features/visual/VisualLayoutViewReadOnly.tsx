@@ -4,6 +4,7 @@ import {nodeStyle, walkLayoutTree} from './layoutViewHelpers'
 import {hasLayoutTreeContent, renderLayoutTree, type LayoutTreePolicies} from './layoutViewTree'
 import {resolveReadOnlyVisualRegionPlan, type ReadOnlyVisualRegionRole} from './controlRegistry'
 import {useSafeArea, useViewportWidth} from './layoutViewHooks'
+import {previewRegionSelectionProps, useVisualPreviewContext} from './visualPreviewContext'
 
 export type VisualReadOnlyWidget = {
   readonly target: string
@@ -45,6 +46,8 @@ type ReadOnlyRenderContext = {
   readonly readOnlySlots?: VisualReadOnlySlots
   readonly readOnlyWidgets: ReadonlyMap<string, VisualReadOnlyWidget>
   readonly readOnlyDecoration?: ReactNode
+  readonly selectedRegion?: string
+  readonly onSelectRegion?: (id: string) => void
   readonly state: ReadOnlyRenderState
 }
 
@@ -139,8 +142,18 @@ function renderReadOnlyRegion(node: VisualLayoutNode, nodeKey: string, context: 
   if (!hasLayoutTreeContent(result)) return null
   const accept = Array.isArray(node.accept) ? node.accept.join(' ') : node.accept
   const role = plan.kind === 'slot' ? plan.slot : plan.kind
+  const {className: selectionClassName, ...selectionProps} = previewRegionSelectionProps(node.id, context.selectedRegion, context.onSelectRegion, context.state.insideWidget)
   return (
-    <div key={nodeKey} className={classNames('visual-layout-node', 'visual-layout-region', node.clip && 'visual-layout-clip', node.safeArea && 'visual-layout-safe')} data-region={node.id} data-region-role={role} data-accept={accept} data-layout-id={node.id} style={nodeStyle(node)}>
+    <div
+      key={nodeKey}
+      className={classNames('visual-layout-node', 'visual-layout-region', node.clip && 'visual-layout-clip', node.safeArea && 'visual-layout-safe', selectionClassName)}
+      data-region={node.id}
+      data-region-role={role}
+      data-accept={accept}
+      data-layout-id={node.id}
+      style={nodeStyle(node)}
+      {...selectionProps}
+    >
       {result}
     </div>
   )
@@ -168,6 +181,7 @@ function readOnlyTreePolicies(context: ReadOnlyRenderContext): LayoutTreePolicie
 export function VisualLayoutViewReadOnly({layout, layoutRef, surface, params = {}, override, preview = false, previewWidth, className, readOnlySlots, readOnlyWidgets, readOnlyDecoration, surfaceAttributes, onPointerDown, authorized = true}: VisualLayoutViewReadOnlyProps) {
   const viewportWidth = useViewportWidth()
   const safeArea = useSafeArea()
+  const previewContext = useVisualPreviewContext()
   const width = previewWidth ?? viewportWidth
   const selected = useMemo(() => selectLayoutRoot(layout, width), [layout, width])
   const root = useMemo(() => (override && override.layoutRef === layoutRef ? cloneLayoutTree(override.root) : selected), [override, layoutRef, selected])
@@ -182,6 +196,8 @@ export function VisualLayoutViewReadOnly({layout, layoutRef, surface, params = {
     ...(readOnlySlots ? {readOnlySlots} : {}),
     readOnlyWidgets: widgetMap,
     ...(readOnlyDecoration !== undefined ? {readOnlyDecoration} : {}),
+    ...(previewContext?.selectedRegion !== undefined ? {selectedRegion: previewContext.selectedRegion} : {}),
+    ...(previewContext?.onSelectRegion ? {onSelectRegion: previewContext.onSelectRegion} : {}),
     state: {renderedPrimary: new Set(), primaryRoles, decorationPlaced: false, insideWidget: false}
   }
   const surfaceStyle = {
