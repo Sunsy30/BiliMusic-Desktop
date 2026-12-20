@@ -1,5 +1,5 @@
 import {selectionFeedback} from '../../services/selectionFeedback'
-import {SeekPreviewWriter} from '../visual/seekPreview'
+import {SeekPreviewRatio, SeekPreviewWriter} from '../visual/seekPreview'
 import {ChapterSongEditor} from '../chapters/ChapterSongEditor'
 import {chapterAlignmentKey, markChapterAlignmentAttempted, useChapterAutoAlignment} from '../chapters/useChapterAutoAlignment'
 import {boundSong, replaceChapterSong} from '../../domain/chapterSongs'
@@ -811,7 +811,12 @@ export function LyricsView({
   const clickableLyrics = !timingPreview && timeline.timed
   const biasMs = timeline.biasMs
   const lyricClock = useCallback(() => playbackClock() * 1000 - biasMs, [biasMs])
-  const [scrub, setScrub] = useState<number>()
+  const scrubKey = usePlayerStore(state => playbackSessionKey(logicalPlaybackIdentity(), state))
+  const [scrubPreview, setScrubPreview] = useState<{key: string; ratio: number}>()
+  const setScrub = useCallback((ratio?: number) => {
+    setScrubPreview(ratio === undefined ? undefined : {key: scrubKey, ratio})
+  }, [scrubKey])
+  const scrub = scrubPreview?.key === scrubKey ? scrubPreview.ratio : undefined
   const previewing = scrub !== undefined && duration > 0 && !timingPreview
   const lyricTimeMs = previewing ? timeline.timeMsAt(scrub * duration) : open && timeline.timed && status !== 'playing' ? timeline.timeMsAt(playbackSnapshot.progressSeconds) : 0
   const liveClock = !previewing && open && timeline.timed && status === 'playing' ? lyricClock : undefined
@@ -1865,7 +1870,9 @@ export function LyricsView({
   if (renderLayout)
     return (
       <>
-        <SeekPreviewWriter.Provider value={setScrub}>{renderLayout(layoutSlots, layoutPresentation)}</SeekPreviewWriter.Provider>
+        <SeekPreviewWriter.Provider value={setScrub}>
+          <SeekPreviewRatio.Provider value={scrub}>{renderLayout(layoutSlots, layoutPresentation)}</SeekPreviewRatio.Provider>
+        </SeekPreviewWriter.Provider>
         {layoutSurface && (
           <section ref={hostInteractionLayer} className="lyrics-view lyrics-host-layer" data-lyrics-host-layer={layoutSurface} inert={!open || inert} style={HOST_INTERACTION_LAYER_STYLE}>
             {overlayContent}

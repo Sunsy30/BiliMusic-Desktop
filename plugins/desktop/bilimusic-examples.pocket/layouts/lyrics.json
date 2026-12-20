@@ -130,19 +130,25 @@
         "part": "track",
         "set": {
           "align-items": "center",
-          "gap": "6%",
-          "padding": "3%"
+          "gap": "6px",
+          "padding": "2px 3%",
+          "flex-direction": "column",
+          "justify-content": "center",
+          "text-align": "center"
         }
       },
       {
         "part": "track.art",
         "set": {
-          "width": "40%",
-          "max-height": "100%",
+          "width": "auto",
+          "max-height": "180px",
           "aspect-ratio": "1",
           "object-fit": "cover",
           "border-radius": "1px",
-          "box-shadow": "0 0 0 1px #29384a, 0 2px 4px #23304342"
+          "box-shadow": "0 0 0 1px #29384a, 0 2px 4px #23304342",
+          "height": "calc(100% - 80px)",
+          "min-height": "0",
+          "max-width": "100%"
         }
       },
       {
@@ -150,7 +156,11 @@
         "set": {
           "display": "grid",
           "min-width": "0",
-          "gap": "5px"
+          "gap": "2px",
+          "width": "100%",
+          "grid-template-columns": "1fr",
+          "line-height": "1.2",
+          "font-size": "var(--text-12)"
         }
       },
       {
@@ -164,7 +174,11 @@
       {
         "part": "track.title",
         "set": {
-          "font-size": "1.2em"
+          "font-size": "var(--text-15)",
+          "white-space": "normal",
+          "text-wrap": "balance",
+          "line-height": "1.25",
+          "max-height": "2.5em"
         }
       },
       {

@@ -115,6 +115,7 @@ vi.mock('../src/features/player/playerStore', async () => {
 const {compileVisualLayout, resolveVisualLayout} = await import('../src/features/visual/layout')
 const {resolveVisualSurfaceLayout} = await import('../src/features/visual/layoutSurface')
 const {VisualLayoutView, VisualSurfaceLayout} = await import('../src/features/visual/VisualLayoutView')
+const {SeekPreviewRatio} = await import('../src/features/visual/seekPreview')
 const {PlayerProgress} = await import('../src/features/player/PlayerProgress')
 const {HOST_CONTROL_SPECS, getHostControlSpec, normalizeHostControlParams, resolveHostControlAvailability, resolveHostControlId, resolveVisualRegionPlan} = await import('../src/features/visual/controlRegistry')
 const visualHost = await import('../src/features/visual/index')
@@ -593,6 +594,27 @@ describe('R41 typed registry and mounted behavior', () => {
     expect(document.activeElement).toBe(input)
     expect(view.getByTestId('slot-clock').textContent).toBe(clock)
     view.unmount()
+  })
+
+  test('dial preview updates the layout time and thumb locally without seeking or leaking to the dock', () => {
+    playerFixture.reset({progressSeconds: 30, durationSeconds: 100})
+    const layout = customLayout({type: 'column', children: [{type: 'region', id: 'player.progress', accept: 'progress'}]})
+    const surface = (ratio?: number) => (
+      <>
+        <PlayerProgress />
+        <SeekPreviewRatio.Provider value={ratio}>
+          <VisualLayoutView layout={layout} layoutRef="builtin/player@1" surface="player" params={{}} chapters={[]} previewWidth={390} />
+        </SeekPreviewRatio.Provider>
+      </>
+    )
+    const view = render(surface())
+    for (const [ratio, seconds, time] of [[0.75, '75', '1:15'], [0, '0', '0:00'], [undefined, '30', '0:30']] as const) {
+      view.rerender(surface(ratio))
+      const sliders = view.getAllByRole('slider', {name: '播放进度'}) as HTMLInputElement[]
+      expect(sliders.map(slider => slider.value)).toEqual(['30', seconds])
+      expect(view.container.querySelector('.visual-host-progress small')?.textContent).toBe(time)
+      expect(playerFixture.calls).toEqual([])
+    }
   })
 
   test('PlayerProgress and VisualHostProgress share chapter preview and cancel/commit gesture semantics', async () => {

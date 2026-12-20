@@ -1,4 +1,5 @@
-import {useState, type ReactNode} from 'react'
+import {useContext, useState, type ReactNode} from 'react'
+import {SeekPreviewRatio} from '../visual/seekPreview'
 import {logicalPlaybackIdentity, usePlayerStore} from './playerStore'
 import {currentPlaybackSessionKey, playbackSessionKey} from './playbackSession'
 import {ChapterSeekRange} from '../chapters/ChapterSeekRange'
@@ -31,7 +32,9 @@ export type PlaybackProgressBarProps = {
 export function PlaybackProgressBar({position, duration, trackId, sessionKey, getSessionKey, onSeek, chapters, endControl, className = 'progress', ariaLabel = '播放进度', compact = false, chapterTime = false, focus, disabled = false, mountId, controlId}: PlaybackProgressBarProps) {
   const progressKey = sessionKey ?? trackId
   const [preview, setPreview] = useState<{key?: string; seconds: number}>()
-  const shown = preview && preview.key === progressKey ? preview.seconds : position
+  const dialRatio = useContext(SeekPreviewRatio)
+  const displayPosition = dialRatio !== undefined && duration > 0 ? dialRatio * duration : position
+  const shown = preview && preview.key === progressKey ? preview.seconds : displayPosition
   const classes = compact ? `${className} visual-host-progress-compact` : className
   return (
     <div className={classes} data-chapter-time={chapterTime ? true : undefined} data-visual-mount={mountId} data-visual-control={controlId ?? 'seek'} data-visual-binding="seek">
@@ -42,7 +45,7 @@ export function PlaybackProgressBar({position, duration, trackId, sessionKey, ge
         duration={duration}
         trackKey={progressKey}
         readTrackKey={getSessionKey}
-        value={Math.max(0, Math.min(position, duration || 0))}
+        value={Math.max(0, Math.min(displayPosition, duration || 0))}
         disabled={disabled}
         chapters={chapters}
         onPreview={seconds => setPreview(seconds === undefined ? undefined : {key: progressKey, seconds})}
