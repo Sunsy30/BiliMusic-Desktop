@@ -1886,15 +1886,14 @@ pub(super) fn expand_layout_document(
         match op {
             "replace" => {
                 let node = adjustment.get("node")?.clone();
-                if let Some(action) = protected {
-                    if node.get("type").and_then(Value::as_str) != Some("region")
+                if let Some(action) = protected
+                    && (node.get("type").and_then(Value::as_str) != Some("region")
                         || node.get("id").and_then(Value::as_str) != Some(region)
                         || node.get("requiredAction").and_then(Value::as_str)
                             != Some(action.as_str())
-                        || node.get("hidden").and_then(Value::as_bool) == Some(true)
-                    {
-                        return None;
-                    }
+                        || node.get("hidden").and_then(Value::as_bool) == Some(true))
+                {
+                    return None;
                 }
                 let mut replacement_context = TreeContext {
                     count: replacement_nodes,

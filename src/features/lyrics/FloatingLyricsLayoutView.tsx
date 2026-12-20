@@ -106,7 +106,6 @@ function regionIsEmpty(node: VisualLayoutNode, context: RenderContext): boolean 
 }
 
 function renderRegion(node: VisualLayoutNode, context: RenderContext): ReactNode {
-  if (node.hidden) return null
   const role = floatingLayoutRegionRole(node)
   if (!role) return null
   if (node.optional && regionIsEmpty(node, context)) return null
