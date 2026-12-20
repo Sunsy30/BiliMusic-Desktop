@@ -1197,3 +1197,85 @@
     margin-right: 8px;
   }
 }
+
+.button {
+  gap: 6px;
+  text-align: center;
+}
+.button.button {
+  min-height: var(--control-touch, 44px);
+}
+.button[data-size='compact'] {
+  padding: 5px 10px;
+  font-size: var(--text-13);
+}
+.button[data-full] {
+  width: 100%;
+}
+.button[data-busy] {
+  cursor: progress;
+}
+.buttonIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  line-height: 0;
+}
+.buttonLabel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.iconButton.iconButton {
+  flex: none;
+  width: var(--control-touch, 44px);
+  min-width: var(--control-touch, 44px);
+  height: var(--control-touch, 44px);
+  min-height: var(--control-touch, 44px);
+  padding: 0;
+}
+.spinner {
+  display: inline-block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: standard-spin 800ms linear infinite;
+}
+@keyframes standard-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.pressable {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--control-touch, 44px);
+  border-radius: var(--radius-control, 10px);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.pressable:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+.pressable[data-disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+.pressable[data-current] {
+  background: var(--playing-row-surface, var(--panel-raised));
+  box-shadow: inset 3px 0 0 var(--cyan);
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+    border-right-color: currentColor;
+    opacity: 0.75;
+  }
+}

@@ -462,3 +462,103 @@ test('Dialog dismiss can be listened as a legal event', () => {
   assert.equal(listened.kind, 'ack')
   assert.equal(tree.row(1).actions.dismiss, 'dismiss')
 })
+
+test('Pressable accepts layout and decorative descendants and validates the complete subtree', () => {
+  const valid = [
+    create(1, dialogNode('Pressable', {label: '每日推荐', current: true})),
+    insert(1, 0, 0),
+    create(2, dialogNode('Stack', {direction: 'row', gap: 'small'})),
+    insert(2, 1, 0),
+    create(3, dialogNode('Artwork', {artwork: 'art', label: '封面'})),
+    insert(3, 2, 0),
+    create(4, dialogNode('Text', {value: '每日推荐'})),
+    insert(4, 2, 1),
+    create(5, dialogNode('Icon', {icon: {kind: 'host', id: 'play'}})),
+    insert(5, 2, 2),
+    create(6, dialogNode('Divider')),
+    insert(6, 2, 3),
+    create(7, dialogNode('Notice', {tone: 'info', message: '装饰提示'})),
+    insert(7, 2, 4)
+  ]
+  const tree = new StandardTree('page', () => true)
+  assert.equal(tree.receive(packet(valid)).kind, 'ack')
+  assert.equal(tree.size, 7)
+  assert.equal(tree.model(1).component, 'Pressable')
+  assert.equal(tree.model(1).props.current, true)
+
+  const fragmented = new StandardTree('page', () => true)
+  assert.equal(fragmented.receive(packet(valid.slice(0, 5), {full: true, last: false, sequence: 1, revision: 'final'})).kind, 'ack')
+  assert.equal(fragmented.size, 0)
+  assert.equal(fragmented.receive(packet(valid.slice(5), {full: true, last: true, sequence: 2, revision: '2', baseRevision: 'final'})).kind, 'ack')
+  assert.equal(fragmented.size, 7)
+})
+
+for (const [name, value, nested = false] of [
+  ['Button', {component: 'Button', props: {label: '播放'}}],
+  ['IconButton', {component: 'IconButton', props: {icon: {kind: 'host', id: 'play'}, label: '播放'}}],
+  ['Input', {component: 'Input', props: {label: '搜索', value: ''}}],
+  ['Tabs', {component: 'Tabs', props: {items: [{id: 'a', label: 'A'}], selected: 'a'}}],
+  ['Menu', {component: 'Menu', props: {label: '更多', items: [{id: 'a', label: 'A'}]}}],
+  ['Pressable', {component: 'Pressable', props: {label: '内层'}}],
+  ['Status', {component: 'Status', props: {state: 'loading'}}],
+  ['Button under Stack', {component: 'Button', props: {label: '嵌套'}}, true]
+]) {
+  test(`Pressable rejects nested interactive component: ${name}`, () => {
+    const changes = [create(1, dialogNode('Pressable', {label: '卡片'})), insert(1, 0, 0)]
+    if (nested) {
+      changes.push(create(2, dialogNode('Stack')), insert(2, 1, 0), create(3, value), insert(3, 2, 0))
+    } else {
+      changes.push(create(2, value), insert(2, 1, 0))
+    }
+    const tree = new StandardTree('page', () => true)
+    assert.equal(tree.receive(packet(changes)).kind, 'resync')
+    assert.equal(tree.size, 0)
+    assert.equal(tree.rejection?.code, 'invalid_argument')
+    assert.equal(tree.rejection?.message, 'Pressable 不能包含交互子组件')
+  })
+}
+
+test('Pressable rejects inserting or moving an interactive descendant into an existing Pressable', () => {
+  const tree = new StandardTree('page', () => true)
+  assert.equal(tree.receive(packet(validPressableChanges())).kind, 'ack')
+  const prior = tree.model(1)
+  const inserted = tree.receive(packet([create(4, dialogNode('Button', {label: '播放'})), insert(4, 2, 1)], {full: false, sequence: 2, revision: '2', baseRevision: '1'}))
+  assert.equal(inserted.kind, 'resync')
+  assert.equal(tree.model(1), prior)
+  assert.equal(tree.size, 3)
+})
+
+function validPressableChanges() {
+  return [create(1, dialogNode('Pressable', {label: '歌单'})), insert(1, 0, 0), create(2, dialogNode('Stack', {direction: 'column'})), insert(2, 1, 0), create(3, dialogNode('Text', {value: '歌单标题'})), insert(3, 2, 0)]
+}
+
+test('disabled and busy controls do not start actions while the lost replaceable baselines remain registered', () => {
+  const changes = [
+    create(1, dialogNode('Stack')),
+    insert(1, 0, 0),
+    create(2, dialogNode('Button', {label: '保存', busy: true})),
+    insert(2, 1, 0),
+    create(3, dialogNode('IconButton', {icon: {kind: 'host', id: 'play'}, label: '播放', busy: true})),
+    insert(3, 1, 1),
+    create(4, dialogNode('Pressable', {label: '推荐', disabled: true})),
+    insert(4, 1, 2),
+    {kind: 'listen', node: 2, action: 'save', event: 'press'},
+    {kind: 'listen', node: 3, action: 'play', event: 'press'},
+    {kind: 'listen', node: 4, action: 'open', event: 'press'},
+    {kind: 'listen', node: 4, action: 'open-twice', event: 'doublePress'}
+  ]
+  const tree = new StandardTree('page', () => true)
+  assert.equal(tree.receive(packet(changes)).kind, 'ack')
+  assert.deepEqual(Object.keys(tree.row(2).actions), ['press'])
+  assert.deepEqual(Object.keys(tree.row(3).actions), ['press'])
+  for (const [id, event] of [
+    [2, 'press'],
+    [3, 'press'],
+    [4, 'press'],
+    [4, 'doublePress']
+  ]) {
+    assert.throws(() => tree.action(id, event), {code: 'stale_context'})
+  }
+  assert.equal(tree.receive(packet([{kind: 'unlisten', node: 4, event: 'doublePress'}], {full: false, sequence: 2, revision: '2', baseRevision: '1'})).kind, 'ack')
+  assert.throws(() => tree.action(4, 'doublePress'), {code: 'stale_context'})
+})
