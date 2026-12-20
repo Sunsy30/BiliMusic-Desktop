@@ -1,6 +1,9 @@
 use crate::{
     infrastructure::{
-        bmmcp::registry::ToolRegistry,
+        bmmcp::{
+            gateway::AuthorizedSession,
+            registry::{RegisteredTool, ToolOwner, ToolRegistry},
+        },
         database::{Database, account_session},
         diagnostics::Step,
         operation_timeline::{OperationTimeline, TimelineEvent, TimelineRecord},
@@ -29,11 +32,13 @@ use std::{
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tokio::sync::{Mutex as AsyncMutex, oneshot, watch};
+use tokio_util::sync::CancellationToken;
 
 #[path = "plugin_supervision.rs"]
 mod supervision;
 #[path = "plugin_themes.rs"]
 mod theme_resources;
+use super::mcp_host::McpGrants;
 use supervision::{DiagnosticSamples, Faults, StopReason, diagnostic_event};
 
 fn timeline_subject(method: &str) -> &'static str {
@@ -1193,6 +1198,7 @@ pub struct PluginHost {
     pub(super) pages: super::plugin_pages::PluginPages,
     tools: Arc<ToolRegistry>,
     dispatches: Arc<DispatchCancellation>,
+    mcp_grants: Arc<McpGrants>,
     #[cfg(test)]
     reuse_metrics: ReuseMetrics,
 }
@@ -1218,6 +1224,11 @@ impl PluginHost {
         self.tools.unregister_instance(&owner.id, &owner.instance);
         self.bridge.cancel(&owner.instance);
         self.waits.clear_instance(&owner.instance);
+    }
+
+    /// The running-instance grants snapshot the MCP policy layer reads.
+    pub(crate) fn mcp_grants(&self) -> Arc<McpGrants> {
+        self.mcp_grants.clone()
     }
 
     /// Drops every generation of a plugin before a fresh instance starts, so a
@@ -1488,6 +1499,69 @@ impl PluginHost {
             .ok_or_else(cancelled)
     }
 
+    /// Runs one MCP tool call in the plugin that owns it.
+    ///
+    /// The instance is resolved at call time and its generation is re-checked
+    /// right before dispatch and after the result, so a call that started
+    /// before a stop, update or account switch cannot reach or return from the
+    /// next generation. Cancellation returns immediately and the late plugin
+    /// result is dropped by the runtime.
+    pub(super) async fn invoke_tool(
+        &self,
+        app: &AppHandle,
+        tool: RegisteredTool,
+        input: Value,
+        session: AuthorizedSession,
+        cancellation: CancellationToken,
+    ) -> Result<Value, PluginFailure> {
+        let (plugin_id, registered_instance) = match tool.owner() {
+            ToolOwner::Plugin { id, instance } => (id.clone(), instance.clone()),
+            ToolOwner::Builtin => {
+                return Err(PluginFailure::new("invalid_argument", "MCP 工具不属于插件"));
+            }
+        };
+        let name = tool.name().to_owned();
+        let registered = || {
+            self.tools()
+                .get(&name)
+                .is_some_and(|current| current.same_registration(&tool))
+        };
+        let instance = {
+            let instances = self.instances.lock().await;
+            instances
+                .get(&plugin_id)
+                .filter(|instance| {
+                    instance.owner.active.load(Ordering::Acquire)
+                        && instance.runtime.is_running()
+                        && instance.owner.instance == registered_instance
+                })
+                .cloned()
+        }
+        .ok_or_else(|| PluginFailure::new("not_found", "插件实例未运行"))?;
+        // The instance can be current for a different login than the one
+        // authorized before the request waited in the transport queue.
+        require_tool_session(&session, &instance.owner.account)?;
+        if !instance.owner.is_current(app).await? {
+            return Err(PluginFailure::new("stale_context", "插件实例已失效"));
+        }
+        if !registered() {
+            return Err(PluginFailure::new("stale_context", "插件工具注册已失效"));
+        }
+        let owner = instance.owner.clone();
+        let result = tokio::select! {
+            biased;
+            _ = cancellation.cancelled() => {
+                return Err(PluginFailure::new("cancelled", "MCP 调用已取消"));
+            }
+            result = instance.runtime.invoke("tool", json!({"name": name, "input": input})) => result,
+        };
+        let current = owner.is_current(app).await?;
+        if !current || !registered() {
+            return Err(PluginFailure::new("stale_context", "插件实例已失效"));
+        }
+        result
+    }
+
     async fn reconcile(
         &self,
         app: &AppHandle,
@@ -1548,6 +1622,7 @@ impl PluginHost {
             super::plugin_window::release_plugin_effect(app, &owner.id);
         }
         self.deactivate_owner(owner);
+        self.mcp_grants.remove(&owner.id);
         self.pages.close_instance(&owner.instance);
         app.state::<PluginRegistry>().clear_verified_packages();
         instance.runtime.begin_deactivation(reason.as_str());
@@ -1911,6 +1986,7 @@ impl PluginHost {
             ActivationPlan::Start(prepared) => prepared,
         };
         let id = plugin.manifest.id.clone();
+        let granted: Vec<String> = grants.iter().map(|grant| grant.name.clone()).collect();
         let owner = Arc::new(Owner {
             id: id.clone(),
             version: version.clone(),
@@ -2011,6 +2087,7 @@ impl PluginHost {
                     opened_pages: Mutex::default(),
                 });
                 instances.insert(id.clone(), instance.clone());
+                self.mcp_grants.set(&id, &granted);
                 let observed = instance.clone();
                 let app = app.clone();
                 tauri::async_runtime::spawn(async move {
@@ -2399,6 +2476,19 @@ pub async fn extension_set_safe_mode(
     if enabled {
         host.stop_instances(window.app_handle(), StopReason::SafeMode)
             .await;
+    }
+    Ok(())
+}
+
+fn require_tool_session(
+    session: &AuthorizedSession,
+    owner_account: &str,
+) -> Result<(), PluginFailure> {
+    if session.as_str() != owner_account {
+        return Err(PluginFailure::new(
+            "stale_context",
+            "MCP 授权与插件账号会话不一致",
+        ));
     }
     Ok(())
 }
@@ -3383,6 +3473,18 @@ pub async fn extension_stop_all(
 mod tests {
     use super::*;
     use crate::infrastructure::bmmcp::registry::{ToolConfirm, ToolDescriptor, ToolRisk};
+
+    #[test]
+    fn queued_mcp_request_cannot_follow_a_switch_or_relogin() {
+        let issued = AuthorizedSession::new("a-login-1");
+        assert!(require_tool_session(&issued, "a-login-1").is_ok());
+        for owner in ["b-login-1", "a-login-2"] {
+            assert_eq!(
+                require_tool_session(&issued, owner).unwrap_err().code,
+                "stale_context"
+            );
+        }
+    }
 
     fn descriptor(name: &str) -> ToolDescriptor {
         ToolDescriptor {

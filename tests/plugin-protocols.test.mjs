@@ -20,7 +20,7 @@ test('generated request, result and UI fixtures reject undeclared fields', () =>
 test('standard UI v2 advertises only the delivered primitives and feature tokens', () => {
   assert.equal(protocols['standard-ui'], 2)
   assert.deepEqual(features, [...STANDARD_UI_FEATURES])
-  assert.deepEqual([...STANDARD_UI_FEATURES], ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay'])
+  assert.deepEqual([...STANDARD_UI_FEATURES], ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu'])
   assert.equal(HOST_ICON_SLOTS.length, 143)
   assert.equal(ICON_THEME_SLOTS.length, 152)
   for (const slot of ['calendar-days', 'x', 'chevron-down', 'list-music', 'more-horizontal']) assert.ok(HOST_ICON_SLOTS.includes(slot), slot)
@@ -32,7 +32,7 @@ test('standard UI v2 advertises only the delivered primitives and feature tokens
   for (const absent of ['standard-ui.timers', 'standard-ui.async-state']) {
     assert.equal(features.includes(absent), false)
   }
-  for (const name of ['Stack', 'Grid', 'Text', 'Input', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon', 'Dialog', 'DialogFooter']) {
+  for (const name of ['Stack', 'Grid', 'Text', 'Input', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon', 'IconButton', 'Pressable', 'Dialog', 'DialogFooter']) {
     assert.equal(Object.hasOwn(STANDARD_COMPONENTS, name), true)
   }
   for (const name of ['Card', 'Sheet', 'Image', 'ListItem', 'MediaTile']) {
@@ -76,6 +76,114 @@ test('Dialog and DialogFooter validate their reviewed props and expose only the 
   }
   reject('DialogFooter', {unknown: true})
   reject('DialogFooter', {children: []})
+})
+
+test('controls and menu extend legacy props with strict icons, typed variants and checked items', () => {
+  const node = (component, props) => validateProtocolPayload('StandardNode', {component, props})
+  const accept = (component, props) => assert.deepEqual(node(component, props), {component, props})
+  const rejectNode = (component, props) => assert.throws(() => node(component, props), invalid)
+
+  for (const props of [
+    {label: '播放'},
+    {label: '播放', icon: {kind: 'host', id: 'calendar'}, tone: 'secondary', disabled: true},
+    {label: '保存', variant: 'default', size: 'compact', full: true, busy: true, accessibleLabel: '保存到歌单'},
+    {label: '保存', variant: 'primary', size: 'default'},
+    {label: '取消', variant: 'secondary'},
+    {label: '更多', variant: 'ghost'},
+    {label: '删除', variant: 'danger', icon: {kind: 'plugin', id: 'trash-mark'}},
+    {label: '旧危险', tone: 'danger'},
+    {label: '旧强调', tone: 'accent'},
+    {label: '旧主操作', tone: 'primary'}
+  ])
+    accept('Button', props)
+  for (const props of [
+    {},
+    {label: ''},
+    {label: 'x'.repeat(513)},
+    {label: '保存', variant: 'brand'},
+    {label: '保存', tone: 'default'},
+    {label: '保存', size: 'large'},
+    {label: '保存', full: 'yes'},
+    {label: '保存', busy: 1},
+    {label: '保存', accessibleLabel: ''},
+    {label: '保存', accessibleLabel: 'x'.repeat(513)},
+    {label: '保存', unknown: true},
+    {label: '保存', icon: {kind: 'host'}}
+  ])
+    rejectNode('Button', props)
+
+  for (const props of [
+    {icon: {kind: 'host', id: 'play'}, label: '播放'},
+    {icon: {kind: 'host', id: 'more-horizontal'}, label: '更多操作', tone: 'default', disabled: true},
+    {icon: {kind: 'plugin', id: 'mark'}, label: '收藏', tone: 'ghost', size: 'compact', busy: true},
+    {icon: {kind: 'host', id: 'trash'}, label: '删除歌曲', tone: 'danger', size: 'default'}
+  ])
+    accept('IconButton', props)
+  for (const props of [
+    {},
+    {label: '播放'},
+    {icon: {kind: 'host', id: 'play'}},
+    {icon: {kind: 'host', id: 'play'}, label: ''},
+    {icon: {kind: 'host', id: 'play'}, label: 'x'.repeat(513)},
+    {icon: {kind: 'host', id: 'play'}, label: '播放', tone: 'primary'},
+    {icon: {kind: 'host', id: 'play'}, label: '播放', size: 'large'},
+    {icon: {kind: 'host', id: 'play'}, label: '播放', disabled: 'yes'},
+    {icon: {kind: 'host', id: 'play'}, label: '播放', busy: 'no'},
+    {icon: {kind: 'host', id: 'play'}, label: '播放', unknown: true},
+    {icon: {kind: 'host', id: 'calendar'}, label: '播放'},
+    {icon: {kind: 'host', id: 'theme-system'}, label: '播放'},
+    {icon: {kind: 'plugin'}, label: '播放'},
+    {icon: {kind: 'other', id: 'play'}, label: '播放'}
+  ])
+    rejectNode('IconButton', props)
+
+  for (const props of [{label: '每日推荐'}, {label: '每日推荐', disabled: true}, {label: '每日推荐', current: true, disabled: false}]) accept('Pressable', props)
+  for (const props of [{}, {label: ''}, {label: 'x'.repeat(513)}, {label: '每日推荐', disabled: 'true'}, {label: '每日推荐', current: 1}, {label: '每日推荐', className: 'x'}, {label: '每日推荐', ariaLabel: '每日推荐'}, {label: '每日推荐', unknown: true}]) rejectNode('Pressable', props)
+
+  const legacyMenu = {label: '更多操作', items: [{id: 'play', label: '播放', icon: {kind: 'host', id: 'calendar'}, disabled: true}]}
+  accept('Menu', legacyMenu)
+  accept('Menu', {
+    label: '播放选项',
+    title: '播放选项',
+    description: '选择播放方式',
+    trigger: {icon: {kind: 'host', id: 'more-horizontal'}, label: '选项', iconOnly: false},
+    items: [
+      {id: 'play', label: '立即播放', description: '加入当前队列并播放', tone: 'default', checked: false},
+      {id: 'next', label: '下一首播放', icon: {kind: 'plugin', id: 'queue-mark'}, tone: 'danger', checked: true}
+    ]
+  })
+  accept('Menu', {label: '更多操作', trigger: {icon: {kind: 'host', id: 'play'}, iconOnly: true}, items: [{id: 'play', label: '播放'}]})
+  for (const props of [
+    {},
+    {label: '更多操作'},
+    {label: '更多操作', items: []},
+    {label: '更多操作', items: Array.from({length: 33}, (_, index) => ({id: 'i' + index, label: '项目'}))},
+    {label: '更多操作', items: [{id: 'play'}]},
+    {label: '更多操作', items: [{label: '播放'}]},
+    {label: '更多操作', items: [{id: 'play', label: '播放', description: ''}]},
+    {label: '更多操作', items: [{id: 'play', label: '播放', description: 'x'.repeat(513)}]},
+    {label: '更多操作', items: [{id: 'play', label: '播放', tone: 'warning'}]},
+    {label: '更多操作', items: [{id: 'play', label: '播放', checked: 'yes'}]},
+    {label: '更多操作', items: [{id: 'play', label: '播放', unknown: true}]},
+    {label: '更多操作', title: ''},
+    {label: '更多操作', description: ''},
+    {label: '更多操作', items: [{id: 'play', label: '播放'}], trigger: {label: ''}},
+    {label: '更多操作', items: [{id: 'play', label: '播放'}], trigger: {iconOnly: 'yes'}},
+    {label: '更多操作', items: [{id: 'play', label: '播放'}], trigger: {icon: {kind: 'host', id: 'calendar'}}},
+    {label: '更多操作', items: [{id: 'play', label: '播放'}], trigger: {icon: {kind: 'host', id: 'theme-system'}}},
+    {label: '更多操作', items: [{id: 'play', label: '播放'}], trigger: {unknown: true}},
+    {label: '更多操作', items: [{id: 'play', label: '播放'}], unknown: true}
+  ])
+    rejectNode('Menu', props)
+
+  assert.deepEqual([...STANDARD_COMPONENTS.Button.events], ['press'])
+  assert.equal(STANDARD_COMPONENTS.Button.children, false)
+  assert.deepEqual([...STANDARD_COMPONENTS.IconButton.events], ['press'])
+  assert.equal(STANDARD_COMPONENTS.IconButton.children, false)
+  assert.deepEqual([...STANDARD_COMPONENTS.Pressable.events], ['press', 'doublePress'])
+  assert.equal(STANDARD_COMPONENTS.Pressable.children, true)
+  assert.deepEqual([...STANDARD_COMPONENTS.Menu.events], ['select'])
+  assert.equal(STANDARD_COMPONENTS.Menu.children, false)
 })
 
 test('standard UI layout, display and icon primitives validate their typed props', () => {
@@ -243,6 +351,13 @@ test('controlled Input validates every reviewed property and the shared maxLengt
   ]) {
     rejectInput(props)
   }
+})
+
+test('listener changes accept camelCase component events used by Pressable and track rows', () => {
+  const batch = event => ({page: 'p', sequence: 1, revision: '1', baseRevision: '0', changes: [{kind: 'listen', node: 1, event, action: 'a1'}]})
+  for (const event of ['press', 'doublePress', 'selectVideo']) validateProtocolPayload('StandardBatch', batch(event))
+  validateProtocolPayload('StandardBatch', {page: 'p', sequence: 1, revision: '1', baseRevision: '0', changes: [{kind: 'unlisten', node: 1, event: 'doublePress'}]})
+  for (const event of ['DoublePress', 'double.press', '', 'x'.repeat(65)]) assert.throws(() => validateProtocolPayload('StandardBatch', batch(event)), invalid)
 })
 
 test('only host controlled sources, component properties and events cross the bridge', () => {

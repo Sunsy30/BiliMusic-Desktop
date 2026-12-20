@@ -124,8 +124,8 @@
         "bytes": 917
       },
       "packages/plugin-platform/platform.js": {
-        "sha256": "02133f838fbc2566630883392132740950b9c110f09c2b82b533c9665250598a",
-        "bytes": 11975
+        "sha256": "e02dc1cfb102214caa94ca747c0f2d2743d7b423c5475fb7cd15e6246e50669e",
+        "bytes": 12617
       },
       "packages/plugin-platform/standard.d.mts": {
         "sha256": "7a1e426d2fad487eda8b76b86ce80dfa6dbd7c40c8e01c09332860696ad27306",
@@ -152,8 +152,8 @@
         "bytes": 13459
       },
       "tests/fixtures/ui-plugin/protocols.json": {
-        "sha256": "3b6cf199079de7639481ca4321e80b3693ef4b21735aa180fff2a1a446997716",
-        "bytes": 725947
+        "sha256": "59a71cf413f0c608f183c7b534a55fca836e472f7bb52c867b1eec0b0f6e6819",
+        "bytes": 726222
       }
     }
   }

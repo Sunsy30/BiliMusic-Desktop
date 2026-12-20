@@ -479,7 +479,8 @@ type ImportFlowOptions = {
 
 function useImportFlow(options: ImportFlowOptions) {
   const [open, setOpen] = useState(false)
-  const [text, setText] = useState('')
+  const input = useRef('')
+  const [text, renderText] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [candidate, setCandidate] = useState<ImportCandidate>()
@@ -493,25 +494,34 @@ function useImportFlow(options: ImportFlowOptions) {
   }, [])
   useEffect(
     () => () => {
+      flowToken.current += 1
       candidateRef.current?.prepared.dispose()
       candidateRef.current = undefined
     },
     []
   )
 
-  const close = () => {
+  const setText = (value: string) => {
+    if (confirmingRef.current) return
     flowToken.current += 1
-    setOpen(false)
-    setBusy(false)
+    input.current = value
+    renderText(value)
     replaceCandidate(undefined)
+    setBusy(false)
     setError('')
+  }
+  const close = () => {
+    if (confirmingRef.current) return
     setText('')
+    setOpen(false)
   }
   const parse = async () => {
+    if (confirmingRef.current) return
     const token = ++flowToken.current
+    setBusy(false)
     setError('')
     replaceCandidate(undefined)
-    const parsed = parseVisualCompositionImport(text)
+    const parsed = parseVisualCompositionImport(input.current)
     if (!parsed.ok) {
       setError(parsed.reason)
       return
@@ -541,7 +551,7 @@ function useImportFlow(options: ImportFlowOptions) {
         target: {device: target.device, window: target.window, platform: target.platform}
       })
     } catch {
-      setError('无法准备导入的搭配')
+      if (flowToken.current === token) setError('无法准备导入的搭配')
     } finally {
       if (flowToken.current === token) setBusy(false)
     }
@@ -573,20 +583,23 @@ function useImportFlow(options: ImportFlowOptions) {
       }
       replaceCandidate(undefined)
       setOpen(false)
-      setText('')
+      input.current = ''
+      renderText('')
       setError('')
       options.onApplied(current.state)
     } catch {
-      setError('导入失败：无法保存搭配')
+      if (flowToken.current === token) setError('导入失败：无法保存搭配')
     } finally {
       confirmingRef.current = false
       if (flowToken.current === token) setBusy(false)
     }
   }
   const handleFile = async (file: File | undefined) => {
-    if (!file) return
-    setError('')
+    if (!file || confirmingRef.current) return
+    setText('')
+    const token = flowToken.current
     const result = await readImportFile(file)
+    if (flowToken.current !== token) return
     if (result.ok) setText(result.text)
     else setError(result.error)
   }

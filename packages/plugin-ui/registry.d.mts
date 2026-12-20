@@ -40,6 +40,11 @@ export type ButtonProps = {
     icon?: IconReference;
     disabled?: boolean;
     tone?: 'primary' | 'secondary' | 'accent' | 'danger';
+    variant?: 'default' | 'primary' | 'secondary' | 'ghost' | 'danger';
+    size?: 'compact' | 'default';
+    full?: boolean;
+    busy?: boolean;
+    accessibleLabel?: string;
 };
 export type InputProps = {
     label: string;
@@ -95,7 +100,17 @@ export type MenuProps = {
         label: string;
         icon?: IconReference;
         disabled?: boolean;
+        description?: string;
+        tone?: 'default' | 'danger';
+        checked?: boolean;
     }>;
+    title?: string;
+    description?: string;
+    trigger?: {
+        icon?: IconReference;
+        label?: string;
+        iconOnly?: boolean;
+    };
 };
 export type StatusProps = {
     state: 'loading' | 'empty' | 'error' | 'stale' | 'ready';
@@ -125,6 +140,19 @@ export type IconProps = {
     label?: string;
     size?: 'small' | 'medium' | 'large';
     tone?: 'primary' | 'secondary' | 'accent' | 'danger';
+};
+export type IconButtonProps = {
+    icon: IconReference;
+    label: string;
+    tone?: 'default' | 'ghost' | 'danger';
+    disabled?: boolean;
+    busy?: boolean;
+    size?: 'compact' | 'default';
+};
+export type PressableProps = {
+    label: string;
+    disabled?: boolean;
+    current?: boolean;
 };
 export type DialogProps = {
     title: string;
@@ -181,6 +209,13 @@ export type Models = {
     Notice: NoticeProps & {};
     Badge: BadgeProps & {};
     Icon: IconProps & {};
+    IconButton: IconButtonProps & {
+        onPress?: (value: void) => unknown;
+    };
+    Pressable: PressableProps & {
+        onPress?: (value: void) => unknown;
+        onDoublePress?: (value: void) => unknown;
+    };
     Dialog: DialogProps & {
         onDismiss?: (value: void) => unknown;
     };
@@ -261,6 +296,14 @@ export declare const bindings: {
     readonly Icon: {
         readonly events: readonly [];
         readonly children: false;
+    };
+    readonly IconButton: {
+        readonly events: readonly ['press'];
+        readonly children: false;
+    };
+    readonly Pressable: {
+        readonly events: readonly ['press', 'doublePress'];
+        readonly children: true;
     };
     readonly Dialog: {
         readonly events: readonly ['dismiss'];

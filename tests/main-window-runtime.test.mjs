@@ -11,6 +11,7 @@ const installers = {
   safeAreaRuntime: 'installSafeAreaPlugins',
   pluginRegistry: 'installPluginMaintenance',
   host: 'installExtensionHost',
+  hostBridge: 'installMcpHostBridge',
   librarySync: 'startCloudSync',
   automaticLyrics: 'startAutomaticLyrics',
   listeningStatistics: 'startListeningStatistics',

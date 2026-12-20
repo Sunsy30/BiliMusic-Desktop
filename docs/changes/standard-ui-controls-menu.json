@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "标准 UI 新增 Pressable 与菜单扩展，完善 Button/IconButton 变体、忙碌态和触控目标。",
+  "detail": "标准视图新增 standard-ui.controls 与 standard-ui.menu 功能标识及 Pressable 组件；Button 保留旧 tone/icon 兼容并新增 variant、size、full、busy、accessibleLabel，IconButton 的 label 必填并映射为 aria-label/title，支持 tone、size、busy、disabled，两者图标字段使用严格 IconReference。busy 期间宿主阻止本地重复 press 并暴露 aria-busy；宿主管理的在途异步忙碌状态留待 Phase 4，本批只预留合同字段。Pressable 提供整行 button 语义，点击与 Enter/Space 派发 press，桌面指针双击派发 doublePress，触摸与粗指针忽略双击，支持 disabled/current；构建期与运行期均拒绝包含交互子组件的 Pressable。Menu 新增 title、description、触发器图标与 iconOnly 触发器，以及菜单项 description、danger 语气与 checked 勾选状态；复用共享 ActionMenu 的桌面锚定弹出、窄屏/触控底部 sheet、焦点圈定、遮罩和键盘导航，方向键与 Home/End 跳过禁用项并循环，标签与描述分别关联，危险项保留错误色和可访问描述，关闭及 sheet 退出后恢复焦点到触发器，并修复了 sheet 退场期间焦点落到 detached 节点的时序问题。所有可点击控件与菜单项触控目标不小于 44px，复用主题语义变量并支持 prefers-reduced-motion。listen/unlisten 的 event 校验新增 eventId 以接受 doublePress、selectVideo 等 camelCase 组件事件名。同步生成 SDK、plugin-ui 导出、宿主合同、协议文档与 M5 兼容锁摘要，新增样式避免旧版内核不支持的 flexbox gap；ListItem、MediaTile、响应式布局扩展与计时器/异步状态不在本批，旧 standard-ui:1 调用方保持兼容。"
+}

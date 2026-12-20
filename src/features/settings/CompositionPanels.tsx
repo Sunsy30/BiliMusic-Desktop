@@ -407,6 +407,7 @@ export function CompositionImportDialog({flow}: Readonly<{flow: CompositionImpor
           <span>选择 JSON 文件</span>
           <input
             type="file"
+            disabled={flow.busy && Boolean(candidate)}
             accept=".json,application/json"
             onChange={event => {
               void flow.handleFile(event.target.files?.[0])
@@ -416,7 +417,7 @@ export function CompositionImportDialog({flow}: Readonly<{flow: CompositionImpor
         </label>
         <label className="composition-import-field">
           <span>粘贴搭配 JSON</span>
-          <textarea aria-label="导入搭配 JSON 内容" value={flow.text} rows={8} spellCheck={false} onChange={event => flow.setText(event.target.value)} placeholder='{"kind":"bilimusic.composition","schema":1,...}' />
+          <textarea disabled={flow.busy && Boolean(candidate)} aria-label="导入搭配 JSON 内容" value={flow.text} rows={8} spellCheck={false} onChange={event => flow.setText(event.target.value)} placeholder='{"kind":"bilimusic.composition","schema":1,...}' />
         </label>
         <div className="composition-import-actions">
           <button type="button" className="ui-btn ui-btn-secondary" onClick={() => void flow.parse()} disabled={flow.busy || !flow.text.trim()}>
@@ -463,7 +464,7 @@ export function CompositionImportDialog({flow}: Readonly<{flow: CompositionImpor
               {candidate.diffs.length === 0 ? <p className="composition-empty">无差异：导入内容与当前设备已有搭配一致，没有需要应用的更改。</p> : <ImportDiffList diffs={candidate.diffs} declaredParams={declaredParams} />}
             </section>
             <div className="composition-import-actions">
-              <button type="button" className="ui-btn ui-btn-ghost" onClick={flow.close}>
+              <button type="button" className="ui-btn ui-btn-ghost" disabled={flow.busy} onClick={flow.close}>
                 取消
               </button>
               <button type="button" className="ui-btn ui-btn-primary" disabled={flow.busy || readOnly || candidate.diffs.length === 0} onClick={() => void flow.confirm()}>
