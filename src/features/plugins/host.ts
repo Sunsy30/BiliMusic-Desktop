@@ -222,14 +222,16 @@ const ports = {
   sessionInstance: (plugin: string) => [...sessions.values()].find(item => item.manifest.id === plugin && !item.signal.aborted)?.instance
 }
 
-export function providerExpectedRegistration(plugin: string, id: string, contract: string, version: number): string | undefined {
+/** null marks an explicit unregistration. Legacy callbacks without a token
+ * return undefined and initial registrations use the SDK's first-bind guard. */
+export function providerExpectedRegistration(plugin: string, id: string, contract: string, version: number): string | undefined | null {
   const state = providerScope(ports)
   const record = declaredProviderRecords(state, ports.installed()).find(entry => entry.provider === plugin && entry.id === id && entry.contract === contract && entry.version === version)
   if (!record) return undefined
   const binding = providerBinding(state, record, record.providerInstance ?? ports.sessionInstance(plugin))
   if (binding.kind === 'bound') return binding.callbackToken
   if (binding.kind === 'initial') return '$initial'
-  return undefined
+  return null
 }
 
 type StorageChange = 'write' | 'delete' | 'quota' | 'cleanup' | 'gc' | 'migration'

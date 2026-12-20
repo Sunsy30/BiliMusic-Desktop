@@ -14,6 +14,12 @@ import {durationMsToSeconds, normalizeLyricSearchInput, secondsToDurationMs, typ
 const contract = 'catalog.lyrics-search'
 const version = 1
 
+function lyricRegistration(provider: LyricProvider) {
+  const token = providerExpectedRegistration(provider.plugin, provider.id, contract, version)
+  if (token === null) throw new PluginError('stale_context', '歌词插件回调已注销')
+  return token
+}
+
 function callContextWithRegistration(context: PluginCallContext, expectedRegistration: string | undefined): PluginCallContext {
   if (context.expectedRegistration === expectedRegistration) return context
   const next = {...context}
@@ -164,7 +170,7 @@ export function createLyricProviderRegistry(dispatch: ProviderDispatchFn = dispa
         checkBefore: () => assessRequest(entry, request, selection),
         checkAfter: () => assessRequest(entry, request, selection),
         run: async () => {
-          const expectedRegistration = providerExpectedRegistration(entry.provider.plugin, entry.provider.id, contract, version)
+          const expectedRegistration = lyricRegistration(entry.provider)
           const callContext = createCallContext({
             signal: linked.signal,
             authScope: 'foreground',
@@ -332,7 +338,7 @@ export async function searchPluginLyrics(provider: LyricProvider, title: string,
     checkBefore: assess,
     checkAfter: assess,
     run: async () => {
-      const expectedRegistration = providerExpectedRegistration(provider.plugin, provider.id, contract, version)
+      const expectedRegistration = lyricRegistration(provider)
       const callContext = callContextWithRegistration(
         options.callContext ??
           createCallContext({

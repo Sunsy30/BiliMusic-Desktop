@@ -6,7 +6,7 @@ type HostDispatch = (plugin: string, kind: 'extension', payload: Record<string, 
 
 const hostState = vi.hoisted(() => ({
   extensions: [] as unknown[],
-  expectedRegistration: '$initial' as string | undefined,
+  expectedRegistration: '$initial' as string | undefined | null,
   resolverArgs: [] as unknown[][],
   rawContexts: [] as unknown[],
   dispatch: undefined as HostDispatch | undefined
@@ -74,7 +74,7 @@ function makeHarness() {
       const token = (descriptor as {callbackToken?: string})?.callbackToken
       hostState.expectedRegistration = token ?? '$initial'
       return () => {
-        hostState.expectedRegistration = '$initial'
+        hostState.expectedRegistration = null
       }
     }
   })
@@ -276,4 +276,19 @@ test('BUG-57: an old searchPluginLyrics search cannot reach a replacement callba
   expect((h.seenContexts[1] as {registrationId?: string}).registrationId).toBe(hostState.expectedRegistration)
   expect(h.seenPayloads[1]?.$registration).toBe(hostState.expectedRegistration)
   expect(oldContext.expectedRegistration).not.toBe(freshContext.expectedRegistration)
+})
+
+test('BUG-57: searches during unregistration cannot dispatch to the next callback', async () => {
+  resetHost()
+  const h = makeHarness()
+  const remove = h.runtime.sdk.extensions.provide(providerDescriptor, () => lyricResult)
+  const {adapter, declaration} = resolveProvider(h.registry)
+  remove()
+  expect(hostState.expectedRegistration).toBeNull()
+  await expect(adapter.search(request())).rejects.toMatchObject({code: 'stale_context'})
+  await expect(searchPluginLyrics(declaration, '红豆', '王菲', 243)).rejects.toMatchObject({code: 'stale_context'})
+  expect(h.seenPayloads).toHaveLength(0)
+  h.runtime.sdk.extensions.provide(providerDescriptor, () => lyricResult)
+  expect((await adapter.search(request())).candidates).toHaveLength(1)
+  expect(await searchPluginLyrics(declaration, '红豆', '王菲', 243)).toHaveLength(1)
 })
