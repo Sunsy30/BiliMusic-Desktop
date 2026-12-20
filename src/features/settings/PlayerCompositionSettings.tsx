@@ -125,6 +125,7 @@ export function CompositionEditor({onClose, inDialog = false, previewLyrics}: Re
             layoutResolution={editor.layoutResolution}
             previewSnapshot={editor.previewSnapshot}
             previewDevice={editor.previewDevice}
+            previewWindow={editor.previewWindow}
             previewError={editor.previewError}
             scope={editor.scope}
             regions={editor.regions}
@@ -142,7 +143,7 @@ export function CompositionEditor({onClose, inDialog = false, previewLyrics}: Re
             onBind={editor.setBinding}
           />
 
-          <CompositionParamsPanel params={editor.declaredParams} effectiveParams={editor.effectiveParams} overrides={draft.composition.params} onChange={editor.changeParam} />
+          <CompositionParamsPanel params={editor.declaredParams} effectiveParams={editor.effectiveParams} overrides={editor.scopeParams} onChange={editor.changeParam} />
           <CompositionDiffPanel diffs={editor.diffs} />
 
           <footer className="composition-footer">

@@ -3,7 +3,9 @@ import {listen} from '@tauri-apps/api/event'
 import {getPlayerReadonlyState, subscribePlayerReadonly} from '../player/playerShell'
 import {logicalPlaybackIdentity, playbackClock} from '../player/playerStore'
 import {getVisualComposition, subscribeVisualComposition} from '../visual/composition'
-import {getVisualSelection, subscribeVisualSelection} from '../visual/host'
+import * as visualHost from '../visual/host'
+import {VISUAL_DEVICE_FLOATING_WINDOW} from '../visual/device'
+import type {VisualSelectionSnapshot} from '../visual/rules'
 import {buildHostClock, buildHostStageRequest, type PluginWindowClock, type PluginWindowStageRequest} from './pluginWindowStage'
 
 export const PLUGIN_WINDOW_ACTIVITY_EVENT = 'plugin-window-activity'
@@ -19,20 +21,64 @@ export type PluginWindowHostOptions = {
 
 let hostClockSequence = 0
 
+async function prepareStageSnapshot(snapshot: VisualSelectionSnapshot): Promise<VisualSelectionSnapshot> {
+  if (snapshot.window === VISUAL_DEVICE_FLOATING_WINDOW) return snapshot
+  const prepare = visualHost.prepareVisualSelection
+  if (typeof prepare !== 'function') return snapshot
+  try {
+    const prepared = await prepare({
+      intents: snapshot.intents,
+      context: {platform: snapshot.platform, device: snapshot.device, window: VISUAL_DEVICE_FLOATING_WINDOW}
+    })
+    try {
+      return prepared.ok ? prepared.snapshot : snapshot
+    } finally {
+      try {
+        if (typeof prepared.dispose === 'function') prepared.dispose()
+      } catch {
+        /* Disposing a prepared snapshot must not block stage publication. */
+      }
+    }
+  } catch {
+    return snapshot
+  }
+}
+
 /** Publish sparse host anchors only while a plugin window is present. */
 export function startPluginWindowHost(options: PluginWindowHostOptions = {}) {
   if (!isTauri() || typeof window === 'undefined') return () => undefined
   let disposed = false
   let active = false
-  let timer: ReturnType<typeof window.setInterval> | undefined
+  let timer: number | undefined
   let listening = true
   let activityEvents = 0
+  let stageRequest = 0
+  let lastStageRevision = -1
   const stopListeners: (() => void)[] = []
-  const publishStage = (snapshot = getVisualSelection(), composition = getVisualComposition()) => {
+  const publishStage = (snapshot = visualHost.getVisualSelection(), composition = getVisualComposition()) => {
     if (disposed || !active) return
-    const stage = buildHostStageRequest(snapshot, composition)
-    options.onStage?.(stage)
-    void invoke(STAGE_COMMAND, {stage}).catch(() => undefined)
+    const request = ++stageRequest
+    const send = (floatingSnapshot: VisualSelectionSnapshot) => {
+      if (disposed || !active || request !== stageRequest) return
+      const revision = Math.max(floatingSnapshot.revision, lastStageRevision)
+      lastStageRevision = revision
+      const stage = buildHostStageRequest(revision === floatingSnapshot.revision ? floatingSnapshot : Object.freeze({...floatingSnapshot, revision}), composition)
+      options.onStage?.(stage)
+      void invoke(STAGE_COMMAND, {stage}).catch(() => undefined)
+    }
+    if (snapshot.window === VISUAL_DEVICE_FLOATING_WINDOW || typeof visualHost.prepareVisualSelection !== 'function') {
+      send(snapshot)
+      return
+    }
+    void (async () => {
+      let floatingSnapshot = snapshot
+      try {
+        floatingSnapshot = await prepareStageSnapshot(snapshot)
+      } catch {
+        /* Fall back to the host snapshot; the stage still publishes. */
+      }
+      send(floatingSnapshot)
+    })()
   }
   const publishClock = () => {
     if (disposed || !active) return
@@ -80,7 +126,7 @@ export function startPluginWindowHost(options: PluginWindowHostOptions = {}) {
     if (state.current?.id !== previous.current?.id || state.status !== previous.status || state.rate !== previous.rate || moved > 1.2 || pausedSeek) publishClock()
     syncTimer()
   })
-  const stopVisual = subscribeVisualSelection(snapshot => publishStage(snapshot))
+  const stopVisual = visualHost.subscribeVisualSelection(snapshot => publishStage(snapshot))
   const stopComposition = subscribeVisualComposition(() => publishStage())
   const listenerReady = listen<boolean>(PLUGIN_WINDOW_ACTIVITY_EVENT, event => {
     if (disposed) return

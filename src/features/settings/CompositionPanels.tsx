@@ -15,6 +15,7 @@ export type CompositionLayoutPanelProps = {
   readonly layoutResolution: ReturnType<typeof resolveVisualLayout>
   readonly previewSnapshot: VisualSelectionSnapshot
   readonly previewDevice: string
+  readonly previewWindow?: string
   readonly previewError: string
   readonly scope: Scope
   readonly regions: readonly LayoutRegion[]
@@ -38,9 +39,9 @@ function regionBindingLabel(choice: string, entry: ReturnType<typeof resolveVisu
 }
 
 export function CompositionLayoutPanel(props: CompositionLayoutPanelProps) {
-  const {draft, catalog, layoutTarget, layoutSurface, layoutResolution, previewSnapshot, previewDevice, previewError, scope, regions, selected, selectedLayoutRef, missingCount, templateId, templates = VISUAL_LAYOUT_REGION_TEMPLATES} = props
-  const currentLayoutValue = choiceValueFromDraft(draft.intents, layoutTarget, scope, previewDevice)
-  const selectedBinding = selected ? choiceValueFromDraft(draft.intents, `region:${selected.id}`, scope, previewDevice) : '__inherit'
+  const {draft, catalog, layoutTarget, layoutSurface, layoutResolution, previewSnapshot, previewDevice, previewWindow, previewError, scope, regions, selected, selectedLayoutRef, missingCount, templateId, templates = VISUAL_LAYOUT_REGION_TEMPLATES} = props
+  const currentLayoutValue = choiceValueFromDraft(draft.intents, layoutTarget, scope, previewDevice, previewWindow)
+  const selectedBinding = selected ? choiceValueFromDraft(draft.intents, `region:${selected.id}`, scope, previewDevice, previewWindow) : '__inherit'
   const optionsForRegion = selected ? bindingOptions(selected, catalog, layoutSurface) : []
   if (selected && !optionsForRegion.some(option => option.value === selectedBinding)) optionsForRegion.push({value: selectedBinding, label: `当前：${selectedBinding}`})
   return (
@@ -53,7 +54,7 @@ export function CompositionLayoutPanel(props: CompositionLayoutPanelProps) {
           <div className="composition-region-list" role="list" aria-label="布局区域">
             {regions.map((region, index) => {
               const current = selected?.id === region.id
-              const choice = choiceValueFromDraft(draft.intents, `region:${region.id}`, scope, previewDevice)
+              const choice = choiceValueFromDraft(draft.intents, `region:${region.id}`, scope, previewDevice, previewWindow)
               const entry = previewSnapshot?.byTarget[`region:${region.id}`]
               const reason = entry?.kind === 'builtin' ? entry.reason : undefined
               return (
@@ -264,7 +265,7 @@ export function CompositionImportDialog({flow}: Readonly<{flow: CompositionImpor
               <button type="button" className="ui-btn ui-btn-ghost" onClick={flow.close}>
                 取消
               </button>
-              <button type="button" className="ui-btn ui-btn-primary" onClick={flow.confirm}>
+              <button type="button" className="ui-btn ui-btn-primary" onClick={() => void flow.confirm()}>
                 应用可用部分
               </button>
             </div>

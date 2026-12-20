@@ -135,6 +135,7 @@ const {
   setVisualPreference,
   subscribeVisualComposition,
   subscribeVisualSelection,
+  VISUAL_STATE_STORAGE_KEY,
   whenVisualSelectionSettled
 } = await import('../src/features/visual/index')
 const {resolveVisualSurfaceLayout} = await import('../src/features/visual/layoutSurface')
@@ -243,7 +244,8 @@ function VisibilityHost({hidden, children}: {readonly hidden: boolean; readonly 
   )
 }
 
-const RESTORE_STORAGE_KEY = 'bilimusic.visual.intents.v1'
+const LEGACY_INTENTS_STORAGE_KEY = 'bilimusic.visual.intents.v1'
+const RESTORE_STORAGE_KEY = VISUAL_STATE_STORAGE_KEY
 
 function restoreMemoryStorage() {
   const values = new Map<string, string>()
@@ -693,10 +695,11 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       expectUniqueClickablePlayback(view)
       const raw = storage.getItem(RESTORE_STORAGE_KEY)
       expect(raw).toBeTruthy()
-      const persisted = JSON.parse(raw ?? '{}') as {devices?: Record<string, Record<string, unknown>>; global?: Record<string, unknown>}
-      expect(persisted.devices?.desktop?.['layout:player']).toEqual({kind: 'builtin'})
-      expect(persisted.devices?.tablet?.['region:player.volume']).toEqual({kind: 'builtin'})
-      expect(persisted.global?.['region:player.volume']).toEqual({kind: 'off'})
+      const persisted = JSON.parse(raw ?? '{}') as {version?: number; intents?: {devices?: Record<string, Record<string, unknown>>; global?: Record<string, unknown>}}
+      expect(persisted.version).toBe(2)
+      expect(persisted.intents?.devices?.desktop?.['layout:player']).toEqual({kind: 'builtin'})
+      expect(persisted.intents?.devices?.tablet?.['region:player.volume']).toEqual({kind: 'builtin'})
+      expect(persisted.intents?.global?.['region:player.volume']).toEqual({kind: 'off'})
       view.unmount()
     } finally {
       host.stop()
@@ -823,9 +826,9 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       devices: {desktop: {'layout:player': 'test.pkg/layouts/player'}},
       global: {preset: 'test.pkg/presets/fault'}
     }
-    storage.setItem(RESTORE_STORAGE_KEY, JSON.stringify(initialIntents))
+    storage.setItem(LEGACY_INTENTS_STORAGE_KEY, JSON.stringify(initialIntents))
     const plugin = restorePlugin()
-    const before = storage.getItem(RESTORE_STORAGE_KEY)
+    const legacyBefore = storage.getItem(LEGACY_INTENTS_STORAGE_KEY)
     const failing = installVisualHost({
       storage,
       loadDocument: async () => {
@@ -838,13 +841,15 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       const failed = await restoreVisualBuiltinPreference({target: 'layout:player', device: 'desktop'})
       expect(failed.ok).toBe(false)
       expect(failed.ok === false ? failed.reason : '').toBe('load_failed')
-      expect(getVisualIntents().devices.desktop?.['layout:player']).toEqual({kind: 'plugin', ref: 'test.pkg/layouts/player'})
-      expect(storage.getItem(RESTORE_STORAGE_KEY)).toBe(before)
+      expect(getVisualIntents().inheritedDevices?.desktop?.['layout:player']).toEqual({kind: 'plugin', ref: 'test.pkg/layouts/player'})
+      expect(getVisualIntents().devices.desktop).toBeUndefined()
+      expect(storage.getItem(LEGACY_INTENTS_STORAGE_KEY)).toBe(legacyBefore)
+      expect(storage.getItem(RESTORE_STORAGE_KEY)).toBeNull()
     } finally {
       failing()
     }
 
-    storage.setItem(RESTORE_STORAGE_KEY, JSON.stringify(initialIntents))
+    storage.setItem(LEGACY_INTENTS_STORAGE_KEY, JSON.stringify(initialIntents))
     const stale = installVisualHost({storage, loadDocument: plugin.loadDocument})
     try {
       await refreshVisualExtensions([plugin.extension], {platform: 'macos', device: 'desktop'})
@@ -854,22 +859,31 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       const rejected = await pending
       expect(rejected.ok).toBe(false)
       expect(rejected.ok === false ? rejected.reason : '').toBe('stale_context')
-      expect(getVisualIntents().devices.desktop?.['layout:player']).toEqual({kind: 'plugin', ref: 'test.pkg/layouts/player'})
-      expect(storage.getItem(RESTORE_STORAGE_KEY)).toBe(before)
+      expect(getVisualIntents().inheritedDevices?.desktop?.['layout:player']).toEqual({kind: 'plugin', ref: 'test.pkg/layouts/player'})
+      expect(getVisualIntents().devices.desktop).toBeUndefined()
+      expect(storage.getItem(LEGACY_INTENTS_STORAGE_KEY)).toBe(legacyBefore)
+      expect(storage.getItem(RESTORE_STORAGE_KEY)).toBeNull()
     } finally {
       stale()
     }
   })
 
-  test('player recovery clears only the current layout override while the editor resets composition explicitly', async () => {
+  test('player recovery and editor defaults use atomic selection commits and scoped composition updates', async () => {
     const app = await readFile('src/app/App.tsx', 'utf8')
     expect(app).toContain('restoreVisualBuiltinPreference')
-    expect(app).toContain('clearVisualLayoutOverride')
+    expect(app).not.toContain('clearVisualLayoutOverride')
     expect(app).not.toContain('emptyVisualIntents()')
     expect(app).not.toContain('clearVisualComposition()')
     const editor = await readFile('src/features/settings/useCompositionEditor.ts', 'utf8')
-    expect(editor).toContain('restoreVisualBuiltinPreference')
-    expect(editor).toContain('clearVisualComposition()')
+    expect(editor).toContain('commitVisualSelectionAsync')
+    expect(editor).toContain('visualCompositionDraft')
+    expect(editor).toContain('withScopedDraftPreset')
+    expect(editor).toContain('withScopedDraftParam')
+    expect(editor).toContain('withScopedDraftRegionAdjustment')
+    expect(editor).toContain('restoreVisualScopeDraft')
+    expect(editor).not.toMatch(/\bcommitVisualSelection\(/)
+    expect(editor).not.toContain('setVisualComposition(')
+    expect(editor).not.toContain('clearVisualComposition(')
     expect(editor).not.toContain('clearVisualLayoutOverride')
     expect(editor).not.toContain('clearParams')
     expect(editor).not.toContain('normalizeVisualIntents({version: 1})')
@@ -891,10 +905,15 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       expect(getVisualComposition().params).toEqual({accent: '#123456'})
       expect(Object.hasOwn(getVisualComposition().layouts, 'desktop|layout:player')).toBe(false)
       expect(Object.hasOwn(getVisualComposition().layouts, 'tablet|layout:player')).toBe(true)
-      expect(storage.getItem('bilimusic.visual.composition.v1')).toContain('tablet|layout:player')
+      const afterOverrideClear = JSON.parse(storage.getItem(VISUAL_STATE_STORAGE_KEY) ?? '{}') as {composition?: {layouts?: Record<string, unknown>}}
+      expect(afterOverrideClear.composition?.layouts?.['tablet|layout:player']).toBeDefined()
+      expect(afterOverrideClear.composition?.layouts?.['desktop|layout:player']).toBeUndefined()
       clearVisualComposition()
       expect(getVisualComposition().params).toEqual({})
       expect(Object.keys(getVisualComposition().layouts)).toHaveLength(0)
+      const afterClear = JSON.parse(storage.getItem(VISUAL_STATE_STORAGE_KEY) ?? '{}') as {composition?: {params?: Record<string, unknown>; layouts?: Record<string, unknown>}}
+      expect(afterClear.composition?.params).toEqual({})
+      expect(afterClear.composition?.layouts).toEqual({})
       expect(storage.getItem('bilimusic.visual.composition.v1')).toBeNull()
     } finally {
       stop()
@@ -904,8 +923,6 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
   test('default restore clears only the current device composition override and preserves the rest across reload', async () => {
     playerFixture.reset()
     const storage = restoreMemoryStorage()
-    const compositionStorage = restoreMemoryStorage()
-    const stopComposition = installVisualComposition({storage: compositionStorage})
     const host = await mountRestoreHost(storage)
     try {
       setVisualComposition({
@@ -930,18 +947,22 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       expect(getVisualIntents().global['region:player.volume']).toEqual({kind: 'off'})
       expect(getVisualIntents().devices.tablet?.['region:player.volume']).toEqual({kind: 'builtin'})
       expectUniqueClickablePlayback(view)
-      const persisted = JSON.parse(compositionStorage.getItem('bilimusic.visual.composition.v1') ?? '{}') as {params?: Record<string, unknown>; layouts?: Record<string, unknown>}
-      expect(persisted.params).toEqual({accent: '#112233'})
-      expect(Object.hasOwn(persisted.layouts ?? {}, 'desktop|layout:player')).toBe(false)
-      expect(Object.hasOwn(persisted.layouts ?? {}, 'tablet|layout:player')).toBe(true)
+      const persisted = JSON.parse(storage.getItem(VISUAL_STATE_STORAGE_KEY) ?? '{}') as {
+        intents?: {devices?: Record<string, Record<string, unknown>>; global?: Record<string, unknown>}
+        composition?: {params?: Record<string, unknown>; layouts?: Record<string, unknown>}
+      }
+      expect(persisted.intents?.devices?.desktop?.['layout:player']).toEqual({kind: 'builtin'})
+      expect(persisted.intents?.devices?.tablet?.['region:player.volume']).toEqual({kind: 'builtin'})
+      expect(persisted.intents?.global?.['region:player.volume']).toEqual({kind: 'off'})
+      expect(persisted.composition?.params).toEqual({accent: '#112233'})
+      expect(Object.hasOwn(persisted.composition?.layouts ?? {}, 'desktop|layout:player')).toBe(false)
+      expect(Object.hasOwn(persisted.composition?.layouts ?? {}, 'tablet|layout:player')).toBe(true)
       view.unmount()
     } finally {
       host.stop()
-      stopComposition()
     }
 
     playerFixture.reset()
-    const stopReloadedComposition = installVisualComposition({storage: compositionStorage})
     const reloaded = await mountRestoreHost(storage, host.loadDocument)
     try {
       expect(getVisualSelection().byTarget['layout:player']).toMatchObject({kind: 'builtin', source: 'device'})
@@ -953,7 +974,6 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       expectUniqueClickablePlayback(view)
       view.unmount()
     } finally {
-      stopReloadedComposition()
       reloaded.stop()
     }
   })
@@ -961,8 +981,6 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
   test('a stale layout snapshot cannot commit default restore or clear the current composition override', async () => {
     playerFixture.reset()
     const storage = restoreMemoryStorage()
-    const compositionStorage = restoreMemoryStorage()
-    const stopComposition = installVisualComposition({storage: compositionStorage})
     const host = await mountRestoreHost(storage)
     try {
       const staleSnapshot = getVisualSelection()
@@ -972,8 +990,7 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
         params: {accent: '#445566'},
         layouts: {'desktop|layout:player': {layoutRef: 'test.pkg/layouts/player', root: {type: 'column', children: []}}}
       })
-      const intentsBefore = storage.getItem(RESTORE_STORAGE_KEY)
-      const compositionBefore = compositionStorage.getItem('bilimusic.visual.composition.v1')
+      const rawBefore = storage.getItem(RESTORE_STORAGE_KEY)
       const view = render(
         <VisualLayoutView
           snapshot={staleSnapshot}
@@ -988,14 +1005,12 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       )
       fireEvent.click(view.getByRole('button', {name: '恢复内置'}))
       await flushAudit()
-      expect(storage.getItem(RESTORE_STORAGE_KEY)).toBe(intentsBefore)
-      expect(compositionStorage.getItem('bilimusic.visual.composition.v1')).toBe(compositionBefore)
+      expect(storage.getItem(RESTORE_STORAGE_KEY)).toBe(rawBefore)
       expect(getVisualIntents().devices.desktop?.['layout:player']).toMatchObject({kind: 'plugin', ref: 'test.pkg/layouts/player'})
       expect(getVisualComposition().layouts['desktop|layout:player']?.layoutRef).toBe('test.pkg/layouts/player')
       view.unmount()
     } finally {
       host.stop()
-      stopComposition()
     }
   })
 

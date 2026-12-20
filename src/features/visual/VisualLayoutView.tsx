@@ -14,7 +14,7 @@ import {VisualPlaybackProvider} from './VisualPlaybackProvider'
 import {useLiveVisualPlayback, usePreviewVisualPlayback, useVisualPlayback, useVisualPlaybackSelector, type VisualPlaybackController} from './visualPlayback'
 import {VisualLayoutViewReadOnly, type VisualReadOnlySlots, type VisualReadOnlyWidget} from './VisualLayoutViewReadOnly'
 import {getVisualSelection, isVisualSelectionCurrent, restoreVisualBuiltinPreference} from './host'
-import {clearVisualLayoutOverride, type VisualComposition} from './composition'
+import type {VisualComposition} from './composition'
 import {visualExtensionForEntry} from '../motion/visualBridge'
 import {resolveVisualSurfaceLayout} from './layoutSurface'
 import type {VisualEffectiveEntry, VisualSelectionSnapshot} from './rules'
@@ -708,10 +708,14 @@ function restoreVisualBuiltin(props: VisualLayoutViewProps) {
   const current = getVisualSelection()
   const target = props.layoutEntry?.target ?? `layout:${props.layout?.surface || props.surface}`
   const device = props.snapshot?.device ?? current.device
+  const windowName = props.snapshot?.window ?? current.window
   void (async () => {
-    const restored = await restoreVisualBuiltinPreference({target, device})
-    if (!restored.ok) return
-    clearVisualLayoutOverride(target, device)
+    await restoreVisualBuiltinPreference({
+      target,
+      device,
+      ...(windowName ? {window: windowName} : {}),
+      ...(props.snapshot ? {expectedSelectionRevision: props.snapshot.revision} : {})
+    })
   })().catch(() => undefined)
 }
 

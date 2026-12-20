@@ -683,4 +683,62 @@ describe('R43 standalone lyrics window read-only layout assembly', () => {
       removeSpy.mockRestore()
     }
   })
+
+  test('plugin window consumer selects adjusted breakpoints at the current viewport width', () => {
+    const previousWidth = window.innerWidth
+    try {
+      const layout = validateFloatingLayoutPayload({
+        target: 'layout:floating-lyrics',
+        source: 'global',
+        reference: 'clear.dream/layouts/floating',
+        plugin: 'clear.dream',
+        id: 'floating',
+        digest: 'clear-digest',
+        root: {
+          type: 'column',
+          children: [{type: 'region', id: 'lyrics.content', accept: ['text.line', 'text.word'], grow: 1}]
+        },
+        breakpoints: [
+          {
+            minWidth: 600,
+            root: {
+              type: 'column',
+              children: [
+                {type: 'region', id: 'lyrics.wide_title', accept: 'title'},
+                {type: 'region', id: 'lyrics.wide_content', accept: ['text.line', 'text.word'], grow: 1}
+              ]
+            }
+          }
+        ],
+        widgets: []
+      })
+      expect(layout).toBeDefined()
+      if (!layout) return
+      const props = {
+        pluginWindow: true,
+        frame: null,
+        timeMs: 0,
+        fontSize: 28,
+        locked: false,
+        update: () => undefined,
+        control: () => undefined,
+        onDrag: () => undefined,
+        onClose: () => undefined,
+        layout
+      }
+      Object.defineProperty(window, 'innerWidth', {value: 390, configurable: true, writable: true})
+      const narrow = render(<FloatingLyricsSurface {...props} />)
+      expect(narrow.container.querySelector('[data-region="lyrics.content"]')).not.toBeNull()
+      expect(narrow.container.querySelector('[data-region="lyrics.wide_content"]')).toBeNull()
+      narrow.unmount()
+      Object.defineProperty(window, 'innerWidth', {value: 720, configurable: true, writable: true})
+      const wide = render(<FloatingLyricsSurface {...props} />)
+      expect(wide.container.querySelector('[data-region="lyrics.wide_content"]')).not.toBeNull()
+      expect(wide.container.querySelector('[data-region="lyrics.wide_title"]')).not.toBeNull()
+      expect(wide.container.querySelector('[data-region="lyrics.content"]')).toBeNull()
+      wide.unmount()
+    } finally {
+      Object.defineProperty(window, 'innerWidth', {value: previousWidth, configurable: true, writable: true})
+    }
+  })
 })

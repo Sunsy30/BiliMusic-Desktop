@@ -1,5 +1,6 @@
-import {getVisualLayoutOverride, resolveEffectiveVisualParams, type VisualComposition} from './composition'
+import {getVisualLayoutFullOverride, resolveEffectiveVisualParams, type VisualComposition} from './composition'
 import {getVisualBuiltinLayout, resolveVisualBuiltinLayout, resolveVisualLayout, type ResolvedVisualLayout, type VisualBuiltinLayoutReference, type VisualLayoutDocument, type VisualLayoutOverride, type VisualLayoutValue} from './layout'
+import {resolveVisualLayoutRuntime, type VisualLayoutRuntimeAdjustment} from './layoutAdjustments'
 import {visualLayoutTarget, type VisualEffectiveEntry, type VisualSelectionSnapshot} from './rules'
 
 export type ResolvedVisualSurface = {
@@ -10,6 +11,7 @@ export type ResolvedVisualSurface = {
   readonly resolved: ResolvedVisualLayout
   readonly override?: VisualLayoutOverride
   readonly params: Readonly<Record<string, VisualLayoutValue>>
+  readonly adjustmentReport?: VisualLayoutRuntimeAdjustment
 }
 
 export type ResolvedVisualSurfaceLayout = {
@@ -26,6 +28,7 @@ export type ResolvedVisualSurfaceLayout = {
   readonly base?: VisualBuiltinLayoutReference
   readonly explicit: boolean
   readonly origin: 'selection' | 'builtin-fallback' | 'builtin-default'
+  readonly adjustmentReport?: VisualLayoutRuntimeAdjustment
 }
 
 const EMPTY_COMPOSITION: VisualComposition = Object.freeze({version: 1 as const, params: Object.freeze({}), layouts: Object.freeze({})})
@@ -48,6 +51,28 @@ export function visualSurfaceLayoutTargets(surface: string): readonly string[] {
   return Object.freeze([visualLayoutTarget(surface)])
 }
 
+function applyCompositionLayout(layout: VisualLayoutDocument, layoutRef: string, target: string, composition: VisualComposition, snapshot: VisualSelectionSnapshot | undefined): {readonly layout: VisualLayoutDocument; readonly override?: VisualLayoutOverride; readonly report: VisualLayoutRuntimeAdjustment} {
+  const legacy = snapshot ? getVisualLayoutFullOverride(composition, target, snapshot.device, snapshot.window) : undefined
+  const platform = snapshot?.platform
+  const device = snapshot?.device
+  const windowName = snapshot?.window
+  const runtime = resolveVisualLayoutRuntime({
+    layout,
+    layoutRef,
+    target,
+    ...(composition.adjustments ? {adjustments: composition.adjustments} : {}),
+    ...(legacy ? {legacyOverride: legacy} : {}),
+    ...(platform ? {platform} : {}),
+    ...(device ? {device} : {}),
+    ...(windowName ? {window: windowName} : {})
+  })
+  return {
+    layout: runtime.layout,
+    ...(runtime.override ? {override: runtime.override} : {}),
+    report: runtime.adjustment
+  }
+}
+
 /** Resolve the first configured layout target for a host surface, preserving the
  * caller's original rendering path when none of the targets is available. */
 export function resolveVisualSurface(snapshot: VisualSelectionSnapshot | undefined, composition: VisualComposition, targets: readonly string[], surface: string): ResolvedVisualSurface | undefined {
@@ -56,16 +81,16 @@ export function resolveVisualSurface(snapshot: VisualSelectionSnapshot | undefin
     const resolved = resolveVisualLayout(snapshot, target)
     if (!resolved) continue
     const layoutRef = resolved.entry.reference ?? ''
-    const candidate = getVisualLayoutOverride(composition, target, snapshot.device)
-    const override = candidate && candidate.layoutRef === layoutRef ? candidate : undefined
+    const applied = applyCompositionLayout(resolved.layout, layoutRef, target, composition, snapshot)
     return {
       snapshot,
       target,
       surface,
       layoutRef,
-      resolved,
-      override,
-      params: resolveEffectiveVisualParams(snapshot, composition)
+      resolved: {...resolved, layout: applied.layout},
+      ...(applied.override ? {override: applied.override} : {}),
+      params: resolveEffectiveVisualParams(snapshot, composition),
+      adjustmentReport: applied.report
     }
   }
   return undefined
@@ -109,21 +134,21 @@ export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | u
       const resolved = resolveVisualLayout(snapshot, target)
       if (!resolved) continue
       const layoutRef = entry.reference ?? ''
-      const candidate = snapshot ? getVisualLayoutOverride(effectiveComposition, target, snapshot.device) : undefined
-      const override = candidate && candidate.layoutRef === layoutRef ? candidate : undefined
+      const applied = applyCompositionLayout(resolved.layout, layoutRef, target, effectiveComposition, snapshot)
       return {
         ...(snapshot ? {snapshot} : {}),
         target,
         surface,
         layoutRef,
         entry,
-        resolved,
-        layout: resolved.layout,
-        ...(override ? {override} : {}),
+        resolved: {...resolved, layout: applied.layout},
+        layout: applied.layout,
+        ...(applied.override ? {override: applied.override} : {}),
         params,
         ...(entry.base ? {base: entry.base} : {}),
         explicit: true,
-        origin: 'selection'
+        origin: 'selection',
+        adjustmentReport: applied.report
       }
     }
     if (entry.kind === 'builtin' && target.startsWith('layout:')) {
@@ -140,21 +165,21 @@ export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | u
       })
       const resolvedEntry = entry.builtin ? entry : Object.freeze({...entry, builtin: reference})
       const resolved: ResolvedVisualLayout = {entry: resolvedEntry, layout: resolvedBuiltin.layout}
-      const candidate = snapshot ? getVisualLayoutOverride(effectiveComposition, target, snapshot.device) : undefined
-      const override = candidate && candidate.layoutRef === reference.reference ? candidate : undefined
+      const applied = applyCompositionLayout(resolvedBuiltin.layout, reference.reference, target, effectiveComposition, snapshot)
       return {
         ...(snapshot ? {snapshot} : {}),
         target,
         surface,
         layoutRef: reference.reference,
         entry: resolvedEntry,
-        resolved,
-        layout: resolvedBuiltin.layout,
-        ...(override ? {override} : {}),
+        resolved: {...resolved, layout: applied.layout},
+        layout: applied.layout,
+        ...(applied.override ? {override: applied.override} : {}),
         params,
         builtin: reference,
         explicit: true,
-        origin: entry.reason ? 'builtin-fallback' : 'selection'
+        origin: entry.reason ? 'builtin-fallback' : 'selection',
+        adjustmentReport: applied.report
       }
     }
   }
@@ -179,21 +204,21 @@ export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | u
         builtin: reference
       })
   const resolved: ResolvedVisualLayout = {entry, layout: fallback.layout}
-  const candidate = snapshot ? getVisualLayoutOverride(effectiveComposition, target, snapshot.device) : undefined
-  const override = candidate && candidate.layoutRef === reference.reference ? candidate : undefined
+  const applied = applyCompositionLayout(fallback.layout, reference.reference, target, effectiveComposition, snapshot)
   return {
     ...(snapshot ? {snapshot} : {}),
     target,
     surface,
     layoutRef: reference.reference,
     entry,
-    resolved,
-    layout: fallback.layout,
-    ...(override ? {override} : {}),
+    resolved: {...resolved, layout: applied.layout},
+    layout: applied.layout,
+    ...(applied.override ? {override: applied.override} : {}),
     params,
     builtin: reference,
     explicit: false,
-    origin: fallbackEntry ? 'builtin-fallback' : 'builtin-default'
+    origin: fallbackEntry ? 'builtin-fallback' : 'builtin-default',
+    adjustmentReport: applied.report
   }
 }
 

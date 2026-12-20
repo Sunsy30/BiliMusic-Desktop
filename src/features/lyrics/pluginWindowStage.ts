@@ -2,7 +2,7 @@ import {lyricAt} from '../../domain/lyricTimeline'
 import type {LyricLine} from '../../domain/lyrics'
 import {resolveEffectiveVisualParams, type VisualComposition} from '../visual/composition'
 import {emptyVisualIntents, type VisualEffectiveEntry, type VisualExtension, type VisualSelectionSnapshot, type VisualSource} from '../visual/rules'
-import {buildFloatingLayoutRequest, validateFloatingLayoutPayload, type FloatingLayoutRequest, type FloatingLyricsLayout} from './floatingLyricsLayout'
+import {buildFloatingLayoutRequest, floatingWindowComposition, floatingWindowSnapshot, validateFloatingLayoutPayload, type FloatingLayoutRequest, type FloatingLyricsLayout} from './floatingLyricsLayout'
 import type {LyricPlaybackSnapshot, ResolvedLyricTimeline} from './lyricPresentation'
 import {resolveLyricStage, type LyricStageResolution} from './lyricStageRuntime'
 
@@ -147,16 +147,18 @@ function stageRequestEntry(entry: VisualSelectionSnapshot['entries'][number]): P
 }
 
 export function buildHostStageRequest(snapshot: VisualSelectionSnapshot, composition?: VisualComposition): PluginWindowStageRequest {
+  const contextSnapshot = floatingWindowSnapshot(snapshot) ?? snapshot
+  const effectiveComposition = floatingWindowComposition(composition)
   const entries: PluginWindowStageRequestEntry[] = []
   if (!snapshot.reducedMotion) {
-    for (const entry of snapshot.entries) {
+    for (const entry of contextSnapshot.entries) {
       const candidate = stageRequestEntry(entry)
       if (!candidate || entries.length >= MAX_ENTRIES || entries.some(item => item.target === candidate.target)) continue
       entries.push(candidate)
     }
   }
-  const layout = buildFloatingLayoutRequest(snapshot, composition)
-  const params = normalizedParams(composition ? resolveEffectiveVisualParams(snapshot, composition) : snapshot.preset?.params)
+  const layout = buildFloatingLayoutRequest(contextSnapshot, effectiveComposition)
+  const params = normalizedParams(effectiveComposition ? resolveEffectiveVisualParams(contextSnapshot, effectiveComposition) : contextSnapshot.preset?.params)
   return Object.freeze({
     revision: snapshot.revision,
     platform: snapshot.platform,

@@ -1,8 +1,10 @@
 import {resolveReadOnlyVisualRegionRole, type ReadOnlyVisualRegionRole} from '../visual/controlRegistry'
-import type {VisualBuiltinLayoutReference, VisualLayoutBreakpoint, VisualLayoutDocument, VisualLayoutNode, VisualLayoutRegionTemplate} from '../visual/layout'
+import type {VisualBuiltinLayoutReference, VisualLayoutBreakpoint, VisualLayoutDocument, VisualLayoutNode, VisualLayoutRegionTemplate, VisualLayoutValue} from '../visual/layout'
 import {resolveVisualSurfaceLayout, type ResolvedVisualSurfaceLayout} from '../visual/layoutSurface'
-import type {VisualComposition} from '../visual/composition'
-import type {VisualEffectiveEntry, VisualSelectionSnapshot, VisualSource} from '../visual/rules'
+import {resolveEffectiveVisualParams, type VisualComposition} from '../visual/composition'
+import {emptyVisualComposition, normalizeVisualComposition} from '../visual/compositionModel'
+import {resolveVisualDeviceContext, VISUAL_DEVICE_FLOATING_WINDOW, VISUAL_LEGACY_FLOATING_SCOPE_KEY} from '../visual/device'
+import {emptyVisualIntents, emptyVisualSelection, normalizeVisualIntents, resolveVisualSelection, type VisualChoice, type VisualEffectiveEntry, type VisualIntents, type VisualSelectionSnapshot, type VisualSource} from '../visual/rules'
 
 export const FLOATING_LAYOUT_TARGET = 'layout:floating-lyrics'
 export const FLOATING_LAYOUT_SURFACE = 'floating-lyrics'
@@ -50,6 +52,7 @@ export type FloatingLayoutRequest = {
   readonly digest: string
   readonly title?: string
   readonly override?: VisualLayoutNode
+  readonly overrideBreakpoints?: readonly VisualLayoutBreakpoint[]
   readonly widgets: readonly FloatingLayoutWidgetRequest[]
 }
 
@@ -81,6 +84,10 @@ export type FloatingLyricsLayout = {
 type TreeState = {count: number; ids: Set<string>}
 type ParsedDocument = {root: VisualLayoutNode; breakpoints?: readonly VisualLayoutBreakpoint[]}
 type LayoutHeader = {source: VisualSource; reference: string; plugin: string; id: string; digest: string}
+type FloatingStageOverride = {
+  readonly root: VisualLayoutNode
+  readonly breakpoints?: readonly VisualLayoutBreakpoint[]
+}
 type FloatingSelection = {
   readonly entry: VisualEffectiveEntry
   readonly reference: string
@@ -89,8 +96,87 @@ type FloatingSelection = {
   readonly root: VisualLayoutNode
   readonly breakpoints?: readonly VisualLayoutBreakpoint[]
   readonly override?: VisualLayoutNode
+  readonly stageOverride?: FloatingStageOverride
   readonly widgetTargets: readonly string[]
   readonly layout: VisualLayoutDocument
+}
+
+/** Floating lyrics always resolve inside the floating display position of the
+ * current device, even when the host snapshot was produced for the main window. */
+export function floatingWindowSnapshot(snapshot: VisualSelectionSnapshot | undefined): VisualSelectionSnapshot | undefined {
+  if (!snapshot || snapshot.window === VISUAL_DEVICE_FLOATING_WINDOW) return snapshot
+  return Object.freeze({...snapshot, window: VISUAL_DEVICE_FLOATING_WINDOW})
+}
+
+/** Normalize scoped composition data for the floating window and keep legacy
+ * `floating|target` complete-tree overrides readable as `desktop@floating`. */
+export function floatingWindowComposition(composition: VisualComposition | undefined): VisualComposition | undefined {
+  if (!composition) return undefined
+  const normalized = normalizeVisualComposition(composition)
+  if (!Object.keys(normalized.layouts).some(key => key.startsWith(`${VISUAL_DEVICE_FLOATING_WINDOW}|`))) return normalized
+  const layouts = {...normalized.layouts}
+  for (const [key, override] of Object.entries(normalized.layouts)) {
+    const separator = key.indexOf('|')
+    if (separator <= 0 || key.slice(0, separator) !== VISUAL_DEVICE_FLOATING_WINDOW) continue
+    const targetKey = `${VISUAL_LEGACY_FLOATING_SCOPE_KEY}${key.slice(separator)}`
+    if (!Object.hasOwn(layouts, targetKey)) layouts[targetKey] = override
+  }
+  return Object.freeze({...normalized, layouts: Object.freeze(layouts)})
+}
+
+/** Normalize legacy `floating` device intents for the floating display position
+ * while keeping an explicit `desktop@floating` choice more specific. */
+export function floatingWindowIntents(intents: VisualIntents | undefined): VisualIntents {
+  if (!intents) return emptyVisualIntents()
+  const devices = intents.devices as Record<string, Readonly<Record<string, VisualChoice>>>
+  const legacy = devices[VISUAL_DEVICE_FLOATING_WINDOW]
+  if (!legacy) return intents
+  const scoped = devices[VISUAL_LEGACY_FLOATING_SCOPE_KEY] ?? {}
+  const merged: Record<string, Readonly<Record<string, VisualChoice>>> = {...devices, [VISUAL_LEGACY_FLOATING_SCOPE_KEY]: {...legacy, ...scoped}}
+  delete merged[VISUAL_DEVICE_FLOATING_WINDOW]
+  return normalizeVisualIntents({...intents, devices: merged})
+}
+
+export type FloatingWindowVisualContext = {
+  readonly platform?: string
+  readonly device?: string
+}
+
+export type FloatingWindowBuiltinLayout = {
+  readonly layout?: FloatingLyricsLayout
+  readonly params: Readonly<Record<string, VisualLayoutValue>>
+}
+
+/** Detect the desktop platform for the standalone floating window when it is
+ * not supplied by a host stage. The floating window only exists on desktop. */
+export function detectFloatingWindowPlatform(input?: {readonly userAgent?: string; readonly platform?: string}): string {
+  const userAgent = (input?.userAgent ?? (typeof navigator !== 'undefined' ? navigator.userAgent : '')).toLowerCase()
+  const platform = (input?.platform ?? '').toLowerCase()
+  if (/windows|win32/.test(userAgent) || /^win/.test(platform)) return 'windows'
+  if (/macintosh|mac os x|darwin/.test(userAgent) || /^mac/.test(platform)) return 'macos'
+  return 'linux'
+}
+
+/** Resolve the trusted built-in floating layout inside a standalone window.
+ * The window is read-only and never loads plugin documents: intents are
+ * resolved with no extensions/documents, so only a trusted built-in base can be
+ * selected and user semantic edits/parameters are applied to that base. */
+export function buildFloatingWindowBuiltin(intents: VisualIntents | undefined, compositionInput: VisualComposition | undefined, context: FloatingWindowVisualContext = {}): FloatingWindowBuiltinLayout {
+  const resolved = resolveVisualDeviceContext({
+    ...(typeof context.platform === 'string' && context.platform ? {platform: context.platform} : {}),
+    ...(typeof context.device === 'string' && context.device ? {device: context.device} : {}),
+    window: VISUAL_DEVICE_FLOATING_WINDOW
+  })
+  const composition = floatingWindowComposition(compositionInput) ?? emptyVisualComposition()
+  const snapshot = resolveVisualSelection({
+    intents: floatingWindowIntents(intents),
+    extensions: [],
+    documents: new Map(),
+    context: {platform: resolved.platform, device: resolved.device, window: resolved.window, reducedMotion: false}
+  })
+  const layout = buildFloatingLayoutModel(snapshot, composition)
+  const params = resolveEffectiveVisualParams(snapshot, composition)
+  return Object.freeze({...(layout ? {layout} : {}), params: Object.freeze(params)})
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -435,14 +521,25 @@ function selectionSnapshot(snapshot: VisualSelectionSnapshot): VisualSelectionSn
   return missing ? {...snapshot, byTarget} : snapshot
 }
 
+function defaultFloatingContextSnapshot(): VisualSelectionSnapshot {
+  const context = resolveVisualDeviceContext({window: VISUAL_DEVICE_FLOATING_WINDOW})
+  return emptyVisualSelection(emptyVisualIntents(), {platform: context.platform, device: context.device, window: context.window, reducedMotion: false})
+}
+
 function selectionFromResolution(resolution: ResolvedVisualSurfaceLayout): FloatingSelection | undefined {
   if (resolution.surface !== FLOATING_LAYOUT_SURFACE || resolution.layout.surface !== FLOATING_LAYOUT_SURFACE) return undefined
   const parsed = parseFloatingLayoutDocument(resolution.layout.root, resolution.layout.breakpoints, true)
   if (!parsed) return undefined
   const override = resolution.override ? normalizeFloatingLayoutNode(resolution.override.root, true) : undefined
+  const semantic = Boolean(resolution.adjustmentReport?.semantic)
+  const entry = resolution.entry
+  let stageOverride: FloatingStageOverride | undefined
+  if (semantic && entry.kind === 'plugin') {
+    stageOverride = {root: parsed.root}
+    if (parsed.breakpoints?.length) stageOverride = {root: parsed.root, breakpoints: parsed.breakpoints}
+  }
   const widgetTargets = override ? new Set<string>() : collectDocumentWidgetTargets(parsed)
   if (override) collectWidgetTargets(override, widgetTargets)
-  const entry = resolution.entry
   const base = resolution.base ?? entry.base
   const root = override ?? parsed.root
   const breakpoints = override ? undefined : parsed.breakpoints
@@ -453,26 +550,30 @@ function selectionFromResolution(resolution: ResolvedVisualSurfaceLayout): Float
     ...(base ? {base} : {}),
     root,
     ...(override ? {override} : {}),
+    ...(stageOverride ? {stageOverride} : {}),
     ...(breakpoints ? {breakpoints} : {}),
     widgetTargets: [...widgetTargets],
     layout: resolution.layout
   }
 }
 
-function builtinFloatingSelection(snapshot?: VisualSelectionSnapshot): FloatingSelection | undefined {
-  const contextSnapshot = snapshot ? {...snapshot, intents: {...snapshot.intents, regions: {}, devices: {}, global: {}}, entries: [], byTarget: {}, preset: undefined, conflicts: []} : undefined
-  const resolution = resolveVisualSurfaceLayout(contextSnapshot, undefined, FLOATING_LAYOUT_SURFACE)
+function builtinFloatingSelection(snapshot?: VisualSelectionSnapshot, composition?: VisualComposition): FloatingSelection | undefined {
+  const contextual = floatingWindowSnapshot(snapshot)
+  const contextSnapshot = contextual ? {...contextual, intents: {...contextual.intents, regions: {}, devices: {}, global: {}}, entries: [], byTarget: {}, preset: undefined, conflicts: []} : undefined
+  const resolution = resolveVisualSurfaceLayout(contextSnapshot, floatingWindowComposition(composition), FLOATING_LAYOUT_SURFACE)
   return resolution ? selectionFromResolution(resolution) : undefined
 }
 
 function resolveFloatingSelection(snapshot: VisualSelectionSnapshot | undefined, composition?: VisualComposition): FloatingSelection | undefined {
-  const resolution = resolveVisualSurfaceLayout(snapshot ? selectionSnapshot(snapshot) : undefined, composition, FLOATING_LAYOUT_SURFACE)
+  const contextSnapshot = floatingWindowSnapshot(snapshot)
+  const effectiveComposition = floatingWindowComposition(composition)
+  const resolution = resolveVisualSurfaceLayout(selectionSnapshot(contextSnapshot ?? defaultFloatingContextSnapshot()), effectiveComposition, FLOATING_LAYOUT_SURFACE)
   if (!resolution) return undefined
   if (resolution.entry.kind === 'plugin') {
-    if (!validPluginLayoutEntry(resolution.entry)) return builtinFloatingSelection(snapshot)
-    return selectionFromResolution(resolution) ?? builtinFloatingSelection(snapshot)
+    if (!validPluginLayoutEntry(resolution.entry)) return builtinFloatingSelection(contextSnapshot, effectiveComposition)
+    return selectionFromResolution(resolution) ?? builtinFloatingSelection(contextSnapshot, effectiveComposition)
   }
-  if (resolution.entry.kind !== 'builtin') return builtinFloatingSelection(snapshot)
+  if (resolution.entry.kind !== 'builtin') return builtinFloatingSelection(contextSnapshot, effectiveComposition)
   return selectionFromResolution(resolution)
 }
 
@@ -496,6 +597,10 @@ export function buildFloatingLayoutRequest(snapshot: VisualSelectionSnapshot | u
     })
   }
   const entry = selection.entry
+  const legacyOverride = selection.override
+  const semanticOverride = legacyOverride ? undefined : selection.stageOverride
+  const override = legacyOverride ?? semanticOverride?.root
+  const overrideBreakpoints = semanticOverride?.breakpoints
   return {
     target: FLOATING_LAYOUT_TARGET,
     source: entry.source,
@@ -504,7 +609,8 @@ export function buildFloatingLayoutRequest(snapshot: VisualSelectionSnapshot | u
     id: entry.id!,
     digest: entry.digest!,
     ...(boundedString(entry.title, 200) ? {title: entry.title} : {}),
-    ...(selection.override ? {override: selection.override} : {}),
+    ...(override ? {override} : {}),
+    ...(overrideBreakpoints?.length ? {overrideBreakpoints} : {}),
     widgets
   }
 }
@@ -638,8 +744,8 @@ export function floatingLayoutRendersRole(layout: Pick<FloatingLyricsLayout, 'ro
 /** The built-in floating template keeps the legacy two-line window appearance
  * (drag title, two lyric rows and no separate title/decoration/translation
  * regions). Imported author layouts are not compacted or rewritten here. */
-export function isFloatingBuiltinLayout(layout: Pick<FloatingLyricsLayout, 'source' | 'plugin'> | undefined): boolean {
-  return Boolean(layout && layout.source === 'builtin' && !layout.plugin)
+export function isFloatingBuiltinLayout(layout: Pick<FloatingLyricsLayout, 'source' | 'plugin' | 'reference'> | undefined): boolean {
+  return Boolean(layout && !layout.plugin && (layout.source === 'builtin' || layout.reference?.startsWith('builtin/')))
 }
 
 export function selectFloatingLayoutRoot(layout: Pick<FloatingLyricsLayout, 'root' | 'breakpoints'>, width: number): VisualLayoutNode {

@@ -194,7 +194,13 @@ test('composition drafts track device overrides, parameters, diffs and atomic pr
   assert.equal(api.visual.getVisualSelection().byTarget.preset.reference, 'clear.dream/presets/player')
   assert.equal(api.visual.getVisualLayoutOverride(draft.composition, 'layout:player', 'phone')?.layoutRef, 'clear.dream/layouts/player')
   api.visual.setVisualComposition(draft.composition)
-  assert.equal(storage.getItem('bilimusic.visual.composition.v1').includes('#ff5500'), true)
+  const stateRaw = storage.getItem(api.visual.VISUAL_STATE_STORAGE_KEY)
+  assert.equal(stateRaw === null, false)
+  const persistedState = JSON.parse(stateRaw)
+  assert.equal(persistedState.version, 2)
+  assert.ok(persistedState.revision >= 1)
+  assert.equal(persistedState.composition.params.accent, '#ff5500')
+  assert.equal(storage.getItem('bilimusic.visual.composition.v1'), null)
   assert.equal(api.visual.resolveEffectiveVisualParams(api.visual.getVisualSelection(), api.visual.getVisualComposition()).accent, '#ff5500')
 
   // Rejected commits retain the previous valid selection and composition.

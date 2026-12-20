@@ -1,25 +1,40 @@
 import {useSyncExternalStore} from 'react'
-import {isPublicVisualParamKey, isPublicVisualScalar, normalizeVisualLayoutTree, type VisualLayoutNode, type VisualLayoutOverride, type VisualLayoutValue} from './layout'
+import {isPublicVisualParamKey, isPublicVisualScalar, isVisualRegionId, normalizeVisualLayoutTree, type VisualLayoutNode, type VisualLayoutOverride, type VisualLayoutValue} from './layout'
+import {emptyVisualComposition, normalizeVisualComposition, normalizeCompositionParams, visualCompositionLayoutKey, VISUAL_COMPOSITION_KIND, VISUAL_COMPOSITION_SCHEMA, type VisualComposition} from './compositionModel'
+import {hasVisualLayoutAdjustmentLayers, normalizeVisualRegionAdjustment, parseVisualLayoutAdjustmentKey, visualAdjustmentScopeChain, visualLayoutAdjustmentKey, type VisualAdjustmentContext, type VisualRegionAdjustment} from './layoutAdjustments'
+import {isValidVisualDeviceKey, resolveVisualDeviceContext, visualDeviceKeys, visualDeviceLookupKeys} from './device'
 import {normalizeVisualIntents, normalizeVisualTarget, parseVisualReference, withVisualPreference, type VisualChoice, type VisualIntents, type VisualSelectionSnapshot} from './rules'
+import {commitVisualState, configureVisualStateStore, getVisualState, subscribeVisualState} from './storage'
 
-export const VISUAL_COMPOSITION_STORAGE_KEY = 'bilimusic.visual.composition.v1'
-export const VISUAL_COMPOSITION_SCHEMA = 1
-export const VISUAL_COMPOSITION_KIND = 'bilimusic.composition'
-
-export type VisualComposition = {
-  readonly version: 1
-  readonly params: Readonly<Record<string, VisualLayoutValue>>
-  readonly layouts: Readonly<Record<string, VisualLayoutOverride>>
-}
+export {VISUAL_COMPOSITION_KIND, VISUAL_COMPOSITION_SCHEMA, normalizeVisualComposition}
+export {VISUAL_COMPOSITION_STORAGE_KEY} from './compositionModel'
+export type {VisualComposition}
+export type {VisualAdjustmentContext, VisualAdjustmentLayer, VisualLayoutAdjustmentMap, VisualRegionAdjustment, VisualSkippedAdjustment} from './layoutAdjustments'
 
 export type VisualCompositionState = {readonly intents: VisualIntents; readonly composition: VisualComposition}
 
-export type VisualCompositionDraft = VisualCompositionState & {readonly scope: 'global' | 'device'; readonly device: string}
+export type VisualCompositionDraft = VisualCompositionState & {
+  readonly scope: 'global' | 'device'
+  readonly device: string
+  readonly window?: string
+  readonly platform?: string
+}
 
 export type VisualCompositionDiff =
-  | {readonly kind: 'binding'; readonly target: string; readonly scope: string; readonly before: string; readonly after: string}
-  | {readonly kind: 'params'; readonly key: string; readonly before: string; readonly after: string}
-  | {readonly kind: 'layout'; readonly target: string; readonly device: string; readonly before: string; readonly after: string}
+  | {readonly kind: 'binding'; readonly target: string; readonly scope: string; readonly before: string; readonly after: string; readonly ownerScope?: string}
+  | {readonly kind: 'params'; readonly key: string; readonly scope?: string; readonly before: string; readonly after: string; readonly ownerScope?: string}
+  | {readonly kind: 'layout'; readonly target: string; readonly device: string; readonly before: string; readonly after: string; readonly ownerScope?: string}
+  | {
+      readonly kind: 'adjustment'
+      readonly target: string
+      readonly device: string
+      readonly region: string
+      readonly op: string
+      readonly scope: string
+      readonly before: string
+      readonly after: string
+      readonly ownerScope?: string
+    }
 
 export type VisualCompositionExport = {
   readonly kind: typeof VISUAL_COMPOSITION_KIND
@@ -32,19 +47,53 @@ export type VisualCompositionImportResult = {readonly ok: true; readonly state: 
 
 export type VisualMissingDependency = {readonly target: string; readonly reason: string; readonly reference?: string}
 
-const DEVICE_KEY = /^[a-z][a-z0-9_-]{0,63}$/
-const DANGEROUS = new Set(['__proto__', 'constructor', 'prototype'])
-const MAX_LAYOUT_ENTRIES = 32
+type VisualCompositionScopeKind = 'region' | 'device' | 'global'
+
+export type VisualCompositionScopeOptions = {
+  readonly scope?: VisualCompositionScopeKind
+  readonly device?: string
+  readonly window?: string
+  readonly platform?: string
+}
+
+export type VisualCompositionContext = VisualAdjustmentContext
+
+export type VisualCompositionScopeSummary = {
+  readonly scope: string
+  readonly intents: boolean
+  readonly params: boolean
+  readonly layouts: boolean
+  readonly adjustments: boolean
+}
+
+export type VisualCompositionHistory = {
+  readonly past: readonly VisualCompositionState[]
+  readonly present: VisualCompositionState
+  readonly future: readonly VisualCompositionState[]
+  readonly limit: number
+}
+
+export type VisualImportMergeOptions = VisualCompositionScopeOptions & {readonly sourceScope?: string}
+
 const MAX_IMPORT_BYTES = 512 * 1024
+const MAX_HISTORY = 100
+const DANGEROUS = new Set(['__proto__', 'constructor', 'prototype'])
+const PRIVATE_IMPORT_KEYS = new Set(['permissions', 'permission', 'grants', 'grant', 'account', 'credentials', 'credential', 'tokens', 'token', 'authorization', 'cookie', 'password', 'secret', 'uid', 'session', 'private', 'privatestate'])
 
 function emptyComposition(): VisualComposition {
-  return Object.freeze({version: 1 as const, params: Object.freeze({}), layouts: Object.freeze({})})
+  return emptyVisualComposition()
 }
 
 function compareText(left: string, right: string) {
   if (left < right) return -1
   if (left > right) return 1
   return 0
+}
+
+function compareScopeKeys(left: string, right: string) {
+  if (left === 'global' && right !== 'global') return -1
+  if (right === 'global') return 1
+  return compareText(left, right)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -55,9 +104,11 @@ function plain(value: unknown): value is Record<string, unknown> {
   return isRecord(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
 }
 
-const PRIVATE_IMPORT_KEYS = new Set(['permissions', 'permission', 'grants', 'grant', 'account', 'credentials', 'credential', 'tokens', 'token', 'authorization', 'cookie', 'password', 'secret', 'uid', 'session', 'private', 'privatestate'])
-
 function inspectImportValue(value: unknown, found: Set<string>, pending: unknown[]): boolean {
+  if (Array.isArray(value)) {
+    for (const child of value) if (isRecord(child) || Array.isArray(child)) pending.push(child)
+    return false
+  }
   if (!isRecord(value)) return false
   for (const key of Object.keys(value)) {
     if (DANGEROUS.has(key)) return true
@@ -80,95 +131,26 @@ function scanImportKeys(root: unknown): {readonly dangerous: boolean; readonly p
 }
 
 function layoutKey(device: string, target: string) {
-  return `${device}|${target}`
-}
-
-function validDeviceKey(value: unknown): value is string {
-  return typeof value === 'string' && (value === 'global' || DEVICE_KEY.test(value))
-}
-
-function normalizeCompositionParams(value: unknown): Record<string, VisualLayoutValue> {
-  const params: Record<string, VisualLayoutValue> = {}
-  if (!plain(value)) return params
-  const entries = Object.entries(value)
-  if (entries.length > 64) return params
-  for (const [key, entry] of entries) {
-    if (isPublicVisualParamKey(key) && isPublicVisualScalar(entry)) params[key] = entry
-  }
-  return params
-}
-
-function normalizeCompositionLayoutEntry(key: string, raw: unknown): {readonly key: string; readonly override: VisualLayoutOverride} | undefined {
-  if (DANGEROUS.has(key) || key.length > 160 || !plain(raw)) return undefined
-  const separator = key.indexOf('|')
-  if (separator <= 0) return undefined
-  const device = key.slice(0, separator)
-  const target = normalizeVisualTarget(key.slice(separator + 1))
-  if (!validDeviceKey(device) || !target || !target.startsWith('layout:')) return undefined
-  const layoutRef = typeof raw.layoutRef === 'string' ? raw.layoutRef : ''
-  const parsed = parseVisualReference(layoutRef)
-  if (parsed?.kind !== 'plugin' || parsed.category !== 'layouts') return undefined
-  const root = normalizeVisualLayoutTree(raw.root, 'composition.layouts')
-  if (!root) return undefined
-  return {key: layoutKey(device, target), override: Object.freeze({layoutRef: parsed.reference, root})}
-}
-
-function normalizeCompositionLayouts(value: unknown): Record<string, VisualLayoutOverride> {
-  const layouts: Record<string, VisualLayoutOverride> = {}
-  if (!plain(value)) return layouts
-  for (const [key, raw] of Object.entries(value).slice(0, MAX_LAYOUT_ENTRIES)) {
-    const entry = normalizeCompositionLayoutEntry(key, raw)
-    if (entry) layouts[entry.key] = entry.override
-  }
-  return layouts
-}
-
-export function normalizeVisualComposition(value: unknown): VisualComposition {
-  if (!plain(value) || value.version !== 1) return emptyComposition()
-  return Object.freeze({
-    version: 1 as const,
-    params: Object.freeze(normalizeCompositionParams(value.params)),
-    layouts: Object.freeze(normalizeCompositionLayouts(value.layouts))
-  })
+  return visualCompositionLayoutKey(device, target)
 }
 
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>
 
-function defaultStorage(): StorageLike | undefined {
-  try {
-    return typeof localStorage !== 'undefined' ? localStorage : undefined
-  } catch {
-    return undefined
-  }
-}
-
-let storageOverride: StorageLike | undefined
-let loaded = false
-let currentComposition: VisualComposition = emptyComposition()
 const listeners = new Set<() => void>()
+let observedComposition: VisualComposition | undefined
+let observingStore = false
 
-function ensureLoaded() {
-  if (loaded) return
-  loaded = true
-  const storage = storageOverride ?? defaultStorage()
-  if (!storage) return
-  try {
-    const raw = storage.getItem(VISUAL_COMPOSITION_STORAGE_KEY)
-    if (raw) currentComposition = normalizeVisualComposition(JSON.parse(raw))
-  } catch {
-    currentComposition = emptyComposition()
+function observeCompositionStore() {
+  if (!observingStore) {
+    observingStore = true
+    subscribeVisualState(() => {
+      const next = getVisualState().composition
+      if (next === observedComposition) return
+      observedComposition = next
+      notify()
+    })
   }
-}
-
-function persist() {
-  const storage = storageOverride ?? defaultStorage()
-  if (!storage) return
-  try {
-    if (Object.keys(currentComposition.params).length === 0 && Object.keys(currentComposition.layouts).length === 0) storage.removeItem(VISUAL_COMPOSITION_STORAGE_KEY)
-    else storage.setItem(VISUAL_COMPOSITION_STORAGE_KEY, JSON.stringify(currentComposition))
-  } catch {
-    // In-memory preferences remain valid when storage is unavailable.
-  }
+  observedComposition = getVisualState().composition
 }
 
 function notify() {
@@ -181,27 +163,23 @@ function notify() {
   }
 }
 
-export function installVisualComposition(options: {readonly storage?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>} = {}) {
-  loaded = false
-  storageOverride = options.storage
-  currentComposition = emptyComposition()
-  ensureLoaded()
+export function installVisualComposition(options: {readonly storage?: StorageLike} = {}) {
+  const stopStore = configureVisualStateStore({storage: options.storage})
+  observeCompositionStore()
   notify()
   return () => {
-    loaded = false
-    storageOverride = undefined
-    currentComposition = emptyComposition()
+    stopStore()
+    observedComposition = undefined
     notify()
   }
 }
 
 export function getVisualComposition(): VisualComposition {
-  ensureLoaded()
-  return currentComposition
+  return getVisualState().composition
 }
 
 export function subscribeVisualComposition(listener: () => void) {
-  ensureLoaded()
+  observeCompositionStore()
   listeners.add(listener)
   return () => {
     listeners.delete(listener)
@@ -213,86 +191,292 @@ export function useVisualComposition(): VisualComposition {
 }
 
 export function setVisualComposition(value: unknown): VisualComposition {
-  ensureLoaded()
-  const next = normalizeVisualComposition(value)
-  if (JSON.stringify(next) === JSON.stringify(currentComposition)) return currentComposition
-  currentComposition = next
-  persist()
-  notify()
-  return currentComposition
+  const current = getVisualState()
+  const result = commitVisualState({baseRevision: current.revision, composition: value as VisualComposition})
+  if (!result.ok) return current.composition
+  return result.state.composition
 }
 
 export function clearVisualComposition(): VisualComposition {
   return setVisualComposition(emptyComposition())
 }
 
-/** Clear only the layout override for one device and target. Appearance
- * parameters and overrides for other devices or targets stay intact. */
-export function clearVisualLayoutOverride(targetInput: string, deviceInput: string): VisualComposition {
-  ensureLoaded()
+function isScopedDraft(draft: VisualCompositionState): draft is VisualCompositionDraft {
+  const candidate = draft as Partial<VisualCompositionDraft>
+  return (candidate.scope === 'global' || candidate.scope === 'device') && typeof candidate.device === 'string'
+}
+
+function canonicalDeviceScopeKey(deviceInput: string | undefined, windowInput?: string, platformInput?: string): string | undefined {
+  const device = typeof deviceInput === 'string' ? deviceInput.trim() : ''
+  const window = typeof windowInput === 'string' ? windowInput.trim() : ''
+  const platform = typeof platformInput === 'string' ? platformInput.trim() : ''
+  if (device === 'global' && !window) return 'global'
+  if (!device && !window && !platform) return undefined
+  const resolved = resolveVisualDeviceContext({
+    ...(platform ? {platform} : {}),
+    ...(device ? {device} : {}),
+    ...(window ? {window} : {})
+  })
+  return resolved.scopeKey
+}
+
+/** Canonical device/window key used for scoped parameters and drafts. */
+export function visualCompositionScopeKey(options: VisualCompositionScopeOptions = {}): string {
+  const scope = options.scope ?? 'device'
+  if (scope === 'global') return 'global'
+  const key = canonicalDeviceScopeKey(options.device, options.window, options.platform)
+  return key ?? 'desktop'
+}
+
+function scopeMatchKeys(scope: string, rawDevice?: string): string[] {
+  const keys: string[] = [scope]
+  const legacyFloating = rawDevice === 'floating' || scope === 'desktop@floating'
+  if (legacyFloating) {
+    if (!keys.includes('floating')) keys.push('floating')
+    if (!keys.includes('desktop@floating')) keys.push('desktop@floating')
+  }
+  return keys
+}
+
+function clearScopeKeys(device: string, windowName?: string): string[] {
+  const rawWindow = typeof windowName === 'string' ? windowName.trim() : ''
+  if (rawWindow && rawWindow !== 'main') return scopeMatchKeys(canonicalDeviceScopeKey(device, rawWindow) ?? device, device)
+  if (device === 'floating') return ['floating', 'desktop@floating']
+  return [device]
+}
+
+function draftScopeMatchKeys(draft: VisualCompositionState, scope: string, rawDevice?: string): readonly string[] {
+  if (scope === 'global') return ['global']
+  const device = rawDevice ?? (isScopedDraft(draft) ? draft.device : undefined)
+  return scopeMatchKeys(scope, device)
+}
+
+function layoutEntryDevice(key: string): string {
+  const separator = key.indexOf('|')
+  return separator > 0 ? key.slice(0, separator) : ''
+}
+
+function layoutEntryTarget(key: string): string {
+  const separator = key.indexOf('|')
+  return separator > 0 ? key.slice(separator + 1) : ''
+}
+
+function removeLayoutEntries(layouts: Readonly<Record<string, VisualLayoutOverride>>, isRemoved: (key: string) => boolean): Record<string, VisualLayoutOverride> {
+  const result: Record<string, VisualLayoutOverride> = {}
+  for (const [key, value] of Object.entries(layouts)) {
+    if (!isRemoved(key)) result[key] = value
+  }
+  return result
+}
+
+function removeAdjustmentEntries(adjustments: Readonly<Record<string, readonly VisualRegionAdjustment[]>>, isRemoved: (parsed: {readonly scope: string; readonly target: string}) => boolean): Record<string, readonly VisualRegionAdjustment[]> {
+  const result: Record<string, readonly VisualRegionAdjustment[]> = {}
+  for (const [key, value] of Object.entries(adjustments)) {
+    const parsed = parseVisualLayoutAdjustmentKey(key)
+    if (parsed && isRemoved(parsed)) continue
+    result[key] = value
+  }
+  return result
+}
+
+/** Clear only the layout override and region edits for one device/window scope
+ * and target. Appearance parameters and other scopes stay intact. */
+export function clearVisualLayoutOverride(targetInput: string, deviceInput: string, windowInput?: string): VisualComposition {
   const target = normalizeVisualTarget(targetInput)
-  if (!target || !target.startsWith('layout:') || !validDeviceKey(deviceInput)) return currentComposition
-  const key = layoutKey(deviceInput, target)
-  if (!Object.hasOwn(currentComposition.layouts, key)) return currentComposition
-  const layouts = {...currentComposition.layouts}
-  delete layouts[key]
+  const current = getVisualState().composition
+  if (!target || !target.startsWith('layout:') || !isValidVisualDeviceKey(deviceInput)) return current
+  const rawDevice = deviceInput.trim()
+  const keys = clearScopeKeys(rawDevice, windowInput)
+  const layouts = removeLayoutEntries(current.layouts, key => keys.includes(layoutEntryDevice(key)) && layoutEntryTarget(key) === target)
+  const adjustments = removeAdjustmentEntries(current.adjustments ?? {}, parsed => parsed.target === target && keys.includes(parsed.scope))
+  const changed = Object.keys(layouts).length !== Object.keys(current.layouts).length || Object.keys(adjustments).length !== Object.keys(current.adjustments ?? {}).length
+  if (!changed) return current
   return setVisualComposition({
     version: 1,
-    params: currentComposition.params,
-    layouts
+    params: current.params,
+    layouts,
+    ...(current.paramsByScope ? {paramsByScope: current.paramsByScope} : {}),
+    ...(Object.keys(adjustments).length ? {adjustments} : {})
   })
 }
 
-export function getVisualLayoutOverride(composition: VisualComposition, target: string, device: string): VisualLayoutOverride | undefined {
+/** Legacy complete-tree override lookup without semantic-adjustment masking. */
+export function getVisualLayoutFullOverride(composition: VisualComposition, target: string, device: string, window?: string): VisualLayoutOverride | undefined {
   const normalizedTarget = normalizeVisualTarget(target)
   if (!normalizedTarget) return undefined
-  if (validDeviceKey(device)) {
-    const direct = composition.layouts[layoutKey(device, normalizedTarget)]
+  for (const key of visualDeviceLookupKeys(device, window)) {
+    const direct = composition.layouts[layoutKey(key, normalizedTarget)]
     if (direct) return direct
   }
   return composition.layouts[layoutKey('global', normalizedTarget)]
 }
 
-export function resolveEffectiveVisualParams(snapshot: VisualSelectionSnapshot | undefined, composition: VisualComposition): Record<string, VisualLayoutValue> {
-  const preset = snapshot?.preset?.params
-  const result: Record<string, VisualLayoutValue> = {}
-  if (preset) {
-    for (const [key, value] of Object.entries(preset)) {
-      if (isPublicVisualParamKey(key) && isPublicVisualScalar(value)) result[key] = value
-    }
+export function getVisualLayoutOverride(composition: VisualComposition, target: string, device: string, window?: string): VisualLayoutOverride | undefined {
+  const candidate = getVisualLayoutFullOverride(composition, target, device, window)
+  if (!candidate) return undefined
+  const normalizedTarget = normalizeVisualTarget(target)
+  if (!normalizedTarget) return undefined
+  if (
+    hasVisualLayoutAdjustmentLayers(composition.adjustments, {
+      target: normalizedTarget,
+      layoutRef: candidate.layoutRef,
+      ...(device ? {device} : {}),
+      ...(window ? {window} : {})
+    })
+  )
+    return undefined
+  return candidate
+}
+
+function contextFromSnapshot(snapshot: VisualSelectionSnapshot | undefined, context?: VisualCompositionContext): VisualAdjustmentContext {
+  const platform = context?.platform ?? snapshot?.platform
+  const device = context?.device ?? snapshot?.device
+  const windowName = context?.window ?? snapshot?.window
+  return {
+    ...(platform ? {platform} : {}),
+    ...(device ? {device} : {}),
+    ...(windowName ? {window: windowName} : {})
   }
-  for (const [key, value] of Object.entries(composition.params)) {
-    if (isPublicVisualParamKey(key) && isPublicVisualScalar(value)) result[key] = value
+}
+
+function mergePublicParams(target: Record<string, VisualLayoutValue>, source: unknown) {
+  if (!isRecord(source)) return
+  for (const [key, value] of Object.entries(source)) {
+    if (isPublicVisualParamKey(key) && isPublicVisualScalar(value)) target[key] = value
+  }
+}
+
+/** Resolve appearance parameters for the current device/window. Preset values
+ * form the base, legacy shared params remain readable, and new scoped params
+ * override in global -> platform -> device -> window order. */
+export function resolveEffectiveVisualParams(snapshot: VisualSelectionSnapshot | undefined, composition: VisualComposition, context?: VisualCompositionContext): Record<string, VisualLayoutValue> {
+  const result: Record<string, VisualLayoutValue> = {}
+  mergePublicParams(result, snapshot?.preset?.params)
+  mergePublicParams(result, composition.params)
+  const scopeContext = contextFromSnapshot(snapshot, context)
+  if (composition.paramsByScope) {
+    for (const scope of visualAdjustmentScopeChain(scopeContext)) mergePublicParams(result, composition.paramsByScope[scope])
   }
   return result
+}
+
+export function resolveVisualParamsWithSources(snapshot: VisualSelectionSnapshot | undefined, composition: VisualComposition, context?: VisualCompositionContext): {readonly params: Record<string, VisualLayoutValue>; readonly sources: Readonly<Record<string, string>>} {
+  const params: Record<string, VisualLayoutValue> = {}
+  const sources: Record<string, string> = {}
+  const write = (source: unknown, label: string) => {
+    if (!isRecord(source)) return
+    for (const [key, value] of Object.entries(source)) {
+      if (!isPublicVisualParamKey(key) || !isPublicVisualScalar(value)) continue
+      params[key] = value
+      sources[key] = label
+    }
+  }
+  write(snapshot?.preset?.params, 'preset')
+  write(composition.params, 'legacy')
+  const scopeContext = contextFromSnapshot(snapshot, context)
+  if (composition.paramsByScope) {
+    for (const scope of visualAdjustmentScopeChain(scopeContext)) write(composition.paramsByScope[scope], scope)
+  }
+  return {params, sources}
+}
+
+/** Exact parameter override map for one editing scope, without inheritance. */
+export function getVisualScopeParams(composition: VisualComposition, options: VisualCompositionScopeOptions = {}): Readonly<Record<string, VisualLayoutValue>> {
+  const scope = visualCompositionScopeKey(options)
+  return composition.paramsByScope?.[scope] ?? {}
 }
 
 export function visualCompositionState(intents: VisualIntents, composition: VisualComposition): VisualCompositionState {
   return Object.freeze({intents: normalizeVisualIntents(intents), composition: normalizeVisualComposition(composition)})
 }
 
-export function visualCompositionDraft(intents: VisualIntents, composition: VisualComposition, scope: 'global' | 'device', device: string): VisualCompositionDraft {
-  return Object.freeze({...visualCompositionState(intents, composition), scope, device})
+export function visualCompositionDraft(intents: VisualIntents, composition: VisualComposition, scope: 'global' | 'device', device: string, context: {readonly window?: string; readonly platform?: string} = {}): VisualCompositionDraft {
+  return Object.freeze({
+    ...visualCompositionState(intents, composition),
+    scope,
+    device,
+    ...(context.window ? {window: context.window} : {}),
+    ...(context.platform ? {platform: context.platform} : {})
+  })
 }
 
-export function withDraftChoice(draft: VisualCompositionState, input: {readonly target: string; readonly choice: unknown; readonly scope?: 'region' | 'device' | 'global'; readonly device?: string}): VisualCompositionState {
+type DraftOperationContext = {
+  readonly scope: VisualCompositionScopeKind
+  readonly device: string
+  readonly window?: string
+  readonly platform?: string
+}
+
+function draftContext(draft: VisualCompositionState, input?: VisualCompositionScopeOptions): DraftOperationContext {
+  const candidate = draft as Partial<VisualCompositionDraft>
+  const scope = input?.scope ?? (candidate.scope === 'global' || candidate.scope === 'device' ? candidate.scope : 'device')
+  const device = input?.device ?? (typeof candidate.device === 'string' ? candidate.device : '')
+  const window = input?.window ?? candidate.window
+  const platform = input?.platform ?? candidate.platform
+  return {
+    scope,
+    device,
+    ...(window ? {window} : {}),
+    ...(platform ? {platform} : {})
+  }
+}
+
+function choiceForDraft(input: {readonly target: string; readonly choice?: unknown; readonly scope?: VisualCompositionScopeKind}, draft: VisualCompositionState, fallbackScope: (target: string) => VisualCompositionScopeKind): VisualCompositionState {
   const target = normalizeVisualTarget(input.target)
   if (!target) return draft
-  const scope = input.scope ?? (target === 'preset' || target.startsWith('layout:') ? 'global' : 'region')
-  const intents = withVisualPreference(draft.intents, scope, target, input.choice, input.device ?? '')
+  const context = draftContext(draft)
+  const scope = input.scope ?? fallbackScope(target)
+  let device = ''
+  if (scope === 'device') {
+    device = visualCompositionScopeKey({
+      scope: 'device',
+      device: context.device,
+      ...(context.window ? {window: context.window} : {}),
+      ...(context.platform ? {platform: context.platform} : {})
+    })
+  }
+  const intents = withVisualPreference(draft.intents, scope, target, input.choice, device)
   return {...draft, intents}
 }
 
-export function withDraftPreset(draft: VisualCompositionState, reference: string | null): VisualCompositionState {
-  return {...draft, intents: withVisualPreference(draft.intents, 'global', 'preset', reference, '')}
+export function withDraftChoice(draft: VisualCompositionState, input: {readonly target: string; readonly choice: unknown; readonly scope?: VisualCompositionScopeKind; readonly device?: string; readonly window?: string; readonly platform?: string}): VisualCompositionState {
+  const scoped = isScopedDraft(draft) ? draft : undefined
+  const fallback = scoped ? () => scoped.scope : (target: string) => (target === 'preset' || target.startsWith('layout:') ? 'global' : 'region')
+  const nextDraft = input.device || input.window || input.platform ? {...draft, ...(input.device ? {device: input.device} : {}), ...(input.window ? {window: input.window} : {}), ...(input.platform ? {platform: input.platform} : {})} : draft
+  return choiceForDraft(input, nextDraft, fallback)
 }
 
-export function withDraftLayout(draft: VisualCompositionState, input: {readonly target: string; readonly layoutRef: string; readonly root: VisualLayoutNode | undefined; readonly scope: 'global' | 'device'; readonly device?: string}): VisualCompositionState {
+/** Scoped choice edit; defaults to the draft's current scope/device. */
+export function withScopedDraftChoice(draft: VisualCompositionState, input: {readonly target: string; readonly choice: unknown; readonly scope?: VisualCompositionScopeKind; readonly device?: string; readonly window?: string; readonly platform?: string}): VisualCompositionState {
+  const scoped = isScopedDraft(draft) ? draft : undefined
+  const nextDraft = input.device || input.window || input.platform ? {...draft, ...(input.device ? {device: input.device} : {}), ...(input.window ? {window: input.window} : {}), ...(input.platform ? {platform: input.platform} : {})} : draft
+  return choiceForDraft(input, nextDraft, () => scoped?.scope ?? 'device')
+}
+
+export function withScopedDraftPreset(draft: VisualCompositionState, reference: string | {readonly kind: 'builtin'} | null | undefined, options?: VisualCompositionScopeOptions): VisualCompositionState {
+  const scoped = isScopedDraft(draft) ? draft : undefined
+  const scope = options?.scope ?? scoped?.scope ?? 'device'
+  const nextDraft = options ? {...draft, ...(options.device ? {device: options.device} : {}), ...(options.window ? {window: options.window} : {}), ...(options.platform ? {platform: options.platform} : {})} : draft
+  return choiceForDraft({target: 'preset', choice: reference ?? null}, nextDraft, () => scope)
+}
+
+export function withDraftPreset(draft: VisualCompositionState, reference: string | {readonly kind: 'builtin'} | null | undefined, options?: VisualCompositionScopeOptions): VisualCompositionState {
+  if (!options && !isScopedDraft(draft)) return {...draft, intents: withVisualPreference(draft.intents, 'global', 'preset', reference ?? null, '')}
+  return withScopedDraftPreset(draft, reference, options)
+}
+
+function applyDraftLayout(draft: VisualCompositionState, input: {readonly target: string; readonly layoutRef: string; readonly root: VisualLayoutNode | undefined; readonly scope?: 'global' | 'device'; readonly device?: string; readonly window?: string; readonly platform?: string}): VisualCompositionState {
   const target = normalizeVisualTarget(input.target)
   const parsed = input.layoutRef ? parseVisualReference(input.layoutRef) : undefined
   if (!target || !target.startsWith('layout:') || parsed?.kind !== 'plugin' || parsed.category !== 'layouts') return draft
-  const device = input.scope === 'device' ? (input.device ?? '') : 'global'
-  if (!validDeviceKey(device)) return draft
+  const context = draftContext(draft, input)
+  let device: string | undefined
+  if (input.scope === 'global') device = 'global'
+  else {
+    device = canonicalDeviceScopeKey(context.device, context.window, context.platform)
+    if (!device) return draft
+  }
+  if (!isValidVisualDeviceKey(device)) return draft
   const key = layoutKey(device, target)
   const layouts: Record<string, VisualLayoutOverride> = {...draft.composition.layouts}
   if (input.root) {
@@ -300,21 +484,193 @@ export function withDraftLayout(draft: VisualCompositionState, input: {readonly 
     if (!root) return draft
     layouts[key] = Object.freeze({layoutRef: parsed.reference, root})
   } else delete layouts[key]
-  return {...draft, composition: normalizeVisualComposition({version: 1, params: draft.composition.params, layouts})}
+  return {...draft, composition: normalizeVisualComposition({...draft.composition, layouts})}
+}
+
+export function withScopedDraftLayout(draft: VisualCompositionState, input: {readonly target: string; readonly layoutRef: string; readonly root: VisualLayoutNode | undefined; readonly scope?: 'global' | 'device'; readonly device?: string; readonly window?: string; readonly platform?: string}): VisualCompositionState {
+  const scoped = isScopedDraft(draft) ? draft : undefined
+  const scope = input.scope ?? (scoped?.scope === 'global' ? 'global' : 'device')
+  return applyDraftLayout(draft, {...input, scope})
+}
+
+export function withDraftLayout(draft: VisualCompositionState, input: {readonly target: string; readonly layoutRef: string; readonly root: VisualLayoutNode | undefined; readonly scope: 'global' | 'device'; readonly device?: string; readonly window?: string; readonly platform?: string}): VisualCompositionState {
+  return applyDraftLayout(draft, input)
+}
+
+function resolveDraftScopeKey(draft: VisualCompositionState, options?: VisualCompositionScopeOptions): string | undefined {
+  const scoped = isScopedDraft(draft) ? draft : undefined
+  const scope = options?.scope ?? scoped?.scope ?? 'device'
+  if (scope === 'global') return 'global'
+  if (scope !== 'device') return undefined
+  return visualCompositionScopeKey({
+    scope: 'device',
+    device: options?.device ?? scoped?.device,
+    window: options?.window ?? scoped?.window,
+    platform: options?.platform ?? scoped?.platform
+  })
+}
+
+export function withScopedDraftParam(draft: VisualCompositionState, key: string, value: VisualLayoutValue | null | undefined, options?: VisualCompositionScopeOptions): VisualCompositionState {
+  if (!isPublicVisualParamKey(key)) return draft
+  const scopeKey = resolveDraftScopeKey(draft, options)
+  if (!scopeKey) return draft
+  const current = draft.composition.paramsByScope ?? {}
+  const params = {...(current[scopeKey] ?? {})}
+  if (value === null || value === undefined) delete params[key]
+  else if (isPublicVisualScalar(value)) params[key] = value
+  else return draft
+  const paramsByScope = {...current}
+  if (Object.keys(params).length) paramsByScope[scopeKey] = Object.freeze(params)
+  else delete paramsByScope[scopeKey]
+  return {...draft, composition: normalizeVisualComposition({...draft.composition, paramsByScope})}
 }
 
 export function withDraftParam(draft: VisualCompositionState, key: string, value: VisualLayoutValue | null | undefined): VisualCompositionState {
   if (!isPublicVisualParamKey(key)) return draft
+  if (isScopedDraft(draft)) return withScopedDraftParam(draft, key, value, {scope: draft.scope === 'global' ? 'global' : 'device'})
   const params: Record<string, VisualLayoutValue> = {...draft.composition.params}
   if (value === null || value === undefined) delete params[key]
   else if (isPublicVisualScalar(value)) params[key] = value
   else return draft
-  return {...draft, composition: normalizeVisualComposition({version: 1, params, layouts: draft.composition.layouts})}
+  return {...draft, composition: normalizeVisualComposition({...draft.composition, params})}
+}
+
+export type VisualRegionAdjustmentDraftInput = VisualCompositionScopeOptions & {
+  readonly scope?: 'global' | 'device'
+  readonly target: string
+  readonly layoutRef: string
+  readonly region: string
+  readonly adjustment: VisualRegionAdjustment | null | undefined
+}
+
+/** Save one semantic region edit (null clears the current-scope entry so the
+ * lower scope can be inherited again). Edits remain attached to the stable
+ * layout reference family and region id. */
+export function withScopedDraftRegionAdjustment(draft: VisualCompositionState, input: VisualRegionAdjustmentDraftInput): VisualCompositionState {
+  const target = normalizeVisualTarget(input.target)
+  if (!target || !target.startsWith('layout:') || !isVisualRegionId(input.region)) return draft
+  const scope = resolveDraftScopeKey(draft, input)
+  if (!scope) return draft
+  const key = visualLayoutAdjustmentKey(scope, target, input.layoutRef)
+  if (!key) return draft
+  const normalized = input.adjustment === null || input.adjustment === undefined ? null : normalizeVisualRegionAdjustment(input.adjustment)
+  if (input.adjustment !== null && input.adjustment !== undefined && !normalized) return draft
+  const map: Record<string, readonly VisualRegionAdjustment[]> = {...(draft.composition.adjustments ?? {})}
+  const list = [...(map[key] ?? [])].filter(item => item.region !== input.region)
+  if (normalized) list.push(normalized)
+  if (list.length > 128) list.splice(0, list.length - 128)
+  if (list.length) map[key] = Object.freeze(list)
+  else delete map[key]
+  return {...draft, composition: normalizeVisualComposition({...draft.composition, adjustments: map})}
+}
+
+export function clearScopedDraftRegionAdjustment(draft: VisualCompositionState, input: VisualCompositionScopeOptions & {readonly scope?: 'global' | 'device'; readonly target: string; readonly layoutRef: string; readonly region: string}): VisualCompositionState {
+  return withScopedDraftRegionAdjustment(draft, {...input, adjustment: null})
+}
+
+export function withScopedDraftRegionRestore(draft: VisualCompositionState, input: VisualCompositionScopeOptions & {readonly scope?: 'global' | 'device'; readonly target: string; readonly layoutRef: string; readonly region: string}): VisualCompositionState {
+  return withScopedDraftRegionAdjustment(draft, {...input, adjustment: {op: 'restore', region: input.region}})
+}
+
+export function withScopedDraftRegionHide(draft: VisualCompositionState, input: VisualCompositionScopeOptions & {readonly scope?: 'global' | 'device'; readonly target: string; readonly layoutRef: string; readonly region: string}): VisualCompositionState {
+  return withScopedDraftRegionAdjustment(draft, {...input, adjustment: {op: 'hide', region: input.region}})
+}
+
+/** Clear complete-tree overrides and semantic edits for one layout target in
+ * the current scope, preserving other scopes and appearance parameters. */
+export function clearScopedDraftLayoutState(draft: VisualCompositionState, input: VisualCompositionScopeOptions & {readonly scope?: 'global' | 'device'; readonly target: string}): VisualCompositionState {
+  const target = normalizeVisualTarget(input.target)
+  if (!target || !target.startsWith('layout:')) return draft
+  const scope = resolveDraftScopeKey(draft, input)
+  if (!scope) return draft
+  const keys = draftScopeMatchKeys(draft, scope, input.device)
+  const layouts = removeLayoutEntries(draft.composition.layouts, key => keys.includes(layoutEntryDevice(key)) && layoutEntryTarget(key) === target)
+  const adjustments = removeAdjustmentEntries(draft.composition.adjustments ?? {}, parsed => parsed.target === target && keys.includes(parsed.scope))
+  return {
+    ...draft,
+    composition: normalizeVisualComposition({
+      ...draft.composition,
+      layouts,
+      ...(Object.keys(adjustments).length ? {adjustments} : {adjustments: undefined})
+    })
+  }
+}
+
+function restoreScopeIntents(intents: VisualIntents, scopeKey: string, keys: readonly string[]): VisualIntents {
+  if (scopeKey === 'global') return normalizeVisualIntents({...intents, global: {}})
+  const devices = {...intents.devices}
+  for (const key of keys) delete devices[key]
+  return normalizeVisualIntents({...intents, devices})
+}
+
+/** Pure local recovery: clear the current device (or global) scope while
+ * preserving legacy global/region values and every other device scope. */
+export function restoreVisualScopeDraft(draft: VisualCompositionState, options: VisualCompositionScopeOptions = {}): VisualCompositionState {
+  const scoped = isScopedDraft(draft) ? draft : undefined
+  const scope = options.scope ?? scoped?.scope ?? 'device'
+  if (scope !== 'device' && scope !== 'global') return draft
+  const scopeKey = scope === 'global' ? 'global' : canonicalDeviceScopeKey(options.device ?? scoped?.device, options.window ?? scoped?.window, options.platform ?? scoped?.platform)
+  if (!scopeKey) return draft
+  const keys = draftScopeMatchKeys(draft, scopeKey, options.device ?? scoped?.device)
+  const intents = restoreScopeIntents(draft.intents, scopeKey, keys)
+  const paramsByScope = {...(draft.composition.paramsByScope ?? {})}
+  for (const key of keys) delete paramsByScope[key]
+  const layouts = removeLayoutEntries(draft.composition.layouts, key => keys.includes(layoutEntryDevice(key)))
+  const adjustments = removeAdjustmentEntries(draft.composition.adjustments ?? {}, parsed => keys.includes(parsed.scope))
+  const params = scopeKey === 'global' ? {} : draft.composition.params
+  const composition = normalizeVisualComposition({
+    version: 1,
+    params,
+    layouts,
+    ...(Object.keys(paramsByScope).length ? {paramsByScope} : {}),
+    ...(Object.keys(adjustments).length ? {adjustments} : {})
+  })
+  return {...draft, intents, composition}
+}
+
+export function withVisualCompositionHistoryState(draft: VisualCompositionState): VisualCompositionState {
+  return {intents: normalizeVisualIntents(draft.intents), composition: normalizeVisualComposition(draft.composition)}
+}
+
+function sameCompositionState(left: VisualCompositionState, right: VisualCompositionState) {
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
+export function createVisualCompositionHistory(initial: VisualCompositionState, limit = 50): VisualCompositionHistory {
+  const bounded = Math.max(1, Math.min(MAX_HISTORY, Math.floor(limit) || 50))
+  return Object.freeze({past: Object.freeze([]), present: withVisualCompositionHistoryState(initial), future: Object.freeze([]), limit: bounded})
+}
+
+export function commitVisualCompositionHistory(history: VisualCompositionHistory, next: VisualCompositionState): VisualCompositionHistory {
+  const normalized = withVisualCompositionHistoryState(next)
+  if (sameCompositionState(history.present, normalized)) return history
+  const past = [...history.past, history.present].slice(-history.limit)
+  return Object.freeze({past: Object.freeze(past), present: normalized, future: Object.freeze([]), limit: history.limit})
+}
+
+export function undoVisualCompositionHistory(history: VisualCompositionHistory): VisualCompositionHistory {
+  if (!history.past.length) return history
+  const previous = history.past[history.past.length - 1]
+  const past = history.past.slice(0, -1)
+  const future = [history.present, ...history.future].slice(0, history.limit)
+  return Object.freeze({past: Object.freeze(past), present: previous, future: Object.freeze(future), limit: history.limit})
+}
+
+export function redoVisualCompositionHistory(history: VisualCompositionHistory): VisualCompositionHistory {
+  if (!history.future.length) return history
+  const next = history.future[0]
+  const future = history.future.slice(1)
+  const past = [...history.past, history.present].slice(-history.limit)
+  return Object.freeze({past: Object.freeze(past), present: next, future: Object.freeze(future), limit: history.limit})
+}
+
+export function resetVisualCompositionHistory(history: VisualCompositionHistory, next: VisualCompositionState): VisualCompositionHistory {
+  return Object.freeze({past: Object.freeze([]), present: withVisualCompositionHistoryState(next), future: Object.freeze([]), limit: history.limit})
 }
 
 function describeChoice(choice: VisualChoice | undefined): string {
   if (!choice) return '跟随上层'
-  if (choice.kind === 'builtin') return '内置'
+  if (choice.kind === 'builtin') return choice.version ? `内置 v${choice.version}` : '内置'
   if (choice.kind === 'off') return '关闭'
   return choice.ref
 }
@@ -337,7 +693,7 @@ function choiceMapDiff(kind: 'regions' | 'devices' | 'global', before: VisualCom
       const targets = [...new Set([...Object.keys(beforeMap), ...Object.keys(afterMap)])].sort(compareText)
       for (const target of targets) {
         if (JSON.stringify(beforeMap[target]) === JSON.stringify(afterMap[target])) continue
-        result.push({kind: 'binding', target, scope: `${scope}:${device}`, before: describeChoice(beforeMap[target]), after: describeChoice(afterMap[target])})
+        result.push({kind: 'binding', target, scope: `${scope}:${device}`, before: describeChoice(beforeMap[target]), after: describeChoice(afterMap[target]), ownerScope: device})
       }
     }
     return result
@@ -347,7 +703,86 @@ function choiceMapDiff(kind: 'regions' | 'devices' | 'global', before: VisualCom
   const targets = [...new Set([...Object.keys(beforeMap), ...Object.keys(afterMap)])].sort(compareText)
   for (const target of targets) {
     if (JSON.stringify(beforeMap[target]) === JSON.stringify(afterMap[target])) continue
-    result.push({kind: 'binding', target, scope, before: describeChoice(beforeMap[target]), after: describeChoice(afterMap[target])})
+    result.push({kind: 'binding', target, scope, before: describeChoice(beforeMap[target]), after: describeChoice(afterMap[target]), ownerScope: kind === 'regions' ? 'region' : 'global'})
+  }
+  return result
+}
+
+function describeParamValue(value: VisualLayoutValue | undefined): string {
+  return Object.is(value, undefined) ? '默认' : String(value)
+}
+
+function paramMapDiff(before: Readonly<Record<string, VisualLayoutValue>> | undefined, after: Readonly<Record<string, VisualLayoutValue>> | undefined, scope: string | undefined, ownerScope: string): VisualCompositionDiff[] {
+  const result: VisualCompositionDiff[] = []
+  const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].sort(compareText)
+  for (const key of keys) {
+    const left = before?.[key]
+    const right = after?.[key]
+    if (JSON.stringify(left) === JSON.stringify(right)) continue
+    result.push({
+      kind: 'params',
+      key,
+      ...(scope ? {scope} : {}),
+      before: describeParamValue(left),
+      after: describeParamValue(right),
+      ownerScope
+    })
+  }
+  return result
+}
+
+function groupAdjustmentsByRegion(list: readonly VisualRegionAdjustment[]): Map<string, VisualRegionAdjustment[]> {
+  const regions = new Map<string, VisualRegionAdjustment[]>()
+  for (const item of list) {
+    const current = regions.get(item.region) ?? []
+    current.push(item)
+    regions.set(item.region, current)
+  }
+  return regions
+}
+
+function describeRegionAdjustments(list: readonly VisualRegionAdjustment[] | undefined): string {
+  if (!list?.length) return '跟随默认'
+  return list
+    .map(item => {
+      if (item.op === 'hide') return '隐藏'
+      if (item.op === 'replace') return '替换'
+      if (item.op === 'restore') return '还原'
+      return item.before ? `移到 ${item.before} 前` : `移到 ${item.after} 后`
+    })
+    .join(' + ')
+}
+
+function adjustmentDiff(current: VisualCompositionState, draft: VisualCompositionState): VisualCompositionDiff[] {
+  const result: VisualCompositionDiff[] = []
+  const beforeMap = current.composition.adjustments ?? {}
+  const afterMap = draft.composition.adjustments ?? {}
+  const keys = [...new Set([...Object.keys(beforeMap), ...Object.keys(afterMap)])].sort(compareText)
+  for (const key of keys) {
+    const before = beforeMap[key] ?? []
+    const after = afterMap[key] ?? []
+    if (JSON.stringify(before) === JSON.stringify(after)) continue
+    const parsed = parseVisualLayoutAdjustmentKey(key)
+    if (!parsed) continue
+    const beforeRegions = groupAdjustmentsByRegion(before)
+    const afterRegions = groupAdjustmentsByRegion(after)
+    const regionIds = [...new Set([...beforeRegions.keys(), ...afterRegions.keys()])].sort(compareText)
+    for (const region of regionIds) {
+      const left = beforeRegions.get(region)
+      const right = afterRegions.get(region)
+      if (JSON.stringify(left) === JSON.stringify(right)) continue
+      result.push({
+        kind: 'adjustment',
+        target: parsed.target,
+        device: parsed.scope,
+        region,
+        op: right?.length ? right.map(item => item.op).join('+') : 'restore',
+        scope: parsed.scope,
+        before: describeRegionAdjustments(left),
+        after: describeRegionAdjustments(right),
+        ownerScope: parsed.scope
+      })
+    }
   }
   return result
 }
@@ -357,12 +792,10 @@ export function diffVisualComposition(current: VisualCompositionState, draft: Vi
   result.push(...choiceMapDiff('regions', current.intents, draft.intents, '当前区域'))
   result.push(...choiceMapDiff('global', current.intents, draft.intents, '所有设备'))
   result.push(...choiceMapDiff('devices', current.intents, draft.intents, '设备覆盖'))
-  const paramKeys = [...new Set([...Object.keys(current.composition.params), ...Object.keys(draft.composition.params)])].sort(compareText)
-  for (const key of paramKeys) {
-    const before = current.composition.params[key]
-    const after = draft.composition.params[key]
-    if (JSON.stringify(before) === JSON.stringify(after)) continue
-    result.push({kind: 'params', key, before: Object.is(before, undefined) ? '默认' : String(before), after: Object.is(after, undefined) ? '默认' : String(after)})
+  result.push(...paramMapDiff(current.composition.params, draft.composition.params, undefined, 'global'))
+  const scopeKeys = [...new Set([...Object.keys(current.composition.paramsByScope ?? {}), ...Object.keys(draft.composition.paramsByScope ?? {})])].sort(compareText)
+  for (const scope of scopeKeys) {
+    result.push(...paramMapDiff(current.composition.paramsByScope?.[scope], draft.composition.paramsByScope?.[scope], scope, scope))
   }
   const layoutKeys = [...new Set([...Object.keys(current.composition.layouts), ...Object.keys(draft.composition.layouts)])].sort(compareText)
   for (const key of layoutKeys) {
@@ -377,22 +810,72 @@ export function diffVisualComposition(current: VisualCompositionState, draft: Vi
       target,
       device,
       before: before ? `${before.layoutRef} / ${before.root.children?.length ?? 0} 项` : '默认布局',
-      after: after ? `${after.layoutRef} / ${after.root.children?.length ?? 0} 项` : '默认布局'
+      after: after ? `${after.layoutRef} / ${after.root.children?.length ?? 0} 项` : '默认布局',
+      ownerScope: device
     })
   }
+  result.push(...adjustmentDiff(current, draft))
   return result
+}
+
+export function diffVisualCompositionByScope(current: VisualCompositionState, draft: VisualCompositionState): readonly {readonly scope: string; readonly diffs: readonly VisualCompositionDiff[]}[] {
+  const groups = new Map<string, VisualCompositionDiff[]>()
+  for (const item of diffVisualComposition(current, draft)) {
+    const scope = item.ownerScope ?? 'global'
+    const list = groups.get(scope) ?? []
+    list.push(item)
+    groups.set(scope, list)
+  }
+  return Object.freeze([...groups.entries()].sort(([left], [right]) => compareText(left, right)).map(([scope, diffs]) => Object.freeze({scope, diffs: Object.freeze(diffs)})))
+}
+
+export function changedVisualCompositionScopes(current: VisualCompositionState, draft: VisualCompositionState): readonly string[] {
+  return Object.freeze(diffVisualCompositionByScope(current, draft).map(group => group.scope))
+}
+
+export function listVisualCompositionScopes(state: VisualCompositionState): readonly VisualCompositionScopeSummary[] {
+  const scopes = new Set<string>(['global'])
+  for (const scope of Object.keys(state.intents.devices)) scopes.add(scope)
+  for (const scope of Object.keys(state.composition.paramsByScope ?? {})) scopes.add(scope)
+  for (const key of Object.keys(state.composition.layouts)) {
+    const device = layoutEntryDevice(key)
+    if (device && isValidVisualDeviceKey(device)) scopes.add(device)
+  }
+  for (const key of Object.keys(state.composition.adjustments ?? {})) {
+    const parsed = parseVisualLayoutAdjustmentKey(key)
+    if (parsed) scopes.add(parsed.scope)
+  }
+  return Object.freeze(
+    [...scopes].sort(compareScopeKeys).map(scope => {
+      const deviceIntents = scope === 'global' ? state.intents.global : (state.intents.devices[scope] ?? {})
+      const scopedParams = state.composition.paramsByScope?.[scope]
+      return Object.freeze({
+        scope,
+        intents: Object.keys(deviceIntents).length > 0,
+        params: scope === 'global' ? Object.keys(state.composition.params).length > 0 || Boolean(scopedParams && Object.keys(scopedParams).length > 0) : Boolean(scopedParams && Object.keys(scopedParams).length > 0),
+        layouts: Object.keys(state.composition.layouts).some(key => layoutEntryDevice(key) === scope),
+        adjustments: Object.keys(state.composition.adjustments ?? {}).some(key => parseVisualLayoutAdjustmentKey(key)?.scope === scope)
+      })
+    })
+  )
 }
 
 export function exportVisualComposition(intents: VisualIntents, composition: VisualComposition): VisualCompositionExport {
   const normalizedIntents = normalizeVisualIntents(intents)
   const normalizedComposition = normalizeVisualComposition(composition)
   // Rebuild only public contribution references, scalar appearance parameters
-  // and layout tree overrides. Account identity, grants and local paths are never copied.
+  // and layout overrides/adjustments. Account identity, grants and local paths are never copied.
   return {
     kind: VISUAL_COMPOSITION_KIND,
     schema: VISUAL_COMPOSITION_SCHEMA,
     intents: {version: 1, regions: normalizedIntents.regions, devices: normalizedIntents.devices, global: normalizedIntents.global},
-    composition: {version: 1, params: normalizedComposition.params, layouts: normalizedComposition.layouts}
+    composition: {
+      version: 1,
+      params: normalizedComposition.params,
+      layouts: normalizedComposition.layouts,
+      ...(normalizedComposition.paramsByScope ? {paramsByScope: normalizedComposition.paramsByScope} : {}),
+      ...(normalizedComposition.adjustments ? {adjustments: normalizedComposition.adjustments} : {})
+    }
   }
 }
 
@@ -427,9 +910,25 @@ function objectKeyCount(value: unknown): number {
   return plain(value) ? Object.keys(value).length : 0
 }
 
+function scopedParamCount(value: unknown): number {
+  if (!plain(value)) return 0
+  let count = 0
+  for (const entry of Object.values(value)) count += objectKeyCount(entry)
+  return count
+}
+
+function adjustmentOpCount(value: unknown): number {
+  if (!plain(value)) return 0
+  let count = 0
+  for (const entry of Object.values(value)) if (Array.isArray(entry)) count += entry.length
+  return count
+}
+
 function appendImportWarnings(warnings: string[], rawComposition: unknown, composition: VisualComposition) {
   if (rawComposition === undefined || !plain(rawComposition)) return
   if (objectKeyCount(rawComposition.params) > Object.keys(composition.params).length) warnings.push('已忽略不允许分享的外观参数')
+  if (scopedParamCount(rawComposition.paramsByScope) > scopedParamCount(composition.paramsByScope)) warnings.push('已忽略不允许分享的设备外观参数')
+  if (adjustmentOpCount(rawComposition.adjustments) > adjustmentOpCount(composition.adjustments)) warnings.push('已忽略无效的布局区域调整')
   if (objectKeyCount(rawComposition.layouts) > Object.keys(composition.layouts).length) warnings.push('已忽略无效的布局覆盖')
 }
 
@@ -442,10 +941,117 @@ export function parseVisualCompositionImport(input: unknown, options: {readonly 
   if (!document.ok) return document
   if (!plain(document.rawIntents) || document.rawIntents.version !== 1) return {ok: false, reason: '搭配意图版本不受支持'}
   const intents = normalizeVisualIntents(document.rawIntents)
-  const composition = document.rawComposition === undefined ? emptyComposition() : normalizeVisualComposition(document.rawComposition)
+  let composition: VisualComposition
+  if (document.rawComposition === undefined) composition = emptyComposition()
+  else {
+    if (!plain(document.rawComposition) || document.rawComposition.version !== 1) return {ok: false, reason: '搭配外观数据版本不受支持'}
+    composition = normalizeVisualComposition(document.rawComposition)
+  }
   const warnings = scan.privateKeys.map(key => `已忽略权限或私有字段 ${key}`)
   appendImportWarnings(warnings, document.rawComposition, composition)
   return {ok: true, state: visualCompositionState(intents, composition), warnings}
+}
+
+/** Merge an imported composition only into the chosen scope. Matching source
+ * scope records are rewritten to the current device/window key; legacy global
+ * data and every other device scope remain byte-for-byte unchanged. */
+type ImportMergeContext = {
+  readonly scope: 'global' | 'device'
+  readonly targetScope: string
+  readonly targetKeys: readonly string[]
+  readonly sourceKeys: readonly string[]
+}
+
+function mergeImportContext(options: VisualImportMergeOptions): ImportMergeContext | undefined {
+  const scope = options.scope === 'global' ? 'global' : 'device'
+  const targetScope = scope === 'global' ? 'global' : canonicalDeviceScopeKey(options.device, options.window, options.platform)
+  if (!targetScope) return undefined
+  const sourceInput = options.sourceScope?.trim() ?? targetScope
+  const sourceScope = scope === 'global' ? 'global' : (canonicalDeviceScopeKey(sourceInput) ?? sourceInput)
+  return {
+    scope,
+    targetScope,
+    targetKeys: scope === 'global' ? ['global'] : scopeMatchKeys(targetScope, options.device),
+    sourceKeys: scope === 'global' ? ['global'] : scopeMatchKeys(sourceScope, sourceInput)
+  }
+}
+
+function lookupDeviceIntents(devices: VisualIntents['devices'], key: string): Readonly<Record<string, VisualChoice>> | undefined {
+  return devices[key]
+}
+
+function sourceDeviceIntents(devices: VisualIntents['devices'], keys: readonly string[]): Readonly<Record<string, VisualChoice>> | undefined {
+  for (const key of keys) {
+    const entry = lookupDeviceIntents(devices, key)
+    if (entry !== undefined) return entry
+  }
+  return undefined
+}
+
+function lookupScopedParams(paramsByScope: VisualComposition['paramsByScope'], key: string): Readonly<Record<string, VisualLayoutValue>> | undefined {
+  return paramsByScope?.[key]
+}
+
+function sourceScopedParams(paramsByScope: VisualComposition['paramsByScope'], keys: readonly string[]): Readonly<Record<string, VisualLayoutValue>> | undefined {
+  for (const key of keys) {
+    const entry = lookupScopedParams(paramsByScope, key)
+    if (entry !== undefined) return entry
+  }
+  return undefined
+}
+
+function mergeImportedIntents(current: VisualIntents, imported: VisualIntents, context: ImportMergeContext): VisualIntents {
+  if (context.scope === 'global') return normalizeVisualIntents({...current, global: imported.global})
+  const devices = {...current.devices}
+  for (const key of context.targetKeys) delete devices[key]
+  const sourceEntry = sourceDeviceIntents(imported.devices, context.sourceKeys)
+  if (sourceEntry) devices[context.targetScope] = sourceEntry
+  return normalizeVisualIntents({...current, devices})
+}
+
+function mergeImportedParams(current: VisualComposition, imported: VisualComposition, context: ImportMergeContext): Record<string, Readonly<Record<string, VisualLayoutValue>>> {
+  const paramsByScope: Record<string, Readonly<Record<string, VisualLayoutValue>>> = {...(current.paramsByScope ?? {})}
+  for (const key of context.targetKeys) delete paramsByScope[key]
+  const sourceParams = sourceScopedParams(imported.paramsByScope, context.sourceKeys)
+  if (sourceParams) paramsByScope[context.targetScope] = sourceParams
+  return paramsByScope
+}
+
+function mergeImportedLayouts(current: VisualComposition['layouts'], imported: VisualComposition['layouts'], context: ImportMergeContext): Record<string, VisualLayoutOverride> {
+  const layouts = removeLayoutEntries(current, key => context.targetKeys.includes(layoutEntryDevice(key)))
+  for (const [key, value] of Object.entries(imported)) {
+    if (!context.sourceKeys.includes(layoutEntryDevice(key))) continue
+    layouts[layoutKey(context.targetScope, layoutEntryTarget(key))] = value
+  }
+  return layouts
+}
+
+function mergeImportedAdjustments(current: VisualComposition['adjustments'], imported: VisualComposition['adjustments'], context: ImportMergeContext): Record<string, readonly VisualRegionAdjustment[]> {
+  const adjustments = removeAdjustmentEntries(current ?? {}, parsed => context.targetKeys.includes(parsed.scope))
+  for (const [key, value] of Object.entries(imported ?? {})) {
+    const parsed = parseVisualLayoutAdjustmentKey(key)
+    if (!parsed || !context.sourceKeys.includes(parsed.scope)) continue
+    const targetKey = visualLayoutAdjustmentKey(context.targetScope, parsed.target, parsed.layoutRef)
+    if (targetKey) adjustments[targetKey] = value
+  }
+  return adjustments
+}
+
+export function mergeVisualCompositionImport(current: VisualCompositionState, imported: VisualCompositionState, options: VisualImportMergeOptions = {}): VisualCompositionState {
+  const context = mergeImportContext(options)
+  if (!context) return current
+  const intents = mergeImportedIntents(current.intents, imported.intents, context)
+  const paramsByScope = mergeImportedParams(current.composition, imported.composition, context)
+  const layouts = mergeImportedLayouts(current.composition.layouts, imported.composition.layouts, context)
+  const adjustments = mergeImportedAdjustments(current.composition.adjustments, imported.composition.adjustments, context)
+  const composition = normalizeVisualComposition({
+    version: 1,
+    params: context.scope === 'global' ? normalizeCompositionParams(imported.composition.params) : current.composition.params,
+    layouts,
+    ...(Object.keys(paramsByScope).length ? {paramsByScope} : {}),
+    ...(Object.keys(adjustments).length ? {adjustments} : {})
+  })
+  return visualCompositionState(intents, composition)
 }
 
 const MISSING_REASONS: ReadonlySet<string> = new Set([
@@ -475,17 +1081,19 @@ export function missingVisualDependencies(snapshot: VisualSelectionSnapshot): Vi
     if (!entry.reason || !MISSING_REASONS.has(entry.reason)) continue
     if (entry.reason === 'host_protected' || entry.reason === 'reduced_motion' || entry.reason === 'duplicate_transition') continue
     if (entry.kind !== 'builtin' && entry.kind !== 'off') continue
-    const choice = choiceForTarget(snapshot.intents, entry.target, snapshot.device)
+    const choice = choiceForTarget(snapshot.intents, entry.target, {platform: snapshot.platform, device: snapshot.device, ...(snapshot.window ? {window: snapshot.window} : {})})
     result.push({target: entry.target, reason: entry.reason, ...(choice?.kind === 'plugin' ? {reference: choice.ref} : {})})
   }
   return result
 }
 
-function choiceForTarget(intents: VisualIntents, target: string, device: string): VisualChoice | undefined {
+function choiceForTarget(intents: VisualIntents, target: string, context: {readonly platform?: string; readonly device?: string; readonly window?: string}): VisualChoice | undefined {
+  for (const key of visualDeviceKeys(context)) {
+    const deviceChoice = intents.devices[key]?.[target]
+    if (deviceChoice) return deviceChoice
+  }
   const region = intents.regions[target]
   if (region) return region
-  const deviceKey = intents.devices[device]?.[target]
-  if (deviceKey) return deviceKey
   return intents.global[target]
 }
 
