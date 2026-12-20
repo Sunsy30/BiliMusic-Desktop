@@ -1,6 +1,9 @@
 use crate::{
     infrastructure::{
-        bmmcp::registry::{RegisteredTool, ToolOwner, ToolRegistry},
+        bmmcp::{
+            gateway::AuthorizedSession,
+            registry::{RegisteredTool, ToolOwner, ToolRegistry},
+        },
         database::{Database, account_session},
         diagnostics::Step,
         operation_timeline::{OperationTimeline, TimelineEvent, TimelineRecord},
@@ -1508,6 +1511,7 @@ impl PluginHost {
         app: &AppHandle,
         tool: RegisteredTool,
         input: Value,
+        session: AuthorizedSession,
         cancellation: CancellationToken,
     ) -> Result<Value, PluginFailure> {
         let (plugin_id, registered_instance) = match tool.owner() {
@@ -1534,6 +1538,9 @@ impl PluginHost {
                 .cloned()
         }
         .ok_or_else(|| PluginFailure::new("not_found", "插件实例未运行"))?;
+        // The instance can be current for a different login than the one
+        // authorized before the request waited in the transport queue.
+        require_tool_session(&session, &instance.owner.account)?;
         if !instance.owner.is_current(app).await? {
             return Err(PluginFailure::new("stale_context", "插件实例已失效"));
         }
@@ -2469,6 +2476,19 @@ pub async fn extension_set_safe_mode(
     if enabled {
         host.stop_instances(window.app_handle(), StopReason::SafeMode)
             .await;
+    }
+    Ok(())
+}
+
+fn require_tool_session(
+    session: &AuthorizedSession,
+    owner_account: &str,
+) -> Result<(), PluginFailure> {
+    if session.as_str() != owner_account {
+        return Err(PluginFailure::new(
+            "stale_context",
+            "MCP 授权与插件账号会话不一致",
+        ));
     }
     Ok(())
 }
@@ -3453,6 +3473,18 @@ pub async fn extension_stop_all(
 mod tests {
     use super::*;
     use crate::infrastructure::bmmcp::registry::{ToolConfirm, ToolDescriptor, ToolRisk};
+
+    #[test]
+    fn queued_mcp_request_cannot_follow_a_switch_or_relogin() {
+        let issued = AuthorizedSession::new("a-login-1");
+        assert!(require_tool_session(&issued, "a-login-1").is_ok());
+        for owner in ["b-login-1", "a-login-2"] {
+            assert_eq!(
+                require_tool_session(&issued, owner).unwrap_err().code,
+                "stale_context"
+            );
+        }
+    }
 
     fn descriptor(name: &str) -> ToolDescriptor {
         ToolDescriptor {

@@ -23,7 +23,9 @@ use super::{
 };
 use crate::{
     infrastructure::bmmcp::{
-        gateway::{AccountSessions, DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW, Gateway},
+        gateway::{
+            AccountSessions, AuthorizedSession, DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW, Gateway,
+        },
         lifecycle::{McpService, ServiceError, ServiceState},
         policy::{ConfirmRequest, Confirmer, GrantLookup, PolicyInvoker},
         registry::{RegisteredTool, ToolRegistryError},
@@ -100,11 +102,13 @@ impl ToolCaller for HostToolCaller {
         &'a self,
         tool: RegisteredTool,
         input: Value,
+        session: AuthorizedSession,
         cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>> {
         Box::pin(async move {
             let host = self.app.state::<PluginHost>();
-            host.invoke_tool(&self.app, tool, input, cancellation).await
+            host.invoke_tool(&self.app, tool, input, session, cancellation)
+                .await
         })
     }
 }
@@ -360,7 +364,6 @@ mod tests {
     use super::*;
     use crate::infrastructure::bmmcp::policy::ToolExecutor;
     use crate::infrastructure::bmmcp::{
-        gateway::AuthorizedSession,
         registry::{ToolConfirm, ToolDescriptor, ToolOwner, ToolRegistry, ToolRisk},
         test_support::descriptor,
     };
@@ -392,6 +395,7 @@ mod tests {
             &'a self,
             tool: RegisteredTool,
             input: Value,
+            _session: AuthorizedSession,
             _cancellation: CancellationToken,
         ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>> {
             lock(&self.calls).push((tool, input.clone()));

@@ -34,6 +34,7 @@ pub(crate) trait ToolCaller: Send + Sync + 'static {
         &'a self,
         tool: RegisteredTool,
         input: Value,
+        session: AuthorizedSession,
         cancellation: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>>;
 }
@@ -78,15 +79,17 @@ impl ToolExecutor for HostExecutor {
                     .await;
             }
             let input = arguments.map_or(Value::Null, Value::Object);
+            let Some(session) = session else {
+                return Ok(failure_response(&PluginFailure::new(
+                    "stale_context",
+                    "缺少账号会话授权",
+                )));
+            };
             let result = match owner {
-                ToolOwner::Plugin { .. } => self.caller.call(tool, input, cancellation).await,
+                ToolOwner::Plugin { .. } => {
+                    self.caller.call(tool, input, session, cancellation).await
+                }
                 ToolOwner::Builtin => {
-                    let Some(session) = session else {
-                        return Ok(failure_response(&PluginFailure::new(
-                            "stale_context",
-                            "缺少账号会话授权",
-                        )));
-                    };
                     self.builtins
                         .call(&name, input, session, cancellation)
                         .await
@@ -147,8 +150,10 @@ mod tests {
             &'a self,
             tool: RegisteredTool,
             input: Value,
+            session: AuthorizedSession,
             cancellation: CancellationToken,
         ) -> Pin<Box<dyn Future<Output = Result<Value, PluginFailure>> + Send + 'a>> {
+            assert_eq!(session.as_str(), "account-a");
             self.calls.lock().unwrap().push((tool, input, cancellation));
             Box::pin(ready(self.result.clone()))
         }
@@ -349,6 +354,18 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(complete(response).is_error, Some(true));
+    }
+
+    #[tokio::test]
+    async fn plugin_calls_require_the_gateway_session() {
+        let fake = Fake::new(Ok(Value::Null));
+        let executor = executor(fake.clone(), FakeBuiltins::unused());
+        let response = executor
+            .execute(plugin_tool(), None, None, CancellationToken::new())
+            .await
+            .unwrap();
+        assert_eq!(complete(response).is_error, Some(true));
+        assert!(fake.calls.lock().unwrap().is_empty());
     }
 
     #[tokio::test]
