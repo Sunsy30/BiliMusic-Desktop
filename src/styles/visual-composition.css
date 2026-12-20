@@ -802,14 +802,6 @@
   backdrop-filter: blur(var(--tt-blur, 0px));
 }
 
-.player-dock > .compact-volume {
-  position: absolute;
-  right: 12px;
-  bottom: 100%;
-  z-index: 1;
-  margin-bottom: 8px;
-}
-
 .compact-volume-toggle {
   display: inline-grid;
   place-items: center;
@@ -1779,11 +1771,9 @@
 }
 
 .builtin-page-layout .player-dock > [data-region='player.volume'] > .compact-volume {
-  position: absolute;
-  right: 12px;
-  bottom: 100%;
-  z-index: 1;
-  margin-bottom: 8px;
+  position: relative;
+  grid-column: 1 / -1;
+  justify-self: end;
 }
 
 .builtin-page-layout .lyrics-view[data-lyric-stage] > [data-region='player.lyrics'] > .lyrics-scroll {

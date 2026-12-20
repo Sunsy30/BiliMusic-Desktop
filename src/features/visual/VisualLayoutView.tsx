@@ -835,10 +835,15 @@ function VisualLayoutViewBody({
     return Boolean(previewManifestFor)
   }
   const layoutAuthorized = localPreview || !activePluginManaged || layoutGuard()
+  // Compact templates expose an optional volume region for explicit bindings.
+  // Omit its implicit control in both the host and preview, including recovery.
+  const compactTemplate = surface === 'compact-player' && (activeLayoutEntry?.kind === 'builtin' || Boolean(activeLayoutEntry?.base))
+  const omitDefaultVolume = compactTemplate && hostControlOf(effectiveSnapshot.byTarget['region:player.volume']) !== 'volume'
   const activeSlots = useMemo<VisualHostSlots | undefined>(() => {
-    if (activeRecovery === 'unauthorized') return surface === 'large-screen' ? {volume: null} : undefined
+    if (activeRecovery === 'unauthorized') return surface === 'large-screen' || compactTemplate ? {volume: null} : undefined
+    if (omitDefaultVolume) return {...slots, volume: null}
     return slots
-  }, [activeRecovery, surface, slots])
+  }, [activeRecovery, surface, slots, compactTemplate, omitDefaultVolume])
   const hostSlots = useMemo<VisualHostSlots>(() => ({...(activeRecovery === 'unauthorized' || lyrics === undefined ? {} : {lyrics}), ...activeSlots}), [activeRecovery, activeSlots, lyrics])
   const layoutIdentity = `${activeLayoutRef}:${activeLayoutEntry?.reference ?? ''}:${activeLayoutEntry?.digest ?? ''}:${override?.layoutRef ?? ''}`
   const [displayState, setDisplayState] = useState<{readonly layout: string; readonly mode: 'lyrics' | 'cover'}>(() => ({layout: layoutIdentity, mode: 'lyrics'}))
@@ -928,7 +933,8 @@ function VisualLayoutViewBody({
   }
   const layoutCapabilities = [...layoutCapabilitySet].sort(compareText)
   const playerBarHost = surface === 'player-bar' && hostLayout && width > 0 ? {mobile: hostLayout === 'mobile', width} : undefined
-  const requiredCapabilities = requiredCapabilitiesForLayout(root, surface, {hostDisplayToggle, ...(playerBarHost ? {playerBarHost} : {})})
+  const surfaceCapabilities = requiredCapabilitiesForLayout(root, surface, {hostDisplayToggle, ...(playerBarHost ? {playerBarHost} : {})})
+  const requiredCapabilities = compactTemplate ? surfaceCapabilities.filter(capability => capability !== 'volume') : surfaceCapabilities
   const stateUnavailableCapabilities = new Set<LayoutHostCapability>()
   for (const check of layoutChecks) {
     if (check.capability && !check.declaredAvailable && check.declaredReason && ['no_track', 'no_duration', 'not_applicable', 'missing_callback'].includes(check.declaredReason)) stateUnavailableCapabilities.add(check.capability)

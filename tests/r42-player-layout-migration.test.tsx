@@ -218,6 +218,20 @@ afterEach(() => {
 })
 
 describe('R42 real built-in page tree and typed host slots', () => {
+  test('compact defaults keep the comment action clear without an implicit or safety volume control', () => {
+    playerFixture.reset()
+    const comment = <button type="button">查看评论</button>
+    for (const preview of [false, true]) {
+      const view = render(<VisualSurfaceLayout surface="compact-player" preview={preview} previewWidth={390} slots={{meta_actions: comment, volume: preview ? undefined : <button className="compact-volume-toggle">音量</button>}} />)
+      expect(view.getByRole('button', {name: '查看评论'})).toBeTruthy()
+      expect(view.container.querySelectorAll('[data-region="player.volume"], [data-focus="visual:volume"], .compact-volume-toggle')).toHaveLength(0)
+      view.unmount()
+    }
+    const snapshot = snapshotWithEntries([{target: 'region:player.volume', source: 'region', kind: 'host', reference: 'host/controls/volume'}], {platform: 'ios'})
+    const view = render(<VisualSurfaceLayout surface="compact-player" snapshot={snapshot} preview previewWidth={320} />)
+    expect(view.container.querySelectorAll('[data-region="player.volume"] [data-focus="visual:volume"]')).toHaveLength(1)
+  })
+
   test('built-in player, lyrics and compact trees publish independently replaceable host regions', () => {
     const required = ['player.back', 'player.title', 'player.favorite', 'player.cover', 'player.lyrics', 'player.progress', 'player.actions', 'player.toolbar', 'player.mode', 'player.volume', 'player.queue', 'player.accessory']
     for (const surface of ['player', 'lyrics']) {

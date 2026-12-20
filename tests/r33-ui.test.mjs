@@ -277,6 +277,7 @@ test('missing optional dependency collapses its region while required controls a
       surface: 'compact-player',
       params: {},
       lyrics: React.createElement('div', null, '歌词'),
+      previewManifestFor: () => clearManifest,
       previewWidth: 390
     })
   )
@@ -284,7 +285,12 @@ test('missing optional dependency collapses its region while required controls a
   assert.ok(view.container.querySelector('.visual-layout-safety-controls'))
   for (const label of ['返回完整播放页', '上一首', '下一首', '取消喜欢', '切换歌词与封面', '播放队列']) assert.ok(view.getByRole('button', {name: label}), label)
   assert.ok(view.getByRole('slider', {name: '播放进度'}))
-  assert.ok(view.getByRole('slider', {name: '音量'}))
+  const volume = view.getByRole('slider', {name: '音量'})
+  assert.equal(volume.disabled, false)
+  globalThis.__r33Player.volumeCalls = []
+  fireEvent.change(volume, {target: {value: '0.8'}})
+  assert.deepEqual(globalThis.__r33Player.volumeCalls, [0.8])
+  assert.deepEqual(globalThis.__r33Player.state.calls, [])
   assert.ok(view.getByRole('button', {name: '暂停'}))
   view.unmount()
 })
@@ -476,19 +482,11 @@ test('a replay of the same track invalidates the old drag and a lost grant resto
   assert.ok(view.container.querySelector('.visual-layout-surface.visual-layout-surface-compact-player'))
   assert.equal(view.container.querySelector('.visual-layout-surface')?.getAttribute('data-visual-layout'), 'compact-player')
   const progress = view.getAllByRole('slider', {name: '播放进度'})
-  const volume = view.getAllByRole('slider', {name: '音量'})
+  assert.equal(view.queryAllByRole('slider', {name: '音量'}).length, 0)
   assert.equal(progress.length, 1)
-  assert.equal(volume.length, 1)
   assert.equal(view.container.querySelectorAll('[data-visual-control="seek"]').length, 1)
-  assert.equal(view.container.querySelectorAll('[data-visual-control="volume"]').length, 1)
+  assert.equal(view.container.querySelectorAll('[data-visual-control="volume"]').length, 0)
   assert.equal(progress[0].disabled, false)
-  assert.equal(volume[0].disabled, false)
-
-  globalThis.__r33Player.volumeCalls = []
-  fireEvent.change(volume[0], {target: {value: '0.8'}})
-  assert.equal(globalThis.__r33Player.volumeCalls.length, 1)
-  assert.equal(globalThis.__r33Player.volumeCalls[0], 0.8)
-  assert.deepEqual(globalThis.__r33Player.state.calls, [])
 
   progress[0].getBoundingClientRect = () => ({left: 0, top: 0, width: 100, height: 32})
   progress[0].setPointerCapture = () => undefined
