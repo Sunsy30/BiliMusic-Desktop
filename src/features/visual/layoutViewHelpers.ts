@@ -69,8 +69,9 @@ export function acceptRoles(accept: VisualLayoutNode['accept']): readonly string
   return typeof accept === 'string' ? [accept] : accept
 }
 
-export function hasRegionRole(root: VisualLayoutNode, id: string, role: string): boolean {
+export function hasRegionRole(root: VisualLayoutNode, id: string, role: string, options: {readonly includeHidden?: boolean} = {}): boolean {
   const visit = (node: VisualLayoutNode): boolean => {
+    if (!options.includeHidden && node.hidden) return false
     if (node.type === 'region' && node.id && (node.id === id || acceptRoles(node.accept).includes(role))) return true
     return (node.children ?? []).some(visit)
   }

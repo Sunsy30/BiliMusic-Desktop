@@ -1,5 +1,5 @@
 import {getVisualLayoutOverride, resolveEffectiveVisualParams, type VisualComposition} from './composition'
-import {resolveVisualBuiltinLayout, resolveVisualLayout, type ResolvedVisualLayout, type VisualBuiltinLayoutReference, type VisualLayoutDocument, type VisualLayoutOverride, type VisualLayoutValue} from './layout'
+import {getVisualBuiltinLayout, resolveVisualBuiltinLayout, resolveVisualLayout, type ResolvedVisualLayout, type VisualBuiltinLayoutReference, type VisualLayoutDocument, type VisualLayoutOverride, type VisualLayoutValue} from './layout'
 import {visualLayoutTarget, type VisualEffectiveEntry, type VisualSelectionSnapshot} from './rules'
 
 export type ResolvedVisualSurface = {
@@ -88,10 +88,22 @@ export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | u
   }
   const effectiveComposition = composition ?? EMPTY_COMPOSITION
   const params = resolveEffectiveVisualParams(snapshot, effectiveComposition)
+  let fallbackEntry: VisualEffectiveEntry | undefined
   for (const target of targets) {
     const entry = snapshot?.byTarget[target]
     if (!entry) continue
-    if (entry.kind === 'off') return undefined
+    // An off target keeps the legacy candidate path moving and, when nothing
+    // else is selected, falls through to the trusted built-in below instead of
+    // leaving the player surface empty.
+    if (entry.kind === 'off') continue
+    // A built-in entry created because an earlier candidate failed is only a
+    // fallback marker, not an explicit default: keep evaluating later
+    // candidates, then prefer the explicit target's trusted fallback metadata
+    // when no later candidate is selected.
+    if (entry.kind === 'builtin' && entry.source === 'builtin' && entry.reason && entry.reason !== 'host_protected') {
+      fallbackEntry ??= entry
+      continue
+    }
     if (entry.kind === 'plugin' && entry.category === 'layouts' && entry.document) {
       const resolved = resolveVisualLayout(snapshot, target)
       if (!resolved) continue
@@ -145,21 +157,26 @@ export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | u
       }
     }
   }
-  const fallback = resolveVisualBuiltinLayout(surface, snapshot?.platform ? {platform: snapshot.platform} : {})
+  const fallbackSurface = fallbackEntry?.target.startsWith('layout:') ? fallbackEntry.target.slice('layout:'.length) : surface
+  const fallback = resolveVisualBuiltinLayout(fallbackSurface, snapshot?.platform ? {platform: snapshot.platform} : {})
   if (!fallback.ok) return undefined
-  const reference: VisualBuiltinLayoutReference = Object.freeze({
+  const fallbackTarget = fallbackEntry?.target ?? visualLayoutTarget(surface)
+  const fallbackReference: VisualBuiltinLayoutReference = Object.freeze({
     kind: 'builtin' as const,
     surface: fallback.surface,
     version: fallback.version,
     reference: fallback.reference
   })
-  const target = visualLayoutTarget(surface)
-  const entry: VisualEffectiveEntry = Object.freeze({
-    target,
-    kind: 'builtin',
-    source: 'builtin',
-    builtin: reference
-  })
+  const reference = fallbackReference
+  const target = fallbackTarget
+  const entry: VisualEffectiveEntry = fallbackEntry
+    ? Object.freeze({...fallbackEntry, builtin: reference})
+    : Object.freeze({
+        target,
+        kind: 'builtin',
+        source: 'builtin',
+        builtin: reference
+      })
   const resolved: ResolvedVisualLayout = {entry, layout: fallback.layout}
   const candidate = snapshot ? getVisualLayoutOverride(effectiveComposition, target, snapshot.device) : undefined
   const override = candidate && candidate.layoutRef === reference.reference ? candidate : undefined
@@ -175,6 +192,19 @@ export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | u
     params,
     builtin: reference,
     explicit: false,
-    origin: 'builtin-default'
+    origin: fallbackEntry ? 'builtin-fallback' : 'builtin-default'
   }
+}
+
+/** Whether a resolved surface renders the built-in page tree, either directly
+ * or through a derived document whose built-in base was validated by the real
+ * layout contract. Never infer this from the layout reference string. */
+export function isBuiltinLayoutSurface(surface: ResolvedVisualSurfaceLayout | undefined): boolean {
+  if (!surface) return false
+  let reference: VisualBuiltinLayoutReference | undefined
+  if (surface.entry.kind === 'builtin') reference = surface.builtin ?? surface.entry.builtin
+  else if (surface.entry.kind === 'plugin' && surface.entry.category === 'layouts') reference = surface.base ?? surface.entry.base
+  if (!reference || reference.kind !== 'builtin') return false
+  const record = getVisualBuiltinLayout(reference.surface, reference.version)
+  return Boolean(record && record.reference === reference.reference && record.surface === reference.surface && record.surface === surface.layout.surface)
 }

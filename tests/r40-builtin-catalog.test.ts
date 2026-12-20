@@ -139,11 +139,16 @@ describe('versioned built-in layout catalog', () => {
     const compiled = compileVisualLayout(document)
     expect(compiled.ok).toBe(true)
     if (!compiled.ok) return
+    const base = getVisualBuiltinLayout('player')
+    expect(base).toBeDefined()
+    if (!base) return
+    const baseToggle = collectLayoutRegions(base.document.root).find(region => region.id === 'player.lyrics_toggle')
+    expect(baseToggle).toBeDefined()
     const regions = collectLayoutRegions(compiled.layout.root)
     const byId = new Map(regions.map(region => [region.id, region]))
     expect(byId.get('player.volume')?.accept).toBe('widget')
     expect(byId.get('player.lyrics_toggle')?.hidden).toBe(true)
-    expect(byId.get('player.lyrics_toggle')?.optional).toBe(false)
+    expect(byId.get('player.lyrics_toggle')?.optional).toBe(baseToggle?.optional)
     expect(byId.has('player.queue')).toBe(false)
     const ordered = regions.map(region => region.id)
     expect(ordered.indexOf('player.favorite')).toBeLessThan(ordered.indexOf('player.back'))

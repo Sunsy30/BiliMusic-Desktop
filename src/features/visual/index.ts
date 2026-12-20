@@ -103,7 +103,7 @@ export {
   type VisualLayoutValue
 } from './layout'
 
-export {resolveVisualSurface, resolveVisualSurfaceLayout, VISUAL_SURFACE_LAYOUT_CANDIDATES, visualSurfaceLayoutTargets, type ResolvedVisualSurface, type ResolvedVisualSurfaceLayout} from './layoutSurface'
+export {isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, VISUAL_SURFACE_LAYOUT_CANDIDATES, visualSurfaceLayoutTargets, type ResolvedVisualSurface, type ResolvedVisualSurfaceLayout} from './layoutSurface'
 
 export {
   buildVisualCatalog,
@@ -151,16 +151,19 @@ export {createVisualPresenter, type VisualMountStatus, type VisualPresentationBu
 export {createVisualTaskProgressController, visualTaskEffectActive, type VisualTaskProgressController, type VisualTaskProgressControllerOptions, type VisualTaskProgressControllerStats} from './taskProgress'
 
 export {
+  HOST_SLOT_SPECS,
   HOST_CONTROL_SPECS,
   SAFETY_ORDER,
   getHostControlSpec,
   hostControlCapability,
   hostControlReference,
+  listHostSlotSpecs,
   listHostControlSpecs,
   normalizeHostControlParams,
   regionControlFor,
   resolveHostControlAvailability,
   resolveHostControlId,
+  resolveHostSlotSpec,
   resolveVisualRegionPlan,
   resolveVisualWidgetCommand,
   safetyStatus,
@@ -168,6 +171,8 @@ export {
   type HostControlId,
   type HostControlParams,
   type HostControlSpec,
+  type HostSlotId,
+  type HostSlotSpec,
   type VisualHostCallbacks,
   type VisualRegionPlan
 } from './controlRegistry'

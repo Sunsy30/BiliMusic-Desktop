@@ -1946,5 +1946,13 @@
   ["src/styles/global.css","global-selector",":root","--layout-group-gap","var(--space-lg)","R35 共享页面排版变量，按页面和行的语义间距使用"],
   ["src/styles/global.css","global-selector",":root","--layout-row-min-height","52px","R35 共享页面排版变量，按页面和行的语义间距使用"],
   ["src/styles/global.css","global-selector",":root","--layout-compact-row-min-height","var(--control-touch)","R35 共享页面排版变量，按页面和行的语义间距使用"],
-  ["src/styles/global.css","global-selector",":root","--layout-tail-size","var(--control-touch)","R35 共享页面排版变量，按页面和行的语义间距使用"]
+  ["src/styles/global.css","global-selector",":root","--layout-tail-size","var(--control-touch)","R35 共享页面排版变量，按页面和行的语义间距使用"],
+  ["src/styles/visual-composition.css","layer",".builtin-page-layout .player-dock","z-index","40","R42 内置播放页沉浸底栏维持旧页层叠，位于歌词内容和背景之上、全局标题栏与队列弹层之下"],
+  ["src/styles/visual-composition.css","safe-area-owner",".mobile-player-surface > .visual-layout-surface.builtin-page-layout","grid-template-rows","minmax(0, 1fr) calc(88px + var(--safe-area-bottom))","R42 内置紧凑页布局面承接底部安全区与播放栏行高，歌词滚动区不被系统安全区和底栏遮挡"],
+  ["src/styles/visual-composition.css","safe-area-owner","@media (max-width: 960px) and (max-height: 700px) > .mobile-player-surface > .visual-layout-surface.builtin-page-layout","grid-template-rows","minmax(0, 1fr) calc(78px + var(--safe-area-bottom))","R42 内置紧凑页矮屏布局面缩小播放栏行高并保留底部安全区，与迁移前矮屏尺寸一致"],
+  ["src/styles/visual-composition.css","viewport-position",".app-shell > .visual-layout-surface.builtin-page-layout","position","fixed","R42 内置宽屏移动播放页沿用旧页固定全屏定位，覆盖应用外壳并保持歌词滚动所有权"],
+  ["src/styles/visual-composition.css","layer",".app-shell > .visual-layout-surface.builtin-page-layout","z-index","21","R42 内置宽屏移动播放页位于应用外壳内容和背景之上、全局标题栏与队列弹层之下"],
+  ["src/styles/visual-composition.css","safe-area-owner","@media (max-width: 960px) > .app-shell > .builtin-page-layout .player-dock","height","calc(88px + var(--safe-area-bottom))","R42 内置宽屏移动播放页底栏保留底部安全区和播放栏高度，避免歌词滚动区被底栏遮挡"],
+  ["src/styles/visual-composition.css","safe-area-owner","@media (max-width: 960px) > :root[data-layout='mobile'] .builtin-page-layout .player-dock","padding","4px clamp(24px, 8vw, 40px) calc(4px + var(--safe-area-bottom)) clamp(24px, 8vw, 40px)","R42 内置移动播放页底栏承接底部安全区并保持两侧自适应内边距，与旧移动沉浸页一致"],
+  ["src/styles/visual-composition.css","safe-area-owner","@media (max-width: 960px) > :root[data-layout='mobile'] .builtin-page-layout .lyrics-album-pane:not(.video-fullscreen) [data-region='player.cover'] > .lyrics-media","height","min(calc((100vw - 48px - var(--safe-area-left) - var(--safe-area-right)) * 9 / 16), calc(var(--app-viewport-height) * 0.26))","R42 内置移动歌词页封面按左右安全区扣除后的宽度保持 16:9，并限制在视口高度 26% 内"]
 ]

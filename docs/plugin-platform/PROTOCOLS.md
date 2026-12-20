@@ -149,14 +149,14 @@
 
 | 引用 | 标题 | 平台 | 公开区域 |
 | --- | --- | --- | --- |
-| `builtin/compact-player@1` | 内置紧凑播放页 | `ios`、`android`、`harmony` | `player.back`、`player.title`、`player.favorite`、`player.lyrics`、`player.accessory`、`player.progress`、`player.primary`（playPause） |
+| `builtin/compact-player@1` | 内置紧凑播放页 | `ios`、`android`、`harmony` | `player.back`、`player.actions`、`player.cover`、`player.title`、`player.favorite`、`player.meta_actions`、`player.lyrics`、`player.overlay`、`player.mode`、`player.previous`、`player.primary`（playPause）、`player.next`、`player.queue`、`player.lyrics_toggle`、`player.progress`、`player.toolbar`、`player.volume`、`player.accessory` |
 | `builtin/floating-lyrics@1` | 内置悬浮歌词页 | `macos`、`windows`、`linux`、`android` | `lyrics.title`、`lyrics.accessory`、`lyrics.content`、`lyrics.background`、`lyrics.translation` |
 | `builtin/immersive@1` | 内置沉浸播放页 | `macos`、`windows`、`linux`、`ios`、`android`、`harmony` | `player.back`、`player.title`、`player.favorite`、`player.cover`、`player.lyrics`、`player.progress`、`player.accessory`、`player.transport`、`player.volume`、`player.lyrics_toggle`、`player.queue` |
 | `builtin/large-screen@1` | 内置大屏播放页 | `car` | `player.back`、`player.title`、`player.favorite`、`player.queue`、`player.cover`、`player.lyrics`、`player.progress`、`player.transport`、`player.volume`、`player.lyrics_toggle` |
-| `builtin/lyrics@1` | 内置歌词页 | `macos`、`windows`、`linux`、`ios`、`android`、`harmony` | `player.back`、`player.title`、`player.favorite`、`player.lyrics`、`player.accessory`、`player.progress`、`player.transport`、`player.volume`、`player.lyrics_toggle`、`player.queue` |
+| `builtin/lyrics@1` | 内置歌词页 | `macos`、`windows`、`linux`、`ios`、`android`、`harmony` | `player.back`、`player.actions`、`player.cover`、`player.title`、`player.lyrics`、`player.overlay`、`player.collapse`、`player.favorite`、`player.mode`、`player.transport`、`player.lyrics_toggle`、`player.queue`、`player.progress`、`player.accessory`、`player.toolbar`、`player.volume`、`player.commands` |
 | `builtin/mini-player@1` | 内置迷你播放器附件 | `macos`、`windows`、`linux` | `player.accessory`、`player.volume`（volume） |
 | `builtin/mini-player-window@1` | 内置迷你播放窗口 | `macos`、`windows`、`linux` | `player.title`、`player.favorite`、`player.accessory`、`player.progress`、`player.transport`、`player.volume`、`player.lyrics_toggle`、`player.queue`、`player.back` |
-| `builtin/player@1` | 内置播放页 | `macos`、`windows`、`linux`、`ios`、`android`、`harmony` | `player.back`、`player.title`、`player.favorite`、`player.lyrics`、`player.accessory`、`player.progress`、`player.transport`、`player.volume`、`player.lyrics_toggle`、`player.queue` |
+| `builtin/player@1` | 内置播放页 | `macos`、`windows`、`linux`、`ios`、`android`、`harmony` | `player.back`、`player.actions`、`player.cover`、`player.title`、`player.lyrics`、`player.overlay`、`player.collapse`、`player.favorite`、`player.mode`、`player.transport`、`player.lyrics_toggle`、`player.queue`、`player.progress`、`player.accessory`、`player.toolbar`、`player.volume`、`player.commands` |
 | `builtin/player-bar@1` | 内置常驻播放栏 | `macos`、`windows`、`linux`、`ios`、`android`、`harmony` | `player.cover`、`player.title`、`player.favorite`、`player.progress`、`player.transport`、`player.lyrics_toggle`、`player.volume`、`player.queue` |
 
 ### 公开基底派生布局
