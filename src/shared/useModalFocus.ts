@@ -22,7 +22,10 @@ export function useModalFocus(layer: RefObject<HTMLElement | null>, open = true,
     const element = layer.current
     if (!element || !open) return
     const current = latest.current
-    const restore = focusReturn(document.activeElement as HTMLElement | null, current.options ? {restore: current.options.restore, fallback: current.options.fallback} : undefined)
+    // A child can already be focused on mount or when React replays the effect.
+    // It disappears with this layer, so only restore to an external target.
+    const active = document.activeElement as HTMLElement | null
+    const restore = focusReturn(element.contains(active) ? null : active, current.options ? {restore: current.options.restore, fallback: current.options.fallback} : undefined)
     const unlock = lockSiblings(element)
     const key = (e: KeyboardEvent) => trapTab(e, element)
     document.addEventListener('keydown', key, true)

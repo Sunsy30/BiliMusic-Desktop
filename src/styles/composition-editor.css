@@ -1122,6 +1122,24 @@
   word-break: normal;
 }
 
+.composition-editor-layer > .collection-dialog.composition-dialog > header h3 {
+  font-size: var(--text-16);
+  font-weight: 600;
+}
+
+.composition-editor-dialog:not(.composition-editor-large) .composition-category-copy strong {
+  font-weight: 600;
+}
+
+.composition-editor-dialog:not(.composition-editor-large) .composition-category-copy small {
+  font-weight: 400;
+}
+
+.composition-editor-dialog:not(.composition-editor-large) .composition-action.ui-btn,
+.composition-editor-dialog:not(.composition-editor-large) .composition-footer-actions .ui-btn {
+  font-weight: 500;
+}
+
 .composition-editor-layer > .collection-dialog.composition-dialog > .composition-editor,
 .large-dialog.composition-dialog > .composition-editor {
   flex: 1 1 auto;
