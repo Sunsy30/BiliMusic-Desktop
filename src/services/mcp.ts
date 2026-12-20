@@ -10,8 +10,41 @@ export type McpPreferences = {
   port: number | null
 }
 
+/**
+ * Outcome of the startup restore attempt. The one-time token returned by the
+ * host is intentionally discarded here; the settings page only tells the user
+ * that the service was restored and that a token rotation is needed to see one.
+ */
+export type McpRestoreState = {status: 'idle'} | {status: 'restoring'} | {status: 'restored'; tokenHidden: boolean} | {status: 'failed'; error: unknown}
+
 const ENABLED_KEY = 'mcpEnabled'
 const PORT_KEY = 'mcpPort'
+
+let restoreState: McpRestoreState = {status: 'idle'}
+const restoreListeners = new Set<() => void>()
+
+function setRestoreState(next: McpRestoreState) {
+  restoreState = next
+  for (const listener of restoreListeners) listener()
+}
+
+/** Current startup restore state for the settings page. */
+export function getMcpRestoreState(): McpRestoreState {
+  return restoreState
+}
+
+/** Subscribe to startup restore changes; returns an unsubscribe callback. */
+export function subscribeMcpRestoreState(listener: () => void): () => void {
+  restoreListeners.add(listener)
+  return () => {
+    restoreListeners.delete(listener)
+  }
+}
+
+/** Clears a previous restore notice after the user acts on the service manually. */
+export function clearMcpRestoreState() {
+  if (restoreState.status !== 'idle') setRestoreState({status: 'idle'})
+}
 
 export async function getMcpPreferences(): Promise<McpPreferences> {
   const store = await load(settingsFile, {autoSave: true})
@@ -32,7 +65,8 @@ export async function setMcpPreferences(preferences: Partial<McpPreferences>) {
 /**
  * Restarts a service the user left enabled. A failure (busy port, bind error)
  * leaves it stopped and clears the preference so the next launch does not keep
- * retrying silently; the settings page reports the reason when opened.
+ * retrying silently; the reason stays available to the settings page for this
+ * session. The startup token is discarded so it is never cached in the UI.
  *
  * Desktop only until the mobile foreground/playback policy (MCP-11) is wired:
  * binding loopback in the background would outlive the platform contract.
@@ -40,18 +74,22 @@ export async function setMcpPreferences(preferences: Partial<McpPreferences>) {
 export async function restoreMcpService() {
   if (isMobile) return
   const {enabled, port} = await getMcpPreferences()
-  if (!enabled) return
+  if (!enabled) {
+    if (restoreState.status !== 'idle') setRestoreState({status: 'idle'})
+    return
+  }
+  setRestoreState({status: 'restoring'})
   try {
-    await commands.mcpStart(port)
-  } catch {
-    await setMcpPreferences({enabled: false})
+    const result = await commands.mcpStart(port)
+    setRestoreState({status: 'restored', tokenHidden: Boolean(result?.token)})
+  } catch (error) {
+    setRestoreState({status: 'failed', error})
+    await setMcpPreferences({enabled: false}).catch(() => undefined)
   }
 }
 
 /** Startup hook; the host stops the listener itself on exit. */
 export function installMcpServiceRestore() {
-  // A failed restore only means the service stays off; the settings page
-  // reports the reason when the user opens it.
-  void restoreMcpService().catch(() => undefined)
+  void restoreMcpService().catch(error => setRestoreState({status: 'failed', error}))
   return () => undefined
 }

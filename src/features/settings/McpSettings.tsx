@@ -1,8 +1,8 @@
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
-import {useEffect, useState} from 'react'
+import {useEffect, useState, useSyncExternalStore} from 'react'
 import {commands, type McpStatus_Serialize as McpStatus} from '../../services/bindings.gen'
 import {commandErrorMessage, inDesktopShell} from '../../services/desktopApi'
-import {getMcpPreferences, setMcpPreferences} from '../../services/mcp'
+import {clearMcpRestoreState, getMcpPreferences, getMcpRestoreState, setMcpPreferences, subscribeMcpRestoreState} from '../../services/mcp'
 import {copyText} from '../../shared/copyText'
 import {Copy, Link2, LoaderCircle, RotateCw} from '../../shared/icons'
 import {Select} from '../../shared/Select'
@@ -42,6 +42,8 @@ export function McpSettings() {
     retry: false,
     staleTime: 0
   })
+  const restore = useSyncExternalStore(subscribeMcpRestoreState, getMcpRestoreState, getMcpRestoreState)
+  const restoreFailure = restore.status === 'failed' ? `自动恢复失败：${commandErrorMessage(restore.error)}。服务已保持关闭，请检查端口后手动开启。` : ''
   const listening = status.data?.state === 'listening'
   const busy = status.isPending || status.data?.state === 'enabling' || status.data?.state === 'draining'
   const refresh = () => client.invalidateQueries({queryKey: ['mcp-status']})
@@ -78,7 +80,10 @@ export function McpSettings() {
   }, [])
 
   const start = useMutation({
-    mutationFn: (value: number | null) => commands.mcpStart(value),
+    mutationFn: (value: number | null) => {
+      clearMcpRestoreState()
+      return commands.mcpStart(value)
+    },
     onSuccess: async result => {
       setError('')
       setMessage('服务已启动，仅接受携带令牌的本机请求')
@@ -89,7 +94,10 @@ export function McpSettings() {
     onError: fail
   })
   const stop = useMutation({
-    mutationFn: () => commands.mcpStop(),
+    mutationFn: () => {
+      clearMcpRestoreState()
+      return commands.mcpStop()
+    },
     onSuccess: async () => {
       setError('')
       setMessage('服务已停止，令牌已失效')
@@ -100,7 +108,10 @@ export function McpSettings() {
     onError: fail
   })
   const rotate = useMutation({
-    mutationFn: () => commands.mcpRotateToken(),
+    mutationFn: () => {
+      clearMcpRestoreState()
+      return commands.mcpRotateToken()
+    },
     onSuccess: async value => {
       setError('')
       setMessage('令牌已轮换，旧令牌立即失效')
@@ -234,14 +245,19 @@ export function McpSettings() {
           </p>
         )}
         <p className="mcp-note">局域网与公网访问不在当前版本范围；关闭服务或退出应用会同时撤销令牌。</p>
+        {restore.status === 'restored' && restore.tokenHidden && listening && !token && (
+          <p className="mcp-note" role="status">
+            服务已随应用启动自动恢复；本次未显示令牌，需要连接时请轮换令牌。
+          </p>
+        )}
         {message && (
           <p className="mcp-message" role="status">
             {message}
           </p>
         )}
-        {error && (
+        {(error || restoreFailure) && (
           <p className="inline-error" role="alert">
-            {error}
+            {error || restoreFailure}
           </p>
         )}
       </div>
