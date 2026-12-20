@@ -11,8 +11,6 @@
   color:var(--cyan);background:color-mix(in srgb,var(--cyan) 7%,transparent);
 }
 .list-sort-control>.action-menu-trigger:focus-visible { outline:2px solid var(--cyan);outline-offset:3px; }
-.sort-trigger-chevron { opacity:.65; }
-[aria-expanded="true"]>.sort-trigger-chevron { transform:rotate(180deg); }
 .action-menu-panel.list-sort-menu { position:fixed;z-index:140;width:258px;max-width:calc(100vw - 16px);overflow:auto;padding:7px;background:var(--panel);border:1px solid var(--line);border-radius:13px;box-shadow:0 12px 40px #0005;color:var(--ink); }
 .list-sort-menu button[role="menuitemradio"] {
   display:flex;align-items:center;gap:10px;width:100%;min-height:42px;padding:10px 11px;
@@ -28,7 +26,6 @@
 @media(max-width:620px) {
   .list-sort-menu button[role="menuitemradio"] { min-height:48px;padding:12px;font-size:var(--text-14); }
 }
-.list-sort-control .sort-current-label,.list-sort-control .sort-trigger-chevron { display:none; }
 
 @media(max-width:960px) {
   .playlist-sticky-toolbar .list-sort-control > .action-menu-trigger {

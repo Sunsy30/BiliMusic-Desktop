@@ -1,4 +1,4 @@
-import {ArrowUpDown, CalendarDays, ChartNoAxesColumnIncreasing, Check, ChevronDown, ListOrdered, Type} from './icons'
+import {ArrowUpDown, CalendarDays, ChartNoAxesColumnIncreasing, Check, ListOrdered, Type} from './icons'
 import {useEffect, useRef, useState} from 'react'
 import {ActionMenu} from './ActionMenu'
 import {useCompactLayout} from './useCompactLayout'
@@ -64,13 +64,7 @@ export function ListSort({entity, customOrder = false, disabled}: {readonly enti
         panelClassName="list-sort-menu"
         touchSheet={compact}
         disabled={disabled}
-        icon={
-          <>
-            <ArrowUpDown size={16} />
-            <span className="sort-current-label">{modes.find(item => item.id === mode)?.label}</span>
-            <ChevronDown size={14} className="sort-trigger-chevron" />
-          </>
-        }
+        icon={<ArrowUpDown size={18} />}
       >
         {close => (
           <>

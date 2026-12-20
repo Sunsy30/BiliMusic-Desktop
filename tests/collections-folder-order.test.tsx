@@ -240,7 +240,10 @@ async function finishOrganizer(view: RenderResult) {
 }
 
 async function chooseSort(view: RenderResult, label: string) {
-  fireEvent.click(view.getByRole('button', {name: '列表排序'}))
+  const trigger = view.getByRole('button', {name: '列表排序'})
+  expect(trigger.querySelectorAll('svg')).toHaveLength(1)
+  expect(trigger.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(trigger)
   const menu = await waitFor(() => {
     const element = document.querySelector<HTMLElement>('[role="menu"]')
     expect(element).toBeTruthy()
