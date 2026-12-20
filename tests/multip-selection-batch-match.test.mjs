@@ -1,3 +1,4 @@
+import '../scripts/test-guard.mjs'
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import test from 'node:test'
@@ -209,7 +210,7 @@ test('the standalone parts list matches every selected part, saves new tracks, a
   assert.equal(matchButton().textContent.includes('匹配'), true)
   fireEvent.click(matchButton())
   await within(page).findByText('已匹配 3')
-  assert.equal(within(document.body).queryByRole('dialog'), null)
+  assert.ok(within(document.body).queryByRole('dialog') === null)
   assert.deepEqual(matchIds(fixture), [11, 12, 13])
   assert.ok(fixture.snapshots.every(snapshot => snapshot.allowMissing))
   assert.deepEqual(
@@ -233,7 +234,7 @@ test('batch legacy confirmation can cancel, skip, or re-match old records with t
 
   let dialog = await prompt()
   assert.ok(dialog.getByText('本次共选 3 首曲目，其中 1 首来自旧版本，无法区分是手动修改还是自动匹配。'))
-  assert.equal(document.activeElement, dialog.getByRole('button', {name: '重新匹配旧记录'}))
+  assert.ok(document.activeElement === dialog.getByRole('button', {name: '重新匹配旧记录'}))
   assert.deepEqual(
     fixture.legacyChecks[0],
     tracks.map(track => track.id)
@@ -290,7 +291,7 @@ test('a protected legacy track does not trigger confirmation and is skipped', as
   fireEvent.click(view.getByRole('button', {name: '全选'}))
   fireEvent.click(matchButton())
   await within(page).findByText('保留已有 1', {exact: false})
-  assert.equal(within(document.body).queryByRole('dialog'), null)
+  assert.ok(within(document.body).queryByRole('dialog') === null)
   assert.equal(fixture.commits.length, 0)
 })
 
@@ -327,8 +328,8 @@ test('single-track auto-match bypasses confirmation, blocks duplicate starts, an
 
   const opened = await openMetadata(track)
   fireEvent.click(opened.autoMatch)
-  assert.equal(portal.queryByRole('menu'), null)
-  assert.equal(portal.queryByRole('dialog'), null)
+  assert.ok(portal.queryByRole('menu') === null)
+  assert.ok(portal.queryByRole('dialog') === null)
   assert.equal(portal.getByRole('status').textContent, `正在自动匹配「${track.title}」…`)
   await waitFor(() => assert.ok(finish))
   const duplicate = await openMetadata(track)
@@ -405,7 +406,7 @@ test('an account switch during single-track matching prevents a late commit and 
     finish({candidates: []})
   })
   assert.equal(fixture.commits.length, 0)
-  assert.equal(document.querySelector('.track-auto-match-toast'), null)
+  assert.ok(document.querySelector('.track-auto-match-toast') === null)
 })
 
 test('linked favorites keep parent and child checkboxes in sync and persist partial selection after collapse', async () => {
@@ -419,13 +420,13 @@ test('linked favorites keep parent and child checkboxes in sync and persist part
   assert.ok(view.getByText(/含 3 个分 P/))
   expand(view, first.title)
   const group = await view.findByRole('group', {name: `${first.title} 的分 P`})
-  assert.equal(group.closest('[inert]'), null)
+  assert.ok(group.closest('[inert]') === null)
   const children = await within(group).findAllByRole('checkbox')
   assert.deepEqual(
     children.map(input => input.checked),
     [true, true, true]
   )
-  assert.equal(within(group).queryByRole('button', {name: '多选'}), null)
+  assert.ok(within(group).queryByRole('button', {name: '多选'}) === null)
   assert.equal(view.container.querySelectorAll('.track-selection-toolbar').length, 1)
 
   fireEvent.click(children[0])
@@ -443,7 +444,7 @@ test('linked favorites keep parent and child checkboxes in sync and persist part
   )
   fireEvent.click(matchButton())
   await waitFor(() => assert.equal(fixture.starts.length, 1))
-  assert.equal(within(document.body).queryByRole('dialog'), null)
+  assert.ok(within(document.body).queryByRole('dialog') === null)
   assert.deepEqual(fixture.starts[0].bvids, [first.bvid])
   assert.deepEqual(
     fixture.starts[0].tracks.map(track => track.cid),
@@ -527,8 +528,8 @@ test('saved collection sends all known and deferred parts for collapsed rows and
 
   expand(view, first.title)
   const group = await view.findByRole('group', {name: `${first.title} 的分 P`})
-  assert.equal(group.closest('[inert]'), null)
-  assert.equal(within(group).queryByRole('button', {name: '多选'}), null)
+  assert.ok(group.closest('[inert]') === null)
+  assert.ok(within(group).queryByRole('button', {name: '多选'}) === null)
   assert.equal(view.container.querySelectorAll('.track-selection-toolbar').length, 1)
   assert.deepEqual(
     within(group)
@@ -560,7 +561,7 @@ test('saved collection sends all known and deferred parts for collapsed rows and
   assert.equal(check(view, first.title).checked, true)
   fireEvent.click(view.getByRole('button', {name: '取消全选'}))
   assert.equal(check(view, first.title).checked, false)
-  assert.equal(within(page).queryByRole('button', {name: '自动匹配'}), null)
+  assert.ok(within(page).queryByRole('button', {name: '自动匹配'}) === null)
 })
 
 test('late part resolution after an account switch cannot start matching tracks', async () => {
@@ -596,13 +597,13 @@ test('a local car playlist exposes selection and restores focus in its sticky to
   const toolbar = view.container.querySelector('.large-sticky-list-toolbar')
   assert.equal(toolbar.contains(view.getByRole('heading', {name: playlist.name})), false)
   fireEvent.click(within(toolbar).getByRole('button', {name: '多选'}))
-  assert.equal(document.activeElement, within(toolbar).getByRole('button', {name: '全选'}))
+  assert.ok(document.activeElement === within(toolbar).getByRole('button', {name: '全选'}))
   fireEvent.click(view.getByRole('checkbox', {name: /海边来信/}))
   assert(within(toolbar).getByText('已选 1 首'))
   assert(within(page).getByRole('group', {name: '曲目批量操作'}))
   fireEvent.click(within(toolbar).getByRole('button', {name: '完成'}))
-  assert.equal(document.activeElement, within(toolbar).getByRole('button', {name: '多选'}))
-  assert.equal(within(page).queryByRole('group', {name: '曲目批量操作'}), null)
+  assert.ok(document.activeElement === within(toolbar).getByRole('button', {name: '多选'}))
+  assert.ok(within(page).queryByRole('group', {name: '曲目批量操作'}) === null)
 })
 
 test('large screen collections can batch match multiple individual parts', async () => {

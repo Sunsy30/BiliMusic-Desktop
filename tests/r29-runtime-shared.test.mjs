@@ -393,7 +393,7 @@ test('shared elements pair covers, avatars, titles and containers, interpolate r
   const targetContainer = textItem('container', 'track-row:1', {x: 40, y: 200, width: 300, height: 360}, '')
   targetRoot.append(targetCover, targetAvatar, targetTitle, targetContainer)
   focused.focus()
-  assert.equal(document.activeElement, focused)
+  assert.ok(document.activeElement === focused)
   scrollContainer.scrollTop = 40
   const sourceCapture = api.captureSharedVisual(sourceRoot, {trigger: sourceCover, document})
   const targetCapture = api.captureSharedVisual(targetRoot, {document})
@@ -489,7 +489,7 @@ test('shared elements pair covers, avatars, titles and containers, interpolate r
   assert.equal(api.memory.memorySnapshot().draw.used, baselineDraw.used)
   assert.equal(api.memory.memorySnapshot().draw.entries, baselineDraw.entries)
   assert.equal(scrollContainer.scrollTop, 40)
-  assert.equal(document.activeElement, focused)
+  assert.ok(document.activeElement === focused)
 
   // Restore the shared DOM for the remaining checks.
   targetRoot.append(removedTarget)

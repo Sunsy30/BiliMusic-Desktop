@@ -448,7 +448,7 @@ test('independent window surface keeps only the close control and exposes no pla
     ['lyrics.content']
   )
   assert.equal(view.container.querySelector('.floating-drag span')?.textContent, '测试歌曲')
-  assert.equal(view.container.querySelector('.floating-layout-title'), null)
+  assert.equal(view.container.querySelectorAll('.floating-layout-title').length, 0)
   assert.equal(view.container.querySelectorAll('.floating-lyric-line').length, 2)
   assert.equal(view.container.querySelector('.floating-lyric-line')?.textContent, '测试歌曲')
   assert.equal(view.container.querySelectorAll('.visual-host-control, .visual-turntable').length, 0)
@@ -526,7 +526,7 @@ test('independent window renders authorized readonly floating layout and falls b
   assert.equal(view.container.querySelectorAll('.floating-layout-surface').length, 1)
   assert.ok(view.container.querySelectorAll('.floating-lyric-line').length >= 2)
   assert.equal(view.container.querySelector('.floating-lyric-line.current')?.textContent, '你好')
-  assert.equal(view.container.querySelector('.floating-layout-title'), null)
+  assert.equal(view.container.querySelectorAll('.floating-layout-title').length, 0)
   assert.equal(view.container.querySelector('.floating-drag')?.textContent, '测试歌曲')
   assert.equal(view.container.querySelectorAll('[data-region]').length, 1)
   assert.equal(view.container.querySelector('[data-region]')?.getAttribute('data-region'), 'lyrics.content')

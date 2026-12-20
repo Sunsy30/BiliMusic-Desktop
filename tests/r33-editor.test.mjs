@@ -308,7 +308,7 @@ test('composition editor selects, previews and overrides the readonly floating l
   assert.equal(view.container.querySelector('.composition-preview-surface [data-region-role="translation"]')?.textContent, '测试翻译 · 让歌词陪着你')
   const previewWidget = view.container.querySelector('.composition-preview-surface .floating-layout-widget[role="group"][aria-label="歌词徽标"]')
   assert.ok(previewWidget)
-  assert.equal(view.container.querySelector('.composition-preview-surface button, .composition-preview-surface input, .composition-preview-surface [role="slider"]'), null)
+  assert.ok(view.container.querySelector('.composition-preview-surface button, .composition-preview-surface input, .composition-preview-surface [role="slider"]') === null)
 
   fireEvent.click(view.container.querySelector('.composition-region[data-region-id="lyrics.accessory"] .composition-region-main'))
   const binding = view.getByLabelText('lyrics.accessory 的绑定')
@@ -457,7 +457,7 @@ test('preview layout boundary isolates safety rail and nested component controls
   fireEvent.click(root.querySelector('.visual-layout-component [data-focus="visual:play"]'))
   fireEvent.click(root.querySelector('.visual-widget-standard [data-focus="visual:next"]'))
   fireEvent.click(root.querySelector('.visual-layout-safety-controls [data-focus="visual:previous"]'))
-  assert.equal(root.querySelector('.visual-layout-safety-controls [data-focus="visual:next"]'), null, 'nested next control is already reachable')
+  assert.ok(root.querySelector('.visual-layout-safety-controls [data-focus="visual:next"]') === null, 'nested next control is already reachable')
   fireEvent.click(root.querySelector('.visual-layout-safety-controls [data-focus="visual:favorite"]'))
   const safetySeek = root.querySelector('.visual-layout-safety-controls input[aria-label="播放进度"]')
   const safetyVolume = root.querySelector('.visual-layout-safety-controls input[aria-label="音量"]')

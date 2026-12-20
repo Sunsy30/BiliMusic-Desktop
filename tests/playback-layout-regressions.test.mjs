@@ -251,10 +251,10 @@ test('focus follows a remounted row within the same list, falling back to the li
     const second = first.cloneNode(true)
     first.replaceWith(second)
     restore()
-    assert.equal(document.activeElement, second)
+    assert.ok(document.activeElement === second)
     second.remove()
     restore()
-    assert.equal(document.activeElement, list)
+    assert.ok(document.activeElement === list)
   } finally {
     dom.window.close()
   }
