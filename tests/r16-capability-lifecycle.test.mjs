@@ -8,7 +8,7 @@ import {loadComponent} from './helpers/component-bundle.mjs'
 const stubs = {
   '@tauri-apps/api/core': 'export const isTauri = () => false; export const invoke = async () => null',
   '../../services/desktopApi': 'export const listPlaylists = null; export const commandErrorMessage = e => String(e?.message || e); export const searchLyrics = async () => ({candidates: []})',
-  './host': 'export const dispatchProviderExtension = async () => []; export const useDesktopExtensions = {getState: () => ({extensions: []}), subscribe: () => () => {}}; export const contentProviders = {}',
+  './host': 'export const dispatchProviderExtension = async () => []; export const providerExpectedRegistration = () => undefined; export const useDesktopExtensions = {getState: () => ({extensions: []}), subscribe: () => () => {}}; export const contentProviders = {}',
   './music': 'export const queueNextFromWorkspace = () => null; export const musicHandlers = {}',
   './library': 'export const libraryHandlers = {}; export const playlistInfo = null; export const pluginPlaylistTracks = null'
 }

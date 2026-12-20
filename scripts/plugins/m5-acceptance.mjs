@@ -402,7 +402,7 @@ const acceptanceStubs = {
     export const getPlaybackSource = async () => ({qualityId: 0, audioUrl: '', backupUrls: [], mimeType: '', codecs: '', bandwidth: 0})
     export const searchBilibili = async () => ({items: [], pageSize: 20, total: 0})
   `,
-  './host': 'export const dispatchProviderExtension = async () => []; export const useDesktopExtensions = {getState: () => ({extensions: []}), subscribe: () => () => {}}; export const contentProviders = {}',
+  './host': 'export const dispatchProviderExtension = async () => []; export const providerExpectedRegistration = () => undefined; export const useDesktopExtensions = {getState: () => ({extensions: []}), subscribe: () => () => {}}; export const contentProviders = {}',
   './library': 'export const libraryHandlers = {}; export const playlistInfo = null; export const pluginPlaylistTracks = null',
   '../library/demoTracks': 'export const demoTracks = []',
   '../../services/mediaSources': 'export const getSeason = () => null; export const seasonTracks = () => []; export const videoDetailFromTrack = () => ({parts: []}); export const favoriteVideoTrack = () => null; export const seasonCollection = () => null',
