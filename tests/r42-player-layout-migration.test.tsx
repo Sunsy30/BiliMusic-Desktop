@@ -135,6 +135,11 @@ function prepareRangeSlider(element: HTMLElement) {
   ;(element as HTMLInputElement & {setPointerCapture: () => void}).setPointerCapture = () => undefined
 }
 
+function prepareVolumeSlider(element: HTMLElement) {
+  element.getBoundingClientRect = () => ({left: 0, top: 0, width: 100, height: 36, right: 100, bottom: 36, x: 0, y: 0, toJSON: () => ({})})
+  ;(element as HTMLElement & {setPointerCapture: () => void}).setPointerCapture = () => undefined
+}
+
 function customLayout(root: Record<string, unknown>, surface = 'player') {
   const compiled = compileVisualLayout({schema: 1, surface, platforms, capabilities: ['visual.layout'], root})
   if (!compiled.ok) throw new Error(compiled.reason)
@@ -471,6 +476,102 @@ describe('R42 real built-in page tree and typed host slots', () => {
     expect(nestedView.container.querySelector('.visual-widget-standard')).not.toBeNull()
     expect(nestedView.container.querySelector('[data-testid="host-lyrics"]')).toBeNull()
     nestedView.unmount()
+  })
+
+  test('compact layout widgets keep dial and horizontal bar gestures in one control with one command per operation', async () => {
+    playerFixture.reset({status: 'playing', volume: 0.5, progressSeconds: 30, durationSeconds: 100})
+    const layout = await readJson('clear.dream/layouts/player.json')
+    const widget = await readJson('clear.dream/widgets/turntable.json')
+    const manifest = await readJson('clear.dream/manifest.json')
+    const preset = await readJson('clear.dream/presets/player.json')
+    const layoutEntry: VisualEffectiveEntry = {target: 'layout:player', kind: 'plugin', source: 'preset', reference: 'clear.dream/layouts/player', plugin: 'clear.dream', category: 'layouts', id: 'player', title: '清梦行舟', digest: 'clear-digest', document: layout}
+    const widgetEntry: VisualEffectiveEntry = {target: 'region:player.accessory', kind: 'plugin', source: 'preset', reference: 'clear.dream/widgets/turntable', plugin: 'clear.dream', category: 'widgets', id: 'turntable', title: '清梦转盘', digest: 'clear-digest', document: widget}
+    const snapshot = snapshotWithEntries([layoutEntry, widgetEntry])
+    const infos: VisualLayoutMountInfo[] = []
+    const compiled = compileVisualLayout(layout)
+    if (!compiled.ok) throw new Error(compiled.reason)
+    const view = render(
+      <VisualLayoutView
+        snapshot={snapshot}
+        layout={compiled.layout}
+        layoutRef="clear.dream/layouts/player"
+        surface="compact-player"
+        params={preset.params as Readonly<Record<string, unknown>>}
+        lyrics={<div data-testid="compact-lyrics" />}
+        previewManifestFor={() => manifest}
+        previewWidth={320}
+        onMountInfo={info => infos.push(info)}
+        callbacks={{onBack: () => undefined, onFavorite: () => undefined, onQueue: () => undefined}}
+      />
+    )
+    expect(view.container.querySelectorAll('.visual-volume-control')).toHaveLength(1)
+    expect(view.container.querySelectorAll('[data-region="player.accessory"] .visual-volume-control')).toHaveLength(1)
+    const dial = view.container.querySelector('[data-focus="volume-dial"]') as HTMLElement
+    const slider = view.container.querySelector('[data-focus="volume-slider"]') as HTMLElement
+    expect(dial).not.toBeNull()
+    expect(slider).not.toBeNull()
+    expect(dial.getAttribute('role')).toBe('slider')
+    expect(slider.getAttribute('role')).toBe('slider')
+    expect(slider.getAttribute('aria-orientation')).toBe('horizontal')
+    await waitFor(() => expect(infos.length).toBeGreaterThan(0))
+    const info = infos.at(-1)
+    expect(info?.widgets).toHaveLength(1)
+    expect(info?.widgets[0]?.controls).toEqual(['player.setVolume'])
+    expect(info?.controls.filter(item => item.source === 'widget').map(item => item.control)).toEqual(['player.setVolume'])
+    expect(view.container.querySelector('.visual-layout-safety-controls')).toBeNull()
+
+    fireEvent.keyDown(dial, {key: 'ArrowRight'})
+    await waitFor(() => expect(dial.getAttribute('aria-valuenow')).toBe('51'))
+    expect(playerFixture.calls).toEqual([['setVolume', 0.51]])
+    expect(slider.getAttribute('aria-valuenow')).toBe('51')
+    playerFixture.calls.length = 0
+
+    prepareVolumeSlider(slider)
+    fireEvent(slider, pointerEvent('pointerdown', 20, 18))
+    fireEvent(slider, pointerEvent('pointermove', 70, 18))
+    expect(slider.getAttribute('aria-valuenow')).toBe('70')
+    expect(playerFixture.calls).toEqual([])
+    fireEvent(slider, pointerEvent('pointercancel', 70, 18))
+    expect(slider.getAttribute('aria-valuenow')).toBe('51')
+    expect(playerFixture.calls).toEqual([])
+
+    fireEvent(slider, pointerEvent('pointerdown', 20, 18))
+    fireEvent(slider, pointerEvent('pointermove', 70, 18))
+    fireEvent(slider, pointerEvent('pointerup', 70, 18))
+    await waitFor(() => expect(playerFixture.calls).toEqual([['setVolume', 0.7]]))
+    expect(slider.getAttribute('aria-valuenow')).toBe('70')
+    expect(dial.getAttribute('aria-valuenow')).toBe('70')
+    view.unmount()
+  })
+
+  test('compact mobile surfaces keep the cover backdrop below layout content with 44px touch targets', async () => {
+    const [immersive, composition, backdrop] = await Promise.all([readFile(join(process.cwd(), 'src/styles/immersive.css'), 'utf8'), readFile(join(process.cwd(), 'src/styles/visual-composition.css'), 'utf8'), readFile(join(process.cwd(), 'src/features/lyrics/lyrics-backdrop.css'), 'utf8')])
+    const rule = (css: string, selector: string) => {
+      const start = css.indexOf(selector)
+      expect(start, selector).toBeGreaterThanOrEqual(0)
+      const open = css.indexOf('{', start)
+      const close = css.indexOf('}', open)
+      return css
+        .slice(open + 1, close)
+        .replace(/\s+/g, ' ')
+        .replace(/:\s*/g, ': ')
+        .trim()
+    }
+    const mobileBackdrop = rule(immersive, '.mobile-player-surface.lyrics-immersive > .immersive-backdrop')
+    expect(mobileBackdrop).toContain('position: absolute')
+    expect(mobileBackdrop).toContain('z-index: -1')
+    expect(rule(backdrop, '.lyrics-backdrop')).toContain('pointer-events: none')
+    const touchTargets = rule(composition, '.mobile-player-surface .visual-host-control,')
+    const touchSelectorStart = composition.indexOf('.mobile-player-surface .visual-host-control,')
+    const touchSelectorEnd = composition.indexOf('{', touchSelectorStart)
+    const touchSelectors = composition.slice(touchSelectorStart, touchSelectorEnd).replace(/\s+/g, ' ')
+    expect(touchTargets).toContain('min-width: 44px')
+    expect(touchTargets).toContain('min-height: 44px')
+    for (const selector of ['.lyrics-close', '.compact-volume-toggle', '.lyrics-actions > button', '.lyrics-actions .action-menu-trigger', '.lyrics-meta-actions > [data-region] > button', '.visual-layout-customize', '.visual-layout-reset']) {
+      expect(touchSelectors, selector).toContain(selector)
+    }
+    expect(rule(composition, ":root[data-layout='mobile'] .mobile-player-surface .lyrics-topbar")).toContain('grid-template-columns: 44px minmax(0, 1fr)')
+    expect(rule(composition, ":root[data-layout='mobile'] .builtin-page-layout .player-dock .dock-controls > [data-region='player.primary'] > button,")).toContain('width: 44px; height: 44px')
   })
 
   test('App uses one surface resolver and one LyricsView host path with no whole-page fallback', async () => {
