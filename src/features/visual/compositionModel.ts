@@ -2,6 +2,7 @@ import {isPublicVisualParamKey, isPublicVisualScalar, normalizeVisualLayoutTree,
 import {isValidVisualDeviceKey} from './device'
 import {normalizeVisualLayoutAdjustments, type VisualLayoutAdjustmentMap} from './layoutAdjustments'
 import {normalizeVisualTarget, parseVisualReference} from './rules'
+import {normalizeVisualInstanceParamScopes, normalizeVisualLegacyParamOwners, type VisualInstanceParamScopes, type VisualLegacyParamOwners} from './instanceParamsModel'
 
 export const VISUAL_COMPOSITION_STORAGE_KEY = 'bilimusic.visual.composition.v1'
 export const VISUAL_COMPOSITION_SCHEMA = 1
@@ -15,6 +16,12 @@ export type VisualComposition = {
   /** Legacy complete-tree layout overrides keyed by `device|target`. */
   readonly layouts: Readonly<Record<string, VisualLayoutOverride>>
   readonly paramsByScope?: Readonly<Record<string, Readonly<Record<string, VisualLayoutValue>>>>
+  /** Optional bounded per-instance parameter overrides. Legacy `params` and
+   * `paramsByScope` stay readable and exportable as originals. */
+  readonly instanceParams?: VisualInstanceParamScopes
+  /** Ownership locks for legacy flat parameter records, established before a
+   * composition/device switch so old values are never re-attributed. */
+  readonly legacyParamOwners?: VisualLegacyParamOwners
   readonly adjustments?: VisualLayoutAdjustmentMap
 }
 
@@ -27,6 +34,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function plain(value: unknown): value is Record<string, unknown> {
   return isRecord(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
+}
+
+function hasOwn(value: object, key: string) {
+  return Object.prototype.hasOwnProperty.call(value, key)
 }
 
 export function visualCompositionLayoutKey(device: string, target: string) {
@@ -88,20 +99,34 @@ function normalizeCompositionLayouts(value: unknown): Record<string, VisualLayou
 
 export function normalizeVisualComposition(value: unknown): VisualComposition {
   if (!plain(value) || value.version !== 1) return emptyVisualComposition()
+  const params = normalizeCompositionParams(value.params)
   const paramsByScope = normalizeCompositionParamsByScope(value.paramsByScope)
+  const instanceParams = normalizeVisualInstanceParamScopes(value.instanceParams)
+  const rawLegacyParamOwners = normalizeVisualLegacyParamOwners(value.legacyParamOwners)
+  const legacyParamOwners: Record<string, Readonly<Record<string, string>>> = {}
+  for (const [scope, owners] of Object.entries(rawLegacyParamOwners)) {
+    const scopedParams = paramsByScope[scope]
+    const hasLegacyParam = (param: string) => hasOwn(scopedParams ?? {}, param) || (scope === 'global' && hasOwn(params, param))
+    const filtered = Object.fromEntries(Object.entries(owners).filter(([param]) => hasLegacyParam(param)))
+    if (Object.keys(filtered).length) legacyParamOwners[scope] = Object.freeze(filtered)
+  }
   const adjustments = normalizeVisualLayoutAdjustments(value.adjustments)
   const composition: {
     version: 1
     params: Readonly<Record<string, VisualLayoutValue>>
     layouts: Readonly<Record<string, VisualLayoutOverride>>
     paramsByScope?: Readonly<Record<string, Readonly<Record<string, VisualLayoutValue>>>>
+    instanceParams?: VisualInstanceParamScopes
+    legacyParamOwners?: VisualLegacyParamOwners
     adjustments?: VisualLayoutAdjustmentMap
   } = {
     version: 1 as const,
-    params: Object.freeze(normalizeCompositionParams(value.params)),
+    params: Object.freeze(params),
     layouts: Object.freeze(normalizeCompositionLayouts(value.layouts))
   }
   if (Object.keys(paramsByScope).length) composition.paramsByScope = Object.freeze(paramsByScope)
+  if (Object.keys(instanceParams).length) composition.instanceParams = instanceParams
+  if (Object.keys(legacyParamOwners).length) composition.legacyParamOwners = Object.freeze(legacyParamOwners)
   if (Object.keys(adjustments).length) composition.adjustments = Object.freeze(adjustments)
   return Object.freeze(composition)
 }

@@ -13,8 +13,11 @@ import {
   getVisualEditSnapshot,
   getVisualIntents,
   getVisualPreparedFailureReason,
+  getScopedDraftInstanceParam,
   getVisualScopeParams,
   getVisualSelection,
+  isVisualParamValueCompatible,
+  lockVisualLegacyParamOwners,
   listVisualContributions,
   mergeVisualCompositionImport,
   missingVisualDependencies,
@@ -25,16 +28,19 @@ import {
   mergePresetDocument,
   prepareVisualSelection,
   resolveEffectiveVisualParams,
+  resolveVisualInstanceParams,
   resolveVisualLayout,
   resolveVisualLyricScale,
   resolveVisualSurfaceLayout,
   restoreVisualScopeDraft,
   selectLayoutRoot,
   visualLayoutTarget,
+  visualInstanceParamIdentityKey,
   visualCompositionDraft,
   visualCompositionScopeKey,
   visualCompositionState,
   withScopedDraftChoice,
+  withScopedDraftInstanceParam,
   withScopedDraftLayout,
   withScopedDraftParam,
   withScopedDraftPreset,
@@ -53,7 +59,7 @@ import {
   type VisualSelectionSnapshot
 } from '../visual/index'
 import {FLOATING_LAYOUT_REGION_TEMPLATES} from '../lyrics/floatingLyricsLayout'
-import {REASON_LABELS, availableTargetsFor, collectDeclaredParams, defaultTargetFor, deviceWidthFor, downloadJson, readOnlyPreviewFor, useCompositionSnapshot, useVisualSelection, type ImportCandidate, type ImportTarget, type Scope} from './compositionEditorData'
+import {REASON_LABELS, availableTargetsFor, collectDeclaredParams, defaultTargetFor, deviceWidthFor, downloadJson, readOnlyPreviewFor, useCompositionSnapshot, useVisualSelection, type DeclaredParam, type ImportCandidate, type ImportTarget, type Scope} from './compositionEditorData'
 
 type EditorBaseline = {
   readonly selectionRevision: number
@@ -124,6 +130,7 @@ function importedScopes(state: VisualCompositionState): Set<string> {
   }
   for (const key of Object.keys(state.intents.devices)) addScope(key)
   for (const key of Object.keys(state.composition.paramsByScope ?? {})) addScope(key)
+  for (const key of Object.keys(state.composition.instanceParams ?? {})) addScope(key)
   for (const key of Object.keys(state.composition.layouts)) {
     const separator = key.indexOf('|')
     if (separator > 0) addScope(key.slice(0, separator))
@@ -164,9 +171,27 @@ function rehomeLegacyImport(state: VisualCompositionState, targetScopeKey: strin
   delete paramsByScope.global
   const rehomedParams = {...state.composition.params, ...(globalScoped ?? {})}
   if (Object.keys(rehomedParams).length) paramsByScope[targetScopeKey] = Object.freeze({...paramsByScope[targetScopeKey], ...rehomedParams})
+  const instanceParams = {...(state.composition.instanceParams ?? {})}
+  const globalInstanceParams = instanceParams.global
+  delete instanceParams.global
+  if (globalInstanceParams) instanceParams[targetScopeKey] = Object.freeze({...instanceParams[targetScopeKey], ...globalInstanceParams})
+  const legacyParamOwners = {...(state.composition.legacyParamOwners ?? {})}
+  const globalParamOwners = legacyParamOwners.global
+  delete legacyParamOwners.global
+  if (globalParamOwners) legacyParamOwners[targetScopeKey] = Object.freeze({...legacyParamOwners[targetScopeKey], ...globalParamOwners})
   return {
     sourceScope: targetScopeKey,
-    state: visualCompositionState({...state.intents, regions: {}, global: {}, devices: {...state.intents.devices, [targetScopeKey]: legacyIntents}}, {...state.composition, params: {}, layouts: rehomeLegacyLayouts(state.composition.layouts, targetScopeKey), ...(Object.keys(paramsByScope).length ? {paramsByScope} : {})})
+    state: visualCompositionState(
+      {...state.intents, regions: {}, global: {}, devices: {...state.intents.devices, [targetScopeKey]: legacyIntents}},
+      {
+        ...state.composition,
+        params: {},
+        layouts: rehomeLegacyLayouts(state.composition.layouts, targetScopeKey),
+        paramsByScope: Object.keys(paramsByScope).length ? paramsByScope : {},
+        instanceParams: Object.keys(instanceParams).length ? instanceParams : {},
+        legacyParamOwners: Object.keys(legacyParamOwners).length ? legacyParamOwners : undefined
+      }
+    )
   }
 }
 
@@ -578,6 +603,13 @@ export function useCompositionEditor() {
   const hostSnapshot = useVisualSelection()
   useCompositionSnapshot()
   const hostState = visualCompositionState(getVisualIntents(), getVisualComposition())
+  const currentPlatform = hostSnapshot.platform || 'linux'
+  const currentWindow = hostSnapshot.window || 'main'
+  const currentDevice = hostSnapshot.device || 'desktop'
+  const lockedHostState = useMemo(() => {
+    const composition = lockVisualLegacyParamOwners(hostSnapshot, hostState.composition, {context: {platform: currentPlatform, device: currentDevice, window: currentWindow}})
+    return composition === hostState.composition ? hostState : {...hostState, composition}
+  }, [hostState, hostSnapshot, currentPlatform, currentDevice, currentWindow])
   const [applying, setApplying] = useState(false)
   const [previewDevice, setPreviewDevice] = useState(() => defaultPreviewDevice(hostSnapshot.device))
   const [scope, setScope] = useState<Scope>('device')
@@ -589,10 +621,7 @@ export function useCompositionEditor() {
   const refreshBaseline = useCallback(() => {
     setBaseline(readEditorBaseline())
   }, [])
-  const {draftState, past, future, notice, setNotice, changeDraftState, changeDraft, undo, redo, discardDraft, replaceDraft, resetHistory} = useDraftHistory(hostState, refreshBaseline)
-  const currentPlatform = hostSnapshot.platform || 'linux'
-  const currentWindow = hostSnapshot.window || 'main'
-  const currentDevice = hostSnapshot.device || 'desktop'
+  const {draftState, past, future, notice, setNotice, changeDraftState, changeDraft, undo, redo, discardDraft, replaceDraft, resetHistory} = useDraftHistory(lockedHostState, refreshBaseline)
   const availableTargets = useMemo(() => availableTargetsFor(currentPlatform, currentDevice), [currentPlatform, currentDevice])
   const readOnlyPreview = readOnlyPreviewFor(currentDevice, previewDevice)
   const editWindow = editWindowFor(previewDevice, currentDevice, currentWindow)
@@ -615,16 +644,41 @@ export function useCompositionEditor() {
   const selected = regions.find(region => region.id === selectedRegion) ?? regions[0]
   const draftPreviewSnapshot = useMemo(() => (preview.snapshot ? {...preview.snapshot, intents: draftState.intents} : undefined), [preview.snapshot, draftState.intents])
   const draftResolutionContext = {platform: currentPlatform, device: previewDevice, window: editWindow}
-  const declaredParams = useMemo(() => collectDeclaredParams(preview.snapshot), [preview.snapshot])
+  const declaredParams = useMemo(() => collectDeclaredParams(preview.snapshot, {composition: draftState.composition, context: {platform: currentPlatform, device: previewDevice, window: editWindow}}), [preview.snapshot, draftState.composition, currentPlatform, previewDevice, editWindow])
   const effectiveParams = resolveEffectiveVisualParams(draftPreviewSnapshot, draftState.composition, draftResolutionContext)
   const lyricScale = resolveVisualLyricScale(draftPreviewSnapshot, draftState.composition, draftResolutionContext)
   const scopeParams = useMemo(() => getVisualScopeParams(draftState.composition, {scope: editScope, device: previewDevice, window: editWindow, platform: currentPlatform}), [draftState.composition, editScope, previewDevice, editWindow, currentPlatform])
+  const paramState = useMemo(() => {
+    const values: Record<string, VisualLayoutValue | undefined> = {}
+    const overridden: Record<string, boolean> = {}
+    const resolutionContext = {platform: currentPlatform, device: previewDevice, window: editWindow}
+    const composition = lockVisualLegacyParamOwners(preview.snapshot, draftState.composition, {context: resolutionContext})
+    const resolved = new Map<string, {readonly found: boolean; readonly value?: VisualLayoutValue}>()
+    for (const item of resolveVisualInstanceParams(preview.snapshot, composition, {context: resolutionContext})) {
+      const key = visualInstanceParamIdentityKey(item.identity)
+      if (key) resolved.set(key, item)
+    }
+    for (const param of declaredParams) {
+      if (param.identity) {
+        const key = visualInstanceParamIdentityKey(param.identity)
+        const found = key ? resolved.get(key) : undefined
+        values[param.instanceId] = found?.found && found.value !== undefined ? found.value : param.default
+        overridden[param.instanceId] = getScopedDraftInstanceParam({...draftState, scope: editScope, device: previewDevice, ...(editWindow ? {window: editWindow} : {}), platform: currentPlatform}, param.identity, {declaration: param}) !== undefined
+      } else {
+        values[param.instanceId] = effectiveParams[param.id] ?? param.default
+        overridden[param.instanceId] = Object.prototype.hasOwnProperty.call(scopeParams, param.id)
+      }
+    }
+    return {values, overridden}
+  }, [declaredParams, draftState, effectiveParams, scopeParams, preview.snapshot, editScope, previewDevice, editWindow, currentPlatform])
   const diffs = useMemo(() => diffVisualComposition(hostState, draftState), [hostState, draftState])
   const missing = useMemo(() => (preview.snapshot ? missingVisualDependencies(preview.snapshot) : []), [preview.snapshot])
 
   const updateComposition = (next: VisualCompositionState) => {
     if (readOnlyPreview) return
-    changeDraftState(next)
+    const snapshot = preview.snapshot ?? hostSnapshot
+    const composition = lockVisualLegacyParamOwners(snapshot, next.composition, {context: {platform: currentPlatform, device: previewDevice, window: editWindow}})
+    changeDraftState(composition === next.composition ? next : {...next, composition})
   }
   const moveRegion = (id: string, direction: -1 | 1) => {
     if (readOnlyPreview) return
@@ -676,8 +730,24 @@ export function useCompositionEditor() {
       changeLayoutTarget(defaultTargetFor(currentPlatform, currentDevice, currentWindow))
     }
   }
-  const changeParam = (key: string, value: VisualLayoutValue | null) => {
+  const changeParam = (paramOrKey: DeclaredParam | string, value: VisualLayoutValue | null) => {
     if (readOnlyPreview) return
+    if (typeof paramOrKey !== 'string') {
+      if (value !== null && !isVisualParamValueCompatible(paramOrKey, value)) return
+      if (paramOrKey.identity) {
+        updateComposition(
+          withScopedDraftInstanceParam(draftView, paramOrKey.identity, value, {
+            scope: editContext.scope,
+            device: editContext.device,
+            window: editContext.window,
+            platform: editContext.platform,
+            declaration: paramOrKey
+          })
+        )
+        return
+      }
+    }
+    const key = typeof paramOrKey === 'string' ? paramOrKey : paramOrKey.id
     updateComposition(createParamDraft(draftView, editContext, key, value))
   }
   const changeLyricScale = (scale: number) => {
@@ -811,6 +881,8 @@ export function useCompositionEditor() {
     declaredParams,
     effectiveParams,
     scopeParams,
+    paramValues: paramState.values,
+    paramOverrides: paramState.overridden,
     diffs,
     missing,
     adjustmentReport: surfaceResolution?.adjustmentReport,

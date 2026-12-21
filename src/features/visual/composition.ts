@@ -5,11 +5,62 @@ import {hasVisualLayoutAdjustmentLayers, normalizeVisualRegionAdjustment, parseV
 import {isValidVisualDeviceKey, resolveVisualDeviceContext, visualDeviceKeys, visualDeviceLookupKeys} from './device'
 import {normalizeVisualIntents, normalizeVisualTarget, parseVisualReference, withVisualPreference, type VisualChoice, type VisualIntents, type VisualSelectionSnapshot} from './rules'
 import {commitVisualState, configureVisualStateStore, getVisualState, subscribeVisualState} from './storage'
+import {withoutScopedVisualInstanceParams} from './instanceParams'
+import {countVisualInstanceParamValues, parseVisualInstanceParamEntryKey, type VisualInstanceParamScopes, type VisualLegacyParamOwners} from './instanceParamsModel'
 
 export {VISUAL_COMPOSITION_KIND, VISUAL_COMPOSITION_SCHEMA, normalizeVisualComposition}
 export {VISUAL_COMPOSITION_STORAGE_KEY} from './compositionModel'
 export type {VisualComposition}
 export type {VisualAdjustmentContext, VisualAdjustmentLayer, VisualLayoutAdjustmentMap, VisualRegionAdjustment, VisualSkippedAdjustment} from './layoutAdjustments'
+export {
+  clearScopedDraftInstanceParam,
+  clearVisualInstanceParam,
+  collectVisualInstanceParamEntries,
+  collectVisualParamInstances,
+  getScopedDraftInstanceParam,
+  getVisualInstanceParam,
+  isVisualParamValueCompatible,
+  lockVisualLegacyParamOwners,
+  parseVisualDeclaredParams,
+  resolveVisualInstanceParam,
+  resolveVisualInstanceParams,
+  visualInstanceParamIdentityFor,
+  visualInstanceParamScopeKey,
+  withScopedDraftInstanceParam,
+  withVisualInstanceParam,
+  type VisualDeclaredParam,
+  type VisualInstanceCollectionOptions,
+  type VisualInstanceParamAttribution,
+  type VisualInstanceParamDraftLike,
+  type VisualInstanceParamEntry,
+  type VisualInstanceParamResolution,
+  type VisualInstanceParamScopeOptions,
+  type VisualInstanceParamSource,
+  type VisualParamInstance
+} from './instanceParams'
+export {
+  countVisualInstanceParamValues,
+  normalizeVisualInstanceParamIdentity,
+  normalizeVisualInstanceParamScopes,
+  normalizeVisualLegacyParamOwners,
+  normalizeVisualStableReference,
+  parseVisualInstanceParamEntryKey,
+  parseVisualInstanceParamIdentityKey,
+  visualInstanceParamEntryKey,
+  visualInstanceParamIdentityKey,
+  VISUAL_LEGACY_PARAM_OWNER_MAX_ENTRIES,
+  VISUAL_INSTANCE_PARAM_MAX_ENTRIES,
+  VISUAL_INSTANCE_PARAM_MAX_INSTANCES_PER_SCOPE,
+  VISUAL_INSTANCE_PARAM_MAX_KEY_LENGTH,
+  VISUAL_INSTANCE_PARAM_MAX_PATH_LENGTH,
+  VISUAL_INSTANCE_PARAM_MAX_PATH_SEGMENTS,
+  VISUAL_INSTANCE_PARAM_MAX_SCOPES,
+  VISUAL_INSTANCE_PARAM_MAX_VALUES_PER_INSTANCE,
+  type VisualInstanceParamEntryIdentity,
+  type VisualInstanceParamIdentity,
+  type VisualInstanceParamScopes,
+  type VisualLegacyParamOwners
+} from './instanceParamsModel'
 
 export type VisualCompositionState = {readonly intents: VisualIntents; readonly composition: VisualComposition}
 
@@ -23,6 +74,19 @@ export type VisualCompositionDraft = VisualCompositionState & {
 export type VisualCompositionDiff =
   | {readonly kind: 'binding'; readonly target: string; readonly scope: string; readonly before: string; readonly after: string; readonly ownerScope?: string}
   | {readonly kind: 'params'; readonly key: string; readonly scope?: string; readonly before: string; readonly after: string; readonly ownerScope?: string}
+  | {
+      readonly kind: 'instance-params'
+      readonly key: string
+      readonly param: string
+      readonly compositionRef: string
+      readonly target: string
+      readonly instancePath: string
+      readonly contributionRef: string
+      readonly scope: string
+      readonly before: string
+      readonly after: string
+      readonly ownerScope: string
+    }
   | {readonly kind: 'layout'; readonly target: string; readonly device: string; readonly before: string; readonly after: string; readonly ownerScope?: string}
   | {
       readonly kind: 'adjustment'
@@ -62,6 +126,7 @@ export type VisualCompositionScopeSummary = {
   readonly scope: string
   readonly intents: boolean
   readonly params: boolean
+  readonly instanceParams: boolean
   readonly layouts: boolean
   readonly adjustments: boolean
 }
@@ -102,6 +167,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function plain(value: unknown): value is Record<string, unknown> {
   return isRecord(value) && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
+}
+
+function hasOwn(value: object, key: string) {
+  return Object.prototype.hasOwnProperty.call(value, key)
 }
 
 function inspectImportValue(value: unknown, found: Set<string>, pending: unknown[]): boolean {
@@ -296,6 +365,8 @@ export function clearVisualLayoutOverride(targetInput: string, deviceInput: stri
     params: current.params,
     layouts,
     ...(current.paramsByScope ? {paramsByScope: current.paramsByScope} : {}),
+    ...(current.instanceParams ? {instanceParams: current.instanceParams} : {}),
+    ...(current.legacyParamOwners ? {legacyParamOwners: current.legacyParamOwners} : {}),
     ...(Object.keys(adjustments).length ? {adjustments} : {})
   })
 }
@@ -455,7 +526,7 @@ function draftContext(draft: VisualCompositionState, input?: VisualCompositionSc
   }
 }
 
-function choiceForDraft(input: {readonly target: string; readonly choice?: unknown; readonly scope?: VisualCompositionScopeKind}, draft: VisualCompositionState, fallbackScope: (target: string) => VisualCompositionScopeKind): VisualCompositionState {
+function choiceForDraft<T extends VisualCompositionState>(input: {readonly target: string; readonly choice?: unknown; readonly scope?: VisualCompositionScopeKind}, draft: T, fallbackScope: (target: string) => VisualCompositionScopeKind): T {
   const target = normalizeVisualTarget(input.target)
   if (!target) return draft
   const context = draftContext(draft)
@@ -487,7 +558,7 @@ export function withScopedDraftChoice(draft: VisualCompositionState, input: {rea
   return choiceForDraft(input, nextDraft, () => scoped?.scope ?? 'device')
 }
 
-export function withScopedDraftPreset(draft: VisualCompositionState, reference: string | {readonly kind: 'builtin'} | null | undefined, options?: VisualCompositionScopeOptions): VisualCompositionState {
+export function withScopedDraftPreset<T extends VisualCompositionState>(draft: T, reference: string | {readonly kind: 'builtin'} | null | undefined, options?: VisualCompositionScopeOptions): T {
   const scoped = isScopedDraft(draft) ? draft : undefined
   const scope = options?.scope ?? scoped?.scope ?? 'device'
   const nextDraft = options ? {...draft, ...(options.device ? {device: options.device} : {}), ...(options.window ? {window: options.window} : {}), ...(options.platform ? {platform: options.platform} : {})} : draft
@@ -652,11 +723,14 @@ export function restoreVisualScopeDraft(draft: VisualCompositionState, options: 
   const layouts = removeLayoutEntries(draft.composition.layouts, key => keys.includes(layoutEntryDevice(key)))
   const adjustments = removeAdjustmentEntries(draft.composition.adjustments ?? {}, parsed => keys.includes(parsed.scope))
   const params = scopeKey === 'global' ? {} : draft.composition.params
+  const withoutInstanceParams = withoutScopedVisualInstanceParams(draft.composition, keys)
   const composition = normalizeVisualComposition({
     version: 1,
     params,
     layouts,
     ...(Object.keys(paramsByScope).length ? {paramsByScope} : {}),
+    ...(withoutInstanceParams.instanceParams ? {instanceParams: withoutInstanceParams.instanceParams} : {}),
+    ...(draft.composition.legacyParamOwners ? {legacyParamOwners: draft.composition.legacyParamOwners} : {}),
     ...(Object.keys(adjustments).length ? {adjustments} : {})
   })
   return {...draft, intents, composition}
@@ -765,6 +839,42 @@ function paramMapDiff(before: Readonly<Record<string, VisualLayoutValue>> | unde
   return result
 }
 
+function instanceParamMapDiff(before: VisualInstanceParamScopes | undefined, after: VisualInstanceParamScopes | undefined): VisualCompositionDiff[] {
+  const result: VisualCompositionDiff[] = []
+  const scopes = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].sort(compareText)
+  for (const scope of scopes) {
+    const beforeEntries = before?.[scope] ?? {}
+    const afterEntries = after?.[scope] ?? {}
+    const keys = [...new Set([...Object.keys(beforeEntries), ...Object.keys(afterEntries)])].sort(compareText)
+    for (const key of keys) {
+      const parsed = parseVisualInstanceParamEntryKey(key)
+      if (!parsed) continue
+      const left = beforeEntries[key]
+      const right = afterEntries[key]
+      const params = [...new Set([...Object.keys(left ?? {}), ...Object.keys(right ?? {})])].sort(compareText)
+      for (const param of params) {
+        const beforeValue = left?.[param]
+        const afterValue = right?.[param]
+        if (JSON.stringify(beforeValue) === JSON.stringify(afterValue)) continue
+        result.push({
+          kind: 'instance-params',
+          key,
+          param,
+          compositionRef: parsed.compositionRef,
+          target: parsed.target,
+          instancePath: parsed.instancePath,
+          contributionRef: parsed.contributionRef,
+          scope,
+          before: describeParamValue(beforeValue),
+          after: describeParamValue(afterValue),
+          ownerScope: scope
+        })
+      }
+    }
+  }
+  return result
+}
+
 function groupAdjustmentsByRegion(list: readonly VisualRegionAdjustment[]): Map<string, VisualRegionAdjustment[]> {
   const regions = new Map<string, VisualRegionAdjustment[]>()
   for (const item of list) {
@@ -831,6 +941,7 @@ export function diffVisualComposition(current: VisualCompositionState, draft: Vi
   for (const scope of scopeKeys) {
     result.push(...paramMapDiff(current.composition.paramsByScope?.[scope], draft.composition.paramsByScope?.[scope], scope, scope))
   }
+  result.push(...instanceParamMapDiff(current.composition.instanceParams, draft.composition.instanceParams))
   const layoutKeys = [...new Set([...Object.keys(current.composition.layouts), ...Object.keys(draft.composition.layouts)])].sort(compareText)
   for (const key of layoutKeys) {
     const before = current.composition.layouts[key]
@@ -871,6 +982,7 @@ export function listVisualCompositionScopes(state: VisualCompositionState): read
   const scopes = new Set<string>(['global'])
   for (const scope of Object.keys(state.intents.devices)) scopes.add(scope)
   for (const scope of Object.keys(state.composition.paramsByScope ?? {})) scopes.add(scope)
+  for (const scope of Object.keys(state.composition.instanceParams ?? {})) scopes.add(scope)
   for (const key of Object.keys(state.composition.layouts)) {
     const device = layoutEntryDevice(key)
     if (device && isValidVisualDeviceKey(device)) scopes.add(device)
@@ -883,10 +995,12 @@ export function listVisualCompositionScopes(state: VisualCompositionState): read
     [...scopes].sort(compareScopeKeys).map(scope => {
       const deviceIntents = scope === 'global' ? state.intents.global : (state.intents.devices[scope] ?? {})
       const scopedParams = state.composition.paramsByScope?.[scope]
+      const scopedInstanceParams = state.composition.instanceParams?.[scope]
       return Object.freeze({
         scope,
         intents: Object.keys(deviceIntents).length > 0,
         params: scope === 'global' ? Object.keys(state.composition.params).length > 0 || Boolean(scopedParams && Object.keys(scopedParams).length > 0) : Boolean(scopedParams && Object.keys(scopedParams).length > 0),
+        instanceParams: Boolean(scopedInstanceParams && Object.keys(scopedInstanceParams).length > 0),
         layouts: Object.keys(state.composition.layouts).some(key => layoutEntryDevice(key) === scope),
         adjustments: Object.keys(state.composition.adjustments ?? {}).some(key => parseVisualLayoutAdjustmentKey(key)?.scope === scope)
       })
@@ -908,9 +1022,19 @@ export function exportVisualComposition(intents: VisualIntents, composition: Vis
       params: normalizedComposition.params,
       layouts: normalizedComposition.layouts,
       ...(normalizedComposition.paramsByScope ? {paramsByScope: normalizedComposition.paramsByScope} : {}),
+      ...(normalizedComposition.instanceParams ? {instanceParams: normalizedComposition.instanceParams} : {}),
+      ...(normalizedComposition.legacyParamOwners ? {legacyParamOwners: normalizedComposition.legacyParamOwners} : {}),
       ...(normalizedComposition.adjustments ? {adjustments: normalizedComposition.adjustments} : {})
     }
   }
+}
+
+function legacyOwnersForScope(composition: VisualComposition, scope: string, params: ReadonlySet<string>): VisualLegacyParamOwners | undefined {
+  const scoped = composition.legacyParamOwners?.[scope]
+  if (!scoped) return undefined
+  const result: Record<string, string> = {}
+  for (const [param, owner] of Object.entries(scoped)) if (params.has(param)) result[param] = owner
+  return Object.keys(result).length ? {[scope]: result} : undefined
 }
 
 function layoutsForScope(composition: VisualComposition, scope: string): Record<string, VisualLayoutOverride> {
@@ -931,6 +1055,8 @@ export function exportVisualCompositionScope(intents: VisualIntents, composition
   if (options.scope === 'global') {
     const adjustments = adjustmentsForScope(normalizedComposition, 'global')
     const scopedParams = normalizedComposition.paramsByScope?.global
+    const scopedInstanceParams = normalizedComposition.instanceParams?.global
+    const legacyParamOwners = legacyOwnersForScope(normalizedComposition, 'global', new Set([...Object.keys(normalizedComposition.params), ...Object.keys(scopedParams ?? {})]))
     return {
       kind: VISUAL_COMPOSITION_KIND,
       schema: VISUAL_COMPOSITION_SCHEMA,
@@ -940,6 +1066,8 @@ export function exportVisualCompositionScope(intents: VisualIntents, composition
         params: normalizedComposition.params,
         layouts: layoutsForScope(normalizedComposition, 'global'),
         ...(scopedParams ? {paramsByScope: {global: scopedParams}} : {}),
+        ...(scopedInstanceParams ? {instanceParams: {global: scopedInstanceParams}} : {}),
+        ...(legacyParamOwners ? {legacyParamOwners} : {}),
         ...(Object.keys(adjustments).length ? {adjustments} : {})
       }
     }
@@ -948,6 +1076,8 @@ export function exportVisualCompositionScope(intents: VisualIntents, composition
   const deviceIntents = normalizedIntents.devices[scopeKey]
   const adjustments = adjustmentsForScope(normalizedComposition, scopeKey)
   const scopedParams = normalizedComposition.paramsByScope?.[scopeKey]
+  const scopedInstanceParams = normalizedComposition.instanceParams?.[scopeKey]
+  const legacyParamOwners = legacyOwnersForScope(normalizedComposition, scopeKey, new Set(Object.keys(scopedParams ?? {})))
   return {
     kind: VISUAL_COMPOSITION_KIND,
     schema: VISUAL_COMPOSITION_SCHEMA,
@@ -957,6 +1087,8 @@ export function exportVisualCompositionScope(intents: VisualIntents, composition
       params: {},
       layouts: layoutsForScope(normalizedComposition, scopeKey),
       ...(scopedParams ? {paramsByScope: {[scopeKey]: scopedParams}} : {}),
+      ...(scopedInstanceParams ? {instanceParams: {[scopeKey]: scopedInstanceParams}} : {}),
+      ...(legacyParamOwners ? {legacyParamOwners} : {}),
       ...(Object.keys(adjustments).length ? {adjustments} : {})
     }
   }
@@ -1011,6 +1143,7 @@ function appendImportWarnings(warnings: string[], rawComposition: unknown, compo
   if (rawComposition === undefined || !plain(rawComposition)) return
   if (objectKeyCount(rawComposition.params) > Object.keys(composition.params).length) warnings.push('已忽略不允许分享的外观参数')
   if (scopedParamCount(rawComposition.paramsByScope) > scopedParamCount(composition.paramsByScope)) warnings.push('已忽略不允许分享的设备外观参数')
+  if (countVisualInstanceParamValues(rawComposition.instanceParams) > countVisualInstanceParamValues(composition.instanceParams)) warnings.push('已忽略无效的实例参数覆盖')
   if (adjustmentOpCount(rawComposition.adjustments) > adjustmentOpCount(composition.adjustments)) warnings.push('已忽略无效的布局区域调整')
   if (objectKeyCount(rawComposition.layouts) > Object.keys(composition.layouts).length) warnings.push('已忽略无效的布局覆盖')
 }
@@ -1100,6 +1233,46 @@ function mergeImportedParams(current: VisualComposition, imported: VisualComposi
   return paramsByScope
 }
 
+function mergeImportedInstanceParams(current: VisualComposition, imported: VisualComposition, context: ImportMergeContext): VisualInstanceParamScopes {
+  const instanceParams: Record<string, Readonly<Record<string, Readonly<Record<string, VisualLayoutValue>>>>> = {...(current.instanceParams ?? {})}
+  for (const key of context.targetKeys) delete instanceParams[key]
+  let source: VisualInstanceParamScopes[string] | undefined
+  for (const key of context.sourceKeys) {
+    const found = imported.instanceParams?.[key]
+    if (!found) continue
+    source = found
+    break
+  }
+  if (!source && context.scope === 'device') source = imported.instanceParams?.global
+  if (source) instanceParams[context.targetScope] = source
+  return normalizeVisualComposition({version: 1, params: {}, layouts: {}, instanceParams}).instanceParams ?? {}
+}
+
+function mergeImportedLegacyParamOwners(current: VisualComposition, imported: VisualComposition, context: ImportMergeContext): VisualLegacyParamOwners {
+  const owners: Record<string, Record<string, string>> = {}
+  for (const [scope, entries] of Object.entries(current.legacyParamOwners ?? {})) owners[scope] = {...entries}
+  if (context.scope === 'global') {
+    const importedGlobal = imported.legacyParamOwners?.global
+    if (importedGlobal) owners.global = {...(owners.global ?? {}), ...importedGlobal}
+    return owners
+  }
+  for (const key of context.targetKeys) if (key !== context.targetScope) delete owners[key]
+  let source: Readonly<Record<string, string>> | undefined
+  for (const key of context.sourceKeys) {
+    const found = imported.legacyParamOwners?.[key]
+    if (!found) continue
+    source = found
+    break
+  }
+  if (!source) source = imported.legacyParamOwners?.global
+  if (source) {
+    const targetOwners = {...(owners[context.targetScope] ?? {})}
+    for (const [param, owner] of Object.entries(source)) if (!hasOwn(targetOwners, param)) targetOwners[param] = owner
+    if (Object.keys(targetOwners).length) owners[context.targetScope] = targetOwners
+  }
+  return owners
+}
+
 function mergeImportedLayouts(current: VisualComposition['layouts'], imported: VisualComposition['layouts'], context: ImportMergeContext): Record<string, VisualLayoutOverride> {
   const layouts = removeLayoutEntries(current, key => context.targetKeys.includes(layoutEntryDevice(key)))
   for (const [key, value] of Object.entries(imported)) {
@@ -1125,6 +1298,8 @@ export function mergeVisualCompositionImport(current: VisualCompositionState, im
   if (!context) return current
   const intents = mergeImportedIntents(current.intents, imported.intents, context)
   const paramsByScope = mergeImportedParams(current.composition, imported.composition, context)
+  const instanceParams = mergeImportedInstanceParams(current.composition, imported.composition, context)
+  const legacyParamOwners = mergeImportedLegacyParamOwners(current.composition, imported.composition, context)
   const layouts = mergeImportedLayouts(current.composition.layouts, imported.composition.layouts, context)
   const adjustments = mergeImportedAdjustments(current.composition.adjustments, imported.composition.adjustments, context)
   const composition = normalizeVisualComposition({
@@ -1132,6 +1307,8 @@ export function mergeVisualCompositionImport(current: VisualCompositionState, im
     params: context.scope === 'global' ? normalizeCompositionParams(imported.composition.params) : current.composition.params,
     layouts,
     ...(Object.keys(paramsByScope).length ? {paramsByScope} : {}),
+    ...(Object.keys(instanceParams).length ? {instanceParams} : {}),
+    ...(Object.keys(legacyParamOwners).length ? {legacyParamOwners} : {}),
     ...(Object.keys(adjustments).length ? {adjustments} : {})
   })
   return visualCompositionState(intents, composition)

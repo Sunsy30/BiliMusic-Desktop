@@ -45,6 +45,7 @@ node scripts/measure-plugin-views.mjs --record
 省略 `--record` 会额外断言安全区、弹层高度和恢复过程的遮挡连续性。
 
 插件声明、独立预览工具和签名安装测试见 [插件开发](PLUGINS.md)。跨版本性能采样、回退演练与签收见 [界面与插件验收](plugin-platform/UI_DELIVERY.md)。R47 的播放页局部替换作者教程、本地构建验证与 `0.6.3` 最低声明门槛见 [M12 播放搭配与作者交付](plugin-platform/M12.md)。
+播放搭配参数的实例身份、受限覆盖表、旧值归属与后续 R49–R51 可调用 API 见 [M13 参数与设置契约](plugin-platform/M13.md)。
 
 仓库根 [`package.json`](../package.json) 固定 `packageManager: pnpm@12.25.1`，并由
 [`pnpm-workspace.yaml`](../pnpm-workspace.yaml) 管理 [`packages/`](../packages/) 下的
@@ -254,6 +255,7 @@ pnpm run ohos:build    # 共用前端构建 + ARM64 HAP
 - **契约改动同批同步。** 公开契约以 `scripts/plugins/contracts.mjs`、权限/限额源及对应生成脚本为唯一源。修改时在同一 PR 同步契约源、SDK 类型与运行时、Rust 生成物与手写校验、CLI/Vite 校验和预览、协议生成文档（`PROTOCOLS.md`）、`docs/plugin-platform/m5-compat-lock.json`、共享正负样本与测试，禁止手改生成物或只改其中一端。`pnpm run plugins:contracts --check`、`node scripts/plugins/m5-compat-matrix.mjs --check` 与跨仓样本必须通过。
 - **版本按实际使用声明。** 新公开能力只在用到它的插件/文档上提高最低宿主版本，不抬高未使用该能力的旧包和旧作者门槛；旧宿主继续按平台、`minAppVersion` 和能力选择兼容旧版本。例如 R47 的内置布局派生引用要求 `minAppVersion >= "0.6.3"`（未发布门槛，应用版本仍为 `0.6.2`，当前 `0.6.2` 客户端不能直接安装派生新能力），而完整布局、effects、widgets 与 presets 继续按 `0.6.0` 校验。
 - **本机搭配不是公开契约。** 用户在本机做的区域显隐、替换、顺序、布局覆盖和公开参数调整属于当前设备作用域数据，不应为了个人换装扩展公开接口；只有形成可复用的公开组件或区域需求时才走上述契约流程。作者局部替换教程、兼容回退和复核清单见 [M12 播放搭配与作者交付](plugin-platform/M12.md)，视觉作者 API 见[视觉作者工具](plugin-platform/AUTHORING.md)。
+- **参数覆盖按实例而不是裸 id。** 播放搭配参数使用稳定搭配引用、目标、作者节点 ID 路径、贡献引用、参数名与既有设备/窗口作用域定位；旧平铺参数在首次切换前锁定归属，歧义不猜且原件保留可导出，不在切换搭配或设备时改写归属。实现边界与 API 见 [M13 参数与设置契约](plugin-platform/M13.md)。
 
 ### 测试与验收
 

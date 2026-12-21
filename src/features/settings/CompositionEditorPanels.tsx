@@ -120,8 +120,8 @@ export function CompositionAdvancedPanel({
   onScopeChange,
   scopeOptions,
   params,
-  effectiveParams,
-  overrides,
+  values,
+  overridden,
   onChangeParam,
   diffs,
   locked,
@@ -136,9 +136,9 @@ export function CompositionAdvancedPanel({
   onScopeChange: (value: Scope) => void
   scopeOptions: readonly CompositionOption[]
   params: readonly DeclaredParam[]
-  effectiveParams: Readonly<Record<string, VisualLayoutValue>>
-  overrides: Readonly<Record<string, VisualLayoutValue>>
-  onChangeParam: (key: string, value: VisualLayoutValue | null) => void
+  values: Readonly<Record<string, VisualLayoutValue | undefined>>
+  overridden: Readonly<Record<string, boolean>>
+  onChangeParam: (param: DeclaredParam, value: VisualLayoutValue | null) => void
   diffs: readonly CompositionDiffItem[]
   locked: boolean
   onResetDefaults: () => void
@@ -161,7 +161,7 @@ export function CompositionAdvancedPanel({
           当前为只读预览，修改不会写入该设备。
         </p>
       )}
-      {params.length > 0 && <CompositionParamsPanel params={params} effectiveParams={effectiveParams} overrides={overrides} onChange={onChangeParam} disabled={locked} />}
+      {params.length > 0 && <CompositionParamsPanel params={params} values={values} overridden={overridden} onChange={onChangeParam} disabled={locked} />}
       <div className="composition-advanced-actions">
         <button type="button" className="ui-btn ui-btn-secondary" disabled={locked} aria-label="恢复默认内置搭配" data-focus="composition-reset-default" onClick={onResetDefaults}>
           <RotateCcw size={15} aria-hidden="true" />
