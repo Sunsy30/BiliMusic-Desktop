@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "同步 M5 兼容冻结清单到 0.6.3，修复主线升级应用版本后的验收测试。",
+  "detail": "上游将 package.json 与 src-tauri/Cargo.toml 升到 0.6.3 时未同步 docs/plugin-platform/m5-compat-lock.json 与兼容矩阵、验收文档的当前版本；现在补齐冻结清单与文档版本行，使 M5 验收的兼容锁检查恢复通过。"
+}
