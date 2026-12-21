@@ -21,13 +21,21 @@ use rmcp::{
         CallToolRequestParams, CallToolResponse, ListToolsResult, PaginatedRequestParams,
         ServerCapabilities, ServerConfig, ServerResult, Tool,
     },
-    service::RequestContext,
+    service::{NotificationContext, RequestContext},
     transport::streamable_http_server::{
         StreamableHttpServerConfig, StreamableHttpService, session::local::LocalSessionManager,
     },
 };
-use serde_json::{Map, Value};
-use std::{future::Future, pin::Pin, sync::Arc};
+use serde_json::{Map, Value, json};
+use std::{
+    collections::HashMap,
+    future::Future,
+    pin::Pin,
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
+};
 use tokio_util::sync::CancellationToken;
 
 /// Upper bound for one HTTP message body. Requests above it are rejected with
@@ -48,32 +56,96 @@ pub(crate) trait ToolInvoker: Send + Sync + 'static {
     ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>>;
 }
 
+/// Initialized sessions that should receive `tools/list_changed`.
+#[derive(Default)]
+struct ToolSessions {
+    next_id: AtomicU64,
+    peers: Mutex<HashMap<u64, rmcp::service::Peer<RoleServer>>>,
+}
+
+impl ToolSessions {
+    fn next_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
+    }
+
+    fn register(&self, id: u64, peer: rmcp::service::Peer<RoleServer>) {
+        lock(&self.peers).insert(id, peer);
+    }
+
+    fn remove(&self, id: u64) {
+        lock(&self.peers).remove(&id);
+    }
+
+    /// Sends one notification to every initialized session without letting a
+    /// slow or disconnected peer hold up the watcher or other sessions.
+    fn broadcast_list_changed(&self, shutdown: &CancellationToken) {
+        let peers: Vec<_> = lock(&self.peers).values().cloned().collect();
+        for peer in peers {
+            let shutdown = shutdown.clone();
+            tokio::spawn(async move {
+                tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => {}
+                    _ = peer.notify_tool_list_changed() => {}
+                }
+            });
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 pub(crate) struct ToolServer {
     tools: Arc<ToolRegistry>,
     invoker: Arc<dyn ToolInvoker>,
     grants: Arc<dyn GrantLookup>,
     shutdown: CancellationToken,
+    sessions: Arc<ToolSessions>,
+    session_id: u64,
 }
 
 impl ToolServer {
-    pub(crate) fn new(
+    fn new(
         tools: Arc<ToolRegistry>,
         invoker: Arc<dyn ToolInvoker>,
         grants: Arc<dyn GrantLookup>,
         shutdown: CancellationToken,
+        sessions: Arc<ToolSessions>,
     ) -> Self {
         Self {
             tools,
             invoker,
             grants,
             shutdown,
+            session_id: sessions.next_id(),
+            sessions,
         }
+    }
+}
+
+impl Drop for ToolServer {
+    fn drop(&mut self) {
+        self.sessions.remove(self.session_id);
     }
 }
 
 impl ServerHandler for ToolServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        ServerConfig::new(
+            ServerCapabilities::builder()
+                .enable_tools()
+                .enable_tool_list_changed()
+                .build(),
+        )
+    }
+
+    async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
+        self.sessions
+            .register(self.session_id, context.peer.clone());
     }
 
     async fn list_tools(
@@ -102,7 +174,7 @@ impl ServerHandler for ToolServer {
         let Some(tool) = self.tools.get(&request.name) else {
             return Err(McpError::invalid_params(
                 format!("未知工具：{}", request.name),
-                None,
+                Some(json!({"code": "not_found"})),
             ));
         };
         if context.ct.is_cancelled() {
@@ -176,6 +248,24 @@ pub(crate) fn service(
     grants: Arc<dyn GrantLookup>,
     shutdown: CancellationToken,
 ) -> StreamableHttpService<ToolServer, LocalSessionManager> {
+    let sessions = Arc::new(ToolSessions::default());
+    let mut changes = tools.changes();
+    let watcher_shutdown = shutdown.clone();
+    let watcher_sessions = sessions.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                biased;
+                _ = watcher_shutdown.cancelled() => break,
+                changed = changes.changed() => {
+                    if changed.is_err() {
+                        break;
+                    }
+                    watcher_sessions.broadcast_list_changed(&watcher_shutdown);
+                }
+            }
+        }
+    });
     StreamableHttpService::new(
         move || {
             Ok(ToolServer::new(
@@ -183,6 +273,7 @@ pub(crate) fn service(
                 invoker.clone(),
                 grants.clone(),
                 shutdown.clone(),
+                sessions.clone(),
             ))
         },
         Arc::new(LocalSessionManager::default()),
@@ -198,6 +289,7 @@ pub(crate) fn service(
 mod tests {
     use super::super::test_support::{Echo, Harness, descriptor};
     use super::*;
+    use futures_util::StreamExt;
     use rmcp::model::{CallToolResult, ContentBlock};
     use serde_json::json;
     use std::{future::ready, sync::Mutex};
@@ -362,6 +454,16 @@ mod tests {
             )
             .await;
         assert_eq!(missing["error"]["code"], -32602);
+        assert_eq!(missing["error"]["data"]["code"], "not_found");
+        let unknown = harness
+            .call(
+                6,
+                "tools/call",
+                json!({"name": "sunsy30.know.nope", "arguments": {}}),
+            )
+            .await;
+        assert_eq!(unknown["error"]["code"], -32602);
+        assert_eq!(unknown["error"]["data"]["code"], "not_found");
     }
 
     #[tokio::test]
@@ -384,6 +486,70 @@ mod tests {
             .await;
         assert_eq!(call["error"]["code"], -32603);
         assert!(call["error"]["message"].as_str().unwrap().contains("上限"));
+    }
+
+    #[tokio::test]
+    async fn capabilities_advertise_tool_list_changed() {
+        let tools = Arc::new(ToolRegistry::new());
+        let harness = Harness::start(tools).await;
+        assert_eq!(harness.server_capabilities()["tools"]["listChanged"], true);
+    }
+
+    #[tokio::test]
+    async fn registry_changes_notify_initialized_sessions() {
+        let tools = Arc::new(ToolRegistry::new());
+        let harness = Harness::start(tools.clone()).await;
+        // A request after initialization makes sure the initialized
+        // notification has reached the handler before the registry changes.
+        let _ = harness.call(2, "tools/list", json!({})).await;
+        let stream = harness.standalone_stream().await;
+        let mut body = stream.bytes_stream();
+        let mut buffer = String::new();
+
+        tools
+            .register_plugin(
+                "sunsy30.know",
+                "one",
+                &[],
+                descriptor("sunsy30.know.search"),
+                || true,
+            )
+            .unwrap();
+        wait_for_notification(&mut body, &mut buffer, "notifications/tools/list_changed").await;
+
+        tools.unregister_instance("sunsy30.know", "one");
+        wait_for_notification(&mut body, &mut buffer, "notifications/tools/list_changed").await;
+    }
+
+    async fn wait_for_notification<S, B>(stream: &mut S, buffer: &mut String, method: &str) -> Value
+    where
+        S: futures_util::Stream<Item = reqwest::Result<B>> + Unpin,
+        B: AsRef<[u8]>,
+    {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let chunk = stream
+                    .next()
+                    .await
+                    .expect("standalone stream ended")
+                    .expect("read standalone stream");
+                buffer.push_str(&String::from_utf8_lossy(chunk.as_ref()));
+                while let Some(newline) = buffer.find('\n') {
+                    let line: String = buffer.drain(..=newline).collect();
+                    let Some(data) = line.trim().strip_prefix("data:") else {
+                        continue;
+                    };
+                    let Ok(message) = serde_json::from_str::<Value>(data.trim()) else {
+                        continue;
+                    };
+                    if message["method"] == method {
+                        return message;
+                    }
+                }
+            }
+        })
+        .await
+        .expect("timed out waiting for tools/list_changed")
     }
 
     #[tokio::test]

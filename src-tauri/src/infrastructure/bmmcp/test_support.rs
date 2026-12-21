@@ -101,6 +101,7 @@ pub(crate) fn descriptor(name: &str) -> ToolDescriptor {
 pub(crate) struct Harness {
     url: String,
     session: Option<String>,
+    initialize: Value,
     client: reqwest::Client,
     cancel: CancellationToken,
     gateway: Option<Arc<Gateway>>,
@@ -161,6 +162,7 @@ impl Harness {
         let mut harness = Self {
             url,
             session: None,
+            initialize: Value::Null,
             client: reqwest::Client::new(),
             cancel,
             gateway,
@@ -189,6 +191,8 @@ impl Harness {
             .headers()
             .get("Mcp-Session-Id")
             .map(|value| value.to_str().unwrap().to_owned());
+        let body = initialize.text().await.unwrap();
+        harness.initialize = response_from_body(&body);
         harness
             .notify(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))
             .await;
@@ -197,6 +201,28 @@ impl Harness {
 
     pub(crate) fn token(&self) -> Option<String> {
         self.gateway.as_ref().and_then(|gateway| gateway.token())
+    }
+
+    pub(crate) fn server_capabilities(&self) -> &Value {
+        &self.initialize["result"]["capabilities"]
+    }
+
+    /// Opens the legacy stateful GET stream that carries server-initiated
+    /// notifications for this session.
+    pub(crate) async fn standalone_stream(&self) -> reqwest::Response {
+        let mut request = self
+            .client
+            .get(&self.url)
+            .header("Accept", "text/event-stream");
+        if let Some(session) = &self.session {
+            request = request.header("Mcp-Session-Id", session);
+        }
+        if let Some(token) = self.token() {
+            request = request.header("Authorization", format!("Bearer {token}"));
+        }
+        let response = request.send().await.unwrap();
+        assert!(response.status().is_success(), "{response:?}");
+        response
     }
 
     async fn send(
