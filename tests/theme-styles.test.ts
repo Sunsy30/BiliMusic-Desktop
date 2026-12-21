@@ -2,10 +2,26 @@ import assert from 'node:assert/strict'
 import {test} from 'vitest'
 import {build} from 'esbuild'
 import {readFile} from 'node:fs/promises'
-import {buildProject} from '../packages/plugin-tools/dist/project.mjs'
-import {buildPluginArchive, readPluginArchive} from '../packages/plugin-tools/dist/archive.js'
-import {compileThemeStyles, parseThemeSource} from '../packages/plugin-tools/dist/theme-source.js'
+import {fileURLToPath, pathToFileURL} from 'node:url'
+import type {PluginManifest} from '../packages/plugin-sdk/sdk.mjs'
 import {THEME_PARTS, THEME_STYLE_LIMITS, renderThemeStyles, validateThemeStyles} from '../packages/plugin-sdk/theme.mjs'
+
+type ThemeStyleRule = {part: string; variant?: string; states?: string[]; declarations: Record<string, string>}
+type ProjectTools = {
+  buildProject(path: string, options: {write: boolean}): Promise<{manifest: PluginManifest; bytes: Uint8Array}>
+}
+type ArchiveTools = {
+  buildPluginArchive(files: Map<string, Uint8Array>): Uint8Array
+  readPluginArchive(input: Uint8Array): {manifest: PluginManifest; files: Map<string, Uint8Array>}
+}
+type ThemeSourceTools = {
+  compileThemeStyles(css: string): ThemeStyleRule[]
+  parseThemeSource(text: string): {styles?: ThemeStyleRule[]}
+}
+const toolsModule = (name: string) => import(/* @vite-ignore */ pathToFileURL(fileURLToPath(new URL(`../packages/plugin-tools/dist/${name}`, import.meta.url))).href) as Promise<unknown>
+const {buildProject} = (await toolsModule('project.mjs')) as ProjectTools
+const {buildPluginArchive, readPluginArchive} = (await toolsModule('archive.js')) as ArchiveTools
+const {compileThemeStyles, parseThemeSource} = (await toolsModule('theme-source.js')) as ThemeSourceTools
 
 const source = await build({entryPoints: ['src/features/plugins/theme.ts'], bundle: true, platform: 'node', format: 'esm', write: false})
 const {createExtensionTheme, themePalette} = await import('data:text/javascript;base64,' + Buffer.from(source.outputFiles[0].contents).toString('base64'))
