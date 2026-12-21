@@ -77,3 +77,21 @@
     grid-gap: 4px;
   }
 }
+.mcp-confirm-arguments-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  margin: -4px 0 0;
+  color: var(--muted);
+  font-size: var(--text-10);
+}
+.mcp-confirm-dialog footer .ui-btn {
+  min-height: 44px;
+}
+.mcp-confirm-expand.ui-btn {
+  min-height: 44px;
+  padding: 4px 10px;
+  font-size: var(--text-10);
+}

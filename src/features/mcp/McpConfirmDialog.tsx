@@ -1,3 +1,4 @@
+import {useState} from 'react'
 import {CollectionDialog} from '../../shared/CollectionDialog'
 import {type McpConfirmRequest, type McpConfirmRisk, useMcpConfirmStore} from './confirmBridge'
 import './mcp-confirm.css'
@@ -11,10 +12,23 @@ const RISK_LABELS: Record<McpConfirmRisk, string> = {
 
 const ARGUMENT_LIMIT = 2000
 
-function argumentText(value: McpConfirmRequest['arguments']) {
-  if (!value) return ''
+type McpArgumentView = {
+  text: string
+  total: number
+  truncated: boolean
+}
+
+/** Formats the call arguments as selectable JSON; long values stay intact for expansion. */
+function argumentView(value: McpConfirmRequest['arguments']): McpArgumentView | null {
+  if (value === null || value === undefined) return null
   const text = JSON.stringify(value, null, 2)
-  return text.length > ARGUMENT_LIMIT ? `${text.slice(0, ARGUMENT_LIMIT)}\n…` : text
+  return {text, total: text.length, truncated: text.length > ARGUMENT_LIMIT}
+}
+
+function displayedArguments(view: McpArgumentView | null, expanded: boolean) {
+  if (!view) return ''
+  if (!view.truncated || expanded) return view.text
+  return `${view.text.slice(0, ARGUMENT_LIMIT)}\n…`
 }
 
 function settle(id: number, approved: boolean) {
@@ -24,8 +38,11 @@ function settle(id: number, approved: boolean) {
 /** Asks the user before a tool call the host policy marks as confirmed. */
 export function McpConfirmDialog() {
   const request = useMcpConfirmStore(state => state.pending[0])
+  const [expandedId, setExpandedId] = useState<number | null>(null)
   if (!request) return null
-  const argumentsText = argumentText(request.arguments)
+  const view = argumentView(request.arguments)
+  const expanded = expandedId === request.id
+  const shown = displayedArguments(view, expanded)
   return (
     <CollectionDialog title="MCP 客户端请求调用工具" className="mcp-confirm-dialog" mobileSheet onClose={() => settle(request.id, false)}>
       <div className="mcp-confirm">
@@ -52,7 +69,19 @@ export function McpConfirmDialog() {
           {request.title ? `${request.title}：` : ''}
           {request.description}
         </p>
-        {argumentsText && <pre className="mcp-confirm-arguments">{argumentsText}</pre>}
+        {view && (
+          <>
+            <pre className="mcp-confirm-arguments">{shown}</pre>
+            {view.truncated && (
+              <div className="mcp-confirm-arguments-meta">
+                <span>{expanded ? `参数共 ${view.total} 字符，已显示完整内容` : `参数共 ${view.total} 字符，当前显示前 ${ARGUMENT_LIMIT} 字符`}</span>
+                <button type="button" className="ui-btn ui-btn-ghost mcp-confirm-expand" aria-expanded={expanded} onClick={() => setExpandedId(expanded ? null : request.id)}>
+                  {expanded ? '收起完整参数' : '展开完整参数'}
+                </button>
+              </div>
+            )}
+          </>
+        )}
         <p className="mcp-confirm-note">参数只在本机显示，不会写入审计记录。拒绝、关闭窗口或超时都会取消这次调用。</p>
       </div>
       <footer>
