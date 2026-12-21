@@ -1,7 +1,9 @@
 import { compileMaterials, expandValues, needsMaterialUpgrade } from './materials.mjs';
 export * from './materials.mjs';
+import { validateThemeStyles } from './theme-styles.mjs';
+export * from './theme-styles.mjs';
 import { ICON_THEME_SLOTS, isPackagePath, PluginError } from './contract.mjs';
-export const THEME_TOKENS = Object.freeze(['background', 'surface', 'surfaceRaised', 'textPrimary', 'textMuted', 'border', 'accent', 'accentForeground', 'selection', 'focus', 'danger', 'warning', 'success']);
+export const THEME_TOKENS = Object.freeze(['background', 'surface', 'surfaceRaised', 'textPrimary', 'textMuted', 'border', 'accent', 'accentForeground', 'brand', 'brandForeground', 'shadow', 'selection', 'focus', 'danger', 'warning', 'success']);
 export const THEME_ASSET_SLOTS = Object.freeze({
     fonts: Object.freeze(['ui', 'lyrics', 'mono']),
     icons: Object.freeze(['play', 'pause', 'previous', 'next', 'queue']),
@@ -40,13 +42,16 @@ export function validateThemeDocument(document) {
     if (document && typeof document === 'object' && 'values' in document)
         document = expandValues(document, document.values);
     const source = document;
-    if (!map(document, [...channels, ...types, 'material', 'recipes', 'bindings', 'values'], () => true) ||
+    if (!map(document, [...channels, ...types, 'material', 'recipes', 'bindings', 'values', 'styles'], () => true) ||
         (source.material !== undefined && !validMaterial(source.material)) ||
         channels.some(mode => source[mode] !== undefined && !map(source[mode], THEME_TOKENS, color)) ||
-        types.some(kind => source[kind] !== undefined && !assetPaths(kind, THEME_ASSET_SLOTS[kind], source[kind]))) {
+        types.some(kind => source[kind] !== undefined && !assetPaths(kind, THEME_ASSET_SLOTS[kind], source[kind])) ||
+        (source.styles !== undefined && !Array.isArray(source.styles))) {
         throw new PluginError('invalid_argument', 'Invalid plugin theme document');
     }
-    const result = document;
+    const result = { ...document };
+    if (source.styles !== undefined)
+        result.styles = validateThemeStyles(source.styles);
     compileMaterials(result, 'light');
     compileMaterials(result, 'dark');
     return result;

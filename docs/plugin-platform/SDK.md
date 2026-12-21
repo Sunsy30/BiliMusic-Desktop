@@ -122,11 +122,13 @@ type RankedListModel = {
 
 初次显示时，宿主按 `initialVisibleRows` 截取条目，插件可为“更多”提供命令更新榜单内容。卡片可直接使用声明中的命令，也可随状态更新操作。操作只引用本插件声明的命令。对首次可见的插槽，宿主启动插件并向已注册的 `views.slotVisibilityChanged` 订阅投递当前状态。插槽隐藏时通知实例，以便中止网络请求和计算。停用或撤回清除插槽内容。
 
-主题文件包含 `light`、`dark` 两套配色，允许单套配色由宿主回退到同模式默认值。固定语义键包括 `background`、`surface`、`surfaceRaised`、`textPrimary`、`textMuted`、`border`、`accent`、`accentForeground`、`selection`、`focus`、`danger`、`warning`、`success`。可选资源包括 `fonts`（`ui`、`lyrics`、`mono`）、`icons`（由 SDK 发布的界面图标 ID）、`backgrounds`（`app`、`player`、`lyrics`）。资源均引用包内路径，宿主限制格式和大小，并处理对比度、高对比模式、禁用动画及缺项回退。主题作用在这些公开槽位，自定义视图继承主题变量并拥有自己的布局。
+主题文件包含 `light`、`dark` 两套配色，允许单套配色由宿主回退到同模式默认值。固定语义键包括 `background`、`surface`、`surfaceRaised`、`textPrimary`、`textMuted`、`border`、`accent`、`accentForeground`、`brand`、`brandForeground`、`shadow`、`selection`、`focus`、`danger`、`warning`、`success`。可选资源包括 `fonts`（`ui`、`lyrics`、`mono`）、`icons`（由 SDK 发布的界面图标 ID）、`backgrounds`（`app`、`player`、`lyrics`）。资源均引用包内路径，宿主限制格式和大小，并处理对比度、高对比模式、禁用动画及缺项回退。主题作用在这些公开槽位，自定义视图继承主题变量并拥有自己的布局。
 
 `@bilimusic/plugin-sdk/theme` 导出主题类型、令牌和资源槽位。颜色使用六位十六进制值。字体使用 WOFF2，每个最多 512 KiB。图标使用含透明通道的 PNG，按当前控件颜色着色，支持 `play`、`pause`、`previous`、`next`、`queue`，每个最多 128 × 128 像素、64 KiB。背景使用 PNG，每幅最多 2048 × 2048 像素、768 KiB。配置与资源分别限制在 16 KiB 和 2 MiB。
 
 主题可在 JSON 中声明可选的 `material`，由宿主绘制播放封面、壁纸、固定栏、卡片和弹层。原字段保留，可按需添加内描边、圆角及渐变，或用配方复用。详见[主题材质与示例](THEME_MATERIALS.md)。
+
+主题还可在 JSON 中声明可选的 `styles`（受控 CSS 字符串，由打包工具编译为结构化规则数组），为公开部件 `button`、`card`、`cover`、`select`、`menu`、`option` 及限定状态设置颜色、描边、圆角、阴影、排版和按压反馈。宿主只接受编译后的规则与公开部件，保留可信 UI、焦点可见性、减少动效和错误回退。详见[主题部件与受控样式](THEME_PARTS.md)。
 
 视觉贡献（`contributes.layouts/widgets/effects/presets`）继续使用 `bmplugin/1` 与宿主 API v2，入口为纯 JSON 文档。R40 起布局文档除旧完整布局外，还支持基于公开内置布局的单层派生（`base` + `adjustments`），并由同一份生成契约约束 SDK、工具与 Rust 安装器。内置目录按界面与版本登记：旧 `mini-player` 只作为音量附件，整窗迷你播放器使用 `mini-player-window`，应用内常驻播放栏使用 `player-bar`，平台限制与公开区域以 `VISUAL.builtinLayouts` 为准。派生 `hide` 在展开结果中以区域节点 `hidden: true` 真正隐藏内容，保留原声明与绑定，撤销调整即可恢复；`optional` 仍只表示空内容折叠。派生规则、平台交集、受保护区域与跨包授权说明见[视觉作者工具](AUTHORING.md#基于内置布局的局部派生r40)，完整元数据与类型见 [PROTOCOLS.md](PROTOCOLS.md#视觉贡献schema-1)。 R42 在 `builtin/player@1`、`builtin/lyrics@1` 与 `builtin/compact-player@1` 中公开顶部、封面、曲目信息、歌词内容、进度与各组操作等独立区域，旧完整布局与既有派生优先级保持不变。 R43 将 `builtin/player-bar@1` 与 `builtin/mini-player-window@1` 补充为常驻播放栏和独立迷你主窗的真实可替换区域；旧 `mini-player` 音量附件、独立歌词窗与既有选择优先级不变。 R44 将 `builtin/large-screen@1` 按大屏真实结构拆分为顶部、封面/视频、曲目、进度、播控、歌词、底部操作与错误提示区域，并由 `builtin/large-screen-dock@1` 统一大屏常驻栏；真实挂载审计、区域降级与树外最小恢复（播放、返回、恢复内置）已生效，正常布局不重复显示安全控条。
 

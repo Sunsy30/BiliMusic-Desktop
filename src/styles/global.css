@@ -106,6 +106,27 @@
   --on-accent: #07131b;
   --cyan: var(--plugin-accent-dark, #51dbea);
   --blue: #54a7ff;
+  --brand: var(--brand-accent);
+  --brand-foreground: var(--on-accent);
+  --shadow-color: #000000;
+  /* Public colour aliases consumed by validated theme part styles. They resolve
+     against the active host tokens (and therefore the active theme mode). */
+  --theme-background: var(--base);
+  --theme-surface: var(--panel);
+  --theme-surface-raised: var(--panel-raised);
+  --theme-text: var(--ink);
+  --theme-text-muted: var(--muted);
+  --theme-border: var(--line);
+  --theme-accent: var(--cyan);
+  --theme-on-accent: var(--extension-accent-foreground, var(--on-accent));
+  --theme-brand: var(--brand);
+  --theme-on-brand: var(--brand-foreground);
+  --theme-shadow: var(--shadow-color);
+  --theme-danger: var(--extension-theme-danger, var(--coral));
+  --theme-warning: var(--extension-theme-warning, var(--coral));
+  --theme-success: var(--extension-theme-success, var(--cyan));
+  --theme-focus: var(--extension-theme-focus, var(--cyan));
+  --theme-selection: var(--extension-theme-selection, var(--cyan));
 }
 
 * { box-sizing: border-box; }

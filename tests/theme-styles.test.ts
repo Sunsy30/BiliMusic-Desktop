@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict'
+import {test} from 'vitest'
+import {build} from 'esbuild'
+import {readFile} from 'node:fs/promises'
+import {buildProject} from '../packages/plugin-tools/dist/project.mjs'
+import {buildPluginArchive, readPluginArchive} from '../packages/plugin-tools/dist/archive.js'
+import {compileThemeStyles, parseThemeSource} from '../packages/plugin-tools/dist/theme-source.js'
+import {THEME_PARTS, THEME_STYLE_LIMITS, renderThemeStyles, validateThemeStyles} from '../packages/plugin-sdk/theme.mjs'
+
+const source = await build({entryPoints: ['src/features/plugins/theme.ts'], bundle: true, platform: 'node', format: 'esm', write: false})
+const {createExtensionTheme, themePalette} = await import('data:text/javascript;base64,' + Buffer.from(source.outputFiles[0].contents).toString('base64'))
+
+const primary = {
+  part: 'button',
+  variant: 'primary',
+  declarations: {
+    'background-color': 'var(--theme-brand)',
+    'color': 'var(--theme-on-accent)',
+    'border': '2px solid var(--theme-border)',
+    'border-radius': '0px',
+    'box-shadow': '4px 4px 0 0 var(--theme-shadow)',
+    'text-transform': 'uppercase',
+    'letter-spacing': '0.08em',
+    'transform': 'translateY(2px) scale(1.02)',
+    'transition': 'transform 140ms ease, box-shadow 140ms ease'
+  }
+}
+
+test('theme styles validate the public parts and render scoped selectors', () => {
+  const rules = validateThemeStyles([
+    primary,
+    {part: 'button', variant: 'primary', states: ['hover', 'active'], declarations: {'transform': 'translateY(4px)', 'box-shadow': '0 0 0 0 transparent'}},
+    {part: 'select', declarations: {'border': '2px solid var(--theme-border)', 'border-radius': '0px'}},
+    {part: 'option', states: ['selected'], declarations: {'background-color': 'var(--theme-accent)', 'color': 'var(--theme-on-accent)'}},
+    {part: 'menu', variant: 'select', declarations: {'background-color': 'var(--theme-surface)', 'border-radius': '0px'}},
+    {part: 'card', variant: 'featured', declarations: {'border': '2px solid var(--theme-border)', 'box-shadow': '6px 6px 0 0 var(--theme-shadow)'}},
+    {part: 'cover', variant: 'artwork', declarations: {'border-radius': '0px', 'border': '2px solid var(--theme-border)'}}
+  ])
+  assert.equal(rules.length, 7)
+  assert.deepEqual(rules[0].declarations['box-shadow'], '4px 4px 0 0 var(--theme-shadow)')
+  assert.deepEqual(rules[1].states, ['hover', 'active'])
+  const css = renderThemeStyles(rules)
+  const scope = ':root[data-extension-theme]'
+  const guard = ':not([data-host-trusted]):not([data-host-trusted] *)'
+  assert.ok(css.includes(`${scope} [data-theme-part="button"][data-theme-variant="primary"]${guard}{`))
+  assert.ok(css.includes(`${scope} [data-theme-part="button"][data-theme-variant="primary"]:hover:active${guard}{`))
+  assert.ok(css.includes(`${scope} [data-theme-part="option"][aria-selected="true"]${guard}{`))
+  assert.ok(css.includes('background-color:var(--theme-brand)'))
+  assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'))
+  assert.ok(css.includes('transition-duration:0.01ms !important'))
+  assert.deepEqual(renderThemeStyles([]), '')
+})
+
+test('theme styles reject arbitrary CSS, private selectors and unbounded values', () => {
+  const invalid = [
+    null,
+    [{}],
+    [{part: 'button', variant: 'primary', declarations: {'font-size': '32px'}}],
+    [{part: 'button', declarations: {'opacity': '0'}}],
+    [{part: 'button', declarations: {'display': 'none'}}],
+    [{part: 'button', declarations: {'position': 'fixed'}}],
+    [{part: 'button', declarations: {'outline': '3px solid var(--theme-focus)'}}],
+    [{part: 'button', declarations: {'background-image': 'url(https://example.invalid/a.png)'}}],
+    [{part: 'button', declarations: {'background-image': 'linear-gradient(red, blue)'}}],
+    [{part: 'button', declarations: {'content': 'label'}}],
+    [{part: 'button', declarations: {'animation': 'spin 1s linear'}}],
+    [{part: 'button', declarations: {'color': '#ff0000'}}],
+    [{part: 'button', declarations: {'color': 'var(--unknown)'}}],
+    [{part: 'button', declarations: {'border-radius': '40px'}}],
+    [{part: 'button', declarations: {'padding': '80px'}}],
+    [{part: 'button', declarations: {'box-shadow': '4px 4px 40px 0 var(--theme-shadow)'}}],
+    [{part: 'button', declarations: {'transition': 'transform 500ms ease'}}],
+    [{part: 'button', declarations: {'transform': 'translateY(30px)'}}],
+    [{part: 'button', variant: 'ghost', states: ['hover', 'hover'], declarations: {'color': 'var(--theme-text)'}}],
+    [{part: 'button', variant: 'ghost', states: ['checked'], declarations: {'color': 'var(--theme-text)'}}],
+    [{part: 'button', variant: 'primary', states: ['focus-visible'], declarations: {'outline': 'none'}}],
+    [{part: 'button', variant: 'primary', declarations: {'color': 'var(--theme-text)'}, selector: 'button:hover'}],
+    [{part: 'button', variant: 'primary', declarations: {'color': 'var(--theme-text)'}, extra: 'x'}],
+    [{part: 'button', variant: 'large', declarations: {'color': 'var(--theme-text)'}}],
+    [{part: 'unknown', declarations: {'color': 'var(--theme-text)'}}],
+    [{part: 'button', declarations: {}}],
+    [{part: 'button', declarations: {'color': 'var(--theme-text) !important'}}],
+    [{part: 'button', declarations: {'color': 'var(--theme-text)'}, states: []}],
+    Array.from({length: THEME_STYLE_LIMITS.rules + 1}, () => ({part: 'button', declarations: {'color': 'var(--theme-text)'}}))
+  ]
+  for (const value of invalid) assert.throws(() => validateThemeStyles(value), /Invalid plugin theme styles/)
+  assert.deepEqual(Object.keys(THEME_PARTS), ['button', 'card', 'cover', 'select', 'menu', 'option'])
+})
+
+test('restricted CSS authoring compiles to validated structured rules', () => {
+  const css = `
+    button[primary] {
+      background-color: var(--theme-brand);
+      color: var(--theme-on-accent);
+      border: 2px solid var(--theme-border);
+      border-radius: 0px;
+      box-shadow: 4px 4px 0 0 var(--theme-shadow);
+      text-transform: uppercase;
+      transition: transform 140ms ease, box-shadow 140ms ease;
+    }
+    button[primary]:hover { transform: translateY(2px); }
+    select { border: 2px solid var(--theme-border); border-radius: 0px; }
+  `
+  const rules = compileThemeStyles(css)
+  assert.equal(rules.length, 3)
+  assert.deepEqual(rules[0], {
+    part: 'button',
+    variant: 'primary',
+    declarations: {
+      'background-color': 'var(--theme-brand)',
+      'color': 'var(--theme-on-accent)',
+      'border': '2px solid var(--theme-border)',
+      'border-radius': '0px',
+      'box-shadow': '4px 4px 0 0 var(--theme-shadow)',
+      'text-transform': 'uppercase',
+      'transition': 'transform 140ms ease, box-shadow 140ms ease'
+    }
+  })
+  assert.deepEqual(rules[1], {part: 'button', variant: 'primary', states: ['hover'], declarations: {'transform': 'translateY(2px)'}})
+  assert.deepEqual(rules[2], {part: 'select', declarations: {'border': '2px solid var(--theme-border)', 'border-radius': '0px'}})
+  for (const bad of [
+    '.button { color: var(--theme-text); }',
+    'button, select { color: var(--theme-text); }',
+    'button primary { color: var(--theme-text); }',
+    'button[primary] .icon { color: var(--theme-text); }',
+    'button[primary]::after { content: "x"; }',
+    'button[primary]:hover::before { content: "x"; }',
+    'button[primary] { font-size: 20px; }',
+    'button[primary] { color: #ff0000; }',
+    'button[primary] { color: var(--theme-text) !important; }',
+    'button[primary] { color: var(--theme-text); color: var(--theme-accent); }',
+    'button[primary] { transform: translateY(2px) } @media (min-width: 1px) { button { color: var(--theme-text); } }',
+    'button[large] { color: var(--theme-text); }',
+    'button[primary]:checked { color: var(--theme-text); }',
+    '@keyframes spin { from { transform: rotate(0deg); } }'
+  ])
+    assert.throws(() => compileThemeStyles(bad), /Invalid plugin theme styles|Unexpected|Syntax/i, bad)
+})
+
+test('theme source parsing compiles styles and rejects duplicate keys and oversized documents', () => {
+  const parsed = parseThemeSource(JSON.stringify({light: {accent: '#D8202A'}, styles: 'button[primary] { background-color: var(--theme-brand); border-radius: 0px; }'}))
+  assert.deepEqual(parsed.styles, [{part: 'button', variant: 'primary', declarations: {'background-color': 'var(--theme-brand)', 'border-radius': '0px'}}])
+  assert.throws(() => parseThemeSource('{"light":{"accent":"#D8202A"},"light":{"accent":"#D8202A"}}'), /duplicate key/)
+  assert.throws(() => parseThemeSource('{not json'), /Invalid plugin theme/)
+  assert.throws(() => parseThemeSource(JSON.stringify({styles: 'button[primary] { color: #fff; }'})), /Invalid plugin theme styles/)
+  assert.throws(() => parseThemeSource(JSON.stringify({light: {accent: '#D8202A'}, styles: 'button[primary] { color: var(--theme-text); }', padding: 'x'.repeat(17000)})), /Invalid plugin theme/)
+})
+
+test('archive packaging writes compiled styles and existing themes stay byte-identical', async () => {
+  const {manifest, bytes} = await buildProject('plugins/desktop/bilimusic-examples.lantern', {write: false})
+  const {files} = readPluginArchive(bytes)
+  const declaration = manifest.contributes?.themes?.[0]
+  if (!declaration) throw new Error('example theme missing')
+  const decode = (value: string | Uint8Array | undefined) => {
+    if (value === undefined) throw new Error('theme entry missing')
+    return typeof value === 'string' ? value : new TextDecoder().decode(value)
+  }
+  const original = JSON.parse(decode(files.get(declaration.entry)))
+  const authored = {...original, styles: 'button[primary] { background-color: var(--theme-brand); border-radius: 0px; } button[primary]:active { transform: translateY(3px); }'}
+  const archive = readPluginArchive(buildPluginArchive(new Map([...files, [declaration.entry, Buffer.from(JSON.stringify(authored))]])))
+  const compiled = JSON.parse(decode(archive.files.get(declaration.entry)))
+  assert.deepEqual(compiled.styles, [
+    {part: 'button', variant: 'primary', declarations: {'background-color': 'var(--theme-brand)', 'border-radius': '0px'}},
+    {part: 'button', variant: 'primary', states: ['active'], declarations: {'transform': 'translateY(3px)'}}
+  ])
+  assert.ok(Buffer.byteLength(JSON.stringify(compiled)) <= 16 * 1024)
+  const rejected = new Map([...files, [declaration.entry, Buffer.from(JSON.stringify({...original, styles: '.button { color: var(--theme-text); }'}))]])
+  assert.throws(() => buildPluginArchive(rejected), /Invalid plugin theme styles/)
+  const longRule = 'button{box-shadow:-32px -32px 32px 32px var(--theme-shadow),-32px -32px 32px 32px var(--theme-shadow);transition:transform 300ms ease, box-shadow 300ms ease, color 300ms ease;border:2px solid var(--theme-border)}'
+  const longStyles = Array.from({length: 72}, () => longRule).join('')
+  assert.ok(Buffer.byteLength(JSON.stringify({...original, styles: longStyles})) < 16 * 1024)
+  const overlyLarge = new Map([...files, [declaration.entry, Buffer.from(JSON.stringify({...original, styles: longStyles}))]])
+  assert.throws(() => buildPluginArchive(overlyLarge), /exceeds its size limit/)
+  const official = await buildProject('plugins/desktop/bilimusic-examples.cover-glass', {write: false})
+  assert.deepEqual(Buffer.from(official.bytes), await readFile('plugins/packages/bilimusic-examples.cover-glass/1.1.0.bmplugin'))
+})
+
+test('palette exposes brand, brand foreground and shadow without changing accent protection', () => {
+  const branded = themePalette({accent: '#D8202A', brand: '#1F4ED8', brandForeground: '#FFF7E8', shadow: '#1B150D'}, 'light')
+  assert.equal(branded.brand, '#1F4ED8')
+  assert.equal(branded.brandForeground, '#FFF7E8')
+  assert.equal(branded.shadow, '#1B150D')
+  const fallback = themePalette({accent: '#D8202A'}, 'light')
+  assert.equal(fallback.brand, fallback.accent)
+  assert.ok(['#ffffff', '#000000'].includes(fallback.brandForeground))
+  assert.equal(themePalette({}, 'dark').shadow, '#000000')
+})
+
+test('host runtime injects, replaces and clears scoped theme styles', () => {
+  type StyleNode = {dataset: {extensionThemeStyles?: string}; textContent: string; remove(): void}
+  const styles: StyleNode[] = []
+  const root = {style: {setProperty() {}, removeProperty() {}}, dataset: {theme: 'dark'}}
+  const document = {
+    documentElement: root,
+    fonts: new Set(),
+    querySelector: () => undefined,
+    addEventListener() {},
+    head: {
+      append(node: StyleNode) {
+        styles.push(node)
+      }
+    },
+    createElement(tag: string) {
+      assert.equal(tag, 'style')
+      const node: StyleNode = {
+        dataset: {},
+        textContent: '',
+        remove() {
+          const index = styles.indexOf(node)
+          if (index >= 0) styles.splice(index, 1)
+        }
+      }
+      return node
+    }
+  }
+  const controller = createExtensionTheme(root, document)
+  const candidate = {plugin: 'example.theme', version: '1.0.0', theme: {id: 'default', document: {light: {accent: '#D8202A'}, styles: [primary]}, assets: {}}}
+  assert.equal(controller.apply(candidate, false), true)
+  assert.equal(styles.length, 1)
+  assert.equal(styles[0].dataset.extensionThemeStyles, '')
+  assert.ok(styles[0].textContent.includes(':root[data-extension-theme]'))
+  assert.ok(styles[0].textContent.includes(':not([data-host-trusted])'))
+  const replaced = {...candidate, version: '1.0.1', theme: {...candidate.theme, document: {light: {accent: '#D8202A'}, styles: [{part: 'card', variant: 'featured', declarations: {'border-radius': '0px'}}]}}}
+  controller.apply(replaced, false)
+  assert.equal(styles.length, 1)
+  assert.ok(styles[0].textContent.includes('[data-theme-part="card"]'))
+  assert.ok(!styles[0].textContent.includes('[data-theme-part="button"]'))
+  controller.clear()
+  assert.equal(styles.length, 0)
+  controller.apply(candidate, true)
+  assert.equal(styles.length, 0)
+  controller.apply(candidate, false)
+  assert.equal(styles.length, 1)
+  const invalid = {...candidate, version: '1.0.2', theme: {...candidate.theme, document: {...candidate.theme.document, styles: [{part: 'button', declarations: {'font-size': '99px'}}]}}}
+  assert.equal(controller.apply(invalid, false), false)
+  assert.equal(styles.length, 1)
+  assert.ok(styles[0].textContent.includes('[data-theme-part="button"]'))
+})

@@ -257,6 +257,8 @@ function ActionMenuOverlay({
       <div
         ref={menu}
         data-material-role="overlay"
+        data-theme-part="menu"
+        data-theme-variant={isSheet ? 'sheet' : 'actions'}
         data-overflow-panel
         data-touch-sheet={touch || undefined}
         className={panelClass(panelClassName, isSheet, floating)}
@@ -368,7 +370,20 @@ export function ActionMenu({
   useMenuDismissEffect({position, touch, isSheet, floating, menu, trigger, close})
   return (
     <>
-      <button ref={trigger} type="button" {...activation} className={`action-menu-trigger ${triggerClassName}`.trim()} aria-label={label} title={label} aria-haspopup={overlayRole} aria-expanded={open} data-focus={triggerFocus} data-icon-only={visibleTriggerText === undefined || undefined}>
+      <button
+        ref={trigger}
+        type="button"
+        {...activation}
+        className={`action-menu-trigger ${triggerClassName}`.trim()}
+        data-theme-part="button"
+        data-theme-variant="plain"
+        aria-label={label}
+        title={label}
+        aria-haspopup={overlayRole}
+        aria-expanded={open}
+        data-focus={triggerFocus}
+        data-icon-only={visibleTriggerText === undefined || undefined}
+      >
         {icon ?? (visibleTriggerText === undefined ? <MoreHorizontal size={20} /> : null)}
         {visibleTriggerText !== undefined && <span className="action-menu-trigger-text">{visibleTriggerText}</span>}
       </button>

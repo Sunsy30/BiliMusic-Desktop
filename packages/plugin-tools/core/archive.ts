@@ -2,10 +2,11 @@ import {inflateRawSync} from 'node:zlib'
 import type {PluginManifest} from '@bilimusic/plugin-sdk'
 import type {ThemeAssetKind} from '@bilimusic/plugin-sdk/theme'
 import {contract, limits, theme} from './sdk-source.js'
+import {parseThemeSource} from './theme-source.js'
 import {validateVisualPackage} from './visual-graph.js'
 
 const {isPackagePath, manifestResources, validateManifest, validateVisualDocument, VISUAL} = contract
-const {ICON_THEME_LIMIT, THEME_ASSET_SLOTS, THEME_LIMITS, validateIconThemeDocument, parseThemeDocument, checkMaterialVersion, validThemeAsset} = theme
+const {ICON_THEME_LIMIT, THEME_ASSET_SLOTS, THEME_LIMITS, validateIconThemeDocument, checkMaterialVersion, validThemeAsset} = theme
 
 /** Hard limits applied to plugin archives, generated from packages/plugin-sdk/limits.json. */
 export const LIMITS = Object.freeze({
@@ -65,7 +66,7 @@ function verifyTheme(files: ReadonlyMap<string, Uint8Array>, entry: string, minA
   const source = files.get(entry)
   check(source !== undefined, `Missing theme document: ${entry}`)
   check(source.length <= THEME_LIMITS.document, `Theme document exceeds its size limit: ${entry}`)
-  const document = parseThemeDocument(textDecoder.decode(source))
+  const document = parseThemeSource(textDecoder.decode(source))
   checkMaterialVersion(document, minAppVersion)
   const paths = new Set<string>()
   let themeBytes = 0
@@ -79,6 +80,10 @@ function verifyTheme(files: ReadonlyMap<string, Uint8Array>, entry: string, minA
     }
   }
   check(themeBytes <= THEME_LIMITS.total, `Theme resources exceed their size limit: ${entry}`)
+  if (document.styles !== undefined) {
+    const compiled = Buffer.from(JSON.stringify(theme.packageTheme(document)))
+    check(compiled.length <= THEME_LIMITS.document, `Theme document exceeds its size limit after compiling styles: ${entry}`)
+  }
   return document
 }
 
@@ -197,9 +202,10 @@ export function buildPluginArchive(files: Iterable<readonly [string, Uint8Array]
   // Both Vite and the CLI enter here. Never rewrite archives during reads.
   const normalized = new Map<string, Buffer>()
   verifyFiles(entries, (entry, doc) => {
-    if (!theme.needsMaterialUpgrade(doc)) return
+    if (doc.styles === undefined && !theme.needsMaterialUpgrade(doc)) return
     const bytes = Buffer.from(JSON.stringify(theme.packageTheme(doc)))
     if (bytes.length <= THEME_LIMITS.document) normalized.set(entry, bytes)
+    else if (doc.styles !== undefined) throw new Error(`Theme document exceeds its size limit after compiling styles: ${entry}`)
   })
   for (const [entry, data] of normalized) entries.set(entry, data)
   if (normalized.size) verifyPaths(entries)

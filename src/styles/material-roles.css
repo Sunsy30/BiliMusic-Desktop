@@ -165,6 +165,9 @@
   --panel: var(--trusted-panel);
   --panel-raised: var(--trusted-raised);
   --cyan: var(--trusted-accent);
+  --brand: var(--trusted-accent);
+  --brand-foreground: var(--trusted-action-text);
+  --shadow-color: #000000;
   --brand-accent: var(--cyan);
   --line: var(--trusted-line);
   --coral: var(--trusted-danger);

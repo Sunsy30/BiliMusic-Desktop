@@ -406,6 +406,9 @@ importers:
       esbuild:
         specifier: 0.28.2
         version: 0.28.2
+      postcss:
+        specifier: 8.5.35
+        version: 8.5.35
       preact:
         specifier: 11.3.0
         version: 11.3.0

@@ -136,6 +136,13 @@ export function themePalette(palette = {}, mode, materialSurfaces = []) {
     const accent = readable(palette.accent, fallback.accent, 4.5);
     const textOnAccent = contrast('#ffffff', accent) >= 4.5 ? '#ffffff' : '#000000';
     const accentForeground = palette.accentForeground && contrast(palette.accentForeground, accent) >= 4.5 ? palette.accentForeground : textOnAccent;
+    const brand = palette.brand ?? accent;
+    const brandText = (input) => {
+        if (input && contrast(input, brand) >= 4.5)
+            return input;
+        return contrast('#ffffff', brand) >= 4.5 ? '#ffffff' : '#000000';
+    };
+    const brandForeground = brandText(palette.brandForeground);
     return {
         background,
         surface: panel,
@@ -143,6 +150,9 @@ export function themePalette(palette = {}, mode, materialSurfaces = []) {
         textPrimary,
         accent,
         accentForeground,
+        brand,
+        brandForeground,
+        shadow: palette.shadow ?? (mode === 'dark' ? '#000000' : textPrimary),
         textMuted: readable(palette.textMuted, fallback.textMuted, 4.5),
         border: palette.border ?? opacity(textPrimary, 0.15),
         selection: palette.selection && contrast(textPrimary, palette.selection) >= 4.5 ? palette.selection : opacity(textPrimary, 0.1),
