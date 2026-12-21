@@ -22,6 +22,7 @@ export const TrackList = hostComponent('TrackList');
 export const VideoPicker = hostComponent('VideoPicker');
 export const Menu = hostComponent('Menu');
 export const Status = hostComponent('Status');
+export const Progress = hostComponent('Progress');
 export const Divider = hostComponent('Divider');
 export const Surface = hostComponent('Surface');
 export const Notice = hostComponent('Notice');
@@ -45,6 +46,7 @@ export const components = {
     VideoPicker,
     Menu,
     Status,
+    Progress,
     Divider,
     Surface,
     Notice,

@@ -617,7 +617,7 @@ test('real host.getInfo and pluginCapability integration distinguish statistics.
     const callMeta = {request: 'host-info', signal: new AbortController().signal, context: {}, args: []}
     const denied = await host.platformHandlers['host.getInfo'](new r16.PluginSession('stats-denied', manifest, []), callMeta)
     assert.equal(denied.protocols['standard-ui'], 2)
-    assert.deepEqual(denied.components, ['Stack', 'Grid', 'Text', 'Button', 'Input', 'Tabs', 'Skeleton', 'Artwork', 'TrackRow', 'TrackList', 'VideoPicker', 'Menu', 'Status', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon', 'IconButton', 'Pressable', 'Dialog', 'DialogFooter'])
+    assert.deepEqual(denied.components, ['Stack', 'Grid', 'Text', 'Button', 'Input', 'Tabs', 'Skeleton', 'Artwork', 'TrackRow', 'TrackList', 'VideoPicker', 'Menu', 'Status', 'Progress', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon', 'IconButton', 'Pressable', 'Dialog', 'DialogFooter'])
     assert.deepEqual(
       denied.features.filter(feature => feature.startsWith('standard-ui.')),
       ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu']

@@ -12,6 +12,7 @@ export const bindings = {
     'VideoPicker': { 'events': ['select', 'cancel'], 'children': false, 'capability': 'catalog.search' },
     'Menu': { 'events': ['select'], 'children': false },
     'Status': { 'events': ['retry', 'refresh'], 'children': false },
+    'Progress': { 'events': [], 'children': false },
     'Divider': { 'events': [], 'children': false },
     'Surface': { 'events': [], 'children': true },
     'Notice': { 'events': [], 'children': true },
