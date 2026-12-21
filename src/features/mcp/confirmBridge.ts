@@ -4,6 +4,8 @@ import {create} from 'zustand'
 
 /** Host → window prompt for a tool call that needs a user answer. */
 export const MCP_CONFIRM_EVENT = 'bilimusic-mcp-confirm'
+/** Host → window notice that a pending prompt was cancelled or expired. */
+export const MCP_CONFIRM_CANCELLED_EVENT = 'bilimusic-mcp-confirm-cancelled'
 
 export type McpConfirmRisk = 'read' | 'write' | 'destructive' | 'external'
 
@@ -18,17 +20,25 @@ export type McpConfirmRequest = {
   arguments?: Record<string, unknown> | null
 }
 
+/** Host notice for a prompt that no longer waits for an answer. */
+export type McpConfirmCancelled = {
+  id: number
+  reason?: string
+}
+
 type ConfirmState = {
   pending: McpConfirmRequest[]
   enqueue(request: McpConfirmRequest): void
   settle(id: number, approved: boolean): void
+  dismiss(id: number): void
   clear(): void
 }
 
 /**
  * Prompts waiting for an answer, oldest first. The host denies the call when
  * the prompt is dropped, so closing the window or stopping the service never
- * leaves a call running without an answer.
+ * leaves a call running without an answer. A cancelled/expired notice removes
+ * the stale prompt without sending another answer.
  */
 export const useMcpConfirmStore = create<ConfirmState>((set, get) => ({
   pending: [],
@@ -42,6 +52,11 @@ export const useMcpConfirmStore = create<ConfirmState>((set, get) => ({
     set({pending: pending.filter(item => item.id !== id)})
     void invoke('mcp_confirm', {id, approved}).catch(() => undefined)
   },
+  dismiss(id) {
+    const pending = get().pending
+    if (!pending.some(item => item.id === id)) return
+    set({pending: pending.filter(item => item.id !== id)})
+  },
   clear() {
     const pending = get().pending
     if (!pending.length) return
@@ -53,12 +68,18 @@ export const useMcpConfirmStore = create<ConfirmState>((set, get) => ({
 /** Installs the confirmation listener in the main window. */
 export function installMcpConfirmBridge() {
   if (!isTauri()) return () => undefined
-  const stop = listen<McpConfirmRequest>(MCP_CONFIRM_EVENT, ({payload}) => {
-    if (!payload || typeof payload.id !== 'number' || typeof payload.tool !== 'string') return
-    useMcpConfirmStore.getState().enqueue(payload)
-  })
+  const listeners = Promise.all([
+    listen<McpConfirmRequest>(MCP_CONFIRM_EVENT, ({payload}) => {
+      if (!payload || typeof payload.id !== 'number' || typeof payload.tool !== 'string') return
+      useMcpConfirmStore.getState().enqueue(payload)
+    }),
+    listen<McpConfirmCancelled>(MCP_CONFIRM_CANCELLED_EVENT, ({payload}) => {
+      if (!payload || typeof payload.id !== 'number') return
+      useMcpConfirmStore.getState().dismiss(payload.id)
+    })
+  ])
   return () => {
     useMcpConfirmStore.getState().clear()
-    void stop.then(unlisten => unlisten())
+    void listeners.then(stops => stops.forEach(stop => stop()))
   }
 }

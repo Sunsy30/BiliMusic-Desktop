@@ -639,6 +639,11 @@ pub fn run() {
         ])
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                if window.label() == "main"
+                    && let Some(host) = window.try_state::<interface::mcp_host::McpHost>()
+                {
+                    host.cancel_prompts();
+                }
                 interface::drawing_budget::release_window(window.label());
             }
             #[cfg(desktop)]
@@ -653,6 +658,9 @@ pub fn run() {
             if window.label() == "main"
                 && let tauri::WindowEvent::CloseRequested { api, .. } = event
             {
+                if let Some(host) = window.try_state::<interface::mcp_host::McpHost>() {
+                    host.cancel_prompts();
+                }
                 // Keep the main WebView alive when hiding; otherwise exit the
                 // whole application, including lyrics and the tray icon.
                 api.prevent_close();
