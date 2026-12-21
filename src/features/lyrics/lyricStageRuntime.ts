@@ -473,9 +473,7 @@ export class LyricStageController {
     created.setAttribute('aria-hidden', 'true')
     // A custom layout can mount just the lyric scroller. Keep the scene
     // fixed to its viewport when the highlighted line follows playback.
-    const viewport = this.root.classList.contains('lyrics-scroll') && this.root.parentElement?.dataset.region === 'player.lyrics'
-      ? this.root.parentElement
-      : this.root
+    const viewport = this.root.classList.contains('lyrics-scroll') && this.root.parentElement?.dataset.region === 'player.lyrics' ? this.root.parentElement : this.root
     viewport.appendChild(created)
     this.decorationRoot = created
     this.ownsDecorationRoot = true

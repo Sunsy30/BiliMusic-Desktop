@@ -60,6 +60,7 @@ export {
   parseVisualCompositionImport,
   resolveEffectiveVisualParams,
   resolveVisualParamsWithSources,
+  createBuiltinDefaultDraft,
   restoreVisualScopeDraft,
   setVisualComposition,
   subscribeVisualComposition,

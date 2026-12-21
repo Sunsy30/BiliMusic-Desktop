@@ -59,13 +59,7 @@ export function ListSort({entity, customOrder = false, disabled}: {readonly enti
   }
   return (
     <span className="list-sort-control">
-      <ActionMenu
-        label="列表排序"
-        panelClassName="list-sort-menu"
-        touchSheet={compact}
-        disabled={disabled}
-        icon={<ArrowUpDown size={18} />}
-      >
+      <ActionMenu label="列表排序" panelClassName="list-sort-menu" touchSheet={compact} disabled={disabled} icon={<ArrowUpDown size={18} />}>
         {close => (
           <>
             {modes.map(({id, label, Icon}) => (

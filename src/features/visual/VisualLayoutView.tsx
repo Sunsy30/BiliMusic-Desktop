@@ -645,7 +645,9 @@ function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderCo
       {...attributes}
       {...selectionProps}
     >
-      <LayoutRegionBoundary resetKey={resetKey}><NavigationSlot id={node.id}>{result.content}</NavigationSlot></LayoutRegionBoundary>
+      <LayoutRegionBoundary resetKey={resetKey}>
+        <NavigationSlot id={node.id}>{result.content}</NavigationSlot>
+      </LayoutRegionBoundary>
     </div>
   )
 }
@@ -1093,6 +1095,9 @@ function VisualLayoutViewBody({
   const runAudit = useCallback(() => {
     if (runtimeRef.current.fatal) return
     const surface = surfaceRef.current
+    // A moving player can be entirely outside the viewport. Keep declared
+    // fallbacks until the mount observer sees the host clear its motion flag.
+    if (surface?.closest('.mobile-player-surface[data-player-moving]')) return
     const surfaceInert = layoutSurfaceInert(surface)
     const results = auditLayoutMounts(surface, runtimeRef.current.checks)
     const resultSignature = JSON.stringify([...results.entries()].map(([key, value]) => [key, value.effective, value.reason ?? '', value.binding ?? '']))
@@ -1148,10 +1153,16 @@ function VisualLayoutViewBody({
       {layoutAuthorized && !inactive && activeLayout.presentation ? (
         <LayoutPresentationBoundary key={activeLayoutRef} presentation={activeLayout.presentation}>
           {activeLayout.presentation.navigation ? (
-            <LayoutNavigator config={activeLayout.presentation.navigation} guard={layoutGuard} preview={localPreview}>{content}</LayoutNavigator>
-          ) : content}
+            <LayoutNavigator config={activeLayout.presentation.navigation} guard={layoutGuard} preview={localPreview}>
+              {content}
+            </LayoutNavigator>
+          ) : (
+            content
+          )}
         </LayoutPresentationBoundary>
-      ) : content}
+      ) : (
+        content
+      )}
       {!inactive && (
         <div className="visual-layout-safety" role="group" aria-label="播放页安全控条">
           {safetyContent}

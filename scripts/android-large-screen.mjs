@@ -23,8 +23,21 @@ function run(command, args) {
 }
 await rm(workspace, {recursive: true, force: true})
 await mkdir(workspace, {recursive: true})
-for (const name of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'vite.config.ts', 'index.html', 'large-screen.html', 'src', 'src-tauri', 'native', 'public', 'assets', 'scripts', 'packages']) {
+for (const name of ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig.json', 'tsconfig.test.json', 'vitest.config.ts', 'tests', 'docs/plugin-platform/examples', 'vite.config.ts', 'index.html', 'large-screen.html', 'src', 'src-tauri', 'crates', 'native', 'public', 'assets', 'scripts', 'packages']) {
   await cp(join(root, name), join(workspace, name), {recursive: true, filter: path => !excluded.has(basename(path)) && !basename(path).startsWith('.env.')})
+}
+// Validate local path dependencies before the build matrix, without fetching
+// registry packages or requiring the Android toolchain.
+const manifests = new Set([join(workspace, 'src-tauri/Cargo.toml')])
+for (const manifest of manifests) {
+  const metadata = spawnSync('cargo', ['metadata', '--offline', '--no-deps', '--format-version', '1', '--manifest-path', manifest], {cwd: workspace, encoding: 'utf8'})
+  if (metadata.error) throw metadata.error
+  if (metadata.status !== 0) throw Error(metadata.stderr)
+  for (const pkg of JSON.parse(metadata.stdout).packages) {
+    for (const dep of pkg.dependencies) {
+      if (dep.path) manifests.add(join(dep.path, 'Cargo.toml'))
+    }
+  }
 }
 // Rust embeds workspace files directly. Check the isolated tree before Gradle
 // starts, including on the frontend-only release preflight.

@@ -1502,7 +1502,7 @@
 .visual-layout-region[data-region="player.lyrics"] { position: relative; isolation: isolate; }
 .visual-layout-region[data-region="player.lyrics"] > .lyric-stage-decoration {
   position: absolute;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
   z-index: -1;
   overflow: hidden;
   pointer-events: none;
@@ -1511,7 +1511,7 @@
 /* Contain author layers independently of host safety and recovery controls. */
 .presentation-boundary { position: relative; isolation: isolate; overflow: hidden; display: flex; flex: 1 1 0; min-width: 0; min-height: 0; }
 .presentation-boundary > .visual-layout-node { flex: 1 1 0; min-width: 0; min-height: 0; }
-.presentation-lyrics, .presentation-track, .presentation-list { position: absolute; inset: 0; display: flex; min-height: 0; }
+.presentation-lyrics, .presentation-track, .presentation-list { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; min-height: 0; }
 .presentation-lyrics > * { width: 100%; }
 .presentation-keys { display: contents; }
 .presentation-keys > * { grid-area: 1 / 1; }
@@ -1520,11 +1520,15 @@
 .presentation-boundary + .visual-layout-safety {
   color: var(--layout-toolbar-ink, var(--ink));
   background: var(--layout-toolbar-face, var(--panel));
-  background: color-mix(in srgb, currentColor 6%, var(--layout-toolbar-face, var(--panel)));
   border-radius: 22px;
   margin: 6px auto 0;
   width: 100%;
   max-width: 336px;
+}
+@supports (color: color-mix(in srgb, white, black)) {
+  .presentation-boundary + .visual-layout-safety {
+    background: color-mix(in srgb, currentColor 6%, var(--layout-toolbar-face, var(--panel)));
+  }
 }
 .presentation-boundary + .visual-layout-safety > * { margin-top: 0; }
 .presentation-boundary + .visual-layout-safety button.ui-btn {
@@ -1542,9 +1546,28 @@
 .presentation-picker[data-axis='rotate']:active::after {
   content: '';
   position: absolute;
-  inset: 0;
+  top: 0; right: 0; bottom: 0; left: 0;
   pointer-events: none;
   border-radius: 50%;
   background: radial-gradient(circle at 50% 4%, var(--cyan) 0 3px, transparent 4px);
   transform: rotate(var(--dial-angle, 0rad));
+}
+
+/* The built-in dock sits on the app surface, even with a dark full-page preset. */
+.player-dock > .builtin-bar-layout .dock-track-copy {
+  color: var(--ink);
+}
+
+.visual-layout-surface [data-region='player.actions'] .visual-page-menu .action-menu-trigger {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  box-shadow: none;
+}
+.visual-page-menu.lyrics-actions {
+  color: inherit;
+  justify-content: center;
 }

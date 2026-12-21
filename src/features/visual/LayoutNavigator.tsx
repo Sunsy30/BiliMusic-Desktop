@@ -140,7 +140,7 @@ function PageContent({children}: Readonly<{children: ReactNode}>) {
 function markDialPosition(ring: HTMLElement, x: number, y: number) {
   const rect = ring.getBoundingClientRect()
   const angle = Math.atan2(y - rect.top - rect.height / 2, x - rect.left - rect.width / 2)
-  ring.style.setProperty('--dial-angle', (angle + Math.PI / 2) + 'rad')
+  ring.style.setProperty('--dial-angle', angle + Math.PI / 2 + 'rad')
 }
 
 export function NavigationInput({children, id}: Readonly<{children: ReactNode; id?: string}>) {

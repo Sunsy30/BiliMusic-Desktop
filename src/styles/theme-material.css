@@ -43,6 +43,7 @@
 
 /* Fixed surfaces only. Keep scroll containers and individual rows unfiltered. */
 :root[data-extension-theme][data-theme-material~="chrome"] .rail,
+:root[data-theme-material~="chrome"] .standard-sticky-header[data-sticky-mode="persistent"],
 :root[data-theme-material~="chrome"] .topbar {
   background: var(--material-chrome);
   -webkit-backdrop-filter: var(--material-chrome-filter);
@@ -125,28 +126,22 @@
 :root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="sticky"]::after {
   transition: background 180ms ease, box-shadow 180ms ease;
 }
-:root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"] {
-  --playlist-toolbar-background: var(--material-panel, var(--panel));
-}
 :root[data-theme-material~="background"] .playlist-sticky-toolbar[data-stuck="true"]::after,
-:root[data-theme-material~="background"] .standard-sticky-header[data-stuck="true"]::after,
-:root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"]::after {
+:root[data-theme-material~="background"] .standard-sticky-header[data-stuck="true"]::after {
   background: var(--bm-overlay-fill, var(--material-overlay, var(--material-chrome-layer, var(--material-chrome, var(--panel)))));
   box-shadow: var(--bm-overlay-shadow, var(--bm-surface-card-shadow, 0 8px 24px rgba(8, 19, 39, 0.14)));
   -webkit-backdrop-filter: var(--bm-overlay-filter, var(--material-overlay-filter, var(--bm-glass-filter, var(--material-chrome-filter, blur(16px) saturate(1.35)))));
   backdrop-filter: var(--bm-overlay-filter, var(--material-overlay-filter, var(--bm-glass-filter, var(--material-chrome-filter, blur(16px) saturate(1.35)))));
 }
 :root[data-platform="android"][data-theme-material~="background"] .playlist-sticky-toolbar[data-stuck="true"]::after,
-:root[data-platform="android"][data-theme-material~="background"] .standard-sticky-header[data-stuck="true"]::after,
-:root[data-platform="android"][data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"]::after {
+:root[data-platform="android"][data-theme-material~="background"] .standard-sticky-header[data-stuck="true"]::after {
   background: var(--panel);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 @media (prefers-reduced-transparency: reduce) {
   :root[data-theme-material~="background"] .playlist-sticky-toolbar[data-stuck="true"]::after,
-  :root[data-theme-material~="background"] .standard-sticky-header[data-stuck="true"]::after,
-  :root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"]::after {
+  :root[data-theme-material~="background"] .standard-sticky-header[data-stuck="true"]::after {
     background: var(--panel);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -154,8 +149,7 @@
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root[data-theme-material~="background"] .playlist-sticky-toolbar[data-stuck="true"]::after,
-  :root[data-theme-material~="background"] .standard-sticky-header[data-stuck="true"]::after,
-  :root[data-theme-material~="background"] .standard-sticky-header[data-sticky-mode="persistent"]::after {
+  :root[data-theme-material~="background"] .standard-sticky-header[data-stuck="true"]::after {
     background: var(--panel);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;

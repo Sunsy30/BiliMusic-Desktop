@@ -744,7 +744,7 @@ function ProgressView({page, id, props}: Readonly<{page: StandardPage; id: numbe
     </div>
   )
 }
-function Frame({page, id}: Readonly<Target>) {
+function Frame({page, id, persistent = false}: Readonly<Target & {persistent?: boolean}>) {
   const tree = page.runtime.tree
   const row = useSyncExternalStore(
     useCallback(fn => tree.subscribe(id, fn), [tree, id]),
@@ -805,9 +805,9 @@ function Frame({page, id}: Readonly<Target>) {
       return <StandardInput page={page} id={id} focus={focus} props={value.props} />
     case 'Tabs':
       return (
-        <div role="group" className={css.tabs} data-material-role="surface" data-surface="group" data-compact={value.props.items.every(item => Array.from(item.label).length <= 2) || undefined}>
+        <div role="group" className={css.tabs} data-material-role={persistent ? undefined : 'surface'} data-surface={persistent ? undefined : 'group'} data-compact={value.props.items.every(item => Array.from(item.label).length <= 2) || undefined}>
           {value.props.items.map(item => (
-            <button type="button" data-material-role="control" key={item.id} data-focus={focus + '-' + item.id} className="ui-btn ui-btn-ghost" aria-pressed={value.props.selected === item.id} onClick={() => emit('change', item.id)}>
+            <button type="button" data-material-role={persistent ? undefined : 'control'} key={item.id} data-focus={focus + '-' + item.id} className="ui-btn ui-btn-ghost" aria-pressed={value.props.selected === item.id} onClick={() => emit('change', item.id)}>
               {item.label}
             </button>
           ))}
@@ -1121,7 +1121,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
       target.removeEventListener('scroll', remember)
     }
   }, [active, page, loading, route, shell.mode])
-  const nodes = (ids: readonly number[]) => ids.map(id => <NodeView key={route + '-' + id} page={page} id={id} />)
+  const nodes = (ids: readonly number[], persistent = false) => ids.map(id => <NodeView persistent={persistent} key={route + '-' + id} page={page} id={id} />)
   const stackBodyProps = (props: StackProps): StackProps => ({...props, padding: undefined})
   const stickyHeader = (afterHeader: boolean, nested = false) => (
     <div ref={stickyRef} className={'standard-sticky-header ' + css.stickyHeader} data-sticky-mode="sticky" data-after-header={afterHeader || undefined} data-nested={nested || undefined}>
@@ -1135,13 +1135,13 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     <div className={'stage-scroll ' + css.page} ref={pageHost} data-standard-page={page.id} data-material-role="canvas" data-detail-header={detail || undefined} data-chrome-mode={persistentHeader ? 'persistent' : undefined} aria-busy={loading}>
       {shell.mode === 'persistent' && (
         <div className={'standard-sticky-header ' + css.persistentHeader} data-sticky-mode="persistent">
-          {nodes(shell.lead)}
+          {nodes(shell.lead, true)}
         </div>
       )}
       {shell.mode === 'stack-persistent' ? (
         <StackView props={shell.props} className={css.splitStack}>
           <div className={'standard-sticky-header ' + css.persistentHeader} data-sticky-mode="persistent">
-            <StackView props={stackBodyProps(shell.props)}>{nodes(shell.lead)}</StackView>
+            <StackView props={stackBodyProps(shell.props)}>{nodes(shell.lead, true)}</StackView>
           </div>
           <div className={'stage-scroll ' + css.standardScroll} ref={scrollHost} data-virtual-scroll="" aria-label={page.declaration.title}>
             {content}

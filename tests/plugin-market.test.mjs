@@ -238,7 +238,20 @@ test('latest ranks updates by applicable release date without statistics or exam
   const other = {...entry, id: 'demo.theme', author: 'demo', releases: [release('1.0.0')]}
   const market = {...snapshot, catalog: {...catalog, plugins: [other, entry]}}
   const display = new Map([
-    [id, {publisher: entry.author, display: {publishedAt: new Map([['1.2.0', 40], ['1.1.0', 30], ['1.0.0', 10], ['9.0.0', 99]])}}],
+    [
+      id,
+      {
+        publisher: entry.author,
+        display: {
+          publishedAt: new Map([
+            ['1.2.0', 40],
+            ['1.1.0', 30],
+            ['1.0.0', 10],
+            ['9.0.0', 99]
+          ])
+        }
+      }
+    ],
     [other.id, {publisher: other.author, display: {publishedAt: new Map([['1.0.0', 20]])}}]
   ])
   const sorted = platform => marketPlugins(market, '', 'all', platform, 'latest', undefined, display)

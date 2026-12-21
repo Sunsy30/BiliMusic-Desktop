@@ -330,7 +330,6 @@ const native = isTauri()
 const refreshInterval = 30 * 60_000
 let lastRefresh = 0
 let displayRequest: Promise<void> | undefined
-let lastDisplayRefresh = 0
 let statsRequest: Promise<void> | undefined
 let ratingRevision = 0
 
@@ -446,12 +445,11 @@ function updateStats() {
 }
 
 function updateDisplay() {
-  if (!native || usePluginStore.getState().snapshot?.development || displayRequest || Date.now() - lastDisplayRefresh < refreshInterval) return
+  if (!native || usePluginStore.getState().snapshot?.development || displayRequest) return
   displayRequest = invoke<unknown>('plugin_market_display')
     .then(input => {
       const display = readPluginDisplayIndex(input)
       if (!display) return
-      lastDisplayRefresh = Date.now()
       usePluginStore.setState({display})
     })
     .catch(() => undefined)
@@ -463,7 +461,11 @@ function updateDisplay() {
 async function run(command: string, busy: string, args?: Record<string, unknown>): Promise<boolean> {
   const state = usePluginStore.getState()
   if (state.busy || state.permissionConsent) return false
-  if (command === 'plugin_market_refresh') lastRefresh = Date.now()
+  if (command === 'plugin_market_refresh') {
+    lastRefresh = Date.now()
+    // A new catalog can add versions missing from the previous display index.
+    updateDisplay()
+  }
   usePluginStore.setState({busy, error: undefined, errorSource: undefined})
   try {
     const result = native ? normalizeSnapshot(await invoke<NativeSnapshot>(command, args)) : absent
@@ -562,7 +564,6 @@ export const usePluginStore = create<PluginState>(() => ({
   async refresh() {
     await initPluginRegistry()
     void updateStats()
-    updateDisplay()
     return run('plugin_market_refresh', 'refresh')
   },
   async install(id, version) {

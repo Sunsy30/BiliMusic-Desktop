@@ -1,5 +1,5 @@
 import {selectionFeedback} from '../../services/selectionFeedback'
-import {SeekPreviewWriter} from '../visual/seekPreview'
+import {SeekPreviewRatio, SeekPreviewWriter} from '../visual/seekPreview'
 import {ChapterSongEditor} from '../chapters/ChapterSongEditor'
 import {chapterAlignmentKey, markChapterAlignmentAttempted, useChapterAutoAlignment} from '../chapters/useChapterAutoAlignment'
 import {boundSong, replaceChapterSong} from '../../domain/chapterSongs'
@@ -89,6 +89,7 @@ export type LyricsLayoutSlots = {
   readonly back: ReactNode
   readonly title: ReactNode
   readonly favorite: ReactNode
+  readonly pageMenu?: ReactNode
   readonly actions: ReactNode
   readonly toolbar: ReactNode
   readonly meta_actions?: ReactNode
@@ -687,6 +688,9 @@ export function LyricsView({
         storedBiasMs: stored?.biasMs || 0,
         syncedLyrics,
         chapter: chapter ? {index: chapter.index, title: chapter.title, artist: chapter.artist, lines: chapter.lines, timed: chapter.timed, biasDeltaMs: chapterBiasDelta} : undefined,
+        // In a scrolling transcript the last cue remains the reading anchor.
+        // Floating captions still respect explicit end times.
+        holdUntilNext: true,
         subtitles: {active: subtitles.active, lines: subtitles.lines}
       }),
     [playbackSnapshot, lines, stored?.biasMs, syncedLyrics, chapter, chapterBiasDelta, subtitles.active, subtitles.lines]
@@ -808,7 +812,15 @@ export function LyricsView({
   const clickableLyrics = !timingPreview && timeline.timed
   const biasMs = timeline.biasMs
   const lyricClock = useCallback(() => playbackClock() * 1000 - biasMs, [biasMs])
-  const [scrub, setScrub] = useState<number>()
+  const scrubKey = usePlayerStore(state => playbackSessionKey(logicalPlaybackIdentity(), state))
+  const [scrubPreview, setScrubPreview] = useState<{key: string; ratio: number}>()
+  const setScrub = useCallback(
+    (ratio?: number) => {
+      setScrubPreview(ratio === undefined ? undefined : {key: scrubKey, ratio})
+    },
+    [scrubKey]
+  )
+  const scrub = scrubPreview?.key === scrubKey ? scrubPreview.ratio : undefined
   const previewing = scrub !== undefined && duration > 0 && !timingPreview
   const lyricTimeMs = previewing ? timeline.timeMsAt(scrub * duration) : open && timeline.timed && status !== 'playing' ? timeline.timeMsAt(playbackSnapshot.progressSeconds) : 0
   const liveClock = !previewing && open && timeline.timed && status === 'playing' ? lyricClock : undefined
@@ -1185,6 +1197,179 @@ export function LyricsView({
     </button>
   )
   const topbarStatus = <span className="lyrics-topbar-status">{duplicatePreview ? '查重试听' : '正在播放'}</span>
+  const pageMenu = !(isMobile && videoFullscreen) && (
+    <ActionMenu label={compact ? '播放设置' : '歌词页面更多操作'} panel panelClassName={compact ? 'mobile-playback-settings' : undefined} touchSheet={compact}>
+      {close => (
+        <>
+          {current.importedEntry?.trackId === current.id && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                close()
+                setReplacingVideo(current)
+              }}
+            >
+              <RefreshCw size={18} />
+              <span>更换视频</span>
+            </button>
+          )}
+          {onCustomizeComposition && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                close()
+                onCustomizeComposition()
+              }}
+            >
+              <SlidersHorizontal size={18} aria-hidden="true" />
+              <span>自定义播放搭配</span>
+            </button>
+          )}
+          {compact && (
+            <>
+              <PlaybackRateEntry
+                onOpen={() => {
+                  close()
+                  setRateOpen(true)
+                }}
+              />
+              <PlaybackSettings track={current} kind="audio" onChanged={reloadCurrentAudioSource} />
+            </>
+          )}
+          <SleepTimerEntry
+            onOpen={() => {
+              close()
+              onOpenSleepTimer()
+            }}
+          />
+          <TrackTrimEntry
+            track={current}
+            onOpen={() => {
+              close()
+              setTrimOpen(true)
+            }}
+          />
+          {compact && isMobile && !dockLyrics && bvid && (
+            <button className="lyrics-subtitle-menu-item" type="button" role="switch" aria-checked={subtitles.active} onClick={toggleSubtitles}>
+              <AiSubtitleIcon active={subtitles.active} busy={subtitles.busy} manual={!subtitles.choice?.ai} />
+              <span>{subtitleLabel}</span>
+              {subtitles.preferred && !subtitles.active && <small>歌词优先</small>}
+              <span className="playback-setting-switch" aria-hidden="true" data-enabled={subtitles.active}>
+                <i />
+              </span>
+            </button>
+          )}
+          {subtitles.active && subtitles.choices.length > 1 && (
+            <TouchOptions
+              icon={<Captions size={18} />}
+              label="字幕版本"
+              selected={subtitles.choice?.language ?? ''}
+              options={subtitles.choices.map(choice => {
+                const detail = compact ? '' : ` · ${choice.ai ? 'AI' : 'B 站'}`
+                return {value: choice.language, label: `${choice.label || choice.language}${detail}`}
+              })}
+              onChange={value => {
+                subtitles.select(value)
+                if (!compact) close()
+              }}
+            />
+          )}
+          {compact && <div className="touch-sheet-section">歌曲与歌词</div>}
+          <div className={compact ? 'lyrics-song-actions lyrics-song-actions-grid' : 'lyrics-song-actions'}>
+            {current.source.provider === 'bilibili' && (
+              <button
+                role={isMobile ? undefined : 'menuitem'}
+                type="button"
+                onClick={() => {
+                  close()
+                  chooseDownload([current])
+                }}
+              >
+                <Download size={16} />
+                下载歌曲
+              </button>
+            )}
+            <button
+              role={isMobile ? undefined : 'menuitem'}
+              onClick={() => {
+                close()
+                if (chapter) {
+                  setChapterEditor({model: chapters, index: chapter.index})
+                  return
+                }
+                setEditing({
+                  track: current,
+                  isCurrent: () => accountEpoch() === titleEpoch && logicalPlaybackIdentity() === titlePlayback && usePlayerStore.getState().current?.id === current.id
+                })
+                setChooserOpen(false)
+                setCommentsOpen(false)
+              }}
+            >
+              <Pencil size={16} />
+              {chapter ? '编辑章节歌曲' : '编辑歌曲信息'}
+            </button>
+            <button
+              role={isMobile ? undefined : 'menuitem'}
+              onClick={() => {
+                close()
+                chooseTrackPlaylist([current])
+              }}
+            >
+              <FolderPlus size={16} />
+              加入歌单…
+            </button>
+            <button
+              role={isMobile ? undefined : 'menuitem'}
+              onClick={() => {
+                close()
+                editLyrics()
+              }}
+            >
+              <RefreshCw size={16} />
+              {lyricsActionLabel}
+            </button>
+            <button
+              role={isMobile ? undefined : 'menuitem'}
+              disabled={Boolean(subtitles.lines) || (Boolean(chapter) && !chapter?.timed)}
+              onClick={() => {
+                close()
+                setHoveredLine(null)
+                autoAlignment.openBiasEditor()
+                setBiasOpen(true)
+                setBiasActivity(Date.now())
+              }}
+            >
+              <SlidersHorizontal size={16} />
+              调整歌词时间
+            </button>
+            {(isMobile || (videoDetail && videoDetail.parts.length > 1)) && (
+              <button
+                role={isMobile ? undefined : 'menuitem'}
+                disabled={!videoDetail || videoDetail.parts.length <= 1}
+                onClick={() => {
+                  if (!videoDetail || videoDetail.parts.length <= 1) return
+                  close()
+                  if (isMobile) setPartsOpen(true)
+                  else onOpenCollection({...videoDetail, folderId: ''})
+                }}
+              >
+                <ListVideo size={16} />
+                查看分 P
+              </button>
+            )}
+          </div>
+          {!compact && (
+            <>
+              <PlaybackRateControl />
+              <PlaybackSettings track={current} kind="audio" onChanged={reloadCurrentAudioSource} />
+            </>
+          )}
+        </>
+      )}
+    </ActionMenu>
+  )
   const topbarActions = (
     <div className="lyrics-actions">
       {isMobile && !dockLyrics && !isIOS && !isOHOS && !videoFullscreen && <FloatingLyricsToggle />}
@@ -1193,179 +1378,7 @@ export function LyricsView({
           <PictureInPicture2 size={19} />
         </button>
       )}
-      {!(isMobile && videoFullscreen) && (
-        <ActionMenu label={compact ? '播放设置' : '歌词页面更多操作'} panel panelClassName={compact ? 'mobile-playback-settings' : undefined} touchSheet={compact}>
-          {close => (
-            <>
-              {current.importedEntry?.trackId === current.id && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    close()
-                    setReplacingVideo(current)
-                  }}
-                >
-                  <RefreshCw size={18} />
-                  <span>更换视频</span>
-                </button>
-              )}
-              {onCustomizeComposition && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    close()
-                    onCustomizeComposition()
-                  }}
-                >
-                  <SlidersHorizontal size={18} aria-hidden="true" />
-                  <span>自定义播放搭配</span>
-                </button>
-              )}
-              {compact && (
-                <>
-                  <PlaybackRateEntry
-                    onOpen={() => {
-                      close()
-                      setRateOpen(true)
-                    }}
-                  />
-                  <PlaybackSettings track={current} kind="audio" onChanged={reloadCurrentAudioSource} />
-                </>
-              )}
-              <SleepTimerEntry
-                onOpen={() => {
-                  close()
-                  onOpenSleepTimer()
-                }}
-              />
-              <TrackTrimEntry
-                track={current}
-                onOpen={() => {
-                  close()
-                  setTrimOpen(true)
-                }}
-              />
-              {compact && isMobile && !dockLyrics && bvid && (
-                <button className="lyrics-subtitle-menu-item" type="button" role="switch" aria-checked={subtitles.active} onClick={toggleSubtitles}>
-                  <AiSubtitleIcon active={subtitles.active} busy={subtitles.busy} manual={!subtitles.choice?.ai} />
-                  <span>{subtitleLabel}</span>
-                  {subtitles.preferred && !subtitles.active && <small>歌词优先</small>}
-                  <span className="playback-setting-switch" aria-hidden="true" data-enabled={subtitles.active}>
-                    <i />
-                  </span>
-                </button>
-              )}
-              {subtitles.active && subtitles.choices.length > 1 && (
-                <TouchOptions
-                  icon={<Captions size={18} />}
-                  label="字幕版本"
-                  selected={subtitles.choice?.language ?? ''}
-                  options={subtitles.choices.map(choice => {
-                    const detail = compact ? '' : ` · ${choice.ai ? 'AI' : 'B 站'}`
-                    return {value: choice.language, label: `${choice.label || choice.language}${detail}`}
-                  })}
-                  onChange={value => {
-                    subtitles.select(value)
-                    if (!compact) close()
-                  }}
-                />
-              )}
-              {compact && <div className="touch-sheet-section">歌曲与歌词</div>}
-              <div className={compact ? 'lyrics-song-actions lyrics-song-actions-grid' : 'lyrics-song-actions'}>
-                {current.source.provider === 'bilibili' && (
-                  <button
-                    role={isMobile ? undefined : 'menuitem'}
-                    type="button"
-                    onClick={() => {
-                      close()
-                      chooseDownload([current])
-                    }}
-                  >
-                    <Download size={16} />
-                    下载歌曲
-                  </button>
-                )}
-                <button
-                  role={isMobile ? undefined : 'menuitem'}
-                  onClick={() => {
-                    close()
-                    if (chapter) {
-                      setChapterEditor({model: chapters, index: chapter.index})
-                      return
-                    }
-                    setEditing({
-                      track: current,
-                      isCurrent: () => accountEpoch() === titleEpoch && logicalPlaybackIdentity() === titlePlayback && usePlayerStore.getState().current?.id === current.id
-                    })
-                    setChooserOpen(false)
-                    setCommentsOpen(false)
-                  }}
-                >
-                  <Pencil size={16} />
-                  {chapter ? '编辑章节歌曲' : '编辑歌曲信息'}
-                </button>
-                <button
-                  role={isMobile ? undefined : 'menuitem'}
-                  onClick={() => {
-                    close()
-                    chooseTrackPlaylist([current])
-                  }}
-                >
-                  <FolderPlus size={16} />
-                  加入歌单…
-                </button>
-                <button
-                  role={isMobile ? undefined : 'menuitem'}
-                  onClick={() => {
-                    close()
-                    editLyrics()
-                  }}
-                >
-                  <RefreshCw size={16} />
-                  {lyricsActionLabel}
-                </button>
-                <button
-                  role={isMobile ? undefined : 'menuitem'}
-                  disabled={Boolean(subtitles.lines) || (Boolean(chapter) && !chapter?.timed)}
-                  onClick={() => {
-                    close()
-                    setHoveredLine(null)
-                    autoAlignment.openBiasEditor()
-                    setBiasOpen(true)
-                    setBiasActivity(Date.now())
-                  }}
-                >
-                  <SlidersHorizontal size={16} />
-                  调整歌词时间
-                </button>
-                {(isMobile || (videoDetail && videoDetail.parts.length > 1)) && (
-                  <button
-                    role={isMobile ? undefined : 'menuitem'}
-                    disabled={!videoDetail || videoDetail.parts.length <= 1}
-                    onClick={() => {
-                      if (!videoDetail || videoDetail.parts.length <= 1) return
-                      close()
-                      if (isMobile) setPartsOpen(true)
-                      else onOpenCollection({...videoDetail, folderId: ''})
-                    }}
-                  >
-                    <ListVideo size={16} />
-                    查看分 P
-                  </button>
-                )}
-              </div>
-              {!compact && (
-                <>
-                  <PlaybackRateControl />
-                  <PlaybackSettings track={current} kind="audio" onChanged={reloadCurrentAudioSource} />
-                </>
-              )}
-            </>
-          )}
-        </ActionMenu>
-      )}
+      {pageMenu}
     </div>
   )
   const topbarHeader = (
@@ -1826,6 +1839,7 @@ export function LyricsView({
   // built-in page presentation applies; no whole-page slot is ever created.
   const layoutSlots: LyricsLayoutSlots = {
     top: null,
+    pageMenu: <div className="lyrics-actions visual-page-menu">{pageMenu}</div>,
     back: backButton,
     title: layoutTitleFields,
     favorite: favoriteSlot,
@@ -1849,6 +1863,9 @@ export function LyricsView({
     nodeAttributes: {
       'player.view': {
         inert: !open || inert ? true : undefined,
+        // A layout swap can mount a new panel while open stays true.
+        // The mobile surface owns the slide, so this panel is interactive immediately.
+        'data-panel-open': isMobile && open ? '' : undefined,
         'data-lyric-stage': stageState,
         'data-lyric-layout': stageActive ? stageSelection.layout : undefined
       },
@@ -1859,7 +1876,9 @@ export function LyricsView({
   if (renderLayout)
     return (
       <>
-        <SeekPreviewWriter.Provider value={setScrub}>{renderLayout(layoutSlots, layoutPresentation)}</SeekPreviewWriter.Provider>
+        <SeekPreviewWriter.Provider value={setScrub}>
+          <SeekPreviewRatio.Provider value={scrub}>{renderLayout(layoutSlots, layoutPresentation)}</SeekPreviewRatio.Provider>
+        </SeekPreviewWriter.Provider>
         {layoutSurface && (
           <section ref={hostInteractionLayer} className="lyrics-view lyrics-host-layer" data-lyrics-host-layer={layoutSurface} inert={!open || inert} style={HOST_INTERACTION_LAYER_STYLE}>
             {overlayContent}

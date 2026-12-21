@@ -634,7 +634,7 @@ function softColor(value: string, alpha: number): string {
 }
 
 // Host recovery controls may follow an opaque palette only when it stays readable.
-function toolbarPalette(face: string, ink: string) {
+function toolbarPalette({face, ink}: {face: string; ink: string}) {
   const fallback = {'--layout-toolbar-face': 'var(--panel)', '--layout-toolbar-ink': 'var(--ink)'}
   if (![face, ink].every(color => /^#[0-9a-f]{6}$/i.test(color))) return fallback
   const luminance = (hex: string) => {
@@ -660,7 +660,7 @@ export function visualLayoutTokens(params: Readonly<Record<string, unknown>> = {
   const surfaceColor = presentation?.rules.find(rule => rule.part === 'surface' && !rule.node && !rule.minWidth && !rule.maxHeight)?.set.color
   const surfaceAlpha = tokenNumber(params, 'surface_alpha', 0.72, 0, 1)
   return {
-    ...(surfaceColor === 'var(--layout-face)' ? toolbarPalette(ink, face) : toolbarPalette(face, ink)),
+    ...toolbarPalette(surfaceColor === 'var(--layout-face)' ? {face: ink, ink: face} : {face, ink}),
     '--layout-accent-soft': softColor(accent, 0.48),
     '--layout-face-soft': softColor(face, surfaceAlpha),
     '--layout-rim-soft': softColor(rim, 0.78),

@@ -30,7 +30,7 @@ import {getVisualBuiltinLayout} from './layout'
 import {isVisualFloatingWindowName, normalizeVisualWindow, resolveVisualDeviceContext, VISUAL_DEVICE_MAIN_WINDOW, VISUAL_DEVICE_FLOATING_WINDOW} from './device'
 import {commitVisualState, commitVisualStateAsync, configureVisualStateStore, getVisualState} from './storage'
 import {normalizeVisualComposition, type VisualComposition} from './compositionModel'
-import {clearScopedDraftLayoutState, visualCompositionDraft} from './composition'
+import {createBuiltinDefaultDraft, clearScopedDraftLayoutState, visualCompositionDraft} from './composition'
 
 export type VisualPreferenceScope = 'region' | 'device' | 'global'
 export type VisualPreferenceInput = {readonly target: string; readonly choice: unknown; readonly scope?: VisualPreferenceScope; readonly device?: string; readonly window?: string}
@@ -996,7 +996,8 @@ function restoreContextIsStale(input: VisualRestoreBuiltinInput): boolean {
   return typeof input.expectedSelectionRevision === 'number' && state.revision !== input.expectedSelectionRevision
 }
 
-/** Restore one target to the trusted built-in layout for the effective device.
+/** Restoring the preset resets the current device/window composition as in the editor.
+ * Restore one other target to the trusted built-in layout for the effective device.
  * The explicit device preference masks device, global and preset layout
  * sources while preserving unrelated preferences, other devices, global
  * intents and user presets. Prepare/commit keeps persistence atomic with the
@@ -1011,9 +1012,10 @@ export async function restoreVisualBuiltinPreference(input: VisualRestoreBuiltin
   const deviceContext = preferenceDeviceContext({device: requestedDevice || undefined, window: input.window})
   const device = deviceContext.scopeKey
   if (!device) return {ok: false, reason: 'invalid_argument'}
-  const nextIntents = withVisualPreference(state.intents, 'device', target, {kind: 'builtin'}, device)
   const currentComposition = getVisualState().composition
-  const nextComposition = restoreTargetComposition(nextIntents, currentComposition, target, deviceContext)
+  const defaults = target === 'preset' ? createBuiltinDefaultDraft({intents: state.intents, composition: currentComposition}, deviceContext) : undefined
+  const nextIntents = defaults?.intents ?? withVisualPreference(state.intents, 'device', target, {kind: 'builtin'}, device)
+  const nextComposition = defaults?.composition ?? restoreTargetComposition(nextIntents, currentComposition, target, deviceContext)
   if (JSON.stringify(nextIntents) === JSON.stringify(state.intents) && JSON.stringify(nextComposition) === JSON.stringify(currentComposition)) {
     return {ok: true, snapshot: state.current}
   }

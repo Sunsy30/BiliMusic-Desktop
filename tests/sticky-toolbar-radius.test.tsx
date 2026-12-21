@@ -68,29 +68,25 @@ test('list, download and standard fixed bars paint only a rounded foreground', (
 
   const sticky = rule(standardCss, '.stickyHeader')
   expect(sticky['--playlist-toolbar-radius']).toBe('var(--bm-overlay-radius, 20px)')
-  const persistent = rule(standardCss, '.persistentHeader')
-  for (const header of [sticky, persistent]) {
-    expect(header).toMatchObject({'border-radius': 'var(--playlist-toolbar-radius)', background: 'transparent'})
-  }
+  expect(sticky).toMatchObject({'border-radius': 'var(--playlist-toolbar-radius)', background: 'transparent'})
+  expect(rule(standardCss, '.persistentHeader')['border-radius']).toBeUndefined()
+  expect(rules(standardCss, '.persistentHeader::after')).toEqual([])
+  expect(rolesCss).not.toContain("data-sticky-mode='persistent'")
   expect(standardCss).not.toMatch(/linear-gradient\(var\(--panel\), var\(--panel\)\) (left|right)/)
   expect(materialCss).not.toContain('[data-theme-material~="panel"] .playlist-card')
   expect(materialCss).toContain('[data-theme-material~="panel"] .library-entry[data-surface="card"]')
-  for (const selector of ['.stickyHeader::after', '.persistentHeader::after']) {
-    expect(rule(standardCss, selector)).toMatchObject({
-      position: 'absolute',
-      top: '0',
-      right: '0',
-      bottom: '0',
-      left: '0',
-      'z-index': '0',
-      'pointer-events': 'none',
-      'border-radius': 'var(--playlist-toolbar-radius)',
-      background: 'var(--playlist-toolbar-background, var(--base))'
-    })
-  }
-  for (const selector of ['.stickyHeader > *', '.persistentHeader > *']) {
-    expect(rule(standardCss, selector)).toMatchObject({position: 'relative', 'z-index': '1'})
-  }
+  expect(rule(standardCss, '.stickyHeader::after')).toMatchObject({
+    position: 'absolute',
+    top: '0',
+    right: '0',
+    bottom: '0',
+    left: '0',
+    'z-index': '0',
+    'pointer-events': 'none',
+    'border-radius': 'var(--playlist-toolbar-radius)',
+    background: 'var(--playlist-toolbar-background, var(--base))'
+  })
+  expect(rule(standardCss, '.stickyHeader > *')).toMatchObject({position: 'relative', 'z-index': '1'})
 })
 
 test('material paint targets the rounded foreground and keeps legacy blur and no-blur fallbacks', () => {
@@ -100,8 +96,8 @@ test('material paint targets the rounded foreground and keeps legacy blur and no
   expect(stuck[0].values['box-shadow']).toContain('var(--bm-overlay-shadow')
   expect(stuck[0].values['-webkit-backdrop-filter']).toContain('var(--bm-overlay-filter')
   expect(stuck[0].values['-webkit-backdrop-filter']).toContain('var(--material-overlay-filter')
-  expect(selectorRules(materialCss, '.standard-sticky-header[data-sticky-mode="persistent"]::after').length).toBeGreaterThan(0)
-  for (const selector of ['.playlist-sticky-toolbar[data-stuck="true"]', '.standard-sticky-header[data-sticky-mode="persistent"]']) {
+  expect(selectorRules(materialCss, '.standard-sticky-header[data-stuck="true"]::after').length).toBeGreaterThan(0)
+  for (const selector of ['.playlist-sticky-toolbar[data-stuck="true"]', '.standard-sticky-header[data-stuck="true"]']) {
     for (const entry of selectorRules(materialCss, selector)) {
       if (!entry.selector.includes('::after')) {
         expect(Object.keys(entry.values)).toEqual(['--playlist-toolbar-background'])
@@ -114,7 +110,7 @@ test('material paint targets the rounded foreground and keeps legacy blur and no
   for (const marker of fallbackRules) {
     expect(materialCss).toContain(marker)
   }
-  const fallbacks = selectorRules(materialCss, '.standard-sticky-header[data-sticky-mode="persistent"]::after').filter(entry => entry.values.background === 'var(--panel)')
+  const fallbacks = selectorRules(materialCss, '.standard-sticky-header[data-stuck="true"]::after').filter(entry => entry.values.background === 'var(--panel)')
   expect(fallbacks.length).toBeGreaterThanOrEqual(3)
   for (const entry of fallbacks) {
     expect(entry.values['-webkit-backdrop-filter']).toBe('none')
@@ -122,7 +118,7 @@ test('material paint targets the rounded foreground and keeps legacy blur and no
   }
   expect(rolesCss).toContain('border-radius: var(--playlist-toolbar-radius, inherit)')
   expect(rule(toolbarCss, '.playlist-sticky-toolbar::before')['z-index']).toBe('1')
-  for (const selector of ['.stickyHeader::before', '.persistentHeader::before']) expect(rule(standardCss, selector)['z-index']).toBe('1')
+  expect(rule(standardCss, '.stickyHeader::before')['z-index']).toBe('1')
 })
 
 test('theme compiler supplies overlay radius to new themes and preserves the old 20px fallback', () => {

@@ -274,6 +274,12 @@ const docs = [
       .join('、') +
     '。',
   '',
+  '### 独立播放页的顶栏',
+  '',
+  '从 0.6.3 开始，主窗口完整播放布局可把 `player.back`（收起）、`player.top`（应用名，接受 `title`）和 `player.actions`（播放菜单，接受 `control`）放在同一行。给中间区域设置 `grow: 1`，两侧保留等宽触控区。应用名和菜单内容由宿主提供，建议把它们标为 `optional: true`，可在不提供这些区域的表面省略。搭配预览仅展示菜单图标。内置布局及其派生布局保留原有顶栏。',
+  '',
+  '参见 [银色随身听播放布局](../../plugins/desktop/bilimusic-examples.pocket/layouts/player.json)。其中 `player.favorite` 可独立放到屏幕内，`presentation.navigation` 负责在曲目、歌词和队列之间切换。',
+  '',
   '### 版本化内置布局目录',
   '',
   '内置布局以 `builtin/<surface>@<version>` 登记，供派生布局引用和离线解析；旧 `mini-player` 仅作为音量附件目标，独立整窗使用 `mini-player-window`，应用内常驻播放栏使用 `player-bar`。目录与平台限制来自同一份契约元数据：',
