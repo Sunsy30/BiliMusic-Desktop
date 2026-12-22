@@ -16,7 +16,7 @@
 
 | 组件 | 位置 / 来源 | 当前基线 | 兼容与协作约定 |
 | --- | --- | --- | --- |
-| 应用基础版本 | `package.json`、`src-tauri/Cargo.toml` | `0.6.2` | 两端版本必须一致；脚本校验 `versionsAligned`。 |
+| 应用基础版本 | `package.json`、`src-tauri/Cargo.toml` | `0.6.3` | 两端版本必须一致；脚本校验 `versionsAligned`。 |
 | 宿主 API 版本 | `packages/plugin-sdk/contract.mjs` | `HOST_API_VERSION = 2` | 清单 `hostApiVersion` 仅接受 `1` 或当前宿主版本；新增字段依赖最低应用版本与能力探测。 |
 | Rust 共享编解码 crate | `crates/plugin-platform-codec` | `present`（`pr_220`），PR `#220`，维护者 Sunsy30 | 0.1.0，锁定 Cargo 清单与共享样本，独立验证编解码行为。 |
 | 环境类型包 | `packages/plugin-platform` | `present`（`pr_220`），PR `#220`，维护者 Sunsy30 | 0.1.0，私有 workspace，宿主嵌入生成脚本，类型按入口引入。 |
