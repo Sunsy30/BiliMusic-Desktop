@@ -2042,10 +2042,10 @@
 
 @media (max-width: 960px), (pointer: coarse) {
   .composition-import-dialog .ui-btn,
-  .composition-editor .ui-btn,
-  .composition-editor button,
+  .composition-editor .ui-btn:not(.composition-preview-frame *),
+  .composition-editor button:not(.composition-preview-frame *),
   .composition-editor .composition-color input,
-  .composition-editor input[type='range'],
+  .composition-editor input[type='range']:not(.composition-preview-frame *),
   .composition-editor .composition-text,
   .composition-import-dialog .composition-import-field textarea,
   .composition-editor .composition-import-field textarea {
