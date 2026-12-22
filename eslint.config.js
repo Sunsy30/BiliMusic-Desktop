@@ -132,6 +132,15 @@ export default tseslint.config(
     rules: {'public-jsdoc/require-public-jsdoc': 'error'}
   },
   {
+    // Handwritten plugin-ui sources carry the same JSDoc contract. registry.mts is
+    // generated from componentDocs; validateComponentDocs and generated-artifact
+    // tests guard its docs instead of linting the generated type block.
+    files: ['packages/plugin-ui/src/**/*.{ts,mts}'],
+    ignores: ['packages/plugin-ui/src/registry.mts'],
+    plugins: {'public-jsdoc': publicJsdoc},
+    rules: {'public-jsdoc/require-component-jsdoc': 'error'}
+  },
+  {
     // Tests, scripts, the website build and the shared sync package all run
     // under Node; the browser globals cover service workers in `public/`.
     files: ['**/*.{js,mjs,cjs,ts,mts}'],

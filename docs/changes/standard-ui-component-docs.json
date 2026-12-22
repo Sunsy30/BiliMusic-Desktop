@@ -1,0 +1,8 @@
+{
+  "kind": "internal",
+  "platforms": [
+    "all"
+  ],
+  "summary": "为 standard-ui 公共组件生成并校验文档注释。",
+  "detail": "契约生成器校验组件属性、嵌套字段和事件文档，同步输出 JSDoc、声明文件与 PROTOCOLS 组件文档；ESLint 检查手写 plugin-ui 导出和格式化纳入源码。"
+}
