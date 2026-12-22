@@ -227,7 +227,7 @@ const fixtureText = JSON.stringify(fixtures, null, 2).slice(0, -2) + ',\n  "mani
 await save('tests/fixtures/ui-plugin/protocols.json', fixtureText)
 const propsTable = shape => (shape.variants ?? [shape]).map(item => '(' + [...Object.keys(item.required), ...Object.keys(item.optional).map(key => key + '?')].join(', ') + ')').join(' 或 ')
 
-const tableCell = text => String(text).replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+const tableCell = text => String(text).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
 function componentDocRows() {
   const rows = ['## 组件文档', '', '以下内容由 `scripts/plugins/contracts.mjs` 的 `componentDocs` 生成，与运行时合同及 `@bilimusic/plugin-ui` 声明保持同步。', '']
   for (const name of Object.keys(components)) {
