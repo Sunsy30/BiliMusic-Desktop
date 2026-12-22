@@ -1,5 +1,5 @@
-import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
-import {useEffect, useState, useSyncExternalStore} from 'react'
+import {useQuery, useQueryClient} from '@tanstack/react-query'
+import {useEffect, useRef, useState, useSyncExternalStore} from 'react'
 import {commands, type McpStatus_Serialize as McpStatus} from '../../services/bindings.gen'
 import {commandErrorMessage, inDesktopShell} from '../../services/desktopApi'
 import {clearMcpRestoreState, getMcpPreferences, getMcpRestoreState, setMcpPreferences, subscribeMcpRestoreState} from '../../services/mcp'
@@ -79,48 +79,55 @@ export function McpSettings() {
     }
   }, [])
 
-  const start = useMutation({
-    mutationFn: (value: number | null) => {
-      clearMcpRestoreState()
-      return commands.mcpStart(value)
+  const [pending, setPending] = useState<'start' | 'stop' | 'rotate' | null>(null)
+  const saving = pending !== null
+  const tokenGeneration = useRef(0)
+
+  function hideToken() {
+    tokenGeneration.current++
+    setToken(null)
+  }
+
+  useEffect(
+    () => () => {
+      tokenGeneration.current++
     },
-    onSuccess: async result => {
-      setError('')
-      setMessage('服务已启动，仅接受携带令牌的本机请求')
-      if (result.token) setToken(result.token)
-      await setMcpPreferences({enabled: true})
+    []
+  )
+
+  // Local IPC must work offline. Keep one-time credentials out of the mutation
+  // cache, and never redisplay a late reply after the disclosure was closed.
+  async function operate(action: NonNullable<typeof pending>, value: number | null = null) {
+    if (saving) return
+    clearMcpRestoreState()
+    hideToken()
+    const generation = tokenGeneration.current
+    setPending(action)
+    setError('')
+    setMessage('')
+    try {
+      if (action === 'rotate') {
+        const next = await commands.mcpRotateToken()
+        if (generation === tokenGeneration.current) setToken(next)
+        setMessage('令牌已轮换，旧令牌立即失效')
+      } else {
+        if (action === 'start') {
+          const result = await commands.mcpStart(value)
+          if (generation === tokenGeneration.current) setToken(result.token ?? null)
+          setMessage('服务已启动，仅接受携带令牌的本机请求')
+        } else {
+          await commands.mcpStop()
+          setMessage('服务已停止，令牌已失效')
+        }
+        await setMcpPreferences({enabled: action === 'start'})
+      }
+    } catch (cause) {
+      fail(cause)
+    } finally {
       await refresh()
-    },
-    onError: fail
-  })
-  const stop = useMutation({
-    mutationFn: () => {
-      clearMcpRestoreState()
-      return commands.mcpStop()
-    },
-    onSuccess: async () => {
-      setError('')
-      setMessage('服务已停止，令牌已失效')
-      setToken(null)
-      await setMcpPreferences({enabled: false})
-      await refresh()
-    },
-    onError: fail
-  })
-  const rotate = useMutation({
-    mutationFn: () => {
-      clearMcpRestoreState()
-      return commands.mcpRotateToken()
-    },
-    onSuccess: async value => {
-      setError('')
-      setMessage('令牌已轮换，旧令牌立即失效')
-      setToken(value)
-      await refresh()
-    },
-    onError: fail
-  })
-  const saving = start.isPending || stop.isPending || rotate.isPending
+      setPending(null)
+    }
+  }
 
   const portNumber = Number(port)
   const portValid = Number.isInteger(portNumber) && portNumber >= PORT_MIN && portNumber <= PORT_MAX
@@ -136,18 +143,26 @@ export function McpSettings() {
     setMessage('')
     setError('')
     if (listening) {
-      stop.mutate()
+      void operate('stop')
       return
     }
     if (mode === 'fixed' && !portValid) {
       setError(`端口需在 ${PORT_MIN}–${PORT_MAX} 之间`)
       return
     }
-    start.mutate(mode === 'fixed' ? portNumber : null)
+    void operate('start', mode === 'fixed' ? portNumber : null)
   }
 
   return (
-    <SettingsDisclosure icon={<Link2 aria-hidden="true" />} summaryFocus="settings-mcp" title="MCP 服务" description={summary(status.data)}>
+    <SettingsDisclosure
+      onToggle={open => {
+        if (!open) hideToken()
+      }}
+      icon={<Link2 aria-hidden="true" />}
+      summaryFocus="settings-mcp"
+      title="MCP 服务"
+      description={summary(status.data)}
+    >
       <div className="mcp-settings">
         <div className="mcp-toggle">
           <div>
@@ -224,15 +239,15 @@ export function McpSettings() {
                     <Copy size={15} aria-hidden="true" />
                     复制
                   </button>
-                  <button type="button" className="ui-btn ui-btn-ghost" onClick={() => setToken(null)}>
+                  <button type="button" className="ui-btn ui-btn-ghost" onClick={hideToken}>
                     隐藏
                   </button>
                 </>
               ) : (
                 <small>只在启动或轮换时显示一次，之后保持掩码</small>
               )}
-              <button type="button" className="ui-btn" data-focus="mcp-rotate-token" disabled={!listening || busy || saving} onClick={() => rotate.mutate()}>
-                {rotate.isPending ? <LoaderCircle className="spin" size={15} aria-hidden="true" /> : <RotateCw size={15} aria-hidden="true" />}
+              <button type="button" className="ui-btn" data-focus="mcp-rotate-token" disabled={!listening || busy || saving} onClick={() => void operate('rotate')}>
+                {pending === 'rotate' ? <LoaderCircle className="spin" size={15} aria-hidden="true" /> : <RotateCw size={15} aria-hidden="true" />}
                 轮换令牌
               </button>
             </dd>
