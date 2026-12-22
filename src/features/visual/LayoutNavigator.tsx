@@ -194,6 +194,9 @@ export function NavigationInput({children, id}: Readonly<{children: ReactNode; i
             const b = e.currentTarget.getBoundingClientRect()
             last.current = coordinate(e.clientX - b.x - b.width / 2, e.clientY - b.y - b.height / 2, b)
           }}
+          onPointerCancel={() => {
+            last.current = null
+          }}
           onLostPointerCapture={() => {
             last.current = null
           }}

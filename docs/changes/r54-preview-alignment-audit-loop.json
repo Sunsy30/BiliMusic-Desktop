@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["all"],
+  "summary": "修复播放搭配切换测量循环，并对齐预览与实际播放页的空歌词、长标题、短横屏及切换隔离。",
+  "detail": "R54：追查 ui52b desktop-light 控制台 Maximum update depth exceeded，根因为 VisualLayoutView 在 useLayoutEffect 内同步调用 runAudit/setAuditState，且 auditTrigger 包含动态生成的 safety:* 检查项；当挂载安全控条引起几何变化使原控件重新可见时会触发 S1↔S2 同步振荡并跨布局残留旧审计结果。本次按布局身份隔离 auditState，新增基于 baseAuditKey 与 seenTriggers/稳定化锁存的振荡防护（含 ResizeObserver 回声抑制，不削弱真实外层几何变化后的重审计）；对 localPreview 忽略视口外滚动及预览面外层弹窗入场 opacity:0，保留预览面内部与真实播放页的严格审计。同步门控未授权/非活动表面的 background/color 覆盖与 --layout-* 令牌（含只读视图），以 layoutIdentity 重置 LayoutPresentationBoundary/LayoutNavigator，补充 pointercancel 清理，并将 useSplitLayout 改为 useLayoutEffect 以避免首帧 680–759px 单双栏闪烁。对齐预览与真实播放页：显式 lyrics={null} 显示占位而非空洞或示例歌词，修复内置预览长标题截断（min-width: 0; max-width: 100%）、大字号/长歌词换行、短屏移动预览底栏偏移（78px）及短横屏（max-height: 520px）首帧兜底高度（280px）。未修改 CompositionEditorPanels 及参数逻辑。新增 tests/r54-preview-alignment.test.tsx。"
+}

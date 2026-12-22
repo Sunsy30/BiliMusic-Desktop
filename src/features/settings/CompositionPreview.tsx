@@ -482,7 +482,18 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
   }
   const builtinPage = isBuiltinLayoutSurface(resolution)
   const hostClasses = previewHostClasses(device, surface, builtinPage)
-  const lyricsContent = lyrics ?? (surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} composition={state.composition} />)
+  const defaultLyrics = surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} composition={state.composition} />
+  let lyricsContent: ReactNode = defaultLyrics
+  if (lyrics === null) {
+    lyricsContent = (
+      <div className="visual-layout-lyrics-placeholder">
+        <strong>歌词舞台</strong>
+        <small>播放歌曲后在此显示歌词与舞台效果</small>
+      </div>
+    )
+  } else if (lyrics !== undefined) {
+    lyricsContent = lyrics
+  }
   const slots = builtinPage
     ? buildBuiltinSlots(surface, lyricsContent)
     : {

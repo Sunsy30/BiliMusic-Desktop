@@ -2062,6 +2062,16 @@
 }
 
 @media (max-height: 520px) {
+  .composition-preview-frame,
+  .composition-preview-frame[data-preview-device],
+  .composition-preview-frame[data-preview-target='mini-player'] {
+    --composition-preview-fallback-height: 280px;
+  }
+
+  .composition-preview-frame[data-preview-target='floating-lyrics'] {
+    --composition-preview-fallback-height: 220px;
+  }
+
   .composition-header {
     padding-top: 6px;
   }

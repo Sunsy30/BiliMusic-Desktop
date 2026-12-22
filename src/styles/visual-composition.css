@@ -617,11 +617,14 @@
   align-content: center;
   justify-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   min-height: 0;
   padding: 20px;
   border-radius: 18px;
   background: var(--layout-face-soft, var(--layout-face, var(--panel)));
   text-align: center;
+  overflow-wrap: break-word;
 }
 
 .visual-layout-lyrics-placeholder strong {
@@ -1493,30 +1496,93 @@
 
 /* R44 whole-tree recovery and local region fallback. These rules never rely
    on layout-tree content so recovery controls remain reachable on their own. */
-.visual-layout-region-fallback { display:flex;min-width:0;min-height:0; }
-.visual-layout-recovery { display:flex;flex-wrap:wrap;align-items:center;justify-content:center; }
-.visual-layout-recovery>*+* { margin-left:6px; }
-.visual-layout-recovery-surface { align-items:center;justify-content:center;padding:24px;text-align:center; }
-.visual-layout-recovery-message { display:grid;grid-row-gap:6px;margin-bottom:12px;color:var(--muted); }
+.visual-layout-region-fallback {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+.visual-layout-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+}
+.visual-layout-recovery > * + * {
+  margin-left: 6px;
+}
+.visual-layout-recovery-surface {
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  text-align: center;
+}
+.visual-layout-recovery-message {
+  display: grid;
+  grid-row-gap: 6px;
+  margin-bottom: 12px;
+  color: var(--muted);
+}
 
-.visual-layout-region[data-region="player.lyrics"] { position: relative; isolation: isolate; }
-.visual-layout-region[data-region="player.lyrics"] > .lyric-stage-decoration {
+.visual-layout-region[data-region='player.lyrics'] {
+  position: relative;
+  isolation: isolate;
+}
+.visual-layout-region[data-region='player.lyrics'] > .lyric-stage-decoration {
   position: absolute;
-  top: 0; right: 0; bottom: 0; left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   z-index: -1;
   overflow: hidden;
   pointer-events: none;
 }
 
 /* Contain author layers independently of host safety and recovery controls. */
-.presentation-boundary { position: relative; isolation: isolate; overflow: hidden; display: flex; flex: 1 1 0; min-width: 0; min-height: 0; }
-.presentation-boundary > .visual-layout-node { flex: 1 1 0; min-width: 0; min-height: 0; }
-.presentation-lyrics, .presentation-track, .presentation-list { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; min-height: 0; }
-.presentation-lyrics > * { width: 100%; }
-.presentation-keys { display: contents; }
-.presentation-keys > * { grid-area: 1 / 1; }
-.presentation-keys[data-menu=true] [data-visual-volume-widget] { visibility: hidden; pointer-events: none; }
-.presentation-picker { position: relative; width: 100%; height: 100%; touch-action: none; }
+.presentation-boundary {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+.presentation-boundary > .visual-layout-node {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+.presentation-lyrics,
+.presentation-track,
+.presentation-list {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  min-height: 0;
+}
+.presentation-lyrics > * {
+  width: 100%;
+}
+.presentation-keys {
+  display: contents;
+}
+.presentation-keys > * {
+  grid-area: 1 / 1;
+}
+.presentation-keys[data-menu='true'] [data-visual-volume-widget] {
+  visibility: hidden;
+  pointer-events: none;
+}
+.presentation-picker {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
 .presentation-boundary + .visual-layout-safety {
   color: var(--layout-toolbar-ink, var(--ink));
   background: var(--layout-toolbar-face, var(--panel));
@@ -1530,23 +1596,38 @@
     background: color-mix(in srgb, currentColor 6%, var(--layout-toolbar-face, var(--panel)));
   }
 }
-.presentation-boundary + .visual-layout-safety > * { margin-top: 0; }
+.presentation-boundary + .visual-layout-safety > * {
+  margin-top: 0;
+}
 .presentation-boundary + .visual-layout-safety button.ui-btn {
   background: transparent;
   color: inherit;
   border-color: transparent;
   box-shadow: none;
 }
-.presentation-boundary + .visual-layout-safety button.ui-btn:active { background: var(--line); }
-.presentation-boundary + .visual-layout-safety .visual-layout-safety-controls { flex-basis: 154px; }
-.presentation-boundary + .visual-layout-safety .visual-host-volume { color: inherit; flex: 1 1 104px; max-width: 160px; }
-.presentation-boundary + .visual-layout-safety .visual-layout-safety-actions button span { display: none; }
+.presentation-boundary + .visual-layout-safety button.ui-btn:active {
+  background: var(--line);
+}
+.presentation-boundary + .visual-layout-safety .visual-layout-safety-controls {
+  flex-basis: 154px;
+}
+.presentation-boundary + .visual-layout-safety .visual-host-volume {
+  color: inherit;
+  flex: 1 1 104px;
+  max-width: 160px;
+}
+.presentation-boundary + .visual-layout-safety .visual-layout-safety-actions button span {
+  display: none;
+}
 
-.presentation-keys [data-focus="player.seek-dial"]:active::after,
+.presentation-keys [data-focus='player.seek-dial']:active::after,
 .presentation-picker[data-axis='rotate']:active::after {
   content: '';
   position: absolute;
-  top: 0; right: 0; bottom: 0; left: 0;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   pointer-events: none;
   border-radius: 50%;
   background: radial-gradient(circle at 50% 4%, var(--cyan) 0 3px, transparent 4px);

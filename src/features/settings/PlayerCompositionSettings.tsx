@@ -32,7 +32,7 @@ type CompositionRegion = ReturnType<typeof collectLayoutRegions>[number]
 
 function useSplitLayout(container: {readonly current: HTMLElement | null}) {
   const [split, setSplit] = useState(() => (typeof window === 'undefined' ? true : window.innerWidth >= 760))
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = container.current
     if (!node) return
     const measure = (width: number) => setSplit(width >= 680)

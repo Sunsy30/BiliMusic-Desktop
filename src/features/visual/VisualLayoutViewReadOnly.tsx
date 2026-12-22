@@ -210,12 +210,12 @@ export function VisualLayoutViewReadOnly({layout, layoutRef, surface, params = {
     ...(previewContext?.onSelectRegion ? {onSelectRegion: previewContext.onSelectRegion} : {}),
     state: {renderedPrimary: new Set(), primaryRoles, decorationPlaced: false, insideWidget: false}
   }
-  const surfaceBackground = resolvedStyleOverrides.find(rule => rule.part === 'surface' && rule.property === 'background')?.value
-  const surfaceColor = resolvedStyleOverrides.find(rule => rule.part === 'surface' && rule.property === 'color')?.value
+  const surfaceBackground = authorized ? resolvedStyleOverrides.find(rule => rule.part === 'surface' && rule.property === 'background')?.value : undefined
+  const surfaceColor = authorized ? resolvedStyleOverrides.find(rule => rule.part === 'surface' && rule.property === 'color')?.value : undefined
   const surfaceStyle = {
     background: surfaceBackground ?? presentationBackdrop(authorized ? layout.presentation : undefined),
     ...(surfaceColor ? {color: surfaceColor} : {}),
-    ...tokens,
+    ...(authorized ? tokens : {}),
     '--layout-safe-top': `${safeArea.top}px`,
     '--layout-safe-right': `${safeArea.right}px`,
     '--layout-safe-bottom': `${safeArea.bottom}px`,
