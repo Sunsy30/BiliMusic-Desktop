@@ -158,6 +158,56 @@ const readJson = async path => JSON.parse(await readFile(new URL(path, import.me
 
 const VISUAL_STATE_KEY = 'bilimusic.visual.state.v2'
 const VISUAL_STATE_LOCK_KEY = 'bilimusic.visual.state.v2.lock'
+const CLEAR_DREAM_TURNTABLE_KEY = 'clear.dream/presets/player|layout:player|player.accessory|clear.dream/widgets/turntable'
+const CLEAR_DREAM_GLOW_IDENTITY = {
+  compositionRef: 'clear.dream/presets/player',
+  target: 'layout:player',
+  instancePath: 'player.accessory',
+  contributionRef: 'clear.dream/widgets/turntable',
+  param: 'glow'
+}
+
+function clearDreamGlowContext() {
+  const selection = api.visual.getVisualSelection()
+  return {platform: selection.platform, device: selection.device, ...(selection.window ? {window: selection.window} : {})}
+}
+
+function assertClearDreamGlowInstance() {
+  const selection = api.visual.getVisualSelection()
+  const composition = api.visual.getVisualComposition()
+  assert.equal(api.visual.visualInstanceParamEntryKey(CLEAR_DREAM_GLOW_IDENTITY), CLEAR_DREAM_TURNTABLE_KEY)
+  const matches = api.visual.collectVisualParamInstances(selection, {composition}).filter(instance => instance.key === CLEAR_DREAM_TURNTABLE_KEY)
+  assert.equal(matches.length, 1)
+  assert.equal(matches[0].stable, true)
+  assert.equal(matches[0].ambiguous, false)
+  assert.equal(matches[0].compositionRef, 'clear.dream/presets/player')
+  assert.equal(matches[0].target, 'layout:player')
+  assert.equal(matches[0].instancePath, 'player.accessory')
+  assert.equal(matches[0].contributionRef, 'clear.dream/widgets/turntable')
+}
+
+function assertClearDreamGlow(value) {
+  assertClearDreamGlowInstance()
+  const selection = api.visual.getVisualSelection()
+  const composition = api.visual.getVisualComposition()
+  const context = clearDreamGlowContext()
+  const resolved = api.visual.resolveVisualInstanceParam(selection, composition, CLEAR_DREAM_GLOW_IDENTITY, {context})
+  assert.equal(resolved?.found, true)
+  assert.equal(resolved?.value, value)
+  assert.equal(resolved?.source, 'override')
+  assert.equal(resolved?.scope, 'desktop')
+  const resolvedList = api.visual.resolveVisualInstanceParams(selection, composition, {context})
+  const match = resolvedList.find(
+    item =>
+      item.identity.compositionRef === CLEAR_DREAM_GLOW_IDENTITY.compositionRef &&
+      item.identity.target === CLEAR_DREAM_GLOW_IDENTITY.target &&
+      item.identity.instancePath === CLEAR_DREAM_GLOW_IDENTITY.instancePath &&
+      item.identity.contributionRef === CLEAR_DREAM_GLOW_IDENTITY.contributionRef &&
+      item.identity.param === 'glow'
+  )
+  assert.equal(match?.value, value)
+  assert.equal(match?.source, 'override')
+}
 
 function openCategory(view, id) {
   const button = view.container.querySelector(`[data-focus="composition-category-${id}"]`)
@@ -271,17 +321,20 @@ test('composition editor previews regions, edits params, reorders with undo/appl
   openCategory(view, 'advanced')
   const glow = view.getByLabelText('光晕强度')
   fireEvent.change(glow, {target: {value: '0.8'}})
-  await waitFor(() => assert.match(view.container.textContent, /glow/))
+  await waitFor(() => assert.match(view.container.textContent, /player\.accessory · glow/))
   const writesBeforeApply = host.writes.length
   fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
-  await waitFor(() => assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.glow, 0.8))
+  await waitFor(() => assert.equal(api.visual.getVisualComposition().instanceParams?.desktop?.[CLEAR_DREAM_TURNTABLE_KEY]?.glow, 0.8))
+  assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop, undefined)
   assert.deepEqual(api.visual.getVisualComposition().params, {})
-  assert.equal(api.visual.resolveEffectiveVisualParams(api.visual.getVisualSelection(), api.visual.getVisualComposition()).glow, 0.8)
+  assertClearDreamGlow(0.8)
   assert.equal(host.writes.length, writesBeforeApply + 1)
   assert.equal(host.writes.at(-1).key, VISUAL_STATE_KEY)
   const persisted = JSON.parse(host.values.get(VISUAL_STATE_KEY))
   assert.equal(persisted.version, 2)
-  assert.equal(persisted.composition.paramsByScope.desktop.glow, 0.8)
+  assert.equal(persisted.composition.instanceParams?.desktop?.[CLEAR_DREAM_TURNTABLE_KEY]?.glow, 0.8)
+  assert.equal(persisted.composition.paramsByScope?.desktop, undefined)
+  assert.deepEqual(persisted.composition.params, {})
   assert.equal(host.values.get('bilimusic.visual.composition.v1'), undefined)
   assert.equal(api.visual.getVisualSelection().byTarget.preset.reference, 'clear.dream/presets/player')
 
@@ -296,6 +349,7 @@ test('composition editor previews regions, edits params, reorders with undo/appl
   await waitFor(() => assert.match(diffPanel(view).textContent, /区域调整/))
   fireEvent.click(view.getByRole('button', {name: '放弃更改'}))
   await waitFor(() => assert.match(diffPanel(view).textContent, /与已应用的搭配一致/))
+  assertClearDreamGlow(0.8)
 
   const writesBeforeReset = host.writes.length
   await runMoreMenuAction(view, '恢复默认内置搭配')
@@ -308,12 +362,14 @@ test('composition editor previews regions, edits params, reorders with undo/appl
   assert.equal(api.visual.getVisualIntents().global.preset.ref, 'clear.dream/presets/player')
   assert.deepEqual(api.visual.getVisualComposition().params, {})
   assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop, undefined)
+  assert.equal(api.visual.getVisualComposition().instanceParams?.desktop, undefined)
   assert.equal(Object.keys(api.visual.getVisualComposition().layouts).length, 0)
   assert.equal(host.writes.length, writesBeforeReset + 1)
   const resetPersisted = JSON.parse(host.values.get(VISUAL_STATE_KEY))
   assert.deepEqual(resetPersisted.intents.devices.desktop.preset, {kind: 'builtin'})
   assert.equal(resetPersisted.intents.global.preset.ref, 'clear.dream/presets/player')
   assert.equal(resetPersisted.composition.paramsByScope?.desktop, undefined)
+  assert.equal(resetPersisted.composition.instanceParams?.desktop, undefined)
   await new Promise(resolve => setTimeout(resolve, 20))
 })
 
@@ -358,6 +414,8 @@ test('composition import reports missing dependencies and applies only usable pu
   fireEvent.click(within(dialog).getByRole('button', {name: '应用可用部分'}))
   await waitFor(() => assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.accent, '#334455'))
   assert.deepEqual(api.visual.getVisualComposition().params, {})
+  assert.equal(api.visual.getVisualComposition().instanceParams, undefined)
+  assert.equal(api.visual.resolveEffectiveVisualParams(api.visual.getVisualSelection(), api.visual.getVisualComposition()).accent, '#334455')
   assert.equal(Object.hasOwn(api.visual.getVisualComposition().paramsByScope?.desktop ?? {}, 'account-id'), false)
   assert.equal(Object.hasOwn(api.visual.getVisualComposition().paramsByScope?.desktop ?? {}, 'token'), false)
   assert.equal(api.visual.getVisualIntents().global.preset.ref, 'clear.dream/presets/player')
@@ -366,6 +424,7 @@ test('composition import reports missing dependencies and applies only usable pu
   assert.equal(api.visual.getVisualSelection().byTarget.preset.reference, 'clear.dream/presets/player')
   const persisted = JSON.parse(host.values.get(VISUAL_STATE_KEY))
   assert.equal(persisted.composition.paramsByScope.desktop.accent, '#334455')
+  assert.equal(persisted.composition.instanceParams, undefined)
   assert.equal(persisted.intents.global.preset.ref, 'clear.dream/presets/player')
   await new Promise(resolve => setTimeout(resolve, 20))
 })
@@ -497,6 +556,7 @@ test('built-in default editor works without plugins using semantic edits, undo/r
   assert.equal(Object.keys(api.visual.getVisualComposition().layouts).length, 0)
   assert.deepEqual(api.visual.getVisualComposition().params, {})
   assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop, undefined)
+  assert.equal(api.visual.getVisualComposition().instanceParams?.desktop, undefined)
   assert.equal(api.visual.getVisualIntents().devices.desktop?.['layout:player'], undefined)
   assert.equal(host.writes.length, writesBefore + 1)
   assert.equal(host.writes.at(-1).key, VISUAL_STATE_KEY)
@@ -587,6 +647,7 @@ test('composition import cancel never writes, and import failure keeps the previ
   assert.equal(host.values.get(VISUAL_STATE_KEY), rawBefore)
   assert.equal(host.writes.length, writesBefore)
   assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.accent, undefined)
+  assert.equal(api.visual.getVisualComposition().instanceParams?.desktop?.[CLEAR_DREAM_TURNTABLE_KEY]?.accent, undefined)
 
   host.control.failWrites = true
   openCategory(view, 'advanced')
@@ -595,10 +656,17 @@ test('composition import cancel never writes, and import failure keeps the previ
   fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
   await waitFor(() => assert.match(view.container.textContent, /应用失败：写入本机搭配失败/))
   assert.equal(host.values.get(VISUAL_STATE_KEY), rawBefore)
+  assert.equal(api.visual.getVisualComposition().instanceParams?.desktop?.[CLEAR_DREAM_TURNTABLE_KEY]?.glow, undefined)
   assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.glow, undefined)
   host.control.failWrites = false
   fireEvent.click(view.getByRole('button', {name: '应用搭配更改'}))
-  await waitFor(() => assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.glow, 0.7))
+  await waitFor(() => assert.equal(api.visual.getVisualComposition().instanceParams?.desktop?.[CLEAR_DREAM_TURNTABLE_KEY]?.glow, 0.7))
+  assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop, undefined)
+  assert.deepEqual(api.visual.getVisualComposition().params, {})
+  assertClearDreamGlow(0.7)
+  const recovered = JSON.parse(host.values.get(VISUAL_STATE_KEY))
+  assert.equal(recovered.composition.instanceParams?.desktop?.[CLEAR_DREAM_TURNTABLE_KEY]?.glow, 0.7)
+  assert.equal(recovered.composition.paramsByScope?.desktop, undefined)
   await new Promise(resolve => setTimeout(resolve, 20))
 })
 
@@ -621,6 +689,7 @@ test('editor apply keeps the opening revision so multi-window and account change
   await waitFor(() => assert.match(view.container.textContent, /应用失败：搭配已在本机其他窗口更新/))
   assert.equal(host.values.get(VISUAL_STATE_KEY), otherWindowRaw)
   assert.equal(host.writes.length, writesBefore)
+  assert.equal(api.visual.getVisualComposition().instanceParams?.desktop?.[CLEAR_DREAM_TURNTABLE_KEY]?.glow, undefined)
   assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.glow, undefined)
   view.unmount()
   host.stop()
@@ -643,6 +712,7 @@ test('editor apply keeps the opening revision so multi-window and account change
   await waitFor(() => assert.match(accountView.container.textContent, /应用失败：搭配状态已变化/))
   assert.equal(accountHost.values.get(VISUAL_STATE_KEY), accountRawBefore)
   assert.equal(accountHost.writes.length, accountWritesBefore)
+  assert.equal(api.visual.getVisualComposition().instanceParams?.desktop?.[CLEAR_DREAM_TURNTABLE_KEY]?.glow, undefined)
   assert.equal(api.visual.getVisualComposition().paramsByScope?.desktop?.glow, undefined)
   await new Promise(resolve => setTimeout(resolve, 20))
 })
