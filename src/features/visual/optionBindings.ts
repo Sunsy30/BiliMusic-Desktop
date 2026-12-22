@@ -213,7 +213,7 @@ function parseSnapshotOptions(snapshot: VisualSelectionSnapshot | undefined): re
       return Object.freeze([])
     }
   }
-  return BUILTIN_PLAYER_OPTIONS
+  return isBuiltinCompositionSnapshot(snapshot) ? BUILTIN_PLAYER_OPTIONS : Object.freeze([])
 }
 
 function snapshotCompositionRef(snapshot: VisualSelectionSnapshot | undefined): string | undefined {
