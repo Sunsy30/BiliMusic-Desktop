@@ -125,9 +125,9 @@ fn r49_parity_fixture_actual_archives_match_host_installer() {
             rejected_visual += 1;
         }
     }
-    assert!(accepted > 0);
+    assert!(accepted >= 3);
     assert!(
-        rejected_visual >= 20,
+        rejected_visual >= 50,
         "visual option negatives must stay covered, got {rejected_visual}"
     );
 }

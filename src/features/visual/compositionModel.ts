@@ -53,28 +53,51 @@ export function emptyVisualComposition(): VisualComposition {
   return Object.freeze({version: 1 as const, params: Object.freeze({}), layouts: Object.freeze({})})
 }
 
-export function normalizeCompositionParams(value: unknown): Record<string, VisualLayoutValue> {
-  const params: Record<string, VisualLayoutValue> = {}
-  if (!plain(value)) return params
+type Inspected<T> = {readonly ok: true; readonly value: T} | {readonly ok: false}
+
+function parseCompositionParams(value: unknown, strict: boolean): Inspected<Record<string, VisualLayoutValue>> {
+  if (!plain(value)) return {ok: true, value: {}}
   const entries = Object.entries(value)
-  if (entries.length > 64) return params
+  if (entries.length > 64) return strict ? {ok: false} : {ok: true, value: {}}
+  const params: Record<string, VisualLayoutValue> = {}
   for (const [key, entry] of entries) {
     if (isPublicVisualParamKey(key) && isPublicVisualScalar(entry)) params[key] = entry
   }
-  return params
+  return {ok: true, value: params}
 }
 
-function normalizeCompositionParamsByScope(value: unknown): Record<string, Readonly<Record<string, VisualLayoutValue>>> {
+export function inspectCompositionParams(value: unknown): Inspected<Record<string, VisualLayoutValue>> {
+  return parseCompositionParams(value, true)
+}
+
+export function normalizeCompositionParams(value: unknown): Record<string, VisualLayoutValue> {
+  const inspected = parseCompositionParams(value, false)
+  return inspected.ok ? inspected.value : {}
+}
+
+function parseCompositionParamsByScope(value: unknown, strict: boolean): Inspected<Record<string, Readonly<Record<string, VisualLayoutValue>>>> {
+  if (!plain(value)) return {ok: true, value: {}}
+  const rawEntries = Object.entries(value)
+  if (rawEntries.length > 64 && strict) return {ok: false}
   const result: Record<string, Readonly<Record<string, VisualLayoutValue>>> = {}
-  if (!plain(value)) return result
-  for (const [rawScope, rawParams] of Object.entries(value).slice(0, 64)) {
+  for (const [rawScope, rawParams] of rawEntries.slice(0, 64)) {
     if (DANGEROUS.has(rawScope)) continue
     const scope = rawScope === 'floating' ? 'desktop@floating' : rawScope
     if (!isValidVisualDeviceKey(scope)) continue
-    const params = normalizeCompositionParams(rawParams)
-    if (Object.keys(params).length) result[scope] = Object.freeze(params)
+    const params = parseCompositionParams(rawParams, strict)
+    if (!params.ok) return {ok: false}
+    if (Object.keys(params.value).length) result[scope] = Object.freeze(params.value)
   }
-  return result
+  return {ok: true, value: result}
+}
+
+export function inspectCompositionParamsByScope(value: unknown): Inspected<Record<string, Readonly<Record<string, VisualLayoutValue>>>> {
+  return parseCompositionParamsByScope(value, true)
+}
+
+function normalizeCompositionParamsByScope(value: unknown): Record<string, Readonly<Record<string, VisualLayoutValue>>> {
+  const inspected = parseCompositionParamsByScope(value, false)
+  return inspected.ok ? inspected.value : {}
 }
 
 function normalizeCompositionLayoutEntry(key: string, raw: unknown): {readonly key: string; readonly override: VisualLayoutOverride} | undefined {
@@ -92,14 +115,25 @@ function normalizeCompositionLayoutEntry(key: string, raw: unknown): {readonly k
   return {key: visualCompositionLayoutKey(device, target), override: Object.freeze({layoutRef: parsed.reference, root})}
 }
 
-function normalizeCompositionLayouts(value: unknown): Record<string, VisualLayoutOverride> {
+function parseCompositionLayouts(value: unknown, strict: boolean): Inspected<Record<string, VisualLayoutOverride>> {
+  if (!plain(value)) return {ok: true, value: {}}
+  const rawEntries = Object.entries(value)
+  if (rawEntries.length > MAX_LAYOUT_ENTRIES && strict) return {ok: false}
   const layouts: Record<string, VisualLayoutOverride> = {}
-  if (!plain(value)) return layouts
-  for (const [key, raw] of Object.entries(value).slice(0, MAX_LAYOUT_ENTRIES)) {
+  for (const [key, raw] of rawEntries.slice(0, MAX_LAYOUT_ENTRIES)) {
     const entry = normalizeCompositionLayoutEntry(key, raw)
     if (entry) layouts[entry.key] = entry.override
   }
-  return layouts
+  return {ok: true, value: layouts}
+}
+
+export function inspectCompositionLayouts(value: unknown): Inspected<Record<string, VisualLayoutOverride>> {
+  return parseCompositionLayouts(value, true)
+}
+
+function normalizeCompositionLayouts(value: unknown): Record<string, VisualLayoutOverride> {
+  const inspected = parseCompositionLayouts(value, false)
+  return inspected.ok ? inspected.value : {}
 }
 
 export function normalizeVisualComposition(value: unknown): VisualComposition {

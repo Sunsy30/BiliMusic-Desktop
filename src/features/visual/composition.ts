@@ -1,13 +1,14 @@
 import {useSyncExternalStore} from 'react'
 import {isPublicVisualParamKey, isPublicVisualScalar, isVisualRegionId, normalizeVisualLayoutTree, type VisualLayoutNode, type VisualLayoutOverride, type VisualLayoutValue} from './layout'
-import {emptyVisualComposition, normalizeVisualComposition, normalizeCompositionParams, visualCompositionLayoutKey, VISUAL_COMPOSITION_KIND, VISUAL_COMPOSITION_SCHEMA, type VisualComposition} from './compositionModel'
-import {hasVisualLayoutAdjustmentLayers, normalizeVisualRegionAdjustment, parseVisualLayoutAdjustmentKey, visualAdjustmentScopeChain, visualLayoutAdjustmentKey, type VisualAdjustmentContext, type VisualRegionAdjustment} from './layoutAdjustments'
+import {emptyVisualComposition, inspectCompositionLayouts, inspectCompositionParams, inspectCompositionParamsByScope, normalizeVisualComposition, visualCompositionLayoutKey, VISUAL_COMPOSITION_KIND, VISUAL_COMPOSITION_SCHEMA, type VisualComposition} from './compositionModel'
+import {hasVisualLayoutAdjustmentLayers, inspectVisualLayoutAdjustments, normalizeVisualRegionAdjustment, parseVisualLayoutAdjustmentKey, visualAdjustmentScopeChain, visualLayoutAdjustmentKey, type VisualAdjustmentContext, type VisualRegionAdjustment} from './layoutAdjustments'
 import {isValidVisualDeviceKey, resolveVisualDeviceContext, visualDeviceKeys, visualDeviceLookupKeys} from './device'
-import {normalizeVisualIntents, normalizeVisualTarget, parseVisualReference, withVisualPreference, type VisualChoice, type VisualIntents, type VisualSelectionSnapshot} from './rules'
+import {normalizeVisualIntents, normalizeVisualTarget, parseVisualReference, VISUAL_LIMITS, withVisualPreference, type VisualChoice, type VisualIntents, type VisualSelectionSnapshot} from './rules'
 import {commitVisualState, configureVisualStateStore, getVisualState, subscribeVisualState} from './storage'
 import {withoutScopedVisualInstanceParams} from './instanceParams'
-import {countVisualInstanceParamValues, parseVisualInstanceParamEntryKey, type VisualInstanceParamScopes, type VisualLegacyParamOwners} from './instanceParamsModel'
+import {countVisualInstanceParamValues, inspectVisualInstanceParamScopes, inspectVisualLegacyParamOwners, parseVisualInstanceParamEntryKey, type VisualInstanceParamScopes, type VisualLegacyParamOwners} from './instanceParamsModel'
 import {countVisualOptionParamValues, resolveVisualEffectiveAppearance, resolveVisualEffectiveParams as resolveUnifiedVisualParams, withoutScopedVisualOptionParams, type VisualOptionParamScopes} from './optionBindings'
+import {inspectVisualOptionParams} from './optionParamsModel'
 
 export {VISUAL_COMPOSITION_KIND, VISUAL_COMPOSITION_SCHEMA, normalizeVisualComposition}
 export {VISUAL_COMPOSITION_STORAGE_KEY} from './compositionModel'
@@ -143,6 +144,19 @@ export type VisualCompositionExport = {
 }
 
 export type VisualCompositionImportResult = {readonly ok: true; readonly state: VisualCompositionState; readonly warnings: readonly string[]} | {readonly ok: false; readonly reason: string}
+
+/** Explicit, catchable failure raised when an import cannot be merged without
+ * dropping or truncating budgeted tables. R50/R51 should catch this error for
+ * their own option tables instead of normalizing an over-budget merge to empty. */
+export class VisualCompositionImportError extends Error {
+  readonly code: string
+
+  constructor(message: string, code = 'visual-import-failed') {
+    super(message)
+    this.name = 'VisualCompositionImportError'
+    this.code = code
+  }
+}
 
 export type VisualMissingDependency = {readonly target: string; readonly reason: string; readonly reference?: string}
 
@@ -1227,6 +1241,28 @@ function appendImportWarnings(warnings: string[], rawComposition: unknown, compo
   if (objectKeyCount(rawComposition.layouts) > Object.keys(composition.layouts).length) warnings.push('已忽略无效的布局覆盖')
 }
 
+function inspectRawImportComposition(rawComposition: Record<string, unknown>): {readonly ok: true; readonly composition: VisualComposition} | {readonly ok: false; readonly reason: string} {
+  if (!inspectCompositionParams(rawComposition.params).ok) return {ok: false, reason: '外观参数超出预算，无法导入'}
+  if (!inspectCompositionParamsByScope(rawComposition.paramsByScope).ok) return {ok: false, reason: '设备外观参数超出预算，无法导入'}
+  const layouts = inspectCompositionLayouts(rawComposition.layouts)
+  if (!layouts.ok) return {ok: false, reason: '布局覆盖超出预算，无法导入'}
+  const adjustments = inspectVisualLayoutAdjustments(rawComposition.adjustments)
+  if (!adjustments.ok) return {ok: false, reason: '布局区域调整超出预算，无法导入'}
+  const instanceParams = inspectVisualInstanceParamScopes(rawComposition.instanceParams)
+  if (!instanceParams.ok) {
+    return {ok: false, reason: instanceParams.reason === 'unsafe' ? '实例参数覆盖包含无效字段，无法导入' : '实例参数覆盖超出预算，无法导入'}
+  }
+  const legacyParamOwners = inspectVisualLegacyParamOwners(rawComposition.legacyParamOwners)
+  if (!legacyParamOwners.ok) {
+    return {ok: false, reason: legacyParamOwners.reason === 'unsafe' ? '旧参数归属锁包含无效字段，无法导入' : '旧参数归属锁超出预算，无法导入'}
+  }
+  const optionParams = inspectVisualOptionParams(rawComposition.optionParams)
+  if (!optionParams.ok) {
+    return {ok: false, reason: optionParams.reason === 'unsafe' ? '选项覆盖包含无效字段，无法导入' : '选项覆盖超出预算，无法导入'}
+  }
+  return {ok: true, composition: normalizeVisualComposition(rawComposition)}
+}
+
 export function parseVisualCompositionImport(input: unknown, options: {readonly allowRawIntents?: boolean} = {}): VisualCompositionImportResult {
   const parsedValue = parseImportValue(input)
   if (!parsedValue.ok) return parsedValue
@@ -1240,7 +1276,9 @@ export function parseVisualCompositionImport(input: unknown, options: {readonly 
   if (document.rawComposition === undefined) composition = emptyComposition()
   else {
     if (!plain(document.rawComposition) || document.rawComposition.version !== 1) return {ok: false, reason: '搭配外观数据版本不受支持'}
-    composition = normalizeVisualComposition(document.rawComposition)
+    const inspected = inspectRawImportComposition(document.rawComposition)
+    if (!inspected.ok) return inspected
+    composition = inspected.composition
   }
   const warnings = scan.privateKeys.map(key => `已忽略权限或私有字段 ${key}`)
   appendImportWarnings(warnings, document.rawComposition, composition)
@@ -1301,6 +1339,7 @@ function mergeImportedIntents(current: VisualIntents, imported: VisualIntents, c
   for (const key of context.targetKeys) delete devices[key]
   const sourceEntry = sourceDeviceIntents(imported.devices, context.sourceKeys)
   if (sourceEntry) devices[context.targetScope] = sourceEntry
+  if (Object.keys(devices).length > VISUAL_LIMITS.maxIntentEntries) throw new VisualCompositionImportError('设备意图超出预算，已拒绝导入', 'intents-over-budget')
   return normalizeVisualIntents({...current, devices})
 }
 
@@ -1324,7 +1363,12 @@ function mergeImportedInstanceParams(current: VisualComposition, imported: Visua
   }
   if (!source && context.scope === 'device') source = imported.instanceParams?.global
   if (source) instanceParams[context.targetScope] = source
-  return normalizeVisualComposition({version: 1, params: {}, layouts: {}, instanceParams}).instanceParams ?? {}
+  const inspected = inspectVisualInstanceParamScopes(instanceParams)
+  if (!inspected.ok) {
+    if (inspected.reason === 'unsafe') throw new VisualCompositionImportError('实例参数覆盖无效，已拒绝导入', 'instance-params-invalid')
+    throw new VisualCompositionImportError('实例参数覆盖超出预算，已拒绝导入', 'instance-params-over-budget')
+  }
+  return inspected.value
 }
 
 function cloneLegacyOwners(owners: VisualComposition['legacyParamOwners']): Record<string, Record<string, string>> {
@@ -1333,7 +1377,7 @@ function cloneLegacyOwners(owners: VisualComposition['legacyParamOwners']): Reco
   return cloned
 }
 
-function mergeGlobalLegacyOwners(owners: Record<string, Record<string, string>>, importedGlobal: Readonly<Record<string, string>> | undefined): VisualLegacyParamOwners {
+function mergeGlobalLegacyOwners(owners: Record<string, Record<string, string>>, importedGlobal: Readonly<Record<string, string>> | undefined): Record<string, Record<string, string>> {
   if (importedGlobal) owners.global = {...(owners.global ?? {}), ...importedGlobal}
   return owners
 }
@@ -1350,7 +1394,12 @@ function mergeImportedOptionParams(current: VisualComposition, imported: VisualC
   }
   if (!source && context.scope === 'device') source = imported.optionParams?.global
   if (source) optionParams[context.targetScope] = source
-  return normalizeVisualComposition({version: 1, params: {}, layouts: {}, optionParams}).optionParams ?? {}
+  const inspected = inspectVisualOptionParams(optionParams)
+  if (!inspected.ok) {
+    if (inspected.reason === 'unsafe') throw new VisualCompositionImportError('选项覆盖无效，已拒绝导入', 'option-params-invalid')
+    throw new VisualCompositionImportError('选项覆盖超出预算，已拒绝导入', 'option-params-over-budget')
+  }
+  return inspected.value
 }
 
 function sourceLegacyOwners(owners: VisualComposition['legacyParamOwners'], keys: readonly string[]): Readonly<Record<string, string>> | undefined {
@@ -1361,7 +1410,7 @@ function sourceLegacyOwners(owners: VisualComposition['legacyParamOwners'], keys
   return undefined
 }
 
-function mergeLegacyOwnersForTarget(owners: Record<string, Record<string, string>>, targetScope: string, source: Readonly<Record<string, string>> | undefined): VisualLegacyParamOwners {
+function mergeLegacyOwnersForTarget(owners: Record<string, Record<string, string>>, targetScope: string, source: Readonly<Record<string, string>> | undefined): Record<string, Record<string, string>> {
   if (!source) return owners
   const targetOwners = {...(owners[targetScope] ?? {})}
   for (const [param, owner] of Object.entries(source)) if (!hasOwn(targetOwners, param)) targetOwners[param] = owner
@@ -1369,12 +1418,34 @@ function mergeLegacyOwnersForTarget(owners: Record<string, Record<string, string
   return owners
 }
 
-function mergeImportedLegacyParamOwners(current: VisualComposition, imported: VisualComposition, context: ImportMergeContext): VisualLegacyParamOwners {
+function mergeImportedLegacyParamOwners(current: VisualComposition, imported: VisualComposition, context: ImportMergeContext): Record<string, Record<string, string>> {
   const owners = cloneLegacyOwners(current.legacyParamOwners)
   if (context.scope === 'global') return mergeGlobalLegacyOwners(owners, imported.legacyParamOwners?.global)
   for (const key of context.targetKeys) if (key !== context.targetScope) delete owners[key]
   const source = sourceLegacyOwners(imported.legacyParamOwners, context.sourceKeys) ?? imported.legacyParamOwners?.global
   return mergeLegacyOwnersForTarget(owners, context.targetScope, source)
+}
+
+function filterLegacyOwnersForComposition(owners: Record<string, Record<string, string>>, paramsByScope: Readonly<Record<string, Readonly<Record<string, VisualLayoutValue>>>>, params: Readonly<Record<string, VisualLayoutValue>>): Record<string, Record<string, string>> {
+  const result: Record<string, Record<string, string>> = {}
+  for (const [scope, entries] of Object.entries(owners)) {
+    const scopedParams = paramsByScope[scope]
+    const filtered: Record<string, string> = {}
+    for (const [param, owner] of Object.entries(entries)) {
+      if (hasOwn(scopedParams ?? {}, param) || (scope === 'global' && hasOwn(params, param))) filtered[param] = owner
+    }
+    if (Object.keys(filtered).length) result[scope] = filtered
+  }
+  return result
+}
+
+function inspectMergedLegacyParamOwners(owners: Record<string, Record<string, string>>): VisualLegacyParamOwners {
+  const inspected = inspectVisualLegacyParamOwners(owners)
+  if (!inspected.ok) {
+    if (inspected.reason === 'unsafe') throw new VisualCompositionImportError('旧参数归属锁无效，已拒绝导入', 'legacy-param-owners-invalid')
+    throw new VisualCompositionImportError('旧参数归属锁超出预算，已拒绝导入', 'legacy-param-owners-over-budget')
+  }
+  return inspected.value
 }
 
 function mergeImportedLayouts(current: VisualComposition['layouts'], imported: VisualComposition['layouts'], context: ImportMergeContext): Record<string, VisualLayoutOverride> {
@@ -1401,15 +1472,25 @@ export function mergeVisualCompositionImport(current: VisualCompositionState, im
   const context = mergeImportContext(options)
   if (!context) return current
   const intents = mergeImportedIntents(current.intents, imported.intents, context)
-  const paramsByScope = mergeImportedParams(current.composition, imported.composition, context)
+  const paramsByScopeInspected = inspectCompositionParamsByScope(mergeImportedParams(current.composition, imported.composition, context))
+  if (!paramsByScopeInspected.ok) throw new VisualCompositionImportError('设备外观参数超出预算，已拒绝导入', 'params-by-scope-over-budget')
+  const paramsByScope = paramsByScopeInspected.value
+  const paramsInspected = inspectCompositionParams(context.scope === 'global' ? imported.composition.params : current.composition.params)
+  if (!paramsInspected.ok) throw new VisualCompositionImportError('外观参数超出预算，已拒绝导入', 'params-over-budget')
+  const params = paramsInspected.value
   const instanceParams = mergeImportedInstanceParams(current.composition, imported.composition, context)
   const optionParams = mergeImportedOptionParams(current.composition, imported.composition, context)
-  const legacyParamOwners = mergeImportedLegacyParamOwners(current.composition, imported.composition, context)
-  const layouts = mergeImportedLayouts(current.composition.layouts, imported.composition.layouts, context)
-  const adjustments = mergeImportedAdjustments(current.composition.adjustments, imported.composition.adjustments, context)
+  const legacyOwners = filterLegacyOwnersForComposition(mergeImportedLegacyParamOwners(current.composition, imported.composition, context), paramsByScope, params)
+  const legacyParamOwners = inspectMergedLegacyParamOwners(legacyOwners)
+  const layoutsInspected = inspectCompositionLayouts(mergeImportedLayouts(current.composition.layouts, imported.composition.layouts, context))
+  if (!layoutsInspected.ok) throw new VisualCompositionImportError('布局覆盖超出预算，已拒绝导入', 'layouts-over-budget')
+  const layouts = layoutsInspected.value
+  const adjustmentsInspected = inspectVisualLayoutAdjustments(mergeImportedAdjustments(current.composition.adjustments, imported.composition.adjustments, context))
+  if (!adjustmentsInspected.ok) throw new VisualCompositionImportError('布局区域调整超出预算，已拒绝导入', 'adjustments-over-budget')
+  const adjustments = adjustmentsInspected.value
   const composition = normalizeVisualComposition({
     version: 1,
-    params: context.scope === 'global' ? normalizeCompositionParams(imported.composition.params) : current.composition.params,
+    params,
     layouts,
     ...(Object.keys(paramsByScope).length ? {paramsByScope} : {}),
     ...(Object.keys(instanceParams).length ? {instanceParams} : {}),

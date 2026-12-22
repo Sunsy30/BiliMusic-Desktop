@@ -1173,6 +1173,7 @@ export const visual = {
   options: {
     schema: 1,
     minimumApp: '0.6.4',
+    stepTolerance: 1e-9,
     limits: {options: 64, bindings: 16, pathLength: 384, pathSegments: 12, labelLength: 160, groupLength: 64, valueLabels: 32},
     targetTypes: ['component', 'effect', 'style', 'region'],
     tiers: ['basic', 'advanced'],
@@ -1240,6 +1241,95 @@ export const visual = {
       'white-space': 'enum',
       'width': 'number',
       'z-index': 'number'
+    },
+    styleEnumRules: {
+      'align-items': {
+        kind: 'values',
+        values: [
+          'normal',
+          'stretch',
+          'center',
+          'start',
+          'end',
+          'flex-start',
+          'flex-end',
+          'baseline',
+          'self-start',
+          'self-end',
+          'safe center',
+          'unsafe center',
+          'safe start',
+          'unsafe start',
+          'safe end',
+          'unsafe end',
+          'safe flex-start',
+          'unsafe flex-start',
+          'safe flex-end',
+          'unsafe flex-end',
+          'safe self-start',
+          'unsafe self-start',
+          'safe self-end',
+          'unsafe self-end'
+        ]
+      },
+      'align-self': {
+        kind: 'values',
+        values: [
+          'auto',
+          'normal',
+          'stretch',
+          'center',
+          'start',
+          'end',
+          'flex-start',
+          'flex-end',
+          'baseline',
+          'self-start',
+          'self-end',
+          'safe center',
+          'unsafe center',
+          'safe start',
+          'unsafe start',
+          'safe end',
+          'unsafe end',
+          'safe flex-start',
+          'unsafe flex-start',
+          'safe flex-end',
+          'unsafe flex-end',
+          'safe self-start',
+          'unsafe self-start',
+          'safe self-end',
+          'unsafe self-end'
+        ]
+      },
+      'display': {
+        kind: 'values',
+        values: ['none', 'block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'contents', 'flow-root', 'list-item', 'table', 'inline-table', 'table-row', 'table-cell', 'table-column', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-caption']
+      },
+      'filter': {kind: 'function-list', values: ['none'], functions: ['var']},
+      'flex-direction': {kind: 'values', values: ['row', 'row-reverse', 'column', 'column-reverse']},
+      'flex-wrap': {kind: 'values', values: ['nowrap', 'wrap', 'wrap-reverse']},
+      'font-family': {kind: 'values', values: ['system-ui', 'sans-serif', 'serif', 'monospace', 'cursive', 'fantasy', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded']},
+      'grid-column': {kind: 'grid-line'},
+      'grid-row': {kind: 'grid-line'},
+      'grid-template-columns': {kind: 'track-list'},
+      'isolation': {kind: 'values', values: ['auto', 'isolate']},
+      'justify-content': {
+        kind: 'values',
+        values: ['normal', 'flex-start', 'flex-end', 'center', 'space-between', 'space-around', 'space-evenly', 'start', 'end', 'stretch', 'left', 'right', 'safe center', 'unsafe center', 'safe start', 'unsafe start', 'safe end', 'unsafe end', 'safe flex-start', 'unsafe flex-start', 'safe flex-end', 'unsafe flex-end']
+      },
+      'mask-image': {kind: 'function-list', values: ['none'], functions: ['linear-gradient', 'radial-gradient', 'var']},
+      'object-fit': {kind: 'values', values: ['contain', 'cover', 'fill', 'none', 'scale-down']},
+      'overflow': {kind: 'tokens', maxTokens: 2, values: ['visible', 'hidden', 'clip', 'scroll', 'auto']},
+      'place-items': {kind: 'tokens', maxTokens: 2, values: ['normal', 'stretch', 'center', 'start', 'end', 'flex-start', 'flex-end', 'baseline', 'self-start', 'self-end', 'safe', 'unsafe', 'left', 'right']},
+      'pointer-events': {kind: 'values', values: ['auto', 'none']},
+      'position': {kind: 'values', values: ['static', 'relative', 'absolute']},
+      'text-align': {kind: 'values', values: ['start', 'end', 'left', 'right', 'center', 'justify', 'match-parent']},
+      'text-overflow': {kind: 'values', values: ['clip', 'ellipsis']},
+      'text-wrap': {kind: 'values', values: ['wrap', 'nowrap', 'balance', 'pretty', 'stable']},
+      'transform': {kind: 'function-list', values: ['none'], functions: ['scale', 'var']},
+      'visibility': {kind: 'values', values: ['visible', 'hidden', 'collapse']},
+      'white-space': {kind: 'values', values: ['normal', 'nowrap', 'pre', 'pre-wrap', 'pre-line', 'break-spaces']}
     }
   },
   sensitiveTokens: ['account', 'uid', 'token', 'secret', 'password', 'cookie', 'credential', 'authorization', 'session', 'file', 'path', 'url', 'origin', 'query', 'permission', 'grant', 'html', 'script', 'css', 'selector']
