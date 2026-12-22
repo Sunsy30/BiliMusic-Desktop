@@ -323,8 +323,12 @@ afterEach(() => {
   setNavigatorLocks(undefined)
 })
 
+// Multiple full editor mounts and transactions can exceed 5s on Windows CI.
+// Keep each waitFor bounded independently and leave shorter tests on Vitest defaults.
+const editorJourney = {timeout: 15_000}
+
 describe('R51 editor options draft and commit chain', () => {
-  test('positive R49 sample flows through real editor controls, preview, cancel, reopen, apply, persistence, restart, reset and reapply', async () => {
+  test('positive R49 sample flows through real editor controls, preview, cancel, reopen, apply, persistence, restart, reset and reapply', editorJourney, async () => {
     const world = createWorld()
     try {
       await world.start()
@@ -599,7 +603,7 @@ describe('R51 editor options draft and commit chain', () => {
     }
   })
 
-  test('pending apply is invalidated by edit, preview switch, unmount and permission revocation while stale results never write', async () => {
+  test('pending apply is invalidated by edit, preview switch, unmount and permission revocation while stale results never write', editorJourney, async () => {
     const locks: LockHolder = {hold: false}
     setNavigatorLocks(locks)
     const world = createWorld({
