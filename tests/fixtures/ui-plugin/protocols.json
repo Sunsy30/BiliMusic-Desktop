@@ -4037,13 +4037,22 @@
             ]
           },
           "grid-column": {
-            "kind": "grid-line"
+            "kind": "values",
+            "values": [
+              "auto"
+            ]
           },
           "grid-row": {
-            "kind": "grid-line"
+            "kind": "values",
+            "values": [
+              "auto"
+            ]
           },
           "grid-template-columns": {
-            "kind": "track-list"
+            "kind": "values",
+            "values": [
+              "none"
+            ]
           },
           "isolation": {
             "kind": "values",
@@ -4096,8 +4105,7 @@
             ]
           },
           "overflow": {
-            "kind": "tokens",
-            "maxTokens": 2,
+            "kind": "values",
             "values": [
               "visible",
               "hidden",
@@ -4107,7 +4115,39 @@
             ]
           },
           "place-items": {
-            "kind": "place-items"
+            "kind": "values",
+            "values": [
+              "normal",
+              "stretch",
+              "center",
+              "start",
+              "end",
+              "flex-start",
+              "flex-end",
+              "baseline",
+              "self-start",
+              "self-end",
+              "left",
+              "right",
+              "safe center",
+              "unsafe center",
+              "safe start",
+              "unsafe start",
+              "safe end",
+              "unsafe end",
+              "safe flex-start",
+              "unsafe flex-start",
+              "safe flex-end",
+              "unsafe flex-end",
+              "safe self-start",
+              "unsafe self-start",
+              "safe self-end",
+              "unsafe self-end",
+              "safe left",
+              "unsafe left",
+              "safe right",
+              "unsafe right"
+            ]
           },
           "pointer-events": {
             "kind": "values",
@@ -4154,12 +4194,9 @@
             ]
           },
           "transform": {
-            "kind": "function-list",
+            "kind": "values",
             "values": [
               "none"
-            ],
-            "functions": [
-              "scale"
             ]
           },
           "visibility": {

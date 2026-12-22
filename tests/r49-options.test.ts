@@ -208,58 +208,66 @@ describe('R49 preset option contract', () => {
     expect(() => parseLayoutPresentation(layout.presentation)).not.toThrow()
   })
 
-  test('option style enum bindings use declarative syntax rules for valid and invalid values', () => {
-    for (const [property, value] of Object.entries({
-      'align-items': 'center',
-      'place-items': 'safe center',
-      transform: 'scale(.87)',
-      'mask-image': 'none',
-      'grid-template-columns': '2fr 1fr',
-      'grid-column': '1 / -1',
-      'grid-row': '1',
-      overflow: 'hidden auto'
-    })) {
+  test('option style enum bindings use finite values whitelists for valid and invalid values', () => {
+    for (const [property, value] of [
+      ['align-items', 'center'],
+      ['align-items', 'safe center'],
+      ['place-items', 'safe center'],
+      ['transform', 'none'],
+      ['filter', 'none'],
+      ['mask-image', 'none'],
+      ['grid-template-columns', 'none'],
+      ['grid-column', 'auto'],
+      ['grid-row', 'auto'],
+      ['overflow', 'hidden']
+    ] as const) {
       const {preset, documents} = styleOptionPreset(property, value)
       expect(() => validateVisualDocument(positive.manifest as unknown as PluginManifest, 'presets', preset, {documents}), `${property}: ${value}`).not.toThrow()
     }
-    for (const [property, value] of Object.entries({
-      'align-items': 'row',
-      'place-items': 'safe',
-      transform: 'scale(row)',
-      'mask-image': 'linear-gradient(row)',
-      'grid-template-columns': '1fr none'
-    })) {
+    for (const [property, value] of [
+      ['align-items', 'row'],
+      ['place-items', 'safe'],
+      ['place-items', 'safe safe'],
+      ['place-items', 'center row'],
+      ['transform', 'scale(row)'],
+      ['transform', 'scale(.87)'],
+      ['filter', 'blur(2px)'],
+      ['mask-image', 'linear-gradient(row)'],
+      ['grid-template-columns', '1fr none'],
+      ['grid-template-columns', '2fr 1fr'],
+      ['grid-column', '1 / -1'],
+      ['grid-column', '1'],
+      ['grid-row', '1'],
+      ['overflow', 'hidden auto']
+    ] as const) {
       const {preset, documents} = styleOptionPreset(property, value)
       expect(() => validateVisualDocument(positive.manifest as unknown as PluginManifest, 'presets', preset, {documents}), `${property}: ${value}`).toThrow()
     }
-    for (const value of ['safe safe', 'center row']) {
-      const {preset, documents} = styleOptionPreset('place-items', value)
-      expect(() => validateVisualDocument(positive.manifest as unknown as PluginManifest, 'presets', preset, {documents}), `place-items: ${value}`).toThrow()
-    }
   })
 
-  test('every enum style property has a bounded declarative rule', () => {
-    const rules = (VISUAL.options as unknown as {styleEnumRules?: Record<string, {readonly kind?: unknown; readonly values?: unknown; readonly functions?: unknown; readonly maxTokens?: unknown}>}).styleEnumRules ?? {}
+  test('every enum style property is a finite values whitelist without extra parsers', () => {
+    const rules = (VISUAL.options as unknown as {styleEnumRules?: Record<string, {readonly kind?: unknown; readonly values?: unknown}>}).styleEnumRules ?? {}
     const properties = Object.entries(VISUAL.options.styleKinds)
       .filter(([, kind]) => kind === 'enum')
       .map(([property]) => property)
     expect(properties.length).toBeGreaterThan(0)
-    const kinds = new Set(['values', 'tokens', 'grid-line', 'track-list', 'function-list', 'place-items'])
+    expect(Object.keys(rules).sort()).toEqual([...properties].sort())
     for (const property of properties) {
       const rule = rules[property]
-      expect(kinds.has(String(rule?.kind)), property).toBe(true)
-      if (rule?.kind === 'values' || rule?.kind === 'tokens') {
-        expect(Array.isArray(rule?.values), property).toBe(true)
-        const values = rule?.values as string[]
-        expect(values.length, property).toBeGreaterThan(0)
-        expect(new Set(values).size, property).toBe(values.length)
-      }
-      if (rule?.kind === 'tokens') expect(Number.isInteger(rule?.maxTokens), property).toBe(true)
-      if (rule?.kind === 'function-list') {
-        expect(Array.isArray(rule?.values), property).toBe(true)
-        expect(Array.isArray(rule?.functions), property).toBe(true)
-      }
+      expect(rule?.kind, property).toBe('values')
+      expect(Object.keys(rule ?? {}).sort(), property).toEqual(['kind', 'values'])
+      expect(Array.isArray(rule?.values), property).toBe(true)
+      const values = rule?.values as string[]
+      expect(values.length, property).toBeGreaterThan(0)
+      expect(new Set(values).size, property).toBe(values.length)
     }
+    expect(rules.transform).toEqual({kind: 'values', values: ['none']})
+    expect(rules.filter).toEqual({kind: 'values', values: ['none']})
+    expect(rules['mask-image']).toEqual({kind: 'values', values: ['none']})
+    expect(rules['grid-column']).toEqual({kind: 'values', values: ['auto']})
+    expect(rules['grid-row']).toEqual({kind: 'values', values: ['auto']})
+    expect(rules['grid-template-columns']).toEqual({kind: 'values', values: ['none']})
+    expect(rules.overflow).toEqual({kind: 'values', values: ['visible', 'hidden', 'clip', 'scroll', 'auto']})
   })
 
   test('shared actual archives match SDK/CLI archive validation and host catalog assessment', () => {
