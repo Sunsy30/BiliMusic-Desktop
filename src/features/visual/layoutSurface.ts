@@ -1,6 +1,6 @@
 import {getVisualLayoutFullOverride, type VisualComposition} from './composition'
 import {getVisualBuiltinLayout, resolveVisualBuiltinLayout, resolveVisualLayout, type ResolvedVisualLayout, type VisualBuiltinLayoutReference, type VisualLayoutDocument, type VisualLayoutOverride, type VisualLayoutValue} from './layout'
-import {applyVisualOptionRegionsToLayout, resolveVisualEffectiveAppearance, type VisualEffectiveAppearance} from './optionBindings'
+import {applyVisualOptionRegionsToLayout, resolveVisualEffectiveAppearance, unhideOptionRegionsInLayout, type VisualEffectiveAppearance} from './optionBindings'
 import {resolveVisualLayoutRuntime, type VisualLayoutRuntimeAdjustment} from './layoutAdjustments'
 import {visualLayoutTarget, type VisualEffectiveEntry, type VisualSelectionSnapshot} from './rules'
 
@@ -250,4 +250,21 @@ export function isBuiltinLayoutSurface(surface: ResolvedVisualSurfaceLayout | un
   if (!reference || reference.kind !== 'builtin') return false
   const record = getVisualBuiltinLayout(reference.surface, reference.version)
   return Boolean(record && record.reference === reference.reference && record.surface === reference.surface && record.surface === surface.layout.surface)
+}
+
+/** Return a surface resolution with option-hidden regions temporarily shown
+ * (for example keeping `player.cover` mounted while the video stage plays).
+ * Explicit layout adjustments and legacy override trees stay untouched. */
+export function withOptionRegionsPreserved(surface: ResolvedVisualSurfaceLayout, regions: readonly string[]): ResolvedVisualSurfaceLayout {
+  if (!regions.length) return surface
+  const adjustedHiddenRegions = new Set<string>()
+  for (const adjustment of surface.adjustmentReport?.applied ?? []) {
+    if (adjustment.op === 'hide') adjustedHiddenRegions.add(adjustment.region)
+  }
+  const layout = unhideOptionRegionsInLayout(surface.layout, surface.target, surface.layoutRef, surface.appearance, regions, {
+    adjustedHiddenRegions,
+    ...(surface.override ? {overrideRoot: surface.override.root} : {})
+  })
+  if (layout === surface.layout) return surface
+  return {...surface, layout, resolved: {...surface.resolved, layout}}
 }

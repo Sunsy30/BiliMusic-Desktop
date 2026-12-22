@@ -17,8 +17,10 @@ import {
   getVisualIntents,
   getVisualPreparedFailureReason,
   getScopedDraftInstanceParam,
+  getScopedDraftOptionParam,
   getVisualScopeParams,
   getVisualSelection,
+  isBuiltinCompositionSnapshot,
   isVisualOptionValueCompatible,
   lockVisualLegacyParamOwners,
   listVisualContributions,
@@ -26,7 +28,6 @@ import {
   missingVisualDependencies,
   moveLayoutRegion,
   normalizeVisualComposition,
-  normalizeVisualStableReference,
   normalizeVisualLyricScale,
   parseVisualInstanceParamEntryKey,
   parseVisualCompositionImport,
@@ -40,6 +41,8 @@ import {
   resolveVisualSurfaceLayout,
   restoreVisualScopeDraft,
   selectLayoutRoot,
+  visualActiveCompositionRef,
+  visualActivePresetOptions,
   visualLayoutTarget,
   visualInstanceParamIdentityKey,
   visualCompositionDraft,
@@ -941,7 +944,8 @@ export function useCompositionEditor() {
       }),
     [declaredParams, draftState, effectiveParams, scopeParams, preview.snapshot, editScope, previewDevice, editWindow, currentPlatform]
   )
-  const hasDeclaredOptions = Boolean(preview.snapshot?.preset?.options?.length)
+  const activeOptions = useMemo(() => visualActivePresetOptions(preview.snapshot), [preview.snapshot])
+  const hasDeclaredOptions = activeOptions.length > 0
   const optionState = useMemo(
     () =>
       collectEditorOptions({
@@ -960,8 +964,8 @@ export function useCompositionEditor() {
   const diffs = useMemo(() => diffVisualComposition(hostState, draftState), [hostState, draftState])
   const missing = useMemo(() => (preview.snapshot ? missingVisualDependencies(preview.snapshot) : []), [preview.snapshot])
   const currentCompositionRef = useMemo(() => {
-    const presetRef = normalizeVisualStableReference(preview.snapshot?.preset?.reference)
-    if (presetRef) return presetRef
+    const activeRef = visualActiveCompositionRef(preview.snapshot)
+    if (activeRef) return activeRef
     return declaredParams.find(param => param.compositionRef)?.compositionRef
   }, [preview.snapshot, declaredParams])
 
@@ -1044,10 +1048,10 @@ export function useCompositionEditor() {
     if (readOnlyPreview || !preview.fresh) return
     const param = typeof paramOrId === 'string' ? optionState.params.find(item => item.optionId === paramOrId) : paramOrId
     const optionId = param?.optionId ?? (typeof paramOrId === 'string' ? paramOrId : undefined)
-    const option = param?.option ?? (optionId ? preview.snapshot?.preset?.options?.find(item => item.id === optionId) : undefined)
+    const option = param?.option ?? (optionId ? activeOptions.find(item => item.id === optionId) : undefined)
     if (!option || !optionId) return
     if (value !== null && !isVisualOptionValueCompatible(option, value)) return
-    const compositionRef = preview.snapshot?.preset?.reference
+    const compositionRef = visualActiveCompositionRef(preview.snapshot)
     if (!compositionRef) return
     updateComposition(
       withScopedDraftOptionParam(draftView, optionId, value, {
@@ -1066,7 +1070,7 @@ export function useCompositionEditor() {
       changeOption(paramOrKey, value)
       return
     }
-    if (typeof paramOrKey === 'string' && (optionState.params.some(item => item.optionId === paramOrKey) || preview.snapshot?.preset?.options?.some(item => item.id === paramOrKey))) {
+    if (typeof paramOrKey === 'string' && (optionState.params.some(item => item.optionId === paramOrKey) || activeOptions.some(item => item.id === paramOrKey))) {
       changeOption(paramOrKey, value)
       return
     }
@@ -1088,9 +1092,28 @@ export function useCompositionEditor() {
     const key = typeof paramOrKey === 'string' ? paramOrKey : paramOrKey.id
     updateComposition(createParamDraft(draftView, editContext, key, value))
   }
+  const clearLyricScaleOptionOverride = (state: VisualCompositionState): VisualCompositionState => {
+    const lyricOption = optionState.params.find(item => item.optionId === VISUAL_LYRIC_SCALE_PARAM)
+    if (!lyricOption?.option || !currentCompositionRef || !preview.fresh) return state
+    const optionScope = {
+      scope: editContext.scope,
+      device: editContext.device,
+      window: editContext.window,
+      platform: editContext.platform,
+      compositionRef: currentCompositionRef,
+      declaration: lyricOption.option
+    }
+    if (getScopedDraftOptionParam(state, VISUAL_LYRIC_SCALE_PARAM, optionScope) === undefined) return state
+    return withScopedDraftOptionParam(state, VISUAL_LYRIC_SCALE_PARAM, null, optionScope)
+  }
   const changeLyricScale = (scale: number) => {
     if (readOnlyPreview) return
     const normalized = normalizeVisualLyricScale(scale)
+    const lyricOption = optionState.params.find(item => item.optionId === VISUAL_LYRIC_SCALE_PARAM)
+    if (lyricOption?.option && !isBuiltinCompositionSnapshot(preview.snapshot)) {
+      changeOption(lyricOption, normalized)
+      return
+    }
     const scopeOptions = {scope: editScope, device: previewDevice, window: editWindow, platform: currentPlatform}
     const baselineScope = getVisualScopeParams(hostState.composition, scopeOptions)
     const hasExplicitBaseline = Object.prototype.hasOwnProperty.call(baselineScope, VISUAL_LYRIC_SCALE_PARAM)
@@ -1100,7 +1123,16 @@ export function useCompositionEditor() {
     // already stored at this scope (possibly overriding a non-100% inherited
     // value) must stay explicit, so only clear when the baseline has none.
     const clearsEdit = normalized === 1 && !hasExplicitBaseline && Math.abs(inheritedBaseline - 1) < 1e-9
-    updateComposition(createParamDraft(draftView, editContext, VISUAL_LYRIC_SCALE_PARAM, clearsEdit ? null : normalized))
+    updateComposition(clearLyricScaleOptionOverride(createParamDraft(draftView, editContext, VISUAL_LYRIC_SCALE_PARAM, clearsEdit ? null : normalized)))
+  }
+  const resetLyricScale = () => {
+    if (readOnlyPreview) return
+    const lyricOption = optionState.params.find(item => item.optionId === VISUAL_LYRIC_SCALE_PARAM)
+    if (lyricOption?.option && !isBuiltinCompositionSnapshot(preview.snapshot)) {
+      changeOption(lyricOption, null)
+      return
+    }
+    updateComposition(clearLyricScaleOptionOverride(createParamDraft(draftView, editContext, VISUAL_LYRIC_SCALE_PARAM, null)))
   }
   const useBuiltinDefault = () => {
     if (readOnlyPreview) return
@@ -1268,6 +1300,7 @@ export function useCompositionEditor() {
     changeParam,
     changeOption,
     changeLyricScale,
+    resetLyricScale,
     useBuiltinDefault,
     restoreComposition,
     inheritDevice,

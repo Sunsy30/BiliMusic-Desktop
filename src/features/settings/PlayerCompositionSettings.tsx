@@ -22,7 +22,7 @@ import {
   useVisualSelection,
   type CompositionPresetChoice
 } from './compositionEditorData'
-import {VISUAL_LYRIC_SCALE_PARAM, collectLayoutRegions, visualCompositionState, type VisualCatalogListing, type VisualSelectionSnapshot} from '../visual/index'
+import {VISUAL_LYRIC_SCALE_PARAM, collectLayoutRegions, visualActiveCompositionRef, visualCompositionState, type VisualCatalogListing, type VisualSelectionSnapshot} from '../visual/index'
 import '../../styles/composition-editor.css'
 
 export type CompositionEditorMode = 'select' | 'advanced'
@@ -83,11 +83,22 @@ function previewHeightCap(device: string, target: string, narrow: boolean) {
 
 function pickerReserve(picker: HTMLElement) {
   const status = picker.querySelector<HTMLElement>('.composition-picker-status')
-  const firstChoice = picker.querySelector<HTMLElement>('.composition-choice')
+  const sectionHead = picker.querySelector<HTMLElement>('.composition-picker-section-head')
+  const choiceGrid = picker.querySelector<HTMLElement>('.composition-choice-grid')
+  const paramsPanel = picker.querySelector<HTMLElement>('.composition-params-panel')
+  const paramsHead = paramsPanel?.querySelector<HTMLElement>('.composition-panel-head')
+  const firstParam = paramsPanel?.querySelector<HTMLElement>('.composition-param')
+  const gap = rowGap(getComputedStyle(picker)) || 8
   let total = 0
   if (status) total += status.getBoundingClientRect().height
-  if (firstChoice) total += firstChoice.getBoundingClientRect().height
-  if (status && firstChoice) total += rowGap(getComputedStyle(picker)) || 10
+  if (sectionHead) total += sectionHead.getBoundingClientRect().height
+  if (choiceGrid) total += Math.min(choiceGrid.getBoundingClientRect().height, 148)
+  if (paramsPanel) {
+    total += gap
+    if (paramsHead) total += paramsHead.getBoundingClientRect().height
+    if (firstParam) total += firstParam.getBoundingClientRect().height
+  }
+  if (status && choiceGrid) total += gap
   return total
 }
 
@@ -150,13 +161,13 @@ function computePreviewHeight(root: HTMLElement) {
   let inspectorReserve = 0
   if (!split) {
     if (inspector) inspectorReserve = categoryReserve(inspector)
-    else if (picker) inspectorReserve = Math.min(pickerReserve(picker), Math.round(innerHeight * 0.44))
+    else if (picker) inspectorReserve = Math.min(pickerReserve(picker), Math.round(innerHeight * 0.48))
   }
   const extrasHeight = stage ? stageExtraHeight(stage) : 0
   const narrow = typeof window !== 'undefined' && window.innerWidth <= 640
   const cap = previewHeightCap(frame?.dataset.previewDevice || 'desktop', frame?.dataset.previewTarget || 'player', narrow)
   const fitLimit = innerHeight - presetsHeight - mainGap - extrasHeight
-  const desiredMin = split ? 200 : 220
+  const desiredMin = split ? 200 : 180
   const minimum = Math.max(80, Math.min(desiredMin, fitLimit))
   const available = fitLimit - workspaceGap - inspectorReserve
   return Math.round(Math.max(minimum, Math.min(cap, available)))
@@ -309,7 +320,10 @@ export function PlayerCompositionSettings({large = false}: Readonly<{large?: boo
 export function CompositionEditorDialog({onClose, initialTarget, initialMode = 'select', large = false, fallbackFocus}: Readonly<{onClose: () => void; initialTarget?: string; initialMode?: CompositionEditorMode; large?: boolean; fallbackFocus?: () => HTMLElement | null}>) {
   const editor = useCompositionEditor()
   const dirty = editor.diffs.length > 0
-  const exit = useExitConfirmation(onClose)
+  const exit = useExitConfirmation(() => {
+    editor.discardDraft()
+    onClose()
+  })
   useReducedTransparencyLayer()
   const canClose = () => {
     if (!dirty) return true
@@ -563,7 +577,7 @@ function CompositionCategoryPanel({
               scope={editor.scope}
               onScopeChange={value => editor.setScope(value)}
               scopeOptions={scopeOptionsFor(editor.previewDevice)}
-              contextKey={`${editor.previewSnapshot?.preset?.reference ?? ''}|${editor.previewSnapshot?.preset?.digest ?? ''}`}
+              contextKey={`${visualActiveCompositionRef(editor.previewSnapshot) ?? ''}|${editor.previewSnapshot?.preset?.digest ?? ''}`}
               params={editor.editorParams}
               paramsTitle={editor.hasDeclaredOptions ? '可调选项' : '精细参数'}
               values={editor.paramValues}
@@ -688,14 +702,14 @@ function CompositionEditorView({
     setTemplateId(widgetTemplates[0].id)
   }, [mode, openPanel, widgetTemplates, editor.templateId, setTemplateId])
   const {percentMode, percent: scalePercent} = lyricScaleState(editor.lyricScale)
-  const resetLyricScaleAvailable = Object.prototype.hasOwnProperty.call(editor.scopeParams, VISUAL_LYRIC_SCALE_PARAM)
+  const resetLyricScaleAvailable = Object.prototype.hasOwnProperty.call(editor.scopeParams, VISUAL_LYRIC_SCALE_PARAM) || editor.editorParamOverrides[`option:${VISUAL_LYRIC_SCALE_PARAM}`] === true
   const changeLyricScale = (percent: number) => {
     const clamped = Math.max(100, Math.min(130, Math.round(percent)))
     editor.changeLyricScale(percentMode ? clamped : clamped / 100)
   }
   const resetLyricScale = () => {
     if (locked) return
-    editor.changeParam(VISUAL_LYRIC_SCALE_PARAM, null)
+    editor.resetLyricScale()
   }
   const targetLabel = editor.availableTargets.find(option => option.value === editor.layoutTarget)?.label ?? ''
   const status = editorStatus(editor, locked)
@@ -761,7 +775,6 @@ function CompositionEditorView({
         {mode === 'select' ? (
           <CompositionPickerPanel
             currentLabel={currentLabel}
-            deviceLabel={hostDeviceLabel}
             targetLabel={targetLabel}
             value={presetValue}
             availableChoices={availableChoices}
@@ -773,6 +786,14 @@ function CompositionEditorView({
             onSwitchToCurrentDevice={locked ? () => editor.setPreviewDevice(hostDevice) : undefined}
             optionCount={optionCount}
             hasDeclaredOptions={editor.hasDeclaredOptions}
+            contextKey={`${visualActiveCompositionRef(editor.previewSnapshot) ?? ''}|${editor.previewSnapshot?.preset?.digest ?? ''}`}
+            previewDevice={editor.previewDevice}
+            scope={editor.scope}
+            params={editor.editorParams}
+            values={editor.paramValues}
+            overridden={editor.paramOverrides}
+            onChangeParam={editor.changeParam}
+            onRestoreComposition={() => editor.restoreComposition()}
             work={work}
             onSelectDefault={() => editor.useBuiltinDefault()}
             onSelectMine={() => editor.selectPreset('__inherit')}
