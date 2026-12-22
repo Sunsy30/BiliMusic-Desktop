@@ -35,6 +35,7 @@ import {
   visualCompositionState,
   visualInstanceParamEntryKey,
   visualInstanceParamScopeKey,
+  VisualCompositionImportError,
   withScopedDraftInstanceParam,
   withScopedDraftPreset,
   withVisualInstanceParam,
@@ -46,6 +47,7 @@ import {
   VISUAL_STATE_STORAGE_KEY,
   VISUAL_LEGACY_COMPOSITION_STORAGE_KEY,
   type VisualComposition,
+  type VisualCompositionState,
   type VisualExtension,
   type VisualInstanceParamIdentity,
   type VisualSelectionSnapshot,
@@ -935,5 +937,368 @@ describe('R48 persistence, diff, import/export and restore consistency', () => {
     } finally {
       stop()
     }
+  })
+})
+
+function instanceEntries(prefix: string, count: number, accent = '#000000'): Record<string, Record<string, string>> {
+  const entries: Record<string, Record<string, string>> = {}
+  for (let index = 0; index < count; index++) {
+    entries[`alpha.pkg/presets/a|layout:player|root/${prefix}${index}|alpha.pkg/widgets/dial`] = {accent}
+  }
+  return entries
+}
+
+function ownerParams(count: number): Record<string, string> {
+  const params: Record<string, string> = {}
+  for (let index = 0; index < count; index++) params[`v${index}`] = '#000000'
+  return params
+}
+
+function ownerKeys(prefix: string, count: number): Record<string, string> {
+  const owners: Record<string, string> = {}
+  for (let index = 0; index < count; index++) {
+    owners[`v${index}`] = `alpha.pkg/presets/a|layout:player|root/${prefix}${index}|alpha.pkg/widgets/dial`
+  }
+  return owners
+}
+
+function stateWithComposition(composition: Parameters<typeof normalizeVisualComposition>[0]): VisualCompositionState {
+  return visualCompositionState(emptyVisualIntents(), normalizeVisualComposition(composition))
+}
+
+function expectVisualImportError(action: () => unknown, code: string, messagePart = '预算') {
+  let caught: unknown
+  try {
+    action()
+  } catch (error) {
+    caught = error
+  }
+  expect(caught).toBeInstanceOf(VisualCompositionImportError)
+  const error = caught as VisualCompositionImportError
+  expect(error.name).toBe('VisualCompositionImportError')
+  expect(error.code).toBe(code)
+  expect(error.message).toContain(messagePart)
+}
+
+describe('R48 import merge budget and atomic failure', () => {
+  test('instance parameter merge rejects over-budget imports, accepts exact limit and replacement, and preserves every other scope', () => {
+    const current = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      instanceParams: {
+        desktop: instanceEntries('desktop', VISUAL_INSTANCE_PARAM_MAX_INSTANCES_PER_SCOPE),
+        tablet: instanceEntries('tablet', VISUAL_INSTANCE_PARAM_MAX_INSTANCES_PER_SCOPE)
+      }
+    })
+    expect(Object.values(current.composition.instanceParams ?? {}).reduce((sum, scope) => sum + Object.keys(scope).length, 0)).toBe(VISUAL_INSTANCE_PARAM_MAX_ENTRIES)
+    const importedPhone = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      instanceParams: {phone: instanceEntries('phone', 1, '#111111')}
+    })
+    const currentSnapshot = JSON.stringify(current)
+    expectVisualImportError(() => mergeVisualCompositionImport(current, importedPhone, {scope: 'device', device: 'phone', platform: 'ios'}), 'instance-params-over-budget')
+    expect(JSON.stringify(current)).toBe(currentSnapshot)
+
+    // Exactly at the total limit: 64 + 63 existing entries plus one imported phone entry.
+    const atLimit = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      instanceParams: {
+        desktop: instanceEntries('desktop', 64),
+        tablet: instanceEntries('tablet', 63)
+      }
+    })
+    const mergedAtLimit = mergeVisualCompositionImport(atLimit, importedPhone, {scope: 'device', device: 'phone', platform: 'ios'})
+    expect(Object.values(mergedAtLimit.composition.instanceParams ?? {}).reduce((sum, scope) => sum + Object.keys(scope).length, 0)).toBe(VISUAL_INSTANCE_PARAM_MAX_ENTRIES)
+    expect(mergedAtLimit.composition.instanceParams?.desktop).toEqual(atLimit.composition.instanceParams?.desktop)
+    expect(mergedAtLimit.composition.instanceParams?.tablet).toEqual(atLimit.composition.instanceParams?.tablet)
+    expect(mergedAtLimit.composition.instanceParams?.phone).toEqual(importedPhone.composition.instanceParams?.phone)
+
+    // One entry over the limit: 64 + 63 existing entries plus two imported phone entries.
+    const overByOne = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      instanceParams: {phone: instanceEntries('phone', 2, '#222222')}
+    })
+    const atLimitSnapshot = JSON.stringify(atLimit)
+    expectVisualImportError(() => mergeVisualCompositionImport(atLimit, overByOne, {scope: 'device', device: 'phone', platform: 'ios'}), 'instance-params-over-budget')
+    expect(JSON.stringify(atLimit)).toBe(atLimitSnapshot)
+
+    // Replacing an existing scope removes its old entries before counting the new ones.
+    const replaceCurrent = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      instanceParams: {
+        desktop: instanceEntries('desktop', 64),
+        tablet: instanceEntries('tablet', 60),
+        phone: instanceEntries('phone-old', 4)
+      }
+    })
+    const replacement = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      instanceParams: {phone: instanceEntries('phone-new', 4, '#333333')}
+    })
+    const replaced = mergeVisualCompositionImport(replaceCurrent, replacement, {scope: 'device', device: 'phone', platform: 'ios'})
+    expect(Object.values(replaced.composition.instanceParams ?? {}).reduce((sum, scope) => sum + Object.keys(scope).length, 0)).toBe(VISUAL_INSTANCE_PARAM_MAX_ENTRIES)
+    expect(replaced.composition.instanceParams?.phone).toEqual(replacement.composition.instanceParams?.phone)
+    expect(replaced.composition.instanceParams?.desktop).toEqual(replaceCurrent.composition.instanceParams?.desktop)
+    expect(replaced.composition.instanceParams?.tablet).toEqual(replaceCurrent.composition.instanceParams?.tablet)
+
+    const tooLargeReplacement = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      instanceParams: {phone: instanceEntries('phone-too-large', 5, '#444444')}
+    })
+    const replaceSnapshot = JSON.stringify(replaceCurrent)
+    expectVisualImportError(() => mergeVisualCompositionImport(replaceCurrent, tooLargeReplacement, {scope: 'device', device: 'phone', platform: 'ios'}), 'instance-params-over-budget')
+    expect(JSON.stringify(replaceCurrent)).toBe(replaceSnapshot)
+
+    // A legitimate clear removes only the target scope and keeps every other device/window intact.
+    const clearPhone = stateWithComposition({version: 1, params: {}, layouts: {}})
+    const cleared = mergeVisualCompositionImport(replaceCurrent, clearPhone, {scope: 'device', device: 'phone', platform: 'ios'})
+    expect(cleared.composition.instanceParams?.phone).toBeUndefined()
+    expect(cleared.composition.instanceParams?.desktop).toEqual(replaceCurrent.composition.instanceParams?.desktop)
+    expect(cleared.composition.instanceParams?.tablet).toEqual(replaceCurrent.composition.instanceParams?.tablet)
+
+    // Window scopes use the same atomic budget check and legacy floating alias replacement.
+    const windowCurrent = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      instanceParams: {
+        desktop: instanceEntries('desktop', 64),
+        tablet: instanceEntries('tablet', 62),
+        'desktop@floating': instanceEntries('window-old', 2)
+      }
+    })
+    const windowOverflow = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      instanceParams: {'desktop@floating': instanceEntries('window-new', 3, '#555555')}
+    })
+    const windowSnapshot = JSON.stringify(windowCurrent)
+    expectVisualImportError(() => mergeVisualCompositionImport(windowCurrent, windowOverflow, {scope: 'device', device: 'desktop', window: 'floating', platform: 'macos'}), 'instance-params-over-budget')
+    expect(JSON.stringify(windowCurrent)).toBe(windowSnapshot)
+    const windowReplacement = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      instanceParams: {'desktop@floating': instanceEntries('window-replaced', 2, '#666666')}
+    })
+    const replacedWindow = mergeVisualCompositionImport(windowCurrent, windowReplacement, {scope: 'device', device: 'desktop', window: 'floating', platform: 'macos'})
+    expect(replacedWindow.composition.instanceParams?.['desktop@floating']).toEqual(windowReplacement.composition.instanceParams?.['desktop@floating'])
+    expect(replacedWindow.composition.instanceParams?.desktop).toEqual(windowCurrent.composition.instanceParams?.desktop)
+    expect(replacedWindow.composition.instanceParams?.tablet).toEqual(windowCurrent.composition.instanceParams?.tablet)
+  })
+
+  test('instance parameter merge rejects a 33rd device/window scope instead of truncating existing scopes', () => {
+    const scopes: Record<string, Record<string, Record<string, string>>> = {}
+    for (let index = 0; index < VISUAL_INSTANCE_PARAM_MAX_SCOPES; index++) scopes[`device${index}`] = instanceEntries(`scope${index}`, 1)
+    const current = stateWithComposition({version: 1, params: {}, layouts: {}, instanceParams: scopes})
+    expect(Object.keys(current.composition.instanceParams ?? {})).toHaveLength(VISUAL_INSTANCE_PARAM_MAX_SCOPES)
+    const importedPhone = stateWithComposition({version: 1, params: {}, layouts: {}, instanceParams: {phone: instanceEntries('new-phone', 1)}})
+    const snapshot = JSON.stringify(current)
+    expectVisualImportError(() => mergeVisualCompositionImport(current, importedPhone, {scope: 'device', device: 'phone', platform: 'ios'}), 'instance-params-over-budget')
+    expect(JSON.stringify(current)).toBe(snapshot)
+
+    // Replacing an existing scope at the scope limit stays valid.
+    const replacement = stateWithComposition({version: 1, params: {}, layouts: {}, instanceParams: {device0: instanceEntries('replaced', 1, '#777777')}})
+    const replaced = mergeVisualCompositionImport(current, replacement, {scope: 'device', device: 'device0', platform: 'ios'})
+    expect(Object.keys(replaced.composition.instanceParams ?? {})).toHaveLength(VISUAL_INSTANCE_PARAM_MAX_SCOPES)
+    expect(replaced.composition.instanceParams?.device0).toEqual(replacement.composition.instanceParams?.device0)
+    for (let index = 1; index < VISUAL_INSTANCE_PARAM_MAX_SCOPES; index++) {
+      expect(replaced.composition.instanceParams?.[`device${index}`]).toEqual(current.composition.instanceParams?.[`device${index}`])
+    }
+  })
+
+  test('legacy ownership merge rejects over-budget owner locks atomically and preserves replacement and other device/window locks', () => {
+    const current = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      paramsByScope: {
+        desktop: ownerParams(32),
+        tablet: ownerParams(31),
+        phone: {v0: '#phone-old'}
+      },
+      legacyParamOwners: {
+        desktop: ownerKeys('desktop-owner', 32),
+        tablet: ownerKeys('tablet-owner', 31),
+        phone: {v0: 'alpha.pkg/presets/a|layout:player|root/phone-old|alpha.pkg/widgets/dial'}
+      }
+    })
+    expect(Object.values(current.composition.legacyParamOwners ?? {}).reduce((sum, scope) => sum + Object.keys(scope).length, 0)).toBe(64)
+
+    // Replacement drops the old phone owner and stays at the 64-entry limit.
+    const replacement = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      paramsByScope: {phone: {v1: '#phone-new'}},
+      legacyParamOwners: {phone: {v1: 'alpha.pkg/presets/a|layout:player|root/phone-new|alpha.pkg/widgets/dial'}}
+    })
+    const replaced = mergeVisualCompositionImport(current, replacement, {scope: 'device', device: 'phone', platform: 'ios'})
+    expect(replaced.composition.legacyParamOwners?.phone).toEqual(replacement.composition.legacyParamOwners?.phone)
+    expect(replaced.composition.legacyParamOwners?.desktop).toEqual(current.composition.legacyParamOwners?.desktop)
+    expect(replaced.composition.legacyParamOwners?.tablet).toEqual(current.composition.legacyParamOwners?.tablet)
+
+    // Two new owners at the same replacement exceed the limit by one and preserve the current state.
+    const overByOne = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      paramsByScope: {phone: {v1: '#phone-new', v2: '#phone-new-2'}},
+      legacyParamOwners: {
+        phone: {
+          v1: 'alpha.pkg/presets/a|layout:player|root/phone-new1|alpha.pkg/widgets/dial',
+          v2: 'alpha.pkg/presets/a|layout:player|root/phone-new2|alpha.pkg/widgets/dial'
+        }
+      }
+    })
+    const snapshot = JSON.stringify(current)
+    expectVisualImportError(() => mergeVisualCompositionImport(current, overByOne, {scope: 'device', device: 'phone', platform: 'ios'}), 'legacy-param-owners-over-budget')
+    expect(JSON.stringify(current)).toBe(snapshot)
+
+    // Exact limit on a new window scope keeps all device/window locks unchanged.
+    const atLimit = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      paramsByScope: {desktop: ownerParams(32), 'desktop@floating': ownerParams(31)},
+      legacyParamOwners: {desktop: ownerKeys('desktop-owner', 32), 'desktop@floating': ownerKeys('window-owner', 31)}
+    })
+    const importedWindow = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      paramsByScope: {phone: {v0: '#phone'}},
+      legacyParamOwners: {phone: {v0: 'alpha.pkg/presets/a|layout:player|root/phone-owner|alpha.pkg/widgets/dial'}}
+    })
+    const mergedWindow = mergeVisualCompositionImport(atLimit, importedWindow, {scope: 'device', device: 'phone', platform: 'ios'})
+    expect(Object.values(mergedWindow.composition.legacyParamOwners ?? {}).reduce((sum, scope) => sum + Object.keys(scope).length, 0)).toBe(64)
+    expect(mergedWindow.composition.legacyParamOwners?.phone).toEqual(importedWindow.composition.legacyParamOwners?.phone)
+    expect(mergedWindow.composition.legacyParamOwners?.desktop).toEqual(atLimit.composition.legacyParamOwners?.desktop)
+    expect(mergedWindow.composition.legacyParamOwners?.['desktop@floating']).toEqual(atLimit.composition.legacyParamOwners?.['desktop@floating'])
+  })
+
+  test('other merged tables reject over-budget imports instead of silently truncating scopes, layouts or adjustments', () => {
+    const scopeKeys = Array.from({length: 63}, (_, index) => `device${index}`)
+    const scopedParams: Record<string, Record<string, string>> = {}
+    for (const key of scopeKeys) scopedParams[key] = {accent: '#000000'}
+    const paramsCurrent = stateWithComposition({version: 1, params: {}, layouts: {}, paramsByScope: {...scopedParams, phone: {accent: '#old'}}})
+    expect(Object.keys(paramsCurrent.composition.paramsByScope ?? {})).toHaveLength(64)
+    const importedParams = stateWithComposition({version: 1, params: {}, layouts: {}, paramsByScope: {phone: {accent: '#new'}}})
+    const replacedParams = mergeVisualCompositionImport(paramsCurrent, importedParams, {scope: 'device', device: 'phone', platform: 'ios'})
+    expect(Object.keys(replacedParams.composition.paramsByScope ?? {})).toHaveLength(64)
+    expect(replacedParams.composition.paramsByScope?.phone).toEqual({accent: '#new'})
+    for (const key of scopeKeys) expect(replacedParams.composition.paramsByScope?.[key]).toEqual(paramsCurrent.composition.paramsByScope?.[key])
+    const paramsCurrent63 = stateWithComposition({version: 1, params: {}, layouts: {}, paramsByScope: scopedParams})
+    const importedNewScope = stateWithComposition({version: 1, params: {}, layouts: {}, paramsByScope: {phone: {accent: '#new'}}})
+    const paramsAtLimit = mergeVisualCompositionImport(paramsCurrent63, importedNewScope, {scope: 'device', device: 'phone', platform: 'ios'})
+    expect(Object.keys(paramsAtLimit.composition.paramsByScope ?? {})).toHaveLength(64)
+    expect(paramsAtLimit.composition.paramsByScope?.phone).toEqual({accent: '#new'})
+    for (const key of scopeKeys) expect(paramsAtLimit.composition.paramsByScope?.[key]).toEqual(scopedParams[key])
+    const paramsScopes64: Record<string, Record<string, string>> = {...scopedParams, device63: {accent: '#extra'}}
+    const paramsCurrent64 = stateWithComposition({version: 1, params: {}, layouts: {}, paramsByScope: paramsScopes64})
+    const paramsSnapshot = JSON.stringify(paramsCurrent63)
+    expectVisualImportError(() => mergeVisualCompositionImport(paramsCurrent64, importedNewScope, {scope: 'device', device: 'phone', platform: 'ios'}), 'params-by-scope-over-budget')
+    expect(JSON.stringify(paramsCurrent63)).toBe(paramsSnapshot)
+
+    const layoutRoot = normalizeVisualLayoutTree({type: 'column', id: 'root', children: []})!
+    const layoutOverride = {layoutRef: 'alpha.pkg/layouts/player', root: layoutRoot}
+    const layouts: Record<string, typeof layoutOverride> = {}
+    for (let index = 0; index < 31; index++) layouts[`device${index}|layout:player`] = layoutOverride
+    layouts['phone|layout:player'] = layoutOverride
+    const layoutsCurrent = stateWithComposition({version: 1, params: {}, layouts: {...layouts}})
+    expect(Object.keys(layoutsCurrent.composition.layouts)).toHaveLength(32)
+    const importedLayout = stateWithComposition({version: 1, params: {}, layouts: {'phone|layout:player': layoutOverride}})
+    const replacedLayouts = mergeVisualCompositionImport(layoutsCurrent, importedLayout, {scope: 'device', device: 'phone', platform: 'ios'})
+    expect(Object.keys(replacedLayouts.composition.layouts)).toHaveLength(32)
+    for (let index = 0; index < 31; index++) expect(replacedLayouts.composition.layouts[`device${index}|layout:player`]).toEqual(layoutOverride)
+    const layouts63: Record<string, typeof layoutOverride> = {}
+    for (let index = 0; index < 32; index++) layouts63[`device${index}|layout:player`] = layoutOverride
+    const layoutsCurrent32 = stateWithComposition({version: 1, params: {}, layouts: layouts63})
+    const importedExtraLayout = stateWithComposition({version: 1, params: {}, layouts: {'phone|layout:player': layoutOverride}})
+    expectVisualImportError(() => mergeVisualCompositionImport(layoutsCurrent32, importedExtraLayout, {scope: 'device', device: 'phone', platform: 'ios'}), 'layouts-over-budget')
+
+    const adjustment = {op: 'hide' as const, region: 'player.title'}
+    const adjustments: Record<string, readonly {readonly op: 'hide'; readonly region: string}[]> = {}
+    for (let index = 0; index < 63; index++) adjustments[`device${index}|layout:player|alpha.pkg/layouts/player`] = [adjustment]
+    adjustments['phone|layout:player|alpha.pkg/layouts/player'] = [adjustment]
+    const adjustmentsCurrent = stateWithComposition({version: 1, params: {}, layouts: {}, adjustments})
+    expect(Object.keys(adjustmentsCurrent.composition.adjustments ?? {})).toHaveLength(64)
+    const importedAdjustment = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      adjustments: {'phone|layout:player|alpha.pkg/layouts/player': [{op: 'hide', region: 'player.volume'}]}
+    })
+    const replacedAdjustments = mergeVisualCompositionImport(adjustmentsCurrent, importedAdjustment, {scope: 'device', device: 'phone', platform: 'ios'})
+    expect(Object.keys(replacedAdjustments.composition.adjustments ?? {})).toHaveLength(64)
+    expect(replacedAdjustments.composition.adjustments?.['phone|layout:player|alpha.pkg/layouts/player']).toEqual([{op: 'hide', region: 'player.volume'}])
+    for (let index = 0; index < 63; index++) {
+      expect(replacedAdjustments.composition.adjustments?.[`device${index}|layout:player|alpha.pkg/layouts/player`]).toEqual([adjustment])
+    }
+    const adjustments64: Record<string, readonly {readonly op: 'hide'; readonly region: string}[]> = {}
+    for (let index = 0; index < 64; index++) adjustments64[`device${index}|layout:player|alpha.pkg/layouts/player`] = [adjustment]
+    const adjustmentsCurrent64 = stateWithComposition({version: 1, params: {}, layouts: {}, adjustments: adjustments64})
+    const importedExtraAdjustment = stateWithComposition({
+      version: 1,
+      params: {},
+      layouts: {},
+      adjustments: {'phone|layout:player|alpha.pkg/layouts/player': [adjustment]}
+    })
+    expectVisualImportError(() => mergeVisualCompositionImport(adjustmentsCurrent64, importedExtraAdjustment, {scope: 'device', device: 'phone', platform: 'ios'}), 'adjustments-over-budget')
+  })
+
+  test('import parser rejects over-budget R48 tables instead of dropping them with a warning', () => {
+    const overInstanceParams = {
+      kind: 'bilimusic.composition',
+      schema: 1,
+      intents: {version: 1, regions: {}, devices: {}, global: {}},
+      composition: {
+        version: 1,
+        params: {},
+        layouts: {},
+        instanceParams: {
+          desktop: instanceEntries('desktop', 64),
+          tablet: instanceEntries('tablet', 64),
+          phone: instanceEntries('phone', 1)
+        }
+      }
+    }
+    const parsed = parseVisualCompositionImport(JSON.stringify(overInstanceParams))
+    expect(parsed.ok).toBe(false)
+    if (!parsed.ok) expect(parsed.reason).toContain('预算')
+
+    const overOwners = {
+      kind: 'bilimusic.composition',
+      schema: 1,
+      intents: {version: 1, regions: {}, devices: {}, global: {}},
+      composition: {
+        version: 1,
+        params: {},
+        layouts: {},
+        paramsByScope: {desktop: ownerParams(32), tablet: ownerParams(32), phone: ownerParams(1)},
+        legacyParamOwners: {
+          desktop: ownerKeys('desktop-owner', 32),
+          tablet: ownerKeys('tablet-owner', 32),
+          phone: {v0: 'alpha.pkg/presets/a|layout:player|root/phone-owner|alpha.pkg/widgets/dial'}
+        }
+      }
+    }
+    const parsedOwners = parseVisualCompositionImport(JSON.stringify(overOwners))
+    expect(parsedOwners.ok).toBe(false)
+    if (!parsedOwners.ok) expect(parsedOwners.reason).toContain('预算')
   })
 })
