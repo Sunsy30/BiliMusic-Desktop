@@ -199,6 +199,45 @@ export function normalizeVisualInstanceParamScopes(value: unknown): VisualInstan
   return Object.freeze(result)
 }
 
+function withinLegacyOwnerEntryBudget(rawScopes: readonly (readonly [string, unknown])[]): boolean {
+  let rawTotal = 0
+  for (const [, rawEntries] of rawScopes) {
+    if (!plain(rawEntries)) continue
+    rawTotal += Object.keys(rawEntries).length
+    if (rawTotal > VISUAL_LEGACY_PARAM_OWNER_MAX_ENTRIES) return false
+  }
+  return true
+}
+
+function parseLegacyOwnerEntries(rawEntries: Record<string, unknown>, existing?: Record<string, string>): Record<string, string> | undefined {
+  let entries = existing
+  for (const [param, owner] of Object.entries(rawEntries)) {
+    if (!isPublicVisualParamKey(param) || typeof owner !== 'string') continue
+    const parsed = parseVisualInstanceParamEntryKey(owner)
+    if (!parsed) continue
+    if (!entries) entries = {}
+    entries[param] = parsed.key
+  }
+  return entries
+}
+
+function addLegacyScopeOwners(perScope: Map<string, Record<string, string>>, rawScope: string, rawEntries: unknown): void {
+  if (DANGEROUS.has(rawScope) || !plain(rawEntries) || hasDangerousKey(rawEntries)) return
+  const scope = normalizeScope(rawScope)
+  if (!scope) return
+  const entries = parseLegacyOwnerEntries(rawEntries, perScope.get(scope))
+  if (entries) perScope.set(scope, entries)
+}
+
+function freezeLegacyOwnerScopes(perScope: ReadonlyMap<string, Record<string, string>>): VisualLegacyParamOwners {
+  const result: Record<string, Readonly<Record<string, string>>> = {}
+  for (const scope of [...perScope.keys()].sort(compareText)) {
+    const entries = perScope.get(scope)!
+    result[scope] = Object.freeze(Object.fromEntries(Object.entries(entries).sort(([left], [right]) => compareText(left, right))))
+  }
+  return Object.freeze(result)
+}
+
 /** Normalize the lock table that freezes which instance owned an old flat
  * parameter record before the first composition switch. Existing locks are
  * validated byte-for-byte; malformed or over-budget tables are rejected as a
@@ -207,33 +246,10 @@ export function normalizeVisualLegacyParamOwners(value: unknown): VisualLegacyPa
   if (!plain(value) || hasDangerousKey(value)) return {}
   const rawScopes = Object.entries(value)
   if (rawScopes.length > VISUAL_INSTANCE_PARAM_MAX_SCOPES) return {}
-  let rawTotal = 0
-  for (const [, rawEntries] of rawScopes) {
-    if (!plain(rawEntries)) continue
-    rawTotal += Object.keys(rawEntries).length
-    if (rawTotal > VISUAL_LEGACY_PARAM_OWNER_MAX_ENTRIES) return {}
-  }
+  if (!withinLegacyOwnerEntryBudget(rawScopes)) return {}
   const perScope = new Map<string, Record<string, string>>()
-  for (const [rawScope, rawEntries] of rawScopes) {
-    if (DANGEROUS.has(rawScope) || !plain(rawEntries) || hasDangerousKey(rawEntries)) continue
-    const scope = normalizeScope(rawScope)
-    if (!scope) continue
-    let entries = perScope.get(scope)
-    for (const [param, owner] of Object.entries(rawEntries)) {
-      if (!isPublicVisualParamKey(param) || typeof owner !== 'string') continue
-      const parsed = parseVisualInstanceParamEntryKey(owner)
-      if (!parsed) continue
-      entries ??= {}
-      entries[param] = parsed.key
-    }
-    if (entries) perScope.set(scope, entries)
-  }
-  const result: Record<string, Readonly<Record<string, string>>> = {}
-  for (const scope of [...perScope.keys()].sort(compareText)) {
-    const entries = perScope.get(scope)!
-    result[scope] = Object.freeze(Object.fromEntries(Object.entries(entries).sort(([left], [right]) => compareText(left, right))))
-  }
-  return Object.freeze(result)
+  for (const [rawScope, rawEntries] of rawScopes) addLegacyScopeOwners(perScope, rawScope, rawEntries)
+  return freezeLegacyOwnerScopes(perScope)
 }
 
 /** Count raw scalar values across all scopes for import diagnostics. It is

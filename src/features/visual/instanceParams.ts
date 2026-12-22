@@ -414,6 +414,34 @@ function legacyLockScopes(composition: VisualComposition, context: VisualAdjustm
   return result
 }
 
+function cloneLegacyOwners(owners: VisualComposition['legacyParamOwners']): Record<string, Record<string, string>> {
+  const cloned: Record<string, Record<string, string>> = {}
+  for (const [scope, scopedOwners] of Object.entries(owners ?? {})) cloned[scope] = {...scopedOwners}
+  return cloned
+}
+
+function uniqueLegacyParamOwner(collection: readonly VisualParamInstance[], param: string): string | undefined {
+  const declaring = collection.filter(instance => instance.params.some(declaration => declaration.id === param))
+  if (declaring.length !== 1) return undefined
+  const instance = declaring[0]
+  if (!instance.stable || !instance.key) return undefined
+  return instance.key
+}
+
+function lockScopedLegacyOwners(owners: Record<string, Record<string, string>>, scopes: ReadonlyMap<string, ReadonlySet<string>>, collection: readonly VisualParamInstance[]): boolean {
+  let changed = false
+  for (const [scope, params] of scopes) {
+    for (const param of params) {
+      if (hasOwn(owners[scope] ?? {}, param)) continue
+      const owner = uniqueLegacyParamOwner(collection, param)
+      if (!owner) continue
+      owners[scope] = {...(owners[scope] ?? {}), [param]: owner}
+      changed = true
+    }
+  }
+  return changed
+}
+
 /** Freeze which stable instance owns each legacy flat parameter value before
  * the first composition/device/window switch. Locks are established per
  * actual old-value scope for the current context so other devices/windows do
@@ -423,30 +451,12 @@ function legacyLockScopes(composition: VisualComposition, context: VisualAdjustm
 export function lockVisualLegacyParamOwners(snapshot: VisualSelectionSnapshot | undefined, compositionInput: VisualComposition, options: {readonly context?: VisualAdjustmentContext} = {}): VisualComposition {
   if (!snapshot) return compositionInput
   const composition = normalizeVisualComposition(compositionInput)
-  const existing = composition.legacyParamOwners ?? {}
-  const context: VisualAdjustmentContext = {
-    ...((options.context?.platform ?? snapshot.platform) ? {platform: options.context?.platform ?? snapshot.platform} : {}),
-    ...((options.context?.device ?? snapshot.device) ? {device: options.context?.device ?? snapshot.device} : {}),
-    ...((options.context?.window ?? snapshot.window) ? {window: options.context?.window ?? snapshot.window} : {})
-  }
+  const context = collectionContext(snapshot, options.context)
   const scopes = legacyLockScopes(composition, context)
   if (!scopes.size) return compositionInput
   const collection = collectVisualParamInstances(snapshot, {composition, ...(options.context ? {context: options.context} : {})})
-  const owners: Record<string, Record<string, string>> = {}
-  for (const [scope, scopedOwners] of Object.entries(existing)) owners[scope] = {...scopedOwners}
-  let changed = false
-  for (const [scope, params] of scopes) {
-    for (const param of params) {
-      if (hasOwn(owners[scope] ?? {}, param)) continue
-      const declaring = collection.filter(instance => instance.params.some(declaration => declaration.id === param))
-      if (declaring.length !== 1) continue
-      const instance = declaring[0]
-      if (!instance.stable || !instance.key) continue
-      owners[scope] = {...(owners[scope] ?? {}), [param]: instance.key}
-      changed = true
-    }
-  }
-  if (!changed) return compositionInput
+  const owners = cloneLegacyOwners(composition.legacyParamOwners)
+  if (!lockScopedLegacyOwners(owners, scopes, collection)) return compositionInput
   return normalizeVisualComposition({...composition, legacyParamOwners: owners})
 }
 

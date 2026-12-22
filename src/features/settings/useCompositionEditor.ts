@@ -599,6 +599,68 @@ function useImportFlow(options: ImportFlowOptions) {
 
 export type CompositionImportFlow = ReturnType<typeof useImportFlow>
 
+type ParamResolutionContext = {readonly platform: string; readonly device: string; readonly window: string}
+type ResolvedInstanceParam = ReturnType<typeof resolveVisualInstanceParams>[number]
+
+function resolvedInstanceParamLookup(snapshot: VisualSelectionSnapshot | undefined, composition: VisualCompositionState['composition'], context: ParamResolutionContext) {
+  const resolved = new Map<string, ResolvedInstanceParam>()
+  for (const item of resolveVisualInstanceParams(snapshot, composition, {context})) {
+    const key = visualInstanceParamIdentityKey(item.identity)
+    if (key) resolved.set(key, item)
+  }
+  return resolved
+}
+
+function paramStateFor(
+  param: DeclaredParam,
+  resolved: ReadonlyMap<string, ResolvedInstanceParam>,
+  draftState: VisualCompositionState,
+  editScope: 'device' | 'global',
+  previewDevice: string,
+  editWindow: string,
+  currentPlatform: string,
+  effectiveParams: Readonly<Record<string, VisualLayoutValue>>,
+  scopeParams: Readonly<Record<string, VisualLayoutValue>>
+): {readonly value: VisualLayoutValue; readonly overridden: boolean} {
+  if (!param.identity) {
+    return {
+      value: effectiveParams[param.id] ?? param.default,
+      overridden: Object.prototype.hasOwnProperty.call(scopeParams, param.id)
+    }
+  }
+  const key = visualInstanceParamIdentityKey(param.identity)
+  const found = key ? resolved.get(key) : undefined
+  const draft = {...draftState, scope: editScope, device: previewDevice, ...(editWindow ? {window: editWindow} : {}), platform: currentPlatform}
+  return {
+    value: found?.found && found.value !== undefined ? found.value : param.default,
+    overridden: getScopedDraftInstanceParam(draft, param.identity, {declaration: param}) !== undefined
+  }
+}
+
+function compositionParamState(input: {
+  readonly declaredParams: readonly DeclaredParam[]
+  readonly draftState: VisualCompositionState
+  readonly effectiveParams: Readonly<Record<string, VisualLayoutValue>>
+  readonly scopeParams: Readonly<Record<string, VisualLayoutValue>>
+  readonly snapshot: VisualSelectionSnapshot | undefined
+  readonly editScope: 'device' | 'global'
+  readonly previewDevice: string
+  readonly editWindow: string
+  readonly currentPlatform: string
+}) {
+  const resolutionContext = {platform: input.currentPlatform, device: input.previewDevice, window: input.editWindow}
+  const composition = lockVisualLegacyParamOwners(input.snapshot, input.draftState.composition, {context: resolutionContext})
+  const resolved = resolvedInstanceParamLookup(input.snapshot, composition, resolutionContext)
+  const values: Record<string, VisualLayoutValue | undefined> = {}
+  const overridden: Record<string, boolean> = {}
+  for (const param of input.declaredParams) {
+    const state = paramStateFor(param, resolved, input.draftState, input.editScope, input.previewDevice, input.editWindow, input.currentPlatform, input.effectiveParams, input.scopeParams)
+    values[param.instanceId] = state.value
+    overridden[param.instanceId] = state.overridden
+  }
+  return {values, overridden}
+}
+
 export function useCompositionEditor() {
   const hostSnapshot = useVisualSelection()
   useCompositionSnapshot()
@@ -648,29 +710,21 @@ export function useCompositionEditor() {
   const effectiveParams = resolveEffectiveVisualParams(draftPreviewSnapshot, draftState.composition, draftResolutionContext)
   const lyricScale = resolveVisualLyricScale(draftPreviewSnapshot, draftState.composition, draftResolutionContext)
   const scopeParams = useMemo(() => getVisualScopeParams(draftState.composition, {scope: editScope, device: previewDevice, window: editWindow, platform: currentPlatform}), [draftState.composition, editScope, previewDevice, editWindow, currentPlatform])
-  const paramState = useMemo(() => {
-    const values: Record<string, VisualLayoutValue | undefined> = {}
-    const overridden: Record<string, boolean> = {}
-    const resolutionContext = {platform: currentPlatform, device: previewDevice, window: editWindow}
-    const composition = lockVisualLegacyParamOwners(preview.snapshot, draftState.composition, {context: resolutionContext})
-    const resolved = new Map<string, {readonly found: boolean; readonly value?: VisualLayoutValue}>()
-    for (const item of resolveVisualInstanceParams(preview.snapshot, composition, {context: resolutionContext})) {
-      const key = visualInstanceParamIdentityKey(item.identity)
-      if (key) resolved.set(key, item)
-    }
-    for (const param of declaredParams) {
-      if (param.identity) {
-        const key = visualInstanceParamIdentityKey(param.identity)
-        const found = key ? resolved.get(key) : undefined
-        values[param.instanceId] = found?.found && found.value !== undefined ? found.value : param.default
-        overridden[param.instanceId] = getScopedDraftInstanceParam({...draftState, scope: editScope, device: previewDevice, ...(editWindow ? {window: editWindow} : {}), platform: currentPlatform}, param.identity, {declaration: param}) !== undefined
-      } else {
-        values[param.instanceId] = effectiveParams[param.id] ?? param.default
-        overridden[param.instanceId] = Object.prototype.hasOwnProperty.call(scopeParams, param.id)
-      }
-    }
-    return {values, overridden}
-  }, [declaredParams, draftState, effectiveParams, scopeParams, preview.snapshot, editScope, previewDevice, editWindow, currentPlatform])
+  const paramState = useMemo(
+    () =>
+      compositionParamState({
+        declaredParams,
+        draftState,
+        effectiveParams,
+        scopeParams,
+        snapshot: preview.snapshot,
+        editScope,
+        previewDevice,
+        editWindow,
+        currentPlatform
+      }),
+    [declaredParams, draftState, effectiveParams, scopeParams, preview.snapshot, editScope, previewDevice, editWindow, currentPlatform]
+  )
   const diffs = useMemo(() => diffVisualComposition(hostState, draftState), [hostState, draftState])
   const missing = useMemo(() => (preview.snapshot ? missingVisualDependencies(preview.snapshot) : []), [preview.snapshot])
 

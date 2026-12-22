@@ -1052,46 +1052,63 @@ function adjustmentsForScope(composition: VisualComposition, scope: string): Rec
 export function exportVisualCompositionScope(intents: VisualIntents, composition: VisualComposition, options: VisualCompositionScopeOptions = {}): VisualCompositionExport {
   const normalizedIntents = normalizeVisualIntents(intents)
   const normalizedComposition = normalizeVisualComposition(composition)
-  if (options.scope === 'global') {
-    const adjustments = adjustmentsForScope(normalizedComposition, 'global')
-    const scopedParams = normalizedComposition.paramsByScope?.global
-    const scopedInstanceParams = normalizedComposition.instanceParams?.global
-    const legacyParamOwners = legacyOwnersForScope(normalizedComposition, 'global', new Set([...Object.keys(normalizedComposition.params), ...Object.keys(scopedParams ?? {})]))
-    return {
-      kind: VISUAL_COMPOSITION_KIND,
-      schema: VISUAL_COMPOSITION_SCHEMA,
-      intents: {version: 1, regions: {}, devices: {}, global: normalizedIntents.global},
-      composition: {
-        version: 1,
-        params: normalizedComposition.params,
-        layouts: layoutsForScope(normalizedComposition, 'global'),
-        ...(scopedParams ? {paramsByScope: {global: scopedParams}} : {}),
-        ...(scopedInstanceParams ? {instanceParams: {global: scopedInstanceParams}} : {}),
-        ...(legacyParamOwners ? {legacyParamOwners} : {}),
-        ...(Object.keys(adjustments).length ? {adjustments} : {})
-      }
-    }
-  }
-  const scopeKey = visualCompositionScopeKey({scope: 'device', ...(options.device ? {device: options.device} : {}), ...(options.window ? {window: options.window} : {}), ...(options.platform ? {platform: options.platform} : {})})
-  const deviceIntents = normalizedIntents.devices[scopeKey]
-  const adjustments = adjustmentsForScope(normalizedComposition, scopeKey)
-  const scopedParams = normalizedComposition.paramsByScope?.[scopeKey]
-  const scopedInstanceParams = normalizedComposition.instanceParams?.[scopeKey]
-  const legacyParamOwners = legacyOwnersForScope(normalizedComposition, scopeKey, new Set(Object.keys(scopedParams ?? {})))
+  if (options.scope === 'global') return exportGlobalCompositionScope(normalizedIntents, normalizedComposition)
+  return exportDeviceCompositionScope(normalizedIntents, normalizedComposition, options)
+}
+
+function scopeExport(input: {
+  readonly intents: VisualIntents
+  readonly composition: VisualComposition
+  readonly scope: string
+  readonly params: VisualComposition['params']
+  readonly scopedParams?: Readonly<Record<string, VisualLayoutValue>>
+  readonly scopedInstanceParams?: VisualInstanceParamScopes[string]
+  readonly legacyParams: ReadonlySet<string>
+}): VisualCompositionExport {
+  const adjustments = adjustmentsForScope(input.composition, input.scope)
+  const legacyParamOwners = legacyOwnersForScope(input.composition, input.scope, input.legacyParams)
   return {
     kind: VISUAL_COMPOSITION_KIND,
     schema: VISUAL_COMPOSITION_SCHEMA,
-    intents: {version: 1, regions: {}, devices: deviceIntents && Object.keys(deviceIntents).length ? {[scopeKey]: deviceIntents} : {}, global: {}},
+    intents: input.intents,
     composition: {
       version: 1,
-      params: {},
-      layouts: layoutsForScope(normalizedComposition, scopeKey),
-      ...(scopedParams ? {paramsByScope: {[scopeKey]: scopedParams}} : {}),
-      ...(scopedInstanceParams ? {instanceParams: {[scopeKey]: scopedInstanceParams}} : {}),
+      params: input.params,
+      layouts: layoutsForScope(input.composition, input.scope),
+      ...(input.scopedParams ? {paramsByScope: {[input.scope]: input.scopedParams}} : {}),
+      ...(input.scopedInstanceParams ? {instanceParams: {[input.scope]: input.scopedInstanceParams}} : {}),
       ...(legacyParamOwners ? {legacyParamOwners} : {}),
       ...(Object.keys(adjustments).length ? {adjustments} : {})
     }
   }
+}
+
+function exportGlobalCompositionScope(normalizedIntents: VisualIntents, normalizedComposition: VisualComposition): VisualCompositionExport {
+  const scopedParams = normalizedComposition.paramsByScope?.global
+  return scopeExport({
+    intents: {version: 1, regions: {}, devices: {}, global: normalizedIntents.global},
+    composition: normalizedComposition,
+    scope: 'global',
+    params: normalizedComposition.params,
+    scopedParams,
+    scopedInstanceParams: normalizedComposition.instanceParams?.global,
+    legacyParams: new Set([...Object.keys(normalizedComposition.params), ...Object.keys(scopedParams ?? {})])
+  })
+}
+
+function exportDeviceCompositionScope(normalizedIntents: VisualIntents, normalizedComposition: VisualComposition, options: VisualCompositionScopeOptions): VisualCompositionExport {
+  const scopeKey = visualCompositionScopeKey({scope: 'device', ...(options.device ? {device: options.device} : {}), ...(options.window ? {window: options.window} : {}), ...(options.platform ? {platform: options.platform} : {})})
+  const deviceIntents = normalizedIntents.devices[scopeKey]
+  const scopedParams = normalizedComposition.paramsByScope?.[scopeKey]
+  return scopeExport({
+    intents: {version: 1, regions: {}, devices: deviceIntents && Object.keys(deviceIntents).length ? {[scopeKey]: deviceIntents} : {}, global: {}},
+    composition: normalizedComposition,
+    scope: scopeKey,
+    params: {},
+    scopedParams,
+    scopedInstanceParams: normalizedComposition.instanceParams?.[scopeKey],
+    legacyParams: new Set(Object.keys(scopedParams ?? {}))
+  })
 }
 
 type ParsedImportValue = {readonly ok: true; readonly value: Record<string, unknown>} | {readonly ok: false; readonly reason: string}
@@ -1248,29 +1265,39 @@ function mergeImportedInstanceParams(current: VisualComposition, imported: Visua
   return normalizeVisualComposition({version: 1, params: {}, layouts: {}, instanceParams}).instanceParams ?? {}
 }
 
-function mergeImportedLegacyParamOwners(current: VisualComposition, imported: VisualComposition, context: ImportMergeContext): VisualLegacyParamOwners {
-  const owners: Record<string, Record<string, string>> = {}
-  for (const [scope, entries] of Object.entries(current.legacyParamOwners ?? {})) owners[scope] = {...entries}
-  if (context.scope === 'global') {
-    const importedGlobal = imported.legacyParamOwners?.global
-    if (importedGlobal) owners.global = {...(owners.global ?? {}), ...importedGlobal}
-    return owners
-  }
-  for (const key of context.targetKeys) if (key !== context.targetScope) delete owners[key]
-  let source: Readonly<Record<string, string>> | undefined
-  for (const key of context.sourceKeys) {
-    const found = imported.legacyParamOwners?.[key]
-    if (!found) continue
-    source = found
-    break
-  }
-  if (!source) source = imported.legacyParamOwners?.global
-  if (source) {
-    const targetOwners = {...(owners[context.targetScope] ?? {})}
-    for (const [param, owner] of Object.entries(source)) if (!hasOwn(targetOwners, param)) targetOwners[param] = owner
-    if (Object.keys(targetOwners).length) owners[context.targetScope] = targetOwners
-  }
+function cloneLegacyOwners(owners: VisualComposition['legacyParamOwners']): Record<string, Record<string, string>> {
+  const cloned: Record<string, Record<string, string>> = {}
+  for (const [scope, entries] of Object.entries(owners ?? {})) cloned[scope] = {...entries}
+  return cloned
+}
+
+function mergeGlobalLegacyOwners(owners: Record<string, Record<string, string>>, importedGlobal: Readonly<Record<string, string>> | undefined): VisualLegacyParamOwners {
+  if (importedGlobal) owners.global = {...(owners.global ?? {}), ...importedGlobal}
   return owners
+}
+
+function sourceLegacyOwners(owners: VisualComposition['legacyParamOwners'], keys: readonly string[]): Readonly<Record<string, string>> | undefined {
+  for (const key of keys) {
+    const found = owners?.[key]
+    if (found) return found
+  }
+  return undefined
+}
+
+function mergeLegacyOwnersForTarget(owners: Record<string, Record<string, string>>, targetScope: string, source: Readonly<Record<string, string>> | undefined): VisualLegacyParamOwners {
+  if (!source) return owners
+  const targetOwners = {...(owners[targetScope] ?? {})}
+  for (const [param, owner] of Object.entries(source)) if (!hasOwn(targetOwners, param)) targetOwners[param] = owner
+  if (Object.keys(targetOwners).length) owners[targetScope] = targetOwners
+  return owners
+}
+
+function mergeImportedLegacyParamOwners(current: VisualComposition, imported: VisualComposition, context: ImportMergeContext): VisualLegacyParamOwners {
+  const owners = cloneLegacyOwners(current.legacyParamOwners)
+  if (context.scope === 'global') return mergeGlobalLegacyOwners(owners, imported.legacyParamOwners?.global)
+  for (const key of context.targetKeys) if (key !== context.targetScope) delete owners[key]
+  const source = sourceLegacyOwners(imported.legacyParamOwners, context.sourceKeys) ?? imported.legacyParamOwners?.global
+  return mergeLegacyOwnersForTarget(owners, context.targetScope, source)
 }
 
 function mergeImportedLayouts(current: VisualComposition['layouts'], imported: VisualComposition['layouts'], context: ImportMergeContext): Record<string, VisualLayoutOverride> {
