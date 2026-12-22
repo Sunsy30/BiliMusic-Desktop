@@ -52,6 +52,7 @@ macro_rules! plugin_env {
 
 pub use desktop::{InstallPlan, PlanConsent, RollbackPreview};
 pub use executable_package::{ExecutablePlugin, Grant};
+pub(crate) use executable_package::{valid_stage_presentation, valid_stage_style};
 pub use icon_themes::IconThemeSelection;
 #[cfg(any(test, feature = "test-platform-adapter"))]
 #[allow(unused_imports)]

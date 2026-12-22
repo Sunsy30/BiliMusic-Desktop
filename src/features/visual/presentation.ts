@@ -1,7 +1,10 @@
 /* eslint-disable sonarjs/cognitive-complexity -- The presenter keeps compile staging, role mount/fallback and lifecycle transitions in one bounded controller. */
-import {compileVisualEffect, compileVisualWidget, type CompiledEffect, type CompiledWidget, type VisualRoleName} from './compiler'
+import {compileVisualEffect, compileVisualWidget, syncCompiledParamResolutions, type CompiledEffect, type CompiledWidget, type VisualRoleName} from './compiler'
+import {getVisualComposition, subscribeVisualComposition} from './composition'
+import {resolveVisualEffectiveAppearance, visualEffectiveTargetParams, type VisualEffectiveAppearance} from './optionBindings'
+import {emptyVisualComposition, type VisualComposition} from './compositionModel'
 import {createVisualEffectExecutor, type VisualEffectExecutor, type VisualExecutorStats, type VisualRenderMode} from './executor'
-import {getVisualExtension, getVisualSelection, subscribeVisualSelection} from './host'
+import {getVisualExtension, getVisualSelection, isVisualSelectionCurrent, subscribeVisualSelection} from './host'
 import {getSharedVisualWriterRegistry, type VisualRuntimeError, type VisualSchedulerScope, type VisualTargetBinding, type VisualWriterRegistry} from './motion'
 import {getSharedVisualScheduler, type VisualFrameScheduler, type VisualSchedulerStats} from './sampler'
 import {normalizeVisualTarget, type VisualEffectiveEntry, type VisualExtension, type VisualSelectionSnapshot, type VisualSource} from './rules'
@@ -70,6 +73,7 @@ export type VisualPresenterOptions = {
   readonly mode?: VisualRenderMode
   readonly reducedMotion?: boolean | (() => boolean)
   readonly snapshot?: VisualSelectionSnapshot
+  readonly composition?: VisualComposition
   readonly extensionResolver?: (pluginId: string, digest?: string) => VisualExtension | undefined
   readonly onStatus?: (status: VisualMountStatus) => void
   readonly onError?: (failure: VisualPresentationFailure) => void
@@ -262,9 +266,15 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
   const handles = new Map<MountInternal, VisualRoleMount>()
   const visibilityPaused = new Set<VisualEffectExecutor>()
   const visibilityTarget = typeof document !== 'undefined' ? document : undefined
+  const emptyComposition = emptyVisualComposition()
   let currentSnapshot = fixedSnapshot ?? getVisualSelection()
+  const fixedComposition = options.composition
+  const liveComposition = fixedComposition === undefined && (fixedSnapshot === undefined || isVisualSelectionCurrent(fixedSnapshot))
+  let currentComposition = liveComposition ? getVisualComposition() : (fixedComposition ?? emptyComposition)
+  let currentAppearance: VisualEffectiveAppearance = resolveVisualEffectiveAppearance(currentSnapshot, currentComposition)
   let precompiled = new Map<string, Precompiled>()
   let unsubscribeSelection: (() => void) | undefined
+  let unsubscribeComposition: (() => void) | undefined
   let disposed = false
   let hidden = false
   let compileCount = 0
@@ -384,12 +394,17 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
     })
   }
 
+  function entryCompileParams(snapshot: VisualSelectionSnapshot, entry: VisualEffectiveEntry, appearance: VisualEffectiveAppearance): Readonly<Record<string, unknown>> | undefined {
+    if (snapshot.resolvedParams && Object.hasOwn(snapshot.resolvedParams, entry.target)) return snapshot.resolvedParams[entry.target]
+    return visualEffectiveTargetParams(appearance, entry.target) ?? appearance.params
+  }
+
   function compileSnapshot(snapshot: VisualSelectionSnapshot) {
     const result = new Map<string, Precompiled>()
-    const params = snapshot.preset?.params
     for (const entry of snapshot.entries) {
       if (entry.kind !== 'plugin' || (entry.category !== 'effects' && entry.category !== 'widgets')) continue
       const reference = entry.reference ?? entry.target
+      const params = entryCompileParams(snapshot, entry, currentAppearance)
       const signature = JSON.stringify([reference, entry.digest ?? '', entry.category, entry.plugin ?? '', params ?? null, snapshot.platform])
       const started = nowMs()
       compileCount++
@@ -533,6 +548,7 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
   }
 
   function applySnapshot(snapshot: VisualSelectionSnapshot, changeKind: SelectionChangeKind) {
+    currentAppearance = resolveVisualEffectiveAppearance(snapshot, currentComposition)
     compileSnapshot(snapshot)
     const plans = new Map<MountInternal, MountPlan>()
     const retained = new Set<string>()
@@ -714,12 +730,39 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
     applySnapshot(snapshot, change.kind)
   }
 
+  function refreshAppearanceParams() {
+    if (disposed) return
+    currentAppearance = resolveVisualEffectiveAppearance(currentSnapshot, currentComposition)
+    for (const mount of mounts) {
+      if (!mount.entry || !mount.compiled) continue
+      const params = entryCompileParams(currentSnapshot, mount.entry, currentAppearance)
+      syncCompiledParamResolutions(mount.compiled, params)
+    }
+    for (const [target, result] of precompiled) {
+      if (!result.ok) continue
+      const entry = currentSnapshot.byTarget[target]
+      if (!entry) continue
+      syncCompiledParamResolutions(result.compiled, entryCompileParams(currentSnapshot, entry, currentAppearance))
+    }
+  }
+
   // A host-provided snapshot is immutable for a window-scoped presenter; the
   // application presenters subscribe before compiling the initial snapshot so
   // an update cannot slip between reading the selection and listening.
   if (!fixedSnapshot) {
     unsubscribeSelection = subscribeVisualSelection(onSelection)
     currentSnapshot = getVisualSelection()
+  }
+  if (liveComposition) {
+    unsubscribeComposition = subscribeVisualComposition(() => {
+      if (disposed) return
+      const next = getVisualComposition()
+      if (next === currentComposition) return
+      currentComposition = next
+      refreshAppearanceParams()
+    })
+    currentComposition = getVisualComposition()
+    currentAppearance = resolveVisualEffectiveAppearance(currentSnapshot, currentComposition)
   }
   visibilityTarget?.addEventListener?.('visibilitychange', onVisibilityChange)
   applySnapshot(currentSnapshot, 'commit')
@@ -738,6 +781,7 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
     refresh() {
       if (disposed) return
       currentSnapshot = fixedSnapshot ?? getVisualSelection()
+      currentComposition = liveComposition ? getVisualComposition() : (fixedComposition ?? emptyComposition)
       applySnapshot(currentSnapshot, 'commit')
     },
     destroy() {
@@ -745,6 +789,8 @@ export function createVisualPresenter(options: VisualPresenterOptions = {}): Vis
       disposed = true
       unsubscribeSelection?.()
       unsubscribeSelection = undefined
+      unsubscribeComposition?.()
+      unsubscribeComposition = undefined
       visibilityTarget?.removeEventListener?.('visibilitychange', onVisibilityChange)
       for (const mount of [...mounts]) {
         mount.disposed = true

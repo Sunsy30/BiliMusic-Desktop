@@ -401,12 +401,14 @@ export function diffKindLabel(kind: CompositionDiffItem['kind']): string {
   if (kind === 'layout') return '布局树'
   if (kind === 'adjustment') return '区域调整'
   if (kind === 'instance-params') return '实例参数'
+  if (kind === 'option-params') return '选项参数'
   return '参数'
 }
 
 export function diffTargetLabel(item: CompositionDiffItem): string {
   if (item.kind === 'params') return item.key
   if (item.kind === 'instance-params') return `${item.instancePath} · ${item.param}`
+  if (item.kind === 'option-params') return item.key
   if (item.kind === 'adjustment') return `${item.target} · ${item.region}`
   return item.target
 }
@@ -414,6 +416,7 @@ export function diffTargetLabel(item: CompositionDiffItem): string {
 export function diffItemKey(item: CompositionDiffItem): string {
   if (item.kind === 'params') return `params:${item.scope ?? 'global'}:${item.key}`
   if (item.kind === 'instance-params') return `instance-params:${item.scope}:${item.key}:${item.param}`
+  if (item.kind === 'option-params') return `option-params:${item.scope}:${item.compositionRef ?? ''}:${item.key}`
   if (item.kind === 'layout') return `layout:${item.device}:${item.target}`
   if (item.kind === 'adjustment') return `adjustment:${item.device}:${item.target}:${item.region}`
   return `binding:${item.scope}:${item.target}`
@@ -501,7 +504,7 @@ export function importDeviceLabel(device: string, windowName?: string): string {
 
 export function importDiffScopeLabel(item: CompositionDiffItem): string {
   if (item.kind === 'binding') return importDeviceLabel(item.scope)
-  if (item.kind === 'params' || item.kind === 'instance-params') return importDeviceLabel(item.scope ?? 'global')
+  if (item.kind === 'params' || item.kind === 'instance-params' || item.kind === 'option-params') return importDeviceLabel(item.scope ?? 'global')
   return importDeviceLabel(item.device)
 }
 
@@ -529,6 +532,7 @@ export function importParamLabel(key: string, declared?: Readonly<Record<string,
 export function importDiffTargetLabel(item: CompositionDiffItem, declaredParams?: Readonly<Record<string, string>>, paramIndex?: number): string {
   if (item.kind === 'params') return importParamLabel(item.key, declaredParams, paramIndex)
   if (item.kind === 'instance-params') return importParamLabel(item.param, declaredParams, paramIndex)
+  if (item.kind === 'option-params') return importParamLabel(item.key, declaredParams, paramIndex)
   if (item.kind === 'adjustment') return `${importLayoutTargetLabel(item.target)} · ${compositionRegionPublicLabel(item.region)}`
   if (item.kind === 'layout') return `${importLayoutTargetLabel(item.target)}布局`
   return importBindingTargetLabel(item.target)
@@ -561,7 +565,7 @@ function sanitizeImportRegionNames(value: string): string {
 }
 
 export function importDiffValueLabel(item: CompositionDiffItem, value: string): string {
-  if (item.kind === 'params' || item.kind === 'instance-params') return value
+  if (item.kind === 'params' || item.kind === 'instance-params' || item.kind === 'option-params') return value
   if (item.kind === 'layout') return importLayoutValueLabel(value)
   if (item.kind === 'adjustment') return sanitizeImportRegionNames(value)
   return importChoiceValueLabel(value)

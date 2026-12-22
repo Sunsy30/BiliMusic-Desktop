@@ -226,7 +226,16 @@ function selectionKey(snapshot: VisualSelectionSnapshot) {
     window: snapshot.window,
     reducedMotion: snapshot.reducedMotion,
     intents: snapshot.intents,
-    preset: snapshot.preset ? {reference: snapshot.preset.reference, digest: snapshot.preset.digest, params: snapshot.preset.params, layout: snapshot.preset.layout, bindings: snapshot.preset.bindings} : undefined,
+    preset: snapshot.preset
+      ? {
+          reference: snapshot.preset.reference,
+          digest: snapshot.preset.digest,
+          params: snapshot.preset.params,
+          ...(snapshot.preset.options ? {options: snapshot.preset.options} : {}),
+          layout: snapshot.preset.layout,
+          bindings: snapshot.preset.bindings
+        }
+      : undefined,
     entries: snapshot.entries.map(entry => ({
       target: entry.target,
       kind: entry.kind,

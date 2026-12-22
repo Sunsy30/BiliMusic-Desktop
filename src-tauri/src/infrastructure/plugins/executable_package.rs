@@ -19,6 +19,7 @@ use std::{
     io::{Cursor, Read},
     sync::Arc,
 };
+pub(crate) use visual::{valid_stage_presentation, valid_stage_style};
 
 const BMPLUGIN: &str = "bmplugin/1";
 const DECLARATION: &str = "declaration/1";

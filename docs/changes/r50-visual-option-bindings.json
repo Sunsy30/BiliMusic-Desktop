@@ -1,0 +1,8 @@
+{
+  "kind": "internal",
+  "platforms": [
+    "all"
+  ],
+  "summary": "播放搭配选项绑定统一解析并接入布局、特效、小组件、预览与独立窗口。",
+  "detail": "按 R50 在 compositionModel v1 中新增可选受限 optionParams 覆盖表（按设备/窗口作用域与稳定预设引用保存公开选项值，同名选项跨预设不串值），复用 R48 实例身份与 R49 options 声明及跨文件校验，不新增包契约、不提升客户端版本；带 options 的预设仍要求最低宿主版本 0.6.4。新增统一解析 resolveVisualEffectiveAppearance/resolveVisualEffectiveParams：一次产出选项生效值、分实例组件/特效参数、受控局部样式规则与可选区域显示规则；声明默认位于旧预设/旧参数之上且低于独立实例覆盖，选项覆盖高于关联实例，清除覆盖后恢复各实例原独立值；平台条件与 when 条件失活时不应用绑定。组件/特效绑定仅命中唯一稳定实例及已声明参数并复核类型范围；样式绑定仅写入受控白名单部件/属性并校验安全值，编译进带唯一 data-presentation 作用域的样式表且匹配当前 layoutRef；区域绑定只隐藏实际仍为 optional 且无 requiredAction 的可见区域，运行时不隐藏必需动作或注入内容。layoutSurface、VisualLayoutView/ReadOnly、presentation 与 visualBridge、CompositionPreview、悬浮歌词模型/请求与窗口阶段、VisualVolumeControl 均读取同一解析结果；呈现器订阅搭配变化并原地更新已编译参数映射，保持同一 compiled 对象、executor 与挂载，不重复编译、不 remount 播放器或创建音频；窗口阶段补充 resolvedParams、presentation、styles 受限传递与 Rust 侧校验转发。同步导入导出、作用域合并/恢复、清理、差异与概览、编辑器辅助标签、M13 文档与定向回归；未新增 M14 界面，R51 提交事务与 UI 保持不变。 按 #318 复核补齐：区分选项控件占位值与真实赋值，未声明 default 且无覆盖值时不再生成样式规则、隐藏可选区域或改写组件参数，未赋值选项也不参与 when 条件比较，清除或恢复作用域后回到原表现；具名搭配只读取自身稳定引用，不再隐式回退 global * 通配值，显式通配仅用于无作用域调用；数值步长统一以 min ?? 0 为起点并按 R49 共享 stepTolerance 1e-9 校验；复用 R48 原子失败处理检查 optionParams 合并与解析，超预算时抛出 VisualCompositionImportError 并保留原状态；运行时 surface 样式绑定仅接受布局根节点路径且按 R49 styleEnumRules 校验枚举值，局部样式选择器按目标节点隔离相邻实例。同步对齐 R49 #317 正例的默认刻度与 align-items 样本更新 R50 测试。#318 在运行时复用 SDK 的数字样式校验，拒绝无效单位及非整数层级。"
+}

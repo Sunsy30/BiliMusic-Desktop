@@ -1,4 +1,4 @@
-import {VISUAL, validateVisualDocument} from '../../../packages/plugin-sdk/contract.mjs'
+import {VISUAL, parseVisualPresetOptions, validateVisualDocument, type VisualOptionDeclaration} from '../../../packages/plugin-sdk/contract.mjs'
 import {assessCapabilityAccess, selectCapabilityProvider, sortCapabilityProviders, type CapabilityProviderDescriptor} from '../../domain/capabilitySelection'
 import {expandVisualLayoutDocument, getVisualBuiltinLayout, isVisualDerivedLayoutDocument, type VisualBuiltinLayoutReference} from './layout'
 import {resolveVisualDeviceContext, VISUAL_DEVICE_MAIN_WINDOW, visualDeviceKeys} from './device'
@@ -83,6 +83,7 @@ export type ActiveVisualPreset = {
   readonly title: string
   readonly digest: string
   readonly params: Readonly<Record<string, number | boolean | string>>
+  readonly options?: readonly VisualOptionDeclaration[]
   readonly layout?: string
   readonly bindings: Readonly<Record<string, string>>
 }
@@ -105,6 +106,9 @@ export type VisualSelectionSnapshot = {
   readonly byTarget: Readonly<Record<string, VisualEffectiveEntry>>
   readonly preset?: ActiveVisualPreset
   readonly conflicts: readonly VisualTransitionConflict[]
+  /** Optional per-instance resolved values carried by the isolated plugin
+   * window stage. Host snapshots resolve live appearance from composition. */
+  readonly resolvedParams?: Readonly<Record<string, Readonly<Record<string, number | boolean | string>>>>
 }
 
 export type VisualResolutionContext = {
@@ -1141,6 +1145,14 @@ function presetDefaultsFrom(catalog: VisualCatalog, presetEntry: VisualEffective
     title: presetRecord.record.title,
     digest: presetRecord.record.digest,
     params: Object.freeze({...merged.params}),
+    ...(() => {
+      try {
+        const options = parseVisualPresetOptions(presetRecord.record.document)
+        return options.length ? {options} : {}
+      } catch {
+        return {}
+      }
+    })(),
     ...(merged.layout ? {layout: merged.layout} : {}),
     bindings: Object.freeze({...merged.bindings})
   })

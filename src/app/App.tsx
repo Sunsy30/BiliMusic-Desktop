@@ -969,6 +969,7 @@ export function App() {
       origin={surface.origin}
       surface={surface.surface}
       params={surface.params}
+      appearance={surface.appearance}
       override={surface.override}
       slots={options.slots}
       nodeClasses={options.nodeClasses}
@@ -1276,6 +1277,7 @@ export function App() {
             origin={barSurface.origin}
             surface={barSurface.surface}
             params={barSurface.params}
+            appearance={barSurface.appearance}
             override={barSurface.override}
             hostLayout={barBuiltin ? (isMobile ? 'mobile' : 'desktop') : undefined}
             inactive={barInactive}

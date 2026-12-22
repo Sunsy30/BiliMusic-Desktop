@@ -204,6 +204,7 @@ export type VisualCompileParameter = {
   readonly max?: number
   readonly step?: number
   readonly values?: readonly string[]
+  readonly maxLength?: number
   readonly default: string | number | boolean
   readonly resolved: string | number | boolean
 }
@@ -272,9 +273,49 @@ function compileParams(value: unknown, field: string, overrides: Readonly<Record
         resolved = textValue(candidate, `${field}.${id}`, maxLength ?? 4096, 0)
       }
     }
-    result.set(id, Object.freeze({id, type, ...(unit === undefined ? {} : {unit}), ...(min === undefined ? {} : {min}), ...(max === undefined ? {} : {max}), ...(step === undefined ? {} : {step}), ...(values === undefined ? {} : {values}), default: defaultValue, resolved}))
+    result.set(
+      id,
+      Object.freeze({id, type, ...(unit === undefined ? {} : {unit}), ...(min === undefined ? {} : {min}), ...(max === undefined ? {} : {max}), ...(step === undefined ? {} : {step}), ...(values === undefined ? {} : {values}), ...(maxLength === undefined ? {} : {maxLength}), default: defaultValue, resolved})
+    )
   }
   return result
+}
+
+function resolvedCompiledParam(param: VisualCompileParameter, candidate: unknown): string | number | boolean | undefined {
+  let resolved: string | number | boolean | undefined
+  try {
+    if (param.type === 'number') {
+      const valid = typeof candidate === 'number' && Number.isFinite(candidate) && !(param.min !== undefined && candidate < param.min) && !(param.max !== undefined && candidate > param.max)
+      if (valid) resolved = candidate
+    } else if (param.type === 'color') {
+      if (typeof candidate === 'string') {
+        parseVisualColor(candidate)
+        resolved = candidate
+      }
+    } else if (param.type === 'boolean') {
+      if (typeof candidate === 'boolean') resolved = candidate
+    } else if (param.type === 'enum') {
+      if (typeof candidate === 'string' && (param.values ?? []).includes(candidate)) resolved = candidate
+    } else if (typeof candidate === 'string' && candidate.length <= (param.maxLength ?? 4096)) {
+      resolved = candidate
+    }
+  } catch {
+    resolved = undefined
+  }
+  return resolved
+}
+
+/** Update only resolved parameter values on an existing compiled document.
+ * Nodes, tracks, paths, gestures and the Map identity stay untouched so live
+ * executors and gesture models observe new values without recompiling. */
+export function syncCompiledParamResolutions(compiled: CompiledEffect | CompiledWidget, overrides: Readonly<Record<string, unknown>> | undefined): void {
+  for (const [id, param] of compiled.params) {
+    const candidate = overrides && Object.hasOwn(overrides, id) ? overrides[id] : undefined
+    const resolved = candidate === undefined ? param.default : (resolvedCompiledParam(param, candidate) ?? param.default)
+    if (Object.is(resolved, param.resolved)) continue
+    const params = compiled.params as Map<string, VisualCompileParameter>
+    params.set(id, Object.freeze({...param, resolved}))
+  }
 }
 
 export type CompiledNode = {

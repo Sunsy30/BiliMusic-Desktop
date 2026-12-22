@@ -2096,10 +2096,12 @@ fn part_value(value: &str, spec: &Value) -> Option<()> {
         if token.starts_with("--") && !contains_str(spec["tokens"].as_array()?, token) {
             return None;
         }
-        if matches!(
-            token.to_ascii_lowercase().as_str(),
-            "fixed" | "sticky" | "inherit" | "unset" | "revert" | "initial"
-        ) {
+    }
+    for token in value.split(|c: char| !c.is_ascii_alphanumeric() && c != '_') {
+        if ["fixed", "sticky", "inherit", "unset", "revert", "initial"]
+            .iter()
+            .any(|keyword| token.eq_ignore_ascii_case(keyword))
+        {
             return None;
         }
     }
@@ -2215,6 +2217,29 @@ fn validate_presentation(value: &Value) -> Option<()> {
         }
     }
     Some(())
+}
+
+pub(crate) fn valid_stage_presentation(value: &Value) -> bool {
+    validate_presentation(value).is_some()
+}
+
+pub(crate) fn valid_stage_style(node: &str, part: &str, property: &str, value: &str) -> bool {
+    let spec = &visual()["presentation"];
+    let valid_node = !node.is_empty()
+        && node.len() <= 64
+        && node.as_bytes()[0].is_ascii_alphabetic()
+        && node
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'));
+    if !valid_node {
+        return false;
+    }
+    let listed = |field: &str, entry: &str| {
+        spec[field]
+            .as_array()
+            .is_some_and(|items| items.iter().any(|item| item.as_str() == Some(entry)))
+    };
+    listed("parts", part) && listed("properties", property) && part_value(value, spec).is_some()
 }
 
 fn option_limit(name: &str) -> usize {
@@ -4149,7 +4174,16 @@ mod tests {
         let valid = json!({"rules":[{"part":"surface","set":{"background":"linear-gradient(90deg, var(--layout-face), #ccc)"}}],
           "navigation":{"display":"text","input":"keys","initial":"lyrics","pages":{"lyrics":{"menu":"queue"},"queue":{"select":"confirm","menu":"back"}}}});
         assert!(super::validate_presentation(&valid).is_some());
-        for bad in ["url(x)", "fixed", "image-set(x)", "var(--secret)", "red;}"] {
+        for bad in [
+            "url(x)",
+            "fixed",
+            "-webkit-sticky",
+            "foo-fixed",
+            "FOO-INITIAL",
+            "image-set(x)",
+            "var(--secret)",
+            "red;}",
+        ] {
             assert!(
                 super::validate_presentation(
                     &json!({"rules":[{"part":"surface","set":{"background":bad}}]})
@@ -4157,6 +4191,18 @@ mod tests {
                 .is_none()
             );
         }
+        assert!(super::valid_stage_style(
+            "root",
+            "heading.primary",
+            "color",
+            "#00ff00"
+        ));
+        assert!(!super::valid_stage_style(
+            "root",
+            "heading.primary",
+            "color",
+            "foo-fixed"
+        ));
     }
 
     #[test]
