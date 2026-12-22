@@ -54,6 +54,7 @@ import {
   withScopedDraftRegionRestore,
   type PreparedVisualSelection,
   type VisualCatalogListing,
+  type VisualCompositionDiff,
   type VisualCompositionState,
   type VisualIntents,
   type VisualLayoutNode,
@@ -99,6 +100,10 @@ type DraftEditContext = {
 }
 
 type ImportPrepareOutcome = {readonly ok: true; readonly prepared: Extract<PreparedVisualSelection, {readonly ok: true}>} | {readonly ok: false; readonly error: string}
+
+type ImportParseOutcome = {readonly ok: true; readonly state: VisualCompositionState; readonly warnings: readonly string[]} | {readonly ok: false; readonly error: string}
+
+type ImportMergeOutcome = {readonly ok: true; readonly state: VisualCompositionState; readonly diffs: readonly VisualCompositionDiff[]} | {readonly ok: false; readonly error: string}
 
 type AddDraftResult = {readonly state: VisualCompositionState; readonly added?: string}
 
@@ -239,6 +244,23 @@ function buildImportMerge(parsedState: VisualCompositionState, target: EditTarge
     platform: target.platform,
     ...(scopedImport.sourceScope ? {sourceScope: scopedImport.sourceScope} : {})
   })
+}
+
+function parseImportPayload(text: string): ImportParseOutcome {
+  const parsed = parseVisualCompositionImport(text)
+  if (!parsed.ok) return {ok: false, error: parsed.reason}
+  return {ok: true, state: parsed.state, warnings: parsed.warnings}
+}
+
+function mergeImportPayload(parsed: Extract<ImportParseOutcome, {readonly ok: true}>, target: EditTarget, currentState: VisualCompositionState): ImportMergeOutcome {
+  let state: VisualCompositionState
+  try {
+    state = buildImportMerge(parsed.state, target, currentState)
+  } catch (mergeError) {
+    if (mergeError instanceof VisualCompositionImportError) return {ok: false, error: mergeError.message}
+    return {ok: false, error: '无法合并导入的搭配'}
+  }
+  return {ok: true, state, diffs: diffVisualComposition(currentState, state)}
 }
 
 async function prepareImportSelection(merged: VisualCompositionState, baseline: EditorBaseline): Promise<ImportPrepareOutcome> {
@@ -571,29 +593,22 @@ function useImportFlow(options: ImportFlowOptions) {
     setBusy(false)
     setError('')
     replaceCandidate(undefined)
-    const parsed = parseVisualCompositionImport(input.current)
+    const parsed = parseImportPayload(input.current)
     if (!parsed.ok) {
-      setError(parsed.reason)
+      setError(parsed.error)
       return
     }
     const target = options.readTarget()
     const currentState = options.readCurrentState()
-    let merged: VisualCompositionState
-    try {
-      merged = buildImportMerge(parsed.state, target, currentState)
-    } catch (mergeError) {
-      if (mergeError instanceof VisualCompositionImportError) {
-        setError(mergeError.message)
-      } else {
-        setError('无法合并导入的搭配')
-      }
+    const merge = mergeImportPayload(parsed, target, currentState)
+    if (!merge.ok) {
+      setError(merge.error)
       return
     }
-    const diffs = diffVisualComposition(currentState, merged)
     const baseline = options.readBaseline()
     setBusy(true)
     try {
-      const outcome = await prepareImportSelection(merged, baseline)
+      const outcome = await prepareImportSelection(merge.state, baseline)
       if (flowToken.current !== token) {
         if (outcome.ok) outcome.prepared.dispose()
         return
@@ -608,11 +623,11 @@ function useImportFlow(options: ImportFlowOptions) {
         return
       }
       replaceCandidate({
-        state: merged,
+        state: merge.state,
         prepared: outcome.prepared,
         missing: missingVisualDependencies(outcome.prepared.snapshot),
         warnings: parsed.warnings,
-        diffs,
+        diffs: merge.diffs,
         target: {device: target.device, window: target.window, platform: target.platform}
       })
     } catch {
