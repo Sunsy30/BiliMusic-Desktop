@@ -167,7 +167,7 @@ export type ViewDeclaration =
       skeleton?: 'list' | 'detail' | 'grid'
       icon?: IconReference
       fallback?: string
-      components?: Array<'Stack' | 'Grid' | 'Text' | 'Button' | 'Input' | 'Tabs' | 'Skeleton' | 'Artwork' | 'TrackRow' | 'TrackList' | 'VideoPicker' | 'Menu' | 'Status' | 'Divider' | 'Surface' | 'Notice' | 'Badge' | 'Icon' | 'IconButton' | 'Pressable' | 'Dialog' | 'DialogFooter'>
+      components?: Array<'Stack' | 'Grid' | 'Text' | 'Button' | 'Input' | 'Tabs' | 'Skeleton' | 'Artwork' | 'TrackRow' | 'TrackList' | 'VideoPicker' | 'Menu' | 'Status' | 'Progress' | 'Divider' | 'Surface' | 'Notice' | 'Badge' | 'Icon' | 'IconButton' | 'Pressable' | 'Dialog' | 'DialogFooter'>
     }
 export type BrowseRequest = {directory: string; sort?: string; filters?: Array<{key: string; value: string}>; listRevision?: string; cursor?: string; limit?: number; orderOffset?: number; entries?: Array<string>}
 export type ContentPlayback = {kind: 'source'; source: {provider: 'bilibili'; videoId: string; partId?: string; part?: number}} | {kind: 'track'; track: string} | {kind: 'resolve'; resolver: string} | {kind: 'match'; title: string; artists: Array<string>; durationMs?: number; album?: string}
@@ -223,7 +223,8 @@ export type TrackRowProps = {snapshot: string; sourceEntryId: string; rank?: num
 export type TrackListProps = {snapshot: string; ranked?: boolean}
 export type VideoPickerProps = {snapshot: string; sourceEntryId: string}
 export type MenuProps = {label: string; items: Array<{id: string; label: string; icon?: IconReference; disabled?: boolean; description?: string; tone?: 'default' | 'danger'; checked?: boolean}>; title?: string; description?: string; trigger?: {icon?: IconReference; label?: string; iconOnly?: boolean}}
-export type StatusProps = {state: 'loading' | 'empty' | 'error' | 'stale' | 'ready'; message?: string}
+export type StatusProps = {state: 'loading' | 'empty' | 'error' | 'stale' | 'ready'; message?: string; busy?: boolean; role?: 'status' | 'alert'}
+export type ProgressProps = {state?: 'idle' | 'indeterminate' | 'determinate'; completed?: number; total?: number; label?: string; message?: string}
 export type DividerProps = {orientation?: 'horizontal' | 'vertical'}
 export type SurfaceProps = {variant?: 'plain' | 'card' | 'group' | 'featured' | 'inset' | 'accent'; padding?: 'none' | 'small' | 'medium' | 'large'}
 export type NoticeProps = {tone: 'info' | 'success' | 'warning' | 'error'; title?: string; message?: string; icon?: IconReference}
@@ -247,6 +248,7 @@ export type StandardNode =
   | {component: 'VideoPicker'; props: VideoPickerProps}
   | {component: 'Menu'; props: MenuProps}
   | {component: 'Status'; props: StatusProps}
+  | {component: 'Progress'; props: ProgressProps}
   | {component: 'Divider'; props: DividerProps}
   | {component: 'Surface'; props: SurfaceProps}
   | {component: 'Notice'; props: NoticeProps}
@@ -432,6 +434,7 @@ export type ProtocolPayloads = {
   VideoPickerProps: VideoPickerProps
   MenuProps: MenuProps
   StatusProps: StatusProps
+  ProgressProps: ProgressProps
   DividerProps: DividerProps
   SurfaceProps: SurfaceProps
   NoticeProps: NoticeProps

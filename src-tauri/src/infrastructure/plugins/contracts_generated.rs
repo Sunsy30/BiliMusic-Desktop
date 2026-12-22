@@ -19,6 +19,7 @@ pub(super) const COMPONENTS: &[&str] = &[
     "VideoPicker",
     "Menu",
     "Status",
+    "Progress",
     "Divider",
     "Surface",
     "Notice",

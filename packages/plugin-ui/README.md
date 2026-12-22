@@ -32,7 +32,7 @@ export default defineView((root, state) => {
 
 当前标准页上下文只提供受限元素树、同步渲染和微任务队列。`useState` 与 `useLayoutEffect` 当前可用；`useEffect` 以及各项计时器、异步状态能力尚未交付，依赖未发布的 `standard-ui.timers` 和 `standard-ui.async-state`。这两个 feature 当前不会出现在 `host.getInfo().features` 中，视图内不要调用 `useEffect` 或依赖计时器，也不要按原型协议预留调用。网络、存储、播放请求和其他异步逻辑放到业务入口，通过已授权的 SDK 能力完成，再把结果作为页面状态更新交给视图。
 
-运行前读取 `host.getInfo()` 的 `protocols`、`components` 与 `features`。当前已交付的粗粒度 feature 是 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons`、`standard-ui.input`、`standard-ui.overlay`、`standard-ui.controls` 和 `standard-ui.menu`；组件只有列在 `components` 中且清单白名单已声明时才可用，缺少所需项时提供回退。`minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部组件和 feature；插件应按 `host.getInfo()` 检查能力并提供降级路径，不要预先提高 `minAppVersion` 到未发布的版本号。
+运行前读取 `host.getInfo()` 的 `protocols`、`components` 与 `features`。当前已交付的粗粒度 feature 是 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons`、`standard-ui.input`、`standard-ui.overlay`、`standard-ui.controls` 和 `standard-ui.menu`；组件只有列在 `components` 中且清单白名单已声明时才可用，缺少所需项时提供回退。`minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部组件和 feature；插件应按 `host.getInfo()` 检查能力并提供降级路径，不要预先提高 `minAppVersion` 到未发布的版本号。扩展 `Status` 属性（`busy`/`role`）与新增 `Progress` 不单独占用粗粒度 feature，随 `standard-ui: 2` 同批交付；使用前须确认 `protocols['standard-ui']` 支持 2 且宿主 `components` 与视图清单白名单包含对应组件。
 
 `Text` 支持 `display`、`heading`、`title`、`body`、`label`、`caption`、`eyebrow` 语义变体；日期可设置 `semantic: 'time'` 渲染为 `<time>`，并用 `accessibleLabel` 提供完整读法。`Surface` 的 `featured` 变体由宿主主题绘制强调渐变，扩展主题可由 material paint 覆盖，插件不能附加自定义样式。
 
@@ -49,6 +49,12 @@ export default defineView((root, state) => {
 对话框打开期间背景保持锁定、不穿透。`presentation: 'auto'` 在桌面呈现对话框、紧凑布局呈现 sheet；`'dialog'` 强制对话框；`'sheet'` 在移动端为 sheet，在车机/大屏确定性降级为对话框。`scroll: 'body'` 固定标题与页脚、仅内容区滚动，`'panel'` 让整个面板滚动。标题与可选 `description` 分别关联 `aria-labelledby`/`aria-describedby`。初始焦点依次为对话框内首个可见且可聚焦的 `Input.autofocus`、首个启用的内容或页脚交互控件、关闭按钮、面板；关闭后恢复触发器，页面隐藏或卸载时不恢复。页面级 `Input.autofocus` 跳过 `Dialog` 子树，树中存在标准 `Dialog` 时不会自动聚焦背景控件。标准对话框永不标记为宿主信任层。详见[标准页运行时](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/STANDARD_RUNTIME.md#对话框组件行为)。
 
 `Button` 保留旧 `tone`/`icon`，新增 `variant`（`default`、`primary`、`secondary`、`ghost`、`danger`，显式 `variant` 优先）、`size`（`compact`、`default`）、`full`、`busy` 与 `accessibleLabel`。`IconButton` 的 `label` 必填并映射为 `aria-label` 与 `title`，支持 `tone`（`default`、`ghost`、`danger`）、`size`、`busy` 与 `disabled`；`Button`/`IconButton` 的图标字段使用严格 `IconReference`。`busy` 期间宿主阻止本地重复 `press` 并设置 `aria-busy`；由宿主管理的在途异步忙碌状态留待 Phase 4，本批只预留合同字段。`Pressable` 提供整行 button 语义：点击与 Enter/Space 派发 `press`，桌面指针双击派发 `doublePress`，触摸与粗指针忽略双击；支持 `disabled`、`current`，且不能包含交互子组件（构建期和运行期均拒绝）。`Menu` 复用共享 ActionMenu，支持 `title`、`description`、触发器图标与仅图标触发器，以及菜单项的 `description`、`tone: 'danger'` 和 `checked` 勾选状态；危险项保留错误色与可访问描述，方向键/Home/End 跳过禁用项，关闭后焦点回到触发器。所有可点击控件与菜单项的触控目标不小于 44px。使用这些能力前检查 `standard-ui.controls`、`standard-ui.menu` 或 `standard-ui.overlay`。
+
+## 状态与进度
+
+`Status` 保留 `state`（`loading`、`empty`、`error`、`stale`、`ready`）、`message` 与 `retry`/`refresh` 事件，新增可选 `busy` 与 `role`（`status` 或 `alert`）。未指定 `role` 时 `error` 使用 `alert`（assertive），其他状态使用 `status`（polite）；消息区是带 `aria-atomic` 的持续 live region，相同角色与消息的重渲染或 `busy` 切换不会重复播报，消息变化在原位更新。`busy` 或 `loading` 时显示 spinner、设置 `aria-busy` 并禁用 `retry`/`refresh` 按钮；`loading` 且未提供 `message`、`busy`、`role` 时继续显示旧版骨架占位。重试与刷新按钮位于 live region 之外，保持至少 44px 触控高度。
+
+`Progress` 接受 `state`（`idle`、`indeterminate`、`determinate`）、成对 `completed`/`total`（`completed <= total`、`total >= 1`）、`label` 与 `message`，不产生事件；省略 `state` 时提供计数按 `determinate` 处理，否则按 `indeterminate` 处理。宿主渲染 `role="progressbar"`，带计数的 `determinate`/`idle` 暴露 `aria-valuemin`、`aria-valuemax`、`aria-valuenow` 与 `aria-valuetext`（`completed / total`），`indeterminate` 省略数值并设置 `aria-busy="true"`；`label` 通过 `aria-labelledby` 提供可访问名称（缺省为宿主通用名称“进度”），`message` 通过 `aria-describedby` 关联并可见展示。`Progress` 不创建额外 live region，避免高频进度更新打扰读屏；减少动效时停用不确定动画与过渡并显示静态标记。`cancel`、`cancellable`、`cancelLabel` 在 Phase 4 控制通道交付前未发布，合同不包含这些字段，也不能作为普通并发 action 派发；当前批次不提供计时器或异步状态能力。
 
 ## 在标准页中打开子页
 

@@ -32,7 +32,7 @@ test('standard UI v2 advertises only the delivered primitives and feature tokens
   for (const absent of ['standard-ui.timers', 'standard-ui.async-state']) {
     assert.equal(features.includes(absent), false)
   }
-  for (const name of ['Stack', 'Grid', 'Text', 'Input', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon', 'IconButton', 'Pressable', 'Dialog', 'DialogFooter']) {
+  for (const name of ['Stack', 'Grid', 'Text', 'Input', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon', 'IconButton', 'Pressable', 'Progress', 'Status', 'Dialog', 'DialogFooter']) {
     assert.equal(Object.hasOwn(STANDARD_COMPONENTS, name), true)
   }
   for (const name of ['Card', 'Sheet', 'Image', 'ListItem', 'MediaTile']) {
@@ -184,6 +184,69 @@ test('controls and menu extend legacy props with strict icons, typed variants an
   assert.equal(STANDARD_COMPONENTS.Pressable.children, true)
   assert.deepEqual([...STANDARD_COMPONENTS.Menu.events], ['select'])
   assert.equal(STANDARD_COMPONENTS.Menu.children, false)
+})
+
+test('Status extensions and Progress use closed props and cancel stays unpublished', () => {
+  const node = (component, props) => validateProtocolPayload('StandardNode', {component, props})
+  const accept = (component, props) => assert.deepEqual(node(component, props), {component, props})
+  const rejectNode = (component, props) => assert.throws(() => node(component, props), invalid)
+
+  accept('Status', {state: 'loading'})
+  accept('Status', {state: 'empty', message: '暂无歌曲'})
+  accept('Status', {state: 'error', message: '加载失败', busy: true, role: 'alert'})
+  accept('Status', {state: 'stale', message: '等待刷新', busy: false, role: 'status'})
+  accept('Status', {state: 'ready', message: '已同步', role: 'status'})
+  for (const props of [{}, {state: 'idle'}, {state: 'error', message: ''}, {state: 'error', message: 'x'.repeat(513)}, {state: 'error', busy: 'yes'}, {state: 'error', role: 'note'}, {state: 'error', tone: 'danger'}, {state: 'error', unknown: true}]) {
+    rejectNode('Status', props)
+  }
+
+  for (const props of [
+    {},
+    {state: 'idle'},
+    {state: 'idle', completed: 0, total: 1},
+    {state: 'idle', completed: 2, total: 4, label: '已暂停', message: '等待继续'},
+    {state: 'indeterminate'},
+    {state: 'indeterminate', label: '匹配进度', message: '正在匹配'},
+    {state: 'determinate', completed: 0, total: 1},
+    {state: 'determinate', completed: 10, total: 10, label: '保存进度', message: '已完成'},
+    {completed: 3, total: 10},
+    {state: 'idle', label: '等待', message: '尚未开始'},
+    {state: 'determinate', completed: 2147483647, total: 2147483647, label: 'x'.repeat(512), message: 'y'.repeat(512)}
+  ]) {
+    accept('Progress', props)
+  }
+  for (const props of [
+    {state: 'complete'},
+    {state: 'determinate'},
+    {state: 'determinate', completed: 3},
+    {state: 'determinate', total: 10},
+    {state: 'determinate', completed: 11, total: 10},
+    {state: 'determinate', completed: 1, total: 0},
+    {state: 'indeterminate', completed: 0, total: 1},
+    {state: 'idle', completed: 1},
+    {completed: 3},
+    {total: 3},
+    {completed: 4, total: 3},
+    {completed: -1, total: 3},
+    {completed: 1.5, total: 3},
+    {completed: 3, total: 2.5},
+    {completed: 3, total: 2147483648},
+    {state: 'indeterminate', label: ''},
+    {state: 'indeterminate', message: ''},
+    {state: 'indeterminate', label: 'x'.repeat(513)},
+    {state: 'indeterminate', message: 'x'.repeat(513)},
+    {state: 'indeterminate', cancellable: true},
+    {state: 'indeterminate', cancelLabel: '取消'},
+    {state: 'determinate', completed: 1, total: 2, cancel: true},
+    {state: 'indeterminate', role: 'progressbar'},
+    {state: 'indeterminate', unknown: true}
+  ]) {
+    rejectNode('Progress', props)
+  }
+  assert.deepEqual([...STANDARD_COMPONENTS.Status.events], ['retry', 'refresh'])
+  assert.deepEqual([...STANDARD_COMPONENTS.Progress.events], [])
+  assert.equal(STANDARD_COMPONENTS.Status.children, false)
+  assert.equal(STANDARD_COMPONENTS.Progress.children, false)
 })
 
 test('standard UI layout, display and icon primitives validate their typed props', () => {

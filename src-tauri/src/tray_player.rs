@@ -1,5 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
+use std::sync::{
+    Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use tauri::{
     AppHandle, Emitter, Manager, WebviewWindow,
     menu::{Menu, MenuItem, PredefinedMenuItem},
@@ -128,7 +131,7 @@ fn build_menu(app: &AppHandle, snapshot: Option<&Snapshot>) -> tauri::Result<Men
 
 struct TrayPlayer {
     snapshot: Mutex<Snapshot>,
-    menu_enabled: bool,
+    menu_enabled: AtomicBool,
 }
 
 impl TrayPlayer {
@@ -136,7 +139,7 @@ impl TrayPlayer {
         let Some(tray) = app.tray_by_id("bilimusic") else {
             return Ok(());
         };
-        if self.menu_enabled {
+        if self.menu_enabled.load(Ordering::Relaxed) {
             tray.set_menu(Some(build_menu(app, Some(snapshot))?))?;
         }
         tray.set_tooltip(Some(track_tooltip(snapshot)))?;
@@ -145,6 +148,12 @@ impl TrayPlayer {
 }
 
 pub fn initialize(app: &AppHandle) -> tauri::Result<()> {
+    // Register the state before the tray webview or tray icon can deliver commands
+    // or lifecycle callbacks; the tray page can call snapshot/update before setup ends.
+    app.manage(TrayPlayer {
+        snapshot: Mutex::new(Snapshot::default()),
+        menu_enabled: AtomicBool::new(!cfg!(target_os = "macos")),
+    });
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let panel_available = create_panel(app)
         .inspect_err(|error| {
@@ -155,10 +164,9 @@ pub fn initialize(app: &AppHandle) -> tauri::Result<()> {
     let panel_available = false;
     // AppKit 的托盘由面板提供全部操作，不挂菜单；其余平台（以及面板创建失败时）用托盘菜单。
     let menu_enabled = !panel_available || !cfg!(target_os = "macos");
-    app.manage(TrayPlayer {
-        snapshot: Mutex::new(Snapshot::default()),
-        menu_enabled,
-    });
+    app.state::<TrayPlayer>()
+        .menu_enabled
+        .store(menu_enabled, Ordering::Relaxed);
     let mut tray = TrayIconBuilder::with_id("bilimusic")
         .tooltip("BiliMusic")
         .show_menu_on_left_click(!panel_available)
@@ -232,6 +240,37 @@ pub fn initialize(app: &AppHandle) -> tauri::Result<()> {
     }
     tray.build(app)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod startup_order_tests {
+    const INITIALIZE: &str = "pub fn initialize(app: &AppHandle) -> tauri::Result<()> {";
+
+    #[test]
+    fn tray_player_state_is_registered_before_panel_and_tray_creation() {
+        let source = include_str!("tray_player.rs");
+        let initialize = source
+            .split_once(INITIALIZE)
+            .expect("tray_player::initialize must exist")
+            .1;
+        let manage = initialize
+            .find("app.manage(TrayPlayer")
+            .expect("initialize must register TrayPlayer");
+        let panel = initialize
+            .find("create_panel(app)")
+            .expect("initialize must create the tray panel");
+        let tray = initialize
+            .find("tray.build(app)?")
+            .expect("initialize must build the tray icon");
+        assert!(
+            manage < panel,
+            "TrayPlayer must be managed before create_panel can load the tray webview"
+        );
+        assert!(
+            manage < tray,
+            "TrayPlayer must be managed before the tray icon callbacks are registered"
+        );
+    }
 }
 
 #[cfg(all(test, any(target_os = "macos", target_os = "windows")))]
