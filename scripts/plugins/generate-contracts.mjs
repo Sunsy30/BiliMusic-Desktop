@@ -307,11 +307,21 @@ const docs = [
   '',
   '### 预设可调选项（R49）',
   '',
-  '预设可选的 `options` 数组声明用户可调选项，复用数字、布尔、颜色、枚举、文本类型及公开参数含义；出现 `options` 时清单 `minAppVersion` 必须不低于 `' + visual.options.minimumApp + '`，无 `options` 的旧预设保持 `' + visual.minimumApp + '` 兼容且技术参数默认不展示。每项支持可读 `label`、`group`、`order`、`advanced`、`unit`、范围/步长、枚举 `values`/`valueLabels`、`platforms`、简单条件 `when`（`option`/`equals`，有限条件图拒绝缺失、类型错配和环）及 `bindings`。绑定目标类型：' +
+  '预设可选的 `options` 数组声明用户可调选项，复用数字、布尔、颜色、枚举、文本类型及公开参数含义；出现 `options` 时清单 `minAppVersion` 必须不低于 `' +
+    visual.options.minimumApp +
+    '`，无 `options` 的旧预设保持 `' +
+    visual.minimumApp +
+    '` 兼容且技术参数默认不展示。每项支持可读 `label`、`group`、`order`、`advanced`、`unit`、范围/步长、枚举 `values`/`valueLabels`、`platforms`、简单条件 `when`（`option`/`equals`，有限条件图拒绝缺失、类型错配和环）及 `bindings`。绑定目标类型：' +
     visual.options.targetTypes.map(value => '`' + value + '`').join('、') +
     '，按稳定 `target`、`instancePath`、`contributionRef` 定位，并实际读取同包布局、组件与特效文档校验公开参数、受控部件/样式语义和可选区；禁止任意 CSS、权限/必需动作、原型污染、未知项、重复写冲突、越界与未声明目标。上限：' +
-    Object.entries(visual.options.limits).map(([key, value]) => '`' + key + '`=' + value).join('、') +
-    '。受控局部样式属性类型：' + Object.keys(visual.options.styleKinds).map(value => '`' + value + '`（' + visual.options.styleKinds[value] + '）').join('、') + '。',
+    Object.entries(visual.options.limits)
+      .map(([key, value]) => '`' + key + '`=' + value)
+      .join('、') +
+    '。受控局部样式属性类型：' +
+    Object.keys(visual.options.styleKinds)
+      .map(value => '`' + value + '`（' + visual.options.styleKinds[value] + '）')
+      .join('、') +
+    '。',
   '',
   '### 公开宿主控件引用',
   '',
