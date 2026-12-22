@@ -46,6 +46,18 @@ function color(value) {
         return trimmed;
     return colorPattern.test(trimmed) ? trimmed : undefined;
 }
+function textColor(value) {
+    const trimmed = value.trim();
+    if (trimmed === 'currentColor' || colorPattern.test(trimmed))
+        return trimmed;
+    return undefined;
+}
+function backgroundColor(value) {
+    const trimmed = value.trim();
+    if (trimmed === 'transparent' || colorPattern.test(trimmed))
+        return trimmed;
+    return undefined;
+}
 const pxPattern = /^(-?(?:\d+|\d*\.\d+))px$/;
 function length(value, min, max) {
     const trimmed = value.trim();
@@ -155,6 +167,8 @@ function shadow(value) {
     }
     return normalized.join(', ');
 }
+const baseTransformLimits = { translate: 24, scaleMin: 0.8, scaleMax: 1.2, rotate: 10 };
+const stateTransformLimits = { translate: 8, scaleMin: 0.98, scaleMax: 1.02, rotate: 2 };
 function skipSpaces(text, index) {
     let cursor = index;
     while (cursor < text.length && /\s/.test(text.charAt(cursor)))
@@ -207,7 +221,7 @@ function transformCalls(text) {
     }
     return calls.length ? calls : undefined;
 }
-function transformCall({ fn, raw }) {
+function transformCall({ fn, raw }, limits) {
     const args = [];
     for (const commaPart of raw.split(',')) {
         const segment = commaPart.trim();
@@ -218,34 +232,34 @@ function transformCall({ fn, raw }) {
     if (fn === 'translateX' || fn === 'translateY') {
         if (args.length !== 1)
             return undefined;
-        const value = length(args[0], -24, 24);
+        const value = length(args[0], -limits.translate, limits.translate);
         return value === undefined ? undefined : `${fn}(${value})`;
     }
     if (fn === 'translate') {
         if (args.length < 1 || args.length > 2)
             return undefined;
-        const values = args.map(arg => length(arg, -24, 24));
+        const values = args.map(arg => length(arg, -limits.translate, limits.translate));
         return values.some(item => item === undefined) ? undefined : `translate(${values.join(', ')})`;
     }
     if (fn === 'scale')
-        return scaleCall(args);
+        return scaleCall(args, limits);
     if (fn === 'rotate')
-        return rotateCall(args);
+        return rotateCall(args, limits);
     return undefined;
 }
-function scaleCall(args) {
+function scaleCall(args, limits) {
     if (args.length !== 1 || !numberPattern.test(args[0]))
         return undefined;
     const factor = Number(args[0]);
-    return Number.isFinite(factor) && factor >= 0.8 && factor <= 1.2 ? `scale(${factor})` : undefined;
+    return Number.isFinite(factor) && factor >= limits.scaleMin && factor <= limits.scaleMax ? `scale(${factor})` : undefined;
 }
-function rotateCall(args) {
+function rotateCall(args, limits) {
     if (args.length !== 1 || !args[0].endsWith('deg'))
         return undefined;
     const angle = Number(args[0].slice(0, -3));
-    return Number.isFinite(angle) && angle >= -10 && angle <= 10 ? `rotate(${angle}deg)` : undefined;
+    return Number.isFinite(angle) && angle >= -limits.rotate && angle <= limits.rotate ? `rotate(${angle}deg)` : undefined;
 }
-function transform(value) {
+function transform(value, stateful) {
     const trimmed = value.trim();
     if (trimmed === 'none')
         return 'none';
@@ -254,7 +268,7 @@ function transform(value) {
         return undefined;
     const parts = [];
     for (const call of calls) {
-        const parsed = transformCall(call);
+        const parsed = transformCall(call, stateful ? stateTransformLimits : baseTransformLimits);
         if (!parsed)
             return undefined;
         parts.push(parsed);
@@ -347,9 +361,9 @@ const selectors = {
     expanded: '[aria-expanded="true"]'
 };
 const normalizers = {
-    color,
-    background: color,
-    'background-color': color,
+    color: textColor,
+    background: backgroundColor,
+    'background-color': backgroundColor,
     border: borderShorthand,
     'border-top': borderShorthand,
     'border-right': borderShorthand,
@@ -389,10 +403,38 @@ const normalizers = {
     'text-transform': textTransform,
     'text-decoration': textDecoration,
     'line-height': lineHeight,
-    transform,
+    transform: value => transform(value, false),
     transition
 };
 const allowedProperties = new Set(Object.keys(normalizers));
+const stateLayoutProperties = new Set([
+    'padding',
+    'padding-top',
+    'padding-right',
+    'padding-bottom',
+    'padding-left',
+    'margin',
+    'margin-top',
+    'margin-right',
+    'margin-bottom',
+    'margin-left',
+    'gap',
+    'row-gap',
+    'column-gap',
+    'min-height',
+    'min-width',
+    'border',
+    'border-top',
+    'border-right',
+    'border-bottom',
+    'border-left',
+    'border-width',
+    'border-style',
+    'font-weight',
+    'letter-spacing',
+    'line-height',
+    'text-transform'
+]);
 const ruleKeys = new Set(['part', 'variant', 'states', 'declarations']);
 const stateSet = new Set(THEME_STYLE_STATES);
 const partVariants = (part) => new Set(THEME_PARTS[part]);
@@ -407,7 +449,17 @@ function normalizeStates(value) {
         invalid();
     return [...value];
 }
-function normalizeDeclarations(input) {
+function normalizeDeclaration(property, raw, stateful) {
+    if (!allowedProperties.has(property) || typeof raw !== 'string' || !raw.trim() || raw.length > THEME_STYLE_LIMITS.value)
+        invalid();
+    if (stateful && stateLayoutProperties.has(property))
+        invalid();
+    const normalized = property === 'transform' && stateful ? transform(raw, true) : normalizers[property]?.(raw);
+    if (normalized === undefined)
+        invalid();
+    return normalized;
+}
+function normalizeDeclarations(input, stateful) {
     if (!input || typeof input !== 'object' || Array.isArray(input))
         invalid();
     const entries = Object.entries(input);
@@ -415,12 +467,7 @@ function normalizeDeclarations(input) {
         invalid();
     const output = {};
     for (const [property, raw] of entries) {
-        if (!allowedProperties.has(property) || typeof raw !== 'string' || !raw.trim() || raw.length > THEME_STYLE_LIMITS.value)
-            invalid();
-        const normalized = normalizers[property]?.(raw);
-        if (normalized === undefined)
-            invalid();
-        output[property] = normalized;
+        output[property] = normalizeDeclaration(property, raw, stateful);
     }
     return output;
 }
@@ -441,8 +488,94 @@ function normalizeRule(input) {
         part: part,
         ...(variant !== undefined ? { variant: variant } : {}),
         ...(states ? { states } : {}),
-        declarations: normalizeDeclarations(rule.declarations)
+        declarations: normalizeDeclarations(rule.declarations, states !== undefined)
     };
+}
+function applyColors(colors, declarations) {
+    for (const [property, value] of Object.entries(declarations)) {
+        if (property === 'color')
+            colors.foreground = value;
+        else if (property === 'background' || property === 'background-color')
+            colors.background = value;
+    }
+}
+function assertReadablePair(colors) {
+    if (colors.foreground !== undefined && colors.background !== undefined && colors.foreground === colors.background)
+        invalid();
+}
+function baseKey(part, variant) {
+    return `${part}|${variant ?? ''}`;
+}
+function stateKey(rule) {
+    return `${rule.part}|${rule.variant ?? ''}|${(rule.states ?? []).join(',')}`;
+}
+function scopedBaseColors(rules) {
+    const generic = new Map();
+    const scoped = new Map();
+    for (const rule of rules) {
+        if (rule.states)
+            continue;
+        if (rule.variant === undefined) {
+            const colors = generic.get(rule.part) ?? {};
+            applyColors(colors, rule.declarations);
+            generic.set(rule.part, colors);
+        }
+    }
+    for (const [part, colors] of generic) {
+        scoped.set(baseKey(part), { ...colors });
+        assertReadablePair(colors);
+    }
+    for (const rule of rules) {
+        if (rule.states || rule.variant === undefined)
+            continue;
+        const key = baseKey(rule.part, rule.variant);
+        const colors = scoped.get(key) ?? { ...(generic.get(rule.part) ?? {}) };
+        applyColors(colors, rule.declarations);
+        scoped.set(key, colors);
+        assertReadablePair(colors);
+    }
+    for (const [part, colors] of generic) {
+        for (const variant of THEME_PARTS[part]) {
+            const key = baseKey(part, variant);
+            if (!scoped.has(key)) {
+                scoped.set(key, { ...colors });
+                assertReadablePair(colors);
+            }
+        }
+    }
+    return scoped;
+}
+function assertStateReadable(base, rule, stateColors) {
+    const inheritedScopes = rule.variant !== undefined ? [base.get(baseKey(rule.part, rule.variant)) ?? {}] : [base.get(baseKey(rule.part)) ?? {}, ...THEME_PARTS[rule.part].map(variant => base.get(baseKey(rule.part, variant)) ?? {})];
+    for (const inherited of inheritedScopes) {
+        const colors = { ...inherited, ...stateColors };
+        assertReadablePair(colors);
+    }
+}
+function assertReadableRules(rules) {
+    const base = scopedBaseColors(rules);
+    // Check each base rule on its own as well: a later rule could override one
+    // side of an otherwise hidden foreground/background pair.
+    for (const rule of rules) {
+        if (rule.states)
+            continue;
+        const colors = {};
+        applyColors(colors, rule.declarations);
+        assertReadablePair(colors);
+    }
+    const states = new Map();
+    for (const rule of rules) {
+        if (!rule.states)
+            continue;
+        const key = stateKey(rule);
+        const entry = states.get(key) ?? { rule, colors: {} };
+        applyColors(entry.colors, rule.declarations);
+        states.set(key, entry);
+    }
+    for (const { rule, colors } of states.values()) {
+        assertReadablePair(colors);
+        assertStateReadable(base, rule, colors);
+    }
 }
 /** Validate, normalise and bound the declarative component styles of a theme. */
 export function validateThemeStyles(input) {
@@ -455,6 +588,7 @@ export function validateThemeStyles(input) {
         if (declarations > THEME_STYLE_LIMITS.declarations)
             invalid();
     }
+    assertReadableRules(rules);
     return rules;
 }
 function selector(rule) {

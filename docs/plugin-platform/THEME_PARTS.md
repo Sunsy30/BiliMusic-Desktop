@@ -35,9 +35,18 @@
 
 第一批不开放 `focus` 的轮廓颜色/宽度、可见性、显隐或布局尺寸，焦点可见性、禁用语义、对比度保护和系统减少动效始终由宿主保证。
 
+带状态的规则不能改动布局或可能挤压相邻操作的内外距、间距、最小尺寸、边框宽度/线型、字重、字距、行高和大小写；状态变化只改变颜色、圆角、阴影、文字装饰、受限位移/缩放/旋转与过渡。这样悬停、按下或键盘聚焦时不会推移、遮挡相邻按钮，也不会改变点击目标。状态规则里的 `transform` 同样有更紧的限制（见下表）。
+
 ## 颜色令牌
 
-声明里的颜色只允许 `transparent`、`currentColor`，或以下 `--theme-*` 变量；它们随当前明暗模式和主题配色自动解析：
+声明里的颜色只允许以下 `--theme-*` 变量或对应上下文允许的关键字；它们随当前明暗模式和主题配色自动解析。文字 `color` 不允许 `transparent`，背景 `background`/`background-color` 不允许 `currentColor`；边框与阴影允许 `transparent` 和 `currentColor`。
+
+### 可读性保护
+
+- 文字颜色不能透明；同一规则内 `color` 与生效的背景颜色不能是同一个令牌或值。
+- 跨规则检查有效配色：按部件/变体合并基础规则后，前景与背景不能相同；状态规则自身的颜色或继承的基础配色合并后也不能相同。例如基础背景为 `var(--theme-brand)` 时，`hover` 把文字改成 `var(--theme-brand)` 会被拒绝；`focus-visible` 同样不能把文字与背景设成同一颜色。
+- 焦点环始终由宿主绘制，主题不能声明 `outline`，也不能用透明/同色文字隐藏焦点状态下的标签；高对比（强制颜色）模式与 `prefers-reduced-motion` 仍由宿主接管。
+- 背景 `transparent`、边框 `currentColor`、透明阴影等普通部件创作方式保持可用；规则仅阻止会让内容不可读或让状态改变布局的组合。
 
 | 令牌 | 对应语义 |
 | --- | --- |
@@ -105,8 +114,9 @@ option:selected { background-color: var(--theme-accent); color: var(--theme-on-a
 
 | 属性 | 允许值与限制 |
 | --- | --- |
-| `color`、`background-color`、`background` | 颜色令牌、`transparent`、`currentColor` |
-| `border` 与 `border-top/right/bottom/left` | 三段简写：宽度 0–8px、固定线型（`none`/`solid`/`dashed`/`dotted`/`double`）、上述颜色令牌 |
+| `color` | 颜色令牌或 `currentColor`（不允许 `transparent`） |
+| `background-color`、`background` | 颜色令牌或 `transparent`（不允许 `currentColor`） |
+| `border` 与 `border-top/right/bottom/left` | 三段简写：宽度 0–8px、固定线型（`none`/`solid`/`dashed`/`dotted`/`double`）、颜色令牌、`transparent` 或 `currentColor` |
 | `border-color`、`border-style`、`border-width` | 1–4 个值，颜色/线型同上，宽度 0–8px |
 | `border-radius` 与四角 | 1–4 个值，0–32px（单角 0–32px） |
 | `box-shadow` | 最多 2 层；`inset` 可选；x/y 为 −32–32px，模糊 0–32px，扩散 −16–32px，颜色为令牌 |
@@ -118,10 +128,12 @@ option:selected { background-color: var(--theme-accent); color: var(--theme-on-a
 | `line-height` | `normal`、0.8–3（倍数）或 10–64px |
 | `text-transform` | `none`、`uppercase`、`lowercase`、`capitalize` |
 | `text-decoration` | `none`、`underline`、`overline`、`line-through` 的组合 |
-| `transform` | `none` 或最多 4 个函数：`translate`/`translateX`/`translateY`（每个轴 −24–24px）、`scale`（0.8–1.2）、`rotate`（−10–10deg） |
+| `transform` | `none` 或最多 4 个函数：基础规则 `translate`/`translateX`/`translateY`（每个轴 −24–24px）、`scale`（0.8–1.2）、`rotate`（−10–10deg）；带状态规则收紧为每轴 −8–8px、`scale`（0.98–1.02）、`rotate`（−2–2deg） |
 | `transition` | 最多 3 项；属性限 `transform`、`box-shadow`、`background-color`、`color`、`border-color`；时长 ≤300ms（或已 ≤0.3s）；缓动限 `ease`/`linear`/`ease-in`/`ease-out`/`ease-in-out` |
 
-**明确禁止**（即使写成合法 CSS 也会被拒绝）：`font-size`、`outline`、`opacity`、`visibility`、`display`、`position`、`z-index`、`pointer-events`、`content`、`width`/`height`、`filter`、任意 `@keyframes` / `animation`、`url()`、渐变、十六进制或 rgb 颜色字面量、未知 `var(--...)`、`!important`。这些限制保证主题不能隐藏关键操作、遮挡/截获点击、改变布局语义或引入外部资源。
+**明确禁止**（即使写成合法 CSS 也会被拒绝）：`font-size`、`outline`、`opacity`、`visibility`、`display`、`position`、`z-index`、`pointer-events`、`content`、`width`/`height`、`filter`、任意 `@keyframes` / `animation`、`url()`、渐变、十六进制或 rgb 颜色字面量、未知 `var(--...)`、`!important`、`color: transparent`、背景 `currentColor`，以及让文字与背景同色的组合。这些限制保证主题不能隐藏关键操作、遮挡/截获点击、改变布局语义或引入外部资源。
+
+带状态（`states` 非空）的规则还禁止：`padding` 及四边、`margin` 及四边、`gap`/`row-gap`/`column-gap`、`min-height`/`min-width`、`border` 及四边简写、`border-width`、`border-style`、`font-weight`、`letter-spacing`、`line-height`、`text-transform`。这些属性只允许写在基础规则中。
 
 ### 限制
 
@@ -132,9 +144,9 @@ option:selected { background-color: var(--theme-accent); color: var(--theme-on-a
 
 - 编译后的规则是 `{part, variant?, states?, declarations}` 数组；宿主用固定选择器前缀拼接：`:root[data-extension-theme] [data-theme-part="..."][data-theme-variant="..."]`，再加上状态选择器和 `:not([data-host-trusted]):not([data-host-trusted] *)` 守卫。作者不能注入选择器文本。
 - 样式写入 `document.head` 中的 `style[data-extension-theme-styles]`。切换主题、关闭主题、启用高对比/强制颜色、主题校验失败或插件停用时，宿主移除该样式表并清理相关属性；旧外观保留。
-- 主题配置错误（包括非法样式）时本次应用整体拒绝，仍显示上一次生效的主题或宿主默认样式，不会部分生效。
+- 主题配置错误（包括非法样式、同色文字背景或状态布局属性）时本次应用整体拒绝，仍显示上一次生效的主题或宿主默认样式，不会部分生效。
 - 登录、授权、安装确认、安全模式、主题切换/恢复等可信 UI 位于 `[data-host-trusted]` 内，即使内部组件带有部件标记也不会被主题选中。
-- 宿主保留焦点可见性（`:focus-visible` 轮廓由宿主控制）以及减少动效：在 `prefers-reduced-motion: reduce` 下，主题的过渡时长被强制压到 0.01ms，不开放动画与关键帧，也不开放定位/层级/透明度等可能遮挡或隐藏内容的属性。
+- 宿主保留焦点可见性（`:focus-visible` 轮廓由宿主控制）以及减少动效：在 `prefers-reduced-motion: reduce` 下，主题的过渡时长被强制压到 0.01ms，不开放动画与关键帧，也不开放定位/层级/透明度/字号等可能遮挡或隐藏内容的属性；状态规则不能改动布局尺寸，状态 `transform` 的位移/缩放/旋转幅度也受限，避免遮挡相邻操作。
 - 主题不得依赖宿主私有 class、DOM 层级、脚本、外部资源或网络；只使用本文件的公开部件、变体、状态和令牌。
 
 ## 兼容与版本

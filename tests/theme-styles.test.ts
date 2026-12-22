@@ -103,6 +103,144 @@ test('theme styles reject arbitrary CSS, private selectors and unbounded values'
   assert.deepEqual(Object.keys(THEME_PARTS), ['button', 'card', 'cover', 'select', 'menu', 'option'])
 })
 
+test('theme styles keep foregrounds readable and reject hidden or identical colors', () => {
+  const invalid = [
+    [{part: 'button', declarations: {color: 'transparent'}}],
+    [{part: 'button', variant: 'primary', states: ['focus-visible'], declarations: {color: 'transparent'}}],
+    [
+      {part: 'button', declarations: {color: 'transparent'}},
+      {part: 'button', states: ['focus-visible'], declarations: {color: 'transparent'}}
+    ],
+    [{part: 'button', declarations: {'background-color': 'currentColor'}}],
+    [{part: 'button', declarations: {background: 'currentColor'}}],
+    [{part: 'button', declarations: {color: 'var(--theme-text)', 'background-color': 'var(--theme-text)'}}],
+    [{part: 'button', declarations: {color: 'var(--theme-accent)', background: 'var(--theme-accent)'}}],
+    [
+      {part: 'button', declarations: {color: 'var(--theme-text)'}},
+      {part: 'button', declarations: {'background-color': 'var(--theme-text)'}}
+    ],
+    [
+      {part: 'button', variant: 'primary', declarations: {color: 'var(--theme-accent)'}},
+      {part: 'button', declarations: {'background-color': 'var(--theme-accent)'}}
+    ],
+    [
+      {part: 'button', declarations: {'background-color': 'var(--theme-accent)'}},
+      {part: 'button', states: ['hover'], declarations: {color: 'var(--theme-accent)'}}
+    ],
+    [
+      {part: 'button', variant: 'primary', declarations: {'background-color': 'var(--theme-brand)'}},
+      {part: 'button', states: ['focus-visible'], declarations: {color: 'var(--theme-brand)'}}
+    ],
+    [{part: 'button', variant: 'primary', states: ['focus-visible'], declarations: {color: 'var(--theme-focus)', 'background-color': 'var(--theme-focus)'}}],
+    [
+      {part: 'button', states: ['hover'], declarations: {color: 'var(--theme-accent)'}},
+      {part: 'button', states: ['hover'], declarations: {'background-color': 'var(--theme-accent)'}}
+    ]
+  ]
+  for (const value of invalid) assert.throws(() => validateThemeStyles(value), /Invalid plugin theme styles/)
+  const valid = validateThemeStyles([
+    {part: 'button', variant: 'ghost', declarations: {'background-color': 'transparent', color: 'var(--theme-text)', border: '2px solid currentColor'}},
+    {part: 'button', variant: 'primary', declarations: {'background-color': 'var(--theme-brand)', color: 'var(--theme-on-accent)'}},
+    {part: 'button', variant: 'primary', states: ['hover'], declarations: {'background-color': 'var(--theme-accent)', color: 'var(--theme-on-accent)'}},
+    {part: 'button', variant: 'ghost', states: ['hover'], declarations: {'background-color': 'var(--theme-surface)', color: 'var(--theme-text)', 'box-shadow': '0 0 0 0 transparent'}},
+    {part: 'option', states: ['selected'], declarations: {'background-color': 'var(--theme-accent)', color: 'var(--theme-on-accent)'}}
+  ])
+  assert.equal(valid.length, 5)
+  assert.equal(valid[0].declarations['background-color'], 'transparent')
+  assert.equal(valid[0].declarations.border, '2px solid currentColor')
+})
+
+test('stateful theme rules cannot move layout or hide adjacent controls', () => {
+  const blocked = [
+    {padding: '8px'},
+    {'padding-top': '4px'},
+    {'padding-right': '4px'},
+    {'padding-bottom': '4px'},
+    {'padding-left': '4px'},
+    {margin: '8px'},
+    {'margin-top': '4px'},
+    {'margin-right': '4px'},
+    {'margin-bottom': '4px'},
+    {'margin-left': '4px'},
+    {gap: '4px'},
+    {'row-gap': '4px'},
+    {'column-gap': '4px'},
+    {'min-height': '48px'},
+    {'min-width': '48px'},
+    {border: '2px solid var(--theme-border)'},
+    {'border-top': '2px solid var(--theme-border)'},
+    {'border-width': '2px'},
+    {'border-style': 'solid'},
+    {'font-weight': 'bold'},
+    {'letter-spacing': '0.1em'},
+    {'line-height': '2'},
+    {'text-transform': 'uppercase'}
+  ]
+  for (const declarations of blocked) {
+    assert.throws(() => validateThemeStyles([{part: 'button', variant: 'primary', states: ['hover'], declarations}]), /Invalid plugin theme styles/, JSON.stringify(declarations))
+  }
+  const valid = validateThemeStyles([
+    {
+      part: 'button',
+      variant: 'primary',
+      states: ['hover', 'active'],
+      declarations: {
+        transform: 'translate(8px, -8px) scale(0.98) rotate(2deg)',
+        'box-shadow': '0 0 0 0 transparent',
+        'border-color': 'var(--theme-focus)',
+        'border-radius': '2px',
+        color: 'var(--theme-on-accent)',
+        'background-color': 'var(--theme-brand)',
+        transition: 'transform 120ms ease'
+      }
+    }
+  ])
+  assert.equal(valid.length, 1)
+  assert.ok(valid[0].declarations.transform.includes('translate(8px, -8px)'))
+  for (const transform of ['translateX(9px)', 'translateY(-9px)', 'translate(9px, 0)', 'scale(1.03)', 'scale(0.97)', 'rotate(3deg)', 'rotate(-3deg)']) {
+    assert.throws(() => validateThemeStyles([{part: 'button', states: ['hover'], declarations: {transform}}]), /Invalid plugin theme styles/, transform)
+  }
+  assert.doesNotThrow(() => validateThemeStyles([{part: 'button', states: ['active'], declarations: {transform: 'translateY(8px) scale(1.02) rotate(-2deg)'}}]))
+  assert.doesNotThrow(() => validateThemeStyles([{part: 'button', states: ['focus-visible'], declarations: {transform: 'none', 'box-shadow': '0 0 0 4px var(--theme-focus)'}}]))
+})
+
+test('strong authored themes remain valid with readable state colors', () => {
+  const styles = [
+    {
+      part: 'button',
+      variant: 'primary',
+      declarations: {
+        'background-color': 'var(--theme-brand)',
+        color: 'var(--theme-on-brand)',
+        border: '2px solid currentColor',
+        'border-radius': '0px',
+        'box-shadow': '4px 4px 0 0 var(--theme-shadow)',
+        'text-transform': 'uppercase',
+        'letter-spacing': '0.08em',
+        'transition': 'transform 140ms ease, box-shadow 140ms ease'
+      }
+    },
+    {
+      part: 'button',
+      variant: 'primary',
+      states: ['hover'],
+      declarations: {transform: 'translateY(-2px)', 'box-shadow': '6px 6px 0 0 var(--theme-shadow)'}
+    },
+    {part: 'button', variant: 'primary', states: ['active'], declarations: {transform: 'translateY(3px)', 'box-shadow': '0 0 0 0 transparent'}},
+    {part: 'button', variant: 'ghost', declarations: {background: 'transparent', color: 'var(--theme-text)', border: '2px solid transparent'}},
+    {part: 'button', variant: 'ghost', states: ['hover'], declarations: {background: 'var(--theme-surface)', color: 'var(--theme-text)'}},
+    {part: 'button', variant: 'ghost', states: ['focus-visible'], declarations: {'box-shadow': '0 0 0 4px var(--theme-focus)', color: 'var(--theme-text)'}},
+    {part: 'card', variant: 'featured', declarations: {'background-color': 'var(--theme-surface)', color: 'var(--theme-text)', border: '3px solid var(--theme-border)'}},
+    {part: 'select', declarations: {'background-color': 'var(--theme-surface)', color: 'var(--theme-text)', border: '2px solid var(--theme-border)', 'border-radius': '0px'}},
+    {part: 'option', states: ['selected'], declarations: {'background-color': 'var(--theme-accent)', color: 'var(--theme-on-accent)'}}
+  ]
+  const rules = validateThemeStyles(styles)
+  assert.equal(rules.length, styles.length)
+  const css = renderThemeStyles(rules)
+  assert.ok(css.includes('translateY(3px)'))
+  assert.ok(css.includes('background:transparent'))
+})
+
 test('restricted CSS authoring compiles to validated structured rules', () => {
   const css = `
     button[primary] {
@@ -151,6 +289,8 @@ test('restricted CSS authoring compiles to validated structured rules', () => {
     '@keyframes spin { from { transform: rotate(0deg); } }'
   ])
     assert.throws(() => compileThemeStyles(bad), /Invalid plugin theme styles|Unexpected|Syntax/i, bad)
+  for (const bad of ['button[primary] { color: transparent; }', 'button[primary] { color: var(--theme-text); background-color: var(--theme-text); }', 'button[primary]:hover { padding: 8px; }', 'button[primary]:hover { transform: translateY(9px); }'])
+    assert.throws(() => compileThemeStyles(bad), /Invalid plugin theme styles/, bad)
 })
 
 test('theme source parsing compiles styles and rejects duplicate keys and oversized documents', () => {
