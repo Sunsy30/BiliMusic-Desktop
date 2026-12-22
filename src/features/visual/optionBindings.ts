@@ -7,7 +7,10 @@ import {isSafeVisualStyleValue, visualStylePropertyKind, type VisualStyleOverrid
 import {collectVisualParamInstances, isVisualParamValueCompatible, resolveVisualInstanceParams, visualInstanceParamIdentityFor, visualInstanceParamScopeKey, type VisualDeclaredParam, type VisualInstanceParamResolution, type VisualParamInstance} from './instanceParams'
 import {VISUAL_OPTION_PARAM_WILDCARD_REF, type VisualOptionParamScopes} from './optionParamsModel'
 import {normalizeVisualStableReference, visualInstanceParamIdentityKey} from './instanceParamsModel'
+import {BUILTIN_PLAYER_COMPOSITION_REF, BUILTIN_PLAYER_OPTIONS, isBuiltinCompositionSnapshot} from './builtinOptions'
 import type {VisualSelectionSnapshot} from './rules'
+
+export {BUILTIN_PLAYER_COMPOSITION_REF, BUILTIN_PLAYER_OPTIONS, isBuiltinCompositionSnapshot}
 
 export type {VisualOptionParamScopes}
 export {countVisualOptionParamValues, normalizeVisualOptionParams, VISUAL_OPTION_PARAM_WILDCARD_REF, VISUAL_OPTION_PARAM_MAX_COMPOSITIONS_PER_SCOPE, VISUAL_OPTION_PARAM_MAX_ENTRIES, VISUAL_OPTION_PARAM_MAX_OPTIONS_PER_SCOPE, VISUAL_OPTION_PARAM_MAX_SCOPES} from './optionParamsModel'
@@ -202,17 +205,43 @@ function parseSnapshotOptions(snapshot: VisualSelectionSnapshot | undefined): re
   if (!snapshot) return Object.freeze([])
   if (snapshot.preset?.options?.length) return snapshot.preset.options
   const presetEntry = snapshot.byTarget.preset
-  if (!presetEntry || presetEntry.kind !== 'plugin' || !presetEntry.document) return Object.freeze([])
-  try {
-    return parseVisualPresetOptions(presetEntry.document)
-  } catch {
-    return Object.freeze([])
+  if (presetEntry?.kind === 'plugin') {
+    if (!presetEntry.document) return Object.freeze([])
+    try {
+      return parseVisualPresetOptions(presetEntry.document)
+    } catch {
+      return Object.freeze([])
+    }
   }
+  return BUILTIN_PLAYER_OPTIONS
 }
 
 function snapshotCompositionRef(snapshot: VisualSelectionSnapshot | undefined): string | undefined {
-  const reference = snapshot?.preset?.reference ?? snapshot?.byTarget.preset?.reference
-  return normalizeVisualStableReference(reference)
+  if (snapshot?.preset?.reference) return normalizeVisualStableReference(snapshot.preset.reference)
+  const presetEntry = snapshot?.byTarget.preset
+  if (presetEntry?.kind === 'plugin') return normalizeVisualStableReference(presetEntry.reference)
+  return snapshot ? BUILTIN_PLAYER_COMPOSITION_REF : undefined
+}
+
+/** Shared option declarations for the active composition (plugin preset or
+ * built-in player). Plugin presets without `options` return an empty array. */
+export function visualActivePresetOptions(snapshot: VisualSelectionSnapshot | undefined): readonly VisualOptionDeclaration[] {
+  return parseSnapshotOptions(snapshot)
+}
+
+/** Stable composition reference used to isolate `optionParams` overrides for
+ * the active plugin preset or the built-in player. */
+export function visualActiveCompositionRef(snapshot: VisualSelectionSnapshot | undefined): string | undefined {
+  return snapshotCompositionRef(snapshot)
+}
+
+/** Whether an active option should also populate the legacy flat parameter map.
+ * Built-in defaults stay in `appearance.options`/region/style bindings so
+ * untouched legacy snapshots do not gain unexpected flat keys. */
+export function visualOptionWritesToFlatParams(snapshot: VisualSelectionSnapshot | undefined, item: VisualEffectiveOption): boolean {
+  if (!item.active) return false
+  if (isBuiltinCompositionSnapshot(snapshot) && item.source !== 'override') return false
+  return optionIsAssigned(item.declaration, item)
 }
 
 function resolveOptionTable(composition: VisualComposition, compositionRef: string | undefined, optionId: string, declaration: VisualOptionDeclaration, scopeChain: readonly string[]): {readonly value: VisualLayoutValue; readonly source: 'default' | 'override'; readonly scope?: string} | undefined {
@@ -347,7 +376,7 @@ export function resolveVisualEffectiveParams(snapshot: VisualSelectionSnapshot |
   for (const option of options) {
     if (!active.has(option.id)) continue
     const item = effective[option.id]
-    if (!optionIsAssigned(option, item)) continue
+    if (!visualOptionWritesToFlatParams(snapshot, item)) continue
     if (isPublicVisualScalar(item.value)) result[option.id] = item.value
   }
   return result
@@ -356,10 +385,16 @@ export function resolveVisualEffectiveParams(snapshot: VisualSelectionSnapshot |
 // eslint-disable-next-line sonarjs/cognitive-complexity -- Resolves one layout target through the shared candidate/runtime rules without importing UI modules.
 function resolveLayoutTarget(snapshot: VisualSelectionSnapshot, composition: VisualComposition, target: string, context: VisualAdjustmentContext): {readonly layout: VisualLayoutDocument; readonly layoutRef: string} | undefined {
   const entry = snapshot.byTarget[target]
-  if (!entry) return undefined
   let layout: VisualLayoutDocument
   let layoutRef: string
-  if (entry.kind === 'plugin' && entry.category === 'layouts' && entry.document) {
+  if (!entry) {
+    if (!target.startsWith('layout:') || !isBuiltinCompositionSnapshot(snapshot)) return undefined
+    const surface = target.slice('layout:'.length)
+    const resolved = resolveVisualBuiltinLayout(surface, context.platform ? {platform: context.platform} : {})
+    if (!resolved.ok) return undefined
+    layout = resolved.layout
+    layoutRef = resolved.reference
+  } else if (entry.kind === 'plugin' && entry.category === 'layouts' && entry.document) {
     const compiled = compileVisualLayout(entry.document)
     if (!compiled.ok) return undefined
     layout = compiled.layout
@@ -464,7 +499,7 @@ export function resolveVisualEffectiveAppearance(snapshot: VisualSelectionSnapsh
   for (const option of declarations) {
     if (!active.has(option.id)) continue
     const item = effective[option.id]
-    if (!optionIsAssigned(option, item)) continue
+    if (!visualOptionWritesToFlatParams(snapshot, item)) continue
     if (isPublicVisualScalar(item.value)) flat[option.id] = item.value
   }
   if (!snapshot) {
@@ -683,9 +718,9 @@ export function visualRegionRulesForLayout(appearance: VisualEffectiveAppearance
   return Object.freeze(list.filter(rule => rule.layoutRef === layoutRef || normalizeVisualStableReference(rule.layoutRef) === normalizedRef))
 }
 
-function applyRegionRulesToTree(root: VisualLayoutNode, rules: readonly VisualResolvedRegionRule[], layoutRef: string): {readonly root: VisualLayoutNode; readonly changed: boolean} {
+function applyRegionRulesToTree(root: VisualLayoutNode, rules: readonly VisualResolvedRegionRule[], layoutRef: string, preserveRegions?: ReadonlySet<string>): {readonly root: VisualLayoutNode; readonly changed: boolean} {
   const normalizedRef = normalizeVisualStableReference(layoutRef)
-  const activeRules = rules.filter(rule => rule.visible === false && (rule.layoutRef === layoutRef || normalizeVisualStableReference(rule.layoutRef) === normalizedRef))
+  const activeRules = rules.filter(rule => rule.visible === false && (!preserveRegions || !preserveRegions.has(rule.region)) && (rule.layoutRef === layoutRef || normalizeVisualStableReference(rule.layoutRef) === normalizedRef))
   if (!activeRules.length) return {root, changed: false}
   let changed = false
   const visit = (node: VisualLayoutNode, parent: readonly string[]): VisualLayoutNode => {
@@ -710,14 +745,74 @@ function applyRegionRulesToTree(root: VisualLayoutNode, rules: readonly VisualRe
   return {root: nextRoot, changed}
 }
 
+function unhideRegionRulesInTree(root: VisualLayoutNode, rules: readonly VisualResolvedRegionRule[], layoutRef: string, regions: ReadonlySet<string>, blocked: ReadonlySet<string>): {readonly root: VisualLayoutNode; readonly changed: boolean} {
+  const normalizedRef = normalizeVisualStableReference(layoutRef)
+  const activeRules = rules.filter(rule => rule.visible === false && regions.has(rule.region) && !blocked.has(rule.region) && (rule.layoutRef === layoutRef || normalizeVisualStableReference(rule.layoutRef) === normalizedRef))
+  if (!activeRules.length) return {root, changed: false}
+  let changed = false
+  const visit = (node: VisualLayoutNode, parent: readonly string[]): VisualLayoutNode => {
+    const segments = typeof node.id === 'string' && isVisualRegionId(node.id) ? [...parent, node.id] : [...parent]
+    const path = segments.join('/')
+    let next = node
+    if (node.type === 'region' && typeof node.id === 'string' && node.optional === true && node.requiredAction === undefined && node.hidden === true && activeRules.some(rule => rule.instancePath === path && rule.region === node.id)) {
+      const copy: Record<string, unknown> = {...next}
+      delete copy.hidden
+      next = copy as VisualLayoutNode
+      changed = true
+    }
+    if (!node.children?.length) return next
+    let childrenChanged = false
+    const children = node.children.map(child => {
+      const updated = visit(child, segments)
+      if (updated !== child) childrenChanged = true
+      return updated
+    })
+    if (childrenChanged) next = {...next, children}
+    return next
+  }
+  const nextRoot = visit(root, [])
+  return {root: nextRoot, changed}
+}
+
+function collectHiddenRegionIds(root: VisualLayoutNode | undefined, result = new Set<string>()): ReadonlySet<string> {
+  if (!root) return result
+  if (root.type === 'region' && typeof root.id === 'string' && root.hidden === true) result.add(root.id)
+  for (const child of root.children ?? []) collectHiddenRegionIds(child, result)
+  return result
+}
+
 /** Hide option-controlled optional regions after validating each target still
  * exists as a visible optional region without a required action. */
-export function applyVisualOptionRegionsToLayout(layout: VisualLayoutDocument, target: string, layoutRef: string, appearance: VisualEffectiveAppearance | undefined): VisualLayoutDocument {
+export function applyVisualOptionRegionsToLayout(layout: VisualLayoutDocument, target: string, layoutRef: string, appearance: VisualEffectiveAppearance | undefined, options?: {readonly preserveRegions?: readonly string[]}): VisualLayoutDocument {
   const rules = visualRegionRulesForLayout(appearance, target, layoutRef)
   if (!rules.length) return layout
-  const rootResult = applyRegionRulesToTree(layout.root, rules, layoutRef)
+  const preserveRegions = options?.preserveRegions?.length ? new Set(options.preserveRegions) : undefined
+  const rootResult = applyRegionRulesToTree(layout.root, rules, layoutRef, preserveRegions)
   const breakpoints = layout.breakpoints?.map(point => {
-    const result = applyRegionRulesToTree(point.root, rules, layoutRef)
+    const result = applyRegionRulesToTree(point.root, rules, layoutRef, preserveRegions)
+    return result.changed ? {...point, root: result.root} : point
+  })
+  if (!rootResult.changed && !breakpoints?.some((point, index) => point !== layout.breakpoints![index])) return layout
+  return Object.freeze({
+    ...layout,
+    root: rootResult.root,
+    ...(breakpoints ? {breakpoints: Object.freeze(breakpoints)} : {})
+  })
+}
+
+/** Restore regions that were hidden solely by a resolved option rule (for
+ * example keeping `player.cover` mounted while the video stage is active).
+ * Explicit layout adjustments and legacy override trees always win. */
+export function unhideOptionRegionsInLayout(layout: VisualLayoutDocument, target: string, layoutRef: string, appearance: VisualEffectiveAppearance | undefined, regions: readonly string[], options?: {readonly adjustedHiddenRegions?: ReadonlySet<string>; readonly overrideRoot?: VisualLayoutNode}): VisualLayoutDocument {
+  if (!regions.length) return layout
+  const rules = visualRegionRulesForLayout(appearance, target, layoutRef)
+  if (!rules.length) return layout
+  const regionSet = new Set(regions)
+  const blocked = new Set<string>(options?.adjustedHiddenRegions)
+  for (const id of collectHiddenRegionIds(options?.overrideRoot)) blocked.add(id)
+  const rootResult = unhideRegionRulesInTree(layout.root, rules, layoutRef, regionSet, blocked)
+  const breakpoints = layout.breakpoints?.map(point => {
+    const result = unhideRegionRulesInTree(point.root, rules, layoutRef, regionSet, blocked)
     return result.changed ? {...point, root: result.root} : point
   })
   if (!rootResult.changed && !breakpoints?.some((point, index) => point !== layout.breakpoints![index])) return layout

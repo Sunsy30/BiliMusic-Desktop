@@ -51,7 +51,7 @@ import type {Track} from '../domain/track'
 import {LargeLyricSearch} from './LyricSearch'
 import {LargeDialog} from './LargeDialog'
 import type {Navigate} from './Library'
-import {getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurfaceLayout, subscribeVisualComposition, subscribeVisualSelection} from '../features/visual'
+import {getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurfaceLayout, subscribeVisualComposition, subscribeVisualSelection, withOptionRegionsPreserved} from '../features/visual'
 import {VisualLayoutView, type VisualHostSlots} from '../features/visual/VisualLayoutView'
 import {CompositionEditorDialog} from '../features/settings/PlayerCompositionSettings'
 import {useVisualLyricScale} from '../features/visual/lyricScale'
@@ -626,6 +626,8 @@ export function LargePlayer({
     ...(lyricsOnly && issue ? {lyrics_error: issue} : {})
   }
   const builtinPage = isBuiltinLayoutSurface(largeSurface)
+  const preserveVideoRegions = video && largeSurface ? ['player.cover'] : undefined
+  const activeLargeSurface = largeSurface && preserveVideoRegions ? withOptionRegionsPreserved(largeSurface, preserveVideoRegions) : largeSurface
   const largeNodeClasses = lyricsOnly ? {...BUILTIN_LARGE_NODE_CLASSES, 'large.info': ''} : BUILTIN_LARGE_NODE_CLASSES
   const layoutCallbacks = {
     onBack,
@@ -637,19 +639,20 @@ export function LargePlayer({
   return (
     <div ref={player} className={`large-player${fullscreen ? ' is-fullscreen' : ''}`} data-mode={mode} data-density={density} data-wide-media={(wideMedia && !lyricsOnly) || undefined} data-media-error={mediaIssue ? true : undefined}>
       <LyricsBackdrop cover={lyricsOnly ? undefined : current.coverUrl} />
-      {largeSurface ? (
+      {activeLargeSurface ? (
         <VisualLayoutView
-          snapshot={largeSurface.snapshot ?? visualSelection}
-          layout={largeSurface.layout}
-          layoutRef={largeSurface.layoutRef}
-          layoutEntry={largeSurface.entry}
-          origin={largeSurface.origin}
-          surface={largeSurface.surface}
-          params={largeSurface.params}
-          appearance={largeSurface.appearance}
-          override={largeSurface.override}
+          snapshot={activeLargeSurface.snapshot ?? visualSelection}
+          layout={activeLargeSurface.layout}
+          layoutRef={activeLargeSurface.layoutRef}
+          layoutEntry={activeLargeSurface.entry}
+          origin={activeLargeSurface.origin}
+          surface={activeLargeSurface.surface}
+          params={activeLargeSurface.params}
+          appearance={activeLargeSurface.appearance}
+          override={activeLargeSurface.override}
           slots={builtinPage ? largeSlots : {lyrics: largeSlots.lyrics}}
           nodeClasses={builtinPage ? largeNodeClasses : undefined}
+          preserveOptionRegions={preserveVideoRegions}
           callbacks={layoutCallbacks}
           chapters={chapters.items}
           className={builtinPage ? 'builtin-large-layout' : 'external-large-layout'}

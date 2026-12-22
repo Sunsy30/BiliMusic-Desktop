@@ -7,7 +7,7 @@ import {inspectVisualIntents, normalizeVisualIntents, normalizeVisualTarget, par
 import {commitVisualState, configureVisualStateStore, getVisualState, subscribeVisualState} from './storage'
 import {withoutScopedVisualInstanceParams} from './instanceParams'
 import {countVisualInstanceParamValues, inspectVisualInstanceParamScopes, inspectVisualLegacyParamOwners, parseVisualInstanceParamEntryKey, type VisualInstanceParamScopes, type VisualLegacyParamOwners} from './instanceParamsModel'
-import {countVisualOptionParamValues, resolveVisualEffectiveAppearance, resolveVisualEffectiveParams as resolveUnifiedVisualParams, withoutScopedVisualOptionParams, type VisualOptionParamScopes} from './optionBindings'
+import {countVisualOptionParamValues, resolveVisualEffectiveAppearance, resolveVisualEffectiveParams as resolveUnifiedVisualParams, visualOptionWritesToFlatParams, withoutScopedVisualOptionParams, type VisualOptionParamScopes} from './optionBindings'
 import {inspectVisualOptionParams} from './optionParamsModel'
 
 export {VISUAL_COMPOSITION_KIND, VISUAL_COMPOSITION_SCHEMA, normalizeVisualComposition}
@@ -65,6 +65,7 @@ export {
 } from './instanceParamsModel'
 export {
   applyVisualOptionRegionsToLayout,
+  unhideOptionRegionsInLayout,
   clearScopedDraftOptionParam,
   clearVisualOptionParam,
   countVisualOptionParamValues,
@@ -75,7 +76,10 @@ export {
   normalizeVisualOptionParams,
   resolveVisualEffectiveAppearance,
   resolveVisualEffectiveParams,
+  visualActiveCompositionRef,
+  visualActivePresetOptions,
   visualEffectiveTargetParams,
+  visualOptionWritesToFlatParams,
   visualRegionRulesForLayout,
   visualResolvedInstanceParams,
   visualStyleOverridesForLayout,
@@ -83,6 +87,9 @@ export {
   withScopedDraftOptionParam,
   withVisualOptionParam,
   withoutScopedVisualOptionParams,
+  BUILTIN_PLAYER_COMPOSITION_REF,
+  BUILTIN_PLAYER_OPTIONS,
+  isBuiltinCompositionSnapshot,
   VISUAL_OPTION_PARAM_WILDCARD_REF,
   VISUAL_OPTION_PARAM_MAX_COMPOSITIONS_PER_SCOPE,
   VISUAL_OPTION_PARAM_MAX_ENTRIES,
@@ -515,8 +522,7 @@ export function resolveVisualParamsWithSources(snapshot: VisualSelectionSnapshot
   }
   const appearance = resolveVisualEffectiveAppearance(snapshot, composition, context ? {context} : undefined)
   for (const [optionId, item] of Object.entries(appearance.options)) {
-    if (!item.active) continue
-    if (item.source !== 'override' && item.declaration.default === undefined) continue
+    if (!visualOptionWritesToFlatParams(snapshot, item)) continue
     if (!isPublicVisualScalar(item.value)) continue
     params[optionId] = item.value
     sources[optionId] = item.source === 'override' && item.scope ? item.scope : item.source

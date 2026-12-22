@@ -151,6 +151,10 @@ export type VisualLayoutViewProps = {
    * stays mounted for transitions but must not add a safety rail or recovery
    * controls while inactive. */
   readonly inactive?: boolean
+  /** Optional region ids whose option-driven hide rules should stay disabled
+   * for this render (for example keeping `player.cover` mounted while a video
+   * stage is active). Explicit layout adjustments still apply. */
+  readonly preserveOptionRegions?: readonly string[]
   /** Internal marker used when the trusted built-in tree is already a recovery
    * fallback for an invalid, unauthorized or render-failed layout. */
   readonly recovery?: 'invalid' | 'unauthorized' | 'render'
@@ -951,6 +955,7 @@ function VisualLayoutViewBody({
   selectedRegion: selectedRegionProp,
   onSelectRegion: onSelectRegionProp,
   inactive = false,
+  preserveOptionRegions,
   recovery
 }: VisualLayoutViewProps) {
   const playback = useVisualPlayback()
@@ -993,7 +998,8 @@ function VisualLayoutViewBody({
   const activeAppearance = appearance ?? fallbackAppearance
   const effectiveParams = activeAppearance?.params ?? params
   const styleOverrides = useMemo(() => visualStyleOverridesForLayout(activeAppearance, layoutTarget, activeLayoutRef), [activeAppearance, layoutTarget, activeLayoutRef])
-  const optionLayout = useMemo(() => (activeAppearance ? applyVisualOptionRegionsToLayout(activeLayout, layoutTarget, activeLayoutRef, activeAppearance) : activeLayout), [activeAppearance, activeLayout, layoutTarget, activeLayoutRef])
+  const preserveRegionOptions = useMemo(() => (preserveOptionRegions?.length ? {preserveRegions: preserveOptionRegions} : undefined), [preserveOptionRegions])
+  const optionLayout = useMemo(() => (activeAppearance ? applyVisualOptionRegionsToLayout(activeLayout, layoutTarget, activeLayoutRef, activeAppearance, preserveRegionOptions) : activeLayout), [activeAppearance, activeLayout, layoutTarget, activeLayoutRef, preserveRegionOptions])
   const selected = useMemo(() => {
     if (fatal) return undefined
     try {
@@ -1007,11 +1013,11 @@ function VisualLayoutViewBody({
     try {
       const base = override && override.layoutRef === activeLayoutRef ? cloneLayoutTree(override.root) : selected
       if (!activeAppearance) return base
-      return applyVisualOptionRegionsToLayout({schema: 1, surface: activeLayout.surface, root: base}, layoutTarget, activeLayoutRef, activeAppearance).root
+      return applyVisualOptionRegionsToLayout({schema: 1, surface: activeLayout.surface, root: base}, layoutTarget, activeLayoutRef, activeAppearance, preserveRegionOptions).root
     } catch {
       return undefined
     }
-  }, [override, activeLayoutRef, activeLayout.surface, selected, activeAppearance, layoutTarget])
+  }, [override, activeLayoutRef, activeLayout.surface, selected, activeAppearance, layoutTarget, preserveRegionOptions])
   const tokens = useMemo(() => visualLayoutTokens(effectiveParams, activeLayout.presentation), [effectiveParams, activeLayout.presentation])
   const effectiveSnapshot = snapshot ?? EMPTY_SNAPSHOT
   const snapshotProvided = snapshot !== undefined

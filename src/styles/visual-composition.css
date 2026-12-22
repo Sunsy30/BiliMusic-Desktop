@@ -874,6 +874,8 @@
   min-height: auto;
 }
 
+.builtin-page-layout > .presentation-boundary,
+.builtin-page-layout > .presentation-boundary > [data-layout-id='player.page'],
 .builtin-page-layout > [data-layout-id='player.page'] {
   display: contents;
 }

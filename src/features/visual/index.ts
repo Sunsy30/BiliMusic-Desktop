@@ -138,6 +138,7 @@ export {
   type VisualParamInstance,
   type VisualLegacyParamOwners,
   applyVisualOptionRegionsToLayout,
+  unhideOptionRegionsInLayout,
   clearScopedDraftOptionParam,
   clearVisualOptionParam,
   countVisualOptionParamValues,
@@ -148,7 +149,10 @@ export {
   normalizeVisualOptionParams,
   resolveVisualEffectiveAppearance,
   resolveVisualEffectiveParams,
+  visualActiveCompositionRef,
+  visualActivePresetOptions,
   visualEffectiveTargetParams,
+  visualOptionWritesToFlatParams,
   visualRegionRulesForLayout,
   visualResolvedInstanceParams,
   visualStyleOverridesForLayout,
@@ -156,6 +160,9 @@ export {
   withScopedDraftOptionParam,
   withVisualOptionParam,
   withoutScopedVisualOptionParams,
+  BUILTIN_PLAYER_COMPOSITION_REF,
+  BUILTIN_PLAYER_OPTIONS,
+  isBuiltinCompositionSnapshot,
   VISUAL_OPTION_PARAM_WILDCARD_REF,
   VISUAL_OPTION_PARAM_MAX_COMPOSITIONS_PER_SCOPE,
   VISUAL_OPTION_PARAM_MAX_ENTRIES,
@@ -301,7 +308,7 @@ export {
   type VisualLayoutValue
 } from './layout'
 
-export {isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, VISUAL_SURFACE_LAYOUT_CANDIDATES, visualSurfaceLayoutTargets, type ResolvedVisualSurface, type ResolvedVisualSurfaceLayout} from './layoutSurface'
+export {isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, withOptionRegionsPreserved, VISUAL_SURFACE_LAYOUT_CANDIDATES, visualSurfaceLayoutTargets, type ResolvedVisualSurface, type ResolvedVisualSurfaceLayout} from './layoutSurface'
 
 export {
   buildVisualCatalog,
