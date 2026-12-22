@@ -119,6 +119,7 @@ export function CompositionAdvancedPanel({
   scope,
   onScopeChange,
   scopeOptions,
+  contextKey = '',
   params,
   paramsTitle,
   values,
@@ -137,6 +138,7 @@ export function CompositionAdvancedPanel({
   scope: Scope
   onScopeChange: (value: Scope) => void
   scopeOptions: readonly CompositionOption[]
+  contextKey?: string
   params: readonly DeclaredParam[]
   paramsTitle?: string
   values: Readonly<Record<string, VisualLayoutValue | undefined>>
@@ -165,7 +167,7 @@ export function CompositionAdvancedPanel({
           当前为只读预览，修改不会写入该设备。
         </p>
       )}
-      {params.length > 0 && <CompositionParamsPanel params={params} title={paramsTitle} values={values} overridden={overridden} onChange={onChangeParam} disabled={locked} onRestoreComposition={onRestoreComposition} />}
+      {params.length > 0 && <CompositionParamsPanel params={params} title={paramsTitle} values={values} overridden={overridden} resetKey={`${contextKey}|${previewDevice}|${scope}|${readOnlyPreview ? '1' : '0'}`} onChange={onChangeParam} disabled={locked} onRestoreComposition={onRestoreComposition} />}
       <div className="composition-advanced-actions">
         <button type="button" className="ui-btn ui-btn-secondary" disabled={locked} aria-label="恢复默认内置搭配" data-focus="composition-reset-default" onClick={onResetDefaults}>
           <RotateCcw size={15} aria-hidden="true" />

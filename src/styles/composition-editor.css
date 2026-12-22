@@ -923,6 +923,11 @@
   margin: 0;
 }
 
+.composition-number input[type='number'] {
+  width: 100%;
+  min-width: 0;
+}
+
 .composition-number output {
   min-width: 40px;
   color: var(--muted);

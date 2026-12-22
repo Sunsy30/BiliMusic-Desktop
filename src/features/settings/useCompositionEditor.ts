@@ -534,6 +534,7 @@ function useImportFlow(options: ImportFlowOptions) {
   const candidateRef = useRef<ImportCandidate | undefined>(undefined)
   const flowToken = useRef(0)
   const confirmingRef = useRef(false)
+  const confirmTokenRef = useRef(0)
   const replaceCandidate = useCallback((next: ImportCandidate | undefined) => {
     candidateRef.current?.prepared.dispose()
     candidateRef.current = next
@@ -542,6 +543,8 @@ function useImportFlow(options: ImportFlowOptions) {
   useEffect(
     () => () => {
       flowToken.current += 1
+      confirmTokenRef.current += 1
+      confirmingRef.current = false
       candidateRef.current?.prepared.dispose()
       candidateRef.current = undefined
     },
@@ -632,12 +635,13 @@ function useImportFlow(options: ImportFlowOptions) {
       return
     }
     const token = flowToken.current
+    const confirmToken = ++confirmTokenRef.current
     confirmingRef.current = true
     setBusy(true)
     setError('')
     try {
       const committed = await commitVisualSelectionAsync(current.prepared)
-      if (flowToken.current !== token) return
+      if (flowToken.current !== token || confirmTokenRef.current !== confirmToken) return
       if (!committed) {
         setError(`导入失败：${failureLabel(getVisualPreparedFailureReason(current.prepared))}`)
         replaceCandidate(undefined)
@@ -650,10 +654,12 @@ function useImportFlow(options: ImportFlowOptions) {
       setError('')
       options.onApplied(current.state)
     } catch {
-      if (flowToken.current === token) setError('导入失败：无法保存搭配')
+      if (flowToken.current === token && confirmTokenRef.current === confirmToken) setError('导入失败：无法保存搭配')
     } finally {
-      confirmingRef.current = false
-      if (flowToken.current === token) setBusy(false)
+      if (confirmTokenRef.current === confirmToken) {
+        confirmingRef.current = false
+        if (flowToken.current === token) setBusy(false)
+      }
     }
   }
   const handleFile = async (file: File | undefined) => {
@@ -667,10 +673,12 @@ function useImportFlow(options: ImportFlowOptions) {
   }
   const invalidatePending = () => {
     flowToken.current += 1
-    if (!confirmingRef.current) return
-    setBusy(false)
-    setError('当前设备或窗口已变化，请重新解析导入内容')
+    confirmTokenRef.current += 1
+    const hadPending = Boolean(candidateRef.current) || busy || confirmingRef.current
+    confirmingRef.current = false
     replaceCandidate(undefined)
+    setBusy(false)
+    setError(hadPending ? '当前设备或窗口已变化，请重新解析导入内容' : '')
   }
   return {open, setOpen, text, setText, error, busy, candidate, readOnly: options.isReadOnly(), close, parse, confirm, handleFile, invalidatePending}
 }

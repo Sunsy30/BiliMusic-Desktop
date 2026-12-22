@@ -495,6 +495,7 @@ function CompositionCategoryPanel({
               scope={editor.scope}
               onScopeChange={value => editor.setScope(value)}
               scopeOptions={scopeOptionsFor(editor.previewDevice)}
+              contextKey={`${editor.previewSnapshot?.preset?.reference ?? ''}|${editor.previewSnapshot?.preset?.digest ?? ''}`}
               params={editor.editorParams}
               paramsTitle={editor.hasDeclaredOptions ? '可调选项' : '精细参数'}
               values={editor.paramValues}

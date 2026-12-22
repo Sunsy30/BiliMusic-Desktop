@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useRef} from 'react'
+import {useEffect, useMemo, useRef, useState} from 'react'
 import {ArrowDown, ArrowUp, Plus, RotateCcw, Trash2} from '../../shared/icons'
 import {Select} from '../../shared/Select'
 import {SharedDialog} from '../../shared/SharedDialog'
@@ -249,7 +249,7 @@ export function CompositionLayoutPanel(props: CompositionLayoutPanelProps) {
 }
 
 function numberText(value: VisualLayoutValue | undefined, fallback: DeclaredParam['default']): string {
-  if (typeof value === 'number') return String(Number(value.toFixed(2)))
+  if (typeof value === 'number') return Number.isFinite(value) ? String(Number(value.toFixed(9))) : String(fallback)
   return String(fallback)
 }
 
@@ -258,20 +258,89 @@ function textValue(value: VisualLayoutValue | undefined, fallback: DeclaredParam
   return String(fallback ?? '')
 }
 
-function ParamControl({param, value, disabled, onChange}: Readonly<{param: DeclaredParam; value: VisualLayoutValue | undefined; disabled: boolean; onChange: (value: VisualLayoutValue | null) => void}>) {
-  const label = param.label ?? param.id
+function parseNumberDraft(param: DeclaredParam, raw: string): number | undefined {
+  const trimmed = raw.trim()
+  if (!trimmed) return undefined
+  const next = Number(trimmed)
+  if (!Number.isFinite(next)) return undefined
+  if (param.min !== undefined && next < param.min) return undefined
+  if (param.max !== undefined && next > param.max) return undefined
+  if (param.step !== undefined) {
+    const quotient = (next - (param.min ?? 0)) / param.step
+    if (Math.abs(quotient - Math.round(quotient)) > 1e-9) return undefined
+  }
+  return next
+}
+
+function NumberParamControl({param, value, disabled, resetKey, onChange}: Readonly<{param: DeclaredParam; value: VisualLayoutValue | undefined; disabled: boolean; resetKey?: unknown; onChange: (value: VisualLayoutValue | null) => void}>) {
   const inputId = param.inputId
-  if (param.type === 'number') {
-    const min = param.min ?? 0
-    const max = param.max ?? 1
-    const step = param.step ?? 0.01
+  const current = typeof value === 'number' && Number.isFinite(value) ? value : Number(param.default)
+  const displayCurrent = Number.isFinite(current) ? current : undefined
+  const [draft, setDraft] = useState<string | undefined>(undefined)
+  const lastValueRef = useRef(displayCurrent)
+  const lastEmittedRef = useRef<number | undefined>(undefined)
+  const resetKeyRef = useRef(resetKey)
+
+  useEffect(() => {
+    if (resetKeyRef.current === resetKey) return
+    resetKeyRef.current = resetKey
+    setDraft(currentDraft => {
+      if (currentDraft === undefined) return undefined
+      const parsed = parseNumberDraft(param, currentDraft)
+      return parsed !== undefined && parsed === displayCurrent ? currentDraft : undefined
+    })
+  }, [resetKey, param, displayCurrent])
+
+  useEffect(() => {
+    if (lastValueRef.current === displayCurrent) return
+    lastValueRef.current = displayCurrent
+    if (lastEmittedRef.current !== undefined && displayCurrent === lastEmittedRef.current) return
+    lastEmittedRef.current = undefined
+    setDraft(undefined)
+  }, [displayCurrent])
+
+  if (param.min !== undefined && param.max !== undefined) {
+    const step = param.step ?? 'any'
     return (
       <div className="composition-number">
-        <input id={inputId} type="range" min={min} max={max} step={step} value={typeof value === 'number' ? value : Number(param.default)} disabled={disabled} onChange={event => onChange(Number(event.target.value))} />
+        <input id={inputId} type="range" min={param.min} max={param.max} step={step} value={displayCurrent ?? param.min} disabled={disabled} onChange={event => onChange(Number(event.target.value))} />
         <output htmlFor={inputId}>{numberText(value, param.default)}</output>
       </div>
     )
   }
+  return (
+    <div className="composition-number composition-number-input">
+      <input
+        id={inputId}
+        className="composition-text"
+        type="number"
+        min={param.min}
+        max={param.max}
+        step={param.step ?? 'any'}
+        value={draft ?? (displayCurrent !== undefined ? String(displayCurrent) : '')}
+        disabled={disabled}
+        onChange={event => {
+          const raw = event.target.value
+          setDraft(raw)
+          const next = parseNumberDraft(param, raw)
+          if (next === undefined) return
+          lastEmittedRef.current = next
+          onChange(next)
+        }}
+        onBlur={() => {
+          lastEmittedRef.current = undefined
+          setDraft(undefined)
+        }}
+      />
+      <output htmlFor={inputId}>{numberText(value, param.default)}</output>
+    </div>
+  )
+}
+
+function ParamControl({param, value, disabled, resetKey, onChange}: Readonly<{param: DeclaredParam; value: VisualLayoutValue | undefined; disabled: boolean; resetKey?: unknown; onChange: (value: VisualLayoutValue | null) => void}>) {
+  const label = param.label ?? param.id
+  const inputId = param.inputId
+  if (param.type === 'number') return <NumberParamControl param={param} value={value} disabled={disabled} resetKey={resetKey} onChange={onChange} />
   if (param.type === 'color') {
     return (
       <div className="composition-color">
@@ -308,17 +377,31 @@ export type CompositionParamsPanelProps = {
   readonly overridden: Readonly<Record<string, boolean>>
   readonly title?: string
   readonly disabled?: boolean
+  readonly resetKey?: string
   readonly onChange: (param: DeclaredParam, value: VisualLayoutValue | null) => void
   readonly onRestoreComposition?: () => void
 }
 
-export function CompositionParamsPanel({params, values, overridden, title = '精细参数', disabled = false, onChange, onRestoreComposition}: CompositionParamsPanelProps) {
+export function CompositionParamsPanel({params, values, overridden, title = '精细参数', disabled = false, resetKey = '', onChange, onRestoreComposition}: CompositionParamsPanelProps) {
+  const [controlReset, setControlReset] = useState(0)
+  const draftResetKey = `${resetKey}|${controlReset}`
   return (
     <section className="composition-panel composition-params-panel" aria-label={title} data-material-role="surface" data-surface="card">
       <div className="composition-panel-head">
         <h4>{title}</h4>
         {onRestoreComposition && (
-          <button type="button" className="ui-btn ui-btn-ghost composition-params-reset" aria-label="恢复本搭配的选项与实例覆盖" title="清除当前设备或窗口下此搭配的选项与实例覆盖" data-focus="composition-reset-composition" disabled={disabled} onClick={onRestoreComposition}>
+          <button
+            type="button"
+            className="ui-btn ui-btn-ghost composition-params-reset"
+            aria-label="恢复本搭配的选项与实例覆盖"
+            title="清除当前设备或窗口下此搭配的选项与实例覆盖"
+            data-focus="composition-reset-composition"
+            disabled={disabled}
+            onClick={() => {
+              setControlReset(value => value + 1)
+              onRestoreComposition()
+            }}
+          >
             <RotateCcw size={13} aria-hidden="true" />
             恢复本搭配
           </button>
@@ -335,12 +418,22 @@ export function CompositionParamsPanel({params, values, overridden, title = '精
               <div className="composition-param-label">
                 <label htmlFor={param.inputId}>{label}</label>
                 {isOverridden && (
-                  <button type="button" className="ui-btn ui-btn-ghost" aria-label={`重置参数 ${label}`} title="恢复预设值" disabled={disabled} onClick={() => onChange(param, null)}>
+                  <button
+                    type="button"
+                    className="ui-btn ui-btn-ghost"
+                    aria-label={`重置参数 ${label}`}
+                    title="恢复预设值"
+                    disabled={disabled}
+                    onClick={() => {
+                      setControlReset(value => value + 1)
+                      onChange(param, null)
+                    }}
+                  >
                     <RotateCcw size={13} aria-hidden="true" />
                   </button>
                 )}
               </div>
-              <ParamControl param={param} value={value} disabled={disabled} onChange={next => onChange(param, next)} />
+              <ParamControl param={param} value={value} disabled={disabled} resetKey={draftResetKey} onChange={next => onChange(param, next)} />
             </div>
           )
         })}
