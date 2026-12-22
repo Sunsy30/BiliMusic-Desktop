@@ -135,7 +135,38 @@ export {
   type VisualInstanceParamScopes,
   type VisualInstanceParamSource,
   type VisualParamInstance,
-  type VisualLegacyParamOwners
+  type VisualLegacyParamOwners,
+  applyVisualOptionRegionsToLayout,
+  clearScopedDraftOptionParam,
+  clearVisualOptionParam,
+  countVisualOptionParamValues,
+  getScopedDraftOptionParam,
+  getVisualOptionParam,
+  hasVisualOptionParam,
+  isVisualOptionValueCompatible,
+  normalizeVisualOptionParams,
+  resolveVisualEffectiveAppearance,
+  resolveVisualEffectiveParams,
+  visualEffectiveTargetParams,
+  visualRegionRulesForLayout,
+  visualResolvedInstanceParams,
+  visualStyleOverridesForLayout,
+  withScopedDraftOptionParam,
+  withVisualOptionParam,
+  withoutScopedVisualOptionParams,
+  VISUAL_OPTION_PARAM_WILDCARD_REF,
+  VISUAL_OPTION_PARAM_MAX_COMPOSITIONS_PER_SCOPE,
+  VISUAL_OPTION_PARAM_MAX_ENTRIES,
+  VISUAL_OPTION_PARAM_MAX_OPTIONS_PER_SCOPE,
+  VISUAL_OPTION_PARAM_MAX_SCOPES,
+  type VisualEffectiveAppearance,
+  type VisualEffectiveOption,
+  type VisualOptionDraftLike,
+  type VisualOptionParamScopes,
+  type VisualOptionScopeOptions,
+  type VisualResolvedInstance,
+  type VisualResolvedRegionRule,
+  type VisualResolvedStyleOverride
 } from './composition'
 
 export {
@@ -343,3 +374,4 @@ export {
 } from './controlRegistry'
 
 export {useVisualLyricScale} from './lyricScale'
+export {isSafeVisualStyleValue, normalizeVisualStyleOverride, normalizeVisualStyleOverrides, visualStylePropertyKind, type VisualStyleOverride} from './layoutPartRules'

@@ -1,7 +1,82 @@
-import {parseLayoutPresentation, type LayoutPresentation} from '../../../packages/plugin-sdk/contract.mjs'
+import {VISUAL, parseLayoutPresentation, type LayoutPresentation} from '../../../packages/plugin-sdk/contract.mjs'
+
+export type VisualStyleOverride = {
+  readonly node: string
+  readonly part: string
+  readonly property: string
+  readonly value: string
+}
+
+const STYLE_PART_SET = new Set<string>(VISUAL.presentation.parts)
+const STYLE_PROPERTY_SET = new Set<string>(VISUAL.presentation.properties)
+const STYLE_PROPERTY_KINDS = VISUAL.options.styleKinds as Readonly<Record<string, string>>
+const PRESENTATION_NODE = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/
+const STYLE_VALUE = /^[a-zA-Z0-9 #.,%()+*/-]+$/
+const STYLE_FORBIDDEN = /\b(fixed|sticky|revert|inherit|unset|initial)\b/i
+const STYLE_TOKEN = /--[a-zA-Z0-9-]+|[a-zA-Z-][a-zA-Z0-9-]* *|[()]/g
+
+function nextStyleTokenDepth(word: string, depth: number): number | undefined {
+  if (word === '(') return depth >= 5 ? undefined : depth + 1
+  if (word === ')') return depth <= 0 ? undefined : depth - 1
+  return depth
+}
+
+function knownStyleToken(word: string): boolean {
+  const spec = VISUAL.presentation
+  return (word.startsWith('--') ? spec.tokens : spec.functions).some(item => item === word)
+}
+
+function validStyleTokens(value: string): boolean {
+  let depth = 0
+  for (const match of value.matchAll(STYLE_TOKEN)) {
+    const word = match[0].trim()
+    if (word !== '(' && word !== ')' && !word.startsWith('--') && value[match.index + match[0].length] !== '(') continue
+    if (word === '(' || word === ')') {
+      const next = nextStyleTokenDepth(word, depth)
+      if (next === undefined) return false
+      depth = next
+    } else if (!knownStyleToken(word)) return false
+  }
+  return depth === 0
+}
+
+/** Values must stay inside the presentation declaration language: no
+ * selectors, at-rules, escapes, URLs or arbitrary CSS functions. */
+export function isSafeVisualStyleValue(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 384 && !value.includes('/*') && STYLE_VALUE.test(value) && !STYLE_FORBIDDEN.test(value) && validStyleTokens(value)
+}
+
+export function visualStylePropertyKind(property: string): string | undefined {
+  return STYLE_PROPERTY_KINDS[property]
+}
+
+export function normalizeVisualStyleOverride(value: unknown): VisualStyleOverride | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const raw = value as Record<string, unknown>
+  for (const key of Object.keys(raw)) if (key !== 'node' && key !== 'part' && key !== 'property' && key !== 'value') return undefined
+  const node = raw.node
+  const part = raw.part
+  const property = raw.property
+  const text = raw.value
+  if (typeof node !== 'string' || !PRESENTATION_NODE.test(node)) return undefined
+  if (typeof part !== 'string' || !STYLE_PART_SET.has(part)) return undefined
+  if (typeof property !== 'string' || !STYLE_PROPERTY_SET.has(property)) return undefined
+  if (!isSafeVisualStyleValue(text)) return undefined
+  return Object.freeze({node, part, property, value: text})
+}
+
+export function normalizeVisualStyleOverrides(value: unknown, limit = 128): readonly VisualStyleOverride[] {
+  if (!Array.isArray(value) || value.length > limit) return Object.freeze([])
+  const result: VisualStyleOverride[] = []
+  for (const item of value) {
+    const normalized = normalizeVisualStyleOverride(item)
+    if (normalized) result.push(normalized)
+  }
+  return Object.freeze(result)
+}
 
 // Only these host-authored parts are addressable. The plugin has no DOM access.
-const parts = {
+const parts: Readonly<Record<string, string>> = {
   'heading': '.visual-host-title',
   'heading.primary': '.visual-host-title strong',
   'heading.secondary': '.visual-host-title small',
@@ -60,10 +135,11 @@ export function presentationBackdrop(presentation?: LayoutPresentation) {
   return parseLayoutPresentation(presentation).rules.find(rule => rule.part === 'surface' && !rule.node && !rule.minWidth && !rule.maxHeight)?.set.background
 }
 
-export function compilePartRules(presentation: LayoutPresentation, scope: string) {
-  const {rules, navigation} = parseLayoutPresentation(presentation)
+export function compilePartRules(presentation: LayoutPresentation | undefined, scope: string, overrides: readonly VisualStyleOverride[] = []) {
+  const parsed = presentation ? parseLayoutPresentation(presentation) : {rules: []}
+  const {rules, navigation} = parsed
   const root = '[data-presentation="' + scope + '"]'
-  return rules
+  const base = rules
     .map(({node, part, shape, set, minWidth, maxHeight}) => {
       if (part === 'surface' && !minWidth && !maxHeight) return set.color ? root + '{color:' + set.color + '}' : ''
       const base = root + (node ? ' [data-layout-id="' + node + '"]' : '')
@@ -82,4 +158,14 @@ export function compilePartRules(presentation: LayoutPresentation, scope: string
       return media ? '@media ' + media + '{' + body + '}' : body
     })
     .join('\n')
+  const overrideRules = overrides
+    .map(({node, part, property, value}) => {
+      if (part === 'surface') return root + '{' + property + ':' + value + '}'
+      const base = root + ' [data-layout-id="' + node + '"]'
+      const target = base + (parts[part] && part !== 'background' ? ' ' : '') + parts[part]
+      const content = part === 'background' ? 'content:"";pointer-events:none;' : ''
+      return target + '{' + content + property + ':' + value + '}'
+    })
+    .join('\n')
+  return [base, overrideRules].filter(Boolean).join('\n')
 }

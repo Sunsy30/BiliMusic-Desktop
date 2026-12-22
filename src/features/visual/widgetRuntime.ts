@@ -150,9 +150,11 @@ function selectRatioGestures(gestures: readonly CompiledGesture[]): readonly Com
   return bar ? [bar] : []
 }
 
-export function prepareWidgetControls(entry: VisualEffectiveEntry, snapshot: VisualSelectionSnapshot, surface: string, params: Readonly<Record<string, unknown>>, previewManifest?: VisualManifestLike): readonly WidgetControl[] | undefined {
+export function prepareWidgetControls(entry: VisualEffectiveEntry, snapshot: VisualSelectionSnapshot, surface: string, _params: Readonly<Record<string, unknown>>, previewManifest?: VisualManifestLike): readonly WidgetControl[] | undefined {
   const manifest = visualWidgetManifest(entry, snapshot, previewManifest)
-  const widget = compileRuntimeWidget(entry, snapshot, params, previewManifest)
+  // Parameter values are delivered separately as `paramOverrides` so option and
+  // instance edits update appearance without recompiling the gesture shell.
+  const widget = compileRuntimeWidget(entry, snapshot, undefined, previewManifest)
   if (!manifest || !widget) return
   // The player layout doubles as the compact layout on narrow screens.
   const compactAccessory = surface === 'player' && widget.surfaces.includes('compact-player') && widget.regions.includes('player.accessory')

@@ -1,5 +1,6 @@
-import {getVisualLayoutFullOverride, resolveEffectiveVisualParams, type VisualComposition} from './composition'
+import {getVisualLayoutFullOverride, type VisualComposition} from './composition'
 import {getVisualBuiltinLayout, resolveVisualBuiltinLayout, resolveVisualLayout, type ResolvedVisualLayout, type VisualBuiltinLayoutReference, type VisualLayoutDocument, type VisualLayoutOverride, type VisualLayoutValue} from './layout'
+import {applyVisualOptionRegionsToLayout, resolveVisualEffectiveAppearance, type VisualEffectiveAppearance} from './optionBindings'
 import {resolveVisualLayoutRuntime, type VisualLayoutRuntimeAdjustment} from './layoutAdjustments'
 import {visualLayoutTarget, type VisualEffectiveEntry, type VisualSelectionSnapshot} from './rules'
 
@@ -11,6 +12,7 @@ export type ResolvedVisualSurface = {
   readonly resolved: ResolvedVisualLayout
   readonly override?: VisualLayoutOverride
   readonly params: Readonly<Record<string, VisualLayoutValue>>
+  readonly appearance: VisualEffectiveAppearance
   readonly adjustmentReport?: VisualLayoutRuntimeAdjustment
 }
 
@@ -24,6 +26,7 @@ export type ResolvedVisualSurfaceLayout = {
   readonly layout: VisualLayoutDocument
   readonly override?: VisualLayoutOverride
   readonly params: Readonly<Record<string, VisualLayoutValue>>
+  readonly appearance: VisualEffectiveAppearance
   readonly builtin?: VisualBuiltinLayoutReference
   readonly base?: VisualBuiltinLayoutReference
   readonly explicit: boolean
@@ -77,19 +80,22 @@ function applyCompositionLayout(layout: VisualLayoutDocument, layoutRef: string,
  * caller's original rendering path when none of the targets is available. */
 export function resolveVisualSurface(snapshot: VisualSelectionSnapshot | undefined, composition: VisualComposition, targets: readonly string[], surface: string): ResolvedVisualSurface | undefined {
   if (!snapshot) return undefined
+  const appearance = resolveVisualEffectiveAppearance(snapshot, composition)
   for (const target of targets) {
     const resolved = resolveVisualLayout(snapshot, target)
     if (!resolved) continue
     const layoutRef = resolved.entry.reference ?? ''
     const applied = applyCompositionLayout(resolved.layout, layoutRef, target, composition, snapshot)
+    const layout = applyVisualOptionRegionsToLayout(applied.layout, target, layoutRef, appearance)
     return {
       snapshot,
       target,
       surface,
       layoutRef,
-      resolved: {...resolved, layout: applied.layout},
+      resolved: {...resolved, layout},
       ...(applied.override ? {override: applied.override} : {}),
-      params: resolveEffectiveVisualParams(snapshot, composition),
+      params: appearance.params,
+      appearance,
       adjustmentReport: applied.report
     }
   }
@@ -113,7 +119,8 @@ export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | u
     surface = typeof optionsOrSurface === 'string' ? optionsOrSurface : ''
   }
   const effectiveComposition = composition ?? EMPTY_COMPOSITION
-  const params = resolveEffectiveVisualParams(snapshot, effectiveComposition)
+  const appearance = resolveVisualEffectiveAppearance(snapshot, effectiveComposition)
+  const params = appearance.params
   let fallbackEntry: VisualEffectiveEntry | undefined
   for (const target of targets) {
     const entry = snapshot?.byTarget[target]
@@ -139,16 +146,18 @@ export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | u
       if (!resolved) continue
       const layoutRef = entry.reference ?? ''
       const applied = applyCompositionLayout(resolved.layout, layoutRef, target, effectiveComposition, snapshot)
+      const layout = applyVisualOptionRegionsToLayout(applied.layout, target, layoutRef, appearance)
       return {
         ...(snapshot ? {snapshot} : {}),
         target,
         surface,
         layoutRef,
         entry,
-        resolved: {...resolved, layout: applied.layout},
-        layout: applied.layout,
+        resolved: {...resolved, layout},
+        layout,
         ...(applied.override ? {override: applied.override} : {}),
         params,
+        appearance,
         ...(entry.base ? {base: entry.base} : {}),
         explicit: true,
         origin: 'selection',
@@ -170,16 +179,18 @@ export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | u
       const resolvedEntry = entry.builtin ? entry : Object.freeze({...entry, builtin: reference})
       const resolved: ResolvedVisualLayout = {entry: resolvedEntry, layout: resolvedBuiltin.layout}
       const applied = applyCompositionLayout(resolvedBuiltin.layout, reference.reference, target, effectiveComposition, snapshot)
+      const layout = applyVisualOptionRegionsToLayout(applied.layout, target, reference.reference, appearance)
       return {
         ...(snapshot ? {snapshot} : {}),
         target,
         surface,
         layoutRef: reference.reference,
         entry: resolvedEntry,
-        resolved: {...resolved, layout: applied.layout},
-        layout: applied.layout,
+        resolved: {...resolved, layout},
+        layout,
         ...(applied.override ? {override: applied.override} : {}),
         params,
+        appearance,
         builtin: reference,
         explicit: true,
         origin: entry.reason ? 'builtin-fallback' : 'selection',
@@ -209,16 +220,18 @@ export function resolveVisualSurfaceLayout(snapshot: VisualSelectionSnapshot | u
       })
   const resolved: ResolvedVisualLayout = {entry, layout: fallback.layout}
   const applied = applyCompositionLayout(fallback.layout, reference.reference, target, effectiveComposition, snapshot)
+  const layout = applyVisualOptionRegionsToLayout(applied.layout, target, reference.reference, appearance)
   return {
     ...(snapshot ? {snapshot} : {}),
     target,
     surface,
     layoutRef: reference.reference,
     entry,
-    resolved: {...resolved, layout: applied.layout},
-    layout: applied.layout,
+    resolved: {...resolved, layout},
+    layout,
     ...(applied.override ? {override: applied.override} : {}),
     params,
+    appearance,
     builtin: reference,
     explicit: false,
     origin: fallbackEntry ? 'builtin-fallback' : 'builtin-default',

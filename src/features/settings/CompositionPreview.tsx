@@ -7,7 +7,7 @@ import {Artwork} from '../../shared/Artwork'
 import {ChevronDown, MoreHorizontal, Palette, Settings2} from '../../shared/icons'
 import {VisualHostControl, type VisualHostCallbacks} from '../player/VisualHostControl'
 import {VisualLayoutView, type VisualHostSlots} from '../visual/VisualLayoutView'
-import {isBuiltinLayoutSurface, normalizeVisualLyricScale, resolveEffectiveVisualParams, resolveVisualSurfaceLayout, type VisualCatalogListing, type VisualCompositionState, type VisualSelectionSnapshot} from '../visual/index'
+import {isBuiltinLayoutSurface, normalizeVisualLyricScale, resolveEffectiveVisualParams, resolveVisualEffectiveAppearance, resolveVisualSurfaceLayout, visualEffectiveTargetParams, type VisualCatalogListing, type VisualComposition, type VisualCompositionState, type VisualSelectionSnapshot} from '../visual/index'
 import {VisualPreviewContext, useVisualPreviewContext} from '../visual/visualPreviewContext'
 import {usePreviewVisualPlayback, useVisualPlaybackSelector} from '../visual/visualPlayback'
 import {FloatingLyricsLayoutPreview} from '../lyrics/FloatingLyricsLayoutView'
@@ -107,16 +107,18 @@ const sampleLines = [
 ]
 
 // Sample a single frame without starting a playback clock in the editor.
-function previewPath(snapshot: VisualSelectionSnapshot, catalog: CompositionPreviewProps['catalog']) {
+function previewPath(snapshot: VisualSelectionSnapshot, catalog: CompositionPreviewProps['catalog'], composition: VisualComposition) {
   const stage = resolveLyricStage(snapshot)
   if (stage.layout !== 'path' || stage.reducedMotion) return
   const entry = snapshot.entries.find(item => item.target === stage.primary?.target)
   if (!entry?.document) return
   const manifest = previewExtensionManifest(entry, catalog)
   if (!manifest) return
+  const appearance = resolveVisualEffectiveAppearance(snapshot, composition)
+  const params = visualEffectiveTargetParams(appearance, entry.target) ?? appearance.params
   let compiled: ReturnType<typeof compileVisualEffect>
   try {
-    compiled = compileVisualEffect(entry.document, {manifest, params: snapshot.preset?.params})
+    compiled = compileVisualEffect(entry.document, {manifest, params})
   } catch {
     return
   }
@@ -132,9 +134,9 @@ function previewPath(snapshot: VisualSelectionSnapshot, catalog: CompositionPrev
   }
 }
 
-function PreviewLyricsSample({snapshot, catalog}: Pick<CompositionPreviewProps, 'snapshot' | 'catalog'>) {
+function PreviewLyricsSample({snapshot, catalog, composition}: {readonly snapshot: VisualSelectionSnapshot; readonly catalog?: NonNullable<CompositionPreviewProps['catalog']>; readonly composition: VisualComposition}) {
   const preview = useVisualPreviewContext()
-  const path = useMemo(() => previewPath(snapshot, catalog), [snapshot, catalog])
+  const path = useMemo(() => previewPath(snapshot, catalog, composition), [snapshot, catalog, composition])
   const scale = normalizeVisualLyricScale(preview?.lyricScale ?? 1)
   return (
     <div className="lyrics-scroll composition-preview-lyrics" data-preview-lyrics="true" data-lyric-stage={path ? 'active' : undefined} data-lyric-scale={scale} style={{'--preview-lyric-scale': String(scale)} as CSSProperties}>
@@ -480,7 +482,7 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
   }
   const builtinPage = isBuiltinLayoutSurface(resolution)
   const hostClasses = previewHostClasses(device, surface, builtinPage)
-  const lyricsContent = lyrics ?? (surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} />)
+  const lyricsContent = lyrics ?? (surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} composition={state.composition} />)
   const slots = builtinPage
     ? buildBuiltinSlots(surface, lyricsContent)
     : {
@@ -504,6 +506,7 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
       origin={resolution.origin}
       surface={surface}
       params={resolution.params}
+      appearance={resolution.appearance}
       override={resolution.override}
       slots={slots}
       nodeClasses={nodeClasses}

@@ -3,6 +3,7 @@ import {isValidVisualDeviceKey} from './device'
 import {normalizeVisualLayoutAdjustments, type VisualLayoutAdjustmentMap} from './layoutAdjustments'
 import {normalizeVisualTarget, parseVisualReference} from './rules'
 import {normalizeVisualInstanceParamScopes, normalizeVisualLegacyParamOwners, type VisualInstanceParamScopes, type VisualLegacyParamOwners} from './instanceParamsModel'
+import {normalizeVisualOptionParams, type VisualOptionParamScopes} from './optionParamsModel'
 
 export const VISUAL_COMPOSITION_STORAGE_KEY = 'bilimusic.visual.composition.v1'
 export const VISUAL_COMPOSITION_SCHEMA = 1
@@ -22,6 +23,10 @@ export type VisualComposition = {
   /** Ownership locks for legacy flat parameter records, established before a
    * composition/device switch so old values are never re-attributed. */
   readonly legacyParamOwners?: VisualLegacyParamOwners
+  /** Optional bounded per-option user overrides. Declarations and target
+   * bindings live in the active preset; clearing an override restores the
+   * independent instance/preset/default values underneath it. */
+  readonly optionParams?: VisualOptionParamScopes
   readonly adjustments?: VisualLayoutAdjustmentMap
 }
 
@@ -102,6 +107,7 @@ export function normalizeVisualComposition(value: unknown): VisualComposition {
   const params = normalizeCompositionParams(value.params)
   const paramsByScope = normalizeCompositionParamsByScope(value.paramsByScope)
   const instanceParams = normalizeVisualInstanceParamScopes(value.instanceParams)
+  const optionParams = normalizeVisualOptionParams(value.optionParams)
   const rawLegacyParamOwners = normalizeVisualLegacyParamOwners(value.legacyParamOwners)
   const legacyParamOwners: Record<string, Readonly<Record<string, string>>> = {}
   for (const [scope, owners] of Object.entries(rawLegacyParamOwners)) {
@@ -118,6 +124,7 @@ export function normalizeVisualComposition(value: unknown): VisualComposition {
     paramsByScope?: Readonly<Record<string, Readonly<Record<string, VisualLayoutValue>>>>
     instanceParams?: VisualInstanceParamScopes
     legacyParamOwners?: VisualLegacyParamOwners
+    optionParams?: VisualOptionParamScopes
     adjustments?: VisualLayoutAdjustmentMap
   } = {
     version: 1 as const,
@@ -127,6 +134,7 @@ export function normalizeVisualComposition(value: unknown): VisualComposition {
   if (Object.keys(paramsByScope).length) composition.paramsByScope = Object.freeze(paramsByScope)
   if (Object.keys(instanceParams).length) composition.instanceParams = instanceParams
   if (Object.keys(legacyParamOwners).length) composition.legacyParamOwners = Object.freeze(legacyParamOwners)
+  if (Object.keys(optionParams).length) composition.optionParams = optionParams
   if (Object.keys(adjustments).length) composition.adjustments = Object.freeze(adjustments)
   return Object.freeze(composition)
 }

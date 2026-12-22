@@ -131,6 +131,7 @@ function importedScopes(state: VisualCompositionState): Set<string> {
   for (const key of Object.keys(state.intents.devices)) addScope(key)
   for (const key of Object.keys(state.composition.paramsByScope ?? {})) addScope(key)
   for (const key of Object.keys(state.composition.instanceParams ?? {})) addScope(key)
+  for (const key of Object.keys(state.composition.optionParams ?? {})) addScope(key)
   for (const key of Object.keys(state.composition.layouts)) {
     const separator = key.indexOf('|')
     if (separator > 0) addScope(key.slice(0, separator))
@@ -175,6 +176,10 @@ function rehomeLegacyImport(state: VisualCompositionState, targetScopeKey: strin
   const globalInstanceParams = instanceParams.global
   delete instanceParams.global
   if (globalInstanceParams) instanceParams[targetScopeKey] = Object.freeze({...instanceParams[targetScopeKey], ...globalInstanceParams})
+  const optionParams = {...(state.composition.optionParams ?? {})}
+  const globalOptionParams = optionParams.global
+  delete optionParams.global
+  if (globalOptionParams) optionParams[targetScopeKey] = Object.freeze({...optionParams[targetScopeKey], ...globalOptionParams})
   const legacyParamOwners = {...(state.composition.legacyParamOwners ?? {})}
   const globalParamOwners = legacyParamOwners.global
   delete legacyParamOwners.global
@@ -189,6 +194,7 @@ function rehomeLegacyImport(state: VisualCompositionState, targetScopeKey: strin
         layouts: rehomeLegacyLayouts(state.composition.layouts, targetScopeKey),
         paramsByScope: Object.keys(paramsByScope).length ? paramsByScope : {},
         instanceParams: Object.keys(instanceParams).length ? instanceParams : {},
+        optionParams: Object.keys(optionParams).length ? optionParams : {},
         legacyParamOwners: Object.keys(legacyParamOwners).length ? legacyParamOwners : undefined
       }
     )

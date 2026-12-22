@@ -7,7 +7,7 @@ import type {VisualSchedulerScope} from '../visual/motion'
 import {visualExtensionForEntry, visualWidgetEntryMatches} from '../motion/visualBridge'
 import {usePlayerStore} from './playerStore'
 import {VolumeDialControl} from './VolumeDialControl'
-import {getVisualComposition, resolveEffectiveVisualParams, subscribeVisualComposition} from '../visual/composition'
+import {getVisualComposition, resolveVisualEffectiveAppearance, subscribeVisualComposition, visualEffectiveTargetParams} from '../visual/composition'
 
 export type PlayerVolumeProps = {
   readonly surface: 'compact-player' | 'mini-player'
@@ -89,6 +89,8 @@ export function VisualVolumeControl({surface, region, compact, disabled, showSli
   if (!visualWidgetEntryMatches(entry, {surface, action: 'player.setVolume'})) return null
   const extension = visualExtensionForEntry(entry, snapshot)
   if (!extension) return null
+  const appearance = resolveVisualEffectiveAppearance(snapshot, composition)
+  const paramOverrides = visualEffectiveTargetParams(appearance, target) ?? appearance.params
   const trusted = () => !disabled && bridge.mount.status.kind === 'active' && isVisualSelectionCurrent(bridge.presenter.snapshot) && visualExtensionForEntry(bridge.mount.entry, bridge.presenter.snapshot) !== undefined
   return (
     <VolumeDialControl
@@ -105,7 +107,7 @@ export function VisualVolumeControl({surface, region, compact, disabled, showSli
       disabled={disabled}
       surface={surface}
       showSlider={showSlider}
-      paramOverrides={resolveEffectiveVisualParams(snapshot, composition)}
+      paramOverrides={paramOverrides}
       artwork={artwork}
     />
   )

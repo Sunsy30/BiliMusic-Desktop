@@ -37,9 +37,10 @@ export function FloatingLyricsLayoutView({layout, title, artist, lyrics, origina
       schema: 1,
       surface: FLOATING_LAYOUT_SURFACE,
       root: layout.root,
-      ...(layout.breakpoints ? {breakpoints: layout.breakpoints} : {})
+      ...(layout.breakpoints ? {breakpoints: layout.breakpoints} : {}),
+      ...(layout.presentation ? {presentation: layout.presentation} : {})
     }),
-    [layout.breakpoints, layout.root]
+    [layout.breakpoints, layout.presentation, layout.root]
   )
   const widgets = useMemo<readonly VisualReadOnlyWidget[]>(() => layout.widgets.map(widget => ({target: widget.target, reference: widget.reference, accessibleName: widget.accessibleName, root: widget.root})), [layout.widgets])
   const slots: VisualReadOnlySlots = {
@@ -83,6 +84,7 @@ export function FloatingLyricsLayoutView({layout, title, artist, lyrics, origina
       layoutRef={layout.reference}
       surface={FLOATING_LAYOUT_SURFACE}
       params={params}
+      {...(layout.styles ? {styleOverrides: layout.styles} : {})}
       preview={preview}
       previewWidth={width}
       readOnlySlots={slots}
