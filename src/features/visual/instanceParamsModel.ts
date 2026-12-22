@@ -145,13 +145,16 @@ function normalizeScope(rawScope: string): string | undefined {
   return isValidVisualDeviceKey(scope) ? scope : undefined
 }
 
-/** Normalize a complete override table. Invalid entries, dangerous keys and
- * incomplete paths are dropped; a table that exceeds any bound is rejected as
- * a whole so partially understood data is never silently accepted. */
+export type VisualInstanceParamScopesInspection = {readonly ok: true; readonly value: VisualInstanceParamScopes} | {readonly ok: false; readonly reason: 'unsafe' | 'scopes' | 'values-per-instance' | 'instances-per-scope' | 'entries'}
+
+/** Inspect a complete override table. Invalid entries, dangerous keys and
+ * incomplete paths are dropped; a table that exceeds any bound is reported as
+ * a failure so import merge can reject it instead of silently truncating it. */
 // eslint-disable-next-line sonarjs/cognitive-complexity -- One bounded validator keeps scope, entry and scalar limits consistent.
-export function normalizeVisualInstanceParamScopes(value: unknown): VisualInstanceParamScopes {
-  if (!plain(value) || hasDangerousKey(value)) return {}
-  if (Object.keys(value).length > VISUAL_INSTANCE_PARAM_MAX_SCOPES) return {}
+export function inspectVisualInstanceParamScopes(value: unknown): VisualInstanceParamScopesInspection {
+  if (value === undefined) return {ok: true, value: Object.freeze({})}
+  if (!plain(value) || hasDangerousKey(value)) return {ok: false, reason: 'unsafe'}
+  if (Object.keys(value).length > VISUAL_INSTANCE_PARAM_MAX_SCOPES) return {ok: false, reason: 'scopes'}
   const perScope = new Map<string, Map<string, Readonly<Record<string, VisualLayoutValue>>>>()
   for (const [rawScope, rawInstances] of Object.entries(value)) {
     const scope = normalizeScope(rawScope)
@@ -164,7 +167,7 @@ export function normalizeVisualInstanceParamScopes(value: unknown): VisualInstan
       if (!parsedKey) continue
       if (!plain(rawParams) || hasDangerousKey(rawParams)) continue
       const rawValues = Object.entries(rawParams)
-      if (rawValues.length > VISUAL_INSTANCE_PARAM_MAX_VALUES_PER_INSTANCE) return {}
+      if (rawValues.length > VISUAL_INSTANCE_PARAM_MAX_VALUES_PER_INSTANCE) return {ok: false, reason: 'values-per-instance'}
       const params: Record<string, VisualLayoutValue> = {}
       for (const [key, entry] of rawValues) {
         if (DANGEROUS.has(key)) continue
@@ -177,7 +180,7 @@ export function normalizeVisualInstanceParamScopes(value: unknown): VisualInstan
       const current = scopeEntries.get(parsedKey.key)
       if (current) {
         const merged: Record<string, VisualLayoutValue> = {...current, ...frozen}
-        if (Object.keys(merged).length > VISUAL_INSTANCE_PARAM_MAX_VALUES_PER_INSTANCE) return {}
+        if (Object.keys(merged).length > VISUAL_INSTANCE_PARAM_MAX_VALUES_PER_INSTANCE) return {ok: false, reason: 'values-per-instance'}
         scopeEntries.set(parsedKey.key, Object.freeze(merged))
       } else {
         scopeEntries.set(parsedKey.key, frozen)
@@ -186,17 +189,25 @@ export function normalizeVisualInstanceParamScopes(value: unknown): VisualInstan
   }
   let totalInstances = 0
   for (const entries of perScope.values()) {
-    if (entries.size > VISUAL_INSTANCE_PARAM_MAX_INSTANCES_PER_SCOPE) return {}
+    if (entries.size > VISUAL_INSTANCE_PARAM_MAX_INSTANCES_PER_SCOPE) return {ok: false, reason: 'instances-per-scope'}
     totalInstances += entries.size
   }
-  if (totalInstances > VISUAL_INSTANCE_PARAM_MAX_ENTRIES) return {}
+  if (totalInstances > VISUAL_INSTANCE_PARAM_MAX_ENTRIES) return {ok: false, reason: 'entries'}
   const result: Record<string, Readonly<Record<string, Readonly<Record<string, VisualLayoutValue>>>>> = {}
   for (const scope of [...perScope.keys()].sort(compareText)) {
     const entries = perScope.get(scope)!
     const sortedEntries = [...entries.keys()].sort(compareText).map(key => [key, entries.get(key)!] as const)
     result[scope] = Object.freeze(Object.fromEntries(sortedEntries))
   }
-  return Object.freeze(result)
+  return {ok: true, value: Object.freeze(result)}
+}
+
+/** Normalize a complete override table. Invalid entries, dangerous keys and
+ * incomplete paths are dropped; a table that exceeds any bound is rejected as
+ * a whole so partially understood data is never silently accepted. */
+export function normalizeVisualInstanceParamScopes(value: unknown): VisualInstanceParamScopes {
+  const inspected = inspectVisualInstanceParamScopes(value)
+  return inspected.ok ? inspected.value : {}
 }
 
 function withinLegacyOwnerEntryBudget(rawScopes: readonly (readonly [string, unknown])[]): boolean {
@@ -238,18 +249,30 @@ function freezeLegacyOwnerScopes(perScope: ReadonlyMap<string, Record<string, st
   return Object.freeze(result)
 }
 
+export type VisualLegacyParamOwnersInspection = {readonly ok: true; readonly value: VisualLegacyParamOwners} | {readonly ok: false; readonly reason: 'unsafe' | 'scopes' | 'entries'}
+
+/** Inspect the lock table that freezes which instance owned an old flat
+ * parameter record before the first composition switch. Existing locks are
+ * validated byte-for-byte; malformed or over-budget tables are reported as a
+ * failure so import merge can reject them instead of silently dropping locks. */
+export function inspectVisualLegacyParamOwners(value: unknown): VisualLegacyParamOwnersInspection {
+  if (value === undefined) return {ok: true, value: Object.freeze({})}
+  if (!plain(value) || hasDangerousKey(value)) return {ok: false, reason: 'unsafe'}
+  const rawScopes = Object.entries(value)
+  if (rawScopes.length > VISUAL_INSTANCE_PARAM_MAX_SCOPES) return {ok: false, reason: 'scopes'}
+  if (!withinLegacyOwnerEntryBudget(rawScopes)) return {ok: false, reason: 'entries'}
+  const perScope = new Map<string, Record<string, string>>()
+  for (const [rawScope, rawEntries] of rawScopes) addLegacyScopeOwners(perScope, rawScope, rawEntries)
+  return {ok: true, value: freezeLegacyOwnerScopes(perScope)}
+}
+
 /** Normalize the lock table that freezes which instance owned an old flat
  * parameter record before the first composition switch. Existing locks are
  * validated byte-for-byte; malformed or over-budget tables are rejected as a
  * whole so ownership is never guessed from partial input. */
 export function normalizeVisualLegacyParamOwners(value: unknown): VisualLegacyParamOwners {
-  if (!plain(value) || hasDangerousKey(value)) return {}
-  const rawScopes = Object.entries(value)
-  if (rawScopes.length > VISUAL_INSTANCE_PARAM_MAX_SCOPES) return {}
-  if (!withinLegacyOwnerEntryBudget(rawScopes)) return {}
-  const perScope = new Map<string, Record<string, string>>()
-  for (const [rawScope, rawEntries] of rawScopes) addLegacyScopeOwners(perScope, rawScope, rawEntries)
-  return freezeLegacyOwnerScopes(perScope)
+  const inspected = inspectVisualLegacyParamOwners(value)
+  return inspected.ok ? inspected.value : {}
 }
 
 /** Count raw scalar values across all scopes for import diagnostics. It is
