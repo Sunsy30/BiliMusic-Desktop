@@ -5,6 +5,7 @@ import {startCreatorQueue} from '../features/player/creatorQueue'
 import {startListeningStatistics} from '../features/player/listeningStatistics'
 import {startPreloadingNextTrack} from '../features/player/preloadNextTrack'
 import {installMcpHostBridge} from '../features/mcp/hostBridge'
+import {installMcpServiceRestore} from '../services/mcp'
 import {installExtensionHost} from '../features/plugins/host'
 import {installSafeAreaPlugins} from '../features/plugins/safeAreaRuntime'
 import {startCloudSync} from '../features/sync/librarySync'
@@ -16,16 +17,49 @@ import {startUpdateChecks} from '../services/updates'
 import {installLocalPlayback} from './localPlayback'
 import type {BootFault, BootMode} from './recovery'
 
-export type RuntimeModuleId = 'accountQueryScope' | 'localPlayback' | 'updates' | 'musicLexicon' | 'feedbackUpdates' | 'safeAreaPlugins' | 'pluginMaintenance' | 'extensionHost' | 'mcpHostBridge' | 'cloudSync' | 'automaticLyrics' | 'listeningStatistics' | 'preloadNextTrack' | 'creatorQueue' | 'floatingLyrics'
+export type RuntimeModuleId =
+  | 'accountQueryScope'
+  | 'localPlayback'
+  | 'updates'
+  | 'musicLexicon'
+  | 'feedbackUpdates'
+  | 'safeAreaPlugins'
+  | 'pluginMaintenance'
+  | 'extensionHost'
+  | 'mcpHostBridge'
+  | 'cloudSync'
+  | 'automaticLyrics'
+  | 'listeningStatistics'
+  | 'preloadNextTrack'
+  | 'creatorQueue'
+  | 'floatingLyrics'
+  | 'mcpServiceRestore'
 
 export const BOOT_PROFILES: Readonly<Record<BootMode, readonly RuntimeModuleId[]>> = Object.freeze({
-  normal: Object.freeze<RuntimeModuleId[]>(['accountQueryScope', 'localPlayback', 'updates', 'musicLexicon', 'feedbackUpdates', 'safeAreaPlugins', 'pluginMaintenance', 'extensionHost', 'mcpHostBridge', 'cloudSync', 'automaticLyrics', 'listeningStatistics', 'preloadNextTrack', 'creatorQueue', 'floatingLyrics']),
+  normal: Object.freeze<RuntimeModuleId[]>([
+    'accountQueryScope',
+    'localPlayback',
+    'updates',
+    'musicLexicon',
+    'feedbackUpdates',
+    'safeAreaPlugins',
+    'pluginMaintenance',
+    'extensionHost',
+    'mcpHostBridge',
+    'cloudSync',
+    'automaticLyrics',
+    'listeningStatistics',
+    'preloadNextTrack',
+    'creatorQueue',
+    'floatingLyrics',
+    'mcpServiceRestore'
+  ]),
   'large-screen': Object.freeze<RuntimeModuleId[]>(['accountQueryScope', 'localPlayback', 'updates', 'musicLexicon', 'feedbackUpdates', 'safeAreaPlugins', 'pluginMaintenance', 'extensionHost', 'cloudSync', 'automaticLyrics', 'listeningStatistics', 'preloadNextTrack', 'creatorQueue', 'floatingLyrics']),
   background: Object.freeze<RuntimeModuleId[]>(['accountQueryScope']),
   recovery: Object.freeze<RuntimeModuleId[]>([])
 })
 
-const OPTIONAL_MODULES = new Set<RuntimeModuleId>(['updates', 'musicLexicon', 'feedbackUpdates', 'safeAreaPlugins', 'pluginMaintenance', 'extensionHost', 'mcpHostBridge', 'cloudSync', 'automaticLyrics', 'listeningStatistics', 'preloadNextTrack', 'creatorQueue', 'floatingLyrics'])
+const OPTIONAL_MODULES = new Set<RuntimeModuleId>(['updates', 'musicLexicon', 'feedbackUpdates', 'safeAreaPlugins', 'pluginMaintenance', 'extensionHost', 'mcpHostBridge', 'cloudSync', 'automaticLyrics', 'listeningStatistics', 'preloadNextTrack', 'creatorQueue', 'floatingLyrics', 'mcpServiceRestore'])
 
 export type RuntimeInstallers = Record<RuntimeModuleId, (client: QueryClient) => (() => void) | void>
 
@@ -44,7 +78,8 @@ const defaultInstallers: RuntimeInstallers = {
   listeningStatistics: () => startListeningStatistics(),
   preloadNextTrack: () => startPreloadingNextTrack(),
   creatorQueue: () => startCreatorQueue(),
-  floatingLyrics: () => startFloatingLyrics()
+  floatingLyrics: () => startFloatingLyrics(),
+  mcpServiceRestore: () => installMcpServiceRestore()
 }
 
 export type RuntimeInstallOptions = {
