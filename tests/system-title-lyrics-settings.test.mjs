@@ -29,7 +29,7 @@ const stubComponents = [
 ]
 const mocks = {
   platform: `export const isIOS=globalThis.titleLyricsTestPlatform==='ios';export const isAndroid=globalThis.titleLyricsTestPlatform==='android';export const isOHOS=globalThis.titleLyricsTestPlatform==='ohos';export const isMobile=isIOS||isAndroid||isOHOS;export const isLargeScreen=false;export const supportsSafeAreaTweak=isAndroid||isOHOS;`,
-  query: 'export const useQuery=()=>({});',
+  query: 'export const useQuery=()=>({});export const useMutation=()=>({});export const useQueryClient=()=>({});',
   keys: 'export const accountQueryKey=(...args)=>args;',
   attention: 'export const useSyncAttention=select=>select({library:null,statistics:null,reveal:0});',
   api: 'export const commandErrorMessage=String;export const inDesktopShell=false;',

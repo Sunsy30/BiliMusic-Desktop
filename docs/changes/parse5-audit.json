@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["all"],
+  "summary": "更新插件投稿检查工具使用的 HTML 解析器。",
+  "detail": "投稿扫描器与 jsdom 26 统一使用 parse5 8.1.1，修复 GHSA-wp8c-jm64-5g84 引发的依赖审计失败，恢复 #309 等变更的主线检查。"
+}

@@ -9,3 +9,4 @@ linkWorkspacePackages: true
 
 overrides:
   '@joshwooding/vite-plugin-react-docgen-typescript>glob': 15.0.3
+  'jsdom@26>parse5': 8.1.1
