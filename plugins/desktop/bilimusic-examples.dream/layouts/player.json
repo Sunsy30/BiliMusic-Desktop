@@ -147,7 +147,7 @@
           "inset": "0",
           "z-index": "-1",
           "pointer-events": "none",
-          "background": "radial-gradient(circle at 79% 17%, #eaffff 0 2px, #94fdfb55 3px, transparent 15px), radial-gradient(circle, #bbfcff77 .7px, transparent 1px) 0 0 / 79px 91px, radial-gradient(circle, #95ebff55 .6px, transparent 1px) 32px 19px / 53px 67px"
+          "background": "radial-gradient(circle at 79% 17%, currentColor 0 2px, #94fdfb55 3px, transparent 15px), radial-gradient(circle, currentColor .7px, transparent 1px) 0 0 / 79px 91px, radial-gradient(circle, #95ebff55 .6px, transparent 1px) 32px 19px / 53px 67px"
         }
       },
       {
