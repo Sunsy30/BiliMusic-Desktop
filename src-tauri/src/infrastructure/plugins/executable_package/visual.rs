@@ -2160,11 +2160,7 @@ fn validate_presentation(value: &Value) -> Option<()> {
             if !contains_str(spec["properties"].as_array()?, key) {
                 return None;
             }
-            let value = v.as_str()?;
-            part_value(value, spec)?;
-            if !option_style_enum_value(key, value) {
-                return None;
-            }
+            part_value(v.as_str()?, spec)?;
         }
     }
     if let Some(nav) = p.get("navigation") {
@@ -2273,175 +2269,15 @@ fn option_number_allowed(
         && step.is_none_or(|step| option_on_step(value, min.unwrap_or(0.0), step))
 }
 
-fn option_grid_integer(text: &str, allow_negative: bool) -> bool {
-    if text.is_empty() {
-        return false;
-    }
-    let digits = if allow_negative {
-        text.strip_prefix('-').unwrap_or(text)
-    } else {
-        text
-    };
-    if digits.is_empty()
-        || !digits.bytes().all(|byte| byte.is_ascii_digit())
-        || digits == "0"
-        || (digits.len() > 1 && digits.starts_with('0'))
-    {
-        return false;
-    }
-    true
-}
-
-fn option_grid_line(value: &str) -> bool {
-    let sides: Vec<&str> = value.split('/').collect();
-    if sides.is_empty() || sides.len() > 2 {
-        return false;
-    }
-    sides.iter().all(|side| {
-        let tokens: Vec<&str> = side.split_whitespace().collect();
-        match tokens.as_slice() {
-            [one] => *one == "auto" || option_grid_integer(one, true),
-            [span, count] => *span == "span" && option_grid_integer(count, false),
-            _ => false,
-        }
-    })
-}
-
-fn option_track_token(token: &str) -> bool {
-    if matches!(
-        token,
-        "auto" | "min-content" | "max-content" | "none" | "subgrid" | "masonry"
-    ) {
-        return true;
-    }
-    if let Some(inner) = token
-        .strip_prefix("var(--")
-        .and_then(|rest| rest.strip_suffix(')'))
-    {
-        return !inner.is_empty()
-            && inner
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
-    }
-    let bytes = token.as_bytes();
-    let mut index = 0;
-    let mut digits = 0;
-    while index < bytes.len() && bytes[index].is_ascii_digit() {
-        index += 1;
-        digits += 1;
-    }
-    if index < bytes.len() && bytes[index] == b'.' {
-        index += 1;
-        while index < bytes.len() && bytes[index].is_ascii_digit() {
-            index += 1;
-            digits += 1;
-        }
-    }
-    if digits == 0 {
-        return false;
-    }
-    let unit = &token[index..];
-    if unit.is_empty() {
-        return token.parse::<f64>().is_ok_and(|value| value == 0.0);
-    }
-    matches!(
-        unit,
-        "fr" | "px" | "%" | "em" | "rem" | "vh" | "vw" | "vmin" | "vmax" | "ch"
-    )
-}
-
-fn option_track_list(value: &str) -> bool {
-    let tokens: Vec<&str> = value.split_whitespace().collect();
-    !tokens.is_empty() && tokens.len() <= 32 && tokens.iter().all(|token| option_track_token(token))
-}
-
-fn option_function_list(value: &str, rule: &Value) -> bool {
-    let Some(keywords) = rule["values"].as_array() else {
-        return false;
-    };
-    let Some(functions) = rule["functions"].as_array() else {
-        return false;
-    };
-    let bytes = value.as_bytes();
-    let mut index = 0;
-    let mut count = 0;
-    while index < bytes.len() {
-        while index < bytes.len() && (bytes[index].is_ascii_whitespace() || bytes[index] == b',') {
-            index += 1;
-        }
-        if index >= bytes.len() {
-            break;
-        }
-        let start = index;
-        while index < bytes.len()
-            && (bytes[index].is_ascii_alphanumeric()
-                || bytes[index] == b'-'
-                || bytes[index] == b'_')
-        {
-            index += 1;
-        }
-        if index == start {
-            return false;
-        }
-        let name = &value[start..index];
-        if index < bytes.len() && bytes[index] == b'(' {
-            if !contains_str(functions, name) {
-                return false;
-            }
-            let mut depth = 0i32;
-            while index < bytes.len() {
-                if bytes[index] == b'(' {
-                    depth += 1;
-                } else if bytes[index] == b')' {
-                    depth -= 1;
-                    index += 1;
-                    if depth == 0 {
-                        break;
-                    }
-                    continue;
-                }
-                index += 1;
-            }
-            if depth != 0 {
-                return false;
-            }
-        } else if !contains_str(keywords, name) {
-            return false;
-        }
-        count += 1;
-        if index < bytes.len() && !(bytes[index].is_ascii_whitespace() || bytes[index] == b',') {
-            return false;
-        }
-    }
-    count > 0
-}
-
 fn option_style_enum_value(property: &str, value: &str) -> bool {
     let rules = &visual()["options"]["styleEnumRules"];
     let Some(rule) = rules.get(property) else {
         return true;
     };
-    let Some(kind) = rule["kind"].as_str() else {
-        return false;
-    };
-    match kind {
-        "values" => rule["values"]
+    rule["kind"].as_str() == Some("values")
+        && rule["values"]
             .as_array()
-            .is_some_and(|values| contains_str(values, value)),
-        "tokens" => {
-            let tokens: Vec<&str> = value.split_whitespace().collect();
-            let max = rule["maxTokens"].as_u64().unwrap_or(1) as usize;
-            !tokens.is_empty()
-                && tokens.len() <= max
-                && rule["values"]
-                    .as_array()
-                    .is_some_and(|values| tokens.iter().all(|token| contains_str(values, token)))
-        }
-        "grid-line" => option_grid_line(value),
-        "track-list" => option_track_list(value),
-        "function-list" => option_function_list(value, rule),
-        _ => false,
-    }
+            .is_some_and(|values| contains_str(values, value))
 }
 
 fn option_scalar(value: &Value) -> Option<()> {

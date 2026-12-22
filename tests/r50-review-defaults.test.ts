@@ -105,12 +105,7 @@ describe('R50 review: unset option declarations must not create real assignments
     expect(overridden.regions['layout:player']).toEqual([expect.objectContaining({visible: false})])
     expect(visualResolvedInstanceParams(overridden, dialA)?.accent).toBe('#ff0000')
     expect(visualResolvedInstanceParams(overridden, dialB)?.accent).toBe('#ff0000')
-    const hiddenRoot = applyVisualOptionRegionsToLayout(
-      {schema: 1, surface: 'player', root: normalizeVisualLayoutTree(layoutDocument.root, 'layout.root')!},
-      'layout:player',
-      layoutRef,
-      overridden
-    ).root
+    const hiddenRoot = applyVisualOptionRegionsToLayout({schema: 1, surface: 'player', root: normalizeVisualLayoutTree(layoutDocument.root, 'layout.root')!}, 'layout:player', layoutRef, overridden).root
     expect(accessoryHidden(hiddenRoot)).toBe(true)
 
     let cleared = clearVisualOptionParam(composition, 'accent', {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'desktop', platform: 'macos', declaration: accent})
@@ -122,18 +117,13 @@ describe('R50 review: unset option declarations must not create real assignments
     expect(restored.regions['layout:player'] ?? []).toEqual([])
     expect(visualResolvedInstanceParams(restored, dialA)?.accent).toBe('#112233')
     expect(visualResolvedInstanceParams(restored, dialB)?.accent).toBe('#112233')
-    const restoredRoot = applyVisualOptionRegionsToLayout(
-      {schema: 1, surface: 'player', root: normalizeVisualLayoutTree(layoutDocument.root, 'layout.root')!},
-      'layout:player',
-      layoutRef,
-      restored
-    ).root
+    const restoredRoot = applyVisualOptionRegionsToLayout({schema: 1, surface: 'player', root: normalizeVisualLayoutTree(layoutDocument.root, 'layout.root')!}, 'layout:player', layoutRef, restored).root
     expect(accessoryHidden(restoredRoot)).toBe(false)
   })
 
   test('conditions do not treat an unset option placeholder as a real value', () => {
     const preset = presetWithoutDefaults()
-    const options = preset.options as {id: string; when?: {option: string; equals: unknown}}[]
+    const options = preset.options as {id: string; default?: unknown; when?: {option: string; equals: unknown}}[]
     const caption = options.find(option => option.id === 'caption')!
     caption.when = {option: 'accent', equals: '#000000'}
     caption.default = 'ON_GRID'

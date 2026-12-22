@@ -74,9 +74,7 @@ function inspectReferences(rawReferences: unknown, remaining: number): Inspected
   return {ok: true, references, total}
 }
 
-export type VisualOptionParamScopesInspection =
-  | {readonly ok: true; readonly value: VisualOptionParamScopes}
-  | {readonly ok: false; readonly reason: 'unsafe' | 'scopes' | 'compositions' | 'options' | 'entries'}
+export type VisualOptionParamScopesInspection = {readonly ok: true; readonly value: VisualOptionParamScopes} | {readonly ok: false; readonly reason: 'unsafe' | 'scopes' | 'compositions' | 'options' | 'entries'}
 
 /** Inspect the complete option override table. Malformed entries are skipped
  * like normalization, while any budget overflow or unsafe top-level shape is

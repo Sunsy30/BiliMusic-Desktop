@@ -74,78 +74,18 @@ export type VisualOptionDraftLike = {
 
 const COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
 const STRING_UNITS = new Set(['px', 'deg', 'ms'])
-const OPTION_SPEC = VISUAL.options as {
-  readonly stepTolerance: number
-  readonly styleEnumRules: Readonly<Record<string, {readonly kind: 'values' | 'tokens' | 'grid-line' | 'track-list' | 'function-list'; readonly values?: readonly string[]; readonly maxTokens?: number; readonly functions?: readonly string[]}>>
+type VisualOptionStyleEnumRule = {readonly kind: string; readonly values?: readonly string[]}
+const OPTION_SPEC = VISUAL.options as unknown as {
+  readonly stepTolerance?: number
+  readonly styleEnumRules?: Readonly<Record<string, VisualOptionStyleEnumRule>>
 }
 const STEP_TOLERANCE = OPTION_SPEC.stepTolerance ?? 1e-9
 
-function styleGridLine(value: string): boolean {
-  const sides = value.split('/')
-  if (sides.length < 1 || sides.length > 2) return false
-  return sides.every(side => {
-    const tokens = side.trim().split(/\s+/).filter(Boolean)
-    if (tokens.length === 1) return tokens[0] === 'auto' || /^-?[1-9]\d*$/.test(tokens[0])
-    return tokens.length === 2 && tokens[0] === 'span' && /^[1-9]\d*$/.test(tokens[1])
-  })
-}
-
-function styleTrackToken(token: string): boolean {
-  if (['auto', 'min-content', 'max-content', 'none', 'subgrid', 'masonry'].includes(token)) return true
-  if (/^var\(--[a-z0-9-]+\)$/.test(token)) return true
-  const match = /^(\d+(?:\.\d+)?|\.\d+)(fr|px|%|em|rem|vh|vw|vmin|vmax|ch)?$/.exec(token)
-  if (!match) return false
-  return match[2] !== undefined || Number(match[1]) === 0
-}
-
-function styleFunctionList(value: string, rule: {readonly values?: readonly string[]; readonly functions?: readonly string[]}): boolean {
-  const keywords = rule.values ?? []
-  const functions = rule.functions ?? []
-  let index = 0
-  let count = 0
-  while (index < value.length) {
-    while (index < value.length && /[\s,]/.test(value[index])) index++
-    if (index >= value.length) break
-    const start = index
-    while (index < value.length && /[A-Za-z0-9_-]/.test(value[index])) index++
-    if (index === start) return false
-    const name = value.slice(start, index)
-    if (value[index] === '(') {
-      if (!functions.includes(name)) return false
-      let depth = 0
-      while (index < value.length) {
-        if (value[index] === '(') depth++
-        else if (value[index] === ')') {
-          depth--
-          if (depth === 0) {
-            index++
-            break
-          }
-        }
-        index++
-      }
-      if (depth !== 0) return false
-    } else if (!keywords.includes(name)) return false
-    count++
-    if (index < value.length && !/[\s,]/.test(value[index])) return false
-  }
-  return count > 0
-}
-
 function styleEnumValueAllowed(property: string, value: string): boolean {
-  if (!hasOwn(OPTION_SPEC.styleEnumRules, property)) return true
-  const rule = OPTION_SPEC.styleEnumRules[property]
-  if (rule.kind === 'values') return (rule.values ?? []).includes(value)
-  if (rule.kind === 'tokens') {
-    const tokens = value.trim().split(/\s+/).filter(Boolean)
-    return tokens.length >= 1 && tokens.length <= (rule.maxTokens ?? 1) && tokens.every(token => (rule.values ?? []).includes(token))
-  }
-  if (rule.kind === 'grid-line') return styleGridLine(value)
-  if (rule.kind === 'track-list') {
-    const tokens = value.trim().split(/\s+/).filter(Boolean)
-    return tokens.length >= 1 && tokens.length <= 32 && tokens.every(styleTrackToken)
-  }
-  return styleFunctionList(value, rule)
+  const rules = OPTION_SPEC.styleEnumRules
+  if (!rules || !hasOwn(rules, property)) return false
+  const rule = rules[property]
+  return rule.kind === 'values' && (rule.values ?? []).includes(value)
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -173,20 +113,39 @@ function contextFromSnapshot(snapshot: VisualSelectionSnapshot | undefined, cont
   }
 }
 
+function numberOptionPlaceholder(declaration: VisualOptionDeclaration): number {
+  const min = declaration.min
+  const max = declaration.max
+  let value = 0
+  if (min !== undefined && max !== undefined) value = Math.max(min, Math.min(max, 0))
+  if (min !== undefined) value = Math.max(min, value)
+  if (max !== undefined) value = Math.min(max, value)
+  const step = declaration.step
+  if (step === undefined || !Number.isFinite(step) || step <= 0 || numberOptionCompatible(declaration, value)) return value === 0 ? 0 : value
+  const origin = min ?? 0
+  let index = Math.round((value - origin) / step)
+  let snapped = origin + index * step
+  let guard = 0
+  while (max !== undefined && snapped > max && guard++ < 8) {
+    index -= 1
+    snapped = origin + index * step
+  }
+  guard = 0
+  while (min !== undefined && snapped < min && guard++ < 8) {
+    index += 1
+    snapped = origin + index * step
+  }
+  const result = numberOptionCompatible(declaration, snapped) ? snapped : value
+  return result === 0 ? 0 : result
+}
+
 /** Fallback value for a declaration without an explicit default, shared by
  * resolution and the editor controls. */
 export function visualOptionDefaultValue(declaration: VisualOptionDeclaration): VisualLayoutValue {
+  if (declaration.default !== undefined && isVisualOptionValueCompatible(declaration, declaration.default)) return declaration.default
   let value: VisualLayoutValue
-  if (declaration.default !== undefined) {
-    value = declaration.default
-  } else if (declaration.type === 'number') {
-    const min = declaration.min
-    const max = declaration.max
-    let numeric = 0
-    if (min !== undefined && max !== undefined) numeric = Math.max(min, Math.min(max, 0))
-    if (min !== undefined) numeric = Math.max(min, numeric)
-    if (max !== undefined) numeric = Math.min(max, numeric)
-    value = numeric
+  if (declaration.type === 'number') {
+    value = numberOptionPlaceholder(declaration)
   } else if (declaration.type === 'boolean') {
     value = false
   } else if (declaration.type === 'color') {
@@ -209,6 +168,24 @@ function numberOptionCompatible(declaration: VisualOptionDeclaration, value: unk
     if (Math.abs(quotient - Math.round(quotient)) > STEP_TOLERANCE) return false
   }
   return true
+}
+
+function optionConditionEquals(declaration: VisualOptionDeclaration, value: VisualLayoutValue, expected: VisualLayoutValue): boolean {
+  if (declaration.type === 'number' && typeof value === 'number' && typeof expected === 'number') {
+    if (declaration.step !== undefined && Number.isFinite(declaration.step) && declaration.step > 0) {
+      return Math.abs(value - expected) <= STEP_TOLERANCE * declaration.step
+    }
+    return value === expected
+  }
+  return Object.is(value, expected)
+}
+
+function optionDefaultAssigned(declaration: VisualOptionDeclaration): boolean {
+  return declaration.default !== undefined && isVisualOptionValueCompatible(declaration, declaration.default)
+}
+
+function optionIsAssigned(declaration: VisualOptionDeclaration, item: VisualEffectiveOption): boolean {
+  return item.source === 'override' || optionDefaultAssigned(declaration)
 }
 
 /** Validate an option value against the declaration without trusting callers. */
@@ -292,7 +269,7 @@ function activeOptionIds(options: readonly VisualOptionDeclaration[], values: Re
       if (!target || !targetResolved || !targetResolved.platformAllowed || !optionPlatformAllowed(target, platform)) active = false
       else if (!evaluate(option.when.option)) active = false
       else if (!targetResolved.assigned) active = false
-      else active = Object.is(targetResolved.value, option.when.equals)
+      else active = optionConditionEquals(target, targetResolved.value, option.when.equals)
     }
     visiting.delete(id)
     cache.set(id, active)
@@ -370,7 +347,7 @@ export function resolveVisualEffectiveParams(snapshot: VisualSelectionSnapshot |
   for (const option of options) {
     if (!active.has(option.id)) continue
     const item = effective[option.id]
-    if (item.source !== 'override' && option.default === undefined) continue
+    if (!optionIsAssigned(option, item)) continue
     if (isPublicVisualScalar(item.value)) result[option.id] = item.value
   }
   return result
@@ -444,21 +421,25 @@ function indexLayout(layout: VisualLayoutDocument): LayoutIndex {
   return {nodesByPath, regions, ...(rootPath !== undefined ? {rootPath} : {})}
 }
 
+function numberStyleValue(option: VisualOptionDeclaration, value: VisualLayoutValue): string | undefined {
+  if (typeof value !== 'number') return undefined
+  const unit = option.unit && STRING_UNITS.has(option.unit) ? option.unit : ''
+  const text = `${value}${unit}`
+  return isSafeVisualStyleValue(text) ? text : undefined
+}
+
+function enumStyleValue(property: string, value: VisualLayoutValue): string | undefined {
+  if (typeof value !== 'string' || !styleEnumValueAllowed(property, value)) return undefined
+  return isSafeVisualStyleValue(value) ? value : undefined
+}
+
 function styleValueForOption(option: VisualOptionDeclaration, value: VisualLayoutValue, property: string): string | undefined {
   const kind = visualStylePropertyKind(property)
   if (!kind) return undefined
   if ((kind === 'color' || kind === 'number' || kind === 'enum') && option.type !== kind) return undefined
   if (!isVisualOptionValueCompatible(option, value)) return undefined
-  if (kind === 'number') {
-    if (typeof value !== 'number') return undefined
-    const unit = option.unit && STRING_UNITS.has(option.unit) ? option.unit : ''
-    const text = `${value}${unit}`
-    return isSafeVisualStyleValue(text) ? text : undefined
-  }
-  if (kind === 'enum') {
-    if (typeof value !== 'string' || !styleEnumValueAllowed(property, value)) return undefined
-    return isSafeVisualStyleValue(value) ? value : undefined
-  }
+  if (kind === 'number') return numberStyleValue(option, value)
+  if (kind === 'enum') return enumStyleValue(property, value)
   return typeof value === 'string' && isSafeVisualStyleValue(value) ? value : undefined
 }
 
@@ -483,7 +464,7 @@ export function resolveVisualEffectiveAppearance(snapshot: VisualSelectionSnapsh
   for (const option of declarations) {
     if (!active.has(option.id)) continue
     const item = effective[option.id]
-    if (item.source !== 'override' && option.default === undefined) continue
+    if (!optionIsAssigned(option, item)) continue
     if (isPublicVisualScalar(item.value)) flat[option.id] = item.value
   }
   if (!snapshot) {
@@ -561,10 +542,10 @@ export function resolveVisualEffectiveAppearance(snapshot: VisualSelectionSnapsh
     if (!effectiveOption || !effectiveOption.active) return
     const optionValue = effectiveOption.value
     if (!isVisualOptionValueCompatible(option, optionValue)) return
-    // A declaration without a default only carries a control placeholder until
-    // the user assigns a value; it must not rewrite components, styles or
+    // A declaration without a valid default only carries a control placeholder
+    // until the user assigns a value; it must not rewrite components, styles or
     // optional regions or hide the original presentation.
-    if (effectiveOption.source === 'default' && option.default === undefined) return
+    if (!optionIsAssigned(option, effectiveOption)) return
     if (binding.type === 'component' || binding.type === 'effect') {
       const instance = matchInstance(binding)
       if (!instance?.key) return

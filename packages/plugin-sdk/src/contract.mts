@@ -2094,13 +2094,13 @@ export const VISUAL = {
         'kind': 'values',
         'values': ['none', 'block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'contents', 'flow-root', 'list-item', 'table', 'inline-table', 'table-row', 'table-cell', 'table-column', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-caption']
       },
-      'filter': {'kind': 'function-list', 'values': ['none'], 'functions': ['var']},
+      'filter': {'kind': 'values', 'values': ['none']},
       'flex-direction': {'kind': 'values', 'values': ['row', 'row-reverse', 'column', 'column-reverse']},
       'flex-wrap': {'kind': 'values', 'values': ['nowrap', 'wrap', 'wrap-reverse']},
       'font-family': {'kind': 'values', 'values': ['system-ui', 'sans-serif', 'serif', 'monospace', 'cursive', 'fantasy', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded']},
-      'grid-column': {'kind': 'grid-line'},
-      'grid-row': {'kind': 'grid-line'},
-      'grid-template-columns': {'kind': 'track-list'},
+      'grid-column': {'kind': 'values', 'values': ['auto']},
+      'grid-row': {'kind': 'values', 'values': ['auto']},
+      'grid-template-columns': {'kind': 'values', 'values': ['none']},
       'isolation': {'kind': 'values', 'values': ['auto', 'isolate']},
       'justify-content': {
         'kind': 'values',
@@ -2129,16 +2129,50 @@ export const VISUAL = {
           'unsafe flex-end'
         ]
       },
-      'mask-image': {'kind': 'function-list', 'values': ['none'], 'functions': ['linear-gradient', 'radial-gradient', 'var']},
+      'mask-image': {'kind': 'values', 'values': ['none']},
       'object-fit': {'kind': 'values', 'values': ['contain', 'cover', 'fill', 'none', 'scale-down']},
-      'overflow': {'kind': 'tokens', 'maxTokens': 2, 'values': ['visible', 'hidden', 'clip', 'scroll', 'auto']},
-      'place-items': {'kind': 'tokens', 'maxTokens': 2, 'values': ['normal', 'stretch', 'center', 'start', 'end', 'flex-start', 'flex-end', 'baseline', 'self-start', 'self-end', 'safe', 'unsafe', 'left', 'right']},
+      'overflow': {'kind': 'values', 'values': ['visible', 'hidden', 'clip', 'scroll', 'auto']},
+      'place-items': {
+        'kind': 'values',
+        'values': [
+          'normal',
+          'stretch',
+          'center',
+          'start',
+          'end',
+          'flex-start',
+          'flex-end',
+          'baseline',
+          'self-start',
+          'self-end',
+          'left',
+          'right',
+          'safe center',
+          'unsafe center',
+          'safe start',
+          'unsafe start',
+          'safe end',
+          'unsafe end',
+          'safe flex-start',
+          'unsafe flex-start',
+          'safe flex-end',
+          'unsafe flex-end',
+          'safe self-start',
+          'unsafe self-start',
+          'safe self-end',
+          'unsafe self-end',
+          'safe left',
+          'unsafe left',
+          'safe right',
+          'unsafe right'
+        ]
+      },
       'pointer-events': {'kind': 'values', 'values': ['auto', 'none']},
       'position': {'kind': 'values', 'values': ['static', 'relative', 'absolute']},
       'text-align': {'kind': 'values', 'values': ['start', 'end', 'left', 'right', 'center', 'justify', 'match-parent']},
       'text-overflow': {'kind': 'values', 'values': ['clip', 'ellipsis']},
       'text-wrap': {'kind': 'values', 'values': ['wrap', 'nowrap', 'balance', 'pretty', 'stable']},
-      'transform': {'kind': 'function-list', 'values': ['none'], 'functions': ['scale', 'var']},
+      'transform': {'kind': 'values', 'values': ['none']},
       'visibility': {'kind': 'values', 'values': ['visible', 'hidden', 'collapse']},
       'white-space': {'kind': 'values', 'values': ['normal', 'nowrap', 'pre', 'pre-wrap', 'pre-line', 'break-spaces']}
     }
@@ -3973,11 +4007,7 @@ function validatePresentationRule(raw: unknown) {
   const set = visualRecord(rule.set, 'set', {required: [], optional: spec.properties})
   if (rule.part === 'node' && rule.node === undefined) visualInvalid('presentation.node')
   if (rule.part === 'surface' && (rule.node !== undefined || rule.shape !== undefined || Object.keys(set).some(k => k !== 'background' && k !== 'color'))) visualInvalid('presentation.surface')
-  if (Object.keys(set).length > 24) visualInvalid('presentation.set')
-  for (const [property, value] of Object.entries(set)) {
-    if (!validPartValue(value)) visualInvalid('presentation.set')
-    if (!visualOptionStyleEnumValue(property, value as string)) visualInvalid('presentation.set')
-  }
+  if (Object.keys(set).length > 24 || !Object.values(set).every(validPartValue)) visualInvalid('presentation.set')
 }
 
 function validatePresentationNavigation(value: unknown) {
@@ -4091,10 +4121,8 @@ type VisualOptionInfo = Omit<VisualOptionDeclaration, 'type' | 'platforms' | 'bi
   readonly index: number
 }
 type VisualOptionStyleEnumRule = {
-  readonly kind: 'values' | 'tokens' | 'grid-line' | 'track-list' | 'function-list'
-  readonly values?: readonly string[]
-  readonly maxTokens?: number
-  readonly functions?: readonly string[]
+  readonly kind: 'values'
+  readonly values: readonly string[]
 }
 type VisualOptionLayoutIndex = {
   readonly regions: {readonly id: string; readonly path: string; readonly node: VisualRecord}[]
@@ -4158,74 +4186,10 @@ function visualOptionNumberAllowed(bounds: {readonly min?: number; readonly max?
   return bounds.step === undefined || visualOptionOnStep(value, bounds.min ?? 0, bounds.step)
 }
 
-function visualOptionGridLine(value: string): boolean {
-  const sides = value.split('/')
-  if (sides.length < 1 || sides.length > 2) return false
-  return sides.every(side => {
-    const tokens = side.trim().split(/\s+/).filter(Boolean)
-    if (tokens.length === 1) return tokens[0] === 'auto' || /^-?[1-9]\d*$/.test(tokens[0])
-    return tokens.length === 2 && tokens[0] === 'span' && /^[1-9]\d*$/.test(tokens[1])
-  })
-}
-
-function visualOptionTrackToken(token: string): boolean {
-  if (['auto', 'min-content', 'max-content', 'none', 'subgrid', 'masonry'].includes(token)) return true
-  if (/^var\(--[a-z0-9-]+\)$/.test(token)) return true
-  const match = /^(\d+(?:\.\d+)?|\.\d+)(fr|px|%|em|rem|vh|vw|vmin|vmax|ch)?$/.exec(token)
-  if (!match) return false
-  return match[2] !== undefined || Number(match[1]) === 0
-}
-
-function visualOptionTrackList(value: string): boolean {
-  const tokens = value.trim().split(/\s+/).filter(Boolean)
-  return tokens.length >= 1 && tokens.length <= 32 && tokens.every(visualOptionTrackToken)
-}
-
-function visualOptionFunctionList(value: string, rule: VisualOptionStyleEnumRule): boolean {
-  const keywords = rule.values ?? []
-  const functions = rule.functions ?? []
-  let index = 0
-  let count = 0
-  while (index < value.length) {
-    while (index < value.length && /[\s,]/.test(value[index])) index++
-    if (index >= value.length) break
-    const start = index
-    while (index < value.length && /[A-Za-z0-9_-]/.test(value[index])) index++
-    if (index === start) return false
-    const name = value.slice(start, index)
-    if (value[index] === '(') {
-      if (!functions.includes(name)) return false
-      let depth = 0
-      while (index < value.length) {
-        if (value[index] === '(') depth++
-        else if (value[index] === ')') {
-          depth--
-          if (depth === 0) {
-            index++
-            break
-          }
-        }
-        index++
-      }
-      if (depth !== 0) return false
-    } else if (!keywords.includes(name)) return false
-    count++
-    if (index < value.length && !/[\s,]/.test(value[index])) return false
-  }
-  return count > 0
-}
-
 function visualOptionStyleEnumValue(property: string, value: string): boolean {
   if (!Object.hasOwn(visualOptionSpec.styleEnumRules, property)) return true
   const rule = visualOptionSpec.styleEnumRules[property]
-  if (rule.kind === 'values') return (rule.values ?? []).includes(value)
-  if (rule.kind === 'tokens') {
-    const tokens = value.trim().split(/\s+/).filter(Boolean)
-    return tokens.length >= 1 && tokens.length <= (rule.maxTokens ?? 1) && tokens.every(token => (rule.values ?? []).includes(token))
-  }
-  if (rule.kind === 'grid-line') return visualOptionGridLine(value)
-  if (rule.kind === 'track-list') return visualOptionTrackList(value)
-  return visualOptionFunctionList(value, rule)
+  return rule.kind === 'values' && rule.values.includes(value)
 }
 
 // eslint-disable-next-line @typescript-eslint/max-params -- Option binding parser keeps manifest context for public ref checks.

@@ -321,7 +321,7 @@ const docs = [
     Object.keys(visual.options.styleKinds)
       .map(value => '`' + value + '`（' + visual.options.styleKinds[value] + '）')
       .join('、') +
-    '；枚举属性按 `VISUAL.options.styleEnumRules` 逐属性校验合法值（`values`/`tokens`/`grid-line`/`track-list`/`function-list`），布局 `presentation.set` 同样校验。',
+    '；M13 `style` 绑定的枚举属性只接受 `VISUAL.options.styleEnumRules` 中逐属性声明的有限 `values` 白名单，不提供 token、grid-line、track-list 或 function-list 解析器，也不解析任意 CSS 参数（其中 `transform`/`filter`/`mask-image`/`grid-template-columns` 仅 `none`，`grid-column`/`grid-row` 仅 `auto`，`overflow` 仅单个合法关键字）；旧版布局 `presentation.set` 保持原有受限安全值语法，不受选项枚举规则影响。',
   '',
   '### 公开宿主控件引用',
   '',
@@ -336,7 +336,10 @@ const docs = [
   '```',
   ''
 ]
-await save('docs/plugin-platform/PROTOCOLS.md', docs.join('\n'))
+const protocolsFile = 'docs/plugin-platform/PROTOCOLS.md'
+const {code: protocolsCode, errors: protocolsErrors} = await format(protocolsFile, docs.join('\n'), config)
+if (protocolsErrors.length) throw new Error(json(protocolsErrors))
+await save(protocolsFile, protocolsCode)
 
 // Only explicit local checkouts are written. A host-only build never needs
 // a network connection, an external checkout or an unpublished npm version.

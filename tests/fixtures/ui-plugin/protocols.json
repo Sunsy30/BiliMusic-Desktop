@@ -3999,12 +3999,9 @@
             ]
           },
           "filter": {
-            "kind": "function-list",
+            "kind": "values",
             "values": [
               "none"
-            ],
-            "functions": [
-              "var"
             ]
           },
           "flex-direction": {
@@ -4040,13 +4037,22 @@
             ]
           },
           "grid-column": {
-            "kind": "grid-line"
+            "kind": "values",
+            "values": [
+              "auto"
+            ]
           },
           "grid-row": {
-            "kind": "grid-line"
+            "kind": "values",
+            "values": [
+              "auto"
+            ]
           },
           "grid-template-columns": {
-            "kind": "track-list"
+            "kind": "values",
+            "values": [
+              "none"
+            ]
           },
           "isolation": {
             "kind": "values",
@@ -4083,14 +4089,9 @@
             ]
           },
           "mask-image": {
-            "kind": "function-list",
+            "kind": "values",
             "values": [
               "none"
-            ],
-            "functions": [
-              "linear-gradient",
-              "radial-gradient",
-              "var"
             ]
           },
           "object-fit": {
@@ -4104,8 +4105,7 @@
             ]
           },
           "overflow": {
-            "kind": "tokens",
-            "maxTokens": 2,
+            "kind": "values",
             "values": [
               "visible",
               "hidden",
@@ -4115,8 +4115,7 @@
             ]
           },
           "place-items": {
-            "kind": "tokens",
-            "maxTokens": 2,
+            "kind": "values",
             "values": [
               "normal",
               "stretch",
@@ -4128,10 +4127,26 @@
               "baseline",
               "self-start",
               "self-end",
-              "safe",
-              "unsafe",
               "left",
-              "right"
+              "right",
+              "safe center",
+              "unsafe center",
+              "safe start",
+              "unsafe start",
+              "safe end",
+              "unsafe end",
+              "safe flex-start",
+              "unsafe flex-start",
+              "safe flex-end",
+              "unsafe flex-end",
+              "safe self-start",
+              "unsafe self-start",
+              "safe self-end",
+              "unsafe self-end",
+              "safe left",
+              "unsafe left",
+              "safe right",
+              "unsafe right"
             ]
           },
           "pointer-events": {
@@ -4179,13 +4194,9 @@
             ]
           },
           "transform": {
-            "kind": "function-list",
+            "kind": "values",
             "values": [
               "none"
-            ],
-            "functions": [
-              "scale",
-              "var"
             ]
           },
           "visibility": {
