@@ -1,5 +1,6 @@
 import {useSyncExternalStore} from 'react'
 import {
+  VISUAL_LYRIC_SCALE_PARAM,
   collectLayoutRegions,
   collectVisualParamInstances,
   getVisualComposition,
@@ -464,6 +465,140 @@ export function presetSelectValueFor(draft: VisualCompositionState) {
   if (raw === 'builtin') return '__builtin'
   if (raw === '__inherit') return '__inherit'
   return raw
+}
+
+export type CompositionPresetChoice = {
+  readonly value: string
+  readonly title: string
+  readonly plugin: string
+  readonly label: string
+  readonly optionCount: number
+}
+
+export type CompositionWorkSummary = {
+  readonly hasCustomWork: boolean
+  readonly hasLegacyWork: boolean
+  readonly hasLayoutEdits: boolean
+  readonly hasRegionBindings: boolean
+  readonly hasLyricScale: boolean
+  readonly hasParamOverrides: boolean
+  readonly hasOptionOverrides: boolean
+  readonly tags: readonly string[]
+  readonly suggestedPanel: 'layout' | 'lyrics' | 'advanced'
+}
+
+export function availablePresetChoicesFor(catalog: VisualCatalogListing | undefined): CompositionPresetChoice[] {
+  const choices: CompositionPresetChoice[] = []
+  for (const record of catalog?.available ?? []) {
+    if (record.category !== 'presets') continue
+    const optionCount = Array.isArray(record.document.options) ? record.document.options.length : 0
+    choices.push({
+      value: record.reference,
+      title: record.title,
+      plugin: record.plugin,
+      label: `${record.title} · ${record.plugin}`,
+      optionCount
+    })
+  }
+  return choices
+}
+
+export function unavailablePresetReasonFor(catalog: VisualCatalogListing | undefined, value: string): string | undefined {
+  if (!value || value === '__builtin' || value === '__inherit') return undefined
+  if (catalog?.available.some(record => record.category === 'presets' && record.reference === value)) return undefined
+  const unavailable = catalog?.unavailable.find(item => item.category === 'presets' && item.reference === value)
+  if (unavailable) return REASON_LABELS[unavailable.reason] ?? unavailable.reason
+  if (!catalog) return undefined
+  return '暂不可用，可能已停用或卸载'
+}
+
+export function inheritedPresetChoiceFor(draft: VisualCompositionState, catalog?: VisualCatalogListing): {readonly value: string; readonly label: string} | undefined {
+  const globalPreset = draft.intents.global.preset
+  if (!globalPreset) return undefined
+  if (globalPreset.kind === 'plugin') {
+    const title = recordTitle(globalPreset.ref, catalog) ?? globalPreset.ref
+    return {value: '__inherit', label: `跟随全局 · ${title}`}
+  }
+  return {value: '__inherit', label: '跟随全局 · 内置播放器'}
+}
+
+function hasScopedKeyedEntry(table: Readonly<Record<string, unknown>> | undefined, scopeKeys: ReadonlySet<string>): boolean {
+  if (!table) return false
+  for (const key of Object.keys(table)) {
+    const separator = key.indexOf('|')
+    if (separator > 0 && scopeKeys.has(key.slice(0, separator))) return true
+  }
+  return false
+}
+
+function hasNonEmptyScopedRecord(table: Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined, scopeKeys: ReadonlySet<string>): boolean {
+  if (!table) return false
+  for (const key of scopeKeys) {
+    const entry = table[key]
+    if (entry && Object.keys(entry).length > 0) return true
+  }
+  return false
+}
+
+function hasNonPresetTarget(entry: Readonly<Record<string, unknown>> | undefined): boolean {
+  if (!entry) return false
+  return Object.keys(entry).some(target => target !== 'preset')
+}
+
+function inspectLegacyParamKeys(state: VisualCompositionState, deviceKeys: readonly string[], includeGlobal: boolean) {
+  let hasLyricScale = false
+  let hasLegacyParams = false
+  const visit = (record: Readonly<Record<string, unknown>> | undefined) => {
+    if (!record) return
+    for (const key of Object.keys(record)) {
+      if (key === VISUAL_LYRIC_SCALE_PARAM) hasLyricScale = true
+      else hasLegacyParams = true
+    }
+  }
+  if (includeGlobal) {
+    visit(state.composition.params)
+    visit(state.composition.paramsByScope?.global)
+  }
+  for (const key of deviceKeys) visit(state.composition.paramsByScope?.[key])
+  return {hasLyricScale, hasLegacyParams}
+}
+
+export function summarizeCompositionWork(state: VisualCompositionState, scope: {readonly device: string; readonly window?: string}): CompositionWorkSummary {
+  const deviceKeys = visualDeviceLookupKeys(scope.device, scope.window)
+  const localPresetBuiltin = deviceKeys.some(key => state.intents.devices[key]?.preset?.kind === 'builtin')
+  const includeGlobal = !localPresetBuiltin
+  const scopeKeys = new Set(includeGlobal ? [...deviceKeys, 'global'] : deviceKeys)
+  const hasLayoutEdits = hasScopedKeyedEntry(state.composition.layouts, scopeKeys) || hasScopedKeyedEntry(state.composition.adjustments, scopeKeys)
+  const hasDeviceRegionBindings = deviceKeys.some(key => hasNonPresetTarget(state.intents.devices[key]))
+  const hasGlobalRegionBindings = includeGlobal && (Object.keys(state.intents.regions).length > 0 || hasNonPresetTarget(state.intents.global))
+  const hasRegionBindings = hasDeviceRegionBindings || hasGlobalRegionBindings
+  const {hasLyricScale, hasLegacyParams} = inspectLegacyParamKeys(state, deviceKeys, includeGlobal)
+  const hasInstanceOverrides = hasNonEmptyScopedRecord(state.composition.instanceParams, scopeKeys)
+  const hasOptionOverrides = hasNonEmptyScopedRecord(state.composition.optionParams, scopeKeys)
+  const hasParamOverrides = hasLegacyParams || hasInstanceOverrides
+  const tags: string[] = []
+  if (hasLayoutEdits) tags.push('布局与顺序')
+  if (hasRegionBindings) tags.push('控件绑定')
+  if (hasLyricScale) tags.push('歌词字号')
+  if (hasOptionOverrides) tags.push('选项微调')
+  if (hasLegacyParams) tags.push('旧版参数')
+  else if (hasInstanceOverrides) tags.push('外观参数')
+  let suggestedPanel: CompositionWorkSummary['suggestedPanel'] = 'layout'
+  if (!hasLayoutEdits && !hasRegionBindings) {
+    if (hasOptionOverrides || hasParamOverrides) suggestedPanel = 'advanced'
+    else if (hasLyricScale) suggestedPanel = 'lyrics'
+  }
+  return {
+    hasCustomWork: hasLayoutEdits || hasRegionBindings || hasLyricScale || hasParamOverrides || hasOptionOverrides,
+    hasLegacyWork: hasLegacyParams,
+    hasLayoutEdits,
+    hasRegionBindings,
+    hasLyricScale,
+    hasParamOverrides,
+    hasOptionOverrides,
+    tags,
+    suggestedPanel
+  }
 }
 
 export function presetSelectOptionsFor(catalog: VisualCatalogListing | undefined, value: string) {
