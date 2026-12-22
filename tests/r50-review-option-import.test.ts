@@ -1,11 +1,5 @@
 import {describe, expect, test} from 'vitest'
-import {
-  countVisualOptionParamValues,
-  mergeVisualCompositionImport,
-  normalizeVisualComposition,
-  visualCompositionState,
-  type VisualComposition
-} from '../src/features/visual/index'
+import {countVisualOptionParamValues, mergeVisualCompositionImport, normalizeVisualComposition, visualCompositionState, type VisualComposition} from '../src/features/visual/index'
 import {emptyVisualIntents} from '../src/features/visual/rules'
 
 const REF_A = 'parity.options/presets/a'

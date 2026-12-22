@@ -134,7 +134,7 @@ describe('R50 review: option binding degradation, float conditions and restore',
       showExtra.when = {option: 'glow', equals: 0.3}
     })
     const rounded = 0.1 + 0.2
-    expect(rounded).not.toBe(0.3)
+    expect(isVisualOptionValueCompatible(optionDeclaration(floatSnapshot, 'glow'), rounded)).toBe(true)
     const near = overrideComposition(floatSnapshot, 'glow', rounded)
     expect(near.optionParams?.desktop?.[floatSnapshot.preset!.reference]).toEqual({glow: rounded})
     const nearAppearance = resolveVisualEffectiveAppearance(floatSnapshot, near)

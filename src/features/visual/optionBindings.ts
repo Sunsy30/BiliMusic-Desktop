@@ -419,21 +419,25 @@ function indexLayout(layout: VisualLayoutDocument): LayoutIndex {
   return {nodesByPath, regions, ...(rootPath !== undefined ? {rootPath} : {})}
 }
 
+function numberStyleValue(option: VisualOptionDeclaration, value: VisualLayoutValue): string | undefined {
+  if (typeof value !== 'number') return undefined
+  const unit = option.unit && STRING_UNITS.has(option.unit) ? option.unit : ''
+  const text = `${value}${unit}`
+  return isSafeVisualStyleValue(text) ? text : undefined
+}
+
+function enumStyleValue(property: string, value: VisualLayoutValue): string | undefined {
+  if (typeof value !== 'string' || !styleEnumValueAllowed(property, value)) return undefined
+  return isSafeVisualStyleValue(value) ? value : undefined
+}
+
 function styleValueForOption(option: VisualOptionDeclaration, value: VisualLayoutValue, property: string): string | undefined {
   const kind = visualStylePropertyKind(property)
   if (!kind) return undefined
   if ((kind === 'color' || kind === 'number' || kind === 'enum') && option.type !== kind) return undefined
   if (!isVisualOptionValueCompatible(option, value)) return undefined
-  if (kind === 'number') {
-    if (typeof value !== 'number') return undefined
-    const unit = option.unit && STRING_UNITS.has(option.unit) ? option.unit : ''
-    const text = `${value}${unit}`
-    return isSafeVisualStyleValue(text) ? text : undefined
-  }
-  if (kind === 'enum') {
-    if (typeof value !== 'string' || !styleEnumValueAllowed(property, value)) return undefined
-    return isSafeVisualStyleValue(value) ? value : undefined
-  }
+  if (kind === 'number') return numberStyleValue(option, value)
+  if (kind === 'enum') return enumStyleValue(property, value)
   return typeof value === 'string' && isSafeVisualStyleValue(value) ? value : undefined
 }
 
