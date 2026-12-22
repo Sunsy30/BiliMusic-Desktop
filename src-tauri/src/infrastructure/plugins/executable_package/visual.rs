@@ -2455,10 +2455,10 @@ fn parse_option_decl(
             if let Some(value) = map.get("step") {
                 step = Some(number(value, 1e-9, 1e9)?);
             }
-            if let Some(unit) = map.get("unit") {
-                if !contains_str(catalog_array("paramUnits"), unit.as_str()?) {
-                    return None;
-                }
+            if let Some(unit) = map.get("unit")
+                && !contains_str(catalog_array("paramUnits"), unit.as_str()?)
+            {
+                return None;
             }
             if let Some(value) = map.get("default") {
                 let number_value = number(value, -1e9, 1e9)?;
@@ -2569,7 +2569,7 @@ fn parse_option_decl(
             let name = entry.as_str()?;
             if !contains_str(catalog_array("platforms"), name)
                 || !seen.insert(name.to_owned())
-                || !preset_platforms.iter().any(|platform| *platform == name)
+                || !preset_platforms.contains(&name)
             {
                 return None;
             }
@@ -2837,8 +2837,8 @@ fn preset_merged_for_platform(
         }
     };
     collect(map.get("bindings"), &mut bindings);
-    if let Some(variants) = map.get("variants").and_then(Value::as_array) {
-        if let Some(variant) = variants.iter().find(|variant| {
+    if let Some(variants) = map.get("variants").and_then(Value::as_array)
+        && let Some(variant) = variants.iter().find(|variant| {
             variant
                 .get("platforms")
                 .and_then(Value::as_array)
@@ -2847,12 +2847,12 @@ fn preset_merged_for_platform(
                         .iter()
                         .any(|value| value.as_str() == Some(platform))
                 })
-        }) {
-            if let Some(value) = variant.get("layout").and_then(Value::as_str) {
-                layout = Some(value.to_owned());
-            }
-            collect(variant.get("bindings"), &mut bindings);
+        })
+    {
+        if let Some(value) = variant.get("layout").and_then(Value::as_str) {
+            layout = Some(value.to_owned());
         }
+        collect(variant.get("bindings"), &mut bindings);
     }
     Some((layout, bindings))
 }
@@ -2886,10 +2886,10 @@ fn option_index_layout(document: &Value) -> Option<OptionLayoutIndex> {
                 return Some(());
             }
             "component" | "widget" => {
-                if id.is_some() {
-                    if let Some(reference) = node.get("ref").and_then(Value::as_str) {
-                        index.components.push((reference.to_owned(), path));
-                    }
+                if id.is_some()
+                    && let Some(reference) = node.get("ref").and_then(Value::as_str)
+                {
+                    index.components.push((reference.to_owned(), path));
                 }
                 return Some(());
             }
