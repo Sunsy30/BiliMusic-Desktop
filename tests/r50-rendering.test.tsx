@@ -216,6 +216,35 @@ describe('R50 layout surface rendering', () => {
     expect(styleB).not.toContain('#00aa00')
     expect(visualStyleRulesFor(composition, snapshot)).toHaveLength(1)
   })
+  test('compiled local style selectors match their target node and sibling instance separately', () => {
+    const rendered = render(
+      <LayoutPresentationBoundary
+        styleOverrides={[
+          {node: 'dial_a', part: 'lyrics.current', property: 'color', value: '#ff0000'},
+          {node: 'dial_b', part: 'lyrics.current', property: 'color', value: '#0000ff'}
+        ]}
+      >
+        <div data-layout-id="dial_a">
+          <div className="lyrics-scroll">
+            <p className="active">A</p>
+          </div>
+        </div>
+        <div data-layout-id="dial_b">
+          <div className="lyrics-scroll">
+            <p className="active">B</p>
+          </div>
+        </div>
+      </LayoutPresentationBoundary>
+    )
+    const lines = [...rendered.container.querySelectorAll('.lyrics-scroll p.active')] as HTMLElement[]
+    expect(lines).toHaveLength(2)
+    expect(getComputedStyle(lines[0]).color).toBe('rgb(255, 0, 0)')
+    expect(getComputedStyle(lines[1]).color).toBe('rgb(0, 0, 255)')
+    const css = [...rendered.container.querySelectorAll('style')].map(node => node.textContent ?? '').join('\n')
+    expect(css).toContain('[data-layout-id="dial_a"] .lyrics-scroll p.active{')
+    expect(css).toContain('[data-layout-id="dial_b"] .lyrics-scroll p.active{')
+  })
+
   test('CompositionPreview uses the same draft option mapping without remounting on continuous updates', () => {
     const snapshot = snapshotFor()
     const accent = snapshot.preset!.options!.find(option => option.id === 'accent')!
