@@ -683,4 +683,53 @@ describe('R54 no lyrics, long title, reduced motion, font/safe-area and short la
       else document.documentElement.style.removeProperty('--safe-area-bottom')
     }
   })
+
+  test('CompositionPreview follows live window orientation only for current phone/tablet/desktop player surfaces', () => {
+    const previousInnerWidth = window.innerWidth
+    const previousInnerHeight = window.innerHeight
+    const setViewport = (width: number, height: number) => {
+      Object.defineProperty(window, 'innerWidth', {configurable: true, value: width})
+      Object.defineProperty(window, 'innerHeight', {configurable: true, value: height})
+    }
+    const snapshot = snapshotWith()
+    const state = emptyState(snapshot)
+    const addSpy = vi.spyOn(window, 'addEventListener')
+    const removeSpy = vi.spyOn(window, 'removeEventListener')
+    setViewport(844, 390)
+    try {
+      const view = render(<CompositionPreview snapshot={snapshot} state={state} device="phone" target="layout:player" currentDevice />)
+      const frame = () => view.container.querySelector('.composition-preview-frame') as HTMLElement
+      expect(frame().getAttribute('data-preview-device')).toBe('phone')
+      expect(frame().getAttribute('data-preview-width')).toBe('844')
+      expect(frame().getAttribute('data-preview-height')).toBe('390')
+      expect(addSpy.mock.calls.some(([type]) => type === 'resize')).toBe(true)
+
+      act(() => {
+        setViewport(390, 844)
+        window.dispatchEvent(new Event('resize'))
+      })
+      expect(frame().getAttribute('data-preview-device')).toBe('phone')
+      expect(frame().getAttribute('data-preview-width')).toBe('390')
+      expect(frame().getAttribute('data-preview-height')).toBe('844')
+
+      // Special window keeps fixed sample even on current device.
+      view.rerender(<CompositionPreview snapshot={snapshot} state={state} device="phone" target="layout:mini-player-window" currentDevice />)
+      expect(frame().getAttribute('data-preview-width')).toBe('480')
+      expect(frame().getAttribute('data-preview-height')).toBe('72')
+
+      // Cross-device preview keeps fixed sample dimensions even while window is landscape.
+      setViewport(844, 390)
+      view.rerender(<CompositionPreview snapshot={snapshot} state={state} device="phone" target="layout:player" currentDevice={false} />)
+      expect(frame().getAttribute('data-preview-device')).toBe('phone')
+      expect(frame().getAttribute('data-preview-width')).toBe('390')
+      expect(frame().getAttribute('data-preview-height')).toBe('844')
+
+      view.unmount()
+      expect(removeSpy.mock.calls.some(([type]) => type === 'resize')).toBe(true)
+    } finally {
+      addSpy.mockRestore()
+      removeSpy.mockRestore()
+      setViewport(previousInnerWidth, previousInnerHeight)
+    }
+  })
 })
