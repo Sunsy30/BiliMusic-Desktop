@@ -1306,7 +1306,7 @@ export const visual = {
         kind: 'values',
         values: ['none', 'block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'contents', 'flow-root', 'list-item', 'table', 'inline-table', 'table-row', 'table-cell', 'table-column', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-caption']
       },
-      'filter': {kind: 'function-list', values: ['none'], functions: ['var']},
+      'filter': {kind: 'values', values: ['none']},
       'flex-direction': {kind: 'values', values: ['row', 'row-reverse', 'column', 'column-reverse']},
       'flex-wrap': {kind: 'values', values: ['nowrap', 'wrap', 'wrap-reverse']},
       'font-family': {kind: 'values', values: ['system-ui', 'sans-serif', 'serif', 'monospace', 'cursive', 'fantasy', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded']},
@@ -1318,16 +1318,16 @@ export const visual = {
         kind: 'values',
         values: ['normal', 'flex-start', 'flex-end', 'center', 'space-between', 'space-around', 'space-evenly', 'start', 'end', 'stretch', 'left', 'right', 'safe center', 'unsafe center', 'safe start', 'unsafe start', 'safe end', 'unsafe end', 'safe flex-start', 'unsafe flex-start', 'safe flex-end', 'unsafe flex-end']
       },
-      'mask-image': {kind: 'function-list', values: ['none'], functions: ['linear-gradient', 'radial-gradient', 'var']},
+      'mask-image': {kind: 'values', values: ['none']},
       'object-fit': {kind: 'values', values: ['contain', 'cover', 'fill', 'none', 'scale-down']},
       'overflow': {kind: 'tokens', maxTokens: 2, values: ['visible', 'hidden', 'clip', 'scroll', 'auto']},
-      'place-items': {kind: 'tokens', maxTokens: 2, values: ['normal', 'stretch', 'center', 'start', 'end', 'flex-start', 'flex-end', 'baseline', 'self-start', 'self-end', 'safe', 'unsafe', 'left', 'right']},
+      'place-items': {kind: 'place-items'},
       'pointer-events': {kind: 'values', values: ['auto', 'none']},
       'position': {kind: 'values', values: ['static', 'relative', 'absolute']},
       'text-align': {kind: 'values', values: ['start', 'end', 'left', 'right', 'center', 'justify', 'match-parent']},
       'text-overflow': {kind: 'values', values: ['clip', 'ellipsis']},
       'text-wrap': {kind: 'values', values: ['wrap', 'nowrap', 'balance', 'pretty', 'stable']},
-      'transform': {kind: 'function-list', values: ['none'], functions: ['scale', 'var']},
+      'transform': {kind: 'function-list', values: ['none'], functions: ['scale']},
       'visibility': {kind: 'values', values: ['visible', 'hidden', 'collapse']},
       'white-space': {kind: 'values', values: ['normal', 'nowrap', 'pre', 'pre-wrap', 'pre-line', 'break-spaces']}
     }
