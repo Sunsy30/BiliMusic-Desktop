@@ -72,3 +72,33 @@ test('restore failure disables future retries and keeps the reason for the setti
   expect(snapshot.status).toBe('failed')
   if (snapshot.status === 'failed') expect(snapshot.error).toBe(failure)
 })
+
+test('startup restore runs once even after a page reload re-imports modules', async () => {
+  const storage = new Map<string, string>()
+  vi.stubGlobal('sessionStorage', {
+    getItem: (key: string) => storage.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      storage.set(key, String(value))
+    },
+    removeItem: (key: string) => {
+      storage.delete(key)
+    }
+  })
+  state.prefs.set('mcpEnabled', true)
+  state.start.mockResolvedValue({state: 'listening', token: 'restore-once'})
+  try {
+    mcp.installMcpServiceRestore()
+    mcp.installMcpServiceRestore()
+    await vi.waitFor(() => expect(mcp.getMcpRestoreState()).toEqual({status: 'restored', tokenHidden: true}))
+    expect(state.start).toHaveBeenCalledTimes(1)
+    vi.resetModules()
+    const reloaded = await import('../src/services/mcp')
+    reloaded.installMcpServiceRestore()
+    await Promise.resolve()
+    expect(state.start).toHaveBeenCalledTimes(1)
+    expect(reloaded.getMcpRestoreState()).toEqual({status: 'idle'})
+  } finally {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  }
+})

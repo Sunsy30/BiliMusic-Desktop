@@ -1,0 +1,15 @@
+{
+  "kind": "fixed",
+  "platforms": [
+    "windows",
+    "windows-arm64",
+    "linux-x64-appimage",
+    "linux-x64-deb",
+    "linux-arm64-appimage",
+    "linux-arm64-deb",
+    "mac",
+    "mac-intel"
+  ],
+  "summary": "修复 MCP 设置页端口校验提示重复残留、刷新页面重复触发服务恢复以及恢复失败时状态显示延迟的问题。",
+  "detail": "非法端口只保留一条提示并在改回合法后清除；自动恢复每个页面会话只执行一次；恢复失败后状态标签立即显示已停止，不再等待状态轮询。"
+}

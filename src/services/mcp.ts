@@ -88,8 +88,25 @@ export async function restoreMcpService() {
   }
 }
 
-/** Startup hook; the host stops the listener itself on exit. */
+const RESTORE_ATTEMPT_KEY = 'bilimusic.mcp-restore-attempted'
+let restoreInstalled = false
+
+function claimRestoreAttempt(): boolean {
+  if (restoreInstalled) return false
+  restoreInstalled = true
+  try {
+    if (sessionStorage.getItem(RESTORE_ATTEMPT_KEY) === '1') return false
+    sessionStorage.setItem(RESTORE_ATTEMPT_KEY, '1')
+  } catch {
+    // Storage is unavailable outside a page session; the module guard still
+    // keeps this load to a single attempt.
+  }
+  return true
+}
+
+/** Startup hook; runs once per page session so a reload never restarts the service. */
 export function installMcpServiceRestore() {
+  if (!claimRestoreAttempt()) return () => undefined
   void restoreMcpService().catch(error => setRestoreState({status: 'failed', error}))
   return () => undefined
 }
