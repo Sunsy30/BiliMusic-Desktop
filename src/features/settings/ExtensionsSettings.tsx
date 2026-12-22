@@ -381,10 +381,14 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
           </div>
         )}
         <p className="plugin-detail-description">{entry.description}</p>
-        {reviewPermissions && (ready || busy === entry.id) && <p className="plugin-permission-note">{needsConsent.map(pluginPermissionLabel).join('、')}</p>}
+        {reviewPermissions && (ready || busy === entry.id) && (
+          <p className="plugin-permission-note" data-host-trusted="">
+            {needsConsent.map(pluginPermissionLabel).join('、')}
+          </p>
+        )}
         {installed?.executable && <ExtensionCommands plugin={entry.id} placement="plugin.tools" />}
         {installed?.executable && permissions.length > 0 && (
-          <section className="plugin-section">
+          <section className="plugin-section" data-host-trusted="">
             <h3>管理权限</h3>
             <ul className="plugin-permission-list">
               {permissions.map(permission => {
@@ -439,6 +443,7 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
             data-theme-part="button"
             data-theme-variant="primary"
             data-focus={`plugin-install-${entry.id}`}
+            data-host-trusted={reviewPermissions ? '' : undefined}
             disabled={Boolean(busy)}
             onClick={event => {
               const previous = event.currentTarget
@@ -475,6 +480,7 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
               data-theme-part="button"
               data-theme-variant="danger"
               data-focus={`plugin-remove-${entry.id}`}
+              data-host-trusted={confirmRemove ? '' : undefined}
               disabled={Boolean(busy)}
               onClick={event => {
                 if (!confirmRemove) {
@@ -493,13 +499,13 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
               {confirmRemove ? '确认卸载' : '卸载'}
             </button>
             {confirmRemove && installed.executable && (
-              <label className="plugin-remove-data">
+              <label className="plugin-remove-data" data-host-trusted="">
                 <input type="checkbox" disabled={Boolean(busy)} checked={clearPrivate} onChange={event => setClearPrivate(event.target.checked)} />
                 同时清除插件数据
               </label>
             )}
             {confirmRemove && (
-              <button type="button" className="plugin-secondary" data-theme-part="button" data-theme-variant="secondary" disabled={Boolean(busy)} onClick={() => setConfirmRemove(false)}>
+              <button type="button" className="plugin-secondary" data-theme-part="button" data-theme-variant="secondary" data-host-trusted="" disabled={Boolean(busy)} onClick={() => setConfirmRemove(false)}>
                 取消
               </button>
             )}

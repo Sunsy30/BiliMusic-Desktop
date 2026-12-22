@@ -1,8 +1,9 @@
 import {useOverlayDismiss} from '../shared/useOverlayDismiss'
 import {lockDialogBackground} from './dialogInert'
-import {useCallback, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
+import {useCallback, useContext, useLayoutEffect, useRef, useState, type ReactNode} from 'react'
 import {createPortal} from 'react-dom'
 import {X} from '../shared/icons'
+import {TrustedSurface} from '../shared/trustedSurface'
 import {focusable} from './focus'
 import {captureBookmark, restoreView, type FocusBookmark} from './navigation'
 import {DialogScrollRegion} from '../shared/DialogScrollRegion'
@@ -35,6 +36,16 @@ export type LargeDialogProps = {
   readonly exitLabel?: string
   readonly restoreFocus?: boolean | (() => boolean)
   readonly fallbackFocus?: () => HTMLElement | null
+  /** Host-protected consent or recovery surface; portals rendered inside keep the trust boundary. */
+  readonly trusted?: boolean
+}
+
+function resolveTrusted(trusted: boolean | undefined, inherited: boolean) {
+  return trusted ?? inherited
+}
+
+function hostTrustedAttribute(trusted: boolean) {
+  return trusted ? '' : undefined
 }
 
 function resolveDismissible(value: boolean | undefined) {
@@ -118,7 +129,9 @@ function largeDialogBody({title, children, footerNode, bodyScroll, structured}: 
   return <>{children}</>
 }
 
-export function LargeDialog({title, description, onClose, children, drawer = false, className = '', layerClassName = '', presentation, dismissible: dismissibleProp, scroll, footer, initialFocus, onRequestClose, onExit, exitLabel: exitLabelProp, restoreFocus, fallbackFocus}: LargeDialogProps) {
+export function LargeDialog({title, description, onClose, children, drawer = false, className = '', layerClassName = '', presentation, dismissible: dismissibleProp, scroll, footer, initialFocus, onRequestClose, onExit, exitLabel: exitLabelProp, restoreFocus, fallbackFocus, trusted: trustedProp}: LargeDialogProps) {
+  const inheritedTrusted = useContext(TrustedSurface)
+  const trusted = resolveTrusted(trustedProp, inheritedTrusted)
   const ref = useRef<HTMLElement>(null)
   const dismissible = resolveDismissible(dismissibleProp)
   const exitLabel = resolveExitLabel(exitLabelProp)
@@ -167,49 +180,53 @@ export function LargeDialog({title, description, onClose, children, drawer = fal
   ) : null
   const scrimClass = `large-scrim${drawer ? ' large-drawer-scrim' : ''}`
   return createPortal(
-    <div
-      className={layerClassName ? `${scrimClass} ${layerClassName}` : scrimClass}
-      role="presentation"
-      onClick={e => {
-        if (e.target === e.currentTarget) requestClose()
-      }}
-    >
-      <section
-        ref={ref}
-        data-material-role="overlay"
-        data-scroll={enhanced ? scroll : undefined}
-        className={`large-dialog${drawer ? ' large-drawer' : ''} ${className}`}
-        role="dialog"
-        aria-modal="true"
-        aria-label={enhanced ? undefined : title}
-        aria-labelledby={enhanced ? ids.title : undefined}
-        aria-describedby={enhanced && description !== undefined ? ids.description : undefined}
-        tabIndex={enhanced ? -1 : undefined}
+    <TrustedSurface.Provider value={trusted}>
+      <div
+        className={layerClassName ? `${scrimClass} ${layerClassName}` : scrimClass}
+        role="presentation"
+        data-host-trusted={hostTrustedAttribute(trusted)}
+        onClick={e => {
+          if (e.target === e.currentTarget) requestClose()
+        }}
       >
-        <header>
-          <LargeDialogHeading title={title} description={description} enhanced={enhanced} ids={ids} />
-          {onExit ? (
-            <div className="standard-dialog-actions">
-              {dismissible && (
+        <section
+          ref={ref}
+          data-material-role="overlay"
+          data-scroll={enhanced ? scroll : undefined}
+          data-host-trusted={hostTrustedAttribute(trusted)}
+          className={`large-dialog${drawer ? ' large-drawer' : ''} ${className}`}
+          role="dialog"
+          aria-modal="true"
+          aria-label={enhanced ? undefined : title}
+          aria-labelledby={enhanced ? ids.title : undefined}
+          aria-describedby={enhanced && description !== undefined ? ids.description : undefined}
+          tabIndex={enhanced ? -1 : undefined}
+        >
+          <header>
+            <LargeDialogHeading title={title} description={description} enhanced={enhanced} ids={ids} />
+            {onExit ? (
+              <div className="standard-dialog-actions">
+                {dismissible && (
+                  <button type="button" className="large-icon" data-standard-dialog-close="" aria-label={`关闭${title}`} onClick={requestClose}>
+                    <X />
+                  </button>
+                )}
+                <button type="button" className="collection-flat-button standard-dialog-exit" data-standard-dialog-exit="" onClick={onExit}>
+                  {exitLabel}
+                </button>
+              </div>
+            ) : (
+              dismissible && (
                 <button type="button" className="large-icon" data-standard-dialog-close="" aria-label={`关闭${title}`} onClick={requestClose}>
                   <X />
                 </button>
-              )}
-              <button type="button" className="collection-flat-button standard-dialog-exit" data-standard-dialog-exit="" onClick={onExit}>
-                {exitLabel}
-              </button>
-            </div>
-          ) : (
-            dismissible && (
-              <button type="button" className="large-icon" data-standard-dialog-close="" aria-label={`关闭${title}`} onClick={requestClose}>
-                <X />
-              </button>
-            )
-          )}
-        </header>
-        {largeDialogBody({title, children, footerNode, bodyScroll, structured})}
-      </section>
-    </div>,
+              )
+            )}
+          </header>
+          {largeDialogBody({title, children, footerNode, bodyScroll, structured})}
+        </section>
+      </div>
+    </TrustedSurface.Provider>,
     document.body
   )
 }
