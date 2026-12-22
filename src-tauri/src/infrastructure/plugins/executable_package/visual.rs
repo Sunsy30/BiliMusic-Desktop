@@ -2275,23 +2275,23 @@ fn option_style_number(property: &str, map: &serde_json::Map<String, Value>) -> 
     if !rule["units"].as_array()?.iter().any(|u| u == unit) {
         return None;
     }
-    if let Some(min) = rule["min"].as_f64() {
-        if map.get("min")?.as_f64()? < min {
-            return None;
-        }
+    if let Some(min) = rule["min"].as_f64()
+        && map.get("min")?.as_f64()? < min
+    {
+        return None;
     }
-    if let Some(max) = rule["max"].as_f64() {
-        if map.get("max")?.as_f64()? > max {
-            return None;
-        }
+    if let Some(max) = rule["max"].as_f64()
+        && map.get("max")?.as_f64()? > max
+    {
+        return None;
     }
     if rule["integer"] == true {
         map.get("step")?;
         for key in ["min", "step", "default"] {
-            if let Some(v) = map.get(key) {
-                if v.as_f64()?.fract() != 0.0 {
-                    return None;
-                }
+            if let Some(v) = map.get(key)
+                && v.as_f64()?.fract() != 0.0
+            {
+                return None;
             }
         }
     }
