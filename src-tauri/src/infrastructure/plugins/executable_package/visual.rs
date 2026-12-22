@@ -1,4 +1,6 @@
-use super::super::contracts_generated::{LAYOUT_DERIVATION_MINIMUM_APP, VISUAL_MINIMUM_APP};
+use super::super::contracts_generated::{
+    LAYOUT_DERIVATION_MINIMUM_APP, OPTIONS_MINIMUM_APP, VISUAL_MINIMUM_APP,
+};
 use super::super::schema::Platform;
 use super::super::visual_generated::VISUAL_JSON;
 use super::{ExecutableManifest, local_id, package_path};
@@ -101,8 +103,7 @@ fn color(value: &Value) -> Option<()> {
     Some(())
 }
 
-fn region_id(value: &Value) -> Option<&str> {
-    let text = value.as_str()?;
+fn region_id_str(text: &str) -> Option<&str> {
     if text.len() > 128 {
         return None;
     }
@@ -124,6 +125,10 @@ fn region_id(value: &Value) -> Option<&str> {
         }
     }
     Some(text)
+}
+
+fn region_id(value: &Value) -> Option<&str> {
+    region_id_str(value.as_str()?)
 }
 
 fn platform_name(platform: Platform) -> &'static str {
@@ -263,7 +268,9 @@ struct Param {
     kind: String,
     min: Option<f64>,
     max: Option<f64>,
+    step: Option<f64>,
     values: Vec<String>,
+    max_length: Option<usize>,
 }
 
 fn parse_params(value: Option<&Value>) -> Option<HashMap<String, Param>> {
@@ -318,9 +325,10 @@ fn parse_params(value: Option<&Value>) -> Option<HashMap<String, Param>> {
                 if min.is_some() && max.is_some() && min > max {
                     return None;
                 }
-                if let Some(step) = map.get("step") {
-                    number(step, 1e-9, 1e9)?;
-                }
+                let step = match map.get("step") {
+                    Some(value) => Some(number(value, 1e-9, 1e9)?),
+                    None => None,
+                };
                 if let Some(unit) = map.get("unit") {
                     let unit = unit.as_str()?;
                     if !contains_str(catalog_array("paramUnits"), unit) {
@@ -339,7 +347,9 @@ fn parse_params(value: Option<&Value>) -> Option<HashMap<String, Param>> {
                     kind: "number".into(),
                     min,
                     max,
+                    step,
                     values: vec![],
+                    max_length: None,
                 }
             }
             "color" => {
@@ -351,7 +361,9 @@ fn parse_params(value: Option<&Value>) -> Option<HashMap<String, Param>> {
                     kind: "color".into(),
                     min: None,
                     max: None,
+                    step: None,
                     values: vec![],
+                    max_length: None,
                 }
             }
             "boolean" => {
@@ -363,7 +375,9 @@ fn parse_params(value: Option<&Value>) -> Option<HashMap<String, Param>> {
                     kind: "boolean".into(),
                     min: None,
                     max: None,
+                    step: None,
                     values: vec![],
+                    max_length: None,
                 }
             }
             "enum" => {
@@ -390,7 +404,9 @@ fn parse_params(value: Option<&Value>) -> Option<HashMap<String, Param>> {
                     kind: "enum".into(),
                     min: None,
                     max: None,
+                    step: None,
                     values: items,
+                    max_length: None,
                 }
             }
             _ => {
@@ -406,7 +422,9 @@ fn parse_params(value: Option<&Value>) -> Option<HashMap<String, Param>> {
                     kind: "string".into(),
                     min: None,
                     max: None,
+                    step: None,
                     values: vec![],
+                    max_length: Some(max_length),
                 }
             }
         };
@@ -2199,6 +2217,919 @@ fn validate_presentation(value: &Value) -> Option<()> {
     Some(())
 }
 
+fn option_limit(name: &str) -> usize {
+    visual()["options"]["limits"][name].as_u64().unwrap_or(0) as usize
+}
+
+fn option_step_tolerance() -> f64 {
+    visual()["options"]["stepTolerance"]
+        .as_f64()
+        .unwrap_or(1e-9)
+}
+
+fn option_on_step(value: f64, origin: f64, step: f64) -> bool {
+    let quotient = (value - origin) / step;
+    (quotient - quotient.round()).abs() <= option_step_tolerance()
+}
+
+fn option_number_allowed(
+    min: Option<f64>,
+    max: Option<f64>,
+    step: Option<f64>,
+    value: f64,
+) -> bool {
+    value.is_finite()
+        && min.is_none_or(|bound| value >= bound)
+        && max.is_none_or(|bound| value <= bound)
+        && step.is_none_or(|step| option_on_step(value, min.unwrap_or(0.0), step))
+}
+
+fn option_style_number(property: &str, map: &serde_json::Map<String, Value>) -> Option<()> {
+    let rule = visual()["options"]["styleNumberRules"].get(property)?;
+    let unit = map.get("unit").and_then(Value::as_str).unwrap_or("none");
+    if !rule["units"].as_array()?.iter().any(|u| u == unit) {
+        return None;
+    }
+    if let Some(min) = rule["min"].as_f64()
+        && map.get("min")?.as_f64()? < min
+    {
+        return None;
+    }
+    if let Some(max) = rule["max"].as_f64()
+        && map.get("max")?.as_f64()? > max
+    {
+        return None;
+    }
+    if rule["integer"] == true {
+        map.get("step")?;
+        for key in ["min", "step", "default"] {
+            if let Some(v) = map.get(key)
+                && v.as_f64()?.fract() != 0.0
+            {
+                return None;
+            }
+        }
+    }
+    Some(())
+}
+
+fn option_style_enum_value(property: &str, value: &str) -> bool {
+    let rules = &visual()["options"]["styleEnumRules"];
+    let Some(rule) = rules.get(property) else {
+        return true;
+    };
+    rule["kind"].as_str() == Some("values")
+        && rule["values"]
+            .as_array()
+            .is_some_and(|values| contains_str(values, value))
+}
+
+fn option_scalar(value: &Value) -> Option<()> {
+    match value {
+        Value::Number(number) => number
+            .as_f64()
+            .filter(|value| value.is_finite())
+            .map(|_| ()),
+        Value::Bool(_) => Some(()),
+        Value::String(text) => {
+            let length = text.encode_utf16().count();
+            (length <= 160
+                && !text.chars().any(char::is_control)
+                && !text.contains("://")
+                && !text.contains("..")
+                && !text
+                    .chars()
+                    .any(|character| matches!(character, '\\' | '/' | ':' | '<' | '>' | '{' | '}')))
+            .then_some(())
+        }
+        _ => None,
+    }
+}
+
+fn option_param_key(value: &Value) -> Option<String> {
+    let key = value.as_str()?;
+    if !local_id(key) {
+        return None;
+    }
+    let lower = key.to_ascii_lowercase();
+    let sensitive: Vec<&str> = catalog_array("sensitiveTokens")
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    if sensitive.iter().any(|token| lower.contains(token)) {
+        return None;
+    }
+    Some(key.to_owned())
+}
+
+fn option_instance_path(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    if text.is_empty()
+        || text.encode_utf16().count() > option_limit("pathLength")
+        || text.contains('\0')
+        || text.contains('|')
+    {
+        return None;
+    }
+    let segments: Vec<&str> = text.split('/').collect();
+    if segments.is_empty() || segments.len() > option_limit("pathSegments") {
+        return None;
+    }
+    for segment in &segments {
+        region_id_str(segment)?;
+    }
+    Some(text.to_owned())
+}
+
+fn option_layout_target(value: &Value) -> Option<String> {
+    let text = value.as_str()?;
+    if text.encode_utf16().count() > 160 {
+        return None;
+    }
+    let surface = text.strip_prefix("layout:")?;
+    contains_str(catalog_array("surfaces"), surface).then(|| text.to_owned())
+}
+
+#[derive(Clone)]
+struct OptionBinding {
+    kind: String,
+    target: String,
+    instance_path: String,
+    contribution_ref: String,
+    param: Option<String>,
+    part: Option<String>,
+    property: Option<String>,
+    region: Option<String>,
+}
+
+#[derive(Clone)]
+struct OptionDecl {
+    id: String,
+    kind: String,
+    default: Option<Value>,
+    min: Option<f64>,
+    max: Option<f64>,
+    step: Option<f64>,
+    values: Vec<String>,
+    max_length: Option<usize>,
+    platforms: Vec<String>,
+    when: Option<(String, Value)>,
+    bindings: Vec<OptionBinding>,
+}
+
+fn parse_option_binding(value: &Value, manifest: &ExecutableManifest) -> Option<OptionBinding> {
+    let raw = object(value)?;
+    let kind = raw.get("type")?.as_str()?;
+    if !contains_str(visual()["options"]["targetTypes"].as_array()?, kind) {
+        return None;
+    }
+    let (required, categories): (Vec<&str>, Vec<&str>) = match kind {
+        "component" => (
+            vec!["type", "target", "instancePath", "contributionRef", "param"],
+            vec!["widgets"],
+        ),
+        "effect" => (
+            vec!["type", "target", "instancePath", "contributionRef", "param"],
+            vec!["effects"],
+        ),
+        "style" => (
+            vec![
+                "type",
+                "target",
+                "instancePath",
+                "contributionRef",
+                "part",
+                "property",
+            ],
+            vec!["layouts"],
+        ),
+        _ => (
+            vec![
+                "type",
+                "target",
+                "instancePath",
+                "contributionRef",
+                "region",
+            ],
+            vec!["layouts"],
+        ),
+    };
+    let map = closed(value, &required, &[])?;
+    let target = option_layout_target(&map["target"])?;
+    let instance_path = option_instance_path(&map["instancePath"])?;
+    validate_ref(manifest, &map["contributionRef"], &categories, false)?;
+    let contribution_ref = map["contributionRef"].as_str()?.to_owned();
+    match kind {
+        "component" | "effect" => {
+            let param = option_param_key(&map["param"])?;
+            Some(OptionBinding {
+                kind: kind.to_owned(),
+                target,
+                instance_path,
+                contribution_ref,
+                param: Some(param),
+                part: None,
+                property: None,
+                region: None,
+            })
+        }
+        "style" => {
+            let part = map["part"].as_str()?;
+            if !contains_str(visual()["presentation"]["parts"].as_array()?, part) {
+                return None;
+            }
+            let property = map["property"].as_str()?;
+            if !contains_str(visual()["presentation"]["properties"].as_array()?, property) {
+                return None;
+            }
+            Some(OptionBinding {
+                kind: kind.to_owned(),
+                target,
+                instance_path,
+                contribution_ref,
+                param: None,
+                part: Some(part.to_owned()),
+                property: Some(property.to_owned()),
+                region: None,
+            })
+        }
+        _ => {
+            let region = region_id(&map["region"])?.to_owned();
+            Some(OptionBinding {
+                kind: kind.to_owned(),
+                target,
+                instance_path,
+                contribution_ref,
+                param: None,
+                part: None,
+                property: None,
+                region: Some(region),
+            })
+        }
+    }
+}
+
+fn parse_option_decl(
+    value: &Value,
+    manifest: &ExecutableManifest,
+    preset_platforms: &[&str],
+) -> Option<OptionDecl> {
+    let map = closed(
+        value,
+        &["id", "type", "label", "bindings"],
+        &[
+            "default",
+            "min",
+            "max",
+            "step",
+            "unit",
+            "values",
+            "valueLabels",
+            "maxLength",
+            "group",
+            "order",
+            "advanced",
+            "platforms",
+            "when",
+        ],
+    )?;
+    let id = option_param_key(&map["id"])?;
+    let kind = map["type"].as_str()?;
+    if !contains_str(catalog_array("paramTypes"), kind) {
+        return None;
+    }
+    text(&map["label"], option_limit("labelLength"), 1)?;
+    let forbidden = |keys: &[&str]| -> Option<()> {
+        keys.iter().all(|key| !map.contains_key(*key)).then_some(())
+    };
+    let mut min = None;
+    let mut max = None;
+    let mut step = None;
+    let default = map.get("default").cloned();
+    let mut values = Vec::new();
+    let mut max_length = None;
+    match kind {
+        "number" => {
+            forbidden(&["values", "valueLabels", "maxLength"])?;
+            min = match map.get("min") {
+                Some(value) => Some(number(value, -1e9, 1e9)?),
+                None => None,
+            };
+            max = match map.get("max") {
+                Some(value) => Some(number(value, -1e9, 1e9)?),
+                None => None,
+            };
+            if min.is_some() && max.is_some() && min > max {
+                return None;
+            }
+            if let Some(value) = map.get("step") {
+                step = Some(number(value, 1e-9, 1e9)?);
+            }
+            if let Some(unit) = map.get("unit")
+                && !contains_str(catalog_array("paramUnits"), unit.as_str()?)
+            {
+                return None;
+            }
+            if let Some(value) = map.get("default") {
+                let number_value = number(value, -1e9, 1e9)?;
+                if !option_number_allowed(min, max, step, number_value) {
+                    return None;
+                }
+            }
+        }
+        "color" => {
+            forbidden(&[
+                "min",
+                "max",
+                "step",
+                "unit",
+                "values",
+                "valueLabels",
+                "maxLength",
+            ])?;
+            if let Some(value) = map.get("default") {
+                color(value)?;
+            }
+        }
+        "boolean" => {
+            forbidden(&[
+                "min",
+                "max",
+                "step",
+                "unit",
+                "values",
+                "valueLabels",
+                "maxLength",
+            ])?;
+            if let Some(value) = map.get("default") {
+                boolean(value)?;
+            }
+        }
+        "enum" => {
+            forbidden(&["min", "max", "step", "unit", "maxLength"])?;
+            let list = map.get("values")?.as_array()?;
+            if list.is_empty() || list.len() > 32 {
+                return None;
+            }
+            for entry in list {
+                let item = text(entry, 64, 1)?.to_owned();
+                if values.contains(&item) {
+                    return None;
+                }
+                values.push(item);
+            }
+            if let Some(value) = map.get("default") {
+                let fallback = text(value, 64, 1)?;
+                if !values.iter().any(|item| item == fallback) {
+                    return None;
+                }
+            }
+            if let Some(labels) = map.get("valueLabels") {
+                let labels = object(labels)?;
+                if labels.len() > option_limit("valueLabels") {
+                    return None;
+                }
+                for (key, label) in labels {
+                    if key == "__proto__"
+                        || key == "constructor"
+                        || key == "prototype"
+                        || !values.iter().any(|item| item == key)
+                    {
+                        return None;
+                    }
+                    text(label, option_limit("labelLength"), 1)?;
+                }
+            }
+        }
+        _ => {
+            forbidden(&["min", "max", "step", "unit", "values", "valueLabels"])?;
+            let maximum = match map.get("maxLength") {
+                Some(value) => integer(value, 1, 4096)? as usize,
+                None => 4096,
+            };
+            max_length = Some(maximum);
+            if let Some(value) = map.get("default") {
+                text(value, maximum, 0)?;
+            }
+        }
+    }
+    if let Some(group) = map.get("group") {
+        text(group, option_limit("groupLength"), 1)?;
+    }
+    if let Some(order) = map.get("order") {
+        number(order, -10000.0, 10000.0)?;
+    }
+    if let Some(advanced) = map.get("advanced") {
+        boolean(advanced)?;
+    }
+    let mut platforms: Vec<String> = preset_platforms
+        .iter()
+        .map(|platform| (*platform).to_owned())
+        .collect();
+    if let Some(value) = map.get("platforms") {
+        let list = value.as_array()?;
+        if list.is_empty() || list.len() > catalog_array("platforms").len() {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        let mut result = Vec::new();
+        for entry in list {
+            let name = entry.as_str()?;
+            if !contains_str(catalog_array("platforms"), name)
+                || !seen.insert(name.to_owned())
+                || !preset_platforms.contains(&name)
+            {
+                return None;
+            }
+            result.push(name.to_owned());
+        }
+        platforms = result;
+    }
+    let when = match map.get("when") {
+        Some(value) => {
+            let condition = closed(value, &["option", "equals"], &[])?;
+            let option = condition["option"].as_str()?;
+            if !local_id(option) {
+                return None;
+            }
+            option_scalar(&condition["equals"])?;
+            Some((option.to_owned(), condition["equals"].clone()))
+        }
+        None => None,
+    };
+    let raw_bindings = map.get("bindings")?.as_array()?;
+    if raw_bindings.is_empty() || raw_bindings.len() > option_limit("bindings") {
+        return None;
+    }
+    let mut bindings = Vec::new();
+    for entry in raw_bindings {
+        bindings.push(parse_option_binding(entry, manifest)?);
+    }
+    for binding in &bindings {
+        if binding.kind == "style" {
+            let part = binding.part.as_deref()?;
+            let property = binding.property.as_deref()?;
+            if part == "surface" && property != "background" && property != "color" {
+                return None;
+            }
+            let style_kind = visual()["options"]["styleKinds"].get(property)?.as_str()?;
+            match style_kind {
+                "color" | "number" | "enum" => {
+                    if kind != style_kind {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+            if style_kind == "number" {
+                option_style_number(property, map)?;
+            }
+            if style_kind == "enum" {
+                for value in &values {
+                    part_value(value, &visual()["presentation"])?;
+                    if !option_style_enum_value(property, value) {
+                        return None;
+                    }
+                }
+                if let Some(value) = &default {
+                    let value = value.as_str()?;
+                    part_value(value, &visual()["presentation"])?;
+                    if !option_style_enum_value(property, value) {
+                        return None;
+                    }
+                }
+            }
+        }
+        if binding.kind == "region" && kind != "boolean" {
+            return None;
+        }
+    }
+    Some(OptionDecl {
+        id,
+        kind: kind.to_owned(),
+        default,
+        min,
+        max,
+        step,
+        values,
+        max_length,
+        platforms,
+        when,
+        bindings,
+    })
+}
+
+fn option_accepts(decl: &OptionDecl, value: &Value) -> bool {
+    if option_scalar(value).is_none() {
+        return false;
+    }
+    match decl.kind.as_str() {
+        "number" => {
+            let Some(number_value) = value.as_f64() else {
+                return false;
+            };
+            option_number_allowed(decl.min, decl.max, decl.step, number_value)
+        }
+        "boolean" => value.is_boolean(),
+        "color" => value
+            .as_str()
+            .is_some_and(|text| color(&Value::String(text.to_owned())).is_some()),
+        "enum" => value
+            .as_str()
+            .is_some_and(|text| decl.values.iter().any(|item| item == text)),
+        _ => value
+            .as_str()
+            .is_some_and(|text| text.encode_utf16().count() <= decl.max_length.unwrap_or(4096)),
+    }
+}
+
+fn param_accepts(param: &Param, value: &Value) -> bool {
+    match param.kind.as_str() {
+        "number" => {
+            let Some(number_value) = value.as_f64() else {
+                return false;
+            };
+            option_number_allowed(param.min, param.max, param.step, number_value)
+        }
+        "color" => value
+            .as_str()
+            .is_some_and(|text| color(&Value::String(text.to_owned())).is_some()),
+        "boolean" => value.is_boolean(),
+        "enum" => value
+            .as_str()
+            .is_some_and(|text| param.values.iter().any(|item| item == text)),
+        _ => value
+            .as_str()
+            .is_some_and(|text| text.encode_utf16().count() <= param.max_length.unwrap_or(4096)),
+    }
+}
+
+fn option_param_matches(decl: &OptionDecl, param: &Param) -> bool {
+    if decl.kind != param.kind {
+        return false;
+    }
+    if decl.kind == "number" {
+        if param.min.is_some() && decl.min.is_none_or(|value| value < param.min.unwrap()) {
+            return false;
+        }
+        if param.max.is_some() && decl.max.is_none_or(|value| value > param.max.unwrap()) {
+            return false;
+        }
+        if let Some(target_step) = param.step {
+            let Some(option_step) = decl.step else {
+                return false;
+            };
+            let target_origin = param.min.unwrap_or(0.0);
+            if !option_on_step(decl.min.unwrap_or(0.0), target_origin, target_step) {
+                return false;
+            }
+            if !option_on_step(option_step, 0.0, target_step) {
+                return false;
+            }
+        }
+    }
+    if decl.kind == "enum"
+        && !decl
+            .values
+            .iter()
+            .all(|value| param.values.iter().any(|item| item == value))
+    {
+        return false;
+    }
+    if decl.kind == "string" {
+        let maximum = decl.max_length.unwrap_or(4096);
+        if maximum > param.max_length.unwrap_or(4096) {
+            return false;
+        }
+    }
+    decl.default
+        .as_ref()
+        .is_none_or(|value| param_accepts(param, value))
+}
+
+fn option_write_key(binding: &OptionBinding) -> String {
+    match binding.kind.as_str() {
+        "component" | "effect" => format!(
+            "{}:{}:{}:{}:{}",
+            binding.kind,
+            binding.target,
+            binding.instance_path,
+            binding.contribution_ref,
+            binding.param.as_deref().unwrap_or_default()
+        ),
+        "style" => format!(
+            "style:{}:{}:{}:{}:{}",
+            binding.target,
+            binding.instance_path,
+            binding.contribution_ref,
+            binding.part.as_deref().unwrap_or_default(),
+            binding.property.as_deref().unwrap_or_default()
+        ),
+        _ => format!(
+            "region:{}:{}:{}:{}",
+            binding.target,
+            binding.instance_path,
+            binding.contribution_ref,
+            binding.region.as_deref().unwrap_or_default()
+        ),
+    }
+}
+
+fn option_cycle(
+    states: &mut BTreeMap<String, u8>,
+    decls: &[OptionDecl],
+    by_id: &BTreeMap<String, usize>,
+    id: &str,
+) -> Option<()> {
+    match states.get(id).copied() {
+        Some(1) => return None,
+        Some(2) => return Some(()),
+        _ => {}
+    }
+    let index = *by_id.get(id)?;
+    states.insert(id.to_owned(), 1);
+    if let Some((next, _)) = &decls[index].when {
+        option_cycle(states, decls, by_id, next)?;
+    }
+    states.insert(id.to_owned(), 2);
+    Some(())
+}
+
+fn parse_options(
+    manifest: &ExecutableManifest,
+    document: &Value,
+    platforms: &[&str],
+) -> Option<Vec<OptionDecl>> {
+    let raw = document.get("options")?;
+    let list = raw.as_array()?;
+    if list.is_empty() || list.len() > option_limit("options") {
+        return None;
+    }
+    let mut decls = Vec::new();
+    let mut by_id = BTreeMap::new();
+    for entry in list {
+        let decl = parse_option_decl(entry, manifest, platforms)?;
+        if by_id.insert(decl.id.clone(), decls.len()).is_some() {
+            return None;
+        }
+        decls.push(decl);
+    }
+    for decl in &decls {
+        if let Some((target_id, value)) = &decl.when {
+            let index = *by_id.get(target_id)?;
+            if index == *by_id.get(&decl.id)? {
+                return None;
+            }
+            if !option_accepts(&decls[index], value) {
+                return None;
+            }
+        }
+    }
+    let mut states = BTreeMap::new();
+    for decl in &decls {
+        option_cycle(&mut states, &decls, &by_id, &decl.id)?;
+    }
+    let mut writes = BTreeSet::new();
+    for decl in &decls {
+        for binding in &decl.bindings {
+            if !writes.insert(option_write_key(binding)) {
+                return None;
+            }
+        }
+    }
+    Some(decls)
+}
+
+fn preset_merged_for_platform(
+    document: &Value,
+    platform: &str,
+) -> Option<(Option<String>, BTreeMap<String, String>)> {
+    let map = object(document)?;
+    let mut layout = map.get("layout").and_then(Value::as_str).map(str::to_owned);
+    let mut bindings = BTreeMap::new();
+    let collect = |value: Option<&Value>, bindings: &mut BTreeMap<String, String>| {
+        if let Some(map) = value.and_then(Value::as_object) {
+            for (region, reference) in map {
+                if let Some(text) = reference.as_str() {
+                    bindings.insert(region.clone(), text.to_owned());
+                }
+            }
+        }
+    };
+    collect(map.get("bindings"), &mut bindings);
+    if let Some(variants) = map.get("variants").and_then(Value::as_array)
+        && let Some(variant) = variants.iter().find(|variant| {
+            variant
+                .get("platforms")
+                .and_then(Value::as_array)
+                .is_some_and(|platforms| {
+                    platforms
+                        .iter()
+                        .any(|value| value.as_str() == Some(platform))
+                })
+        })
+    {
+        if let Some(value) = variant.get("layout").and_then(Value::as_str) {
+            layout = Some(value.to_owned());
+        }
+        collect(variant.get("bindings"), &mut bindings);
+    }
+    Some((layout, bindings))
+}
+
+struct OptionLayoutIndex {
+    regions: Vec<(String, String, Value)>,
+    components: Vec<(String, String)>,
+    nodes: BTreeSet<String>,
+    root_path: Option<String>,
+}
+
+fn option_index_layout(document: &Value) -> Option<OptionLayoutIndex> {
+    fn walk(value: &Value, parent: &[String], index: &mut OptionLayoutIndex) -> Option<()> {
+        let node = object(value)?;
+        let id = node
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|text| region_id_str(text).is_some());
+        let mut segments = parent.to_vec();
+        if let Some(id) = id {
+            segments.push(id.to_owned());
+        }
+        let path = segments.join("/");
+        if id.is_some() {
+            index.nodes.insert(path.clone());
+            if parent.is_empty() && index.root_path.is_none() {
+                index.root_path = Some(path.clone());
+            }
+        }
+        match node.get("type").and_then(Value::as_str)? {
+            "region" => {
+                if let Some(id) = id {
+                    index.regions.push((id.to_owned(), path, value.clone()));
+                }
+                return Some(());
+            }
+            "component" | "widget" => {
+                if id.is_some()
+                    && let Some(reference) = node.get("ref").and_then(Value::as_str)
+                {
+                    index.components.push((reference.to_owned(), path));
+                }
+                return Some(());
+            }
+            _ => {}
+        }
+        if let Some(children) = node.get("children").and_then(Value::as_array) {
+            for child in children {
+                walk(child, &segments, index)?;
+            }
+        }
+        Some(())
+    }
+    let mut index = OptionLayoutIndex {
+        regions: Vec::new(),
+        components: Vec::new(),
+        nodes: BTreeSet::new(),
+        root_path: None,
+    };
+    walk(document.get("root")?, &[], &mut index)?;
+    if let Some(breakpoints) = document.get("breakpoints").and_then(Value::as_array) {
+        for point in breakpoints {
+            if let Some(root) = point.get("root") {
+                walk(root, &[], &mut index)?;
+            }
+        }
+    }
+    Some(index)
+}
+
+fn validate_preset_option_targets(
+    manifest: &ExecutableManifest,
+    preset: &Value,
+    platforms: &[&str],
+    layout_docs: &BTreeMap<String, Value>,
+    widget_docs: &BTreeMap<String, Value>,
+    effect_docs: &BTreeMap<String, Value>,
+) -> Option<()> {
+    if preset.get("options").is_none() {
+        return Some(());
+    }
+    let decls = parse_options(manifest, preset, platforms)?;
+    for decl in &decls {
+        for binding in &decl.bindings {
+            for platform in &decl.platforms {
+                let (layout_ref, bindings) = preset_merged_for_platform(preset, platform)?;
+                let layout_ref = layout_ref?;
+                let parts: Vec<&str> = layout_ref.split('/').collect();
+                if parts.len() != 3
+                    || parts[0] != manifest.id
+                    || parts[1] != "layouts"
+                    || !local_id(parts[2])
+                {
+                    return None;
+                }
+                let layout_doc = layout_docs.get(parts[2])?;
+                let surface = layout_doc.get("surface")?.as_str()?;
+                if binding.target != format!("layout:{surface}") {
+                    return None;
+                }
+                let index = option_index_layout(layout_doc)?;
+                match binding.kind.as_str() {
+                    "component" | "effect" => {
+                        if binding.contribution_ref == layout_ref
+                            || !binding
+                                .contribution_ref
+                                .starts_with(&format!("{}/", manifest.id))
+                        {
+                            return None;
+                        }
+                        let mut matches = 0usize;
+                        for (reference, path) in &index.components {
+                            if path.as_str() == binding.instance_path
+                                && reference.as_str() == binding.contribution_ref
+                            {
+                                matches += 1;
+                            }
+                        }
+                        for (region, path, _) in &index.regions {
+                            if path.as_str() == binding.instance_path
+                                && bindings.get(region.as_str()).map(String::as_str)
+                                    == Some(binding.contribution_ref.as_str())
+                            {
+                                matches += 1;
+                            }
+                        }
+                        if matches != 1 {
+                            return None;
+                        }
+                        let ref_parts: Vec<&str> = binding.contribution_ref.split('/').collect();
+                        let expected_category = if binding.kind == "component" {
+                            "widgets"
+                        } else {
+                            "effects"
+                        };
+                        if ref_parts.len() != 3
+                            || ref_parts[0] != manifest.id
+                            || ref_parts[1] != expected_category
+                        {
+                            return None;
+                        }
+                        let target_doc = if binding.kind == "component" {
+                            widget_docs.get(ref_parts[2])?
+                        } else {
+                            effect_docs.get(ref_parts[2])?
+                        };
+                        let params = parse_params(target_doc.get("params"))?;
+                        let param = binding.param.as_deref()?;
+                        let target = params.get(param)?;
+                        if !option_param_matches(decl, target) {
+                            return None;
+                        }
+                    }
+                    "style" => {
+                        if binding.contribution_ref != layout_ref
+                            || !index.nodes.contains(&binding.instance_path)
+                        {
+                            return None;
+                        }
+                        if binding.part.as_deref() == Some("surface")
+                            && (binding.property.as_deref() != Some("background")
+                                && binding.property.as_deref() != Some("color")
+                                || index.root_path.as_deref()
+                                    != Some(binding.instance_path.as_str()))
+                        {
+                            return None;
+                        }
+                    }
+                    _ => {
+                        if binding.contribution_ref != layout_ref {
+                            return None;
+                        }
+                        let region = binding.region.as_deref()?;
+                        let mut regs: Vec<&Value> = Vec::new();
+                        for (id, path, node) in &index.regions {
+                            if path.as_str() == binding.instance_path && id.as_str() == region {
+                                regs.push(node);
+                            }
+                        }
+                        if regs.len() != 1 {
+                            return None;
+                        }
+                        let node = regs[0];
+                        if node.get("optional") != Some(&Value::Bool(true))
+                            || node.get("requiredAction").is_some()
+                            || node.get("hidden") == Some(&Value::Bool(true))
+                        {
+                            return None;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Some(())
+}
+
 fn validate_document(
     manifest: &ExecutableManifest,
     category: &str,
@@ -2238,7 +3169,7 @@ fn validate_document(
         ),
         _ => (
             vec!["schema"],
-            vec!["layout", "bindings", "params", "variants"],
+            vec!["layout", "bindings", "params", "variants", "options"],
         ),
     };
     optional.extend(base_optional);
@@ -2525,6 +3456,18 @@ fn validate_document(
             if !has_selection {
                 return None;
             }
+            if map.get("options").is_some() {
+                let (major, minor, patch) = OPTIONS_MINIMUM_APP;
+                if (
+                    manifest.min_app_version.major,
+                    manifest.min_app_version.minor,
+                    manifest.min_app_version.patch,
+                ) < (major, minor, patch)
+                {
+                    return None;
+                }
+                parse_options(manifest, document, &platforms)?;
+            }
         }
     }
     let capabilities = catalog_object("capabilities");
@@ -2672,6 +3615,10 @@ pub(super) fn validate(manifest: &ExecutableManifest, resources: &Resources) -> 
     let mut has_visual = false;
     let mut widget_roots = BTreeMap::new();
     let mut layouts = Vec::new();
+    let mut layout_docs = BTreeMap::new();
+    let mut widget_docs = BTreeMap::new();
+    let mut effect_docs = BTreeMap::new();
+    let mut preset_docs = BTreeMap::new();
     for category in ["layouts", "widgets", "effects", "presets"] {
         let mut ids = BTreeSet::new();
         let Some(value) = manifest.contributes.get(category) else {
@@ -2712,6 +3659,17 @@ pub(super) fn validate(manifest: &ExecutableManifest, resources: &Resources) -> 
                     return None;
                 }
             }
+            if category == "presets" && raw_document.get("options").is_some() {
+                let (major, minor, patch) = OPTIONS_MINIMUM_APP;
+                if (
+                    manifest.min_app_version.major,
+                    manifest.min_app_version.minor,
+                    manifest.min_app_version.patch,
+                ) < (major, minor, patch)
+                {
+                    return None;
+                }
+            }
             let document = if derived {
                 let expanded = expand_layout_document(manifest, &raw_document)?;
                 validate_document(manifest, category, &expanded)?;
@@ -2722,12 +3680,33 @@ pub(super) fn validate(manifest: &ExecutableManifest, resources: &Resources) -> 
             };
             match category {
                 "widgets" => {
+                    widget_docs.insert(id.to_owned(), document.clone());
                     widget_roots.insert(id.to_owned(), document.get("root")?.clone());
                 }
-                "layouts" => layouts.push(document),
+                "layouts" => {
+                    layout_docs.insert(id.to_owned(), document.clone());
+                    layouts.push(document);
+                }
+                "effects" => {
+                    effect_docs.insert(id.to_owned(), document);
+                }
+                "presets" => {
+                    preset_docs.insert(id.to_owned(), document);
+                }
                 _ => {}
             }
         }
+    }
+    for preset in preset_docs.values() {
+        let platforms = effective_platforms(manifest, preset)?;
+        validate_preset_option_targets(
+            manifest,
+            preset,
+            &platforms,
+            &layout_docs,
+            &widget_docs,
+            &effect_docs,
+        )?;
     }
     validate_expansion(manifest, &widget_roots, &layouts)?;
     if has_visual {

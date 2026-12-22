@@ -89,11 +89,13 @@ async function writeIfChanged(path: string, contents: string): Promise<boolean> 
 }
 
 /** Compile TypeScript or JavaScript visual sources into validated package JSON documents. */
+// eslint-disable-next-line sonarjs/cognitive-complexity -- Two-pass compilation collects package documents before cross-file option validation.
 export async function compileVisualSources(options: VisualAuthoringOptions = {}): Promise<CompiledVisualSource[]> {
   const root = resolve(options.root ?? process.cwd())
   const sourceRoot = resolve(root, options.sourceDir ?? 'src')
   const manifest = await readManifest(root)
-  const compiled: CompiledVisualSource[] = []
+  const pending: {category: (typeof visualCategories)[number]; source: string; relativeSource: string; output: string; id: string; document: unknown}[] = []
+  const documents = new Map<string, unknown>()
   for (const category of visualCategories) {
     const sources = await listSources(join(sourceRoot, category))
     for (const source of sources) {
@@ -101,19 +103,26 @@ export async function compileVisualSources(options: VisualAuthoringOptions = {})
       const base = relativeSource.slice(category.length + 1).replace(/\.(?:[cm]?[jt]sx?)$/u, '')
       const id = base.replaceAll(/[\\/]+/g, '-').toLowerCase()
       const document = await evaluateVisualModule(root, source)
-      if (manifest) {
-        try {
-          contract.validateVisualDocument(manifest, category, document)
-        } catch (error) {
-          throw new Error(`Invalid ${category} document ${relativeSource}: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      }
-      const report = authoring.analyzeVisualBudget(document, category)
       const output = join(root, relativeSource.replace(/\.(?:[cm]?[jt]sx?)$/u, '.json'))
-      const contents = `${JSON.stringify(document, null, 2)}\n`
-      await writeIfChanged(output, contents)
-      compiled.push({category, source, output, id, warnings: report.hints.map(item => item.message)})
+      pending.push({category, source, relativeSource, output, id, document})
+      if (manifest) documents.set(`${manifest.id}/${category}/${id}`, document)
     }
+  }
+  if (manifest) {
+    for (const item of pending) {
+      try {
+        contract.validateVisualDocument(manifest, item.category, item.document, {documents})
+      } catch (error) {
+        throw new Error(`Invalid ${item.category} document ${item.relativeSource}: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+  }
+  const compiled: CompiledVisualSource[] = []
+  for (const item of pending) {
+    const report = authoring.analyzeVisualBudget(item.document, item.category)
+    const contents = `${JSON.stringify(item.document, null, 2)}\n`
+    await writeIfChanged(item.output, contents)
+    compiled.push({category: item.category, source: item.source, output: item.output, id: item.id, warnings: report.hints.map(hint => hint.message)})
   }
   return compiled
 }

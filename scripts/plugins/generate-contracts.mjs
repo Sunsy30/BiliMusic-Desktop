@@ -90,6 +90,7 @@ checks.push('const protocolChecks: Record<keyof ProtocolPayloads, Check> = {' + 
 checks.push('export const PROTOCOL_MIN_APP = ' + json(minimumApp))
 checks.push('export const VISUAL_MIN_APP = ' + json(visual.minimumApp))
 checks.push('export const VISUAL_LAYOUT_DERIVATION_MIN_APP = ' + json(visual.layoutDerivation.minimumApp))
+checks.push('export const VISUAL_OPTIONS_MIN_APP = ' + json(visual.options.minimumApp))
 checks.push('export const PROTOCOL_VERSIONS = Object.freeze(' + json(protocols) + ' as const)')
 checks.push('export const PROTOCOL_LIMITS = Object.freeze(' + json(limits) + ' as const)')
 checks.push('export const STANDARD_UI_FEATURES = Object.freeze(' + json(standardUiFeatures) + ' as const)')
@@ -159,6 +160,8 @@ const rust = [
   'pub(super) const VISUAL_MINIMUM_APP: (u64, u64, u64) = (' + visual.minimumApp.split('.').join(', ') + ');',
   '#[allow(dead_code)]',
   'pub(super) const LAYOUT_DERIVATION_MINIMUM_APP: (u64, u64, u64) = (' + visual.layoutDerivation.minimumApp.split('.').join(', ') + ');',
+  '#[allow(dead_code)]',
+  'pub(super) const OPTIONS_MINIMUM_APP: (u64, u64, u64) = (' + visual.options.minimumApp.split('.').join(', ') + ');',
   'pub(super) const ICON_LIMIT: usize = ' + limits.icons + ';',
   'pub(super) const COMPONENTS: &[&str] = &[',
   ...Object.keys(components).map(key => '    ' + json(key) + ','),
@@ -302,6 +305,24 @@ const docs = [
       .join('、') +
     '。区域与基底只能命中已公开目录，受保护 `requiredAction` 区域不可删除或隐藏，`replace` 子树可保留目标区域、替换为组件或增加不同名的合法区域，但不得占用基底其他已登记区域 ID（即使此前已 `hide` 或 `remove`），隐藏结果以区域节点 `hidden: true` 保留原声明与绑定（`optional` 仍只表示空内容折叠，不能与 `hidden` 混用）；声明平台与基底平台取交集，展开前后都校验节点、深度、数量、能力与引用授权。',
   '',
+  '### 预设可调选项（R49）',
+  '',
+  '预设可选的 `options` 数组声明用户可调选项，复用数字、布尔、颜色、枚举、文本类型及公开参数含义；出现 `options` 时清单 `minAppVersion` 必须不低于 `' +
+    visual.options.minimumApp +
+    '`，无 `options` 的旧预设保持 `' +
+    visual.minimumApp +
+    '` 兼容且技术参数默认不展示。每项支持可读 `label`、`group`、`order`、`advanced`、`unit`、范围/步长、枚举 `values`/`valueLabels`、`platforms`、简单条件 `when`（`option`/`equals`，有限条件图拒绝缺失、类型错配和环）及 `bindings`。数字选项以 `min ?? 0` 为步长起点并按共享 `stepTolerance` 校验浮点容差，默认值、`when.equals` 与绑定目标参数都在各自格点上；目标数字参数有界时选项必须声明对应边界（允许合规的更窄子域），目标参数声明了步长时选项必须声明步长且起点与步长落在目标格点上。绑定目标类型：' +
+    visual.options.targetTypes.map(value => '`' + value + '`').join('、') +
+    '，按稳定 `target`、`instancePath`、`contributionRef` 定位，并实际读取同包布局、组件与特效文档校验公开参数、受控部件/样式语义和可选区；`style` 的 `surface` 部件只能绑定布局根节点且仅允许 `background`/`color`；禁止任意 CSS、权限/必需动作、原型污染、未知项、重复写冲突、越界、无效枚举值与未声明目标。上限：' +
+    Object.entries(visual.options.limits)
+      .map(([key, value]) => '`' + key + '`=' + value)
+      .join('、') +
+    '。受控局部样式属性类型：' +
+    Object.keys(visual.options.styleKinds)
+      .map(value => '`' + value + '`（' + visual.options.styleKinds[value] + '）')
+      .join('、') +
+    '；M13 数字样式按 `VISUAL.options.styleNumberRules` 限制单位、范围和整数步长。M13 `style` 绑定的枚举属性只接受 `VISUAL.options.styleEnumRules` 中逐属性声明的有限 `values` 白名单，不提供 token、grid-line、track-list 或 function-list 解析器，也不解析任意 CSS 参数（其中 `transform`/`filter`/`mask-image`/`grid-template-columns` 仅 `none`，`grid-column`/`grid-row` 仅 `auto`，`overflow` 仅单个合法关键字）；旧版布局 `presentation.set` 保持原有受限安全值语法，不受选项枚举规则影响。',
+  '',
   '### 公开宿主控件引用',
   '',
   '`host/controls/<id>` 只接受以下公开宿主控件 ID（`VISUAL.hostControls`），其他宿主命名空间、私有引用或未知控件一律拒绝；区域 `requiredAction` 必须命中同一白名单，preset 的 `layout` 字段只能是插件布局引用，不能指向宿主控件。',
@@ -315,7 +336,10 @@ const docs = [
   '```',
   ''
 ]
-await save('docs/plugin-platform/PROTOCOLS.md', docs.join('\n'))
+const protocolsFile = 'docs/plugin-platform/PROTOCOLS.md'
+const {code: protocolsCode, errors: protocolsErrors} = await format(protocolsFile, docs.join('\n'), config)
+if (protocolsErrors.length) throw new Error(json(protocolsErrors))
+await save(protocolsFile, protocolsCode)
 
 // Only explicit local checkouts are written. A host-only build never needs
 // a network connection, an external checkout or an unpublished npm version.

@@ -16,19 +16,35 @@ export {
   VISUAL_BUILTIN_LAYOUTS,
   VISUAL_LAYOUT_DERIVATION_MIN_APP,
   VISUAL_MIN_APP,
+  VISUAL_OPTIONS_MIN_APP,
   expandVisualLayoutDocument,
   getVisualBuiltinLayout,
   isVisualDerivedLayoutDocument,
   isVisualHostControl,
   listVisualBuiltinLayouts,
   parseVisualBuiltinLayoutReference,
+  parseVisualPresetOptions,
   resolveVisualBuiltinLayout,
   validateVisualDocument,
   visualBuiltinLayoutReference,
   visualDocumentMinimumApp,
   visualVersionAtLeast
 } from './contract.js'
-export type {ContractName, ResolvedVisualBuiltinLayout, VisualBuiltinLayoutRecord, VisualBuiltinLayoutReference, VisualBuiltinLayoutRegion, VisualCategory, VisualLayoutExpansionOptions, VisualLayoutExpansionResult, VisualLayoutManifestContext} from './contract.js'
+export type {
+  ContractName,
+  ResolvedVisualBuiltinLayout,
+  VisualBuiltinLayoutRecord,
+  VisualBuiltinLayoutReference,
+  VisualBuiltinLayoutRegion,
+  VisualCategory,
+  VisualDocumentValidationContext,
+  VisualLayoutExpansionOptions,
+  VisualLayoutExpansionResult,
+  VisualLayoutManifestContext,
+  VisualOptionBinding,
+  VisualOptionCondition,
+  VisualOptionDeclaration
+} from './contract.js'
 export {validateManifestObject} from './manifest.js'
 export {MARKETPLACE_IMAGE_LIMIT, MARKETPLACE_SCREENSHOT_LIMIT, validateMarketplaceAssets} from './marketplace.js'
 export type {MarketplaceAsset, MarketplaceAssets} from './marketplace.js'
