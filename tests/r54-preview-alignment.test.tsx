@@ -673,23 +673,27 @@ describe('R54 no lyrics, long title, reduced motion, font/safe-area and short la
     expect(dialogInputRules.length).toBeGreaterThan(0)
     expect(dialogInputRules.every(sel => sel.includes(':not([type=range])'))).toBe(true)
 
-    const mobileTargetSelectors: string[] = []
+    const mobileTouchAreas = ['.composition-header', '.composition-footer', '.composition-presets', '.composition-picker', '.composition-inspector', '.composition-stage-state', '.composition-missing']
+    const expectedMobileTargetSelectors = [...mobileTouchAreas.flatMap(area => [`.composition-editor ${area} .ui-btn`, `.composition-editor ${area} button`]), ".composition-editor .composition-picker input[type='range']", ".composition-editor .composition-inspector input[type='range']"]
+    const mobile44pxSelectors: string[] = []
     editorCss.walkAtRules('media', at => {
       if (!/max-width\s*:\s*960px/.test(at.params) || !/pointer\s*:\s*coarse/.test(at.params)) return
       at.walkRules(rule => {
         if (declarations(rule)['min-height'] !== '44px') return
-        for (const part of normalizedSelector(rule.selector).split(',')) {
-          if (part.startsWith('.composition-editor .ui-btn') || part.startsWith('.composition-editor button') || part.startsWith(".composition-editor input[type='range']")) {
-            mobileTargetSelectors.push(part)
-          }
+        for (const rawPart of normalizedSelector(rule.selector).split(',')) {
+          const part = rawPart.trim()
+          if (part) mobile44pxSelectors.push(part)
         }
       })
     })
-    expect(mobileTargetSelectors.length).toBeGreaterThanOrEqual(3)
-    expect(mobileTargetSelectors.every(sel => sel.includes(':not(.composition-preview-frame *)'))).toBe(true)
-    expect(mobileTargetSelectors).toContain('.composition-editor .ui-btn:not(.composition-preview-frame *)')
-    expect(mobileTargetSelectors).toContain('.composition-editor button:not(.composition-preview-frame *)')
-    expect(mobileTargetSelectors).toContain(".composition-editor input[type='range']:not(.composition-preview-frame *)")
+    expect(mobile44pxSelectors.length).toBeGreaterThanOrEqual(expectedMobileTargetSelectors.length)
+    for (const selector of expectedMobileTargetSelectors) {
+      expect(mobile44pxSelectors).toContain(selector)
+    }
+    expect(mobile44pxSelectors.some(sel => sel.startsWith('.composition-editor .ui-btn'))).toBe(false)
+    expect(mobile44pxSelectors.some(sel => sel.startsWith('.composition-editor button'))).toBe(false)
+    expect(mobile44pxSelectors.some(sel => sel.startsWith(".composition-editor input[type='range']"))).toBe(false)
+    expect(mobile44pxSelectors.some(sel => sel.includes(':not('))).toBe(false)
   })
 
   test('VisualLayoutView propagates safe area custom properties onto the surface root', () => {
