@@ -322,6 +322,36 @@ afterEach(() => {
 })
 
 describe('R51 review 319 regressions', () => {
+  test('legacy global params are checked together before device normalization', async () => {
+    const world = createWorld({platform: 'ios', device: 'phone'})
+    try {
+      await world.start()
+      visual.setVisualComposition(visual.normalizeVisualComposition({version: 1, params: {}, layouts: {}, paramsByScope: {phone: {ticks: 3}, desktop: {other: 2}}}))
+      await visual.whenVisualSelectionSettled()
+      const before = world.tracked.values.get(VISUAL_STATE_KEY)
+      const view = render(<CompositionEditor />)
+      const dialog = await openImportDialog(view.container)
+      const parse = (count: number) => {
+        const payload = {...importPayload(), intents: {version: 1, regions: {}, global: {}, devices: {}}, composition: {version: 1, params: optionEntries(count, '#112233'), layouts: {}, paramsByScope: {global: {extra: 1}}}}
+        fireEvent.change(importTextarea(dialog), {target: {value: JSON.stringify(payload)}})
+        fireEvent.click(importParseButton(dialog))
+      }
+      parse(64)
+      await waitFor(() => expect(dialog.querySelector('[role="alert"]')?.textContent).toMatch(/超出预算/))
+      expect(dialog.querySelector('.composition-import-preview')).toBeNull()
+      expect(world.tracked.values.get(VISUAL_STATE_KEY)).toBe(before)
+      expect(visual.getVisualComposition().paramsByScope?.phone).toEqual({ticks: 3})
+      parse(63)
+      await waitFor(() => expect(importConfirmButton(dialog)?.disabled).toBe(false))
+      fireEvent.click(importConfirmButton(dialog)!)
+      await waitFor(() => expect(visual.getVisualComposition().paramsByScope?.phone).toEqual({...optionEntries(63, '#112233'), extra: 1}))
+      expect(visual.getVisualComposition().paramsByScope?.desktop).toEqual({other: 2})
+    } finally {
+      cleanup()
+      world.stop()
+    }
+  })
+
   test('over-budget option import is rejected before a candidate and keeps draft, formal values and persisted data; a fitting re-import succeeds', async () => {
     const world = createWorld({platform: 'ios', device: 'phone'})
     try {

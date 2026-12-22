@@ -1,4 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
+import {inspectCompositionParams} from '../visual/compositionModel'
+import {inspectVisualIntents} from '../visual/rules'
 import {
   VISUAL_LAYOUT_REGION_TEMPLATES,
   VISUAL_LYRIC_SCALE_PARAM,
@@ -188,6 +190,13 @@ function rehomeLegacyLayouts(layouts: VisualCompositionState['composition']['lay
   return result
 }
 
+// Each legacy table can be valid alone but overflow when combined. Check
+// before visualCompositionState normalizes and discards excess entries.
+function validateLegacyMerge(choices: VisualCompositionState['intents']['global'], params: VisualCompositionState['composition']['params']) {
+  if (!inspectCompositionParams(params).ok) throw new VisualCompositionImportError('合并后的外观参数超出预算，已拒绝导入', 'params-over-budget')
+  if (!inspectVisualIntents({version: 1, global: choices}).ok) throw new VisualCompositionImportError('合并后的搭配意图超出预算，已拒绝导入', 'intents-over-budget')
+}
+
 function rehomeLegacyImport(state: VisualCompositionState, targetScopeKey: string): {readonly state: VisualCompositionState; readonly sourceScope: string} {
   // Legacy v1 exports kept regions/global intents and params in shared fields,
   // while scoped global exports keep them under paramsByScope.global. Re-home
@@ -198,6 +207,7 @@ function rehomeLegacyImport(state: VisualCompositionState, targetScopeKey: strin
   const globalScoped = paramsByScope.global
   delete paramsByScope.global
   const rehomedParams = {...state.composition.params, ...(globalScoped ?? {})}
+  validateLegacyMerge(legacyIntents, rehomedParams)
   if (Object.keys(rehomedParams).length) paramsByScope[targetScopeKey] = Object.freeze({...paramsByScope[targetScopeKey], ...rehomedParams})
   const instanceParams = {...(state.composition.instanceParams ?? {})}
   const globalInstanceParams = instanceParams.global
