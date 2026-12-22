@@ -502,10 +502,10 @@
 }
 
 .composition-panel-head {
-  display: flex;
+  display: grid;
+  grid-template-columns: 1fr auto;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  grid-gap: 8px;
   min-width: 0;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--line);

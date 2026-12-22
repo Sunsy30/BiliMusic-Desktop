@@ -63,6 +63,7 @@ import {
   type VisualSelectionSnapshot
 } from '../visual/index'
 import {FLOATING_LAYOUT_REGION_TEMPLATES} from '../lyrics/floatingLyricsLayout'
+import {useCompactLayout} from '../../shared/useCompactLayout'
 import {
   REASON_LABELS,
   availableTargetsFor,
@@ -808,6 +809,7 @@ async function runApplyDraftTransaction(input: ApplyDraftTransaction): Promise<v
 }
 
 export function useCompositionEditor() {
+  const compactViewport = useCompactLayout()
   const hostSnapshot = useVisualSelection()
   useCompositionSnapshot()
   const hostState = visualCompositionState(getVisualIntents(), getVisualComposition())
@@ -821,8 +823,17 @@ export function useCompositionEditor() {
   const [applying, setApplying] = useState(false)
   const [previewDevice, setPreviewDevice] = useState(() => defaultPreviewDevice(hostSnapshot.device))
   const [scope, setScope] = useState<Scope>('device')
-  const initialTarget = defaultTargetFor(hostSnapshot.platform, hostSnapshot.device, hostSnapshot.window)
+  const defaultLocalTarget = defaultTargetFor(currentPlatform, currentDevice, currentWindow, compactViewport)
+  const initialTarget = defaultLocalTarget
   const [layoutTarget, setLayoutTarget] = useState(initialTarget)
+  const explicitTargetRef = useRef(false)
+  const previousDefaultTargetRef = useRef(initialTarget)
+  useEffect(() => {
+    const previous = previousDefaultTargetRef.current
+    previousDefaultTargetRef.current = defaultLocalTarget
+    if (previous === defaultLocalTarget || explicitTargetRef.current) return
+    setLayoutTarget(current => (current === previous ? defaultLocalTarget : current))
+  }, [defaultLocalTarget])
   const [selectedRegion, setSelectedRegion] = useState<string>()
   const [templateId, setTemplateId] = useState(initialTarget === 'layout:floating-lyrics' ? FLOATING_LAYOUT_REGION_TEMPLATES[0].id : VISUAL_LAYOUT_REGION_TEMPLATES[0].id)
   const [baseline, setBaseline] = useState<EditorBaseline>(() => readEditorBaseline())
@@ -969,18 +980,20 @@ export function useCompositionEditor() {
     if (readOnlyPreview) return
     updateComposition(createChoiceDraft(draftView, {scope, device: previewDevice, window: editWindow, platform: currentPlatform}, layoutTarget, value))
   }
-  const changeLayoutTarget = (value: string) => {
+  const setLayoutTargetValue = (value: string, explicit: boolean) => {
     if (typeof value !== 'string' || !value.startsWith('layout:') || value.length <= 'layout:'.length) return
     if (applyingRef.current) cancelPendingApply()
+    if (explicit) explicitTargetRef.current = true
     setLayoutTarget(value)
     setSelectedRegion(undefined)
     setTemplateId(value === 'layout:floating-lyrics' ? FLOATING_LAYOUT_REGION_TEMPLATES[0].id : VISUAL_LAYOUT_REGION_TEMPLATES[0].id)
   }
+  const changeLayoutTarget = (value: string) => setLayoutTargetValue(value, true)
   const selectPreset = (value: string) => {
     if (readOnlyPreview) return
     updateComposition(createPresetDraft(draftView, editContext, value, catalog))
     if (!availableTargets.some(option => option.value === layoutTarget)) {
-      changeLayoutTarget(defaultTargetFor(currentPlatform, currentDevice, currentWindow))
+      setLayoutTargetValue(defaultTargetFor(currentPlatform, currentDevice, currentWindow, compactViewport), false)
     }
   }
   const changeOption = (paramOrId: DeclaredParam | string, value: VisualLayoutValue | null) => {

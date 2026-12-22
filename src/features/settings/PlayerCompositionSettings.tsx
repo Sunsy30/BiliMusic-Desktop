@@ -174,9 +174,13 @@ function useExitConfirmation(onClose: () => void) {
 }
 
 function useInitialTarget(initialTarget: string | undefined, changeLayoutTarget: (value: string) => void) {
+  const latestChangeLayoutTarget = useRef(changeLayoutTarget)
   useEffect(() => {
-    if (initialTarget) changeLayoutTarget(initialTarget)
-  }, [initialTarget, changeLayoutTarget])
+    latestChangeLayoutTarget.current = changeLayoutTarget
+  })
+  useEffect(() => {
+    if (initialTarget) latestChangeLayoutTarget.current(initialTarget)
+  }, [initialTarget])
 }
 
 function useReducedTransparencyLayer() {

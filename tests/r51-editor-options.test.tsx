@@ -66,19 +66,57 @@ class StubResizeObserver {
   disconnect() {}
 }
 Object.defineProperty(globalThis, 'ResizeObserver', {configurable: true, writable: true, value: StubResizeObserver})
+
+let viewportWidth = 1024
+const mediaQueryListeners = new Set<() => void>()
+
+function mediaQueryMatches(query: string) {
+  const max = /max-width:\s*(\d+)px/.exec(query)
+  if (max) return viewportWidth <= Number(max[1])
+  const min = /min-width:\s*(\d+)px/.exec(query)
+  if (min) return viewportWidth >= Number(min[1])
+  return false
+}
+
+function setViewportWidth(width: number) {
+  viewportWidth = width
+  for (const listener of [...mediaQueryListeners]) listener()
+}
+
 Object.defineProperty(window, 'matchMedia', {
   configurable: true,
   writable: true,
-  value: (query: string) => ({
-    media: query,
-    matches: false,
-    onchange: null,
-    addListener: () => undefined,
-    removeListener: () => undefined,
-    addEventListener: () => undefined,
-    removeEventListener: () => undefined,
-    dispatchEvent: () => false
-  })
+  value: (query: string) => {
+    const listeners = new Set<() => void>()
+    const subscribe = (listener: () => void) => {
+      listeners.add(listener)
+      const relay = () => listener()
+      mediaQueryListeners.add(relay)
+      return relay
+    }
+    const unsubscribe = (relay: (() => void) | undefined) => {
+      if (relay) mediaQueryListeners.delete(relay)
+    }
+    const relays = new Map<() => void, () => void>()
+    return {
+      media: query,
+      get matches() {
+        return mediaQueryMatches(query)
+      },
+      onchange: null,
+      addListener: (listener: () => void) => subscribe(listener),
+      removeListener: () => undefined,
+      addEventListener: (_type: string, listener: () => void) => {
+        const relay = subscribe(listener)
+        relays.set(listener, relay)
+      },
+      removeEventListener: (_type: string, listener: () => void) => {
+        unsubscribe(relays.get(listener))
+        relays.delete(listener)
+      },
+      dispatchEvent: () => false
+    }
+  }
 })
 
 const {CompositionEditor} = await import('../src/features/settings/PlayerCompositionSettings')
@@ -99,6 +137,17 @@ function addSecondPreset(input: {readonly manifest: Record<string, unknown>; rea
   const accent = options.find(option => option.id === 'accent')
   if (accent) accent.default = '#778899'
   input.documents.set(SECOND_PRESET_REF, second)
+}
+
+function deriveCompactPlayerSample(input: {readonly manifest: Record<string, unknown>; readonly documents: Map<string, Record<string, unknown>>}) {
+  const layout = input.documents.get('parity.options/layouts/player')!
+  layout.surface = 'compact-player'
+  const widget = input.documents.get('parity.options/widgets/dial')!
+  widget.surfaces = ['compact-player']
+  const preset = input.documents.get(PRESET_REF)!
+  for (const option of preset.options as {readonly bindings?: {target?: string}[]}[]) {
+    for (const binding of option.bindings ?? []) if (binding.target === 'layout:player') binding.target = 'layout:compact-player'
+  }
 }
 
 function instanceEntryKey(compositionRef: string) {
@@ -269,6 +318,7 @@ function releaseLocks(holder: LockHolder) {
 }
 
 afterEach(() => {
+  viewportWidth = 1024
   cleanup()
   setNavigatorLocks(undefined)
 })
@@ -1066,6 +1116,117 @@ describe('R51 editor options draft and commit chain', () => {
       pending.unmount()
     } finally {
       releaseLocks(locks)
+      cleanup()
+      world.stop()
+    }
+  })
+
+  test('compact tablet defaults to compact-player, preserves tablet scope, orientation, explicit target and degradation of a full-page sample', async () => {
+    setViewportWidth(820)
+    const world = createWorld({platform: 'android', device: 'tablet'})
+    try {
+      await world.start()
+      expect(visual.getVisualSelection().device).toBe('tablet')
+      const view = render(<CompositionEditor />)
+      openCategory(view.container, 'layout')
+      const target = () => requiredElement<HTMLButtonElement>(view.container, 'button[role="combobox"][aria-label="选择布局表面"]')
+      await waitFor(() => expect(target().textContent).toContain('紧凑播放页'))
+      await waitFor(() => expect(findButton(view.container, 'Parity options preset · parity.options')).toBeTruthy())
+      fireEvent.click(findButton(view.container, 'Parity options preset · parity.options'))
+      await waitFor(() => expect(view.container.querySelector('.composition-preview-frame')?.getAttribute('data-preview-target')).toBe('compact-player'))
+      // The original full-page sample only supports the player surface; compact-player degrades instead of leaking player-only widgets.
+      expect(view.container.querySelectorAll('.composition-preview-frame[data-preview-target="compact-player"] .visual-layout-component[data-ref="parity.options/widgets/dial"]')).toHaveLength(0)
+
+      // Orientation changes follow the shared compact decision while the target is still automatic.
+      act(() => setViewportWidth(1180))
+      await waitFor(() => expect(target().textContent).toContain('播放页'))
+      expect(target().textContent).not.toContain('紧凑播放页')
+      act(() => setViewportWidth(820))
+      await waitFor(() => expect(target().textContent).toContain('紧凑播放页'))
+
+      // An explicit target choice is not overwritten by later rotation.
+      await chooseSelectOption(view.container, '选择布局表面', '播放页')
+      act(() => setViewportWidth(1180))
+      act(() => setViewportWidth(820))
+      expect(target().textContent).toContain('播放页')
+      expect(target().textContent).not.toContain('紧凑播放页')
+      await chooseSelectOption(view.container, '选择布局表面', '紧凑播放页')
+      await waitFor(() => expect(target().textContent).toContain('紧凑播放页'))
+
+      // Cross-device preview stays read-only without changing the local target or device scope.
+      openCategory(view.container, 'advanced')
+      await chooseSelectOption(view.container, '选择预览设备', '手机 · 390px')
+      await waitFor(() => expect(view.container.querySelector('.composition-readonly-badge')).not.toBeNull())
+      expect(target().textContent).toContain('紧凑播放页')
+      await chooseSelectOption(view.container, '选择预览设备', '平板 · 768px')
+      await waitFor(() => expect(view.container.querySelector('.composition-readonly-badge')).toBeNull())
+
+      await waitFor(() => expect(paramBlocks(view.container, '强调色')).toHaveLength(1))
+      fireEvent.change(within(paramBlocks(view.container, '强调色')[0]).getByLabelText('强调色 颜色值'), {target: {value: '#123456'}})
+      fireEvent.click(requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-apply"]'))
+      await waitFor(() => expect(optionOverrides(world.tracked.values, 'tablet')).toEqual({accent: '#123456'}))
+      expect(optionOverrides(world.tracked.values, 'desktop')).toBeUndefined()
+      expect(optionOverrides(world.tracked.values, 'phone')).toBeUndefined()
+      expect(visual.getVisualSelection().device).toBe('tablet')
+      expect(view.container.querySelector('.composition-preview-frame')?.getAttribute('data-preview-target')).toBe('compact-player')
+    } finally {
+      cleanup()
+      world.stop()
+    }
+  })
+
+  test('compact tablet renders compact-player sample with two dials and applies tablet scope', async () => {
+    setViewportWidth(820)
+    const world = createWorld({platform: 'android', device: 'tablet', extend: deriveCompactPlayerSample})
+    try {
+      await world.start()
+      const view = render(<CompositionEditor />)
+      openCategory(view.container, 'layout')
+      const target = () => requiredElement<HTMLButtonElement>(view.container, 'button[role="combobox"][aria-label="选择布局表面"]')
+      await waitFor(() => expect(target().textContent).toContain('紧凑播放页'))
+      await waitFor(() => expect(findButton(view.container, 'Parity options preset · parity.options')).toBeTruthy())
+      fireEvent.click(findButton(view.container, 'Parity options preset · parity.options'))
+      const dials = () => view.container.querySelectorAll('.composition-preview-frame[data-preview-target="compact-player"] .visual-layout-component[data-ref="parity.options/widgets/dial"]')
+      await waitFor(() => expect(dials()).toHaveLength(2))
+
+      openCategory(view.container, 'advanced')
+      await waitFor(() => expect(paramBlocks(view.container, '强调色')).toHaveLength(1))
+      fireEvent.change(within(paramBlocks(view.container, '强调色')[0]).getByLabelText('强调色 颜色值'), {target: {value: '#123456'}})
+      fireEvent.change(requiredElement<HTMLInputElement>(paramBlocks(view.container, '刻度')[0], 'input[type="range"]'), {target: {value: '22'}})
+      await waitFor(() => expect(styleText(view.container)).toMatch(/color:#123456/))
+      fireEvent.click(requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-apply"]'))
+      await waitFor(() => expect(optionOverrides(world.tracked.values, 'tablet')).toEqual({accent: '#123456', ticks: 22}))
+      expect(optionOverrides(world.tracked.values, 'desktop')).toBeUndefined()
+
+      await act(async () => {
+        await visual.whenVisualSelectionSettled()
+      })
+      const resolved = visual.resolveVisualSurfaceLayout(visual.getVisualSelection(), visual.getVisualComposition(), 'compact-player')
+      expect(resolved?.target).toBe('layout:compact-player')
+      expect(resolved?.surface).toBe('compact-player')
+      expect(resolved?.layoutRef).toBe('parity.options/layouts/player')
+      expect(JSON.stringify(resolved?.layout).match(/parity\.options\/widgets\/dial/g)).toHaveLength(2)
+    } finally {
+      cleanup()
+      world.stop()
+    }
+  })
+
+  test('wide tablet keeps the player default and renders the original full-page sample', async () => {
+    setViewportWidth(1180)
+    const world = createWorld({platform: 'android', device: 'tablet'})
+    try {
+      await world.start()
+      const view = render(<CompositionEditor />)
+      openCategory(view.container, 'layout')
+      const target = () => requiredElement<HTMLButtonElement>(view.container, 'button[role="combobox"][aria-label="选择布局表面"]')
+      await waitFor(() => expect(target().textContent).toContain('播放页'))
+      expect(target().textContent).not.toContain('紧凑播放页')
+      await waitFor(() => expect(findButton(view.container, 'Parity options preset · parity.options')).toBeTruthy())
+      fireEvent.click(findButton(view.container, 'Parity options preset · parity.options'))
+      await waitFor(() => expect(view.container.querySelectorAll('.composition-preview-frame[data-preview-target="player"] .visual-layout-component[data-ref="parity.options/widgets/dial"]')).toHaveLength(2))
+      expect(visual.getVisualSelection().device).toBe('tablet')
+    } finally {
       cleanup()
       world.stop()
     }
