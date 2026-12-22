@@ -268,6 +268,7 @@ struct Param {
     kind: String,
     min: Option<f64>,
     max: Option<f64>,
+    step: Option<f64>,
     values: Vec<String>,
     max_length: Option<usize>,
 }
@@ -324,9 +325,10 @@ fn parse_params(value: Option<&Value>) -> Option<HashMap<String, Param>> {
                 if min.is_some() && max.is_some() && min > max {
                     return None;
                 }
-                if let Some(step) = map.get("step") {
-                    number(step, 1e-9, 1e9)?;
-                }
+                let step = match map.get("step") {
+                    Some(value) => Some(number(value, 1e-9, 1e9)?),
+                    None => None,
+                };
                 if let Some(unit) = map.get("unit") {
                     let unit = unit.as_str()?;
                     if !contains_str(catalog_array("paramUnits"), unit) {
@@ -345,6 +347,7 @@ fn parse_params(value: Option<&Value>) -> Option<HashMap<String, Param>> {
                     kind: "number".into(),
                     min,
                     max,
+                    step,
                     values: vec![],
                     max_length: None,
                 }
@@ -358,6 +361,7 @@ fn parse_params(value: Option<&Value>) -> Option<HashMap<String, Param>> {
                     kind: "color".into(),
                     min: None,
                     max: None,
+                    step: None,
                     values: vec![],
                     max_length: None,
                 }
@@ -371,6 +375,7 @@ fn parse_params(value: Option<&Value>) -> Option<HashMap<String, Param>> {
                     kind: "boolean".into(),
                     min: None,
                     max: None,
+                    step: None,
                     values: vec![],
                     max_length: None,
                 }
@@ -399,6 +404,7 @@ fn parse_params(value: Option<&Value>) -> Option<HashMap<String, Param>> {
                     kind: "enum".into(),
                     min: None,
                     max: None,
+                    step: None,
                     values: items,
                     max_length: None,
                 }
@@ -416,6 +422,7 @@ fn parse_params(value: Option<&Value>) -> Option<HashMap<String, Param>> {
                     kind: "string".into(),
                     min: None,
                     max: None,
+                    step: None,
                     values: vec![],
                     max_length: Some(max_length),
                 }
@@ -2151,7 +2158,11 @@ fn validate_presentation(value: &Value) -> Option<()> {
             if !contains_str(spec["properties"].as_array()?, key) {
                 return None;
             }
-            part_value(v.as_str()?, spec)?;
+            let value = v.as_str()?;
+            part_value(value, spec)?;
+            if !option_style_enum_value(key, value) {
+                return None;
+            }
         }
     }
     if let Some(nav) = p.get("navigation") {
@@ -2212,6 +2223,200 @@ fn validate_presentation(value: &Value) -> Option<()> {
 
 fn option_limit(name: &str) -> usize {
     visual()["options"]["limits"][name].as_u64().unwrap_or(0) as usize
+}
+
+fn option_step_tolerance() -> f64 {
+    visual()["options"]["stepTolerance"]
+        .as_f64()
+        .unwrap_or(1e-9)
+}
+
+fn option_on_step(value: f64, origin: f64, step: f64) -> bool {
+    let quotient = (value - origin) / step;
+    (quotient - quotient.round()).abs() <= option_step_tolerance()
+}
+
+fn option_number_allowed(
+    min: Option<f64>,
+    max: Option<f64>,
+    step: Option<f64>,
+    value: f64,
+) -> bool {
+    value.is_finite()
+        && min.is_none_or(|bound| value >= bound)
+        && max.is_none_or(|bound| value <= bound)
+        && step.is_none_or(|step| option_on_step(value, min.unwrap_or(0.0), step))
+}
+
+fn option_grid_integer(text: &str, allow_negative: bool) -> bool {
+    if text.is_empty() {
+        return false;
+    }
+    let digits = if allow_negative {
+        text.strip_prefix('-').unwrap_or(text)
+    } else {
+        text
+    };
+    if digits.is_empty()
+        || !digits.bytes().all(|byte| byte.is_ascii_digit())
+        || digits == "0"
+        || (digits.len() > 1 && digits.starts_with('0'))
+    {
+        return false;
+    }
+    true
+}
+
+fn option_grid_line(value: &str) -> bool {
+    let sides: Vec<&str> = value.split('/').collect();
+    if sides.is_empty() || sides.len() > 2 {
+        return false;
+    }
+    sides.iter().all(|side| {
+        let tokens: Vec<&str> = side.split_whitespace().collect();
+        match tokens.as_slice() {
+            [one] => *one == "auto" || option_grid_integer(one, true),
+            [span, count] => *span == "span" && option_grid_integer(count, false),
+            _ => false,
+        }
+    })
+}
+
+fn option_track_token(token: &str) -> bool {
+    if matches!(
+        token,
+        "auto" | "min-content" | "max-content" | "none" | "subgrid" | "masonry"
+    ) {
+        return true;
+    }
+    if let Some(inner) = token
+        .strip_prefix("var(--")
+        .and_then(|rest| rest.strip_suffix(')'))
+    {
+        return !inner.is_empty()
+            && inner
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-');
+    }
+    let bytes = token.as_bytes();
+    let mut index = 0;
+    let mut digits = 0;
+    while index < bytes.len() && bytes[index].is_ascii_digit() {
+        index += 1;
+        digits += 1;
+    }
+    if index < bytes.len() && bytes[index] == b'.' {
+        index += 1;
+        while index < bytes.len() && bytes[index].is_ascii_digit() {
+            index += 1;
+            digits += 1;
+        }
+    }
+    if digits == 0 {
+        return false;
+    }
+    let unit = &token[index..];
+    if unit.is_empty() {
+        return token.parse::<f64>().is_ok_and(|value| value == 0.0);
+    }
+    matches!(
+        unit,
+        "fr" | "px" | "%" | "em" | "rem" | "vh" | "vw" | "vmin" | "vmax" | "ch"
+    )
+}
+
+fn option_track_list(value: &str) -> bool {
+    let tokens: Vec<&str> = value.split_whitespace().collect();
+    !tokens.is_empty() && tokens.len() <= 32 && tokens.iter().all(|token| option_track_token(token))
+}
+
+fn option_function_list(value: &str, rule: &Value) -> bool {
+    let Some(keywords) = rule["values"].as_array() else {
+        return false;
+    };
+    let Some(functions) = rule["functions"].as_array() else {
+        return false;
+    };
+    let bytes = value.as_bytes();
+    let mut index = 0;
+    let mut count = 0;
+    while index < bytes.len() {
+        while index < bytes.len() && (bytes[index].is_ascii_whitespace() || bytes[index] == b',') {
+            index += 1;
+        }
+        if index >= bytes.len() {
+            break;
+        }
+        let start = index;
+        while index < bytes.len()
+            && (bytes[index].is_ascii_alphanumeric()
+                || bytes[index] == b'-'
+                || bytes[index] == b'_')
+        {
+            index += 1;
+        }
+        if index == start {
+            return false;
+        }
+        let name = &value[start..index];
+        if index < bytes.len() && bytes[index] == b'(' {
+            if !contains_str(functions, name) {
+                return false;
+            }
+            let mut depth = 0i32;
+            while index < bytes.len() {
+                if bytes[index] == b'(' {
+                    depth += 1;
+                } else if bytes[index] == b')' {
+                    depth -= 1;
+                    index += 1;
+                    if depth == 0 {
+                        break;
+                    }
+                    continue;
+                }
+                index += 1;
+            }
+            if depth != 0 {
+                return false;
+            }
+        } else if !contains_str(keywords, name) {
+            return false;
+        }
+        count += 1;
+        if index < bytes.len() && !(bytes[index].is_ascii_whitespace() || bytes[index] == b',') {
+            return false;
+        }
+    }
+    count > 0
+}
+
+fn option_style_enum_value(property: &str, value: &str) -> bool {
+    let rules = &visual()["options"]["styleEnumRules"];
+    let Some(rule) = rules.get(property) else {
+        return true;
+    };
+    let Some(kind) = rule["kind"].as_str() else {
+        return false;
+    };
+    match kind {
+        "values" => rule["values"]
+            .as_array()
+            .is_some_and(|values| contains_str(values, value)),
+        "tokens" => {
+            let tokens: Vec<&str> = value.split_whitespace().collect();
+            let max = rule["maxTokens"].as_u64().unwrap_or(1) as usize;
+            !tokens.is_empty()
+                && tokens.len() <= max
+                && rule["values"]
+                    .as_array()
+                    .is_some_and(|values| tokens.iter().all(|token| contains_str(values, token)))
+        }
+        "grid-line" => option_grid_line(value),
+        "track-list" => option_track_list(value),
+        "function-list" => option_function_list(value, rule),
+        _ => false,
+    }
 }
 
 fn option_scalar(value: &Value) -> Option<()> {
@@ -2462,9 +2667,7 @@ fn parse_option_decl(
             }
             if let Some(value) = map.get("default") {
                 let number_value = number(value, -1e9, 1e9)?;
-                if min.is_some_and(|bound| number_value < bound)
-                    || max.is_some_and(|bound| number_value > bound)
-                {
+                if !option_number_allowed(min, max, step, number_value) {
                     return None;
                 }
             }
@@ -2599,7 +2802,11 @@ fn parse_option_decl(
     }
     for binding in &bindings {
         if binding.kind == "style" {
+            let part = binding.part.as_deref()?;
             let property = binding.property.as_deref()?;
+            if part == "surface" && property != "background" && property != "color" {
+                return None;
+            }
             let style_kind = visual()["options"]["styleKinds"].get(property)?.as_str()?;
             match style_kind {
                 "color" | "number" | "enum" => {
@@ -2612,9 +2819,16 @@ fn parse_option_decl(
             if style_kind == "enum" {
                 for value in &values {
                     part_value(value, &visual()["presentation"])?;
+                    if !option_style_enum_value(property, value) {
+                        return None;
+                    }
                 }
                 if let Some(value) = &default {
-                    part_value(value.as_str()?, &visual()["presentation"])?;
+                    let value = value.as_str()?;
+                    part_value(value, &visual()["presentation"])?;
+                    if !option_style_enum_value(property, value) {
+                        return None;
+                    }
                 }
             }
         }
@@ -2646,13 +2860,7 @@ fn option_accepts(decl: &OptionDecl, value: &Value) -> bool {
             let Some(number_value) = value.as_f64() else {
                 return false;
             };
-            number_value.is_finite()
-                && decl.min.is_none_or(|bound| number_value >= bound)
-                && decl.max.is_none_or(|bound| number_value <= bound)
-                && decl.step.is_none_or(|step| {
-                    let quotient = number_value / step;
-                    (quotient - quotient.round()).abs() < 1e-9
-                })
+            option_number_allowed(decl.min, decl.max, decl.step, number_value)
         }
         "boolean" => value.is_boolean(),
         "color" => value
@@ -2673,9 +2881,7 @@ fn param_accepts(param: &Param, value: &Value) -> bool {
             let Some(number_value) = value.as_f64() else {
                 return false;
             };
-            number_value.is_finite()
-                && param.min.is_none_or(|bound| number_value >= bound)
-                && param.max.is_none_or(|bound| number_value <= bound)
+            option_number_allowed(param.min, param.max, param.step, number_value)
         }
         "color" => value
             .as_str()
@@ -2695,17 +2901,23 @@ fn option_param_matches(decl: &OptionDecl, param: &Param) -> bool {
         return false;
     }
     if decl.kind == "number" {
-        if param
-            .min
-            .is_some_and(|bound| decl.min.is_some_and(|value| value < bound))
-        {
+        if param.min.is_some() && decl.min.is_none_or(|value| value < param.min.unwrap()) {
             return false;
         }
-        if param
-            .max
-            .is_some_and(|bound| decl.max.is_some_and(|value| value > bound))
-        {
+        if param.max.is_some() && decl.max.is_none_or(|value| value > param.max.unwrap()) {
             return false;
+        }
+        if let Some(target_step) = param.step {
+            let Some(option_step) = decl.step else {
+                return false;
+            };
+            let target_origin = param.min.unwrap_or(0.0);
+            if !option_on_step(decl.min.unwrap_or(0.0), target_origin, target_step) {
+                return false;
+            }
+            if !option_on_step(option_step, 0.0, target_step) {
+                return false;
+            }
         }
     }
     if decl.kind == "enum"
@@ -2861,6 +3073,7 @@ struct OptionLayoutIndex {
     regions: Vec<(String, String, Value)>,
     components: Vec<(String, String)>,
     nodes: BTreeSet<String>,
+    root_path: Option<String>,
 }
 
 fn option_index_layout(document: &Value) -> Option<OptionLayoutIndex> {
@@ -2877,6 +3090,9 @@ fn option_index_layout(document: &Value) -> Option<OptionLayoutIndex> {
         let path = segments.join("/");
         if id.is_some() {
             index.nodes.insert(path.clone());
+            if parent.is_empty() && index.root_path.is_none() {
+                index.root_path = Some(path.clone());
+            }
         }
         match node.get("type").and_then(Value::as_str)? {
             "region" => {
@@ -2906,6 +3122,7 @@ fn option_index_layout(document: &Value) -> Option<OptionLayoutIndex> {
         regions: Vec::new(),
         components: Vec::new(),
         nodes: BTreeSet::new(),
+        root_path: None,
     };
     walk(document.get("root")?, &[], &mut index)?;
     if let Some(breakpoints) = document.get("breakpoints").and_then(Value::as_array) {
@@ -3004,6 +3221,14 @@ fn validate_preset_option_targets(
                     "style" => {
                         if binding.contribution_ref != layout_ref
                             || !index.nodes.contains(&binding.instance_path)
+                        {
+                            return None;
+                        }
+                        if binding.part.as_deref() == Some("surface")
+                            && (binding.property.as_deref() != Some("background")
+                                && binding.property.as_deref() != Some("color")
+                                || index.root_path.as_deref()
+                                    != Some(binding.instance_path.as_str()))
                         {
                             return None;
                         }

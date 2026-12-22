@@ -311,9 +311,9 @@ const docs = [
     visual.options.minimumApp +
     '`，无 `options` 的旧预设保持 `' +
     visual.minimumApp +
-    '` 兼容且技术参数默认不展示。每项支持可读 `label`、`group`、`order`、`advanced`、`unit`、范围/步长、枚举 `values`/`valueLabels`、`platforms`、简单条件 `when`（`option`/`equals`，有限条件图拒绝缺失、类型错配和环）及 `bindings`。绑定目标类型：' +
+    '` 兼容且技术参数默认不展示。每项支持可读 `label`、`group`、`order`、`advanced`、`unit`、范围/步长、枚举 `values`/`valueLabels`、`platforms`、简单条件 `when`（`option`/`equals`，有限条件图拒绝缺失、类型错配和环）及 `bindings`。数字选项以 `min ?? 0` 为步长起点并按共享 `stepTolerance` 校验浮点容差，默认值、`when.equals` 与绑定目标参数都在各自格点上；目标数字参数有界时选项必须声明对应边界（允许合规的更窄子域），目标参数声明了步长时选项必须声明步长且起点与步长落在目标格点上。绑定目标类型：' +
     visual.options.targetTypes.map(value => '`' + value + '`').join('、') +
-    '，按稳定 `target`、`instancePath`、`contributionRef` 定位，并实际读取同包布局、组件与特效文档校验公开参数、受控部件/样式语义和可选区；禁止任意 CSS、权限/必需动作、原型污染、未知项、重复写冲突、越界与未声明目标。上限：' +
+    '，按稳定 `target`、`instancePath`、`contributionRef` 定位，并实际读取同包布局、组件与特效文档校验公开参数、受控部件/样式语义和可选区；`style` 的 `surface` 部件只能绑定布局根节点且仅允许 `background`/`color`；禁止任意 CSS、权限/必需动作、原型污染、未知项、重复写冲突、越界、无效枚举值与未声明目标。上限：' +
     Object.entries(visual.options.limits)
       .map(([key, value]) => '`' + key + '`=' + value)
       .join('、') +
@@ -321,7 +321,7 @@ const docs = [
     Object.keys(visual.options.styleKinds)
       .map(value => '`' + value + '`（' + visual.options.styleKinds[value] + '）')
       .join('、') +
-    '。',
+    '；枚举属性按 `VISUAL.options.styleEnumRules` 逐属性校验合法值（`values`/`tokens`/`grid-line`/`track-list`/`function-list`），布局 `presentation.set` 同样校验。',
   '',
   '### 公开宿主控件引用',
   '',

@@ -99,6 +99,37 @@ function documentsFor(candidate: ParityCase): Map<string, unknown> {
   }
   return documents
 }
+function assertSharedAcceptance(id: string): void {
+  const candidate = fixture.cases.find(item => item.id === id)
+  expect(candidate, id).toBeDefined()
+  if (!candidate) return
+  const expected = candidate.expected.accepted
+  let sdkAccepted = true
+  try {
+    validateVisualDocument(candidate.manifest as unknown as PluginManifest, 'presets', candidate.files['presets/player.json'], {documents: documentsFor(candidate)})
+  } catch {
+    sdkAccepted = false
+  }
+  expect(sdkAccepted, `${id}: SDK`).toBe(expected)
+  let archiveAccepted = true
+  try {
+    tools.readPluginArchive(fixtureArchive(candidate))
+  } catch {
+    archiveAccepted = false
+  }
+  expect(archiveAccepted, `${id}: archive`).toBe(expected)
+  const documents = new Map<string, {document: unknown}>()
+  for (const [reference, document] of documentsFor(candidate)) documents.set(reference, {document})
+  const manifest = candidate.manifest as unknown as PluginManifest
+  const catalog = buildVisualCatalog({
+    extensions: [{manifest, grants: [], digest: `digest-${candidate.id}`}],
+    documents: documents as never,
+    context: {platform: 'macos', device: 'desktop', reducedMotion: false}
+  })
+  const assessed = catalog.assess(`${String(manifest.id)}/presets/player`)
+  expect(assessed.ok, `${id}: host`).toBe(expected)
+  if (!expected && assessed.ok === false) expect(assessed.reason, `${id}: host reason`).toBe('invalid_document')
+}
 const positive = fixture.cases.find(item => item.id === 'options-valid-and-basic-all-types')!
 const legacy = fixture.cases.find(item => item.id === 'legacy-preset-without-options-valid-min-0-6-3')!
 
@@ -122,9 +153,50 @@ describe('R49 preset option contract', () => {
     expect(options.filter(option => option.group === '外观').map(option => option.id)).toEqual(['accent', 'ticks', 'glow'])
     expect(options.find(option => option.id === 'mode')).toMatchObject({type: 'enum', advanced: true, valueLabels: {a: '甲', b: '乙'}})
     expect(options.find(option => option.id === 'caption')).toMatchObject({when: {option: 'mode', equals: 'a'}})
-    expect(options.find(option => option.id === 'accent')?.bindings).toHaveLength(3)
-    expect(options.find(option => option.id === 'show_extra')?.platforms).toEqual(['macos', 'windows'])
+    expect(options.find(option => option.id === 'ticks')).toMatchObject({min: 1, max: 48, step: 2, default: 3})
+    expect(options.find(option => option.id === 'accent')?.bindings).toHaveLength(4)
+    expect(options.find(option => option.id === 'accent')?.bindings).toContainEqual(expect.objectContaining({type: 'style', instancePath: 'root', part: 'surface', property: 'color'}))
+    expect(options.find(option => option.id === 'show_extra')).toMatchObject({platforms: ['macos', 'windows'], when: {option: 'ticks', equals: 3}})
+    expect(options.find(option => option.id === 'layout_mode')).toMatchObject({values: ['center', 'flex-start'], default: 'center'})
     expect(parseVisualPresetOptions(legacy.files['presets/player.json'])).toEqual([])
+  })
+
+  test.each([
+    'options-valid-narrow-float-grid',
+    'options-rejected-number-default-off-step',
+    'options-rejected-condition-off-step',
+    'options-rejected-number-missing-min-bound',
+    'options-rejected-number-missing-max-bound',
+    'options-rejected-target-grid-step-misaligned',
+    'options-rejected-target-grid-origin-misaligned',
+    'options-rejected-target-step-missing-on-option'
+  ])('numeric option regression sample matches SDK, archive and host acceptance: %s', id => {
+    assertSharedAcceptance(id)
+  })
+
+  test.each(['options-valid-and-basic-all-types', 'options-rejected-style-surface-nested'])('surface style binding regression sample matches SDK, archive and host acceptance: %s', id => {
+    assertSharedAcceptance(id)
+  })
+
+  test.each(['options-rejected-style-enum-invalid-align-items'])('style enum property regression sample matches SDK, archive and host acceptance: %s', id => {
+    assertSharedAcceptance(id)
+  })
+
+  test('layout presentation enum properties follow per-property value rules', () => {
+    const layout = structuredClone(positive.files['layouts/player.json']) as Record<string, unknown>
+    layout.presentation = {rules: [{part: 'queue', set: {'align-items': 'row'}}]}
+    expect(() => validateVisualDocument(positive.manifest as unknown as PluginManifest, 'layouts', layout)).toThrow()
+    layout.presentation = {rules: [{part: 'queue', set: {'align-items': 'center'}}]}
+    expect(() => validateVisualDocument(positive.manifest as unknown as PluginManifest, 'layouts', layout)).not.toThrow()
+  })
+
+  test('every enum style property has a bounded value rule', () => {
+    const rules = (VISUAL.options as unknown as {styleEnumRules?: Record<string, unknown>}).styleEnumRules ?? {}
+    const properties = Object.entries(VISUAL.options.styleKinds)
+      .filter(([, kind]) => kind === 'enum')
+      .map(([property]) => property)
+    expect(properties.length).toBeGreaterThan(0)
+    for (const property of properties) expect(rules[property], property).toBeDefined()
   })
 
   test('shared actual archives match SDK/CLI archive validation and host catalog assessment', () => {
