@@ -1,0 +1,8 @@
+{
+  "kind": "added",
+  "platforms": [
+    "all"
+  ],
+  "summary": "标准 UI 新增 Progress 并扩展 Status 的忙碌态、角色与去重 live region 播报。",
+  "detail": "标准视图合同新增 Progress（state、成对 completed/total、label、message，无事件）并扩展 Status（可选 busy、role）；progress 跨字段规则要求计数成对、determinate 必须计数且 completed<=total、indeterminate 拒绝计数，省略 state 时按计数推断。宿主渲染 role=progressbar，带计数的 determinate/idle 输出 aria-valuemin/max/now/valuetext，indeterminate 省略数值并设置 aria-busy；label 通过 aria-labelledby 关联（缺省名称“进度”），message 通过 aria-describedby 关联并可见展示，不创建额外 live region。Status 的 error 缺省使用 alert/assertive，其他状态使用 status/polite；busy 或 loading 显示 spinner、设置 aria-busy 并禁用 retry/refresh；loading 且无 message/busy/role 时保持旧版骨架占位。每个 Status 保留单一持续 live region 与消息节点，相同角色与消息的重渲染或 busy 切换不重复播报，消息变化原位更新；retry/refresh 按钮位于 live region 之外并保持至少 44px 触控高度。Progress 与 Status 使用语义主题变量和文字缩放，减少动效时停用进度过渡与不确定动画并显示静态标记。cancel、cancellable、cancelLabel 在 Phase 4 控制通道前不发布，合同不包含这些字段且不得作为普通并发 action 派发；本批不新增粗粒度 feature token，随 standard-ui:2 与 components 白名单协商，也不声明计时器或异步状态。同步重生成 SDK 类型与校验、plugin-ui Preact 导出、Rust 合同、协议夹具、PROTOCOLS.md 与 M5 兼容锁，并更新运行时/开发者/README 文档；新增 DOM、树校验、协议与 CSS 回归测试。"
+}

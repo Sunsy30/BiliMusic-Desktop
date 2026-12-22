@@ -115,6 +115,15 @@ export type MenuProps = {
 export type StatusProps = {
     state: 'loading' | 'empty' | 'error' | 'stale' | 'ready';
     message?: string;
+    busy?: boolean;
+    role?: 'status' | 'alert';
+};
+export type ProgressProps = {
+    state?: 'idle' | 'indeterminate' | 'determinate';
+    completed?: number;
+    total?: number;
+    label?: string;
+    message?: string;
 };
 export type DividerProps = {
     orientation?: 'horizontal' | 'vertical';
@@ -204,6 +213,7 @@ export type Models = {
         onRetry?: (value: void) => unknown;
         onRefresh?: (value: void) => unknown;
     };
+    Progress: ProgressProps & {};
     Divider: DividerProps & {};
     Surface: SurfaceProps & {};
     Notice: NoticeProps & {};
@@ -275,6 +285,10 @@ export declare const bindings: {
     };
     readonly Status: {
         readonly events: readonly ['retry', 'refresh'];
+        readonly children: false;
+    };
+    readonly Progress: {
+        readonly events: readonly [];
         readonly children: false;
     };
     readonly Divider: {

@@ -17,6 +17,7 @@ export declare const TrackList: HostComponent<"TrackList">;
 export declare const VideoPicker: HostComponent<"VideoPicker">;
 export declare const Menu: HostComponent<"Menu">;
 export declare const Status: HostComponent<"Status">;
+export declare const Progress: HostComponent<"Progress">;
 export declare const Divider: HostComponent<"Divider">;
 export declare const Surface: HostComponent<"Surface">;
 export declare const Notice: HostComponent<"Notice">;

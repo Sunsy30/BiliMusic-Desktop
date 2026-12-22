@@ -244,7 +244,8 @@ export const components = {
   TrackList: component(object({snapshot: ref}, {ranked: flag}), ['range', 'press', 'menu', 'selectVideo'], false, 'bilimusic.content.browse'),
   VideoPicker: component(object({snapshot: ref, sourceEntryId: ref}), ['select', 'cancel'], false, 'catalog.search'),
   Menu: component(object({label, items: list(object({id, label}, {icon: legacyIcon, disabled: flag, description: label, tone: choice('default', 'danger'), checked: flag}), 32, 1)}, {title: label, description: label, trigger: object({}, {icon, label, iconOnly: flag})}), ['select']),
-  Status: component(object({state: choice('loading', 'empty', 'error', 'stale', 'ready')}, {message: label}), ['retry', 'refresh']),
+  Status: component(object({state: choice('loading', 'empty', 'error', 'stale', 'ready')}, {message: label, busy: flag, role: choice('status', 'alert')}), ['retry', 'refresh']),
+  Progress: component(refine(object({}, {state: choice('idle', 'indeterminate', 'determinate'), completed: count(2147483647), total: count(2147483647, 1), label, message: label}), 'progress'), []),
   Divider: component(object({}, {orientation: choice('horizontal', 'vertical')})),
   Surface: component(object({}, {variant: choice('plain', 'card', 'group', 'featured', 'inset', 'accent'), padding: space}), [], true),
   Notice: component(object({tone: choice('info', 'success', 'warning', 'error')}, {title: label, message: label, icon}), [], true),
@@ -374,7 +375,11 @@ export const examples = {
       {kind: 'insert', parent: 3, node: 4, index: 0},
       {kind: 'insert', parent: 3, node: 5, index: 1},
       {kind: 'insert', parent: 5, node: 6, index: 0},
-      {kind: 'insert', parent: 0, node: 3, index: 2}
+      {kind: 'insert', parent: 0, node: 3, index: 2},
+      {kind: 'create', node: 7, value: {component: 'Progress', props: {state: 'determinate', completed: 3, total: 10, label: '匹配进度', message: '已完成 3 / 10'}}},
+      {kind: 'insert', parent: 0, node: 7, index: 3},
+      {kind: 'create', node: 8, value: {component: 'Status', props: {state: 'error', message: '匹配失败', busy: false, role: 'alert'}}},
+      {kind: 'insert', parent: 0, node: 8, index: 4}
     ]
   },
   StandardReply: {kind: 'ack', page: 'page-1', sequence: 1, revision: 'v1'}
@@ -392,7 +397,7 @@ const mixed = [{...standard, fallback: classic.id}, classic]
 const cases = [
   ['legacy', [classic], {minAppVersion: '0.5.2', permissions: [{name: 'views.open'}]}],
   ['standard', [standard]],
-  ['standard-primitives', [{...standard, components: ['Stack', 'Grid', 'Text', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon']}]],
+  ['standard-primitives', [{...standard, components: ['Stack', 'Grid', 'Text', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon', 'Status', 'Progress']}]],
   ['standard-overlay', [{...standard, components: ['Stack', 'Text', 'Button', 'Input', 'Dialog', 'DialogFooter']}]],
   ['mixed', mixed, {permissions: [{name: 'views.open', scope: {renderers: ['standard', 'webview']}}], minWebView: {ios: '616.1'}}],
   ['content', [standard], {permissions: [...permissions, {name: 'extensions.provide', scope: {contracts: ['bilimusic.content.browse']}}]}, {providers: [{id: 'songs', contract: 'bilimusic.content.browse', title: 'Songs', version: 1}]}],
