@@ -101,6 +101,30 @@ describe('R50 review: numeric option step and local style runtime alignment', ()
     expect(isVisualOptionValueCompatible(floatDeclaration, 0.4)).toBe(false)
   })
 
+  test('runtime validates numeric styles even for stale snapshots', () => {
+    const base = snapshotWithPreset()
+    const numeric = (property: string, unit: string, value: number, step: number) => ({
+      id: 'size',
+      type: 'number',
+      label: 'size',
+      min: 0,
+      max: 10,
+      step,
+      default: value,
+      unit,
+      bindings: [{type: 'style', target: 'layout:player', instancePath: 'root/dial_a', contributionRef: layoutRef, part: 'lyrics.current', property}]
+    })
+    const styles = (option: ReturnType<typeof numeric>) => {
+      const snapshot: VisualSelectionSnapshot = {...base, preset: {...base.preset!, options: [option] as never}}
+      return visualStyleOverridesForLayout(resolveVisualEffectiveAppearance(snapshot, emptyComposition()), 'layout:player', layoutRef)
+    }
+    expect(styles(numeric('font-size', 'ratio', 1, 1))).toHaveLength(0)
+    expect(styles(numeric('opacity', 'px', 1, 1))).toHaveLength(0)
+    expect(styles(numeric('z-index', 'none', 0.5, 0.5))).toHaveLength(0)
+    expect(styles(numeric('z-index', 'none', 2, 1))[0]?.value).toBe('2')
+    expect(styles(numeric('gap', 'px', 6, 1))[0]?.value).toBe('6px')
+  })
+
   test('surface style bindings stay restricted to the layout root and local styles keep target selectors', () => {
     const base = snapshotWithPreset()
     const options = [

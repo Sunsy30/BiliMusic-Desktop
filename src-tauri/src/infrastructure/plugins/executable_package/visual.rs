@@ -2269,6 +2269,35 @@ fn option_number_allowed(
         && step.is_none_or(|step| option_on_step(value, min.unwrap_or(0.0), step))
 }
 
+fn option_style_number(property: &str, map: &serde_json::Map<String, Value>) -> Option<()> {
+    let rule = visual()["options"]["styleNumberRules"].get(property)?;
+    let unit = map.get("unit").and_then(Value::as_str).unwrap_or("none");
+    if !rule["units"].as_array()?.iter().any(|u| u == unit) {
+        return None;
+    }
+    if let Some(min) = rule["min"].as_f64() {
+        if map.get("min")?.as_f64()? < min {
+            return None;
+        }
+    }
+    if let Some(max) = rule["max"].as_f64() {
+        if map.get("max")?.as_f64()? > max {
+            return None;
+        }
+    }
+    if rule["integer"] == true {
+        map.get("step")?;
+        for key in ["min", "step", "default"] {
+            if let Some(v) = map.get(key) {
+                if v.as_f64()?.fract() != 0.0 {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(())
+}
+
 fn option_style_enum_value(property: &str, value: &str) -> bool {
     let rules = &visual()["options"]["styleEnumRules"];
     let Some(rule) = rules.get(property) else {
@@ -2676,6 +2705,9 @@ fn parse_option_decl(
                     }
                 }
                 _ => return None,
+            }
+            if style_kind == "number" {
+                option_style_number(property, map)?;
             }
             if style_kind == "enum" {
                 for value in &values {

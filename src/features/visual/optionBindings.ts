@@ -1,4 +1,4 @@
-import {VISUAL, parseVisualPresetOptions, type VisualOptionBinding, type VisualOptionDeclaration} from '../../../packages/plugin-sdk/contract.mjs'
+import {VISUAL, parseVisualPresetOptions, visualStyleNumberAllowed, type VisualOptionBinding, type VisualOptionDeclaration} from '../../../packages/plugin-sdk/contract.mjs'
 import {compileVisualLayout, isPublicVisualParamKey, isPublicVisualScalar, isVisualRegionId, resolveVisualBuiltinLayout, type VisualLayoutDocument, type VisualLayoutNode, type VisualLayoutValue} from './layout'
 import {normalizeVisualComposition, visualCompositionLayoutKey, type VisualComposition} from './compositionModel'
 import {visualDeviceLookupKeys} from './device'
@@ -73,7 +73,7 @@ export type VisualOptionDraftLike = {
 }
 
 const COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
-const STRING_UNITS = new Set(['px', 'deg', 'ms'])
+
 type VisualOptionStyleEnumRule = {readonly kind: string; readonly values?: readonly string[]}
 const OPTION_SPEC = VISUAL.options as unknown as {
   readonly stepTolerance?: number
@@ -421,9 +421,9 @@ function indexLayout(layout: VisualLayoutDocument): LayoutIndex {
   return {nodesByPath, regions, ...(rootPath !== undefined ? {rootPath} : {})}
 }
 
-function numberStyleValue(option: VisualOptionDeclaration, value: VisualLayoutValue): string | undefined {
-  if (typeof value !== 'number') return undefined
-  const unit = option.unit && STRING_UNITS.has(option.unit) ? option.unit : ''
+function numberStyleValue(property: string, option: VisualOptionDeclaration, value: VisualLayoutValue): string | undefined {
+  if (typeof value !== 'number' || !visualStyleNumberAllowed(property, {...option, default: value})) return undefined
+  const unit = option.unit === 'px' ? 'px' : ''
   const text = `${value}${unit}`
   return isSafeVisualStyleValue(text) ? text : undefined
 }
@@ -438,7 +438,7 @@ function styleValueForOption(option: VisualOptionDeclaration, value: VisualLayou
   if (!kind) return undefined
   if ((kind === 'color' || kind === 'number' || kind === 'enum') && option.type !== kind) return undefined
   if (!isVisualOptionValueCompatible(option, value)) return undefined
-  if (kind === 'number') return numberStyleValue(option, value)
+  if (kind === 'number') return numberStyleValue(property, option, value)
   if (kind === 'enum') return enumStyleValue(property, value)
   return typeof value === 'string' && isSafeVisualStyleValue(value) ? value : undefined
 }

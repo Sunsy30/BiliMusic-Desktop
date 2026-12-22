@@ -321,7 +321,7 @@ const docs = [
     Object.keys(visual.options.styleKinds)
       .map(value => '`' + value + '`（' + visual.options.styleKinds[value] + '）')
       .join('、') +
-    '；M13 `style` 绑定的枚举属性只接受 `VISUAL.options.styleEnumRules` 中逐属性声明的有限 `values` 白名单，不提供 token、grid-line、track-list 或 function-list 解析器，也不解析任意 CSS 参数（其中 `transform`/`filter`/`mask-image`/`grid-template-columns` 仅 `none`，`grid-column`/`grid-row` 仅 `auto`，`overflow` 仅单个合法关键字）；旧版布局 `presentation.set` 保持原有受限安全值语法，不受选项枚举规则影响。',
+    '；M13 数字样式按 `VISUAL.options.styleNumberRules` 限制单位、范围和整数步长。M13 `style` 绑定的枚举属性只接受 `VISUAL.options.styleEnumRules` 中逐属性声明的有限 `values` 白名单，不提供 token、grid-line、track-list 或 function-list 解析器，也不解析任意 CSS 参数（其中 `transform`/`filter`/`mask-image`/`grid-template-columns` 仅 `none`，`grid-column`/`grid-row` 仅 `auto`，`overflow` 仅单个合法关键字）；旧版布局 `presentation.set` 保持原有受限安全值语法，不受选项枚举规则影响。',
   '',
   '### 公开宿主控件引用',
   '',
