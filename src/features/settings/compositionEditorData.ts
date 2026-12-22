@@ -27,7 +27,6 @@ import {
   visualInstanceParamIdentityFor
 } from '../visual/index'
 import {compositionRegionPublicLabel} from './compositionPanelHelpers'
-import {currentCompactLayout} from '../../shared/useCompactLayout'
 
 export type DeclaredParam = VisualDeclaredParam & {
   readonly instanceId: string
@@ -122,7 +121,7 @@ export function availableTargetsFor(platformInput: string | undefined, deviceInp
   return Object.freeze(options)
 }
 
-export function defaultTargetFor(platform: string | undefined, device: string | undefined, windowName?: string, compactViewport = currentCompactLayout()): string {
+export function defaultTargetFor(platform: string | undefined, device: string | undefined, windowName?: string, compactViewport = false): string {
   const options = availableTargetsFor(platform, device)
   if (windowName === 'floating') {
     const floating = options.find(option => option.value === 'layout:floating-lyrics')
