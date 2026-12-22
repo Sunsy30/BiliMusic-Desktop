@@ -3,7 +3,7 @@ import {isPublicVisualParamKey, isPublicVisualScalar, isVisualRegionId, normaliz
 import {emptyVisualComposition, inspectCompositionLayouts, inspectCompositionParams, inspectCompositionParamsByScope, normalizeVisualComposition, visualCompositionLayoutKey, VISUAL_COMPOSITION_KIND, VISUAL_COMPOSITION_SCHEMA, type VisualComposition} from './compositionModel'
 import {hasVisualLayoutAdjustmentLayers, inspectVisualLayoutAdjustments, normalizeVisualRegionAdjustment, parseVisualLayoutAdjustmentKey, visualAdjustmentScopeChain, visualLayoutAdjustmentKey, type VisualAdjustmentContext, type VisualRegionAdjustment} from './layoutAdjustments'
 import {isValidVisualDeviceKey, resolveVisualDeviceContext, visualDeviceKeys, visualDeviceLookupKeys} from './device'
-import {normalizeVisualIntents, normalizeVisualTarget, parseVisualReference, VISUAL_LIMITS, withVisualPreference, type VisualChoice, type VisualIntents, type VisualSelectionSnapshot} from './rules'
+import {inspectVisualIntents, normalizeVisualIntents, normalizeVisualTarget, parseVisualReference, VISUAL_LIMITS, withVisualPreference, type VisualChoice, type VisualIntents, type VisualSelectionSnapshot} from './rules'
 import {commitVisualState, configureVisualStateStore, getVisualState, subscribeVisualState} from './storage'
 import {withoutScopedVisualInstanceParams} from './instanceParams'
 import {countVisualInstanceParamValues, inspectVisualInstanceParamScopes, inspectVisualLegacyParamOwners, parseVisualInstanceParamEntryKey, type VisualInstanceParamScopes, type VisualLegacyParamOwners} from './instanceParamsModel'
@@ -79,6 +79,7 @@ export {
   visualRegionRulesForLayout,
   visualResolvedInstanceParams,
   visualStyleOverridesForLayout,
+  visualOptionDefaultValue,
   withScopedDraftOptionParam,
   withVisualOptionParam,
   withoutScopedVisualOptionParams,
@@ -1270,8 +1271,9 @@ export function parseVisualCompositionImport(input: unknown, options: {readonly 
   if (scan.dangerous) return {ok: false, reason: '导入内容包含无效字段'}
   const document = parseImportDocument(parsedValue.value, options)
   if (!document.ok) return document
-  if (!plain(document.rawIntents) || document.rawIntents.version !== 1) return {ok: false, reason: '搭配意图版本不受支持'}
-  const intents = normalizeVisualIntents(document.rawIntents)
+  const intentsInspected = inspectVisualIntents(document.rawIntents)
+  if (!intentsInspected.ok) return {ok: false, reason: intentsInspected.reason === 'budget' ? '搭配意图超出预算，无法导入' : '搭配意图版本不受支持'}
+  const intents = intentsInspected.value
   let composition: VisualComposition
   if (document.rawComposition === undefined) composition = emptyComposition()
   else {

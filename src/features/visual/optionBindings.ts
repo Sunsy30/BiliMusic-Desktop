@@ -139,7 +139,9 @@ function numberOptionPlaceholder(declaration: VisualOptionDeclaration): number {
   return result === 0 ? 0 : result
 }
 
-function optionTypeDefault(declaration: VisualOptionDeclaration): VisualLayoutValue {
+/** Fallback value for a declaration without an explicit default, shared by
+ * resolution and the editor controls. */
+export function visualOptionDefaultValue(declaration: VisualOptionDeclaration): VisualLayoutValue {
   if (declaration.default !== undefined && isVisualOptionValueCompatible(declaration, declaration.default)) return declaration.default
   let value: VisualLayoutValue
   if (declaration.type === 'number') {
@@ -314,7 +316,7 @@ function resolveOptionValues(snapshot: VisualSelectionSnapshot | undefined, comp
   for (const option of options) {
     const found = resolveOptionTable(composition, compositionRef, option.id, option, scopeChain)
     resolved.set(option.id, {
-      value: found?.value ?? optionTypeDefault(option),
+      value: found?.value ?? visualOptionDefaultValue(option),
       source: found?.source ?? 'default',
       ...(found?.scope ? {scope: found.scope} : {}),
       platformAllowed: optionPlatformAllowed(option, platform),

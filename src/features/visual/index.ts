@@ -152,6 +152,7 @@ export {
   visualRegionRulesForLayout,
   visualResolvedInstanceParams,
   visualStyleOverridesForLayout,
+  visualOptionDefaultValue,
   withScopedDraftOptionParam,
   withVisualOptionParam,
   withoutScopedVisualOptionParams,
@@ -376,3 +377,4 @@ export {
 
 export {useVisualLyricScale} from './lyricScale'
 export {isSafeVisualStyleValue, normalizeVisualStyleOverride, normalizeVisualStyleOverrides, visualStylePropertyKind, type VisualStyleOverride} from './layoutPartRules'
+export type {VisualOptionBinding, VisualOptionCondition, VisualOptionDeclaration} from '../../../packages/plugin-sdk/contract.mjs'

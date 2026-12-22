@@ -45,7 +45,7 @@ node scripts/measure-plugin-views.mjs --record
 省略 `--record` 会额外断言安全区、弹层高度和恢复过程的遮挡连续性。
 
 插件声明、独立预览工具和签名安装测试见 [插件开发](PLUGINS.md)。跨版本性能采样、回退演练与签收见 [界面与插件验收](plugin-platform/UI_DELIVERY.md)。R47 的播放页局部替换作者教程、本地构建验证与 `0.6.3` 最低声明门槛见 [M12 播放搭配与作者交付](plugin-platform/M12.md)。
-播放搭配参数的实例身份、受限覆盖表、旧值归属、选项声明/绑定与后续 R51 可调用 API 见 [M13 参数与设置契约](plugin-platform/M13.md)。
+播放搭配参数的实例身份、受限覆盖表、旧值归属、选项声明/绑定与 R51 编辑器草稿提交事务见 [M13 参数与设置契约](plugin-platform/M13.md)。
 
 仓库根 [`package.json`](../package.json) 固定 `packageManager: pnpm@12.25.1`，并由
 [`pnpm-workspace.yaml`](../pnpm-workspace.yaml) 管理 [`packages/`](../packages/) 下的

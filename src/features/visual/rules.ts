@@ -319,6 +319,56 @@ export function normalizeVisualIntents(value: unknown): VisualIntents {
   return freezeIntents(regions, global, devices, inheritedDevices)
 }
 
+export type VisualIntentsInspection = {readonly ok: true; readonly value: VisualIntents} | {readonly ok: false; readonly reason: 'unsafe' | 'budget'}
+
+type IntentTableIssue = 'unsafe' | 'budget'
+
+function inspectChoiceMap(value: unknown): IntentTableIssue | undefined {
+  if (!isPlainRecord(value)) return undefined
+  let valid = 0
+  let unsafe = false
+  for (const [rawTarget, rawChoice] of Object.entries(value)) {
+    if (DANGEROUS_KEYS.has(rawTarget)) {
+      unsafe = true
+      continue
+    }
+    if (normalizeVisualTarget(rawTarget) && normalizeVisualChoice(rawChoice)) valid += 1
+    if (valid > MAX_INTENT_ENTRIES) return 'budget'
+  }
+  return unsafe ? 'unsafe' : undefined
+}
+
+function inspectIntentDevices(value: unknown): IntentTableIssue | undefined {
+  if (!isPlainRecord(value)) return undefined
+  let count = 0
+  let unsafe = false
+  for (const [key, rawChoices] of Object.entries(value)) {
+    if (DANGEROUS_KEYS.has(key)) {
+      unsafe = true
+      continue
+    }
+    if (key.length > 64) continue
+    count += 1
+    if (count > MAX_INTENT_ENTRIES) return 'budget'
+    const nested = inspectChoiceMap(rawChoices)
+    if (nested === 'budget') return 'budget'
+    if (nested === 'unsafe') unsafe = true
+  }
+  return unsafe ? 'unsafe' : undefined
+}
+
+/** Inspect normalized intents without silently truncating an over-budget
+ * table, mirroring the composition table inspections used by import. */
+export function inspectVisualIntents(value: unknown): VisualIntentsInspection {
+  if (!isPlainRecord(value) || value.version !== 1) return {ok: false, reason: 'unsafe'}
+  const tables = [value.regions, value.global, value.devices, value.inheritedDevices]
+  for (let index = 0; index < tables.length; index += 1) {
+    const issue = index < 2 ? inspectChoiceMap(tables[index]) : inspectIntentDevices(tables[index])
+    if (issue) return {ok: false, reason: issue}
+  }
+  return {ok: true, value: normalizeVisualIntents(value)}
+}
+
 function normalizeIntentDevices(value: Record<string, unknown>) {
   const devices: Record<string, Readonly<Record<string, VisualChoice>>> = {}
   const keys = Object.keys(value)
