@@ -78,6 +78,7 @@ export {
   visualRegionRulesForLayout,
   visualResolvedInstanceParams,
   visualStyleOverridesForLayout,
+  visualOptionDefaultValue,
   withScopedDraftOptionParam,
   withVisualOptionParam,
   withoutScopedVisualOptionParams,

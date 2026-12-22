@@ -192,7 +192,7 @@ bilimusic-plugin preview my-plugin --port 0
 
 ## 预设可调选项（R49）
 
-预设（`VisualPresetDocument`）可选声明 `options` 数组，向 R50/R51 的微调界面提供作者挑选的用户选项；组件/特效自身的技术 `params` 默认不展示。出现 `options` 时清单 `minAppVersion` 须不低于 `0.6.4`（当前已发布客户端为 `0.6.3`，本批未发布 0.6.4）；无 `options` 的预设保持 `0.6.0` 兼容。每项复用数字/布尔/颜色/枚举/文本参数类型，并支持 `label`、`group`、`order`、`advanced`、`unit`、`valueLabels`、`platforms`、`when`（`{option, equals}` 简单条件）与 `bindings`。绑定类型为 `component`、`effect`、`style`、`region`，通过 `target`、`instancePath`、`contributionRef` 和具体参数/受控部件属性/区域定位；工具和宿主会实际读取同包布局、组件与特效文档做跨文件类型、范围、条件环、重复写冲突和可选区校验。完整契约与示例见 [M13 参数与设置契约](M13.md#6-r49-预设可调选项) 和 [协议表](PROTOCOLS.md#预设可调选项r49)；共享正负样本在 `tests/fixtures/m13-parity.json`。
+预设（`VisualPresetDocument`）可选声明 `options` 数组，向 R50 统一解析与 R51 既有编辑器草稿微调提供作者挑选的用户选项；组件/特效自身的技术 `params` 在声明 `options` 的预设中默认不展示，无 `options` 的旧预设仍保留既有技术参数编辑。出现 `options` 时清单 `minAppVersion` 须不低于 `0.6.4`（当前已发布客户端为 `0.6.3`，本批未发布 0.6.4）；无 `options` 的预设保持 `0.6.0` 兼容。每项复用数字/布尔/颜色/枚举/文本参数类型，并支持 `label`、`group`、`order`、`advanced`、`unit`、`valueLabels`、`platforms`、`when`（`{option, equals}` 简单条件）与 `bindings`。绑定类型为 `component`、`effect`、`style`、`region`，通过 `target`、`instancePath`、`contributionRef` 和具体参数/受控部件属性/区域定位；工具和宿主会实际读取同包布局、组件与特效文档做跨文件类型、范围、条件环、重复写冲突和可选区校验。完整契约与示例见 [M13 参数与设置契约](M13.md#6-r49-预设可调选项) 和 [协议表](PROTOCOLS.md#预设可调选项r49)；共享正负样本在 `tests/fixtures/m13-parity.json`。
 
 ## 负例与边界
 

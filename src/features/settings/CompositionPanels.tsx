@@ -3,7 +3,7 @@ import {ArrowDown, ArrowUp, Plus, RotateCcw, Trash2} from '../../shared/icons'
 import {Select} from '../../shared/Select'
 import {SharedDialog} from '../../shared/SharedDialog'
 import {DialogScrollRegion} from '../../shared/DialogScrollRegion'
-import {VISUAL_LAYOUT_REGION_TEMPLATES, collectLayoutRegions, isVisualParamValueCompatible, resolveVisualLayout, type VisualCatalogListing, type VisualCompositionState, type VisualLayoutRegionTemplate, type VisualLayoutValue, type VisualSelectionSnapshot} from '../visual/index'
+import {VISUAL_LAYOUT_REGION_TEMPLATES, collectLayoutRegions, resolveVisualLayout, type VisualCatalogListing, type VisualCompositionState, type VisualLayoutRegionTemplate, type VisualLayoutValue, type VisualSelectionSnapshot} from '../visual/index'
 import type {CompositionImportFlow} from './useCompositionEditor'
 import {compositionRegionLabel, isWidgetRegion, isWidgetTemplate} from './compositionPanelHelpers'
 import {
@@ -20,6 +20,7 @@ import {
   importDiffScopeLabel,
   importDiffTargetLabel,
   importDiffValueLabel,
+  isEditorParamValueCompatible,
   layoutOptions,
   type CompositionDiffItem,
   type DeclaredParam,
@@ -283,7 +284,7 @@ function ParamControl({param, value, disabled, onChange}: Readonly<{param: Decla
           disabled={disabled}
           onChange={event => {
             const next = event.target.value.trim()
-            if (isVisualParamValueCompatible(param, next)) onChange(next)
+            if (isEditorParamValueCompatible(param, next)) onChange(next)
           }}
         />
       </div>
@@ -297,7 +298,7 @@ function ParamControl({param, value, disabled, onChange}: Readonly<{param: Decla
       </label>
     )
   }
-  if (param.type === 'enum') return <Select label={label} value={textValue(value, param.default)} options={(param.values ?? []).map(option => ({value: option, label: option}))} disabled={disabled} onChange={next => onChange(next)} />
+  if (param.type === 'enum') return <Select label={label} value={textValue(value, param.default)} options={(param.values ?? []).map(option => ({value: option, label: param.valueLabels?.[option] ?? option}))} disabled={disabled} onChange={next => onChange(next)} />
   return <input id={inputId} className="composition-text" type="text" maxLength={Math.min(160, param.maxLength ?? 32)} value={textValue(value, param.default)} disabled={disabled} onChange={event => onChange(event.target.value)} />
 }
 
@@ -305,14 +306,24 @@ export type CompositionParamsPanelProps = {
   readonly params: readonly DeclaredParam[]
   readonly values: Readonly<Record<string, VisualLayoutValue | undefined>>
   readonly overridden: Readonly<Record<string, boolean>>
+  readonly title?: string
   readonly disabled?: boolean
   readonly onChange: (param: DeclaredParam, value: VisualLayoutValue | null) => void
+  readonly onRestoreComposition?: () => void
 }
 
-export function CompositionParamsPanel({params, values, overridden, disabled = false, onChange}: CompositionParamsPanelProps) {
+export function CompositionParamsPanel({params, values, overridden, title = '精细参数', disabled = false, onChange, onRestoreComposition}: CompositionParamsPanelProps) {
   return (
-    <section className="composition-panel composition-params-panel" aria-label="精细参数" data-material-role="surface" data-surface="card">
-      <h4>精细参数</h4>
+    <section className="composition-panel composition-params-panel" aria-label={title} data-material-role="surface" data-surface="card">
+      <div className="composition-panel-head">
+        <h4>{title}</h4>
+        {onRestoreComposition && (
+          <button type="button" className="ui-btn ui-btn-ghost composition-params-reset" aria-label="恢复本搭配的选项与实例覆盖" title="清除当前设备或窗口下此搭配的选项与实例覆盖" data-focus="composition-reset-composition" disabled={disabled} onClick={onRestoreComposition}>
+            <RotateCcw size={13} aria-hidden="true" />
+            恢复本搭配
+          </button>
+        )}
+      </div>
       {params.length === 0 && <p className="composition-empty">当前搭配没有声明可调参数。</p>}
       <div className="composition-params">
         {params.map(param => {
@@ -393,6 +404,9 @@ export function CompositionImportDialog({flow}: Readonly<{flow: CompositionImpor
     const snapshot = candidate?.prepared?.snapshot
     const labels: Record<string, string> = {}
     if (!snapshot) return labels
+    for (const option of snapshot.preset?.options ?? []) {
+      if (option.label && !Object.prototype.hasOwnProperty.call(labels, option.id)) labels[option.id] = option.label
+    }
     for (const param of collectDeclaredParams(snapshot)) {
       if (param.label && !Object.prototype.hasOwnProperty.call(labels, param.id)) labels[param.id] = param.label
     }

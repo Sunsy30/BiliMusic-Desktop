@@ -3,10 +3,18 @@ import {
   collectLayoutRegions,
   collectVisualParamInstances,
   getVisualComposition,
+  getScopedDraftOptionParam,
   getVisualSelection,
+  isVisualOptionValueCompatible,
+  isVisualParamValueCompatible,
+  resolveVisualEffectiveAppearance,
   subscribeVisualComposition,
   subscribeVisualSelection,
+  visualOptionDefaultValue,
   visualDeviceLookupKeys,
+  type VisualComposition,
+  type VisualLayoutValue,
+  type VisualOptionDeclaration,
   type PreparedVisualSelection,
   type VisualCatalogListing,
   type VisualCompositionDraft,
@@ -23,6 +31,9 @@ import {compositionRegionPublicLabel} from './compositionPanelHelpers'
 export type DeclaredParam = VisualDeclaredParam & {
   readonly instanceId: string
   readonly inputId: string
+  readonly optionId?: string
+  readonly option?: VisualOptionDeclaration
+  readonly valueLabels?: Readonly<Record<string, string>>
   readonly instanceKey?: string
   readonly compositionRef?: string
   readonly target?: string
@@ -31,6 +42,12 @@ export type DeclaredParam = VisualDeclaredParam & {
   readonly identity?: VisualInstanceParamIdentity
   readonly stable?: boolean
   readonly ambiguous?: boolean
+}
+
+export type EditorOptionState = {
+  readonly params: readonly DeclaredParam[]
+  readonly values: Readonly<Record<string, VisualLayoutValue>>
+  readonly overridden: Readonly<Record<string, boolean>>
 }
 
 export type ImportCandidate = {
@@ -220,6 +237,87 @@ export function collectDeclaredParams(snapshot: VisualSelectionSnapshot | undefi
     }
   })
   return result
+}
+
+export function isEditorParamValueCompatible(param: DeclaredParam, value: unknown): value is VisualLayoutValue {
+  return param.option ? isVisualOptionValueCompatible(param.option, value) : isVisualParamValueCompatible(param, value)
+}
+
+/** Map the active preset's author-declared options to the existing editor
+ * controls. Technical component/effect parameters are not mixed in here; a
+ * preset without `options` keeps using `collectDeclaredParams` unchanged. */
+type CollectEditorOptionsInput = {
+  readonly snapshot: VisualSelectionSnapshot | undefined
+  readonly composition: VisualComposition
+  readonly context: {readonly platform: string; readonly device: string; readonly window?: string}
+  readonly scope: 'device' | 'global'
+  readonly window?: string
+  readonly platform: string
+}
+
+function editorOptionParam(option: VisualOptionDeclaration): DeclaredParam {
+  const instanceId = `option:${option.id}`
+  return {
+    id: option.id,
+    optionId: option.id,
+    option,
+    instanceId,
+    inputId: `composition-option-${option.id}`,
+    type: option.type,
+    label: option.label,
+    default: visualOptionDefaultValue(option),
+    ...(option.min !== undefined ? {min: option.min} : {}),
+    ...(option.max !== undefined ? {max: option.max} : {}),
+    ...(option.step !== undefined ? {step: option.step} : {}),
+    ...(option.unit !== undefined ? {unit: option.unit} : {}),
+    ...(option.values ? {values: option.values} : {}),
+    ...(option.valueLabels ? {valueLabels: option.valueLabels} : {}),
+    ...(option.maxLength !== undefined ? {maxLength: option.maxLength} : {})
+  }
+}
+
+function editorOptionDraft(input: CollectEditorOptionsInput) {
+  return {
+    composition: input.composition,
+    scope: input.scope,
+    device: input.context.device,
+    ...(input.window ? {window: input.window} : {}),
+    platform: input.platform
+  }
+}
+
+function editorOptionIsOverridden(draft: ReturnType<typeof editorOptionDraft>, option: VisualOptionDeclaration, compositionRef: string | undefined): boolean {
+  return (
+    getScopedDraftOptionParam(draft, option.id, {
+      ...(compositionRef ? {compositionRef} : {}),
+      scope: draft.scope,
+      device: draft.device,
+      ...(draft.window ? {window: draft.window} : {}),
+      platform: draft.platform,
+      declaration: option
+    }) !== undefined
+  )
+}
+
+export function collectEditorOptions(input: CollectEditorOptionsInput): EditorOptionState {
+  const snapshot = input.snapshot
+  const declarations = snapshot?.preset?.options
+  if (!snapshot || !declarations?.length) return {params: [], values: {}, overridden: {}}
+  const compositionRef = snapshot.preset?.reference
+  const appearance = resolveVisualEffectiveAppearance(snapshot, input.composition, {context: input.context})
+  const draft = editorOptionDraft(input)
+  const params: DeclaredParam[] = []
+  const values: Record<string, VisualLayoutValue> = {}
+  const overridden: Record<string, boolean> = {}
+  for (const option of declarations) {
+    const effective = appearance.options[option.id]
+    if (!effective?.active) continue
+    const param = editorOptionParam(option)
+    params.push(param)
+    values[param.instanceId] = effective.value
+    overridden[param.instanceId] = editorOptionIsOverridden(draft, option, compositionRef)
+  }
+  return {params, values, overridden}
 }
 
 export function choiceValueFromDraft(intents: VisualCompositionState['intents'], target: string, scope: Scope, device: string, windowName?: string): string {

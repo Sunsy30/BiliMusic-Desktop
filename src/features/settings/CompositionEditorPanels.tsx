@@ -120,9 +120,11 @@ export function CompositionAdvancedPanel({
   onScopeChange,
   scopeOptions,
   params,
+  paramsTitle,
   values,
   overridden,
   onChangeParam,
+  onRestoreComposition,
   diffs,
   locked,
   onResetDefaults,
@@ -136,9 +138,11 @@ export function CompositionAdvancedPanel({
   onScopeChange: (value: Scope) => void
   scopeOptions: readonly CompositionOption[]
   params: readonly DeclaredParam[]
+  paramsTitle?: string
   values: Readonly<Record<string, VisualLayoutValue | undefined>>
   overridden: Readonly<Record<string, boolean>>
   onChangeParam: (param: DeclaredParam, value: VisualLayoutValue | null) => void
+  onRestoreComposition?: () => void
   diffs: readonly CompositionDiffItem[]
   locked: boolean
   onResetDefaults: () => void
@@ -161,7 +165,7 @@ export function CompositionAdvancedPanel({
           当前为只读预览，修改不会写入该设备。
         </p>
       )}
-      {params.length > 0 && <CompositionParamsPanel params={params} values={values} overridden={overridden} onChange={onChangeParam} disabled={locked} />}
+      {params.length > 0 && <CompositionParamsPanel params={params} title={paramsTitle} values={values} overridden={overridden} onChange={onChangeParam} disabled={locked} onRestoreComposition={onRestoreComposition} />}
       <div className="composition-advanced-actions">
         <button type="button" className="ui-btn ui-btn-secondary" disabled={locked} aria-label="恢复默认内置搭配" data-focus="composition-reset-default" onClick={onResetDefaults}>
           <RotateCcw size={15} aria-hidden="true" />
