@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "预设可声明可调选项，复用公开参数类型并与同包布局、组件和特效文档跨文件校验。",
+  "detail": "按 R49 为预设文档新增可选 options 数组，复用 VisualParamDeclaration 的数字、布尔、颜色、枚举和文本类型，支持有界名称、分组/排序、基础/高级、单位、范围/步长、枚举文案、平台条件、简单 when 条件和多目标 bindings；技术参数默认不展示。绑定目标明确为 component/effect/style/region，按 R48 稳定 target、instancePath 和 contributionRef 定位并允许多实例；SDK、CLI/Vite 归档校验、宿主目录和 Rust 安装器实际读取同包布局（派生布局先展开）、组件和特效文档验证公开参数、M12 受控样式部件/属性、特效参数与可选区，拒绝未知/未声明目标、类型错配、越界、重复写冲突、条件缺失/环/类型错配、任意 CSS、权限/必需动作、原型污染和跨包不可验证绑定。出现 options 要求清单 minAppVersion >= 0.6.4（暂定下个可用版本，当前已发布客户端 0.6.3，本批不发包不升客户端版本），无 options 的旧预设保持原兼容。同步契约生成物、兼容锁、M13/AUTHORING/PROTOCOLS 文档与 tests/fixtures/m13-parity.json 正反旧及选包共享样本；只做声明与校验，不接入 R50 渲染或 M14 界面，市场镜像由另一工作树配套。"
+}

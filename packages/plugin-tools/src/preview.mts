@@ -111,9 +111,10 @@ async function readContributionJson(path: string): Promise<{ok: true; document: 
   }
 }
 
-function validateContribution(manifest: PluginManifest, item: PreviewContribution, document: unknown): PreviewError | undefined {
+// eslint-disable-next-line @typescript-eslint/max-params -- Preview validation passes the package document map for cross-file option checks.
+function validateContribution(manifest: PluginManifest, item: PreviewContribution, document: unknown, documents: ReadonlyMap<string, unknown>): PreviewError | undefined {
   try {
-    contract.validateVisualDocument(manifest, item.category, document)
+    contract.validateVisualDocument(manifest, item.category, document, {documents})
     return undefined
   } catch (error) {
     return errorInfo(error)
@@ -155,13 +156,14 @@ function contributionBudget(item: PreviewContribution, document: unknown, expand
   }
 }
 
-async function readContribution(directory: string, manifest: PluginManifest, item: PreviewContribution): Promise<PreviewDocument> {
+// eslint-disable-next-line @typescript-eslint/max-params -- Preview document reader shares the package document map.
+async function readContribution(directory: string, manifest: PluginManifest, item: PreviewContribution, documents: ReadonlyMap<string, unknown>): Promise<PreviewDocument> {
   const path = resolve(directory, item.entry)
   if (!path.startsWith(`${resolve(directory)}${sep}`)) return {...item, error: {code: 'invalid_argument', message: 'Invalid contribution path'}}
   const parsed = await readContributionJson(path)
   if (!parsed.ok) return {...item, error: parsed.error}
   const document = parsed.document
-  let validationError = validateContribution(manifest, item, document)
+  let validationError = validateContribution(manifest, item, document, documents)
   let expandedDocument: unknown
   let layoutInfo: PreviewLayoutInfo | undefined
   if (!validationError && item.category === 'layouts') {
@@ -239,9 +241,21 @@ export async function createVisualPreviewServer(directory: string): Promise<{ser
     ...(budget ? {budget} : {})
   }
   const byReference = new Map(contributions.map(item => [item.reference, item]))
+  const readPackageDocuments = async (): Promise<Map<string, unknown>> => {
+    const documents = new Map<string, unknown>()
+    for (const item of contributions) {
+      const path = resolve(root, item.entry)
+      if (!path.startsWith(`${resolve(root)}${sep}`)) continue
+      const parsed = await readContributionJson(path)
+      if (parsed.ok) documents.set(item.reference, parsed.document)
+    }
+    return documents
+  }
   const readDocument = async (reference: string): Promise<PreviewDocument | undefined> => {
     const item = byReference.get(reference)
-    return item ? readContribution(root, manifest, item) : undefined
+    if (!item) return undefined
+    const documents = await readPackageDocuments()
+    return readContribution(root, manifest, item, documents)
   }
   const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
     const localPort = (server.address() as AddressInfo | null)?.port

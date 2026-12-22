@@ -190,6 +190,10 @@ bilimusic-plugin preview my-plugin --port 0
 
 [冻结演练与作者样本](FREEZE_DRILL.md) 记录 R34 交付的外部作者工程、八个真实可安装效果包、复用 R33 `plugins/visual` 数据的六套预设包、通用角色/路径生产接线（封面弧线飞行与下载掠光）、输入回放样本和可复跑的冻结验收脚本。独立作者换包与锁屏真机明确留人工复核。
 
+## 预设可调选项（R49）
+
+预设（`VisualPresetDocument`）可选声明 `options` 数组，向 R50/R51 的微调界面提供作者挑选的用户选项；组件/特效自身的技术 `params` 默认不展示。出现 `options` 时清单 `minAppVersion` 须不低于 `0.6.4`（当前已发布客户端为 `0.6.3`，本批未发布 0.6.4）；无 `options` 的预设保持 `0.6.0` 兼容。每项复用数字/布尔/颜色/枚举/文本参数类型，并支持 `label`、`group`、`order`、`advanced`、`unit`、`valueLabels`、`platforms`、`when`（`{option, equals}` 简单条件）与 `bindings`。绑定类型为 `component`、`effect`、`style`、`region`，通过 `target`、`instancePath`、`contributionRef` 和具体参数/受控部件属性/区域定位；工具和宿主会实际读取同包布局、组件与特效文档做跨文件类型、范围、条件环、重复写冲突和可选区校验。完整契约与示例见 [M13 参数与设置契约](M13.md#6-r49-预设可调选项) 和 [协议表](PROTOCOLS.md#预设可调选项r49)；共享正负样本在 `tests/fixtures/m13-parity.json`。
+
 ## 负例与边界
 
 - 工具输出仍需通过宿主 `validateVisualDocument`、派生展开与包归档校验；R40 的目录/派生规则由同一份生成契约驱动 SDK、工具与 Rust 安装器。

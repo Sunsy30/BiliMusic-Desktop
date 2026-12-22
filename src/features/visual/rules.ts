@@ -574,6 +574,7 @@ type CatalogState = {
   readonly context: NormalizedContext
   readonly extensions: ReadonlyMap<string, VisualExtension>
   readonly documents: ReadonlyMap<string, VisualDocumentInput>
+  readonly packageDocuments: ReadonlyMap<string, unknown>
   readonly assessments: Map<string, AssessmentEntry>
   readonly records: Map<string, VisualContributionRecord>
   readonly providers: VisualProviderRecord[]
@@ -639,24 +640,24 @@ function findContributionDeclaration(manifest: VisualManifest, category: VisualC
 
 type PreparedContributionDocument = {readonly ok: true; readonly document: Record<string, unknown>; readonly base?: VisualBuiltinLayoutReference} | {readonly ok: false; readonly reason: VisualUnavailableReason}
 
-function validateFullContributionDocument(manifest: VisualManifest, category: VisualCategory, document: unknown): boolean {
+function validateFullContributionDocument(manifest: VisualManifest, category: VisualCategory, document: unknown, documents: ReadonlyMap<string, unknown>): boolean {
   try {
-    validateVisualDocument(manifest as unknown as Parameters<typeof validateVisualDocument>[0], category, document)
+    validateVisualDocument(manifest as unknown as Parameters<typeof validateVisualDocument>[0], category, document, {documents})
     return true
   } catch {
     return false
   }
 }
 
-function prepareContributionDocument(manifest: VisualManifest, category: VisualCategory, document: unknown, reference: string): PreparedContributionDocument {
+function prepareContributionDocument(manifest: VisualManifest, category: VisualCategory, document: unknown, reference: string, documents: ReadonlyMap<string, unknown>): PreparedContributionDocument {
   if (!isPlainRecord(document)) return {ok: false, reason: 'invalid_document'}
   if (category === 'layouts' && isVisualDerivedLayoutDocument(document)) {
     const expanded = expandVisualLayoutDocument(document, {reference, manifestPlatforms: manifest.platforms, manifest})
     if (!expanded.ok) return {ok: false, reason: expanded.reason}
-    if (!validateFullContributionDocument(manifest, category, expanded.document)) return {ok: false, reason: 'invalid_document'}
+    if (!validateFullContributionDocument(manifest, category, expanded.document, documents)) return {ok: false, reason: 'invalid_document'}
     return {ok: true, document: {...expanded.document}, base: expanded.base}
   }
-  if (!validateFullContributionDocument(manifest, category, document)) return {ok: false, reason: 'invalid_document'}
+  if (!validateFullContributionDocument(manifest, category, document, documents)) return {ok: false, reason: 'invalid_document'}
   return {ok: true, document}
 }
 
@@ -713,7 +714,7 @@ function findLoadedContribution(state: CatalogState, parsed: PluginReference): {
   if (!declaration) return {ok: false, reason: 'not_found'}
   const documentInput = state.documents.get(parsed.reference)
   if (!documentInput) return {ok: false, reason: 'not_found'}
-  const prepared = prepareContributionDocument(manifest, parsed.category, documentInput.document, parsed.reference)
+  const prepared = prepareContributionDocument(manifest, parsed.category, documentInput.document, parsed.reference, state.packageDocuments)
   if (!prepared.ok) return {ok: false, reason: prepared.reason}
   return {ok: true, value: {extension, manifest, declaration, documentInput, document: prepared.document, ...(prepared.base ? {base: prepared.base} : {})}}
 }
@@ -763,10 +764,14 @@ function createProviderRecord(record: VisualContributionRecord): VisualProviderR
 
 export function buildVisualCatalog(input: {extensions: readonly VisualExtension[]; documents: ReadonlyMap<string, VisualDocumentInput>; context: VisualResolutionContext}): VisualCatalog {
   const context = normalizeContext(input.context)
+  const documents = normalizeDocumentsMap(input.documents)
+  const packageDocuments = new Map<string, unknown>()
+  for (const [reference, entry] of documents) packageDocuments.set(reference, entry.document)
   const state: CatalogState = {
     context,
     extensions: normalizeExtensionsMap(input.extensions),
-    documents: normalizeDocumentsMap(input.documents),
+    documents,
+    packageDocuments,
     assessments: new Map(),
     records: new Map(),
     providers: []

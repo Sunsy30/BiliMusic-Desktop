@@ -90,6 +90,7 @@ checks.push('const protocolChecks: Record<keyof ProtocolPayloads, Check> = {' + 
 checks.push('export const PROTOCOL_MIN_APP = ' + json(minimumApp))
 checks.push('export const VISUAL_MIN_APP = ' + json(visual.minimumApp))
 checks.push('export const VISUAL_LAYOUT_DERIVATION_MIN_APP = ' + json(visual.layoutDerivation.minimumApp))
+checks.push('export const VISUAL_OPTIONS_MIN_APP = ' + json(visual.options.minimumApp))
 checks.push('export const PROTOCOL_VERSIONS = Object.freeze(' + json(protocols) + ' as const)')
 checks.push('export const PROTOCOL_LIMITS = Object.freeze(' + json(limits) + ' as const)')
 checks.push('export const STANDARD_UI_FEATURES = Object.freeze(' + json(standardUiFeatures) + ' as const)')
@@ -159,6 +160,8 @@ const rust = [
   'pub(super) const VISUAL_MINIMUM_APP: (u64, u64, u64) = (' + visual.minimumApp.split('.').join(', ') + ');',
   '#[allow(dead_code)]',
   'pub(super) const LAYOUT_DERIVATION_MINIMUM_APP: (u64, u64, u64) = (' + visual.layoutDerivation.minimumApp.split('.').join(', ') + ');',
+  '#[allow(dead_code)]',
+  'pub(super) const OPTIONS_MINIMUM_APP: (u64, u64, u64) = (' + visual.options.minimumApp.split('.').join(', ') + ');',
   'pub(super) const ICON_LIMIT: usize = ' + limits.icons + ';',
   'pub(super) const COMPONENTS: &[&str] = &[',
   ...Object.keys(components).map(key => '    ' + json(key) + ','),
@@ -301,6 +304,14 @@ const docs = [
       .map(([op, spec]) => '`' + op + '`（必填 ' + spec.required.map(value => '`' + value + '`').join('、') + (spec.optional.length ? '，可选 ' + spec.optional.map(value => '`' + value + '`').join('、') : '') + '）')
       .join('、') +
     '。区域与基底只能命中已公开目录，受保护 `requiredAction` 区域不可删除或隐藏，`replace` 子树可保留目标区域、替换为组件或增加不同名的合法区域，但不得占用基底其他已登记区域 ID（即使此前已 `hide` 或 `remove`），隐藏结果以区域节点 `hidden: true` 保留原声明与绑定（`optional` 仍只表示空内容折叠，不能与 `hidden` 混用）；声明平台与基底平台取交集，展开前后都校验节点、深度、数量、能力与引用授权。',
+  '',
+  '### 预设可调选项（R49）',
+  '',
+  '预设可选的 `options` 数组声明用户可调选项，复用数字、布尔、颜色、枚举、文本类型及公开参数含义；出现 `options` 时清单 `minAppVersion` 必须不低于 `' + visual.options.minimumApp + '`，无 `options` 的旧预设保持 `' + visual.minimumApp + '` 兼容且技术参数默认不展示。每项支持可读 `label`、`group`、`order`、`advanced`、`unit`、范围/步长、枚举 `values`/`valueLabels`、`platforms`、简单条件 `when`（`option`/`equals`，有限条件图拒绝缺失、类型错配和环）及 `bindings`。绑定目标类型：' +
+    visual.options.targetTypes.map(value => '`' + value + '`').join('、') +
+    '，按稳定 `target`、`instancePath`、`contributionRef` 定位，并实际读取同包布局、组件与特效文档校验公开参数、受控部件/样式语义和可选区；禁止任意 CSS、权限/必需动作、原型污染、未知项、重复写冲突、越界与未声明目标。上限：' +
+    Object.entries(visual.options.limits).map(([key, value]) => '`' + key + '`=' + value).join('、') +
+    '。受控局部样式属性类型：' + Object.keys(visual.options.styleKinds).map(value => '`' + value + '`（' + visual.options.styleKinds[value] + '）').join('、') + '。',
   '',
   '### 公开宿主控件引用',
   '',

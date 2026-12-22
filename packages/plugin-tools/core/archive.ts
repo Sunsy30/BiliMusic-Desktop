@@ -101,9 +101,13 @@ function verifyEntrySource(files: ReadonlyMap<string, Uint8Array>, entry: string
   }
 }
 
+// eslint-disable-next-line sonarjs/cognitive-complexity -- Package validation collects all visual documents before cross-file option checks.
 function verifyVisualContributions(files: ReadonlyMap<string, Uint8Array>, manifest: PluginManifest): void {
   const layouts = new Map<string, unknown>()
   const widgets = new Map<string, unknown>()
+  const presets = new Map<string, unknown>()
+  const effects = new Map<string, unknown>()
+  const documents = new Map<string, unknown>()
   for (const category of ['layouts', 'widgets', 'effects', 'presets'] as const) {
     for (const contribution of manifest.contributes?.[category] ?? []) {
       const source = files.get(contribution.entry)
@@ -115,10 +119,30 @@ function verifyVisualContributions(files: ReadonlyMap<string, Uint8Array>, manif
       } catch {
         throw new Error(`Invalid visual JSON document: ${contribution.entry}`)
       }
-      validateVisualDocument(manifest, category, document)
+      documents.set(`${manifest.id}/${category}/${contribution.id}`, document)
       if (category === 'layouts') layouts.set(contribution.id, document)
       else if (category === 'widgets') widgets.set(contribution.id, document)
+      else if (category === 'effects') effects.set(contribution.id, document)
+      else presets.set(contribution.id, document)
     }
+  }
+  const context = {documents}
+  const nonPresets = [
+    ['layouts', layouts],
+    ['widgets', widgets],
+    ['effects', effects]
+  ] as const
+  for (const [category, list] of nonPresets) {
+    for (const [id, document] of list) {
+      const contribution = manifest.contributes?.[category]?.find(item => item.id === id)
+      validateVisualDocument(manifest, category, document, context)
+      check(contribution !== undefined, `Missing visual declaration: ${category}/${id}`)
+    }
+  }
+  for (const [id, document] of presets) {
+    const contribution = manifest.contributes?.presets?.find(item => item.id === id)
+    validateVisualDocument(manifest, 'presets', document, context)
+    check(contribution !== undefined, `Missing visual declaration: presets/${id}`)
   }
   validateVisualPackage(manifest, layouts, widgets)
 }
