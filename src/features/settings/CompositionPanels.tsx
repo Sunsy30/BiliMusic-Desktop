@@ -3,7 +3,7 @@ import {ArrowDown, ArrowUp, Plus, RotateCcw, Trash2} from '../../shared/icons'
 import {Select} from '../../shared/Select'
 import {SharedDialog} from '../../shared/SharedDialog'
 import {DialogScrollRegion} from '../../shared/DialogScrollRegion'
-import {VISUAL_LAYOUT_REGION_TEMPLATES, collectLayoutRegions, resolveVisualLayout, type VisualCatalogListing, type VisualCompositionState, type VisualLayoutRegionTemplate, type VisualLayoutValue, type VisualSelectionSnapshot} from '../visual/index'
+import {VISUAL_LAYOUT_REGION_TEMPLATES, collectLayoutRegions, isVisualParamValueCompatible, resolveVisualLayout, type VisualCatalogListing, type VisualCompositionState, type VisualLayoutRegionTemplate, type VisualLayoutValue, type VisualSelectionSnapshot} from '../visual/index'
 import type {CompositionImportFlow} from './useCompositionEditor'
 import {compositionRegionLabel, isWidgetRegion, isWidgetTemplate} from './compositionPanelHelpers'
 import {
@@ -259,21 +259,22 @@ function textValue(value: VisualLayoutValue | undefined, fallback: DeclaredParam
 
 function ParamControl({param, value, disabled, onChange}: Readonly<{param: DeclaredParam; value: VisualLayoutValue | undefined; disabled: boolean; onChange: (value: VisualLayoutValue | null) => void}>) {
   const label = param.label ?? param.id
+  const inputId = param.inputId
   if (param.type === 'number') {
     const min = param.min ?? 0
     const max = param.max ?? 1
     const step = param.step ?? 0.01
     return (
       <div className="composition-number">
-        <input id={`composition-param-${param.id}`} type="range" min={min} max={max} step={step} value={typeof value === 'number' ? value : Number(param.default)} disabled={disabled} onChange={event => onChange(Number(event.target.value))} />
-        <output htmlFor={`composition-param-${param.id}`}>{numberText(value, param.default)}</output>
+        <input id={inputId} type="range" min={min} max={max} step={step} value={typeof value === 'number' ? value : Number(param.default)} disabled={disabled} onChange={event => onChange(Number(event.target.value))} />
+        <output htmlFor={inputId}>{numberText(value, param.default)}</output>
       </div>
     )
   }
   if (param.type === 'color') {
     return (
       <div className="composition-color">
-        <input id={`composition-param-${param.id}`} type="color" value={hexColorValue(value)} disabled={disabled} onChange={event => onChange(event.target.value)} />
+        <input id={inputId} type="color" value={hexColorValue(value)} disabled={disabled} onChange={event => onChange(event.target.value)} />
         <input
           type="text"
           aria-label={`${label} 颜色值`}
@@ -282,7 +283,7 @@ function ParamControl({param, value, disabled, onChange}: Readonly<{param: Decla
           disabled={disabled}
           onChange={event => {
             const next = event.target.value.trim()
-            if (/^#[\da-fA-F]{3,8}$/.test(next)) onChange(next)
+            if (isVisualParamValueCompatible(param, next)) onChange(next)
           }}
         />
       </div>
@@ -291,44 +292,44 @@ function ParamControl({param, value, disabled, onChange}: Readonly<{param: Decla
   if (param.type === 'boolean') {
     return (
       <label className="composition-switch">
-        <input id={`composition-param-${param.id}`} type="checkbox" checked={value === true} disabled={disabled} onChange={event => onChange(event.target.checked)} />
+        <input id={inputId} type="checkbox" checked={value === true} disabled={disabled} onChange={event => onChange(event.target.checked)} />
         <span>{value === true ? '开启' : '关闭'}</span>
       </label>
     )
   }
   if (param.type === 'enum') return <Select label={label} value={textValue(value, param.default)} options={(param.values ?? []).map(option => ({value: option, label: option}))} disabled={disabled} onChange={next => onChange(next)} />
-  return <input id={`composition-param-${param.id}`} className="composition-text" type="text" maxLength={32} value={textValue(value, param.default)} disabled={disabled} onChange={event => onChange(event.target.value)} />
+  return <input id={inputId} className="composition-text" type="text" maxLength={Math.min(160, param.maxLength ?? 32)} value={textValue(value, param.default)} disabled={disabled} onChange={event => onChange(event.target.value)} />
 }
 
 export type CompositionParamsPanelProps = {
   readonly params: readonly DeclaredParam[]
-  readonly effectiveParams: Readonly<Record<string, VisualLayoutValue>>
-  readonly overrides: Readonly<Record<string, VisualLayoutValue>>
+  readonly values: Readonly<Record<string, VisualLayoutValue | undefined>>
+  readonly overridden: Readonly<Record<string, boolean>>
   readonly disabled?: boolean
-  readonly onChange: (key: string, value: VisualLayoutValue | null) => void
+  readonly onChange: (param: DeclaredParam, value: VisualLayoutValue | null) => void
 }
 
-export function CompositionParamsPanel({params, effectiveParams, overrides, disabled = false, onChange}: CompositionParamsPanelProps) {
+export function CompositionParamsPanel({params, values, overridden, disabled = false, onChange}: CompositionParamsPanelProps) {
   return (
     <section className="composition-panel composition-params-panel" aria-label="精细参数" data-material-role="surface" data-surface="card">
       <h4>精细参数</h4>
       {params.length === 0 && <p className="composition-empty">当前搭配没有声明可调参数。</p>}
       <div className="composition-params">
         {params.map(param => {
-          const value = effectiveParams[param.id] ?? param.default
+          const value = values[param.instanceId] ?? param.default
           const label = param.label ?? param.id
-          const overridden = Object.prototype.hasOwnProperty.call(overrides, param.id)
+          const isOverridden = overridden[param.instanceId] === true
           return (
-            <div key={param.id} className={`composition-param${overridden ? ' overridden' : ''}`}>
+            <div key={param.instanceId} className={`composition-param${isOverridden ? ' overridden' : ''}`}>
               <div className="composition-param-label">
-                <label htmlFor={`composition-param-${param.id}`}>{label}</label>
-                {overridden && (
-                  <button type="button" className="ui-btn ui-btn-ghost" aria-label={`重置参数 ${label}`} title="恢复预设值" disabled={disabled} onClick={() => onChange(param.id, null)}>
+                <label htmlFor={param.inputId}>{label}</label>
+                {isOverridden && (
+                  <button type="button" className="ui-btn ui-btn-ghost" aria-label={`重置参数 ${label}`} title="恢复预设值" disabled={disabled} onClick={() => onChange(param, null)}>
                     <RotateCcw size={13} aria-hidden="true" />
                   </button>
                 )}
               </div>
-              <ParamControl param={param} value={value} disabled={disabled} onChange={next => onChange(param.id, next)} />
+              <ParamControl param={param} value={value} disabled={disabled} onChange={next => onChange(param, next)} />
             </div>
           )
         })}

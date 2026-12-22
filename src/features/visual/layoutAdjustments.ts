@@ -208,14 +208,18 @@ function isAdjustmentList(value: unknown): value is readonly VisualRegionAdjustm
   return Array.isArray(value)
 }
 
-function normalizeAdjustmentEntry(rawList: readonly unknown[], budget: {remaining: number}): readonly VisualRegionAdjustment[] {
+function normalizeAdjustmentEntry(rawList: readonly unknown[], budget: {remaining: number}, strict: boolean): readonly VisualRegionAdjustment[] | undefined {
+  if (strict && rawList.length > MAX_ADJUSTMENTS_PER_ENTRY) return undefined
   const list: VisualRegionAdjustment[] = []
   for (const raw of rawList.slice(0, MAX_ADJUSTMENTS_PER_ENTRY)) {
     const adjustment = normalizeVisualRegionAdjustment(raw)
     if (!adjustment) continue
     if (adjustment.op === 'replace') {
       const nodes = countNodes(adjustment.node)
-      if (nodes > budget.remaining) continue
+      if (nodes > budget.remaining) {
+        if (strict) return undefined
+        continue
+      }
       budget.remaining -= nodes
     }
     list.push(adjustment)
@@ -223,19 +227,33 @@ function normalizeAdjustmentEntry(rawList: readonly unknown[], budget: {remainin
   return Object.freeze(list)
 }
 
-export function normalizeVisualLayoutAdjustments(value: unknown): Record<string, readonly VisualRegionAdjustment[]> {
+type InspectedAdjustments = {readonly ok: true; readonly value: Record<string, readonly VisualRegionAdjustment[]>} | {readonly ok: false}
+
+function parseVisualLayoutAdjustments(value: unknown, strict: boolean): InspectedAdjustments {
+  if (!plain(value)) return {ok: true, value: {}}
+  const rawEntries = Object.entries(value)
+  if (strict && rawEntries.length > MAX_ADJUSTMENT_ENTRIES) return {ok: false}
   const result: Record<string, readonly VisualRegionAdjustment[]> = {}
-  if (!plain(value)) return result
   const budget = {remaining: MAX_ADJUSTMENT_NODES}
-  for (const [rawKey, rawList] of Object.entries(value).slice(0, MAX_ADJUSTMENT_ENTRIES)) {
+  for (const [rawKey, rawList] of rawEntries.slice(0, MAX_ADJUSTMENT_ENTRIES)) {
     if (DANGEROUS.has(rawKey) || !isUnknownArray(rawList)) continue
     const parsed = parseVisualLayoutAdjustmentKey(rawKey)
     if (!parsed) continue
     const key = `${parsed.scope}|${parsed.target}|${parsed.layoutRef}`
-    const list = normalizeAdjustmentEntry(rawList, budget)
+    const list = normalizeAdjustmentEntry(rawList, budget, strict)
+    if (!list) return {ok: false}
     if (list.length) result[key] = list
   }
-  return result
+  return {ok: true, value: result}
+}
+
+export function inspectVisualLayoutAdjustments(value: unknown): InspectedAdjustments {
+  return parseVisualLayoutAdjustments(value, true)
+}
+
+export function normalizeVisualLayoutAdjustments(value: unknown): Record<string, readonly VisualRegionAdjustment[]> {
+  const inspected = parseVisualLayoutAdjustments(value, false)
+  return inspected.ok ? inspected.value : {}
 }
 
 /** Least-specific to most-specific scope chain for appearance inheritance. */

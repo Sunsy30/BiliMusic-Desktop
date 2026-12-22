@@ -88,7 +88,7 @@ class VisualStateLockError extends Error {
 const DANGEROUS = new Set(['__proto__', 'constructor', 'prototype'])
 const STATE_KEYS: ReadonlySet<string> = new Set(['version', 'revision', 'intents', 'composition'])
 const INTENTS_RECORD_FIELDS = ['regions', 'global', 'devices', 'inheritedDevices'] as const
-const COMPOSITION_RECORD_FIELDS = ['params', 'layouts', 'paramsByScope', 'adjustments'] as const
+const COMPOSITION_RECORD_FIELDS = ['params', 'layouts', 'paramsByScope', 'instanceParams', 'legacyParamOwners', 'adjustments'] as const
 const localLockQueues = new Map<string, Promise<void>>()
 
 function hasOwn(value: object, key: string) {

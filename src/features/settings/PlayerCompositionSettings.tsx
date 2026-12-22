@@ -490,8 +490,8 @@ function CompositionCategoryPanel({
               onScopeChange={value => editor.setScope(value)}
               scopeOptions={scopeOptionsFor(editor.previewDevice)}
               params={editor.declaredParams}
-              effectiveParams={editor.effectiveParams}
-              overrides={editor.scopeParams}
+              values={editor.paramValues}
+              overridden={editor.paramOverrides}
               onChangeParam={editor.changeParam}
               diffs={editor.diffs}
               locked={locked}
