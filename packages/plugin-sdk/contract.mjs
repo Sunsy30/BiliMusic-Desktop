@@ -1837,7 +1837,7 @@ export const VISUAL = {
                 'kind': 'values',
                 'values': ['none', 'block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'contents', 'flow-root', 'list-item', 'table', 'inline-table', 'table-row', 'table-cell', 'table-column', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-caption']
             },
-            'filter': { 'kind': 'function-list', 'values': ['none'], 'functions': ['var'] },
+            'filter': { 'kind': 'values', 'values': ['none'] },
             'flex-direction': { 'kind': 'values', 'values': ['row', 'row-reverse', 'column', 'column-reverse'] },
             'flex-wrap': { 'kind': 'values', 'values': ['nowrap', 'wrap', 'wrap-reverse'] },
             'font-family': { 'kind': 'values', 'values': ['system-ui', 'sans-serif', 'serif', 'monospace', 'cursive', 'fantasy', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded'] },
@@ -1872,16 +1872,16 @@ export const VISUAL = {
                     'unsafe flex-end'
                 ]
             },
-            'mask-image': { 'kind': 'function-list', 'values': ['none'], 'functions': ['linear-gradient', 'radial-gradient', 'var'] },
+            'mask-image': { 'kind': 'values', 'values': ['none'] },
             'object-fit': { 'kind': 'values', 'values': ['contain', 'cover', 'fill', 'none', 'scale-down'] },
             'overflow': { 'kind': 'tokens', 'maxTokens': 2, 'values': ['visible', 'hidden', 'clip', 'scroll', 'auto'] },
-            'place-items': { 'kind': 'tokens', 'maxTokens': 2, 'values': ['normal', 'stretch', 'center', 'start', 'end', 'flex-start', 'flex-end', 'baseline', 'self-start', 'self-end', 'safe', 'unsafe', 'left', 'right'] },
+            'place-items': { 'kind': 'place-items' },
             'pointer-events': { 'kind': 'values', 'values': ['auto', 'none'] },
             'position': { 'kind': 'values', 'values': ['static', 'relative', 'absolute'] },
             'text-align': { 'kind': 'values', 'values': ['start', 'end', 'left', 'right', 'center', 'justify', 'match-parent'] },
             'text-overflow': { 'kind': 'values', 'values': ['clip', 'ellipsis'] },
             'text-wrap': { 'kind': 'values', 'values': ['wrap', 'nowrap', 'balance', 'pretty', 'stable'] },
-            'transform': { 'kind': 'function-list', 'values': ['none'], 'functions': ['scale', 'var'] },
+            'transform': { 'kind': 'function-list', 'values': ['none'], 'functions': ['scale'] },
             'visibility': { 'kind': 'values', 'values': ['visible', 'hidden', 'collapse'] },
             'white-space': { 'kind': 'values', 'values': ['normal', 'nowrap', 'pre', 'pre-wrap', 'pre-line', 'break-spaces'] }
         }
@@ -3731,14 +3731,8 @@ function validatePresentationRule(raw) {
         visualInvalid('presentation.node');
     if (rule.part === 'surface' && (rule.node !== undefined || rule.shape !== undefined || Object.keys(set).some(k => k !== 'background' && k !== 'color')))
         visualInvalid('presentation.surface');
-    if (Object.keys(set).length > 24)
+    if (Object.keys(set).length > 24 || !Object.values(set).every(validPartValue))
         visualInvalid('presentation.set');
-    for (const [property, value] of Object.entries(set)) {
-        if (!validPartValue(value))
-            visualInvalid('presentation.set');
-        if (!visualOptionStyleEnumValue(property, value))
-            visualInvalid('presentation.set');
-    }
 }
 function validatePresentationNavigation(value) {
     const spec = VISUAL.presentation;
@@ -3919,7 +3913,7 @@ function visualOptionGridLine(value) {
     });
 }
 function visualOptionTrackToken(token) {
-    if (['auto', 'min-content', 'max-content', 'none', 'subgrid', 'masonry'].includes(token))
+    if (['auto', 'min-content', 'max-content'].includes(token))
         return true;
     if (/^var\(--[a-z0-9-]+\)$/.test(token))
         return true;
@@ -3930,7 +3924,20 @@ function visualOptionTrackToken(token) {
 }
 function visualOptionTrackList(value) {
     const tokens = value.trim().split(/\s+/).filter(Boolean);
-    return tokens.length >= 1 && tokens.length <= 32 && tokens.every(visualOptionTrackToken);
+    if (tokens.length === 0 || tokens.length > 32)
+        return false;
+    if (tokens.some(token => ['none', 'subgrid', 'masonry'].includes(token)))
+        return tokens.length === 1;
+    return tokens.every(visualOptionTrackToken);
+}
+function visualOptionFunctionArgument(name, argument) {
+    if (name !== 'scale')
+        return false;
+    const parts = argument
+        .trim()
+        .split(/[\s,]+/)
+        .filter(Boolean);
+    return parts.length >= 1 && parts.length <= 2 && parts.every(part => /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(part));
 }
 function visualOptionFunctionList(value, rule) {
     const keywords = rule.values ?? [];
@@ -3951,21 +3958,22 @@ function visualOptionFunctionList(value, rule) {
         if (value[index] === '(') {
             if (!functions.includes(name))
                 return false;
-            let depth = 0;
-            while (index < value.length) {
+            const argumentStart = index + 1;
+            let depth = 1;
+            index = argumentStart;
+            while (index < value.length && depth > 0) {
                 if (value[index] === '(')
                     depth++;
-                else if (value[index] === ')') {
+                else if (value[index] === ')')
                     depth--;
-                    if (depth === 0) {
-                        index++;
-                        break;
-                    }
-                }
-                index++;
+                if (depth > 0)
+                    index++;
             }
             if (depth !== 0)
                 return false;
+            if (!visualOptionFunctionArgument(name, value.slice(argumentStart, index)))
+                return false;
+            index++;
         }
         else if (!keywords.includes(name))
             return false;
@@ -3974,6 +3982,27 @@ function visualOptionFunctionList(value, rule) {
             return false;
     }
     return count > 0;
+}
+function visualOptionPlaceItems(value) {
+    const tokens = value.trim().split(/\s+/).filter(Boolean);
+    if (tokens.length === 0 || tokens.length > 4)
+        return false;
+    const keywords = ['normal', 'stretch', 'center', 'start', 'end', 'flex-start', 'flex-end', 'baseline', 'self-start', 'self-end', 'left', 'right'];
+    const modified = ['center', 'start', 'end', 'flex-start', 'flex-end', 'self-start', 'self-end', 'left', 'right'];
+    let index = 0;
+    let items = 0;
+    while (index < tokens.length && items < 2) {
+        if (tokens[index] === 'safe' || tokens[index] === 'unsafe') {
+            index++;
+            if (index >= tokens.length || !modified.includes(tokens[index]))
+                return false;
+        }
+        else if (!keywords.includes(tokens[index]))
+            return false;
+        index++;
+        items++;
+    }
+    return items >= 1 && index === tokens.length;
 }
 function visualOptionStyleEnumValue(property, value) {
     if (!Object.hasOwn(visualOptionSpec.styleEnumRules, property))
@@ -3989,7 +4018,11 @@ function visualOptionStyleEnumValue(property, value) {
         return visualOptionGridLine(value);
     if (rule.kind === 'track-list')
         return visualOptionTrackList(value);
-    return visualOptionFunctionList(value, rule);
+    if (rule.kind === 'function-list')
+        return visualOptionFunctionList(value, rule);
+    if (rule.kind === 'place-items')
+        return visualOptionPlaceItems(value);
+    return false;
 }
 // eslint-disable-next-line @typescript-eslint/max-params -- Option binding parser keeps manifest context for public ref checks.
 function visualOptionBinding(raw, field, manifest, permissive = false) {

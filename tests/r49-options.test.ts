@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {describe, expect, test} from 'vitest'
-import {VISUAL, VISUAL_OPTIONS_MIN_APP, parseVisualPresetOptions, validateManifest, validateVisualDocument, visualDocumentMinimumApp} from '../packages/plugin-sdk/contract.mjs'
+import {VISUAL, VISUAL_OPTIONS_MIN_APP, parseLayoutPresentation, parseVisualPresetOptions, validateManifest, validateVisualDocument, visualDocumentMinimumApp} from '../packages/plugin-sdk/contract.mjs'
 import type {PluginManifest} from '../packages/plugin-sdk/sdk.mjs'
 import {buildVisualCatalog} from '../src/features/visual/rules'
 import {pluginReleases, type PluginEntry, type PluginSnapshot} from '../src/services/pluginRegistry'
@@ -132,6 +132,16 @@ function assertSharedAcceptance(id: string): void {
 }
 const positive = fixture.cases.find(item => item.id === 'options-valid-and-basic-all-types')!
 const legacy = fixture.cases.find(item => item.id === 'legacy-preset-without-options-valid-min-0-6-3')!
+function styleOptionPreset(property: string, value: string): {preset: Record<string, unknown>; documents: Map<string, unknown>} {
+  const documents = documentsFor(positive)
+  const preset = structuredClone(positive.files['presets/player.json']) as Record<string, unknown>
+  const option = (preset.options as Record<string, unknown>[]).find(item => item.id === 'layout_mode')!
+  option.values = [value]
+  option.default = value
+  ;(option.bindings as Record<string, unknown>[])[0].property = property
+  documents.set('parity.options/presets/player', preset)
+  return {preset, documents}
+}
 
 describe('R49 preset option contract', () => {
   test('publishes a 0.6.4 option gate while legacy presets remain 0.6.0/0.6.3 compatible', () => {
@@ -178,25 +188,78 @@ describe('R49 preset option contract', () => {
     assertSharedAcceptance(id)
   })
 
-  test.each(['options-rejected-style-enum-invalid-align-items'])('style enum property regression sample matches SDK, archive and host acceptance: %s', id => {
+  test.each([
+    'options-rejected-style-enum-invalid-align-items',
+    'options-rejected-style-enum-invalid-place-items-modifier',
+    'options-rejected-style-enum-invalid-place-items-combo',
+    'options-rejected-style-enum-invalid-transform-args',
+    'options-rejected-style-enum-invalid-mask-image-args',
+    'options-rejected-style-enum-invalid-grid-template-columns-mixed'
+  ])('style enum property regression sample matches SDK, archive and host acceptance: %s', id => {
     assertSharedAcceptance(id)
   })
 
-  test('layout presentation enum properties follow per-property value rules', () => {
-    const layout = structuredClone(positive.files['layouts/player.json']) as Record<string, unknown>
-    layout.presentation = {rules: [{part: 'queue', set: {'align-items': 'row'}}]}
-    expect(() => validateVisualDocument(positive.manifest as unknown as PluginManifest, 'layouts', layout)).toThrow()
-    layout.presentation = {rules: [{part: 'queue', set: {'align-items': 'center'}}]}
-    expect(() => validateVisualDocument(positive.manifest as unknown as PluginManifest, 'layouts', layout)).not.toThrow()
+  test('legacy layout presentation keeps bounded static style values without option-only enum rules', () => {
+    const candidate = fixture.cases.find(item => item.id === 'legacy-layout-presentation-static-style-valid')
+    expect(candidate, 'legacy-layout-presentation-static-style-valid').toBeDefined()
+    if (!candidate) return
+    const layout = candidate.files['layouts/player.json'] as Record<string, unknown>
+    expect(() => validateVisualDocument(candidate.manifest as unknown as PluginManifest, 'layouts', layout)).not.toThrow()
+    expect(() => parseLayoutPresentation(layout.presentation)).not.toThrow()
   })
 
-  test('every enum style property has a bounded value rule', () => {
-    const rules = (VISUAL.options as unknown as {styleEnumRules?: Record<string, unknown>}).styleEnumRules ?? {}
+  test('option style enum bindings use declarative syntax rules for valid and invalid values', () => {
+    for (const [property, value] of Object.entries({
+      'align-items': 'center',
+      'place-items': 'safe center',
+      transform: 'scale(.87)',
+      'mask-image': 'none',
+      'grid-template-columns': '2fr 1fr',
+      'grid-column': '1 / -1',
+      'grid-row': '1',
+      overflow: 'hidden auto'
+    })) {
+      const {preset, documents} = styleOptionPreset(property, value)
+      expect(() => validateVisualDocument(positive.manifest as unknown as PluginManifest, 'presets', preset, {documents}), `${property}: ${value}`).not.toThrow()
+    }
+    for (const [property, value] of Object.entries({
+      'align-items': 'row',
+      'place-items': 'safe',
+      transform: 'scale(row)',
+      'mask-image': 'linear-gradient(row)',
+      'grid-template-columns': '1fr none'
+    })) {
+      const {preset, documents} = styleOptionPreset(property, value)
+      expect(() => validateVisualDocument(positive.manifest as unknown as PluginManifest, 'presets', preset, {documents}), `${property}: ${value}`).toThrow()
+    }
+    for (const value of ['safe safe', 'center row']) {
+      const {preset, documents} = styleOptionPreset('place-items', value)
+      expect(() => validateVisualDocument(positive.manifest as unknown as PluginManifest, 'presets', preset, {documents}), `place-items: ${value}`).toThrow()
+    }
+  })
+
+  test('every enum style property has a bounded declarative rule', () => {
+    const rules = (VISUAL.options as unknown as {styleEnumRules?: Record<string, {readonly kind?: unknown; readonly values?: unknown; readonly functions?: unknown; readonly maxTokens?: unknown}>}).styleEnumRules ?? {}
     const properties = Object.entries(VISUAL.options.styleKinds)
       .filter(([, kind]) => kind === 'enum')
       .map(([property]) => property)
     expect(properties.length).toBeGreaterThan(0)
-    for (const property of properties) expect(rules[property], property).toBeDefined()
+    const kinds = new Set(['values', 'tokens', 'grid-line', 'track-list', 'function-list', 'place-items'])
+    for (const property of properties) {
+      const rule = rules[property]
+      expect(kinds.has(String(rule?.kind)), property).toBe(true)
+      if (rule?.kind === 'values' || rule?.kind === 'tokens') {
+        expect(Array.isArray(rule?.values), property).toBe(true)
+        const values = rule?.values as string[]
+        expect(values.length, property).toBeGreaterThan(0)
+        expect(new Set(values).size, property).toBe(values.length)
+      }
+      if (rule?.kind === 'tokens') expect(Number.isInteger(rule?.maxTokens), property).toBe(true)
+      if (rule?.kind === 'function-list') {
+        expect(Array.isArray(rule?.values), property).toBe(true)
+        expect(Array.isArray(rule?.functions), property).toBe(true)
+      }
+    }
   })
 
   test('shared actual archives match SDK/CLI archive validation and host catalog assessment', () => {

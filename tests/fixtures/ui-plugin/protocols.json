@@ -3999,12 +3999,9 @@
             ]
           },
           "filter": {
-            "kind": "function-list",
+            "kind": "values",
             "values": [
               "none"
-            ],
-            "functions": [
-              "var"
             ]
           },
           "flex-direction": {
@@ -4083,14 +4080,9 @@
             ]
           },
           "mask-image": {
-            "kind": "function-list",
+            "kind": "values",
             "values": [
               "none"
-            ],
-            "functions": [
-              "linear-gradient",
-              "radial-gradient",
-              "var"
             ]
           },
           "object-fit": {
@@ -4115,24 +4107,7 @@
             ]
           },
           "place-items": {
-            "kind": "tokens",
-            "maxTokens": 2,
-            "values": [
-              "normal",
-              "stretch",
-              "center",
-              "start",
-              "end",
-              "flex-start",
-              "flex-end",
-              "baseline",
-              "self-start",
-              "self-end",
-              "safe",
-              "unsafe",
-              "left",
-              "right"
-            ]
+            "kind": "place-items"
           },
           "pointer-events": {
             "kind": "values",
@@ -4184,8 +4159,7 @@
               "none"
             ],
             "functions": [
-              "scale",
-              "var"
+              "scale"
             ]
           },
           "visibility": {
