@@ -66,7 +66,11 @@ describe('R50 review: numeric option step and local style runtime alignment', ()
       ...baseSnapshot,
       preset: {
         ...baseSnapshot.preset!,
-        options: baseSnapshot.preset!.options!.map(option => (option.id === 'ticks' ? ticks : option.id === 'caption' ? caption : option))
+        options: baseSnapshot.preset!.options!.map(option => {
+          if (option.id === 'ticks') return ticks
+          if (option.id === 'caption') return caption
+          return option
+        })
       }
     }
     expect(isVisualOptionValueCompatible(ticks, 1)).toBe(true)
