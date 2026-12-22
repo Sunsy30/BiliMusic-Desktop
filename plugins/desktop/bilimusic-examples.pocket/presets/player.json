@@ -91,8 +91,8 @@
     {
       "id": "progress_color",
       "type": "color",
-      "label": "进度颜色",
-      "default": "#B7E2FF",
+      "label": "进度时间与转盘点缀",
+      "default": "#095AA7",
       "group": "外观",
       "order": 30,
       "platforms": [
@@ -106,7 +106,7 @@
           "target": "layout:player",
           "instancePath": "frame",
           "contributionRef": "bilimusic-examples.pocket/layouts/player",
-          "part": "progress",
+          "part": "progress.time",
           "property": "color"
         },
         {

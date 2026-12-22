@@ -194,7 +194,7 @@ describe('R55 official visual preset options', () => {
     ).toBeUndefined()
 
     expect(visualStyleOverridesForLayout(pocketAppearance, 'layout:player', 'bilimusic-examples.pocket/layouts/player')).toEqual(
-      expect.arrayContaining([expect.objectContaining({node: 'frame', part: 'surface', property: 'color', value: '#102030'}), expect.objectContaining({node: 'frame', part: 'progress', property: 'color', value: '#B7E2FF'})])
+      expect.arrayContaining([expect.objectContaining({node: 'frame', part: 'surface', property: 'color', value: '#102030'}), expect.objectContaining({node: 'frame', part: 'progress.time', property: 'color', value: '#095AA7'})])
     )
     expect(visualStyleOverridesForLayout(pocketAppearance, 'layout:player', 'bilimusic-examples.dream/layouts/player')).toEqual([])
     expect(
@@ -206,7 +206,7 @@ describe('R55 official visual preset options', () => {
     ).toMatchObject({
       face: '#102030',
       ticks: 24,
-      accent: '#B7E2FF'
+      accent: '#095AA7'
     })
   })
 
