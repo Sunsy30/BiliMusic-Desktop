@@ -1704,6 +1704,7 @@ export const VISUAL = {
     'options': {
         'schema': 1,
         'minimumApp': '0.6.4',
+        'stepTolerance': 1e-9,
         'limits': { 'options': 64, 'bindings': 16, 'pathLength': 384, 'pathSegments': 12, 'labelLength': 160, 'groupLength': 64, 'valueLabels': 32 },
         'targetTypes': ['component', 'effect', 'style', 'region'],
         'tiers': ['basic', 'advanced'],
@@ -1771,6 +1772,118 @@ export const VISUAL = {
             'white-space': 'enum',
             'width': 'number',
             'z-index': 'number'
+        },
+        'styleEnumRules': {
+            'align-items': {
+                'kind': 'values',
+                'values': [
+                    'normal',
+                    'stretch',
+                    'center',
+                    'start',
+                    'end',
+                    'flex-start',
+                    'flex-end',
+                    'baseline',
+                    'self-start',
+                    'self-end',
+                    'safe center',
+                    'unsafe center',
+                    'safe start',
+                    'unsafe start',
+                    'safe end',
+                    'unsafe end',
+                    'safe flex-start',
+                    'unsafe flex-start',
+                    'safe flex-end',
+                    'unsafe flex-end',
+                    'safe self-start',
+                    'unsafe self-start',
+                    'safe self-end',
+                    'unsafe self-end'
+                ]
+            },
+            'align-self': {
+                'kind': 'values',
+                'values': [
+                    'auto',
+                    'normal',
+                    'stretch',
+                    'center',
+                    'start',
+                    'end',
+                    'flex-start',
+                    'flex-end',
+                    'baseline',
+                    'self-start',
+                    'self-end',
+                    'safe center',
+                    'unsafe center',
+                    'safe start',
+                    'unsafe start',
+                    'safe end',
+                    'unsafe end',
+                    'safe flex-start',
+                    'unsafe flex-start',
+                    'safe flex-end',
+                    'unsafe flex-end',
+                    'safe self-start',
+                    'unsafe self-start',
+                    'safe self-end',
+                    'unsafe self-end'
+                ]
+            },
+            'display': {
+                'kind': 'values',
+                'values': ['none', 'block', 'inline', 'inline-block', 'flex', 'inline-flex', 'grid', 'inline-grid', 'contents', 'flow-root', 'list-item', 'table', 'inline-table', 'table-row', 'table-cell', 'table-column', 'table-row-group', 'table-header-group', 'table-footer-group', 'table-caption']
+            },
+            'filter': { 'kind': 'function-list', 'values': ['none'], 'functions': ['var'] },
+            'flex-direction': { 'kind': 'values', 'values': ['row', 'row-reverse', 'column', 'column-reverse'] },
+            'flex-wrap': { 'kind': 'values', 'values': ['nowrap', 'wrap', 'wrap-reverse'] },
+            'font-family': { 'kind': 'values', 'values': ['system-ui', 'sans-serif', 'serif', 'monospace', 'cursive', 'fantasy', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded'] },
+            'grid-column': { 'kind': 'grid-line' },
+            'grid-row': { 'kind': 'grid-line' },
+            'grid-template-columns': { 'kind': 'track-list' },
+            'isolation': { 'kind': 'values', 'values': ['auto', 'isolate'] },
+            'justify-content': {
+                'kind': 'values',
+                'values': [
+                    'normal',
+                    'flex-start',
+                    'flex-end',
+                    'center',
+                    'space-between',
+                    'space-around',
+                    'space-evenly',
+                    'start',
+                    'end',
+                    'stretch',
+                    'left',
+                    'right',
+                    'safe center',
+                    'unsafe center',
+                    'safe start',
+                    'unsafe start',
+                    'safe end',
+                    'unsafe end',
+                    'safe flex-start',
+                    'unsafe flex-start',
+                    'safe flex-end',
+                    'unsafe flex-end'
+                ]
+            },
+            'mask-image': { 'kind': 'function-list', 'values': ['none'], 'functions': ['linear-gradient', 'radial-gradient', 'var'] },
+            'object-fit': { 'kind': 'values', 'values': ['contain', 'cover', 'fill', 'none', 'scale-down'] },
+            'overflow': { 'kind': 'tokens', 'maxTokens': 2, 'values': ['visible', 'hidden', 'clip', 'scroll', 'auto'] },
+            'place-items': { 'kind': 'tokens', 'maxTokens': 2, 'values': ['normal', 'stretch', 'center', 'start', 'end', 'flex-start', 'flex-end', 'baseline', 'self-start', 'self-end', 'safe', 'unsafe', 'left', 'right'] },
+            'pointer-events': { 'kind': 'values', 'values': ['auto', 'none'] },
+            'position': { 'kind': 'values', 'values': ['static', 'relative', 'absolute'] },
+            'text-align': { 'kind': 'values', 'values': ['start', 'end', 'left', 'right', 'center', 'justify', 'match-parent'] },
+            'text-overflow': { 'kind': 'values', 'values': ['clip', 'ellipsis'] },
+            'text-wrap': { 'kind': 'values', 'values': ['wrap', 'nowrap', 'balance', 'pretty', 'stable'] },
+            'transform': { 'kind': 'function-list', 'values': ['none'], 'functions': ['scale', 'var'] },
+            'visibility': { 'kind': 'values', 'values': ['visible', 'hidden', 'collapse'] },
+            'white-space': { 'kind': 'values', 'values': ['normal', 'nowrap', 'pre', 'pre-wrap', 'pre-line', 'break-spaces'] }
         }
     },
     'sensitiveTokens': ['account', 'uid', 'token', 'secret', 'password', 'cookie', 'credential', 'authorization', 'session', 'file', 'path', 'url', 'origin', 'query', 'permission', 'grant', 'html', 'script', 'css', 'selector']
@@ -3618,8 +3731,14 @@ function validatePresentationRule(raw) {
         visualInvalid('presentation.node');
     if (rule.part === 'surface' && (rule.node !== undefined || rule.shape !== undefined || Object.keys(set).some(k => k !== 'background' && k !== 'color')))
         visualInvalid('presentation.surface');
-    if (Object.keys(set).length > 24 || !Object.values(set).every(validPartValue))
+    if (Object.keys(set).length > 24)
         visualInvalid('presentation.set');
+    for (const [property, value] of Object.entries(set)) {
+        if (!validPartValue(value))
+            visualInvalid('presentation.set');
+        if (!visualOptionStyleEnumValue(property, value))
+            visualInvalid('presentation.set');
+    }
 }
 function validatePresentationNavigation(value) {
     const spec = VISUAL.presentation;
@@ -3775,6 +3894,103 @@ function visualOptionLayoutTarget(value, field) {
         visualInvalid(field);
     return target;
 }
+function visualOptionOnStep(value, origin, step) {
+    const quotient = (value - origin) / step;
+    return Math.abs(quotient - Math.round(quotient)) <= visualOptionSpec.stepTolerance;
+}
+function visualOptionNumberAllowed(bounds, value) {
+    if (!Number.isFinite(value))
+        return false;
+    if (bounds.min !== undefined && value < bounds.min)
+        return false;
+    if (bounds.max !== undefined && value > bounds.max)
+        return false;
+    return bounds.step === undefined || visualOptionOnStep(value, bounds.min ?? 0, bounds.step);
+}
+function visualOptionGridLine(value) {
+    const sides = value.split('/');
+    if (sides.length < 1 || sides.length > 2)
+        return false;
+    return sides.every(side => {
+        const tokens = side.trim().split(/\s+/).filter(Boolean);
+        if (tokens.length === 1)
+            return tokens[0] === 'auto' || /^-?[1-9]\d*$/.test(tokens[0]);
+        return tokens.length === 2 && tokens[0] === 'span' && /^[1-9]\d*$/.test(tokens[1]);
+    });
+}
+function visualOptionTrackToken(token) {
+    if (['auto', 'min-content', 'max-content', 'none', 'subgrid', 'masonry'].includes(token))
+        return true;
+    if (/^var\(--[a-z0-9-]+\)$/.test(token))
+        return true;
+    const match = /^(\d+(?:\.\d+)?|\.\d+)(fr|px|%|em|rem|vh|vw|vmin|vmax|ch)?$/.exec(token);
+    if (!match)
+        return false;
+    return match[2] !== undefined || Number(match[1]) === 0;
+}
+function visualOptionTrackList(value) {
+    const tokens = value.trim().split(/\s+/).filter(Boolean);
+    return tokens.length >= 1 && tokens.length <= 32 && tokens.every(visualOptionTrackToken);
+}
+function visualOptionFunctionList(value, rule) {
+    const keywords = rule.values ?? [];
+    const functions = rule.functions ?? [];
+    let index = 0;
+    let count = 0;
+    while (index < value.length) {
+        while (index < value.length && /[\s,]/.test(value[index]))
+            index++;
+        if (index >= value.length)
+            break;
+        const start = index;
+        while (index < value.length && /[A-Za-z0-9_-]/.test(value[index]))
+            index++;
+        if (index === start)
+            return false;
+        const name = value.slice(start, index);
+        if (value[index] === '(') {
+            if (!functions.includes(name))
+                return false;
+            let depth = 0;
+            while (index < value.length) {
+                if (value[index] === '(')
+                    depth++;
+                else if (value[index] === ')') {
+                    depth--;
+                    if (depth === 0) {
+                        index++;
+                        break;
+                    }
+                }
+                index++;
+            }
+            if (depth !== 0)
+                return false;
+        }
+        else if (!keywords.includes(name))
+            return false;
+        count++;
+        if (index < value.length && !/[\s,]/.test(value[index]))
+            return false;
+    }
+    return count > 0;
+}
+function visualOptionStyleEnumValue(property, value) {
+    if (!Object.hasOwn(visualOptionSpec.styleEnumRules, property))
+        return true;
+    const rule = visualOptionSpec.styleEnumRules[property];
+    if (rule.kind === 'values')
+        return (rule.values ?? []).includes(value);
+    if (rule.kind === 'tokens') {
+        const tokens = value.trim().split(/\s+/).filter(Boolean);
+        return tokens.length >= 1 && tokens.length <= (rule.maxTokens ?? 1) && tokens.every(token => (rule.values ?? []).includes(token));
+    }
+    if (rule.kind === 'grid-line')
+        return visualOptionGridLine(value);
+    if (rule.kind === 'track-list')
+        return visualOptionTrackList(value);
+    return visualOptionFunctionList(value, rule);
+}
 // eslint-disable-next-line @typescript-eslint/max-params -- Option binding parser keeps manifest context for public ref checks.
 function visualOptionBinding(raw, field, manifest, permissive = false) {
     if (!plain(raw))
@@ -3852,8 +4068,10 @@ function visualOptionDeclarationInfo(raw, field, manifest, presetPlatforms, inde
         if (item.unit !== undefined)
             unit = visualChoice(item.unit, field + '.unit', visualParamUnitSet);
         if (item.default !== undefined) {
-            visualNumberParamDefault(item.default, field + '.default', { min, max });
-            defaultValue = item.default;
+            const fallback = visualNumber(item.default, field + '.default', { min: -1e9, max: 1e9 });
+            if (!visualOptionNumberAllowed({ min, max, step }, fallback))
+                visualInvalid(field + '.default');
+            defaultValue = fallback;
         }
     }
     else if (type === 'color') {
@@ -3923,6 +4141,8 @@ function visualOptionDeclarationInfo(raw, field, manifest, presetPlatforms, inde
             const kind = visualOptionSpec.styleKinds[binding.property];
             if (!kind)
                 visualInvalid(field + '.bindings');
+            if (binding.part === 'surface' && binding.property !== 'background' && binding.property !== 'color')
+                visualInvalid(field + '.bindings');
             if (kind === 'color' && type !== 'color')
                 visualInvalid(field + '.bindings');
             if (kind === 'number' && type !== 'number')
@@ -3930,10 +4150,12 @@ function visualOptionDeclarationInfo(raw, field, manifest, presetPlatforms, inde
             if (kind === 'enum' && type !== 'enum')
                 visualInvalid(field + '.bindings');
             if (kind === 'enum' && type === 'enum') {
+                if (!Object.hasOwn(visualOptionSpec.styleEnumRules, binding.property))
+                    visualInvalid(field + '.bindings');
                 for (const value of values ?? [])
-                    if (!validPartValue(value))
+                    if (!validPartValue(value) || !visualOptionStyleEnumValue(binding.property, value))
                         visualInvalid(field + '.values');
-                if (defaultValue !== undefined && !validPartValue(String(defaultValue)))
+                if (defaultValue !== undefined && (!validPartValue(String(defaultValue)) || !visualOptionStyleEnumValue(binding.property, String(defaultValue))))
                     visualInvalid(field + '.default');
             }
         }
@@ -3965,8 +4187,7 @@ function visualOptionAccepts(declaration, value) {
     if (!isVisualOptionScalar(value))
         return false;
     if (declaration.type === 'number') {
-        const numberValue = value;
-        return Number.isFinite(numberValue) && (declaration.min === undefined || numberValue >= declaration.min) && (declaration.max === undefined || numberValue <= declaration.max) && (declaration.step === undefined || Math.abs(numberValue / declaration.step - Math.round(numberValue / declaration.step)) < 1e-9);
+        return visualOptionNumberAllowed(declaration, value);
     }
     if (declaration.type === 'boolean')
         return typeof value === 'boolean';
@@ -4032,7 +4253,9 @@ function visualOptionIndexLayout(document) {
         for (const breakpoint of document.breakpoints)
             if (plain(breakpoint))
                 walk(breakpoint.root, []);
-    return { regions, components, nodesByPath };
+    const root = document.root;
+    const rootPath = plain(root) && validRegionId(root.id) ? root.id : undefined;
+    return { regions, components, nodesByPath, ...(rootPath !== undefined ? { rootPath } : {}) };
 }
 function visualPresetMergedForPlatform(item, platform) {
     const bindings = {};
@@ -4061,15 +4284,21 @@ function visualOptionParamMatches(option, target) {
     if (option.type !== target.type)
         return false;
     if (option.type === 'number') {
-        if (target.min !== undefined && option.min !== undefined && option.min < target.min)
+        if (target.min !== undefined && (option.min === undefined || option.min < target.min))
             return false;
-        if (target.max !== undefined && option.max !== undefined && option.max > target.max)
+        if (target.max !== undefined && (option.max === undefined || option.max > target.max))
             return false;
-        if (option.default !== undefined) {
-            const value = option.default;
-            if ((target.min !== undefined && value < target.min) || (target.max !== undefined && value > target.max))
+        if (target.step !== undefined) {
+            if (option.step === undefined)
+                return false;
+            const targetOrigin = target.min ?? 0;
+            if (!visualOptionOnStep(option.min ?? 0, targetOrigin, target.step))
+                return false;
+            if (!visualOptionOnStep(option.step, 0, target.step))
                 return false;
         }
+        if (option.default !== undefined && !visualOptionNumberAllowed(target, option.default))
+            return false;
         return true;
     }
     if (option.type === 'enum') {
@@ -4166,6 +4395,8 @@ function visualValidateOptionTargets(manifest, item, category, effectivePlatform
                         visualInvalid(bindingField, 'Style binding must target the preset layout');
                     if (!index.nodesByPath.has(binding.instancePath))
                         visualInvalid(bindingField, 'Unknown option style instance path');
+                    if (binding.part === 'surface' && (index.rootPath === undefined || binding.instancePath !== index.rootPath))
+                        visualInvalid(bindingField, 'Surface style binding must target the layout root');
                 }
                 else {
                     if (binding.contributionRef !== layoutRef)

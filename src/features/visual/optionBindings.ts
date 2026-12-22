@@ -74,6 +74,79 @@ export type VisualOptionDraftLike = {
 
 const COLOR_PATTERN = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/
 const STRING_UNITS = new Set(['px', 'deg', 'ms'])
+const OPTION_SPEC = VISUAL.options as {
+  readonly stepTolerance: number
+  readonly styleEnumRules: Readonly<Record<string, {readonly kind: 'values' | 'tokens' | 'grid-line' | 'track-list' | 'function-list'; readonly values?: readonly string[]; readonly maxTokens?: number; readonly functions?: readonly string[]}>>
+}
+const STEP_TOLERANCE = OPTION_SPEC.stepTolerance ?? 1e-9
+
+function styleGridLine(value: string): boolean {
+  const sides = value.split('/')
+  if (sides.length < 1 || sides.length > 2) return false
+  return sides.every(side => {
+    const tokens = side.trim().split(/\s+/).filter(Boolean)
+    if (tokens.length === 1) return tokens[0] === 'auto' || /^-?[1-9]\d*$/.test(tokens[0])
+    return tokens.length === 2 && tokens[0] === 'span' && /^[1-9]\d*$/.test(tokens[1])
+  })
+}
+
+function styleTrackToken(token: string): boolean {
+  if (['auto', 'min-content', 'max-content', 'none', 'subgrid', 'masonry'].includes(token)) return true
+  if (/^var\(--[a-z0-9-]+\)$/.test(token)) return true
+  const match = /^(\d+(?:\.\d+)?|\.\d+)(fr|px|%|em|rem|vh|vw|vmin|vmax|ch)?$/.exec(token)
+  if (!match) return false
+  return match[2] !== undefined || Number(match[1]) === 0
+}
+
+function styleFunctionList(value: string, rule: {readonly values?: readonly string[]; readonly functions?: readonly string[]}): boolean {
+  const keywords = rule.values ?? []
+  const functions = rule.functions ?? []
+  let index = 0
+  let count = 0
+  while (index < value.length) {
+    while (index < value.length && /[\s,]/.test(value[index])) index++
+    if (index >= value.length) break
+    const start = index
+    while (index < value.length && /[A-Za-z0-9_-]/.test(value[index])) index++
+    if (index === start) return false
+    const name = value.slice(start, index)
+    if (value[index] === '(') {
+      if (!functions.includes(name)) return false
+      let depth = 0
+      while (index < value.length) {
+        if (value[index] === '(') depth++
+        else if (value[index] === ')') {
+          depth--
+          if (depth === 0) {
+            index++
+            break
+          }
+        }
+        index++
+      }
+      if (depth !== 0) return false
+    } else if (!keywords.includes(name)) return false
+    count++
+    if (index < value.length && !/[\s,]/.test(value[index])) return false
+  }
+  return count > 0
+}
+
+function styleEnumValueAllowed(property: string, value: string): boolean {
+  if (!hasOwn(OPTION_SPEC.styleEnumRules, property)) return true
+  const rule = OPTION_SPEC.styleEnumRules[property]
+  if (rule.kind === 'values') return (rule.values ?? []).includes(value)
+  if (rule.kind === 'tokens') {
+    const tokens = value.trim().split(/\s+/).filter(Boolean)
+    return tokens.length >= 1 && tokens.length <= (rule.maxTokens ?? 1) && tokens.every(token => (rule.values ?? []).includes(token))
+  }
+  if (rule.kind === 'grid-line') return styleGridLine(value)
+  if (rule.kind === 'track-list') {
+    const tokens = value.trim().split(/\s+/).filter(Boolean)
+    return tokens.length >= 1 && tokens.length <= 32 && tokens.every(styleTrackToken)
+  }
+  return styleFunctionList(value, rule)
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -130,7 +203,11 @@ function numberOptionCompatible(declaration: VisualOptionDeclaration, value: unk
   if (typeof value !== 'number' || !Number.isFinite(value)) return false
   if (declaration.min !== undefined && value < declaration.min) return false
   if (declaration.max !== undefined && value > declaration.max) return false
-  if (declaration.step !== undefined && Math.abs(value / declaration.step - Math.round(value / declaration.step)) >= 1e-9) return false
+  if (declaration.step !== undefined) {
+    const origin = declaration.min ?? 0
+    const quotient = (value - origin) / declaration.step
+    if (Math.abs(quotient - Math.round(quotient)) > STEP_TOLERANCE) return false
+  }
   return true
 }
 
@@ -163,10 +240,10 @@ function snapshotCompositionRef(snapshot: VisualSelectionSnapshot | undefined): 
 
 function resolveOptionTable(composition: VisualComposition, compositionRef: string | undefined, optionId: string, declaration: VisualOptionDeclaration, scopeChain: readonly string[]): {readonly value: VisualLayoutValue; readonly source: 'default' | 'override'; readonly scope?: string} | undefined {
   let override: {readonly value: VisualLayoutValue; readonly scope: string} | undefined
+  const references = compositionRef ? [compositionRef] : [VISUAL_OPTION_PARAM_WILDCARD_REF]
   for (const scope of scopeChain) {
     const scoped = composition.optionParams?.[scope]
     if (!scoped) continue
-    const references = [compositionRef, VISUAL_OPTION_PARAM_WILDCARD_REF].filter((value): value is string => Boolean(value))
     for (const reference of references) {
       const entry = scoped[reference]
       if (!entry || !hasOwn(entry, optionId)) continue
@@ -187,7 +264,17 @@ function optionPlatformAllowed(declaration: VisualOptionDeclaration, platform: s
   return !platforms || platforms.length === 0 || platforms.includes(platform as never)
 }
 
-function activeOptionIds(options: readonly VisualOptionDeclaration[], values: ReadonlyMap<string, {readonly value: VisualLayoutValue; readonly platformAllowed: boolean}>, platform: string): Set<string> {
+type ResolvedOptionState = {
+  readonly value: VisualLayoutValue
+  readonly source: 'default' | 'override'
+  readonly scope?: string
+  readonly platformAllowed: boolean
+  /** False when the declaration has no default and no user override: `value`
+   * is only a control placeholder and never participates in conditions. */
+  readonly assigned: boolean
+}
+
+function activeOptionIds(options: readonly VisualOptionDeclaration[], values: ReadonlyMap<string, ResolvedOptionState>, platform: string): Set<string> {
   const byId = new Map(options.map(option => [option.id, option]))
   const cache = new Map<string, boolean>()
   const visiting = new Set<string>()
@@ -204,6 +291,7 @@ function activeOptionIds(options: readonly VisualOptionDeclaration[], values: Re
       const targetResolved = values.get(option.when.option)
       if (!target || !targetResolved || !targetResolved.platformAllowed || !optionPlatformAllowed(target, platform)) active = false
       else if (!evaluate(option.when.option)) active = false
+      else if (!targetResolved.assigned) active = false
       else active = Object.is(targetResolved.value, option.when.equals)
     }
     visiting.delete(id)
@@ -247,14 +335,15 @@ function resolveOptionValues(snapshot: VisualSelectionSnapshot | undefined, comp
   const platform = context?.platform ?? snapshot?.platform ?? ''
   const compositionRef = snapshotCompositionRef(snapshot)
   const scopeChain = visualAdjustmentScopeChain(contextFromSnapshot(snapshot, context))
-  const resolved = new Map<string, {readonly value: VisualLayoutValue; readonly source: 'default' | 'override'; readonly scope?: string; readonly platformAllowed: boolean}>()
+  const resolved = new Map<string, ResolvedOptionState>()
   for (const option of options) {
     const found = resolveOptionTable(composition, compositionRef, option.id, option, scopeChain)
     resolved.set(option.id, {
       value: found?.value ?? visualOptionDefaultValue(option),
       source: found?.source ?? 'default',
       ...(found?.scope ? {scope: found.scope} : {}),
-      platformAllowed: optionPlatformAllowed(option, platform)
+      platformAllowed: optionPlatformAllowed(option, platform),
+      assigned: found !== undefined
     })
   }
   const active = activeOptionIds(options, resolved, platform)
@@ -333,11 +422,13 @@ function resolveLayoutTarget(snapshot: VisualSelectionSnapshot, composition: Vis
 type LayoutIndex = {
   readonly nodesByPath: ReadonlyMap<string, VisualLayoutNode>
   readonly regions: readonly {readonly id: string; readonly path: string; readonly node: VisualLayoutNode}[]
+  readonly rootPath?: string
 }
 
 function indexLayout(layout: VisualLayoutDocument): LayoutIndex {
   const nodesByPath = new Map<string, VisualLayoutNode>()
   const regions: {id: string; path: string; node: VisualLayoutNode}[] = []
+  const rootPath = typeof layout.root.id === 'string' && isVisualRegionId(layout.root.id) ? layout.root.id : undefined
   const walk = (node: VisualLayoutNode, parent: readonly string[]) => {
     const segments = typeof node.id === 'string' && isVisualRegionId(node.id) ? [...parent, node.id] : [...parent]
     const path = segments.join('/')
@@ -350,7 +441,7 @@ function indexLayout(layout: VisualLayoutDocument): LayoutIndex {
   }
   walk(layout.root, [])
   for (const breakpoint of layout.breakpoints ?? []) walk(breakpoint.root, [])
-  return {nodesByPath, regions}
+  return {nodesByPath, regions, ...(rootPath !== undefined ? {rootPath} : {})}
 }
 
 function styleValueForOption(option: VisualOptionDeclaration, value: VisualLayoutValue, property: string): string | undefined {
@@ -363,6 +454,10 @@ function styleValueForOption(option: VisualOptionDeclaration, value: VisualLayou
     const unit = option.unit && STRING_UNITS.has(option.unit) ? option.unit : ''
     const text = `${value}${unit}`
     return isSafeVisualStyleValue(text) ? text : undefined
+  }
+  if (kind === 'enum') {
+    if (typeof value !== 'string' || !styleEnumValueAllowed(property, value)) return undefined
+    return isSafeVisualStyleValue(value) ? value : undefined
   }
   return typeof value === 'string' && isSafeVisualStyleValue(value) ? value : undefined
 }
@@ -466,8 +561,11 @@ export function resolveVisualEffectiveAppearance(snapshot: VisualSelectionSnapsh
     if (!effectiveOption || !effectiveOption.active) return
     const optionValue = effectiveOption.value
     if (!isVisualOptionValueCompatible(option, optionValue)) return
+    // A declaration without a default only carries a control placeholder until
+    // the user assigns a value; it must not rewrite components, styles or
+    // optional regions or hide the original presentation.
+    if (effectiveOption.source === 'default' && option.default === undefined) return
     if (binding.type === 'component' || binding.type === 'effect') {
-      if (effectiveOption.source === 'default' && option.default === undefined) return
       const instance = matchInstance(binding)
       if (!instance?.key) return
       const state = states.get(instance.key)
@@ -491,7 +589,10 @@ export function resolveVisualEffectiveAppearance(snapshot: VisualSelectionSnapsh
     if (binding.type === 'style') {
       if (!VISUAL.presentation.parts.includes(binding.part as never)) return
       if (!VISUAL.presentation.properties.includes(binding.property as never)) return
-      if (binding.part === 'surface' && binding.property !== 'background' && binding.property !== 'color') return
+      if (binding.part === 'surface') {
+        if (binding.property !== 'background' && binding.property !== 'color') return
+        if (layout.index.rootPath === undefined || binding.instancePath !== layout.index.rootPath) return
+      }
       if (!layout.index.nodesByPath.has(binding.instancePath)) return
       const pathSegments = binding.instancePath.split('/').filter(Boolean)
       const node = pathSegments[pathSegments.length - 1]

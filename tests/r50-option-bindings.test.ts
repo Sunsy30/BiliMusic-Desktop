@@ -99,7 +99,7 @@ describe('R50 unified option resolution', () => {
     const snapshot = snapshotFor()
     expect(snapshot.preset?.options).toHaveLength(9)
     const appearance = resolveVisualEffectiveAppearance(snapshot, emptyComposition())
-    expect(visualResolvedInstanceParams(appearance, {target: 'layout:player', instancePath: 'root/dial_a', contributionRef: 'parity.options/widgets/dial'})).toMatchObject({accent: '#4fa3a5', ticks: 12, caption: 'SAMPLE', show: true})
+    expect(visualResolvedInstanceParams(appearance, {target: 'layout:player', instancePath: 'root/dial_a', contributionRef: 'parity.options/widgets/dial'})).toMatchObject({accent: '#4fa3a5', ticks: 3, caption: 'SAMPLE', show: true})
     expect(visualResolvedInstanceParams(appearance, {target: 'layout:player', instancePath: 'root/dial_b', contributionRef: 'parity.options/widgets/dial'})).toMatchObject({accent: '#4fa3a5', mode: 'a'})
     expect(appearance.entryParams['region:player.effect']).toMatchObject({glow: 0.5})
     expect(appearance.params.accent).toBe('#4fa3a5')
@@ -107,7 +107,7 @@ describe('R50 unified option resolution', () => {
     expect(visualStyleOverridesForLayout(appearance, 'layout:player', 'parity.options/layouts/player')).toEqual(
       expect.arrayContaining([
         expect.objectContaining({node: 'root', part: 'lyrics.currentText', property: 'color', value: '#4fa3a5'}),
-        expect.objectContaining({node: 'root', part: 'queue', property: 'align-items', value: 'row'}),
+        expect.objectContaining({node: 'root', part: 'queue', property: 'align-items', value: 'center'}),
         expect.objectContaining({node: 'dial_a', part: 'lyrics.current', property: 'opacity', value: '1'})
       ])
     )
@@ -175,39 +175,44 @@ describe('R50 unified option resolution', () => {
 
   test('two options with the same target parameter name stay independent per instance', () => {
     const preset = structuredClone(presetDocument) as Record<string, unknown>
-    const options = (preset.options as Record<string, unknown>[]).filter(option => option.id !== 'ticks')
+    const options = (preset.options as Record<string, unknown>[])
+      .filter(option => option.id !== 'ticks')
+      .map(option => {
+        const when = option.when as {readonly option: string; readonly equals: unknown} | undefined
+        return when?.option === 'ticks' ? {...option, when: {option: 'ticks_a', equals: 17}} : option
+      })
     const template = structuredClone(positive.files['presets/player.json'] as Record<string, unknown>)
     const originalTicks = (template.options as Record<string, unknown>[]).find(option => option.id === 'ticks')!
-    options.push({...originalTicks, id: 'ticks_a', default: 16, bindings: [{type: 'component', target: 'layout:player', instancePath: 'root/dial_a', contributionRef: 'parity.options/widgets/dial', param: 'ticks'}]})
-    options.push({...originalTicks, id: 'ticks_b', default: 30, bindings: [{type: 'component', target: 'layout:player', instancePath: 'root/dial_b', contributionRef: 'parity.options/widgets/dial', param: 'ticks'}]})
+    options.push({...originalTicks, id: 'ticks_a', default: 17, bindings: [{type: 'component', target: 'layout:player', instancePath: 'root/dial_a', contributionRef: 'parity.options/widgets/dial', param: 'ticks'}]})
+    options.push({...originalTicks, id: 'ticks_b', default: 31, bindings: [{type: 'component', target: 'layout:player', instancePath: 'root/dial_b', contributionRef: 'parity.options/widgets/dial', param: 'ticks'}]})
     preset.options = options
     const snapshot = snapshotFor({preset})
     const declarationA = snapshot.preset!.options!.find(option => option.id === 'ticks_a')!
     const declarationB = snapshot.preset!.options!.find(option => option.id === 'ticks_b')!
-    let composition = withVisualOptionParam(emptyComposition(), 'ticks_a', 20, {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'desktop', platform: 'macos', declaration: declarationA})
-    composition = withVisualOptionParam(composition, 'ticks_b', 40, {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'desktop', platform: 'macos', declaration: declarationB})
+    let composition = withVisualOptionParam(emptyComposition(), 'ticks_a', 21, {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'desktop', platform: 'macos', declaration: declarationA})
+    composition = withVisualOptionParam(composition, 'ticks_b', 41, {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'desktop', platform: 'macos', declaration: declarationB})
     const appearance = resolveVisualEffectiveAppearance(snapshot, composition)
-    expect(visualResolvedInstanceParams(appearance, {target: 'layout:player', instancePath: 'root/dial_a', contributionRef: 'parity.options/widgets/dial'})!.ticks).toBe(20)
-    expect(visualResolvedInstanceParams(appearance, {target: 'layout:player', instancePath: 'root/dial_b', contributionRef: 'parity.options/widgets/dial'})!.ticks).toBe(40)
+    expect(visualResolvedInstanceParams(appearance, {target: 'layout:player', instancePath: 'root/dial_a', contributionRef: 'parity.options/widgets/dial'})!.ticks).toBe(21)
+    expect(visualResolvedInstanceParams(appearance, {target: 'layout:player', instancePath: 'root/dial_b', contributionRef: 'parity.options/widgets/dial'})!.ticks).toBe(41)
     const onlyB = clearVisualOptionParam(composition, 'ticks_b', {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'desktop', platform: 'macos', declaration: declarationB})
     const split = resolveVisualEffectiveAppearance(snapshot, onlyB)
-    expect(visualResolvedInstanceParams(split, {target: 'layout:player', instancePath: 'root/dial_a', contributionRef: 'parity.options/widgets/dial'})!.ticks).toBe(20)
-    expect(visualResolvedInstanceParams(split, {target: 'layout:player', instancePath: 'root/dial_b', contributionRef: 'parity.options/widgets/dial'})!.ticks).toBe(30)
+    expect(visualResolvedInstanceParams(split, {target: 'layout:player', instancePath: 'root/dial_a', contributionRef: 'parity.options/widgets/dial'})!.ticks).toBe(21)
+    expect(visualResolvedInstanceParams(split, {target: 'layout:player', instancePath: 'root/dial_b', contributionRef: 'parity.options/widgets/dial'})!.ticks).toBe(31)
   })
 
   test('device scopes stay isolated and option overrides require 0.6.4 preset declarations', () => {
     const snapshot = snapshotFor()
     const declaration = snapshot.preset!.options!.find(option => option.id === 'ticks')!
-    const composition = withVisualOptionParam(emptyComposition(), 'ticks', 18, {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'phone', platform: 'macos', declaration})
+    const composition = withVisualOptionParam(emptyComposition(), 'ticks', 19, {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'phone', platform: 'macos', declaration})
     const desktop = resolveVisualEffectiveAppearance(snapshot, composition, {context: {platform: 'macos', device: 'desktop'}})
     const phone = resolveVisualEffectiveAppearance(snapshot, composition, {context: {platform: 'macos', device: 'phone'}})
-    expect(visualResolvedInstanceParams(desktop, {target: 'layout:player', instancePath: 'root/dial_a', contributionRef: 'parity.options/widgets/dial'})!.ticks).toBe(12)
-    expect(visualResolvedInstanceParams(phone, {target: 'layout:player', instancePath: 'root/dial_a', contributionRef: 'parity.options/widgets/dial'})!.ticks).toBe(18)
+    expect(visualResolvedInstanceParams(desktop, {target: 'layout:player', instancePath: 'root/dial_a', contributionRef: 'parity.options/widgets/dial'})!.ticks).toBe(3)
+    expect(visualResolvedInstanceParams(phone, {target: 'layout:player', instancePath: 'root/dial_a', contributionRef: 'parity.options/widgets/dial'})!.ticks).toBe(19)
     const preset = structuredClone(presetDocument)
     delete (preset as Record<string, unknown>).options
     const legacy = snapshotFor({preset: preset as Record<string, unknown>})
     expect(legacy.preset?.options).toBeUndefined()
-    expect(resolveEffectiveVisualParams(legacy, withVisualOptionParam(emptyComposition(), 'ticks', 18, {compositionRef: snapshot.preset!.reference, scope: 'device', platform: 'macos'}))).toMatchObject({accent: '#112233'})
+    expect(resolveEffectiveVisualParams(legacy, withVisualOptionParam(emptyComposition(), 'ticks', 19, {compositionRef: snapshot.preset!.reference, scope: 'device', platform: 'macos'}))).toMatchObject({accent: '#112233'})
   })
 
   test('platform conditions and option when conditions gate bindings', () => {
@@ -286,14 +291,14 @@ describe('R50 unified option resolution', () => {
     expect(withVisualOptionParam(composition, 'accent', 'not-a-color', {compositionRef: snapshot.preset!.reference, scope: 'device', platform: 'macos', declaration})).toBe(composition)
     expect(withVisualOptionParam(composition, 'accent', '#00ff00', {compositionRef: snapshot.preset!.reference, scope: 'device', platform: 'macos', declaration})).not.toBe(composition)
     const state = visualCompositionState(emptyVisualIntents(), withVisualOptionParam(emptyComposition(), 'accent', '#00ff00', {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'desktop', platform: 'macos', declaration}))
-    const draft = visualCompositionDraft(state.intents, withVisualOptionParam(state.composition, 'ticks', 20, {compositionRef: snapshot.preset!.reference, scope: 'global', declaration: snapshot.preset!.options!.find(option => option.id === 'ticks')!}), 'device', 'desktop', {platform: 'macos'})
+    const draft = visualCompositionDraft(state.intents, withVisualOptionParam(state.composition, 'ticks', 21, {compositionRef: snapshot.preset!.reference, scope: 'global', declaration: snapshot.preset!.options!.find(option => option.id === 'ticks')!}), 'device', 'desktop', {platform: 'macos'})
     expect(getScopedDraftOptionParam(draft, 'accent', {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'desktop', platform: 'macos', declaration})).toBe('#00ff00')
     const changed = withScopedDraftOptionParam(draft, 'accent', '#0000ff', {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'desktop', platform: 'macos', declaration})
     expect(getScopedDraftOptionParam(changed, 'accent', {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'desktop', platform: 'macos', declaration})).toBe('#0000ff')
     const cleared = clearScopedDraftOptionParam(changed, 'accent', {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'desktop', platform: 'macos', declaration})
     expect(getScopedDraftOptionParam(cleared, 'accent', {compositionRef: snapshot.preset!.reference, scope: 'device', device: 'desktop', platform: 'macos', declaration})).toBeUndefined()
     const restored = restoreVisualScopeDraft(cleared, {scope: 'device', device: 'desktop', platform: 'macos'})
-    expect(restored.composition.optionParams).toEqual({global: {'parity.options/presets/player': {ticks: 20}}})
+    expect(restored.composition.optionParams).toEqual({global: {'parity.options/presets/player': {ticks: 21}}})
     expect(visualInstanceParamScopeKey({scope: 'device', device: 'desktop', platform: 'macos'})).toBe('desktop')
   })
 })

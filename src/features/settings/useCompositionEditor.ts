@@ -2,6 +2,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {
   VISUAL_LAYOUT_REGION_TEMPLATES,
   VISUAL_LYRIC_SCALE_PARAM,
+  VisualCompositionImportError,
   addLayoutRegion,
   clearScopedDraftRegionAdjustment,
   collectEffectiveVisualAdjustments,
@@ -574,7 +575,17 @@ function useImportFlow(options: ImportFlowOptions) {
     }
     const target = options.readTarget()
     const currentState = options.readCurrentState()
-    const merged = buildImportMerge(parsed.state, target, currentState)
+    let merged: VisualCompositionState
+    try {
+      merged = buildImportMerge(parsed.state, target, currentState)
+    } catch (mergeError) {
+      if (mergeError instanceof VisualCompositionImportError) {
+        setError(mergeError.message)
+      } else {
+        setError('无法合并导入的搭配')
+      }
+      return
+    }
     const diffs = diffVisualComposition(currentState, merged)
     const baseline = options.readBaseline()
     setBusy(true)

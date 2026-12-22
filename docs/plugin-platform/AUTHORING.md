@@ -8,11 +8,11 @@
 
 纯主题、图标和视觉 JSON 作者可以只引入需要的能力，不必加载图形引擎。
 
-| 子路径 | 适用场景 | 主要内容 |
-| --- | --- | --- |
-| `@bilimusic/plugin-sdk/visual` | 纯视觉数据、TS 模板 | `defineEffect`、`defineWidget`、`defineLayout`、`definePreset`、`defineTrack`、`defineParam`、`defineNode`、`definePath`、`defineMask`、`defineGesture`、`defineStates` 与对应文档类型；`VisualLayoutDerivedDocument` 等派生类型；同时重导出宿主 `VISUAL` 元数据及 `VISUAL_BUILTIN_LAYOUTS`、`getVisualBuiltinLayout`、`listVisualBuiltinLayouts`、`parseVisualBuiltinLayoutReference`、`visualBuiltinLayoutReference`、`resolveVisualBuiltinLayout`、`expandVisualLayoutDocument`、`isVisualDerivedLayoutDocument` |
-| `@bilimusic/plugin-sdk/authoring` | 构建工具、CLI、预览器 | `convertCurve`、`cubicBezier`、`evaluateCurveKeys`、`analyzeVisualBudget`、`previewScenario` 和相关类型 |
-| 原有 `./`、`./view`、`./contract`、`./theme`、`./permissions`、`./limits` | 业务逻辑、自定义页面、目录/主题数据 | 保持原接口与行为不变 |
+| 子路径                                                                    | 适用场景                            | 主要内容                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------------------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `@bilimusic/plugin-sdk/visual`                                            | 纯视觉数据、TS 模板                 | `defineEffect`、`defineWidget`、`defineLayout`、`definePreset`、`defineTrack`、`defineParam`、`defineNode`、`definePath`、`defineMask`、`defineGesture`、`defineStates` 与对应文档类型；`VisualLayoutDerivedDocument` 等派生类型；同时重导出宿主 `VISUAL` 元数据及 `VISUAL_BUILTIN_LAYOUTS`、`getVisualBuiltinLayout`、`listVisualBuiltinLayouts`、`parseVisualBuiltinLayoutReference`、`visualBuiltinLayoutReference`、`resolveVisualBuiltinLayout`、`expandVisualLayoutDocument`、`isVisualDerivedLayoutDocument` |
+| `@bilimusic/plugin-sdk/authoring`                                         | 构建工具、CLI、预览器               | `convertCurve`、`cubicBezier`、`evaluateCurveKeys`、`analyzeVisualBudget`、`previewScenario` 和相关类型                                                                                                                                                                                                                                                                                                                                                                                                             |
+| 原有 `./`、`./view`、`./contract`、`./theme`、`./permissions`、`./limits` | 业务逻辑、自定义页面、目录/主题数据 | 保持原接口与行为不变                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 `define*` 是带类型的恒等辅助函数：TS 源码负责作者侧提示，序列化后的 JSON 仍由宿主契约完整校验。`VISUAL` 是 SDK 与宿主共用的冻结元数据，工具不定义第二份角色、属性、驱动或上限表。
 
@@ -41,12 +41,12 @@ R44 起 `builtin/large-screen@1` 按旧大屏页拆分为真实可替换区域�
 
 派生文档只允许字段 `schema`、`surface`、`base`、`adjustments`、`platforms`、`capabilities`，其中 `base` 可写规范对象或引用字符串。`adjustments` 按顺序支持：
 
-| `op` | 必填字段 | 含义 |
-| --- | --- | --- |
-| `replace` | `region`, `node` | 用完整布局节点子树替换目标区域 |
-| `hide` | `region` | 在展开结果中给区域标记 `hidden: true`，真正隐藏内容并保留原声明、绑定与后续调整定位；撤销该调整即可恢复 |
-| `remove` | `region` | 从基底树移除目标区域 |
-| `move` | `region`, `before` 或 `after` 二选一 | 将目标区域移到已公开锚点之前或之后 |
+| `op`      | 必填字段                             | 含义                                                                                                    |
+| --------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `replace` | `region`, `node`                     | 用完整布局节点子树替换目标区域                                                                          |
+| `hide`    | `region`                             | 在展开结果中给区域标记 `hidden: true`，真正隐藏内容并保留原声明、绑定与后续调整定位；撤销该调整即可恢复 |
+| `remove`  | `region`                             | 从基底树移除目标区域                                                                                    |
+| `move`    | `region`, `before` 或 `after` 二选一 | 将目标区域移到已公开锚点之前或之后                                                                      |
 
 示例：
 
@@ -178,11 +178,11 @@ bilimusic-plugin preview my-plugin --port 0
 
 ## 三种仓库外真实构建
 
-| 方式 | 产物 | 真实构建入口 |
-| --- | --- | --- |
-| 纯 JSON | 清单 + `effects/*.json` | `bilimusic-plugin validate/build/budget` |
-| TypeScript（Vite 模板） | `vite build` 生成 JSON 后打包 | `bilimusic-plugin init --template visual-vite` + Vite + CLI |
-| 标准 UI | 清单 `renderer: "standard"` + `uiEntry` TSX 编译 | `bilimusic-plugin validate/build`（esbuild 编译标准页，宿主提供 preact 核心） |
+| 方式                    | 产物                                             | 真实构建入口                                                                  |
+| ----------------------- | ------------------------------------------------ | ----------------------------------------------------------------------------- |
+| 纯 JSON                 | 清单 + `effects/*.json`                          | `bilimusic-plugin validate/build/budget`                                      |
+| TypeScript（Vite 模板） | `vite build` 生成 JSON 后打包                    | `bilimusic-plugin init --template visual-vite` + Vite + CLI                   |
+| 标准 UI                 | 清单 `renderer: "standard"` + `uiEntry` TSX 编译 | `bilimusic-plugin validate/build`（esbuild 编译标准页，宿主提供 preact 核心） |
 
 纯 JSON、TypeScript 与标准 UI 三种仓库外工程都通过 `@bilimusic/plugin-tools` 的同一条 `validate`/`build` 入口真实构建；`packages/plugin-tools` 的测试覆盖工程初始化、模板、产物摘要、文件清单和可复现性，示例见 `packages/plugin-tools/examples/visual-reveal`。冻结演练脚本 `scripts/plugins/freeze34.mjs` 在独立输出目录使用真实 CLI 重建全部样本包并比对既有样本摘要。
 
@@ -192,7 +192,7 @@ bilimusic-plugin preview my-plugin --port 0
 
 ## 预设可调选项（R49）
 
-预设（`VisualPresetDocument`）可选声明 `options` 数组，向 R50 统一解析与 R51 既有编辑器草稿微调提供作者挑选的用户选项；组件/特效自身的技术 `params` 在声明 `options` 的预设中默认不展示，无 `options` 的旧预设仍保留既有技术参数编辑。出现 `options` 时清单 `minAppVersion` 须不低于 `0.6.4`（当前已发布客户端为 `0.6.3`，本批未发布 0.6.4）；无 `options` 的预设保持 `0.6.0` 兼容。每项复用数字/布尔/颜色/枚举/文本参数类型，并支持 `label`、`group`、`order`、`advanced`、`unit`、`valueLabels`、`platforms`、`when`（`{option, equals}` 简单条件）与 `bindings`。绑定类型为 `component`、`effect`、`style`、`region`，通过 `target`、`instancePath`、`contributionRef` 和具体参数/受控部件属性/区域定位；工具和宿主会实际读取同包布局、组件与特效文档做跨文件类型、范围、条件环、重复写冲突和可选区校验。完整契约与示例见 [M13 参数与设置契约](M13.md#6-r49-预设可调选项) 和 [协议表](PROTOCOLS.md#预设可调选项r49)；共享正负样本在 `tests/fixtures/m13-parity.json`。
+预设（`VisualPresetDocument`）可选声明 `options` 数组，向 R50 统一解析与 R51 既有编辑器草稿微调提供作者挑选的用户选项；组件/特效自身的技术 `params` 在声明 `options` 的预设中默认不展示，无 `options` 的旧预设仍保留既有技术参数编辑。出现 `options` 时清单 `minAppVersion` 须不低于 `0.6.4`（当前已发布客户端为 `0.6.3`，本批未发布 0.6.4）；无 `options` 的预设保持 `0.6.0` 兼容。每项复用数字/布尔/颜色/枚举/文本参数类型，并支持 `label`、`group`、`order`、`advanced`、`unit`、`valueLabels`、`platforms`、`when`（`{option, equals}` 简单条件）与 `bindings`。数字选项以 `min ?? 0` 为步长起点并按共享容差校验默认值、条件比较值和目标参数格点；目标数字参数有界时选项必须声明对应边界（可更窄但不得超出），目标有步长时选项必须声明与目标格点对齐的起点和步长。绑定类型为 `component`、`effect`、`style`、`region`，通过 `target`、`instancePath`、`contributionRef` 和具体参数/受控部件属性/区域定位；`style` 的 `surface` 只能绑定布局根节点且仅允许 `background`/`color`，枚举样式属性按属性白名单校验（如 `align-items` 只接受合法对齐值，`row` 会被拒绝）。工具和宿主会实际读取同包布局、组件与特效文档做跨文件类型、范围、步长格点、枚举值、条件环、重复写冲突和可选区校验。完整契约与示例见 [M13 参数与设置契约](M13.md#6-r49-预设可调选项) 和 [协议表](PROTOCOLS.md#预设可调选项r49)；共享正负样本在 `tests/fixtures/m13-parity.json`。
 
 ## 负例与边界
 

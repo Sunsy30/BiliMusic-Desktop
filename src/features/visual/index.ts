@@ -60,6 +60,7 @@ export {
   missingVisualDependencies,
   normalizeVisualComposition,
   parseVisualCompositionImport,
+  VisualCompositionImportError,
   resolveEffectiveVisualParams,
   resolveVisualParamsWithSources,
   createBuiltinDefaultDraft,
