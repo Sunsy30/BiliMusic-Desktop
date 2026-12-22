@@ -215,6 +215,7 @@ export function LargeDock({onOpenPlayer, onBack, onSleep, onQueue, onFavorite}: 
       origin={surface.origin}
       surface={surface.surface}
       params={surface.params}
+      appearance={surface.appearance}
       override={surface.override}
       slots={builtinPage ? slots : undefined}
       nodeClasses={builtinPage ? {'large.dock_actions': 'large-dock-actions'} : undefined}
@@ -645,6 +646,7 @@ export function LargePlayer({
           origin={largeSurface.origin}
           surface={largeSurface.surface}
           params={largeSurface.params}
+          appearance={largeSurface.appearance}
           override={largeSurface.override}
           slots={builtinPage ? largeSlots : {lyrics: largeSlots.lyrics}}
           nodeClasses={builtinPage ? largeNodeClasses : undefined}

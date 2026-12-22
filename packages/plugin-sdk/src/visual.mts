@@ -24,18 +24,33 @@ export {
   VISUAL_BUILTIN_LAYOUTS,
   VISUAL_LAYOUT_DERIVATION_MIN_APP,
   VISUAL_MIN_APP,
+  VISUAL_OPTIONS_MIN_APP,
   expandVisualLayoutDocument,
   getVisualBuiltinLayout,
   isVisualDerivedLayoutDocument,
   isVisualHostControl,
   listVisualBuiltinLayouts,
   parseVisualBuiltinLayoutReference,
+  parseVisualPresetOptions,
   resolveVisualBuiltinLayout,
   visualBuiltinLayoutReference,
   visualDocumentMinimumApp,
   visualVersionAtLeast
 } from './contract.mjs'
-export type {ResolvedVisualBuiltinLayout, VisualBuiltinLayoutRecord, VisualBuiltinLayoutRegion, VisualCategory, VisualLayoutExpansionOptions, VisualLayoutExpansionReason, VisualLayoutExpansionResult, VisualLayoutManifestContext} from './contract.mjs'
+export type {
+  ResolvedVisualBuiltinLayout,
+  VisualBuiltinLayoutRecord,
+  VisualBuiltinLayoutRegion,
+  VisualCategory,
+  VisualDocumentValidationContext,
+  VisualOptionBinding,
+  VisualOptionCondition,
+  VisualOptionDeclaration,
+  VisualLayoutExpansionOptions,
+  VisualLayoutExpansionReason,
+  VisualLayoutExpansionResult,
+  VisualLayoutManifestContext
+} from './contract.mjs'
 
 /** A scalar or color value that can be used as a visual parameter default. */
 export type VisualScalar = number | boolean | string
@@ -286,6 +301,7 @@ export type VisualPresetDocument = VisualDocumentCommon & {
   bindings?: Readonly<Record<string, string>>
   params?: Readonly<Record<string, VisualScalar>>
   variants?: readonly VisualPresetVariantDeclaration[]
+  options?: readonly import('./contract.mjs').VisualOptionDeclaration[]
 }
 
 export type VisualDocumentByCategory = {

@@ -1,7 +1,8 @@
-import {presentationBackdrop} from './layoutPartRules'
+import {presentationBackdrop, type VisualStyleOverride} from './layoutPartRules'
 import {LayoutPresentationBoundary} from './LayoutPresentationBoundary'
 import {useMemo, type CSSProperties, type PointerEventHandler, type ReactNode} from 'react'
 import {cloneLayoutTree, layoutRegionTarget, normalizeVisualLayoutTree, selectLayoutRoot, visualLayoutTokens, type VisualLayoutDocument, type VisualLayoutNode, type VisualLayoutOverride} from './layout'
+import {applyVisualOptionRegionsToLayout, visualStyleOverridesForLayout, type VisualEffectiveAppearance} from './optionBindings'
 import {nodeStyle, walkLayoutTree} from './layoutViewHelpers'
 import {hasLayoutTreeContent, renderLayoutTree, type LayoutTreePolicies} from './layoutViewTree'
 import {resolveReadOnlyVisualRegionPlan, type ReadOnlyVisualRegionRole} from './controlRegistry'
@@ -32,6 +33,8 @@ export type VisualLayoutViewReadOnlyProps = {
   readonly layoutRef: string
   readonly surface: string
   readonly params?: Readonly<Record<string, unknown>>
+  readonly appearance?: VisualEffectiveAppearance
+  readonly styleOverrides?: readonly VisualStyleOverride[]
   readonly override?: VisualLayoutOverride
   readonly preview?: boolean
   readonly previewWidth?: number
@@ -180,14 +183,19 @@ function readOnlyTreePolicies(context: ReadOnlyRenderContext): LayoutTreePolicie
  * resolved layout document and registered read-only region roles only, so
  * isolated windows never import the playback store, control implementations or
  * widget script runtime. */
-export function VisualLayoutViewReadOnly({layout, layoutRef, surface, params = {}, override, preview = false, previewWidth, className, readOnlySlots, readOnlyWidgets, readOnlyDecoration, surfaceAttributes, onPointerDown, authorized = true}: VisualLayoutViewReadOnlyProps) {
+export function VisualLayoutViewReadOnly({layout, layoutRef, surface, params = {}, appearance, styleOverrides, override, preview = false, previewWidth, className, readOnlySlots, readOnlyWidgets, readOnlyDecoration, surfaceAttributes, onPointerDown, authorized = true}: VisualLayoutViewReadOnlyProps) {
   const viewportWidth = useViewportWidth()
   const safeArea = useSafeArea()
   const previewContext = useVisualPreviewContext()
   const width = previewWidth ?? viewportWidth
-  const selected = useMemo(() => selectLayoutRoot(layout, width), [layout, width])
-  const root = useMemo(() => (override && override.layoutRef === layoutRef ? cloneLayoutTree(override.root) : selected), [override, layoutRef, selected])
-  const tokens = useMemo(() => visualLayoutTokens(params, layout.presentation), [params, layout.presentation])
+  const optionLayout = useMemo(() => (appearance ? applyVisualOptionRegionsToLayout(layout, `layout:${surface}`, layoutRef, appearance) : layout), [appearance, layout, layoutRef, surface])
+  const root = useMemo(() => {
+    const base = override && override.layoutRef === layoutRef ? cloneLayoutTree(override.root) : selectLayoutRoot(optionLayout, width)
+    return appearance ? applyVisualOptionRegionsToLayout({schema: 1, surface: optionLayout.surface, root: base}, `layout:${surface}`, layoutRef, appearance).root : base
+  }, [appearance, layoutRef, optionLayout, override, surface, width])
+  const resolvedStyleOverrides = useMemo(() => styleOverrides ?? visualStyleOverridesForLayout(appearance, `layout:${surface}`, layoutRef), [appearance, layoutRef, styleOverrides, surface])
+  const effectiveParams = appearance?.params ?? params
+  const tokens = useMemo(() => visualLayoutTokens(effectiveParams, layout.presentation), [effectiveParams, layout.presentation])
   const widgetMap = useMemo(() => new Map((readOnlyWidgets ?? []).map(widget => [widget.target, widget])), [readOnlyWidgets])
   const primaryRoles = useMemo(() => {
     const roles = new Set<ReadOnlyVisualRegionRole>()
@@ -202,8 +210,11 @@ export function VisualLayoutViewReadOnly({layout, layoutRef, surface, params = {
     ...(previewContext?.onSelectRegion ? {onSelectRegion: previewContext.onSelectRegion} : {}),
     state: {renderedPrimary: new Set(), primaryRoles, decorationPlaced: false, insideWidget: false}
   }
+  const surfaceBackground = resolvedStyleOverrides.find(rule => rule.part === 'surface' && rule.property === 'background')?.value
+  const surfaceColor = resolvedStyleOverrides.find(rule => rule.part === 'surface' && rule.property === 'color')?.value
   const surfaceStyle = {
-    background: presentationBackdrop(authorized ? layout.presentation : undefined),
+    background: surfaceBackground ?? presentationBackdrop(authorized ? layout.presentation : undefined),
+    ...(surfaceColor ? {color: surfaceColor} : {}),
     ...tokens,
     '--layout-safe-top': `${safeArea.top}px`,
     '--layout-safe-right': `${safeArea.right}px`,
@@ -213,7 +224,11 @@ export function VisualLayoutViewReadOnly({layout, layoutRef, surface, params = {
   const surfaceClass = classNames('visual-layout-surface', `visual-layout-surface-${surface}`, className)
   return (
     <div className={surfaceClass} data-visual-layout={layout.surface} data-layout-preview={preview || undefined} style={surfaceStyle} onPointerDown={onPointerDown} {...surfaceAttributes}>
-      {authorized ? <LayoutPresentationBoundary presentation={layout.presentation}>{renderLayoutTree(root, 0, 'root', readOnlyTreePolicies(context))}</LayoutPresentationBoundary> : null}
+      {authorized ? (
+        <LayoutPresentationBoundary presentation={layout.presentation} styleOverrides={resolvedStyleOverrides}>
+          {renderLayoutTree(root, 0, 'root', readOnlyTreePolicies(context))}
+        </LayoutPresentationBoundary>
+      ) : null}
     </div>
   )
 }

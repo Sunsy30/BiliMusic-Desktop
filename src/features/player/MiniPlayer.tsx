@@ -154,6 +154,7 @@ function LegacyMiniLayout({
       layoutRef={layoutSurface.layoutRef}
       surface={layoutSurface.surface}
       params={layoutSurface.params}
+      appearance={layoutSurface.appearance}
       override={layoutSurface.override}
       lyrics={
         <div className="mini-layout-lyrics">
@@ -341,6 +342,7 @@ export function MiniPlayer({busy, onRestore, onFavorite, favoritePending, onErro
           origin={builtinWindow.origin}
           surface={builtinWindow.surface}
           params={builtinWindow.params}
+          appearance={builtinWindow.appearance}
           override={builtinWindow.override}
           slots={windowBuiltin ? windowSlots : undefined}
           nodeClasses={windowBuiltin ? BUILTIN_WINDOW_NODE_CLASSES : undefined}

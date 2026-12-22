@@ -18,6 +18,8 @@ import {useLiveVisualPlayback, usePreviewVisualPlayback, useVisualPlayback, useV
 import {VisualLayoutViewReadOnly, type VisualReadOnlySlots, type VisualReadOnlyWidget} from './VisualLayoutViewReadOnly'
 import {getVisualSelection, isVisualSelectionCurrent, restoreVisualBuiltinPreference} from './host'
 import type {VisualComposition} from './composition'
+import {emptyVisualComposition} from './compositionModel'
+import {applyVisualOptionRegionsToLayout, resolveVisualEffectiveAppearance, visualResolvedInstanceParams, visualStyleOverridesForLayout, type VisualEffectiveAppearance} from './optionBindings'
 import {visualExtensionForEntry} from '../motion/visualBridge'
 import {resolveVisualSurfaceLayout} from './layoutSurface'
 import type {VisualEffectiveEntry, VisualSelectionSnapshot} from './rules'
@@ -103,6 +105,7 @@ export type VisualLayoutViewProps = {
   readonly layoutRef: string
   readonly surface: string
   readonly params?: Readonly<Record<string, unknown>>
+  readonly appearance?: VisualEffectiveAppearance
   readonly override?: import('./layout').VisualLayoutOverride
   readonly lyrics?: ReactNode
   readonly slots?: VisualHostSlots
@@ -162,7 +165,9 @@ type RenderContext = {
   readonly snapshotProvided: boolean
   readonly surface: string
   readonly layoutRef: string
+  readonly layoutTarget: string
   readonly params: Readonly<Record<string, unknown>>
+  readonly appearance?: VisualEffectiveAppearance
   readonly mergedCallbacks: VisualHostCallbacks
   readonly widgetCallbacks: VisualWidgetActionCallbacks
   readonly displayContent: ReactNode
@@ -170,7 +175,7 @@ type RenderContext = {
   readonly nodeClasses?: Readonly<Record<string, string>>
   readonly nodeAttributes?: Readonly<Record<string, Readonly<Record<string, string | number | boolean | undefined>>>>
   readonly nodeRefs?: Readonly<Record<string, Ref<HTMLElement | null>>>
-  readonly controls: ReadonlyMap<VisualEffectiveEntry, readonly WidgetControl[]>
+  readonly widgetControlsFor: (entry: VisualEffectiveEntry, path: string) => readonly WidgetControl[] | undefined
   readonly capabilities: Set<LayoutHostCapability>
   readonly checks: LayoutMountCheck[]
   readonly mountSequence: {value: number}
@@ -195,6 +200,7 @@ type RenderContext = {
 
 const EMPTY_RESULT: RenderResult = {content: null, empty: true, contentKind: 'empty'}
 const EMPTY_PARAMS = Object.freeze({})
+const EMPTY_COMPOSITION = emptyVisualComposition()
 const EMPTY_INTENTS = Object.freeze({version: 1 as const, regions: Object.freeze({}), devices: Object.freeze({}), global: Object.freeze({})})
 const EMPTY_SNAPSHOT: VisualSelectionSnapshot = Object.freeze({
   revision: 0,
@@ -402,9 +408,9 @@ function recordWidgetControls(entry: VisualEffectiveEntry, regionId: string, nod
   }
 }
 
-function widgetContent(entry: VisualEffectiveEntry, regionId: string, nodeKey: string, context: RenderContext): RenderResult {
+function widgetContent(entry: VisualEffectiveEntry, regionId: string, nodeKey: string, context: RenderContext, path: string): RenderResult {
   if (!entry.document || context.ancestors.includes(entry) || context.ancestors.length >= 12) return EMPTY_RESULT
-  const controls = context.controls.get(entry)
+  const controls = context.widgetControlsFor(entry, path)
   if (!controls) return EMPTY_RESULT
   const available = context.authorized && widgetTrustedForMount(entry, context, controls)
   context.widgets.push(
@@ -416,11 +422,12 @@ function widgetContent(entry: VisualEffectiveEntry, regionId: string, nodeKey: s
       controls: Object.freeze(controls.map(control => control.action))
     })
   )
+  const instanceParams = visualResolvedInstanceParams(context.appearance, {target: context.layoutTarget, instancePath: path, contributionRef: entry.reference ?? '', category: 'widgets'})
   if (controls.length) {
     recordWidgetControls(entry, regionId, nodeKey, controls, available, context)
     if (!available) return EMPTY_RESULT
     return {
-      content: <VisualWidgetRuntime entry={entry} snapshot={context.snapshot} surface={context.surface} region={regionId} compact controls={controls} params={context.params} callbacks={context.widgetCallbacks} guard={context.guard} />,
+      content: <VisualWidgetRuntime entry={entry} snapshot={context.snapshot} surface={context.surface} region={regionId} compact controls={controls} params={instanceParams ?? context.params} callbacks={context.widgetCallbacks} guard={context.guard} />,
       empty: false,
       contentKind: 'widget'
     }
@@ -515,10 +522,10 @@ function explicitRegionChoice(entry: VisualEffectiveEntry | undefined): Explicit
   return undefined
 }
 
-function widgetRegionResult(entry: VisualEffectiveEntry | undefined, id: string, nodeKey: string, context: RenderContext): RenderResult | undefined {
+function widgetRegionResult(entry: VisualEffectiveEntry | undefined, id: string, nodeKey: string, context: RenderContext, path: string): RenderResult | undefined {
   if (!isWidgetEntry(entry)) return undefined
-  const controls = context.controls.get(entry)
-  if (controls && context.authorized && widgetTrustedForMount(entry, context, controls)) return widgetContent(entry, id, nodeKey, context)
+  const controls = context.widgetControlsFor(entry, path)
+  if (controls && context.authorized && widgetTrustedForMount(entry, context, controls)) return widgetContent(entry, id, nodeKey, context, path)
   if (controls) context.widgets.push(Object.freeze({reference: entry.reference ?? '', region: id, key: nodeKey, available: false, controls: Object.freeze(controls.map(control => control.action))}))
   return undefined
 }
@@ -545,7 +552,7 @@ function replacementSlotResult(slotSpec: HostSlotSpec | undefined, id: string, n
   return undefined
 }
 
-function regionContent(node: VisualLayoutNode, nodeKey: string, context: RenderContext): RenderResult {
+function regionContent(node: VisualLayoutNode, nodeKey: string, context: RenderContext, path: string): RenderResult {
   const id = node.id
   if (!id) return EMPTY_RESULT
   const acceptList = acceptRoles(node.accept)
@@ -554,7 +561,7 @@ function regionContent(node: VisualLayoutNode, nodeKey: string, context: RenderC
   const plan = resolveVisualRegionPlan(id, acceptList, node.requiredAction)
   const slotSpec = resolveHostSlotSpec(id)
   if (plan?.kind === 'slot' && context.scopeSource !== 'layout') return EMPTY_RESULT
-  const widget = widgetRegionResult(entry, id, nodeKey, context)
+  const widget = widgetRegionResult(entry, id, nodeKey, context, path)
   if (widget) return widget
   if (plan?.kind === 'slot' && !context.authorized) return EMPTY_RESULT
   const choice = explicitRegionChoice(entry)
@@ -571,7 +578,7 @@ function regionContent(node: VisualLayoutNode, nodeKey: string, context: RenderC
   return regionControlResult(node, plan, id, nodeKey, context)
 }
 
-function componentContent(node: VisualLayoutNode, nodeKey: string, context: RenderContext): RenderResult {
+function componentContent(node: VisualLayoutNode, nodeKey: string, context: RenderContext, path: string): RenderResult {
   if (!node.ref) return EMPTY_RESULT
   if (node.ref.startsWith('host/')) {
     // Only registered host/controls references are public. host/slots/* and
@@ -582,7 +589,7 @@ function componentContent(node: VisualLayoutNode, nodeKey: string, context: Rend
     return controlResult(spec.id, context, context.scopeSource, `${nodeKey}:${spec.id}`, {ref: node.ref, params: node.params})
   }
   for (const entry of context.snapshot.entries) {
-    if (entry.reference === node.ref && isWidgetEntry(entry)) return widgetContent(entry, node.id ?? node.ref, nodeKey, context)
+    if (entry.reference === node.ref && isWidgetEntry(entry)) return widgetContent(entry, node.id ?? node.ref, nodeKey, context, path)
   }
   return EMPTY_RESULT
 }
@@ -604,12 +611,12 @@ class LayoutRegionBoundary extends Component<{readonly resetKey: string; readonl
   }
 }
 
-function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderContext) {
+function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderContext, path: string) {
   if (context.scopeSource === 'layout' && context.skipImplicitVolumeRegion && node.id === 'player.volume' && !node.requiredAction) {
     context.skippedRegions.push(node.id)
     return <Fragment key={nodeKey} />
   }
-  const result = regionContent(node, nodeKey, context)
+  const result = regionContent(node, nodeKey, context, path)
   if (node.optional && result.empty) {
     if (context.scopeSource === 'layout') context.skippedRegions.push(node.id ?? nodeKey)
     return <Fragment key={nodeKey} />
@@ -652,15 +659,15 @@ function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderCo
   )
 }
 
-function renderComponent(node: VisualLayoutNode, nodeKey: string, context: RenderContext) {
-  const result = componentContent(node, nodeKey, context)
+function renderComponent(node: VisualLayoutNode, nodeKey: string, context: RenderContext, path: string) {
+  const result = componentContent(node, nodeKey, context, path)
   if (result.empty) return <Fragment key={nodeKey} />
   const extraClass = node.id ? context.nodeClasses?.[node.id] : undefined
   const attributes = node.id ? context.nodeAttributes?.[node.id] : undefined
   const hostRef = node.id ? (context.nodeRefs?.[node.id] as Ref<HTMLDivElement> | undefined) : undefined
   const resetKey = `${context.layoutRef}:${nodeKey}:${context.snapshot.revision}`
   return (
-    <div key={nodeKey} ref={hostRef} className={classNames('visual-layout-node', 'visual-layout-component', node.clip && 'visual-layout-clip', extraClass)} data-ref={node.ref} data-mount-key={nodeKey} style={nodeStyle(node)} {...attributes}>
+    <div key={nodeKey} ref={hostRef} className={classNames('visual-layout-node', 'visual-layout-component', node.clip && 'visual-layout-clip', extraClass)} data-ref={node.ref} data-layout-id={node.id} data-mount-key={nodeKey} style={nodeStyle(node)} {...attributes}>
       <LayoutRegionBoundary resetKey={resetKey}>{result.content}</LayoutRegionBoundary>
     </div>
   )
@@ -678,8 +685,8 @@ function layoutTreePolicies(context: RenderContext): LayoutTreePolicies {
         </div>
       )
     },
-    region: (node, nodeKey) => renderRegion(node, nodeKey, context),
-    component: (node, nodeKey) => renderComponent(node, nodeKey, context)
+    region: (node, nodeKey, path) => renderRegion(node, nodeKey, context, path),
+    component: (node, nodeKey, path) => renderComponent(node, nodeKey, context, path)
   }
 }
 
@@ -813,6 +820,7 @@ function VisualLayoutViewBody({
   layoutRef,
   surface,
   params = EMPTY_PARAMS,
+  appearance,
   override,
   lyrics,
   slots,
@@ -873,23 +881,31 @@ function VisualLayoutViewBody({
   const activeLayoutEntry = needsFallback && fallbackBuiltin ? fallbackBuiltin.entry : layoutEntry
   const activeOrigin = needsFallback && fallbackBuiltin ? fallbackBuiltin.origin : origin
   const activeRecovery = resolveActiveRecovery(recovery, needsFallback, Boolean(fallbackBuiltin), unauthorized)
+  const layoutTarget = activeLayoutEntry?.target ?? `layout:${activeLayout.surface}`
+  const fallbackAppearance = useMemo(() => (!appearance && snapshot ? resolveVisualEffectiveAppearance(snapshot, EMPTY_COMPOSITION) : undefined), [appearance, snapshot])
+  const activeAppearance = appearance ?? fallbackAppearance
+  const effectiveParams = activeAppearance?.params ?? params
+  const styleOverrides = useMemo(() => visualStyleOverridesForLayout(activeAppearance, layoutTarget, activeLayoutRef), [activeAppearance, layoutTarget, activeLayoutRef])
+  const optionLayout = useMemo(() => (activeAppearance ? applyVisualOptionRegionsToLayout(activeLayout, layoutTarget, activeLayoutRef, activeAppearance) : activeLayout), [activeAppearance, activeLayout, layoutTarget, activeLayoutRef])
   const selected = useMemo(() => {
     if (fatal) return undefined
     try {
-      return selectLayoutRoot(activeLayout, width)
+      return selectLayoutRoot(optionLayout, width)
     } catch {
       return undefined
     }
-  }, [activeLayout, fatal, width])
+  }, [optionLayout, fatal, width])
   const root = useMemo(() => {
     if (!selected) return undefined
     try {
-      return override && override.layoutRef === activeLayoutRef ? cloneLayoutTree(override.root) : selected
+      const base = override && override.layoutRef === activeLayoutRef ? cloneLayoutTree(override.root) : selected
+      if (!activeAppearance) return base
+      return applyVisualOptionRegionsToLayout({schema: 1, surface: activeLayout.surface, root: base}, layoutTarget, activeLayoutRef, activeAppearance).root
     } catch {
       return undefined
     }
-  }, [override, activeLayoutRef, selected])
-  const tokens = useMemo(() => visualLayoutTokens(params, activeLayout.presentation), [params, activeLayout.presentation])
+  }, [override, activeLayoutRef, activeLayout.surface, selected, activeAppearance, layoutTarget])
+  const tokens = useMemo(() => visualLayoutTokens(effectiveParams, activeLayout.presentation), [effectiveParams, activeLayout.presentation])
   const effectiveSnapshot = snapshot ?? EMPTY_SNAPSHOT
   const snapshotProvided = snapshot !== undefined
   const activePluginEntry = activeLayoutEntry ?? findLayoutEntry(snapshot, activeLayoutRef)
@@ -954,15 +970,16 @@ function VisualLayoutViewBody({
     }),
     [mergedCallbacks]
   )
-  const controls = useMemo(() => {
+  const widgetControls = useMemo(() => {
     const plans = new Map<VisualEffectiveEntry, readonly WidgetControl[]>()
     for (const entry of effectiveSnapshot.entries) {
       if (!isWidgetEntry(entry)) continue
-      const plan = prepareWidgetControls(entry, effectiveSnapshot, surface, params, previewManifestFor?.(entry))
+      const plan = prepareWidgetControls(entry, effectiveSnapshot, surface, EMPTY_PARAMS, previewManifestFor?.(entry))
       if (plan) plans.set(entry, plan)
     }
     return plans
-  }, [effectiveSnapshot, surface, params, previewManifestFor])
+  }, [effectiveSnapshot, surface, previewManifestFor])
+  const widgetControlsFor = (entry: VisualEffectiveEntry, _path: string): readonly WidgetControl[] | undefined => widgetControls.get(entry)
   // Hidden regions are intentionally absent from the rendered tree and role
   // scans. Suppress the compact fallback cover/title when a declaration is
   // hidden so mirroring the old page cannot bring back content the layout hid.
@@ -972,7 +989,9 @@ function VisualLayoutViewBody({
     snapshotProvided,
     surface,
     layoutRef: activeLayoutRef,
-    params,
+    layoutTarget,
+    params: effectiveParams,
+    ...(activeAppearance ? {appearance: activeAppearance} : {}),
     mergedCallbacks,
     widgetCallbacks,
     displayContent,
@@ -980,7 +999,7 @@ function VisualLayoutViewBody({
     ...(nodeClasses ? {nodeClasses} : {}),
     ...(nodeAttributes ? {nodeAttributes} : {}),
     ...(nodeRefs ? {nodeRefs} : {}),
-    controls,
+    widgetControlsFor,
     capabilities: new Set(),
     checks: [],
     mountSequence: {value: 0},
@@ -1135,8 +1154,11 @@ function VisualLayoutViewBody({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mountInfo is represented by mountInfoKey
   }, [onMountInfo, mountInfoKey, fatal, auditCurrent])
   const restoreBuiltin = () => restoreVisualBuiltin({layout, layoutRef, surface, layoutEntry, snapshot, preview, playback, onReset, onRestoreBuiltin})
+  const surfaceBackground = styleOverrides.find(rule => rule.part === 'surface' && rule.property === 'background')?.value
+  const surfaceColor = styleOverrides.find(rule => rule.part === 'surface' && rule.property === 'color')?.value
   const surfaceStyle = {
-    background: presentationBackdrop(layoutAuthorized && !inactive ? activeLayout.presentation : undefined),
+    background: surfaceBackground ?? presentationBackdrop(layoutAuthorized && !inactive ? activeLayout.presentation : undefined),
+    ...(surfaceColor ? {color: surfaceColor} : {}),
     ...tokens,
     '--layout-safe-top': `${safeArea.top}px`,
     '--layout-safe-right': `${safeArea.right}px`,
@@ -1150,9 +1172,9 @@ function VisualLayoutViewBody({
   }
   return (
     <div ref={surfaceRef} className={surfaceClass} data-visual-layout={activeLayout.surface} data-layout-preview={localPreview || undefined} data-layout-recovery={activeRecovery || undefined} style={surfaceStyle}>
-      {layoutAuthorized && !inactive && activeLayout.presentation ? (
-        <LayoutPresentationBoundary key={activeLayoutRef} presentation={activeLayout.presentation}>
-          {activeLayout.presentation.navigation ? (
+      {layoutAuthorized && !inactive && (activeLayout.presentation || styleOverrides.length > 0) ? (
+        <LayoutPresentationBoundary key={activeLayoutRef} presentation={activeLayout.presentation} styleOverrides={styleOverrides}>
+          {activeLayout.presentation?.navigation ? (
             <LayoutNavigator config={activeLayout.presentation.navigation} guard={layoutGuard} preview={localPreview}>
               {content}
             </LayoutNavigator>
@@ -1275,6 +1297,7 @@ export function VisualLayoutView(props: VisualLayoutViewProps) {
         layoutRef={props.layoutRef}
         surface={props.surface}
         params={props.params}
+        {...(props.appearance ? {appearance: props.appearance} : {})}
         override={props.override}
         preview={localPreview}
         previewWidth={props.previewWidth}
@@ -1322,5 +1345,5 @@ export function VisualSurfaceLayout({surface, snapshot, composition, targets, ..
   if (!resolved) {
     return <VisualLayoutView {...rest} layout={{schema: 1, surface, root: null as never}} layoutRef="builtin/unresolved" surface={surface} params={{}} recovery="invalid" onRestoreBuiltin={rest.onRestoreBuiltin} />
   }
-  return <VisualLayoutView {...rest} snapshot={resolved.snapshot} layout={resolved.layout} layoutRef={resolved.layoutRef} surface={resolved.surface} params={resolved.params} override={resolved.override} layoutEntry={resolved.entry} origin={resolved.origin} />
+  return <VisualLayoutView {...rest} snapshot={resolved.snapshot} layout={resolved.layout} layoutRef={resolved.layoutRef} surface={resolved.surface} params={resolved.params} appearance={resolved.appearance} override={resolved.override} layoutEntry={resolved.entry} origin={resolved.origin} />
 }

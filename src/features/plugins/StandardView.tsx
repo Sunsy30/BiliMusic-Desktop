@@ -672,6 +672,78 @@ function PressableView({page, id, focus, props, nodes}: Readonly<{page: Standard
     </div>
   )
 }
+function StatusView({page, id, focus, props, retry, refresh}: Readonly<{page: StandardPage; id: number; focus: string; props: PropsOf<'Status'>; retry: boolean; refresh: boolean}>) {
+  const loading = props.state === 'loading'
+  const busy = Boolean(props.busy || loading)
+  if (loading && props.message === undefined && !props.busy && props.role === undefined) return <Skeleton variant={page.declaration.skeleton} />
+  const role = props.role ?? (props.state === 'error' ? 'alert' : 'status')
+  const message = props.message ?? ''
+  const fallbackLabel = loading && !message ? '加载中' : undefined
+  // Keep one persistent live region per Status node. Keyed children and stable
+  // wrappers prevent re-renders and busy toggles with unchanged message/role
+  // from clearing or recreating the text node, so identical announcements are
+  // not emitted twice. Only committed role/message changes reach the region.
+  return (
+    <div className={css.status} data-state={props.state} data-busy={busy || undefined}>
+      <div role={role} className={css.statusMessage} aria-live={role === 'alert' ? 'assertive' : 'polite'} aria-atomic="true" aria-busy={busy || undefined} aria-label={fallbackLabel}>
+        {busy ? <span key="spinner" className={css.spinner} aria-hidden="true" /> : null}
+        {message ? (
+          <span key="message" className={css.statusText}>
+            {message}
+          </span>
+        ) : null}
+      </div>
+      {retry && (
+        <button type="button" data-focus={focus} className="ui-btn" disabled={busy || undefined} onClick={() => !busy && emitPageEvent(page, id, 'retry')}>
+          重试
+        </button>
+      )}
+      {refresh && (
+        <button type="button" data-focus={focus + '-refresh'} className="ui-btn" disabled={busy || undefined} onClick={() => !busy && emitPageEvent(page, id, 'refresh')}>
+          刷新
+        </button>
+      )}
+    </div>
+  )
+}
+function ProgressView({page, id, props}: Readonly<{page: StandardPage; id: number; props: PropsOf<'Progress'>}>) {
+  const state = props.state ?? (props.completed !== undefined ? 'determinate' : 'indeterminate')
+  const counted = props.completed !== undefined && props.total !== undefined
+  const total = counted ? props.total : undefined
+  const completed = counted ? Math.min(Math.max(props.completed as number, 0), total as number) : undefined
+  const ratio = counted && (total as number) > 0 ? (completed as number) / (total as number) : undefined
+  const determinate = state === 'determinate' || (state === 'idle' && counted)
+  const labelId = props.label ? `${page.id}-progress-${id}-label` : undefined
+  const messageId = props.message ? `${page.id}-progress-${id}-message` : undefined
+  return (
+    <div className={css.progress} data-state={state}>
+      {props.label && (
+        <span id={labelId} className={css.progressLabel}>
+          {props.label}
+        </span>
+      )}
+      <div
+        role="progressbar"
+        className={css.progressTrack}
+        aria-labelledby={labelId}
+        aria-label={labelId ? undefined : '进度'}
+        aria-describedby={messageId}
+        aria-valuemin={determinate ? 0 : undefined}
+        aria-valuemax={determinate ? total : undefined}
+        aria-valuenow={determinate ? completed : undefined}
+        aria-valuetext={determinate ? `${completed} / ${total}` : undefined}
+        aria-busy={state === 'indeterminate' || undefined}
+      >
+        <span className={css.progressFill} style={ratio === undefined ? undefined : ({'--standard-progress': String(ratio)} as CSSProperties)} />
+      </div>
+      {props.message && (
+        <span id={messageId} className={css.progressMessage}>
+          {props.message}
+        </span>
+      )}
+    </div>
+  )
+}
 function Frame({page, id, persistent = false}: Readonly<Target & {persistent?: boolean}>) {
   const tree = page.runtime.tree
   const row = useSyncExternalStore(
@@ -756,22 +828,9 @@ function Frame({page, id, persistent = false}: Readonly<Target & {persistent?: b
     case 'Skeleton':
       return <Skeleton variant={value.props.variant} rows={value.props.rows} />
     case 'Status':
-      if (value.props.state === 'loading') return <Skeleton variant={page.declaration.skeleton} />
-      return (
-        <div role="status" className={css.status}>
-          {value.props.message}
-          {row.actions.retry && (
-            <button type="button" data-focus={focus} className="ui-btn" onClick={() => emit('retry')}>
-              重试
-            </button>
-          )}
-          {row.actions.refresh && (
-            <button type="button" data-focus={focus + '-refresh'} className="ui-btn" onClick={() => emit('refresh')}>
-              刷新
-            </button>
-          )}
-        </div>
-      )
+      return <StatusView page={page} id={id} focus={focus} props={value.props} retry={Boolean(row.actions.retry)} refresh={Boolean(row.actions.refresh)} />
+    case 'Progress':
+      return <ProgressView page={page} id={id} props={value.props} />
   }
 }
 const NodeView = memo(Frame)

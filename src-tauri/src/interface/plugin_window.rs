@@ -13,10 +13,12 @@ use crate::{
         PLUGIN_WINDOW_LABEL_PREFIX, PluginWindowGeometry, apply_plugin_window_geometry,
         apply_plugin_window_transparency, create_plugin_lyrics_window,
     },
-    infrastructure::plugins::{Grant, Platform, PluginRegistry},
+    infrastructure::plugins::{
+        Grant, Platform, PluginRegistry, valid_stage_presentation, valid_stage_style,
+    },
     plugin_runtime::PluginCall,
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -921,6 +923,17 @@ fn update_allowed(last_update_ms: Option<u64>, now: u64) -> bool {
     last_update_ms.is_none_or(|last| now.saturating_sub(last) >= MIN_UPDATE_INTERVAL_MS)
 }
 
+fn deserialize_present_optional<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    match Option::<T>::deserialize(deserializer)? {
+        Some(value) => Ok(Some(value)),
+        None => Err(serde::de::Error::custom("optional field cannot be null")),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct StageRequestInput {
@@ -930,6 +943,8 @@ struct StageRequestInput {
     reduced_motion: bool,
     entries: Vec<StageEntryInput>,
     params: Option<Map<String, Value>>,
+    #[serde(default, deserialize_with = "deserialize_present_optional")]
+    resolved_params: Option<Map<String, Value>>,
     layout: Option<StageLayoutInput>,
 }
 
@@ -962,6 +977,19 @@ struct StageLayoutInput {
     override_breakpoints: Option<Value>,
     #[serde(default)]
     widgets: Vec<StageWidgetInput>,
+    #[serde(default, deserialize_with = "deserialize_present_optional")]
+    presentation: Option<Value>,
+    #[serde(default, deserialize_with = "deserialize_present_optional")]
+    styles: Option<Vec<StageStyleInput>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StageStyleInput {
+    node: String,
+    part: String,
+    property: String,
+    value: String,
 }
 
 #[derive(Deserialize)]
@@ -1677,6 +1705,21 @@ fn validate_stage_layout_input(
     if let Some(breakpoints) = &layout.override_breakpoints {
         sanitize_layout_breakpoints(Some(breakpoints), true, &mut state)?;
     }
+    if let Some(styles) = &layout.styles {
+        if styles.len() > 128 {
+            return Err(invalid("窗口布局样式无效"));
+        }
+        for style in styles {
+            if !valid_stage_style(&style.node, &style.part, &style.property, &style.value) {
+                return Err(invalid("窗口布局样式无效"));
+            }
+        }
+    }
+    if let Some(presentation) = &layout.presentation
+        && !valid_stage_presentation(presentation)
+    {
+        return Err(invalid("窗口布局样式无效"));
+    }
     Ok(())
 }
 
@@ -1756,10 +1799,37 @@ fn parse_stage_request(
             return Err(invalid("窗口舞台效果无效"));
         }
     }
+    if let Some(resolved) = &input.resolved_params {
+        if resolved.len() > MAX_STAGE_ENTRIES {
+            return Err(crate::plugin_runtime::PluginFailure::new(
+                "limit_exceeded",
+                "窗口舞台参数数量超出上限",
+            ));
+        }
+        for (target, params) in resolved {
+            let Some(params) = params.as_object() else {
+                return Err(invalid("窗口舞台参数无效"));
+            };
+            if !stage_target(target) || !targets.contains(target.as_str()) || !valid_params(params)
+            {
+                return Err(invalid("窗口舞台参数无效"));
+            }
+        }
+    }
     if let Some(layout) = &input.layout {
         validate_stage_layout_input(layout)?;
     }
     Ok(input)
+}
+
+fn stage_resolved_params(
+    reduced_motion: bool,
+    resolved: Option<Map<String, Value>>,
+) -> Option<Map<String, Value>> {
+    if reduced_motion {
+        return None;
+    }
+    resolved.filter(|params| !params.is_empty())
 }
 
 fn parse_clock_input(value: &Value) -> Result<Value, crate::plugin_runtime::PluginFailure> {
@@ -1919,6 +1989,14 @@ async fn resolve_layout_request(
     if let Some(breakpoints) = breakpoints {
         layout["breakpoints"] = breakpoints;
     }
+    if let Some(presentation) = &input.presentation {
+        layout["presentation"] = presentation.clone();
+    }
+    if let Some(styles) = &input.styles
+        && !styles.is_empty()
+    {
+        layout["styles"] = json!(styles);
+    }
     Ok(layout)
 }
 
@@ -2022,6 +2100,9 @@ async fn resolve_stage_request(
         && !params.is_empty()
     {
         payload["params"] = Value::Object(params);
+    }
+    if let Some(resolved) = stage_resolved_params(input.reduced_motion, input.resolved_params) {
+        payload["resolvedParams"] = Value::Object(resolved);
     }
     let size = serde_json::to_vec(&payload).map_err(|_| internal())?.len();
     if size > MAX_STAGE_BYTES {
@@ -3154,6 +3235,511 @@ mod tests {
             });
             assert!(parse_stage_request(&invalid).is_err());
         }
+    }
+
+    fn stage_request_platform() -> String {
+        platform_label(platform()).to_owned()
+    }
+
+    fn stage_layout_fixture(styles: Option<Value>, presentation: Option<Value>) -> Value {
+        let mut layout = json!({
+            "target": "layout:floating-lyrics",
+            "source": "preset",
+            "reference": "test.layout/layouts/floating",
+            "plugin": "test.layout",
+            "id": "floating",
+            "digest": "digest-a",
+            "widgets": []
+        });
+        if let Some(styles) = styles {
+            layout["styles"] = styles;
+        }
+        if let Some(presentation) = presentation {
+            layout["presentation"] = presentation;
+        }
+        layout
+    }
+
+    fn stage_request_fixture(
+        platform: &str,
+        entries: Value,
+        resolved: Option<Value>,
+        layout: Option<Value>,
+    ) -> Value {
+        let mut request = json!({
+            "revision": 3,
+            "platform": platform,
+            "device": "desktop",
+            "reducedMotion": false,
+            "entries": entries
+        });
+        if let Some(resolved) = resolved {
+            request["resolvedParams"] = resolved;
+        }
+        if let Some(layout) = layout {
+            request["layout"] = layout;
+        }
+        request
+    }
+
+    fn stage_effect_entry(target: &str) -> Value {
+        json!({
+            "target": target,
+            "source": "preset",
+            "reference": "test.stage/effects/vertical-columns",
+            "plugin": "test.stage",
+            "category": "effects",
+            "id": "vertical-columns",
+            "digest": "digest-a",
+            "title": "竖排"
+        })
+    }
+
+    #[test]
+    fn stage_request_deserializes_r50_resolved_params_styles_and_presentation() {
+        let platform = stage_request_platform();
+        let styles = json!([
+            {"node": "root", "part": "heading.primary", "property": "color", "value": "#00ff00"},
+            {"node": "lyrics.content", "part": "lyrics.currentText", "property": "background", "value": "linear-gradient(90deg, var(--layout-face), #ccc)"},
+            {"node": "surface", "part": "surface", "property": "background", "value": "#000000"}
+        ]);
+        let presentation = json!({
+            "rules": [
+                {"part": "surface", "set": {"background": "linear-gradient(90deg, var(--layout-face), #ccc)"}},
+                {"part": "heading.primary", "node": "heading_primary", "minWidth": 600, "set": {"color": "#abcdef", "font-size": "14px"}},
+                {"part": "lyrics.currentText", "node": "lyrics_content", "maxHeight": 900, "set": {"color": "#ffffff"}}
+            ],
+            "navigation": {
+                "display": "nav.display",
+                "input": "nav.input",
+                "axis": "rotate",
+                "heading": "nav.heading",
+                "label": "歌词 3",
+                "initial": "lyrics",
+                "rows": 3,
+                "step": 0.4,
+                "pages": {
+                    "lyrics": {"menu": "queue"},
+                    "queue": {"select": "confirm", "menu": "back"}
+                }
+            }
+        });
+        let request = stage_request_fixture(
+            &platform,
+            json!([stage_effect_entry("region:lyrics.vertical")]),
+            Some(json!({
+                "region:lyrics.vertical": {
+                    "accent": "#51dbea",
+                    "speed": 1.25,
+                    "enabled": true,
+                    "label": ""
+                }
+            })),
+            Some(stage_layout_fixture(
+                Some(styles.clone()),
+                Some(presentation.clone()),
+            )),
+        );
+        let parsed = parse_stage_request(&request).unwrap();
+        let resolved = parsed
+            .resolved_params
+            .expect("resolvedParams is deserialized");
+        let vertical = resolved
+            .get("region:lyrics.vertical")
+            .and_then(Value::as_object)
+            .expect("authorized target keeps its resolved params");
+        assert_eq!(vertical.get("accent").cloned(), Some(json!("#51dbea")));
+        assert_eq!(vertical.get("speed").cloned(), Some(json!(1.25)));
+        assert_eq!(vertical.get("enabled").cloned(), Some(json!(true)));
+        assert_eq!(vertical.get("label").cloned(), Some(json!("")));
+
+        let layout = parsed.layout.expect("layout is deserialized");
+        let parsed_styles = layout.styles.expect("styles are deserialized");
+        assert_eq!(parsed_styles.len(), 3);
+        assert_eq!(parsed_styles[0].node.as_str(), "root");
+        assert_eq!(parsed_styles[0].part.as_str(), "heading.primary");
+        assert_eq!(parsed_styles[0].property.as_str(), "color");
+        assert_eq!(parsed_styles[0].value.as_str(), "#00ff00");
+        assert_eq!(parsed_styles[1].part.as_str(), "lyrics.currentText");
+        assert_eq!(parsed_styles[2].part.as_str(), "surface");
+        assert_eq!(
+            serde_json::to_value(&parsed_styles[0]).unwrap(),
+            styles[0].clone()
+        );
+        assert_eq!(layout.presentation, Some(presentation));
+
+        // Legacy requests without the R50 fields keep the old shape.
+        let legacy = parse_stage_request(&stage_request_fixture(
+            &platform,
+            json!([stage_effect_entry("region:lyrics.vertical")]),
+            None,
+            None,
+        ))
+        .unwrap();
+        assert!(legacy.resolved_params.is_none());
+        assert!(legacy.layout.is_none());
+        let legacy_layout = parse_stage_request(&stage_request_fixture(
+            &platform,
+            json!([]),
+            None,
+            Some(stage_layout_fixture(None, None)),
+        ))
+        .unwrap()
+        .layout
+        .unwrap();
+        assert!(legacy_layout.styles.is_none());
+        assert!(legacy_layout.presentation.is_none());
+    }
+
+    #[test]
+    fn stage_request_validates_r50_resolved_params_targets_values_and_limits() {
+        let platform = stage_request_platform();
+        let base = || {
+            stage_request_fixture(
+                &platform,
+                json!([stage_effect_entry("region:lyrics.vertical")]),
+                None,
+                None,
+            )
+        };
+
+        // The full 16-target budget is accepted when every target is authorized.
+        let mut entries = Vec::new();
+        let mut resolved = Map::new();
+        for index in 0..MAX_STAGE_ENTRIES {
+            let target = format!("region:lyrics.effect_{index}");
+            let id = format!("effect_{index}");
+            entries.push(json!({
+                "target": target,
+                "source": "preset",
+                "reference": format!("test.stage/effects/{id}"),
+                "plugin": "test.stage",
+                "category": "effects",
+                "id": id,
+                "digest": "digest-a"
+            }));
+            resolved.insert(target, json!({"speed": index as f64}));
+        }
+        let bounded = stage_request_fixture(
+            &platform,
+            Value::Array(entries),
+            Some(Value::Object(resolved.clone())),
+            None,
+        );
+        let parsed = parse_stage_request(&bounded).unwrap();
+        assert_eq!(
+            parsed.resolved_params.expect("resolved params").len(),
+            MAX_STAGE_ENTRIES
+        );
+
+        let mut over_limit = resolved;
+        over_limit.insert("region:lyrics.effect_16".into(), json!({"speed": 1.0}));
+        let request = stage_request_fixture(
+            &platform,
+            json!([stage_effect_entry("region:lyrics.vertical")]),
+            Some(Value::Object(over_limit)),
+            None,
+        );
+        let error = parse_stage_request(&request)
+            .err()
+            .expect("resolvedParams target count over limit");
+        assert_eq!(error.code.as_str(), "limit_exceeded");
+
+        let mut too_many_params = Map::new();
+        for index in 0..65 {
+            too_many_params.insert(format!("key_{index}"), json!(index));
+        }
+        let invalid_values = vec![
+            json!({"region:lyrics.ghost": {"speed": 1.0}}),
+            json!({"region:lyrics.vertical.extra": {"speed": 1.0}}),
+            json!({"region:other": {"speed": 1.0}}),
+            json!({"region:player.lyrics": {"speed": 1.0}}),
+            json!({"region:lyrics.vertical": ["speed"]}),
+            json!({"region:lyrics.vertical": "speed"}),
+            json!({"region:lyrics.vertical": null}),
+            json!({"region:lyrics.vertical": {"Bad Key": 1}}),
+            json!({"region:lyrics.vertical": {"__proto__": 1}}),
+            json!({"region:lyrics.vertical": {"speed": {"nested": 1}}}),
+            json!({"region:lyrics.vertical": {"speed": [1]}}),
+            json!({"region:lyrics.vertical": {"speed": null}}),
+            json!({"region:lyrics.vertical": {"speed": "https://example.com"}}),
+            json!({"region:lyrics.vertical": {"speed": "a..b"}}),
+            json!({"region:lyrics.vertical": {"speed": "a/b"}}),
+            json!({"region:lyrics.vertical": {"speed": "line\nbreak"}}),
+            json!({"region:lyrics.vertical": {"speed": "a".repeat(161)}}),
+            json!({"region:lyrics.vertical": Value::Object(too_many_params)}),
+            json!([]),
+            json!("region:lyrics.vertical"),
+        ];
+        for resolved in invalid_values {
+            let mut request = base();
+            request["resolvedParams"] = resolved;
+            let error = parse_stage_request(&request)
+                .err()
+                .expect("invalid resolvedParams accepted");
+            assert_eq!(error.code.as_str(), "invalid_argument");
+        }
+
+        let mut wrong_place = base();
+        wrong_place["layout"] = json!({
+            "target": "layout:floating-lyrics",
+            "source": "preset",
+            "reference": "test.layout/layouts/floating",
+            "plugin": "test.layout",
+            "id": "floating",
+            "digest": "digest-a",
+            "widgets": [],
+            "resolvedParams": {}
+        });
+        let error = parse_stage_request(&wrong_place)
+            .err()
+            .expect("resolvedParams in layout accepted");
+        assert_eq!(error.code.as_str(), "invalid_argument");
+    }
+
+    #[test]
+    fn stage_request_rejects_null_r50_fields_and_omits_reduced_motion_resolved_params() {
+        let platform = stage_request_platform();
+        let base = || {
+            stage_request_fixture(
+                &platform,
+                json!([stage_effect_entry("region:lyrics.vertical")]),
+                Some(json!({"region:lyrics.vertical": {"speed": 1.0}})),
+                None,
+            )
+        };
+
+        let mut null_resolved = base();
+        null_resolved["resolvedParams"] = Value::Null;
+        let error = parse_stage_request(&null_resolved)
+            .err()
+            .expect("explicit null resolvedParams accepted");
+        assert_eq!(error.code.as_str(), "invalid_argument");
+
+        for field in ["styles", "presentation"] {
+            let mut layout = stage_layout_fixture(None, None);
+            layout[field] = Value::Null;
+            let request = stage_request_fixture(&platform, json!([]), None, Some(layout));
+            let error = parse_stage_request(&request)
+                .err()
+                .expect("explicit null layout field accepted");
+            assert_eq!(error.code.as_str(), "invalid_argument");
+        }
+
+        // Omitted R50 fields remain valid for legacy requests and older fields.
+        let legacy = stage_request_fixture(
+            &platform,
+            json!([]),
+            None,
+            Some(stage_layout_fixture(None, None)),
+        );
+        assert!(parse_stage_request(&legacy).is_ok());
+        let mut legacy_null_params = legacy;
+        legacy_null_params["params"] = Value::Null;
+        assert!(parse_stage_request(&legacy_null_params).is_ok());
+
+        // Reduced motion drops the effect entries, so per-target params are dropped too.
+        let mut reduced = base();
+        reduced["reducedMotion"] = json!(true);
+        let parsed = parse_stage_request(&reduced).expect("reduced motion request");
+        assert!(stage_resolved_params(parsed.reduced_motion, parsed.resolved_params).is_none());
+
+        let parsed = parse_stage_request(&base()).expect("normal request");
+        assert!(
+            stage_resolved_params(parsed.reduced_motion, parsed.resolved_params)
+                .is_some_and(|params| params.contains_key("region:lyrics.vertical"))
+        );
+    }
+
+    #[test]
+    fn stage_request_rejects_selectors_and_uncontrolled_layout_styles() {
+        let platform = stage_request_platform();
+        let within_limit: Vec<Value> = (0..=127)
+            .map(|_| {
+                json!({"node": "root", "part": "heading.primary", "property": "color", "value": "#00ff00"})
+            })
+            .collect();
+        let request = stage_request_fixture(
+            &platform,
+            json!([]),
+            None,
+            Some(stage_layout_fixture(Some(Value::Array(within_limit)), None)),
+        );
+        assert!(parse_stage_request(&request).is_ok());
+
+        let long_node = "a".repeat(65);
+        let long_value = "a".repeat(385);
+        let over_limit: Vec<Value> = (0..=128)
+            .map(|_| {
+                json!({"node": "root", "part": "heading.primary", "property": "color", "value": "#00ff00"})
+            })
+            .collect();
+        let invalid = vec![
+            json!([{"node": "root body", "part": "heading.primary", "property": "color", "value": "#00ff00"}]),
+            json!([{"node": "#root", "part": "heading.primary", "property": "color", "value": "#00ff00"}]),
+            json!([{"node": "root>div", "part": "heading.primary", "property": "color", "value": "#00ff00"}]),
+            json!([{"node": "root", "part": "body", "property": "color", "value": "#00ff00"}]),
+            json!([{"node": "root", "part": "heading.primary; body", "property": "color", "value": "#00ff00"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "content", "value": "\"evil\""}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "background-image", "value": "url(x)"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "color", "value": "url(https://example.com/a.png)"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "color", "value": "red; color: blue"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "color", "value": "red} body { color: blue"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "color", "value": "red/*comment*/"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "color", "value": "red\\0"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "color", "value": "var(--secret)"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "color", "value": "image-set(x)"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "position", "value": "fixed"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "color", "value": "red !important"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "color", "value": ""}]),
+            json!([{"node": long_node, "part": "heading.primary", "property": "color", "value": "#00ff00"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "color", "value": long_value}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "color", "value": "#00ff00", "selector": "body"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "color"}]),
+            json!([{"node": "root", "part": "heading.primary", "property": "color", "value": 12}]),
+            json!([{"node": ["root"], "part": "heading.primary", "property": "color", "value": "#00ff00"}]),
+            json!({"node": "root", "part": "heading.primary", "property": "color", "value": "#00ff00"}),
+            Value::Array(over_limit),
+        ];
+        for styles in invalid {
+            let request = stage_request_fixture(
+                &platform,
+                json!([]),
+                None,
+                Some(stage_layout_fixture(Some(styles), None)),
+            );
+            let error = parse_stage_request(&request)
+                .err()
+                .expect("uncontrolled layout style accepted");
+            assert_eq!(error.code.as_str(), "invalid_argument");
+        }
+
+        let mut wrong_place = stage_request_fixture(&platform, json!([]), None, None);
+        wrong_place["styles"] = json!([{"node": "root", "part": "heading.primary", "property": "color", "value": "#00ff00"}]);
+        let error = parse_stage_request(&wrong_place)
+            .err()
+            .expect("top-level styles accepted");
+        assert_eq!(error.code.as_str(), "invalid_argument");
+    }
+
+    #[test]
+    fn stage_request_rejects_invalid_r50_presentation_rules_and_navigation() {
+        let platform = stage_request_platform();
+        let within_limit: Vec<Value> = (0..96)
+            .map(|_| json!({"part": "surface", "set": {"color": "#fff"}}))
+            .collect();
+        let request = stage_request_fixture(
+            &platform,
+            json!([]),
+            None,
+            Some(stage_layout_fixture(
+                None,
+                Some(json!({"rules": Value::Array(within_limit)})),
+            )),
+        );
+        assert!(parse_stage_request(&request).is_ok());
+
+        let over_limit: Vec<Value> = (0..=96)
+            .map(|_| json!({"part": "surface", "set": {"color": "#fff"}}))
+            .collect();
+        let mut oversized_set = Map::new();
+        for property in [
+            "--cyan",
+            "--layout-accent",
+            "--layout-ink",
+            "--part-size",
+            "align-items",
+            "align-self",
+            "aspect-ratio",
+            "background",
+            "border",
+            "border-bottom",
+            "border-radius",
+            "bottom",
+            "box-shadow",
+            "color",
+            "display",
+            "fill",
+            "filter",
+            "flex",
+            "flex-direction",
+            "flex-wrap",
+            "font-family",
+            "font-size",
+            "font-weight",
+            "gap",
+            "grid-column",
+        ] {
+            oversized_set.insert(property.to_owned(), json!("#fff"));
+        }
+        let invalid = vec![
+            json!([]),
+            json!({"rules": {}}),
+            json!({"rules": null}),
+            json!({"rules": [], "selector": "body"}),
+            json!({"rules": [{"part": "surface", "set": {"background": "url(x)"}}]}),
+            json!({"rules": [{"part": "surface", "set": {"background": "image-set(x)"}}]}),
+            json!({"rules": [{"part": "surface", "set": {"background": "fixed"}}]}),
+            json!({"rules": [{"part": "surface", "set": {"background": "var(--secret)"}}]}),
+            json!({"rules": [{"part": "surface", "set": {"background": "red; color: blue"}}]}),
+            json!({"rules": [{"part": "surface", "set": {"background": "red} body { color: blue"}}]}),
+            json!({"rules": [{"part": "body", "set": {"color": "#fff"}}]}),
+            json!({"rules": [{"part": "heading", "node": "root", "set": {"content": "evil"}}]}),
+            json!({"rules": [{"part": "surface", "set": {"color": "#fff"}, "selector": "body"}]}),
+            json!({"rules": [{"part": "node", "set": {"color": "#fff"}}]}),
+            json!({"rules": [{"part": "surface", "node": "root", "set": {"color": "#fff"}}]}),
+            json!({"rules": [{"part": "surface", "shape": "root", "set": {"color": "#fff"}}]}),
+            json!({"rules": [{"part": "surface", "set": {"font-size": "14px"}}]}),
+            json!({"rules": [{"part": "surface", "set": []}]}),
+            json!({"rules": [{"part": "surface", "set": {"color": 123}}]}),
+            json!({"rules": [{"part": "heading", "node": "root body", "set": {"color": "#fff"}}]}),
+            json!({"rules": [{"part": "heading", "node": "1root", "set": {"color": "#fff"}}]}),
+            json!({"rules": [{"part": "heading", "node": "root", "minWidth": 0, "set": {"color": "#fff"}}]}),
+            json!({"rules": [{"part": "heading", "node": "root", "minWidth": 10001, "set": {"color": "#fff"}}]}),
+            json!({"rules": [{"part": "heading", "node": "root", "maxHeight": 0, "set": {"color": "#fff"}}]}),
+            json!({"rules": [{"part": "heading", "node": "root", "maxHeight": 10001, "set": {"color": "#fff"}}]}),
+            json!({"rules": [{"part": "heading", "node": "root", "minWidth": 1.5, "set": {"color": "#fff"}}]}),
+            json!({"rules": [{"part": "heading", "node": "root", "maxHeight": "900", "set": {"color": "#fff"}}]}),
+            json!({"rules": [{"part": "heading", "node": "root", "set": Value::Object(oversized_set)}]}),
+            json!({"rules": Value::Array(over_limit)}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "initial": "lyrics", "pages": {"lyrics": {}}, "backdrop": "x"}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "initial": "lyrics"}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "axis": "diagonal", "initial": "lyrics", "pages": {"lyrics": {}}}}),
+            json!({"rules": [], "navigation": {"display": "text display", "input": "keys", "initial": "lyrics", "pages": {"lyrics": {}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "1keys", "initial": "lyrics", "pages": {"lyrics": {}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "heading": "1heading", "initial": "lyrics", "pages": {"lyrics": {}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "label": "歌词!", "initial": "lyrics", "pages": {"lyrics": {}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "label": "1234567890123", "initial": "lyrics", "pages": {"lyrics": {}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "initial": "lyrics", "rows": 0, "pages": {"lyrics": {}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "initial": "lyrics", "rows": 13, "pages": {"lyrics": {}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "initial": "lyrics", "step": 0.05, "pages": {"lyrics": {}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "initial": "lyrics", "step": 3.1, "pages": {"lyrics": {}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "initial": "queue", "pages": {"lyrics": {}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "initial": "lyrics", "pages": {"lyrics": {}, "player": {}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "initial": "lyrics", "pages": {"lyrics": {"click": "back"}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "initial": "lyrics", "pages": {"lyrics": {"menu": "nowhere"}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "initial": "lyrics", "pages": {"lyrics": {"select": "confirm"}}}}),
+            json!({"rules": [], "navigation": {"display": "text", "input": "keys", "initial": "lyrics", "pages": {"lyrics": "queue"}}}),
+        ];
+        for presentation in invalid {
+            let request = stage_request_fixture(
+                &platform,
+                json!([]),
+                None,
+                Some(stage_layout_fixture(None, Some(presentation))),
+            );
+            let error = parse_stage_request(&request)
+                .err()
+                .expect("invalid presentation accepted");
+            assert_eq!(error.code.as_str(), "invalid_argument");
+        }
+
+        let mut wrong_place = stage_request_fixture(&platform, json!([]), None, None);
+        wrong_place["presentation"] = json!({"rules": []});
+        let error = parse_stage_request(&wrong_place)
+            .err()
+            .expect("top-level presentation accepted");
+        assert_eq!(error.code.as_str(), "invalid_argument");
     }
 
     #[test]

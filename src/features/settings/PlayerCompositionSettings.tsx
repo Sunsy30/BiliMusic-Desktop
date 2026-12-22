@@ -174,9 +174,13 @@ function useExitConfirmation(onClose: () => void) {
 }
 
 function useInitialTarget(initialTarget: string | undefined, changeLayoutTarget: (value: string) => void) {
+  const latestChangeLayoutTarget = useRef(changeLayoutTarget)
   useEffect(() => {
-    if (initialTarget) changeLayoutTarget(initialTarget)
-  }, [initialTarget, changeLayoutTarget])
+    latestChangeLayoutTarget.current = changeLayoutTarget
+  })
+  useEffect(() => {
+    if (initialTarget) latestChangeLayoutTarget.current(initialTarget)
+  }, [initialTarget])
 }
 
 function useReducedTransparencyLayer() {
@@ -323,7 +327,9 @@ function lyricScaleState(value: unknown) {
 }
 
 function editorCategories(editor: CompositionEditorModel, targetLabel: string, scalePercent: number, widgetRegions: readonly CompositionRegion[]): readonly CompositionCategory[] {
-  const advancedSummary = editor.declaredParams.length ? `${editor.declaredParams.length} 项参数` : '跨端只读与精细参数'
+  let advancedSummary = '跨端只读与精细参数'
+  if (editor.hasDeclaredOptions) advancedSummary = editor.editorParams.length ? `${editor.editorParams.length} 项可调选项` : '作者选项'
+  else if (editor.declaredParams.length) advancedSummary = `${editor.declaredParams.length} 项参数`
   return [
     {id: 'layout', label: '布局与按钮', summary: [targetLabel, `${editor.regions.length} 个区域`].filter(Boolean).join(' · '), icon: <Layers size={18} aria-hidden="true" />},
     {id: 'lyrics', label: '歌词与动效', summary: `字号 ${scalePercent}%`, icon: <Type size={18} aria-hidden="true" />},
@@ -489,10 +495,13 @@ function CompositionCategoryPanel({
               scope={editor.scope}
               onScopeChange={value => editor.setScope(value)}
               scopeOptions={scopeOptionsFor(editor.previewDevice)}
-              params={editor.declaredParams}
-              effectiveParams={editor.effectiveParams}
-              overrides={editor.scopeParams}
+              contextKey={`${editor.previewSnapshot?.preset?.reference ?? ''}|${editor.previewSnapshot?.preset?.digest ?? ''}`}
+              params={editor.editorParams}
+              paramsTitle={editor.hasDeclaredOptions ? '可调选项' : '精细参数'}
+              values={editor.paramValues}
+              overridden={editor.paramOverrides}
               onChangeParam={editor.changeParam}
+              onRestoreComposition={() => editor.restoreComposition()}
               diffs={editor.diffs}
               locked={locked}
               onResetDefaults={() => editor.resetDefaults()}

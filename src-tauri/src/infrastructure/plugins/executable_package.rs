@@ -3,6 +3,8 @@ mod declarations;
 mod r34_parity;
 #[cfg(test)]
 mod r47_parity;
+#[cfg(test)]
+mod r49_parity;
 mod visual;
 use super::limits_generated;
 use super::permissions_generated::{PERMISSIONS, static_platform_permission};
@@ -17,6 +19,7 @@ use std::{
     io::{Cursor, Read},
     sync::Arc,
 };
+pub(crate) use visual::{valid_stage_presentation, valid_stage_style};
 
 const BMPLUGIN: &str = "bmplugin/1";
 const DECLARATION: &str = "declaration/1";

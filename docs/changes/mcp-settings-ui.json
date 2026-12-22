@@ -1,0 +1,15 @@
+{
+  "kind": "added",
+  "platforms": [
+    "windows",
+    "windows-arm64",
+    "linux-x64-appimage",
+    "linux-x64-deb",
+    "linux-arm64-appimage",
+    "linux-arm64-deb",
+    "mac",
+    "mac-intel"
+  ],
+  "summary": "桌面端设置页新增 MCP 服务开关，可查看状态、端点与一次性令牌，并轮换令牌。",
+  "detail": "在插件分组里新增 MCP 服务设置：默认关闭，开启后只绑定本机回环地址，启动或轮换时显示一次访问令牌，停止服务或退出应用后令牌失效；可选择自动端口或固定端口，端口被占用时给出提示。移动端与车机暂不开放。 本机操作离线可用，收起设置即隐藏令牌。"
+}

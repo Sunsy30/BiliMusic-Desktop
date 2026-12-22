@@ -1,4 +1,4 @@
-import {VISUAL, validateVisualDocument} from '../../../packages/plugin-sdk/contract.mjs'
+import {VISUAL, parseVisualPresetOptions, validateVisualDocument, type VisualOptionDeclaration} from '../../../packages/plugin-sdk/contract.mjs'
 import {assessCapabilityAccess, selectCapabilityProvider, sortCapabilityProviders, type CapabilityProviderDescriptor} from '../../domain/capabilitySelection'
 import {expandVisualLayoutDocument, getVisualBuiltinLayout, isVisualDerivedLayoutDocument, type VisualBuiltinLayoutReference} from './layout'
 import {resolveVisualDeviceContext, VISUAL_DEVICE_MAIN_WINDOW, visualDeviceKeys} from './device'
@@ -83,6 +83,7 @@ export type ActiveVisualPreset = {
   readonly title: string
   readonly digest: string
   readonly params: Readonly<Record<string, number | boolean | string>>
+  readonly options?: readonly VisualOptionDeclaration[]
   readonly layout?: string
   readonly bindings: Readonly<Record<string, string>>
 }
@@ -105,6 +106,9 @@ export type VisualSelectionSnapshot = {
   readonly byTarget: Readonly<Record<string, VisualEffectiveEntry>>
   readonly preset?: ActiveVisualPreset
   readonly conflicts: readonly VisualTransitionConflict[]
+  /** Optional per-instance resolved values carried by the isolated plugin
+   * window stage. Host snapshots resolve live appearance from composition. */
+  readonly resolvedParams?: Readonly<Record<string, Readonly<Record<string, number | boolean | string>>>>
 }
 
 export type VisualResolutionContext = {
@@ -313,6 +317,56 @@ export function normalizeVisualIntents(value: unknown): VisualIntents {
   const devices = isPlainRecord(raw.devices) ? normalizeIntentDevices(raw.devices) : Object.freeze({})
   const inheritedDevices = isPlainRecord(raw.inheritedDevices) ? normalizeIntentDevices(raw.inheritedDevices) : Object.freeze({})
   return freezeIntents(regions, global, devices, inheritedDevices)
+}
+
+export type VisualIntentsInspection = {readonly ok: true; readonly value: VisualIntents} | {readonly ok: false; readonly reason: 'unsafe' | 'budget'}
+
+type IntentTableIssue = 'unsafe' | 'budget'
+
+function inspectChoiceMap(value: unknown): IntentTableIssue | undefined {
+  if (!isPlainRecord(value)) return undefined
+  let valid = 0
+  let unsafe = false
+  for (const [rawTarget, rawChoice] of Object.entries(value)) {
+    if (DANGEROUS_KEYS.has(rawTarget)) {
+      unsafe = true
+      continue
+    }
+    if (normalizeVisualTarget(rawTarget) && normalizeVisualChoice(rawChoice)) valid += 1
+    if (valid > MAX_INTENT_ENTRIES) return 'budget'
+  }
+  return unsafe ? 'unsafe' : undefined
+}
+
+function inspectIntentDevices(value: unknown): IntentTableIssue | undefined {
+  if (!isPlainRecord(value)) return undefined
+  let count = 0
+  let unsafe = false
+  for (const [key, rawChoices] of Object.entries(value)) {
+    if (DANGEROUS_KEYS.has(key)) {
+      unsafe = true
+      continue
+    }
+    if (key.length > 64) continue
+    count += 1
+    if (count > MAX_INTENT_ENTRIES) return 'budget'
+    const nested = inspectChoiceMap(rawChoices)
+    if (nested === 'budget') return 'budget'
+    if (nested === 'unsafe') unsafe = true
+  }
+  return unsafe ? 'unsafe' : undefined
+}
+
+/** Inspect normalized intents without silently truncating an over-budget
+ * table, mirroring the composition table inspections used by import. */
+export function inspectVisualIntents(value: unknown): VisualIntentsInspection {
+  if (!isPlainRecord(value) || value.version !== 1) return {ok: false, reason: 'unsafe'}
+  const tables = [value.regions, value.global, value.devices, value.inheritedDevices]
+  for (let index = 0; index < tables.length; index += 1) {
+    const issue = index < 2 ? inspectChoiceMap(tables[index]) : inspectIntentDevices(tables[index])
+    if (issue) return {ok: false, reason: issue}
+  }
+  return {ok: true, value: normalizeVisualIntents(value)}
 }
 
 function normalizeIntentDevices(value: Record<string, unknown>) {
@@ -574,6 +628,7 @@ type CatalogState = {
   readonly context: NormalizedContext
   readonly extensions: ReadonlyMap<string, VisualExtension>
   readonly documents: ReadonlyMap<string, VisualDocumentInput>
+  readonly packageDocuments: ReadonlyMap<string, unknown>
   readonly assessments: Map<string, AssessmentEntry>
   readonly records: Map<string, VisualContributionRecord>
   readonly providers: VisualProviderRecord[]
@@ -639,24 +694,24 @@ function findContributionDeclaration(manifest: VisualManifest, category: VisualC
 
 type PreparedContributionDocument = {readonly ok: true; readonly document: Record<string, unknown>; readonly base?: VisualBuiltinLayoutReference} | {readonly ok: false; readonly reason: VisualUnavailableReason}
 
-function validateFullContributionDocument(manifest: VisualManifest, category: VisualCategory, document: unknown): boolean {
+function validateFullContributionDocument(manifest: VisualManifest, category: VisualCategory, document: unknown, documents: ReadonlyMap<string, unknown>): boolean {
   try {
-    validateVisualDocument(manifest as unknown as Parameters<typeof validateVisualDocument>[0], category, document)
+    validateVisualDocument(manifest as unknown as Parameters<typeof validateVisualDocument>[0], category, document, {documents})
     return true
   } catch {
     return false
   }
 }
 
-function prepareContributionDocument(manifest: VisualManifest, category: VisualCategory, document: unknown, reference: string): PreparedContributionDocument {
+function prepareContributionDocument(manifest: VisualManifest, category: VisualCategory, document: unknown, reference: string, documents: ReadonlyMap<string, unknown>): PreparedContributionDocument {
   if (!isPlainRecord(document)) return {ok: false, reason: 'invalid_document'}
   if (category === 'layouts' && isVisualDerivedLayoutDocument(document)) {
     const expanded = expandVisualLayoutDocument(document, {reference, manifestPlatforms: manifest.platforms, manifest})
     if (!expanded.ok) return {ok: false, reason: expanded.reason}
-    if (!validateFullContributionDocument(manifest, category, expanded.document)) return {ok: false, reason: 'invalid_document'}
+    if (!validateFullContributionDocument(manifest, category, expanded.document, documents)) return {ok: false, reason: 'invalid_document'}
     return {ok: true, document: {...expanded.document}, base: expanded.base}
   }
-  if (!validateFullContributionDocument(manifest, category, document)) return {ok: false, reason: 'invalid_document'}
+  if (!validateFullContributionDocument(manifest, category, document, documents)) return {ok: false, reason: 'invalid_document'}
   return {ok: true, document}
 }
 
@@ -713,7 +768,7 @@ function findLoadedContribution(state: CatalogState, parsed: PluginReference): {
   if (!declaration) return {ok: false, reason: 'not_found'}
   const documentInput = state.documents.get(parsed.reference)
   if (!documentInput) return {ok: false, reason: 'not_found'}
-  const prepared = prepareContributionDocument(manifest, parsed.category, documentInput.document, parsed.reference)
+  const prepared = prepareContributionDocument(manifest, parsed.category, documentInput.document, parsed.reference, state.packageDocuments)
   if (!prepared.ok) return {ok: false, reason: prepared.reason}
   return {ok: true, value: {extension, manifest, declaration, documentInput, document: prepared.document, ...(prepared.base ? {base: prepared.base} : {})}}
 }
@@ -763,10 +818,14 @@ function createProviderRecord(record: VisualContributionRecord): VisualProviderR
 
 export function buildVisualCatalog(input: {extensions: readonly VisualExtension[]; documents: ReadonlyMap<string, VisualDocumentInput>; context: VisualResolutionContext}): VisualCatalog {
   const context = normalizeContext(input.context)
+  const documents = normalizeDocumentsMap(input.documents)
+  const packageDocuments = new Map<string, unknown>()
+  for (const [reference, entry] of documents) packageDocuments.set(reference, entry.document)
   const state: CatalogState = {
     context,
     extensions: normalizeExtensionsMap(input.extensions),
-    documents: normalizeDocumentsMap(input.documents),
+    documents,
+    packageDocuments,
     assessments: new Map(),
     records: new Map(),
     providers: []
@@ -1136,6 +1195,14 @@ function presetDefaultsFrom(catalog: VisualCatalog, presetEntry: VisualEffective
     title: presetRecord.record.title,
     digest: presetRecord.record.digest,
     params: Object.freeze({...merged.params}),
+    ...(() => {
+      try {
+        const options = parseVisualPresetOptions(presetRecord.record.document)
+        return options.length ? {options} : {}
+      } catch {
+        return {}
+      }
+    })(),
     ...(merged.layout ? {layout: merged.layout} : {}),
     bindings: Object.freeze({...merged.bindings})
   })

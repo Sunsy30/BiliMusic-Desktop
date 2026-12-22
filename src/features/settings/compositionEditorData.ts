@@ -1,29 +1,53 @@
 import {useSyncExternalStore} from 'react'
 import {
   collectLayoutRegions,
+  collectVisualParamInstances,
   getVisualComposition,
+  getScopedDraftOptionParam,
   getVisualSelection,
+  isVisualOptionValueCompatible,
+  isVisualParamValueCompatible,
+  resolveVisualEffectiveAppearance,
   subscribeVisualComposition,
   subscribeVisualSelection,
+  visualOptionDefaultValue,
   visualDeviceLookupKeys,
+  type VisualComposition,
+  type VisualLayoutValue,
+  type VisualOptionDeclaration,
   type PreparedVisualSelection,
   type VisualCatalogListing,
   type VisualCompositionDraft,
   type VisualCompositionState,
+  type VisualDeclaredParam,
+  type VisualInstanceCollectionOptions,
+  type VisualInstanceParamIdentity,
   type VisualLayoutNode,
-  type VisualSelectionSnapshot
+  type VisualSelectionSnapshot,
+  visualInstanceParamIdentityFor
 } from '../visual/index'
 import {compositionRegionPublicLabel} from './compositionPanelHelpers'
 
-export type DeclaredParam = {
-  readonly id: string
-  readonly type: 'number' | 'color' | 'boolean' | 'enum' | 'string'
-  readonly label?: string
-  readonly min?: number
-  readonly max?: number
-  readonly step?: number
-  readonly values?: readonly string[]
-  readonly default: string | number | boolean
+export type DeclaredParam = VisualDeclaredParam & {
+  readonly instanceId: string
+  readonly inputId: string
+  readonly optionId?: string
+  readonly option?: VisualOptionDeclaration
+  readonly valueLabels?: Readonly<Record<string, string>>
+  readonly instanceKey?: string
+  readonly compositionRef?: string
+  readonly target?: string
+  readonly instancePath?: string
+  readonly contributionRef?: string
+  readonly identity?: VisualInstanceParamIdentity
+  readonly stable?: boolean
+  readonly ambiguous?: boolean
+}
+
+export type EditorOptionState = {
+  readonly params: readonly DeclaredParam[]
+  readonly values: Readonly<Record<string, VisualLayoutValue>>
+  readonly overridden: Readonly<Record<string, boolean>>
 }
 
 export type ImportCandidate = {
@@ -97,7 +121,7 @@ export function availableTargetsFor(platformInput: string | undefined, deviceInp
   return Object.freeze(options)
 }
 
-export function defaultTargetFor(platform: string | undefined, device: string | undefined, windowName?: string): string {
+export function defaultTargetFor(platform: string | undefined, device: string | undefined, windowName?: string, compactViewport = false): string {
   const options = availableTargetsFor(platform, device)
   if (windowName === 'floating') {
     const floating = options.find(option => option.value === 'layout:floating-lyrics')
@@ -106,7 +130,7 @@ export function defaultTargetFor(platform: string | undefined, device: string | 
   const rawDevice = (device || '').trim().toLowerCase()
   let preferred = 'layout:player'
   if (platform === 'car') preferred = 'layout:large-screen'
-  else if (rawDevice === 'phone') preferred = 'layout:compact-player'
+  else if (rawDevice === 'phone' || (rawDevice === 'tablet' && compactViewport)) preferred = 'layout:compact-player'
   if (options.some(option => option.value === preferred)) return preferred
   return options[0]?.value ?? 'layout:player'
 }
@@ -171,16 +195,6 @@ export const REASON_LABELS: Readonly<Record<string, string>> = {
   invalid_state: '本机搭配状态无效'
 }
 
-const PARAM_TYPES = new Set(['number', 'color', 'boolean', 'enum', 'string'])
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isParamType(value: unknown): value is DeclaredParam['type'] {
-  return typeof value === 'string' && PARAM_TYPES.has(value)
-}
-
 export function deviceWidthFor(device: string) {
   return DEVICE_WIDTH[device] ?? 390
 }
@@ -194,43 +208,116 @@ export function acceptRoles(node: VisualLayoutNode): string[] {
   return typeof node.accept === 'string' ? [node.accept] : [...node.accept]
 }
 
-function declaredParamDefault(raw: Record<string, unknown>, type: DeclaredParam['type']): string | number | boolean {
-  let value: string | number | boolean = ''
-  if (type === 'number') value = typeof raw.default === 'number' ? raw.default : 0
-  else if (type === 'boolean') value = typeof raw.default === 'boolean' ? raw.default : false
-  else if (typeof raw.default === 'string') value = raw.default
-  else if (type === 'enum' && Array.isArray(raw.values) && typeof raw.values[0] === 'string') value = raw.values[0]
-  return value
-}
-
-function parseDeclaredParam(raw: unknown): DeclaredParam | undefined {
-  if (!isRecord(raw) || typeof raw.id !== 'string' || !isParamType(raw.type)) return undefined
-  const type = raw.type
-  return {
-    id: raw.id,
-    type,
-    ...(typeof raw.label === 'string' ? {label: raw.label} : {}),
-    ...(type === 'number' && typeof raw.min === 'number' ? {min: raw.min} : {}),
-    ...(type === 'number' && typeof raw.max === 'number' ? {max: raw.max} : {}),
-    ...(type === 'number' && typeof raw.step === 'number' ? {step: raw.step} : {}),
-    ...(type === 'enum' && Array.isArray(raw.values) ? {values: raw.values.filter((value): value is string => typeof value === 'string')} : {}),
-    default: declaredParamDefault(raw, type)
-  }
-}
-
-export function collectDeclaredParams(snapshot: VisualSelectionSnapshot | undefined): DeclaredParam[] {
+/** Enumerate declared parameters by real contribution instance. Same-name
+ * parameters from different plugins or instances are retained instead of being
+ * deduplicated by their bare id. */
+export function collectDeclaredParams(snapshot: VisualSelectionSnapshot | undefined, options?: VisualInstanceCollectionOptions): DeclaredParam[] {
   if (!snapshot) return []
-  const found = new Map<string, DeclaredParam>()
-  for (const entry of snapshot.entries) {
-    if (entry.kind !== 'plugin' || !entry.document) continue
-    const defs = entry.document.params
-    if (!Array.isArray(defs)) continue
-    for (const item of defs) {
-      const param = parseDeclaredParam(item)
-      if (param && !found.has(param.id)) found.set(param.id, param)
+  const instances = collectVisualParamInstances(snapshot, options)
+  const counts = new Map<string, number>()
+  for (const instance of instances) for (const param of instance.params) counts.set(param.id, (counts.get(param.id) ?? 0) + 1)
+  const result: DeclaredParam[] = []
+  instances.forEach((instance, instanceIndex) => {
+    for (const param of instance.params) {
+      const identity = instance.stable && instance.key ? visualInstanceParamIdentityFor(instance, param.id) : undefined
+      const instanceId = instance.stable && instance.key ? `${instance.key}:${param.id}` : `unstable:${instanceIndex}:${param.id}`
+      result.push({
+        ...param,
+        instanceId,
+        inputId: counts.get(param.id) === 1 ? `composition-param-${param.id}` : `composition-param-${instanceIndex}-${param.id}`,
+        ...(instance.key ? {instanceKey: instance.key} : {}),
+        ...(identity ? {identity} : {}),
+        compositionRef: instance.compositionRef,
+        target: instance.target,
+        ...(instance.instancePath ? {instancePath: instance.instancePath} : {}),
+        contributionRef: instance.contributionRef,
+        stable: instance.stable,
+        ambiguous: instance.ambiguous
+      })
     }
+  })
+  return result
+}
+
+export function isEditorParamValueCompatible(param: DeclaredParam, value: unknown): value is VisualLayoutValue {
+  return param.option ? isVisualOptionValueCompatible(param.option, value) : isVisualParamValueCompatible(param, value)
+}
+
+/** Map the active preset's author-declared options to the existing editor
+ * controls. Technical component/effect parameters are not mixed in here; a
+ * preset without `options` keeps using `collectDeclaredParams` unchanged. */
+type CollectEditorOptionsInput = {
+  readonly snapshot: VisualSelectionSnapshot | undefined
+  readonly composition: VisualComposition
+  readonly context: {readonly platform: string; readonly device: string; readonly window?: string}
+  readonly scope: 'device' | 'global'
+  readonly window?: string
+  readonly platform: string
+}
+
+function editorOptionParam(option: VisualOptionDeclaration): DeclaredParam {
+  const instanceId = `option:${option.id}`
+  return {
+    id: option.id,
+    optionId: option.id,
+    option,
+    instanceId,
+    inputId: `composition-option-${option.id}`,
+    type: option.type,
+    label: option.label,
+    default: visualOptionDefaultValue(option),
+    ...(option.min !== undefined ? {min: option.min} : {}),
+    ...(option.max !== undefined ? {max: option.max} : {}),
+    ...(option.step !== undefined ? {step: option.step} : {}),
+    ...(option.unit !== undefined ? {unit: option.unit} : {}),
+    ...(option.values ? {values: option.values} : {}),
+    ...(option.valueLabels ? {valueLabels: option.valueLabels} : {}),
+    ...(option.maxLength !== undefined ? {maxLength: option.maxLength} : {})
   }
-  return [...found.values()]
+}
+
+function editorOptionDraft(input: CollectEditorOptionsInput) {
+  return {
+    composition: input.composition,
+    scope: input.scope,
+    device: input.context.device,
+    ...(input.window ? {window: input.window} : {}),
+    platform: input.platform
+  }
+}
+
+function editorOptionIsOverridden(draft: ReturnType<typeof editorOptionDraft>, option: VisualOptionDeclaration, compositionRef: string | undefined): boolean {
+  return (
+    getScopedDraftOptionParam(draft, option.id, {
+      ...(compositionRef ? {compositionRef} : {}),
+      scope: draft.scope,
+      device: draft.device,
+      ...(draft.window ? {window: draft.window} : {}),
+      platform: draft.platform,
+      declaration: option
+    }) !== undefined
+  )
+}
+
+export function collectEditorOptions(input: CollectEditorOptionsInput): EditorOptionState {
+  const snapshot = input.snapshot
+  const declarations = snapshot?.preset?.options
+  if (!snapshot || !declarations?.length) return {params: [], values: {}, overridden: {}}
+  const compositionRef = snapshot.preset?.reference
+  const appearance = resolveVisualEffectiveAppearance(snapshot, input.composition, {context: input.context})
+  const draft = editorOptionDraft(input)
+  const params: DeclaredParam[] = []
+  const values: Record<string, VisualLayoutValue> = {}
+  const overridden: Record<string, boolean> = {}
+  for (const option of declarations) {
+    const effective = appearance.options[option.id]
+    if (!effective?.active) continue
+    const param = editorOptionParam(option)
+    params.push(param)
+    values[param.instanceId] = effective.value
+    overridden[param.instanceId] = editorOptionIsOverridden(draft, option, compositionRef)
+  }
+  return {params, values, overridden}
 }
 
 export function choiceValueFromDraft(intents: VisualCompositionState['intents'], target: string, scope: Scope, device: string, windowName?: string): string {
@@ -411,17 +498,23 @@ export function diffKindLabel(kind: CompositionDiffItem['kind']): string {
   if (kind === 'binding') return '绑定'
   if (kind === 'layout') return '布局树'
   if (kind === 'adjustment') return '区域调整'
+  if (kind === 'instance-params') return '实例参数'
+  if (kind === 'option-params') return '选项参数'
   return '参数'
 }
 
 export function diffTargetLabel(item: CompositionDiffItem): string {
   if (item.kind === 'params') return item.key
+  if (item.kind === 'instance-params') return `${item.instancePath} · ${item.param}`
+  if (item.kind === 'option-params') return item.key
   if (item.kind === 'adjustment') return `${item.target} · ${item.region}`
   return item.target
 }
 
 export function diffItemKey(item: CompositionDiffItem): string {
   if (item.kind === 'params') return `params:${item.scope ?? 'global'}:${item.key}`
+  if (item.kind === 'instance-params') return `instance-params:${item.scope}:${item.key}:${item.param}`
+  if (item.kind === 'option-params') return `option-params:${item.scope}:${item.compositionRef ?? ''}:${item.key}`
   if (item.kind === 'layout') return `layout:${item.device}:${item.target}`
   if (item.kind === 'adjustment') return `adjustment:${item.device}:${item.target}:${item.region}`
   return `binding:${item.scope}:${item.target}`
@@ -509,7 +602,7 @@ export function importDeviceLabel(device: string, windowName?: string): string {
 
 export function importDiffScopeLabel(item: CompositionDiffItem): string {
   if (item.kind === 'binding') return importDeviceLabel(item.scope)
-  if (item.kind === 'params') return importDeviceLabel(item.scope ?? 'global')
+  if (item.kind === 'params' || item.kind === 'instance-params' || item.kind === 'option-params') return importDeviceLabel(item.scope ?? 'global')
   return importDeviceLabel(item.device)
 }
 
@@ -536,6 +629,8 @@ export function importParamLabel(key: string, declared?: Readonly<Record<string,
  * region ids, parameter keys and host control refs with readable copy. */
 export function importDiffTargetLabel(item: CompositionDiffItem, declaredParams?: Readonly<Record<string, string>>, paramIndex?: number): string {
   if (item.kind === 'params') return importParamLabel(item.key, declaredParams, paramIndex)
+  if (item.kind === 'instance-params') return importParamLabel(item.param, declaredParams, paramIndex)
+  if (item.kind === 'option-params') return importParamLabel(item.key, declaredParams, paramIndex)
   if (item.kind === 'adjustment') return `${importLayoutTargetLabel(item.target)} · ${compositionRegionPublicLabel(item.region)}`
   if (item.kind === 'layout') return `${importLayoutTargetLabel(item.target)}布局`
   return importBindingTargetLabel(item.target)
@@ -568,7 +663,7 @@ function sanitizeImportRegionNames(value: string): string {
 }
 
 export function importDiffValueLabel(item: CompositionDiffItem, value: string): string {
-  if (item.kind === 'params') return value
+  if (item.kind === 'params' || item.kind === 'instance-params' || item.kind === 'option-params') return value
   if (item.kind === 'layout') return importLayoutValueLabel(value)
   if (item.kind === 'adjustment') return sanitizeImportRegionNames(value)
   return importChoiceValueLabel(value)

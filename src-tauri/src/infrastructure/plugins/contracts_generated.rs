@@ -4,6 +4,8 @@ pub(super) const MINIMUM_APP: (u64, u64, u64) = (0, 6, 0);
 pub(super) const VISUAL_MINIMUM_APP: (u64, u64, u64) = (0, 6, 0);
 #[allow(dead_code)]
 pub(super) const LAYOUT_DERIVATION_MINIMUM_APP: (u64, u64, u64) = (0, 6, 3);
+#[allow(dead_code)]
+pub(super) const OPTIONS_MINIMUM_APP: (u64, u64, u64) = (0, 6, 4);
 pub(super) const ICON_LIMIT: usize = 64;
 pub(super) const COMPONENTS: &[&str] = &[
     "Stack",
@@ -19,6 +21,7 @@ pub(super) const COMPONENTS: &[&str] = &[
     "VideoPicker",
     "Menu",
     "Status",
+    "Progress",
     "Divider",
     "Surface",
     "Notice",

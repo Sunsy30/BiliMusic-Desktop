@@ -10,7 +10,7 @@ R19 对齐记录：#220（合入提交 `86a5d504`）与 #222（合入提交 `595
 
 | 项目 | 来源 | 当前基线 |
 | --- | --- | --- |
-| 宿主应用基础版本 | `package.json`、`src-tauri/Cargo.toml` | `0.6.2` |
+| 宿主应用基础版本 | `package.json`、`src-tauri/Cargo.toml` | `0.6.3` |
 | 宿主 API 版本 | `packages/plugin-sdk/contract.mjs` | `HOST_API_VERSION = 2` |
 | `@bilimusic/plugin-sdk` | `packages/plugin-sdk/package.json` | `1.10.0` |
 | `@bilimusic/plugin-ui` | `packages/plugin-ui/package.json` | `1.3.0` |

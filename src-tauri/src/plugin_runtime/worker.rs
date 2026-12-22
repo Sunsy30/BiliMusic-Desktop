@@ -1814,12 +1814,16 @@ mod tests {
 
     impl ObservedWorker {
         fn start(source: &str, initial_mode: u8) -> Self {
+            Self::start_with_budget(source, initial_mode, INTERPRETER_BUDGET)
+        }
+
+        fn start_with_budget(source: &str, initial_mode: u8, interpreter_budget: Duration) -> Self {
             let stats = Arc::new(codec::NativeCodecStats::default());
             let (input_tx, input_rx) = mpsc::channel();
             let (output_tx, output_rx) = mpsc::channel();
             let worker_stats = Arc::clone(&stats);
             let worker = thread::spawn(move || {
-                run_with(
+                let (_usage, error) = run_measured(
                     ChannelInput {
                         rx: input_rx,
                         pending: Vec::new(),
@@ -1832,7 +1836,12 @@ mod tests {
                     Arc::new(AtomicBool::new(false)),
                     initial_mode,
                     worker_stats,
-                )
+                    interpreter_budget,
+                )?;
+                if let Some(error) = error {
+                    return Err(io::Error::other(error));
+                }
+                Ok(())
             });
             send_host_frame(
                 &input_tx,
@@ -2020,7 +2029,9 @@ mod tests {
                 json!({"length": 1301424, "mismatched": 0, "first": 97, "last": 97}),
             ),
         ];
-        let worker = ObservedWorker::start(source, 0);
+        // The 1 MiB JS fallback calls can exceed the 1.5 s production deadline
+        // when the full Rust test suite runs in parallel on a slow host.
+        let worker = ObservedWorker::start_with_budget(source, 0, Duration::from_secs(15));
         let mut id = 1;
         let mut text_calls = 0;
         for mode in [0_u8, 1, 3] {

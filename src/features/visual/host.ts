@@ -30,7 +30,7 @@ import {getVisualBuiltinLayout} from './layout'
 import {isVisualFloatingWindowName, normalizeVisualWindow, resolveVisualDeviceContext, VISUAL_DEVICE_MAIN_WINDOW, VISUAL_DEVICE_FLOATING_WINDOW} from './device'
 import {commitVisualState, commitVisualStateAsync, configureVisualStateStore, getVisualState} from './storage'
 import {normalizeVisualComposition, type VisualComposition} from './compositionModel'
-import {createBuiltinDefaultDraft, clearScopedDraftLayoutState, visualCompositionDraft} from './composition'
+import {createBuiltinDefaultDraft, clearScopedDraftLayoutState, lockVisualLegacyParamOwners, visualCompositionDraft} from './composition'
 
 export type VisualPreferenceScope = 'region' | 'device' | 'global'
 export type VisualPreferenceInput = {readonly target: string; readonly choice: unknown; readonly scope?: VisualPreferenceScope; readonly device?: string; readonly window?: string}
@@ -226,7 +226,16 @@ function selectionKey(snapshot: VisualSelectionSnapshot) {
     window: snapshot.window,
     reducedMotion: snapshot.reducedMotion,
     intents: snapshot.intents,
-    preset: snapshot.preset ? {reference: snapshot.preset.reference, digest: snapshot.preset.digest, params: snapshot.preset.params, layout: snapshot.preset.layout, bindings: snapshot.preset.bindings} : undefined,
+    preset: snapshot.preset
+      ? {
+          reference: snapshot.preset.reference,
+          digest: snapshot.preset.digest,
+          params: snapshot.preset.params,
+          ...(snapshot.preset.options ? {options: snapshot.preset.options} : {}),
+          layout: snapshot.preset.layout,
+          bindings: snapshot.preset.bindings
+        }
+      : undefined,
     entries: snapshot.entries.map(entry => ({
       target: entry.target,
       kind: entry.kind,
@@ -255,6 +264,17 @@ function stillCurrent(generation: number, session: number, epoch: number) {
 function withRevision(snapshot: VisualSelectionSnapshot, revision: number): VisualSelectionSnapshot {
   if (snapshot.revision === revision) return snapshot
   return Object.freeze({...snapshot, revision})
+}
+
+function lockLegacyOwnersForSelection(composition: VisualComposition): VisualComposition {
+  const snapshot = state.current
+  return lockVisualLegacyParamOwners(snapshot, composition, {
+    context: {
+      platform: snapshot.platform,
+      device: snapshot.device,
+      ...(snapshot.window ? {window: snapshot.window} : {})
+    }
+  })
 }
 
 function publish(snapshot: VisualSelectionSnapshot, change: VisualHostChange, force = false) {
@@ -453,13 +473,15 @@ function commitInternal(internal: InternalPrepared, reason: string, kind: Visual
   if (state.generation !== internal.generation || state.session !== internal.session || accountEpoch() !== internal.epoch || state.revision !== internal.baseRevision) return {ok: false, reason: 'stale_context'}
   const snapshot = internal.snapshot
   const intentsChanged = JSON.stringify(state.intents) !== JSON.stringify(snapshot.intents)
-  const compositionChanged = internal.composition !== undefined && JSON.stringify(internal.composition) !== JSON.stringify(getVisualState().composition)
+  const currentComposition = getVisualState().composition
+  const nextComposition = lockLegacyOwnersForSelection(internal.composition ?? currentComposition)
+  const compositionChanged = JSON.stringify(nextComposition) !== JSON.stringify(currentComposition)
   if (intentsChanged || compositionChanged) {
     const nextIntents = normalizeVisualIntents(snapshot.intents)
     const committed = commitVisualState({
       baseRevision: internal.baseStateRevision,
       ...(intentsChanged ? {intents: nextIntents} : {}),
-      ...(compositionChanged && internal.composition ? {composition: internal.composition} : {})
+      ...(compositionChanged ? {composition: nextComposition} : {})
     })
     if (!committed.ok) {
       internal.failureReason = committed.reason
@@ -487,13 +509,15 @@ async function commitInternalAsync(internal: InternalPrepared, reason: string, k
   }
   const snapshot = internal.snapshot
   const intentsChanged = JSON.stringify(state.intents) !== JSON.stringify(snapshot.intents)
-  const compositionChanged = internal.composition !== undefined && JSON.stringify(internal.composition) !== JSON.stringify(getVisualState().composition)
+  const currentComposition = getVisualState().composition
+  const nextComposition = lockLegacyOwnersForSelection(internal.composition ?? currentComposition)
+  const compositionChanged = JSON.stringify(nextComposition) !== JSON.stringify(currentComposition)
   if (intentsChanged || compositionChanged) {
     const nextIntents = normalizeVisualIntents(snapshot.intents)
     const committed = await commitVisualStateAsync({
       baseRevision: internal.baseStateRevision,
       ...(intentsChanged ? {intents: nextIntents} : {}),
-      ...(compositionChanged && internal.composition ? {composition: internal.composition} : {}),
+      ...(compositionChanged ? {composition: nextComposition} : {}),
       expectedAccountEpoch: internal.epoch,
       validate: () => !internal.canceled && state.generation === internal.generation && state.session === internal.session && state.revision === internal.baseRevision && accountEpoch() === internal.epoch
     })
@@ -793,9 +817,12 @@ function preferenceGuardCurrent(guard: PreferenceGuard) {
 
 async function persistPreference(nextIntents: VisualIntents, guard: PreferenceGuard): Promise<boolean> {
   const current = getVisualState()
+  const nextComposition = lockLegacyOwnersForSelection(current.composition)
+  const compositionChanged = JSON.stringify(nextComposition) !== JSON.stringify(current.composition)
   const committed = await commitVisualStateAsync({
     baseRevision: current.revision,
     intents: nextIntents,
+    ...(compositionChanged ? {composition: nextComposition} : {}),
     expectedAccountEpoch: guard.epoch,
     validate: () => preferenceGuardCurrent(guard)
   })

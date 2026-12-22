@@ -2,6 +2,9 @@ import {resolveReadOnlyVisualRegionRole, type ReadOnlyVisualRegionRole} from '..
 import type {VisualBuiltinLayoutReference, VisualLayoutBreakpoint, VisualLayoutDocument, VisualLayoutNode, VisualLayoutRegionTemplate, VisualLayoutValue} from '../visual/layout'
 import {resolveVisualSurfaceLayout, type ResolvedVisualSurfaceLayout} from '../visual/layoutSurface'
 import {resolveEffectiveVisualParams, type VisualComposition} from '../visual/composition'
+import {normalizeVisualStyleOverride, type VisualStyleOverride} from '../visual/layoutPartRules'
+import {visualStyleOverridesForLayout} from '../visual/optionBindings'
+import {parseLayoutPresentation, type LayoutPresentation} from '../../../packages/plugin-sdk/contract.mjs'
 import {emptyVisualComposition, normalizeVisualComposition} from '../visual/compositionModel'
 import {resolveVisualDeviceContext, VISUAL_DEVICE_FLOATING_WINDOW, VISUAL_LEGACY_FLOATING_SCOPE_KEY} from '../visual/device'
 import {emptyVisualIntents, emptyVisualSelection, normalizeVisualIntents, resolveVisualSelection, type VisualChoice, type VisualEffectiveEntry, type VisualIntents, type VisualSelectionSnapshot, type VisualSource} from '../visual/rules'
@@ -28,7 +31,7 @@ const CONTAINER_FIELDS = ['gap', 'padding', 'align', 'justify', 'wrap', 'columns
 const REGION_NODE_FIELDS = new Set(['type', ...SIZING_FIELDS, 'id', 'accept', 'optional', 'hidden'])
 const CONTAINER_NODE_FIELDS = new Set(['type', ...SIZING_FIELDS, ...CONTAINER_FIELDS, 'children', 'anchor', 'id'])
 const SPACE_NODE_FIELDS = new Set(['type', ...SIZING_FIELDS, 'id'])
-const PAYLOAD_FIELDS = new Set(['target', 'source', 'reference', 'plugin', 'id', 'digest', 'root', 'breakpoints', 'widgets'])
+const PAYLOAD_FIELDS = new Set(['target', 'source', 'reference', 'plugin', 'id', 'digest', 'root', 'breakpoints', 'widgets', 'presentation', 'styles'])
 const WIDGET_FIELDS = new Set(['target', 'source', 'reference', 'plugin', 'id', 'digest', 'accessibleName', 'root'])
 const BREAKPOINT_FIELDS = new Set(['minWidth', 'maxWidth', 'root'])
 export type FloatingLayoutRegionRole = ReadOnlyVisualRegionRole
@@ -54,6 +57,8 @@ export type FloatingLayoutRequest = {
   readonly override?: VisualLayoutNode
   readonly overrideBreakpoints?: readonly VisualLayoutBreakpoint[]
   readonly widgets: readonly FloatingLayoutWidgetRequest[]
+  readonly presentation?: LayoutPresentation
+  readonly styles?: readonly VisualStyleOverride[]
 }
 
 export type FloatingLayoutWidget = {
@@ -77,6 +82,8 @@ export type FloatingLyricsLayout = {
   readonly root: VisualLayoutNode
   readonly breakpoints?: readonly VisualLayoutBreakpoint[]
   readonly widgets: readonly FloatingLayoutWidget[]
+  readonly presentation?: LayoutPresentation
+  readonly styles?: readonly VisualStyleOverride[]
   readonly origin?: ResolvedVisualSurfaceLayout['origin']
   readonly base?: VisualBuiltinLayoutReference
 }
@@ -99,6 +106,7 @@ type FloatingSelection = {
   readonly stageOverride?: FloatingStageOverride
   readonly widgetTargets: readonly string[]
   readonly layout: VisualLayoutDocument
+  readonly styles: readonly VisualStyleOverride[]
 }
 
 /** Floating lyrics always resolve inside the floating display position of the
@@ -553,7 +561,8 @@ function selectionFromResolution(resolution: ResolvedVisualSurfaceLayout): Float
     ...(stageOverride ? {stageOverride} : {}),
     ...(breakpoints ? {breakpoints} : {}),
     widgetTargets: [...widgetTargets],
-    layout: resolution.layout
+    layout: resolution.layout,
+    styles: visualStyleOverridesForLayout(resolution.appearance, FLOATING_LAYOUT_TARGET, resolution.layoutRef)
   }
 }
 
@@ -611,7 +620,9 @@ export function buildFloatingLayoutRequest(snapshot: VisualSelectionSnapshot | u
     ...(boundedString(entry.title, 200) ? {title: entry.title} : {}),
     ...(override ? {override} : {}),
     ...(overrideBreakpoints?.length ? {overrideBreakpoints} : {}),
-    widgets
+    widgets,
+    ...(selection.layout.presentation ? {presentation: selection.layout.presentation} : {}),
+    ...(selection.styles.length ? {styles: selection.styles} : {})
   }
 }
 
@@ -633,6 +644,8 @@ export function buildFloatingLayoutModel(snapshot: VisualSelectionSnapshot | und
     root: selection.root,
     ...(selection.breakpoints ? {breakpoints: selection.breakpoints} : {}),
     widgets,
+    ...(selection.layout.presentation ? {presentation: selection.layout.presentation} : {}),
+    ...(selection.styles.length ? {styles: selection.styles} : {}),
     origin: selection.origin,
     ...(selection.base ? {base: selection.base} : {})
   }
@@ -676,6 +689,8 @@ function parseLayoutPayload(value: unknown): FloatingLyricsLayout | undefined {
   if (!header) return undefined
   const parsed = parseFloatingLayoutDocument(value.root, value.breakpoints, true)
   if (!parsed || !Array.isArray(value.widgets) || value.widgets.length > FLOATING_WIDGET_LIMIT) return undefined
+  const extras = parseLayoutExtras(value)
+  if (!extras.ok) return undefined
   const regionTargets = collectDocumentWidgetTargets(parsed)
   const widgets: FloatingLayoutWidget[] = []
   const seenTargets = new Set<string>()
@@ -689,8 +704,33 @@ function parseLayoutPayload(value: unknown): FloatingLyricsLayout | undefined {
     ...header,
     root: parsed.root,
     ...(parsed.breakpoints ? {breakpoints: parsed.breakpoints} : {}),
-    widgets
+    widgets,
+    ...(extras.presentation ? {presentation: extras.presentation} : {}),
+    ...(extras.styles?.length ? {styles: extras.styles} : {})
   }
+}
+
+function parseLayoutExtras(value: Record<string, unknown>): {readonly ok: boolean; readonly presentation?: LayoutPresentation; readonly styles?: readonly VisualStyleOverride[]} {
+  let presentation: LayoutPresentation | undefined
+  if (value.presentation !== undefined) {
+    try {
+      presentation = parseLayoutPresentation(value.presentation)
+    } catch {
+      return {ok: false}
+    }
+  }
+  let styles: readonly VisualStyleOverride[] | undefined
+  if (value.styles !== undefined) {
+    if (!Array.isArray(value.styles) || value.styles.length > 128) return {ok: false}
+    const normalized: VisualStyleOverride[] = []
+    for (const item of value.styles) {
+      const rule = normalizeVisualStyleOverride(item)
+      if (!rule) return {ok: false}
+      normalized.push(rule)
+    }
+    styles = Object.freeze(normalized)
+  }
+  return {ok: true, ...(presentation ? {presentation} : {}), ...(styles?.length ? {styles} : {})}
 }
 
 export function validateFloatingLayoutPayload(value: unknown): FloatingLyricsLayout | undefined {

@@ -478,11 +478,13 @@ test('Pressable accepts layout and decorative descendants and validates the comp
     create(6, dialogNode('Divider')),
     insert(6, 2, 3),
     create(7, dialogNode('Notice', {tone: 'info', message: '装饰提示'})),
-    insert(7, 2, 4)
+    insert(7, 2, 4),
+    create(8, dialogNode('Progress', {state: 'indeterminate', label: '加载进度'})),
+    insert(8, 2, 5)
   ]
   const tree = new StandardTree('page', () => true)
   assert.equal(tree.receive(packet(valid)).kind, 'ack')
-  assert.equal(tree.size, 7)
+  assert.equal(tree.size, 8)
   assert.equal(tree.model(1).component, 'Pressable')
   assert.equal(tree.model(1).props.current, true)
 
@@ -490,7 +492,7 @@ test('Pressable accepts layout and decorative descendants and validates the comp
   assert.equal(fragmented.receive(packet(valid.slice(0, 5), {full: true, last: false, sequence: 1, revision: 'final'})).kind, 'ack')
   assert.equal(fragmented.size, 0)
   assert.equal(fragmented.receive(packet(valid.slice(5), {full: true, last: true, sequence: 2, revision: '2', baseRevision: 'final'})).kind, 'ack')
-  assert.equal(fragmented.size, 7)
+  assert.equal(fragmented.size, 8)
 })
 
 for (const [name, value, nested = false] of [
@@ -542,23 +544,56 @@ test('disabled and busy controls do not start actions while the lost replaceable
     insert(3, 1, 1),
     create(4, dialogNode('Pressable', {label: '推荐', disabled: true})),
     insert(4, 1, 2),
+    create(5, dialogNode('Status', {state: 'error', message: '加载失败', busy: true, role: 'alert'})),
+    insert(5, 1, 3),
     {kind: 'listen', node: 2, action: 'save', event: 'press'},
     {kind: 'listen', node: 3, action: 'play', event: 'press'},
     {kind: 'listen', node: 4, action: 'open', event: 'press'},
-    {kind: 'listen', node: 4, action: 'open-twice', event: 'doublePress'}
+    {kind: 'listen', node: 4, action: 'open-twice', event: 'doublePress'},
+    {kind: 'listen', node: 5, action: 'retry', event: 'retry'}
   ]
   const tree = new StandardTree('page', () => true)
   assert.equal(tree.receive(packet(changes)).kind, 'ack')
   assert.deepEqual(Object.keys(tree.row(2).actions), ['press'])
   assert.deepEqual(Object.keys(tree.row(3).actions), ['press'])
+  assert.deepEqual(Object.keys(tree.row(5).actions), ['retry'])
   for (const [id, event] of [
     [2, 'press'],
     [3, 'press'],
     [4, 'press'],
-    [4, 'doublePress']
+    [4, 'doublePress'],
+    [5, 'retry']
   ]) {
     assert.throws(() => tree.action(id, event), {code: 'stale_context'})
   }
   assert.equal(tree.receive(packet([{kind: 'unlisten', node: 4, event: 'doublePress'}], {full: false, sequence: 2, revision: '2', baseRevision: '1'})).kind, 'ack')
   assert.throws(() => tree.action(4, 'doublePress'), {code: 'stale_context'})
+})
+
+test('Progress validates counts in the tree and never registers a cancel action', () => {
+  const validChanges = [create(1, dialogNode('Stack')), insert(1, 0, 0), create(2, dialogNode('Progress', {state: 'determinate', completed: 2, total: 5, label: '保存进度'})), insert(2, 1, 0)]
+  const tree = new StandardTree('page', () => true)
+  assert.equal(tree.receive(packet(validChanges)).kind, 'ack')
+  assert.deepEqual(tree.row(2).actions, {})
+  assert.throws(() => tree.action(2, 'cancel'), {code: 'stale_context'})
+  const rejectedUpdate = tree.receive(packet([{kind: 'update', node: 2, value: dialogNode('Progress', {state: 'determinate', completed: 3, total: 2})}], {full: false, sequence: 2, revision: '2', baseRevision: '1'}))
+  assert.equal(rejectedUpdate.kind, 'resync')
+  assert.equal(tree.model(2).props.completed, 2)
+  tree.retry()
+  const listened = tree.receive(packet([{kind: 'listen', node: 2, action: 'cancel', event: 'cancel'}], {full: false, sequence: 2, revision: '2', baseRevision: '1'}))
+  assert.equal(listened.kind, 'resync')
+  assert.equal(tree.row(2).actions.cancel, undefined)
+  tree.retry()
+  for (const props of [
+    {state: 'indeterminate', completed: 1, total: 2},
+    {state: 'determinate', completed: 1},
+    {state: 'indeterminate', cancellable: true},
+    {state: 'indeterminate', cancelLabel: '取消'}
+  ]) {
+    const invalidTree = new StandardTree('page', () => true)
+    const outcome = invalidTree.receive(packet([create(1, dialogNode('Stack')), insert(1, 0, 0), create(2, dialogNode('Progress', props)), insert(2, 1, 0)]))
+    assert.equal(outcome.kind, 'resync')
+    assert.equal(invalidTree.rejection?.code, 'invalid_argument')
+    assert.equal(invalidTree.size, 0)
+  }
 })

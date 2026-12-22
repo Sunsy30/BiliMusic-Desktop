@@ -3,6 +3,8 @@
 // selected plugin + digest (including its real manifest and grants), never from
 // actions inferred out of the document itself.
 import {compileVisualEffect, compileVisualWidget, visualActionSpec, type CompiledEffect, type CompiledWidget, type VisualManifestLike} from '../visual/compiler'
+import {getVisualComposition} from '../visual/composition'
+import {resolveVisualEffectiveAppearance, visualEffectiveTargetParams} from '../visual/optionBindings'
 import {createLocalActionGateway, type VisualLocalActionGateway, type VisualLocalActionGatewayOptions} from '../visual/gesture'
 import {getVisualExtension, getVisualSelection, isVisualSelectionCurrent} from '../visual/host'
 import {getSharedVisualScheduler, type VisualFrameScheduler} from '../visual/sampler'
@@ -156,6 +158,12 @@ function selectedEntry(snapshot: VisualSelectionSnapshot | undefined, target: st
   return snapshot.byTarget[target]
 }
 
+function effectiveEntryParams(snapshot: VisualSelectionSnapshot, entry: VisualEffectiveEntry): Readonly<Record<string, unknown>> {
+  if (snapshot.resolvedParams && Object.hasOwn(snapshot.resolvedParams, entry.target)) return snapshot.resolvedParams[entry.target]
+  const appearance = resolveVisualEffectiveAppearance(snapshot, getVisualComposition())
+  return visualEffectiveTargetParams(appearance, entry.target) ?? appearance.params
+}
+
 export function findVisualEffectEntry(snapshot: VisualSelectionSnapshot | undefined, lookup: VisualEffectLookup): VisualEffectiveEntry | undefined {
   const target = visualNavigationTarget(lookup)
   if (!target) return undefined
@@ -172,7 +180,7 @@ export function compileVisualEffectEntry(snapshot: VisualSelectionSnapshot | und
   try {
     return compileVisualEffect(entry.document, {
       manifest: extension.manifest,
-      params: params ?? snapshot.preset?.params
+      params: params ?? effectiveEntryParams(snapshot, entry)
     })
   } catch {
     return undefined
@@ -213,7 +221,7 @@ export function compileVisualWidgetEntry(snapshot: VisualSelectionSnapshot | und
   try {
     return compileVisualWidget(entry.document, {
       manifest: extension.manifest,
-      params: params ?? snapshot.preset?.params
+      params: params ?? effectiveEntryParams(snapshot, entry)
     })
   } catch {
     return undefined

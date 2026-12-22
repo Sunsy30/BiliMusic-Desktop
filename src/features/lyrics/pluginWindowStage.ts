@@ -1,6 +1,7 @@
 import {lyricAt} from '../../domain/lyricTimeline'
 import type {LyricLine} from '../../domain/lyrics'
-import {resolveEffectiveVisualParams, type VisualComposition} from '../visual/composition'
+import type {VisualComposition} from '../visual/composition'
+import {resolveVisualEffectiveAppearance} from '../visual/optionBindings'
 import {emptyVisualIntents, type VisualEffectiveEntry, type VisualExtension, type VisualSelectionSnapshot, type VisualSource} from '../visual/rules'
 import {buildFloatingLayoutRequest, floatingWindowComposition, floatingWindowSnapshot, validateFloatingLayoutPayload, type FloatingLayoutRequest, type FloatingLyricsLayout} from './floatingLyricsLayout'
 import type {LyricPlaybackSnapshot, ResolvedLyricTimeline} from './lyricPresentation'
@@ -16,6 +17,8 @@ const MAX_ENTRIES = 16
 const MAX_EXTENSIONS = 16
 const MAX_PARAMS = 64
 const MAX_STAGE_BYTES = 512 * 1024
+
+type VisualParamScalar = number | boolean | string
 
 export type PluginWindowStageRequestEntry = {
   readonly target: string
@@ -34,7 +37,8 @@ export type PluginWindowStageRequest = {
   readonly device: string
   readonly reducedMotion: boolean
   readonly entries: readonly PluginWindowStageRequestEntry[]
-  readonly params?: Readonly<Record<string, number | boolean | string>>
+  readonly params?: Readonly<Record<string, VisualParamScalar>>
+  readonly resolvedParams?: Readonly<Record<string, Readonly<Record<string, VisualParamScalar>>>>
   readonly layout?: FloatingLayoutRequest
 }
 
@@ -45,7 +49,8 @@ export type PluginWindowStagePayload = {
   readonly reducedMotion: boolean
   readonly entries: readonly VisualEffectiveEntry[]
   readonly extensions: readonly (VisualExtension & {readonly digest: string})[]
-  readonly params?: Readonly<Record<string, number | boolean | string>>
+  readonly params?: Readonly<Record<string, VisualParamScalar>>
+  readonly resolvedParams?: Readonly<Record<string, Readonly<Record<string, VisualParamScalar>>>>
   readonly layout?: FloatingLyricsLayout
 }
 
@@ -111,10 +116,10 @@ function validParamText(value: string) {
   return value.length <= 160 && !hasControlCharacter(value) && !value.includes('://') && !value.includes('..') && !/[\\/:<>{}]/.test(value)
 }
 
-function normalizedParams(value: unknown): Record<string, number | boolean | string> | undefined {
+function normalizedParams(value: unknown): Record<string, VisualParamScalar> | undefined {
   if (value === undefined) return undefined
   if (!isRecord(value) || Object.keys(value).length > MAX_PARAMS) return undefined
-  const result: Record<string, number | boolean | string> = {}
+  const result: Record<string, VisualParamScalar> = {}
   for (const [key, entry] of Object.entries(value)) {
     if (!LOCAL_ID.test(key)) return undefined
     if (typeof entry === 'number' && Number.isFinite(entry)) result[key] = entry
@@ -148,7 +153,7 @@ function stageRequestEntry(entry: VisualSelectionSnapshot['entries'][number]): P
 
 export function buildHostStageRequest(snapshot: VisualSelectionSnapshot, composition?: VisualComposition): PluginWindowStageRequest {
   const contextSnapshot = floatingWindowSnapshot(snapshot) ?? snapshot
-  const effectiveComposition = floatingWindowComposition(composition)
+  const effectiveComposition = floatingWindowComposition(composition) ?? {version: 1 as const, params: {}, layouts: {}}
   const entries: PluginWindowStageRequestEntry[] = []
   if (!snapshot.reducedMotion) {
     for (const entry of contextSnapshot.entries) {
@@ -158,7 +163,13 @@ export function buildHostStageRequest(snapshot: VisualSelectionSnapshot, composi
     }
   }
   const layout = buildFloatingLayoutRequest(contextSnapshot, effectiveComposition)
-  const params = normalizedParams(effectiveComposition ? resolveEffectiveVisualParams(contextSnapshot, effectiveComposition) : contextSnapshot.preset?.params)
+  const appearance = resolveVisualEffectiveAppearance(contextSnapshot, effectiveComposition)
+  const params = normalizedParams(appearance.params)
+  const resolvedParams: Record<string, Record<string, VisualParamScalar>> = {}
+  for (const entry of entries) {
+    const resolved = normalizedParams(appearance.entryParams[entry.target])
+    if (resolved && Object.entries(resolved).some(([key, value]) => !params || !Object.hasOwn(params, key) || params[key] !== value)) resolvedParams[entry.target] = resolved
+  }
   return Object.freeze({
     revision: snapshot.revision,
     platform: snapshot.platform,
@@ -166,6 +177,7 @@ export function buildHostStageRequest(snapshot: VisualSelectionSnapshot, composi
     reducedMotion: snapshot.reducedMotion,
     entries: Object.freeze(entries),
     ...(params ? {params: Object.freeze(params)} : {}),
+    ...(Object.keys(resolvedParams).length ? {resolvedParams: Object.freeze(Object.fromEntries(Object.entries(resolvedParams).map(([key, value]) => [key, Object.freeze(value)])))} : {}),
     ...(layout ? {layout: Object.freeze(layout)} : {})
   })
 }
@@ -304,12 +316,33 @@ type StageHeader = {
   readonly reducedMotion: boolean
 }
 
+function validResolvedParams(value: unknown): boolean {
+  if (!isRecord(value) || Object.keys(value).length > MAX_ENTRIES) return false
+  for (const [target, params] of Object.entries(value)) {
+    if (!isPluginWindowStageTarget(target) || normalizedParams(params) === undefined) return false
+  }
+  return true
+}
+
 function parseStageHeader(value: Record<string, unknown>): StageHeader | null {
-  if (!hasOnlyKeys(value, ['revision', 'platform', 'device', 'reducedMotion', 'entries', 'extensions'], ['params', 'layout'])) return null
+  if (!hasOnlyKeys(value, ['revision', 'platform', 'device', 'reducedMotion', 'entries', 'extensions'], ['params', 'resolvedParams', 'layout'])) return null
   if (!nonNegativeInteger(value.revision) || !boundedString(value.platform, 32) || !PLATFORM.test(value.platform) || !DESKTOP_PLATFORMS.has(value.platform)) return null
   if (!boundedString(value.device, 32) || !PLATFORM.test(value.device) || typeof value.reducedMotion !== 'boolean') return null
   if (value.params !== undefined && normalizedParams(value.params) === undefined) return null
+  if (value.resolvedParams !== undefined && !validResolvedParams(value.resolvedParams)) return null
   return {revision: value.revision, platform: value.platform, device: value.device, reducedMotion: value.reducedMotion}
+}
+
+function validResolvedParamTargets(value: unknown, entries: readonly {readonly target: string}[]): boolean {
+  if (!isRecord(value)) return false
+  const targets = new Set(entries.map(entry => entry.target))
+  for (const target of Object.keys(value)) if (!targets.has(target)) return false
+  return true
+}
+
+function resolvedParamPayload(value: unknown): Readonly<Record<string, Readonly<Record<string, VisualParamScalar>>>> | undefined {
+  if (!isRecord(value)) return undefined
+  return Object.freeze(Object.fromEntries(Object.entries(value).map(([target, params]) => [target, Object.freeze(normalizedParams(params) as Record<string, VisualParamScalar>)])))
 }
 
 export function validateWindowStagePayload(value: unknown): PluginWindowStagePayload | null {
@@ -319,12 +352,14 @@ export function validateWindowStagePayload(value: unknown): PluginWindowStagePay
   const entries = validStageEntries(value.entries)
   const extensionMap = validStageExtensions(value.extensions)
   if (!entries || !extensionMap || !entriesMatchExtensions(entries, extensionMap, header.platform)) return null
+  if (value.resolvedParams !== undefined && !validResolvedParamTargets(value.resolvedParams, entries)) return null
   const layout = value.layout === undefined ? undefined : validateFloatingLayoutPayload(value.layout)
   if (value.layout !== undefined && !layout) return null
   if (JSON.stringify(value).length > MAX_STAGE_BYTES) return null
   const extensions: (VisualExtension & {readonly digest: string})[] = []
   for (const extension of extensionMap.values()) extensions.push(extension)
   const params = normalizedParams(value.params)
+  const resolvedParams = resolvedParamPayload(value.resolvedParams)
   return Object.freeze({
     revision: header.revision,
     platform: header.platform,
@@ -333,6 +368,7 @@ export function validateWindowStagePayload(value: unknown): PluginWindowStagePay
     entries: Object.freeze(entries),
     extensions: Object.freeze(extensions),
     ...(params ? {params: Object.freeze(params)} : {}),
+    ...(resolvedParams ? {resolvedParams} : {}),
     ...(layout ? {layout} : {})
   })
 }
@@ -361,6 +397,7 @@ export function buildWindowStage(payload: PluginWindowStagePayload | null): Plug
           })
         }
       : {}),
+    ...(payload.resolvedParams ? {resolvedParams: payload.resolvedParams} : {}),
     conflicts: Object.freeze([])
   })
   const extensions = new Map(payload.extensions.map(extension => [extension.manifest.id, extension]))

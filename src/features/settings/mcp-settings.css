@@ -1,0 +1,111 @@
+.mcp-settings {
+  display: grid;
+  grid-gap: 14px;
+}
+.mcp-toggle {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-gap: 12px;
+  align-items: center;
+}
+.mcp-toggle > div {
+  display: grid;
+  grid-gap: 4px;
+  min-width: 0;
+}
+.mcp-toggle small,
+.mcp-token small {
+  color: var(--muted);
+  font-size: var(--text-10);
+}
+.mcp-facts {
+  display: grid;
+  grid-gap: 10px;
+  margin: 0;
+}
+.mcp-facts > div {
+  display: grid;
+  grid-template-columns: 6.5rem minmax(0, 1fr);
+  grid-gap: 10px;
+  align-items: center;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.mcp-facts > div:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.mcp-facts dt {
+  color: var(--muted);
+  font-size: var(--text-10);
+}
+.mcp-facts dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-11);
+}
+.mcp-facts dd > * {
+  margin: 2px 8px 2px 0;
+}
+.mcp-facts dd > .ui-btn {
+  display: inline-flex;
+  align-items: center;
+}
+.mcp-facts dd > .ui-btn svg {
+  margin-right: 7px;
+}
+.mcp-value {
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--base);
+  color: var(--ink);
+  font-size: var(--text-10);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.mcp-facts dd.mcp-port {
+  display: grid;
+  grid-template-columns: minmax(0, 14rem) auto;
+  grid-gap: 8px;
+}
+.mcp-facts dd.mcp-port > * {
+  margin: 0;
+}
+.mcp-port-input {
+  width: 7.5rem;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--base);
+  color: var(--ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.mcp-port-input:focus-visible {
+  outline: 2px solid var(--cyan);
+  outline-offset: 2px;
+}
+.mcp-note,
+.mcp-message {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-10);
+}
+@media (max-width: 560px) {
+  .mcp-facts > div {
+    grid-template-columns: 1fr;
+    grid-gap: 4px;
+  }
+  .mcp-facts dd.mcp-port {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .mcp-port-input {
+    width: 100%;
+  }
+}

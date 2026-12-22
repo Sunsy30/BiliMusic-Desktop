@@ -188,7 +188,8 @@ export type TrackRowProps = {snapshot: string; sourceEntryId: string; rank?: num
 export type TrackListProps = {snapshot: string; ranked?: boolean}
 export type VideoPickerProps = {snapshot: string; sourceEntryId: string}
 export type MenuProps = {label: string; items: Array<{id: string; label: string; icon?: IconReference; disabled?: boolean; description?: string; tone?: 'default' | 'danger'; checked?: boolean}>; title?: string; description?: string; trigger?: {icon?: IconReference; label?: string; iconOnly?: boolean}}
-export type StatusProps = {state: 'loading' | 'empty' | 'error' | 'stale' | 'ready'; message?: string}
+export type StatusProps = {state: 'loading' | 'empty' | 'error' | 'stale' | 'ready'; message?: string; busy?: boolean; role?: 'status' | 'alert'}
+export type ProgressProps = {state?: 'idle' | 'indeterminate' | 'determinate'; completed?: number; total?: number; label?: string; message?: string}
 export type DividerProps = {orientation?: 'horizontal' | 'vertical'}
 export type SurfaceProps = {variant?: 'plain' | 'card' | 'group' | 'featured' | 'inset' | 'accent'; padding?: 'none' | 'small' | 'medium' | 'large'}
 export type NoticeProps = {tone: 'info' | 'success' | 'warning' | 'error'; title?: string; message?: string; icon?: IconReference}
@@ -212,6 +213,7 @@ export type Models = {
   VideoPicker: VideoPickerProps & {onSelect?: (value: string) => unknown; onCancel?: (value: void) => unknown}
   Menu: MenuProps & {onSelect?: (value: string) => unknown}
   Status: StatusProps & {onRetry?: (value: void) => unknown; onRefresh?: (value: void) => unknown}
+  Progress: ProgressProps & {}
   Divider: DividerProps & {}
   Surface: SurfaceProps & {}
   Notice: NoticeProps & {}
@@ -236,6 +238,7 @@ export const bindings = {
   'VideoPicker': {'events': ['select', 'cancel'], 'children': false, 'capability': 'catalog.search'},
   'Menu': {'events': ['select'], 'children': false},
   'Status': {'events': ['retry', 'refresh'], 'children': false},
+  'Progress': {'events': [], 'children': false},
   'Divider': {'events': [], 'children': false},
   'Surface': {'events': [], 'children': true},
   'Notice': {'events': [], 'children': true},

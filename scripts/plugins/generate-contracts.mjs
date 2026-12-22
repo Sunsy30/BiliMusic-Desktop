@@ -46,6 +46,7 @@ function emitCheck(shape) {
   const check = 'object({' + required + '}' + (optional ? ', {' + optional + '}' : '') + ')'
   if (!shape.rule) return check
   if (shape.rule === 'inputLength') return 'inputLength(' + check + ')'
+  if (shape.rule === 'progress') return 'progress(' + check + ')'
   throw new Error('Unknown contract rule ' + shape.rule)
 }
 function emit(shape, ts) {
@@ -89,6 +90,7 @@ checks.push('const protocolChecks: Record<keyof ProtocolPayloads, Check> = {' + 
 checks.push('export const PROTOCOL_MIN_APP = ' + json(minimumApp))
 checks.push('export const VISUAL_MIN_APP = ' + json(visual.minimumApp))
 checks.push('export const VISUAL_LAYOUT_DERIVATION_MIN_APP = ' + json(visual.layoutDerivation.minimumApp))
+checks.push('export const VISUAL_OPTIONS_MIN_APP = ' + json(visual.options.minimumApp))
 checks.push('export const PROTOCOL_VERSIONS = Object.freeze(' + json(protocols) + ' as const)')
 checks.push('export const PROTOCOL_LIMITS = Object.freeze(' + json(limits) + ' as const)')
 checks.push('export const STANDARD_UI_FEATURES = Object.freeze(' + json(standardUiFeatures) + ' as const)')
@@ -158,6 +160,8 @@ const rust = [
   'pub(super) const VISUAL_MINIMUM_APP: (u64, u64, u64) = (' + visual.minimumApp.split('.').join(', ') + ');',
   '#[allow(dead_code)]',
   'pub(super) const LAYOUT_DERIVATION_MINIMUM_APP: (u64, u64, u64) = (' + visual.layoutDerivation.minimumApp.split('.').join(', ') + ');',
+  '#[allow(dead_code)]',
+  'pub(super) const OPTIONS_MINIMUM_APP: (u64, u64, u64) = (' + visual.options.minimumApp.split('.').join(', ') + ');',
   'pub(super) const ICON_LIMIT: usize = ' + limits.icons + ';',
   'pub(super) const COMPONENTS: &[&str] = &[',
   ...Object.keys(components).map(key => '    ' + json(key) + ','),
@@ -219,6 +223,8 @@ const docs = [
   '- `Input.description` 由宿主生成 id 关联 `aria-describedby`，`invalid` 映射 `aria-invalid="true"` 与错误样式，不插入 `role="alert"`。`autofocus` 仅在页面可见且激活时聚焦树遍历顺序中首个可聚焦输入框，并跳过 `Dialog` 子树；使用新属性或 `clear` 事件前检查 `standard-ui.input`。',
   '- `Dialog` 由节点存在控制打开与关闭：宿主不自行删除插件节点；`dismiss` 与 `dismissible` 只表示插件是否允许取消当前操作，不代表宿主页面退出。允许取消时，关闭按钮、Esc/系统返回、遮罩点击与移动端下滑/把手统一请求 `dismiss`，请求在途时合并重复请求，不保留宿主关闭计时，插件动作返回新树移除节点后才关闭；`dismissible: false` 时隐藏关闭按钮与把手，并拦截上述取消路径，不派发 `dismiss`。无论 `dismissible` 取值，宿主始终提供独立的“退出页面”控件（不依赖插件再次发送消息或 `dismiss` 回执，且不被 `dismissible: false` 禁用）：触发后立即关闭并退出页面，解除背景锁定、恢复焦点与背景交互，并锁定已退出的页面和对话框状态，迟到或重复的插件回调、节点更新不得重新打开对话框或保留节点；普通版、大屏与车机版遵循同一约束。对话框打开期间背景保持锁定、不穿透。`presentation: "auto"` 在桌面为对话框、紧凑布局为 sheet；`"dialog"` 强制对话框；`"sheet"` 在移动端为 sheet，在车机/大屏确定性降级为对话框。`scroll: "body"` 固定标题与 footer、内容区滚动，`"panel"` 整个面板滚动。标题与可选 `description` 分别关联 `aria-labelledby`/`aria-describedby`。每个标准页最多一个 `Dialog`，且只能作为根的直接子节点；插件不能设置 `trusted`、`zIndex`、`portal`、样式或任意 ARIA 属性，标准 Dialog 永不标记为宿主信任层。使用前检查 `standard-ui.overlay`。',
   '- `DialogFooter` 无属性、不产生事件，只能作为 `Dialog` 的直接子节点且每个 `Dialog` 最多一个；要求至少一个子节点，子树首版只允许 `Button` 与 `Stack`，且至少包含一个 `Button`（状态文案放在 Dialog 内容区）。`Dialog` 与 `DialogFooter` 都必须在 manifest `components` 中显式声明；只声明 `Dialog` 而使用 `DialogFooter` 会在树校验中被拒绝。插件不能添加独立 `Sheet`（由 `Dialog.presentation` 表达）；`Dialog` 的初始焦点依次为首个可见可聚焦的 `Input.autofocus`、首个启用的内容或页脚交互控件、关闭按钮、面板容器；页面级 `Input.autofocus` 跳过 `Dialog` 子树。',
+  '- `Status` 扩展可选 `busy` 与 `role`（`status` 或 `alert`）：`state: "error"` 缺省使用 `role="alert"`，其他状态缺省为 `role="status"`；`busy` 设置 `aria-busy` 并禁用重试/刷新按钮。状态消息区是去重 live region：连续相同 `role` 与消息只播报一次，空消息不播报。`state: "loading"` 且未提供 `message`/`busy`/`role` 时继续渲染现有骨架占位。使用前确认宿主 `components` 包含 `Status`；本批次不新增粗粒度 feature 标识，`Status` 扩展与 `Progress` 随 `standard-ui: 2` 同批交付，通过 `components` 白名单协商。',
+  '- `Progress` 仅接受 `state`（`idle`、`indeterminate`、`determinate`）、成对的 `completed`/`total`（`total >= 1`、`completed <= total`）、`label` 与 `message`，不产生事件。省略 `state` 时提供计数按 `determinate` 处理，否则按 `indeterminate` 处理；`determinate` 必须提供计数，`indeterminate` 不接受计数。宿主渲染 `role="progressbar"`，带计数的 `determinate` 与 `idle` 输出 `aria-valuemin="0"`、`aria-valuemax`、`aria-valuenow` 与 `aria-valuetext`（`completed / total`），`indeterminate` 省略数值并设置 `aria-busy="true"`；`label` 通过 `aria-labelledby` 提供可访问名称（缺省使用宿主通用名称“进度”），`message` 通过 `aria-describedby` 关联并可见展示；不额外创建 polite/assertive live region，消息变化不逐次播报，避免高频进度更新打扰读屏。减少动效模式下停用不确定进度动画并显示静态标记。`cancel` 事件、`cancellable` 与 `cancelLabel` 在 Phase 4 控制通道前不发布，合同不包含这些字段，也不得作为普通并发 action 派发；当前批次不声明计时器或异步状态能力。使用前确认宿主 `components` 包含 `Progress` 并检查 `standard-ui: 2`。',
   '- `Button` 继续接受旧 `tone`（`primary`、`secondary`、`accent`、`danger`）并映射到现有宿主按钮样式；新 `variant`（`default`、`primary`、`secondary`、`ghost`、`danger`）、`size`（`compact`、`default`）、`full`、`busy` 与 `accessibleLabel` 由宿主渲染。同时提供 `variant` 与旧 `tone` 时以 `variant` 为准；`accessibleLabel` 仅用于补充可见文字不足以表达的上下文，不替换可见 label。`busy` 时显示进度标记、设置 `aria-busy` 且不派发重复 `press`；当前 `busy` 是插件显式属性，宿主动作 in-flight 自动 busy 留待 Phase 4 接入，标准页不会提前启用异步动作通道。使用新属性前检查 `standard-ui.controls`。',
   '- `IconButton` 是必须提供 `icon` 与 `label` 的纯图标按钮：`label` 作为 `aria-label` 与 title，由插件提供含业务上下文的完整文案；`icon` 使用严格 `IconReference` 校验，`tone` 为 `default`、`ghost` 或 `danger`，`size` 为 `compact` 或 `default`，`disabled`/`busy` 语义与 `Button` 一致并始终保留 44px 触控目标。使用前确认宿主 `components` 包含 `IconButton` 并检查 `standard-ui.controls`。',
   '- `Pressable` 渲染 button 语义的非按钮外观容器，必须提供可访问名称 `label`，子节点只能是布局与装饰内容，宿主在树校验中拒绝其子树内的交互组件（`Button`、`IconButton`、`Input`、`Tabs`、`Menu`、`Pressable`、`TrackRow`、`TrackList`、`VideoPicker`、`Status`、`Dialog`、`DialogFooter`）；支持 `disabled`、`current`（`aria-current="true"` 与当前态样式）、`press` 事件以及仅桌面指针触发的可选 `doublePress` 事件（触屏不触发；键盘 Enter/Space 等价触发 `press`）。`label` 由插件提供完整上下文；使用前确认宿主 `components` 包含 `Pressable` 并检查 `standard-ui.controls`。当前不提供 `ListItem`/`MediaTile`。',
@@ -299,6 +305,24 @@ const docs = [
       .join('、') +
     '。区域与基底只能命中已公开目录，受保护 `requiredAction` 区域不可删除或隐藏，`replace` 子树可保留目标区域、替换为组件或增加不同名的合法区域，但不得占用基底其他已登记区域 ID（即使此前已 `hide` 或 `remove`），隐藏结果以区域节点 `hidden: true` 保留原声明与绑定（`optional` 仍只表示空内容折叠，不能与 `hidden` 混用）；声明平台与基底平台取交集，展开前后都校验节点、深度、数量、能力与引用授权。',
   '',
+  '### 预设可调选项（R49）',
+  '',
+  '预设可选的 `options` 数组声明用户可调选项，复用数字、布尔、颜色、枚举、文本类型及公开参数含义；出现 `options` 时清单 `minAppVersion` 必须不低于 `' +
+    visual.options.minimumApp +
+    '`，无 `options` 的旧预设保持 `' +
+    visual.minimumApp +
+    '` 兼容且技术参数默认不展示。每项支持可读 `label`、`group`、`order`、`advanced`、`unit`、范围/步长、枚举 `values`/`valueLabels`、`platforms`、简单条件 `when`（`option`/`equals`，有限条件图拒绝缺失、类型错配和环）及 `bindings`。数字选项以 `min ?? 0` 为步长起点并按共享 `stepTolerance` 校验浮点容差，默认值、`when.equals` 与绑定目标参数都在各自格点上；目标数字参数有界时选项必须声明对应边界（允许合规的更窄子域），目标参数声明了步长时选项必须声明步长且起点与步长落在目标格点上。绑定目标类型：' +
+    visual.options.targetTypes.map(value => '`' + value + '`').join('、') +
+    '，按稳定 `target`、`instancePath`、`contributionRef` 定位，并实际读取同包布局、组件与特效文档校验公开参数、受控部件/样式语义和可选区；`style` 的 `surface` 部件只能绑定布局根节点且仅允许 `background`/`color`；禁止任意 CSS、权限/必需动作、原型污染、未知项、重复写冲突、越界、无效枚举值与未声明目标。上限：' +
+    Object.entries(visual.options.limits)
+      .map(([key, value]) => '`' + key + '`=' + value)
+      .join('、') +
+    '。受控局部样式属性类型：' +
+    Object.keys(visual.options.styleKinds)
+      .map(value => '`' + value + '`（' + visual.options.styleKinds[value] + '）')
+      .join('、') +
+    '；M13 数字样式按 `VISUAL.options.styleNumberRules` 限制单位、范围和整数步长。M13 `style` 绑定的枚举属性只接受 `VISUAL.options.styleEnumRules` 中逐属性声明的有限 `values` 白名单，不提供 token、grid-line、track-list 或 function-list 解析器，也不解析任意 CSS 参数（其中 `transform`/`filter`/`mask-image`/`grid-template-columns` 仅 `none`，`grid-column`/`grid-row` 仅 `auto`，`overflow` 仅单个合法关键字）；旧版布局 `presentation.set` 保持原有受限安全值语法，不受选项枚举规则影响。',
+  '',
   '### 公开宿主控件引用',
   '',
   '`host/controls/<id>` 只接受以下公开宿主控件 ID（`VISUAL.hostControls`），其他宿主命名空间、私有引用或未知控件一律拒绝；区域 `requiredAction` 必须命中同一白名单，preset 的 `layout` 字段只能是插件布局引用，不能指向宿主控件。',
@@ -312,7 +336,10 @@ const docs = [
   '```',
   ''
 ]
-await save('docs/plugin-platform/PROTOCOLS.md', docs.join('\n'))
+const protocolsFile = 'docs/plugin-platform/PROTOCOLS.md'
+const {code: protocolsCode, errors: protocolsErrors} = await format(protocolsFile, docs.join('\n'), config)
+if (protocolsErrors.length) throw new Error(json(protocolsErrors))
+await save(protocolsFile, protocolsCode)
 
 // Only explicit local checkouts are written. A host-only build never needs
 // a network connection, an external checkout or an unpublished npm version.
