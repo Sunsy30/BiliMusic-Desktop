@@ -663,6 +663,33 @@ describe('R54 no lyrics, long title, reduced motion, font/safe-area and short la
       if (normalizedSelector(rule.selector) === '.visual-layout-lyrics-placeholder') placeholderValues = declarations(rule)
     })
     expect(placeholderValues).toMatchObject({'min-width': '0', 'max-width': '100%', 'overflow-wrap': 'break-word'})
+
+    const collectionsCss = postcss.parse(readFileSync(join(process.cwd(), 'src/styles/collections.css'), 'utf8'))
+    const dialogInputRules: string[] = []
+    collectionsCss.walkRules(rule => {
+      const sel = normalizedSelector(rule.selector)
+      if (sel.includes('.collection-dialog input:where(')) dialogInputRules.push(sel)
+    })
+    expect(dialogInputRules.length).toBeGreaterThan(0)
+    expect(dialogInputRules.every(sel => sel.includes(':not([type=range])'))).toBe(true)
+
+    const mobileTargetSelectors: string[] = []
+    editorCss.walkAtRules('media', at => {
+      if (!/max-width\s*:\s*960px/.test(at.params) || !/pointer\s*:\s*coarse/.test(at.params)) return
+      at.walkRules(rule => {
+        if (declarations(rule)['min-height'] !== '44px') return
+        for (const part of normalizedSelector(rule.selector).split(',')) {
+          if (part.startsWith('.composition-editor .ui-btn') || part.startsWith('.composition-editor button') || part.startsWith(".composition-editor input[type='range']")) {
+            mobileTargetSelectors.push(part)
+          }
+        }
+      })
+    })
+    expect(mobileTargetSelectors.length).toBeGreaterThanOrEqual(3)
+    expect(mobileTargetSelectors.every(sel => sel.includes(':not(.composition-preview-frame *)'))).toBe(true)
+    expect(mobileTargetSelectors).toContain('.composition-editor .ui-btn:not(.composition-preview-frame *)')
+    expect(mobileTargetSelectors).toContain('.composition-editor button:not(.composition-preview-frame *)')
+    expect(mobileTargetSelectors).toContain(".composition-editor input[type='range']:not(.composition-preview-frame *)")
   })
 
   test('VisualLayoutView propagates safe area custom properties onto the surface root', () => {
