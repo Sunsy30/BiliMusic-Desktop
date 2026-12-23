@@ -32,7 +32,7 @@ type CompositionRegion = ReturnType<typeof collectLayoutRegions>[number]
 
 function useSplitLayout(container: {readonly current: HTMLElement | null}) {
   const [split, setSplit] = useState(() => (typeof window === 'undefined' ? true : window.innerWidth >= 760))
-  useEffect(() => {
+  useLayoutEffect(() => {
     const node = container.current
     if (!node) return
     const measure = (width: number) => setSplit(width >= 680)
@@ -445,7 +445,18 @@ function CompositionStage({
         </div>
       )}
       {editor.previewSnapshot ? (
-        <CompositionPreview snapshot={editor.previewSnapshot} state={editor.draft} device={editor.previewDevice} catalog={editor.catalog} target={editor.layoutTarget} lyrics={previewLyrics} lyricScale={editor.lyricScale} onSelectRegion={onSelectRegion} selectedRegion={selectedRegion} />
+        <CompositionPreview
+          snapshot={editor.previewSnapshot}
+          state={editor.draft}
+          device={editor.previewDevice}
+          catalog={editor.catalog}
+          target={editor.layoutTarget}
+          lyrics={previewLyrics}
+          lyricScale={editor.lyricScale}
+          onSelectRegion={onSelectRegion}
+          selectedRegion={selectedRegion}
+          currentDevice={!editor.readOnlyPreview}
+        />
       ) : (
         <div className="composition-preview-frame" data-preview-device={editor.previewDevice} data-preview-target={editor.layoutSurface} aria-label="搭配预览">
           <div className="composition-preview-empty">

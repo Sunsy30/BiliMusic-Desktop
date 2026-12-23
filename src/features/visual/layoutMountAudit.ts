@@ -33,6 +33,15 @@ export type LayoutMountAudit = {
   readonly binding?: string
 }
 
+export type LayoutMountAuditOptions = {
+  /** Scaled/scrollable editor previews can sit outside the host viewport;
+   * auditing them against window bounds injects false safety controls. */
+  readonly ignoreViewport?: boolean
+  /** Ignore entrance fade opacity on ancestors outside the audited surface
+   * (such as an opening dialog) while still catching opacity:0 inside it. */
+  readonly ignoreOuterOpacity?: boolean
+}
+
 type Box = {readonly left: number; readonly top: number; readonly right: number; readonly bottom: number; readonly width: number; readonly height: number}
 
 const ZERO_BOX: Box = Object.freeze({left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0})
@@ -143,7 +152,11 @@ function normalStyleDeclarations(cssText: string | null): string {
     start = end + 1
   }
   return [...declarations.entries()]
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .sort(([left], [right]) => {
+      if (left < right) return -1
+      if (left > right) return 1
+      return 0
+    })
     .map(([property, value]) => `${property}:${value}`)
     .join(';')
 }
@@ -207,18 +220,20 @@ function explicitZeroSize(element: Element): boolean {
   return styleHasZeroSize(styleOf(element)) || styleHasZeroSize({width: inline?.width, height: inline?.height})
 }
 
-function hiddenByStyle(element: Element): boolean {
+function hiddenByStyle(element: Element, checkOpacity = true): boolean {
   if (element.hasAttribute('hidden') || element.hasAttribute('inert')) return true
   const style = styleOf(element)
   if (!style) return false
   if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return true
   if (style.contentVisibility === 'hidden') return true
-  return Boolean(style.opacity && Number(style.opacity) === 0)
+  return checkOpacity && Boolean(style.opacity && Number(style.opacity) === 0)
 }
 
-function hasHiddenAncestor(element: Element): boolean {
+function hasHiddenAncestor(element: Element, boundaryRoot: Element | null | undefined, options: LayoutMountAuditOptions): boolean {
+  let crossedBoundary = false
   for (let current: Element | null = element; current; current = current.parentElement) {
-    if (hiddenByStyle(current)) return true
+    if (hiddenByStyle(current, !(options.ignoreOuterOpacity && crossedBoundary))) return true
+    if (boundaryRoot && current === boundaryRoot) crossedBoundary = true
   }
   return false
 }
@@ -255,12 +270,12 @@ function insideViewport(rect: Box): boolean {
   return hasBox(intersect(rect, viewport))
 }
 
-function visibleBox(element: Element, boundaryRoot: Element | null | undefined): boolean {
-  if (!element.isConnected || explicitZeroSize(element) || hasHiddenAncestor(element)) return false
+function visibleBox(element: Element, boundaryRoot: Element | null | undefined, options: LayoutMountAuditOptions): boolean {
+  if (!element.isConnected || explicitZeroSize(element) || hasHiddenAncestor(element, boundaryRoot, options)) return false
   const elementRect = rectOf(element)
   const rootRect = boundaryRoot ? rectOf(boundaryRoot) : ZERO_BOX
   if (!hasBox(elementRect) && !hasBox(rootRect)) return true
-  if (!hasBox(elementRect) || !insideViewport(elementRect)) return false
+  if (!hasBox(elementRect) || (!options.ignoreViewport && !insideViewport(elementRect))) return false
   if (boundaryRoot && boundaryRoot !== element && hasBox(rootRect) && !hasBox(intersect(elementRect, rootRect))) return false
   return !clippedByAncestor(element, elementRect)
 }
@@ -273,12 +288,12 @@ function failureReason(disabled: boolean, clipped: boolean, fallback: string): s
 
 type UsableResult = LayoutMountAudit & {readonly target?: Element}
 
-function usableElement(element: Element, boundaryRoot: Element | null): UsableResult {
+function usableElement(element: Element, boundaryRoot: Element | null, options: LayoutMountAuditOptions): UsableResult {
   if (disabledElement(element)) return {effective: false, target: element, reason: 'disabled'}
-  return visibleBox(element, boundaryRoot) ? {effective: true, target: element} : {effective: false, target: element, reason: 'clipped'}
+  return visibleBox(element, boundaryRoot, options) ? {effective: true, target: element} : {effective: false, target: element, reason: 'clipped'}
 }
 
-function firstUsableDescendant(element: Element, boundaryRoot: Element | null): UsableResult {
+function firstUsableDescendant(element: Element, boundaryRoot: Element | null, options: LayoutMountAuditOptions): UsableResult {
   let sawDisabled = false
   let sawHidden = false
   for (const candidate of element.querySelectorAll(INTERACTIVE_SELECTOR)) {
@@ -286,7 +301,7 @@ function firstUsableDescendant(element: Element, boundaryRoot: Element | null): 
       sawDisabled = true
       continue
     }
-    if (hiddenByStyle(candidate) || !visibleBox(candidate, boundaryRoot)) {
+    if (hiddenByStyle(candidate) || !visibleBox(candidate, boundaryRoot, options)) {
       sawHidden = true
       continue
     }
@@ -295,15 +310,15 @@ function firstUsableDescendant(element: Element, boundaryRoot: Element | null): 
   return {effective: false, reason: failureReason(sawDisabled, sawHidden, 'not_mounted')}
 }
 
-function firstUsable(element: Element, options: {readonly interactive: boolean; readonly boundaryRoot: Element | null}): UsableResult {
+function firstUsable(element: Element, options: {readonly interactive: boolean; readonly boundaryRoot: Element | null; readonly audit: LayoutMountAuditOptions}): UsableResult {
   if (!element.isConnected) return {effective: false, reason: 'not_mounted'}
   if (hiddenByStyle(element)) return {effective: false, reason: 'hidden'}
-  if (!options.interactive) return visibleBox(element, options.boundaryRoot) ? {effective: true, target: element} : {effective: false, reason: 'clipped'}
+  if (!options.interactive) return visibleBox(element, options.boundaryRoot, options.audit) ? {effective: true, target: element} : {effective: false, reason: 'clipped'}
   if (element.matches(INTERACTIVE_SELECTOR)) {
-    const result = usableElement(element, options.boundaryRoot)
+    const result = usableElement(element, options.boundaryRoot, options.audit)
     return result
   }
-  return firstUsableDescendant(element, options.boundaryRoot)
+  return firstUsableDescendant(element, options.boundaryRoot, options.audit)
 }
 
 function annotationBinding(element: Element): string | undefined {
@@ -387,18 +402,18 @@ function slotElements(container: Element): {readonly annotated: readonly Element
   }
 }
 
-function auditNonInteractiveSlot(container: Element, boundaryRoot: Element | null): LayoutMountAudit {
+function auditNonInteractiveSlot(container: Element, boundaryRoot: Element | null, options: LayoutMountAuditOptions): LayoutMountAudit {
   if (hiddenByStyle(container)) return {effective: false, reason: 'hidden'}
   const descendants = [...container.querySelectorAll('*')]
-  const visible = visibleBox(container, boundaryRoot) || descendants.some(element => visibleBox(element, boundaryRoot))
+  const visible = visibleBox(container, boundaryRoot, options) || descendants.some(element => visibleBox(element, boundaryRoot, options))
   return visible ? {effective: true} : {effective: false, reason: 'clipped'}
 }
 
-function firstUsableMatch(elements: readonly Element[], interactive: boolean, boundaryRoot: Element | null, fallback: string): {readonly result: LayoutMountAudit; readonly element?: Element} {
+function firstUsableMatch(elements: readonly Element[], interactive: boolean, boundaryRoot: Element | null, fallback: string, audit: LayoutMountAuditOptions): {readonly result: LayoutMountAudit; readonly element?: Element} {
   let sawDisabled = false
   let sawClipped = false
   for (const element of elements) {
-    const target = firstUsable(element, {interactive, boundaryRoot})
+    const target = firstUsable(element, {interactive, boundaryRoot, audit})
     if (target.effective) return {result: {effective: true}, element}
     if (target.reason === 'disabled') sawDisabled = true
     if (target.reason === 'clipped') sawClipped = true
@@ -406,19 +421,19 @@ function firstUsableMatch(elements: readonly Element[], interactive: boolean, bo
   return {result: {effective: false, reason: failureReason(sawDisabled, sawClipped, fallback)}}
 }
 
-function auditAnnotatedSlot(check: LayoutMountCheck, annotated: readonly Element[], boundaryRoot: Element | null): LayoutMountAudit {
+function auditAnnotatedSlot(check: LayoutMountCheck, annotated: readonly Element[], boundaryRoot: Element | null, options: LayoutMountAuditOptions): LayoutMountAudit {
   const matching = annotated.filter(element => controlAcceptsBinding(check.control, annotationBinding(element)))
-  const matched = firstUsableMatch(matching, true, boundaryRoot, 'binding_mismatch')
+  const matched = firstUsableMatch(matching, true, boundaryRoot, 'binding_mismatch', options)
   const element = matched.element
   return element ? {...matched.result, ...(matched.result.effective ? {binding: annotationBinding(element)} : {})} : matched.result
 }
 
-function auditFallbackSlot(check: LayoutMountCheck, interactive: readonly Element[], boundaryRoot: Element | null): LayoutMountAudit {
+function auditFallbackSlot(check: LayoutMountCheck, interactive: readonly Element[], boundaryRoot: Element | null, options: LayoutMountAuditOptions): LayoutMountAudit {
   const expected: readonly HostControlId[] = check.expectedControls ?? [check.control]
   const index = check.expectedIndex ?? 0
   const candidates: Element[] = []
   for (const element of interactive) {
-    if (hiddenByStyle(element) || disabledElement(element) || !visibleBox(element, boundaryRoot)) continue
+    if (hiddenByStyle(element) || disabledElement(element) || !visibleBox(element, boundaryRoot, options)) continue
     candidates.push(element)
   }
   if (index >= expected.length || index >= candidates.length) return {effective: false, reason: 'not_mounted'}
@@ -426,14 +441,14 @@ function auditFallbackSlot(check: LayoutMountCheck, interactive: readonly Elemen
   return ambiguousRangeBinding(selected, check.control) && !labelConflict(selected, check.control) ? {effective: true} : {effective: false, reason: 'binding_mismatch'}
 }
 
-function auditSlot(check: LayoutMountCheck, container: Element | null, boundaryRoot: Element | null): LayoutMountAudit {
+function auditSlot(check: LayoutMountCheck, container: Element | null, boundaryRoot: Element | null, options: LayoutMountAuditOptions): LayoutMountAudit {
   if (!container || !container.isConnected) return {effective: false, reason: 'not_mounted'}
-  if (!check.interactive) return auditNonInteractiveSlot(container, boundaryRoot)
+  if (!check.interactive) return auditNonInteractiveSlot(container, boundaryRoot, options)
   const {annotated, interactive} = slotElements(container)
-  return annotated.length > 0 ? auditAnnotatedSlot(check, annotated, boundaryRoot) : auditFallbackSlot(check, interactive, boundaryRoot)
+  return annotated.length > 0 ? auditAnnotatedSlot(check, annotated, boundaryRoot, options) : auditFallbackSlot(check, interactive, boundaryRoot, options)
 }
 
-function auditWidget(check: LayoutMountCheck, container: Element | null, boundaryRoot: Element | null): LayoutMountAudit {
+function auditWidget(check: LayoutMountCheck, container: Element | null, boundaryRoot: Element | null, options: LayoutMountAuditOptions): LayoutMountAudit {
   if (!container || !container.isConnected) return {effective: false, reason: 'not_mounted'}
   const annotated = [...container.querySelectorAll('[data-visual-control],[data-visual-binding]')]
   const binding = check.binding ?? check.control
@@ -442,16 +457,16 @@ function auditWidget(check: LayoutMountCheck, container: Element | null, boundar
     return controlAcceptsBinding(check.control, value) || value === binding
   })
   if (!matching.length) return {effective: false, reason: annotated.length ? 'binding_mismatch' : 'not_mounted'}
-  const matched = firstUsableMatch(matching, check.interactive, boundaryRoot, 'not_mounted')
+  const matched = firstUsableMatch(matching, check.interactive, boundaryRoot, 'not_mounted', options)
   const element = matched.element
   return element ? {...matched.result, ...(matched.result.effective ? {binding: annotationBinding(element)} : {})} : matched.result
 }
 
-function auditControl(check: LayoutMountCheck, container: Element | null, boundaryRoot: Element | null): LayoutMountAudit {
+function auditControl(check: LayoutMountCheck, container: Element | null, boundaryRoot: Element | null, options: LayoutMountAuditOptions): LayoutMountAudit {
   if (!container || !container.isConnected) return {effective: false, reason: 'not_mounted'}
   const annotated = annotationBinding(container)
   if (annotated && !controlAcceptsBinding(check.control, annotated)) return {effective: false, reason: 'binding_mismatch'}
-  const target = firstUsable(container, {interactive: check.interactive, boundaryRoot})
+  const target = firstUsable(container, {interactive: check.interactive, boundaryRoot, audit: options})
   return target.effective ? {effective: true, ...(annotated ? {binding: annotated} : {})} : {effective: false, reason: target.reason ?? 'not_mounted'}
 }
 
@@ -469,7 +484,7 @@ function resolveContainer(root: Element, containerMap: ReadonlyMap<string, Eleme
   return containerMap.get(check.nodeKey) ?? root
 }
 
-function auditCheck(root: Element, containerMap: ReadonlyMap<string, Element>, mountMap: ReadonlyMap<string, Element>, check: LayoutMountCheck): LayoutMountAudit {
+function auditCheck(root: Element, containerMap: ReadonlyMap<string, Element>, mountMap: ReadonlyMap<string, Element>, check: LayoutMountCheck, options: LayoutMountAuditOptions): LayoutMountAudit {
   let authorized = false
   try {
     authorized = check.authorize()
@@ -480,15 +495,17 @@ function auditCheck(root: Element, containerMap: ReadonlyMap<string, Element>, m
   if (!check.declaredAvailable) return {effective: false, ...(check.declaredReason ? {reason: check.declaredReason} : {})}
   const container = resolveContainer(root, containerMap, mountMap, check)
   if (!container || !root.contains(container)) return {effective: false, reason: 'not_mounted'}
-  if (check.kind === 'slot') return auditSlot(check, container, root)
-  if (check.kind === 'widget') return auditWidget(check, container, root)
-  return auditControl(check, container, root)
+  if (check.kind === 'slot') return auditSlot(check, container, root, options)
+  if (check.kind === 'widget') return auditWidget(check, container, root, options)
+  return auditControl(check, container, root, options)
 }
+
+const EMPTY_AUDIT_OPTIONS: LayoutMountAuditOptions = Object.freeze({})
 
 /** Measure only real mounted DOM controls. Declarations alone never produce a
  * capability: the matching element must exist, be enabled, unclipped/visible
  * and carry the expected binding. */
-export function auditLayoutMounts(root: HTMLElement | null, checks: readonly LayoutMountCheck[]): Map<string, LayoutMountAudit> {
+export function auditLayoutMounts(root: HTMLElement | null, checks: readonly LayoutMountCheck[], options: LayoutMountAuditOptions = EMPTY_AUDIT_OPTIONS): Map<string, LayoutMountAudit> {
   const result = new Map<string, LayoutMountAudit>()
   if (!root) {
     for (const check of checks) result.set(check.key, {effective: false, reason: 'not_mounted'})
@@ -496,7 +513,7 @@ export function auditLayoutMounts(root: HTMLElement | null, checks: readonly Lay
   }
   const containerMap = elementMap(root, 'data-mount-key')
   const mountMap = elementMap(root, 'data-visual-mount')
-  for (const check of checks) result.set(check.key, auditCheck(root, containerMap, mountMap, check))
+  for (const check of checks) result.set(check.key, auditCheck(root, containerMap, mountMap, check, options))
   return result
 }
 

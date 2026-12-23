@@ -617,11 +617,14 @@
   align-content: center;
   justify-items: center;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
   min-height: 0;
   padding: 20px;
   border-radius: 18px;
   background: var(--layout-face-soft, var(--layout-face, var(--panel)));
   text-align: center;
+  overflow-wrap: break-word;
 }
 
 .visual-layout-lyrics-placeholder strong {

@@ -2,7 +2,7 @@ import {appendLyricPathLayer, resolveLyricStage} from '../lyrics/lyricStageRunti
 import {graphemeClusters, layoutClustersOnPath} from '../lyrics/lyricStage'
 import {compileVisualEffect} from '../visual/compiler'
 import {sampleCompiledPath} from '../visual/sampler'
-import {useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject} from 'react'
+import {useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {ChevronDown, MoreHorizontal, Palette, Settings2} from '../../shared/icons'
 import {VisualHostControl, type VisualHostCallbacks} from '../player/VisualHostControl'
@@ -25,6 +25,7 @@ export type CompositionPreviewProps = {
   readonly selectedRegion?: string
   readonly onSelectRegion?: (id: string) => void
   readonly lyricScale?: number
+  readonly currentDevice?: boolean
 }
 
 type PreviewDimensions = {readonly width: number; readonly height: number}
@@ -62,7 +63,44 @@ const BUILTIN_LARGE_NODE_CLASSES: Readonly<Record<string, string>> = Object.free
   'large.extras': 'large-player-extras'
 })
 
-function previewDimensionsFor(device: string, surface: string): PreviewDimensions {
+const LIVE_PREVIEW_DEVICES = new Set(['phone', 'tablet', 'desktop'])
+const LIVE_PREVIEW_SURFACES = new Set(['player', 'compact-player', 'lyrics'])
+
+function noopSubscribe(): () => void {
+  return () => undefined
+}
+
+function subscribeWindowResize(onStoreChange: () => void): () => void {
+  if (typeof window === 'undefined') return () => undefined
+  window.addEventListener('resize', onStoreChange)
+  return () => window.removeEventListener('resize', onStoreChange)
+}
+
+function readWindowViewportKey(): string {
+  if (typeof window === 'undefined') return ''
+  const width = Math.round(window.innerWidth)
+  const height = Math.round(window.innerHeight)
+  return width > 0 && height > 0 ? `${width}x${height}` : ''
+}
+
+function readEmptyViewportKey(): string {
+  return ''
+}
+
+function parseViewportKey(key: string): PreviewDimensions | null {
+  if (!key) return null
+  const [widthText, heightText] = key.split('x')
+  const width = Number(widthText)
+  const height = Number(heightText)
+  return width > 0 && height > 0 ? {width, height} : null
+}
+
+function usesLiveViewport(device: string, surface: string, currentDevice?: boolean): boolean {
+  return Boolean(currentDevice && LIVE_PREVIEW_DEVICES.has(device) && LIVE_PREVIEW_SURFACES.has(surface))
+}
+
+function previewDimensionsFor(device: string, surface: string, viewport?: PreviewDimensions | null): PreviewDimensions {
+  if (viewport) return viewport
   if (surface === 'large-screen') return {width: 1280, height: 720}
   if (surface === 'mini-player') return {width: previewWidthFor(device, surface), height: 304}
   if (surface === 'mini-player-window') return {width: 480, height: 72}
@@ -425,11 +463,13 @@ function PreviewFrame({
   )
 }
 
-export function CompositionPreview({snapshot, state, device, catalog, target, lyrics, selectedRegion, onSelectRegion, lyricScale}: CompositionPreviewProps) {
+export function CompositionPreview({snapshot, state, device, catalog, target, lyrics, selectedRegion, onSelectRegion, lyricScale, currentDevice}: CompositionPreviewProps) {
   const playback = usePreviewVisualPlayback()
   const frameRef = useRef<HTMLDivElement>(null)
   const surface = target.slice('layout:'.length)
-  const dimensions = previewDimensionsFor(device, surface)
+  const liveViewport = usesLiveViewport(device, surface, currentDevice)
+  const viewportKey = useSyncExternalStore(liveViewport ? subscribeWindowResize : noopSubscribe, liveViewport ? readWindowViewportKey : readEmptyViewportKey, readEmptyViewportKey)
+  const dimensions = useMemo(() => previewDimensionsFor(device, surface, liveViewport ? parseViewportKey(viewportKey) : null), [device, liveViewport, surface, viewportKey])
   const fitted = useFittedPreviewScale(frameRef, dimensions)
   const scale = normalizeVisualLyricScale(lyricScale ?? 1)
   const contextValue = useMemo(
@@ -482,7 +522,18 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
   }
   const builtinPage = isBuiltinLayoutSurface(resolution)
   const hostClasses = previewHostClasses(device, surface, builtinPage)
-  const lyricsContent = lyrics ?? (surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} composition={state.composition} />)
+  const defaultLyrics = surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} composition={state.composition} />
+  let lyricsContent: ReactNode = defaultLyrics
+  if (lyrics === null) {
+    lyricsContent = (
+      <div className="visual-layout-lyrics-placeholder">
+        <strong>歌词舞台</strong>
+        <small>播放歌曲后在此显示歌词与舞台效果</small>
+      </div>
+    )
+  } else if (lyrics !== undefined) {
+    lyricsContent = lyrics
+  }
   const slots = builtinPage
     ? buildBuiltinSlots(surface, lyricsContent)
     : {

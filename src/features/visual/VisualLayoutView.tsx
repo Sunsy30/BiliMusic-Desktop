@@ -487,7 +487,9 @@ function hostSlotResult(spec: HostSlotSpec, nodeKey: string, context: RenderCont
   const raw = context.authorized ? context.hostSlots[spec.id] : undefined
   const provided = raw !== null && raw !== undefined
   context.mountedSlots.push(Object.freeze({slot: spec.id, region: regionId, key: nodeKey, provided}))
-  if (!provided) return EMPTY_RESULT
+  if (!provided) {
+    return spec.id === 'lyrics' && context.authorized ? {content: slotContent('lyrics', context), empty: false, contentKind: 'slot'} : EMPTY_RESULT
+  }
   let singleControl: HostControlId | undefined
   for (const [index, control] of spec.controls.entries()) {
     const registered = registerControl(control, context, context.scopeSource, nodeKey, {
@@ -696,13 +698,47 @@ function layoutTreePolicies(context: RenderContext): LayoutTreePolicies {
 
 function displayContentFor(displayMode: 'lyrics' | 'cover', lyrics: ReactNode, showCover: boolean, showTitle: boolean): ReactNode {
   if (displayMode === 'cover') return <CompactCoverDisplay showCover={showCover} showTitle={showTitle} />
-  if (lyrics !== undefined) return <Fragment>{lyrics}</Fragment>
+  if (lyrics !== undefined && lyrics !== null) return <Fragment>{lyrics}</Fragment>
   return (
     <div className="visual-layout-lyrics-placeholder">
       <strong>歌词舞台</strong>
       <small>播放歌曲后在此显示歌词与舞台效果</small>
     </div>
   )
+}
+
+function evaluateAuditCycle(guard: LayoutAuditCycleGuard, runtime: LayoutAuditRuntime, surface: HTMLDivElement | null, source: LayoutAuditSource): {readonly resultSignature: string; readonly results: ReadonlyMap<string, LayoutMountAudit>} | null {
+  const rawResults = auditLayoutMounts(surface, runtime.checks, runtime.localPreview ? {ignoreViewport: true, ignoreOuterOpacity: true} : undefined)
+  const rawResultSignature = serializeAuditResults(rawResults)
+  if (guard.baseKey !== runtime.baseAuditKey) resetAuditCycle(guard, runtime.baseAuditKey)
+  if (source === 'observer') {
+    if (guard.latched && guard.echoSignature === auditEchoSignature(surface, rawResultSignature)) return null
+    resetAuditCycle(guard, runtime.baseAuditKey)
+  }
+  const stabilized = stabilizeAuditResults(rawResults, runtime, guard, source)
+  if (stabilized.latchedNow) {
+    guard.latched = true
+    guard.echoSignature = auditEchoSignature(surface, rawResultSignature)
+  } else if (runtime.checksSignature === runtime.layoutChecksSignature) {
+    recordFailedLayoutResults(guard, runtime, stabilized.results)
+  }
+  const results = stabilized.results
+  const resultSignature = stabilized.latchedNow ? serializeAuditResults(results) : rawResultSignature
+  return {resultSignature, results}
+}
+
+function recordFailedLayoutResults(guard: LayoutAuditCycleGuard, runtime: LayoutAuditRuntime, results: ReadonlyMap<string, LayoutMountAudit>): void {
+  guard.failedLayoutResults.clear()
+  for (const [key, value] of results) {
+    if (runtime.layoutCheckKeys.has(key) && !value.effective) guard.failedLayoutResults.set(key, value)
+  }
+}
+
+function nextAuditState(previous: LayoutAuditState | null, runtime: LayoutAuditRuntime, resultSignature: string, surfaceInert: boolean, results: ReadonlyMap<string, LayoutMountAudit>): LayoutAuditState {
+  if (previous && previous.layoutKey === runtime.layoutKey && previous.checksSignature === runtime.checksSignature && previous.resultSignature === resultSignature && previous.surfaceInert === surfaceInert) {
+    return previous
+  }
+  return {layoutKey: runtime.layoutKey, checksSignature: runtime.checksSignature, resultSignature, surfaceInert, results}
 }
 
 function isValidLayoutDocument(layout: VisualLayoutDocument | undefined): boolean {
@@ -803,6 +839,77 @@ function VisualRecoveryControls({surface, callbacks, onRestore, showPlay, showBa
       )}
     </div>
   )
+}
+
+type LayoutAuditState = {
+  readonly layoutKey: string
+  readonly checksSignature: string
+  readonly resultSignature: string
+  readonly surfaceInert: boolean
+  readonly results: ReadonlyMap<string, LayoutMountAudit>
+}
+
+type LayoutAuditRuntime = {
+  checks: readonly LayoutMountCheck[]
+  checksSignature: string
+  layoutChecksSignature: string
+  layoutCheckKeys: ReadonlySet<string>
+  layoutKey: string
+  baseAuditKey: string
+  localPreview: boolean
+  fatal: boolean
+}
+
+type LayoutAuditCycleGuard = {
+  baseKey: string
+  seenTriggers: Set<string>
+  failedLayoutResults: Map<string, LayoutMountAudit>
+  latched: boolean
+  echoSignature: string
+}
+
+type LayoutAuditSource = 'effect' | 'observer'
+
+function serializeAuditResults(results: ReadonlyMap<string, LayoutMountAudit>): string {
+  return JSON.stringify([...results.entries()].map(([key, value]) => [key, value.effective, value.reason ?? '', value.binding ?? '']))
+}
+
+function auditEchoSignature(surface: HTMLElement | null, rawResultSignature: string): string {
+  let surfaceSize = '0x0'
+  if (surface && typeof surface.getBoundingClientRect === 'function') {
+    try {
+      const rect = surface.getBoundingClientRect()
+      surfaceSize = `${Math.round(rect.width)}x${Math.round(rect.height)}`
+    } catch {
+      surfaceSize = '0x0'
+    }
+  }
+  const viewportSize = typeof window === 'undefined' ? '0x0' : `${window.innerWidth}x${window.innerHeight}`
+  return `${surfaceSize}|${viewportSize}|${rawResultSignature}`
+}
+
+function resetAuditCycle(guard: LayoutAuditCycleGuard, baseKey: string) {
+  guard.baseKey = baseKey
+  guard.seenTriggers.clear()
+  guard.failedLayoutResults.clear()
+  guard.latched = false
+  guard.echoSignature = ''
+}
+
+function stabilizeAuditResults(results: Map<string, LayoutMountAudit>, runtime: LayoutAuditRuntime, guard: LayoutAuditCycleGuard, source: LayoutAuditSource): {readonly results: Map<string, LayoutMountAudit>; readonly latchedNow: boolean} {
+  if (source !== 'effect' || runtime.checksSignature === runtime.layoutChecksSignature || guard.failedLayoutResults.size === 0) {
+    return {results, latchedNow: false}
+  }
+  let latchedNow = false
+  const stabilized = new Map(results)
+  for (const [key, failed] of guard.failedLayoutResults) {
+    if (!runtime.layoutCheckKeys.has(key)) continue
+    if (stabilized.get(key)?.effective) {
+      stabilized.set(key, failed)
+      latchedNow = true
+    }
+  }
+  return {results: latchedNow ? stabilized : results, latchedNow}
 }
 
 function VisualLayoutFatalRecovery({surface, callbacks, preview, className, onRestore}: Readonly<{surface: string; callbacks?: VisualHostCallbacks; preview?: boolean; className?: string; onRestore: () => void}>) {
@@ -1028,16 +1135,14 @@ function VisualLayoutViewBody({
   }
   const content = root && !fatal ? renderLayoutTree(root, 0, 'root', layoutTreePolicies(context)) : null
   const layoutChecks = [...context.checks]
-  const [auditState, setAuditState] = useState<{
-    readonly checksSignature: string
-    readonly resultSignature: string
-    readonly surfaceInert: boolean
-    readonly results: ReadonlyMap<string, LayoutMountAudit>
-  } | null>(null)
+  const layoutChecksSignature = layoutChecks.map(layoutMountCheckSignature).join('|')
+  const layoutAuditIdentity = `${activeLayoutRef}|${surface}|${activePluginEntry?.reference ?? ''}|${activePluginEntry?.digest ?? ''}`
+  const [auditState, setAuditState] = useState<LayoutAuditState | null>(null)
+  const activeAuditState = auditState?.layoutKey === layoutAuditIdentity ? auditState : null
   const surfaceRef = useRef<HTMLDivElement>(null)
   const observerSyncRef = useRef<(() => void) | null>(null)
   const isMountedCheck = (check: LayoutMountCheck): boolean => {
-    const audited = auditState?.results.get(check.key)
+    const audited = activeAuditState?.results.get(check.key)
     return audited ? audited.effective : check.declaredAvailable
   }
   const layoutCapabilitySet = new Set<LayoutHostCapability>()
@@ -1060,7 +1165,7 @@ function VisualLayoutViewBody({
   // While blocked, the audit still reports the real DOM state (no capability
   // is faked), but the safety rail must not duplicate controls behind the
   // modal. Partial inert nodes inside the surface are not blocked.
-  const surfaceInert = auditState?.surfaceInert === true
+  const surfaceInert = activeAuditState?.surfaceInert === true
   const showSafetyControls = !inactive && !surfaceInert && (missingSafetyControls.length > 0 || missingSafetySeek || missingSafetyVolume)
   const safetyContent = showSafetyControls ? (
     <div className="visual-layout-safety-controls" role="toolbar" aria-label="安全播放控制">
@@ -1077,7 +1182,7 @@ function VisualLayoutViewBody({
   const auditedControls = context.mountedControls.map(item => {
     const check = item.checkKey ? checkByKey.get(item.checkKey) : undefined
     const mounted = check ? isMountedCheck(check) : item.available
-    const auditedReason = check ? auditState?.results.get(check.key)?.reason : undefined
+    const auditedReason = check ? activeAuditState?.results.get(check.key)?.reason : undefined
     const available = Boolean(item.available && mounted)
     const reason = available ? undefined : (item.reason ?? auditedReason ?? 'not_mounted')
     return Object.freeze({
@@ -1113,38 +1218,57 @@ function VisualLayoutViewBody({
     }
   }
   const mountInfoKey = JSON.stringify(mountInfo)
-  const auditCurrent = auditState?.checksSignature === allChecksSignature
-  const runtimeRef = useRef<{checks: readonly LayoutMountCheck[]; checksSignature: string; fatal: boolean}>({checks: [], checksSignature: '', fatal: false})
+  const auditCurrent = activeAuditState?.checksSignature === allChecksSignature
+  const runtimeRef = useRef<LayoutAuditRuntime>({checks: [], checksSignature: '', layoutChecksSignature: '', layoutCheckKeys: new Set(), layoutKey: '', baseAuditKey: '', localPreview: false, fatal: false})
   const committedAuditRef = useRef<{trigger: string; audited: boolean}>({trigger: '', audited: false})
-  const auditTrigger = `${allChecksSignature}|${fatal ? '1' : '0'}|${layoutAuthorized ? '1' : '0'}|${localPreview ? '1' : '0'}|${inactive ? '1' : '0'}|${activeRecovery ?? ''}|${activeLayoutRef}|${surface}|${effectiveSnapshot.revision}|${activePluginEntry?.reference ?? ''}|${activePluginEntry?.digest ?? ''}|${width}|${safeArea.top}:${safeArea.right}:${safeArea.bottom}:${safeArea.left}`
-  const runAudit = useCallback(() => {
-    if (runtimeRef.current.fatal) return
-    const surface = surfaceRef.current
-    // A moving player can be entirely outside the viewport. Keep declared
-    // fallbacks until the mount observer sees the host clear its motion flag.
-    if (surface?.closest('.mobile-player-surface[data-player-moving]')) return
-    const surfaceInert = layoutSurfaceInert(surface)
-    const results = auditLayoutMounts(surface, runtimeRef.current.checks)
-    const resultSignature = JSON.stringify([...results.entries()].map(([key, value]) => [key, value.effective, value.reason ?? '', value.binding ?? '']))
-    setAuditState(previous => (previous && previous.checksSignature === runtimeRef.current.checksSignature && previous.resultSignature === resultSignature && previous.surfaceInert === surfaceInert ? previous : {checksSignature: runtimeRef.current.checksSignature, resultSignature, surfaceInert, results}))
-  }, [setAuditState])
+  const auditCycleRef = useRef<LayoutAuditCycleGuard>({baseKey: '', seenTriggers: new Set(), failedLayoutResults: new Map(), latched: false, echoSignature: ''})
+  const baseAuditKey = `${layoutChecksSignature}|${fatal ? '1' : '0'}|${layoutAuthorized ? '1' : '0'}|${localPreview ? '1' : '0'}|${inactive ? '1' : '0'}|${activeRecovery ?? ''}|${layoutAuditIdentity}|${effectiveSnapshot.revision}|${width}|${safeArea.top}:${safeArea.right}:${safeArea.bottom}:${safeArea.left}`
+  const auditTrigger = `${allChecksSignature}|${baseAuditKey}`
+  const runAudit = useCallback(
+    (source: LayoutAuditSource = 'observer') => {
+      const runtime = runtimeRef.current
+      if (runtime.fatal) return
+      const surface = surfaceRef.current
+      // A moving player can be entirely outside the viewport. Keep declared
+      // fallbacks until the mount observer sees the host clear its motion flag.
+      if (surface?.closest('.mobile-player-surface[data-player-moving]')) return
+      const surfaceInert = layoutSurfaceInert(surface)
+      const next = evaluateAuditCycle(auditCycleRef.current, runtime, surface, source)
+      if (!next) return
+      setAuditState(previous => nextAuditState(previous, runtime, next.resultSignature, surfaceInert, next.results))
+    },
+    [setAuditState]
+  )
   // Recheck real DOM state only when the audited declarations/authority change
   // or a targeted geometry/DOM invalidation arrives; unrelated renders do not
   // traverse or measure the tree.
   useLayoutEffect(() => {
-    runtimeRef.current = {checks: allChecks, checksSignature: allChecksSignature, fatal}
+    runtimeRef.current = {
+      checks: allChecks,
+      checksSignature: allChecksSignature,
+      layoutChecksSignature,
+      layoutCheckKeys: new Set(layoutChecks.map(check => check.key)),
+      layoutKey: layoutAuditIdentity,
+      baseAuditKey,
+      localPreview,
+      fatal
+    }
     const previous = committedAuditRef.current
     const needsAudit = !fatal && (!previous.audited || previous.trigger !== auditTrigger)
     committedAuditRef.current = {trigger: auditTrigger, audited: !fatal}
     if (!needsAudit) return
+    const guard = auditCycleRef.current
+    if (guard.baseKey !== baseAuditKey) resetAuditCycle(guard, baseAuditKey)
+    if (guard.seenTriggers.has(auditTrigger)) return
+    guard.seenTriggers.add(auditTrigger)
     observerSyncRef.current?.()
-    runAudit()
+    runAudit('effect')
   })
   useLayoutEffect(() => {
     if (fatal || typeof window === 'undefined' || typeof document === 'undefined') return
     const rootElement = surfaceRef.current
     if (!rootElement) return
-    const observer = observeLayoutMounts({root: rootElement, getChecks: () => runtimeRef.current.checks, onInvalidate: runAudit})
+    const observer = observeLayoutMounts({root: rootElement, getChecks: () => runtimeRef.current.checks, onInvalidate: () => runAudit('observer')})
     observerSyncRef.current = observer.sync
     observer.sync()
     return () => {
@@ -1160,12 +1284,13 @@ function VisualLayoutViewBody({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- mountInfo is represented by mountInfoKey
   }, [onMountInfo, mountInfoKey, fatal, auditCurrent])
   const restoreBuiltin = () => restoreVisualBuiltin({layout, layoutRef, surface, layoutEntry, snapshot, preview, playback, onReset, onRestoreBuiltin})
-  const surfaceBackground = styleOverrides.find(rule => rule.part === 'surface' && rule.property === 'background')?.value
-  const surfaceColor = styleOverrides.find(rule => rule.part === 'surface' && rule.property === 'color')?.value
+  const surfaceActive = layoutAuthorized && !inactive
+  const surfaceBackground = surfaceActive ? styleOverrides.find(rule => rule.part === 'surface' && rule.property === 'background')?.value : undefined
+  const surfaceColor = surfaceActive ? styleOverrides.find(rule => rule.part === 'surface' && rule.property === 'color')?.value : undefined
   const surfaceStyle = {
-    background: surfaceBackground ?? presentationBackdrop(layoutAuthorized && !inactive ? activeLayout.presentation : undefined),
+    background: surfaceBackground ?? presentationBackdrop(surfaceActive ? activeLayout.presentation : undefined),
     ...(surfaceColor ? {color: surfaceColor} : {}),
-    ...tokens,
+    ...(surfaceActive ? tokens : {}),
     '--layout-safe-top': `${safeArea.top}px`,
     '--layout-safe-right': `${safeArea.right}px`,
     '--layout-safe-bottom': `${safeArea.bottom}px`,
@@ -1179,7 +1304,7 @@ function VisualLayoutViewBody({
   return (
     <div ref={surfaceRef} className={surfaceClass} data-visual-layout={activeLayout.surface} data-layout-preview={localPreview || undefined} data-layout-recovery={activeRecovery || undefined} style={surfaceStyle}>
       {layoutAuthorized && !inactive && (activeLayout.presentation || styleOverrides.length > 0) ? (
-        <LayoutPresentationBoundary key={activeLayoutRef} presentation={activeLayout.presentation} styleOverrides={styleOverrides}>
+        <LayoutPresentationBoundary key={layoutIdentity} presentation={activeLayout.presentation} styleOverrides={styleOverrides}>
           {activeLayout.presentation?.navigation ? (
             <LayoutNavigator config={activeLayout.presentation.navigation} guard={layoutGuard} preview={localPreview}>
               {content}

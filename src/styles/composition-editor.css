@@ -2042,10 +2042,23 @@
 
 @media (max-width: 960px), (pointer: coarse) {
   .composition-import-dialog .ui-btn,
-  .composition-editor .ui-btn,
-  .composition-editor button,
+  .composition-editor .composition-header .ui-btn,
+  .composition-editor .composition-header button,
+  .composition-editor .composition-footer .ui-btn,
+  .composition-editor .composition-footer button,
+  .composition-editor .composition-presets .ui-btn,
+  .composition-editor .composition-presets button,
+  .composition-editor .composition-picker .ui-btn,
+  .composition-editor .composition-picker button,
+  .composition-editor .composition-inspector .ui-btn,
+  .composition-editor .composition-inspector button,
+  .composition-editor .composition-stage-state .ui-btn,
+  .composition-editor .composition-stage-state button,
+  .composition-editor .composition-missing .ui-btn,
+  .composition-editor .composition-missing button,
   .composition-editor .composition-color input,
-  .composition-editor input[type='range'],
+  .composition-editor .composition-picker input[type='range'],
+  .composition-editor .composition-inspector input[type='range'],
   .composition-editor .composition-text,
   .composition-import-dialog .composition-import-field textarea,
   .composition-editor .composition-import-field textarea {
@@ -2175,6 +2188,16 @@
 }
 
 @media (max-height: 520px) {
+  .composition-preview-frame,
+  .composition-preview-frame[data-preview-device],
+  .composition-preview-frame[data-preview-target='mini-player'] {
+    --composition-preview-fallback-height: 280px;
+  }
+
+  .composition-preview-frame[data-preview-target='floating-lyrics'] {
+    --composition-preview-fallback-height: 220px;
+  }
+
   .composition-header {
     padding-top: 6px;
   }
