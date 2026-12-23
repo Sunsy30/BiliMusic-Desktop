@@ -1443,6 +1443,53 @@ class BackgroundPlaybackTest {
         }
     }
 
+    @Test fun runtimeCheckFailureUsesCompatibleAudioOnceAtTheSamePosition() {
+        load(source = "online")
+        service.control("seek", 32.0)
+        idle()
+        val sessionId = service.snapshot().getString("sessionId")
+        player().fail(PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK)
+        val fallback = requests.single()
+        assertTrue(fallback.second.getBoolean("compatibleAudio"))
+        assertEquals(32.0, fallback.second.getDouble("position"), 0.1)
+        reply(fallback, "online")
+        assertEquals(sessionId, service.snapshot().getString("sessionId"))
+        assertEquals("playing", service.snapshot().getString("status"))
+        player().fail(PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK)
+        assertEquals(1, requests.size)
+        assertEquals("android_exo:1004", service.snapshot().getString("errorCode"))
+    }
+
+    @Test fun explicitClearCancelsPendingBackgroundLyricRetry() {
+        ShadowSettings.setCanDrawOverlays(true)
+        load()
+        FloatingLyricsOverlay.command(service, """{"action":"enable","enabled":true}""")
+        service.resolved(lyricRequests.last().first, JSONObject().put("kind", "lyrics"))
+        val playback = service.snapshot()
+        val scope = playback.getString("engineInstanceId") + ":" + playback.getString("sessionId")
+        service.acceptForegroundLyrics(JSONObject().put("id", "1").put("session", scope).put("cleared", true))
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(4))
+        assertEquals(1, lyricRequests.size)
+    }
+
+    @Test fun missingBackgroundLyricsRetryOnceAndNeverCrossTrackChanges() {
+        ShadowSettings.setCanDrawOverlays(true)
+        load()
+        FloatingLyricsOverlay.command(service, """{"action":"enable","enabled":true}""")
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+
+        fun miss() = service.resolved(lyricRequests.last().first, JSONObject().put("kind", "lyrics"))
+        miss()
+        mediaSession().transportCallback!!.onSkipToNext()
+        reply(requests.single())
+        miss()
+        looper.idleFor(java.time.Duration.ofSeconds(4))
+        assertEquals(listOf("1", "2", "2"), lyricRequests.map { it.second.getString("id") })
+        miss()
+        looper.idleFor(java.time.Duration.ofSeconds(4))
+        assertEquals(3, lyricRequests.size)
+    }
+
     @Test fun nativeQueueRefreshesMatchedLyricsAndSubtitlesWithTheWebViewSuspended() {
         fun displayed(field: String = MediaMetadata.METADATA_KEY_TITLE): String {
             idle()

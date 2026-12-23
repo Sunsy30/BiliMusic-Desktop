@@ -313,7 +313,9 @@ class PlaybackService : MediaSessionService() {
 
     private fun lyricSession() = "$engineInstanceId:$listeningSession"
 
-    internal fun refreshPlaybackLyrics() {
+    private var retryableLyricRequest: Long? = null
+
+    internal fun refreshPlaybackLyrics(allowRetry: Boolean = true) {
         lyricRequests.supersede()
         if (id.isEmpty() || player == null || playbackLyricsAccount != queue.accountSession ||
             FloatingLyricsOverlay.hasTimeline(id, lyricSession())
@@ -324,6 +326,7 @@ class PlaybackService : MediaSessionService() {
         if (profile != listeningProfile) return
         val resolve = resolveListener ?: return
         val request = lyricRequests.start(lyricSession(), profile, queue.accountSession)
+        retryableLyricRequest = request.takeIf { allowRetry }
         runCatching {
             resolve(
                 request,
@@ -554,10 +557,23 @@ class PlaybackService : MediaSessionService() {
             return
         }
         if (result.optString("kind") == "lyrics") {
-            if (player == null || !lyricRequests.take(request, lyricSession(), currentProfile(), queue.accountSession)) return
-            result.optJSONObject("timeline")?.let { timeline ->
+            val profile = currentProfile() ?: return
+            if (player == null || !lyricRequests.take(request, lyricSession(), profile, queue.accountSession)) return
+            val timeline = result.optJSONObject("timeline")
+            if (timeline != null && (timeline.optJSONArray("lines")?.length() ?: 0) > 0) {
                 FloatingLyricsOverlay.setTimeline(timeline.put("id", id).put("session", lyricSession()))
                 notifyLyricsChanged()
+            } else if (request == retryableLyricRequest && FloatingLyricsOverlay.enabled) {
+                // Keep a cancellable ticket while the WebView sleeps. A foreground
+                // edit (including explicit clear) or queue transition invalidates it.
+                val ticket = lyricRequests.start(lyricSession(), profile, queue.accountSession)
+                handler.postDelayed({
+                    if (lyricRequests.take(ticket, lyricSession(), currentProfile(), queue.accountSession) &&
+                        FloatingLyricsOverlay.enabled && !stopping
+                    ) {
+                        refreshPlaybackLyrics(allowRetry = false)
+                    }
+                }, 3000)
             }
             return
         }
@@ -1334,6 +1350,13 @@ class PlaybackService : MediaSessionService() {
                 }
 
                 AndroidAudioFailure.OTHER -> {
+                    // A failed runtime check is not necessarily a decoder error.
+                    // Request a fresh compatible source once at the current position.
+                    if (retry && error == androidx.media3.common.PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK &&
+                        recover(compatibleAudio = true)
+                    ) {
+                        return@error
+                    }
                     fail("音频播放失败，请重试", code)
                 }
             }
