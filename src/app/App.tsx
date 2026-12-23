@@ -1588,7 +1588,7 @@ export function App() {
               </div>
             </div>
             <RetainedStagePage key={`home:${pageAccount}`} active={homeActive} swipe>
-              <section className="hero" data-material-role="surface" data-surface="featured">
+              <section className="hero" data-material-role="surface" data-surface="featured" data-theme-part="card" data-theme-variant="featured">
                 {current?.coverUrl && (
                   <div className="hero-ambient" aria-hidden="true">
                     <img src={current.coverUrl.replace(/^(?:http:)?\/\//, 'https://')} alt="" decoding="async" referrerPolicy="no-referrer" />
@@ -1604,6 +1604,8 @@ export function App() {
                   </div>
                   <button
                     className="primary-action"
+                    data-theme-part="button"
+                    data-theme-variant="primary"
                     data-playback-toggle
                     onClick={() => {
                       if (current) void toggle()

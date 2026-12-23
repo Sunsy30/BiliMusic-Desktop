@@ -1,6 +1,6 @@
 export {themePalette} from './themeMaterial'
 import {themePalette, defaults, defaultShade, hexColor, mix, opacity, renderTheme, type MaterialProfile} from './themeMaterial'
-import {THEME_ASSET_SLOTS, THEME_LIMITS, validateThemeDocument, validThemeAsset, type ThemeDocument, type ThemePalette} from '../../../packages/plugin-sdk/theme.mjs'
+import {THEME_ASSET_SLOTS, THEME_LIMITS, renderThemeStyles, validateThemeDocument, validThemeAsset, type ThemeDocument, type ThemePalette} from '../../../packages/plugin-sdk/theme.mjs'
 
 export type InstalledTheme = {id: string; document: unknown; assets: Record<string, string>}
 export type ThemeCandidate = {plugin: string; version: string; theme: InstalledTheme}
@@ -25,6 +25,9 @@ const variables: Record<keyof ThemePalette, string> = {
   border: '--line',
   accent: '--cyan',
   accentForeground: '--extension-theme-accent-text',
+  brand: '--brand',
+  brandForeground: '--brand-foreground',
+  shadow: '--shadow-color',
   selection: '--extension-theme-selection',
   focus: '--extension-theme-focus',
   danger: '--extension-theme-danger',
@@ -120,6 +123,7 @@ export function createExtensionTheme(root: HTMLElement, document: Document) {
   const samples = new WeakMap<InstalledTheme, ReturnType<typeof sampleAppBackground>>()
   const themeColor = (color: string) => document.querySelector?.('meta[name="theme-color"]')?.setAttribute('content', color)
   const typefaces = new Map<FontSlot, FontFace>()
+  let styleElement: HTMLStyleElement | undefined
   let current = ''
   let revision = 0
   let shade = defaultShade
@@ -137,6 +141,10 @@ export function createExtensionTheme(root: HTMLElement, document: Document) {
       if (preservePalette && (paletteKeys.has(property) || appProperties.includes(property))) continue
       root.style.removeProperty(property)
       properties.delete(property)
+    }
+    if (styleElement) {
+      styleElement.remove()
+      styleElement = undefined
     }
     for (const face of typefaces.values()) document.fonts.delete(face)
     typefaces.clear()
@@ -228,6 +236,7 @@ export function createExtensionTheme(root: HTMLElement, document: Document) {
       installPalette(candidate.plugin, mode, palette, material, parts)
       if (!preservePalette) themeColor(base)
       applyAssets(theme, declaration)
+      applyStyles(declaration)
     }
 
     applyAppBackground(candidate, declaration, base, highContrast, allowMaterial)
@@ -299,6 +308,15 @@ export function createExtensionTheme(root: HTMLElement, document: Document) {
       }
     }
   }
+  function applyStyles(declaration: ThemeDocument) {
+    if (!declaration.styles?.length || typeof document.createElement !== 'function') return
+    if (!styleElement) {
+      styleElement = document.createElement('style')
+      styleElement.dataset.extensionThemeStyles = ''
+      ;(document.head ?? document.documentElement).append(styleElement)
+    }
+    styleElement.textContent = renderThemeStyles(declaration.styles)
+  }
   return {
     apply,
     clear,
@@ -323,6 +341,9 @@ export function extensionAppearance(root: HTMLElement) {
     '--line': '--line',
     '--accent': '--cyan',
     '--accent-foreground': '--extension-theme-accent-text',
+    '--brand': '--brand',
+    '--brand-foreground': '--brand-foreground',
+    '--shadow': '--shadow-color',
     '--selection': '--extension-theme-selection',
     '--focus': '--extension-theme-focus',
     '--danger': '--extension-theme-danger',

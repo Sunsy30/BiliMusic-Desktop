@@ -1,8 +1,10 @@
 import {compileMaterials, expandValues, needsMaterialUpgrade, type MaterialTarget, type MaterialLibrary, type MaterialPaint} from './materials.mjs'
 export * from './materials.mjs'
-import {ICON_THEME_SLOTS, isPackagePath, PluginError} from './contract.mjs'
+import {validateThemeStyles, type ThemeStyleRule} from './theme-styles.mjs'
+export * from './theme-styles.mjs'
+import {ICON_THEME_SLOTS, isPackagePath, PluginError, visualVersionAtLeast} from './contract.mjs'
 
-export const THEME_TOKENS = Object.freeze(['background', 'surface', 'surfaceRaised', 'textPrimary', 'textMuted', 'border', 'accent', 'accentForeground', 'selection', 'focus', 'danger', 'warning', 'success'] as const)
+export const THEME_TOKENS = Object.freeze(['background', 'surface', 'surfaceRaised', 'textPrimary', 'textMuted', 'border', 'accent', 'accentForeground', 'brand', 'brandForeground', 'shadow', 'selection', 'focus', 'danger', 'warning', 'success'] as const)
 export const THEME_ASSET_SLOTS: Readonly<{
   fonts: readonly ['ui', 'lyrics', 'mono']
   icons: readonly ['play', 'pause', 'previous', 'next', 'queue']
@@ -40,14 +42,21 @@ export type ThemeMaterialLayers = {
 
 export type ThemeMaterial = ThemeMaterialLayers & {light?: ThemeMaterialLayers; dark?: ThemeMaterialLayers}
 
-export type ThemeDocument = MaterialLibrary & {light?: ThemePalette; dark?: ThemePalette; material?: ThemeMaterial} & {
+export type ThemeDocument = MaterialLibrary & {light?: ThemePalette; dark?: ThemePalette; material?: ThemeMaterial; styles?: ThemeStyleRule[]} & {
   [K in ThemeAssetKind]?: Partial<Record<(typeof THEME_ASSET_SLOTS)[K][number], string>>
+}
+
+/** Reject theme fields that older hosts cannot decode, including palette-only upgrades. */
+export function checkThemePartsVersion(doc: ThemeDocument, version: string) {
+  if (visualVersionAtLeast(version, '0.6.4')) return
+  const extended = [doc.light, doc.dark].some(palette => palette && (palette.brand !== undefined || palette.brandForeground !== undefined || palette.shadow !== undefined))
+  if (doc.styles !== undefined || extended) throw new PluginError('invalid_argument', 'Theme parts require minAppVersion 0.6.4')
 }
 
 // Authoring JSON may use numeric aliases. Consumers of validated documents
 // always receive concrete numbers.
 type WithAliases<T> = T extends number ? T | `$${string}` : T extends object ? {[K in keyof T]: WithAliases<T[K]>} : T
-export type ThemeSource = WithAliases<ThemeDocument>
+export type ThemeSource = WithAliases<Omit<ThemeDocument, 'styles'>> & {styles?: string | ThemeStyleRule[]}
 
 type Check = (value: unknown) => boolean
 
@@ -83,14 +92,16 @@ export function validateThemeDocument(document: unknown): ThemeDocument {
   if (document && typeof document === 'object' && 'values' in document) document = expandValues(document, document.values)
   const source = document as Record<string, unknown>
   if (
-    !map(document, [...channels, ...types, 'material', 'recipes', 'bindings', 'values'], () => true) ||
+    !map(document, [...channels, ...types, 'material', 'recipes', 'bindings', 'values', 'styles'], () => true) ||
     (source.material !== undefined && !validMaterial(source.material)) ||
     channels.some(mode => source[mode] !== undefined && !map(source[mode], THEME_TOKENS, color)) ||
-    types.some(kind => source[kind] !== undefined && !assetPaths(kind, THEME_ASSET_SLOTS[kind], source[kind]))
+    types.some(kind => source[kind] !== undefined && !assetPaths(kind, THEME_ASSET_SLOTS[kind], source[kind])) ||
+    (source.styles !== undefined && !Array.isArray(source.styles))
   ) {
     throw new PluginError('invalid_argument', 'Invalid plugin theme document')
   }
-  const result = document as ThemeDocument
+  const result: ThemeDocument = {...(document as ThemeDocument)}
+  if (source.styles !== undefined) result.styles = validateThemeStyles(source.styles)
   compileMaterials(result, 'light')
   compileMaterials(result, 'dark')
   return result

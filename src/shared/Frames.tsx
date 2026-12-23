@@ -11,14 +11,14 @@ export function OverlayRoot({mode = 'dialog', className = '', children, ...props
   )
 }
 export function Dialog(props: Panel) {
-  return <section role="dialog" aria-modal="true" {...props} data-material-role="overlay" data-ui-panel="dialog" />
+  return <section role="dialog" aria-modal="true" {...props} data-material-role="overlay" data-ui-panel="dialog" data-theme-part="menu" data-theme-variant="sheet" />
 }
 export function Sheet(props: Panel) {
-  return <section role="dialog" aria-modal="true" {...props} data-material-role="overlay" data-ui-panel="sheet" />
+  return <section role="dialog" aria-modal="true" {...props} data-material-role="overlay" data-ui-panel="sheet" data-theme-part="menu" data-theme-variant="sheet" />
 }
 export function PageFrame(props: Panel) {
   return <section {...props} data-material-role="canvas" data-ui-page="" />
 }
-export function Popover(props: Div) {
-  return <div {...props} data-material-role="overlay" data-ui-popover="" />
+export function Popover({variant = 'actions', ...props}: Div & {readonly variant?: 'select' | 'actions'}) {
+  return <div {...props} data-material-role="overlay" data-ui-popover="" data-theme-part="menu" data-theme-variant={variant} />
 }

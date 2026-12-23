@@ -362,7 +362,8 @@ function printBudgetHintsFor(manifest: PluginManifest, bytes: Uint8Array): void 
 async function printMaterialReports(files: ReadonlyMap<string, Uint8Array>, manifest: PluginManifest): Promise<void> {
   for (const {entry} of manifest.contributes?.themes ?? []) {
     const {theme} = await import('../dist/sdk-source.js')
-    const doc = theme.parseThemeDocument(new TextDecoder().decode(files.get(entry)))
+    const {parseThemeSource} = await import('../dist/theme-source.js')
+    const doc = parseThemeSource(new TextDecoder().decode(files.get(entry)))
     if (!theme.needsMaterialUpgrade(doc)) continue
     const {renderTheme} = await import(pathToFileURL(join(sdkRoot, 'material-render.mjs')).href)
     for (const mode of ['light', 'dark']) {

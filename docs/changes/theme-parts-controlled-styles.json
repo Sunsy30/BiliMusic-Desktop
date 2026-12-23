@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "主题插件可通过公开部件与受控样式定制按钮、卡片、封面、下拉、菜单和选项的几何、颜色与状态反馈。",
+  "detail": "新增 button、card、cover、select、menu、option 公开部件及受限样式声明，并提供 brand、brandForeground、shadow 配色令牌，新字段要求宿主 0.6.4 及以上；旧主题无需修改，高对比度、减少动效与可信界面保持宿主控制。"
+}

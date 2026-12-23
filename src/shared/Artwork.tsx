@@ -20,7 +20,7 @@ type ArtworkProps = {
   readonly visualSession?: string
 }
 export function Artwork(props: ArtworkProps) {
-  if (props.resource) return <ResourceArtwork source={props.resource} className={props.className} fallback={props.fallback ?? <Music2 aria-hidden="true" />} onError={props.onError} visualRole={props.visualRole} visualKey={props.visualKey} visualSession={props.visualSession} />
+  if (props.resource) return <ResourceArtwork source={props.resource} className={props.className} fallback={props.fallback ?? <Music2 aria-hidden="true" />} onError={props.onError} visualRole={props.visualRole} visualKey={props.visualKey} visualSession={props.visualSession} variant={props.variant} />
   return <SourceArtwork {...props} />
 }
 function SourceArtwork({src, className = '', fallback = <Music2 aria-hidden="true" />, adaptAspect = false, variant, onAspectRatio, imageOverlay, elementRef, onError, visualRole, visualKey, visualSession}: ArtworkProps) {
@@ -57,6 +57,8 @@ function SourceArtwork({src, className = '', fallback = <Music2 aria-hidden="tru
       data-visual-role={visualRole}
       data-visual-key={visualKey}
       data-visual-session={visualSession}
+      data-theme-part="cover"
+      data-theme-variant={visualRole === 'avatar' ? 'avatar' : variant === 'thumbnail' ? 'thumbnail' : 'artwork'}
     >
       {progressive ? <span className="artwork-placeholder">{fallback}</span> : !hasImage && fallback}
       {showPreview && (

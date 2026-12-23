@@ -54,6 +54,8 @@
     "material-render.mjs",
     "material-render.d.mts",
     "theme.d.mts",
+    "theme-styles.mjs",
+    "theme-styles.d.mts",
     "webview.mjs",
     "webview.d.mts",
     "dist",
