@@ -68,7 +68,7 @@ function suggestionScore(entry: ComponentCatalogEntry, needle: string): number {
   return best
 }
 
-function suggestEntries(text: string | undefined, surface: string | undefined): string[] {
+export function suggestEntries(text: string | undefined, surface: string | undefined): string[] {
   const pool = surface ? COMPONENT_CATALOG.filter(entry => entry.surfaces.includes(surface)) : COMPONENT_CATALOG
   const source = pool.length ? pool : COMPONENT_CATALOG
   if (!text) return source.slice(0, 5).map(formatSuggestionLabel)

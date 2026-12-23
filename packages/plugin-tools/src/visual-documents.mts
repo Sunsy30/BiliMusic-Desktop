@@ -5,6 +5,7 @@ import type {PluginManifest} from '@bilimusic/plugin-sdk'
 import {LIMITS} from '../dist/archive.js'
 import {contract} from '../dist/sdk-source.js'
 import {assertFragmentInteractions} from './fragment-interactions.mjs'
+import {enhanceVisualReferenceError} from './visual-reference-diagnostics.mjs'
 
 export const VISUAL_CATEGORIES = ['effects', 'widgets', 'layouts', 'presets'] as const
 export type VisualCategory = (typeof VISUAL_CATEGORIES)[number]
@@ -95,7 +96,16 @@ export async function readSafePackageFile(root: string, entry: string): Promise<
 }
 
 export function validateResolvedVisualDocument(input: ValidateVisualDocumentInput): void {
-  contract.validateVisualDocument(input.manifest, input.category, input.document, {documents: input.documents})
+  try {
+    contract.validateVisualDocument(input.manifest, input.category, input.document, {documents: input.documents})
+  } catch (error) {
+    throw enhanceVisualReferenceError(error, {
+      category: input.category,
+      source: input.source,
+      document: input.document,
+      documents: input.documents
+    })
+  }
   if (input.category === 'layouts' && input.expanded) {
     assertFragmentInteractions(input.document, {
       documents: input.documents,

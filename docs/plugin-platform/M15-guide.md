@@ -37,6 +37,10 @@ bilimusic-plugin dev my-player-layout
   - `[控件 / 可引用]`：提供 `host/controls/<id>` 引用、输入/主题状态、主题部件、布局部件及降级说明。
   - `[仅区域 / 宿主受控]`：无 `host/controls` 引用，属于 `host-trusted` 区域槽位，不接受插件参数或替代内容。
 - 查询未命中时会报错并带上定位信息（`text` / `surface`）及相近引用或可用 `surface` 建议。
+- 校验、构建与预览遇到无效 `host/...` 引用（如将 `bindings["player.primary"]` 误写为 `host/controls/playPaus`）时，仍保留原始错误码（`invalid_argument`）与 `field` 并拒绝输入（不会自动改写文件），同时在错误消息中附上出错文件、字段路径、安全的原始引用以及相近候选。排查步骤：
+  1. 根据报错中的 `file=` 与 `field=` 定位出错文件与字段（例如 `presets/player.json` 的 `presets.bindings.player.primary` 或布局节点的 `layouts.root.children[0].ref`）。
+  2. 参考 `Did you mean:` 列出的候选，或运行 `bilimusic-plugin components <关键词> --surface <surface>` 确认控件是否可引用（`[控件 / 可引用]`）以及准确引用名；`[仅区域 / 宿主受控]` 槽位不能作为 `host/controls/...` 引用。
+  3. 手动修正后重新运行 `bilimusic-plugin validate`、`build` 或预览确认。
 - 校验目录是否过期：
 
 ```bash
