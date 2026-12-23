@@ -1021,6 +1021,13 @@ function PageSearch({page, id, slot}: Readonly<{page: StandardPage; id: number; 
   const input = useRef<HTMLInputElement>(null)
   const restore = useRef(false)
   const submitted = useRef(false)
+  const isOpen = open && Boolean(props)
+  useLayoutEffect(() => {
+    if (!slot) return
+    if (isOpen) slot.setAttribute('data-search-open', '')
+    else slot.removeAttribute('data-search-open')
+    return () => slot.removeAttribute('data-search-open')
+  }, [slot, isOpen])
   useLayoutEffect(() => {
     if (open && restore.current) input.current?.focus()
     if (!open && restore.current) trigger.current?.focus()

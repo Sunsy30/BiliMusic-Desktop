@@ -1,0 +1,8 @@
+{
+  "kind": "fixed",
+  "platforms": [
+    "all"
+  ],
+  "summary": "修复插件页标题栏搜索插槽依赖旧 WebView 不支持的 CSS :has() 与 min() 选择器问题。",
+  "detail": "PageSearch 通过 useLayoutEffect 在插槽上同步 data-search-open 并在卸载时清理，embedded-view.css 改用属性选择器与 flex-basis: 65% / max-width: 420px。"
+}

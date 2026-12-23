@@ -986,10 +986,7 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
       const snapshot = getVisualSelection()
       const resolved = resolveVisualSurfaceLayout(snapshot, getVisualComposition(), ['layout:player'], 'player')
       if (resolved?.entry.kind !== 'plugin') throw new Error('Expected plugin layout')
-      const view = render(
-        <VisualLayoutView snapshot={snapshot} layout={resolved.layout} layoutRef={resolved.layoutRef} layoutEntry={resolved.entry}
-          surface={surface} params={resolved.params} callbacks={{onBack: vi.fn()}} onCustomize={vi.fn()} onReset={vi.fn()} previewWidth={390} />
-      )
+      const view = render(<VisualLayoutView snapshot={snapshot} layout={resolved.layout} layoutRef={resolved.layoutRef} layoutEntry={resolved.entry} surface={surface} params={resolved.params} callbacks={{onBack: vi.fn()}} onCustomize={vi.fn()} onReset={vi.fn()} previewWidth={390} />)
       expect(view.container.querySelector('[data-region="player.transport"]')).not.toBeNull()
       expect(view.container.querySelector('.visual-layout-safety')).toBeNull()
       expect(view.container.querySelector('.visual-host-volume')).toBeNull()

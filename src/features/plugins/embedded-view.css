@@ -135,4 +135,7 @@
 }
 .standard-search-slot:empty { display: none; }
 
-.standard-search-slot:has([data-open="true"]) { flex-basis: min(65%, 420px); }
+.standard-search-slot[data-search-open] {
+  flex-basis: 65%;
+  max-width: 420px;
+}
