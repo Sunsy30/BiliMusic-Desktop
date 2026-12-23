@@ -829,9 +829,21 @@ test('custom lyric layouts keep decorations outside the scrolling text and relea
 
 test('line-only stagger uses the authored span across graphemes and restores the original spans', async () => {
   const world = visualWorld()
-  const verse = {...documents.bilingual, tracks: [
-    {target: 'text.word', property: 'opacity', keys: [[0, 0], [0.05, 1], [1, 1]], stagger: -0.6}
-  ]}
+  const verse = {
+    ...documents.bilingual,
+    tracks: [
+      {
+        target: 'text.word',
+        property: 'opacity',
+        keys: [
+          [0, 0],
+          [0.05, 1],
+          [1, 1]
+        ],
+        stagger: -0.6
+      }
+    ]
+  }
   world.documents.set('luna.type/effects/bilingual-stagger', {document: verse})
   const lines = [{timeMs: 1000, endTimeMs: 2000, text: '月光在指尖停泊，湖面的星光晃动'}]
   const playback = makePlayback({progressSeconds: 1.2, durationSeconds: 100})

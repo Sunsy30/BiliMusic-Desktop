@@ -160,7 +160,8 @@ export function compilePartRules(presentation: LayoutPresentation | undefined, s
         Object.entries(set)
           .map(([k, v]) => k + ':' + v)
           .join(';') +
-        '}' + wordShadow(target, part, 'text-shadow' in set)
+        '}' +
+        wordShadow(target, part, 'text-shadow' in set)
       return media ? '@media ' + media + '{' + body + '}' : body
     })
     .join('\n')
