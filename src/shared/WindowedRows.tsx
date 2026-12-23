@@ -11,7 +11,8 @@ type Props<T> = {
   estimate?: number
   container?: RefObject<HTMLDivElement | null>
   className?: string
-  attributes?: HTMLAttributes<HTMLDivElement>
+  attributes?: HTMLAttributes<HTMLDivElement> & {[key: `data-${string}`]: string | number | boolean | undefined}
+  spatialNavigation?: boolean
   rowGroup?: boolean
   enabled?: boolean
   onRange?: (start: number, end: number) => void
@@ -95,7 +96,7 @@ function renderWindow<T>(props: Props<T>, items: VirtualItem[], total: number, m
 }
 
 export function WindowedRows<T>(props: Readonly<Props<T>>) {
-  const {rows, identity, enabled = true, container, estimate = 64, onRange, rowGroup = false} = props
+  const {rows, identity, spatialNavigation, enabled = true, container, estimate = 64, onRange, rowGroup = false} = props
   const [host, setHost] = useState<HTMLDivElement | null>(null)
   const attach = useCallback(
     (node: HTMLDivElement | null) => {
@@ -217,6 +218,8 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
       if (current === undefined || !active) return
       const target = navigation(event, Number(current), rows.length)
       if (target === undefined) return
+      // Retain directional navigation between action columns on TV/car.
+      if (spatialNavigation && (event.key === 'ArrowUp' || event.key === 'ArrowDown') && host?.querySelector('[data-index="' + target + '"]')) return
       event.preventDefault()
       virtual.scrollToIndex(target, {align: 'auto'})
       cancelAnimationFrame(frame.current)
@@ -231,7 +234,7 @@ export function WindowedRows<T>(props: Readonly<Props<T>>) {
     }
     host.addEventListener('keydown', onKeyDown)
     return () => host.removeEventListener('keydown', onKeyDown)
-  }, [host, active, rows.length, virtual])
+  }, [host, active, rows.length, virtual, spatialNavigation])
   const limit = !enabled || geometry?.scroll === null ? rows.length : 20
   const content = active && items.length ? renderWindow(props, items, total, margin, gap, virtual.measureElement) : rows.slice(0, limit).map((row, index) => <Fragment key={'item:' + keys[index]}>{props.children(row, index, {'data-index': index})}</Fragment>)
   if (rowGroup) {

@@ -632,6 +632,7 @@ html[data-layout="large"],html[data-layout="large"] body,html[data-layout="large
 [data-layout="large"] .large-lyric-window>.large-lyric-line { flex-direction:column;gap:4px; }
 .large-lyric-window>p.large-lyric-line { display:flex;align-items:center;margin:0; }
 .large-lyric-original { display:block; }
+.large-lyric-window[data-supplement="romanization"] .large-lyric-secondary { order:-1; }
 .large-lyric-secondary { display:block;font-size:.64em;line-height:1.45;font-weight:450;opacity:.8;overflow-wrap:anywhere; }
 .large-lyric-window:not([data-supplement="off"])>.large-lyric-line { line-height:1.35; }
 [data-layout="large"] .large-lyrics-tools .large-supplement-toggle { padding:10px;min-width:44px;flex:none; }
