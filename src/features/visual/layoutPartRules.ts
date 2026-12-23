@@ -146,7 +146,9 @@ function partTarget(root: string, node: string | undefined, part: string, shape?
   const suffix = (parts[part] && part !== 'background' ? ' ' : '') + parts[part] + (shape ? '[data-stage-path="' + shape + '"]' : '')
   const target = root + nodeScope + suffix
   if (part !== 'playPause') return target
-  return target + ',:root[data-extension-theme] .presentation-boundary' + root + nodeScope + ' ' + parts[part] + '[data-theme-part="button"][data-theme-variant]'
+  const control = root + nodeScope + ' ' + parts[part] + '[data-theme-part="button"][data-theme-variant]'
+  const controlled = '.visual-layout-surface .presentation-boundary' + control
+  return target + ',:root[data-extension-theme] .presentation-boundary' + control + ',:root ' + controlled + ',:root .composition-preview-frame[data-preview-view] ' + controlled
 }
 
 export function compilePartRules(presentation: LayoutPresentation | undefined, scope: string, overrides: readonly VisualStyleOverride[] = []) {

@@ -134,6 +134,7 @@ function PreviewHostPlayControl() {
 afterEach(() => {
   cleanup()
   document.documentElement.removeAttribute('data-extension-theme')
+  document.documentElement.removeAttribute('data-theme')
   playerFixture.reset()
 })
 
@@ -245,14 +246,36 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
 
     const expectedGlobalThemed = ':root[data-extension-theme] .presentation-boundary[data-presentation="scope-a"] button[data-visual-control="playPause"][data-theme-part="button"][data-theme-variant]'
     const expectedNodeThemed = ':root[data-extension-theme] .presentation-boundary[data-presentation="scope-a"] [data-layout-id="transport"] button[data-visual-control="playPause"][data-theme-part="button"][data-theme-variant]'
+    const expectedGlobalControlled = ':root .visual-layout-surface .presentation-boundary[data-presentation="scope-a"] button[data-visual-control="playPause"][data-theme-part="button"][data-theme-variant]'
+    const expectedNodeControlled = ':root .visual-layout-surface .presentation-boundary[data-presentation="scope-a"] [data-layout-id="transport"] button[data-visual-control="playPause"][data-theme-part="button"][data-theme-variant]'
+    const expectedGlobalPreview = ':root .composition-preview-frame[data-preview-view] .visual-layout-surface .presentation-boundary[data-presentation="scope-a"] button[data-visual-control="playPause"][data-theme-part="button"][data-theme-variant]'
+    const expectedNodePreview = ':root .composition-preview-frame[data-preview-view] .visual-layout-surface .presentation-boundary[data-presentation="scope-a"] [data-layout-id="transport"] button[data-visual-control="playPause"][data-theme-part="button"][data-theme-variant]'
 
-    expect(globalSelector).toBe(`[data-presentation="scope-a"] button[data-visual-control="playPause"],${expectedGlobalThemed}`)
-    expect(nodeSelector).toBe(`[data-presentation="scope-a"] [data-layout-id="transport"] button[data-visual-control="playPause"],${expectedNodeThemed}`)
+    expect(globalSelector).toBe(`[data-presentation="scope-a"] button[data-visual-control="playPause"],${expectedGlobalThemed},${expectedGlobalControlled},${expectedGlobalPreview}`)
+    expect(nodeSelector).toBe(`[data-presentation="scope-a"] [data-layout-id="transport"] button[data-visual-control="playPause"],${expectedNodeThemed},${expectedNodeControlled},${expectedNodePreview}`)
     expect(overrideSelector).toBe(nodeSelector)
     expect(statusSelector).toBe('[data-presentation="scope-a"] .presentation-title')
     expect(compiled).not.toContain('[data-presentation="scope-a"][data-presentation="scope-a"]')
     expect(compiled).not.toContain('.visual-host-control')
     expect(compiled).not.toContain('!important')
+
+    const specificity = (selector: string): [number, number, number] => {
+      const cleaned = selector.replace(/"[^"]*"/g, '').replace(/>/g, ' ')
+      const ids = (cleaned.match(/#[A-Za-z0-9_-]+/g) ?? []).length
+      const classes = (cleaned.match(/\.[A-Za-z0-9_-]+/g) ?? []).length
+      const attrs = (cleaned.match(/\[[^\]]+\]/g) ?? []).length
+      const pseudos = (cleaned.match(/:root\b/g) ?? []).length
+      const elements = (cleaned.match(/(?:^|\s)[a-z][a-z0-9-]*/g) ?? []).length
+      return [ids, classes + attrs + pseudos, elements]
+    }
+    const compareSpecificity = (a: [number, number, number], b: [number, number, number]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+    const previewDockOverride = '.composition-preview-frame[data-preview-view=true] .builtin-page-layout .dock-controls > [data-region] > .visual-host-control.visual-host-play'
+    const dockSpec = specificity(previewDockOverride)
+    expect(dockSpec).toEqual([0, 7, 0])
+    expect(compareSpecificity(specificity(expectedGlobalControlled), dockSpec)).toBeGreaterThan(0)
+    expect(compareSpecificity(specificity(expectedNodeControlled), dockSpec)).toBeGreaterThan(0)
+    expect(compareSpecificity(specificity(expectedGlobalPreview), dockSpec)).toBeGreaterThan(0)
+    expect(compareSpecificity(specificity(expectedNodePreview), dockSpec)).toBeGreaterThan(0)
 
     document.documentElement.setAttribute('data-extension-theme', 'sample')
     const view = render(
@@ -315,6 +338,87 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
     expect(hostOutside.matches(expectedNodeThemed)).toBe(false)
 
     expect(scopeAStatus.matches(statusSelector)).toBe(true)
+
+    cleanup()
+    document.documentElement.removeAttribute('data-extension-theme')
+    for (const theme of ['light', 'dark'] as const) {
+      document.documentElement.setAttribute('data-theme', theme)
+      const previewView = render(
+        <>
+          <div className="composition-preview-frame" data-preview-view="true" data-preview-device="phone">
+            <div className="visual-layout-surface builtin-page-layout">
+              <div className="presentation-boundary" data-presentation="scope-a">
+                <div className="dock-controls">
+                  <div data-region="player.play">
+                    <button type="button" className="visual-host-control visual-host-play" data-theme-part="button" data-theme-variant="ghost" data-visual-control="playPause" data-case={`preview-${theme}-global`}>
+                      Global
+                    </button>
+                  </div>
+                </div>
+                <div data-layout-id="transport" className="dock-controls">
+                  <div data-region="player.play">
+                    <button type="button" className="visual-host-control visual-host-play" data-theme-part="button" data-theme-variant="ghost" data-visual-control="playPause" data-case={`preview-${theme}-transport`}>
+                      Transport
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <div className="presentation-boundary" data-presentation="scope-b">
+                <div data-layout-id="transport" className="dock-controls">
+                  <div data-region="player.play">
+                    <button type="button" className="visual-host-control visual-host-play" data-theme-part="button" data-theme-variant="ghost" data-visual-control="playPause" data-case={`preview-${theme}-other`}>
+                      Other
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div className="mobile-player-surface">
+            <div className="visual-layout-surface">
+              <div className="presentation-boundary" data-presentation="scope-a">
+                <div data-layout-id="transport">
+                  <button type="button" data-theme-part="button" data-theme-variant="plain" data-visual-control="playPause" data-case={`mobile-${theme}-transport`}>
+                    Mobile
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div data-layout-id="transport">
+            <button type="button" data-theme-part="button" data-theme-variant="plain" data-visual-control="playPause" data-case={`outside-${theme}`}>
+              Outside
+            </button>
+          </div>
+        </>
+      )
+      const previewGlobal = previewView.container.querySelector(`[data-case="preview-${theme}-global"]`) as HTMLButtonElement
+      const previewTransport = previewView.container.querySelector(`[data-case="preview-${theme}-transport"]`) as HTMLButtonElement
+      const previewOther = previewView.container.querySelector(`[data-case="preview-${theme}-other"]`) as HTMLButtonElement
+      const mobileTransport = previewView.container.querySelector(`[data-case="mobile-${theme}-transport"]`) as HTMLButtonElement
+      const outside = previewView.container.querySelector(`[data-case="outside-${theme}"]`) as HTMLButtonElement
+
+      expect(previewGlobal.matches(previewDockOverride)).toBe(true)
+      expect(previewGlobal.matches(expectedGlobalControlled)).toBe(true)
+      expect(previewGlobal.matches(expectedGlobalPreview)).toBe(true)
+      expect(previewGlobal.matches(expectedGlobalThemed)).toBe(false)
+
+      expect(previewTransport.matches(previewDockOverride)).toBe(true)
+      expect(previewTransport.matches(expectedNodeControlled)).toBe(true)
+      expect(previewTransport.matches(expectedNodePreview)).toBe(true)
+      expect(previewTransport.matches(expectedNodeThemed)).toBe(false)
+
+      expect(previewOther.matches(expectedGlobalControlled)).toBe(false)
+      expect(previewOther.matches(expectedGlobalPreview)).toBe(false)
+      expect(previewOther.matches(expectedNodeControlled)).toBe(false)
+      expect(previewOther.matches(expectedNodePreview)).toBe(false)
+
+      expect(mobileTransport.matches(expectedNodeControlled)).toBe(true)
+      expect(mobileTransport.matches(expectedNodePreview)).toBe(false)
+      expect(outside.matches(expectedGlobalControlled)).toBe(false)
+      expect(outside.matches(expectedNodeControlled)).toBe(false)
+      cleanup()
+    }
   })
 
   test('adjacent layouts with identical node IDs remain strictly isolated and reject unsafe CSS values', () => {
