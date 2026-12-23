@@ -16,6 +16,9 @@ bilimusic-plugin components --surface player --json
 # 初始化播放页派生布局独立包（默认使用 builtin/player@1 支持的平台，不含 car；minAppVersion >= 0.6.4）
 bilimusic-plugin init my-player-layout --id author.my-player-layout --template player-layout
 
+# 初始化手机紧凑播放页派生布局独立包（默认使用 builtin/compact-player@1 支持的 ios,android,harmony；minAppVersion >= 0.6.4）
+bilimusic-plugin init my-compact-player-layout --id author.my-compact-player-layout --template compact-player-layout
+
 # 校验、构建与本地预览
 bilimusic-plugin validate my-player-layout
 bilimusic-plugin build my-player-layout
@@ -70,12 +73,29 @@ node scripts/plugins/generate-component-catalog.mjs --check
 
 `presets/player.json` 默认通过 `options` 绑定 `layout:player` 根 `player.page` 的 `playPause` `background` 颜色，`layout` 与 `contributionRef` 均由初始化时传入的插件 `id` 动态生成。
 
+### 紧凑播放页派生（`compact-player-layout`）
+
+真实手机默认渲染的是紧凑播放页（`surface: "compact-player"`），**不会**采用完整页（`surface: "player"`）的派生 layout。使用 `--template compact-player-layout` 可生成面向手机紧凑页的独立包：
+
+- 保持插件 `id`、`layouts/player.json` / `presets/player.json` 文件名与 manifest 贡献 ID（`player`）不变。
+- `layouts/player.json` 使用 `"surface": "compact-player"`、`"base": "builtin/compact-player@1"`，平台默认为 `["ios", "android", "harmony"]`。
+- `presets/player.json` 的选项绑定 `"target": "layout:compact-player"`，`"instancePath": "player.page"` 保持不变。
+
+如果希望在**同一个插件包**内同时适配完整页与手机紧凑页，可在包中创建两套独立的派生布局与预设文件（例如 `layouts/player.json` + `presets/player.json` 与 `layouts/compact-player.json` + `presets/compact-player.json`），在 `manifest.json` 的 `contributes.layouts` 与 `contributes.presets` 中分别以不同 ID 声明：
+
+- 完整页那套使用 `surface: "player"`、`base: "builtin/player@1"`、`target: "layout:player"`，平台取 `builtin/player@1` 的支持集合。
+- 紧凑页那套使用 `surface: "compact-player"`、`base: "builtin/compact-player@1"`、`target: "layout:compact-player"`，平台限定为 `["ios", "android", "harmony"]`。
+
+两套预设各自引用对应的 layout（如 `<id>/layouts/player` 与 `<id>/layouts/compact-player`），设备运行时会按当前播放页实际 `surface` 与平台选用对应的派生预设。
+
 ## 升级与降级
 
 - **最低宿主版本**：
-  - 布局派生（`base: "builtin/player@1"`）要求 `minAppVersion >= 0.6.3`。
-  - 预设 `options` 要求 `minAppVersion >= 0.6.4`（因此 `player-layout` 模板默认 `0.6.4` 并拒绝低于该版本）。
-- **平台边界**：`player-layout` 模板按 `contract.getVisualBuiltinLayout('player', 1).platforms` 校验（当前不含 `car`）。
+  - 布局派生（`base: "builtin/player@1"` / `"builtin/compact-player@1"`）要求 `minAppVersion >= 0.6.3`。
+  - 预设 `options` 要求 `minAppVersion >= 0.6.4`（因此 `player-layout` 与 `compact-player-layout` 模板默认 `0.6.4` 并拒绝低于该版本）。
+- **平台边界**：
+  - `player-layout` 模板按 `contract.getVisualBuiltinLayout('player', 1).platforms` 校验（当前不含 `car`）。
+  - `compact-player-layout` 模板按 `contract.getVisualBuiltinLayout('compact-player', 1).platforms` 校验（`ios`、`android`、`harmony`）。
 - **降级兜底**：无曲目、未授权或空间不足时，宿主安全栏与受控区域负责兜底，插件不应假设可替代受控区域内部 DOM。
 - **升级已有包**：若将旧布局包迁移到派生模式，保留 `manifest.format: "bmplugin/1"`、`hostApiVersion: 2`，补齐 `minAppVersion: "0.6.4"` 与 `platforms` 交集，再逐步用 `adjustments` 替代整页复制。
 

@@ -8,6 +8,7 @@ import {parseArgs} from 'node:util'
 import type {Platform, PluginManifest, VisualProperty} from '@bilimusic/plugin-sdk'
 import {authoring, contract} from '../dist/sdk-source.js'
 import {buildPlayerLayoutManifest, createPlayerLayoutDocument, createPlayerPresetDocument, formatComponentCatalog, listComponents, validatePlayerLayoutOptions} from './components-cli.mjs'
+import type {PlayerLayoutSurface} from './components-cli.mjs'
 import {startDevelopment} from './dev.mjs'
 import {buildProject, sdkRoot, testProject} from './project.mjs'
 
@@ -47,7 +48,7 @@ const publishHelp = `publish [project] [--release-url https://…/plugin.bmplugi
 `
 const help = `bilimusic-plugin <init|components|validate|test|build|dev|preview|publish|import-icons|curve|atlas|budget> [project]
 
-init [project] --id author.name [--platforms ${PLUGIN_PLATFORMS.join(',')}] [--min-app-version 0.4.8] [--template ${['chapter-editor', 'visual-vite', 'player-layout'].join('|')}]
+init [project] --id author.name [--platforms ${PLUGIN_PLATFORMS.join(',')}] [--min-app-version 0.4.8] [--template ${['chapter-editor', 'visual-vite', 'player-layout', 'compact-player-layout'].join('|')}]
 components [text] [--surface surface] [--json]
 validate [project]
 test [project]
@@ -72,7 +73,11 @@ export function desktopDevelopmentCommands(env: Record<string, string>): {identi
   }
 }
 
-export type ProjectTemplate = 'chapter-editor' | 'visual-vite' | 'player-layout'
+export type ProjectTemplate = 'chapter-editor' | 'visual-vite' | 'player-layout' | 'compact-player-layout'
+
+const isPlayerLayoutTemplate = (template: ProjectTemplate): template is 'player-layout' | 'compact-player-layout' => template === 'player-layout' || template === 'compact-player-layout'
+
+const playerLayoutSurface = (template: 'player-layout' | 'compact-player-layout'): PlayerLayoutSurface => (template === 'compact-player-layout' ? 'compact-player' : 'player')
 
 export interface InitializeOptions {
   id: string
@@ -102,7 +107,7 @@ function buildPackageJson(manifest: PluginManifest, template: ProjectTemplate): 
       devDependencies: {esbuild: '0.28.2', vite: '^7.1.7'}
     }
   }
-  if (template === 'player-layout') {
+  if (isPlayerLayoutTemplate(template)) {
     return {
       name: manifest.id,
       version: manifest.version,
@@ -130,24 +135,26 @@ async function writePackageJson(directory: string, manifest: PluginManifest, tem
   await writeFile(join(directory, 'package.json'), json(contents), {flag: 'wx'})
 }
 
-async function writePlayerLayoutTemplate(directory: string, manifest: PluginManifest): Promise<void> {
+async function writePlayerLayoutTemplate(directory: string, manifest: PluginManifest, template: 'player-layout' | 'compact-player-layout' = 'player-layout'): Promise<void> {
+  const surface = playerLayoutSurface(template)
+  const readmeTitle = surface === 'compact-player' ? '# 紧凑播放页派生布局模板' : '# 播放页派生布局模板'
   await mkdir(join(directory, 'layouts'), {recursive: true})
   await mkdir(join(directory, 'presets'), {recursive: true})
-  await writeFile(join(directory, 'layouts', 'player.json'), json(createPlayerLayoutDocument(manifest.platforms)), {flag: 'wx'})
-  await writeFile(join(directory, 'presets', 'player.json'), json(createPlayerPresetDocument(manifest.id, manifest.platforms)), {flag: 'wx'})
-  await writePackageJson(directory, manifest, 'player-layout')
+  await writeFile(join(directory, 'layouts', 'player.json'), json(createPlayerLayoutDocument(manifest.platforms, surface)), {flag: 'wx'})
+  await writeFile(join(directory, 'presets', 'player.json'), json(createPlayerPresetDocument(manifest.id, manifest.platforms, surface)), {flag: 'wx'})
+  await writePackageJson(directory, manifest, template)
   await writeFile(join(directory, '.gitignore'), 'node_modules/\n.bilimusic/\n', {flag: 'wx'})
   await writeFile(
     join(directory, 'README.md'),
-    '# 播放页派生布局模板\n\n`layouts/player.json` 基于 `builtin/player@1` 派生，`presets/player.json` 绑定最小预设选项。\n运行 `bilimusic-plugin validate .`、`bilimusic-plugin build .`、`bilimusic-plugin preview .` 校验、打包和预览。\n查询可用宿主控件与区域请运行 `bilimusic-plugin components --surface player`。\n',
+    `${readmeTitle}\n\n\`layouts/player.json\` 基于 \`builtin/${surface}@1\` 派生，\`presets/player.json\` 绑定最小预设选项。\n运行 \`bilimusic-plugin validate .\`、\`bilimusic-plugin build .\`、\`bilimusic-plugin preview .\` 校验、打包和预览。\n查询可用宿主控件与区域请运行 \`bilimusic-plugin components --surface ${surface}\`。\n`,
     {flag: 'wx'}
   )
 }
 
 function buildManifestForTemplate(options: InitializeOptions, template: ProjectTemplate): PluginManifest {
   const {id, platforms = [...PLUGIN_PLATFORMS], minAppVersion} = options
-  if (template === 'player-layout') {
-    const validated = validatePlayerLayoutOptions(options.platforms, minAppVersion)
+  if (isPlayerLayoutTemplate(template)) {
+    const validated = validatePlayerLayoutOptions(options.platforms, minAppVersion, playerLayoutSurface(template))
     return buildPlayerLayoutManifest(id, validated.platforms, validated.minAppVersion)
   }
   const minimum = minAppVersion ?? (template === 'visual-vite' ? VISUAL.minimumApp : '0.4.8')
@@ -222,8 +229,8 @@ async function writeVisualViteTemplate(directory: string, manifest: PluginManife
 export async function initializeProject(root: string, options: InitializeOptions): Promise<PluginManifest> {
   const {platforms = [...PLUGIN_PLATFORMS], template = 'chapter-editor'} = options
   if (platforms.some(platform => !PLUGIN_PLATFORMS.includes(platform))) throw new Error(`Choose platforms from ${PLUGIN_PLATFORMS.join(', ')}`)
-  if (template !== 'chapter-editor' && template !== 'visual-vite' && template !== 'player-layout') {
-    throw new Error('Choose template chapter-editor, visual-vite or player-layout')
+  if (template !== 'chapter-editor' && template !== 'visual-vite' && !isPlayerLayoutTemplate(template)) {
+    throw new Error('Choose template chapter-editor, visual-vite, player-layout or compact-player-layout')
   }
   const manifest = buildManifestForTemplate(options, template)
   const directory = resolve(root)
@@ -237,7 +244,7 @@ export async function initializeProject(root: string, options: InitializeOptions
   } else if (template === 'visual-vite') {
     await writeVisualViteTemplate(directory, manifest)
   } else {
-    await writePlayerLayoutTemplate(directory, manifest)
+    await writePlayerLayoutTemplate(directory, manifest, template)
   }
   await writeFile(join(directory, 'manifest.json'), json(manifest), {flag: 'wx'})
   const sdk = join(directory, 'vendor', 'plugin-sdk')

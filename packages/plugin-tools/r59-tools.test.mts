@@ -21,10 +21,11 @@ async function captureConsoleLog(task: () => Promise<void>): Promise<string> {
   return lines.join('\n')
 }
 
-test('CLI help lists components command and player-layout template', async () => {
+test('CLI help lists components command and player-layout templates', async () => {
   const output = await captureConsoleLog(() => runCli(['--help']))
   ok(output.includes('components [text] [--surface surface] [--json]'))
   ok(output.includes('player-layout'))
+  ok(output.includes('compact-player-layout'))
 })
 
 test('CLI components renders human-readable and JSON catalog output', async () => {
@@ -130,4 +131,66 @@ test('player-layout template passes init, validate, build, and preview', async t
   } finally {
     await preview.close()
   }
+})
+
+test('compact-player-layout init validates builtin platforms and minimum app version', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'r59-compact-player-guard-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+
+  await rejects(() => initializeProject(join(root, 'with-macos'), {id: 'author.desktop-compact', template: 'compact-player-layout', platforms: ['ios', 'macos']}), /macos/)
+  await rejects(() => initializeProject(join(root, 'with-car'), {id: 'author.car-compact', template: 'compact-player-layout', platforms: ['android', 'car']}), /car/)
+  await rejects(() => initializeProject(join(root, 'old-app'), {id: 'author.old-compact', template: 'compact-player-layout', minAppVersion: '0.6.3'}), /0\.6\.4/)
+})
+
+test('compact-player-layout template passes init, validate, and build', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'r59-compact-player-e2e-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  const projectDir = join(root, 'demo-compact-player')
+  const pluginId = 'author.demo-compact-player'
+  const expectedPlatforms = [...contract.getVisualBuiltinLayout('compact-player', 1)!.platforms]
+
+  await captureConsoleLog(() => runCli(['init', projectDir, '--id', pluginId, '--template', 'compact-player-layout']))
+
+  const manifest = JSON.parse(await readFile(join(projectDir, 'manifest.json'), 'utf8'))
+  equal(manifest.id, pluginId)
+  equal(manifest.format, 'bmplugin/1')
+  equal(manifest.hostApiVersion, 2)
+  equal(manifest.entry, null)
+  deepStrictEqual(manifest.permissions, [])
+  deepStrictEqual(manifest.platforms, expectedPlatforms)
+  deepStrictEqual(manifest.platforms, ['ios', 'android', 'harmony'])
+  equal(manifest.minAppVersion, '0.6.4')
+  equal(manifest.contributes.layouts[0].id, 'player')
+  equal(manifest.contributes.layouts[0].entry, 'layouts/player.json')
+  equal(manifest.contributes.presets[0].id, 'player')
+  equal(manifest.contributes.presets[0].entry, 'presets/player.json')
+
+  const layout = JSON.parse(await readFile(join(projectDir, 'layouts/player.json'), 'utf8'))
+  equal(layout.schema, 1)
+  equal(layout.surface, 'compact-player')
+  equal(layout.base, 'builtin/compact-player@1')
+  deepStrictEqual(layout.adjustments, [])
+  deepStrictEqual(layout.platforms, expectedPlatforms)
+  deepStrictEqual(layout.capabilities, ['visual.layout'])
+
+  const preset = JSON.parse(await readFile(join(projectDir, 'presets/player.json'), 'utf8'))
+  equal(preset.layout, `${pluginId}/layouts/player`)
+  deepStrictEqual(preset.platforms, expectedPlatforms)
+  equal(preset.options[0].type, 'color')
+  deepStrictEqual(preset.options[0].bindings[0], {
+    type: 'style',
+    target: 'layout:compact-player',
+    instancePath: 'player.page',
+    contributionRef: `${pluginId}/layouts/player`,
+    part: 'playPause',
+    property: 'background'
+  })
+
+  const validateOutput = await captureConsoleLog(() => runCli(['validate', projectDir]))
+  ok(validateOutput.includes(`${pluginId} 1.0.0 valid`))
+
+  const buildOutput = await captureConsoleLog(() => runCli(['build', projectDir]))
+  const built = JSON.parse(buildOutput) as {path: string; sha256: string}
+  ok(built.path.endsWith('.bmplugin'))
+  ok(built.sha256.length > 0)
 })

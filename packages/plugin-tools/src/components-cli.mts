@@ -106,18 +106,25 @@ export function listComponents(query: ComponentCatalogQuery): readonly Component
   return entries
 }
 
-export function validatePlayerLayoutOptions(platforms: Platform[] | undefined, minAppVersion: string | undefined): {platforms: Platform[]; minAppVersion: string} {
-  const builtin = getVisualBuiltinLayout('player', 1)
-  if (!builtin) throw new Error('Missing builtin/player@1 layout definition in SDK')
+export type PlayerLayoutSurface = 'player' | 'compact-player'
+
+function templateNameForSurface(surface: PlayerLayoutSurface): 'player-layout' | 'compact-player-layout' {
+  return surface === 'compact-player' ? 'compact-player-layout' : 'player-layout'
+}
+
+export function validatePlayerLayoutOptions(platforms: Platform[] | undefined, minAppVersion: string | undefined, surface: PlayerLayoutSurface = 'player'): {platforms: Platform[]; minAppVersion: string} {
+  const builtin = getVisualBuiltinLayout(surface, 1)
+  if (!builtin) throw new Error(`Missing builtin/${surface}@1 layout definition in SDK`)
+  const templateName = templateNameForSurface(surface)
   const allowed = builtin.platforms as readonly Platform[]
   const resolvedPlatforms = platforms ? [...platforms] : [...allowed]
   const unsupported = resolvedPlatforms.filter(platform => !allowed.includes(platform))
   if (unsupported.length) {
-    throw new Error(`player-layout template does not support platform(s): ${unsupported.join(', ')}. Supported platforms: ${allowed.join(', ')}`)
+    throw new Error(`${templateName} template does not support platform(s): ${unsupported.join(', ')}. Supported platforms: ${allowed.join(', ')}`)
   }
   const resolvedMinApp = minAppVersion ?? VISUAL_OPTIONS_MIN_APP
   if (!visualVersionAtLeast(resolvedMinApp, VISUAL_OPTIONS_MIN_APP)) {
-    throw new Error(`player-layout template requires --min-app-version >= ${VISUAL_OPTIONS_MIN_APP} (got ${resolvedMinApp})`)
+    throw new Error(`${templateName} template requires --min-app-version >= ${VISUAL_OPTIONS_MIN_APP} (got ${resolvedMinApp})`)
   }
   return {platforms: resolvedPlatforms, minAppVersion: resolvedMinApp}
 }
@@ -139,18 +146,18 @@ export function buildPlayerLayoutManifest(id: string, platforms: Platform[], min
   })
 }
 
-export function createPlayerLayoutDocument(platforms: readonly Platform[]): Record<string, unknown> {
+export function createPlayerLayoutDocument(platforms: readonly Platform[], surface: PlayerLayoutSurface = 'player'): Record<string, unknown> {
   return {
     schema: 1,
-    surface: 'player',
-    base: 'builtin/player@1',
+    surface,
+    base: `builtin/${surface}@1`,
     adjustments: [],
     platforms: [...platforms],
     capabilities: ['visual.layout']
   }
 }
 
-export function createPlayerPresetDocument(id: string, platforms: readonly Platform[]): Record<string, unknown> {
+export function createPlayerPresetDocument(id: string, platforms: readonly Platform[], surface: PlayerLayoutSurface = 'player'): Record<string, unknown> {
   const layoutRef = `${id}/layouts/player`
   return {
     schema: 1,
@@ -172,7 +179,7 @@ export function createPlayerPresetDocument(id: string, platforms: readonly Platf
         bindings: [
           {
             type: 'style',
-            target: 'layout:player',
+            target: `layout:${surface}`,
             instancePath: 'player.page',
             contributionRef: layoutRef,
             part: 'playPause',
