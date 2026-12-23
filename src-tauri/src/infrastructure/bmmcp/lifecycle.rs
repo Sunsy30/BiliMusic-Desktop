@@ -26,6 +26,9 @@ use tokio_util::sync::CancellationToken;
 
 /// Loopback bind address; the port is chosen by the caller or by the OS.
 const LOOPBACK: Ipv4Addr = Ipv4Addr::LOCALHOST;
+/// Fixed ports accepted by `mcp_start`; `None` lets the OS choose an ephemeral port.
+pub(crate) const MIN_PORT: u16 = 1024;
+pub(crate) const MAX_PORT: u16 = 65535;
 
 /// How long shutdown waits for in-flight requests before giving up.
 pub(crate) const DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -41,10 +44,22 @@ pub(crate) enum ServiceState {
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ServiceError {
+    #[error("端口 {port} 不在 {MIN_PORT}–{MAX_PORT} 范围内")]
+    InvalidPort { port: u16 },
     #[error("端口 {port} 已被占用")]
     PortInUse { port: u16 },
     #[error("无法监听回环地址：{0}")]
     Bind(#[from] std::io::Error),
+}
+
+/// Rejects fixed ports outside the unprivileged range; `None` means automatic.
+pub(crate) fn validate_port(port: Option<u16>) -> Result<(), ServiceError> {
+    match port {
+        Some(port) if !(MIN_PORT..=MAX_PORT).contains(&port) => {
+            Err(ServiceError::InvalidPort { port })
+        }
+        _ => Ok(()),
+    }
 }
 
 struct Running {
@@ -108,6 +123,7 @@ impl McpService {
     /// Binds and serves; starting an already listening service is a no-op that
     /// returns the current address.
     pub(crate) async fn start(&self, port: Option<u16>) -> Result<SocketAddr, ServiceError> {
+        validate_port(port)?;
         let _guard = self.transition.lock().await;
         {
             let mut status = self.status.write().await;
@@ -279,6 +295,32 @@ mod tests {
         service.disable().await;
         assert_eq!(service.state().await, ServiceState::Disabled);
         assert!(service.address().await.is_none());
+    }
+
+    #[test]
+    fn fixed_ports_must_be_between_1024_and_65535() {
+        assert!(validate_port(None).is_ok());
+        assert!(validate_port(Some(MIN_PORT)).is_ok());
+        assert!(validate_port(Some(MAX_PORT)).is_ok());
+        for port in [0, 1, 1023] {
+            assert!(matches!(
+                validate_port(Some(port)),
+                Err(ServiceError::InvalidPort { port: rejected }) if rejected == port
+            ));
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_fixed_ports_are_rejected_before_binding() {
+        let (service, _) = service_with_tools();
+        for port in [0, 1023] {
+            let error = service.start(Some(port)).await.unwrap_err();
+            assert!(
+                matches!(error, ServiceError::InvalidPort { port: rejected } if rejected == port)
+            );
+            assert_eq!(service.state().await, ServiceState::Disabled);
+            assert!(service.address().await.is_none());
+        }
     }
 
     #[tokio::test]

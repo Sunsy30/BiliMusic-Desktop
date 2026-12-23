@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "修正 MCP 本地服务的固定端口范围校验与未授权认证域。",
+  "detail": "mcp_start 仅接受 1024–65535 的固定端口，None 继续由系统分配临时端口；越界值在绑定前返回 invalid_argument（端口需在 1024–65535 之间）。未授权响应的 WWW-Authenticate 改为 Bearer realm=\"bilimusic\"，与访问边界契约一致。"
+}

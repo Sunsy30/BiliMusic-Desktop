@@ -26,7 +26,7 @@ use crate::{
         gateway::{
             AccountSessions, AuthorizedSession, DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW, Gateway,
         },
-        lifecycle::{McpService, ServiceError, ServiceState},
+        lifecycle::{MAX_PORT, MIN_PORT, McpService, ServiceError, ServiceState, validate_port},
         policy::{ConfirmRequest, Confirmer, GrantLookup, PolicyInvoker},
         registry::{RegisteredTool, ToolRegistryError},
         search::{self, ToolSearch},
@@ -256,6 +256,10 @@ fn account_session_failure() -> PluginFailure {
 
 fn service_failure(error: ServiceError) -> PluginFailure {
     match error {
+        ServiceError::InvalidPort { .. } => PluginFailure::new(
+            "invalid_argument",
+            format!("端口需在 {MIN_PORT}–{MAX_PORT} 之间"),
+        ),
         ServiceError::PortInUse { port } => {
             PluginFailure::new("port_in_use", format!("端口 {port} 已被占用"))
         }
@@ -283,6 +287,7 @@ pub async fn mcp_start(
     port: Option<u16>,
 ) -> Result<McpStatus, PluginFailure> {
     main_window(&window)?;
+    validate_port(port).map_err(service_failure)?;
     if host.service.state().await == ServiceState::Listening {
         return Ok(host.status(None).await);
     }
@@ -587,6 +592,9 @@ mod tests {
 
     #[test]
     fn service_errors_map_to_contract_codes() {
+        let invalid = service_failure(ServiceError::InvalidPort { port: 0 });
+        assert_eq!(invalid.code, "invalid_argument");
+        assert_eq!(invalid.message, "端口需在 1024–65535 之间");
         assert_eq!(
             service_failure(ServiceError::PortInUse { port: 7788 }).code,
             "port_in_use"
