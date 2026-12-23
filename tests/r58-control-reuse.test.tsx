@@ -111,6 +111,7 @@ const {LargeControls} = await import('../src/large-screen/Player')
 const {VisualPlaybackContext, useLiveVisualPlayback, usePreviewVisualPlayback} = await import('../src/features/visual/visualPlayback')
 const {LayoutPresentationBoundary} = await import('../src/features/visual/LayoutPresentationBoundary')
 const {compilePartRules, isSafeVisualStyleValue, normalizeVisualStyleOverride} = await import('../src/features/visual/layoutPartRules')
+const {visualLayoutExplicitPalette} = await import('../src/features/visual/layout')
 const {renderThemeStyles} = await import('../packages/plugin-sdk/theme-styles.mjs')
 
 function LiveHostPlayControl({authorized}: {readonly authorized?: boolean}) {
@@ -550,5 +551,107 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
     expect(isSafeVisualStyleValue('url(https://evil.example/a.png)')).toBe(false)
     expect(isSafeVisualStyleValue('fixed')).toBe(false)
     expect(normalizeVisualStyleOverride({node: 'transport', part: 'playPause', property: 'background', value: 'url(x)'})).toBeUndefined()
+  })
+
+  test('explicit face/ink layout palettes emit host marker only for valid colors and preserve cascade order', async () => {
+    expect(visualLayoutExplicitPalette()).toBeUndefined()
+    expect(visualLayoutExplicitPalette({})).toBeUndefined()
+    expect(visualLayoutExplicitPalette({face: 'not-a-color', ink: 'url(https://evil.example/x)'})).toBeUndefined()
+    expect(visualLayoutExplicitPalette({face: '#112233'})).toBe('face')
+    expect(visualLayoutExplicitPalette({ink: 'var(--ink)'})).toBe('ink')
+    expect(visualLayoutExplicitPalette({face: '#112233', ink: '#f8fafc'})).toBe('face ink')
+
+    const css = await readFile(join(process.cwd(), 'src/styles/visual-composition.css'), 'utf8')
+    const start = css.indexOf('/* Explicit layout face/ink palettes')
+    expect(start).toBeGreaterThan(-1)
+    const section = css.slice(start, css.indexOf('.visual-host-row', start))
+    expect(section).not.toContain('!important')
+    expect(section).not.toContain('width:')
+    expect(section).not.toContain('height:')
+    expect(section).not.toContain('outline:')
+    expect(section).not.toContain('opacity:')
+    expect(section).not.toContain('visual-layout-customize')
+    expect(section).not.toContain('visual-layout-reset')
+    expect(section).toContain('.visual-host-control.visual-host-play')
+    expect(section).toContain('.visual-host-control:hover:not(:disabled)')
+    expect(section).toContain('.visual-host-control.visual-host-play:hover:not(:disabled)')
+    expect(section).toContain('.visual-host-control.visual-host-active')
+    expect(section).toContain('.visual-host-control.visual-host-liked')
+
+    expect(section).not.toContain("[data-layout-palette~='face'][data-layout-palette~='face']")
+    expect(section).not.toContain("[data-layout-palette~='ink'][data-layout-palette~='ink']")
+
+    const faceSel = ":root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='face'] button.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control"
+    const inkSel = ":root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='ink'] button.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control"
+    const playFaceSel = `${faceSel}.visual-host-play`
+    const playInkSel = `${inkSel}.visual-host-play`
+    const hoverFaceSel = `${faceSel}:hover:not(:disabled)`
+    const playHoverFaceSel = `${faceSel}.visual-host-play:hover:not(:disabled)`
+    const activeInkSel = `${inkSel}.visual-host-active`
+    const likedInkSel = `${inkSel}.visual-host-liked`
+
+    for (const selector of [faceSel, inkSel, playFaceSel, playInkSel, hoverFaceSel, playHoverFaceSel, activeInkSel, likedInkSel]) {
+      expect(section).toContain(selector)
+    }
+
+    const view = render(
+      <>
+        <div className="visual-layout-surface" data-visual-layout="sample" data-layout-palette={visualLayoutExplicitPalette({face: '#112233', ink: '#f8fafc'})}>
+          <button type="button" className="ui-btn visual-host-control" data-theme-part="button" data-theme-variant="ghost" data-case="palette-both">
+            Both
+          </button>
+          <button type="button" className="ui-btn visual-host-control visual-host-play" data-theme-part="button" data-theme-variant="plain" data-case="palette-play">
+            Play
+          </button>
+          <button type="button" className="ui-btn visual-host-control visual-host-active" data-theme-part="button" data-theme-variant="ghost" data-case="palette-active">
+            Active
+          </button>
+          <button type="button" className="ui-btn visual-host-control visual-host-liked" data-theme-part="button" data-theme-variant="ghost" data-case="palette-liked">
+            Liked
+          </button>
+        </div>
+        <div className="visual-layout-surface" data-visual-layout="sample" data-layout-palette={visualLayoutExplicitPalette({face: '#112233'})}>
+          <button type="button" className="ui-btn visual-host-control" data-theme-part="button" data-theme-variant="ghost" data-case="palette-face-only">
+            Face
+          </button>
+        </div>
+        <div className="visual-layout-surface" data-visual-layout="sample" data-layout-palette={visualLayoutExplicitPalette({})}>
+          <button type="button" className="ui-btn visual-host-control" data-theme-part="button" data-theme-variant="ghost" data-case="palette-none">
+            None
+          </button>
+        </div>
+        <div className="visual-layout-surface" data-layout-palette={visualLayoutExplicitPalette({face: '#112233', ink: '#f8fafc'})}>
+          <button type="button" className="ui-btn visual-host-control" data-theme-part="button" data-theme-variant="ghost" data-case="palette-no-layout">
+            No Layout
+          </button>
+        </div>
+      </>
+    )
+
+    const both = view.container.querySelector('[data-case="palette-both"]') as HTMLButtonElement
+    const play = view.container.querySelector('[data-case="palette-play"]') as HTMLButtonElement
+    const active = view.container.querySelector('[data-case="palette-active"]') as HTMLButtonElement
+    const liked = view.container.querySelector('[data-case="palette-liked"]') as HTMLButtonElement
+    const faceOnly = view.container.querySelector('[data-case="palette-face-only"]') as HTMLButtonElement
+    const none = view.container.querySelector('[data-case="palette-none"]') as HTMLButtonElement
+    const noLayout = view.container.querySelector('[data-case="palette-no-layout"]') as HTMLButtonElement
+
+    expect(both.matches(faceSel)).toBe(false)
+    expect(both.matches(inkSel)).toBe(false)
+
+    document.documentElement.setAttribute('data-extension-theme', 'sample')
+
+    expect(both.matches(faceSel)).toBe(true)
+    expect(both.matches(inkSel)).toBe(true)
+    expect(play.matches(playFaceSel)).toBe(true)
+    expect(play.matches(playInkSel)).toBe(true)
+    expect(active.matches(activeInkSel)).toBe(true)
+    expect(liked.matches(likedInkSel)).toBe(true)
+    expect(faceOnly.matches(faceSel)).toBe(true)
+    expect(faceOnly.matches(inkSel)).toBe(false)
+    expect(none.matches(faceSel)).toBe(false)
+    expect(none.matches(inkSel)).toBe(false)
+    expect(noLayout.matches(faceSel)).toBe(false)
+    expect(noLayout.matches(inkSel)).toBe(false)
   })
 })

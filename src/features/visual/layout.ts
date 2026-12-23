@@ -611,6 +611,13 @@ function tokenColor(params: Readonly<Record<string, unknown>>, key: string, fall
   return typeof value === 'string' && TOKEN_COLOR.test(value) ? value : fallback
 }
 
+export function visualLayoutExplicitPalette(params: Readonly<Record<string, unknown>> = {}): string | undefined {
+  const active: string[] = []
+  if (tokenColor(params, 'face', '')) active.push('face')
+  if (tokenColor(params, 'ink', '')) active.push('ink')
+  return active.length ? active.join(' ') : undefined
+}
+
 function tokenNumber(params: Readonly<Record<string, unknown>>, key: string, fallback: number, min: number, max: number): number {
   const value = params[key]
   if (typeof value !== 'number' || !Number.isFinite(value)) return fallback

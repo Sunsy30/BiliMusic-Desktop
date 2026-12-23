@@ -8,7 +8,7 @@ import {VisualHostControl, type VisualHostCallbacks} from '../player/VisualHostC
 import {VisualWidgetRuntime} from './VisualWidgetRuntime'
 import {prepareWidgetControls, type WidgetControl, type VisualWidgetActionCallbacks} from './widgetRuntime'
 import type {VisualManifestLike} from './compiler'
-import {type LayoutHostCapability, type VisualLayoutDocument, type VisualLayoutNode, cloneLayoutTree, getVisualBuiltinLayout, layoutRegionTarget, normalizeVisualLayoutTree, parseVisualBuiltinLayoutReference, resolveVisualBuiltinLayout, selectLayoutRoot, visualLayoutTokens} from './layout'
+import {type LayoutHostCapability, type VisualLayoutDocument, type VisualLayoutNode, cloneLayoutTree, getVisualBuiltinLayout, layoutRegionTarget, normalizeVisualLayoutTree, parseVisualBuiltinLayoutReference, resolveVisualBuiltinLayout, selectLayoutRoot, visualLayoutExplicitPalette, visualLayoutTokens} from './layout'
 import {acceptRoles, hasRegionRole, hasSimultaneousDisplay, hostControlOf, isWidgetEntry, layoutHasLyricsToggle, nodeStyle, requiredCapabilitiesForLayout, safetyStatus} from './layoutViewHelpers'
 import {renderLayoutTree, type LayoutTreePolicies} from './layoutViewTree'
 import {getHostControlSpec, normalizeHostControlParams, resolveHostControlAvailability, resolveHostSlotSpec, resolveVisualRegionPlan, type HostControlId, type HostControlParams, type HostSlotId, type HostSlotSpec, type VisualRegionPlan} from './controlRegistry'
@@ -1019,6 +1019,7 @@ function VisualLayoutViewBody({
     }
   }, [override, activeLayoutRef, activeLayout.surface, selected, activeAppearance, layoutTarget, preserveRegionOptions])
   const tokens = useMemo(() => visualLayoutTokens(effectiveParams, activeLayout.presentation), [effectiveParams, activeLayout.presentation])
+  const explicitPalette = useMemo(() => visualLayoutExplicitPalette(effectiveParams), [effectiveParams])
   const effectiveSnapshot = snapshot ?? EMPTY_SNAPSHOT
   const snapshotProvided = snapshot !== undefined
   const activePluginEntry = activeLayoutEntry ?? findLayoutEntry(snapshot, activeLayoutRef)
@@ -1306,7 +1307,7 @@ function VisualLayoutViewBody({
     return <VisualLayoutFatalRecovery surface={surface} callbacks={mergedCallbacks} preview={localPreview} className={className} onRestore={restoreBuiltin} />
   }
   return (
-    <div ref={surfaceRef} className={surfaceClass} data-visual-layout={activeLayout.surface} data-layout-preview={localPreview || undefined} data-layout-recovery={activeRecovery || undefined} style={surfaceStyle}>
+    <div ref={surfaceRef} className={surfaceClass} data-visual-layout={activeLayout.surface} data-layout-preview={localPreview || undefined} data-layout-recovery={activeRecovery || undefined} data-layout-palette={surfaceActive ? explicitPalette : undefined} style={surfaceStyle}>
       {layoutAuthorized && !inactive && (activeLayout.presentation || styleOverrides.length > 0) ? (
         <LayoutPresentationBoundary key={layoutIdentity} presentation={activeLayout.presentation} styleOverrides={styleOverrides}>
           {activeLayout.presentation?.navigation ? (

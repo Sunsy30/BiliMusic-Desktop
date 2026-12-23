@@ -450,6 +450,41 @@
   color: var(--coral);
 }
 
+/* Explicit layout face/ink palettes override extension theme defaults without stacking duplicate attributes or touching ID rules. */
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='face'] button.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control {
+  background: var(--layout-face-soft, var(--layout-face, var(--panel)));
+}
+
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='ink'] button.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control {
+  color: var(--layout-ink, var(--ink));
+}
+
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='face'] button.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control.visual-host-play {
+  background: var(--layout-accent, var(--cyan));
+}
+
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='ink'] button.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control.visual-host-play {
+  color: var(--extension-accent-foreground, var(--on-accent));
+}
+
+@media (hover: hover) and (pointer: fine) {
+  :root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='face'] button.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control:hover:not(:disabled) {
+    background: var(--layout-face-alt, var(--panel-raised));
+  }
+
+  :root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='face'] button.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control.visual-host-play:hover:not(:disabled) {
+    background: var(--layout-accent, var(--cyan));
+  }
+}
+
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='ink'] button.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control.visual-host-active {
+  color: var(--layout-accent, var(--cyan));
+}
+
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='ink'] button.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control.visual-host-liked {
+  color: var(--trusted-danger, var(--coral));
+}
+
 .visual-host-row {
   display: flex;
   flex-wrap: wrap;
