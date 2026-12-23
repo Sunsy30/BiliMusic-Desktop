@@ -673,7 +673,7 @@ describe('R46 editor real interactions', () => {
     try {
       const view = render(<CompositionEditor />)
       await waitFor(() => expect(view.container.querySelector('.composition-preview-surface [data-region="player.title"]')).not.toBeNull())
-      const preset = findButton(view.container, '满船清梦 · clear.dream')
+      const preset = findButton(view.container, '满船清梦')
       expect(host.writes).toHaveLength(0)
       fireEvent.click(preset)
       await waitFor(() => expect(preset.getAttribute('aria-pressed')).toBe('true'))
@@ -711,7 +711,7 @@ describe('R46 editor real interactions', () => {
       }
       const view = render(<CompositionEditor />)
       await waitFor(() => expect(view.container.querySelector('.composition-preview-surface')?.className).toContain('builtin-page-layout'))
-      fireEvent.click(findButton(view.container, '满船清梦 · clear.dream'))
+      fireEvent.click(findButton(view.container, '满船清梦'))
       await waitFor(() => expect(view.container.querySelector('.composition-preview-surface .visual-turntable')).not.toBeNull())
       fireEvent.click(requiredElement<HTMLButtonElement>(view.container, '[data-focus="composition-apply"]'))
       await waitFor(() => expect(getVisualSelection().byTarget['layout:player']?.reference).toBe('clear.dream/layouts/player'))
