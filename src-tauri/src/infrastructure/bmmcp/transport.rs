@@ -28,13 +28,10 @@ use rmcp::{
 };
 use serde_json::{Map, Value, json};
 use std::{
-    collections::HashMap,
     future::Future,
     pin::Pin,
-    sync::{
-        Arc, Mutex, MutexGuard,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, OnceLock},
+    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -56,47 +53,31 @@ pub(crate) trait ToolInvoker: Send + Sync + 'static {
     ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, McpError>> + Send + 'a>>;
 }
 
-/// Initialized sessions that should receive `tools/list_changed`.
-#[derive(Default)]
-struct ToolSessions {
-    next_id: AtomicU64,
-    peers: Mutex<HashMap<u64, rmcp::service::Peer<RoleServer>>>,
-}
-
-impl ToolSessions {
-    fn next_id(&self) -> u64 {
-        self.next_id.fetch_add(1, Ordering::Relaxed)
-    }
-
-    fn register(&self, id: u64, peer: rmcp::service::Peer<RoleServer>) {
-        lock(&self.peers).insert(id, peer);
-    }
-
-    fn remove(&self, id: u64) {
-        lock(&self.peers).remove(&id);
-    }
-
-    /// Sends one notification to every initialized session without letting a
-    /// slow or disconnected peer hold up the watcher or other sessions.
-    fn broadcast_list_changed(&self, shutdown: &CancellationToken) {
-        let peers: Vec<_> = lock(&self.peers).values().cloned().collect();
-        for peer in peers {
-            let shutdown = shutdown.clone();
-            tokio::spawn(async move {
-                tokio::select! {
-                    biased;
-                    _ = shutdown.cancelled() => {}
-                    _ = peer.notify_tool_list_changed() => {}
-                }
-            });
+/// One worker per initialized session. A watch receiver retains only the
+/// latest revision while the peer is busy, without queuing more send tasks.
+async fn forward_changes<F, Fut>(
+    mut changes: tokio::sync::watch::Receiver<u64>,
+    shutdown: CancellationToken,
+    timeout: Duration,
+    mut notify: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    loop {
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => break,
+            result = changes.changed() => if result.is_err() { break; },
+        }
+        tokio::select! {
+            biased;
+            _ = shutdown.cancelled() => break,
+            result = tokio::time::timeout(timeout, notify()) => {
+                if matches!(result, Ok(false)) { break; }
+            }
         }
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 pub(crate) struct ToolServer {
@@ -104,8 +85,7 @@ pub(crate) struct ToolServer {
     invoker: Arc<dyn ToolInvoker>,
     grants: Arc<dyn GrantLookup>,
     shutdown: CancellationToken,
-    sessions: Arc<ToolSessions>,
-    session_id: u64,
+    worker: OnceLock<CancellationToken>,
 }
 
 impl ToolServer {
@@ -114,22 +94,22 @@ impl ToolServer {
         invoker: Arc<dyn ToolInvoker>,
         grants: Arc<dyn GrantLookup>,
         shutdown: CancellationToken,
-        sessions: Arc<ToolSessions>,
     ) -> Self {
         Self {
             tools,
             invoker,
             grants,
             shutdown,
-            session_id: sessions.next_id(),
-            sessions,
+            worker: OnceLock::new(),
         }
     }
 }
 
 impl Drop for ToolServer {
     fn drop(&mut self) {
-        self.sessions.remove(self.session_id);
+        if let Some(worker) = self.worker.get() {
+            worker.cancel();
+        }
     }
 }
 
@@ -144,8 +124,20 @@ impl ServerHandler for ToolServer {
     }
 
     async fn on_initialized(&self, context: NotificationContext<RoleServer>) {
-        self.sessions
-            .register(self.session_id, context.peer.clone());
+        self.worker.get_or_init(|| {
+            let cancel = self.shutdown.child_token();
+            let peer = context.peer;
+            tokio::spawn(forward_changes(
+                self.tools.changes(),
+                cancel.clone(),
+                Duration::from_secs(3),
+                move || {
+                    let peer = peer.clone();
+                    async move { peer.notify_tool_list_changed().await.is_ok() }
+                },
+            ));
+            cancel
+        });
     }
 
     async fn list_tools(
@@ -248,24 +240,6 @@ pub(crate) fn service(
     grants: Arc<dyn GrantLookup>,
     shutdown: CancellationToken,
 ) -> StreamableHttpService<ToolServer, LocalSessionManager> {
-    let sessions = Arc::new(ToolSessions::default());
-    let mut changes = tools.changes();
-    let watcher_shutdown = shutdown.clone();
-    let watcher_sessions = sessions.clone();
-    tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                biased;
-                _ = watcher_shutdown.cancelled() => break,
-                changed = changes.changed() => {
-                    if changed.is_err() {
-                        break;
-                    }
-                    watcher_sessions.broadcast_list_changed(&watcher_shutdown);
-                }
-            }
-        }
-    });
     StreamableHttpService::new(
         move || {
             Ok(ToolServer::new(
@@ -273,7 +247,6 @@ pub(crate) fn service(
                 invoker.clone(),
                 grants.clone(),
                 shutdown.clone(),
-                sessions.clone(),
             ))
         },
         Arc::new(LocalSessionManager::default()),
@@ -493,6 +466,41 @@ mod tests {
         let tools = Arc::new(ToolRegistry::new());
         let harness = Harness::start(tools).await;
         assert_eq!(harness.server_capabilities()["tools"]["listChanged"], true);
+    }
+
+    #[tokio::test]
+    async fn slow_peer_coalesces_changes_and_stops_during_send() {
+        let (tx, rx) = tokio::sync::watch::channel(0u64);
+        let cancel = CancellationToken::new();
+        let (started, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let worker = tokio::spawn(forward_changes(
+            rx,
+            cancel.clone(),
+            Duration::from_millis(100),
+            move || {
+                started.send(()).unwrap();
+                std::future::pending()
+            },
+        ));
+        tx.send(1).unwrap();
+        assert_eq!(events.recv().await, Some(()));
+        for n in 2..100 {
+            tx.send(n).unwrap();
+        }
+        tokio::task::yield_now().await;
+        assert!(events.try_recv().is_err());
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(2), events.recv())
+                .await
+                .unwrap(),
+            Some(())
+        );
+        cancel.cancel();
+        tokio::time::timeout(Duration::from_secs(1), worker)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(events.recv().await, None);
     }
 
     #[tokio::test]
