@@ -496,7 +496,7 @@ export function availablePresetChoicesFor(catalog: VisualCatalogListing | undefi
       value: record.reference,
       title: record.title,
       plugin: record.plugin,
-      label: `${record.title} · ${record.plugin}`,
+      label: record.title,
       optionCount
     })
   }
@@ -516,7 +516,7 @@ export function inheritedPresetChoiceFor(draft: VisualCompositionState, catalog?
   const globalPreset = draft.intents.global.preset
   if (!globalPreset) return undefined
   if (globalPreset.kind === 'plugin') {
-    const title = recordTitle(globalPreset.ref, catalog) ?? globalPreset.ref
+    const title = recordTitle(globalPreset.ref, catalog) ?? '暂不可用'
     return {value: '__inherit', label: `跟随全局 · ${title}`}
   }
   return {value: '__inherit', label: '跟随全局 · 内置播放器'}
@@ -607,9 +607,9 @@ export function presetSelectOptionsFor(catalog: VisualCatalogListing | undefined
     {value: '__inherit', label: '跟随上层 / 预设'}
   ]
   for (const record of catalog?.available ?? []) {
-    if (record.category === 'presets') options.push({value: record.reference, label: `${record.title} · ${record.plugin}`})
+    if (record.category === 'presets') options.push({value: record.reference, label: record.title})
   }
-  if (!options.some(option => option.value === value)) options.push({value, label: `当前：${value}`})
+  if (!options.some(option => option.value === value)) options.push({value, label: '当前搭配暂不可用'})
   return options
 }
 

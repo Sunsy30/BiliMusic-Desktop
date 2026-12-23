@@ -263,7 +263,7 @@ describe('R52 picker data helpers', () => {
         }
       ]
     }
-    expect(availablePresetChoicesFor(catalog)).toEqual([{value: 'alpha.pkg/presets/one', title: '极简搭配', plugin: 'alpha.pkg', label: '极简搭配 · alpha.pkg', optionCount: 1}])
+    expect(availablePresetChoicesFor(catalog)).toEqual([{value: 'alpha.pkg/presets/one', title: '极简搭配', plugin: 'alpha.pkg', label: '极简搭配', optionCount: 1}])
     expect(unavailablePresetReasonFor(catalog, 'alpha.pkg/presets/one')).toBeUndefined()
     expect(unavailablePresetReasonFor(catalog, 'beta.pkg/presets/off')).toBe('插件未启用或未安装')
 
@@ -332,6 +332,8 @@ describe('R52 finished-product picker and layered advanced editor', () => {
 
       const choice = requiredElement<HTMLButtonElement>(editor, '[data-focus="composition-choice-0"]')
       expect(choice.textContent).toContain('清简播放页')
+      expect(choice.textContent).not.toContain('alpha.pkg')
+      expect(choice.title).not.toContain('alpha.pkg')
       fireEvent.click(choice)
       await waitFor(() => expect(choice.getAttribute('aria-pressed')).toBe('true'))
       expect(singleHost.writes).toHaveLength(0)

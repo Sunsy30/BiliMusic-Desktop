@@ -364,7 +364,7 @@ function PickerChoiceCard({
     <button type="button" className={`ui-btn ui-btn-ghost composition-choice${selected ? ' selected' : ''}`} aria-pressed={selected} disabled={disabled} title={tooltip} data-focus={focusId} onClick={onClick}>
       <span className="composition-choice-copy">
         <strong>{title}</strong>
-        <small>{subtitle}</small>
+        {subtitle && <small>{subtitle}</small>}
       </span>
       <span className="composition-choice-check" aria-hidden="true">
         {selected && <Check size={16} />}
@@ -430,7 +430,7 @@ export function CompositionPickerPanel(props: CompositionPickerPanelProps) {
           {props.inheritedChoice && <PickerChoiceCard title="我的搭配" subtitle={props.inheritedChoice.label} selected={mineSelected} disabled={props.readOnly} focusId="composition-choice-mine" onClick={props.onSelectMine} />}
           {props.availableChoices.map((choice, index) => {
             const active = props.value === choice.value && !builtinSelected && !mineSelected
-            const subtitle = choice.optionCount > 0 ? `${choice.plugin} · ${choice.optionCount} 项选项` : choice.plugin
+            const subtitle = choice.optionCount > 0 ? `${choice.optionCount} 项可调` : ''
             return <PickerChoiceCard key={choice.value} title={choice.title} subtitle={subtitle} selected={active} disabled={props.readOnly} focusId={`composition-choice-${index}`} tooltip={choice.label} onClick={() => props.onSelectPreset(choice.value)} />
           })}
         </div>
