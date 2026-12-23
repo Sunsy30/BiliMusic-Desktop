@@ -1,5 +1,5 @@
 import { RustAbility, WebHost } from '@ohos-rs/ability';
-import { AbilityConstant, Want } from '@kit.AbilityKit';
+import { AbilityConstant, Configuration, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import native from 'libbilimusic_lib.so';
 import { PlayerPlugin } from './PlayerPlugin';
@@ -30,6 +30,11 @@ export default class EntryAbility extends RustAbility {
     await this.player?.setWindow(win).catch(() => {});
     await super.onWindowStageCreate(stage);
     this.pages.setWindow(win.getUIContext());
+  }
+
+  onConfigurationUpdate(newConfig: Configuration): void {
+    super.onConfigurationUpdate(newConfig);
+    this.player?.onConfigurationUpdate(newConfig);
   }
 
   onMemoryLevel(level: AbilityConstant.MemoryLevel): void {

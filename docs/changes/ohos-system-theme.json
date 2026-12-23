@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["ohos"],
+  "summary": "修复鸿蒙端主题「跟随系统」始终显示浅色、不随系统深浅色切换的问题。",
+  "detail": "ArkWeb 默认不启用深色模式，prefers-color-scheme 始终按浅色返回。鸿蒙播放器插件改为读取 Ability 配置的 colorMode 作为系统主题来源，通过 Tauri Channel 向 web 层推送当前主题与变化事件，并继续复用窗口和状态栏配色控制。"
+}

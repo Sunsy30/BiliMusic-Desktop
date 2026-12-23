@@ -60,6 +60,7 @@ const output = await build({
 
 function setup() {
   const events = [],
+    themes = [],
     samples = [],
     replies = [],
     background = [],
@@ -134,7 +135,8 @@ function setup() {
       },
       tauriOhosPluginResponse: (id, ok, payload) => replies.push({id, ok, value: JSON.parse(payload)}),
       bilimusicOhosState: s => events.push(JSON.parse(s)),
-      bilimusicOhosListening: s => samples.push(JSON.parse(s))
+      bilimusicOhosListening: s => samples.push(JSON.parse(s)),
+      bilimusicOhosSystemTheme: s => themes.push(JSON.parse(s))
     },
     media: {SeekMode: {SEEK_CLOSEST: 2}, createAVPlayer: async () => (player = new FakePlayer())},
     audio: {
@@ -315,6 +317,7 @@ function setup() {
   const openedAbilities = []
   const plugin = new module.exports.PlayerPlugin({
     abilityInfo,
+    config: {colorMode: 1},
     async startAbility(want) {
       openedAbilities.push(want)
     }
@@ -332,6 +335,7 @@ function setup() {
     command,
     openedAbilities,
     events,
+    themes,
     samples,
     replies,
     background,
@@ -1953,6 +1957,26 @@ test('AVSession play queued before pause cannot resume Harmony playback', async 
     assert.equal(h.player.state, 'playing')
   } finally {
     release?.()
+    await h.plugin.destroy()
+  }
+})
+
+test('HarmonyOS reports the system colour mode and pushes configuration changes to the web layer', async () => {
+  const h = setup()
+  try {
+    assert.deepEqual((await h.command('control', {action: 'systemTheme'})).value, {theme: 'light'})
+    h.plugin.onConfigurationUpdate({colorMode: 0})
+    assert.deepEqual(h.themes, [{theme: 'dark'}])
+    assert.deepEqual((await h.command('control', {action: 'systemTheme'})).value, {theme: 'dark'})
+    // Repeated notifications for the same mode do not spam the web layer.
+    h.plugin.onConfigurationUpdate({colorMode: 0})
+    assert.equal(h.themes.length, 1)
+    h.plugin.onConfigurationUpdate({colorMode: 1})
+    assert.deepEqual(h.themes.at(-1), {theme: 'light'})
+    // A missing colour mode (API default) is not reported as a real theme.
+    h.plugin.onConfigurationUpdate({})
+    assert.equal(h.themes.length, 2)
+  } finally {
     await h.plugin.destroy()
   }
 })

@@ -84,6 +84,11 @@ pub fn bilimusic_ohos_listening(payload: String) {
 }
 
 #[napi_derive_ohos::napi]
+pub fn bilimusic_ohos_system_theme(payload: String) {
+    tauri_plugin_ohos_player::publish_system_theme(payload);
+}
+
+#[napi_derive_ohos::napi]
 pub fn bilimusic_ohos_resume_checkpoint(payload: String) -> String {
     APP.lock()
         .ok()
