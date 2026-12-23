@@ -127,6 +127,8 @@
 .mobile-playback-settings .touch-sheet-header strong { font-size:var(--text-17); }
 .action-menu-panel.mobile-playback-settings > .touch-sheet-body > button,
 .mobile-playback-settings .touch-option-trigger { display:flex;align-items:center;gap:12px;min-height:50px;width:100%;margin:0;padding:10px 4px;border:0;border-radius:10px;background:transparent;color:var(--ink);text-align:left;font-size:var(--text-14)!important; }
+.mobile-playback-settings > .touch-sheet-body > button > svg { margin:0; }
+.mobile-playback-settings > .touch-sheet-body > button > .ai-subtitle-icon,
 .mobile-playback-settings > .touch-sheet-body > button > svg:first-child,
 .mobile-playback-settings .touch-option-trigger > svg:first-child { width:20px;height:20px;flex:0 0 20px;color:var(--muted); }
 .mobile-playback-settings > .touch-sheet-body > button > svg:last-child:not(:first-child),
@@ -149,8 +151,8 @@
   .action-menu-panel .lyrics-song-actions > button:hover { background:var(--line); }
 }
 .mobile-playback-settings .lyrics-song-actions-grid { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 8px;padding:4px 0; }
-.mobile-playback-settings .lyrics-song-actions-grid > button { min-height:48px;padding:10px 8px;gap:9px;font-size:var(--text-14);line-height:1.4;touch-action:manipulation; }
-.mobile-playback-settings .lyrics-song-actions-grid > button > svg { width:19px;height:19px;flex:0 0 19px;color:var(--muted); }
+.mobile-playback-settings .lyrics-song-actions-grid > button { min-height:48px;padding:10px 4px;gap:12px;font-size:var(--text-14);line-height:1.4;touch-action:manipulation; }
+.mobile-playback-settings .lyrics-song-actions-grid > button > svg { width:20px;height:20px;flex:0 0 20px;margin:0;color:var(--muted); }
 .mobile-playback-settings .lyrics-song-actions-grid > button:active { background:var(--panel-raised); }
 .action-menu-panel .lyrics-song-actions > button:disabled { opacity:.4;cursor:default; }
 .resume-setting-value { justify-self:end;padding:5px 9px;border-radius:7px;background:color-mix(in srgb,var(--cyan) 10%,transparent);color:var(--cyan);font-size:var(--text-11);font-weight:600;white-space:nowrap; }

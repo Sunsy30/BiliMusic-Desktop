@@ -290,7 +290,10 @@ describe('R53 declarative options UI and built-in M13 path', () => {
       // Basic tweaks mutate draft and preview immediately without writing formal storage.
       const coverCheckbox = requiredElement<HTMLInputElement>(paramBlocks(panel, '显示封面')[0], 'input[type="checkbox"]')
       expect(coverCheckbox.checked).toBe(true)
-      fireEvent.click(coverCheckbox)
+      const indicator = requiredElement<HTMLElement>(paramBlocks(panel, '显示封面')[0], '.playback-setting-switch')
+      expect(indicator.dataset.enabled).toBe('true')
+      fireEvent.click(requiredElement<HTMLElement>(paramBlocks(panel, '显示封面')[0], '.composition-param-label label'))
+      await waitFor(() => expect(indicator.dataset.enabled).toBe('false'))
       await waitFor(() => expect(editor.querySelector('.composition-preview-surface [data-region="player.cover"]') === null).toBe(true))
       expect(editor.querySelector('.composition-preview-surface [data-focus="visual:lyrics-toggle"]')).toBeNull()
       fireEvent.click(coverCheckbox)

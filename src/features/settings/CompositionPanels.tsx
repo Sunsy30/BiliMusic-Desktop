@@ -361,10 +361,12 @@ function ParamControl({param, value, disabled, resetKey, onChange}: Readonly<{pa
   }
   if (param.type === 'boolean') {
     return (
-      <label className="composition-switch">
-        <input id={inputId} type="checkbox" checked={value === true} disabled={disabled} onChange={event => onChange(event.target.checked)} />
-        <span>{value === true ? '开启' : '关闭'}</span>
-      </label>
+      <span className="composition-switch">
+        <input id={inputId} type="checkbox" data-native="" checked={value === true} disabled={disabled} onChange={event => onChange(event.target.checked)} />
+        <span className="playback-setting-switch" aria-hidden="true" data-enabled={value === true}>
+          <i />
+        </span>
+      </span>
     )
   }
   if (param.type === 'enum')
@@ -414,7 +416,7 @@ function ParamRows({
           const label = param.label ?? param.id
           const isOverridden = overridden[param.instanceId] === true
           return (
-            <div key={param.instanceId} className={`composition-param${isOverridden ? ' overridden' : ''}`} data-param-id={param.instanceId}>
+            <div key={param.instanceId} className={`composition-param${isOverridden ? ' overridden' : ''}`} data-param-id={param.instanceId} data-param-type={param.type}>
               <div className="composition-param-label">
                 <label htmlFor={param.inputId}>{label}</label>
                 {isOverridden && (
