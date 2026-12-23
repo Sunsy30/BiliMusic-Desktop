@@ -141,6 +141,7 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::interface::feedback::feedback_account,
             crate::interface::feedback::get_feedback_policy,
             crate::interface::feedback::get_tracked_feedback_status,
+            crate::interface::feedback::sync_feedback_devices,
             crate::interface::feedback::get_tracked_feedback_updates,
             crate::interface::feedback::list_tracked_feedback,
             crate::interface::feedback::preview_feedback_diagnostic,

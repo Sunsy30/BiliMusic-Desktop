@@ -1,7 +1,10 @@
-import test from 'node:test'
 import assert from 'node:assert/strict'
-import {createHash} from 'node:crypto'
-import {lookupFeedback} from '../feedback-tracking.mjs'
+import test from 'node:test'
+import {createHash, randomBytes, randomUUID} from 'node:crypto'
+import pg from 'pg'
+import {initializeFeedbackDevices, syncFeedbackDevices} from '../feedback-devices.mjs'
+import {initializeFeedbackTracking, lookupFeedback, lookupFeedbackUpdates, saveFeedbackFollowUp, confirmFeedbackResolution} from '../feedback-tracking.mjs'
+
 import {validateFeedback} from '../validation.mjs'
 const input = {category: 'bug', platform: 'macOS', title: '视频无法加载', message: '点击视频之后始终显示正在加载。', contact: '', version: '0.1.4', consent: true, policyVersion: '2026-10-26'}
 
@@ -12,7 +15,7 @@ test('feedback status exposes the original description through a non-anonymous t
   const pool = {
     async query(sql, [key]) {
       assert.ok(sql.includes('COALESCE(f.original_message,f.message) AS description'))
-      assert.ok(sql.includes('WHERE f.tracking_key_hash=$1 AND f.anonymous=false'))
+      assert.ok(sql.includes('f.tracking_key_hash=$1') && sql.includes('AND f.anonymous=false'))
       return {rows: key === hash ? [{id: 'feedback-id', status: 'new', created_at: '2026-11-28', description, replies: [], follow_ups: [], resolutions: [], can_follow_up: true, contact: 'private', tracking_key_hash: hash}] : []}
     }
   }
@@ -195,4 +198,66 @@ test('feedback diagnostic attachment accepts one trace and only shareable fields
   ]) {
     assert.throws(() => validateFeedback({...input, diagnostic: invalid}, input.policyVersion), {status: 400})
   }
+})
+
+const secret = () => randomBytes(32).toString('base64url')
+const hash = value => createHash('sha256').update(value).digest('hex')
+test('a UID cannot open feedback history', async () => {
+  await assert.rejects(syncFeedbackDevices(null, {uid: '42', action: 'sync'}), {status: 400})
+  await assert.rejects(syncFeedbackDevices(null, {uid: '42', action: 'join', token: secret(), code: '1234'}), {status: 400})
+})
+
+test('device pairing restricts history, consumes codes atomically and revokes only delegated access', {skip: !process.env.FEEDBACK_TEST_DATABASE_URL}, async t => {
+  const schema = 'fb_' + randomBytes(8).toString('hex')
+  const pool = new pg.Pool({connectionString: process.env.FEEDBACK_TEST_DATABASE_URL, options: '-c search_path=' + schema})
+  t.after(async () => {
+    await pool.query('DROP SCHEMA IF EXISTS ' + schema + ' CASCADE')
+    await pool.end()
+  })
+  await pool.query('CREATE SCHEMA ' + schema)
+  await pool.query('CREATE TABLE feedback(id uuid PRIMARY KEY, title text, updated_at timestamptz, original_title text, message text, original_message text, status text, created_at timestamptz DEFAULT now(), bilibili_uid text)')
+  await initializeFeedbackTracking(pool)
+  await initializeFeedbackDevices(pool)
+  const add = async (uid = '42', anonymous = false) => {
+    const key = secret()
+    await pool.query("INSERT INTO feedback(id,title,message,status,status_changed_at,bilibili_uid,anonymous,tracking_key_hash) VALUES($1,'title','body','new',now(),$2,$3,$4)", [randomUUID(), uid, anonymous, hash(key)])
+    return key
+  }
+  const a = secret(),
+    b = secret(),
+    c = secret(),
+    first = await add(),
+    second = await add()
+  const send = (token, action, extra = {}) => syncFeedbackDevices(pool, {token, uid: '42', action, ...extra})
+  const {invite: code, items, group} = await send(a, 'invite', {keys: [first, await add('43'), await add('42', true)]})
+  assert.equal(items.length, 1)
+  assert.deepEqual((await send(b, 'sync')).items, [])
+  await assert.rejects(send(b, 'join', {code, uid: '43'}), {status: 400})
+  await assert.rejects(send(a, 'join', {code}), {status: 400})
+  const results = await Promise.allSettled([b, c].map(d => send(d, 'join', {code, keys: [second]})))
+  assert.equal(results.filter(r => r.status === 'fulfilled').length, 1)
+  const joined = results.find(r => r.status === 'fulfilled').value
+  assert.equal(joined.items.length, 2)
+  const key = joined.items[0].key
+  assert.notEqual(key, first)
+  assert.equal((await lookupFeedback(pool, {trackingKey: key})).description, 'body')
+  assert.equal((await lookupFeedbackUpdates(pool, {trackingKeys: [key]})).length, 1)
+  await saveFeedbackFollowUp(pool, {feedback: {hash: hash(key), requestId: randomUUID(), body: 'more'}, images: []})
+  assert.equal((await lookupFeedback(pool, {trackingKey: first})).followUps[0].body, 'more')
+  await pool.query("UPDATE feedback SET status='resolved', status_changed_at=now() WHERE tracking_key_hash=$1", [hash(first)])
+  const {resolutionCheck} = await lookupFeedback(pool, {trackingKey: key})
+  await confirmFeedbackResolution(pool, {trackingKey: key, completionRevision: resolutionCheck.completionRevision, answer: 'resolved'})
+  assert.equal((await lookupFeedback(pool, {trackingKey: first})).resolutionCheck.answer, 'resolved')
+  const next = await send(a, 'sync', {group, after: Number(items[0].seq), keys: [first]})
+  assert.equal(next.items.length, 1)
+  const expired = await send(a, 'invite')
+  await pool.query("UPDATE feedback_devices SET expires=now()-interval '1 minute'")
+  await assert.rejects(send(secret(), 'join', {code: expired.invite}), {status: 400})
+  const many = await Promise.all(Array.from({length: 50}, () => add()))
+  const page = await send(a, 'sync', {keys: many})
+  assert.equal(page.more, true)
+  assert.equal((await send(a, 'sync', {group, after: Number(page.items.at(-1).seq)})).items.length, 2)
+  await send(a, 'disconnect')
+  await assert.rejects(lookupFeedback(pool, {trackingKey: key}), {status: 404})
+  assert.equal((await lookupFeedback(pool, {trackingKey: first})).description, 'body')
 })

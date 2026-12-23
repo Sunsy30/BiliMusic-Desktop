@@ -562,6 +562,7 @@ pub fn run() {
             interface::feedback::submit_app_feedback,
             interface::feedback::list_tracked_feedback,
             interface::feedback::get_tracked_feedback_status,
+            interface::feedback::sync_feedback_devices,
             interface::feedback::get_tracked_feedback_updates,
             interface::feedback::confirm_tracked_feedback,
             interface::feedback::submit_tracked_feedback_follow_up,

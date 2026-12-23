@@ -22,7 +22,7 @@ use ring::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::future::Future;
-use tauri::{AppHandle, State, Webview};
+use tauri::{AppHandle, Manager, State, Webview};
 
 static SUBMIT_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -199,14 +199,21 @@ pub async fn submit_app_feedback(
         } else {
             "Linux"
         };
-    submit(
+    let sync_session = (!input.anonymous).then(|| input.account_session.clone());
+    let receipt = submit(
         &FeedbackClient::new().map_err(command_error)?,
         &database,
         input,
         platform,
         provider.account_profile(),
     )
-    .await
+    .await?;
+    if let Some(session) = sync_session {
+        tauri::async_runtime::spawn(async move {
+            let _ = sync_devices(&app.state::<Database>(), &session, "sync", None).await;
+        });
+    }
+    Ok(receipt)
 }
 
 async fn submit(
@@ -350,6 +357,96 @@ fn record_receipt(c: &rusqlite::Connection, local_id: &str, id: &str) -> Result<
     Ok(())
 }
 
+static DEVICE_GATE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[derive(Serialize, Default)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
+pub struct DeviceState {
+    connected: bool,
+    waiting: bool,
+    changed: bool,
+    invite: Option<String>,
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub async fn sync_feedback_devices(
+    webview: Webview,
+    database: State<'_, Database>,
+    provider: State<'_, BilibiliProvider>,
+    account_session: String,
+    action: String,
+    code: Option<String>,
+) -> Result<DeviceState, CommandError> {
+    require_main_window(&webview)?;
+    if !matches!(action.as_str(), "sync" | "invite" | "join" | "disconnect") {
+        return Err(CommandError::validation("请选择反馈连接方式。"));
+    }
+    if matches!(action.as_str(), "invite" | "join") {
+        let account = with_feedback_account(&database, &account_session, |_, a| Ok(a))?;
+        let profile = provider.account_profile().await;
+        with_feedback_account(&database, &account_session, |_, _| Ok(()))?;
+        let profile = profile.map_err(CommandError::bilibili)?;
+        if !profile.logged_in
+            || profile.user_id.map(|id| id.to_string()).as_ref() != Some(&account.uid)
+        {
+            return Err(feedback_login_required());
+        }
+    }
+    sync_devices(&database, &account_session, &action, code).await
+}
+
+async fn sync_devices(
+    database: &Database,
+    session: &str,
+    action: &str,
+    code: Option<String>,
+) -> Result<DeviceState, CommandError> {
+    let _gate = DEVICE_GATE.lock().await;
+    let token = matches!(action, "invite" | "join")
+        .then(new_tracking_key)
+        .transpose()?;
+    let mut state = DeviceState::default();
+    let mut client = None;
+    for index in 0..100 {
+        let (account, batch) = with_feedback_account(database, session, |c, account| {
+            Ok((
+                account,
+                feedback_tracking::device_batch(c, token.as_deref())
+                    .map_err(CommandError::database)?,
+            ))
+        })?;
+        let Some(batch) = batch else { return Ok(state) };
+        let operation = if index == 0 { action } else { "sync" };
+        let request = serde_json::json!({
+            "action": operation, "token": batch.token, "uid": account.uid,
+            "after": batch.after, "group": batch.group, "keys": batch.keys,
+            "code": if operation == "join" { code.as_deref() } else { None }
+        });
+        let http = match &client {
+            Some(http) => http,
+            None => client.insert(FeedbackClient::new().map_err(command_error)?),
+        };
+        let result = http.devices(&request).await;
+        let page = with_feedback_account(database, session, |c, _| {
+            let page = result.map_err(command_error)?;
+            state.changed |= feedback_tracking::apply_device_page(c, &batch, &page)
+                .map_err(CommandError::database)?;
+            Ok(page)
+        })?;
+        state.connected = page.connected;
+        state.waiting = page.waiting;
+        if page.invite.is_some() {
+            state.invite = page.invite;
+        }
+        let regrouped = batch.group.is_some() && batch.group != page.group;
+        if page.removed || (!page.more && batch.keys.len() < 50 && !regrouped) {
+            return Ok(state);
+        }
+    }
+    Err(command_error(FeedbackError::Protocol))
+}
+
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn list_tracked_feedback(
@@ -378,6 +475,7 @@ pub async fn get_tracked_feedback_updates(
     account_session: String,
 ) -> Result<Vec<TrackedFeedbackUpdate>, CommandError> {
     require_main_window(&webview)?;
+    let _ = sync_devices(&database, &account_session, "sync", None).await;
     tracked_feedback_updates(
         &FeedbackClient::new().map_err(command_error)?,
         &database,

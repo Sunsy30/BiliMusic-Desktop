@@ -1,5 +1,6 @@
-import {useEffect, useId, useLayoutEffect, useRef, useState} from 'react'
-import {Activity, ChevronDown, Image, RefreshCw} from '../../shared/icons'
+import {FeedbackDevices} from './FeedbackDevices'
+import {useCallback, useEffect, useId, useLayoutEffect, useRef, useState} from 'react'
+import {Activity, ChevronDown, Image} from '../../shared/icons'
 import {accountEpoch} from '../../services/accountScope'
 import {confirmTrackedFeedback, readTrackedFeedback, readTrackedFeedbackStatus, submitTrackedFeedbackFollowUp, type FeedbackFollowUpInput, type FeedbackResolutionAnswer, type FeedbackStatus, type TrackedFeedback} from '../../services/feedback'
 import {commandErrorMessage} from '../../services/userErrors'
@@ -131,6 +132,10 @@ export function FeedbackHistory({accountSession, initiallyExpanded, unreadIds, u
     setLoading(true)
     reload(value => value + 1)
   }
+  const reloadHistory = useCallback(() => {
+    setPage(0)
+    reload(value => value + 1)
+  }, [])
   const changePage = (delta: number) => {
     setLoading(true)
     setPage(value => value + delta)
@@ -188,21 +193,16 @@ export function FeedbackHistory({accountSession, initiallyExpanded, unreadIds, u
 
   return (
     <section className="feedback-history" aria-label="我的反馈">
-      <div className="feedback-history-tools">
-        <span>本机提交的反馈</span>
-        <button
-          type="button"
-          className="collection-flat-button"
-          onClick={() => {
-            setResolutionError(undefined)
-            refresh()
-          }}
-          disabled={busy}
-        >
-          <RefreshCw size={15} className={loading ? 'spin' : undefined} />
-          刷新
-        </button>
-      </div>
+      <FeedbackDevices
+        accountSession={accountSession}
+        busy={busy}
+        revision={revision}
+        refresh={() => {
+          setResolutionError(undefined)
+          refresh()
+        }}
+        reloadHistory={reloadHistory}
+      />
       {error && (
         <p className="feedback-history-empty" role="alert">
           {error}

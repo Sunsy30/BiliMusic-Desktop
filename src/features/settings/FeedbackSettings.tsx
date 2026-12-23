@@ -629,7 +629,7 @@ function FeedbackForm({draft, onClose, onLogin}: {readonly draft: FeedbackDraft;
                   <small className="feedback-anonymous-notice">匿名提交后，无法在「我的反馈」查看处理进度。</small>
                 ) : (
                   <small className="feedback-uid">
-                    将关联 B 站 UID <strong>{account.uid}</strong>，可在本机查看进度。
+                    将关联 B 站 UID <strong>{account.uid}</strong>，可在「我的反馈」查看进度并连接其他设备。
                   </small>
                 )}
               </div>

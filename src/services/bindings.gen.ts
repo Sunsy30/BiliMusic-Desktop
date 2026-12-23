@@ -151,6 +151,7 @@ export const commands = {
 	feedbackAccount: (options?: InvokeOptions) => __TAURI_INVOKE<FeedbackAccount | null>("feedback_account", undefined, options),
 	getFeedbackPolicy: (options?: InvokeOptions) => __TAURI_INVOKE<FeedbackPolicy>("get_feedback_policy", undefined, options),
 	getTrackedFeedbackStatus: (accountSession: string, localId: string, options?: InvokeOptions) => __TAURI_INVOKE<FeedbackStatus_Serialize>("get_tracked_feedback_status", { accountSession, localId }, options),
+	syncFeedbackDevices: (accountSession: string, action: string, code: string | null, options?: InvokeOptions) => __TAURI_INVOKE<DeviceState_Serialize>("sync_feedback_devices", { accountSession, action, code }, options),
 	getTrackedFeedbackUpdates: (accountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<TrackedFeedbackUpdate[]>("get_tracked_feedback_updates", { accountSession }, options),
 	listTrackedFeedback: (accountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<TrackedFeedback_Serialize[]>("list_tracked_feedback", { accountSession }, options),
 	previewFeedbackDiagnostic: (accountSession: string, operation: string, throughAtMs: number | null, options?: InvokeOptions) => __TAURI_INVOKE<FeedbackDiagnostic_Serialize>("preview_feedback_diagnostic", { accountSession, operation, throughAtMs }, options),
@@ -1163,6 +1164,22 @@ export type DesktopRelease_Serialize = {
 };
 
 export type Device = Device_Serialize | Device_Deserialize;
+
+export type DeviceState = DeviceState_Serialize | DeviceState_Deserialize;
+
+export type DeviceState_Deserialize = {
+	connected: boolean,
+	waiting: boolean,
+	changed: boolean,
+	invite?: string | null,
+};
+
+export type DeviceState_Serialize = {
+	connected: boolean,
+	waiting: boolean,
+	changed: boolean,
+	invite: string | null,
+};
 
 export type DeviceStatus = "ready" | "waiting" | "retired" | "dormant" | "unknown" | "empty";
 
