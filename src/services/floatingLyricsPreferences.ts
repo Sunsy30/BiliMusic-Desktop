@@ -3,7 +3,8 @@ import type {FloatingLanguage} from '../domain/lyricTimeline'
 export const floatingLanguages = [
   {id: 'original', label: '原文'},
   {id: 'translation', label: '译文'},
-  {id: 'bilingual', label: '双语'}
+  {id: 'bilingual', label: '双语'},
+  {id: 'romanization', label: '音译'}
 ] as const
 export type FloatingAlignment = 'edges' | 'center'
 export type FloatingPreferences = {fontSize: number; locked: boolean; showUnlockButton: boolean; activeColor: string; inactiveColor: string; alignment: FloatingAlignment; language: FloatingLanguage}
@@ -26,7 +27,7 @@ export function readFloatingPreferences(raw: string | null): FloatingPreferences
       activeColor: color(value.activeColor, '#b4f3e9'),
       inactiveColor: color(value.inactiveColor, '#91a6b5'),
       alignment: value.alignment === 'center' ? 'center' : 'edges',
-      language: value.language === 'translation' || value.language === 'bilingual' ? value.language : 'original'
+      language: value.language === 'translation' || value.language === 'bilingual' || value.language === 'romanization' ? value.language : 'original'
     }
   } catch {
     return {fontSize: 28, locked: false, showUnlockButton: true, activeColor: '#b4f3e9', inactiveColor: '#91a6b5', alignment: 'edges', language: 'original'}

@@ -259,3 +259,19 @@ test('focus follows a remounted row within the same list, falling back to the li
     dom.window.close()
   }
 })
+
+test('a slightly delayed native sample cannot rewind an already displayed lyric across the line boundary', () => {
+  const clock = createNativeClock()
+  const playing = {id: 'a', sessionId: 'play', sourceRevision: 1, seekRevision: 0, status: 'playing'}
+  clock.update({...playing, position: 0.55}, 0)
+  clock.update({...playing, position: 0.8}, 250)
+  const shown = clock.position(470)
+  assert.ok(shown > 1)
+  clock.update({...playing, position: 0.98}, 480)
+  assert.equal(clock.position(480), shown)
+  assert.equal(clock.position(580), 1.08)
+  clock.update({...playing, seekRevision: 1, position: 0.99}, 590)
+  assert.equal(clock.position(590), 0.99)
+  clock.update({...playing, seekRevision: 1, position: 0.94, status: 'paused'}, 600)
+  assert.equal(clock.position(600), 0.94)
+})

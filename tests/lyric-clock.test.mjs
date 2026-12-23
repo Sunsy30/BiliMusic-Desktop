@@ -197,3 +197,21 @@ test('Android unlock target is visible by default and hiding it preserves the lo
   assert.equal(hidden.showUnlockButton, false)
   assert.equal(readFloatingPreferences(JSON.stringify(hidden)).showUnlockButton, false)
 })
+
+test('desktop readings stay above the timed original without requiring translated lyrics', () => {
+  const lyrics = [
+    {timeMs: 1000, text: '春の風', romanization: 'haru no kaze'},
+    {timeMs: 2000, text: '間奏'}
+  ]
+  const slots = floatingDisplaySlots(lyrics, 1100, false, 'romanization')
+  assert.deepEqual(
+    slots.map(slot => [slot.line?.text, slot.active]),
+    [
+      ['haru no kaze', false],
+      ['春の風', true]
+    ]
+  )
+  assert.equal(slots[1].line, lyrics[0])
+  assert.equal(floatingDisplaySlots(lyrics, 2100, false, 'romanization')[0].line, undefined)
+  assert.equal(effectiveFloatingLanguage([lyrics[1]], 'romanization'), 'original')
+})

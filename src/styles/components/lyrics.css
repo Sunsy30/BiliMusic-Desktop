@@ -48,6 +48,7 @@
 @media(hover:none) {
   .lyrics-scroll p[data-lyric-clickable]:active { background-color:color-mix(in srgb,var(--ink) 8%,transparent); }
 }
+.lyrics-scroll .lyric-line-body .lyric-reading { margin-top:0;margin-bottom:6px; }
 /* In WKWebView a filter on each moving row inside the masked scroller can
    leave seams at the row's layer edges. Paint the blur on glyphs instead.
    Keep a single shadow: WebKit can omit transparent-fill glyphs with multiple shadows. */

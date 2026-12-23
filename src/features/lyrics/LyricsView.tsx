@@ -1640,6 +1640,11 @@ export function LyricsView({
                       {...lineInteraction}
                     >
                       <span className="lyric-line-body">
+                        {supplementMode === 'romanization' && line.romanization && (
+                          <span className="lyric-secondary lyric-reading" data-stage-translation={stageTextActive ? index : undefined}>
+                            {line.romanization}
+                          </span>
+                        )}
                         <span
                           className="lyric-original"
                           data-stage-line={stageTextActive ? index : undefined}
@@ -1650,7 +1655,7 @@ export function LyricsView({
                         >
                           {stageTextActive && stageLine ? <StageLineContent line={stageLine} pathMode={pathMode} /> : <WordLyric line={line} active={active} timeMs={active ? (liveClock?.() ?? lyricTimeMs) : 0} clock={active ? liveClock : undefined} stableLayout />}
                         </span>
-                        {supplementMode !== 'off' && line[supplementMode] && (
+                        {supplementMode === 'translation' && line[supplementMode] && (
                           <span className="lyric-secondary" data-stage-translation={stageTextActive ? index : undefined}>
                             {line[supplementMode]}
                           </span>
