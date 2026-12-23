@@ -253,6 +253,10 @@ test('desktop lyrics use the same transport spacing as the main dock', () => {
   const sharedRows = /grid-template-rows:minmax\(0,1fr\) 92px var\(--desktop-nav-height\)/
   assert.match(layout, sharedRows)
   assert.match(lyrics, sharedRows)
+  // The preview is portalled outside .app-shell. An unresolved bottom offset
+  // places the absolutely positioned dock over the cover at narrow widths.
+  const preview = readFileSync(new URL('../src/styles/composition-editor.css', import.meta.url), 'utf8')
+  assert.match(preview, /\.composition-preview-player-host\.desktop-lyrics-surface\s*\{[^}]*--desktop-nav-height:\s*0px;/)
 })
 
 test('Android tablet browsing keeps its top inset during the lyrics fade', () => {

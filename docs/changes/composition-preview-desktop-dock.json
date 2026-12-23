@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["mac", "mac-intel", "windows", "windows-arm64", "linux-x64-deb", "linux-x64-appimage", "linux-arm64-deb", "linux-arm64-appimage"],
+  "summary": "修复桌面窄窗口中播放搭配预览的控制栏覆盖封面的问题。",
+  "detail": "补充 #322 的窄窗验收。预览在应用外壳之外渲染，独立声明导航行高度，避免底栏定位失效。"
+}

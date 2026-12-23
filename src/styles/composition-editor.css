@@ -313,6 +313,11 @@
   opacity: 0.28;
 }
 
+/* The editor portal lives outside .app-shell and has no navigation row. */
+.composition-preview-player-host.desktop-lyrics-surface {
+  --desktop-nav-height: 0px;
+}
+
 .composition-preview-surface .lyrics-view {
   position: relative;
   top: auto;
