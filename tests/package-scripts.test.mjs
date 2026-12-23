@@ -21,6 +21,7 @@ async function createTaskFixture(files) {
 test('plugins:contracts keeps --check when invoked through the task wrapper', async () => {
   const root = await createTaskFixture([
     '.oxfmtrc.json',
+    'scripts/doc-quality.mjs',
     'scripts/plugins/contracts.mjs',
     'scripts/plugins/generate-contracts.mjs',
     'scripts/tasks/plugins.mjs',

@@ -9,6 +9,7 @@ const patterns = [
   'scripts/**/*.{mjs,mts}',
   'packages/plugin-sdk/src/**/*.{ts,mts}',
   'packages/plugin-sdk/*.d.mts',
+  'packages/plugin-ui/src/**/*.mts',
   'packages/plugin-sdk/permissions*.{mjs,mts}',
   'packages/plugin-tools/core/**/*.ts',
   'packages/plugin-tools/src/**/*.mts',

@@ -1,6 +1,9 @@
 import {readFile, writeFile} from 'node:fs/promises'
 import {format} from 'oxfmt'
-import {minimumApp, protocols, limits, shapes, components, examples, manifestCases, resources, standardUiFeatures, hostIconSlots, iconThemeSlots, visual, visualSamples, visualCases} from './contracts.mjs'
+import {minimumApp, protocols, limits, shapes, components, componentDocs, validateComponentDocs, examples, manifestCases, resources, standardUiFeatures, hostIconSlots, iconThemeSlots, visual, visualSamples, visualCases} from './contracts.mjs'
+
+const docErrors = validateComponentDocs(components, componentDocs)
+if (docErrors.length) throw new Error('Invalid component docs:\n' + docErrors.join('\n'))
 
 const check = process.argv.includes('--check')
 const config = JSON.parse(await readFile('.oxfmtrc.json', 'utf8'))
@@ -52,6 +55,39 @@ function emitCheck(shape) {
 function emit(shape, ts) {
   if (typeof shape === 'string') return reference(shape, ts)
   return ts ? emitType(shape) : emitCheck(shape)
+}
+
+const escapeComment = text => String(text).replace(/\*\//g, '*\\/')
+const commentLine = (text, indent = '') => indent + '/** ' + escapeComment(text).replace(/\r?\n/g, ' ') + ' */'
+function docBlock(lines, indent = '') {
+  return [indent + '/**', ...lines.map(line => indent + ' *' + (line ? ' ' + escapeComment(line) : '')), indent + ' */'].join('\n')
+}
+function componentJsDoc(name) {
+  const doc = componentDocs[name]
+  const lines = [doc.summary, '', '@remarks', doc.children, ...doc.constraints.map(item => '- ' + item)]
+  if (doc.example !== undefined) lines.push('', '@example', '```tsx', ...doc.example.split('\n'), '```')
+  if (doc.reference !== undefined) lines.push('', '@see ' + doc.reference)
+  return docBlock(lines)
+}
+function registryShape({name, shape, prefix = '', indent = ''}) {
+  if (typeof shape === 'string') return reference(shape, true)
+  if (shape.values) return shape.values.map(json).join(' | ')
+  if (shape.variants) return shape.variants.map(variant => registryShape({name, shape: variant, prefix, indent})).join(' | ')
+  if (shape.text || shape.color) return 'string'
+  if (shape.integer || shape.number) return 'number'
+  if (shape.items) return 'Array<' + registryShape({name, shape: shape.items, prefix, indent}) + '>'
+  const childIndent = indent + '  '
+  const fields = []
+  const addField = (key, value, optional) => {
+    const path = prefix ? prefix + '.' + key : key
+    const text = componentDocs[name].props[path]
+    if (typeof text !== 'string') throw new Error('Missing component documentation for ' + name + '.' + path)
+    fields.push(commentLine(text, childIndent) + '\n' + childIndent + key + (optional ? '?' : '') + ': ' + registryShape({name, shape: value, prefix: path, indent: childIndent}))
+  }
+  for (const [key, value] of Object.entries(shape.required ?? {})) addField(key, value, false)
+  for (const [key, value] of Object.entries(shape.optional ?? {})) addField(key, value, true)
+  if (!fields.length) return 'Record<string, never>'
+  return '{\n' + fields.join('\n') + '\n' + indent + '}'
 }
 
 const types = []
@@ -140,14 +176,22 @@ const events = {
   dismiss: 'void'
 }
 const models = Object.entries(components).map(([name, schema]) => {
+  const summary = commentLine(componentDocs[name].summary, '  ')
+  if (!schema.events.length) return summary + '\n  ' + name + ': ' + name + 'Props'
   const actions = schema.events.map(event => {
     const value = name === 'TrackList' && event === 'press' ? 'string' : events[event]
     if (!value) throw new Error('Missing event type for ' + event)
-    return 'on' + event[0].toUpperCase() + event.slice(1) + '?:(value:' + value + ')=>unknown'
+    const text = componentDocs[name].events[event]
+    if (typeof text !== 'string') throw new Error('Missing event documentation for ' + name + '.' + event)
+    return commentLine(text, '    ') + '\n    on' + event[0].toUpperCase() + event.slice(1) + '?: (value: ' + value + ') => unknown'
   })
-  return name + ':' + name + 'Props & {' + actions.join(',') + '}'
+  return summary + '\n  ' + name + ': ' + name + 'Props & {\n' + actions.join('\n') + '\n  }'
 })
-const uiTypes = [...types.filter(row => row.startsWith('export type IconReference ') || /Props = /.test(row)), 'export type Models = {' + models.join(',') + '}']
+const iconReferenceType = types.find(row => row.startsWith('export type IconReference '))
+if (!iconReferenceType) throw new Error('Missing IconReference type')
+const componentTypes = Object.entries(components).map(([name, schema]) => componentJsDoc(name) + '\nexport type ' + name + 'Props = ' + registryShape({name, shape: schema.props}) + '\n')
+const modelsType = 'export type Models = {\n' + models.join('\n') + '\n}'
+const uiTypes = [iconReferenceType, ...componentTypes, modelsType]
 const registryPath = 'packages/plugin-ui/src/registry.mts'
 const registry = ['// ' + header, ...uiTypes, 'export const bindings = ' + json(metadata) + ' as const', 'export const limits = ' + json(limits) + ' as const', ''].join('\n')
 const {code, errors} = await format(registryPath, registry, config)
@@ -182,6 +226,26 @@ const cases = manifestCases.map(value => '    ' + json(value)).join(',\n')
 const fixtureText = JSON.stringify(fixtures, null, 2).slice(0, -2) + ',\n  "manifestCases": [\n' + cases + '\n  ]\n}\n'
 await save('tests/fixtures/ui-plugin/protocols.json', fixtureText)
 const propsTable = shape => (shape.variants ?? [shape]).map(item => '(' + [...Object.keys(item.required), ...Object.keys(item.optional).map(key => key + '?')].join(', ') + ')').join(' 或 ')
+
+const tableCell = text => String(text).replace(/\\/g, '\\\\').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ')
+function componentDocRows() {
+  const rows = ['## 组件文档', '', '以下内容由 `scripts/plugins/contracts.mjs` 的 `componentDocs` 生成，与运行时合同及 `@bilimusic/plugin-ui` 声明保持同步。', '']
+  for (const name of Object.keys(components)) {
+    const doc = componentDocs[name]
+    rows.push('<a id="component-' + name.toLowerCase() + '"></a>', '### ' + name, '', doc.summary, '', '**子节点**：' + doc.children, '', '**约束**', '', ...doc.constraints.map(item => '- ' + item), '', '**属性**', '')
+    const props = Object.entries(doc.props)
+    if (!props.length) rows.push('无属性。')
+    else rows.push('| 属性 | 说明 |', '| --- | --- |', ...props.map(([key, text]) => '| `' + key + '` | ' + tableCell(text) + ' |'))
+    rows.push('', '**事件**', '')
+    const eventRows = Object.entries(doc.events)
+    if (!eventRows.length) rows.push('无事件。')
+    else rows.push('| 事件 | 说明 |', '| --- | --- |', ...eventRows.map(([key, text]) => '| `' + key + '` | ' + tableCell(text) + ' |'))
+    if (doc.example !== undefined) rows.push('', '**示例**', '', '```tsx', ...doc.example.split('\n'), '```')
+    if (doc.reference !== undefined) rows.push('', '**参考**：' + doc.reference)
+    rows.push('')
+  }
+  return rows
+}
 const iconSlotRows = Array.from(
   {length: Math.ceil(hostIconSlots.length / 4)},
   (_, index) =>
@@ -231,6 +295,7 @@ const docs = [
   '- `Menu` 保留必填 `label` 作为触发器可访问名称与缺省面板标题，兼容旧 `items` 的 `id`/`label`/`icon`/`disabled`；新增可选面板 `title`、`description`，可选 `trigger`（`icon` 使用严格 `IconReference`、`label` 为可见触发器文字、`iconOnly` 强制仅图标），以及 item 的 `description`、`tone`（`default`/`danger`）与 `checked`。`checked` 为布尔值时 item 以 `role="menuitemcheckbox"` 与 `aria-checked` 暴露；item `description` 与面板 `description` 分别通过 `aria-describedby` 关联；`tone: "danger"` 使用危险项语义样式，但仍派发统一的 `select` 事件。宿主复用共享 `ActionMenu` 的桌面对齐、紧凑/移动端底部 sheet、焦点进入/返回、Esc/遮罩/滚动关闭与方向键/Home/End 导航；车机继续提供稳定 `data-focus`。旧插件的 `Menu` 默认仅图标触发器与列表行为保持不变。使用新属性或新 item 字段前检查 `standard-ui.menu`。',
   '- 当前批次不提供 `Stack`/`Grid` 响应式隐藏或横向滚动语义；`Tabs` 仅按宿主默认换行布局，不提供横向滚动或 `SourceTabs` 溢出语义，也不提供 `ListItem`/`MediaTile`。插件不能通过自定义样式绕过，响应式隐藏、紧凑布局与通用行/媒体按钮留给后续评审定义。',
   '',
+  ...componentDocRows(),
   '## 宿主图标槽位白名单',
   '',
   '兼容旧包时，视图、命令、入口、Button 和 Menu.items[].icon 继续接受符合原协议的本地宿主图标 ID。找不到对应槽位时显示原有占位或省略图标，不加载外部资源。`IconButton.icon`、`Menu.trigger.icon` 与 `Icon` 等新字段使用严格 `IconReference`，宿主槽位必须位于下表白名单；插件自带图标仍须声明并通过归属校验。',

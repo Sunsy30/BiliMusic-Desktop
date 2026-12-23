@@ -1,6 +1,13 @@
 import { limits } from './registry.mjs';
 const encoder = new TextEncoder();
-// One outstanding frame. A close or resync can interrupt any transfer.
+/**
+ * 创建单页的标准页传输通道，同一时间只保留一个待确认帧，关闭或重同步可中断任意传输。
+ *
+ * 负责帧分片、确认、重同步与字节上限检查。
+ *
+ * @param page 所属标准页实例标识，用于批次载荷。
+ * @returns 包含待确认状态、当前修订号及 clear、reset、ack、send 方法的传输控制器。
+ */
 export function transfer(page) {
     let sequence = 0;
     let revision = '0';
