@@ -313,7 +313,12 @@ test('archive packaging writes compiled styles and existing themes stay byte-ide
   }
   const original = JSON.parse(decode(files.get(declaration.entry)))
   const authored = {...original, styles: 'button[primary] { background-color: var(--theme-brand); border-radius: 0px; } button[primary]:active { transform: translateY(3px); }'}
-  const archive = readPluginArchive(buildPluginArchive(new Map([...files, [declaration.entry, Buffer.from(JSON.stringify(authored))]])))
+  for (const document of [authored, {dark: {brand: '#112233'}}, {light: {brandForeground: '#112233'}}, {dark: {shadow: '#123456'}}]) {
+    assert.throws(() => buildPluginArchive(new Map([...files, [declaration.entry, Buffer.from(JSON.stringify(document))]])), /minAppVersion 0.6.4/)
+  }
+  const upgraded = new Map(files)
+  upgraded.set('manifest.json', Buffer.from(JSON.stringify({...manifest, minAppVersion: '0.6.4'})))
+  const archive = readPluginArchive(buildPluginArchive(new Map([...upgraded, [declaration.entry, Buffer.from(JSON.stringify(authored))]])))
   const compiled = JSON.parse(decode(archive.files.get(declaration.entry)))
   assert.deepEqual(compiled.styles, [
     {part: 'button', variant: 'primary', declarations: {'background-color': 'var(--theme-brand)', 'border-radius': '0px'}},
@@ -325,7 +330,7 @@ test('archive packaging writes compiled styles and existing themes stay byte-ide
   const longRule = 'button{box-shadow:-32px -32px 32px 32px var(--theme-shadow),-32px -32px 32px 32px var(--theme-shadow);transition:transform 300ms ease, box-shadow 300ms ease, color 300ms ease;border:2px solid var(--theme-border)}'
   const longStyles = Array.from({length: 72}, () => longRule).join('')
   assert.ok(Buffer.byteLength(JSON.stringify({...original, styles: longStyles})) < 16 * 1024)
-  const overlyLarge = new Map([...files, [declaration.entry, Buffer.from(JSON.stringify({...original, styles: longStyles}))]])
+  const overlyLarge = new Map([...upgraded, [declaration.entry, Buffer.from(JSON.stringify({...original, styles: longStyles}))]])
   assert.throws(() => buildPluginArchive(overlyLarge), /exceeds its size limit/)
   const official = await buildProject('plugins/desktop/bilimusic-examples.cover-glass', {write: false})
   assert.deepEqual(Buffer.from(official.bytes), await readFile('plugins/packages/bilimusic-examples.cover-glass/1.1.0.bmplugin'))

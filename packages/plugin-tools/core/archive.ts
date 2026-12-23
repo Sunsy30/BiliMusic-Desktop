@@ -68,6 +68,7 @@ function verifyTheme(files: ReadonlyMap<string, Uint8Array>, entry: string, minA
   check(source.length <= THEME_LIMITS.document, `Theme document exceeds its size limit: ${entry}`)
   const document = parseThemeSource(textDecoder.decode(source))
   checkMaterialVersion(document, minAppVersion)
+  theme.checkThemePartsVersion(document, minAppVersion)
   const paths = new Set<string>()
   let themeBytes = 0
   for (const kind of Object.keys(THEME_ASSET_SLOTS) as ThemeAssetKind[]) {

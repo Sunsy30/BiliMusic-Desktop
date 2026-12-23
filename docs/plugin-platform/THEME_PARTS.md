@@ -153,4 +153,4 @@ option:selected { background-color: var(--theme-accent); color: var(--theme-on-a
 
 第一批只覆盖 `button`、`card`、`cover`、`select`、`menu`、`option` 及其上面的变体/状态；更多部件、语义字阶、程序化纹理和播放页专属能力会在后续批次按同一机制扩展，且以新增部件/字段的方式保持向后兼容。旧主题（不含 `styles`）无需迁移；工具与宿主对旧主题的打包输出保持逐字节不变。
 
-发布带 `styles` 的主题时，应把 `minAppVersion` 对齐首个支持主题部件与受控样式的宿主版本；不支持该字段的旧宿主会拒绝整个主题文档，因此旧版本客户端仍应使用不含 `styles` 的旧包。
+使用 `styles`、`brand`、`brandForeground` 或 `shadow` 时，打包工具要求 `minAppVersion` 至少为 `0.6.4`；不支持该字段的旧宿主会拒绝整个主题文档，因此旧版本客户端仍应使用不含 `styles` 的旧包。

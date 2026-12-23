@@ -2,7 +2,7 @@ import {compileMaterials, expandValues, needsMaterialUpgrade, type MaterialTarge
 export * from './materials.mjs'
 import {validateThemeStyles, type ThemeStyleRule} from './theme-styles.mjs'
 export * from './theme-styles.mjs'
-import {ICON_THEME_SLOTS, isPackagePath, PluginError} from './contract.mjs'
+import {ICON_THEME_SLOTS, isPackagePath, PluginError, visualVersionAtLeast} from './contract.mjs'
 
 export const THEME_TOKENS = Object.freeze(['background', 'surface', 'surfaceRaised', 'textPrimary', 'textMuted', 'border', 'accent', 'accentForeground', 'brand', 'brandForeground', 'shadow', 'selection', 'focus', 'danger', 'warning', 'success'] as const)
 export const THEME_ASSET_SLOTS: Readonly<{
@@ -44,6 +44,13 @@ export type ThemeMaterial = ThemeMaterialLayers & {light?: ThemeMaterialLayers; 
 
 export type ThemeDocument = MaterialLibrary & {light?: ThemePalette; dark?: ThemePalette; material?: ThemeMaterial; styles?: ThemeStyleRule[]} & {
   [K in ThemeAssetKind]?: Partial<Record<(typeof THEME_ASSET_SLOTS)[K][number], string>>
+}
+
+/** Reject theme fields that older hosts cannot decode, including palette-only upgrades. */
+export function checkThemePartsVersion(doc: ThemeDocument, version: string) {
+  if (visualVersionAtLeast(version, '0.6.4')) return
+  const extended = [doc.light, doc.dark].some(palette => palette && (palette.brand !== undefined || palette.brandForeground !== undefined || palette.shadow !== undefined))
+  if (doc.styles !== undefined || extended) throw new PluginError('invalid_argument', 'Theme parts require minAppVersion 0.6.4')
 }
 
 // Authoring JSON may use numeric aliases. Consumers of validated documents
