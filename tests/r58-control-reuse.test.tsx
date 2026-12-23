@@ -218,69 +218,86 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
     expect(snippet).toContain('onClick={() => void toggle()}')
   })
 
-  test('playPause part rule matches host buttons inside the controlled layout only and pairs with themed extension selector', () => {
+  test('compiled part rules apply uniform scoping specificity across public parts and let overrides win on the same instance', () => {
     const themeCss = renderThemeStyles([
       {part: 'button', variant: 'plain', declarations: {color: 'var(--theme-text)', 'background-color': 'var(--theme-surface)'}},
       {part: 'button', variant: 'ghost', declarations: {color: 'var(--theme-text)', 'background-color': 'transparent'}}
     ])
     expect(themeCss).toContain(':not([data-host-trusted]):not([data-host-trusted] *)')
     expect(themeCss).toContain('@media (prefers-reduced-motion: reduce)')
-    const themeSelector = themeCss.split('{')[0]
+    const [plainThemeRule, ghostThemeRule] = themeCss.split('}')
+    const plainThemeSelector = plainThemeRule.split('{')[0]
+    const ghostThemeSelector = ghostThemeRule.split('{')[0]
 
     const compiled = compilePartRules(
       {
         rules: [
           {part: 'playPause', set: {color: '#ffffff', background: '#112233'}},
           {node: 'transport', part: 'playPause', set: {color: '#111111', background: '#eeeeee'}},
-          {part: 'status', set: {color: '#222222'}}
+          {node: 'input', part: 'control', set: {color: '#101010', background: 'transparent'}},
+          {part: 'status', set: {color: '#222222'}},
+          {part: 'background', set: {background: '#f0f0f0'}},
+          {node: 'lyrics', part: 'lyrics.text', set: {'text-shadow': '0 1px 2px #000000'}},
+          {node: 'lyrics', part: 'lyrics.context', set: {opacity: '0.6'}},
+          {node: 'stage', part: 'shape', shape: 'wave', set: {stroke: '#333333'}}
         ]
       },
       'scope-a',
-      [{node: 'transport', part: 'playPause', property: 'background', value: '#334455'}]
+      [
+        {node: 'input', part: 'previous', property: 'color', value: '#445566'},
+        {node: 'lyrics', part: 'lyrics.text', property: 'color', value: '#778899'},
+        {node: 'stage', part: 'shape', property: 'stroke', value: '#990000'},
+        {node: 'input', part: 'surface', property: 'color', value: '#123456'}
+      ]
     )
-    const [globalInScope, nodeInScope, statusRule, overrideRule] = compiled.split('\n')
-    const globalSelector = globalInScope.split('{')[0]
-    const nodeSelector = nodeInScope.split('{')[0]
-    const statusSelector = statusRule.split('{')[0]
-    const overrideSelector = overrideRule.split('{')[0]
-
-    const expectedGlobalThemed = ':root[data-extension-theme] .presentation-boundary[data-presentation="scope-a"] button[data-visual-control="playPause"][data-theme-part="button"][data-theme-variant]'
-    const expectedNodeThemed = ':root[data-extension-theme] .presentation-boundary[data-presentation="scope-a"] [data-layout-id="transport"] button[data-visual-control="playPause"][data-theme-part="button"][data-theme-variant]'
-    const expectedGlobalControlled = ':root .visual-layout-surface .presentation-boundary[data-presentation="scope-a"] button[data-visual-control="playPause"][data-theme-part="button"][data-theme-variant]'
-    const expectedNodeControlled = ':root .visual-layout-surface .presentation-boundary[data-presentation="scope-a"] [data-layout-id="transport"] button[data-visual-control="playPause"][data-theme-part="button"][data-theme-variant]'
-    const expectedGlobalPreview = ':root .composition-preview-frame[data-preview-view] .visual-layout-surface .presentation-boundary[data-presentation="scope-a"] button[data-visual-control="playPause"][data-theme-part="button"][data-theme-variant]'
-    const expectedNodePreview = ':root .composition-preview-frame[data-preview-view] .visual-layout-surface .presentation-boundary[data-presentation="scope-a"] [data-layout-id="transport"] button[data-visual-control="playPause"][data-theme-part="button"][data-theme-variant]'
-
-    expect(globalSelector).toBe(`[data-presentation="scope-a"] button[data-visual-control="playPause"],${expectedGlobalThemed},${expectedGlobalControlled},${expectedGlobalPreview}`)
-    expect(nodeSelector).toBe(`[data-presentation="scope-a"] [data-layout-id="transport"] button[data-visual-control="playPause"],${expectedNodeThemed},${expectedNodeControlled},${expectedNodePreview}`)
-    expect(overrideSelector).toBe(nodeSelector)
-    expect(statusSelector).toBe('[data-presentation="scope-a"] .presentation-title')
-    expect(compiled).not.toContain('[data-presentation="scope-a"][data-presentation="scope-a"]')
-    expect(compiled).not.toContain('.visual-host-control')
     expect(compiled).not.toContain('!important')
+    expect(compiled).not.toContain(':root')
+    expect(compiled).not.toContain('[data-theme-part="button"]')
+    expect(compiled).not.toContain('[data-presentation="scope-a"][data-presentation="scope-a"]')
 
-    const specificity = (selector: string): [number, number, number] => {
-      const cleaned = selector.replace(/"[^"]*"/g, '').replace(/>/g, ' ')
-      const ids = (cleaned.match(/#[A-Za-z0-9_-]+/g) ?? []).length
-      const classes = (cleaned.match(/\.[A-Za-z0-9_-]+/g) ?? []).length
-      const attrs = (cleaned.match(/\[[^\]]+\]/g) ?? []).length
-      const pseudos = (cleaned.match(/:root\b/g) ?? []).length
-      const elements = (cleaned.match(/(?:^|\s)[a-z][a-z0-9-]*/g) ?? []).length
-      return [ids, classes + attrs + pseudos, elements]
-    }
-    const compareSpecificity = (a: [number, number, number], b: [number, number, number]) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2]
+    const lines = compiled.split('\n').filter(Boolean)
+    const ruleSelector = (line: string) => line.split('{')[0]
+    const globalPlaySel = ruleSelector(lines[0])
+    const nodePlaySel = ruleSelector(lines[1])
+    const nodeControlSel = ruleSelector(lines[2])
+    const statusSel = ruleSelector(lines[3])
+    const backgroundSel = ruleSelector(lines[4])
+    const lyricTextRule = lines[5]
+    const lyricContextSel = ruleSelector(lines[6])
+    const shapeAuthorSel = ruleSelector(lines[7])
+    const previousOverrideSel = ruleSelector(lines[8])
+    const lyricOverrideSel = ruleSelector(lines[9])
+    const shapeOverrideSel = ruleSelector(lines[10])
+    const surfaceOverrideSel = ruleSelector(lines[11])
+
+    // No comma-expanded selectors; real boundary ID scopes rules; ::before stays attached to scope element; lyrics word shadow stays scoped.
+    expect(globalPlaySel).not.toContain(',')
+    expect(nodeControlSel).not.toContain(',')
+    expect(backgroundSel).toBe('#visual-layout-scope-a[data-presentation="scope-a"]::before')
+    expect(lyricTextRule).toContain('.lyric-original [data-stage-word]{text-shadow:inherit}')
+
     const previewDockOverride = '.composition-preview-frame[data-preview-view=true] .builtin-page-layout .dock-controls > [data-region] > .visual-host-control.visual-host-play'
-    const dockSpec = specificity(previewDockOverride)
-    expect(dockSpec).toEqual([0, 7, 0])
-    expect(compareSpecificity(specificity(expectedGlobalControlled), dockSpec)).toBeGreaterThan(0)
-    expect(compareSpecificity(specificity(expectedNodeControlled), dockSpec)).toBeGreaterThan(0)
-    expect(compareSpecificity(specificity(expectedGlobalPreview), dockSpec)).toBeGreaterThan(0)
-    expect(compareSpecificity(specificity(expectedNodePreview), dockSpec)).toBeGreaterThan(0)
+    const baseRoot = '#visual-layout-scope-a[data-presentation="scope-a"]'
+    const overrideRoot = '#visual-layout-scope-a#visual-layout-scope-a[data-presentation="scope-a"]'
+    for (const selector of [globalPlaySel, nodePlaySel, nodeControlSel, statusSel, lyricContextSel, shapeAuthorSel]) {
+      expect(selector.startsWith(baseRoot)).toBe(true)
+    }
+    for (const selector of [previousOverrideSel, lyricOverrideSel, shapeOverrideSel, surfaceOverrideSel]) {
+      expect(selector.startsWith(overrideRoot)).toBe(true)
+    }
 
     document.documentElement.setAttribute('data-extension-theme', 'sample')
+    const controls = [
+      ['previous', 'ghost'],
+      ['next', 'ghost'],
+      ['favorite', 'ghost'],
+      ['mode', 'ghost'],
+      ['queue', 'ghost'],
+      ['playPause', 'plain']
+    ] as const
     const view = render(
       <>
-        <div className="presentation-boundary" data-presentation="scope-a">
+        <div id="visual-layout-scope-a" className="presentation-boundary" data-presentation="scope-a" data-case="scope-a-boundary">
           <button type="button" data-theme-part="button" data-theme-variant="plain" data-visual-control="playPause" data-case="scope-a-global">
             A Global
           </button>
@@ -289,55 +306,118 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
               A Transport
             </button>
           </div>
+          <div data-layout-id="input">
+            {controls.map(([control, variant]) => (
+              <button key={control} type="button" className="visual-host-control ui-btn" data-theme-part="button" data-theme-variant={variant} data-visual-control={control} data-case={`scope-a-input-${control}`}>
+                {control}
+              </button>
+            ))}
+          </div>
+          <div data-layout-id="lyrics">
+            <div className="lyrics-scroll" data-following="true">
+              <p data-case="scope-a-lyric-context">
+                <span className="lyric-original" data-case="scope-a-lyric-text">
+                  Lyric
+                </span>
+              </p>
+            </div>
+          </div>
+          <div data-layout-id="stage">
+            <svg>
+              <path className="lyric-stage-path-line" data-stage-path="wave" data-case="scope-a-shape-wave" />
+              <path className="lyric-stage-path-line" data-stage-path="arc" data-case="scope-a-shape-arc" />
+            </svg>
+          </div>
           <span className="presentation-title" data-case="scope-a-status">
             Status
           </span>
         </div>
-        <div className="presentation-boundary" data-presentation="scope-b">
+        <div id="visual-layout-scope-b" className="presentation-boundary" data-presentation="scope-b" data-case="scope-b-boundary">
+          <div data-layout-id="input">
+            <button type="button" className="visual-host-control ui-btn" data-theme-part="button" data-theme-variant="ghost" data-visual-control="previous" data-case="scope-b-previous">
+              B Prev
+            </button>
+          </div>
           <div data-layout-id="transport">
             <button type="button" data-theme-part="button" data-theme-variant="plain" data-visual-control="playPause" data-case="scope-b-transport">
               B Transport
             </button>
           </div>
+          <div data-layout-id="lyrics">
+            <div className="lyrics-scroll" data-following="true">
+              <p data-case="scope-b-lyric-context">
+                <span className="lyric-original" data-case="scope-b-lyric-text">
+                  Lyric B
+                </span>
+              </p>
+            </div>
+          </div>
+          <div data-layout-id="stage">
+            <svg>
+              <path className="lyric-stage-path-line" data-stage-path="wave" data-case="scope-b-shape-wave" />
+            </svg>
+          </div>
         </div>
-        <div data-layout-id="transport">
-          <button type="button" data-theme-part="button" data-theme-variant="plain" data-visual-control="playPause" data-case="host-outside">
+        <div data-layout-id="input">
+          <button type="button" className="visual-host-control ui-btn" data-theme-part="button" data-theme-variant="ghost" data-visual-control="previous" data-case="host-outside">
             Host
           </button>
         </div>
       </>
     )
+    const scopeABoundary = view.container.querySelector('[data-case="scope-a-boundary"]') as HTMLElement
+    const scopeBBoundary = view.container.querySelector('[data-case="scope-b-boundary"]') as HTMLElement
     const scopeAGlobal = view.container.querySelector('[data-case="scope-a-global"]') as HTMLButtonElement
     const scopeATransport = view.container.querySelector('[data-case="scope-a-transport"]') as HTMLButtonElement
+    const scopeBPrevious = view.container.querySelector('[data-case="scope-b-previous"]') as HTMLButtonElement
     const scopeBTransport = view.container.querySelector('[data-case="scope-b-transport"]') as HTMLButtonElement
     const hostOutside = view.container.querySelector('[data-case="host-outside"]') as HTMLButtonElement
     const scopeAStatus = view.container.querySelector('[data-case="scope-a-status"]') as HTMLElement
+    const scopeALyricText = view.container.querySelector('[data-case="scope-a-lyric-text"]') as HTMLElement
+    const scopeALyricContext = view.container.querySelector('[data-case="scope-a-lyric-context"]') as HTMLElement
+    const scopeBLyricText = view.container.querySelector('[data-case="scope-b-lyric-text"]') as HTMLElement
+    const scopeBLyricContext = view.container.querySelector('[data-case="scope-b-lyric-context"]') as HTMLElement
+    const scopeAShapeWave = view.container.querySelector('[data-case="scope-a-shape-wave"]') as SVGPathElement
+    const scopeAShapeArc = view.container.querySelector('[data-case="scope-a-shape-arc"]') as SVGPathElement
+    const scopeBShapeWave = view.container.querySelector('[data-case="scope-b-shape-wave"]') as SVGPathElement
 
-    expect(scopeAGlobal.matches(themeSelector)).toBe(true)
-    expect(scopeATransport.matches(themeSelector)).toBe(false)
-    expect(hostOutside.matches(themeSelector)).toBe(true)
+    expect(scopeAGlobal.matches(plainThemeSelector)).toBe(true)
+    expect(scopeATransport.matches(ghostThemeSelector)).toBe(true)
+    expect(hostOutside.matches(ghostThemeSelector)).toBe(true)
 
-    expect(scopeAGlobal.matches(globalSelector)).toBe(true)
-    expect(scopeATransport.matches(globalSelector)).toBe(true)
-    expect(scopeBTransport.matches(globalSelector)).toBe(false)
-    expect(hostOutside.matches(globalSelector)).toBe(false)
+    expect(scopeAGlobal.matches(globalPlaySel)).toBe(true)
+    expect(scopeATransport.matches(globalPlaySel)).toBe(true)
+    expect(scopeBTransport.matches(globalPlaySel)).toBe(false)
+    expect(hostOutside.matches(globalPlaySel)).toBe(false)
 
-    expect(scopeAGlobal.matches(expectedGlobalThemed)).toBe(true)
-    expect(scopeATransport.matches(expectedGlobalThemed)).toBe(true)
-    expect(scopeBTransport.matches(expectedGlobalThemed)).toBe(false)
-    expect(hostOutside.matches(expectedGlobalThemed)).toBe(false)
+    expect(scopeAGlobal.matches(nodePlaySel)).toBe(false)
+    expect(scopeATransport.matches(nodePlaySel)).toBe(true)
+    expect(scopeBTransport.matches(nodePlaySel)).toBe(false)
+    expect(hostOutside.matches(nodePlaySel)).toBe(false)
 
-    expect(scopeAGlobal.matches(nodeSelector)).toBe(false)
-    expect(scopeATransport.matches(nodeSelector)).toBe(true)
-    expect(scopeBTransport.matches(nodeSelector)).toBe(false)
-    expect(hostOutside.matches(nodeSelector)).toBe(false)
+    for (const [control, variant] of controls) {
+      const btn = view.container.querySelector(`[data-case="scope-a-input-${control}"]`) as HTMLButtonElement
+      expect(btn.matches(variant === 'ghost' ? ghostThemeSelector : plainThemeSelector)).toBe(true)
+      expect(btn.matches(nodeControlSel)).toBe(true)
+      expect(btn.matches(previousOverrideSel)).toBe(control === 'previous')
+    }
+    expect(scopeBPrevious.matches(nodeControlSel)).toBe(false)
+    expect(scopeBPrevious.matches(previousOverrideSel)).toBe(false)
+    expect(hostOutside.matches(nodeControlSel)).toBe(false)
+    expect(scopeAStatus.matches(statusSel)).toBe(true)
 
-    expect(scopeATransport.matches(expectedNodeThemed)).toBe(true)
-    expect(scopeAGlobal.matches(expectedNodeThemed)).toBe(false)
-    expect(scopeBTransport.matches(expectedNodeThemed)).toBe(false)
-    expect(hostOutside.matches(expectedNodeThemed)).toBe(false)
-
-    expect(scopeAStatus.matches(statusSelector)).toBe(true)
+    expect(scopeABoundary.matches(surfaceOverrideSel)).toBe(true)
+    expect(scopeBBoundary.matches(surfaceOverrideSel)).toBe(false)
+    expect(scopeALyricText.matches(lyricOverrideSel)).toBe(true)
+    expect(scopeBLyricText.matches(lyricOverrideSel)).toBe(false)
+    expect(scopeALyricContext.matches(lyricContextSel)).toBe(true)
+    expect(scopeBLyricContext.matches(lyricContextSel)).toBe(false)
+    expect(scopeAShapeWave.matches(shapeAuthorSel)).toBe(true)
+    expect(scopeAShapeArc.matches(shapeAuthorSel)).toBe(false)
+    expect(scopeBShapeWave.matches(shapeAuthorSel)).toBe(false)
+    expect(scopeAShapeWave.matches(shapeOverrideSel)).toBe(true)
+    expect(scopeAShapeArc.matches(shapeOverrideSel)).toBe(true)
+    expect(scopeBShapeWave.matches(shapeOverrideSel)).toBe(false)
 
     cleanup()
     document.documentElement.removeAttribute('data-extension-theme')
@@ -347,7 +427,7 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
         <>
           <div className="composition-preview-frame" data-preview-view="true" data-preview-device="phone">
             <div className="visual-layout-surface builtin-page-layout">
-              <div className="presentation-boundary" data-presentation="scope-a">
+              <div id="visual-layout-scope-a" className="presentation-boundary" data-presentation="scope-a">
                 <div className="dock-controls">
                   <div data-region="player.play">
                     <button type="button" className="visual-host-control visual-host-play" data-theme-part="button" data-theme-variant="ghost" data-visual-control="playPause" data-case={`preview-${theme}-global`}>
@@ -363,7 +443,7 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
                   </div>
                 </div>
               </div>
-              <div className="presentation-boundary" data-presentation="scope-b">
+              <div id="visual-layout-scope-b" className="presentation-boundary" data-presentation="scope-b">
                 <div data-layout-id="transport" className="dock-controls">
                   <div data-region="player.play">
                     <button type="button" className="visual-host-control visual-host-play" data-theme-part="button" data-theme-variant="ghost" data-visual-control="playPause" data-case={`preview-${theme}-other`}>
@@ -376,7 +456,7 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
           </div>
           <div className="mobile-player-surface">
             <div className="visual-layout-surface">
-              <div className="presentation-boundary" data-presentation="scope-a">
+              <div id="visual-layout-scope-a" className="presentation-boundary" data-presentation="scope-a">
                 <div data-layout-id="transport">
                   <button type="button" data-theme-part="button" data-theme-variant="plain" data-visual-control="playPause" data-case={`mobile-${theme}-transport`}>
                     Mobile
@@ -399,24 +479,14 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
       const outside = previewView.container.querySelector(`[data-case="outside-${theme}"]`) as HTMLButtonElement
 
       expect(previewGlobal.matches(previewDockOverride)).toBe(true)
-      expect(previewGlobal.matches(expectedGlobalControlled)).toBe(true)
-      expect(previewGlobal.matches(expectedGlobalPreview)).toBe(true)
-      expect(previewGlobal.matches(expectedGlobalThemed)).toBe(false)
-
+      expect(previewGlobal.matches(globalPlaySel)).toBe(true)
       expect(previewTransport.matches(previewDockOverride)).toBe(true)
-      expect(previewTransport.matches(expectedNodeControlled)).toBe(true)
-      expect(previewTransport.matches(expectedNodePreview)).toBe(true)
-      expect(previewTransport.matches(expectedNodeThemed)).toBe(false)
-
-      expect(previewOther.matches(expectedGlobalControlled)).toBe(false)
-      expect(previewOther.matches(expectedGlobalPreview)).toBe(false)
-      expect(previewOther.matches(expectedNodeControlled)).toBe(false)
-      expect(previewOther.matches(expectedNodePreview)).toBe(false)
-
-      expect(mobileTransport.matches(expectedNodeControlled)).toBe(true)
-      expect(mobileTransport.matches(expectedNodePreview)).toBe(false)
-      expect(outside.matches(expectedGlobalControlled)).toBe(false)
-      expect(outside.matches(expectedNodeControlled)).toBe(false)
+      expect(previewTransport.matches(nodePlaySel)).toBe(true)
+      expect(previewOther.matches(globalPlaySel)).toBe(false)
+      expect(previewOther.matches(nodePlaySel)).toBe(false)
+      expect(mobileTransport.matches(nodePlaySel)).toBe(true)
+      expect(outside.matches(globalPlaySel)).toBe(false)
+      expect(outside.matches(nodePlaySel)).toBe(false)
       cleanup()
     }
   })
@@ -453,13 +523,29 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
     expect(scopeA).toBeTruthy()
     expect(scopeB).toBeTruthy()
     expect(scopeA).not.toBe(scopeB)
+    expect(boundaries[0]?.getAttribute('id')).toBe(`visual-layout-${scopeA}`)
+    expect(boundaries[1]?.getAttribute('id')).toBe(`visual-layout-${scopeB}`)
 
     const styleA = boundaries[0]?.querySelector('style')?.textContent ?? ''
     const styleB = boundaries[1]?.querySelector('style')?.textContent ?? ''
-    expect(styleA).toContain(`[data-presentation="${scopeA}"]`)
+    expect(styleA).toContain(`#visual-layout-${scopeA}[data-presentation="${scopeA}"]`)
+    expect(styleA).not.toContain(`#visual-layout-${scopeB}`)
     expect(styleA).not.toContain(`[data-presentation="${scopeB}"]`)
-    expect(styleB).toContain(`[data-presentation="${scopeB}"]`)
+    expect(styleB).toContain(`#visual-layout-${scopeB}[data-presentation="${scopeB}"]`)
+    expect(styleB).not.toContain(`#visual-layout-${scopeA}`)
     expect(styleB).not.toContain(`[data-presentation="${scopeA}"]`)
+
+    const selA = styleA.split('{')[0]
+    const selB = styleB.split('{')[0]
+    const buttonA = boundaries[0]?.querySelector('button') as HTMLButtonElement
+    const buttonB = boundaries[1]?.querySelector('button') as HTMLButtonElement
+    const outsideButton = view.container.querySelector(':scope > [data-layout-id="transport"] > button') as HTMLButtonElement
+    expect(buttonA.matches(selA)).toBe(true)
+    expect(buttonA.matches(selB)).toBe(false)
+    expect(buttonB.matches(selB)).toBe(true)
+    expect(buttonB.matches(selA)).toBe(false)
+    expect(outsideButton.matches(selA)).toBe(false)
+    expect(outsideButton.matches(selB)).toBe(false)
 
     expect(isSafeVisualStyleValue('url(https://evil.example/a.png)')).toBe(false)
     expect(isSafeVisualStyleValue('fixed')).toBe(false)

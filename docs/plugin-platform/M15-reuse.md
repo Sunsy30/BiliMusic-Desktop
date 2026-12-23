@@ -13,11 +13,9 @@
 ## 二、宿主控件部件接入（R58）
 
 - **按钮部件标注**：`VisualHostControl` 的 `IconButton` 标记 `data-theme-part="button" data-theme-variant="ghost"`；`App.tsx` 的 `dockPlayButton`、`MiniPlayer.tsx` 的播放/暂停按钮、`large-screen/Player.tsx` 的 `LargeControls` 主播放按钮标记 `data-theme-part="button" data-theme-variant="plain"`。保留原有事件、键盘导航、媒体键、`disabled`、`aria-label` 与 `data-focus`。
-- **局部 `playPause` 选择器**：`src/features/visual/layoutPartRules.ts` 中 `parts.playPause` 改为 `button[data-visual-control="playPause"]`，统一覆盖受控布局内的实际播放/暂停按钮，而不再限定 `.visual-host-control`。
-- **与 `#315` 普通主题规则的权重关系**：`#315` 通过 `renderThemeStyles` 输出的选择器形如：
-  `:root[data-extension-theme] [data-theme-part="button"][data-theme-variant="plain"]:not([data-host-trusted]):not([data-host-trusted] *)`，权重为 `(0, 6, 0)`。
-  局部播放按钮在启用扩展主题时同时限定当前呈现边界、作用域、控件和按钮部件。普通规则仍受当前节点路径约束。
-- **相邻布局隔离**：每个 `LayoutPresentationBoundary` 生成独立的 `data-presentation` 作用域 ID；即使相邻布局包含相同 `data-layout-id`，样式也不会互串，更不会作用于受控布局之外的宿主 DOM。
+- **统一局部作用域权重**：`LayoutPresentationBoundary` 在现有边界容器上输出真实宿主 ID `id={"visual-layout-" + id}`（`id` 为 `useId` 过滤后的字符），并保留 `data-presentation={id}`。`src/features/visual/layoutPartRules.ts` 已移除 `partTarget` 对 `playPause` 的单按钮特判，也不再重复 `:root` 堆权重，改为以 `#visual-layout-<scope>[data-presentation="<scope>"]` 作为统一 `baseRoot` 编译所有公开部件的局部选择器，不使用 `!important` 或逗号拼装选择器列表，兼容旧 WebView，且不影响 `background` 的 `::before` 伪元素与 `lyrics.text` 的 `[data-stage-word]` 阴影转发。
+- **与 `#315` 全局主题及用户微调的层叠关系**：`baseRoot` 包含真实宿主边界 ID，权重高于 `#315` 通过 `renderThemeStyles` 输出的无 ID 全局主题默认规则以及预览坞覆写规则，保证全局主题提供默认值、布局局部规则覆盖默认值。用户微调 `overrideRoot` 在同一实际边界 ID 上限定两次（`#visual-layout-<scope>#visual-layout-<scope>[data-presentation="<scope>"]`），提升一个 ID 级别，确保在同一实例上跨不同部件稳定压过更具体的作者规则。实际最终计算样式需以真实 Chrome 验证为准。
+- **相邻布局隔离**：每个 `LayoutPresentationBoundary` 生成独立的 `id`（`visual-layout-<scope>`）与 `data-presentation` 作用域；即使相邻布局包含相同 `data-layout-id`，样式也不会互串，更不会作用于受控布局之外的宿主 DOM。
 
 ## 三、授权与安全边界
 
@@ -26,3 +24,5 @@
 3. **禁止外部资源与脚本**：`compilePartRules` 与 `isSafeVisualStyleValue` / `normalizeVisualStyleOverride` 拒绝 `url(...)`、选择器注入、`fixed`/`sticky`、注释及未知 CSS 函数；不接入外部 HTML、CSS 或 JS。
 4. **可访问性与系统偏好**：局部覆盖仅输出声明白名单属性，保留焦点可见、高对比度与 `prefers-reduced-motion: reduce` 降级行为。
 5. **不扩展协议**：本次复用与主题接入仅基于现有 `data-theme-part`、`data-visual-control` 与 `VISUAL.presentation.parts`，不新增协议字段或重复解析器。
+
+Chrome 计算样式回归可在安装 Chrome 后运行 `CHROME_CHANNEL=chrome node scripts/ui/check-layout-cascade.mjs`，覆盖六种控件、两种按钮变体及相邻作用域。
