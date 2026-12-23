@@ -1619,7 +1619,7 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
     view.unmount()
   })
 
-  test('a simultaneous no-toggle layout ignores a stale cover state when only the active layout tree changes', async () => {
+  test.each([false, true])('separate artwork ignores a stale cover state when the layout changes (hidden=%s)', async hidden => {
     playerFixture.reset()
     const callbacks = {onBack: () => undefined, onQueue: () => undefined, onFavorite: () => undefined}
     const layoutRef = 'test/layouts/mutable-cover'
@@ -1639,7 +1639,7 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
     const simultaneousLayout = customLayout({
       type: 'column',
       children: [
-        {type: 'region', id: 'player.cover', accept: 'artwork'},
+        {type: 'region', id: 'player.cover', accept: 'artwork', optional: true, hidden},
         {type: 'region', id: 'player.lyrics', accept: 'text.line'}
       ]
     })
@@ -1647,7 +1647,8 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
     fireEvent.click(view.getByRole('button', {name: '切换歌词与封面'}))
     expect(view.container.querySelector('.visual-cover-display')).not.toBeNull()
     view.rerender(<VisualLayoutView layout={simultaneousLayout} layoutRef={layoutRef} surface="player" params={{}} slots={{cover: <div data-testid="simultaneous-cover">封面</div>, lyrics: <div data-testid="simultaneous-lyrics">歌词</div>, lyrics_toggle: null}} callbacks={callbacks} previewWidth={1280} />)
-    expect(view.getByTestId('simultaneous-cover')).toBeTruthy()
+    expect(Boolean(view.queryByTestId('simultaneous-cover'))).toBe(!hidden)
+    expect(view.container.querySelector('[data-focus="visual:lyrics-toggle"]')).toBeNull()
     expect(view.getByTestId('simultaneous-lyrics')).toBeTruthy()
     expect(view.container.querySelector('.visual-cover-display')).toBeNull()
     view.unmount()

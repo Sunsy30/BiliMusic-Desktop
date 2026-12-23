@@ -9,7 +9,7 @@ import {VisualWidgetRuntime} from './VisualWidgetRuntime'
 import {prepareWidgetControls, type WidgetControl, type VisualWidgetActionCallbacks} from './widgetRuntime'
 import type {VisualManifestLike} from './compiler'
 import {type LayoutHostCapability, type VisualLayoutDocument, type VisualLayoutNode, cloneLayoutTree, getVisualBuiltinLayout, layoutRegionTarget, normalizeVisualLayoutTree, parseVisualBuiltinLayoutReference, resolveVisualBuiltinLayout, selectLayoutRoot, visualLayoutExplicitPalette, visualLayoutTokens} from './layout'
-import {acceptRoles, hasRegionRole, hasSimultaneousDisplay, hostControlOf, isWidgetEntry, layoutHasLyricsToggle, nodeStyle, requiredCapabilitiesForLayout, safetyStatus} from './layoutViewHelpers'
+import {acceptRoles, hasRegionRole, hasDedicatedCoverAndLyrics, hostControlOf, isWidgetEntry, layoutHasLyricsToggle, nodeStyle, requiredCapabilitiesForLayout, safetyStatus} from './layoutViewHelpers'
 import {renderLayoutTree, type LayoutTreePolicies} from './layoutViewTree'
 import {getHostControlSpec, normalizeHostControlParams, resolveHostControlAvailability, resolveHostSlotSpec, resolveVisualRegionPlan, type HostControlId, type HostControlParams, type HostSlotId, type HostSlotSpec, type VisualRegionPlan} from './controlRegistry'
 import {useSafeArea, useViewportWidth} from './layoutViewHooks'
@@ -1057,7 +1057,7 @@ function VisualLayoutViewBody({
   const displayMode = displayState.layout === layoutIdentity ? displayState.mode : 'lyrics'
   const hostDisplayToggle = typeof callbacks.onDisplayToggle === 'function' || (hostSlots.lyrics_toggle !== undefined && hostSlots.lyrics_toggle !== null)
   const canDisplayToggle = hostDisplayToggle || Boolean(root && layoutHasLyricsToggle(root, {hostSlotProvided: hostSlots.lyrics_toggle !== undefined && hostSlots.lyrics_toggle !== null, hostSlotOmitted: hostSlots.lyrics_toggle === null}))
-  const effectiveDisplayMode = root && displayMode === 'cover' && hasSimultaneousDisplay(root) && !canDisplayToggle ? 'lyrics' : displayMode
+  const effectiveDisplayMode = root && displayMode === 'cover' && hasDedicatedCoverAndLyrics(root) && !canDisplayToggle ? 'lyrics' : displayMode
   const mergedCallbacks: VisualHostCallbacks = useMemo(() => {
     // Preview navigation stays local: keep back/expand affordances available
     // for mount auditing, but never forward editor preview clicks to the real

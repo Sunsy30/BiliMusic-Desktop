@@ -394,6 +394,8 @@ describe('R54 preview audit isolation and cleanup', () => {
   test('preview mode ignores off-viewport scrolling and outer dialog opacity while keeping inner checks strict', () => {
     const outer = document.createElement('div')
     outer.style.opacity = '0'
+    outer.style.overflow = 'auto'
+    outer.getBoundingClientRect = () => rect(0, 0, 390, 844)
     const surface = document.createElement('div')
     surface.getBoundingClientRect = () => rect(12, -500, 366, 380)
     const okButton = document.createElement('button')
@@ -419,6 +421,14 @@ describe('R54 preview audit isolation and cleanup', () => {
       const previewResults = auditLayoutMounts(surface, checks, {ignoreViewport: true, ignoreOuterOpacity: true})
       expect(previewResults.get('ok')?.effective).toBe(true)
       expect(previewResults.get('hidden')?.effective).toBe(false)
+
+      const inner = document.createElement('div')
+      inner.style.overflow = 'hidden'
+      inner.getBoundingClientRect = () => rect(100, -400, 50, 50)
+      surface.appendChild(inner)
+      inner.appendChild(okButton)
+      expect(auditLayoutMounts(surface, checks, {ignoreViewport: true, ignoreOuterOpacity: true}).get('ok')?.effective).toBe(false)
+      surface.appendChild(okButton)
 
       // Real player: strict outer opacity=0 and viewport checks remain intact.
       const liveResults = auditLayoutMounts(surface, checks)

@@ -253,8 +253,8 @@ function clippingOverflow(element: Element): boolean {
   return values.some(value => value === 'hidden' || value === 'clip' || value === 'auto' || value === 'scroll')
 }
 
-function clippedByAncestor(element: Element, elementRect: Box): boolean {
-  for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+function clippedByAncestor(element: Element, elementRect: Box, stopBefore?: Element | null): boolean {
+  for (let ancestor = element.parentElement; ancestor && ancestor !== stopBefore; ancestor = ancestor.parentElement) {
     if (!clippingOverflow(ancestor)) continue
     if (explicitZeroSize(ancestor)) return true
     const ancestorRect = rectOf(ancestor)
@@ -277,7 +277,9 @@ function visibleBox(element: Element, boundaryRoot: Element | null | undefined, 
   if (!hasBox(elementRect) && !hasBox(rootRect)) return true
   if (!hasBox(elementRect) || (!options.ignoreViewport && !insideViewport(elementRect))) return false
   if (boundaryRoot && boundaryRoot !== element && hasBox(rootRect) && !hasBox(intersect(elementRect, rootRect))) return false
-  return !clippedByAncestor(element, elementRect)
+  // The editor scrollport can move the whole preview out of sight.
+  // Still audit every clip inside the simulated device, including its root.
+  return !clippedByAncestor(element, elementRect, options.ignoreViewport ? boundaryRoot?.parentElement : undefined)
 }
 
 function failureReason(disabled: boolean, clipped: boolean, fallback: string): string {
