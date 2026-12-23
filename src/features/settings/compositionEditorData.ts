@@ -6,11 +6,14 @@ import {
   getVisualComposition,
   getScopedDraftOptionParam,
   getVisualSelection,
+  isBuiltinCompositionSnapshot,
   isVisualOptionValueCompatible,
   isVisualParamValueCompatible,
   resolveVisualEffectiveAppearance,
   subscribeVisualComposition,
   subscribeVisualSelection,
+  visualActiveCompositionRef,
+  visualActivePresetOptions,
   visualOptionDefaultValue,
   visualDeviceLookupKeys,
   type VisualComposition,
@@ -302,9 +305,9 @@ function editorOptionIsOverridden(draft: ReturnType<typeof editorOptionDraft>, o
 
 export function collectEditorOptions(input: CollectEditorOptionsInput): EditorOptionState {
   const snapshot = input.snapshot
-  const declarations = snapshot?.preset?.options
-  if (!snapshot || !declarations?.length) return {params: [], values: {}, overridden: {}}
-  const compositionRef = snapshot.preset?.reference
+  const declarations = visualActivePresetOptions(snapshot)
+  if (!snapshot || !declarations.length) return {params: [], values: {}, overridden: {}}
+  const compositionRef = visualActiveCompositionRef(snapshot)
   const appearance = resolveVisualEffectiveAppearance(snapshot, input.composition, {context: input.context})
   const draft = editorOptionDraft(input)
   const params: DeclaredParam[] = []
@@ -314,8 +317,9 @@ export function collectEditorOptions(input: CollectEditorOptionsInput): EditorOp
     const effective = appearance.options[option.id]
     if (!effective?.active) continue
     const param = editorOptionParam(option)
+    const legacyValue = isBuiltinCompositionSnapshot(snapshot) && effective.source === 'default' && option.default === undefined && Object.prototype.hasOwnProperty.call(appearance.params, option.id) ? appearance.params[option.id] : undefined
     params.push(param)
-    values[param.instanceId] = effective.value
+    values[param.instanceId] = legacyValue !== undefined && isVisualOptionValueCompatible(option, legacyValue) ? legacyValue : option.type === 'enum' && effective.source === 'default' && option.default === undefined ? '' : effective.value
     overridden[param.instanceId] = editorOptionIsOverridden(draft, option, compositionRef)
   }
   return {params, values, overridden}
@@ -714,6 +718,9 @@ const IMPORT_PARAM_LABELS: Readonly<Record<string, string>> = {
   blur: '背景模糊',
   caption: '中心短句',
   lyric_scale: '歌词字号',
+  lyric_align: '歌词对齐',
+  lyric_opacity: '非当前歌词透明度',
+  show_mode: '显示播放模式',
   surface_alpha: '表面透明度'
 }
 

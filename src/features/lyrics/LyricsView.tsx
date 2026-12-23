@@ -103,6 +103,7 @@ export type LyricsLayoutPresentation = {
   readonly nodeClasses: Readonly<Record<string, string>>
   readonly nodeAttributes: Readonly<Record<string, Readonly<Record<string, string | number | boolean | undefined>>>>
   readonly nodeRefs: Readonly<Record<string, RefObject<HTMLElement | null>>>
+  readonly videoActive?: boolean
 }
 
 const HOST_INTERACTION_LAYER_STYLE: CSSProperties = {
@@ -1871,7 +1872,8 @@ export function LyricsView({
       },
       'player.topbar': {'data-duplicate-preview': duplicatePreview ? true : undefined}
     },
-    nodeRefs: {'player.view': panel}
+    nodeRefs: {'player.view': panel},
+    videoActive: mediaMode === 'video'
   }
   if (renderLayout)
     return (

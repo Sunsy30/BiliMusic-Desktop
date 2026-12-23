@@ -18,7 +18,7 @@ import type {VisualNavigationIntent} from '../features/motion/navigationRuntime'
 import {PlayerVolumeAccessory} from '../features/player/VisualVolumeControl'
 import {CompactVolumeControl} from '../features/player/CompactVolumeControl'
 import {CompositionEditorDialog} from '../features/settings/PlayerCompositionSettings'
-import {getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, restoreVisualBuiltinPreference, subscribeVisualComposition, subscribeVisualSelection, type ResolvedVisualSurfaceLayout} from '../features/visual/index'
+import {getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, restoreVisualBuiltinPreference, subscribeVisualComposition, subscribeVisualSelection, withOptionRegionsPreserved, type ResolvedVisualSurfaceLayout} from '../features/visual/index'
 import {VisualLayoutView, type VisualHostSlots} from '../features/visual/VisualLayoutView'
 import {ListSkeleton} from '../shared/ListSkeleton'
 import {afterListMotion} from '../shared/navigationListMotion'
@@ -960,6 +960,7 @@ export function App() {
     readonly nodeClasses?: Readonly<Record<string, string>>
     readonly nodeAttributes?: Readonly<Record<string, Readonly<Record<string, string | number | boolean | undefined>>>>
     readonly nodeRefs?: Readonly<Record<string, RefObject<HTMLElement | null>>>
+    readonly preserveOptionRegions?: readonly string[]
   }
   const renderVisualLayout = (surface: ResolvedVisualSurfaceLayout, className: string | undefined, options: LayoutPresentationMap = {}) => (
     <VisualLayoutView
@@ -976,6 +977,7 @@ export function App() {
       nodeClasses={options.nodeClasses}
       nodeAttributes={options.nodeAttributes}
       nodeRefs={options.nodeRefs}
+      preserveOptionRegions={options.preserveOptionRegions}
       callbacks={layoutCallbacks}
       chapters={chapters.items}
       progressEndControl={isMobile && !tabletPlayer && chapters.items.length > 0 ? <ChapterTrigger model={chapters} variant="time" /> : undefined}
@@ -1053,6 +1055,17 @@ export function App() {
       </span>
     </button>
   )
+  const buildLyricsDockAttributes = (mode: BuiltinDockMode, tabletPlayer: boolean): Record<string, string | boolean | undefined> =>
+    mode === 'wide'
+      ? {
+          'data-dock-crossfade': tabletPlayer ? true : undefined,
+          'data-dock-lyrics-open': true,
+          'data-wide-tablet-dock': tabletPlayer ? true : undefined
+        }
+      : mode === 'compact'
+        ? {'data-tablet-lyrics-dock': tabletPlayer ? true : undefined}
+        : {}
+
   const builtinDockSlots = (mode: BuiltinDockMode): VisualHostSlots => {
     const phoneChapters = isMobile && !tabletPlayer && chapters.items.length > 0
     const progress = (
@@ -1122,26 +1135,20 @@ export function App() {
             ...(mode === 'compact' ? {} : {'player.dock_track_group': `dock-track-group dock-swipe-${dockSwipePhase}`}),
             ...(presentation?.nodeClasses ?? {})
           }
-          const dockAttributes: Record<string, string | boolean | undefined> =
-            mode === 'wide'
-              ? {
-                  'data-dock-crossfade': tabletPlayer ? true : undefined,
-                  'data-dock-lyrics-open': true,
-                  'data-wide-tablet-dock': tabletPlayer ? true : undefined
-                }
-              : mode === 'compact'
-                ? {'data-tablet-lyrics-dock': tabletPlayer ? true : undefined}
-                : {}
+          const dockAttributes = buildLyricsDockAttributes(mode, tabletPlayer)
           const nodeAttributes = {
             ...(presentation?.nodeAttributes ?? {}),
             'player.dock': {...dockAttributes, inert: queueSheet && queueOpen ? true : undefined},
             ...(mode === 'compact' ? {} : {'player.dock_track_group': {'data-dock-track': 'lyrics'}})
           }
-          return renderVisualLayout(surface, className, {
+          const preserveOptionRegions = presentation?.videoActive ? ['player.cover'] : undefined
+          const renderedSurface = preserveOptionRegions ? withOptionRegionsPreserved(surface, preserveOptionRegions) : surface
+          return renderVisualLayout(renderedSurface, className, {
             slots: {...builtinDockSlots(mode), ...lyricSlots},
             nodeClasses,
             nodeAttributes,
-            nodeRefs: presentation?.nodeRefs ?? {}
+            nodeRefs: presentation?.nodeRefs ?? {},
+            preserveOptionRegions
           })
         }}
       />
