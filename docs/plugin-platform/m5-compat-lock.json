@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "task": "R17",
   "host": {
-    "packageVersion": "0.6.3",
-    "cargoPackageVersion": "0.6.3",
+    "packageVersion": "0.6.4",
+    "cargoPackageVersion": "0.6.4",
     "hostApiVersion": 2
   },
   "packages": {
