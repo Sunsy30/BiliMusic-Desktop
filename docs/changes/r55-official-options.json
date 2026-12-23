@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["all"],
+  "summary": "满船清梦支持调整歌词与星光、背景和动效，银色随身听支持调整机身、转盘刻度和进度配色。",
+  "detail": "基于 bilimusic-examples.dream 1.0.4 与 bilimusic-examples.pocket 1.0.5 的实际清单、预设与布局，新增 r55 回归测试校验 0.6.4 最低版本、SDK parseVisualPresetOptions 声明、真实布局节点路径绑定、跨包隔离及 pocket 的 ios/android/harmony 平台限制；同步补充 docs/plugin-platform/M14.md 说明 0.6.4 升级、旧包兼容与回退方式，本批不发布。"
+}

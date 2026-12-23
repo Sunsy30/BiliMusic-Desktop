@@ -30,5 +30,93 @@
     "ios",
     "android",
     "harmony"
+  ],
+  "options": [
+    {
+      "id": "body_color",
+      "type": "color",
+      "label": "机身色",
+      "default": "#202737",
+      "group": "外观",
+      "order": 10,
+      "platforms": [
+        "ios",
+        "android",
+        "harmony"
+      ],
+      "bindings": [
+        {
+          "type": "style",
+          "target": "layout:player",
+          "instancePath": "frame",
+          "contributionRef": "bilimusic-examples.pocket/layouts/player",
+          "part": "surface",
+          "property": "color"
+        },
+        {
+          "type": "component",
+          "target": "layout:player",
+          "instancePath": "frame/input/player.accessory",
+          "contributionRef": "bilimusic-examples.pocket/widgets/turntable",
+          "param": "face"
+        }
+      ]
+    },
+    {
+      "id": "dial_ticks",
+      "type": "number",
+      "label": "转盘刻度",
+      "default": 0,
+      "min": 0,
+      "max": 48,
+      "step": 1,
+      "unit": "none",
+      "group": "外观",
+      "order": 20,
+      "platforms": [
+        "ios",
+        "android",
+        "harmony"
+      ],
+      "bindings": [
+        {
+          "type": "component",
+          "target": "layout:player",
+          "instancePath": "frame/input/player.accessory",
+          "contributionRef": "bilimusic-examples.pocket/widgets/turntable",
+          "param": "ticks"
+        }
+      ]
+    },
+    {
+      "id": "progress_color",
+      "type": "color",
+      "label": "进度时间与转盘点缀",
+      "default": "#095AA7",
+      "group": "外观",
+      "order": 30,
+      "platforms": [
+        "ios",
+        "android",
+        "harmony"
+      ],
+      "bindings": [
+        {
+          "type": "style",
+          "target": "layout:player",
+          "instancePath": "frame",
+          "contributionRef": "bilimusic-examples.pocket/layouts/player",
+          "part": "progress.time",
+          "property": "color"
+        },
+        {
+          "type": "component",
+          "target": "layout:player",
+          "instancePath": "frame/input/player.accessory",
+          "contributionRef": "bilimusic-examples.pocket/widgets/turntable",
+          "param": "accent"
+        }
+      ]
+    }
   ]
 }

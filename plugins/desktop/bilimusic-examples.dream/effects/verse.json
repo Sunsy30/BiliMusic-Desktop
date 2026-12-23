@@ -41,15 +41,15 @@
   "tracks": [
     {
       "target": "text.word",
-      "property": "color",
+      "property": "opacity",
       "keys": [
         [
           0,
-          "#8FA5B7"
+          0.68
         ],
         [
           1,
-          "#63EBF3"
+          1
         ]
       ],
       "easing": "ease-out"

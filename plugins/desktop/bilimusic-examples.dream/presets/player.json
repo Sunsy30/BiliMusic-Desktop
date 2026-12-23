@@ -28,5 +28,77 @@
     "android",
     "car",
     "harmony"
+  ],
+  "options": [
+    {
+      "id": "lyric_color",
+      "type": "color",
+      "label": "歌词与背景色调",
+      "default": "#62E7EF",
+      "group": "外观",
+      "order": 10,
+      "bindings": [
+        {
+          "type": "style",
+          "target": "layout:player",
+          "instancePath": "stage",
+          "contributionRef": "bilimusic-examples.dream/layouts/player",
+          "part": "lyrics.current",
+          "property": "color"
+        },
+        {
+          "type": "style",
+          "target": "layout:player",
+          "instancePath": "stage",
+          "contributionRef": "bilimusic-examples.dream/layouts/player",
+          "part": "background",
+          "property": "color"
+        }
+      ]
+    },
+    {
+      "id": "background_opacity",
+      "type": "number",
+      "label": "背景透明度",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "unit": "ratio",
+      "group": "外观",
+      "order": 20,
+      "bindings": [
+        {
+          "type": "style",
+          "target": "layout:player",
+          "instancePath": "stage",
+          "contributionRef": "bilimusic-examples.dream/layouts/player",
+          "part": "background",
+          "property": "opacity"
+        }
+      ]
+    },
+    {
+      "id": "motion_strength",
+      "type": "number",
+      "label": "动效强度",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "unit": "ratio",
+      "group": "外观",
+      "order": 30,
+      "bindings": [
+        {
+          "type": "style",
+          "target": "layout:player",
+          "instancePath": "stage",
+          "contributionRef": "bilimusic-examples.dream/layouts/player",
+          "part": "decoration",
+          "property": "opacity"
+        }
+      ]
+    }
   ]
 }
