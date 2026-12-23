@@ -56,7 +56,22 @@ function IconButton({
   children
 }: Readonly<{className: string; focus?: string; label: string; title?: string; disabled?: boolean; pressed?: boolean; busy?: boolean; onClick: () => void; mountId?: string; control?: string; children: ReactNode}>) {
   return (
-    <button type="button" className={className} data-visual-mount={mountId} data-visual-control={control} data-visual-binding={control} data-focus={focus} aria-label={label} title={title ?? label} aria-pressed={pressed} aria-busy={busy || undefined} disabled={disabled} onClick={onClick}>
+    <button
+      type="button"
+      className={className}
+      data-theme-part="button"
+      data-theme-variant="ghost"
+      data-visual-mount={mountId}
+      data-visual-control={control}
+      data-visual-binding={control}
+      data-focus={focus}
+      aria-label={label}
+      title={title ?? label}
+      aria-pressed={pressed}
+      aria-busy={busy || undefined}
+      disabled={disabled}
+      onClick={onClick}
+    >
       {children}
     </button>
   )
