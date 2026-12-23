@@ -131,3 +131,15 @@ test('short or missing arguments render without truncation controls', () => {
   expect(screen.queryByRole('button', {name: '展开完整参数'})).toBeNull()
   expect(screen.getByText('sunsy30.know.write')).toBeTruthy()
 })
+
+test('approval cannot carry focus into a queued confirmation and prompts stay trusted', () => {
+  useMcpConfirmStore.setState({pending: [request(), request({id: 2, risk: 'destructive'})]})
+  render(<McpConfirmDialog />)
+  const allow = screen.getByRole('button', {name: '允许'})
+  allow.focus()
+  fireEvent.click(allow)
+  expect(allow.isConnected).toBe(false)
+  expect(document.activeElement === screen.getByRole('button', {name: '拒绝'})).toBe(true)
+  expect(screen.getByRole('dialog').hasAttribute('data-host-trusted')).toBe(true)
+  expect(mock.state.invocations).toHaveLength(1)
+})

@@ -44,7 +44,7 @@ export function McpConfirmDialog() {
   const expanded = expandedId === request.id
   const shown = displayedArguments(view, expanded)
   return (
-    <CollectionDialog title="MCP 客户端请求调用工具" className="mcp-confirm-dialog" mobileSheet onClose={() => settle(request.id, false)}>
+    <CollectionDialog key={request.id} trusted title="MCP 客户端请求调用工具" className="mcp-confirm-dialog" mobileSheet onClose={() => settle(request.id, false)}>
       <div className="mcp-confirm">
         <p className="mcp-confirm-lead">本机 MCP 客户端请求执行下面的工具。只有你允许后才会运行。</p>
         <dl className="mcp-confirm-facts">
