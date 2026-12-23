@@ -3,6 +3,8 @@ import {dirname, join, relative, resolve} from 'node:path'
 import {build} from 'esbuild'
 import type {PluginManifest} from '@bilimusic/plugin-sdk'
 import {authoring, contract} from '../dist/sdk-source.js'
+import {expandLayoutFragments} from './fragments.mjs'
+import {assertFragmentInteractions} from './fragment-interactions.mjs'
 
 const visualCategories = ['effects', 'widgets', 'layouts', 'presets'] as const
 type VisualCategory = (typeof visualCategories)[number]
@@ -94,7 +96,7 @@ export async function compileVisualSources(options: VisualAuthoringOptions = {})
   const root = resolve(options.root ?? process.cwd())
   const sourceRoot = resolve(root, options.sourceDir ?? 'src')
   const manifest = await readManifest(root)
-  const pending: {category: (typeof visualCategories)[number]; source: string; relativeSource: string; output: string; id: string; document: unknown}[] = []
+  const pending: {category: (typeof visualCategories)[number]; source: string; relativeSource: string; output: string; id: string; document: unknown; expanded: boolean}[] = []
   const documents = new Map<string, unknown>()
   for (const category of visualCategories) {
     const sources = await listSources(join(sourceRoot, category))
@@ -102,9 +104,11 @@ export async function compileVisualSources(options: VisualAuthoringOptions = {})
       const relativeSource = relative(sourceRoot, source)
       const base = relativeSource.slice(category.length + 1).replace(/\.(?:[cm]?[jt]sx?)$/u, '')
       const id = base.replaceAll(/[\\/]+/g, '-').toLowerCase()
-      const document = await evaluateVisualModule(root, source)
+      const evaluated = await evaluateVisualModule(root, source)
+      const document = category === 'layouts' ? expandLayoutFragments(evaluated, relativeSource) : evaluated
+      const expanded = category === 'layouts' && document !== evaluated
       const output = join(root, relativeSource.replace(/\.(?:[cm]?[jt]sx?)$/u, '.json'))
-      pending.push({category, source, relativeSource, output, id, document})
+      pending.push({category, source, relativeSource, output, id, document, expanded})
       if (manifest) documents.set(`${manifest.id}/${category}/${id}`, document)
     }
   }
@@ -112,6 +116,9 @@ export async function compileVisualSources(options: VisualAuthoringOptions = {})
     for (const item of pending) {
       try {
         contract.validateVisualDocument(manifest, item.category, item.document, {documents})
+        if (item.expanded) {
+          assertFragmentInteractions(item.document, {documents, source: item.relativeSource})
+        }
       } catch (error) {
         throw new Error(`Invalid ${item.category} document ${item.relativeSource}: ${error instanceof Error ? error.message : String(error)}`)
       }

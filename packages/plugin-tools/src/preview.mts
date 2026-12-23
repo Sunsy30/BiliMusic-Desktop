@@ -10,6 +10,8 @@ import {buildProject, readProjectManifest} from './project.mjs'
 import {readPluginArchive} from '../dist/archive.js'
 import {analyzePluginBudget} from '../dist/budget.js'
 import {authoring, contract} from '../dist/sdk-source.js'
+import {expandLayoutFragments} from './fragments.mjs'
+import {assertFragmentInteractions} from './fragment-interactions.mjs'
 import {formatBudgetHints} from '../dist/budget.js'
 
 const categories = ['layouts', 'widgets', 'effects', 'presets'] as const
@@ -17,6 +19,7 @@ type Category = (typeof categories)[number]
 const templateRoot = fileURLToPath(new URL('../templates/preview/', import.meta.url))
 const enginePath = fileURLToPath(new URL('../dist/preview-engine.mjs', import.meta.url))
 const appPath = fileURLToPath(new URL('../dist/preview-app.mjs', import.meta.url))
+const expandedLayoutDocs = new WeakSet<object>()
 
 export interface PreviewError {
   code: string
@@ -103,9 +106,14 @@ function contributionList(manifest: PluginManifest): PreviewContribution[] {
   return list
 }
 
-async function readContributionJson(path: string): Promise<{ok: true; document: unknown} | {ok: false; error: PreviewError}> {
+async function readContributionJson(path: string, category: PreviewContribution['category']): Promise<{ok: true; document: unknown} | {ok: false; error: PreviewError}> {
   try {
-    return {ok: true, document: JSON.parse(await readFile(path, 'utf8'))}
+    const parsed = JSON.parse(await readFile(path, 'utf8'))
+    const document = category === 'layouts' ? expandLayoutFragments(parsed, path) : parsed
+    if (category === 'layouts' && document !== parsed && document && typeof document === 'object') {
+      expandedLayoutDocs.add(document)
+    }
+    return {ok: true, document}
   } catch (error) {
     return {ok: false, error: errorInfo(error)}
   }
@@ -115,6 +123,9 @@ async function readContributionJson(path: string): Promise<{ok: true; document: 
 function validateContribution(manifest: PluginManifest, item: PreviewContribution, document: unknown, documents: ReadonlyMap<string, unknown>): PreviewError | undefined {
   try {
     contract.validateVisualDocument(manifest, item.category, document, {documents})
+    if (item.category === 'layouts' && document && typeof document === 'object' && expandedLayoutDocs.has(document)) {
+      assertFragmentInteractions(document, {documents, source: item.entry})
+    }
     return undefined
   } catch (error) {
     return errorInfo(error)
@@ -160,7 +171,7 @@ function contributionBudget(item: PreviewContribution, document: unknown, expand
 async function readContribution(directory: string, manifest: PluginManifest, item: PreviewContribution, documents: ReadonlyMap<string, unknown>): Promise<PreviewDocument> {
   const path = resolve(directory, item.entry)
   if (!path.startsWith(`${resolve(directory)}${sep}`)) return {...item, error: {code: 'invalid_argument', message: 'Invalid contribution path'}}
-  const parsed = await readContributionJson(path)
+  const parsed = await readContributionJson(path, item.category)
   if (!parsed.ok) return {...item, error: parsed.error}
   const document = parsed.document
   let validationError = validateContribution(manifest, item, document, documents)
@@ -246,7 +257,7 @@ export async function createVisualPreviewServer(directory: string): Promise<{ser
     for (const item of contributions) {
       const path = resolve(root, item.entry)
       if (!path.startsWith(`${resolve(root)}${sep}`)) continue
-      const parsed = await readContributionJson(path)
+      const parsed = await readContributionJson(path, item.category)
       if (parsed.ok) documents.set(item.reference, parsed.document)
     }
     return documents
