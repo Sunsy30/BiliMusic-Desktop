@@ -995,7 +995,17 @@ export function App() {
     </button>
   )
   const dockPlayButton = () => (
-    <button data-visual-control="playPause" data-visual-binding="playPause" data-playback-space-pointer data-playback-toggle aria-label={status === 'playing' || status === 'buffering' || status === 'resolving' ? '暂停' : '播放'} className="play-toggle" onClick={() => void toggle()}>
+    <button
+      data-theme-part="button"
+      data-theme-variant="plain"
+      data-visual-control="playPause"
+      data-visual-binding="playPause"
+      data-playback-space-pointer
+      data-playback-toggle
+      aria-label={status === 'playing' || status === 'buffering' || status === 'resolving' ? '暂停' : '播放'}
+      className="play-toggle"
+      onClick={() => void toggle()}
+    >
       {status === 'playing' || status === 'buffering' || status === 'resolving' ? (
         <ThemeControlIcon slot="pause">
           <Pause fill="currentColor" />

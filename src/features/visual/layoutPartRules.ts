@@ -111,7 +111,7 @@ const parts: Readonly<Record<string, string>> = {
   'dial.ring': '.visual-volume-dial-ring',
   'dial.rim': '.visual-turntable-rim',
   'transport': '.visual-host-transport',
-  'playPause': '.visual-host-control[data-visual-control="playPause"]',
+  'playPause': 'button[data-visual-control="playPause"]',
   'queue.icon': '[data-region="player.queue"] svg',
   'queue.label': '[data-region="player.queue"] button::after',
   'select': '.ui-btn.presentation-select',
@@ -141,15 +141,26 @@ function wordShadow(target: string, part: string, declared: boolean) {
   return part === 'lyrics.text' && declared ? target + ' [data-stage-word]{text-shadow:inherit}' : ''
 }
 
+// Scope rules to the real host boundary ID instead of repeating :root.
+// Repeating the same boundary ID for user overrides raises specificity by one
+// ID level so overrides win across different parts on the same instance.
+function partTarget(root: string, node: string | undefined, part: string, shape?: string) {
+  const nodeScope = node ? ' [data-layout-id="' + node + '"]' : ''
+  const suffix = (parts[part] && part !== 'background' ? ' ' : '') + parts[part] + (shape ? '[data-stage-path="' + shape + '"]' : '')
+  return root + nodeScope + suffix
+}
+
 export function compilePartRules(presentation: LayoutPresentation | undefined, scope: string, overrides: readonly VisualStyleOverride[] = []) {
   const parsed = presentation ? parseLayoutPresentation(presentation) : {rules: []}
   const {rules, navigation} = parsed
+  const boundaryId = '#visual-layout-' + scope
   const root = '[data-presentation="' + scope + '"]'
+  const baseRoot = boundaryId + root
+  const overrideRoot = boundaryId + boundaryId + root
   const base = rules
     .map(({node, part, shape, set, minWidth, maxHeight}) => {
-      if (part === 'surface' && !minWidth && !maxHeight) return set.color ? root + '{color:' + set.color + '}' : ''
-      const base = root + (node ? ' [data-layout-id="' + node + '"]' : '')
-      const target = base + (parts[part] && part !== 'background' ? ' ' : '') + parts[part] + (shape ? '[data-stage-path="' + shape + '"]' : '')
+      if (part === 'surface' && !minWidth && !maxHeight) return set.color ? baseRoot + '{color:' + set.color + '}' : ''
+      const target = partTarget(baseRoot, node, part, shape)
       const label = part === 'queue.label' && navigation?.label ? 'content:"' + navigation.label + '";' : ''
       const content = part === 'background' ? 'content:"";pointer-events:none;' : label
       const media = [minWidth && '(min-width:' + minWidth + 'px)', maxHeight && '(max-height:' + maxHeight + 'px)'].filter(Boolean).join(' and ')
@@ -167,9 +178,8 @@ export function compilePartRules(presentation: LayoutPresentation | undefined, s
     .join('\n')
   const overrideRules = overrides
     .map(({node, part, property, value}) => {
-      if (part === 'surface') return root + '{' + property + ':' + value + '}'
-      const base = root + ' [data-layout-id="' + node + '"]'
-      const target = base + (parts[part] && part !== 'background' ? ' ' : '') + parts[part]
+      if (part === 'surface') return overrideRoot + '{' + property + ':' + value + '}'
+      const target = partTarget(overrideRoot, node, part)
       const content = part === 'background' ? 'content:"";pointer-events:none;' : ''
       return target + '{' + content + property + ':' + value + '}' + wordShadow(target, part, property === 'text-shadow')
     })

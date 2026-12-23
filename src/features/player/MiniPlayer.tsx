@@ -103,7 +103,20 @@ function MiniTransport() {
       <button type="button" data-visual-control="previous" data-visual-binding="previous" data-playback-space-pointer title="上一首" aria-label="上一首" disabled={!current} onClick={() => void usePlayerStore.getState().previous()}>
         <SkipBack size={17} fill="currentColor" />
       </button>
-      <button type="button" data-visual-control="playPause" data-visual-binding="playPause" data-playback-space-pointer data-playback-toggle className="mini-play-toggle" title={active ? '暂停' : '播放'} aria-label={active ? '暂停' : '播放'} disabled={!current} onClick={() => void usePlayerStore.getState().toggle()}>
+      <button
+        type="button"
+        data-theme-part="button"
+        data-theme-variant="plain"
+        data-visual-control="playPause"
+        data-visual-binding="playPause"
+        data-playback-space-pointer
+        data-playback-toggle
+        className="mini-play-toggle"
+        title={active ? '暂停' : '播放'}
+        aria-label={active ? '暂停' : '播放'}
+        disabled={!current}
+        onClick={() => void usePlayerStore.getState().toggle()}
+      >
         {active ? <Pause size={21} fill="currentColor" /> : <Play size={21} fill="currentColor" />}
       </button>
       <button type="button" data-visual-control="next" data-visual-binding="next" data-playback-space-pointer title="下一首" aria-label="下一首" disabled={!current} onClick={() => void usePlayerStore.getState().next()}>
