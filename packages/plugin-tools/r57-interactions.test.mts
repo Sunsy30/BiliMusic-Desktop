@@ -6,6 +6,7 @@ import test from 'node:test'
 import {readPluginArchive} from './dist/archive.js'
 import {createVisualPreviewServer} from './dist/preview.mjs'
 import {buildProject} from './dist/project.mjs'
+import {contract} from './dist/sdk-source.js'
 import {compileVisualSources} from './dist/vite.mjs'
 
 async function withTempProject(run: (dir: string) => Promise<void>): Promise<void> {
@@ -416,5 +417,166 @@ test('preserves exact bytes and skips fragment-only checker for non-fragment lay
     deepStrictEqual(Buffer.from(entry), Buffer.from(plainLayout))
     const rawFromDisk = await readFile(join(dir, 'layouts/player_frag.json'))
     deepStrictEqual(Buffer.from(entry), rawFromDisk)
+  })
+})
+
+test('mixed vite layout + static json widget enforces interaction checks before writing files', async () => {
+  const cases: {name: string; widget: Record<string, unknown>; expected: RegExp}[] = [
+    {
+      name: 'focusable false',
+      widget: validSeekWidget({focusable: false}),
+      expected: /focusable: true/u
+    },
+    {
+      name: 'competing numeric bindings',
+      widget: validSeekWidget({
+        gestures: [
+          {
+            id: 'bar',
+            kind: 'drag',
+            axis: 'x',
+            bindings: [
+              {event: 'update', action: 'player.seek', mapping: makeRatioMapping('progress')},
+              {event: 'end', action: 'player.setVolume', mapping: makeRatioMapping('progress')}
+            ]
+          }
+        ]
+      }),
+      expected: /competing numeric bindings/u
+    }
+  ]
+
+  for (const item of cases) {
+    await withTempProject(async dir => {
+      const manifest = makeManifest()
+      const layout = fragmentLayoutWithWidget('r57.interactions/widgets/seek_control')
+      await writeFiles(dir, {
+        'manifest.json': manifest,
+        'widgets/seek_control.json': item.widget,
+        'src/layouts/player_frag.mjs': `export default ${JSON.stringify(layout)}\n`
+      })
+
+      await rejects(() => compileVisualSources({root: dir}), item.expected, item.name)
+      await rejects(() => readFile(join(dir, 'layouts/player_frag.json'), 'utf8'), {code: 'ENOENT'})
+    })
+  }
+})
+
+test('mixed static json layout + vite widget enforces interaction checks before writing files', async () => {
+  const cases: {name: string; widget: Record<string, unknown>; expected: RegExp}[] = [
+    {
+      name: 'focusable false',
+      widget: validSeekWidget({focusable: false}),
+      expected: /focusable: true/u
+    },
+    {
+      name: 'competing numeric bindings',
+      widget: validSeekWidget({
+        gestures: [
+          {
+            id: 'bar',
+            kind: 'drag',
+            axis: 'x',
+            bindings: [
+              {event: 'update', action: 'player.seek', mapping: makeRatioMapping('progress')},
+              {event: 'end', action: 'player.setVolume', mapping: makeRatioMapping('progress')}
+            ]
+          }
+        ]
+      }),
+      expected: /competing numeric bindings/u
+    }
+  ]
+
+  for (const item of cases) {
+    await withTempProject(async dir => {
+      const manifest = makeManifest()
+      const layout = fragmentLayoutWithWidget('r57.interactions/widgets/seek_control')
+      await writeFiles(dir, {
+        'manifest.json': manifest,
+        'layouts/player_frag.json': layout,
+        'src/widgets/seek_control.mjs': `export default ${JSON.stringify(item.widget)}\n`
+      })
+
+      await rejects(() => compileVisualSources({root: dir}), item.expected, item.name)
+      await rejects(() => readFile(join(dir, 'widgets/seek_control.json'), 'utf8'), {code: 'ENOENT'})
+    })
+  }
+})
+
+test('resolves vite widget by manifest entry when filename differs from contribution id', async () => {
+  await withTempProject(async dir => {
+    const manifest = makeManifest({
+      widgets: [{id: 'seek_control', title: 'Seek', entry: 'widgets/renamed_seek.json'}]
+    })
+    const layout = fragmentLayoutWithWidget('r57.interactions/widgets/seek_control')
+    const validWidget = validSeekWidget()
+    await writeFiles(dir, {
+      'manifest.json': manifest,
+      'src/widgets/renamed_seek.mjs': `export default ${JSON.stringify(validWidget)}\n`,
+      'src/layouts/player_frag.mjs': `export default ${JSON.stringify(layout)}\n`
+    })
+
+    const compiled = await compileVisualSources({root: dir})
+    ok(compiled.some(item => item.category === 'widgets' && item.id === 'seek_control'))
+    const built = await buildProject(dir, {write: false})
+    ok(built.bytes.byteLength > 0)
+
+    const preview = await createVisualPreviewServer(dir)
+    try {
+      const doc = await preview.readDocument('r57.interactions/layouts/player_frag')
+      ok(doc)
+      equal(doc.error, undefined)
+    } finally {
+      preview.server.close()
+    }
+  })
+
+  await withTempProject(async dir => {
+    const manifest = makeManifest({
+      widgets: [{id: 'seek_control', title: 'Seek', entry: 'widgets/renamed_seek.json'}]
+    })
+    const layout = fragmentLayoutWithWidget('r57.interactions/widgets/seek_control')
+    const invalidWidget = validSeekWidget({focusable: false})
+    await writeFiles(dir, {
+      'manifest.json': manifest,
+      'src/widgets/renamed_seek.mjs': `export default ${JSON.stringify(invalidWidget)}\n`,
+      'src/layouts/player_frag.mjs': `export default ${JSON.stringify(layout)}\n`
+    })
+
+    await rejects(() => compileVisualSources({root: dir}), /r57\.interactions\/widgets\/seek_control.*focusable: true/u)
+    await rejects(() => readFile(join(dir, 'widgets/renamed_seek.json'), 'utf8'), {code: 'ENOENT'})
+    await rejects(() => readFile(join(dir, 'layouts/player_frag.json'), 'utf8'), {code: 'ENOENT'})
+  })
+})
+
+test('vite keeps legacy compilation without manifest.json and rejects path traversal entries', async () => {
+  await withTempProject(async dir => {
+    const layout = fragmentLayoutWithWidget('r57.interactions/widgets/seek_control')
+    await writeFiles(dir, {
+      'src/layouts/player_frag.mjs': `export default ${JSON.stringify(layout)}\n`
+    })
+
+    const compiled = await compileVisualSources({root: dir})
+    equal(compiled.length, 1)
+    const emitted = JSON.parse(await readFile(join(dir, 'layouts/player_frag.json'), 'utf8')) as {fragments?: unknown}
+    equal('fragments' in emitted, false)
+  })
+
+  await withTempProject(async dir => {
+    const manifest = makeManifest({
+      widgets: [{id: 'seek_control', title: 'Seek', entry: '../escape.json'}]
+    })
+    const layout = fragmentLayoutWithWidget('r57.interactions/widgets/seek_control')
+    await writeFiles(dir, {
+      'manifest.json': manifest,
+      'src/layouts/player_frag.mjs': `export default ${JSON.stringify(layout)}\n`
+    })
+
+    await rejects(
+      () => compileVisualSources({root: dir}),
+      err => err instanceof contract.PluginError && err.code === 'invalid_argument' && /Invalid plugin manifest/u.test(err.message)
+    )
+    await rejects(() => readFile(join(dir, 'layouts/player_frag.json'), 'utf8'), {code: 'ENOENT'})
   })
 })

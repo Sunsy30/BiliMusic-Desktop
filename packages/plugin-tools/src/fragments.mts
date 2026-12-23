@@ -752,6 +752,26 @@ function expandBreakpoints(rawBreakpoints: unknown, ctx: ExpandContext): PlainOb
   })
 }
 
+function expandAdjustments(rawAdjustments: unknown, ctx: ExpandContext): PlainObject[] {
+  if (!Array.isArray(rawAdjustments)) {
+    throw new LayoutFragmentError('Layout "adjustments" must be an array', 'adjustments', ctx.source)
+  }
+  const adjSkip = new Set(['node'])
+  return rawAdjustments.map((adj, index) => {
+    const adjPath = `adjustments[${index}]`
+    if (!isPlainObject(adj)) {
+      throw new LayoutFragmentError('Adjustment entry must be an object', adjPath, ctx.source)
+    }
+    assertSafeKeys(adj, adjPath, ctx.source)
+    const adjOut: PlainObject = {}
+    copyEnvelopeFields({target: adjOut, sourceObj: adj, path: adjPath, skip: adjSkip}, ctx)
+    if (Object.hasOwn(adj, 'node')) {
+      adjOut.node = expandLayoutRoot(adj.node, ctx, `${adjPath}.node`)
+    }
+    return adjOut
+  })
+}
+
 /**
  * Expand author-only inline `fragments` in a layout document before contract validation.
  * Documents without a top-level `fragments` field are returned unchanged by reference.
@@ -778,7 +798,7 @@ export function expandLayoutFragments(document: unknown, source?: string): unkno
   }
 
   const expanded: PlainObject = {}
-  copyEnvelopeFields({target: expanded, sourceObj: document, path: '$', skip: new Set(['fragments', 'root', 'breakpoints'])}, ctx)
+  copyEnvelopeFields({target: expanded, sourceObj: document, path: '$', skip: new Set(['fragments', 'root', 'breakpoints', 'adjustments'])}, ctx)
 
   if (Object.hasOwn(document, 'root')) {
     expanded.root = expandLayoutRoot(document.root, ctx, 'root')
@@ -786,6 +806,10 @@ export function expandLayoutFragments(document: unknown, source?: string): unkno
 
   if (Object.hasOwn(document, 'breakpoints')) {
     expanded.breakpoints = expandBreakpoints(document.breakpoints, ctx)
+  }
+
+  if (Object.hasOwn(document, 'adjustments')) {
+    expanded.adjustments = expandAdjustments(document.adjustments, ctx)
   }
 
   const byteLength = Buffer.byteLength(JSON.stringify(expanded), 'utf8')

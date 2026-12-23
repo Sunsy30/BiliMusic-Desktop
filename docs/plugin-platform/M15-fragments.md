@@ -62,10 +62,12 @@
 6. **安全覆盖白名单**：`overrides` 按局部 `localId` 匹配片段自身节点，仅允许安全布局字段（`grow`、`width`、`height`、`minWidth`、`maxWidth`、`minHeight`、`maxHeight`、`safeArea`、`clip`、`gap`、`padding`、`align`、`justify`、`wrap`、`columns`、`minColumnWidth`、`anchor`、`optional`、`hidden`），禁止修改 `type`、`id`、`ref`、`requiredAction` 或任何动作字段。
 7. **校验与限额**：
    - 遍历过程中实时检查循环引用、`contract.VISUAL.limits.depth`（12）、`contract.VISUAL.limits.layoutNodes`（256）以及展开后 `contract.VISUAL.limits.documentBytes`（65536）。
+   - 派生布局的 `adjustments[].node` 与 `root`、`breakpoints[].root` 复用同一套展开、交互引用检查和整份文档预算，错误路径保留为 `adjustments[i].node...`。
    - 拒绝未知参数、未知插槽、未知覆盖目标/字段、危险键（`__proto__`、`constructor`、`prototype`）及超深/超长任意值结构，错误消息与 `field` 均保留定位路径。
 
 ## 工具链集成
 
-- `src/project.mts`：`buildProject` 仅对 manifest 声明的 `layouts` JSON 入口调用 `expandLayoutJsonBytes`。
-- `src/vite.mts`：`compileVisualSources` 在 `evaluateVisualModule` 之后、`contract.validateVisualDocument` 之前展开 `layouts`。
-- `src/preview.mts`：`readContributionJson` 传入 `category`，仅对 `layouts` 展开后再做校验与预算分析。
+- `src/visual-documents.mts`：共享 manifest 贡献枚举、路径安全读取与 `validateResolvedVisualDocument` 校验入口。
+- `src/project.mts`：`buildProject` 仅对 manifest 声明的 `layouts` JSON 入口调用 `expandLayoutJsonBytes`，并按 manifest 贡献 ID 解析引用。
+- `src/vite.mts`：`compileVisualSources` 按最终相对输出路径匹配 manifest 的 `entry` 与贡献 ID，在校验前合并编译产物与磁盘上的静态 JSON（包括静态布局 + 动态组件反向组合），所有检查通过后才写入文件；无 `manifest.json` 时保留旧行为。
+- `src/preview.mts`：复用共享贡献清单、安全读取与校验逻辑，仅对展开后的 `layouts` 执行片段交互检查。

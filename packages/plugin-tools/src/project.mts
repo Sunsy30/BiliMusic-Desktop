@@ -316,7 +316,7 @@ function validateExpandedLayouts(manifest: PluginManifest, expandedLayouts: read
   if (expandedLayouts.length === 0) return
   const documents = collectReferencedWidgets(manifest, expandedLayouts, entries)
   for (const layout of expandedLayouts) {
-    assertFragmentInteractions(layout.document, {documents, source: layout.entry})
+    assertFragmentInteractions(layout.document, {documents, source: layout.entry, pluginId: manifest.id})
   }
 }
 

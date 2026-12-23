@@ -6,6 +6,7 @@ const RATIO_ACTIONS = new Set(['player.setVolume', 'player.seek'])
 export interface FragmentInteractionOptions {
   documents: ReadonlyMap<string, unknown>
   source?: string
+  pluginId?: string
 }
 
 interface NodeMeta {
@@ -22,6 +23,7 @@ interface IssueMeta {
 interface CheckState {
   documents: ReadonlyMap<string, unknown>
   source?: string
+  pluginId?: string
   maxDepth: number
   maxNodes: number
   nodeCount: number
@@ -125,9 +127,21 @@ function chargeNode(state: CheckState, meta: NodeMeta): void {
   }
 }
 
+function readWidgetNodeRef(node: Record<string, unknown>): string | undefined {
+  if ((node.type !== 'widget' && node.type !== 'component') || typeof node.ref !== 'string') return undefined
+  const parts = node.ref.split('/')
+  if (parts.length !== 3 || parts[1] !== 'widgets' || !parts[0] || parts[0] === 'host' || !parts[2]) return undefined
+  return node.ref
+}
+
 function checkWidgetRef(ref: string, state: CheckState, meta: NodeMeta): void {
   const widget = state.documents.get(ref)
-  if (!isRecord(widget)) return
+  if (!isRecord(widget)) {
+    if (state.pluginId && ref.startsWith(`${state.pluginId}/widgets/`)) {
+      fail(`Missing widget document "${ref}"`, meta.path, state.source)
+    }
+    return
+  }
   if (state.activeRefs.has(ref)) {
     fail(`Cyclic widget reference "${ref}"`, meta.path, state.source)
   }
@@ -148,9 +162,8 @@ function checkWidgetRef(ref: string, state: CheckState, meta: NodeMeta): void {
 function walkNode(node: unknown, state: CheckState, meta: NodeMeta): void {
   if (!isRecord(node)) return
   chargeNode(state, meta)
-  if (node.type === 'widget' && typeof node.ref === 'string') {
-    checkWidgetRef(node.ref, state, meta)
-  }
+  const ref = readWidgetNodeRef(node)
+  if (ref) checkWidgetRef(ref, state, meta)
   if (!Array.isArray(node.children)) return
   for (let index = 0; index < node.children.length; index += 1) {
     walkNode(node.children[index], state, {path: `${meta.path}.children[${index}]`, depth: meta.depth + 1})
@@ -160,11 +173,34 @@ function walkNode(node: unknown, state: CheckState, meta: NodeMeta): void {
 function collectNodeRefs(node: unknown, refs: Set<string>, seen: Set<object>): void {
   if (!isRecord(node) || seen.has(node)) return
   seen.add(node)
-  if (node.type === 'widget' && typeof node.ref === 'string') {
-    refs.add(node.ref)
-  }
+  const ref = readWidgetNodeRef(node)
+  if (ref) refs.add(ref)
   if (!Array.isArray(node.children)) return
   for (const child of node.children) collectNodeRefs(child, refs, seen)
+}
+
+function documentRoots(document: Record<string, unknown>): {path: string; node: unknown}[] {
+  const roots: {path: string; node: unknown}[] = []
+  if (Object.hasOwn(document, 'root')) {
+    roots.push({path: 'root', node: document.root})
+  }
+  if (Array.isArray(document.breakpoints)) {
+    for (let index = 0; index < document.breakpoints.length; index += 1) {
+      const bp = document.breakpoints[index]
+      if (isRecord(bp) && Object.hasOwn(bp, 'root')) {
+        roots.push({path: `breakpoints[${index}].root`, node: bp.root})
+      }
+    }
+  }
+  if (Array.isArray(document.adjustments)) {
+    for (let index = 0; index < document.adjustments.length; index += 1) {
+      const adj = document.adjustments[index]
+      if (isRecord(adj) && Object.hasOwn(adj, 'node')) {
+        roots.push({path: `adjustments[${index}].node`, node: adj.node})
+      }
+    }
+  }
+  return roots
 }
 
 /**
@@ -174,11 +210,8 @@ export function collectLayoutWidgetRefs(document: unknown): string[] {
   if (!isRecord(document)) return []
   const refs = new Set<string>()
   const seen = new Set<object>()
-  if (Object.hasOwn(document, 'root')) collectNodeRefs(document.root, refs, seen)
-  if (Array.isArray(document.breakpoints)) {
-    for (const bp of document.breakpoints) {
-      if (isRecord(bp) && Object.hasOwn(bp, 'root')) collectNodeRefs(bp.root, refs, seen)
-    }
+  for (const entry of documentRoots(document)) {
+    collectNodeRefs(entry.node, refs, seen)
   }
   return [...refs]
 }
@@ -194,19 +227,13 @@ export function assertFragmentInteractions(document: unknown, options: FragmentI
   const state: CheckState = {
     documents: options.documents,
     source: options.source,
+    pluginId: options.pluginId,
     maxDepth,
     maxNodes,
     nodeCount: 0,
     activeRefs: new Set()
   }
-  if (Object.hasOwn(document, 'root')) {
-    walkNode(document.root, state, {path: 'root', depth: 0})
-  }
-  if (!Array.isArray(document.breakpoints)) return
-  for (let index = 0; index < document.breakpoints.length; index += 1) {
-    const bp = document.breakpoints[index]
-    if (isRecord(bp) && Object.hasOwn(bp, 'root')) {
-      walkNode(bp.root, state, {path: `breakpoints[${index}].root`, depth: 0})
-    }
+  for (const entry of documentRoots(document)) {
+    walkNode(entry.node, state, {path: entry.path, depth: 0})
   }
 }

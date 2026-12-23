@@ -49,7 +49,7 @@ function collectIds(node: unknown, ids: string[] = []): string[] {
   return ids
 }
 
-function baseManifest(id = 'r57.fragments'): Record<string, unknown> {
+function baseManifest(id = 'r57.fragments') {
   return {
     id,
     format: 'bmplugin/1',
@@ -483,18 +483,21 @@ test('preserves anonymous fragment root identity and enforces anonymous descenda
   )
 })
 
-test('enforces shared node budget, ids, and count across root and breakpoints', () => {
+function makeHalfBudgetBranch(prefix: string) {
   const half = Math.ceil(contract.VISUAL.limits.layoutNodes / 2)
-  const makeBranch = (prefix: string) => ({
+  return {
     type: 'row',
     id: `${prefix}-root`,
     children: Array.from({length: half}, (_, index) => ({type: 'space', id: `${prefix}-${index}`}))
-  })
+  }
+}
+
+test('enforces shared node budget, ids, and count across root and breakpoints', () => {
   throws(
     () =>
       expandLayoutFragments({
-        ...wrapLayout({}, makeBranch('main')),
-        breakpoints: [{minWidth: 640, root: makeBranch('bp')}]
+        ...wrapLayout({}, makeHalfBudgetBranch('main')),
+        breakpoints: [{minWidth: 640, root: makeHalfBudgetBranch('bp')}]
       }),
     err => err instanceof LayoutFragmentError && /nodes/u.test(err.message)
   )
@@ -549,4 +552,229 @@ test('rejects deeply nested slot fallbacks and byte amplification via $param', (
     () => expandLayoutFragments(amplified, 'layouts/amplified.json'),
     err => err instanceof LayoutFragmentError && /maximum size/u.test(err.message)
   )
+})
+
+test('derived layout expands fragments in adjustments[].node equivalently to direct nodes', async t => {
+  const directDoc = {
+    schema: 1,
+    surface: 'player',
+    base: 'builtin/player@1',
+    platforms: ['macos'],
+    capabilities: ['visual.layout'],
+    adjustments: [
+      {
+        op: 'replace',
+        region: 'player.accessory',
+        node: {
+          type: 'row',
+          id: 'acc_wrap',
+          gap: 8,
+          children: [{type: 'space', id: 'acc_wrap__pad', width: 12}]
+        }
+      }
+    ]
+  }
+  const fragmentDoc = {
+    schema: 1,
+    surface: 'player',
+    base: 'builtin/player@1',
+    platforms: ['macos'],
+    capabilities: ['visual.layout'],
+    fragments: {
+      accessoryRow: {
+        params: {gap: 8, width: 12},
+        root: {
+          type: 'row',
+          gap: {$param: 'gap'},
+          children: [{type: 'space', id: 'pad', width: {$param: 'width'}}]
+        }
+      }
+    },
+    adjustments: [
+      {
+        op: 'replace',
+        region: 'player.accessory',
+        node: {type: 'fragment', use: 'accessoryRow', id: 'acc_wrap'}
+      }
+    ]
+  }
+
+  const expanded = expandLayoutFragments(fragmentDoc, 'layouts/derived.json')
+  deepStrictEqual(expanded, directDoc)
+
+  const manifest = baseManifest('r57.derived')
+  const directResult = contract.expandVisualLayoutDocument(directDoc, {manifestPlatforms: ['macos'], manifest})
+  const fragmentResult = contract.expandVisualLayoutDocument(expanded, {manifestPlatforms: ['macos'], manifest})
+  equal(directResult.ok, true)
+  equal(fragmentResult.ok, true)
+  if (directResult.ok && fragmentResult.ok) {
+    deepStrictEqual(fragmentResult.document, directResult.document)
+  }
+
+  const root = await mkdtemp(join(tmpdir(), 'r57-derived-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  await writeProject(root, manifest, {
+    'layouts/player_frag.json': fragmentDoc,
+    'src/layouts/player_frag.ts': `export default ${JSON.stringify(fragmentDoc, null, 2)}\n`
+  })
+  const built = await buildProject(root, {write: false})
+  const archived = JSON.parse(Buffer.from(readPluginArchive(built.bytes).files.get('layouts/player_frag.json')!).toString('utf8'))
+  deepStrictEqual(archived, directDoc)
+
+  const compiled = await compileVisualSources({root, sourceDir: 'src'})
+  equal(compiled.length, 1)
+  deepStrictEqual(JSON.parse(await readFile(join(root, 'layouts/player_frag.json'), 'utf8')), directDoc)
+
+  const session = await startVisualPreview(root)
+  t.after(() => session.close())
+  const res = await fetch(`${session.url}/api/document?reference=r57.derived/layouts/player_frag`)
+  const payload = (await res.json()) as {document?: unknown; error?: unknown; layout?: {kind?: string}}
+  equal(payload.error, undefined)
+  equal(payload.layout?.kind, 'derived')
+  deepStrictEqual(payload.document, directDoc)
+})
+
+test('derived layout adjustments[].node shares budget, checks conflicts, and reports exact error paths', async t => {
+  // Node budget shared across multiple replace adjustments
+  throws(
+    () =>
+      expandLayoutFragments({
+        schema: 1,
+        surface: 'player',
+        base: 'builtin/player@1',
+        fragments: {},
+        adjustments: [
+          {op: 'replace', region: 'player.accessory', node: makeHalfBudgetBranch('a')},
+          {op: 'replace', region: 'player.title', node: makeHalfBudgetBranch('b')}
+        ]
+      }),
+    err => err instanceof LayoutFragmentError && /nodes/u.test(err.message) && err.field.startsWith('adjustments[1].node')
+  )
+
+  // Duplicate id across adjustments
+  throws(
+    () =>
+      expandLayoutFragments({
+        schema: 1,
+        surface: 'player',
+        base: 'builtin/player@1',
+        fragments: {},
+        adjustments: [
+          {op: 'replace', region: 'player.accessory', node: {type: 'space', id: 'dup'}},
+          {op: 'replace', region: 'player.title', node: {type: 'space', id: 'dup'}}
+        ]
+      }),
+    err => err instanceof LayoutFragmentError && /Duplicate/u.test(err.message) && err.field === 'adjustments[1].node.id'
+  )
+
+  // Missing fragment reference inside adjustments[0].node
+  throws(
+    () =>
+      expandLayoutFragments({
+        schema: 1,
+        surface: 'player',
+        base: 'builtin/player@1',
+        fragments: {},
+        adjustments: [{op: 'replace', region: 'player.accessory', node: {type: 'fragment', use: 'missing', id: 'x'}}]
+      }),
+    err => err instanceof LayoutFragmentError && /Unknown fragment/u.test(err.message) && err.field === 'adjustments[0].node.use'
+  )
+
+  // Replacing a requiredAction region via fragment without preserving requiredAction is rejected as host_protected
+  const protectedExpanded = expandLayoutFragments({
+    schema: 1,
+    surface: 'compact-player',
+    base: 'builtin/compact-player@1',
+    platforms: ['ios'],
+    capabilities: ['visual.layout'],
+    fragments: {
+      plainBox: {
+        root: {type: 'space', width: 24}
+      }
+    },
+    adjustments: [{op: 'replace', region: 'player.primary', node: {type: 'fragment', use: 'plainBox', id: 'override_primary'}}]
+  })
+  const protectedResult = contract.expandVisualLayoutDocument(protectedExpanded, {
+    manifestPlatforms: ['ios'],
+    manifest: baseManifest('r57.derived-protected')
+  })
+  equal(protectedResult.ok, false)
+  if (!protectedResult.ok) {
+    equal(protectedResult.reason, 'host_protected')
+    equal(protectedResult.field, 'layout.adjustments[0].node')
+  }
+
+  // Interaction conflict inside derived layout adjustments[0].node
+  const root = await mkdtemp(join(tmpdir(), 'r57-derived-conflict-'))
+  t.after(() => rm(root, {recursive: true, force: true}))
+  const manifest = {
+    ...baseManifest('r57.derived-conflict'),
+    permissions: [{name: 'player.control'}],
+    contributes: {
+      layouts: [{id: 'player_frag', title: 'Player', entry: 'layouts/player_frag.json'}],
+      widgets: [{id: 'seek_control', title: 'Seek', entry: 'widgets/seek_control.json'}]
+    }
+  }
+  const badWidget = {
+    schema: 1,
+    surface: 'player',
+    accessibleName: 'Seek playback',
+    focusable: false,
+    capabilities: ['visual.layout', 'visual.widgets', 'visual.gestures', 'input.gesture', 'input.pointer'],
+    root: {type: 'region', id: 'seek.surface', accept: 'progress'},
+    gestures: [
+      {
+        id: 'dial',
+        kind: 'rotation',
+        bindings: [
+          {event: 'end', action: 'player.seek', mapping: {input: 'angle', inMin: -180, inMax: 180, outMin: 0, outMax: 1}},
+          {event: 'tap', action: 'player.toggle'}
+        ]
+      },
+      {
+        id: 'bar',
+        kind: 'drag',
+        axis: 'x',
+        bindings: [{event: 'end', action: 'player.seek', mapping: {input: 'progress', inMin: 0, inMax: 1, outMin: 0, outMax: 1}}]
+      }
+    ]
+  }
+  const derivedWithWidget = {
+    schema: 1,
+    surface: 'player',
+    base: 'builtin/player@1',
+    platforms: ['macos'],
+    capabilities: ['visual.layout', 'visual.widgets'],
+    fragments: {
+      wrap: {
+        root: {type: 'slot', name: 'body'}
+      }
+    },
+    adjustments: [
+      {
+        op: 'replace',
+        region: 'player.accessory',
+        node: {
+          type: 'fragment',
+          use: 'wrap',
+          id: 'acc',
+          slots: {body: {type: 'widget', id: 'w1', ref: 'r57.derived-conflict/widgets/seek_control'}}
+        }
+      }
+    ]
+  }
+  await writeProject(root, manifest, {
+    'widgets/seek_control.json': badWidget,
+    'layouts/player_frag.json': derivedWithWidget,
+    'src/layouts/player_frag.ts': `export default ${JSON.stringify(derivedWithWidget, null, 2)}\n`
+  })
+  await rejects(() => buildProject(root, {write: false}), /adjustments\[0\]\.node/u)
+  await rejects(() => compileVisualSources({root, sourceDir: 'src'}), /adjustments\[0\]\.node/u)
+
+  const session = await startVisualPreview(root)
+  t.after(() => session.close())
+  const res = await fetch(`${session.url}/api/document?reference=r57.derived-conflict/layouts/player_frag`)
+  const payload = (await res.json()) as {error?: {message?: string; field?: string}}
+  ok(payload.error)
+  match(payload.error!.field ?? '', /^adjustments\[0\]\.node/u)
 })
