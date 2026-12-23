@@ -122,13 +122,14 @@
         "node": "stage",
         "part": "lyrics.body",
         "set": {
-          "text-wrap": "balance"
+          "text-wrap": "balance",
+          "text-align": "center"
         }
       },
       {
         "part": "surface",
         "set": {
-          "background": "radial-gradient(ellipse at 20% 12%, var(--layout-face-alt), transparent 67%), radial-gradient(ellipse at 84% 92%, #10303b, transparent 60%), var(--layout-face)"
+          "background": "radial-gradient(ellipse at 85% 90%, #FE86B271, transparent 52%), radial-gradient(ellipse at 0% 8%, #628EFF9C, transparent 58%), linear-gradient(155deg, #231754, #452782 56%, #82477F)"
         }
       },
       {
@@ -147,24 +148,7 @@
           "inset": "0",
           "z-index": "-1",
           "pointer-events": "none",
-          "background": "radial-gradient(circle at 79% 17%, currentColor 0 2px, #94fdfb55 3px, transparent 15px), radial-gradient(circle, currentColor .7px, transparent 1px) 0 0 / 79px 91px, radial-gradient(circle, #95ebff55 .6px, transparent 1px) 32px 19px / 53px 67px"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "lyrics.context",
-        "set": {
-          "opacity": ".46",
-          "color": "var(--layout-ink)"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "lyrics.following",
-        "set": {
-          "font-weight": "700",
-          "text-align": "center",
-          "color": "var(--layout-accent)"
+          "background": "radial-gradient(circle at 14% 16%, #FFFEDE, #FFBA95 17px, #EF7AAB 20px, #FBB5EF33 21px, transparent 51px), radial-gradient(circle at 81% 73%, #D5FFFB, #6EDDF8 22px, #8880F2 26px, #7ABFFF33 27px, transparent 62px), radial-gradient(circle, currentColor .7px, transparent 1px) 0 0 / 101px 137px"
         }
       },
       {
@@ -172,16 +156,11 @@
         "part": "lyrics.translation",
         "set": {
           "color": "var(--layout-ink)",
-          "font-size": "var(--text-14)"
-        }
-      },
-      {
-        "node": "stage",
-        "part": "shape",
-        "shape": "arc",
-        "set": {
-          "stroke": "#83CFCF",
-          "opacity": ".36"
+          "font-size": "var(--text-14)",
+          "background": "#291D5FCC",
+          "border-radius": "18px",
+          "padding": "4px 14px",
+          "display": "inline-block"
         }
       },
       {
@@ -223,6 +202,42 @@
         "minWidth": 700,
         "set": {
           "gap": "30px"
+        }
+      },
+      {
+        "node": "stage",
+        "part": "lyrics.context",
+        "set": {
+          "opacity": "0"
+        }
+      },
+      {
+        "node": "stage",
+        "part": "lyrics.following",
+        "set": {
+          "font-weight": "700",
+          "text-align": "center",
+          "color": "var(--layout-accent)"
+        }
+      },
+      {
+        "node": "stage",
+        "part": "lyrics.text",
+        "set": {
+          "display": "block",
+          "font-size": "clamp(40px, 11vw, 86px)",
+          "line-height": "1.45",
+          "letter-spacing": ".035em",
+          "text-shadow": "0 2px 0 #493268, 0 4px 0 #C85B9C, 0 6px 0 #FF96BC, 0 8px 0 #291D5F, 0 10px 12px #25104C",
+          "font-weight": "900"
+        }
+      },
+      {
+        "node": "stage",
+        "part": "playPause",
+        "set": {
+          "color": "#301E53",
+          "background": "#FFEBB9"
         }
       }
     ]

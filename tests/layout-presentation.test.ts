@@ -54,3 +54,9 @@ test('host recovery actions only inherit opaque contrasting colors', () => {
     expect(visualLayoutTokens({face, ink: '#ffffff'})).toMatchObject({'--layout-toolbar-ink': 'var(--ink)', '--layout-toolbar-face': 'var(--panel)'})
   }
 })
+
+test('only an authored lyric shadow propagates to the scoped word spans', () => {
+  const css = compilePartRules({rules: [{node: 'line', part: 'lyrics.text', set: {'text-shadow': '0 1px 0 #123456'}}]}, 'any')
+  expect(css).toContain('[data-presentation="any"] [data-layout-id="line"] .lyric-original [data-stage-word]{text-shadow:inherit}')
+  expect(compilePartRules({rules: [{node: 'line', part: 'lyrics.text', set: {color: '#123456'}}]}, 'any')).not.toContain('text-shadow')
+})

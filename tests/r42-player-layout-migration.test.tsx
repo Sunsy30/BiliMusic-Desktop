@@ -767,6 +767,7 @@ describe('R42 real built-in page tree and typed host slots', () => {
       expect(touchSelectors, selector).toContain(selector)
     }
     expect(rule(composition, ":root[data-layout='mobile'] .mobile-player-surface .lyrics-topbar")).toContain('grid-template-columns: 44px minmax(0, 1fr)')
+    expect(rule(composition, ":root[data-layout='mobile'] .builtin-page-layout .dock-controls > [data-region] > button > svg")).toContain('width: 20px; height: 20px')
     expect(rule(composition, ":root[data-layout='mobile'] .builtin-page-layout .player-dock .dock-controls > [data-region='player.primary'] > button,")).toContain('width: 44px; height: 44px')
   })
 

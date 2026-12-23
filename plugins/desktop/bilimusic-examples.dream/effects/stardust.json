@@ -5,10 +5,11 @@
     "intent": "highlight",
     "region": "lyrics.background"
   },
-  "driver": "player.progress",
+  "driver": "lyrics.line",
   "capabilities": [
-    "player.progress",
-    "visual.keyframes"
+    "visual.keyframes",
+    "text.measure",
+    "render.canvas2d"
   ],
   "platforms": [
     "macos",
@@ -21,268 +22,840 @@
   ],
   "tracks": [
     {
-      "target": "background",
-      "property": "opacity",
-      "keys": [
-        [
-          0,
-          0.26
-        ],
-        [
-          0.5,
-          0.44
-        ],
-        [
-          1,
-          0.26
-        ]
-      ],
-      "easing": "ease-in-out"
-    },
-    {
-      "target": "background",
+      "target": "self.halo0",
       "property": "scale",
       "keys": [
         [
           0,
-          1
+          0.18
         ],
         [
-          0.5,
-          1.06
+          0.22,
+          2.5
+        ],
+        [
+          0.77,
+          0.1
+        ],
+        [
+          0.96,
+          2.5
         ],
         [
           1,
-          1
+          2.7
         ]
       ],
       "easing": "ease-in-out"
     },
     {
-      "target": "self.star-1",
+      "target": "self.halo0",
       "property": "opacity",
       "keys": [
         [
           0,
-          0.2
+          0.94
         ],
         [
-          0.5,
-          0.9
+          0.19,
+          0.0
         ],
         [
-          1,
-          0.2
-        ]
-      ],
-      "easing": "ease-in-out",
-      "repeat": 2,
-      "direction": "alternate"
-    },
-    {
-      "target": "self.star-1",
-      "property": "translateX",
-      "keys": [
-        [
-          0,
-          -116
+          0.78,
+          0
         ],
         [
-          0.5,
-          46
+          0.9,
+          0.75
         ],
         [
           1,
-          128
+          0
         ]
       ],
       "easing": "ease-in-out"
     },
     {
-      "target": "self.star-1",
-      "property": "translateY",
+      "target": "self.halo1",
+      "property": "scale",
       "keys": [
         [
           0,
-          -26
+          0.18
         ],
         [
-          0.5,
-          22
+          0.265,
+          2.5
+        ],
+        [
+          0.77,
+          0.1
+        ],
+        [
+          0.973,
+          2.5
         ],
         [
           1,
-          -18
+          2.7
         ]
       ],
       "easing": "ease-in-out"
     },
     {
-      "target": "self.star-2",
+      "target": "self.halo1",
       "property": "opacity",
       "keys": [
         [
           0,
-          0.15
+          0.94
         ],
         [
-          0.5,
-          0.82
+          0.23,
+          0.0
+        ],
+        [
+          0.78,
+          0
+        ],
+        [
+          0.9,
+          0.75
         ],
         [
           1,
-          0.15
+          0
         ]
       ],
-      "easing": "ease-in-out",
-      "offset": -0.14,
-      "repeat": 2,
-      "direction": "alternate"
+      "easing": "ease-in-out"
     },
     {
-      "target": "self.star-2",
-      "property": "translateX",
+      "target": "self.halo2",
+      "property": "scale",
       "keys": [
         [
           0,
-          128
+          0.18
         ],
         [
-          0.5,
-          18
+          0.31,
+          2.5
         ],
         [
-          1,
-          -132
-        ]
-      ],
-      "easing": "ease-in-out",
-      "offset": -0.14
-    },
-    {
-      "target": "self.star-2",
-      "property": "translateY",
-      "keys": [
-        [
-          0,
-          34
+          0.77,
+          0.1
         ],
         [
-          0.5,
-          -24
+          0.986,
+          2.5
         ],
         [
           1,
-          12
+          2.7
         ]
       ],
-      "easing": "ease-in-out",
-      "offset": -0.14
+      "easing": "ease-in-out"
     },
     {
-      "target": "self.star-3",
+      "target": "self.halo2",
       "property": "opacity",
       "keys": [
         [
           0,
-          0.24
+          0.94
         ],
         [
-          0.5,
+          0.27,
+          0.0
+        ],
+        [
+          0.78,
+          0
+        ],
+        [
+          0.9,
+          0.75
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.saturn",
+      "property": "rotate",
+      "keys": [
+        [
+          0,
+          -100
+        ],
+        [
+          0.35,
+          -35
+        ],
+        [
+          0.78,
+          -12
+        ],
+        [
+          1,
+          85
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.saturn",
+      "property": "scale",
+      "keys": [
+        [
+          0,
+          0.05
+        ],
+        [
+          0.25,
+          1.16
+        ],
+        [
+          0.55,
           0.95
         ],
         [
-          1,
-          0.24
-        ]
-      ],
-      "easing": "ease-in-out",
-      "offset": 0.2,
-      "repeat": 2,
-      "direction": "alternate"
-    },
-    {
-      "target": "self.star-3",
-      "property": "translateX",
-      "keys": [
-        [
-          0,
-          -64
-        ],
-        [
-          0.5,
-          78
+          0.8,
+          1.12
         ],
         [
           1,
-          -32
+          0.1
         ]
       ],
-      "easing": "ease-in-out",
-      "offset": 0.2
+      "easing": "ease-in-out"
     },
     {
-      "target": "self.star-3",
-      "property": "scale",
-      "keys": [
-        [
-          0,
-          0.72
-        ],
-        [
-          0.5,
-          1.32
-        ],
-        [
-          1,
-          0.72
-        ]
-      ],
-      "easing": "ease-in-out",
-      "offset": 0.2
-    },
-    {
-      "target": "self.star-4",
-      "property": "opacity",
-      "keys": [
-        [
-          0,
-          0.18
-        ],
-        [
-          0.5,
-          0.78
-        ],
-        [
-          1,
-          0.18
-        ]
-      ],
-      "easing": "ease-in-out",
-      "offset": -0.28,
-      "repeat": 2,
-      "direction": "alternate"
-    },
-    {
-      "target": "self.star-4",
+      "target": "self.saturn",
       "property": "translateY",
       "keys": [
         [
           0,
-          -42
+          26
         ],
         [
-          0.5,
-          32
+          0.32,
+          -3
+        ],
+        [
+          0.71,
+          3
         ],
         [
           1,
-          -42
+          -26
         ]
       ],
-      "easing": "ease-in-out",
-      "offset": -0.28
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.shell",
+      "property": "rotate",
+      "keys": [
+        [
+          0,
+          -41
+        ],
+        [
+          0.35,
+          24
+        ],
+        [
+          0.78,
+          47
+        ],
+        [
+          1,
+          144
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.shell",
+      "property": "scale",
+      "keys": [
+        [
+          0,
+          0.05
+        ],
+        [
+          0.25,
+          1.16
+        ],
+        [
+          0.55,
+          0.95
+        ],
+        [
+          0.8,
+          1.12
+        ],
+        [
+          1,
+          0.1
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.shell",
+      "property": "translateY",
+      "keys": [
+        [
+          0,
+          26
+        ],
+        [
+          0.32,
+          -3
+        ],
+        [
+          0.71,
+          3
+        ],
+        [
+          1,
+          -26
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.comet",
+      "property": "rotate",
+      "keys": [
+        [
+          0,
+          -102
+        ],
+        [
+          0.35,
+          -37
+        ],
+        [
+          0.78,
+          -14
+        ],
+        [
+          1,
+          83
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.comet",
+      "property": "scale",
+      "keys": [
+        [
+          0,
+          0.05
+        ],
+        [
+          0.25,
+          1.16
+        ],
+        [
+          0.55,
+          0.95
+        ],
+        [
+          0.8,
+          1.12
+        ],
+        [
+          1,
+          0.1
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.comet",
+      "property": "translateY",
+      "keys": [
+        [
+          0,
+          26
+        ],
+        [
+          0.32,
+          -3
+        ],
+        [
+          0.71,
+          3
+        ],
+        [
+          1,
+          -26
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.ripple",
+      "property": "rotate",
+      "keys": [
+        [
+          0,
+          -29
+        ],
+        [
+          0.35,
+          36
+        ],
+        [
+          0.78,
+          59
+        ],
+        [
+          1,
+          156
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.ripple",
+      "property": "scale",
+      "keys": [
+        [
+          0,
+          0.05
+        ],
+        [
+          0.25,
+          1.16
+        ],
+        [
+          0.55,
+          0.95
+        ],
+        [
+          0.8,
+          1.12
+        ],
+        [
+          1,
+          0.1
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.ripple",
+      "property": "translateY",
+      "keys": [
+        [
+          0,
+          26
+        ],
+        [
+          0.32,
+          -3
+        ],
+        [
+          0.71,
+          3
+        ],
+        [
+          1,
+          -26
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.spark0",
+      "property": "scale",
+      "keys": [
+        [
+          0,
+          0.1
+        ],
+        [
+          0.2,
+          1.5
+        ],
+        [
+          0.62,
+          0.65
+        ],
+        [
+          1,
+          0.1
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.spark0",
+      "property": "rotate",
+      "keys": [
+        [
+          0,
+          -104
+        ],
+        [
+          0.5,
+          12
+        ],
+        [
+          1,
+          192
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.spark1",
+      "property": "scale",
+      "keys": [
+        [
+          0,
+          0.1
+        ],
+        [
+          0.26,
+          1.5
+        ],
+        [
+          0.67,
+          0.65
+        ],
+        [
+          1,
+          0.1
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.spark1",
+      "property": "rotate",
+      "keys": [
+        [
+          0,
+          -104
+        ],
+        [
+          0.5,
+          12
+        ],
+        [
+          1,
+          192
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.spark2",
+      "property": "scale",
+      "keys": [
+        [
+          0,
+          0.1
+        ],
+        [
+          0.32,
+          1.5
+        ],
+        [
+          0.72,
+          0.65
+        ],
+        [
+          1,
+          0.1
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.spark2",
+      "property": "rotate",
+      "keys": [
+        [
+          0,
+          -104
+        ],
+        [
+          0.5,
+          12
+        ],
+        [
+          1,
+          192
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.spark3",
+      "property": "scale",
+      "keys": [
+        [
+          0,
+          0.1
+        ],
+        [
+          0.38,
+          1.5
+        ],
+        [
+          0.77,
+          0.65
+        ],
+        [
+          1,
+          0.1
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.spark3",
+      "property": "rotate",
+      "keys": [
+        [
+          0,
+          -104
+        ],
+        [
+          0.5,
+          12
+        ],
+        [
+          1,
+          192
+        ]
+      ],
+      "easing": "ease-in-out"
+    },
+    {
+      "target": "self.dust",
+      "property": "scale",
+      "keys": [
+        [
+          0,
+          0.4
+        ],
+        [
+          0.21,
+          1
+        ],
+        [
+          0.8,
+          1.23
+        ],
+        [
+          1,
+          2.5
+        ]
+      ],
+      "easing": "ease-in-out"
     }
   ],
-  "fallback": "host"
+  "fallback": "host",
+  "drawing": {
+    "backend": "canvas2d",
+    "layers": [
+      {
+        "id": "halo0",
+        "kind": "ellipse",
+        "target": "self.halo0",
+        "x": 15.0,
+        "y": 15.0,
+        "width": 70,
+        "height": 70,
+        "color": "#FFFFFF00",
+        "stroke": "#906CFF",
+        "strokeWidth": 16
+      },
+      {
+        "id": "halo1",
+        "kind": "ellipse",
+        "target": "self.halo1",
+        "x": 15.0,
+        "y": 15.0,
+        "width": 70,
+        "height": 70,
+        "color": "#FFFFFF00",
+        "stroke": "#FF9DCF",
+        "strokeWidth": 13
+      },
+      {
+        "id": "halo2",
+        "kind": "ellipse",
+        "target": "self.halo2",
+        "x": 15.0,
+        "y": 15.0,
+        "width": 70,
+        "height": 70,
+        "color": "#FFFFFF00",
+        "stroke": "#A6FAFF",
+        "strokeWidth": 10
+      },
+      {
+        "id": "saturn",
+        "kind": "ellipse",
+        "target": "self.saturn",
+        "x": 3.0,
+        "y": 9.5,
+        "width": 22,
+        "height": 7,
+        "color": "#FFFFFF00",
+        "stroke": "#FCA9EE",
+        "strokeWidth": 5
+      },
+      {
+        "id": "shell",
+        "kind": "ellipse",
+        "target": "self.shell",
+        "x": 69.5,
+        "y": 75.5,
+        "width": 23,
+        "height": 7,
+        "color": "#FFFFFF00",
+        "stroke": "#A5F4FF",
+        "strokeWidth": 5
+      },
+      {
+        "id": "comet",
+        "kind": "ellipse",
+        "target": "self.comet",
+        "x": 79.5,
+        "y": 15.0,
+        "width": 11,
+        "height": 6,
+        "color": "#FFFFFF00",
+        "stroke": "#FFDE91",
+        "strokeWidth": 5
+      },
+      {
+        "id": "ripple",
+        "kind": "ellipse",
+        "target": "self.ripple",
+        "x": 7.5,
+        "y": 74.5,
+        "width": 9,
+        "height": 5,
+        "color": "#FFFFFF00",
+        "stroke": "#AF94FF",
+        "strokeWidth": 5
+      },
+      {
+        "id": "spark00",
+        "kind": "rect",
+        "target": "self.spark0",
+        "x": 27.725,
+        "y": 74.0,
+        "width": 0.55,
+        "height": 4,
+        "color": "#FFF8BA",
+        "radius": 3
+      },
+      {
+        "id": "spark01",
+        "kind": "rect",
+        "target": "self.spark0",
+        "x": 26.5,
+        "y": 75.725,
+        "width": 3,
+        "height": 0.55,
+        "color": "#FFF8BA",
+        "radius": 3
+      },
+      {
+        "id": "spark10",
+        "kind": "rect",
+        "target": "self.spark1",
+        "x": 67.725,
+        "y": 15.0,
+        "width": 0.55,
+        "height": 4,
+        "color": "#B9FFFF",
+        "radius": 3
+      },
+      {
+        "id": "spark11",
+        "kind": "rect",
+        "target": "self.spark1",
+        "x": 66.5,
+        "y": 16.725,
+        "width": 3,
+        "height": 0.55,
+        "color": "#B9FFFF",
+        "radius": 3
+      },
+      {
+        "id": "spark20",
+        "kind": "rect",
+        "target": "self.spark2",
+        "x": 6.725,
+        "y": 35.0,
+        "width": 0.55,
+        "height": 4,
+        "color": "#FBB6F5",
+        "radius": 3
+      },
+      {
+        "id": "spark21",
+        "kind": "rect",
+        "target": "self.spark2",
+        "x": 5.5,
+        "y": 36.725,
+        "width": 3,
+        "height": 0.55,
+        "color": "#FBB6F5",
+        "radius": 3
+      },
+      {
+        "id": "spark30",
+        "kind": "rect",
+        "target": "self.spark3",
+        "x": 90.725,
+        "y": 60.0,
+        "width": 0.55,
+        "height": 4,
+        "color": "#FFF8BA",
+        "radius": 3
+      },
+      {
+        "id": "spark31",
+        "kind": "rect",
+        "target": "self.spark3",
+        "x": 89.5,
+        "y": 61.725,
+        "width": 3,
+        "height": 0.55,
+        "color": "#FFF8BA",
+        "radius": 3
+      },
+      {
+        "id": "dust",
+        "target": "self.dust",
+        "kind": "particles",
+        "x": 0,
+        "y": 0,
+        "width": 100,
+        "height": 100,
+        "count": 76,
+        "size": 0.85,
+        "seed": 58,
+        "color": "#FFF5DB"
+      }
+    ]
+  }
 }

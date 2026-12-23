@@ -5,15 +5,15 @@
     "lyrics.boat": "bilimusic-examples.dream/effects/rowboat-path",
     "lyrics.background": "bilimusic-examples.dream/effects/stardust",
     "player.primary": "host/controls/playPause",
-    "lyrics.path": "bilimusic-examples.dream/effects/verse"
+    "lyrics.bilingual": "bilimusic-examples.dream/effects/verse"
   },
   "params": {
-    "accent": "#62E7EF",
+    "accent": "#F6D2FF",
     "accent_alt": "#83CFCF",
-    "face": "#07111B",
-    "face_alt": "#153040",
+    "face": "#040D20",
+    "face_alt": "#123C56",
     "rim": "#40717C",
-    "ink": "#C9F6F2",
+    "ink": "#E4F6FD",
     "glow": 0.5,
     "surface_alpha": 0.54
   },
@@ -34,7 +34,7 @@
       "id": "lyric_color",
       "type": "color",
       "label": "歌词与背景色调",
-      "default": "#62E7EF",
+      "default": "#F6D2FF",
       "group": "外观",
       "order": 10,
       "bindings": [

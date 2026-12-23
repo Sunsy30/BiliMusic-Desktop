@@ -1152,7 +1152,10 @@ function VisualLayoutViewBody({
   const layoutCapabilities = [...layoutCapabilitySet].sort(compareText)
   const playerBarHost = surface === 'player-bar' && hostLayout && width > 0 ? {mobile: hostLayout === 'mobile', width} : undefined
   const surfaceCapabilities = requiredCapabilitiesForLayout(root, surface, {hostDisplayToggle, ...(playerBarHost ? {playerBarHost} : {})})
-  const requiredCapabilities = volumeTemplate ? surfaceCapabilities.filter(capability => capability !== 'volume') : surfaceCapabilities
+  // A healthy plugin page owns its controls. Keep the host rail for
+  // recovery and for built-in surfaces with missing or clipped controls.
+  const pluginPage = activePluginManaged && layoutAuthorized && !activeRecovery && (surface === 'player' || surface === 'compact-player' || surface === 'lyrics')
+  const requiredCapabilities = pluginPage ? [] : volumeTemplate ? surfaceCapabilities.filter(capability => capability !== 'volume') : surfaceCapabilities
   const stateUnavailableCapabilities = new Set<LayoutHostCapability>()
   for (const check of layoutChecks) {
     if (check.capability && !check.declaredAvailable && check.declaredReason && ['no_track', 'no_duration', 'not_applicable', 'missing_callback'].includes(check.declaredReason)) stateUnavailableCapabilities.add(check.capability)
@@ -1316,7 +1319,7 @@ function VisualLayoutViewBody({
       ) : (
         content
       )}
-      {!inactive && (
+      {!inactive && !pluginPage && (
         <div className="visual-layout-safety" role="group" aria-label="播放页安全控条">
           {safetyContent}
           {activeRecovery && !localPreview && <VisualRecoveryControls surface={surface} callbacks={mergedCallbacks} onRestore={restoreBuiltin} showPlay={false} showBack={false} showRestore />}

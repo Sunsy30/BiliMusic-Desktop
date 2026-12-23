@@ -135,6 +135,12 @@ export function presentationBackdrop(presentation?: LayoutPresentation) {
   return parseLayoutPresentation(presentation).rules.find(rule => rule.part === 'surface' && !rule.node && !rule.minWidth && !rule.maxHeight)?.set.background
 }
 
+// Stage word spans reset the platform shadow. Forward only an explicitly
+// authored line shadow, keeping it inside this presentation and its media rule.
+function wordShadow(target: string, part: string, declared: boolean) {
+  return part === 'lyrics.text' && declared ? target + ' [data-stage-word]{text-shadow:inherit}' : ''
+}
+
 export function compilePartRules(presentation: LayoutPresentation | undefined, scope: string, overrides: readonly VisualStyleOverride[] = []) {
   const parsed = presentation ? parseLayoutPresentation(presentation) : {rules: []}
   const {rules, navigation} = parsed
@@ -154,7 +160,7 @@ export function compilePartRules(presentation: LayoutPresentation | undefined, s
         Object.entries(set)
           .map(([k, v]) => k + ':' + v)
           .join(';') +
-        '}'
+        '}' + wordShadow(target, part, 'text-shadow' in set)
       return media ? '@media ' + media + '{' + body + '}' : body
     })
     .join('\n')
@@ -164,7 +170,7 @@ export function compilePartRules(presentation: LayoutPresentation | undefined, s
       const base = root + ' [data-layout-id="' + node + '"]'
       const target = base + (parts[part] && part !== 'background' ? ' ' : '') + parts[part]
       const content = part === 'background' ? 'content:"";pointer-events:none;' : ''
-      return target + '{' + content + property + ':' + value + '}'
+      return target + '{' + content + property + ':' + value + '}' + wordShadow(target, part, property === 'text-shadow')
     })
     .join('\n')
   return [base, overrideRules].filter(Boolean).join('\n')

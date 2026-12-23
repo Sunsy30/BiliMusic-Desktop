@@ -131,7 +131,7 @@ export const platformHandlers: Record<string, Handler> = {
       locale: navigator.language,
       protocols: {...HOST_CONTRACTS, 'standard-ui': PROTOCOL_VERSIONS['standard-ui'], 'standard-navigation': PROTOCOL_VERSIONS['standard-navigation'], ...(handlers['player.playList'] && handlers['player.getQueueEntries'] ? {'player.queue-entries': PROTOCOL_VERSIONS['player.queue-entries']} : {})},
       components: Object.keys(STANDARD_COMPONENTS),
-      features: [...Object.keys(handlers).filter(key => !key.startsWith('$')), ...STANDARD_UI_FEATURES, ...windowFeaturesFor(snapshot.platform)],
+      features: [...Object.keys(handlers).filter(key => !key.startsWith('$')), ...STANDARD_UI_FEATURES, 'standard-ui.header-search', ...windowFeaturesFor(snapshot.platform)],
       capabilities: {...Object.fromEntries(capabilities), 'network.serve': networkServeCapability},
       limits: {fileChunkBytes: FILE_CHUNK_BYTES, audioDurationMs: 15000}
     }

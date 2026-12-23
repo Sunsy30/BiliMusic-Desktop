@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import {cleanup, fireEvent, render, waitFor} from '@testing-library/react'
+import {cleanup, render} from '@testing-library/react'
 import {afterEach, expect, test, vi} from 'vitest'
 import type {FloatingLyricsLayout} from '../src/features/lyrics/floatingLyricsLayout'
 import type {VisualLayoutDocument, VisualLayoutNode} from '../src/features/visual/layout'
@@ -284,19 +284,15 @@ test('hide keeps the original optional declaration and binding while suppressing
   }
 })
 
-test('hiding a transport region keeps required playback actions reachable through the safety rail', async () => {
+test('a plugin can hide transport without the host adding it back in preview', () => {
   resetPlayer()
   const hidden = expandedDocument('player', [{op: 'hide', region: 'player.transport'}])
   const snapshot = layoutSnapshot(hidden)
   const view = render(<VisualLayoutView snapshot={snapshot} layout={hidden} layoutRef="test.pkg/layouts/derived" surface="player" preview previewWidth={390} lyrics={<div>歌词</div>} />)
   expect(view.container.querySelectorAll('[data-region="player.transport"]').length).toBe(0)
-  expect(view.container.querySelector('.visual-layout-safety-controls') !== null).toBe(true)
-  const play = view.getByRole('button', {name: '暂停'}) as HTMLButtonElement
-  expect(play.disabled).toBe(false)
-  fireEvent.click(play)
-  await waitFor(() => {
-    expect(view.queryByRole('button', {name: '播放'}) !== null).toBe(true)
-  })
+  expect(view.container.querySelector('.visual-layout-safety')).toBeNull()
+  expect(view.queryByRole('button', {name: '暂停'})).toBeNull()
+  expect(view.queryByRole('button', {name: '播放'})).toBeNull()
   expect(view.container.querySelector('[data-region="player.progress"]') !== null).toBe(true)
   expect(view.container.querySelector('[data-region="player.primary"]') === null).toBe(true)
   view.unmount()

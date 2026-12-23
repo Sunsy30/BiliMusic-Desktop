@@ -3,6 +3,7 @@ import {ActionMenu} from '../../shared/ActionMenu'
 import {ListBackToTop} from '../../shared/ListBackToTop'
 import {ListSkeleton} from '../../shared/ListSkeleton'
 import {Artwork} from '../../shared/Artwork'
+import {createPortal} from 'react-dom'
 import {ResourceIcon} from '../../shared/icons'
 import {useStickyState} from '../../shared/useStickyState'
 import {isDetailHeader, useStandardPages, type StandardPage} from './standardPages'
@@ -1007,7 +1008,111 @@ function StandardBody({
   )
 }
 
-export function StandardView({page, active = true}: Readonly<{page: StandardPage; active?: boolean}>) {
+function PageSearch({page, id, slot}: Readonly<{page: StandardPage; id: number; slot?: HTMLElement | null}>) {
+  const tree = page.runtime.tree
+  useSyncExternalStore(
+    useCallback(fn => tree.subscribe(id, fn), [tree, id]),
+    () => tree.row(id)
+  )
+  const model = tree.model(id)
+  const props = model?.component === 'Input' ? model.props : undefined
+  const [open, setOpen] = useState(Boolean(props?.value))
+  const trigger = useRef<HTMLButtonElement>(null)
+  const input = useRef<HTMLInputElement>(null)
+  const restore = useRef(false)
+  const submitted = useRef(false)
+  useLayoutEffect(() => {
+    if (open && restore.current) input.current?.focus()
+    if (!open && restore.current) trigger.current?.focus()
+    restore.current = false
+  }, [open])
+  if (!props) return null
+  const cancel = () => {
+    restore.current = true
+    setOpen(false)
+    if (submitted.current || props.value) void page.event(id, 'submit', '')
+    submitted.current = false
+  }
+  const content = (
+    <div className={css.pageSearch} data-open={open}>
+      <button
+        type="button"
+        hidden={open}
+        className="ui-btn ui-btn-ghost"
+        aria-label={props.label}
+        aria-expanded={open}
+        data-focus="page-search-open"
+        onClick={() => {
+          restore.current = true
+          setOpen(true)
+        }}
+        ref={trigger}
+      >
+        <ResourceIcon owner={page.owner} icon={{kind: 'host', id: 'search'}} size={19} />
+      </button>
+      {open && (
+        <form
+          role="search"
+          onSubmit={event => {
+            event.preventDefault()
+            submitted.current = true
+            void page.event(id, 'submit', input.current?.value ?? '')
+          }}
+        >
+          <input
+            onKeyDown={event => {
+              if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                event.stopPropagation()
+                cancel()
+              }
+            }}
+            className={css.input}
+            type="search"
+            data-focus="page-search-input"
+            ref={input}
+            aria-label={props.label}
+            placeholder={props.placeholder}
+            defaultValue={props.value}
+            maxLength={props.maxLength ?? 4096}
+            enterKeyHint="search"
+          />
+          <button type="submit" className="ui-btn ui-btn-ghost" data-focus="page-search-submit" aria-label="搜索">
+            <ResourceIcon owner={page.owner} icon={{kind: 'host', id: 'search'}} size={19} />
+          </button>
+          <button type="button" className="ui-btn ui-btn-ghost" data-focus="page-search-close" aria-label="取消搜索" onClick={cancel}>
+            取消
+          </button>
+        </form>
+      )}
+    </div>
+  )
+  return slot ? createPortal(content, slot) : content
+}
+
+function leadingSearch(tree: StandardPage['runtime']['tree'], id: number) {
+  const node = tree.model(id)
+  const actions = tree.row(id)?.actions
+  return node?.component === 'Input' &&
+    node.props.enterKeyHint === 'search' &&
+    !node.props.disabled &&
+    !node.props.description &&
+    !node.props.labelPosition &&
+    !node.props.invalid &&
+    !node.props.autofocus &&
+    !node.props.leadingIcon &&
+    !node.props.clearable &&
+    node.props.resetKey === undefined &&
+    !node.props.draftOwner &&
+    !node.props.inputMode &&
+    !node.props.autoComplete &&
+    actions?.submit &&
+    !actions.input
+    ? id
+    : undefined
+}
+
+export function StandardView({page, active = true, searchSlot}: Readonly<{page: StandardPage; active?: boolean; searchSlot?: HTMLElement | null}>) {
   const tree = page.runtime.tree
   const {loading, error, route, exited} = page.status()
   const pageHost = useRef<HTMLDivElement>(null)
@@ -1025,7 +1130,11 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     () => isDetailHeader(tree, nested)
   )
   // A page-level overlay must not change the scroll shell or remount its list.
-  const bodyRoots = roots.filter(id => tree.model(id)?.component !== 'Dialog')
+  const searchId = useSyncExternalStore(
+    useCallback(fn => tree.subscribe('commit', fn), [tree]),
+    () => (roots.length > 1 ? leadingSearch(tree, roots[0]) : undefined)
+  )
+  const bodyRoots = roots.filter(id => id !== searchId && tree.model(id)?.component !== 'Dialog')
   const subscribeStructure = useCallback((fn: () => void) => tree.subscribe('commit', fn), [tree])
   // Descendant patches can change a wrapper Stack's children without changing
   // the root list. Track only a compact structural signature.
@@ -1133,6 +1242,7 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
   const persistentHeader = shell.mode === 'persistent' || shell.mode === 'stack-persistent'
   return (
     <div className={'stage-scroll ' + css.page} ref={pageHost} data-standard-page={page.id} data-material-role="canvas" data-detail-header={detail || undefined} data-chrome-mode={persistentHeader ? 'persistent' : undefined} aria-busy={loading}>
+      {active && !hidden && !exited && searchId !== undefined && <PageSearch page={page} id={searchId} slot={searchSlot} />}
       {shell.mode === 'persistent' && (
         <div className={'standard-sticky-header ' + css.persistentHeader} data-sticky-mode="persistent">
           {nodes(shell.lead, true)}
@@ -1156,11 +1266,11 @@ export function StandardView({page, active = true}: Readonly<{page: StandardPage
     </div>
   )
 }
-export function StandardOutlet({current}: Readonly<{current?: string}>) {
+export function StandardOutlet({current, searchSlot}: Readonly<{current?: string; searchSlot?: HTMLElement | null}>) {
   const pages = useStandardPages(state => state.pages)
   return pages.map(page => (
     <Activity key={page.id} mode={page.id === current ? 'visible' : 'hidden'}>
-      <StandardView page={page} active={page.id === current} />
+      <StandardView page={page} searchSlot={searchSlot} active={page.id === current} />
     </Activity>
   ))
 }

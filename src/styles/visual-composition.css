@@ -1449,6 +1449,7 @@
     appearance: none;
   }
 
+  :root[data-layout='mobile'] .builtin-page-layout .dock-controls > [data-region] > button > svg,
   :root[data-layout='mobile'] .builtin-bar-layout .dock-controls > [data-region] > button > svg {
     display: block;
     flex-shrink: 0;

@@ -128,3 +128,11 @@
   from { opacity: 0; transform: translateY(5px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+.standard-search-slot {
+  flex: 1 0 44px;
+  min-width: 0;
+}
+.standard-search-slot:empty { display: none; }
+
+.standard-search-slot:has([data-open="true"]) { flex-basis: min(65%, 420px); }

@@ -978,6 +978,27 @@ describe('R44 real mounted controls, local degradation and tree-outside recovery
     }
   })
 
+  test.each(['player', 'compact-player', 'lyrics'])('healthy plugin %s pages render only the selected controls', async surface => {
+    playerFixture.reset()
+    const host = await mountRestoreHost(restoreMemoryStorage())
+    try {
+      await setVisualPreference({scope: 'device', device: 'desktop', target: 'layout:player', choice: 'test.pkg/layouts/player'})
+      const snapshot = getVisualSelection()
+      const resolved = resolveVisualSurfaceLayout(snapshot, getVisualComposition(), ['layout:player'], 'player')
+      if (resolved?.entry.kind !== 'plugin') throw new Error('Expected plugin layout')
+      const view = render(
+        <VisualLayoutView snapshot={snapshot} layout={resolved.layout} layoutRef={resolved.layoutRef} layoutEntry={resolved.entry}
+          surface={surface} params={resolved.params} callbacks={{onBack: vi.fn()}} onCustomize={vi.fn()} onReset={vi.fn()} previewWidth={390} />
+      )
+      expect(view.container.querySelector('[data-region="player.transport"]')).not.toBeNull()
+      expect(view.container.querySelector('.visual-layout-safety')).toBeNull()
+      expect(view.container.querySelector('.visual-host-volume')).toBeNull()
+      view.unmount()
+    } finally {
+      host.stop()
+    }
+  })
+
   test('a stale layout snapshot cannot commit default restore or clear the current composition override', async () => {
     playerFixture.reset()
     const storage = restoreMemoryStorage()

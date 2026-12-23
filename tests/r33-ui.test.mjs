@@ -199,7 +199,7 @@ function clearSnapshot() {
   }
 }
 
-test('layout renderer assembles regions, host controls and turntable, toggles lyrics/cover and keeps safety entry reachable', async () => {
+test('layout renderer assembles regions, host controls and turntable, toggles lyrics/cover and omits host editing tools', async () => {
   resetPlayer()
   const snapshot = clearSnapshot()
   const manifestFor = entry => (entry.plugin === 'clear.dream' ? clearManifest : {id: 'luna.type', platforms: clearManifest.platforms})
@@ -227,10 +227,10 @@ test('layout renderer assembles regions, host controls and turntable, toggles ly
   assert.ok(view.getByRole('button', {name: '取消喜欢'}))
   assert.ok(view.getByRole('slider', {name: '播放进度'}))
   assert.ok(view.container.querySelector('.visual-layout-safety-controls') === null, 'complete layout does not show fallback controls')
-  fireEvent.click(view.getByRole('button', {name: '自定义播放搭配'}))
-  fireEvent.click(view.getByRole('button', {name: '恢复默认搭配'}))
-  assert.equal(customized, 1)
-  assert.equal(reset, 1)
+  assert.ok(view.queryByRole('button', {name: '自定义播放搭配'}) === null)
+  assert.ok(view.queryByRole('button', {name: '恢复默认搭配'}) === null)
+  assert.equal(customized, 0)
+  assert.equal(reset, 0)
 
   fireEvent.click(view.getByRole('button', {name: '切换歌词与封面'}))
   assert.ok(view.container.querySelector('.visual-cover-display'))
@@ -239,7 +239,7 @@ test('layout renderer assembles regions, host controls and turntable, toggles ly
   view.unmount()
 })
 
-test('missing optional dependency collapses its region while required controls and safety rail stay usable', () => {
+test('missing optional dependency collapses its region and explicit controls stay usable', () => {
   resetPlayer()
   const layout = {
     schema: 1,
@@ -251,6 +251,8 @@ test('missing optional dependency collapses its region while required controls a
       children: [
         {type: 'region', id: 'player.lyrics', accept: 'text.line', grow: 1},
         {type: 'region', id: 'player.accessory', accept: 'widget', optional: true},
+        {type: 'component', ref: 'host/controls/volume'},
+        {type: 'component', ref: 'host/controls/seek'},
         {type: 'region', id: 'player.primary', accept: 'control', requiredAction: 'playPause'}
       ]
     }
@@ -283,8 +285,8 @@ test('missing optional dependency collapses its region while required controls a
     })
   )
   assert.ok(view.container.querySelector('[data-region="player.accessory"]') === null)
-  assert.ok(view.container.querySelector('.visual-layout-safety-controls'))
-  for (const label of ['返回完整播放页', '上一首', '下一首', '取消喜欢', '切换歌词与封面', '播放队列']) assert.ok(view.getByRole('button', {name: label}), label)
+  assert.ok(view.container.querySelector('.visual-layout-safety') === null)
+  for (const label of ['返回完整播放页', '上一首', '下一首', '取消喜欢', '切换歌词与封面', '播放队列']) assert.ok(view.queryByRole('button', {name: label}) === null, label)
   assert.ok(view.getByRole('slider', {name: '播放进度'}))
   const volume = view.getByRole('slider', {name: '音量'})
   assert.equal(volume.disabled, false)
@@ -402,32 +404,34 @@ function gestureLayout({action, controls = ['mode'], status = 'playing', widget 
   })
 }
 
-test('mode alone cannot suppress play/pause and a mounted toggle is not duplicated', () => {
+test('plugin mode does not imply play/pause and a declared toggle is not duplicated', () => {
   for (const status of ['playing', 'paused']) {
     for (const controls of [['mode'], ['mode', 'playPause']]) {
       const view = render(gestureLayout({status, controls, widget: false}))
-      fireEvent.click(view.getByRole('button', {name: status === 'playing' ? '暂停' : '播放'}))
-      assert.deepEqual(globalThis.__r33Player.state.calls, [['toggle']])
+      const toggle = view.queryByRole('button', {name: status === 'playing' ? '暂停' : '播放'})
+      assert.equal(Boolean(toggle), controls.includes('playPause'))
+      if (toggle) fireEvent.click(toggle)
+      assert.deepEqual(globalThis.__r33Player.state.calls, toggle ? [['toggle']] : [])
       view.unmount()
     }
   }
 })
 
-test('same drag maps to volume or seek, keeps keyboard access and restores missing controls', () => {
+test('same drag maps to volume or seek, keeps keyboard access without injecting extra controls', () => {
   const view = render(gestureLayout({action: 'player.setVolume'}))
   const mounted = () => view.container.querySelector('[data-region="player.accessory"] [role="slider"]')
   assert.ok(mounted())
   fireEvent.keyDown(mounted(), {key: 'ArrowRight'})
   assert.equal(globalThis.__r33Player.state.volume, 0.51)
-  assert.ok(view.getByRole('slider', {name: '播放进度'}))
+  assert.ok(view.queryByRole('slider', {name: '播放进度'}) === null)
   view.rerender(gestureLayout({action: 'player.seek'}))
   assert.equal(mounted().getAttribute('aria-valuenow'), '18')
   fireEvent.keyDown(mounted(), {key: 'ArrowRight'})
   assert.deepEqual(globalThis.__r33Player.state.calls, [['seek', 34.2]])
-  assert.equal(view.getAllByRole('slider').length, 2)
+  assert.equal(view.getAllByRole('slider').length, 1)
   view.rerender(gestureLayout({action: 'player.seek', widget: false}))
-  assert.ok(view.getByRole('slider', {name: '播放进度'}))
-  assert.ok(view.getByRole('slider', {name: '音量'}))
+  assert.ok(view.queryByRole('slider', {name: '播放进度'}) === null)
+  assert.ok(view.queryByRole('slider', {name: '音量'}) === null)
 })
 
 function dragEvent(element, type, x) {
@@ -451,15 +455,15 @@ test('seek previews updates, cancels without a write, and commits exactly once o
   assert.deepEqual(globalThis.__r33Player.state.calls, [['seek', 135]])
 })
 
-test('gesture shape and action are independent, invalid bindings keep reachable defaults', () => {
+test('gesture shape and action are independent, invalid bindings do not inject controls', () => {
   const view = render(gestureLayout({action: 'player.seek', dial: true}))
   const dial = view.getByRole('slider', {name: '播放进度'})
   assert.ok(dial.matches('.visual-volume-dial'))
   fireEvent.keyDown(dial, {key: 'End'})
   assert.deepEqual(globalThis.__r33Player.state.calls, [['seek', 180]])
   view.rerender(gestureLayout({action: 'invalid.action'}))
-  assert.ok(view.getByRole('slider', {name: '播放进度'}).closest('.visual-layout-safety'))
-  assert.ok(view.getByRole('slider', {name: '音量'}).closest('.visual-layout-safety'))
+  assert.ok(view.container.querySelector('.visual-layout-safety') === null)
+  assert.equal(view.queryAllByRole('slider').length, 0)
 })
 
 test('a replay of the same track invalidates the old drag and a lost grant restores host controls', () => {

@@ -228,6 +228,21 @@ describe('R55 official visual preset options', () => {
     }
   })
 
+  test('dream keeps one line in follow mode and choreographs both ends of each line', async () => {
+    const verse = await readJson('../plugins/desktop/bilimusic-examples.dream/effects/verse.json')
+    expect(verse.driver).toBe('lyrics.line')
+    const tracks = verse.tracks as Array<{target: string; property: string; keys: number[][]}>
+    const opacity = tracks.find(t => t.target === 'text.line' && t.property === 'opacity')!.keys
+    expect(opacity[0][1]).toBeLessThan(0.5)
+    expect(opacity.at(-1)![1]).toBeLessThan(0.5)
+    expect(opacity.at(-1)![1]).toBeGreaterThan(0)
+    expect(opacity.some(([, value]) => value === 1)).toBe(true)
+    for (const surface of ['lyrics', 'player']) {
+      const layout = await readJson(`../plugins/desktop/bilimusic-examples.dream/layouts/${surface}.json`)
+      expect(layout.presentation).toMatchObject({rules: expect.arrayContaining([expect.objectContaining({part: 'lyrics.context', set: {opacity: '0'}})])})
+    }
+  })
+
   test('dream verse effect uses opacity track instead of fixed text.word color track', async () => {
     const verse = await readJson('../plugins/desktop/bilimusic-examples.dream/effects/verse.json')
     const tracks = verse.tracks as Array<{target: string; property: string}>

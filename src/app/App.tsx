@@ -178,6 +178,7 @@ export function App() {
   const pluginUnread = usePluginStore(unreadPluginUpdates) > 0
   const feedbackUnread = useFeedbackUpdates(state => state.unreadIds.size > 0)
   const myNavigationLabel = ['我的', syncAttention, updateAvailable && '有新版本', feedbackUnread && '反馈有新进展', pluginUnread && '插件有更新'].filter(Boolean).join('，')
+  const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null)
   const [playlistsExpanded, setPlaylistsExpanded] = useState(() => localStorage.getItem('playlists-expanded') !== 'false')
   const [sleepTimerOpen, setSleepTimerOpen] = useState(false)
   const searchInput = useRef<HTMLInputElement>(null)
@@ -1462,6 +1463,7 @@ export function App() {
                   {embeddedView.decoration && <ContributionIcon {...embeddedView.decoration} size={20} />}
                   {embeddedView.title}
                 </h1>
+                {embeddedView.standard && <div className="standard-search-slot" ref={setSearchSlot} />}
               </header>
             ) : extensionsActive ? (
               <header className="topbar recommendation-topbar">
@@ -1539,7 +1541,7 @@ export function App() {
               </form>
             )}
 
-            <StandardOutlet current={embeddedActive && embeddedView?.standard ? embeddedView.view : undefined} />
+            <StandardOutlet searchSlot={searchSlot} current={embeddedActive && embeddedView?.standard ? embeddedView.view : undefined} />
             {embeddedActive && embeddedView && !embeddedView.standard && <EmbeddedExtensionPage key={embeddedView.view} view={embeddedView} sidePanel={!isMobile && queuePresent ? queuePanel : undefined} blocked={miniMode || lyricsPresent || (isMobile && queuePresent)} />}
             <div className="stage-scroll" ref={searchScroll} hidden={!searchActive}>
               <ListActivity.Provider value={searchActive}>
