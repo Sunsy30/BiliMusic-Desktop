@@ -1275,7 +1275,6 @@
 }
 
 .composition-param-group {
-  container-type: inline-size;
   display: grid;
   grid-gap: 6px;
   min-width: 0;
@@ -1458,9 +1457,9 @@
 }
 
 .composition-param[data-param-type='boolean'] {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: 1fr auto;
   align-items: center;
-  padding-block: 2px;
+  padding: 2px 8px;
 }
 
 .composition-param[data-param-type='boolean'] label {
@@ -1503,20 +1502,30 @@
   opacity: 0.5;
 }
 
-@container (min-width: 268px) {
-  .composition-param[data-param-type='enum'] {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-    align-items: center;
-    padding-block: 2px;
-  }
+.composition-param[data-param-type='enum'],
+.composition-param[data-param-type='number'] {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 2px 8px;
 }
 
-@container (min-width: 320px) {
-  .composition-param[data-param-type='number'] {
-    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
-    align-items: center;
-    padding-block: 2px;
-  }
+.composition-param[data-param-type='enum'] > * {
+  flex: 3 1 147px;
+  min-width: 0;
+}
+
+.composition-param[data-param-type='number'] > * {
+  flex: 3 1 178px;
+  min-width: 0;
+}
+
+.composition-param[data-param-type='enum'] > .composition-param-label {
+  flex: 2 1 98px;
+}
+
+.composition-param[data-param-type='number'] > .composition-param-label {
+  flex: 2 1 119px;
 }
 
 .composition-diff {
