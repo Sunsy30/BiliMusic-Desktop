@@ -107,6 +107,64 @@ function verifyEntrySource(files: ReadonlyMap<string, Uint8Array>, entry: string
   }
 }
 
+/** Failure context attached to errors thrown while validating a single visual contribution. */
+export interface VisualValidationFailure {
+  category: 'layouts' | 'widgets' | 'effects' | 'presets'
+  id: string
+  entry: string
+  document: unknown
+  surface?: string
+}
+
+const visualValidationFailures = new WeakMap<object, VisualValidationFailure>()
+
+/** Return the failing visual contribution context recorded for a thrown validation error, if any. */
+export function getVisualValidationFailure(error: unknown): VisualValidationFailure | undefined {
+  return error && typeof error === 'object' ? visualValidationFailures.get(error) : undefined
+}
+
+function failureSurface(category: VisualValidationFailure['category'], document: unknown, documents: ReadonlyMap<string, unknown>): string | undefined {
+  if (!document || typeof document !== 'object' || Array.isArray(document)) return undefined
+  const record = document as Record<string, unknown>
+  if (typeof record.surface === 'string') return record.surface
+  if (category === 'presets' && typeof record.layout === 'string') {
+    const layout = documents.get(record.layout)
+    if (layout && typeof layout === 'object' && !Array.isArray(layout) && typeof (layout as Record<string, unknown>).surface === 'string') {
+      return (layout as Record<string, unknown>).surface as string
+    }
+  }
+  return undefined
+}
+
+interface VisualEntryValidation {
+  manifest: PluginManifest
+  category: VisualValidationFailure['category']
+  id: string
+  document: unknown
+  documents: ReadonlyMap<string, unknown>
+}
+
+function validateVisualEntry(input: VisualEntryValidation): void {
+  const {manifest, category, id, document, documents} = input
+  const contribution = manifest.contributes?.[category]?.find(item => item.id === id)
+  try {
+    validateVisualDocument(manifest, category, document, {documents})
+  } catch (error) {
+    if (error && typeof error === 'object' && contribution) {
+      const surface = failureSurface(category, document, documents)
+      visualValidationFailures.set(error, {
+        category,
+        id,
+        entry: contribution.entry,
+        document,
+        ...(surface ? {surface} : {})
+      })
+    }
+    throw error
+  }
+  check(contribution !== undefined, `Missing visual declaration: ${category}/${id}`)
+}
+
 // eslint-disable-next-line sonarjs/cognitive-complexity -- Package validation collects all visual documents before cross-file option checks.
 function verifyVisualContributions(files: ReadonlyMap<string, Uint8Array>, manifest: PluginManifest): void {
   const layouts = new Map<string, unknown>()
@@ -132,7 +190,6 @@ function verifyVisualContributions(files: ReadonlyMap<string, Uint8Array>, manif
       else presets.set(contribution.id, document)
     }
   }
-  const context = {documents}
   const nonPresets = [
     ['layouts', layouts],
     ['widgets', widgets],
@@ -140,15 +197,11 @@ function verifyVisualContributions(files: ReadonlyMap<string, Uint8Array>, manif
   ] as const
   for (const [category, list] of nonPresets) {
     for (const [id, document] of list) {
-      const contribution = manifest.contributes?.[category]?.find(item => item.id === id)
-      validateVisualDocument(manifest, category, document, context)
-      check(contribution !== undefined, `Missing visual declaration: ${category}/${id}`)
+      validateVisualEntry({manifest, category, id, document, documents})
     }
   }
   for (const [id, document] of presets) {
-    const contribution = manifest.contributes?.presets?.find(item => item.id === id)
-    validateVisualDocument(manifest, 'presets', document, context)
-    check(contribution !== undefined, `Missing visual declaration: presets/${id}`)
+    validateVisualEntry({manifest, category: 'presets', id, document, documents})
   }
   validateVisualPackage(manifest, layouts, widgets)
 }

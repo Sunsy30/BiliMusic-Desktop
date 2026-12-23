@@ -6,10 +6,11 @@ import {dirname, join, resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import type {PluginManifest} from '@bilimusic/plugin-sdk'
 import {build, type BuildOptions as EsbuildOptions, type Metafile, type Plugin} from 'esbuild'
-import {buildPluginArchive, LIMITS, readPluginArchive} from '../dist/archive.js'
+import {buildPluginArchive, getVisualValidationFailure, LIMITS, readPluginArchive} from '../dist/archive.js'
 import {expandLayoutJsonBytes} from './fragments.mjs'
 import {assertFragmentInteractions, collectLayoutWidgetRefs} from './fragment-interactions.mjs'
 import {contract, sdkRoot} from '../dist/sdk-source.js'
+import {enhanceVisualReferenceError} from './visual-reference-diagnostics.mjs'
 import {classifyStandardPreactSpecifier, resolveStandardPreactRuntime, standardPreactSubpathMessage, STANDARD_PREACT_ERRORS, StandardPreactError, validateAuthorPreactProject, type StandardPreactRuntime, type StandardPreactRuntimeSubpath} from '../dist/standard-preact.js'
 
 export {sdkRoot}
@@ -344,7 +345,21 @@ export async function buildProject(root: string, {version, write = true, output}
   const expandedLayouts = await collectProjectAssets(sourceFiles, {directory, viewTargets, layoutEntries, entries})
   validateExpandedLayouts(manifest, expandedLayouts, entries)
 
-  const bytes = buildPluginArchive(entries)
+  let bytes: Uint8Array
+  try {
+    bytes = buildPluginArchive(entries)
+  } catch (error) {
+    const failure = getVisualValidationFailure(error)
+    if (failure) {
+      throw enhanceVisualReferenceError(error, {
+        category: failure.category,
+        source: failure.entry,
+        document: failure.document,
+        ...(failure.surface ? {surface: failure.surface} : {})
+      })
+    }
+    throw error
+  }
   const sha256 = createHash('sha256').update(bytes).digest('hex')
   const path = resolve(directory, output ?? join('.bilimusic', 'build', `${manifest.id}-${manifest.version}.bmplugin`))
   if (write) {
