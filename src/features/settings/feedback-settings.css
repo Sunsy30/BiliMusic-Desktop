@@ -965,7 +965,8 @@
   line-height: 1.55;
 }
 .feedback-pair p { margin: 0; overflow-wrap: anywhere; }
-.feedback-pair > div, .feedback-pair form { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.feedback-pair > div, .feedback-pair form { display: flex; align-items: center; justify-content: space-between; }
+.feedback-pair > div > * + *, .feedback-pair form > * + * { margin-left: 8px; }
 .feedback-pair input {
   min-width: 0;
   flex: 1;

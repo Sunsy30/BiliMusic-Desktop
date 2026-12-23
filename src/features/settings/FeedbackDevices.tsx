@@ -57,12 +57,16 @@ export function FeedbackDevices({accountSession, busy, refresh, reloadHistory, r
     [accountSession, close, reloadHistory]
   )
 
+  const invalidate = useCallback(() => {
+    request.current++
+  }, [])
   useEffect(() => {
-    void run('sync')
+    const timer = window.setTimeout(() => void run('sync'), 0)
     return () => {
-      request.current++
+      window.clearTimeout(timer)
+      invalidate()
     }
-  }, [revision, run])
+  }, [revision, run, invalidate])
   useEffect(() => {
     if (!invite || !open || pending) return
     const timer = window.setTimeout(() => void run('sync'), 5000)
@@ -85,7 +89,7 @@ export function FeedbackDevices({accountSession, busy, refresh, reloadHistory, r
       {open && (
         <div className="feedback-pair" id={panel}>
           {error && <p role="alert">{error}</p>}
-          {confirm ? (
+          {confirm && (
             <>
               <p>断开所有设备后，各端只保留自己提交的反馈。</p>
               <div>
@@ -97,13 +101,15 @@ export function FeedbackDevices({accountSession, busy, refresh, reloadHistory, r
                 </button>
               </div>
             </>
-          ) : invite ? (
+          )}
+          {!confirm && invite && (
             <>
               <p>在另一台设备的「我的反馈」里输入此码。</p>
               <output aria-live="polite">{invite.match(/.{4}/g)?.join(' ')}</output>
               <p>5 分钟内有效，仅限本人使用。</p>
             </>
-          ) : (
+          )}
+          {!confirm && !invite && (
             <>
               <p>连接同一 B 站账号的设备，共享已有和今后的非匿名反馈及回复。只与自己的设备连接。</p>
               {!connected && (

@@ -29,6 +29,41 @@ export async function initializeFeedbackDevices(pool) {
     CREATE INDEX IF NOT EXISTS feedback_device_keys_item ON feedback_device_keys(feedback_id); `)
 }
 
+async function resolveGroup(db, {device, uid, action, code}) {
+  let {
+    rows: [group]
+  } = await db.query('SELECT g.* FROM feedback_groups g JOIN feedback_devices d ON d.group_id=g.id WHERE d.device=$1 AND g.uid=$2 FOR UPDATE', [device, uid])
+  let invite
+  if (action === 'disconnect') {
+    if (group) await db.query('DELETE FROM feedback_groups WHERE id=$1', [group.id])
+    group = undefined
+  } else if (action === 'join') {
+    const {
+      rows: [target]
+    } = await db.query(
+      `SELECT d.group_id FROM feedback_devices d JOIN feedback_groups g ON d.group_id=g.id
+      WHERE d.invite=$1 AND d.expires>clock_timestamp() AND d.device<>$2 AND g.uid=$3 FOR UPDATE`,
+      [digest(uid + ':' + code), device, uid]
+    )
+    if (!target) throw invalidCode()
+    if (group?.paired) throw new HttpError(400, '这台设备已连接，请在已连接的设备上生成连接码。')
+    if (group) await db.query('DELETE FROM feedback_groups WHERE id=$1', [group.id])
+    group = {id: target.group_id, paired: true}
+    await db.query('UPDATE feedback_devices SET invite=NULL, expires=NULL WHERE group_id=$1', [group.id])
+    await db.query('UPDATE feedback_groups SET paired=true WHERE id=$1', [group.id])
+    await db.query('INSERT INTO feedback_devices(device,group_id) VALUES ($1,$2)', [device, group.id])
+  } else if (action === 'invite') {
+    if (!group) {
+      group = {id: randomUUID(), paired: false}
+      await db.query('INSERT INTO feedback_groups(id,uid) VALUES($1,$2)', [group.id, uid])
+      await db.query('INSERT INTO feedback_devices(device,group_id) VALUES ($1,$2)', [device, group.id])
+    }
+    invite = String(randomInt(1e12)).padStart(12, '0')
+    await db.query("UPDATE feedback_devices SET invite=$1, expires=clock_timestamp()+interval '5 minutes' WHERE device=$2", [digest(uid + ':' + invite), device])
+  }
+  return {group, invite}
+}
+
 export async function syncFeedbackDevices(pool, body) {
   const {action, uid, token, code, keys = [], after = 0} = body ?? {}
   if (!['invite', 'join', 'sync', 'disconnect'].includes(action) || typeof uid !== 'string' || !/^[1-9]\d{0,18}$/.test(uid) || !validKey(token) || !Number.isSafeInteger(after) || after < 0 || !Array.isArray(keys) || keys.length > 50 || !keys.every(validKey)) {
@@ -42,37 +77,7 @@ export async function syncFeedbackDevices(pool, body) {
     // Serialize group changes and cursor publication (sequence allocation alone
     // does not guarantee commit order). Pairing attempts for one UID are rare.
     await db.query('SELECT pg_advisory_xact_lock(hashtext($1), 21)', [uid])
-    let {
-      rows: [group]
-    } = await db.query('SELECT g.* FROM feedback_groups g JOIN feedback_devices d ON d.group_id=g.id WHERE d.device=$1 AND g.uid=$2 FOR UPDATE', [device, uid])
-    let invite
-    if (action === 'disconnect') {
-      if (group) await db.query('DELETE FROM feedback_groups WHERE id=$1', [group.id])
-      group = undefined
-    } else if (action === 'join') {
-      const {
-        rows: [target]
-      } = await db.query(
-        `SELECT d.group_id FROM feedback_devices d JOIN feedback_groups g ON d.group_id=g.id
-        WHERE d.invite=$1 AND d.expires>clock_timestamp() AND d.device<>$2 AND g.uid=$3 FOR UPDATE`,
-        [digest(uid + ':' + code), device, uid]
-      )
-      if (!target) throw invalidCode()
-      if (group?.paired) throw new HttpError(400, '这台设备已连接，请在已连接的设备上生成连接码。')
-      if (group) await db.query('DELETE FROM feedback_groups WHERE id=$1', [group.id])
-      group = {id: target.group_id, paired: true}
-      await db.query('UPDATE feedback_devices SET invite=NULL, expires=NULL WHERE group_id=$1', [group.id])
-      await db.query('UPDATE feedback_groups SET paired=true WHERE id=$1', [group.id])
-      await db.query('INSERT INTO feedback_devices(device,group_id) VALUES ($1,$2)', [device, group.id])
-    } else if (action === 'invite') {
-      if (!group) {
-        group = {id: randomUUID(), paired: false}
-        await db.query('INSERT INTO feedback_groups(id,uid) VALUES($1,$2)', [group.id, uid])
-        await db.query('INSERT INTO feedback_devices(device,group_id) VALUES ($1,$2)', [device, group.id])
-      }
-      invite = String(randomInt(1e12)).padStart(12, '0')
-      await db.query("UPDATE feedback_devices SET invite=$1, expires=clock_timestamp()+interval '5 minutes' WHERE device=$2", [digest(uid + ':' + invite), device])
-    }
+    const {group, invite} = await resolveGroup(db, {device, uid, action, code})
     if (!group) {
       await db.query('COMMIT')
       return {connected: false, removed: true, items: []}

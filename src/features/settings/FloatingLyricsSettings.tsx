@@ -79,11 +79,9 @@ export function FloatingLyricsSettings() {
                   <div className="floating-preview-lines" data-reading={language === 'romanization' || undefined}>
                     <FloatingLyricMarquee identity="preview-first" active={false} timeMs={0} centerSlot={alignment === 'center' && language !== 'romanization' ? 0 : undefined}>
                       <p>
-                        {language === 'romanization' ? (
-                          'haru no kaze'
-                        ) : language === 'translation' ? (
-                          'The wind rises'
-                        ) : (
+                        {language === 'romanization' && 'haru no kaze'}
+                        {language === 'translation' && 'The wind rises'}
+                        {language !== 'romanization' && language !== 'translation' && (
                           <>
                             <span>起风</span>了
                           </>
