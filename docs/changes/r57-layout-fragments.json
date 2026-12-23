@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "插件作者工具新增内联布局片段（fragments）展开能力。",
+  "detail": "在 @bilimusic/plugin-tools 新增 src/fragments.mts 并在 buildProject、compileVisualSources 与预览读取链路中仅对 layouts 入口执行展开，无 fragments 的旧文档保持原对象与原始字节；不改动宿主、SDK 或市场协议。"
+}

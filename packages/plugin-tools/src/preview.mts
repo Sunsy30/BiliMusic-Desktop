@@ -2,21 +2,21 @@ import {readFile} from 'node:fs/promises'
 import {createServer} from 'node:http'
 import type {IncomingMessage, Server, ServerResponse} from 'node:http'
 import type {AddressInfo} from 'node:net'
-import {resolve, sep} from 'node:path'
+import {resolve} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import type {PluginManifest} from '@bilimusic/plugin-sdk'
 import type {PluginBudgetReport} from '../dist/budget.js'
 import {buildProject, readProjectManifest} from './project.mjs'
 import {readPluginArchive} from '../dist/archive.js'
-import {analyzePluginBudget} from '../dist/budget.js'
+import {analyzePluginBudget, formatBudgetHints} from '../dist/budget.js'
 import {authoring, contract} from '../dist/sdk-source.js'
-import {formatBudgetHints} from '../dist/budget.js'
+import {expandLayoutFragments} from './fragments.mjs'
+import {listVisualContributions, readSafePackageFile, validateResolvedVisualDocument, type VisualContribution} from './visual-documents.mjs'
 
-const categories = ['layouts', 'widgets', 'effects', 'presets'] as const
-type Category = (typeof categories)[number]
 const templateRoot = fileURLToPath(new URL('../templates/preview/', import.meta.url))
 const enginePath = fileURLToPath(new URL('../dist/preview-engine.mjs', import.meta.url))
 const appPath = fileURLToPath(new URL('../dist/preview-app.mjs', import.meta.url))
+const expandedLayoutDocs = new WeakSet<object>()
 
 export interface PreviewError {
   code: string
@@ -24,13 +24,7 @@ export interface PreviewError {
   field?: string
 }
 
-export interface PreviewContribution {
-  category: Category
-  id: string
-  title: string
-  entry: string
-  reference: string
-}
+export type PreviewContribution = VisualContribution
 
 export interface PreviewLayoutInfo {
   kind: 'full' | 'derived'
@@ -87,34 +81,41 @@ function layoutAdjustmentOps(document: unknown): string[] {
   return ops
 }
 
-function contributionList(manifest: PluginManifest): PreviewContribution[] {
-  const list: PreviewContribution[] = []
-  for (const category of categories) {
-    for (const item of manifest.contributes?.[category] ?? []) {
-      list.push({
-        category,
-        id: item.id,
-        title: item.title,
-        entry: item.entry,
-        reference: `${manifest.id}/${category}/${item.id}`
-      })
-    }
-  }
-  return list
-}
-
-async function readContributionJson(path: string): Promise<{ok: true; document: unknown} | {ok: false; error: PreviewError}> {
+async function readContributionJson(root: string, item: PreviewContribution): Promise<{ok: true; document: unknown} | {ok: false; error: PreviewError}> {
   try {
-    return {ok: true, document: JSON.parse(await readFile(path, 'utf8'))}
+    const raw = await readSafePackageFile(root, item.entry)
+    if (raw === undefined) {
+      return {ok: false, error: {code: 'invalid_argument', message: `Missing contribution file: ${item.entry}`}}
+    }
+    const parsed = JSON.parse(raw)
+    const document = item.category === 'layouts' ? expandLayoutFragments(parsed, item.entry) : parsed
+    if (item.category === 'layouts' && document !== parsed && document && typeof document === 'object') {
+      expandedLayoutDocs.add(document)
+    }
+    return {ok: true, document}
   } catch (error) {
     return {ok: false, error: errorInfo(error)}
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/max-params -- Preview validation passes the package document map for cross-file option checks.
-function validateContribution(manifest: PluginManifest, item: PreviewContribution, document: unknown, documents: ReadonlyMap<string, unknown>): PreviewError | undefined {
+interface ContributionCheckInput {
+  manifest: PluginManifest
+  item: PreviewContribution
+  document: unknown
+  documents: ReadonlyMap<string, unknown>
+}
+
+function validateContribution(input: ContributionCheckInput): PreviewError | undefined {
   try {
-    contract.validateVisualDocument(manifest, item.category, document, {documents})
+    const expanded = input.item.category === 'layouts' && Boolean(input.document && typeof input.document === 'object' && expandedLayoutDocs.has(input.document))
+    validateResolvedVisualDocument({
+      manifest: input.manifest,
+      category: input.item.category,
+      document: input.document,
+      documents: input.documents,
+      expanded,
+      source: input.item.entry
+    })
     return undefined
   } catch (error) {
     return errorInfo(error)
@@ -156,14 +157,19 @@ function contributionBudget(item: PreviewContribution, document: unknown, expand
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/max-params -- Preview document reader shares the package document map.
-async function readContribution(directory: string, manifest: PluginManifest, item: PreviewContribution, documents: ReadonlyMap<string, unknown>): Promise<PreviewDocument> {
-  const path = resolve(directory, item.entry)
-  if (!path.startsWith(`${resolve(directory)}${sep}`)) return {...item, error: {code: 'invalid_argument', message: 'Invalid contribution path'}}
-  const parsed = await readContributionJson(path)
+interface ReadContributionInput {
+  directory: string
+  manifest: PluginManifest
+  item: PreviewContribution
+  documents: ReadonlyMap<string, unknown>
+}
+
+async function readContribution(input: ReadContributionInput): Promise<PreviewDocument> {
+  const {directory, manifest, item, documents} = input
+  const parsed = await readContributionJson(directory, item)
   if (!parsed.ok) return {...item, error: parsed.error}
   const document = parsed.document
-  let validationError = validateContribution(manifest, item, document, documents)
+  let validationError = validateContribution({manifest, item, document, documents})
   let expandedDocument: unknown
   let layoutInfo: PreviewLayoutInfo | undefined
   if (!validationError && item.category === 'layouts') {
@@ -214,7 +220,7 @@ function sendJson(response: ServerResponse, status: number, value: unknown): voi
 
 export async function loadPreviewProject(directory: string): Promise<{manifest: PluginManifest; contributions: PreviewContribution[]; budget?: PluginBudgetReport}> {
   const manifest = await readProjectManifest(directory)
-  const contributions = contributionList(manifest)
+  const contributions = listVisualContributions(manifest)
   let budget: PluginBudgetReport | undefined
   try {
     const built = await buildProject(directory, {write: false})
@@ -244,9 +250,7 @@ export async function createVisualPreviewServer(directory: string): Promise<{ser
   const readPackageDocuments = async (): Promise<Map<string, unknown>> => {
     const documents = new Map<string, unknown>()
     for (const item of contributions) {
-      const path = resolve(root, item.entry)
-      if (!path.startsWith(`${resolve(root)}${sep}`)) continue
-      const parsed = await readContributionJson(path)
+      const parsed = await readContributionJson(root, item)
       if (parsed.ok) documents.set(item.reference, parsed.document)
     }
     return documents
@@ -255,7 +259,7 @@ export async function createVisualPreviewServer(directory: string): Promise<{ser
     const item = byReference.get(reference)
     if (!item) return undefined
     const documents = await readPackageDocuments()
-    return readContribution(root, manifest, item, documents)
+    return readContribution({directory: root, manifest, item, documents})
   }
   const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
     const localPort = (server.address() as AddressInfo | null)?.port

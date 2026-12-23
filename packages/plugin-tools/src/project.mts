@@ -7,6 +7,8 @@ import {fileURLToPath} from 'node:url'
 import type {PluginManifest} from '@bilimusic/plugin-sdk'
 import {build, type BuildOptions as EsbuildOptions, type Metafile, type Plugin} from 'esbuild'
 import {buildPluginArchive, LIMITS, readPluginArchive} from '../dist/archive.js'
+import {expandLayoutJsonBytes} from './fragments.mjs'
+import {assertFragmentInteractions, collectLayoutWidgetRefs} from './fragment-interactions.mjs'
 import {contract, sdkRoot} from '../dist/sdk-source.js'
 import {classifyStandardPreactSpecifier, resolveStandardPreactRuntime, standardPreactSubpathMessage, STANDARD_PREACT_ERRORS, StandardPreactError, validateAuthorPreactProject, type StandardPreactRuntime, type StandardPreactRuntimeSubpath} from '../dist/standard-preact.js'
 
@@ -233,6 +235,91 @@ export interface ProjectBuild {
   path: string
 }
 
+interface ExpandedLayout {
+  entry: string
+  document: unknown
+}
+
+function parseJsonBytes(bytes: Uint8Array | undefined): unknown {
+  if (!bytes) return undefined
+  try {
+    return JSON.parse(Buffer.from(bytes).toString('utf8'))
+  } catch {
+    return undefined
+  }
+}
+
+function collectReferencedWidgets(manifest: PluginManifest, layouts: readonly ExpandedLayout[], entries: ReadonlyMap<string, Uint8Array>): Map<string, unknown> {
+  const widgetEntries = new Map<string, string>()
+  for (const item of manifest.contributes?.widgets ?? []) {
+    widgetEntries.set(`${manifest.id}/widgets/${item.id}`, item.entry)
+  }
+  const documents = new Map<string, unknown>()
+  const queue: unknown[] = layouts.map(item => item.document)
+  while (queue.length > 0) {
+    const current = queue.shift()
+    for (const ref of collectLayoutWidgetRefs(current)) {
+      if (documents.has(ref)) continue
+      const entryPath = widgetEntries.get(ref)
+      if (!entryPath) continue
+      const parsed = parseJsonBytes(entries.get(entryPath))
+      if (parsed === undefined) continue
+      documents.set(ref, parsed)
+      queue.push(parsed)
+    }
+  }
+  return documents
+}
+
+interface AssetBuildContext {
+  directory: string
+  viewTargets: string[]
+  layoutEntries: ReadonlySet<string>
+  entries: Map<string, Uint8Array>
+}
+
+const isJsFile = (name: string): boolean => entryExtensions.some(ext => name.endsWith(ext))
+
+function addEntry(entries: Map<string, Uint8Array>, name: string, content: Uint8Array): void {
+  if (entries.has(name)) throw new Error(`Multiple project sources produce ${name}`)
+  entries.set(name, content)
+}
+
+async function readProjectAsset(directory: string, name: string, layoutEntries: ReadonlySet<string>): Promise<{content: Uint8Array; expanded?: ExpandedLayout}> {
+  const raw = await readFile(join(directory, name))
+  if (!layoutEntries.has(name) || !name.endsWith('.json')) {
+    return {content: raw}
+  }
+  const expanded = expandLayoutJsonBytes(raw, name)
+  if (expanded !== raw) {
+    return {content: expanded, expanded: {entry: name, document: parseJsonBytes(expanded)}}
+  }
+  return {content: expanded}
+}
+
+async function collectProjectAssets(sourceFiles: readonly string[], context: AssetBuildContext): Promise<ExpandedLayout[]> {
+  const expandedLayouts: ExpandedLayout[] = []
+  for (const name of sourceFiles) {
+    if (name.startsWith('code/')) continue
+    if (name.startsWith('views/') && isJsFile(name)) {
+      addEntry(context.entries, outputName(name), await bundle({directory: context.directory, relative: name, kind: 'webview', viewTargets: context.viewTargets}))
+      continue
+    }
+    const asset = await readProjectAsset(context.directory, name, context.layoutEntries)
+    if (asset.expanded) expandedLayouts.push(asset.expanded)
+    addEntry(context.entries, name, asset.content)
+  }
+  return expandedLayouts
+}
+
+function validateExpandedLayouts(manifest: PluginManifest, expandedLayouts: readonly ExpandedLayout[], entries: ReadonlyMap<string, Uint8Array>): void {
+  if (expandedLayouts.length === 0) return
+  const documents = collectReferencedWidgets(manifest, expandedLayouts, entries)
+  for (const layout of expandedLayouts) {
+    assertFragmentInteractions(layout.document, {documents, source: layout.entry, pluginId: manifest.id})
+  }
+}
+
 export async function buildProject(root: string, {version, write = true, output}: BuildOptions = {}): Promise<ProjectBuild> {
   const directory = resolve(root)
   const manifest = {...(await readProjectManifest(directory))}
@@ -241,28 +328,21 @@ export async function buildProject(root: string, {version, write = true, output}
   const sourceFiles = await projectFiles(directory)
   const viewTargets = [...new Set(manifest.platforms.map(platform => PLUGIN_VIEW_TARGETS[platform]))].sort()
   const entries = new Map<string, Uint8Array>([['manifest.json', Buffer.from(json(manifest))]])
-  function add(name: string, content: Uint8Array): void {
-    if (entries.has(name)) throw new Error(`Multiple project sources produce ${name}`)
-    entries.set(name, content)
-  }
 
   const standardRuntime = await prepareStandardRuntime(directory, manifest, entries)
 
-  const jsFile = (name: string): boolean => entryExtensions.some(ext => name.endsWith(ext))
   async function compile(entry: string, kind: 'logic' | 'standard') {
-    const candidates = sourceFiles.filter(name => jsFile(name) && outputName(name) === entry)
+    const candidates = sourceFiles.filter(name => isJsFile(name) && outputName(name) === entry)
     if (candidates.length !== 1) throw new Error('Provide exactly one source file for ' + entry)
-    add(entry, await bundle({directory, relative: candidates[0], kind, viewTargets, runtime: kind === 'standard' ? standardRuntime : undefined}))
+    addEntry(entries, entry, await bundle({directory, relative: candidates[0], kind, viewTargets, runtime: kind === 'standard' ? standardRuntime : undefined}))
   }
   if (manifest.entry) await compile(manifest.entry, 'logic')
   for (const view of manifest.contributes?.views ?? []) {
     if ('uiEntry' in view && !entries.has(view.uiEntry)) await compile(view.uiEntry, 'standard')
   }
-  for (const name of sourceFiles) {
-    if (name.startsWith('code/')) continue
-    if (name.startsWith('views/') && jsFile(name)) add(outputName(name), await bundle({directory, relative: name, kind: 'webview', viewTargets}))
-    else add(name, await readFile(join(directory, name)))
-  }
+  const layoutEntries = new Set((manifest.contributes?.layouts ?? []).map(item => item.entry))
+  const expandedLayouts = await collectProjectAssets(sourceFiles, {directory, viewTargets, layoutEntries, entries})
+  validateExpandedLayouts(manifest, expandedLayouts, entries)
 
   const bytes = buildPluginArchive(entries)
   const sha256 = createHash('sha256').update(bytes).digest('hex')
