@@ -106,10 +106,10 @@ const dream = await loadPlugin(DREAM_DIR, 'bilimusic-examples.dream')
 const pocket = await loadPlugin(POCKET_DIR, 'bilimusic-examples.pocket')
 
 describe('R55 official visual preset options', () => {
-  test('dream 1.0.4 and pocket 1.0.5 declare valid 0.6.4 manifests and option schemas', () => {
+  test('dream 1.0.5 and pocket 1.0.5 declare valid 0.6.4 manifests and option schemas', () => {
     expect(validateManifest(dream.manifest)).toMatchObject({
       id: 'bilimusic-examples.dream',
-      version: '1.0.4',
+      version: '1.0.5',
       minAppVersion: VISUAL_OPTIONS_MIN_APP
     })
     expect(validateManifest(pocket.manifest)).toMatchObject({
@@ -233,9 +233,13 @@ describe('R55 official visual preset options', () => {
     expect(verse.driver).toBe('lyrics.line')
     const tracks = verse.tracks as Array<{target: string; property: string; keys: number[][]}>
     const opacity = tracks.find(t => t.target === 'text.line' && t.property === 'opacity')!.keys
-    expect(opacity[0][1]).toBeLessThan(0.5)
-    expect(opacity.at(-1)![1]).toBeLessThan(0.5)
-    expect(opacity.at(-1)![1]).toBeGreaterThan(0)
+    // Pausing or waiting for the next line can hold any keyframe indefinitely.
+    for (const target of ['text.line', 'text.word']) {
+      const keys = (property: string) => tracks.find(t => t.target === target && t.property === property)!.keys
+      expect(Math.min(...keys('opacity').map(([, value]) => value))).toBeGreaterThanOrEqual(0.85)
+      expect(Math.min(...keys('scale').map(([, value]) => value))).toBeGreaterThanOrEqual(0.8)
+      expect(new Set(keys('translateY').map(([, value]) => value)).size).toBeGreaterThan(2)
+    }
     expect(opacity.some(([, value]) => value === 1)).toBe(true)
     for (const surface of ['lyrics', 'player']) {
       const layout = await readJson(`../plugins/desktop/bilimusic-examples.dream/layouts/${surface}.json`)
