@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "新增插件作者组件目录生成脚本、可查询数据与漂移校验测试（R56）。",
+  "detail": "从 src/features/visual/controlRegistry.ts、packages/plugin-sdk/contract.mjs 的 VISUAL_BUILTIN_LAYOUTS 与 packages/plugin-sdk/theme-styles.mjs 的 THEME_PARTS/THEME_STYLE_STATES 生成 packages/plugin-tools/src/component-catalog.mts，区分可引用控件与宿主受控区域，支持 --check 校验并补充 M15 文档与单文件测试。"
+}
