@@ -388,6 +388,11 @@ export const commands = {
 	 *  already timed out or been cancelled, so the window can stop tracking it.
 	 */
 	mcpComplete: (request: string, result: Value | null, error: McpAnswer | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("mcp_complete", { request, result, error }, options),
+	/**
+	 *  One answer from the main window to a confirmation prompt. Returns `false`
+	 *  when the prompt had already timed out or been cancelled.
+	 */
+	mcpConfirm: (id: number, approved: boolean, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("mcp_confirm", { id, approved }, options),
 	playbackQueueRead: (backup: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<Value>("playback_queue_read", { backup }, options),
 	playbackQueueCommit: (session: string, change: Commit_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("playback_queue_commit", { session, change }, options),
 	playbackQueueResolve: (target: Target, ticket: string, options?: InvokeOptions) => __TAURI_INVOKE<Value>("playback_queue_resolve", { target, ticket }, options),

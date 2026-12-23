@@ -1,0 +1,96 @@
+.mcp-confirm {
+  display: grid;
+  grid-gap: 12px;
+}
+.mcp-confirm-lead,
+.mcp-confirm-description,
+.mcp-confirm-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-11);
+}
+.mcp-confirm-facts {
+  display: grid;
+  grid-gap: 8px;
+  margin: 0;
+}
+.mcp-confirm-facts > div {
+  display: grid;
+  grid-template-columns: 4.5rem minmax(0, 1fr);
+  grid-gap: 10px;
+  align-items: center;
+}
+.mcp-confirm-facts dt {
+  color: var(--muted);
+  font-size: var(--text-10);
+}
+.mcp-confirm-facts dd {
+  min-width: 0;
+  margin: 0;
+  font-size: var(--text-11);
+  overflow-wrap: anywhere;
+}
+.mcp-confirm-facts code {
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--base);
+  color: var(--ink);
+  font-size: var(--text-10);
+  user-select: text;
+}
+.mcp-confirm-risk {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: var(--text-10);
+}
+.mcp-confirm-risk.is-write {
+  border-color: var(--cyan);
+  color: var(--cyan);
+}
+.mcp-confirm-risk.is-destructive,
+.mcp-confirm-risk.is-external {
+  border-color: var(--coral);
+  color: var(--coral);
+}
+.mcp-confirm-arguments {
+  max-height: 12rem;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--base);
+  color: var(--ink);
+  font-size: var(--text-10);
+  overflow: auto;
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
+@media (max-width: 560px) {
+  .mcp-confirm-facts > div {
+    grid-template-columns: 1fr;
+    grid-gap: 4px;
+  }
+}
+.mcp-confirm-arguments-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  grid-gap: 6px 10px;
+  margin: -4px 0 0;
+  color: var(--muted);
+  font-size: var(--text-10);
+}
+.mcp-confirm-dialog footer .ui-btn {
+  min-height: 44px;
+}
+.mcp-confirm-expand.ui-btn {
+  min-height: 44px;
+  padding: 4px 10px;
+  font-size: var(--text-10);
+}

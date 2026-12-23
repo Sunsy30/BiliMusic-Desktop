@@ -12,6 +12,7 @@ const installers = {
   pluginRegistry: 'installPluginMaintenance',
   host: 'installExtensionHost',
   hostBridge: 'installMcpHostBridge',
+  confirmBridge: 'installMcpConfirmBridge',
   librarySync: 'startCloudSync',
   automaticLyrics: 'startAutomaticLyrics',
   listeningStatistics: 'startListeningStatistics',
