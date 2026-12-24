@@ -153,6 +153,7 @@ class PlaybackService : MediaSessionService() {
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
     private val handler = Handler(Looper.getMainLooper())
+    private var sharedMediaReceiver: BroadcastReceiver? = null
     private val mediaButtons = MediaButtons(handler, ::hasOtherTracks) { controlFromMediaSession(it) }
     private var sleepEndsAt = 0L
     private var sleepDeadline = 0L
@@ -419,6 +420,31 @@ class PlaybackService : MediaSessionService() {
     private fun hasOtherTracks(): Boolean {
         val current = queue.currentKey(id)
         return current.isNotEmpty() && queue.tracks.any { it.queueKey() != current }
+    }
+
+    internal val receivesSharedKeys: Boolean get() = sharedMediaReceiver != null
+    private val sharedPresses = mutableMapOf<Int, Pair<Int, Long>>()
+
+    internal fun handleSharedMediaButton(key: KeyEvent): Boolean {
+        // Only consume releases/repeats belonging to a press we accepted, even after it paused playback.
+        val press = key.deviceId to key.downTime
+        if (key.action == KeyEvent.ACTION_UP) return sharedPresses.remove(key.keyCode, press)
+        if (key.action != KeyEvent.ACTION_DOWN) return false
+        if (key.repeatCount != 0) return sharedPresses[key.keyCode] == press
+        if (key.downTime > 0 && sharedPresses[key.keyCode] == press) return true
+        sharedPresses.remove(key.keyCode)
+        if (stopping || !hasResumeTarget() || focusResume.pending || isCallAudioMode(audioManager.mode)) return false
+        if (!isPlaybackActive() && (status != "paused" || audioManager.isMusicActive)) return false
+        when (key.keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_NEXT -> if (!hasOtherTracks()) return false
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> if (!togglePauses()) return false
+            KeyEvent.KEYCODE_MEDIA_PLAY -> if (togglePauses()) return false
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> Unit
+            else -> return false
+        }
+        if (!handleMediaButton(key)) return false
+        sharedPresses[key.keyCode] = press
+        return true
     }
 
     internal fun handleMediaButton(key: KeyEvent): Boolean {
@@ -914,6 +940,16 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         instance = this
         audioManager = checkNotNull(getSystemService(AudioManager::class.java))
+        if (applicationInfo.packageName == MediaButtonReceiver.LARGE_SCREEN_PACKAGE) {
+            val filter = IntentFilter(Intent.ACTION_MEDIA_BUTTON).apply { priority = 1 }
+            val receiver = MediaButtonReceiver(registeredOnly = true)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(receiver, filter, RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            sharedMediaReceiver = receiver
+        }
         mixWithOthers = mixingPreference.enabled
         mixWithOthersRevision = mixingPreference.revision
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -2500,6 +2536,8 @@ class PlaybackService : MediaSessionService() {
         }
         session = null
         controller = null
+        sharedMediaReceiver?.let { unregisterReceiver(it) }
+        sharedMediaReceiver = null
         unregisterReceiver(unplugged)
         instance = null
         PlaybackWidget.refresh(this, null)
