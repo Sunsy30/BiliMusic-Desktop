@@ -1677,7 +1677,8 @@
   color: var(--ink);
 }
 
-.visual-layout-surface [data-region='player.actions'] .visual-page-menu .action-menu-trigger {
+.visual-layout-surface [data-region='player.actions'] .visual-page-menu .action-menu-trigger:not(.visual-host-control),
+.visual-layout-surface .visual-page-menu .action-menu-trigger:not(.visual-host-control) {
   width: 44px;
   height: 44px;
   padding: 0;
@@ -1689,4 +1690,179 @@
 .visual-page-menu.lyrics-actions {
   color: inherit;
   justify-content: center;
+}
+
+.visual-host-control.visual-host-control-plain {
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  border-color: transparent;
+  background: transparent;
+  color: inherit;
+  box-shadow: none;
+}
+
+.visual-layout-surface button.action-menu-trigger.visual-host-control[aria-expanded='true'] {
+  border-color: var(--layout-rim-soft, var(--layout-rim, var(--line)));
+  background: var(--layout-face-alt, var(--panel-raised));
+}
+
+.visual-layout-surface button.action-menu-trigger.visual-host-control.visual-host-play[aria-expanded='true'] {
+  border-color: transparent;
+  background: var(--layout-accent, var(--cyan));
+  filter: brightness(1.06);
+}
+
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='face'] .visual-button-preview-inert span.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control {
+  background: var(--layout-face-soft, var(--layout-face, var(--panel)));
+}
+
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='ink'] .visual-button-preview-inert span.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control {
+  color: var(--layout-ink, var(--ink));
+}
+
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='face'] .visual-button-preview-inert span.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control.visual-host-play {
+  background: var(--layout-accent, var(--cyan));
+}
+
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='ink'] .visual-button-preview-inert span.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control.visual-host-play {
+  color: var(--extension-accent-foreground, var(--on-accent));
+}
+
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='ink'] .visual-button-preview-inert span.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control.visual-host-active {
+  color: var(--layout-accent, var(--cyan));
+}
+
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='ink'] .visual-button-preview-inert span.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control.visual-host-liked {
+  color: var(--trusted-danger, var(--coral));
+}
+
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='face'] button.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control.visual-host-control-plain,
+:root[data-extension-theme] .visual-layout-surface[data-visual-layout][data-layout-palette~='face'] .visual-button-preview-inert span.ui-btn[data-theme-part='button'][data-theme-variant].visual-host-control.visual-host-control-plain {
+  background: transparent;
+}
+
+.visual-button-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.visual-button-spacer {
+  display: inline-block;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  pointer-events: none;
+}
+
+.visual-button-extension-region {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.builtin-page-layout .lyrics-topbar > [data-region='player.actions'] > .visual-button-actions-group {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: flex-end;
+  justify-self: end;
+  grid-column: -2 / -1;
+  grid-row: 1;
+  min-width: 0;
+}
+
+.builtin-page-layout .lyrics-topbar > [data-region='player.actions'] > .visual-button-actions-group > * + * {
+  margin-left: 7px;
+}
+
+.builtin-page-layout .lyrics-topbar > [data-region='player.actions'] > .visual-button-actions-group > .visual-button-extension-region {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+@media (max-width: 960px) {
+  .builtin-page-layout .lyrics-topbar > [data-region='player.actions'] > .visual-button-actions-group > * + * {
+    margin-left: 8px;
+  }
+}
+
+.visual-button-empty-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
+  border-radius: 999px;
+  border: 1.5px dashed var(--line-strong, var(--line));
+  background: var(--panel-raised);
+  color: inherit;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    border-color 140ms ease,
+    background 140ms ease,
+    transform 140ms ease;
+}
+
+.visual-button-empty-slot:focus-visible,
+.visual-button-preview-slot:focus-visible {
+  outline: 2px solid var(--accent, var(--cyan));
+  outline-offset: 2px;
+}
+
+.visual-button-preview-slot {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  cursor: pointer;
+  outline: 1px dashed transparent;
+  outline-offset: 2px;
+  transition: outline-color 140ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .visual-button-preview-slot:hover {
+    outline-color: var(--line-strong, var(--line));
+  }
+}
+
+.visual-button-preview-slot.visual-button-selected,
+.visual-button-empty-slot.visual-button-selected {
+  outline: 2px solid var(--accent, var(--cyan));
+  outline-offset: 2px;
+}
+
+.visual-button-preview-inert {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.visual-button-preview-more-plain {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  color: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .visual-button-empty-slot,
+  .visual-button-preview-slot {
+    transition: none;
+  }
 }

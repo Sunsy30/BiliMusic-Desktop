@@ -9,6 +9,8 @@ import {withoutScopedVisualInstanceParams} from './instanceParams'
 import {countVisualInstanceParamValues, inspectVisualInstanceParamScopes, inspectVisualLegacyParamOwners, parseVisualInstanceParamEntryKey, type VisualInstanceParamScopes, type VisualLegacyParamOwners} from './instanceParamsModel'
 import {countVisualOptionParamValues, resolveVisualEffectiveAppearance, resolveVisualEffectiveParams as resolveUnifiedVisualParams, visualOptionWritesToFlatParams, withoutScopedVisualOptionParams, type VisualOptionParamScopes} from './optionBindings'
 import {inspectVisualOptionParams} from './optionParamsModel'
+import {countVisualButtonBindingValues, inspectVisualButtonBindings, type VisualButtonBindingScopes} from './buttonBindingsModel'
+import {withoutScopedVisualButtonBindings} from './buttonBindings'
 
 export {VISUAL_COMPOSITION_KIND, VISUAL_COMPOSITION_SCHEMA, normalizeVisualComposition}
 export {VISUAL_COMPOSITION_STORAGE_KEY} from './compositionModel'
@@ -131,6 +133,19 @@ export type VisualCompositionDiff =
       readonly ownerScope: string
     }
   | {readonly kind: 'option-params'; readonly key: string; readonly compositionRef?: string; readonly scope: string; readonly before: string; readonly after: string; readonly ownerScope: string}
+  | {
+      readonly kind: 'button-bindings'
+      readonly target: string
+      readonly device: string
+      readonly scope: string
+      readonly compositionRef: string
+      readonly surface: string
+      readonly layoutRef: string
+      readonly positionId: string
+      readonly before: string
+      readonly after: string
+      readonly ownerScope: string
+    }
   | {readonly kind: 'layout'; readonly target: string; readonly device: string; readonly before: string; readonly after: string; readonly ownerScope?: string}
   | {
       readonly kind: 'adjustment'
@@ -185,6 +200,7 @@ export type VisualCompositionScopeSummary = {
   readonly params: boolean
   readonly instanceParams: boolean
   readonly optionParams: boolean
+  readonly buttonBindings: boolean
   readonly layouts: boolean
   readonly adjustments: boolean
 }
@@ -776,6 +792,7 @@ export function restoreVisualScopeDraft(draft: VisualCompositionState, options: 
   const params = scopeKey === 'global' ? {} : draft.composition.params
   const withoutInstanceParams = withoutScopedVisualInstanceParams(draft.composition, keys)
   const withoutOptionParams = withoutScopedVisualOptionParams(draft.composition, keys)
+  const withoutButtonBindings = withoutScopedVisualButtonBindings(draft.composition, keys)
   const composition = normalizeVisualComposition({
     version: 1,
     params,
@@ -784,6 +801,7 @@ export function restoreVisualScopeDraft(draft: VisualCompositionState, options: 
     ...(withoutInstanceParams.instanceParams ? {instanceParams: withoutInstanceParams.instanceParams} : {}),
     ...(draft.composition.legacyParamOwners ? {legacyParamOwners: draft.composition.legacyParamOwners} : {}),
     ...(withoutOptionParams.optionParams ? {optionParams: withoutOptionParams.optionParams} : {}),
+    ...(withoutButtonBindings.buttonBindings ? {buttonBindings: withoutButtonBindings.buttonBindings} : {}),
     ...(Object.keys(adjustments).length ? {adjustments} : {})
   })
   return {...draft, intents, composition}
@@ -1004,6 +1022,70 @@ function adjustmentDiff(current: VisualCompositionState, draft: VisualCompositio
   return result
 }
 
+function sortedUnionKeys(before: object | undefined, after: object | undefined): string[] {
+  return [...new Set([...Object.keys(before ?? {}), ...Object.keys(after ?? {})])].sort(compareText)
+}
+
+function describeButtonBindingEntry(entry: {readonly action: string | null} | undefined): string {
+  if (!entry) return '默认'
+  return entry.action ?? '空白'
+}
+
+function diffButtonBindingPositions(
+  scope: string,
+  compositionRef: string,
+  surface: string,
+  layoutRef: string,
+  beforePositions: Readonly<Record<string, {readonly action: string | null}>> | undefined,
+  afterPositions: Readonly<Record<string, {readonly action: string | null}>> | undefined,
+  result: VisualCompositionDiff[]
+) {
+  for (const positionId of sortedUnionKeys(beforePositions, afterPositions)) {
+    const left = beforePositions?.[positionId]
+    const right = afterPositions?.[positionId]
+    if (JSON.stringify(left) === JSON.stringify(right)) continue
+    result.push({
+      kind: 'button-bindings',
+      target: `layout:${surface}`,
+      device: scope,
+      scope,
+      compositionRef,
+      surface,
+      layoutRef,
+      positionId,
+      before: describeButtonBindingEntry(left),
+      after: describeButtonBindingEntry(right),
+      ownerScope: scope
+    })
+  }
+}
+
+function diffButtonBindingLayouts(scope: string, compositionRef: string, surface: string, beforeLayouts: VisualButtonBindingScopes[string][string][string] | undefined, afterLayouts: VisualButtonBindingScopes[string][string][string] | undefined, result: VisualCompositionDiff[]) {
+  for (const layoutRef of sortedUnionKeys(beforeLayouts, afterLayouts)) {
+    diffButtonBindingPositions(scope, compositionRef, surface, layoutRef, beforeLayouts?.[layoutRef], afterLayouts?.[layoutRef], result)
+  }
+}
+
+function diffButtonBindingSurfaces(scope: string, compositionRef: string, beforeSurfaces: VisualButtonBindingScopes[string][string] | undefined, afterSurfaces: VisualButtonBindingScopes[string][string] | undefined, result: VisualCompositionDiff[]) {
+  for (const surface of sortedUnionKeys(beforeSurfaces, afterSurfaces)) {
+    diffButtonBindingLayouts(scope, compositionRef, surface, beforeSurfaces?.[surface], afterSurfaces?.[surface], result)
+  }
+}
+
+function diffButtonBindingCompositions(scope: string, beforeComps: VisualButtonBindingScopes[string] | undefined, afterComps: VisualButtonBindingScopes[string] | undefined, result: VisualCompositionDiff[]) {
+  for (const compositionRef of sortedUnionKeys(beforeComps, afterComps)) {
+    diffButtonBindingSurfaces(scope, compositionRef, beforeComps?.[compositionRef], afterComps?.[compositionRef], result)
+  }
+}
+
+function buttonBindingMapDiff(before: VisualButtonBindingScopes | undefined, after: VisualButtonBindingScopes | undefined): VisualCompositionDiff[] {
+  const result: VisualCompositionDiff[] = []
+  for (const scope of sortedUnionKeys(before, after)) {
+    diffButtonBindingCompositions(scope, before?.[scope], after?.[scope], result)
+  }
+  return result
+}
+
 export function diffVisualComposition(current: VisualCompositionState, draft: VisualCompositionState): VisualCompositionDiff[] {
   const result: VisualCompositionDiff[] = []
   result.push(...choiceMapDiff('regions', current.intents, draft.intents, '当前区域'))
@@ -1016,6 +1098,7 @@ export function diffVisualComposition(current: VisualCompositionState, draft: Vi
   }
   result.push(...instanceParamMapDiff(current.composition.instanceParams, draft.composition.instanceParams))
   result.push(...optionParamMapDiff(current.composition.optionParams, draft.composition.optionParams))
+  result.push(...buttonBindingMapDiff(current.composition.buttonBindings, draft.composition.buttonBindings))
   const layoutKeys = [...new Set([...Object.keys(current.composition.layouts), ...Object.keys(draft.composition.layouts)])].sort(compareText)
   for (const key of layoutKeys) {
     const before = current.composition.layouts[key]
@@ -1058,6 +1141,7 @@ export function listVisualCompositionScopes(state: VisualCompositionState): read
   for (const scope of Object.keys(state.composition.paramsByScope ?? {})) scopes.add(scope)
   for (const scope of Object.keys(state.composition.instanceParams ?? {})) scopes.add(scope)
   for (const scope of Object.keys(state.composition.optionParams ?? {})) scopes.add(scope)
+  for (const scope of Object.keys(state.composition.buttonBindings ?? {})) scopes.add(scope)
   for (const key of Object.keys(state.composition.layouts)) {
     const device = layoutEntryDevice(key)
     if (device && isValidVisualDeviceKey(device)) scopes.add(device)
@@ -1072,12 +1156,14 @@ export function listVisualCompositionScopes(state: VisualCompositionState): read
       const scopedParams = state.composition.paramsByScope?.[scope]
       const scopedInstanceParams = state.composition.instanceParams?.[scope]
       const scopedOptionParams = state.composition.optionParams?.[scope]
+      const scopedButtonBindings = state.composition.buttonBindings?.[scope]
       return Object.freeze({
         scope,
         intents: Object.keys(deviceIntents).length > 0,
         params: scope === 'global' ? Object.keys(state.composition.params).length > 0 || Boolean(scopedParams && Object.keys(scopedParams).length > 0) : Boolean(scopedParams && Object.keys(scopedParams).length > 0),
         instanceParams: Boolean(scopedInstanceParams && Object.keys(scopedInstanceParams).length > 0),
         optionParams: Boolean(scopedOptionParams && Object.keys(scopedOptionParams).length > 0),
+        buttonBindings: Boolean(scopedButtonBindings && Object.keys(scopedButtonBindings).length > 0),
         layouts: Object.keys(state.composition.layouts).some(key => layoutEntryDevice(key) === scope),
         adjustments: Object.keys(state.composition.adjustments ?? {}).some(key => parseVisualLayoutAdjustmentKey(key)?.scope === scope)
       })
@@ -1102,6 +1188,7 @@ export function exportVisualComposition(intents: VisualIntents, composition: Vis
       ...(normalizedComposition.instanceParams ? {instanceParams: normalizedComposition.instanceParams} : {}),
       ...(normalizedComposition.legacyParamOwners ? {legacyParamOwners: normalizedComposition.legacyParamOwners} : {}),
       ...(normalizedComposition.optionParams ? {optionParams: normalizedComposition.optionParams} : {}),
+      ...(normalizedComposition.buttonBindings ? {buttonBindings: normalizedComposition.buttonBindings} : {}),
       ...(normalizedComposition.adjustments ? {adjustments: normalizedComposition.adjustments} : {})
     }
   }
@@ -1142,6 +1229,7 @@ function scopeExport(input: {
   readonly scopedParams?: Readonly<Record<string, VisualLayoutValue>>
   readonly scopedInstanceParams?: VisualInstanceParamScopes[string]
   readonly scopedOptionParams?: VisualOptionParamScopes[string]
+  readonly scopedButtonBindings?: VisualButtonBindingScopes[string]
   readonly legacyParams: ReadonlySet<string>
 }): VisualCompositionExport {
   const adjustments = adjustmentsForScope(input.composition, input.scope)
@@ -1157,6 +1245,7 @@ function scopeExport(input: {
       ...(input.scopedParams ? {paramsByScope: {[input.scope]: input.scopedParams}} : {}),
       ...(input.scopedInstanceParams ? {instanceParams: {[input.scope]: input.scopedInstanceParams}} : {}),
       ...(input.scopedOptionParams ? {optionParams: {[input.scope]: input.scopedOptionParams}} : {}),
+      ...(input.scopedButtonBindings ? {buttonBindings: {[input.scope]: input.scopedButtonBindings}} : {}),
       ...(legacyParamOwners ? {legacyParamOwners} : {}),
       ...(Object.keys(adjustments).length ? {adjustments} : {})
     }
@@ -1173,6 +1262,7 @@ function exportGlobalCompositionScope(normalizedIntents: VisualIntents, normaliz
     scopedParams,
     scopedInstanceParams: normalizedComposition.instanceParams?.global,
     scopedOptionParams: normalizedComposition.optionParams?.global,
+    scopedButtonBindings: normalizedComposition.buttonBindings?.global,
     legacyParams: new Set([...Object.keys(normalizedComposition.params), ...Object.keys(scopedParams ?? {})])
   })
 }
@@ -1189,6 +1279,7 @@ function exportDeviceCompositionScope(normalizedIntents: VisualIntents, normaliz
     scopedParams,
     scopedInstanceParams: normalizedComposition.instanceParams?.[scopeKey],
     scopedOptionParams: normalizedComposition.optionParams?.[scopeKey],
+    scopedButtonBindings: normalizedComposition.buttonBindings?.[scopeKey],
     legacyParams: new Set(Object.keys(scopedParams ?? {}))
   })
 }
@@ -1244,29 +1335,35 @@ function appendImportWarnings(warnings: string[], rawComposition: unknown, compo
   if (scopedParamCount(rawComposition.paramsByScope) > scopedParamCount(composition.paramsByScope)) warnings.push('已忽略不允许分享的设备外观参数')
   if (countVisualInstanceParamValues(rawComposition.instanceParams) > countVisualInstanceParamValues(composition.instanceParams)) warnings.push('已忽略无效的实例参数覆盖')
   if (countVisualOptionParamValues(rawComposition.optionParams) > countVisualOptionParamValues(composition.optionParams)) warnings.push('已忽略无效的选项覆盖')
+  if (countVisualButtonBindingValues(rawComposition.buttonBindings) > countVisualButtonBindingValues(composition.buttonBindings)) warnings.push('已忽略无效的按钮配置覆盖')
   if (adjustmentOpCount(rawComposition.adjustments) > adjustmentOpCount(composition.adjustments)) warnings.push('已忽略无效的布局区域调整')
   if (objectKeyCount(rawComposition.layouts) > Object.keys(composition.layouts).length) warnings.push('已忽略无效的布局覆盖')
+}
+
+function buttonBindingsErrorReason(reason: string): string {
+  if (reason === 'unsafe') return '按钮配置包含无效字段，无法导入'
+  if (reason === 'invalid_action') return '按钮配置包含未知功能，无法导入'
+  if (reason === 'invalid_entry') return '按钮配置条目格式无效，无法导入'
+  return '按钮配置超出预算，无法导入'
+}
+
+function scopedImportErrorReason(reason: string, unsafeMessage: string, budgetMessage: string): string {
+  return reason === 'unsafe' ? unsafeMessage : budgetMessage
 }
 
 function inspectRawImportComposition(rawComposition: Record<string, unknown>): {readonly ok: true; readonly composition: VisualComposition} | {readonly ok: false; readonly reason: string} {
   if (!inspectCompositionParams(rawComposition.params).ok) return {ok: false, reason: '外观参数超出预算，无法导入'}
   if (!inspectCompositionParamsByScope(rawComposition.paramsByScope).ok) return {ok: false, reason: '设备外观参数超出预算，无法导入'}
-  const layouts = inspectCompositionLayouts(rawComposition.layouts)
-  if (!layouts.ok) return {ok: false, reason: '布局覆盖超出预算，无法导入'}
-  const adjustments = inspectVisualLayoutAdjustments(rawComposition.adjustments)
-  if (!adjustments.ok) return {ok: false, reason: '布局区域调整超出预算，无法导入'}
+  if (!inspectCompositionLayouts(rawComposition.layouts).ok) return {ok: false, reason: '布局覆盖超出预算，无法导入'}
+  if (!inspectVisualLayoutAdjustments(rawComposition.adjustments).ok) return {ok: false, reason: '布局区域调整超出预算，无法导入'}
   const instanceParams = inspectVisualInstanceParamScopes(rawComposition.instanceParams)
-  if (!instanceParams.ok) {
-    return {ok: false, reason: instanceParams.reason === 'unsafe' ? '实例参数覆盖包含无效字段，无法导入' : '实例参数覆盖超出预算，无法导入'}
-  }
+  if (!instanceParams.ok) return {ok: false, reason: scopedImportErrorReason(instanceParams.reason, '实例参数覆盖包含无效字段，无法导入', '实例参数覆盖超出预算，无法导入')}
   const legacyParamOwners = inspectVisualLegacyParamOwners(rawComposition.legacyParamOwners)
-  if (!legacyParamOwners.ok) {
-    return {ok: false, reason: legacyParamOwners.reason === 'unsafe' ? '旧参数归属锁包含无效字段，无法导入' : '旧参数归属锁超出预算，无法导入'}
-  }
+  if (!legacyParamOwners.ok) return {ok: false, reason: scopedImportErrorReason(legacyParamOwners.reason, '旧参数归属锁包含无效字段，无法导入', '旧参数归属锁超出预算，无法导入')}
   const optionParams = inspectVisualOptionParams(rawComposition.optionParams)
-  if (!optionParams.ok) {
-    return {ok: false, reason: optionParams.reason === 'unsafe' ? '选项覆盖包含无效字段，无法导入' : '选项覆盖超出预算，无法导入'}
-  }
+  if (!optionParams.ok) return {ok: false, reason: scopedImportErrorReason(optionParams.reason, '选项覆盖包含无效字段，无法导入', '选项覆盖超出预算，无法导入')}
+  const buttonBindings = inspectVisualButtonBindings(rawComposition.buttonBindings)
+  if (!buttonBindings.ok) return {ok: false, reason: buttonBindingsErrorReason(buttonBindings.reason)}
   return {ok: true, composition: normalizeVisualComposition(rawComposition)}
 }
 
@@ -1476,6 +1573,27 @@ function mergeImportedAdjustments(current: VisualComposition['adjustments'], imp
   return adjustments
 }
 
+function mergeImportedButtonBindings(current: VisualComposition, imported: VisualComposition, context: ImportMergeContext): VisualButtonBindingScopes {
+  const buttonBindings: Record<string, VisualButtonBindingScopes[string]> = {...(current.buttonBindings ?? {})}
+  for (const key of context.targetKeys) delete buttonBindings[key]
+  let source: VisualButtonBindingScopes[string] | undefined
+  for (const key of context.sourceKeys) {
+    const found = imported.buttonBindings?.[key]
+    if (!found) continue
+    source = found
+    break
+  }
+  if (!source && context.scope === 'device') source = imported.buttonBindings?.global
+  if (source) buttonBindings[context.targetScope] = source
+  const inspected = inspectVisualButtonBindings(buttonBindings)
+  if (!inspected.ok) {
+    if (inspected.reason === 'unsafe' || inspected.reason === 'invalid_entry') throw new VisualCompositionImportError('按钮配置无效，已拒绝导入', 'button-bindings-invalid')
+    if (inspected.reason === 'invalid_action') throw new VisualCompositionImportError('按钮配置包含未知功能，已拒绝导入', 'button-bindings-invalid-action')
+    throw new VisualCompositionImportError('按钮配置超出预算，已拒绝导入', 'button-bindings-over-budget')
+  }
+  return inspected.value
+}
+
 export function mergeVisualCompositionImport(current: VisualCompositionState, imported: VisualCompositionState, options: VisualImportMergeOptions = {}): VisualCompositionState {
   const context = mergeImportContext(options)
   if (!context) return current
@@ -1488,6 +1606,7 @@ export function mergeVisualCompositionImport(current: VisualCompositionState, im
   const params = paramsInspected.value
   const instanceParams = mergeImportedInstanceParams(current.composition, imported.composition, context)
   const optionParams = mergeImportedOptionParams(current.composition, imported.composition, context)
+  const buttonBindings = mergeImportedButtonBindings(current.composition, imported.composition, context)
   const legacyOwners = filterLegacyOwnersForComposition(mergeImportedLegacyParamOwners(current.composition, imported.composition, context), paramsByScope, params)
   const legacyParamOwners = inspectMergedLegacyParamOwners(legacyOwners)
   const layoutsInspected = inspectCompositionLayouts(mergeImportedLayouts(current.composition.layouts, imported.composition.layouts, context))
@@ -1503,6 +1622,7 @@ export function mergeVisualCompositionImport(current: VisualCompositionState, im
     ...(Object.keys(paramsByScope).length ? {paramsByScope} : {}),
     ...(Object.keys(instanceParams).length ? {instanceParams} : {}),
     ...(Object.keys(optionParams).length ? {optionParams} : {}),
+    ...(Object.keys(buttonBindings).length ? {buttonBindings} : {}),
     ...(Object.keys(legacyParamOwners).length ? {legacyParamOwners} : {}),
     ...(Object.keys(adjustments).length ? {adjustments} : {})
   })

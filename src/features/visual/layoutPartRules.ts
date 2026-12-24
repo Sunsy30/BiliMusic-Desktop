@@ -150,6 +150,37 @@ function partTarget(root: string, node: string | undefined, part: string, shape?
   return root + nodeScope + suffix
 }
 
+const SLOT_BOUND_PARTS = new Set(['playPause', 'previous', 'next', 'favorite'])
+
+// Scope slot rules only to swapped positions so unbound and unswapped controls
+// keep the exact pre-binding selector specificity on all engines (including Chromium 66).
+function slotPartTarget(root: string, node: string | undefined, part: string, suffix = '') {
+  const nodeScope = node ? ' [data-layout-id="' + node + '"]' : ''
+  const slot = '[data-visual-slot="' + part + '"]'
+  return root + nodeScope + ' .visual-button-swapped ' + slot + suffix + ',' + root + nodeScope + ' ' + slot + '[data-button-swapped="true"]' + suffix
+}
+
+function compileSlotPartRule(root: string, node: string | undefined, part: string, entries: readonly (readonly [string, string])[], media?: string) {
+  if (!SLOT_BOUND_PARTS.has(part) || !entries.length) return ''
+  const target = slotPartTarget(root, node, part)
+  const wrap = (body: string) => (media ? '@media ' + media + '{' + body + '}' : body)
+  if (part === 'favorite') {
+    return wrap(target + '{' + entries.map(([k, v]) => k + ':' + v).join(';') + '}')
+  }
+  const color: string[] = []
+  const rest: string[] = []
+  for (const [k, v] of entries) {
+    if (k === 'color') color.push(k + ':' + v)
+    else rest.push(k + ':' + v)
+  }
+  const lines: string[] = []
+  if (rest.length) lines.push(wrap(target + '{' + rest.join(';') + '}'))
+  // Keep functional state colors (liked heart / active toggle) following the
+  // mounted action while position rules continue to own shape and background.
+  if (color.length) lines.push(wrap(slotPartTarget(root, node, part, ':not(.visual-host-liked):not(.visual-host-active)') + '{' + color.join(';') + '}'))
+  return lines.join('\n')
+}
+
 export function compilePartRules(presentation: LayoutPresentation | undefined, scope: string, overrides: readonly VisualStyleOverride[] = []) {
   const parsed = presentation ? parseLayoutPresentation(presentation) : {rules: []}
   const {rules, navigation} = parsed
@@ -157,6 +188,8 @@ export function compilePartRules(presentation: LayoutPresentation | undefined, s
   const root = '[data-presentation="' + scope + '"]'
   const baseRoot = boundaryId + root
   const overrideRoot = boundaryId + boundaryId + root
+  const baseSlotRules: string[] = []
+  const overrideSlotRules: string[] = []
   const base = rules
     .map(({node, part, shape, set, minWidth, maxHeight}) => {
       if (part === 'surface' && !minWidth && !maxHeight) return set.color ? baseRoot + '{color:' + set.color + '}' : ''
@@ -164,15 +197,10 @@ export function compilePartRules(presentation: LayoutPresentation | undefined, s
       const label = part === 'queue.label' && navigation?.label ? 'content:"' + navigation.label + '";' : ''
       const content = part === 'background' ? 'content:"";pointer-events:none;' : label
       const media = [minWidth && '(min-width:' + minWidth + 'px)', maxHeight && '(max-height:' + maxHeight + 'px)'].filter(Boolean).join(' and ')
-      const body =
-        target +
-        '{' +
-        content +
-        Object.entries(set)
-          .map(([k, v]) => k + ':' + v)
-          .join(';') +
-        '}' +
-        wordShadow(target, part, 'text-shadow' in set)
+      const entries = Object.entries(set)
+      const slotRule = compileSlotPartRule(baseRoot, node, part, entries, media || undefined)
+      if (slotRule) baseSlotRules.push(slotRule)
+      const body = target + '{' + content + entries.map(([k, v]) => k + ':' + v).join(';') + '}' + wordShadow(target, part, 'text-shadow' in set)
       return media ? '@media ' + media + '{' + body + '}' : body
     })
     .join('\n')
@@ -181,8 +209,10 @@ export function compilePartRules(presentation: LayoutPresentation | undefined, s
       if (part === 'surface') return overrideRoot + '{' + property + ':' + value + '}'
       const target = partTarget(overrideRoot, node, part)
       const content = part === 'background' ? 'content:"";pointer-events:none;' : ''
+      const slotRule = compileSlotPartRule(overrideRoot, node, part, [[property, value]])
+      if (slotRule) overrideSlotRules.push(slotRule)
       return target + '{' + content + property + ':' + value + '}' + wordShadow(target, part, property === 'text-shadow')
     })
     .join('\n')
-  return [base, overrideRules].filter(Boolean).join('\n')
+  return [base, overrideRules, baseSlotRules.join('\n'), overrideSlotRules.join('\n')].filter(Boolean).join('\n')
 }

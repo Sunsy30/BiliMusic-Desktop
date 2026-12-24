@@ -1,9 +1,30 @@
+import type {ReactNode} from 'react'
 import type {LayoutHostCapability} from './layout'
 
 // Central, typed registry for the official host controls and the host-owned
 // region semantics. External documents may select these public entries, but
 // they can never provide host content, rename a control into another action or
 // claim a capability that the mounted host cannot actually perform.
+
+export type VisualPageMenuRenderOptions = {
+  readonly includeFavorite?: boolean
+  readonly triggerClassName?: string
+  readonly triggerAttributes?: Readonly<Record<string, string | undefined>>
+  readonly mountId?: string
+  readonly label?: string
+  readonly triggerFocus?: string
+}
+
+export type VisualButtonExtraActionId = 'comments' | 'playlist' | 'download' | 'share' | 'lyricsEdit' | 'lyricsBias'
+
+export type VisualButtonActionState = {
+  readonly available?: boolean
+  readonly disabled?: boolean
+  readonly active?: boolean
+  readonly busy?: boolean
+  readonly reason?: string
+  readonly label?: string
+}
 
 export type VisualHostCallbacks = {
   readonly onBack?: () => void
@@ -15,6 +36,14 @@ export type VisualHostCallbacks = {
   readonly favoritePending?: boolean
   readonly displayMode?: 'lyrics' | 'cover'
   readonly compact?: boolean
+  /** Trusted host-owned pageMenu (`more`) renderer preserving anchor, focus return and sheet behavior. */
+  readonly renderPageMenu?: (options?: VisualPageMenuRenderOptions) => ReactNode
+  /** Trusted host-owned actions wrapper preserving status/floating/mini siblings when `player.actions#menuTrigger` is rebound. */
+  readonly renderActions?: (menuNode: ReactNode) => ReactNode
+  /** Trusted host-owned handlers for extended standard page actions. */
+  readonly actionHandlers?: Readonly<Partial<Record<VisualButtonExtraActionId, () => void>>>
+  /** Runtime availability/disabled/active state for standard & extended button actions. */
+  readonly actionStates?: Readonly<Record<string, VisualButtonActionState | undefined>>
 }
 
 export type HostControlId = 'playPause' | 'play' | 'pause' | 'previous' | 'next' | 'seek' | 'volume' | 'queue' | 'favorite' | 'lyrics' | 'mode' | 'speed' | 'back' | 'close' | 'expand' | 'collapse' | 'cover' | 'title' | 'duration'

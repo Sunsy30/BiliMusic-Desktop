@@ -20,6 +20,9 @@ export type LayoutMountCheck = {
   readonly expectedControls?: readonly HostControlId[]
   readonly expectedIndex?: number
   readonly binding?: string
+  /** Optional explicit expected `data-visual-control` / `data-visual-binding`
+   * annotation for rebound triggers such as `more` (pageMenu). */
+  readonly expectedBinding?: string
   readonly interactive: boolean
   readonly capabilityActive: boolean
   readonly declaredAvailable: boolean
@@ -467,6 +470,11 @@ function auditWidget(check: LayoutMountCheck, container: Element | null, boundar
 function auditControl(check: LayoutMountCheck, container: Element | null, boundaryRoot: Element | null, options: LayoutMountAuditOptions): LayoutMountAudit {
   if (!container || !container.isConnected) return {effective: false, reason: 'not_mounted'}
   const annotated = annotationBinding(container)
+  if (check.expectedBinding) {
+    if (annotated !== check.expectedBinding) return {effective: false, reason: 'binding_mismatch'}
+    const target = firstUsable(container, {interactive: check.interactive, boundaryRoot, audit: options})
+    return target.effective ? {effective: true, binding: annotated} : {effective: false, reason: target.reason ?? 'not_mounted'}
+  }
   if (annotated && !controlAcceptsBinding(check.control, annotated)) return {effective: false, reason: 'binding_mismatch'}
   const target = firstUsable(container, {interactive: check.interactive, boundaryRoot, audit: options})
   return target.effective ? {effective: true, ...(annotated ? {binding: annotated} : {})} : {effective: false, reason: target.reason ?? 'not_mounted'}
@@ -532,6 +540,7 @@ export function layoutMountCheckSignature(check: LayoutMountCheck): string {
     check.expectedControls ?? [],
     check.expectedIndex ?? 0,
     check.binding ?? '',
+    check.expectedBinding ?? '',
     check.interactive,
     check.capabilityActive,
     check.declaredAvailable,

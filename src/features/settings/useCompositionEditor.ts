@@ -6,6 +6,7 @@ import {
   VISUAL_LYRIC_SCALE_PARAM,
   VisualCompositionImportError,
   addLayoutRegion,
+  assignAction,
   clearScopedDraftRegionAdjustment,
   collectEffectiveVisualAdjustments,
   collectLayoutRegions,
@@ -21,6 +22,7 @@ import {
   getVisualScopeParams,
   getVisualSelection,
   isBuiltinCompositionSnapshot,
+  isBuiltinLayoutSurface,
   isVisualOptionValueCompatible,
   lockVisualLegacyParamOwners,
   listVisualContributions,
@@ -34,11 +36,15 @@ import {
   createBuiltinDefaultDraft,
   mergePresetDocument,
   prepareVisualSelection,
+  resetButtonGroup,
+  resetButtonSurface,
+  resolveButtonBindings,
   resolveEffectiveVisualParams,
   resolveVisualInstanceParams,
   resolveVisualLayout,
   resolveVisualLyricScale,
   resolveVisualSurfaceLayout,
+  restoreButtonPosition,
   restoreVisualScopeDraft,
   selectLayoutRoot,
   visualActiveCompositionRef,
@@ -57,7 +63,11 @@ import {
   withScopedDraftRegionAdjustment,
   withScopedDraftRegionHide,
   withScopedDraftRegionRestore,
+  type AssignButtonActionResult,
+  type ButtonActionId,
+  type ButtonPositionGroup,
   type PreparedVisualSelection,
+  type ResolvedButtonBindings,
   type VisualCatalogListing,
   type VisualCompositionDiff,
   type VisualCompositionState,
@@ -69,6 +79,7 @@ import {
   type VisualRegionAdjustment,
   type VisualSelectionSnapshot
 } from '../visual/index'
+import {deriveHostButtonCapabilities} from '../visual/buttonBindings'
 import {FLOATING_LAYOUT_REGION_TEMPLATES} from '../lyrics/floatingLyricsLayout'
 import {useCompactLayout} from '../../shared/useCompactLayout'
 import {
@@ -80,6 +91,7 @@ import {
   deviceWidthFor,
   downloadJson,
   isEditorParamValueCompatible,
+  normalizeButtonBindingsPresentation,
   readOnlyPreviewFor,
   useCompositionSnapshot,
   useVisualSelection,
@@ -94,6 +106,8 @@ type EditorBaseline = {
   readonly stateRevision: number
   readonly accountEpoch: number
 }
+
+const EMPTY_HIGHLIGHTED_BUTTONS: readonly string[] = []
 
 type EditTarget = ImportTarget
 
@@ -882,6 +896,11 @@ export function useCompositionEditor() {
     setLayoutTarget(current => (current === previous ? defaultLocalTarget : current))
   }, [defaultLocalTarget])
   const [selectedRegion, setSelectedRegion] = useState<string>()
+  const [selectedButtonState, setSelectedButtonState] = useState<{readonly key: string; readonly id?: string}>({key: ''})
+  const [focusButtonPickerToken, setFocusButtonPickerToken] = useState(0)
+  const [highlightedButtonState, setHighlightedButtonState] = useState<{readonly key: string; readonly ids: readonly string[]}>({key: '', ids: EMPTY_HIGHLIGHTED_BUTTONS})
+  const [buttonPreviewWidth, setButtonPreviewWidth] = useState<number | undefined>(undefined)
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [templateId, setTemplateId] = useState(initialTarget === 'layout:floating-lyrics' ? FLOATING_LAYOUT_REGION_TEMPLATES[0].id : VISUAL_LAYOUT_REGION_TEMPLATES[0].id)
   const [baseline, setBaseline] = useState<EditorBaseline>(() => readEditorBaseline())
   const refreshBaseline = useCallback(() => {
@@ -900,6 +919,10 @@ export function useCompositionEditor() {
       activePreparedRef.current?.dispose()
       activePreparedRef.current = undefined
       applyingRef.current = false
+      if (highlightTimerRef.current !== undefined) {
+        clearTimeout(highlightTimerRef.current)
+        highlightTimerRef.current = undefined
+      }
     }
   }, [])
   const {draftState, past, future, notice, setNotice, changeDraftState, undo, redo, discardDraft: discardDraftHistory, replaceDraft, resetHistory} = useDraftHistory(lockedHostState, refreshBaseline)
@@ -968,6 +991,80 @@ export function useCompositionEditor() {
     if (activeRef) return activeRef
     return declaredParams.find(param => param.compositionRef)?.compositionRef
   }, [preview.snapshot, declaredParams])
+  const effectiveButtonWidth = buttonPreviewWidth && buttonPreviewWidth > 0 ? buttonPreviewWidth : deviceWidthFor(previewDevice)
+  const buttonCapabilities = useMemo(() => deriveHostButtonCapabilities(layoutSurface, undefined, {hasTrack: true, preview: true}), [layoutSurface])
+  const buttonScopeKey = useMemo(() => (editScope === 'global' ? 'global' : visualCompositionScopeKey({scope: 'device', device: previewDevice, window: editWindow, platform: currentPlatform})), [editScope, previewDevice, editWindow, currentPlatform])
+  const buttonContextKey = `${layoutSurface}|${previewDevice}|${editScope}|${buttonScopeKey}|${selectedLayoutRef}|${currentCompositionRef ?? ''}`
+  const rawSelectedButtonPosition = selectedButtonState.key === buttonContextKey ? selectedButtonState.id : undefined
+  const highlightedButtonPositions = highlightedButtonState.key === buttonContextKey ? highlightedButtonState.ids : EMPTY_HIGHLIGHTED_BUTTONS
+  const setSelectedButtonPosition = useCallback(
+    (id: string | undefined) => {
+      setSelectedButtonState(id !== undefined ? {key: buttonContextKey, id} : {key: buttonContextKey})
+    },
+    [buttonContextKey]
+  )
+  const setHighlightedButtonPositions = useCallback(
+    (ids: readonly string[]) => {
+      setHighlightedButtonState({key: buttonContextKey, ids})
+    },
+    [buttonContextKey]
+  )
+  const rawButtonModel: ResolvedButtonBindings = useMemo(
+    () =>
+      resolveButtonBindings({
+        surface: layoutSurface,
+        layoutRoot: effectiveRoot,
+        layoutRef: selectedLayoutRef || (surfaceResolution && isBuiltinLayoutSurface(surfaceResolution) ? `builtin/${layoutSurface}` : '*'),
+        compositionRef: currentCompositionRef ?? '*',
+        composition: draftState.composition,
+        scope: buttonScopeKey,
+        platform: currentPlatform,
+        device: previewDevice,
+        window: editWindow,
+        width: effectiveButtonWidth,
+        capabilities: buttonCapabilities,
+        snapshot: preview.snapshot,
+        ...(surfaceResolution ? {isBuiltinLayout: isBuiltinLayoutSurface(surfaceResolution), hostActionsSlotProvided: buttonCapabilities.pageMenuSupported} : {})
+      }),
+    [layoutSurface, effectiveRoot, selectedLayoutRef, surfaceResolution, currentCompositionRef, draftState.composition, buttonScopeKey, currentPlatform, previewDevice, editWindow, effectiveButtonWidth, buttonCapabilities, preview.snapshot]
+  )
+  const buttonModel: ResolvedButtonBindings = useMemo(() => normalizeButtonBindingsPresentation(rawButtonModel, effectiveRoot), [rawButtonModel, effectiveRoot])
+  const selectedButtonPosition = rawSelectedButtonPosition && buttonModel.positionById.has(rawSelectedButtonPosition) ? rawSelectedButtonPosition : undefined
+  useEffect(() => {
+    if (highlightTimerRef.current !== undefined) {
+      clearTimeout(highlightTimerRef.current)
+      highlightTimerRef.current = undefined
+    }
+  }, [buttonContextKey])
+  const flashHighlightedButtons = useCallback(
+    (positions: readonly string[]) => {
+      if (highlightTimerRef.current !== undefined) {
+        clearTimeout(highlightTimerRef.current)
+        highlightTimerRef.current = undefined
+      }
+      if (!positions.length) {
+        setHighlightedButtonPositions(EMPTY_HIGHLIGHTED_BUTTONS)
+        return
+      }
+      setHighlightedButtonPositions(positions)
+      const reduceMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      highlightTimerRef.current = setTimeout(
+        () => {
+          if (mountedRef.current) setHighlightedButtonPositions(EMPTY_HIGHLIGHTED_BUTTONS)
+          highlightTimerRef.current = undefined
+        },
+        reduceMotion ? 900 : 1600
+      )
+    },
+    [setHighlightedButtonPositions]
+  )
+  const selectButtonPositionFromPreview = useCallback(
+    (positionId: string) => {
+      setSelectedButtonPosition(positionId)
+      setFocusButtonPickerToken(token => token + 1)
+    },
+    [setSelectedButtonPosition]
+  )
 
   const cancelPendingApply = () => {
     operationRef.current += 1
@@ -1213,14 +1310,82 @@ export function useCompositionEditor() {
     }
   })
 
+  const assignButtonAction = (
+    positionId: string,
+    actionId: ButtonActionId | null,
+    options?: {
+      readonly sourcePositionId?: string
+      readonly expectedVersion?: string
+      readonly expectedScope?: string
+      readonly expectedCompositionRef?: string
+      readonly expectedLayoutRef?: string
+    }
+  ): AssignButtonActionResult<VisualCompositionState> => {
+    if (readOnlyPreview) {
+      return {ok: false, code: 'unsupported_surface', reason: '当前为其他设备的只读预览，不会修改本机按钮配置。'}
+    }
+    const result = assignAction(draftState, {
+      positionId,
+      actionId,
+      model: buttonModel,
+      ...(options?.sourcePositionId ? {sourcePositionId: options.sourcePositionId} : {}),
+      ...(options?.expectedVersion !== undefined ? {expectedVersion: options.expectedVersion} : {}),
+      ...(options?.expectedScope !== undefined ? {expectedScope: options.expectedScope} : {}),
+      ...(options?.expectedCompositionRef !== undefined ? {expectedCompositionRef: options.expectedCompositionRef} : {}),
+      ...(options?.expectedLayoutRef !== undefined ? {expectedLayoutRef: options.expectedLayoutRef} : {})
+    })
+    if (!result.ok) return result
+    if (result.changed) {
+      updateComposition(result.state)
+      flashHighlightedButtons(result.highlightPositions)
+      if (result.code === 'swapped') setNotice('已交换两个位置的按钮功能，可撤销恢复')
+      else if (result.code === 'moved') setNotice('已移动按钮功能至新位置，可撤销恢复')
+      else if (result.code === 'cleared') setNotice('已清空该按钮位置，应用后生效')
+      else setNotice('已更新按钮功能，应用后生效')
+    }
+    return result
+  }
+  const restoreButton = (positionId: string, options?: {readonly sourcePositionId?: string; readonly expectedVersion?: string}): AssignButtonActionResult<VisualCompositionState> => {
+    if (readOnlyPreview) {
+      return {ok: false, code: 'unsupported_surface', reason: '当前为其他设备的只读预览，不会修改本机按钮配置。'}
+    }
+    const result = restoreButtonPosition(draftState, buttonModel, positionId, options)
+    if (!result.ok) return result
+    if (result.changed) {
+      updateComposition(result.state)
+      flashHighlightedButtons(result.highlightPositions)
+      setNotice('已恢复该位置默认按钮功能，应用后生效')
+    }
+    return result
+  }
+  const resetButtonGroupAction = (group: ButtonPositionGroup) => {
+    if (readOnlyPreview) return
+    const next = resetButtonGroup(draftState, buttonModel, group)
+    if (next === draftState) return
+    updateComposition(next)
+    if (selectedButtonPosition && buttonModel.positionById.get(selectedButtonPosition)?.group === group) setSelectedButtonPosition(undefined)
+    flashHighlightedButtons([])
+    setNotice('已恢复本组按钮默认功能，应用后生效')
+  }
+  const resetButtonSurfaceAction = () => {
+    if (readOnlyPreview) return
+    const next = resetButtonSurface(draftState, buttonModel)
+    if (next === draftState) return
+    updateComposition(next)
+    setSelectedButtonPosition(undefined)
+    flashHighlightedButtons([])
+    setNotice('已恢复本页全部按钮默认功能，应用后生效')
+  }
   const undoDraft = () => {
     if (readOnlyPreview) return
     if (applyingRef.current) cancelPendingApply()
+    setHighlightedButtonPositions([])
     undo()
   }
   const redoDraft = () => {
     if (readOnlyPreview) return
     if (applyingRef.current) cancelPendingApply()
+    setHighlightedButtonPositions([])
     redo()
   }
   const changeDraftSafe = (next: VisualCompositionState) => {
@@ -1228,6 +1393,8 @@ export function useCompositionEditor() {
   }
   const discardDraftSafe = () => {
     cancelPendingApply()
+    setHighlightedButtonPositions([])
+    setSelectedButtonPosition(undefined)
     discardDraftHistory()
   }
   const setPreviewDeviceSafe = (value: string) => {
@@ -1257,6 +1424,18 @@ export function useCompositionEditor() {
     lyricScale,
     selectedRegion,
     setSelectedRegion,
+    selectedButtonPosition,
+    setSelectedButtonPosition,
+    selectButtonPositionFromPreview,
+    focusButtonPickerToken,
+    highlightedButtonPositions,
+    buttonModel,
+    buttonPreviewWidth,
+    setButtonPreviewWidth,
+    assignButtonAction,
+    restoreButton,
+    resetButtonGroupAction,
+    resetButtonSurfaceAction,
     templateId,
     setTemplateId,
     catalog,

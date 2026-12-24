@@ -4,6 +4,7 @@ import {Select} from '../../shared/Select'
 import {SharedDialog} from '../../shared/SharedDialog'
 import {CompositionPreview} from './CompositionPreview'
 import {CompositionImportDialog, CompositionLayoutPanel} from './CompositionPanels'
+import {CompositionButtonBindingsPanel} from './CompositionButtonBindingsPanel'
 import {CompositionAdvancedPanel, CompositionCloseButton, CompositionExitConfirm, CompositionLyricsPanel, CompositionMoreMenu, CompositionPickerPanel, CompositionPresetBar} from './CompositionEditorPanels'
 import {isWidgetRegion, isWidgetTemplate} from './compositionPanelHelpers'
 import {useCatalogListing, useCompositionEditor} from './useCompositionEditor'
@@ -25,7 +26,7 @@ import {
 import {VISUAL_LYRIC_SCALE_PARAM, collectLayoutRegions, visualActiveCompositionRef, visualCompositionState, type VisualCatalogListing, type VisualSelectionSnapshot} from '../visual/index'
 import '../../styles/composition-editor.css'
 
-export type CompositionEditorMode = 'select' | 'advanced'
+export type CompositionEditorMode = 'select' | 'buttons' | 'advanced'
 type CompositionPanelId = 'layout' | 'lyrics' | 'widgets' | 'advanced'
 type CompositionEditorModel = ReturnType<typeof useCompositionEditor>
 type CompositionRegion = ReturnType<typeof collectLayoutRegions>[number]
@@ -155,19 +156,23 @@ function computePreviewHeight(root: HTMLElement) {
   const main = root.querySelector<HTMLElement>('.composition-main')
   const inspector = root.querySelector<HTMLElement>('.composition-inspector')
   const picker = root.querySelector<HTMLElement>('.composition-picker')
+  const buttonsPanel = root.querySelector<HTMLElement>('.composition-buttons-panel')
   const split = root.dataset.compositionLayout === 'split'
   const mainGap = mainContentGap(stage, presets, main)
-  const workspaceGap = workspaceRowGap(split, main, inspector ?? picker, workspaceStyle)
+  const workspaceGap = workspaceRowGap(split, main, inspector ?? picker ?? buttonsPanel, workspaceStyle)
   let inspectorReserve = 0
   if (!split) {
     if (inspector) inspectorReserve = categoryReserve(inspector)
     else if (picker) inspectorReserve = Math.min(pickerReserve(picker), Math.round(innerHeight * 0.48))
+    else if (buttonsPanel) inspectorReserve = Math.round(innerHeight * 0.52)
   }
   const extrasHeight = stage ? stageExtraHeight(stage) : 0
   const narrow = typeof window !== 'undefined' && window.innerWidth <= 640
   const cap = previewHeightCap(frame?.dataset.previewDevice || 'desktop', frame?.dataset.previewTarget || 'player', narrow)
   const fitLimit = innerHeight - presetsHeight - mainGap - extrasHeight
-  const desiredMin = split ? 200 : 180
+  let desiredMin = 180
+  if (split) desiredMin = 200
+  else if (buttonsPanel) desiredMin = 120
   const minimum = Math.max(80, Math.min(desiredMin, fitLimit))
   const available = fitLimit - workspaceGap - inspectorReserve
   return Math.round(Math.max(minimum, Math.min(cap, available)))
@@ -188,7 +193,7 @@ function useEditorPreviewHeight(container: {readonly current: HTMLElement | null
       return () => window.removeEventListener('resize', update)
     }
     const observer = new ResizeObserver(update)
-    const observed = [root, root.querySelector('.composition-workspace'), root.querySelector('.composition-inspector'), root.querySelector('.composition-picker'), root.querySelector('.composition-presets')]
+    const observed = [root, root.querySelector('.composition-workspace'), root.querySelector('.composition-inspector'), root.querySelector('.composition-picker'), root.querySelector('.composition-buttons-panel'), root.querySelector('.composition-presets')]
     for (const node of observed) if (node) observer.observe(node)
     return () => observer.disconnect()
   }, [container, signature])
@@ -423,13 +428,15 @@ function CompositionStage({
   locked,
   previewLyrics,
   onSelectRegion,
-  selectedRegion
+  selectedRegion,
+  buttonBindingEditing = false
 }: Readonly<{
   editor: CompositionEditorModel
   locked: boolean
   previewLyrics?: ReactNode
   onSelectRegion?: (id: string) => void
   selectedRegion?: string
+  buttonBindingEditing?: boolean
 }>) {
   return (
     <section className="composition-stage" aria-label="实时预览">
@@ -455,6 +462,12 @@ function CompositionStage({
           lyricScale={editor.lyricScale}
           onSelectRegion={onSelectRegion}
           selectedRegion={selectedRegion}
+          buttonBindingEditing={buttonBindingEditing}
+          selectedButtonPosition={buttonBindingEditing ? editor.selectedButtonPosition : undefined}
+          highlightedButtonPositions={buttonBindingEditing ? editor.highlightedButtonPositions : undefined}
+          onSelectButtonPosition={buttonBindingEditing ? editor.selectButtonPositionFromPreview : undefined}
+          buttonBindings={editor.buttonModel}
+          onPreviewWidthChange={editor.setButtonPreviewWidth}
           currentDevice={!editor.readOnlyPreview}
         />
       ) : (
@@ -493,7 +506,8 @@ function CompositionCategoryPanel({
   resetLyricScaleAvailable,
   changeLyricScale,
   resetLyricScale,
-  hiddenRegions
+  hiddenRegions,
+  onOpenButtons
 }: Readonly<{
   editor: CompositionEditorModel
   category: CompositionCategory
@@ -505,6 +519,7 @@ function CompositionCategoryPanel({
   changeLyricScale: (percent: number) => void
   resetLyricScale: () => void
   hiddenRegions: readonly CompositionRegion[]
+  onOpenButtons: () => void
 }>) {
   const draft = editor.draft
   return (
@@ -517,6 +532,10 @@ function CompositionCategoryPanel({
                 <span>显示位置</span>
                 <Select label="选择布局表面" value={editor.layoutTarget} options={editor.availableTargets} onChange={editor.changeLayoutTarget} data-focus="composition-target" />
               </div>
+              <button type="button" className="ui-btn ui-btn-secondary composition-layout-buttons-shortcut" data-focus="composition-layout-open-buttons" onClick={onOpenButtons}>
+                <span>配置按钮功能</span>
+                <ChevronRight size={15} aria-hidden="true" />
+              </button>
               <CompositionLayoutPanel
                 draft={draft}
                 catalog={editor.catalog}
@@ -617,7 +636,8 @@ function CompositionInspector({
   resetLyricScaleAvailable,
   changeLyricScale,
   resetLyricScale,
-  hiddenRegions
+  hiddenRegions,
+  onOpenButtons
 }: Readonly<{
   editor: CompositionEditorModel
   categories: readonly CompositionCategory[]
@@ -629,6 +649,7 @@ function CompositionInspector({
   changeLyricScale: (percent: number) => void
   resetLyricScale: () => void
   hiddenRegions: readonly CompositionRegion[]
+  onOpenButtons: () => void
 }>) {
   return (
     <div className="composition-inspector">
@@ -649,11 +670,159 @@ function CompositionInspector({
                 {open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
               </span>
             </button>
-            <CompositionCategoryPanel editor={editor} category={category} open={open} panelId={panelId} locked={locked} scalePercent={scalePercent} resetLyricScaleAvailable={resetLyricScaleAvailable} changeLyricScale={changeLyricScale} resetLyricScale={resetLyricScale} hiddenRegions={hiddenRegions} />
+            <CompositionCategoryPanel
+              editor={editor}
+              category={category}
+              open={open}
+              panelId={panelId}
+              locked={locked}
+              scalePercent={scalePercent}
+              resetLyricScaleAvailable={resetLyricScaleAvailable}
+              changeLyricScale={changeLyricScale}
+              resetLyricScale={resetLyricScale}
+              hiddenRegions={hiddenRegions}
+              onOpenButtons={onOpenButtons}
+            />
           </section>
         )
       })}
     </div>
+  )
+}
+
+function buttonEntrySummaryText(model: CompositionEditorModel['buttonModel']): string {
+  if (!model.editable || model.positions.length === 0) return model.support.reason
+  const overrideCount = model.positions.filter(item => item.source === 'override' || item.effectiveAction !== item.defaultAction).length
+  if (overrideCount > 0) return `已调整 ${overrideCount} 处 · 共 ${model.positions.length} 个位置`
+  return `自定义播放页按钮功能 · ${model.positions.length} 个位置`
+}
+
+function CompositionEditorBodyPanel({
+  mode,
+  editor,
+  currentLabel,
+  targetLabel,
+  presetValue,
+  availableChoices,
+  inheritedChoice,
+  unavailableReason,
+  locked,
+  hostDevice,
+  optionCount,
+  work,
+  buttonSummary,
+  categories,
+  openPanel,
+  togglePanel,
+  scalePercent,
+  resetLyricScaleAvailable,
+  changeLyricScale,
+  resetLyricScale,
+  hiddenRegions,
+  onContinueEditing,
+  onOpenButtons,
+  onOpenAdvanced
+}: Readonly<{
+  mode: CompositionEditorMode
+  editor: CompositionEditorModel
+  currentLabel: string
+  targetLabel: string
+  presetValue: string
+  availableChoices: readonly CompositionPresetChoice[]
+  inheritedChoice: {readonly value: string; readonly label: string} | undefined
+  unavailableReason: string | undefined
+  locked: boolean
+  hostDevice: string
+  optionCount: number
+  work: ReturnType<typeof summarizeCompositionWork>
+  buttonSummary: string
+  categories: readonly CompositionCategory[]
+  openPanel: CompositionPanelId | null
+  togglePanel: (panel: CompositionPanelId) => void
+  scalePercent: number
+  resetLyricScaleAvailable: boolean
+  changeLyricScale: (percent: number) => void
+  resetLyricScale: () => void
+  hiddenRegions: readonly CompositionRegion[]
+  onContinueEditing: () => void
+  onOpenButtons: () => void
+  onOpenAdvanced: () => void
+}>) {
+  if (mode === 'select') {
+    return (
+      <CompositionPickerPanel
+        currentLabel={currentLabel}
+        targetLabel={targetLabel}
+        value={presetValue}
+        availableChoices={availableChoices}
+        inheritedChoice={inheritedChoice}
+        unavailableReason={unavailableReason}
+        catalogError={editor.catalogError}
+        dirtyCount={editor.diffs.length}
+        readOnly={locked}
+        onSwitchToCurrentDevice={locked ? () => editor.setPreviewDevice(hostDevice) : undefined}
+        optionCount={optionCount}
+        hasDeclaredOptions={editor.hasDeclaredOptions}
+        contextKey={`${visualActiveCompositionRef(editor.previewSnapshot) ?? ''}|${editor.previewSnapshot?.preset?.digest ?? ''}`}
+        previewDevice={editor.previewDevice}
+        scope={editor.scope}
+        params={editor.editorParams}
+        values={editor.paramValues}
+        overridden={editor.paramOverrides}
+        onChangeParam={editor.changeParam}
+        onRestoreComposition={() => editor.restoreComposition()}
+        work={work}
+        onSelectDefault={() => editor.useBuiltinDefault()}
+        onSelectMine={() => editor.selectPreset('__inherit')}
+        onSelectPreset={editor.selectPreset}
+        onContinueEditing={onContinueEditing}
+        onOpenButtons={onOpenButtons}
+        buttonSummary={buttonSummary}
+        buttonEditable={editor.buttonModel.editable && editor.buttonModel.positions.length > 0}
+        onOpenAdvanced={onOpenAdvanced}
+      />
+    )
+  }
+  if (mode === 'buttons') {
+    const surfaceControl =
+      editor.availableTargets.length > 1 ? (
+        <>
+          <span>显示位置</span>
+          <Select label="选择布局表面" value={editor.layoutTarget} options={editor.availableTargets} onChange={editor.changeLayoutTarget} data-focus="composition-target" />
+        </>
+      ) : undefined
+    return (
+      <CompositionButtonBindingsPanel
+        model={editor.buttonModel}
+        targetLabel={targetLabel}
+        surfaceControl={surfaceControl}
+        selectedPositionId={editor.selectedButtonPosition}
+        highlightedPositionIds={editor.highlightedButtonPositions}
+        focusPickerToken={editor.focusButtonPickerToken}
+        readOnly={locked}
+        onSelectPosition={editor.setSelectedButtonPosition}
+        onAssign={editor.assignButtonAction}
+        onRestorePosition={editor.restoreButton}
+        onResetGroup={editor.resetButtonGroupAction}
+        onResetSurface={editor.resetButtonSurfaceAction}
+        onSwitchToCurrentDevice={locked ? () => editor.setPreviewDevice(hostDevice) : undefined}
+      />
+    )
+  }
+  return (
+    <CompositionInspector
+      editor={editor}
+      categories={categories}
+      openPanel={openPanel}
+      togglePanel={togglePanel}
+      locked={locked}
+      scalePercent={scalePercent}
+      resetLyricScaleAvailable={resetLyricScaleAvailable}
+      changeLyricScale={changeLyricScale}
+      resetLyricScale={resetLyricScale}
+      hiddenRegions={hiddenRegions}
+      onOpenButtons={onOpenButtons}
+    />
   )
 }
 
@@ -694,7 +863,7 @@ function CompositionEditorView({
   const [mode, setMode] = useState<CompositionEditorMode>(initialMode)
   const [openPanel, setOpenPanel] = useState<CompositionPanelId | null>(null)
   const pendingFocusRef = useRef<string | undefined>(undefined)
-  const advancedTriggerRef = useRef<'composition-open-advanced' | 'composition-continue-editing'>('composition-open-advanced')
+  const returnTriggerRef = useRef<'composition-open-buttons' | 'composition-open-advanced' | 'composition-continue-editing'>('composition-open-advanced')
   useEditorPreviewHeight(containerRef, previewFitSignature(split, mode, editor, locked))
   const {changeLayoutTarget, setTemplateId} = editor
   useInitialTarget(initialTarget, changeLayoutTarget)
@@ -731,24 +900,48 @@ function CompositionEditorView({
     setOpenPanel(region && isWidgetRegion(region) ? 'widgets' : 'layout')
   }
   const togglePanel = (panel: CompositionPanelId) => setOpenPanel(current => (current === panel ? null : panel))
+  const openButtonsMode = (trigger: 'composition-open-buttons' | 'composition-continue-editing' = 'composition-open-buttons') => {
+    returnTriggerRef.current = trigger
+    pendingFocusRef.current = 'composition-back-to-select'
+    setMode('buttons')
+  }
   const openAdvancedMode = (trigger: 'composition-open-advanced' | 'composition-continue-editing', panel?: CompositionPanelId) => {
-    advancedTriggerRef.current = trigger
+    returnTriggerRef.current = trigger
     if (panel) setOpenPanel(panel)
     pendingFocusRef.current = panel ? `composition-category-${panel}` : 'composition-back-to-select'
     setMode('advanced')
   }
   const returnToSelectMode = () => {
-    pendingFocusRef.current = advancedTriggerRef.current
+    pendingFocusRef.current = returnTriggerRef.current
     setMode('select')
   }
+  const buttonEntrySummary = buttonEntrySummaryText(editor.buttonModel)
   const categories = editorCategories(editor, targetLabel, scalePercent, widgetRegions)
   const optionCount = editor.hasDeclaredOptions ? editor.editorParams.length : editor.declaredParams.length
   const currentLabel = pickerCurrentLabel(presetValue, availableChoices, inheritedChoice, unavailableReason, editor.previewSnapshot, editor.catalog)
+  const isButtonMode = mode === 'buttons'
+  const showBackInHeader = mode !== 'select'
+  const continueEditing = () => {
+    if (work.hasButtonBindings && !work.hasLayoutEdits && !work.hasRegionBindings) {
+      openButtonsMode('composition-continue-editing')
+      return
+    }
+    openAdvancedMode('composition-continue-editing', work.suggestedPanel)
+  }
+  const undoDisabled = locked || !editor.past.length || editor.diffs.length === 0
   return (
-    <section ref={containerRef} className={`composition-editor${inDialog ? ' composition-editor-dialog' : ''}${large ? ' composition-editor-large' : ''}`} aria-label="搭配编辑器" data-composition-layout={split ? 'split' : 'single'} data-composition-mode={mode} data-large={large || undefined}>
+    <section
+      ref={containerRef}
+      className={`composition-editor${inDialog ? ' composition-editor-dialog' : ''}${large ? ' composition-editor-large' : ''}`}
+      aria-label="搭配编辑器"
+      data-composition-layout={split ? 'split' : 'single'}
+      data-composition-mode={mode}
+      data-button-editing={isButtonMode ? 'true' : undefined}
+      data-large={large || undefined}
+    >
       <header className="composition-header">
         <div className="composition-header-actions composition-header-left">
-          {mode === 'advanced' ? (
+          {showBackInHeader ? (
             <button type="button" className="ui-btn ui-btn-ghost composition-action composition-back" onClick={returnToSelectMode} aria-label="返回搭配选择" data-focus="composition-back-to-select">
               <ChevronLeft size={16} aria-hidden="true" />
               <span>返回搭配</span>
@@ -758,8 +951,8 @@ function CompositionEditorView({
               当前设备 · {hostDeviceLabel}
             </span>
           )}
-          {mode === 'advanced' && (
-            <button type="button" className="ui-btn ui-btn-ghost composition-action" onClick={editor.undo} disabled={locked || !editor.past.length || editor.diffs.length === 0} aria-label="撤销上一步搭配修改" data-focus="composition-undo">
+          {showBackInHeader && (
+            <button type="button" className="ui-btn ui-btn-ghost composition-action" onClick={editor.undo} disabled={undoDisabled} aria-label="撤销上一步搭配修改" data-focus="composition-undo">
               <ArrowLeft size={16} aria-hidden="true" />
               <span>撤销</span>
             </button>
@@ -767,7 +960,7 @@ function CompositionEditorView({
         </div>
         <div className="composition-header-actions composition-header-right">
           {mode === 'select' && (
-            <button type="button" className="ui-btn ui-btn-ghost composition-action" onClick={editor.undo} disabled={locked || !editor.past.length || editor.diffs.length === 0} aria-label="撤销上一步搭配修改" data-focus="composition-undo">
+            <button type="button" className="ui-btn ui-btn-ghost composition-action" onClick={editor.undo} disabled={undoDisabled} aria-label="撤销上一步搭配修改" data-focus="composition-undo">
               <ArrowLeft size={16} aria-hidden="true" />
               <span>撤销</span>
             </button>
@@ -779,42 +972,36 @@ function CompositionEditorView({
 
       <div className="composition-workspace">
         <div className="composition-main">
-          <CompositionStage editor={editor} locked={locked} previewLyrics={previewLyrics} onSelectRegion={mode === 'advanced' ? selectPreviewRegion : undefined} selectedRegion={mode === 'advanced' ? editor.selected?.id : undefined} />
+          <CompositionStage editor={editor} locked={locked} previewLyrics={previewLyrics} onSelectRegion={mode === 'advanced' ? selectPreviewRegion : undefined} selectedRegion={mode === 'advanced' ? editor.selected?.id : undefined} buttonBindingEditing={isButtonMode} />
           {mode === 'advanced' && <CompositionPresetBar value={presetValue} installed={installedPresets} disabled={locked} onDefault={() => editor.useBuiltinDefault()} onMine={() => editor.selectPreset('__inherit')} onSelect={editor.selectPreset} />}
         </div>
 
-        {mode === 'select' ? (
-          <CompositionPickerPanel
-            currentLabel={currentLabel}
-            targetLabel={targetLabel}
-            value={presetValue}
-            availableChoices={availableChoices}
-            inheritedChoice={inheritedChoice}
-            unavailableReason={unavailableReason}
-            catalogError={editor.catalogError}
-            dirtyCount={editor.diffs.length}
-            readOnly={locked}
-            onSwitchToCurrentDevice={locked ? () => editor.setPreviewDevice(hostDevice) : undefined}
-            optionCount={optionCount}
-            hasDeclaredOptions={editor.hasDeclaredOptions}
-            contextKey={`${visualActiveCompositionRef(editor.previewSnapshot) ?? ''}|${editor.previewSnapshot?.preset?.digest ?? ''}`}
-            previewDevice={editor.previewDevice}
-            scope={editor.scope}
-            params={editor.editorParams}
-            values={editor.paramValues}
-            overridden={editor.paramOverrides}
-            onChangeParam={editor.changeParam}
-            onRestoreComposition={() => editor.restoreComposition()}
-            work={work}
-            onSelectDefault={() => editor.useBuiltinDefault()}
-            onSelectMine={() => editor.selectPreset('__inherit')}
-            onSelectPreset={editor.selectPreset}
-            onContinueEditing={() => openAdvancedMode('composition-continue-editing', work.suggestedPanel)}
-            onOpenAdvanced={() => openAdvancedMode('composition-open-advanced')}
-          />
-        ) : (
-          <CompositionInspector editor={editor} categories={categories} openPanel={openPanel} togglePanel={togglePanel} locked={locked} scalePercent={scalePercent} resetLyricScaleAvailable={resetLyricScaleAvailable} changeLyricScale={changeLyricScale} resetLyricScale={resetLyricScale} hiddenRegions={hiddenRegions} />
-        )}
+        <CompositionEditorBodyPanel
+          mode={mode}
+          editor={editor}
+          currentLabel={currentLabel}
+          targetLabel={targetLabel}
+          presetValue={presetValue}
+          availableChoices={availableChoices}
+          inheritedChoice={inheritedChoice}
+          unavailableReason={unavailableReason}
+          locked={locked}
+          hostDevice={hostDevice}
+          optionCount={optionCount}
+          work={work}
+          buttonSummary={buttonEntrySummary}
+          categories={categories}
+          openPanel={openPanel}
+          togglePanel={togglePanel}
+          scalePercent={scalePercent}
+          resetLyricScaleAvailable={resetLyricScaleAvailable}
+          changeLyricScale={changeLyricScale}
+          resetLyricScale={resetLyricScale}
+          hiddenRegions={hiddenRegions}
+          onContinueEditing={continueEditing}
+          onOpenButtons={() => openButtonsMode('composition-open-buttons')}
+          onOpenAdvanced={() => openAdvancedMode('composition-open-advanced')}
+        />
       </div>
 
       <footer className="composition-footer">
