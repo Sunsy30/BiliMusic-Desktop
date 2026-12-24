@@ -288,7 +288,9 @@ function ActionPicker({
             <Plus size={15} />
           </span>
           <span className="composition-btn-option-copy">
-            <strong>空白</strong>
+            <span className="composition-btn-option-title">
+              <strong>空白</strong>
+            </span>
             <small>{blankOptionHint(position)}</small>
           </span>
           <span className="composition-btn-option-check" aria-hidden="true">

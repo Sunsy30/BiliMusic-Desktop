@@ -159,6 +159,7 @@ describe('m16 editor panel and preview isolation', () => {
     fireEvent.click(favRow!)
     const blankOption = view.container.querySelector<HTMLButtonElement>('[data-button-option="__blank"]')
     expect(blankOption !== null).toBe(true)
+    expect(blankOption?.querySelector('.composition-btn-option-title strong')?.textContent).toBe('空白')
     fireEvent.click(blankOption!)
     expect(changes).toBe(1)
     expect(favRow?.getAttribute('data-button-empty')).toBe('true')
