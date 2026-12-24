@@ -136,8 +136,6 @@
 .app-shell .lyrics-actions>.lyrics-subtitle-toggle { position:relative; }
 .lyrics-subtitle-toggle[aria-pressed="false"]>svg { opacity:.62; }
 .lyrics-subtitle-toggle[aria-pressed="true"]>svg { color:var(--cyan);opacity:1; }
-.lyrics-subtitle-menu-item[aria-checked="false"]>svg { color:var(--muted);opacity:.62; }
-.lyrics-subtitle-menu-item[aria-checked="true"]>svg { color:var(--cyan); }
 .lyrics-dock-actions { display:flex;align-items:center;gap:5px; }
 .lyrics-dock-actions:empty { display:none; }
 .lyrics-dock-actions>button { display:grid;place-items:center;width:32px;height:34px;flex:0 0 32px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--muted);cursor:pointer; }

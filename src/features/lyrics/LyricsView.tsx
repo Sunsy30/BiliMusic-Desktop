@@ -41,6 +41,7 @@ import {lyricsKeepAwakeActive, useKeepScreenAwake} from '../player/keepAwake'
 import {formatDuration} from '../../shared/time'
 import {TrackLyricsDialog} from './TrackLyricsDialog'
 import {useArtworkFit} from './useArtworkFit'
+import {SubtitleModeSetting} from './SubtitleModeSetting'
 import {AiSubtitleIcon} from './AiSubtitleIcon'
 import {createPortal, flushSync} from 'react-dom'
 import {Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode, type RefObject} from 'react'
@@ -1285,15 +1286,14 @@ export function LyricsView({
                 setTrimOpen(true)
               }}
             />
-            {compact && isMobile && !dockLyrics && bvid && (
-              <button className="lyrics-subtitle-menu-item" type="button" role="switch" aria-checked={subtitles.active} onClick={toggleSubtitles}>
-                <AiSubtitleIcon active={subtitles.active} busy={subtitles.busy} manual={!subtitles.choice?.ai} />
-                <span>{subtitleLabel}</span>
-                {subtitles.preferred && !subtitles.active && <small>歌词优先</small>}
-                <span className="playback-setting-switch" aria-hidden="true" data-enabled={subtitles.active}>
-                  <i />
-                </span>
-              </button>
+            {bvid && (
+              <SubtitleModeSetting
+                mode={subtitles.mode}
+                onChange={mode => {
+                  subtitles.setMode(mode)
+                  setBiasOpen(false)
+                }}
+              />
             )}
             {subtitles.active && subtitles.choices.length > 1 && (
               <TouchOptions
@@ -1788,7 +1788,7 @@ export function LyricsView({
         <MessageCircle size={18} />
       </button>
       {bvid && (
-        <button type="button" className="lyrics-dock-ai" aria-label={`${subtitles.active ? '关闭' : '开启'}${subtitleLabel}`} title={`${subtitleLabel} · ${subtitles.active ? '已开启' : subtitles.preferred ? '歌词优先' : '已关闭'}`} aria-pressed={subtitles.active} aria-busy={subtitles.busy} onClick={toggleSubtitles}>
+        <button type="button" className="lyrics-dock-ai" aria-label={`${subtitles.active ? '关闭' : '开启'}${subtitleLabel}`} title={`${subtitleLabel} · ${subtitles.mode === 'subtitles' ? '字幕优先' : subtitles.active ? '已开启' : subtitles.mode === 'lyrics' ? '歌词优先' : '已关闭'}`} aria-pressed={subtitles.active} aria-busy={subtitles.busy} onClick={toggleSubtitles}>
           <AiSubtitleIcon active={subtitles.active} busy={subtitles.busy} manual={!subtitles.choice?.ai} />
         </button>
       )}

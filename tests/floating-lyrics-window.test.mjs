@@ -41,7 +41,7 @@ async function startRuntime(t, {ios = false, lines, pauseFirstUpdate = false}) {
     './desktopApi': desktop,
     '../../services/accountScope': {accountEpoch: () => 0},
     './accountScope': {accountEpoch: () => 0},
-    '../../services/subtitlePreference': {readSubtitlePreference: () => undefined},
+    '../../services/subtitlePreference': {readSubtitleMode: () => 'off', readSubtitlePreference: () => undefined},
     '../../services/theme': {useThemeStore: createStore(() => ({theme: 'dark'}))},
     '../../services/floatingLyricsPreferences': {useFloatingPreferences: createStore(() => ({fontSize: 18}))},
     '../player/playerStore': {

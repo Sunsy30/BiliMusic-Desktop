@@ -141,7 +141,7 @@ test('saving matched lyrics clears only the song override, and the next song can
   enabled.clearOverride()
   const saved = render()
   assert.equal(saved.active, false)
-  assert.equal(saved.preferred, true)
+  assert.equal(saved.mode, 'lyrics')
   assert.equal(session.has(overrideKey), false)
   assert.equal(storage.get(enabledKey), 'true')
 
@@ -149,7 +149,7 @@ test('saving matched lyrics clears only the song override, and the next song can
   context.lyrics = undefined
   context.loading = true
   const waiting = render()
-  assert.equal(waiting.preferred, true)
+  assert.equal(waiting.mode, 'lyrics')
   assert.equal(waiting.active, false)
   context.loading = false
   assert.equal(render().active, true)
@@ -159,22 +159,22 @@ test('saving matched lyrics clears only the song override, and the next song can
 test('the car preference can be turned off while matched lyrics are in use', () => {
   const {storage, session, render} = mount()
   context.lyrics = matched
-  render().togglePreference()
+  render().setMode('lyrics')
   const enabled = render()
-  assert.equal(enabled.preferred, true)
+  assert.equal(enabled.mode, 'lyrics')
   assert.equal(enabled.active, false)
   assert.equal(session.get(overrideKey), '')
   assert.equal(storage.get(enabledKey), 'true')
 
   context.states = []
-  assert.equal(render().preferred, true, 'persistent choice is restored when the controller remounts')
-  render().togglePreference()
+  assert.equal(render().mode, 'lyrics', 'persistent choice is restored when the controller remounts')
+  render().setMode('off')
   assert.equal(storage.get(enabledKey), 'false')
 
   context.track = track(2)
   context.lyrics = undefined
   const next = render()
-  assert.equal(next.preferred, false)
+  assert.equal(next.mode, 'off')
   assert.equal(next.active, false)
   assert.ok(context.requested.filter(request => !request.queryKey.includes('subtitle-stored-lyrics')).every(request => !request.enabled))
 })
@@ -271,4 +271,29 @@ test('automatic alignment prefers native cues by default and honors an exact sav
     context.calls.filter(([method]) => method === 'lines').map(args => args[3]),
     ['ai-zh']
   )
+})
+
+test('subtitle priority survives track changes and falls back to lyrics for empty captions', () => {
+  const {render, storage} = mount()
+  context.offline = true
+  context.lyrics = matched
+  context.choices = [choice('zh', 'zh')]
+  context.captions = {zh: [{timeMs: 0, text: '字幕'}]}
+  storage.set(enabledKey, 'true')
+  assert.equal(render().mode, 'lyrics')
+  render().setMode('subtitles')
+  assert.deepEqual(render().lines, context.captions.zh)
+  context.track = track(2)
+  context.states = []
+  assert.equal(render().mode, 'subtitles')
+  assert.deepEqual(render().lines, context.captions.zh)
+  context.captions.zh = []
+  assert.equal(render().lines, undefined)
+  render().setMode('lyrics')
+  assert.equal(render().active, false)
+  context.lyrics = undefined
+  assert.equal(render().active, true)
+  render().setMode('off')
+  assert.equal(render().active, false)
+  assert.ok(context.requested.filter(q => !q.queryKey.includes('subtitle-stored-lyrics')).every(q => !q.enabled))
 })
