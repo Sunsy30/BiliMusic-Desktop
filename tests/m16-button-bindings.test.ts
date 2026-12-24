@@ -1310,6 +1310,36 @@ describe('m16 permanent regression guards', () => {
     expect(m390Again.positionById.get('region:player.back')?.effectiveAction).toBeNull()
   })
 
+  test.each([false, true])('keeps a narrow reassignment after expanding, inherited visible conflict = %s', inherited => {
+    const phone = {scope: 'phone', device: 'phone', platform: 'ios'}
+    const hidden = inherited ? 'ext:player.queue+after+1' : 'ext:player.mode+before+1'
+    const visible = 'ext:player.favorite+after+1'
+    const target = 'region:player.transport#next'
+    const draft = makeDraft()
+    const wide = resolveWith(draft, dreamRoot, {...phone, width: 390})
+    const first = assignAction(draft, {model: wide, positionId: hidden, actionId: 'more'})
+    if (!first.ok) throw Error(first.reason)
+    let state = first.state
+    if (inherited) {
+      const global = resolveWith(state, dreamRoot, {width: 390})
+      const second = assignAction(state, {model: global, positionId: visible, actionId: 'more'})
+      if (!second.ok) throw Error(second.reason)
+      state = second.state
+    }
+    const narrow = resolveWith(state, dreamRoot, {...phone, width: 320})
+    expect(narrow.positionById.get(hidden)?.spaceCollapsed).toBe(true)
+    const result = assignAction(state, {model: narrow, positionId: target, actionId: 'more'})
+    if (!result.ok) throw Error(result.reason)
+    const saved = makeDraft(result.state.composition.buttonBindings)
+    for (const width of [320, 390, 320]) {
+      const after = resolveWith(saved, dreamRoot, {...phone, width})
+      expect(after.occupiedByAction.get('more')).toEqual([target])
+      if (inherited) expect(after.occupiedByAction.get('next')).toEqual([visible])
+      expect(after.invalidated).toHaveLength(0)
+    }
+    expect(saved.composition.buttonBindings?.global).toEqual(state.composition.buttonBindings?.global)
+  })
+
   test('rejects 33rd compositionRef in same scope without mutating table or existing state', () => {
     const baseDraft = makeDraft()
     const baseModel = resolveWith(baseDraft, dreamRoot, {

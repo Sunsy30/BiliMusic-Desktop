@@ -136,6 +136,7 @@ export type ButtonCatalogEntry = {
 type ButtonActionSpecGroup = (typeof BUTTON_ACTION_SPECS)[number]['group']
 
 export type ResolvedButtonBindings = {
+  readonly validationContext?: ButtonBindingValidationContext
   readonly surface: string
   readonly support: ButtonSurfaceSupportInfo
   readonly scope: string
@@ -1642,6 +1643,7 @@ export function resolveButtonBindings(input: ResolveButtonBindingsInput): Resolv
     layoutRef: ctx.layoutRef,
     width: ctx.width,
     version,
+    validationContext: {surface: ctx.surface, layoutRoot: input.layoutRoot, layoutRef: ctx.layoutRef, compositionRef: ctx.compositionRef, scope: ctx.scope, ...scopeContext, width: ctx.width, capabilities: input.capabilities},
     positions: Object.freeze(positions),
     positionById,
     positionsByRegion,
@@ -2050,6 +2052,31 @@ function pruneResolvedBucketEntries(bucket: Record<string, VisualButtonBindingEn
   pruneBrokenEditedLinkEntries(bucket, brokenEditedLinks, diffSet, invalidatedIds)
 }
 
+// A collapsed extension cannot receive a swap. Retire its old binding only
+// when an explicit edit takes that action, preserving unrelated hidden slots.
+function releaseCollapsedConflicts(model: ResolvedButtonBindings, edited: Set<string>, nextActions: Map<string, ButtonActionId | null>) {
+  const claimed = [...edited].map(id => nextActions.get(id))
+  for (const pos of model.positions) {
+    const action = pos.effectiveAction
+    if (!pos.spaceCollapsed || !action || edited.has(pos.id)) continue
+    if (claimed.some(value => value && buttonActionsOverlap(value, action))) {
+      nextActions.set(pos.id, null)
+      edited.add(pos.id)
+    }
+  }
+}
+
+function assignmentsSurviveResolution(model: ResolvedButtonBindings, composition: VisualComposition, edited: ReadonlySet<string>, nextActions: ReadonlyMap<string, ButtonActionId | null>): boolean {
+  if (!model.validationContext) return false
+  const resolved = resolveButtonBindings({...model.validationContext, composition})
+  for (const id of edited) {
+    const pos = resolved.positionById.get(id)
+    const expected = nextActions.get(id) ?? null
+    if ((pos?.effectiveAction ?? null) !== expected || (expected && pos?.spaceCollapsed)) return false
+  }
+  return true
+}
+
 function buildAssignWriteResult<TState extends ButtonBindingDraftState>(
   state: TState,
   model: ResolvedButtonBindings,
@@ -2070,6 +2097,9 @@ function buildAssignWriteResult<TState extends ButtonBindingDraftState>(
   const targetLink = writeComponentsToTable(table, model, target.id, compResult.components, nextActions)
   const applied = tryApplyCompositionBindings(state, table)
   if (!applied.ok) return bindingWriteFailure(applied.reason)
+  if (!assignmentsSurviveResolution(model, applied.state.composition, directlyEdited, nextActions)) {
+    return {ok: false, code: 'position_unavailable', reason: '当前布局无法保留此次换绑，请调整位置后重试。'}
+  }
   const affected = collectAffectedPositions(model, target.id, partner, nextActions)
   return {
     ok: true,
@@ -2107,6 +2137,7 @@ export function assignAction<TState extends ButtonBindingDraftState>(state: TSta
   // Cleanly return uninvolved inherited peers to default when a narrower scope overrides one side of a linked swap/move.
   const directlyEdited = new Set<string>([target.id, ...(partner ? [partner.id] : [])])
   const existingBucket = state.composition.buttonBindings?.[model.scope]?.[model.compositionRef]?.[model.surface]?.[model.layoutRef]
+  releaseCollapsedConflicts(model, directlyEdited, nextActions)
   revertUninvolvedInheritedPeers(model, existingBucket, directlyEdited, nextActions)
 
   const availableActions = new Set<ButtonActionId>(model.actions.filter(item => item.available).map(item => item.id))
