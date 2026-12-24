@@ -49,12 +49,14 @@ import {
   resetButtonSurface,
   resolveButtonBindings,
   restoreButtonPosition,
+  validateButtonBindingsForImport,
   withoutScopedVisualButtonBindings,
   type AssignButtonActionCode,
   type ButtonBindingDraftState,
   type ButtonCapabilitySnapshot,
   type ResolvedButtonBindings
 } from '../src/features/visual/buttonBindings'
+import {exportVisualComposition, mergeVisualCompositionImport, parseVisualCompositionImport} from '../src/features/visual/composition'
 import {emptyVisualComposition, normalizeVisualComposition} from '../src/features/visual/compositionModel'
 import type {VisualLayoutNode} from '../src/features/visual/layout'
 import {normalizeVisualIntents} from '../src/features/visual/rules'
@@ -802,6 +804,9 @@ describe('m16 assignAction six core operations and guards', () => {
 
   test('allows replacing playPause with play when an independent pause control exists', () => {
     const root = makeSyntheticPlayerLayout({withMore: true})
+    const splitCaps = fullCapabilities(['play', 'pause'])
+    const baseModel = resolveWith(makeDraft(), root, {capabilities: splitCaps})
+    const transportFp = baseModel.positionById.get('region:player.transport#playPause')?.fingerprint
     const extFp = computeButtonPositionFingerprint({
       regionId: 'player.favorite',
       kind: 'empty-slot',
@@ -809,18 +814,20 @@ describe('m16 assignAction six core operations and guards', () => {
       placement: 'after',
       slotIndex: 1
     })
+    expect(transportFp).toBeTruthy()
+    if (!transportFp) return
     const seedBindings: VisualButtonBindingScopes = {
       global: {
         'bilimusic-examples.dream/presets/player': {
           player: {
             'builtin/player@1': {
+              'region:player.transport#playPause': {action: 'play', fingerprint: transportFp},
               'ext:player.favorite+after+1': {action: 'pause', fingerprint: extFp}
             }
           }
         }
       }
     }
-    const splitCaps = fullCapabilities(['play', 'pause'])
     const draft = makeDraft(seedBindings)
     const model = resolveWith(draft, root, {capabilities: splitCaps})
 
@@ -1243,5 +1250,584 @@ describe('m16 table-driven inverse operations and invariants', () => {
     const finalModel = resolveWith(state, dreamRoot, {layoutRef, width: 480})
     expect(finalModel.version).not.toBe(baseline.version)
     expect(effectiveMap(resolveWith(history[0], dreamRoot, {layoutRef, width: 480}))).toEqual(effectiveMap(baseline))
+  })
+})
+
+describe('m16 permanent regression guards', () => {
+  const dreamRoot = loadPluginLayoutRoot('plugins/desktop/bilimusic-examples.dream/layouts/player.json')
+  const layoutRef = 'bilimusic-examples.dream/layouts/player'
+  const compositionRef = 'bilimusic-examples.dream/presets/player'
+
+  test('rolls back moved back extension slot as a group at 320px and restores it at 390px', () => {
+    const draft0 = makeDraft()
+    const m390 = resolveWith(draft0, dreamRoot, {
+      surface: 'compact-player',
+      layoutRef,
+      compositionRef,
+      width: 390
+    })
+    expect(m390.positionById.get('region:player.back')?.effectiveAction).toBe('back')
+    expect(m390.pendingEmptySlots.some(slot => slot.id === 'ext:player.queue+after+1')).toBe(true)
+
+    const moved = assignAction(draft0, {
+      positionId: 'ext:player.queue+after+1',
+      actionId: 'back',
+      model: m390
+    })
+    expect(moved.ok).toBe(true)
+    if (!moved.ok) return
+
+    const m390Moved = resolveWith(moved.state, dreamRoot, {
+      surface: 'compact-player',
+      layoutRef,
+      compositionRef,
+      width: 390
+    })
+    expect(m390Moved.positionById.get('ext:player.queue+after+1')?.effectiveAction).toBe('back')
+    expect(m390Moved.positionById.get('ext:player.queue+after+1')?.spaceCollapsed).toBe(false)
+    expect(m390Moved.positionById.get('region:player.back')?.effectiveAction).toBeNull()
+
+    const m320 = resolveWith(moved.state, dreamRoot, {
+      surface: 'compact-player',
+      layoutRef,
+      compositionRef,
+      width: 320
+    })
+    const backAt320 = m320.positionById.get('region:player.back')
+    expect(backAt320?.effectiveAction).toBe('back')
+    expect(backAt320?.spaceCollapsed).toBe(false)
+    expect(m320.positionById.get('ext:player.queue+after+1')?.effectiveAction ?? null).toBeNull()
+    expect(m320.positions.filter(pos => pos.effectiveAction === 'back' && !pos.spaceCollapsed)).toHaveLength(1)
+
+    const m390Again = resolveWith(moved.state, dreamRoot, {
+      surface: 'compact-player',
+      layoutRef,
+      compositionRef,
+      width: 390
+    })
+    expect(m390Again.positionById.get('ext:player.queue+after+1')?.effectiveAction).toBe('back')
+    expect(m390Again.positionById.get('ext:player.queue+after+1')?.spaceCollapsed).toBe(false)
+    expect(m390Again.positionById.get('region:player.back')?.effectiveAction).toBeNull()
+  })
+
+  test('rejects 33rd compositionRef in same scope without mutating table or existing state', () => {
+    const baseDraft = makeDraft()
+    const baseModel = resolveWith(baseDraft, dreamRoot, {
+      scope: 'global',
+      layoutRef,
+      compositionRef: 'pkg.fill/presets/p0',
+      width: 480
+    })
+    const modeFp = baseModel.positionById.get('region:player.mode')?.fingerprint
+    expect(modeFp).toBeTruthy()
+    if (!modeFp) return
+
+    const filledComps: Record<string, Record<string, Record<string, Record<string, VisualButtonBindingEntry>>>> = {}
+    for (let i = 0; i < VISUAL_BUTTON_BINDING_MAX_COMPOSITIONS_PER_SCOPE; i++) {
+      filledComps[`pkg.fill/presets/p${i}`] = {
+        player: {
+          [layoutRef]: {
+            'region:player.mode': {action: 'lyrics', fingerprint: modeFp}
+          }
+        }
+      }
+    }
+    const seedBindings: VisualButtonBindingScopes = {global: filledComps}
+    const draft = makeDraft(seedBindings)
+    expect(Object.keys(draft.composition.buttonBindings?.global ?? {})).toHaveLength(VISUAL_BUTTON_BINDING_MAX_COMPOSITIONS_PER_SCOPE)
+    const beforeJson = JSON.stringify(draft.composition.buttonBindings)
+
+    const comp33 = `pkg.fill/presets/p${VISUAL_BUTTON_BINDING_MAX_COMPOSITIONS_PER_SCOPE}`
+    const model33 = resolveWith(draft, dreamRoot, {
+      scope: 'global',
+      layoutRef,
+      compositionRef: comp33,
+      width: 480
+    })
+    const res = assignAction(draft, {
+      positionId: 'region:player.mode',
+      actionId: 'lyrics',
+      model: model33
+    })
+    expect(res.ok).toBe(false)
+    expect(JSON.stringify(draft.composition.buttonBindings)).toBe(beforeJson)
+    expect(Object.keys(draft.composition.buttonBindings?.global ?? {})).toHaveLength(VISUAL_BUTTON_BINDING_MAX_COMPOSITIONS_PER_SCOPE)
+    expect(
+      resolveWith(draft, dreamRoot, {
+        scope: 'global',
+        layoutRef,
+        compositionRef: 'pkg.fill/presets/p0',
+        width: 480
+      }).positionById.get('region:player.mode')?.effectiveAction
+    ).toBe('lyrics')
+  })
+
+  test('keeps an effective back action after importing an export that nulls out the only back', () => {
+    const draft0 = makeDraft()
+    const m0 = resolveWith(draft0, dreamRoot, {layoutRef, compositionRef, width: 480})
+    const backPos = m0.positionById.get('region:player.back')
+    expect(backPos?.effectiveAction).toBe('back')
+    expect(backPos?.fingerprint).toBeTruthy()
+    if (!backPos?.fingerprint) return
+
+    const exported = exportVisualComposition(draft0.intents, draft0.composition)
+    const tampered = {
+      ...exported,
+      composition: {
+        ...exported.composition,
+        buttonBindings: {
+          global: {
+            [compositionRef]: {
+              player: {
+                [layoutRef]: {
+                  'region:player.back': {
+                    action: null,
+                    fingerprint: backPos.fingerprint
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const parsed = parseVisualCompositionImport(JSON.stringify(tampered))
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+
+    const merged = mergeVisualCompositionImport(draft0, parsed.state, {scope: 'global'})
+    const resolved = resolveWith(merged, dreamRoot, {layoutRef, compositionRef, width: 480})
+    expect(resolved.positions.some(pos => pos.effectiveAction === 'back' && !pos.spaceCollapsed)).toBe(true)
+  })
+
+  test('allows device scope to re-enable mode after global clears mode', () => {
+    const draft0 = makeDraft()
+    const mGlobal0 = resolveWith(draft0, dreamRoot, {scope: 'global', layoutRef, compositionRef, width: 480})
+    expect(mGlobal0.positionById.get('region:player.mode')?.effectiveAction).toBe('mode')
+
+    const rGlobalClear = assignAction(draft0, {positionId: 'region:player.mode', actionId: null, model: mGlobal0})
+    expect(rGlobalClear.ok).toBe(true)
+    if (!rGlobalClear.ok) return
+
+    const mGlobal1 = resolveWith(rGlobalClear.state, dreamRoot, {scope: 'global', layoutRef, compositionRef, width: 480})
+    expect(mGlobal1.positionById.get('region:player.mode')?.effectiveAction).toBeNull()
+
+    const mDesktop0 = resolveWith(rGlobalClear.state, dreamRoot, {scope: 'desktop', platform: 'desktop', layoutRef, compositionRef, width: 480})
+    expect(mDesktop0.positionById.get('region:player.mode')?.effectiveAction).toBeNull()
+
+    const rDesktopMode = assignAction(rGlobalClear.state, {positionId: 'region:player.mode', actionId: 'mode', model: mDesktop0})
+    expect(rDesktopMode.ok).toBe(true)
+    if (!rDesktopMode.ok) return
+
+    const mDesktop1 = resolveWith(rDesktopMode.state, dreamRoot, {scope: 'desktop', platform: 'desktop', layoutRef, compositionRef, width: 480})
+    expect(mDesktop1.positionById.get('region:player.mode')?.effectiveAction).toBe('mode')
+    expect(resolveWith(rDesktopMode.state, dreamRoot, {scope: 'global', layoutRef, compositionRef, width: 480}).positionById.get('region:player.mode')?.effectiveAction).toBeNull()
+  })
+
+  test('keeps device mode as lyrics and restores queue when global later moves lyrics to queue', () => {
+    const draft0 = makeDraft()
+    const mDesktop0 = resolveWith(draft0, dreamRoot, {scope: 'desktop', platform: 'desktop', layoutRef, compositionRef, width: 480})
+    expect(mDesktop0.positionById.get('region:player.mode')?.effectiveAction).toBe('mode')
+    expect(mDesktop0.positionById.get('region:player.queue')?.effectiveAction).toBe('queue')
+
+    const rDesktop = assignAction(draft0, {positionId: 'region:player.mode', actionId: 'lyrics', model: mDesktop0})
+    expect(rDesktop.ok).toBe(true)
+    if (!rDesktop.ok) return
+    expect(resolveWith(rDesktop.state, dreamRoot, {scope: 'desktop', platform: 'desktop', layoutRef, compositionRef, width: 480}).positionById.get('region:player.mode')?.effectiveAction).toBe('lyrics')
+
+    const mGlobal0 = resolveWith(rDesktop.state, dreamRoot, {scope: 'global', layoutRef, compositionRef, width: 480})
+    expect(mGlobal0.positionById.get('region:player.mode')?.effectiveAction).toBe('mode')
+    expect(mGlobal0.positionById.get('region:player.queue')?.effectiveAction).toBe('queue')
+
+    const rGlobal = assignAction(rDesktop.state, {positionId: 'region:player.queue', actionId: 'lyrics', model: mGlobal0})
+    expect(rGlobal.ok).toBe(true)
+    if (!rGlobal.ok) return
+    expect(resolveWith(rGlobal.state, dreamRoot, {scope: 'global', layoutRef, compositionRef, width: 480}).positionById.get('region:player.queue')?.effectiveAction).toBe('lyrics')
+
+    const mDesktop1 = resolveWith(rGlobal.state, dreamRoot, {scope: 'desktop', platform: 'desktop', layoutRef, compositionRef, width: 480})
+    expect(mDesktop1.positionById.get('region:player.mode')?.effectiveAction).toBe('lyrics')
+    expect(mDesktop1.positionById.get('region:player.queue')?.effectiveAction).toBe('queue')
+    expect((mDesktop1.occupiedByAction.get('lyrics') ?? []).length).toBeLessThanOrEqual(1)
+  })
+
+  test('does not merge device, platform or window overrides when resolving global scope', () => {
+    const draft0 = makeDraft()
+    const mDesktop0 = resolveWith(draft0, dreamRoot, {
+      scope: 'desktop',
+      platform: 'macos',
+      device: 'desktop',
+      layoutRef,
+      compositionRef,
+      width: 480
+    })
+    const rDesktop = assignAction(draft0, {positionId: 'region:player.mode', actionId: 'lyrics', model: mDesktop0})
+    expect(rDesktop.ok).toBe(true)
+    if (!rDesktop.ok) return
+
+    const mGlobal = resolveWith(rDesktop.state, dreamRoot, {
+      scope: 'global',
+      platform: 'macos',
+      device: 'desktop',
+      window: 'floating',
+      layoutRef,
+      compositionRef,
+      width: 480
+    })
+    expect(mGlobal.positionById.get('region:player.mode')?.effectiveAction).toBe('mode')
+    expect(mGlobal.hasOverrides).toBe(false)
+  })
+
+  test('requires explicit pageMenuSupported, favoriteInMenuSupported and enabled more for favorite fallback', () => {
+    const draft0 = makeDraft()
+    const noMenuFavCaps: ButtonCapabilitySnapshot = {
+      ...fullCapabilities(),
+      pageMenuSupported: true,
+      favoriteInMenuSupported: false
+    }
+    const mNoFavMenu = resolveWith(draft0, dreamRoot, {layoutRef, compositionRef, width: 480, capabilities: noMenuFavCaps})
+    const rRejectFavMenu = assignAction(draft0, {positionId: 'region:player.favorite', actionId: 'more', model: mNoFavMenu})
+    expect(rRejectFavMenu).toMatchObject({ok: false, code: 'favorite_unreachable'})
+
+    const disabledMoreCaps: ButtonCapabilitySnapshot = {
+      ...fullCapabilities(),
+      disabled: {more: '菜单暂不可用'}
+    }
+    const mDisabledMore = resolveWith(draft0, dreamRoot, {layoutRef, compositionRef, width: 480, capabilities: disabledMoreCaps})
+    const rRejectDisabledMore = assignAction(draft0, {positionId: 'region:player.favorite', actionId: 'more', model: mDisabledMore})
+    expect(rRejectDisabledMore).toMatchObject({ok: false, code: 'favorite_unreachable'})
+
+    const favFp = mNoFavMenu.positionById.get('region:player.favorite')?.fingerprint
+    const modeFp = mNoFavMenu.positionById.get('region:player.mode')?.fingerprint
+    expect(favFp && modeFp).toBeTruthy()
+    if (!favFp || !modeFp) return
+    const tampered = makeDraft({
+      global: {
+        [compositionRef]: {
+          player: {
+            [layoutRef]: {
+              'region:player.favorite': {action: 'more', fingerprint: favFp},
+              'region:player.mode': {action: 'lyrics', fingerprint: modeFp}
+            }
+          }
+        }
+      }
+    })
+    const resolvedNoFavMenu = resolveWith(tampered, dreamRoot, {layoutRef, compositionRef, width: 480, capabilities: noMenuFavCaps})
+    expect(resolvedNoFavMenu.positionById.get('region:player.favorite')?.effectiveAction).toBe('favorite')
+    expect(resolvedNoFavMenu.positionById.get('region:player.mode')?.effectiveAction).toBe('lyrics')
+
+    const resolvedDisabledMore = resolveWith(tampered, dreamRoot, {layoutRef, compositionRef, width: 480, capabilities: disabledMoreCaps})
+    expect(resolvedDisabledMore.positionById.get('region:player.favorite')?.effectiveAction).toBe('favorite')
+    expect(resolvedDisabledMore.positionById.get('region:player.mode')?.effectiveAction).toBe('lyrics')
+  })
+
+  test('validates import reachability when layout is provided and preserves unrelated overrides otherwise', () => {
+    const draft0 = makeDraft()
+    const m0 = resolveWith(draft0, dreamRoot, {layoutRef, compositionRef, width: 480})
+    const backFp = m0.positionById.get('region:player.back')?.fingerprint
+    const modeFp = m0.positionById.get('region:player.mode')?.fingerprint
+    expect(backFp && modeFp).toBeTruthy()
+    if (!backFp || !modeFp) return
+
+    const exported = exportVisualComposition(draft0.intents, draft0.composition)
+    const tampered = {
+      ...exported,
+      composition: {
+        ...exported.composition,
+        buttonBindings: {
+          global: {
+            [compositionRef]: {
+              player: {
+                [layoutRef]: {
+                  'region:player.back': {action: null, fingerprint: backFp},
+                  'region:player.mode': {action: 'lyrics', fingerprint: modeFp}
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    const parsed = parseVisualCompositionImport(JSON.stringify(tampered))
+    expect(parsed.ok).toBe(true)
+    if (!parsed.ok) return
+
+    const validation = validateButtonBindingsForImport(parsed.state.composition, {
+      scope: 'global',
+      surface: 'player',
+      layoutRoot: dreamRoot,
+      layoutRef,
+      compositionRef,
+      width: 480,
+      capabilities: fullCapabilities()
+    })
+    expect(validation).toMatchObject({ok: false, code: 'required_unreachable'})
+
+    const mergedWithoutLayout = mergeVisualCompositionImport(draft0, parsed.state, {scope: 'global'})
+    const resolved = resolveWith(mergedWithoutLayout, dreamRoot, {layoutRef, compositionRef, width: 480})
+    expect(resolved.positionById.get('region:player.back')?.effectiveAction).toBe('back')
+    expect(resolved.positionById.get('region:player.mode')?.effectiveAction).toBe('lyrics')
+  })
+
+  test('preserves narrow-rolled-back linked move when editing an unrelated button at 320px', () => {
+    const draft0 = makeDraft()
+    const m390 = resolveWith(draft0, dreamRoot, {surface: 'compact-player', layoutRef, compositionRef, width: 390})
+    const moved = assignAction(draft0, {positionId: 'ext:player.queue+after+1', actionId: 'back', model: m390})
+    expect(moved.ok).toBe(true)
+    if (!moved.ok) return
+
+    const m320 = resolveWith(moved.state, dreamRoot, {surface: 'compact-player', layoutRef, compositionRef, width: 320})
+    expect(m320.positionById.get('region:player.back')?.effectiveAction).toBe('back')
+    const rUnrelated = assignAction(moved.state, {positionId: 'region:player.mode', actionId: 'lyrics', model: m320})
+    expect(rUnrelated.ok).toBe(true)
+    if (!rUnrelated.ok) return
+
+    const m390After = resolveWith(rUnrelated.state, dreamRoot, {surface: 'compact-player', layoutRef, compositionRef, width: 390})
+    expect(m390After.positionById.get('ext:player.queue+after+1')?.effectiveAction).toBe('back')
+    expect(m390After.positionById.get('region:player.back')?.effectiveAction).toBeNull()
+    expect(m390After.positionById.get('region:player.mode')?.effectiveAction).toBe('lyrics')
+  })
+
+  test('resolves cross-scope alias and playPause/play overlap conflicts in favor of narrower scope', () => {
+    const splitCaps = fullCapabilities(['play', 'pause'])
+    const draft0 = makeDraft()
+    const m0 = resolveWith(draft0, dreamRoot, {layoutRef, compositionRef, width: 480, capabilities: splitCaps})
+    const fpMode = m0.positionById.get('region:player.mode')?.fingerprint
+    const fpQueue = m0.positionById.get('region:player.queue')?.fingerprint
+    const fpTransport = m0.positionById.get('region:player.transport#playPause')?.fingerprint
+    const fpExt = computeButtonPositionFingerprint({regionId: 'player.favorite', kind: 'empty-slot', defaultAction: null, placement: 'after', slotIndex: 1})
+    expect(fpMode && fpQueue && fpTransport).toBeTruthy()
+    if (!fpMode || !fpQueue || !fpTransport) return
+
+    const seeded = makeDraft({
+      global: {
+        [compositionRef]: {
+          player: {
+            [layoutRef]: {
+              'region:player.queue': {action: 'playPause', fingerprint: fpQueue}
+            }
+          }
+        }
+      },
+      desktop: {
+        [compositionRef]: {
+          player: {
+            [layoutRef]: {
+              'region:player.transport#playPause': {action: 'play', fingerprint: fpTransport},
+              'ext:player.favorite+after+1': {action: 'pause', fingerprint: fpExt}
+            }
+          }
+        }
+      }
+    })
+    const mDesktop = resolveWith(seeded, dreamRoot, {
+      scope: 'desktop',
+      platform: 'desktop',
+      layoutRef,
+      compositionRef,
+      width: 480,
+      capabilities: splitCaps
+    })
+    expect(mDesktop.positionById.get('region:player.transport#playPause')?.effectiveAction).toBe('play')
+    expect(mDesktop.positionById.get('ext:player.favorite+after+1')?.effectiveAction).toBe('pause')
+    expect(mDesktop.positionById.get('region:player.queue')?.effectiveAction).toBe('queue')
+  })
+
+  test('does not silently wipe an over-budget table on resetButtonGroup or resetButtonSurface', () => {
+    const baseDraft = makeDraft()
+    const m0 = resolveWith(baseDraft, dreamRoot, {scope: 'global', layoutRef, compositionRef: 'pkg.fill/presets/p0', width: 480})
+    const modeFp = m0.positionById.get('region:player.mode')?.fingerprint
+    expect(modeFp).toBeTruthy()
+    if (!modeFp) return
+
+    const overComps: Record<string, Record<string, Record<string, Record<string, VisualButtonBindingEntry>>>> = {}
+    const totalComps = VISUAL_BUTTON_BINDING_MAX_COMPOSITIONS_PER_SCOPE + 2
+    for (let i = 0; i < totalComps; i++) {
+      overComps[`pkg.fill/presets/p${i}`] = {
+        player: {
+          [layoutRef]: {
+            'region:player.mode': {action: 'lyrics', fingerprint: modeFp}
+          }
+        }
+      }
+    }
+    const overState: ButtonBindingDraftState = {
+      intents: baseDraft.intents,
+      composition: {...baseDraft.composition, buttonBindings: {global: overComps}}
+    }
+    const model = resolveWith(overState, dreamRoot, {scope: 'global', layoutRef, compositionRef: 'pkg.fill/presets/p0', width: 480})
+    const afterGroupReset = resetButtonGroup(overState, model, 'bottom')
+    const afterSurfaceReset = resetButtonSurface(overState, model)
+    expect(Object.keys(afterGroupReset.composition.buttonBindings?.global ?? {})).toHaveLength(totalComps)
+    expect(Object.keys(afterSurfaceReset.composition.buttonBindings?.global ?? {})).toHaveLength(totalComps)
+  })
+
+  test('protects more-only favorite across edit, runtime and import without fabricating a missing menu', () => {
+    const moreOnlyLayoutRef = 'builtin/more-only@1'
+    const moreOnlyRoot = makeSyntheticPlayerLayout({withFavorite: false, withMore: true})
+    const baseDraft = makeDraft()
+    const m0 = resolveWith(baseDraft, moreOnlyRoot, {layoutRef: moreOnlyLayoutRef, compositionRef, width: 480})
+    expect(m0.editable).toBe(true)
+    expect(m0.positionById.get('region:player.favorite')).toBeUndefined()
+    expect(m0.positionById.get('region:player.actions#menuTrigger')?.effectiveAction).toBe('more')
+    expect(m0.menuReachableActions).toContain('favorite')
+    const moreFp = m0.positionById.get('region:player.actions#menuTrigger')?.fingerprint
+    expect(moreFp).toBeTruthy()
+    if (!moreFp) return
+
+    // Edit: clearing the only real usable `more` trigger must be rejected.
+    const editCleared = assignAction(baseDraft, {positionId: 'region:player.actions#menuTrigger', actionId: null, model: m0})
+    expect(editCleared.ok).toBe(false)
+    if (!editCleared.ok) expect(editCleared.code).toBe('circular_menu_dependency')
+
+    // Runtime & Import: clearing the only real usable `more` trigger must roll back / fail validation.
+    const tamperedDraft = makeDraft({
+      global: {
+        [compositionRef]: {
+          player: {
+            [moreOnlyLayoutRef]: {
+              'region:player.actions#menuTrigger': {action: null, fingerprint: moreFp}
+            }
+          }
+        }
+      }
+    })
+    const runtimeResolved = resolveWith(tamperedDraft, moreOnlyRoot, {layoutRef: moreOnlyLayoutRef, compositionRef, width: 480})
+    expect(runtimeResolved.positionById.get('region:player.actions#menuTrigger')?.effectiveAction).toBe('more')
+    expect(runtimeResolved.menuReachableActions).toContain('favorite')
+    expect(runtimeResolved.invalidated.some(item => item.positionId === 'region:player.actions#menuTrigger')).toBe(true)
+
+    const importCheck = validateButtonBindingsForImport(tamperedDraft.composition, {
+      surface: 'player',
+      layoutRoot: moreOnlyRoot,
+      layoutRef: moreOnlyLayoutRef,
+      compositionRef,
+      scope: 'global',
+      width: 480,
+      capabilities: fullCapabilities()
+    })
+    expect(importCheck.ok).toBe(false)
+    if (!importCheck.ok) expect(importCheck.code).toBe('circular_menu_dependency')
+
+    // Without a real page menu, never fabricate favorite-in-menu protection.
+    const noMenuCaps: ButtonCapabilitySnapshot = {
+      supported: defaultButtonCapabilitySnapshot().supported,
+      pageMenuSupported: false,
+      favoriteInMenuSupported: false
+    }
+    const mNoMenu = resolveWith(baseDraft, moreOnlyRoot, {layoutRef: moreOnlyLayoutRef, compositionRef, width: 480, capabilities: noMenuCaps})
+    expect(mNoMenu.menuReachableActions).toHaveLength(0)
+    expect(mNoMenu.positionById.get('region:player.actions#menuTrigger')).toBeUndefined()
+    const importNoMenu = validateButtonBindingsForImport(tamperedDraft.composition, {
+      surface: 'player',
+      layoutRoot: moreOnlyRoot,
+      layoutRef: moreOnlyLayoutRef,
+      compositionRef,
+      scope: 'global',
+      width: 480,
+      capabilities: noMenuCaps
+    })
+    expect(importNoMenu.ok).toBe(true)
+
+    // With page menu supported but favorite unavailable in menu, also do not fabricate.
+    const noFavMenuCaps: ButtonCapabilitySnapshot = {
+      supported: defaultButtonCapabilitySnapshot().supported,
+      pageMenuSupported: true,
+      favoriteInMenuSupported: false
+    }
+    const mNoFavMenu = resolveWith(baseDraft, moreOnlyRoot, {layoutRef: moreOnlyLayoutRef, compositionRef, width: 480, capabilities: noFavMenuCaps})
+    expect(mNoFavMenu.menuReachableActions).toHaveLength(0)
+    const editNoFavMenu = assignAction(baseDraft, {positionId: 'region:player.actions#menuTrigger', actionId: null, model: mNoFavMenu})
+    expect(editNoFavMenu.ok).toBe(true)
+    const runtimeNoFavMenu = resolveWith(tamperedDraft, moreOnlyRoot, {layoutRef: moreOnlyLayoutRef, compositionRef, width: 480, capabilities: noFavMenuCaps})
+    expect(runtimeNoFavMenu.positionById.get('region:player.actions#menuTrigger')?.effectiveAction).toBeNull()
+    const importNoFavMenu = validateButtonBindingsForImport(tamperedDraft.composition, {
+      surface: 'player',
+      layoutRoot: moreOnlyRoot,
+      layoutRef: moreOnlyLayoutRef,
+      compositionRef,
+      scope: 'global',
+      width: 480,
+      capabilities: noFavMenuCaps
+    })
+    expect(importNoFavMenu.ok).toBe(true)
+  })
+
+  test('rolls back a single split play/pause override conflicting with default playPause while preserving legitimate plugin duplicates', () => {
+    const splitCaps = fullCapabilities(['play', 'pause'])
+    const baseDraft = makeDraft()
+    const m0 = resolveWith(baseDraft, dreamRoot, {layoutRef, compositionRef, width: 480, capabilities: splitCaps})
+    const fpMode = m0.positionById.get('region:player.mode')?.fingerprint
+    const fpTransport = m0.positionById.get('region:player.transport#playPause')?.fingerprint
+    expect(fpMode && fpTransport).toBeTruthy()
+    if (!fpMode || !fpTransport) return
+
+    // Single override setting `mode` -> `play` while `transport#playPause` stays default `playPause`.
+    for (const splitAction of ['play', 'pause'] as const) {
+      const singleOverride = makeDraft({
+        global: {
+          [compositionRef]: {
+            player: {
+              [layoutRef]: {
+                'region:player.mode': {action: splitAction, fingerprint: fpMode}
+              }
+            }
+          }
+        }
+      })
+      const resolved = resolveWith(singleOverride, dreamRoot, {layoutRef, compositionRef, width: 480, capabilities: splitCaps})
+      expect(resolved.positionById.get('region:player.transport#playPause')?.effectiveAction).toBe('playPause')
+      expect(resolved.positionById.get('region:player.mode')?.effectiveAction).toBe('mode')
+      expect(resolved.invalidated.some(item => item.positionId === 'region:player.mode')).toBe(true)
+    }
+
+    // Legitimate plugin duplicate: two default `playPause` buttons remain allowed without overrides.
+    const dupPlayPauseRoot: VisualLayoutNode = {
+      id: 'stage',
+      type: 'column',
+      children: [
+        {
+          type: 'row',
+          children: [
+            {type: 'region', id: 'player.back', accept: 'control'},
+            {type: 'region', id: 'player.favorite', accept: 'control'}
+          ]
+        },
+        {
+          type: 'row',
+          children: [
+            {type: 'region', id: 'player.transport', accept: 'control', grow: 1},
+            {type: 'region', id: 'player.primary', accept: 'control'}
+          ]
+        }
+      ]
+    }
+    const dupLayoutRef = 'builtin/dup-play@1'
+    const mDup = resolveWith(baseDraft, dupPlayPauseRoot, {layoutRef: dupLayoutRef, compositionRef, width: 480, capabilities: splitCaps})
+    expect(mDup.editable).toBe(true)
+    expect(mDup.legacyDuplicates).toContain('playPause')
+    expect(mDup.positionById.get('region:player.transport#playPause')?.effectiveAction).toBe('playPause')
+    expect(mDup.positionById.get('region:player.primary')?.effectiveAction).toBe('playPause')
+
+    // Overriding one of the two default `playPause` buttons to `play` still conflicts with the remaining `playPause`.
+    const fpPrimary = mDup.positionById.get('region:player.primary')?.fingerprint
+    expect(fpPrimary).toBeTruthy()
+    if (!fpPrimary) return
+    const dupConflict = makeDraft({
+      global: {
+        [compositionRef]: {
+          player: {
+            [dupLayoutRef]: {
+              'region:player.primary': {action: 'play', fingerprint: fpPrimary}
+            }
+          }
+        }
+      }
+    })
+    const mDupResolved = resolveWith(dupConflict, dupPlayPauseRoot, {layoutRef: dupLayoutRef, compositionRef, width: 480, capabilities: splitCaps})
+    expect(mDupResolved.positionById.get('region:player.transport#playPause')?.effectiveAction).toBe('playPause')
+    expect(mDupResolved.positionById.get('region:player.primary')?.effectiveAction).toBe('playPause')
+    expect(mDupResolved.invalidated.some(item => item.positionId === 'region:player.primary')).toBe(true)
   })
 })

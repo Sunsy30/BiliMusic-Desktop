@@ -323,7 +323,8 @@ export function PlayerCompositionSettings({large = false}: Readonly<{large?: boo
 }
 
 export function CompositionEditorDialog({onClose, initialTarget, initialMode = 'select', large = false, fallbackFocus}: Readonly<{onClose: () => void; initialTarget?: string; initialMode?: CompositionEditorMode; large?: boolean; fallbackFocus?: () => HTMLElement | null}>) {
-  const editor = useCompositionEditor()
+  const [mode, setMode] = useState<CompositionEditorMode>(initialMode)
+  const editor = useCompositionEditor({buttonBindingsActive: mode === 'buttons'})
   const dirty = editor.diffs.length > 0
   const exit = useExitConfirmation(() => {
     editor.discardDraft()
@@ -338,7 +339,7 @@ export function CompositionEditorDialog({onClose, initialTarget, initialMode = '
   return (
     <>
       <SharedDialog trusted title="搭配编辑器" className={`composition-dialog${large ? ' composition-dialog-large' : ''}`} presentation="dialog" layerClassName="composition-editor-layer" canClose={canClose} fallbackFocus={fallbackFocus ?? findCompositionReturnFocus} onClose={onClose}>
-        <CompositionEditorView editor={editor} inDialog large={large} initialTarget={initialTarget} initialMode={initialMode} />
+        <CompositionEditorView editor={editor} inDialog large={large} initialTarget={initialTarget} mode={mode} onModeChange={setMode} />
       </SharedDialog>
       {exit.confirming && <CompositionExitConfirm count={editor.diffs.length} onStay={exit.stay} onDiscard={exit.discard} />}
     </>
@@ -346,7 +347,8 @@ export function CompositionEditorDialog({onClose, initialTarget, initialMode = '
 }
 
 export function CompositionEditor({onClose, inDialog = false, previewLyrics, initialTarget, initialMode = 'advanced', large = false}: Readonly<{onClose?: () => void; inDialog?: boolean; previewLyrics?: ReactNode; initialTarget?: string; initialMode?: CompositionEditorMode; large?: boolean}>) {
-  const editor = useCompositionEditor()
+  const [mode, setMode] = useState<CompositionEditorMode>(initialMode)
+  const editor = useCompositionEditor({buttonBindingsActive: mode === 'buttons'})
   const dirty = editor.diffs.length > 0
   const exit = useExitConfirmation(() => onClose?.())
   const requestClose = () => {
@@ -355,7 +357,7 @@ export function CompositionEditor({onClose, inDialog = false, previewLyrics, ini
   }
   return (
     <>
-      <CompositionEditorView editor={editor} inDialog={inDialog} large={large} initialTarget={initialTarget} initialMode={initialMode} previewLyrics={previewLyrics} onRequestClose={onClose && !inDialog ? requestClose : undefined} />
+      <CompositionEditorView editor={editor} inDialog={inDialog} large={large} initialTarget={initialTarget} mode={mode} onModeChange={setMode} previewLyrics={previewLyrics} onRequestClose={onClose && !inDialog ? requestClose : undefined} />
       {exit.confirming && <CompositionExitConfirm count={editor.diffs.length} onStay={exit.stay} onDiscard={exit.discard} />}
     </>
   )
@@ -466,8 +468,9 @@ function CompositionStage({
           selectedButtonPosition={buttonBindingEditing ? editor.selectedButtonPosition : undefined}
           highlightedButtonPositions={buttonBindingEditing ? editor.highlightedButtonPositions : undefined}
           onSelectButtonPosition={buttonBindingEditing ? editor.selectButtonPositionFromPreview : undefined}
-          buttonBindings={editor.buttonModel}
-          onPreviewWidthChange={editor.setButtonPreviewWidth}
+          buttonBindings={buttonBindingEditing ? editor.buttonModel : undefined}
+          onPreviewWidthChange={buttonBindingEditing ? editor.setButtonPreviewWidth : undefined}
+          editScope={editor.overrideScope}
           currentDevice={!editor.readOnlyPreview}
         />
       ) : (
@@ -690,11 +693,16 @@ function CompositionInspector({
   )
 }
 
-function buttonEntrySummaryText(model: CompositionEditorModel['buttonModel']): string {
-  if (!model.editable || model.positions.length === 0) return model.support.reason
-  const overrideCount = model.positions.filter(item => item.source === 'override' || item.effectiveAction !== item.defaultAction).length
-  if (overrideCount > 0) return `已调整 ${overrideCount} 处 · 共 ${model.positions.length} 个位置`
-  return `自定义播放页按钮功能 · ${model.positions.length} 个位置`
+function buttonEntrySummaryText(summary: CompositionEditorModel['buttonBindingSummary'], model: CompositionEditorModel['buttonModel']): string {
+  if (model) {
+    if (!model.editable || model.positions.length === 0) return model.support.reason
+    const overrideCount = model.positions.filter(item => item.source === 'override' || item.effectiveAction !== item.defaultAction).length
+    if (overrideCount > 0) return `已调整 ${overrideCount} 处 · 共 ${model.positions.length} 个位置`
+    return `自定义播放页按钮功能 · ${model.positions.length} 个位置`
+  }
+  if (!summary.editable) return summary.reason
+  if (summary.overrideCount > 0) return `已调整 ${summary.overrideCount} 处`
+  return '自定义播放页按钮功能'
 }
 
 function CompositionEditorBodyPanel({
@@ -778,12 +786,13 @@ function CompositionEditorBodyPanel({
         onContinueEditing={onContinueEditing}
         onOpenButtons={onOpenButtons}
         buttonSummary={buttonSummary}
-        buttonEditable={editor.buttonModel.editable && editor.buttonModel.positions.length > 0}
+        buttonEditable={editor.buttonBindingSummary.editable}
         onOpenAdvanced={onOpenAdvanced}
       />
     )
   }
   if (mode === 'buttons') {
+    if (!editor.buttonModel) return null
     const surfaceControl =
       editor.availableTargets.length > 1 ? (
         <>
@@ -831,7 +840,8 @@ function CompositionEditorView({
   inDialog,
   large,
   initialTarget,
-  initialMode,
+  mode,
+  onModeChange,
   previewLyrics,
   onRequestClose
 }: Readonly<{
@@ -839,7 +849,8 @@ function CompositionEditorView({
   inDialog: boolean
   large: boolean
   initialTarget?: string
-  initialMode: CompositionEditorMode
+  mode: CompositionEditorMode
+  onModeChange: (mode: CompositionEditorMode) => void
   previewLyrics?: ReactNode
   onRequestClose?: () => void
 }>) {
@@ -860,7 +871,6 @@ function CompositionEditorView({
   const widgetTemplates = useMemo(() => editor.regionTemplates.filter(isWidgetTemplate), [editor.regionTemplates])
   const containerRef = useRef<HTMLElement>(null)
   const split = useSplitLayout(containerRef)
-  const [mode, setMode] = useState<CompositionEditorMode>(initialMode)
   const [openPanel, setOpenPanel] = useState<CompositionPanelId | null>(null)
   const pendingFocusRef = useRef<string | undefined>(undefined)
   const returnTriggerRef = useRef<'composition-open-buttons' | 'composition-open-advanced' | 'composition-continue-editing'>('composition-open-advanced')
@@ -903,19 +913,19 @@ function CompositionEditorView({
   const openButtonsMode = (trigger: 'composition-open-buttons' | 'composition-continue-editing' = 'composition-open-buttons') => {
     returnTriggerRef.current = trigger
     pendingFocusRef.current = 'composition-back-to-select'
-    setMode('buttons')
+    onModeChange('buttons')
   }
   const openAdvancedMode = (trigger: 'composition-open-advanced' | 'composition-continue-editing', panel?: CompositionPanelId) => {
     returnTriggerRef.current = trigger
     if (panel) setOpenPanel(panel)
     pendingFocusRef.current = panel ? `composition-category-${panel}` : 'composition-back-to-select'
-    setMode('advanced')
+    onModeChange('advanced')
   }
   const returnToSelectMode = () => {
     pendingFocusRef.current = returnTriggerRef.current
-    setMode('select')
+    onModeChange('select')
   }
-  const buttonEntrySummary = buttonEntrySummaryText(editor.buttonModel)
+  const buttonEntrySummary = buttonEntrySummaryText(editor.buttonBindingSummary, mode === 'buttons' ? editor.buttonModel : undefined)
   const categories = editorCategories(editor, targetLabel, scalePercent, widgetRegions)
   const optionCount = editor.hasDeclaredOptions ? editor.editorParams.length : editor.declaredParams.length
   const currentLabel = pickerCurrentLabel(presetValue, availableChoices, inheritedChoice, unavailableReason, editor.previewSnapshot, editor.catalog)

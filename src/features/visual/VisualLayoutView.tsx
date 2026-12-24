@@ -27,8 +27,10 @@ import type {PlaybackChapter} from '../../domain/playbackChapters'
 import {auditLayoutMounts, layoutMountCheckSignature, layoutSurfaceInert, type LayoutMountAudit, type LayoutMountCheck} from './layoutMountAudit'
 import {observeLayoutMounts} from './layoutMountObserver'
 import {previewRegionSelectionProps, useVisualPreviewContext} from './visualPreviewContext'
-import {deriveHostButtonCapabilities, resolveButtonBindings, type ButtonCapabilitySnapshot, type ResolvedButtonBindings, type ResolvedButtonPosition} from './buttonBindings'
-import {buttonActionHostControlId, makeRegionPositionId} from './buttonBindingsModel'
+import {deriveHostButtonCapabilities, getButtonBindingSurfaceSupport, resolveButtonBindings, type ButtonCapabilitySnapshot, type ResolvedButtonBindings, type ResolvedButtonPosition} from './buttonBindings'
+import {VISUAL_BUTTON_BINDING_WILDCARD_REF, buttonActionHostControlId, makeRegionPositionId, normalizeButtonBindingCompositionRef, normalizeButtonBindingLayoutRef, normalizeButtonBindingSurface, type ButtonActionId, type VisualButtonBindingScopes} from './buttonBindingsModel'
+import {visualAdjustmentScopeChain, type VisualAdjustmentContext} from './layoutAdjustments'
+import {resolveVisualDeviceContext} from './device'
 import {VisualButtonBoundAction, VisualButtonEmptySlot, VisualButtonPreviewSlot} from './buttonControlRender'
 
 // Compatibility re-export for existing R33 imports; layout.ts and visual/index.ts remain the primary entry points.
@@ -154,6 +156,8 @@ export type VisualLayoutViewProps = {
   readonly selectedButtonPosition?: string
   readonly onSelectButtonPosition?: (positionId: string) => void
   readonly buttonBindingEditing?: boolean
+  /** Optional explicit button-binding scope (for example `'global'` when previewing global edits). */
+  readonly buttonScope?: 'device' | 'global'
   /** Host-owned resident surface is intentionally covered or hidden (for
    * example the persistent player bar behind an open player surface). It
    * stays mounted for transitions but must not add a safety rail or recovery
@@ -899,37 +903,79 @@ function renderBuiltinTopbarActions(node: VisualLayoutNode, nodeKey: string, res
   return renderRegionElement(node, nodeKey, wrappedResult, context)
 }
 
-function serializeButtonCapabilitySnapshot(snapshot: ButtonCapabilitySnapshot | undefined): string {
-  if (!snapshot) return ''
-  const disabledEntries = snapshot.disabled
-    ? Object.keys(snapshot.disabled)
-        .sort((left, right) => left.localeCompare(right))
-        .map(key => [key, snapshot.disabled?.[key as keyof typeof snapshot.disabled] ?? ''])
-    : []
-  return JSON.stringify([snapshot.supported, disabledEntries, Boolean(snapshot.favoriteInMenuSupported), Boolean(snapshot.pageMenuSupported)])
+type ButtonBindingByComposition = VisualButtonBindingScopes[string]
+type ButtonBindingByLayout = ButtonBindingByComposition[string][string]
+
+function hasBucketEntries(byLayout: ButtonBindingByLayout | undefined, layoutRefs: readonly string[]): boolean {
+  if (!byLayout) return false
+  for (const layoutKey of layoutRefs) {
+    if (!Object.hasOwn(byLayout, layoutKey)) continue
+    const bucket = byLayout[layoutKey]
+    if (bucket && Object.keys(bucket).length > 0) return true
+  }
+  return false
 }
 
-function parseButtonCapabilitySnapshot(serialized: string): ButtonCapabilitySnapshot | undefined {
-  if (!serialized) return undefined
-  type CapabilityAction = ButtonCapabilitySnapshot['supported'][number]
-  const [supported, disabledEntries, favoriteInMenuSupported, pageMenuSupported] = JSON.parse(serialized) as readonly [readonly CapabilityAction[], readonly (readonly [CapabilityAction, string])[], boolean, boolean]
-  const disabled: Partial<Record<CapabilityAction, string>> = {}
-  for (const [key, reason] of disabledEntries) {
-    if (reason) disabled[key] = reason
+function hasCompSurfaceOverrides(byComp: ButtonBindingByComposition | undefined, compRefs: readonly string[], surface: string, layoutRefs: readonly string[]): boolean {
+  if (!byComp) return false
+  for (const compKey of compRefs) {
+    if (!Object.hasOwn(byComp, compKey)) continue
+    const bySurface = byComp[compKey]
+    if (bySurface && Object.hasOwn(bySurface, surface) && hasBucketEntries(bySurface[surface], layoutRefs)) return true
   }
-  return {
-    supported: Object.freeze([...supported]),
-    ...(disabledEntries.length ? {disabled: Object.freeze(disabled)} : {}),
-    favoriteInMenuSupported,
-    pageMenuSupported
-  }
+  return false
 }
 
-function deriveButtonCapabilitiesIfNeeded(needsButtonBindings: boolean, surface: string, localPreview: boolean, callbacks: VisualHostCallbacks, mergedCallbacks: VisualHostCallbacks, hasTrack: boolean, hasActionsSlot: boolean): ButtonCapabilitySnapshot | undefined {
-  if (!needsButtonBindings) return undefined
-  const capabilityCallbacks = localPreview ? callbacks : mergedCallbacks
-  const capabilityOptions = localPreview ? {hasTrack, preview: true} : {hasTrack, preview: false, pageMenuSupported: typeof mergedCallbacks.renderPageMenu === 'function' || hasActionsSlot}
-  return deriveHostButtonCapabilities(surface, capabilityCallbacks, capabilityOptions)
+function refCandidates(ref: string): readonly string[] {
+  return ref === VISUAL_BUTTON_BINDING_WILDCARD_REF ? [VISUAL_BUTTON_BINDING_WILDCARD_REF] : [VISUAL_BUTTON_BINDING_WILDCARD_REF, ref]
+}
+
+function hasRelevantButtonBindingOverrides(composition: VisualComposition, scopeContext: VisualAdjustmentContext, compositionRef: string, surface: string, layoutRef: string): boolean {
+  const tables = composition.buttonBindings
+  if (!tables) return false
+  if (getButtonBindingSurfaceSupport(surface).support !== 'editable') return false
+  const normalizedSurface = normalizeButtonBindingSurface(surface)
+  const normalizedCompRef = normalizeButtonBindingCompositionRef(compositionRef)
+  const normalizedLayoutRef = normalizeButtonBindingLayoutRef(layoutRef)
+  if (!normalizedSurface || !normalizedCompRef || !normalizedLayoutRef) return false
+  const compRefs = refCandidates(normalizedCompRef)
+  const layoutRefs = refCandidates(normalizedLayoutRef)
+  for (const scope of visualAdjustmentScopeChain(scopeContext)) {
+    if (Object.hasOwn(tables, scope) && hasCompSurfaceOverrides(tables[scope], compRefs, normalizedSurface, layoutRefs)) return true
+  }
+  return false
+}
+
+function resolveButtonScopeKey(isGlobal: boolean, platform: string | undefined, device: string | undefined, windowName: string | undefined): string {
+  if (isGlobal) return 'global'
+  if (device) {
+    return resolveVisualDeviceContext({
+      ...(platform ? {platform} : {}),
+      device,
+      ...(windowName ? {window: windowName} : {})
+    }).scopeKey
+  }
+  return platform || 'global'
+}
+
+function areDisabledActionsEqual(left: ButtonCapabilitySnapshot['disabled'], right: ButtonCapabilitySnapshot['disabled']): boolean {
+  if (left === right) return true
+  const leftKeys = left ? Object.keys(left) : []
+  const rightKeys = right ? Object.keys(right) : []
+  if (leftKeys.length !== rightKeys.length) return false
+  return leftKeys.every(key => left?.[key as ButtonActionId] === right?.[key as ButtonActionId])
+}
+
+function areButtonCapabilitiesEqual(left: ButtonCapabilitySnapshot | undefined, right: ButtonCapabilitySnapshot | undefined): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  if (Boolean(left.favoriteInMenuSupported) !== Boolean(right.favoriteInMenuSupported) || Boolean(left.pageMenuSupported) !== Boolean(right.pageMenuSupported)) return false
+  if (left.supported.length !== right.supported.length) return false
+  if (!left.supported.every((id, index) => id === right.supported[index])) {
+    const rightSupported = new Set(right.supported)
+    if (!left.supported.every(id => rightSupported.has(id))) return false
+  }
+  return areDisabledActionsEqual(left.disabled, right.disabled)
 }
 
 function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderContext, path: string) {
@@ -1243,6 +1289,7 @@ function VisualLayoutViewBody({
   selectedButtonPosition: selectedButtonPositionProp,
   onSelectButtonPosition: onSelectButtonPositionProp,
   buttonBindingEditing: buttonBindingEditingProp,
+  buttonScope,
   inactive = false,
   preserveOptionRegions,
   recovery
@@ -1391,13 +1438,37 @@ function VisualLayoutViewBody({
   // hidden so mirroring the old page cannot bring back content the layout hid.
   const displayContent = root ? displayContentFor(effectiveDisplayMode, hostSlots.lyrics, !hasRegionRole(root, 'player.cover', 'artwork', {includeHidden: true}), !hasRegionRole(root, 'player.title', 'title', {includeHidden: true})) : null
   const effectiveComposition = composition ?? EMPTY_COMPOSITION
-  const hasButtonBindingOverrides = Boolean(effectiveComposition.buttonBindings && Object.keys(effectiveComposition.buttonBindings).length > 0)
-  const needsButtonBindings = Boolean(root && !fatal && (hasButtonBindingOverrides || buttonEditing))
-  const hasTrack = Boolean(playback.state.current)
-  const hasActionsSlot = Boolean(hostSlots.actions)
-  const buttonCapabilitiesKey = serializeButtonCapabilitySnapshot(deriveButtonCapabilitiesIfNeeded(needsButtonBindings, surface, localPreview, callbacks, mergedCallbacks, hasTrack, hasActionsSlot))
-  const buttonCapabilities = useMemo(() => parseButtonCapabilitySnapshot(buttonCapabilitiesKey), [buttonCapabilitiesKey])
-  const activeCompositionRef = useMemo(() => (snapshotProvided ? visualActiveCompositionRef(effectiveSnapshot) : '*'), [snapshotProvided, effectiveSnapshot])
+  const effectivePlatform = effectiveSnapshot.platform
+  const effectiveDevice = effectiveSnapshot.device
+  const effectiveWindow = effectiveSnapshot.window
+  const isGlobalButtonScope = buttonScope === 'global'
+  const buttonScopeContext = useMemo<VisualAdjustmentContext>(
+    () =>
+      isGlobalButtonScope
+        ? {}
+        : {
+            ...(effectivePlatform ? {platform: effectivePlatform} : {}),
+            ...(effectiveDevice ? {device: effectiveDevice} : {}),
+            ...(effectiveWindow ? {window: effectiveWindow} : {})
+          },
+    [isGlobalButtonScope, effectivePlatform, effectiveDevice, effectiveWindow]
+  )
+  const resolvedButtonScope = useMemo(() => resolveButtonScopeKey(isGlobalButtonScope, effectivePlatform, effectiveDevice, effectiveWindow), [isGlobalButtonScope, effectivePlatform, effectiveDevice, effectiveWindow])
+  const activeCompositionRef = useMemo(() => {
+    if (!effectiveComposition.buttonBindings && !buttonEditing) return VISUAL_BUTTON_BINDING_WILDCARD_REF
+    return snapshotProvided ? (visualActiveCompositionRef(effectiveSnapshot) ?? VISUAL_BUTTON_BINDING_WILDCARD_REF) : VISUAL_BUTTON_BINDING_WILDCARD_REF
+  }, [effectiveComposition.buttonBindings, buttonEditing, snapshotProvided, effectiveSnapshot])
+  const hasButtonBindingOverrides = useMemo(() => hasRelevantButtonBindingOverrides(effectiveComposition, buttonScopeContext, activeCompositionRef, surface, activeLayoutRef), [effectiveComposition, buttonScopeContext, activeCompositionRef, surface, activeLayoutRef])
+  const needsButtonBindings = Boolean(root && !fatal && layoutAuthorized && (hasButtonBindingOverrides || buttonEditing))
+  const capabilityCallbacks = localPreview ? callbacks : mergedCallbacks
+  const hasTrack = needsButtonBindings && Boolean(playback.state.current)
+  const hasRenderPageMenu = needsButtonBindings && typeof mergedCallbacks.renderPageMenu === 'function'
+  const capabilityOptions = localPreview ? {hasTrack, preview: true} : {hasTrack, preview: false, pageMenuSupported: hasRenderPageMenu}
+  const rawButtonCapabilities = needsButtonBindings ? deriveHostButtonCapabilities(surface, capabilityCallbacks, capabilityOptions) : undefined
+  const [buttonCapabilities, setButtonCapabilities] = useState<ButtonCapabilitySnapshot | undefined>(() => rawButtonCapabilities)
+  if (!areButtonCapabilitiesEqual(buttonCapabilities, rawButtonCapabilities)) {
+    setButtonCapabilities(rawButtonCapabilities)
+  }
   const buttonBindings = useMemo(() => {
     if (!needsButtonBindings || !root || !buttonCapabilities) return undefined
     return resolveButtonBindings({
@@ -1406,17 +1477,15 @@ function VisualLayoutViewBody({
       layoutRef: activeLayoutRef,
       compositionRef: activeCompositionRef,
       composition: effectiveComposition,
-      scope: effectiveSnapshot.device || effectiveSnapshot.platform || 'global',
-      ...(effectiveSnapshot.platform ? {platform: effectiveSnapshot.platform} : {}),
-      ...(effectiveSnapshot.device ? {device: effectiveSnapshot.device} : {}),
-      ...(effectiveSnapshot.window ? {window: effectiveSnapshot.window} : {}),
+      scope: resolvedButtonScope,
+      ...buttonScopeContext,
       width,
       capabilities: buttonCapabilities,
       snapshot: effectiveSnapshot,
       isBuiltinLayout: activeLayoutEntry?.kind === 'builtin',
-      hostActionsSlotProvided: hasActionsSlot
+      hostActionsSlotProvided: Boolean(buttonCapabilities.pageMenuSupported)
     })
-  }, [needsButtonBindings, root, buttonCapabilities, surface, activeLayoutRef, activeCompositionRef, effectiveComposition, effectiveSnapshot, width, activeLayoutEntry?.kind, hasActionsSlot])
+  }, [needsButtonBindings, root, buttonCapabilities, surface, activeLayoutRef, activeCompositionRef, effectiveComposition, resolvedButtonScope, buttonScopeContext, width, effectiveSnapshot, activeLayoutEntry?.kind])
   const context: RenderContext = {
     snapshot: effectiveSnapshot,
     snapshotProvided,

@@ -212,7 +212,9 @@ export type VisualCompositionHistory = {
   readonly limit: number
 }
 
-export type VisualImportMergeOptions = VisualCompositionScopeOptions & {readonly sourceScope?: string}
+export type VisualImportMergeOptions = VisualCompositionScopeOptions & {
+  readonly sourceScope?: string
+}
 
 const MAX_IMPORT_BYTES = 512 * 1024
 const MAX_HISTORY = 100
@@ -1573,25 +1575,61 @@ function mergeImportedAdjustments(current: VisualComposition['adjustments'], imp
   return adjustments
 }
 
+function buttonBindingsImportError(reason: string): VisualCompositionImportError {
+  if (reason === 'unsafe' || reason === 'invalid_entry') return new VisualCompositionImportError('按钮配置无效，已拒绝导入', 'button-bindings-invalid')
+  if (reason === 'invalid_action') return new VisualCompositionImportError('按钮配置包含未知功能，已拒绝导入', 'button-bindings-invalid-action')
+  return new VisualCompositionImportError('按钮配置超出预算，已拒绝导入', 'button-bindings-over-budget')
+}
+
+function assertValidButtonBindings(table: unknown): VisualButtonBindingScopes {
+  const inspected = inspectVisualButtonBindings(table)
+  if (!inspected.ok) throw buttonBindingsImportError(inspected.reason)
+  return inspected.value
+}
+
 function mergeImportedButtonBindings(current: VisualComposition, imported: VisualComposition, context: ImportMergeContext): VisualButtonBindingScopes {
+  const validatedImported = assertValidButtonBindings(imported.buttonBindings)
   const buttonBindings: Record<string, VisualButtonBindingScopes[string]> = {...(current.buttonBindings ?? {})}
   for (const key of context.targetKeys) delete buttonBindings[key]
   let source: VisualButtonBindingScopes[string] | undefined
   for (const key of context.sourceKeys) {
-    const found = imported.buttonBindings?.[key]
+    const found = validatedImported[key]
     if (!found) continue
     source = found
     break
   }
-  if (!source && context.scope === 'device') source = imported.buttonBindings?.global
+  if (!source && context.scope === 'device') source = validatedImported.global
   if (source) buttonBindings[context.targetScope] = source
-  const inspected = inspectVisualButtonBindings(buttonBindings)
-  if (!inspected.ok) {
-    if (inspected.reason === 'unsafe' || inspected.reason === 'invalid_entry') throw new VisualCompositionImportError('按钮配置无效，已拒绝导入', 'button-bindings-invalid')
-    if (inspected.reason === 'invalid_action') throw new VisualCompositionImportError('按钮配置包含未知功能，已拒绝导入', 'button-bindings-invalid-action')
-    throw new VisualCompositionImportError('按钮配置超出预算，已拒绝导入', 'button-bindings-over-budget')
-  }
-  return inspected.value
+  return assertValidButtonBindings(buttonBindings)
+}
+
+type MergedCompositionParts = {
+  readonly params: VisualComposition['params']
+  readonly layouts: VisualComposition['layouts']
+  readonly paramsByScope: NonNullable<VisualComposition['paramsByScope']>
+  readonly instanceParams: VisualInstanceParamScopes
+  readonly optionParams: VisualOptionParamScopes
+  readonly buttonBindings: VisualButtonBindingScopes
+  readonly legacyParamOwners: VisualLegacyParamOwners
+  readonly adjustments: NonNullable<VisualComposition['adjustments']>
+}
+
+function optionalRecordField<T extends Record<string, unknown>>(key: string, value: T): Record<string, T> {
+  return Object.keys(value).length ? {[key]: value} : {}
+}
+
+function buildMergedComposition(parts: MergedCompositionParts): VisualComposition {
+  return normalizeVisualComposition({
+    version: 1,
+    params: parts.params,
+    layouts: parts.layouts,
+    ...optionalRecordField('paramsByScope', parts.paramsByScope),
+    ...optionalRecordField('instanceParams', parts.instanceParams),
+    ...optionalRecordField('optionParams', parts.optionParams),
+    ...optionalRecordField('buttonBindings', parts.buttonBindings),
+    ...optionalRecordField('legacyParamOwners', parts.legacyParamOwners),
+    ...optionalRecordField('adjustments', parts.adjustments)
+  })
 }
 
 export function mergeVisualCompositionImport(current: VisualCompositionState, imported: VisualCompositionState, options: VisualImportMergeOptions = {}): VisualCompositionState {
@@ -1600,10 +1638,10 @@ export function mergeVisualCompositionImport(current: VisualCompositionState, im
   const intents = mergeImportedIntents(current.intents, imported.intents, context)
   const paramsByScopeInspected = inspectCompositionParamsByScope(mergeImportedParams(current.composition, imported.composition, context))
   if (!paramsByScopeInspected.ok) throw new VisualCompositionImportError('设备外观参数超出预算，已拒绝导入', 'params-by-scope-over-budget')
-  const paramsByScope = paramsByScopeInspected.value
   const paramsInspected = inspectCompositionParams(context.scope === 'global' ? imported.composition.params : current.composition.params)
   if (!paramsInspected.ok) throw new VisualCompositionImportError('外观参数超出预算，已拒绝导入', 'params-over-budget')
   const params = paramsInspected.value
+  const paramsByScope = paramsByScopeInspected.value
   const instanceParams = mergeImportedInstanceParams(current.composition, imported.composition, context)
   const optionParams = mergeImportedOptionParams(current.composition, imported.composition, context)
   const buttonBindings = mergeImportedButtonBindings(current.composition, imported.composition, context)
@@ -1611,20 +1649,17 @@ export function mergeVisualCompositionImport(current: VisualCompositionState, im
   const legacyParamOwners = inspectMergedLegacyParamOwners(legacyOwners)
   const layoutsInspected = inspectCompositionLayouts(mergeImportedLayouts(current.composition.layouts, imported.composition.layouts, context))
   if (!layoutsInspected.ok) throw new VisualCompositionImportError('布局覆盖超出预算，已拒绝导入', 'layouts-over-budget')
-  const layouts = layoutsInspected.value
   const adjustmentsInspected = inspectVisualLayoutAdjustments(mergeImportedAdjustments(current.composition.adjustments, imported.composition.adjustments, context))
   if (!adjustmentsInspected.ok) throw new VisualCompositionImportError('布局区域调整超出预算，已拒绝导入', 'adjustments-over-budget')
-  const adjustments = adjustmentsInspected.value
-  const composition = normalizeVisualComposition({
-    version: 1,
+  const composition = buildMergedComposition({
     params,
-    layouts,
-    ...(Object.keys(paramsByScope).length ? {paramsByScope} : {}),
-    ...(Object.keys(instanceParams).length ? {instanceParams} : {}),
-    ...(Object.keys(optionParams).length ? {optionParams} : {}),
-    ...(Object.keys(buttonBindings).length ? {buttonBindings} : {}),
-    ...(Object.keys(legacyParamOwners).length ? {legacyParamOwners} : {}),
-    ...(Object.keys(adjustments).length ? {adjustments} : {})
+    layouts: layoutsInspected.value,
+    paramsByScope,
+    instanceParams,
+    optionParams,
+    buttonBindings,
+    legacyParamOwners,
+    adjustments: adjustmentsInspected.value
   })
   return visualCompositionState(intents, composition)
 }

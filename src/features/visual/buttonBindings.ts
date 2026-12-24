@@ -13,6 +13,7 @@ import {
   buttonActionsOverlap,
   computeButtonPositionFingerprint,
   getButtonActionSpec,
+  inspectVisualButtonBindings,
   makeExtensionPositionId,
   makeRegionPositionId,
   normalizeButtonActionId,
@@ -21,6 +22,7 @@ import {
   normalizeButtonBindingScope,
   normalizeButtonBindingSurface,
   type ButtonActionId,
+  type ButtonBindingScopesInspectionReason,
   type ButtonExtraActionId,
   type ButtonPositionGroup,
   type ButtonPositionKind,
@@ -153,7 +155,22 @@ export type ResolvedButtonBindings = {
   readonly actions: readonly ButtonCatalogEntry[]
   readonly hasOverrides: boolean
   readonly editable: boolean
+  readonly pageMenuSupported?: boolean
+  readonly favoriteInMenuSupported?: boolean
   readonly reason?: string
+}
+
+export type ButtonBindingValidationContext = {
+  readonly surface: string
+  readonly layoutRoot: VisualLayoutNode
+  readonly layoutRef: string
+  readonly compositionRef?: string
+  readonly scope?: string
+  readonly platform?: string
+  readonly device?: string
+  readonly window?: string
+  readonly width?: number
+  readonly capabilities: ButtonCapabilitySnapshot
 }
 
 export type ResolveButtonBindingsInput = {
@@ -849,13 +866,21 @@ type ScopedOverrideCandidate = {
   readonly scope: string
   readonly compKey: string
   readonly layoutKey: string
+  readonly priority: number
   readonly entry: VisualButtonBindingEntry
 }
 
-function mergeBucketOverrides(resolved: Map<string, ScopedOverrideCandidate>, scope: string, compKey: string, layoutKey: string, byPosition: Readonly<Record<string, VisualButtonBindingEntry>> | undefined) {
+function buttonScopeChain(scope: string, context: VisualAdjustmentContext): readonly string[] {
+  if (scope === 'global') return Object.freeze(['global'])
+  const base = visualAdjustmentScopeChain(context)
+  if (base.includes(scope)) return base
+  return Object.freeze([...base, scope])
+}
+
+function mergeBucketOverrides(resolved: Map<string, ScopedOverrideCandidate>, scope: string, compKey: string, layoutKey: string, priority: number, byPosition: Readonly<Record<string, VisualButtonBindingEntry>> | undefined) {
   if (!byPosition) return
   for (const [positionId, entry] of Object.entries(byPosition)) {
-    resolved.set(positionId, {scope, compKey, layoutKey, entry})
+    resolved.set(positionId, {scope, compKey, layoutKey, priority, entry})
   }
 }
 
@@ -869,27 +894,30 @@ function mergeScopeLayoutOverrides(
   compKey: string,
   byLayout: Readonly<Record<string, Readonly<Record<string, VisualButtonBindingEntry>>>>,
   layoutRefs: readonly string[],
-  excludeExact: {readonly scope: string; readonly compositionRef: string; readonly layoutRef: string} | undefined
+  excludeExact: {readonly scope: string; readonly compositionRef: string; readonly layoutRef: string} | undefined,
+  priorityRef: {value: number}
 ) {
   for (const layoutKey of layoutRefs) {
+    priorityRef.value++
     if (isExcludedScopeKey(scope, compKey, layoutKey, excludeExact)) continue
-    mergeBucketOverrides(resolved, scope, compKey, layoutKey, byLayout[layoutKey])
+    mergeBucketOverrides(resolved, scope, compKey, layoutKey, priorityRef.value, byLayout[layoutKey])
   }
 }
 
-function effectiveOverrideMap(composition: VisualComposition, context: VisualAdjustmentContext, compositionRef: string, surface: string, layoutRef: string, excludeExact?: {readonly scope: string; readonly compositionRef: string; readonly layoutRef: string}): Map<string, ScopedOverrideCandidate> {
+function effectiveOverrideMap(composition: VisualComposition, scope: string, context: VisualAdjustmentContext, compositionRef: string, surface: string, layoutRef: string, excludeExact?: {readonly scope: string; readonly compositionRef: string; readonly layoutRef: string}): Map<string, ScopedOverrideCandidate> {
   const tables = composition.buttonBindings
   const resolved = new Map<string, ScopedOverrideCandidate>()
   if (!tables) return resolved
   const compRefs = compositionRef === VISUAL_BUTTON_BINDING_WILDCARD_REF ? [VISUAL_BUTTON_BINDING_WILDCARD_REF] : [VISUAL_BUTTON_BINDING_WILDCARD_REF, compositionRef]
   const layoutRefs = layoutRef === VISUAL_BUTTON_BINDING_WILDCARD_REF ? [VISUAL_BUTTON_BINDING_WILDCARD_REF] : [VISUAL_BUTTON_BINDING_WILDCARD_REF, layoutRef]
-  for (const scope of visualAdjustmentScopeChain(context)) {
-    const byComp = tables[scope]
+  const priorityRef = {value: 0}
+  for (const chainScope of buttonScopeChain(scope, context)) {
+    const byComp = tables[chainScope]
     if (!byComp) continue
     for (const compKey of compRefs) {
       const byLayout = byComp[compKey]?.[surface]
       if (!byLayout) continue
-      mergeScopeLayoutOverrides(resolved, scope, compKey, byLayout, layoutRefs, excludeExact)
+      mergeScopeLayoutOverrides(resolved, chainScope, compKey, byLayout, layoutRefs, excludeExact, priorityRef)
     }
   }
   return resolved
@@ -1192,7 +1220,7 @@ function indexResolvedPositions(positions: readonly ResolvedButtonPosition[]) {
     list.push(pos)
     positionsByRegion.set(pos.regionId, list)
     if (pos.pendingEmpty) pendingEmptySlots.push(pos)
-    if (pos.effectiveAction) {
+    if (pos.effectiveAction && !pos.spaceCollapsed) {
       const occ = occupiedMutable.get(pos.effectiveAction) ?? []
       occ.push(pos.id)
       occupiedMutable.set(pos.effectiveAction, occ)
@@ -1227,81 +1255,392 @@ function buildButtonCatalogEntries(occupiedByAction: ReadonlyMap<ButtonActionId,
   })
 }
 
-function normalizeResolveScope(input: ResolveButtonBindingsInput): string {
+function normalizeResolveScope(input: {readonly scope?: string; readonly device?: string; readonly platform?: string}): string {
   if (input.scope) return input.scope
   if (input.device) return input.device
   if (input.platform) return input.platform
   return 'global'
 }
 
-/** Shared pure resolver consumed by the settings panel, preview and real playback. */
-export function resolveButtonBindings(input: ResolveButtonBindingsInput): ResolvedButtonBindings {
+type ReachabilityMissing = 'back' | 'play' | 'pause' | 'favorite'
+
+type ReachabilityFailure = {
+  readonly ok: false
+  readonly code: 'required_unreachable' | 'favorite_unreachable' | 'circular_menu_dependency'
+  readonly missing: ReachabilityMissing
+  readonly reason: string
+}
+
+type ReachabilityCheckInput = {
+  readonly baselineCounts: ReadonlyMap<ButtonActionId, number>
+  readonly visibleCounts: ReadonlyMap<ButtonActionId, number>
+  readonly pageMenuSupported: boolean
+  readonly favoriteInMenuSupported: boolean
+  readonly moreUsable: boolean
+  readonly hadFavoriteInMenu: boolean
+}
+
+function hasActionCount(counts: ReadonlyMap<ButtonActionId, number>, primary: ButtonActionId, fallback?: ButtonActionId): boolean {
+  return (counts.get(primary) ?? 0) > 0 || (fallback ? (counts.get(fallback) ?? 0) > 0 : false)
+}
+
+function checkFinalReachability(input: ReachabilityCheckInput): {readonly ok: true} | ReachabilityFailure {
+  if ((input.baselineCounts.get('back') ?? 0) > 0 && (input.visibleCounts.get('back') ?? 0) === 0) {
+    return {ok: false, code: 'required_unreachable', missing: 'back', reason: '不能移除最后一个返回按钮，否则无法退出播放页。'}
+  }
+  const hadCanPlay = hasActionCount(input.baselineCounts, 'playPause', 'play')
+  if (hadCanPlay && !hasActionCount(input.visibleCounts, 'playPause', 'play')) {
+    return {ok: false, code: 'required_unreachable', missing: 'play', reason: '不能移除最后一个播放控制，否则无法开始播放。'}
+  }
+  const hadCanPause = hasActionCount(input.baselineCounts, 'playPause', 'pause')
+  if (hadCanPause && !hasActionCount(input.visibleCounts, 'playPause', 'pause')) {
+    return {ok: false, code: 'required_unreachable', missing: 'pause', reason: '不能移除最后一个暂停控制，否则无法暂停播放。'}
+  }
+  const hadFavorite = (input.baselineCounts.get('favorite') ?? 0) > 0 || input.hadFavoriteInMenu
+  if (!hadFavorite || (input.visibleCounts.get('favorite') ?? 0) > 0) return {ok: true}
+  if (input.pageMenuSupported === true && input.favoriteInMenuSupported === true && input.moreUsable) return {ok: true}
+  if (input.hadFavoriteInMenu && (input.visibleCounts.get('more') ?? 0) === 0) {
+    return {ok: false, code: 'circular_menu_dependency', missing: 'favorite', reason: '「喜欢」当前位于「更多」菜单内，请先放回「喜欢」按钮后再移除「更多」。'}
+  }
+  return {ok: false, code: 'favorite_unreachable', missing: 'favorite', reason: '移走「喜欢」前需要确保页面上有可用的「更多」菜单入口。'}
+}
+
+function countBaselineActions(items: readonly {readonly defaultAction: ButtonActionId | null}[], supportedSet: ReadonlySet<ButtonActionId>): Map<ButtonActionId, number> {
+  const counts = new Map<ButtonActionId, number>()
+  for (const item of items) {
+    if (item.defaultAction && supportedSet.has(item.defaultAction)) {
+      counts.set(item.defaultAction, (counts.get(item.defaultAction) ?? 0) + 1)
+    }
+  }
+  return counts
+}
+
+function countVisibleActions(positions: readonly ResolvedButtonPosition[], getAction: (pos: ResolvedButtonPosition) => ButtonActionId | null, supportedSet: ReadonlySet<ButtonActionId>): Map<ButtonActionId, number> {
+  const counts = new Map<ButtonActionId, number>()
+  for (const pos of positions) {
+    if (pos.spaceCollapsed) continue
+    const action = getAction(pos)
+    if (action && supportedSet.has(action)) counts.set(action, (counts.get(action) ?? 0) + 1)
+  }
+  return counts
+}
+
+function dropOverrideOrGroup(valid: Map<string, ScopedOverrideCandidate>, positionId: string, reason: ButtonBindingInvalidation['reason'], message: string, invalidated: ButtonBindingInvalidation[]): boolean {
+  const item = valid.get(positionId)
+  if (!item) return false
+  if (!item.entry.link) {
+    valid.delete(positionId)
+    invalidated.push(makeInvalidation(positionId, item, reason, message))
+    return true
+  }
+  const link = item.entry.link
+  const members = [positionId, ...(item.entry.peers ?? [])]
+  let dropped = false
+  for (const id of members) {
+    const member = valid.get(id)
+    if (!member || member.entry.link !== link) continue
+    valid.delete(id)
+    invalidated.push(makeInvalidation(id, member, reason, id === positionId ? message : '关联的交换/移动配置已整体回退原布局', link))
+    dropped = true
+  }
+  return dropped
+}
+
+function rollbackSpaceCollapsedLinkedGroups(positions: readonly ResolvedButtonPosition[], valid: Map<string, ScopedOverrideCandidate>, invalidated: ButtonBindingInvalidation[]): boolean {
+  for (const pos of positions) {
+    if (!pos.spaceCollapsed || pos.effectiveAction === null) continue
+    const override = valid.get(pos.id)
+    if (!override?.entry.link) continue
+    return dropOverrideOrGroup(valid, pos.id, 'linked_rollback', '当前宽度空间不足，关联的交换/移动已临时回退原布局', invalidated)
+  }
+  return false
+}
+
+function compareEvictionCandidate(leftPos: ResolvedButtonPosition, leftOverride: ScopedOverrideCandidate, rightPos: ResolvedButtonPosition, rightOverride: ScopedOverrideCandidate): number {
+  if (leftOverride.priority !== rightOverride.priority) return leftOverride.priority - rightOverride.priority
+  const leftLinked = leftOverride.entry.link ? 1 : 0
+  const rightLinked = rightOverride.entry.link ? 1 : 0
+  if (leftLinked !== rightLinked) return leftLinked - rightLinked
+  if (leftPos.order !== rightPos.order) return rightPos.order - leftPos.order
+  return compareText(rightPos.id, leftPos.id)
+}
+
+function pickLowestPriorityOverride(group: readonly ResolvedButtonPosition[], valid: ReadonlyMap<string, ScopedOverrideCandidate>): string | undefined {
+  let chosen: {pos: ResolvedButtonPosition; override: ScopedOverrideCandidate} | undefined
+  for (const pos of group) {
+    const override = valid.get(pos.id)
+    if (!override) continue
+    if (!chosen || compareEvictionCandidate(pos, override, chosen.pos, chosen.override) < 0) {
+      chosen = {pos, override}
+    }
+  }
+  return chosen?.pos.id
+}
+
+function groupVisiblePositionsByAction(positions: readonly ResolvedButtonPosition[]): Map<ButtonActionId, ResolvedButtonPosition[]> {
+  const byAction = new Map<ButtonActionId, ResolvedButtonPosition[]>()
+  for (const pos of positions) {
+    if (pos.spaceCollapsed || !pos.effectiveAction) continue
+    const list = byAction.get(pos.effectiveAction) ?? []
+    list.push(pos)
+    byAction.set(pos.effectiveAction, list)
+  }
+  return byAction
+}
+
+function findDuplicateActionConflictId(byAction: ReadonlyMap<ButtonActionId, readonly ResolvedButtonPosition[]>, defaultCounts: ReadonlyMap<ButtonActionId, number>, valid: ReadonlyMap<string, ScopedOverrideCandidate>): string | undefined {
+  for (const [action, list] of byAction) {
+    const allowed = Math.max(1, defaultCounts.get(action) ?? 0)
+    if (list.length <= allowed) continue
+    const target = pickLowestPriorityOverride(list, valid)
+    if (target) return target
+  }
+  return undefined
+}
+
+function findSplitPlayConflictId(byAction: ReadonlyMap<ButtonActionId, readonly ResolvedButtonPosition[]>, defaultCounts: ReadonlyMap<ButtonActionId, number>, valid: ReadonlyMap<string, ScopedOverrideCandidate>): string | undefined {
+  const playPauseList = byAction.get('playPause') ?? []
+  if (!playPauseList.length) return undefined
+  const defaultPlayPause = defaultCounts.get('playPause') ?? 0
+  for (const split of ['play', 'pause'] as const) {
+    const splitList = byAction.get(split) ?? []
+    if (!splitList.length) continue
+    if (defaultPlayPause > 0 && (defaultCounts.get(split) ?? 0) > 0) continue
+    const overridden = [...playPauseList, ...splitList].filter(pos => valid.has(pos.id))
+    const target = pickLowestPriorityOverride(overridden, valid)
+    if (target) return target
+  }
+  return undefined
+}
+
+function findPostMergeConflictId(positions: readonly ResolvedButtonPosition[], defaultCounts: ReadonlyMap<ButtonActionId, number>, valid: ReadonlyMap<string, ScopedOverrideCandidate>): string | undefined {
+  const byAction = groupVisiblePositionsByAction(positions)
+  return findDuplicateActionConflictId(byAction, defaultCounts, valid) ?? findSplitPlayConflictId(byAction, defaultCounts, valid)
+}
+
+function matchesMissingBaseline(defaultAction: ButtonActionId | null, effectiveAction: ButtonActionId | null, missing: ReachabilityMissing): boolean {
+  if (missing === 'back') return defaultAction === 'back' || effectiveAction === 'back'
+  if (missing === 'play') return defaultAction === 'playPause' || defaultAction === 'play' || effectiveAction === 'playPause' || effectiveAction === 'play'
+  if (missing === 'pause') return defaultAction === 'playPause' || defaultAction === 'pause' || effectiveAction === 'playPause' || effectiveAction === 'pause'
+  return defaultAction === 'favorite' || defaultAction === 'more' || effectiveAction === 'favorite'
+}
+
+function findReachabilityCulpritId(positions: readonly ResolvedButtonPosition[], valid: ReadonlyMap<string, ScopedOverrideCandidate>, missing: ReachabilityMissing): string | undefined {
+  const candidates = positions.filter(pos => valid.has(pos.id) && matchesMissingBaseline(pos.defaultAction, valid.get(pos.id)?.entry.action ?? null, missing))
+  return pickLowestPriorityOverride(candidates, valid)
+}
+
+type NormalizedButtonBindingContext = {
+  readonly surface: string
+  readonly scope: string
+  readonly compositionRef: string
+  readonly layoutRef: string
+  readonly width: number
+  readonly supportedSet: ReadonlySet<ButtonActionId>
+  readonly disabledMap: Readonly<Partial<Record<ButtonActionId, string>>>
+  readonly pageMenuSupported: boolean
+  readonly favoriteInMenuSupported: boolean
+  readonly invalidContextReason: string | undefined
+}
+
+type StabilizeResolvedPositionsInput = {
+  readonly candidates: readonly RawPositionCandidate[]
+  readonly baselineCounts: ReadonlyMap<ButtonActionId, number>
+  readonly valid: Map<string, ScopedOverrideCandidate>
+  readonly parentValid: ReadonlyMap<string, ScopedOverrideCandidate>
+  readonly scope: string
+  readonly width: number
+  readonly supportedSet: ReadonlySet<ButtonActionId>
+  readonly disabledMap: Readonly<Partial<Record<ButtonActionId, string>>>
+  readonly pageMenuSupported: boolean
+  readonly favoriteInMenuSupported: boolean
+  readonly invalidated: ButtonBindingInvalidation[]
+}
+
+function normalizeBindingContext(input: {
+  readonly surface: string
+  readonly layoutRef: string
+  readonly compositionRef?: string
+  readonly scope?: string
+  readonly platform?: string
+  readonly device?: string
+  readonly window?: string
+  readonly width?: number
+  readonly capabilities: ButtonCapabilitySnapshot
+}): NormalizedButtonBindingContext {
   const normalizedSurface = normalizeButtonBindingSurface(input.surface)
   const rawScope = normalizeResolveScope(input)
   const normalizedScope = normalizeButtonBindingScope(rawScope)
   const rawCompositionRef = input.compositionRef ?? VISUAL_BUTTON_BINDING_WILDCARD_REF
   const normalizedCompositionRef = normalizeButtonBindingCompositionRef(rawCompositionRef)
   const normalizedLayoutRef = normalizeButtonBindingLayoutRef(input.layoutRef)
-  const surface = normalizedSurface ?? input.surface
-  const support = getButtonBindingSurfaceSupport(surface)
-  const scope = normalizedScope ?? rawScope
-  const compositionRef = normalizedCompositionRef ?? rawCompositionRef
-  const layoutRef = normalizedLayoutRef ?? input.layoutRef
-  const width = Number.isFinite(input.width) && (input.width ?? 0) > 0 ? Math.round(input.width!) : 0
-  const supportedSet = new Set<ButtonActionId>(input.capabilities.supported)
-  const disabledMap = input.capabilities.disabled ?? {}
-  const pageMenuSupported = input.capabilities.pageMenuSupported ?? supportedSet.has('more')
-  const invalidContextReason = resolveInvalidContextReason(normalizedSurface, normalizedScope, normalizedCompositionRef, normalizedLayoutRef)
-  const editable = !invalidContextReason && support.support === 'editable' && Boolean(input.layoutRoot)
-
-  if (!input.layoutRoot) {
-    return resolveEmptyResolvedBindings({
-      surface,
-      support,
-      scope,
-      compositionRef,
-      layoutRef,
-      width,
-      supported: input.capabilities.supported,
-      reason: invalidContextReason ?? '布局尚未加载'
-    })
+  return {
+    surface: normalizedSurface ?? input.surface,
+    scope: normalizedScope ?? rawScope,
+    compositionRef: normalizedCompositionRef ?? rawCompositionRef,
+    layoutRef: normalizedLayoutRef ?? input.layoutRef,
+    width: Number.isFinite(input.width) && (input.width ?? 0) > 0 ? Math.round(input.width!) : 0,
+    supportedSet: new Set<ButtonActionId>(input.capabilities.supported),
+    disabledMap: input.capabilities.disabled ?? {},
+    pageMenuSupported: input.capabilities.pageMenuSupported === true,
+    favoriteInMenuSupported: input.capabilities.favoriteInMenuSupported === true,
+    invalidContextReason: resolveInvalidContextReason(normalizedSurface, normalizedScope, normalizedCompositionRef, normalizedLayoutRef)
   }
+}
 
-  const {candidates, skipped} = collectRawPositions(input.layoutRoot, surface, pageMenuSupported)
-  const candidateById = new Map(candidates.map(item => [item.id, item]))
-  const skippedByRegion = new Map(skipped.map(item => [item.regionId, item]))
-  const scopeContext: VisualAdjustmentContext = {
+function buildScopeContext(scope: string, input: {readonly platform?: string; readonly device?: string; readonly window?: string}): VisualAdjustmentContext {
+  if (scope === 'global') return {}
+  return {
     ...(input.platform ? {platform: input.platform} : {}),
     ...(input.device ? {device: input.device} : {}),
     ...(input.window ? {window: input.window} : {})
   }
-  const rawOverrides = invalidContextReason ? new Map<string, ScopedOverrideCandidate>() : effectiveOverrideMap(input.composition, scopeContext, compositionRef, surface, layoutRef)
-  const parentRawOverrides = invalidContextReason ? new Map<string, ScopedOverrideCandidate>() : effectiveOverrideMap(input.composition, scopeContext, compositionRef, surface, layoutRef, {scope, compositionRef, layoutRef})
-  const {valid, invalidated} = validateOverrides(rawOverrides, candidateById, skippedByRegion, supportedSet)
-  const {valid: parentValid} = validateOverrides(parentRawOverrides, candidateById, skippedByRegion, supportedSet)
+}
 
-  const positions = materializePositions(candidates, valid, parentValid, scope, width, supportedSet, disabledMap)
-  const {positionById, positionsByRegion, pendingEmptySlots, occupiedByAction, legacyDuplicates} = indexResolvedPositions(positions)
+function collectAndValidateBindingOverrides(composition: VisualComposition, layoutRoot: VisualLayoutNode, ctx: NormalizedButtonBindingContext, scopeContext: VisualAdjustmentContext) {
+  const {candidates, skipped} = collectRawPositions(layoutRoot, ctx.surface, ctx.pageMenuSupported)
+  const candidateById = new Map(candidates.map(item => [item.id, item]))
+  const skippedByRegion = new Map(skipped.map(item => [item.regionId, item]))
+  const rawOverrides = ctx.invalidContextReason ? new Map<string, ScopedOverrideCandidate>() : effectiveOverrideMap(composition, ctx.scope, scopeContext, ctx.compositionRef, ctx.surface, ctx.layoutRef)
+  const {valid, invalidated} = validateOverrides(rawOverrides, candidateById, skippedByRegion, ctx.supportedSet)
+  const baselineCounts = countBaselineActions(candidates, ctx.supportedSet)
+  return {candidates, skipped, candidateById, skippedByRegion, valid, invalidated, baselineCounts}
+}
 
+function evaluateFinalReachability(input: {
+  readonly baselineCounts: ReadonlyMap<ButtonActionId, number>
+  readonly positions: readonly ResolvedButtonPosition[]
+  readonly supportedSet: ReadonlySet<ButtonActionId>
+  readonly disabledMap: Readonly<Partial<Record<ButtonActionId, string>>>
+  readonly pageMenuSupported: boolean
+  readonly favoriteInMenuSupported: boolean
+}): {readonly ok: true} | ReachabilityFailure {
+  const visibleCounts = countVisibleActions(input.positions, pos => pos.effectiveAction, input.supportedSet)
+  const moreEnabled = input.pageMenuSupported && input.supportedSet.has('more') && !input.disabledMap.more
+  const hadFavoriteInMenu = (input.baselineCounts.get('favorite') ?? 0) === 0 && moreEnabled && (input.baselineCounts.get('more') ?? 0) > 0 && input.favoriteInMenuSupported && input.supportedSet.has('favorite')
+  return checkFinalReachability({
+    baselineCounts: input.baselineCounts,
+    visibleCounts,
+    pageMenuSupported: input.pageMenuSupported,
+    favoriteInMenuSupported: input.favoriteInMenuSupported,
+    moreUsable: moreEnabled && (visibleCounts.get('more') ?? 0) > 0,
+    hadFavoriteInMenu
+  })
+}
+
+function countDefaultActions(candidates: readonly RawPositionCandidate[]): Map<ButtonActionId, number> {
+  const defaultCounts = new Map<ButtonActionId, number>()
+  for (const candidate of candidates) {
+    if (candidate.defaultAction) defaultCounts.set(candidate.defaultAction, (defaultCounts.get(candidate.defaultAction) ?? 0) + 1)
+  }
+  return defaultCounts
+}
+
+function tryRollbackStabilizationConflict(positions: readonly ResolvedButtonPosition[], defaultCounts: ReadonlyMap<ButtonActionId, number>, input: StabilizeResolvedPositionsInput): boolean {
+  if (rollbackSpaceCollapsedLinkedGroups(positions, input.valid, input.invalidated)) return true
+  const conflictId = findPostMergeConflictId(positions, defaultCounts, input.valid)
+  if (conflictId && dropOverrideOrGroup(input.valid, conflictId, 'linked_rollback', '与更高作用域的按钮配置冲突，已回退原布局', input.invalidated)) return true
+  const reachability = evaluateFinalReachability({
+    baselineCounts: input.baselineCounts,
+    positions,
+    supportedSet: input.supportedSet,
+    disabledMap: input.disabledMap,
+    pageMenuSupported: input.pageMenuSupported,
+    favoriteInMenuSupported: input.favoriteInMenuSupported
+  })
+  if (reachability.ok) return false
+  const culpritId = findReachabilityCulpritId(positions, input.valid, reachability.missing)
+  return Boolean(culpritId && dropOverrideOrGroup(input.valid, culpritId, 'linked_rollback', reachability.reason, input.invalidated))
+}
+
+function stabilizeResolvedPositions(input: StabilizeResolvedPositionsInput): ResolvedButtonPosition[] {
+  const defaultCounts = countDefaultActions(input.candidates)
+  const maxSteps = input.valid.size + 1
+
+  for (let step = 0; step < maxSteps; step++) {
+    const positions = materializePositions(input.candidates, input.valid, input.parentValid, input.scope, input.width, input.supportedSet, input.disabledMap)
+    if (!input.valid.size) return positions
+    if (!tryRollbackStabilizationConflict(positions, defaultCounts, input)) return positions
+  }
+  return materializePositions(input.candidates, input.valid, input.parentValid, input.scope, input.width, input.supportedSet, input.disabledMap)
+}
+
+function computeMenuReachableActions(occupiedByAction: ReadonlyMap<ButtonActionId, readonly string[]>, ctx: NormalizedButtonBindingContext): readonly ButtonActionId[] {
   // Menu-reachable fallback: when `favorite` is not directly visible on a primary button
-  // and a real `more` trigger IS mounted/configured, expose `favorite` inside `pageMenu`.
+  // and a real enabled `more` trigger IS mounted/configured, expose `favorite` inside `pageMenu`.
   const hasDirectFavorite = (occupiedByAction.get('favorite')?.length ?? 0) > 0
-  const hasMoreMounted = (occupiedByAction.get('more')?.length ?? 0) > 0
-  const menuReachableActions: ButtonActionId[] = []
-  if (!hasDirectFavorite && hasMoreMounted && input.capabilities.favoriteInMenuSupported !== false && supportedSet.has('favorite')) {
-    menuReachableActions.push('favorite')
+  const hasMoreMounted = ctx.pageMenuSupported && ctx.supportedSet.has('more') && !ctx.disabledMap.more && (occupiedByAction.get('more')?.length ?? 0) > 0
+  if (!hasDirectFavorite && hasMoreMounted && ctx.favoriteInMenuSupported && ctx.supportedSet.has('favorite')) {
+    return Object.freeze(['favorite'])
+  }
+  return Object.freeze([])
+}
+
+/** Shared pure resolver consumed by the settings panel, preview and real playback. */
+export function resolveButtonBindings(input: ResolveButtonBindingsInput): ResolvedButtonBindings {
+  const ctx = normalizeBindingContext(input)
+  const support = getButtonBindingSurfaceSupport(ctx.surface)
+  const editable = !ctx.invalidContextReason && support.support === 'editable' && Boolean(input.layoutRoot)
+
+  if (!input.layoutRoot) {
+    return resolveEmptyResolvedBindings({
+      surface: ctx.surface,
+      support,
+      scope: ctx.scope,
+      compositionRef: ctx.compositionRef,
+      layoutRef: ctx.layoutRef,
+      width: ctx.width,
+      supported: input.capabilities.supported,
+      reason: ctx.invalidContextReason ?? '布局尚未加载'
+    })
   }
 
-  const actions = buildButtonCatalogEntries(occupiedByAction, supportedSet, disabledMap)
-  const version = modelVersionString({scope, compositionRef, surface, layoutRef, candidates, valid, supported: input.capabilities.supported})
+  const scopeContext = buildScopeContext(ctx.scope, input)
+  const {candidates, skipped, candidateById, skippedByRegion, valid, invalidated, baselineCounts} = collectAndValidateBindingOverrides(input.composition, input.layoutRoot, ctx, scopeContext)
+  const parentRawOverrides = ctx.invalidContextReason ? new Map<string, ScopedOverrideCandidate>() : effectiveOverrideMap(input.composition, ctx.scope, scopeContext, ctx.compositionRef, ctx.surface, ctx.layoutRef, {scope: ctx.scope, compositionRef: ctx.compositionRef, layoutRef: ctx.layoutRef})
+  const {valid: parentValid} = validateOverrides(parentRawOverrides, candidateById, skippedByRegion, ctx.supportedSet)
+
+  if (parentValid.size) {
+    stabilizeResolvedPositions({
+      candidates,
+      baselineCounts,
+      valid: parentValid,
+      parentValid: new Map(),
+      scope: ctx.scope,
+      width: ctx.width,
+      supportedSet: ctx.supportedSet,
+      disabledMap: ctx.disabledMap,
+      pageMenuSupported: ctx.pageMenuSupported,
+      favoriteInMenuSupported: ctx.favoriteInMenuSupported,
+      invalidated: []
+    })
+  }
+
+  const positions = stabilizeResolvedPositions({
+    candidates,
+    baselineCounts,
+    valid,
+    parentValid,
+    scope: ctx.scope,
+    width: ctx.width,
+    supportedSet: ctx.supportedSet,
+    disabledMap: ctx.disabledMap,
+    pageMenuSupported: ctx.pageMenuSupported,
+    favoriteInMenuSupported: ctx.favoriteInMenuSupported,
+    invalidated
+  })
+  const {positionById, positionsByRegion, pendingEmptySlots, occupiedByAction, legacyDuplicates} = indexResolvedPositions(positions)
+  const menuReachableActions = computeMenuReachableActions(occupiedByAction, ctx)
+  const actions = buildButtonCatalogEntries(occupiedByAction, ctx.supportedSet, ctx.disabledMap)
+  const version = modelVersionString({scope: ctx.scope, compositionRef: ctx.compositionRef, surface: ctx.surface, layoutRef: ctx.layoutRef, candidates, valid, supported: input.capabilities.supported})
 
   return Object.freeze({
-    surface,
+    surface: ctx.surface,
     support,
-    scope,
-    compositionRef,
-    layoutRef,
-    width,
+    scope: ctx.scope,
+    compositionRef: ctx.compositionRef,
+    layoutRef: ctx.layoutRef,
+    width: ctx.width,
     version,
     positions: Object.freeze(positions),
     positionById,
@@ -1309,14 +1648,34 @@ export function resolveButtonBindings(input: ResolveButtonBindingsInput): Resolv
     pendingEmptySlots: Object.freeze(pendingEmptySlots),
     occupiedByAction,
     legacyDuplicates,
-    menuReachableActions: Object.freeze(menuReachableActions),
+    menuReachableActions,
     skippedRegions: Object.freeze(skipped),
     invalidated: Object.freeze(invalidated),
     actions: Object.freeze(actions),
     hasOverrides: valid.size > 0,
     editable,
-    ...(editable ? {} : {reason: invalidContextReason ?? support.reason})
+    pageMenuSupported: ctx.pageMenuSupported,
+    favoriteInMenuSupported: ctx.favoriteInMenuSupported,
+    ...(editable ? {} : {reason: ctx.invalidContextReason ?? support.reason})
   })
+}
+
+/** Shared final-reachability validator for imports when a concrete layout is available. */
+export function validateButtonBindingsForImport(composition: VisualComposition, context: ButtonBindingValidationContext): {readonly ok: true} | {readonly ok: false; readonly code: 'required_unreachable' | 'favorite_unreachable' | 'circular_menu_dependency'; readonly reason: string} {
+  const ctx = normalizeBindingContext(context)
+  if (ctx.invalidContextReason) return {ok: true}
+  const scopeContext = buildScopeContext(ctx.scope, context)
+  const {candidates, valid, baselineCounts} = collectAndValidateBindingOverrides(composition, context.layoutRoot, ctx, scopeContext)
+  const positions = materializePositions(candidates, valid, new Map(), ctx.scope, ctx.width, ctx.supportedSet, ctx.disabledMap)
+  const reachability = evaluateFinalReachability({
+    baselineCounts,
+    positions,
+    supportedSet: ctx.supportedSet,
+    disabledMap: ctx.disabledMap,
+    pageMenuSupported: ctx.pageMenuSupported,
+    favoriteInMenuSupported: ctx.favoriteInMenuSupported
+  })
+  return reachability.ok ? {ok: true} : {ok: false, code: reachability.code, reason: reachability.reason}
 }
 
 function cloneBindingTable(table: VisualButtonBindingScopes | undefined): Record<string, Record<string, Record<string, Record<string, Record<string, VisualButtonBindingEntry>>>>> {
@@ -1372,7 +1731,7 @@ function makeLinkId(model: ResolvedButtonBindings, positions: readonly string[],
 }
 
 function parentActionOf(position: ResolvedButtonPosition): ButtonActionId | null {
-  return position.parentEffectiveAction ?? position.defaultAction
+  return position.parentEffectiveAction
 }
 
 function ensureBucket(table: Record<string, Record<string, Record<string, Record<string, Record<string, VisualButtonBindingEntry>>>>>, model: ResolvedButtonBindings): Record<string, VisualButtonBindingEntry> {
@@ -1392,73 +1751,36 @@ function writePositionEntry(table: Record<string, Record<string, Record<string, 
   })
 }
 
-type ReachabilityFailure = {
-  readonly ok: false
-  readonly code: 'required_unreachable' | 'favorite_unreachable' | 'circular_menu_dependency'
-  readonly reason: string
-}
-
-function countNextActions(model: ResolvedButtonBindings, nextActions: ReadonlyMap<string, ButtonActionId | null>): Map<ButtonActionId, number> {
-  const counts = new Map<ButtonActionId, number>()
-  for (const pos of model.positions) {
-    const action = nextActions.get(pos.id) ?? null
-    if (action) counts.set(action, (counts.get(action) ?? 0) + 1)
-  }
-  return counts
-}
-
-function hasActionCount(counts: ReadonlyMap<ButtonActionId, number>, primary: ButtonActionId, fallback?: ButtonActionId): boolean {
-  return (counts.get(primary) ?? 0) > 0 || (fallback ? (counts.get(fallback) ?? 0) > 0 : false)
-}
-
-function checkPlaybackReachability(model: ResolvedButtonBindings, counts: ReadonlyMap<ButtonActionId, number>): ReachabilityFailure | undefined {
-  const hadCanPlay = (model.occupiedByAction.get('playPause')?.length ?? 0) > 0 || (model.occupiedByAction.get('play')?.length ?? 0) > 0
-  if (hadCanPlay && !hasActionCount(counts, 'playPause', 'play')) {
-    return {ok: false, code: 'required_unreachable', reason: '不能移除最后一个播放控制，否则无法开始播放。'}
-  }
-  const hadCanPause = (model.occupiedByAction.get('playPause')?.length ?? 0) > 0 || (model.occupiedByAction.get('pause')?.length ?? 0) > 0
-  if (hadCanPause && !hasActionCount(counts, 'playPause', 'pause')) {
-    return {ok: false, code: 'required_unreachable', reason: '不能移除最后一个暂停控制，否则无法暂停播放。'}
-  }
-  return undefined
-}
-
-function checkFavoriteReachability(model: ResolvedButtonBindings, counts: ReadonlyMap<ButtonActionId, number>, favoriteInMenuSupported: boolean): ReachabilityFailure | undefined {
-  const hadFavorite = (model.occupiedByAction.get('favorite')?.length ?? 0) > 0 || model.menuReachableActions.includes('favorite')
-  if (!hadFavorite || (counts.get('favorite') ?? 0) > 0) return undefined
-  const hasMore = (counts.get('more') ?? 0) > 0
-  if (hasMore && favoriteInMenuSupported) return undefined
-  if (model.menuReachableActions.includes('favorite') && !hasMore) {
-    return {ok: false, code: 'circular_menu_dependency', reason: '「喜欢」当前位于「更多」菜单内，请先放回「喜欢」按钮后再移除「更多」。'}
-  }
-  return {ok: false, code: 'favorite_unreachable', reason: '移走「喜欢」前需要确保页面上有可用的「更多」菜单入口。'}
-}
-
-function checkCandidateReachability(model: ResolvedButtonBindings, nextActions: ReadonlyMap<string, ButtonActionId | null>, favoriteInMenuSupported: boolean): {readonly ok: true} | ReachabilityFailure {
-  const counts = countNextActions(model, nextActions)
-  if ((model.occupiedByAction.get('back')?.length ?? 0) > 0 && (counts.get('back') ?? 0) === 0) {
-    return {ok: false, code: 'required_unreachable', reason: '不能移除最后一个返回按钮，否则无法退出播放页。'}
-  }
-  return checkPlaybackReachability(model, counts) ?? checkFavoriteReachability(model, counts, favoriteInMenuSupported) ?? {ok: true}
-}
-
 function findOccupiedConflicts(model: ResolvedButtonBindings, targetId: string, actionId: ButtonActionId): readonly ResolvedButtonPosition[] {
   const conflicts: ResolvedButtonPosition[] = []
   for (const pos of model.positions) {
-    if (pos.id === targetId || !pos.effectiveAction) continue
+    if (pos.id === targetId || pos.spaceCollapsed || !pos.effectiveAction) continue
     if (buttonActionsOverlap(pos.effectiveAction, actionId)) conflicts.push(pos)
   }
   return conflicts
 }
 
-function applyCompositionBindings<TState extends ButtonBindingDraftState>(state: TState, table: Record<string, Record<string, Record<string, Record<string, Record<string, VisualButtonBindingEntry>>>>>): TState {
+function bindingWriteFailure(reason: ButtonBindingScopesInspectionReason): AssignFailure {
+  if (reason === 'unsafe') return {ok: false, code: 'position_unavailable', reason: '按钮配置包含无效字段，未保存修改。'}
+  if (reason === 'invalid_action') return {ok: false, code: 'action_unknown', reason: '按钮配置包含未知功能，未保存修改。'}
+  if (reason === 'invalid_entry') return {ok: false, code: 'position_unavailable', reason: '按钮配置条目格式无效，未保存修改。'}
+  return {ok: false, code: 'position_unavailable', reason: '按钮配置数量超出上限，请先恢复部分配置后再试。'}
+}
+
+function tryApplyCompositionBindings<TState extends ButtonBindingDraftState>(
+  state: TState,
+  table: Record<string, Record<string, Record<string, Record<string, Record<string, VisualButtonBindingEntry>>>>>
+): {readonly ok: true; readonly state: TState} | {readonly ok: false; readonly reason: ButtonBindingScopesInspectionReason} {
   pruneEmptyBranches(table)
   const hasEntries = Object.keys(table).length > 0
-  const composition = normalizeVisualComposition({
-    ...state.composition,
-    buttonBindings: hasEntries ? table : undefined
-  })
-  return {...state, composition}
+  if (!hasEntries) {
+    const composition = normalizeVisualComposition({...state.composition, buttonBindings: undefined})
+    return {ok: true, state: {...state, composition}}
+  }
+  const inspected = inspectVisualButtonBindings(table)
+  if (!inspected.ok) return {ok: false, reason: inspected.reason}
+  const composition = normalizeVisualComposition({...state.composition, buttonBindings: inspected.value})
+  return {ok: true, state: {...state, composition}}
 }
 
 type AssignFailure = {
@@ -1704,14 +2026,28 @@ function collectAffectedPositions(model: ResolvedButtonBindings, targetId: strin
   return Object.freeze(affected)
 }
 
+function pruneBrokenEditedLinkEntries(bucket: Record<string, VisualButtonBindingEntry>, brokenEditedLinks: ReadonlySet<string>, diffSet: ReadonlySet<string>, invalidatedIds: ReadonlySet<string>) {
+  if (!brokenEditedLinks.size) return
+  for (const [id, entry] of Object.entries(bucket)) {
+    if (entry.link && brokenEditedLinks.has(entry.link) && !diffSet.has(id) && invalidatedIds.has(id)) {
+      delete bucket[id]
+    }
+  }
+}
+
 function pruneResolvedBucketEntries(bucket: Record<string, VisualButtonBindingEntry> | undefined, model: ResolvedButtonBindings, directlyEdited: ReadonlySet<string>, diffSet: ReadonlySet<string>) {
   if (!bucket) return
   const invalidatedIds = new Set(model.invalidated.map(item => item.positionId))
+  const brokenEditedLinks = new Set<string>()
   for (const id of Object.keys(bucket)) {
     if (!model.positionById.has(id)) continue
     if (invalidatedIds.has(id) && !directlyEdited.has(id)) continue
-    if (!diffSet.has(id)) delete bucket[id]
+    if (diffSet.has(id)) continue
+    const link = bucket[id]?.link
+    if (link && directlyEdited.has(id)) brokenEditedLinks.add(link)
+    delete bucket[id]
   }
+  pruneBrokenEditedLinkEntries(bucket, brokenEditedLinks, diffSet, invalidatedIds)
 }
 
 function buildAssignWriteResult<TState extends ButtonBindingDraftState>(
@@ -1732,12 +2068,14 @@ function buildAssignWriteResult<TState extends ButtonBindingDraftState>(
   pruneResolvedBucketEntries(bucket, model, directlyEdited, diffSet)
 
   const targetLink = writeComponentsToTable(table, model, target.id, compResult.components, nextActions)
+  const applied = tryApplyCompositionBindings(state, table)
+  if (!applied.ok) return bindingWriteFailure(applied.reason)
   const affected = collectAffectedPositions(model, target.id, partner, nextActions)
   return {
     ok: true,
     changed: true,
     code: kind,
-    state: applyCompositionBindings(state, table),
+    state: applied.state,
     affectedPositions: affected,
     highlightPositions: affected,
     ...(targetLink ? {link: targetLink} : {})
@@ -1771,11 +2109,46 @@ export function assignAction<TState extends ButtonBindingDraftState>(state: TSta
   const existingBucket = state.composition.buttonBindings?.[model.scope]?.[model.compositionRef]?.[model.surface]?.[model.layoutRef]
   revertUninvolvedInheritedPeers(model, existingBucket, directlyEdited, nextActions)
 
-  const favoriteInMenuSupported = model.actions.some(item => item.id === 'favorite' && item.available) && model.actions.some(item => item.id === 'more' && item.available)
-  const reachability = checkCandidateReachability(model, nextActions, favoriteInMenuSupported)
-  if (!reachability.ok) return reachability
+  const availableActions = new Set<ButtonActionId>(model.actions.filter(item => item.available).map(item => item.id))
+  const baselineCounts = countBaselineActions(model.positions, availableActions)
+  const visibleCounts = countVisibleActions(model.positions, pos => nextActions.get(pos.id) ?? null, availableActions)
+  const pageMenuSupported = model.pageMenuSupported === true
+  const favoriteInMenuSupported = model.favoriteInMenuSupported === true
+  const moreSpec = model.actions.find(item => item.id === 'more')
+  const moreUsable = Boolean(moreSpec?.available && !moreSpec.disabled && (visibleCounts.get('more') ?? 0) > 0)
+  const reachability = checkFinalReachability({
+    baselineCounts,
+    visibleCounts,
+    pageMenuSupported,
+    favoriteInMenuSupported,
+    moreUsable,
+    hadFavoriteInMenu: model.menuReachableActions.includes('favorite')
+  })
+  if (!reachability.ok) return {ok: false, code: reachability.code, reason: reachability.reason}
 
   return buildAssignWriteResult(state, model, target, partner, kind, directlyEdited, nextActions)
+}
+
+function tryRemoveRedundantLocalOverride<TState extends ButtonBindingDraftState>(state: TState, model: ResolvedButtonBindings, position: ResolvedButtonPosition): AssignButtonActionResult<TState> | undefined {
+  if (position.effectiveAction !== position.defaultAction || parentActionOf(position) !== position.defaultAction || position.source !== 'override') {
+    return undefined
+  }
+  const table = cloneBindingTable(state.composition.buttonBindings)
+  const bucket = table[model.scope]?.[model.compositionRef]?.[model.surface]?.[model.layoutRef]
+  if (!bucket || !Object.hasOwn(bucket, position.id) || bucket[position.id]?.link) {
+    return undefined
+  }
+  delete bucket[position.id]
+  const applied = tryApplyCompositionBindings(state, table)
+  if (!applied.ok) return bindingWriteFailure(applied.reason)
+  return {
+    ok: true,
+    changed: true,
+    code: 'restored',
+    state: applied.state,
+    affectedPositions: Object.freeze([position.id]),
+    highlightPositions: Object.freeze([position.id])
+  }
 }
 
 /** Restore one position back to its default action using the exact same swap rules.
@@ -1790,22 +2163,8 @@ export function restoreButtonPosition<TState extends ButtonBindingDraftState>(st
     return {ok: true, changed: false, code: 'noop', state, affectedPositions: Object.freeze([]), highlightPositions: Object.freeze([])}
   }
   // Remove a redundant local override that already matches both default and parent effective values.
-  if (position.effectiveAction === position.defaultAction && parentActionOf(position) === position.defaultAction && position.source === 'override') {
-    const table = cloneBindingTable(state.composition.buttonBindings)
-    const bucket = table[model.scope]?.[model.compositionRef]?.[model.surface]?.[model.layoutRef]
-    if (bucket && Object.hasOwn(bucket, positionId) && !bucket[positionId]?.link) {
-      delete bucket[positionId]
-      const nextState = applyCompositionBindings(state, table)
-      return {
-        ok: true,
-        changed: true,
-        code: 'restored',
-        state: nextState,
-        affectedPositions: Object.freeze([positionId]),
-        highlightPositions: Object.freeze([positionId])
-      }
-    }
-  }
+  const removed = tryRemoveRedundantLocalOverride(state, model, position)
+  if (removed) return removed
   const assigned = assignAction(state, {
     positionId,
     actionId: position.defaultAction,
@@ -1882,7 +2241,8 @@ export function resetButtonGroup<TState extends ButtonBindingDraftState>(state: 
     expanded = linkedExpanded || overlapExpanded
   }
   for (const id of toDrop) delete bucket[id]
-  return applyCompositionBindings(state, table)
+  const applied = tryApplyCompositionBindings(state, table)
+  return applied.ok ? applied.state : state
 }
 
 /** Remove all button binding overrides for the current surface/layout in the current scope. */
@@ -1892,7 +2252,8 @@ export function resetButtonSurface<TState extends ButtonBindingDraftState>(state
   const byLayout = table[model.scope]?.[model.compositionRef]?.[model.surface]
   if (!byLayout || !Object.hasOwn(byLayout, model.layoutRef)) return state
   delete byLayout[model.layoutRef]
-  return applyCompositionBindings(state, table)
+  const applied = tryApplyCompositionBindings(state, table)
+  return applied.ok ? applied.state : state
 }
 
 /** Drop button bindings belonging to the given scope keys (used by restoreVisualScopeDraft). */

@@ -42,6 +42,7 @@ export type CompositionPreviewProps = {
   readonly onSelectButtonPosition?: (positionId: string) => void
   readonly buttonBindings?: ResolvedButtonBindings
   readonly onPreviewWidthChange?: (width: number) => void
+  readonly editScope?: 'device' | 'global'
   readonly lyricScale?: number
   readonly currentDevice?: boolean
 }
@@ -683,7 +684,55 @@ function PreviewFrame({
   )
 }
 
-export function CompositionPreview({snapshot, state, device, catalog, target, lyrics, selectedRegion, onSelectRegion, buttonBindingEditing = false, selectedButtonPosition, highlightedButtonPositions, onSelectButtonPosition, buttonBindings, onPreviewWidthChange, lyricScale, currentDevice}: CompositionPreviewProps) {
+function resolvePreviewLyricsContent(surface: string, snapshot: VisualSelectionSnapshot, catalog: VisualCatalogListing | undefined, composition: VisualComposition, lyrics: ReactNode | undefined): ReactNode {
+  let content: ReactNode
+  if (lyrics === null) {
+    content = (
+      <div className="visual-layout-lyrics-placeholder">
+        <strong>歌词舞台</strong>
+        <small>播放歌曲后在此显示歌词与舞台效果</small>
+      </div>
+    )
+  } else if (lyrics !== undefined) {
+    content = lyrics
+  } else {
+    content = surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} composition={composition} />
+  }
+  return content
+}
+
+function buildPreviewSlots(builtinPage: boolean, surface: string, lyricsContent: ReactNode): VisualHostSlots {
+  if (builtinPage) return buildBuiltinSlots(surface, lyricsContent)
+  return {
+    lyrics: lyricsContent,
+    top: <strong>BiliMusic</strong>,
+    actions: (
+      <div className="lyrics-actions visual-page-menu">
+        <MoreHorizontal size={20} aria-hidden="true" />
+      </div>
+    )
+  }
+}
+
+export function CompositionPreview({
+  snapshot,
+  state,
+  device,
+  catalog,
+  target,
+  lyrics,
+  selectedRegion,
+  onSelectRegion,
+  buttonBindingEditing = false,
+  selectedButtonPosition,
+  highlightedButtonPositions,
+  onSelectButtonPosition,
+  buttonBindings,
+  onPreviewWidthChange,
+  editScope,
+  lyricScale,
+  currentDevice
+}: CompositionPreviewProps) {
   const playback = usePreviewVisualPlayback()
   const frameRef = useRef<HTMLDivElement>(null)
   const surface = target.slice('layout:'.length)
@@ -760,29 +809,8 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
   }
   const builtinPage = isBuiltinLayoutSurface(resolution)
   const hostClasses = previewHostClasses(device, surface, builtinPage)
-  const defaultLyrics = surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} composition={state.composition} />
-  let lyricsContent: ReactNode = defaultLyrics
-  if (lyrics === null) {
-    lyricsContent = (
-      <div className="visual-layout-lyrics-placeholder">
-        <strong>歌词舞台</strong>
-        <small>播放歌曲后在此显示歌词与舞台效果</small>
-      </div>
-    )
-  } else if (lyrics !== undefined) {
-    lyricsContent = lyrics
-  }
-  const slots = builtinPage
-    ? buildBuiltinSlots(surface, lyricsContent)
-    : {
-        lyrics: lyricsContent,
-        top: <strong>BiliMusic</strong>,
-        actions: (
-          <div className="lyrics-actions visual-page-menu">
-            <MoreHorizontal size={20} aria-hidden="true" />
-          </div>
-        )
-      }
+  const lyricsContent = resolvePreviewLyricsContent(surface, snapshot, catalog, state.composition, lyrics)
+  const slots = buildPreviewSlots(builtinPage, surface, lyricsContent)
   const nodeClasses = builtinPage ? builtinNodeClassesFor(surface) : undefined
   const nodeAttributes = builtinPage && surface !== 'large-screen' && surface !== 'mini-player-window' ? {'player.dock_track_group': {'data-dock-track': 'lyrics'}} : undefined
   const largeBuiltinSurface = surface === 'large-screen' && builtinPage
@@ -812,6 +840,7 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
       selectedButtonPosition={selectedButtonPosition}
       onSelectButtonPosition={onSelectButtonPosition}
       buttonBindingEditing={buttonBindingEditing}
+      {...(editScope ? {buttonScope: editScope} : {})}
       className={hostClasses.surfaceClass}
     />
   )
