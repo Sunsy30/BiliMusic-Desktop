@@ -1,6 +1,6 @@
 import { picker, fileUri } from '@kit.CoreFileKit';
 import { OutputGain } from './OutputGain';
-import { common, Want, wantAgent } from '@kit.AbilityKit';
+import { common, Configuration, Want, wantAgent } from '@kit.AbilityKit';
 import { avSession } from '@kit.AVSessionKit';
 import { media } from '@kit.MediaKit';
 import { connection } from '@kit.NetworkKit';
@@ -72,6 +72,14 @@ interface ResumeCheckpointReply { position?: number | null }
 
 function mediaErrorCode(code?: number): string | undefined {
   return typeof code === 'number' && Number.isSafeInteger(code) ? `ohos_media:${code}` : undefined;
+}
+
+type SystemTheme = 'light' | 'dark';
+// ConfigurationConstant.ColorMode in @kit.AbilityKit: DARK = 0, LIGHT = 1.
+function systemThemeOf(colorMode?: number): SystemTheme | undefined {
+  if (colorMode === 0) return 'dark';
+  if (colorMode === 1) return 'light';
+  return undefined;
 }
 
 // Only Harmony system APIs live here. Search, playlists, lyrics, database and
@@ -277,9 +285,11 @@ export class PlayerPlugin {
   private metadataTasks: Promise<void> = Promise.resolve();
   private sessionPositionPending: boolean = false;
   private sessionPositionInFlight: boolean = false;
+  private systemTheme: SystemTheme | undefined = undefined;
 
   constructor(context: common.UIAbilityContext) {
     this.context = context;
+    this.systemTheme = systemThemeOf(context.config?.colorMode);
     this.systemTitleLyrics = preferences.getPreferencesSync(context, {name:'bilimusic-media'}).getSync('lyricTitle',false) === true;
     this.timer = setInterval(() => {
       this.accountListening();
@@ -301,6 +311,15 @@ export class PlayerPlugin {
       this.emit();
     }, 1000);
     this.lyricTimer = setInterval(() => { this.setMetadata(this.mediaRevision).catch(() => {}); },250);
+  }
+
+  // ArkWeb keeps prefers-color-scheme light unless its dark mode is on, so the
+  // web layer reads the system colour mode from here instead of a media query.
+  onConfigurationUpdate(config: Configuration): void {
+    const theme = systemThemeOf(config?.colorMode);
+    if (!theme || theme === this.systemTheme) return;
+    this.systemTheme = theme;
+    native.bilimusicOhosSystemTheme(JSON.stringify({ theme }));
   }
 
   setWindow(win: window.Window): Promise<void> {
@@ -369,6 +388,7 @@ export class PlayerPlugin {
     try {
       let result: Object = new EmptyResult();
       if (args.action === 'windowInsets') result = this.windowInsets();
+      else if (args.action === 'systemTheme') result = { theme: this.systemTheme };
       else if (args.action === 'immersive') await this.setImmersive(Number(args.value) === 1, args.keepSystemInsets === true);
       else await this.applyBarTheme(Number(args.value) === 1);
       native.tauriOhosPluginResponse(request.id, true, JSON.stringify(result));
@@ -486,7 +506,7 @@ export class PlayerPlugin {
         }
         return;
       }
-      if (args.action === 'theme' || args.action === 'windowInsets' || args.action === 'immersive') {
+      if (args.action === 'theme' || args.action === 'windowInsets' || args.action === 'immersive' || args.action === 'systemTheme') {
         this.respondToWindowControl(request, args);
         return;
       }
