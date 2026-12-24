@@ -995,6 +995,13 @@
   justify-self: center;
   width: 38px;
   height: 38px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  line-height: 0;
+  -webkit-appearance: none;
+  appearance: none;
 }
 
 .builtin-page-layout .player-dock > [data-region='player.volume'] > .compact-volume {

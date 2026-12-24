@@ -69,15 +69,16 @@ function trimEntries(entries: Record<string, TrackTrim>) {
 }
 
 function writeScopeEntries(scope: string, entries: Record<string, TrackTrim>) {
-  if (isUnknownScope(scope) || typeof localStorage === 'undefined') return
+  if (isUnknownScope(scope) || typeof localStorage === 'undefined') return false
   try {
     const all = readStoredScopes()
     const trimmed = trimEntries(entries)
     if (Object.keys(trimmed).length) all[scope] = trimmed
     else delete all[scope]
     localStorage.setItem(STORAGE_KEY, JSON.stringify(all))
+    return true
   } catch {
-    /* Ignore storage quota errors so playback stays unaffected. */
+    return false
   }
 }
 
@@ -175,6 +176,24 @@ export function saveTrackTrim(trackId: string | undefined, introSeconds: number,
     return
   }
   applySave(state.scope, trackId, introSeconds, outroSeconds)
+}
+
+// A selection must survive reload as a whole, without evicting unrelated trims.
+export function saveSelectedTrims(ids: readonly string[], intro: number, outro: number, epoch: number, scope: string) {
+  const current = useTrackTrim.getState()
+  if (epoch !== accountEpoch() || scope !== current.scope || !current.ready || isUnknownScope(scope)) return '账号状态已变化，请重新选择歌曲'
+  const entries = {...current.entries}
+  const introSeconds = clampSeconds(intro)
+  const outroSeconds = clampSeconds(outro)
+  const updatedAt = Date.now()
+  for (const id of ids) {
+    if (!id) return '无法识别所选歌曲'
+    if (introSeconds || outroSeconds) entries[id] = {introSeconds, outroSeconds, updatedAt}
+    else delete entries[id]
+  }
+  if (Object.keys(entries).length > MAX_ENTRIES_PER_SCOPE) return `最多为 ${MAX_ENTRIES_PER_SCOPE} 首歌设置跳过，请减少选择或清除旧设置`
+  if (!writeScopeEntries(scope, entries)) return '保存失败，请检查本机存储空间'
+  useTrackTrim.setState({entries})
 }
 
 export function clearTrackTrim(trackId: string | undefined) {

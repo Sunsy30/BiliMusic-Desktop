@@ -89,6 +89,7 @@
       "src/styles/components/season-sections.css": "styles",
       "src/styles/components/select-menu.css": "styles",
       "src/styles/components/settings.css": "styles",
+      "src/styles/components/time-stepper.css": "styles",
       "src/styles/controls.css": "styles",
       "src/styles/desktop-titlebar.css": "styles",
       "src/styles/downloads.css": "styles",

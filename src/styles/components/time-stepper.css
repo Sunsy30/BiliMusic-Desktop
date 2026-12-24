@@ -1,0 +1,171 @@
+.sleep-stepper-box {
+  display: inline-flex;
+  align-items: center;
+  height: 40px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--base);
+  gap: 2px;
+}
+.sleep-stepper-box:focus-within {
+  border-color: var(--cyan);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 10%, transparent);
+}
+.sleep-stepper-box > button {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .sleep-stepper-box > button:hover:not(:disabled) {
+    background: var(--panel-raised);
+    color: var(--ink);
+  }
+}
+.sleep-timer-settings .sleep-stepper-box > input[type="number"] {
+  width: 48px;
+  min-height: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: center;
+  font-size: var(--text-15);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  -moz-appearance: textfield;
+}
+.sleep-stepper-box > input[type="number"]::-webkit-inner-spin-button,
+.sleep-stepper-box > input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.sleep-timer-settings .sleep-timer-cancel {
+  border: 1px solid color-mix(in srgb, var(--brand-accent) 32%, transparent);
+  background: color-mix(in srgb, var(--brand-accent) 10%, transparent);
+  color: var(--brand-accent);
+  font-size: var(--text-13);
+  font-weight: 600;
+  padding: 8px 16px;
+}
+.sleep-timer-settings .sleep-timer-cancel:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--brand-accent) 18%, transparent);
+}
+.track-trim-dialog .track-trim-subtitle {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin: 2px 0 14px;
+  color: var(--muted);
+  font-size: var(--text-13);
+}
+.track-trim-dialog .track-trim-subtitle > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-right: 8px;
+}
+.track-trim-dialog .track-trim-subtitle > small {
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.track-trim-preview {
+  margin-bottom: 16px;
+}
+.track-trim-bar {
+  position: relative;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.track-trim-active {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: var(--cyan);
+}
+.track-trim-range {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: var(--text-12);
+  font-variant-numeric: tabular-nums;
+}
+.track-trim-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-gap: 12px;
+}
+.track-trim-dialog .track-trim-row label {
+  display: block;
+  margin: 0 0 6px;
+  color: var(--ink);
+  font-size: var(--text-14);
+  font-weight: 500;
+}
+.track-trim-row label small {
+  color: var(--muted);
+  font-size: var(--text-12);
+}
+.track-trim-row .sleep-stepper-box {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 1.5fr) 1fr;
+  height: calc(var(--large-target, 40px) + 4px);
+  padding: 1px;
+}
+.track-trim-row .sleep-stepper-box > button,
+.track-trim-dialog .track-trim-row .sleep-stepper-box > input[type="number"] {
+  width: 100%;
+  min-width: 0;
+  height: var(--large-target, 40px);
+}
+.track-trim-dialog .track-trim-capture {
+  width: 100%;
+  margin-top: 6px;
+  min-height: 32px;
+  padding: 2px 4px;
+  white-space: normal;
+  border-radius: 999px;
+  background: var(--panel-raised);
+  color: var(--cyan);
+  font-size: var(--text-12);
+  font-weight: 500;
+}
+.track-trim-dialog .track-trim-capture:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.track-trim-dialog .track-trim-footer {
+  margin-top: 16px;
+}
+.track-trim-dialog .track-trim-footer > button + button {
+  margin-left: 8px;
+}
+
+:root[data-layout="large"] .track-trim-dialog .track-trim-footer {
+  display: flex;
+  justify-content: flex-end;
+}
+:root[data-layout="large"] .track-trim-dialog .mobile-page-primary {
+  background: var(--cyan);
+  color: var(--on-accent);
+}
+:root[data-layout="large"] .track-trim-dialog .track-trim-capture {
+  min-height: var(--large-target);
+}

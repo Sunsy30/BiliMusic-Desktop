@@ -1,10 +1,12 @@
+import {resolveSelectedTracks} from './linkedSelection'
+import {TrackTrimDialog} from '../player/TrackTrimDialog'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
 import {BatchMatchButton} from './BatchMatchButton'
 import {LinkedMatchButton} from './LinkedMatchControls'
 import {accountEpoch} from '../../services/accountScope'
 import {useEffect, useRef, useState} from 'react'
 import {FloatingListAction, FloatingListActions} from '../../shared/FloatingListActions'
-import {Download, EyeOff, FolderPlus, ListPlus, Trash2} from '../../shared/icons'
+import {Download, EyeOff, FolderPlus, ListPlus, SkipForward, Trash2} from '../../shared/icons'
 import type {Track} from '../../domain/track'
 import {commandErrorMessage} from '../../services/desktopApi'
 import {useDownloadBatch} from '../downloads/downloadBatch'
@@ -44,6 +46,10 @@ export function useTrackSelection(tracks: Track[]) {
   }
 }
 
+function trimResolver(tracks: Track[]) {
+  return tracks.some(t => t.source.provider === 'bilibili' && (t.resolveParts || !t.source.cid)) ? resolveSelectedTracks : undefined
+}
+
 export function BatchTrackActions({
   selection,
   total,
@@ -79,6 +85,7 @@ export function BatchTrackActions({
 }) {
   const {selected, all, exit} = selection
   const downloading = useDownloadBatch(state => state.busy)
+  const [trimTracks, setTrimTracks] = useState<Track[]>()
   const [message, setMessage] = useState('')
   const [removing, setRemoving] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState<Track[]>()
@@ -89,16 +96,22 @@ export function BatchTrackActions({
       alive.current = false
     }
   }, [])
-  const apply = async (target: 'queue' | 'playlist' | 'download') => {
+  const apply = async (target: 'trim' | 'queue' | 'playlist' | 'download') => {
     const epoch = accountEpoch()
     const intent = playbackIntent()
     const current = () => alive.current && accountEpoch() === epoch
     setRemoving(true)
     setMessage('')
     try {
-      const resolved = resolveTracks ? await resolveTracks(selected, current) : {tracks: selected, failed: 0}
+      const resolve = resolveTracks ?? (target === 'trim' ? trimResolver(selected) : undefined)
+      const resolved = resolve ? await resolve(selected, current) : {tracks: selected, failed: 0}
       if (!resolved || !current()) return
       const {tracks, failed} = resolved
+      if (target === 'trim') {
+        if (failed || !tracks.length) setMessage('部分曲目无法读取，请调整选择后重试')
+        else setTrimTracks(tracks)
+        return
+      }
       if (target === 'download') {
         const result = await prepareDownloadSelection(tracks, downloadScope, current)
         if (!result || !current()) return
@@ -135,6 +148,7 @@ export function BatchTrackActions({
         <FloatingListActions label="曲目批量操作" status={message}>
           <FloatingListAction label="下一首播放" short="下一首" icon={<ListPlus />} disabled={removing} onClick={() => void apply('queue')} />
           <FloatingListAction label="加入歌单" short="加歌单" icon={<FolderPlus />} disabled={removing} onClick={() => void apply('playlist')} />
+          <FloatingListAction label="跳过片头片尾" short="片头尾" icon={<SkipForward />} data-focus="batch-trim" disabled={removing} onClick={() => void apply('trim')} />
           {selected.some(track => track.source.provider === 'bilibili') && <FloatingListAction label="下载所选" short="下载" icon={<Download />} disabled={downloading || removing} onClick={() => void apply('download')} />}
           {linkedFolderId ? <LinkedMatchButton folderId={linkedFolderId} tracks={selected} /> : allowAutoMatch && <BatchMatchButton floating tracks={selected} onMatched={onMatched} allowNewTracks={allowNewTracks} resolveTracks={resolveTracks} disabled={removing} />}
           {onHide && (
@@ -159,6 +173,7 @@ export function BatchTrackActions({
           {onDelete && <FloatingListAction danger label="删除" short="删除" icon={<Trash2 />} disabled={removing} onClick={() => onDelete(selected)} />}
         </FloatingListActions>
       )}
+      {trimTracks && <TrackTrimDialog tracks={trimTracks} onClose={() => setTrimTracks(undefined)} />}
       {confirmRemove && onRemove && (
         <ConfirmRemovalDialog
           title="从当前歌单移除"
