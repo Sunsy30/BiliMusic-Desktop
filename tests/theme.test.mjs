@@ -374,7 +374,6 @@ test('Android phone also uses native theme, and a live update wins over the pend
 
 /** HarmonyOS bridge: native updates arrive through a Tauri Channel rather than a plugin listener. */
 function ohosThemeBridge() {
-  let channel
   let resolveTheme
   let signalQuery
   const queried = new Promise(resolve => {
@@ -382,8 +381,9 @@ function ohosThemeBridge() {
   })
   const calls = []
   class Channel {
+    static current
     constructor() {
-      channel = this
+      Channel.current = this
       this.onmessage = () => undefined
     }
   }
@@ -400,7 +400,7 @@ function ohosThemeBridge() {
         assert.equal(command, 'plugin:ohos-player|control')
         calls.push(args)
         if (args.action === 'systemTheme') {
-          assert.equal(typeof channel?.onmessage, 'function')
+          assert.equal(typeof Channel.current?.onmessage, 'function')
           return new Promise(resolve => {
             resolveTheme = resolve
             signalQuery()
@@ -413,7 +413,7 @@ function ohosThemeBridge() {
     imports,
     calls,
     queried,
-    emit: theme => channel.onmessage({theme}),
+    emit: theme => Channel.current.onmessage({theme}),
     async answer(theme) {
       resolveTheme({theme})
       await new Promise(resolve => setImmediate(resolve))

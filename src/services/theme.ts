@@ -219,17 +219,19 @@ if (usesNativeSystemTheme) {
   const plugin = isOHOS ? 'ohos-player' : 'android-player'
   // HarmonyOS has no plugin-listener bridge: native updates arrive through a
   // Tauri Channel, the same transport as playback state.
-  const subscribeNativeTheme = (): Promise<() => void> => {
+  const subscribeNativeTheme = async (): Promise<() => void> => {
     if (isOHOS) {
       const channel = new Channel<SystemThemeResult>()
       channel.onmessage = applyNativeTheme
-      return invoke('plugin:ohos-player|observe_system_theme', {handler: channel}).then(() => () => {
+      await invoke('plugin:ohos-player|observe_system_theme', {handler: channel})
+      return () => {
         channel.onmessage = () => undefined
-      })
+      }
     }
-    return addPluginListener<SystemThemeResult>('android-player', 'system-theme', applyNativeTheme).then(listener => () => {
+    const listener = await addPluginListener<SystemThemeResult>('android-player', 'system-theme', applyNativeTheme)
+    return () => {
       void listener.unregister().catch(() => undefined)
-    })
+    }
   }
   let stopNativeTheme: () => void = () => undefined
   const listening = subscribeNativeTheme().then(stop => {
