@@ -1469,7 +1469,7 @@ export function App() {
             <Sparkles size={16} /> 独立音乐空间 · {currentDisplayVersion}
           </div>
         </aside>
-        {!isMobile && <SidebarResizeHandle />}
+        {!compact && <SidebarResizeHandle tablet={isMobile} />}
 
         <main inert={browseInert || (queueSheet && queueOpen)} className="content-stage" data-dock-underlay={(isMobile && !embeddedActive && !extensionsActive && !detailActive) || undefined} data-stage-route={pageKey} data-edge-back={isMobile && backPreview ? '' : undefined}>
           {isMobile && <div className="stage-back-preview" ref={previewHost} aria-hidden="true" inert />}

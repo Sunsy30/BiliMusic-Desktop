@@ -275,6 +275,23 @@
     bottom: var(--tablet-dock-height);
   }
 
+  :root[data-layout="mobile"] .app-shell > .sidebar-resize-handle {
+    grid-column: 3;
+    grid-row: 1 / 2;
+    left: -12px;
+    width: 24px;
+    bottom: 0;
+    touch-action: pan-y;
+    -webkit-touch-callout: none;
+    user-select: none;
+  }
+  :root[data-layout="mobile"] .sidebar-resize-handle::after {
+    inset: 0 11px;
+  }
+  :root[data-layout="mobile"] .app-shell:not([data-resizing-sidebar]) .sidebar-resize-handle:not(:focus-visible)::after {
+    background: transparent;
+  }
+
   /* Touch-friendly left navigation rail */
   :root[data-layout="mobile"] .rail {
     padding-top: max(18px, var(--safe-area-top));

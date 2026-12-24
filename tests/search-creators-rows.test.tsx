@@ -102,12 +102,12 @@ describe('R37 search and creator row contracts', () => {
     expect(view['padding-left']).toBe('0')
     expect(view['padding-right']).toBe('0')
 
-    const row = declarations(creatorsCss, ':root[data-layout="mobile"] .creators-view .creator-entry')
+    const row = declarations(creatorsCss, ':root[data-layout="mobile"] .creators-view:not(.creators-sidebar) .creator-entry')
     expect(row['padding-left']).toBe('var(--layout-row-inline,var(--space-md))')
     expect(row['padding-right']).toBe('var(--layout-row-inline,var(--space-md))')
     expect(declarations(creatorsCss, ':root[data-layout="mobile"] .creators-view .creator-entry > .playlist-card')['padding-left']).toBe('0')
 
-    const trigger = declarations(creatorsCss, ':root[data-layout="mobile"] .creators-view .action-menu-trigger')
+    const trigger = declarations(creatorsCss, ':root[data-layout="mobile"] .creators-view:not(.creators-sidebar) .action-menu-trigger')
     expect(trigger.width).toBe('var(--layout-tail-size,var(--control-touch))')
     expect(trigger.height).toBe('var(--layout-tail-size,var(--control-touch))')
 
