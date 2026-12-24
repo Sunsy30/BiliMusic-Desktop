@@ -13,18 +13,15 @@ function parseInput(raw: string) {
   return Number.isFinite(parsed) && parsed >= 0 ? Math.min(36000, Math.round(parsed)) : 0
 }
 
-function TrimStepper({side, value, max, update, capture}: {
-  readonly side: 'intro' | 'outro'
-  readonly value: number
-  readonly max: number
-  readonly update: (seconds: number) => void
-  readonly capture?: number
-}) {
+function TrimStepper({side, value, max, update, capture}: {readonly side: 'intro' | 'outro'; readonly value: number; readonly max: number; readonly update: (seconds: number) => void; readonly capture?: number}) {
   const label = side === 'intro' ? '片头' : '片尾'
   const id = `track-trim-${side}`
   return (
     <div className="track-trim-row">
-      <label htmlFor={id}>跳过{label}<small>（秒）</small></label>
+      <label htmlFor={id}>
+        跳过{label}
+        <small>（秒）</small>
+      </label>
       <div className="sleep-stepper-box">
         <button type="button" data-focus={`${id}-decrease`} aria-label={`${label}减少 1 秒`} disabled={value <= 0} onClick={() => update(value - 1)}>
           <Minus size={14} />
@@ -45,6 +42,10 @@ function TrimStepper({side, value, max, update, capture}: {
 
 type TrimTarget = {track: Track; tracks?: never} | {tracks: readonly Track[]; track?: never}
 
+function trimDuration(track: Track | undefined, isCurrent: boolean, playerDuration: number) {
+  return isCurrent && playerDuration > 0 ? playerDuration : (track?.durationSeconds ?? 0)
+}
+
 export function TrackTrimDialog({track, tracks, onClose}: TrimTarget & {readonly onClose: () => void}) {
   const [session] = useState(() => ({epoch: accountEpoch(), scope: useTrackTrim.getState().scope}))
   const [error, setError] = useState('')
@@ -55,9 +56,9 @@ export function TrackTrimDialog({track, tracks, onClose}: TrimTarget & {readonly
   const initial = mixed ? undefined : saved
   const currentId = usePlayerStore(state => state.current?.id)
   const playerDuration = usePlayerStore(state => state.durationSeconds)
-  const progressSeconds = usePlayerStore(state => track ? state.progressSeconds : 0)
+  const progressSeconds = usePlayerStore(state => (track ? state.progressSeconds : 0))
   const isPlayingTrack = !!track && currentId === track.id
-  const duration = isPlayingTrack && playerDuration > 0 ? playerDuration : (track?.durationSeconds ?? 0)
+  const duration = trimDuration(track, isPlayingTrack, playerDuration)
   const maxTotal = duration > MIN_PLAYABLE_SPAN_SECONDS ? Math.floor(duration - MIN_PLAYABLE_SPAN_SECONDS) : 36000
 
   const [intro, setIntro] = useState(() => initial?.introSeconds ?? 0)
@@ -110,7 +111,13 @@ export function TrackTrimDialog({track, tracks, onClose}: TrimTarget & {readonly
   return (
     <CollectionDialog title="跳过片头片尾" className="sleep-timer-settings track-trim-dialog" onClose={onClose}>
       <p className="track-trim-subtitle">
-        {track ? <span>{track.displayTitle || track.title}</span> : <>将覆盖所选 {ids.length} 首的设置。每首至少保留 {MIN_PLAYABLE_SPAN_SECONDS} 秒，不足则完整播放。</>}
+        {track ? (
+          <span>{track.displayTitle || track.title}</span>
+        ) : (
+          <>
+            将覆盖所选 {ids.length} 首的设置。每首至少保留 {MIN_PLAYABLE_SPAN_SECONDS} 秒，不足则完整播放。
+          </>
+        )}
         {duration > 0 && <small>总长 {formatDuration(duration)}</small>}
       </p>
       {duration > 0 && (
@@ -136,7 +143,11 @@ export function TrackTrimDialog({track, tracks, onClose}: TrimTarget & {readonly
           <TrimStepper side="intro" value={intro} max={maxIntro} update={updateIntro} capture={isPlayingTrack ? currentPos : undefined} />
           <TrimStepper side="outro" value={outro} max={maxOutro} update={updateOutro} capture={isPlayingTrack && duration > 0 ? outroFromCurrent : undefined} />
         </div>
-        {error && <p role="alert" className="inline-error">{error}</p>}
+        {error && (
+          <p role="alert" className="inline-error">
+            {error}
+          </p>
+        )}
         <footer className="track-trim-footer">
           {(mixed || saved || (!tracks && (intro > 0 || outro > 0))) && (
             <button type="button" data-focus="trim-clear" className="sleep-timer-cancel" onClick={clear}>

@@ -126,7 +126,8 @@
     color: var(--ink); background: var(--panel-raised);
   }
 }
-.library-entry-sidebar > .action-menu-trigger { width: 30px; flex-basis: 30px; }
+.library-panel .library-entry-sidebar > .action-menu-trigger,
+.library-panel .library-entry-sidebar > .creator-actions > .action-menu-trigger { width: 34px; flex: 0 0 34px; height: 34px; padding: 0; }
 
 .linked-folder .result-main {
   --linked-cover-width: 64px;

@@ -1,16 +1,17 @@
 .sleep-stepper-box {
-  display: inline-flex;
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-gap: 2px;
   align-items: center;
   height: 40px;
   padding: 3px;
   border: 1px solid var(--line);
   border-radius: 11px;
   background: var(--base);
-  gap: 2px;
 }
 .sleep-stepper-box:focus-within {
   border-color: var(--cyan);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 10%, transparent);
+  box-shadow: 0 0 0 2px var(--line);
 }
 .sleep-stepper-box > button {
   display: grid;
@@ -53,15 +54,31 @@
   margin: 0;
 }
 .sleep-timer-settings .sleep-timer-cancel {
-  border: 1px solid color-mix(in srgb, var(--brand-accent) 32%, transparent);
-  background: color-mix(in srgb, var(--brand-accent) 10%, transparent);
+  border: 1px solid var(--line);
+  background: var(--panel);
   color: var(--brand-accent);
   font-size: var(--text-13);
   font-weight: 600;
   padding: 8px 16px;
 }
-.sleep-timer-settings .sleep-timer-cancel:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--brand-accent) 18%, transparent);
+@media (hover: hover) and (pointer: fine) {
+  .sleep-timer-settings .sleep-timer-cancel:hover:not(:disabled) {
+    background: var(--panel-raised);
+  }
+}
+@supports (color: color-mix(in srgb, white, black)) {
+  .sleep-stepper-box:focus-within {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 10%, transparent);
+  }
+  .sleep-timer-settings .sleep-timer-cancel {
+    border-color: color-mix(in srgb, var(--brand-accent) 32%, transparent);
+    background: color-mix(in srgb, var(--brand-accent) 10%, transparent);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .sleep-timer-settings .sleep-timer-cancel:hover:not(:disabled) {
+      background: color-mix(in srgb, var(--brand-accent) 18%, transparent);
+    }
+  }
 }
 .track-trim-dialog .track-trim-subtitle {
   display: flex;
@@ -109,9 +126,10 @@
 }
 .track-trim-fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: 1fr 1fr;
   grid-gap: 12px;
 }
+.track-trim-row { min-width: 0; }
 .track-trim-dialog .track-trim-row label {
   display: block;
   margin: 0 0 6px;
@@ -125,13 +143,14 @@
 }
 .track-trim-row .sleep-stepper-box {
   display: grid;
-  grid-template-columns: 1fr minmax(0, 1.5fr) 1fr;
+  grid-template-columns: 1fr 1.5fr 1fr;
   height: calc(var(--large-target, 40px) + 4px);
   padding: 1px;
 }
 .track-trim-row .sleep-stepper-box > button,
 .track-trim-dialog .track-trim-row .sleep-stepper-box > input[type="number"] {
   width: 100%;
+  margin: 0;
   min-width: 0;
   height: var(--large-target, 40px);
 }

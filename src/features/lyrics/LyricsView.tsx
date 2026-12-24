@@ -1788,7 +1788,15 @@ export function LyricsView({
         <MessageCircle size={18} />
       </button>
       {bvid && (
-        <button type="button" className="lyrics-dock-ai" aria-label={`${subtitles.active ? '关闭' : '开启'}${subtitleLabel}`} title={`${subtitleLabel} · ${subtitles.mode === 'subtitles' ? '字幕优先' : subtitles.active ? '已开启' : subtitles.mode === 'lyrics' ? '歌词优先' : '已关闭'}`} aria-pressed={subtitles.active} aria-busy={subtitles.busy} onClick={toggleSubtitles}>
+        <button
+          type="button"
+          className="lyrics-dock-ai"
+          aria-label={`${subtitles.active ? '关闭' : '开启'}${subtitleLabel}`}
+          title={`${subtitleLabel} · ${subtitles.mode === 'subtitles' ? '字幕优先' : subtitles.active ? '已开启' : subtitles.mode === 'lyrics' ? '歌词优先' : '已关闭'}`}
+          aria-pressed={subtitles.active}
+          aria-busy={subtitles.busy}
+          onClick={toggleSubtitles}
+        >
           <AiSubtitleIcon active={subtitles.active} busy={subtitles.busy} manual={!subtitles.choice?.ai} />
         </button>
       )}

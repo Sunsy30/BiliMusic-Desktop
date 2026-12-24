@@ -96,6 +96,16 @@ export function BatchTrackActions({
       alive.current = false
     }
   }, [])
+  const openTrim = (tracks: Track[], failed: number) => {
+    if (failed || !tracks.length) setMessage('部分曲目无法读取，请调整选择后重试')
+    else setTrimTracks(tracks)
+  }
+  const openDownload = async (tracks: Track[], failed: number, current: () => boolean) => {
+    const result = await prepareDownloadSelection(tracks, downloadScope, current)
+    if (!result || !current()) return
+    chooseDownload(result.tracks)
+    setMessage(downloadSelectionMessage(failed + result.failed, result.tracks.length))
+  }
   const apply = async (target: 'trim' | 'queue' | 'playlist' | 'download') => {
     const epoch = accountEpoch()
     const intent = playbackIntent()
@@ -107,18 +117,8 @@ export function BatchTrackActions({
       const resolved = resolve ? await resolve(selected, current) : {tracks: selected, failed: 0}
       if (!resolved || !current()) return
       const {tracks, failed} = resolved
-      if (target === 'trim') {
-        if (failed || !tracks.length) setMessage('部分曲目无法读取，请调整选择后重试')
-        else setTrimTracks(tracks)
-        return
-      }
-      if (target === 'download') {
-        const result = await prepareDownloadSelection(tracks, downloadScope, current)
-        if (!result || !current()) return
-        chooseDownload(result.tracks)
-        setMessage(downloadSelectionMessage(failed + result.failed, result.tracks.length))
-        return
-      }
+      if (target === 'trim') return openTrim(tracks, failed)
+      if (target === 'download') return await openDownload(tracks, failed, current)
       if (tracks.length) {
         if (target === 'playlist') onChoosePlaylist(tracks)
         else if (intent === playbackIntent()) {

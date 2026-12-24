@@ -124,7 +124,13 @@ test('batch trims persist together, preserve unselected songs and reject stale o
   assert.deepEqual(trackTrim.getTrackTrim('a'), trackTrim.getTrackTrim('b'))
   assert.deepEqual(trackTrim.effectiveTrackBounds(trackTrim.getTrackTrim('b'), 24), {introSeconds: 15, endSeconds: 20})
   assert.ok(batch(['a'], 0, 0, 1))
-  assert.ok(batch(Array.from({length: 1000}, (_, i) => String(i)), 1, 2))
+  assert.ok(
+    batch(
+      Array.from({length: 1000}, (_, i) => String(i)),
+      1,
+      2
+    )
+  )
   assert.equal(trackTrim.getTrackTrim('0'), undefined)
   assert.equal(trackTrim.getTrackTrim('a').introSeconds, 15)
   trackTrim.setTrackTrimScope('user:other')

@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+while read -r local_ref local_sha remote_ref remote_sha; do
+  [ "$remote_ref" = refs/heads/main ] || continue
+  [ "$local_ref" != "(delete)" ] || continue
+  if [ "$local_sha" != "$(git rev-parse HEAD)" ] || ! git diff --quiet HEAD --; then
+    echo "无法用当前工作区校验待推送的 main，请在对应提交的干净工作区运行 pnpm run check:release。" >&2
+    continue
+  fi
+  node scripts/tasks/check-release-static.mjs </dev/null
+done

@@ -313,7 +313,7 @@
     "files": {
       "src/features/downloads/AndroidDownloadDestination.tsx": "component",
       "src/features/downloads/DownloadDialog.tsx": "overlay",
-      "src/features/downloads/DownloadRemoval.tsx": "component",
+      "src/features/downloads/DownloadRemoval.tsx": "overlay",
       "src/features/downloads/DownloadsView.tsx": "overlay",
       "src/features/downloads/download-removal.css": "styles",
       "src/features/visual/VisualTaskProgress.tsx": "component"
@@ -577,6 +577,7 @@
       "src/features/lyrics/LyricsBiasControl.tsx": "component",
       "src/features/lyrics/LyricsChooser.tsx": "overlay",
       "src/features/lyrics/LyricsView.tsx": "overlay",
+      "src/features/lyrics/SubtitleModeSetting.tsx": "component",
       "src/features/lyrics/MobilePlaybackRate.tsx": "overlay",
       "src/features/lyrics/PlaybackSettings.tsx": "component",
       "src/features/lyrics/ScrollingTrackTitle.tsx": "component",

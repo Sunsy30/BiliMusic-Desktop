@@ -286,7 +286,7 @@
     user-select: none;
   }
   :root[data-layout="mobile"] .sidebar-resize-handle::after {
-    inset: 0 11px;
+    top: 0;right: 11px;bottom: 0;left: 11px;
   }
   :root[data-layout="mobile"] .app-shell:not([data-resizing-sidebar]) .sidebar-resize-handle:not(:focus-visible)::after {
     background: transparent;
@@ -341,6 +341,7 @@
     padding: 7px 8px;
     border-radius: 11px;
   }
+  :root[data-layout="mobile"] .library-panel .library-entry-sidebar > .creator-actions > .action-menu-trigger,
   :root[data-layout="mobile"] .library-panel .library-entry-sidebar > .action-menu-trigger {
     width: 36px;
     flex-basis: 36px;

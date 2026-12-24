@@ -13,10 +13,13 @@ test('tablet sidebar ignores quick swipes, rolls back cancelled drags and saves 
   vi.useFakeTimers()
   const setItem = vi.fn()
   vi.stubGlobal('localStorage', {getItem: () => null, setItem})
-  vi.stubGlobal('ResizeObserver', class {
-    observe() {}
-    disconnect() {}
-  })
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    }
+  )
   const container = document.body.appendChild(document.createElement('div'))
   container.style.padding = '0'
   Object.defineProperty(container, 'clientWidth', {value: 1024})

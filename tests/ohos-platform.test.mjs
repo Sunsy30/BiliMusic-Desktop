@@ -206,7 +206,10 @@ test('OHOS playback and theme channels are registered and granted to the main wi
   const grants = source('native/ohos-player/permissions/default.toml').match(/^permissions\s*=\s*\[([^\]]+)\]/m)?.[1]
   assert.match(source('scripts/ohos.py'), /['"]ohos-player:default['"]/)
   for (const name of ['observe', 'observe_system_theme']) {
-    assert.ok(handler?.split(',').some(item => item.trim() === name), 'missing handler: ' + name)
+    assert.ok(
+      handler?.split(',').some(item => item.trim() === name),
+      'missing handler: ' + name
+    )
     assert.ok(commands?.includes('"' + name + '"'), 'missing permission generation: ' + name)
     const permission = 'allow-' + name.replaceAll('_', '-')
     assert.ok(grants?.includes('"' + permission + '"'), 'missing default permission: ' + permission)
