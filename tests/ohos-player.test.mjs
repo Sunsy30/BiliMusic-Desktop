@@ -58,7 +58,7 @@ const output = await build({
   ]
 })
 
-function setup() {
+function setup(config = {colorMode: 1}) {
   const events = [],
     themes = [],
     samples = [],
@@ -317,7 +317,7 @@ function setup() {
   const openedAbilities = []
   const plugin = new module.exports.PlayerPlugin({
     abilityInfo,
-    config: {colorMode: 1},
+    config,
     async startAbility(want) {
       openedAbilities.push(want)
     }
@@ -1957,6 +1957,17 @@ test('AVSession play queued before pause cannot resume Harmony playback', async 
     assert.equal(h.player.state, 'playing')
   } finally {
     release?.()
+    await h.plugin.destroy()
+  }
+})
+
+test('HarmonyOS leaves the theme unset until the first known system colour mode', async () => {
+  const h = setup({})
+  try {
+    assert.deepEqual((await h.command('control', {action: 'systemTheme'})).value, {})
+    h.plugin.onConfigurationUpdate({colorMode: 0})
+    assert.deepEqual((await h.command('control', {action: 'systemTheme'})).value, {theme: 'dark'})
+  } finally {
     await h.plugin.destroy()
   }
 })

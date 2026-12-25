@@ -1,0 +1,1 @@
+{"kind":"fixed","platforms":["ohos"],"summary":"修复鸿蒙读取系统主题时返回对象缺少明确类型导致的 ArkTS 发布编译失败。"}

@@ -75,6 +75,7 @@ function mediaErrorCode(code?: number): string | undefined {
 }
 
 type SystemTheme = 'light' | 'dark';
+interface SystemThemeResult { theme?: SystemTheme }
 // ConfigurationConstant.ColorMode in @kit.AbilityKit: DARK = 0, LIGHT = 1.
 function systemThemeOf(colorMode?: number): SystemTheme | undefined {
   if (colorMode === 0) return 'dark';
@@ -388,7 +389,7 @@ export class PlayerPlugin {
     try {
       let result: Object = new EmptyResult();
       if (args.action === 'windowInsets') result = this.windowInsets();
-      else if (args.action === 'systemTheme') result = { theme: this.systemTheme };
+      else if (args.action === 'systemTheme') result = { theme: this.systemTheme } as SystemThemeResult;
       else if (args.action === 'immersive') await this.setImmersive(Number(args.value) === 1, args.keepSystemInsets === true);
       else await this.applyBarTheme(Number(args.value) === 1);
       native.tauriOhosPluginResponse(request.id, true, JSON.stringify(result));
