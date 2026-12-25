@@ -67,6 +67,11 @@ pub(super) async fn open_authorized_url(
     window: &WebviewWindow,
     url: &Url,
 ) -> Result<(), PluginFailure> {
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    if crate::testbed::is_active() {
+        let _ = (window, url);
+        return Err(problem("unavailable", "集成测试配置不打开外部链接"));
+    }
     #[cfg(target_env = "ohos")]
     {
         use tauri::Manager;
