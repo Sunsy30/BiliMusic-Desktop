@@ -533,3 +533,52 @@ test('TextEncoder chunked fallback handles chunk boundaries, surrogates and larg
   )
   assert.deepEqual(largeMixed, {ok: true, length: 3000000})
 })
+
+test('console methods call the captured native log bridges without exposing them', () => {
+  const calls = []
+  const context = createContext({
+    __bilimusicLogDebug: (...args) => calls.push(['debug', ...args]),
+    __bilimusicLogInfo: (...args) => calls.push(['info', ...args]),
+    __bilimusicLogWarn: (...args) => calls.push(['warn', ...args]),
+    __bilimusicLogError: (...args) => calls.push(['error', ...args])
+  })
+  runInContext(source, context)
+  assert.deepEqual(evaluate(context, 'Object.getOwnPropertyNames(globalThis).filter(name => name.startsWith("__bilimusicLog"))'), [])
+  assert.deepEqual(
+    evaluate(
+      context,
+      `(() => {
+        console.debug('d')
+        console.log('l', 1)
+        console.info('i')
+        console.warn('w')
+        console.error('e')
+        return [typeof console.debug, typeof console.log, typeof console.info, typeof console.warn, typeof console.error]
+      })()`
+    ),
+    ['function', 'function', 'function', 'function', 'function']
+  )
+  assert.deepEqual(calls, [
+    ['debug', 'd'],
+    ['info', 'l', 1],
+    ['info', 'i'],
+    ['warn', 'w'],
+    ['error', 'e']
+  ])
+})
+
+test('console methods are no-ops when the host does not install log bridges', () => {
+  const context = platform()
+  const result = evaluate(
+    context,
+    `(() => {
+      console.debug('d')
+      console.log('l')
+      console.info('i')
+      console.warn('w')
+      console.error('e')
+      return [typeof console.log, typeof console.warn]
+    })()`
+  )
+  assert.deepEqual(result, ['function', 'function'])
+})

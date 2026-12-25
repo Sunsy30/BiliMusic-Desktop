@@ -13,6 +13,23 @@
     delete root.__bilimusicPrivateNativeCodec
     return bridge
   })()
+  /** @internal Private console natives captured and deleted before plugin code runs. */
+  const nativeLogBridge = (() => {
+    const root = globalThis
+    const take = name => {
+      const fn = root[name]
+      delete root[name]
+      return typeof fn === 'function' ? fn : noopLog
+    }
+    return {
+      debug: take('__bilimusicLogDebug'),
+      info: take('__bilimusicLogInfo'),
+      warn: take('__bilimusicLogWarn'),
+      error: take('__bilimusicLogError')
+    }
+  })()
+  /** @internal Fallback console sink when the host did not install log natives. */
+  function noopLog() {}
   /** @internal Native text capability selection, updated by the host per request. */
   let nativeTextMode = 0
   /** @internal Host-only hook captured and deleted by the host; omitted from declarations. */
@@ -317,10 +334,17 @@
     await Promise.resolve()
     callback()
   }
-  // Framework schedulers can yield within the current invocation, without a host timer.
   ;(() => {
     const target = globalThis
     target.queueMicrotask = queueMicrotask
+    target.console = {
+      debug: nativeLogBridge.debug,
+      log: nativeLogBridge.info,
+      info: nativeLogBridge.info,
+      warn: nativeLogBridge.warn,
+      error: nativeLogBridge.error
+    }
+    if (target.console !== console) throw new Error('failed to install console')
     Object.assign(globalThis, {AbortSignal, AbortController, TextEncoder, TextDecoder})
   })()
 })()

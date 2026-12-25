@@ -1,4 +1,5 @@
 mod codec;
+mod logging;
 mod standard;
 use super::{
     PluginFailure,
@@ -531,6 +532,13 @@ fn finish<'js, W: Write>(
     }
 }
 
+fn flush_logs(log_state: &logging::LogState, output: &mut impl Write) -> io::Result<()> {
+    for frame in log_state.drain_batches() {
+        protocol::write(output, &frame)?;
+    }
+    Ok(())
+}
+
 fn session<'js>(
     contexts: (Ctx<'js>, Ctx<'js>),
     startup: Startup,
@@ -544,10 +552,16 @@ fn session<'js>(
         source,
         activation,
         preparing,
+        logging,
     } = startup;
     let (ctx, ui) = contexts;
     let codec_mode = Rc::new(Cell::new(startup_mode));
-    let mut pages = standard::Pages::new(Rc::clone(&codec_mode), Arc::clone(&stats));
+    let log_state = logging::LogState::new(logging);
+    let mut pages = standard::Pages::new(
+        Rc::clone(&codec_mode),
+        Arc::clone(&stats),
+        Rc::clone(&log_state),
+    );
     let outbox = Rc::new(RefCell::new(Outbox::default()));
     budget.set();
     let control = codec::CodecControl::from_budget(budget);
@@ -558,6 +572,7 @@ fn session<'js>(
             Func::from(move |frame: String| pending.borrow_mut().push(frame)),
         )?;
         codec::install(&ctx, control.clone(), Arc::clone(&stats))?;
+        logging::install_natives(&ctx, Rc::clone(&log_state))?;
         let text_hook = codec::install_text_hook(&ctx)?;
         codec::apply_mode(std::slice::from_ref(&text_hook), startup_mode)?;
         codec::install(&ctx, control.clone(), Arc::clone(&stats))?;
@@ -597,6 +612,7 @@ fn session<'js>(
     let (bridge, startup, text_hook, sdk_hook) = match setup {
         Ok(setup) => setup,
         Err(_) => {
+            flush_logs(&log_state, &mut output)?;
             return protocol::write(
                 &mut output,
                 &WorkerFrame::Ready {
@@ -620,6 +636,7 @@ fn session<'js>(
         None,
     );
     let started = ready.is_ok();
+    flush_logs(&log_state, &mut output)?;
     protocol::write(
         &mut output,
         &WorkerFrame::Ready {
@@ -704,6 +721,7 @@ fn session<'js>(
         };
         budget.end();
         input.finish(id);
+        flush_logs(&log_state, &mut output)?;
         protocol::write(&mut output, &WorkerFrame::Return { id, outcome })?;
         if forced || method == "deactivate" {
             break;
@@ -743,6 +761,7 @@ struct Startup {
     source: String,
     activation: Value,
     preparing: bool,
+    logging: bool,
 }
 
 fn read_startup(input: &mut impl Read) -> io::Result<Startup> {
@@ -751,6 +770,7 @@ fn read_startup(input: &mut impl Read) -> io::Result<Startup> {
         source,
         activation,
         preparing,
+        logging,
     }) = protocol::read(input)?
     else {
         return Err(io::Error::new(
@@ -777,6 +797,7 @@ fn read_startup(input: &mut impl Read) -> io::Result<Startup> {
         source,
         activation,
         preparing,
+        logging,
     })
 }
 
@@ -891,6 +912,20 @@ mod tests {
         activation: Value,
         extras: &[HostFrame],
     ) -> Vec<WorkerFrame> {
+        execute_with_logging(source, preparing, activation, extras, false)
+    }
+
+    fn execute_logged(source: &str, extras: &[HostFrame]) -> Vec<WorkerFrame> {
+        execute_with_logging(source, false, json!({"reason":"command"}), extras, true)
+    }
+
+    fn execute_with_logging(
+        source: &str,
+        preparing: bool,
+        activation: Value,
+        extras: &[HostFrame],
+        logging: bool,
+    ) -> Vec<WorkerFrame> {
         let mut requests = Vec::new();
         protocol::write(
             &mut requests,
@@ -899,6 +934,7 @@ mod tests {
                 source: source.into(),
                 activation,
                 preparing,
+                logging,
             },
         )
         .unwrap();
@@ -909,6 +945,16 @@ mod tests {
         run(io::Cursor::new(requests), &mut responses).unwrap();
         let mut responses = responses.as_slice();
         std::iter::from_fn(|| protocol::read(&mut responses).unwrap()).collect()
+    }
+
+    fn log_batches(frames: &[WorkerFrame]) -> Vec<(&[protocol::LogEntry], u64)> {
+        frames
+            .iter()
+            .filter_map(|frame| match frame {
+                WorkerFrame::LogBatch { entries, dropped } => Some((entries.as_slice(), *dropped)),
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
@@ -1338,6 +1384,7 @@ mod tests {
                 source: "export function activate() {}".into(),
                 activation: json!({"reason": "command"}),
                 preparing: false,
+                logging: false,
             },
         )
         .unwrap();
@@ -1464,6 +1511,7 @@ mod tests {
                 source: source.into(),
                 activation: json!({"reason": "command"}),
                 preparing: false,
+                logging: false,
             },
         );
         assert!(matches!(
@@ -1632,6 +1680,7 @@ mod tests {
                 source: source.into(),
                 activation,
                 preparing: false,
+                logging: false,
             },
         )
         .unwrap();
@@ -1850,6 +1899,7 @@ mod tests {
                     source: source.into(),
                     activation: json!({"reason": "command"}),
                     preparing: false,
+                    logging: false,
                 },
             );
             assert!(matches!(
@@ -2101,6 +2151,7 @@ mod tests {
                     source: source.into(),
                     activation,
                     preparing: false,
+                    logging: false,
                 },
             ) {
                 Err(error) => Some(error),
@@ -2624,6 +2675,7 @@ mod tests {
                 .into(),
                 activation: json!({"reason": "command"}),
                 preparing: false,
+                logging: false,
             },
         )
         .unwrap();
@@ -2671,6 +2723,255 @@ mod tests {
             !frames
                 .iter()
                 .any(|frame| matches!(frame, WorkerFrame::Return { id: 2, .. })),
+            "{frames:?}"
+        );
+    }
+    #[test]
+    fn disabled_console_does_not_read_arguments_or_emit_batches() {
+        let source = r#"
+            export function activate() {
+                let reads = 0
+                const value = { get probe() { reads += 1; throw new Error('read') } }
+                for (const level of ['debug', 'log', 'info', 'warn', 'error']) console[level](value)
+                return [reads, typeof console.log, typeof __bilimusicLogInfo]
+            }
+        "#;
+        let frames = execute(source, &[]);
+        assert!(
+            matches!(&frames[..], [WorkerFrame::Ready { outcome: Ok(value), .. }] if value == &json!([0, "function", "undefined"])),
+            "{frames:?}"
+        );
+    }
+
+    #[test]
+    fn enabled_console_maps_levels_and_flushes_before_ready() {
+        let source = r#"
+            export function activate() {
+                console.debug('d')
+                console.log('l')
+                console.info('i')
+                console.warn('w')
+                console.error('e')
+                return [typeof console.debug, typeof __bilimusicLogInfo, typeof __bilimusicLogDebug]
+            }
+        "#;
+        let frames = execute_logged(source, &[]);
+        let batches = log_batches(&frames);
+        assert_eq!(batches.len(), 1, "{frames:?}");
+        let (entries, dropped) = batches[0];
+        assert_eq!(dropped, 0);
+        assert_eq!(
+            entries.iter().map(|entry| entry.level).collect::<Vec<_>>(),
+            vec![
+                protocol::LogLevel::Debug,
+                protocol::LogLevel::Info,
+                protocol::LogLevel::Info,
+                protocol::LogLevel::Warn,
+                protocol::LogLevel::Error,
+            ]
+        );
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.args.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                vec!["d".to_string()],
+                vec!["l".to_string()],
+                vec!["i".to_string()],
+                vec!["w".to_string()],
+                vec!["e".to_string()],
+            ]
+        );
+        assert!(entries.iter().all(|entry| entry.at > 0));
+        assert!(
+            matches!(frames.last(), Some(WorkerFrame::Ready { outcome: Ok(value), .. }) if value == &json!(["function", "undefined", "undefined"])),
+            "{frames:?}"
+        );
+    }
+
+    #[test]
+    fn console_serializer_is_bounded_for_hostile_values() {
+        let source = r#"
+            export function activate() {
+                const circular = {}
+                circular.self = circular
+                console.log('circular', circular)
+
+                let deep = {}
+                const root = deep
+                for (let index = 0; index < 10000; index++) {
+                    deep.next = {}
+                    deep = deep.next
+                }
+                console.log('depth', root)
+
+                const getter = { get bad() { throw new Error('boom') } }
+                console.log('getter', getter)
+                console.log('after-getter', 'ok')
+
+                console.log('huge-array', new Array(1e9))
+                console.log('bigint', 12345678901234567890n)
+                console.log('collections', new Map([['a', 1], ['b', {x: 2}]]), new Set([1, 'two']))
+                const rejected = Promise.reject(2)
+                rejected.catch(() => {})
+                console.log('promises', Promise.resolve(1), rejected, new Promise(() => {}))
+                console.log('long', 'x'.repeat(2_000_000))
+                const reentrant = { get nested() { console.warn('inner'); return 42 } }
+                console.log('reentrant', reentrant)
+                console.log('scalars', Symbol('s'), -0, NaN, Infinity)
+                console.log('args', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
+                console.log(undefined, 'undefined-skipped')
+                return 'done'
+            }
+        "#;
+        let frames = execute_logged(source, &[]);
+        let batches = log_batches(&frames);
+        let entries: Vec<&protocol::LogEntry> = batches
+            .iter()
+            .flat_map(|(entries, _)| entries.iter())
+            .collect();
+        assert!(batches.iter().all(|(_, dropped)| *dropped == 0));
+        let entry = |name: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.args.first().map(String::as_str) == Some(name))
+                .unwrap_or_else(|| panic!("missing {name} in {entries:?}"))
+        };
+
+        assert_eq!(
+            entry("circular").args,
+            vec!["circular".to_string(), "{\"self\": [Circular]}".to_string()]
+        );
+        let depth = &entry("depth").args[1];
+        assert!(depth.contains("[MaxDepth]"), "{depth}");
+        assert!(!depth.contains("next: {next: {next: {next: {next: {next: {next: {next:"));
+        assert_eq!(
+            entry("getter").args,
+            vec!["getter".to_string(), "{\"bad\": [Error: boom]}".to_string()]
+        );
+        assert_eq!(
+            entry("after-getter").args,
+            vec!["after-getter".to_string(), "ok".to_string()]
+        );
+        let huge = &entry("huge-array").args[1];
+        assert!(huge.contains("+999999968 more"), "{huge}");
+        assert!(huge.len() <= 512, "{huge}");
+        assert_eq!(
+            entry("bigint").args,
+            vec!["bigint".to_string(), "12345678901234567890".to_string()]
+        );
+        let collections = &entry("collections").args;
+        assert!(collections[1].contains("Map(2)"), "{collections:?}");
+        assert!(collections[1].contains("\"a\" => 1"), "{collections:?}");
+        assert!(collections[2].contains("Set(2)"), "{collections:?}");
+        let promises = &entry("promises").args;
+        assert!(promises[1].starts_with("[Promise("), "{promises:?}");
+        assert!(promises[2].starts_with("[Promise("), "{promises:?}");
+        assert!(promises[3].starts_with("[Promise("), "{promises:?}");
+        let long = &entry("long").args[1];
+        assert!(long.len() <= 2048, "{} bytes", long.len());
+        assert!(long.contains("…(+"), "{}", &long[long.len() - 40..]);
+        let nested = entries
+            .iter()
+            .find(|entry| entry.level == protocol::LogLevel::Warn && entry.args == ["[Nested]"])
+            .unwrap_or_else(|| panic!("missing nested entry in {entries:?}"));
+        assert!(nested.at > 0);
+        assert_eq!(
+            entry("reentrant").args,
+            vec!["reentrant".to_string(), "{\"nested\": 42}".to_string()]
+        );
+        assert_eq!(
+            entry("scalars").args,
+            vec![
+                "scalars".to_string(),
+                "Symbol(s)".to_string(),
+                "-0".to_string(),
+                "NaN".to_string(),
+                "Infinity".to_string(),
+            ]
+        );
+        let args = &entry("args").args;
+        assert_eq!(args.len(), 8);
+        assert_eq!(args[7], "7");
+        assert_eq!(
+            entry("undefined-skipped").args,
+            vec!["undefined-skipped".to_string()]
+        );
+        assert!(
+            matches!(frames.last(), Some(WorkerFrame::Ready { outcome: Ok(value), .. }) if value == &json!("done")),
+            "{frames:?}"
+        );
+    }
+
+    #[test]
+    fn console_rate_limit_splits_batches_and_reports_dropped_entries() {
+        let source = r#"
+            export function activate() {
+                for (let index = 0; index < 210; index++) console.log('entry', index)
+            }
+        "#;
+        let frames = execute_logged(source, &[]);
+        let batches = log_batches(&frames);
+        assert_eq!(batches.len(), 4, "{frames:?}");
+        assert_eq!(
+            batches
+                .iter()
+                .map(|(entries, _)| entries.len())
+                .collect::<Vec<_>>(),
+            vec![64, 64, 64, 8]
+        );
+        assert_eq!(batches.iter().map(|(_, dropped)| *dropped).sum::<u64>(), 10);
+        assert_eq!(batches[0].1, 10);
+        assert!(batches[1..].iter().all(|(_, dropped)| *dropped == 0));
+        for (entries, _) in &batches {
+            let bytes: usize = entries
+                .iter()
+                .flat_map(|entry| entry.args.iter())
+                .map(String::len)
+                .sum();
+            assert!(bytes <= super::super::logging_generated::MAX_BATCH_BYTES);
+            assert!(entries.len() <= super::super::logging_generated::MAX_BATCH_ENTRIES);
+        }
+        assert!(
+            matches!(
+                frames.last(),
+                Some(WorkerFrame::Ready { outcome: Ok(_), .. })
+            ),
+            "{frames:?}"
+        );
+    }
+
+    #[test]
+    fn standard_page_console_uses_the_shared_log_channel() {
+        let call = HostFrame::Invoke {
+            id: 1,
+            method: "$standard".to_owned(),
+            args: json!({
+                "page": "a",
+                "entry": "code/view.js",
+                "source": "export default async function(page, initial) { console.warn('ui', initial); return async message => 'ok' }",
+                "message": {"kind": "open", "value": "mounted"},
+            }),
+            native_codec: 0,
+        };
+        let frames = execute_logged("export function activate() {}", &[call]);
+        let batches = log_batches(&frames);
+        assert_eq!(batches.len(), 1, "{frames:?}");
+        let (entries, dropped) = batches[0];
+        assert_eq!(dropped, 0);
+        assert_eq!(entries.len(), 1, "{frames:?}");
+        assert_eq!(entries[0].level, protocol::LogLevel::Warn);
+        assert_eq!(
+            entries[0].args,
+            vec!["ui".to_string(), "mounted".to_string()]
+        );
+        assert!(
+            matches!(&frames[..], [
+                WorkerFrame::Ready { outcome: Ok(_), .. },
+                WorkerFrame::LogBatch { .. },
+                WorkerFrame::Return { id: 1, outcome: Ok(value) },
+            ] if value == &json!("ok")),
             "{frames:?}"
         );
     }

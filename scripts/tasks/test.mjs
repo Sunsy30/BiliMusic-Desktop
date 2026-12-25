@@ -7,10 +7,10 @@ if (task === 'node') runCommand(test, args)
 else if (task === 'unit') {
   runCommand('pnpm run build:plugin-tools')
   runBin('vitest', ['run'])
-  runCommand(test + ' tests/*.test.mjs', args)
+  runCommand(test + ' tests/*.test.mjs tests/*.test.mts', args)
 } else if (task === 'app') {
   runBin('vitest', ['run'])
-  runCommand(test + ' tests/*.test.mjs', args)
+  runCommand(test + ' tests/*.test.mjs tests/*.test.mts', args)
 } else if (task === 'vitest') runBin('vitest', ['run', ...args])
 else if (task === 'plugin-tools' || task === 'plugin-tools-built') {
   if (task === 'plugin-tools') runCommand('pnpm run build:plugin-tools')

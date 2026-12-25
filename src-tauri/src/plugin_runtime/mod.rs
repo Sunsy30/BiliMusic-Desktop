@@ -1,5 +1,7 @@
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
 mod call_context;
+mod logging_gate;
+mod logging_generated;
 mod native_codec;
 mod page;
 mod preparation;
@@ -30,6 +32,7 @@ pub(crate) use call_context::MAX_INTERACTIVE_WAIT;
 pub(crate) use call_context::{
     CallBudget, CallContext, CallOrigin, CallTerminal, CancelToken, InteractivePause,
 };
+use logging_gate::HostLogGate;
 use protocol::{API_VERSION, CancelReason, HostFrame, SOURCE_LIMIT, WorkerFrame};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -298,12 +301,15 @@ impl PluginRuntime {
                 .and_then(Value::as_bool)
                 == Some(true);
             let activation_id = uuid::Uuid::new_v4().to_string();
+            // Enhanced logging stays off until the diagnostics session wires its opt-in sink.
+            let logging = false;
             let mut connection = Connection {
                 stdin,
                 incoming,
                 host,
                 last_call_id: 0,
                 observer: connection_observer,
+                log_gate: HostLogGate::new(logging),
             };
             let startup_budget = Arc::new(CallBudget::from_deadline(
                 tokio::time::Instant::now() + OPERATION_TIMEOUT,
@@ -320,6 +326,7 @@ impl PluginRuntime {
                         source,
                         activation: activation.clone(),
                         preparing,
+                        logging,
                     },
                     if preparing { "prepare" } else { "activate" },
                     activation,
@@ -659,6 +666,7 @@ struct Connection {
     host: HostCallback,
     last_call_id: u64,
     observer: Option<RuntimeObserver>,
+    log_gate: HostLogGate,
 }
 
 enum Completion<'a> {
@@ -960,6 +968,9 @@ impl Connection {
                         if let Some(cancel) = active.get(&id) {
                             let _ = cancel.send(true);
                         }
+                    }
+                    Some(WorkerFrame::LogBatch { entries, dropped }) => {
+                        let _ = self.log_gate.accept(&entries, dropped, Instant::now())?;
                     }
                     Some(WorkerFrame::Ready {
                         protocol: API_VERSION,

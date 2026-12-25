@@ -172,6 +172,7 @@ mod tests {
                 source: "export function activate() { while (true) {} }".into(),
                 activation: json!({}),
                 preparing: false,
+                logging: false,
             },
         )
         .await
@@ -184,6 +185,7 @@ mod tests {
                 source: "export function activate() { return typeof fetch }".into(),
                 activation: json!({}),
                 preparing: false,
+                logging: false,
             },
         )
         .await

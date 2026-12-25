@@ -117,16 +117,16 @@
         "bytes": 65552
       },
       "packages/plugin-platform/globals.d.mts": {
-        "sha256": "5f004912f8b11d91d9eac7662ceb9d467c46b3a04b88353240d3d9e5fc4c2efa",
-        "bytes": 8473
+        "sha256": "20fabee4f05375300dffc0bfc9997f7bfe821915a67dd18f6cbaf2bfae906cd4",
+        "bytes": 8989
       },
       "packages/plugin-platform/logic.d.mts": {
         "sha256": "75d58c8eebe728bab6b3331d99501f04fc4a1f6a16438ee6d311309b91c3b05b",
         "bytes": 917
       },
       "packages/plugin-platform/platform.js": {
-        "sha256": "e02dc1cfb102214caa94ca747c0f2d2743d7b423c5475fb7cd15e6246e50669e",
-        "bytes": 12617
+        "sha256": "cb96bbcef0eb4e064afc0a314e9ead846e484b7a757aa99f8ff74d096eb056f8",
+        "bytes": 13397
       },
       "packages/plugin-platform/standard.d.mts": {
         "sha256": "7a1e426d2fad487eda8b76b86ce80dfa6dbd7c40c8e01c09332860696ad27306",

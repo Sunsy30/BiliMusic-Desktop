@@ -29,6 +29,8 @@ pub(super) enum HostFrame {
         activation: Value,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         preparing: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        logging: bool,
     },
     Invoke {
         id: u64,
@@ -49,6 +51,35 @@ pub(super) enum HostFrame {
 
 fn is_zero(value: &u8) -> bool {
     *value == 0
+}
+
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
+}
+
+/// Severity of one plugin console entry in a worker log batch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum LogLevel {
+    /// Diagnostic detail.
+    Debug,
+    /// Informational output.
+    Info,
+    /// Recoverable warning.
+    Warn,
+    /// Error output.
+    Error,
+}
+
+/// One rendered console call produced by the bounded worker serializer.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct LogEntry {
+    /// Console severity level.
+    pub level: LogLevel,
+    /// Worker wall-clock timestamp in Unix milliseconds.
+    pub at: u64,
+    /// Bounded rendered arguments; `undefined` arguments are omitted.
+    pub args: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -87,6 +118,11 @@ pub(super) enum WorkerFrame {
     },
     Cancel {
         id: u64,
+    },
+    LogBatch {
+        entries: Vec<LogEntry>,
+        #[serde(default, skip_serializing_if = "is_zero_u64")]
+        dropped: u64,
     },
 }
 
@@ -253,5 +289,69 @@ mod tests {
             }
         ));
         assert_eq!(API_VERSION, 2);
+    }
+
+    #[test]
+    fn log_batch_round_trips_and_validates_levels() {
+        let mut bytes = Vec::new();
+        let frame = WorkerFrame::LogBatch {
+            entries: vec![LogEntry {
+                level: LogLevel::Warn,
+                at: 1_700_000_000_123,
+                args: vec!["hello".into(), "{count: 2}".into()],
+            }],
+            dropped: 3,
+        };
+        write(&mut bytes, &frame).unwrap();
+        let json = std::str::from_utf8(&bytes[4..]).unwrap();
+        assert!(json.contains(r#""type":"logBatch""#), "{json}");
+        assert!(json.contains(r#""level":"warn""#), "{json}");
+        let mut stream = bytes.as_slice();
+        assert!(matches!(
+            read::<_, WorkerFrame>(&mut stream).unwrap(),
+            Some(WorkerFrame::LogBatch { entries, dropped: 3 })
+                if entries.len() == 1
+                    && entries[0].level == LogLevel::Warn
+                    && entries[0].args == vec!["hello".to_string(), "{count: 2}".to_string()]
+        ));
+        assert!(read::<_, WorkerFrame>(&mut stream).unwrap().is_none());
+
+        let zero = serde_json::to_string(&WorkerFrame::LogBatch {
+            entries: vec![],
+            dropped: 0,
+        })
+        .unwrap();
+        assert!(!zero.contains("dropped"), "{zero}");
+
+        let invalid = serde_json::from_str::<WorkerFrame>(
+            r#"{"type":"logBatch","entries":[{"level":"trace","at":1,"args":[]}]}"#,
+        );
+        assert!(invalid.is_err());
+    }
+
+    #[test]
+    fn start_logging_flag_is_private_and_legacy_compatible() {
+        let legacy: HostFrame =
+            serde_json::from_str(r#"{"type":"start","protocol":2,"source":"x","activation":{}}"#)
+                .unwrap();
+        assert!(matches!(legacy, HostFrame::Start { logging: false, .. }));
+        let enabled = serde_json::to_string(&HostFrame::Start {
+            protocol: API_VERSION,
+            source: "x".into(),
+            activation: Value::Null,
+            preparing: false,
+            logging: true,
+        })
+        .unwrap();
+        assert!(enabled.contains(r#""logging":true"#), "{enabled}");
+        let disabled = serde_json::to_string(&HostFrame::Start {
+            protocol: API_VERSION,
+            source: "x".into(),
+            activation: Value::Null,
+            preparing: false,
+            logging: false,
+        })
+        .unwrap();
+        assert!(!disabled.contains("logging"), "{disabled}");
     }
 }
