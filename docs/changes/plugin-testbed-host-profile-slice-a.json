@@ -1,0 +1,8 @@
+{
+  "kind": "internal",
+  "platforms": [
+    "all"
+  ],
+  "summary": "为测试宿主增加仅调试构建可用的隔离 profile 基础，支持显式准备与重置参数。",
+  "detail": "debug-only plugin-testbed feature（release 下 compile_error 拒绝）与 --profile/--prepare/--reset-profile 启动参数门控；隔离 profile 数据根、路径安全校验、仅当前用户权限的目录、归属 marker 与共享元数据独占锁；通过 Tauri 路径覆盖把宿主 data/cache/log/temp/WebView2 与隔离密钥存储落入 profile，其中 Windows 预检并注入 webview/EBWebView，初始化或 WebView2 失败在加载界面前以退出码 3 退出并释放锁；可见 prepare 保留正式前端、登录、网络与账号服务，按需短路 updater、single-instance、window-state、托盘/托盘播放器、全局快捷键、桌面媒体、通知、dialog/opener 等生产副作用且不启动控制面；--reset-profile 仅清理确认归属的 profile，并在数据删除完成后再移除锁元数据与 marker，失败可重试。"
+}
