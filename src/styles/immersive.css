@@ -32,7 +32,7 @@
       border-color:color-mix(in srgb, var(--cyan) 32%, var(--line));
     }
   }
-  .player-dock [data-dock-track="lyrics"] .dock-track > :is(.dock-cover, .dock-track-copy) { display:none; }
+  .player-dock [data-dock-track="lyrics"] .dock-track > :is(.dock-cover-frame, .dock-track-copy) { display:none; }
   .player-dock [data-dock-track="lyrics"] .dock-lyrics-collapse {
     display:inline-flex;
     align-items:center;

@@ -65,7 +65,8 @@
 /* R37 consecutive part rows share the same row inset and stop being stacked cards. */
 .collection-detail .video-parts-list > .track-selection-toolbar { margin-left:0; margin-right:0; }
 .video-parts-list .parts-rows { display:grid; gap:0; min-width:0; }
-.video-parts-list .video-part-row { padding:0 var(--layout-row-inline); border-bottom:1px solid var(--line); min-width:0; }
+.video-parts-list .video-part-row { position:relative; padding:0 var(--layout-row-inline); min-width:0; }
+.video-part-row::before { content:''; position:absolute; inset:0; border-bottom:1px solid var(--line); border-radius:inherit; pointer-events:none; }
 .video-parts-list .video-part-play { padding:8px 0; border-top:0; grid-template-columns:38px 1fr auto 20px; gap:var(--space-sm); }
 .collection-detail .video-part-play { min-height:48px; }
 .video-parts-list .video-part-row > .track-selection-slot { flex:none; }

@@ -304,7 +304,14 @@ function LinkedVideoRow({
   const actions = {openParts: multiple ? onOpen : undefined, rowPrimary: multiple ? ('detail' as const) : ('play' as const), play, linkedVideo: {onRemove, multipart: multiple}, editLyrics: true}
   return (
     <article ref={ref} data-offline-unavailable={unavailable || undefined} className="result-card">
-      <div className={expanded || selecting ? 'search-result-heading' : 'search-result-heading playing-row'} data-selecting={selecting || undefined} data-current-row={current ? video.bvid : undefined} onContextMenu={selecting ? undefined : event => showTrackMenu(event, entry, undefined, queue, actions)}>
+      <div
+        className={expanded || selecting ? 'search-result-heading' : 'search-result-heading playing-row'}
+        data-theme-part="track-row"
+        data-selecting={selecting || undefined}
+        data-current-row={current ? video.bvid : undefined}
+        data-selected={selection.state(entry) ? 'true' : undefined}
+        onContextMenu={selecting ? undefined : event => showTrackMenu(event, entry, undefined, queue, actions)}
+      >
         <button
           type="button"
           className="result-main"

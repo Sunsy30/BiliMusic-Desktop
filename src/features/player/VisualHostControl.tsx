@@ -127,7 +127,7 @@ function modeDescriptor(shuffled: boolean, repeat: VisualPlaybackRepeatMode) {
 
 function CoverControl({current, mountId}: Readonly<{current: CurrentTrack; mountId?: string}>) {
   return (
-    <span className="visual-host-cover" data-visual-mount={mountId} data-visual-control="cover" data-visual-binding="cover" aria-hidden="true">
+    <span className="visual-host-cover" data-theme-part="cover-frame" data-visual-mount={mountId} data-visual-control="cover" data-visual-binding="cover" aria-hidden="true">
       <Artwork src={current?.coverUrl} adaptAspect />
     </span>
   )

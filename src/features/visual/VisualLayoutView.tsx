@@ -239,7 +239,11 @@ function CompactCoverDisplay({showCover = true, showTitle = true}: Readonly<{sho
   if (!showCover && !showTitle) return <div className="visual-cover-display" aria-label="封面显示中" />
   return (
     <div className="visual-cover-display">
-      {showCover && <Artwork src={current?.coverUrl} className="visual-cover-display-art" variant="progressive" />}
+      {showCover && (
+        <span className="visual-cover-display-art" data-theme-part="cover-frame">
+          <Artwork src={current?.coverUrl} variant="progressive" />
+        </span>
+      )}
       {showTitle && (
         <div className="visual-cover-display-copy">
           <strong>{current?.title || '尚未播放'}</strong>

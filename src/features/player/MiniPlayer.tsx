@@ -55,7 +55,7 @@ function MiniRestoreButton({busy, onRestore}: {readonly busy: boolean; readonly 
 function MiniArtworkButton({busy, onToggle}: {readonly busy: boolean; readonly onToggle: () => void}) {
   const current = usePlayerStore(state => state.current)
   return (
-    <button className="mini-artwork-button" data-visual-control="cover" data-visual-binding="lyrics" title="切换歌词显示" aria-label="切换歌词显示" disabled={!current || busy} onClick={onToggle}>
+    <button className="mini-artwork-button" data-theme-part="cover-frame" data-visual-control="cover" data-visual-binding="lyrics" title="切换歌词显示" aria-label="切换歌词显示" disabled={!current || busy} onClick={onToggle}>
       <Artwork src={current?.coverUrl} adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
     </button>
   )

@@ -358,6 +358,7 @@ function VideoPartsRow({
           publishedAt={track.publishedAt}
           access={access}
           currentId={currentId}
+          selected={Boolean(checked)}
           disabled={!selecting && (hidden || unavailable)}
           onClick={selecting ? onSelect : play}
           actions={
@@ -377,7 +378,7 @@ function VideoPartsRow({
 
   const label = track.partCount === 1 ? '视频' : `P${track.source.page}`
   return (
-    <div ref={ref} data-offline-unavailable={unavailable || undefined} data-current-row={currentId} className={`part-entry video-part-row${selecting ? '' : ' playing-row'}${hidden ? ' visibility-hidden' : ''}`} onContextMenu={onContextMenu}>
+    <div ref={ref} data-theme-part="track-row" data-offline-unavailable={unavailable || undefined} data-current-row={currentId} data-selected={checked ? 'true' : undefined} className={`part-entry video-part-row${selecting ? '' : ' playing-row'}${hidden ? ' visibility-hidden' : ''}`} onContextMenu={onContextMenu}>
       <button type="button" className="video-part-play" disabled={!selecting && (hidden || unavailable)} aria-current={active ? 'true' : undefined} aria-label={`${selecting ? '选择' : '播放'} ${track.title}`} onClick={selecting ? onSelect : playbackClick(play, '.video-part-index, .video-part-play > svg')}>
         <span className="video-part-index">{active ? <PlayingMark /> : label}</span>
         <span className="video-part-copy">

@@ -60,7 +60,7 @@ test('theme styles validate the public parts and render scoped selectors', () =>
   const guard = ':not([data-host-trusted]):not([data-host-trusted] *)'
   assert.ok(css.includes(`${scope} [data-theme-part="button"][data-theme-variant="primary"]${guard}{`))
   assert.ok(css.includes(`${scope} [data-theme-part="button"][data-theme-variant="primary"]:hover:active${guard}{`))
-  assert.ok(css.includes(`${scope} [data-theme-part="option"][aria-selected="true"]${guard}{`))
+  assert.ok(css.includes(`${scope} [data-theme-part="option"]:is([aria-selected="true"], [data-selected="true"])${guard}{`))
   assert.ok(css.includes('background-color:var(--theme-brand)'))
   assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'))
   assert.ok(css.includes('transition-duration:0.01ms !important'))
@@ -100,7 +100,78 @@ test('theme styles reject arbitrary CSS, private selectors and unbounded values'
     Array.from({length: THEME_STYLE_LIMITS.rules + 1}, () => ({part: 'button', declarations: {'color': 'var(--theme-text)'}}))
   ]
   for (const value of invalid) assert.throws(() => validateThemeStyles(value), /Invalid plugin theme styles/)
-  assert.deepEqual(Object.keys(THEME_PARTS), ['button', 'card', 'cover', 'select', 'menu', 'option'])
+  assert.deepEqual(Object.keys(THEME_PARTS), ['button', 'card', 'cover', 'cover-frame', 'select', 'menu', 'option', 'track-row'])
+  assert.deepEqual(THEME_PARTS['cover-frame'], ['dock'])
+})
+
+test('theme styles support cover-frame, track-row, current and the selected data attribute', () => {
+  const rules = validateThemeStyles([
+    {part: 'cover-frame', declarations: {'border': '2px solid var(--theme-border)', 'border-radius': '12px', 'box-shadow': '4px 4px 0 0 var(--theme-shadow)'}},
+    {part: 'track-row', declarations: {'background-color': 'var(--theme-surface)', 'border-radius': '8px', 'padding': '4px 8px'}},
+    {
+      part: 'track-row',
+      states: ['current'],
+      declarations: {
+        'background-color': 'var(--theme-surface-raised)',
+        'border-color': 'var(--theme-border)',
+        'border-radius': '8px',
+        'box-shadow': '0 2px 6px 0 var(--theme-shadow)'
+      }
+    },
+    {
+      part: 'card',
+      variant: 'item',
+      states: ['selected'],
+      declarations: {'background-color': 'var(--theme-surface-raised)', 'border-color': 'var(--theme-border)', 'border-radius': '8px', 'box-shadow': '0 2px 6px 0 var(--theme-shadow)'}
+    },
+    {part: 'cover-frame', variant: 'dock', declarations: {'box-shadow': '2px 2px 0 0 var(--theme-shadow)'}}
+  ])
+  assert.equal(rules.length, 5)
+  assert.deepEqual(rules[2].states, ['current'])
+  const css = renderThemeStyles(rules)
+  const scope = ':root[data-extension-theme]'
+  const guard = ':not([data-host-trusted]):not([data-host-trusted] *)'
+  assert.ok(css.includes(`${scope} [data-theme-part="cover-frame"]${guard}{`))
+  assert.ok(css.includes(`${scope} [data-theme-part="cover-frame"][data-theme-variant="dock"]${guard}{`))
+  assert.ok(!css.includes('[data-theme-variant="frame"]'))
+  assert.ok(css.includes(`${scope} [data-theme-part="track-row"]${guard}{`))
+  assert.ok(css.includes(`${scope} [data-theme-part="track-row"][data-current-row]${guard}{`))
+  assert.ok(css.includes(`${scope} [data-theme-part="card"][data-theme-variant="item"]:is([aria-selected="true"], [data-selected="true"])${guard}{`))
+  assert.ok(css.includes('background-color:var(--theme-surface-raised)'))
+
+  const compiled = compileThemeStyles(
+    'cover-frame { border: 2px solid var(--theme-border); border-radius: 12px; box-shadow: 4px 4px 0 0 var(--theme-shadow); } cover-frame[dock] { box-shadow: 2px 2px 0 0 var(--theme-shadow); } track-row:current { background-color: var(--theme-surface-raised); } card[item]:selected { border-color: var(--theme-border); }'
+  )
+  assert.deepEqual(compiled, [
+    {part: 'cover-frame', declarations: {'border': '2px solid var(--theme-border)', 'border-radius': '12px', 'box-shadow': '4px 4px 0 0 var(--theme-shadow)'}},
+    {part: 'cover-frame', variant: 'dock', declarations: {'box-shadow': '2px 2px 0 0 var(--theme-shadow)'}},
+    {part: 'track-row', states: ['current'], declarations: {'background-color': 'var(--theme-surface-raised)'}},
+    {part: 'card', variant: 'item', states: ['selected'], declarations: {'border-color': 'var(--theme-border)'}}
+  ])
+})
+
+test('theme styles reject unknown states, forbidden state properties and the retired cover[frame] selector', () => {
+  for (const value of [
+    [{part: 'track-row', states: ['current-row'], declarations: {'background-color': 'var(--theme-accent)'}}],
+    [{part: 'track-row', variant: 'current', declarations: {'background-color': 'var(--theme-accent)'}}],
+    [{part: 'track-row', states: ['current'], declarations: {'padding': '8px'}}],
+    [{part: 'track-row', states: ['current'], declarations: {'border': '2px solid var(--theme-border)'}}],
+    [{part: 'cover-frame', states: ['checked'], declarations: {'border-radius': '8px'}}],
+    [{part: 'cover', variant: 'frame', declarations: {'border-radius': '8px'}}],
+    [{part: 'cover-frame', variant: 'frame', declarations: {'border-radius': '8px'}}],
+    [{part: 'cover-frame', variant: 'dock-extra', declarations: {'border-radius': '8px'}}]
+  ])
+    assert.throws(() => validateThemeStyles(value), /Invalid plugin theme styles/)
+  for (const bad of [
+    'track-row:current { padding: 8px; }',
+    'track-row:current { border: 2px solid var(--theme-border); }',
+    'track-row:unknown { color: var(--theme-text); }',
+    'cover[frame] { border-radius: 8px; }',
+    'cover-frame[frame] { border-radius: 8px; }',
+    'cover-frame[dock-extra] { border-radius: 8px; }',
+    'cover-frame[dock]:current { padding: 8px; }'
+  ])
+    assert.throws(() => compileThemeStyles(bad), /Invalid plugin theme styles|Unexpected/, bad)
 })
 
 test('theme styles keep foregrounds readable and reject hidden or identical colors', () => {

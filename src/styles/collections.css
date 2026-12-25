@@ -204,8 +204,7 @@
 .collection-detail-toolbar > .collection-list-actions { flex-shrink:0; }
 .collection-detail-toolbar .collection-order { width:auto;padding-inline:8px;white-space:nowrap; }
 .collection-detail-toolbar :is(.collection-primary,.collection-resume) { white-space:nowrap; }
-.collection-detail .video-part-row { min-width:0;border-bottom:1px solid var(--line); }
-.collection-detail .video-part-row:is(.playing-row[data-current-row],:has(+ .playing-row[data-current-row])) { border-bottom-color:transparent; }
+.collection-detail .video-part-row { min-width:0; }
 .parts-list .video-part-play > .video-part-index { display:grid;place-items:center;font-variant-numeric:tabular-nums; }
 .parts-list .playing-row[data-current-row] .video-part-play { border-top-color:transparent;border-radius:inherit; }
 .collection-detail .video-part-play { min-height:48px;border-top:0; }
@@ -236,7 +235,6 @@
 
 .artwork[data-artwork-fit="natural"] img { object-fit: contain; }
 .hero .hero-cover-button:has([data-artwork-wide]) { flex-basis: clamp(172px, 24vw, 255px); width: clamp(172px, 24vw, 255px); height: auto; aspect-ratio: 16 / 9; }
-.dock-track .dock-cover[data-artwork-wide] { flex-basis: 64px; width: 64px; }
 .home-cover-button .mini-cover[data-artwork-wide] { width: 46px; }
 @media (max-width: 960px) {
   .hero:has(.hero-cover-button [data-artwork-wide]) {
@@ -261,10 +259,10 @@
   :root[data-layout="mobile"] .library-grid { gap: 0; padding-top: 0; }
   :root[data-layout="mobile"] .library-grid .library-track {
     grid-template-columns: 52px minmax(0, 1fr) auto; min-height: 68px; gap: var(--space-sm) var(--layout-row-inline);
-    padding: 8px var(--layout-row-inline); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent;
+    padding: 8px var(--layout-row-inline); border: 0; border-radius: 0; background: transparent;
   }
   :root[data-layout="mobile"] .library-grid .playing-row[data-current-row] {
-    background: var(--playing-row-surface);border-bottom-color:transparent;border-radius:var(--radius-control);
+    background: var(--playing-row-surface);border-radius:var(--radius-control);
   }
   :root[data-layout="mobile"] .library-grid .library-art { width: 48px; height: 48px; background: var(--panel-raised); }
   :root[data-layout="mobile"] .library-grid .library-art:has([data-artwork-wide]) { width:60px; height:38px; }
@@ -390,6 +388,7 @@
 /* Mobile rows are flat by default; linked folders read as cards, so keep their radius and border. */
 @media(max-width:960px) {
  :root[data-layout="mobile"] .linked-folder .result-card { border:1px solid var(--line);border-radius:var(--radius-card);background:var(--panel);overflow:hidden; }
+ :root[data-layout="mobile"] .linked-folder .result-card::before { content:none; }
  :root[data-layout="mobile"] .linked-folder .result-card.expanded { background:var(--panel-raised); }
  :root[data-layout="mobile"] .linked-folder .result-main { padding:11px 12px; }
 }

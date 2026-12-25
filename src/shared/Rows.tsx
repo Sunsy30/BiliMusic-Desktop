@@ -185,6 +185,7 @@ export function MediaRow({
     ref: rootRef as Ref<HTMLDivElement>,
     className: classes('ui-media-row', extraClassName),
     'data-ui-row': 'media',
+    'data-theme-part': 'track-row',
     'data-material-role': 'row',
     'data-selected': selected ? 'true' : undefined,
     'data-current-row': current ? 'true' : undefined,

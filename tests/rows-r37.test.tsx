@@ -189,10 +189,11 @@ test('R37 row geometry uses shared tokens and consecutive rows instead of stacke
   expect(grid.gap).toBe('0')
   const track = firstRule(globalCss, '.library-track')
   expect(track.padding).toBe('8px var(--layout-row-inline)')
-  expect(track['border-bottom']).toBe('1px solid var(--line)')
+  expect(track['border-bottom']).toBeUndefined()
   expect(track['border-radius']).toBe('0')
   expect(track.background).toBe('transparent')
   expect(track['grid-template-columns']).toBe('54px minmax(0,1fr) auto auto')
+  expect(firstRule(globalCss, '.library-track::before')['border-bottom']).toBe('1px solid var(--line)')
 
   const gallery = firstRule(libraryCss, '.library-gallery')
   expect(gallery.gap).toBe('var(--library-card-gap)')
@@ -202,7 +203,8 @@ test('R37 row geometry uses shared tokens and consecutive rows instead of stacke
   expect(galleryEntry['grid-template-columns']).toBe('1fr auto')
   const partRow = firstRule(libraryCss, '.video-parts-list .video-part-row')
   expect(partRow.padding).toBe('0 var(--layout-row-inline)')
-  expect(partRow['border-bottom']).toBe('1px solid var(--line)')
+  expect(partRow['border-bottom']).toBeUndefined()
+  expect(firstRule(libraryCss, '.video-part-row::before')['border-bottom']).toBe('1px solid var(--line)')
 
   const downloadRow = firstRule(downloadsCss, '.downloads-view .download-list > .download-row')
   expect(downloadRow.padding).toBe('8px var(--layout-row-inline)')

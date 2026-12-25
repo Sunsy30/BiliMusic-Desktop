@@ -503,11 +503,19 @@
 }
 
 .composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-cover {
+  display: grid;
   width: 100%;
   height: 100%;
+  overflow: hidden;
   border-radius: 22px;
   background: transparent;
   box-shadow: 0 16px 46px var(--line);
+}
+
+.composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-cover > .artwork {
+  width: 100%;
+  height: 100%;
+  background: transparent;
 }
 
 .composition-preview-frame[data-preview-view='true'] .composition-preview-large .large-player-cover img {
