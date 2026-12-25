@@ -752,12 +752,12 @@ pub fn run() {
             tauri::async_runtime::block_on(host.shutdown());
         }
         #[cfg(desktop)]
-        if let tauri::RunEvent::ExitRequested { code, ref api, .. } = event {
-            if !testbed_mode() {
-                floating_lyrics::remember_placement(app);
-                if let Some(host) = app.try_state::<interface::plugin_platform::PluginHost>() {
-                    host.defer_exit(app, code, api);
-                }
+        if let tauri::RunEvent::ExitRequested { code, ref api, .. } = event
+            && !testbed_mode()
+        {
+            floating_lyrics::remember_placement(app);
+            if let Some(host) = app.try_state::<interface::plugin_platform::PluginHost>() {
+                host.defer_exit(app, code, api);
             }
         }
         #[cfg(target_os = "macos")]
