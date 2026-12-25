@@ -82,172 +82,6 @@ pub struct Client<'a> {
     base_verified: tokio::sync::OnceCell<()>,
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn absent_ancestors_require_the_exact_server_error_and_an_accessible_base() {
-        for (status, body, base, success) in [
-            (
-                409,
-                "<d:error xmlns:d=\"DAV:\"><d:exception>AncestorsNotFound</d:exception></d:error>",
-                207,
-                true,
-            ),
-            (404, "not found", 207, true),
-            (
-                409,
-                "<error><exception>Conflict</exception></error>",
-                207,
-                false,
-            ),
-            (409, "<html>AncestorsNotFound</html>", 207, false),
-            (
-                409,
-                "<error><exception>AncestorsNotFound</exception></error>",
-                403,
-                false,
-            ),
-            (
-                409,
-                "<error><exception>AncestorsNotFound</exception></error>",
-                404,
-                false,
-            ),
-            (401, "unauthorized", 207, false),
-            (403, "forbidden", 207, false),
-            (429, "limited", 207, false),
-            (507, "storage full", 207, false),
-        ] {
-            let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-            let captured = calls.clone();
-            let router = axum::Router::new().fallback(move |r: axum::extract::Request| {
-                let captured = captured.clone();
-                async move {
-                    captured
-                        .lock()
-                        .unwrap()
-                        .push((r.method().to_string(), r.uri().path().to_owned()));
-                    (
-                        reqwest::StatusCode::from_u16(if r.uri().path() == "/dav/" {
-                            base
-                        } else {
-                            status
-                        })
-                        .unwrap(),
-                        body,
-                    )
-                }
-            });
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-            let cfg = Config {
-                uid: "42".into(),
-                url: format!("http://{}/dav/", listener.local_addr().unwrap()),
-                ..Config::default()
-            };
-            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
-            let secret = Secret {
-                username: "test".into(),
-                password: "private-test-password".into(),
-            };
-            let net = Client::new(&cfg, &secret).unwrap();
-            let listing = net.list("sync-v2/new/control/").await;
-            let object = net.get("sync-v2/new/bootstrap/genesis.json").await;
-            assert_eq!(listing.is_ok(), success, "list {status}/{body}/{base}");
-            assert_eq!(object.is_ok(), success, "get {status}/{body}/{base}");
-            if let Err(error) = listing {
-                assert!(!error.contains("private-test-password"));
-                assert!(!error.contains("http://"));
-                assert!(error.contains("HTTP"));
-            }
-            let calls = calls.lock().unwrap();
-            assert!(
-                calls
-                    .iter()
-                    .all(|(method, _)| matches!(method.as_str(), "GET" | "PROPFIND"))
-            );
-            if success && status == 409 {
-                assert_eq!(calls.iter().filter(|(_, p)| p == "/dav/").count(), 1);
-            }
-            server.abort();
-        }
-    }
-
-    #[tokio::test]
-    async fn mkdir_rebuilds_cached_ancestors_removed_on_the_server() {
-        let (cfg, secret, store, server) = super::super::test_dav::server().await;
-        let net = Client::new(&cfg, &secret).unwrap();
-        net.parents().await.unwrap();
-        net.mkdir("sync-v2/test/objects/").await.unwrap();
-        store.lock().unwrap().dirs.retain(|d| d == "/dav/");
-        net.mkdir("sync-v2/test/control/").await.unwrap();
-        assert!(
-            store
-                .lock()
-                .unwrap()
-                .dirs
-                .contains("/dav/BiliMusic-sync-v1/42/sync-v2/test/control/")
-        );
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn round_cache_is_shared_but_invalidates_only_affected_paths_and_never_survives_a_round()
-    {
-        let (cfg, secret, store, server) = super::super::test_dav::server().await;
-        let a = Client::new(&cfg, &secret).unwrap();
-        let b = Client::new(&cfg, &secret).unwrap();
-        for path in [
-            "sync-v2/test/control/a/",
-            "sync-v2/test/control/b/",
-            "sync-v2/test/objects/a/",
-        ] {
-            a.mkdir(path).await.unwrap();
-        }
-        store.lock().unwrap().requests.clear();
-        discovery_round(async {
-            for net in [&a, &b] {
-                net.list("sync-v2/test/control/").await.unwrap();
-                net.list("sync-v2/test/control/a/").await.unwrap();
-                net.list("sync-v2/test/control/b/").await.unwrap();
-            }
-            assert_eq!(store.lock().unwrap().requests.len(), 3);
-            a.put("sync-v2/test/objects/a/object.json", vec![])
-                .await
-                .unwrap();
-            b.list("sync-v2/test/control/").await.unwrap();
-            assert_eq!(store.lock().unwrap().requests.len(), 4);
-            a.put("sync-v2/test/control/a/head.json", vec![])
-                .await
-                .unwrap();
-            b.list("sync-v2/test/control/b/").await.unwrap();
-            assert_eq!(store.lock().unwrap().requests.len(), 5);
-            assert_eq!(
-                b.list("sync-v2/test/control/a/").await.unwrap().0,
-                vec!["head.json"]
-            );
-            b.list("sync-v2/test/control/").await.unwrap();
-            assert_eq!(store.lock().unwrap().requests.len(), 7);
-            let other = Secret {
-                username: "another-login".into(),
-                password: "test".into(),
-            };
-            Client::new(&cfg, &other)
-                .unwrap()
-                .list("sync-v2/test/control/b/")
-                .await
-                .unwrap();
-            assert_eq!(store.lock().unwrap().requests.len(), 8);
-        })
-        .await;
-        discovery_round(b.list("sync-v2/test/control/b/"))
-            .await
-            .unwrap();
-        assert_eq!(store.lock().unwrap().requests.len(), 9);
-        server.abort();
-    }
-}
 #[derive(Debug, Clone)]
 pub struct Object {
     pub body: Vec<u8>,
@@ -645,5 +479,172 @@ impl<'a> Client<'a> {
             .map_err(|e| request_error(&e, "上传同步对象"))?;
             Ok(r.status())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn absent_ancestors_require_the_exact_server_error_and_an_accessible_base() {
+        for (status, body, base, success) in [
+            (
+                409,
+                "<d:error xmlns:d=\"DAV:\"><d:exception>AncestorsNotFound</d:exception></d:error>",
+                207,
+                true,
+            ),
+            (404, "not found", 207, true),
+            (
+                409,
+                "<error><exception>Conflict</exception></error>",
+                207,
+                false,
+            ),
+            (409, "<html>AncestorsNotFound</html>", 207, false),
+            (
+                409,
+                "<error><exception>AncestorsNotFound</exception></error>",
+                403,
+                false,
+            ),
+            (
+                409,
+                "<error><exception>AncestorsNotFound</exception></error>",
+                404,
+                false,
+            ),
+            (401, "unauthorized", 207, false),
+            (403, "forbidden", 207, false),
+            (429, "limited", 207, false),
+            (507, "storage full", 207, false),
+        ] {
+            let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let captured = calls.clone();
+            let router = axum::Router::new().fallback(move |r: axum::extract::Request| {
+                let captured = captured.clone();
+                async move {
+                    captured
+                        .lock()
+                        .unwrap()
+                        .push((r.method().to_string(), r.uri().path().to_owned()));
+                    (
+                        reqwest::StatusCode::from_u16(if r.uri().path() == "/dav/" {
+                            base
+                        } else {
+                            status
+                        })
+                        .unwrap(),
+                        body,
+                    )
+                }
+            });
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let cfg = Config {
+                uid: "42".into(),
+                url: format!("http://{}/dav/", listener.local_addr().unwrap()),
+                ..Config::default()
+            };
+            let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+            let secret = Secret {
+                username: "test".into(),
+                password: "private-test-password".into(),
+            };
+            let net = Client::new(&cfg, &secret).unwrap();
+            let listing = net.list("sync-v2/new/control/").await;
+            let object = net.get("sync-v2/new/bootstrap/genesis.json").await;
+            assert_eq!(listing.is_ok(), success, "list {status}/{body}/{base}");
+            assert_eq!(object.is_ok(), success, "get {status}/{body}/{base}");
+            if let Err(error) = listing {
+                assert!(!error.contains("private-test-password"));
+                assert!(!error.contains("http://"));
+                assert!(error.contains("HTTP"));
+            }
+            let calls = calls.lock().unwrap();
+            assert!(
+                calls
+                    .iter()
+                    .all(|(method, _)| matches!(method.as_str(), "GET" | "PROPFIND"))
+            );
+            if success && status == 409 {
+                assert_eq!(calls.iter().filter(|(_, p)| p == "/dav/").count(), 1);
+            }
+            server.abort();
+        }
+    }
+
+    #[tokio::test]
+    async fn mkdir_rebuilds_cached_ancestors_removed_on_the_server() {
+        let (cfg, secret, store, server) = super::super::test_dav::server().await;
+        let net = Client::new(&cfg, &secret).unwrap();
+        net.parents().await.unwrap();
+        net.mkdir("sync-v2/test/objects/").await.unwrap();
+        store.lock().unwrap().dirs.retain(|d| d == "/dav/");
+        net.mkdir("sync-v2/test/control/").await.unwrap();
+        assert!(
+            store
+                .lock()
+                .unwrap()
+                .dirs
+                .contains("/dav/BiliMusic-sync-v1/42/sync-v2/test/control/")
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn round_cache_is_shared_but_invalidates_only_affected_paths_and_never_survives_a_round()
+    {
+        let (cfg, secret, store, server) = super::super::test_dav::server().await;
+        let a = Client::new(&cfg, &secret).unwrap();
+        let b = Client::new(&cfg, &secret).unwrap();
+        for path in [
+            "sync-v2/test/control/a/",
+            "sync-v2/test/control/b/",
+            "sync-v2/test/objects/a/",
+        ] {
+            a.mkdir(path).await.unwrap();
+        }
+        store.lock().unwrap().requests.clear();
+        discovery_round(async {
+            for net in [&a, &b] {
+                net.list("sync-v2/test/control/").await.unwrap();
+                net.list("sync-v2/test/control/a/").await.unwrap();
+                net.list("sync-v2/test/control/b/").await.unwrap();
+            }
+            assert_eq!(store.lock().unwrap().requests.len(), 3);
+            a.put("sync-v2/test/objects/a/object.json", vec![])
+                .await
+                .unwrap();
+            b.list("sync-v2/test/control/").await.unwrap();
+            assert_eq!(store.lock().unwrap().requests.len(), 4);
+            a.put("sync-v2/test/control/a/head.json", vec![])
+                .await
+                .unwrap();
+            b.list("sync-v2/test/control/b/").await.unwrap();
+            assert_eq!(store.lock().unwrap().requests.len(), 5);
+            assert_eq!(
+                b.list("sync-v2/test/control/a/").await.unwrap().0,
+                vec!["head.json"]
+            );
+            b.list("sync-v2/test/control/").await.unwrap();
+            assert_eq!(store.lock().unwrap().requests.len(), 7);
+            let other = Secret {
+                username: "another-login".into(),
+                password: "test".into(),
+            };
+            Client::new(&cfg, &other)
+                .unwrap()
+                .list("sync-v2/test/control/b/")
+                .await
+                .unwrap();
+            assert_eq!(store.lock().unwrap().requests.len(), 8);
+        })
+        .await;
+        discovery_round(b.list("sync-v2/test/control/b/"))
+            .await
+            .unwrap();
+        assert_eq!(store.lock().unwrap().requests.len(), 9);
+        server.abort();
     }
 }
