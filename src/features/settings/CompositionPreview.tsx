@@ -812,7 +812,13 @@ export function CompositionPreview({
   const lyricsContent = resolvePreviewLyricsContent(surface, snapshot, catalog, state.composition, lyrics)
   const slots = buildPreviewSlots(builtinPage, surface, lyricsContent)
   const nodeClasses = builtinPage ? builtinNodeClassesFor(surface) : undefined
-  const nodeAttributes = builtinPage && surface !== 'large-screen' && surface !== 'mini-player-window' ? {'player.dock_track_group': {'data-dock-track': 'lyrics'}} : undefined
+  const nodeAttributes =
+    builtinPage && surface !== 'large-screen' && surface !== 'mini-player-window'
+      ? {
+          'player.dock_track_group': {'data-dock-track': 'lyrics'},
+          'player.dock': {'data-tablet-lyrics-dock': device === 'tablet' && surface === 'compact-player' ? true : undefined}
+        }
+      : undefined
   const largeBuiltinSurface = surface === 'large-screen' && builtinPage
   const layoutView = (
     <VisualLayoutView

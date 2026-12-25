@@ -243,6 +243,27 @@ export function resolveHostControlId(value: unknown): HostControlId | undefined 
   return SPEC_BY_INPUT.get(value)?.id
 }
 
+const SINGLE_CONTROL_ACTIONS = Object.freeze({
+  back: 'back',
+  close: 'back',
+  collapse: 'back',
+  expand: 'back',
+  favorite: 'favorite',
+  queue: 'queue',
+  mode: 'mode',
+  previous: 'previous',
+  playPause: 'playPause',
+  play: 'play',
+  pause: 'pause',
+  next: 'next',
+  lyrics: 'lyrics'
+} as const)
+
+export function singleControlAction(value: unknown) {
+  const id = resolveHostControlId(value)
+  return id && Object.hasOwn(SINGLE_CONTROL_ACTIONS, id) ? SINGLE_CONTROL_ACTIONS[id as keyof typeof SINGLE_CONTROL_ACTIONS] : undefined
+}
+
 export function getHostControlSpec(value: unknown): HostControlSpec | undefined {
   const id = resolveHostControlId(value)
   return id ? SPEC_BY_ID.get(id) : undefined

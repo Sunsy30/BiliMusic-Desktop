@@ -169,11 +169,11 @@ export const SCOPE_OPTIONS = [
 ]
 
 const HOST_CONTROLS_BY_ACCEPT: Readonly<Record<string, readonly string[]>> = {
-  control: ['playPause', 'play', 'pause', 'previous', 'next', 'queue', 'favorite', 'lyrics', 'mode', 'volume', 'back', 'close', 'expand', 'collapse'],
+  control: ['volume'],
   progress: ['seek'],
   artwork: ['cover'],
   title: ['title'],
-  widget: ['volume', 'queue', 'favorite', 'lyrics']
+  widget: ['volume']
 }
 
 export const REASON_LABELS: Readonly<Record<string, string>> = {
@@ -323,7 +323,8 @@ export function collectEditorOptions(input: CollectEditorOptionsInput): EditorOp
     const param = editorOptionParam(option)
     const legacyValue = isBuiltinCompositionSnapshot(snapshot) && effective.source === 'default' && option.default === undefined && Object.prototype.hasOwnProperty.call(appearance.params, option.id) ? appearance.params[option.id] : undefined
     params.push(param)
-    values[param.instanceId] = legacyValue !== undefined && isVisualOptionValueCompatible(option, legacyValue) ? legacyValue : option.type === 'enum' && effective.source === 'default' && option.default === undefined ? '' : effective.value
+    const optionValue = option.type === 'enum' && effective.source === 'default' && option.default === undefined ? '' : effective.value
+    values[param.instanceId] = legacyValue !== undefined && isVisualOptionValueCompatible(option, legacyValue) ? legacyValue : optionValue
     overridden[param.instanceId] = editorOptionIsOverridden(draft, option, compositionRef)
   }
   return {params, values, overridden}

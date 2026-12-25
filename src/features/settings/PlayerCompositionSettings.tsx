@@ -324,7 +324,7 @@ export function PlayerCompositionSettings({large = false}: Readonly<{large?: boo
 
 export function CompositionEditorDialog({onClose, initialTarget, initialMode = 'select', large = false, fallbackFocus}: Readonly<{onClose: () => void; initialTarget?: string; initialMode?: CompositionEditorMode; large?: boolean; fallbackFocus?: () => HTMLElement | null}>) {
   const [mode, setMode] = useState<CompositionEditorMode>(initialMode)
-  const editor = useCompositionEditor({buttonBindingsActive: mode === 'buttons'})
+  const editor = useCompositionEditor({buttonBindingsActive: mode !== 'select'})
   const dirty = editor.diffs.length > 0
   const exit = useExitConfirmation(() => {
     editor.discardDraft()
@@ -348,7 +348,7 @@ export function CompositionEditorDialog({onClose, initialTarget, initialMode = '
 
 export function CompositionEditor({onClose, inDialog = false, previewLyrics, initialTarget, initialMode = 'advanced', large = false}: Readonly<{onClose?: () => void; inDialog?: boolean; previewLyrics?: ReactNode; initialTarget?: string; initialMode?: CompositionEditorMode; large?: boolean}>) {
   const [mode, setMode] = useState<CompositionEditorMode>(initialMode)
-  const editor = useCompositionEditor({buttonBindingsActive: mode === 'buttons'})
+  const editor = useCompositionEditor({buttonBindingsActive: mode !== 'select'})
   const dirty = editor.diffs.length > 0
   const exit = useExitConfirmation(() => onClose?.())
   const requestClose = () => {
@@ -418,7 +418,7 @@ function editorCategories(editor: CompositionEditorModel, targetLabel: string, s
   if (editor.hasDeclaredOptions) advancedSummary = editor.editorParams.length ? `${editor.editorParams.length} 项可调选项` : '作者选项'
   else if (editor.declaredParams.length) advancedSummary = `${editor.declaredParams.length} 项参数`
   return [
-    {id: 'layout', label: '布局与按钮', summary: [targetLabel, `${editor.regions.length} 个区域`].filter(Boolean).join(' · '), icon: <Layers size={18} aria-hidden="true" />},
+    {id: 'layout', label: '布局与区域', summary: [targetLabel, `${editor.regions.length} 个区域`].filter(Boolean).join(' · '), icon: <Layers size={18} aria-hidden="true" />},
     {id: 'lyrics', label: '歌词与动效', summary: `字号 ${scalePercent}%`, icon: <Type size={18} aria-hidden="true" />},
     {id: 'widgets', label: '小组件', summary: `${widgetRegions.length} 个小组件`, icon: <Shapes size={18} aria-hidden="true" />},
     {id: 'advanced', label: '高级设置', summary: advancedSummary, icon: <SlidersHorizontal size={18} aria-hidden="true" />}
@@ -509,8 +509,7 @@ function CompositionCategoryPanel({
   resetLyricScaleAvailable,
   changeLyricScale,
   resetLyricScale,
-  hiddenRegions,
-  onOpenButtons
+  hiddenRegions
 }: Readonly<{
   editor: CompositionEditorModel
   category: CompositionCategory
@@ -522,7 +521,6 @@ function CompositionCategoryPanel({
   changeLyricScale: (percent: number) => void
   resetLyricScale: () => void
   hiddenRegions: readonly CompositionRegion[]
-  onOpenButtons: () => void
 }>) {
   const draft = editor.draft
   return (
@@ -535,10 +533,6 @@ function CompositionCategoryPanel({
                 <span>显示位置</span>
                 <Select label="选择布局表面" value={editor.layoutTarget} options={editor.availableTargets} onChange={editor.changeLayoutTarget} data-focus="composition-target" />
               </div>
-              <button type="button" className="ui-btn ui-btn-secondary composition-layout-buttons-shortcut" data-focus="composition-layout-open-buttons" onClick={onOpenButtons}>
-                <span>配置按钮功能</span>
-                <ChevronRight size={15} aria-hidden="true" />
-              </button>
               <CompositionLayoutPanel
                 draft={draft}
                 catalog={editor.catalog}
@@ -550,6 +544,7 @@ function CompositionCategoryPanel({
                 previewWindow={editor.previewWindow}
                 previewError={editor.previewError}
                 scope={editor.scope}
+                buttonModel={editor.buttonModel}
                 regions={editor.regions}
                 selected={editor.selected}
                 selectedLayoutRef={editor.selectedLayoutRef}
@@ -583,6 +578,7 @@ function CompositionCategoryPanel({
               previewWindow={editor.previewWindow}
               previewError={editor.previewError}
               scope={editor.scope}
+              buttonModel={editor.buttonModel}
               regions={editor.regions}
               selected={editor.selected}
               selectedLayoutRef={editor.selectedLayoutRef}
@@ -639,8 +635,7 @@ function CompositionInspector({
   resetLyricScaleAvailable,
   changeLyricScale,
   resetLyricScale,
-  hiddenRegions,
-  onOpenButtons
+  hiddenRegions
 }: Readonly<{
   editor: CompositionEditorModel
   categories: readonly CompositionCategory[]
@@ -652,7 +647,6 @@ function CompositionInspector({
   changeLyricScale: (percent: number) => void
   resetLyricScale: () => void
   hiddenRegions: readonly CompositionRegion[]
-  onOpenButtons: () => void
 }>) {
   return (
     <div className="composition-inspector">
@@ -673,19 +667,7 @@ function CompositionInspector({
                 {open ? <ChevronDown size={17} /> : <ChevronRight size={17} />}
               </span>
             </button>
-            <CompositionCategoryPanel
-              editor={editor}
-              category={category}
-              open={open}
-              panelId={panelId}
-              locked={locked}
-              scalePercent={scalePercent}
-              resetLyricScaleAvailable={resetLyricScaleAvailable}
-              changeLyricScale={changeLyricScale}
-              resetLyricScale={resetLyricScale}
-              hiddenRegions={hiddenRegions}
-              onOpenButtons={onOpenButtons}
-            />
+            <CompositionCategoryPanel editor={editor} category={category} open={open} panelId={panelId} locked={locked} scalePercent={scalePercent} resetLyricScaleAvailable={resetLyricScaleAvailable} changeLyricScale={changeLyricScale} resetLyricScale={resetLyricScale} hiddenRegions={hiddenRegions} />
           </section>
         )
       })}
@@ -818,21 +800,7 @@ function CompositionEditorBodyPanel({
       />
     )
   }
-  return (
-    <CompositionInspector
-      editor={editor}
-      categories={categories}
-      openPanel={openPanel}
-      togglePanel={togglePanel}
-      locked={locked}
-      scalePercent={scalePercent}
-      resetLyricScaleAvailable={resetLyricScaleAvailable}
-      changeLyricScale={changeLyricScale}
-      resetLyricScale={resetLyricScale}
-      hiddenRegions={hiddenRegions}
-      onOpenButtons={onOpenButtons}
-    />
-  )
+  return <CompositionInspector editor={editor} categories={categories} openPanel={openPanel} togglePanel={togglePanel} locked={locked} scalePercent={scalePercent} resetLyricScaleAvailable={resetLyricScaleAvailable} changeLyricScale={changeLyricScale} resetLyricScale={resetLyricScale} hiddenRegions={hiddenRegions} />
 }
 
 function CompositionEditorView({

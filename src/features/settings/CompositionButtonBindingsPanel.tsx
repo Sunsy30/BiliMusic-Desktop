@@ -168,10 +168,17 @@ function resolveUnavailableReason(model: ResolvedButtonBindings): string | undef
   return undefined
 }
 
+function formatButtonCounts(positions: readonly ResolvedButtonPosition[]): string {
+  const visible = positions.filter(item => !item.spaceCollapsed)
+  const active = visible.filter(item => item.effectiveAction !== null).length
+  const empty = visible.length - active
+  return empty ? `${active} 个按钮 · ${empty} 个空位` : `${active} 个按钮`
+}
+
 function formatSummaryText(model: ResolvedButtonBindings, overrideCount: number): string {
   if (!model.editable || model.positions.length === 0) return model.support.reason
-  if (overrideCount > 0) return `${model.positions.length} 个位置 · 已调整 ${overrideCount} 处`
-  return `${model.positions.length} 个可配置位置 · 点击行或预览即可更换`
+  const counts = formatButtonCounts(model.positions)
+  return overrideCount > 0 ? `${counts} · 已调整 ${overrideCount} 处` : `${counts} · 点击列表或预览更换`
 }
 
 function scrollPanelToRow(panel: HTMLDivElement | null, row: HTMLButtonElement | undefined, reduceMotion: boolean) {
@@ -184,7 +191,7 @@ function scrollPanelToRow(panel: HTMLDivElement | null, row: HTMLButtonElement |
     panel.scrollTo?.({top: Math.max(0, nextTop), behavior})
     return
   }
-  row.scrollIntoView?.({block: 'nearest', behavior})
+  row.scrollIntoView?.({block: 'start', behavior})
 }
 
 function ActionPicker({
@@ -491,7 +498,7 @@ export function CompositionButtonBindingsPanel({model, targetLabel, surfaceContr
               <header className="composition-btn-group-head">
                 <div className="composition-btn-group-title">
                   <h4>{group.label}</h4>
-                  <span>{group.positions.length}</span>
+                  <span>{formatButtonCounts(group.positions)}</span>
                 </div>
                 {!readOnly && group.hasOverrides && (
                   <button

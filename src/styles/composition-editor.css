@@ -2388,19 +2388,6 @@
   color: var(--cyan);
 }
 
-.composition-layout-buttons-shortcut.ui-btn {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  min-width: 0;
-  min-height: 40px;
-  padding: 8px 12px;
-  border-radius: 12px;
-  font-size: var(--text-12);
-  font-weight: 600;
-}
-
 .composition-buttons-panel {
   display: grid;
   grid-gap: 10px;
@@ -2573,7 +2560,9 @@
 .composition-btn-row-wrap {
   min-width: 0;
   border-top: 1px solid var(--line);
-  transition: background-color 180ms ease, box-shadow 180ms ease;
+  transition:
+    background-color 180ms ease,
+    box-shadow 180ms ease;
 }
 
 .composition-btn-row-wrap:first-child {

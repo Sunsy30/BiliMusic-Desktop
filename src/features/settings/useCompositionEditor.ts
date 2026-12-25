@@ -350,7 +350,9 @@ function validatePreparedImportButtonBindings(merged: VisualCompositionState, sn
       device: target.device,
       window: target.window,
       width,
-      capabilities
+      capabilities,
+      snapshot: surfaceResolution.snapshot ?? snapshot,
+      lyricsToggleOmitted: isBuiltinLayoutSurface(surfaceResolution) && builtinPageOmitsLyricsToggle(surface)
     })
     if (!check.ok) return {ok: false, reason: check.reason}
   }
@@ -992,6 +994,10 @@ function countScopedButtonOverridePositions(composition: VisualCompositionState[
   return positions.size
 }
 
+function builtinPageOmitsLyricsToggle(surface: string) {
+  return ['player', 'compact-player', 'lyrics', 'immersive'].includes(surface)
+}
+
 function resolveEditorButtonModel(input: {
   readonly surface: string
   readonly effectiveRoot: VisualLayoutNode | undefined
@@ -1005,9 +1011,10 @@ function resolveEditorButtonModel(input: {
   readonly snapshot: VisualSelectionSnapshot | undefined
   readonly surfaceResolution: ReturnType<typeof resolveVisualSurfaceLayout>
 }): ResolvedButtonBindings {
+  const layoutRoot = input.surfaceResolution ? selectLayoutRoot(input.surfaceResolution.layout, input.width) : input.effectiveRoot
   const raw = resolveButtonBindings({
     surface: input.surface,
-    layoutRoot: input.effectiveRoot,
+    layoutRoot,
     layoutRef: input.layoutRef,
     compositionRef: input.compositionRef,
     composition: input.composition,
@@ -1015,10 +1022,11 @@ function resolveEditorButtonModel(input: {
     ...input.scopeContext,
     width: input.width,
     capabilities: input.capabilities,
-    snapshot: input.snapshot,
+    snapshot: input.surfaceResolution?.snapshot ?? input.snapshot,
+    lyricsToggleOmitted: isBuiltinLayoutSurface(input.surfaceResolution) && builtinPageOmitsLyricsToggle(input.surface),
     ...(input.surfaceResolution ? {isBuiltinLayout: isBuiltinLayoutSurface(input.surfaceResolution), hostActionsSlotProvided: input.capabilities.pageMenuSupported} : {})
   })
-  return normalizeButtonBindingsPresentation(raw, input.effectiveRoot)
+  return normalizeButtonBindingsPresentation(raw, layoutRoot)
 }
 
 function summarizeButtonEntry(input: {readonly surface: string; readonly hasLayoutRoot: boolean; readonly composition: VisualCompositionState['composition']; readonly scopeContext: VisualAdjustmentContext; readonly compositionRef: string; readonly layoutRef: string}): ButtonEntrySummary {

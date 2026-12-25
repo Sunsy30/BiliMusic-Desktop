@@ -412,7 +412,8 @@
   min-height: 36px;
 }
 
-.visual-host-play {
+.visual-host-play,
+.builtin-page-layout .dock-controls .visual-host-control.visual-host-play {
   width: 48px;
   min-width: 48px;
   height: 48px;
@@ -1200,6 +1201,38 @@
 @media (max-width: 960px) {
   .app-shell > .builtin-page-layout .player-dock {
     height: calc(88px + var(--safe-area-bottom));
+  }
+}
+
+/* Editable slots and added actions share one row, even when the host's
+   five fixed control columns no longer match the number of children. */
+:root .builtin-page-layout[data-dynamic-dock] .player-dock .dock-controls {
+  gap: 0;
+}
+
+@media (min-width: 961px) {
+  :root .builtin-page-layout[data-dynamic-dock] .player-dock .dock-controls {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 54px);
+    justify-content: center;
+    justify-items: center;
+  }
+}
+
+@media (max-width: 960px) {
+  :root[data-layout='mobile'] .builtin-page-layout[data-dynamic-dock] .player-dock .dock-controls {
+    display: flex;
+    grid-area: 2 / 1 / 3 / -1;
+    width: 100%;
+    align-items: center;
+    justify-content: space-around;
+  }
+}
+
+@media (min-width: 640px) and (max-width: 960px) {
+  :root[data-layout='mobile'] .builtin-page-layout[data-dynamic-dock] .player-dock[data-tablet-lyrics-dock] .dock-controls {
+    grid-column: 2 / -2;
   }
 }
 

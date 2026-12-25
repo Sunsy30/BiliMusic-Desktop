@@ -854,6 +854,31 @@ describe('m16 assignAction six core operations and guards', () => {
     expect(assignAction(rSwapPlay.state, {positionId: 'region:player.mode', actionId: null, model: m2})).toMatchObject({ok: false, code: 'required_unreachable'})
   })
 
+  test('omitting the built-in lyrics slot frees the action without losing plugin controls or saved swaps', () => {
+    const root = makeSyntheticPlayerLayout({withLyricsToggle: true})
+    const draft = makeDraft()
+    const model = resolveWith(draft, root)
+    const toggle = 'region:player.lyrics_toggle'
+    expect(model.occupiedByAction.get('lyrics')).toEqual([toggle])
+    const context = {...model.validationContext!, lyricsToggleOmitted: true}
+    const omitted = resolveButtonBindings({...context, composition: draft.composition})
+    expect(omitted.positionById.has(toggle)).toBe(false)
+    expect(omitted.occupiedByAction.has('lyrics')).toBe(false)
+    const added = assignAction(draft, {positionId: 'ext:player.queue+after+1', actionId: 'lyrics', model: omitted})
+    expect(added.ok).toBe(true)
+    if (!added.ok) return
+    const edited = resolveButtonBindings({...context, composition: added.state.composition})
+    expect(edited.occupiedByAction.get('lyrics')).toEqual(['ext:player.queue+after+1'])
+    expect(edited.positionById.has(toggle)).toBe(false)
+
+    const swapped = assignAction(draft, {positionId: 'region:player.mode', actionId: 'lyrics', model})
+    expect(swapped.ok).toBe(true)
+    if (!swapped.ok) return
+    const restored = resolveButtonBindings({...context, composition: swapped.state.composition})
+    expect(restored.positionById.get(toggle)?.effectiveAction).toBe('mode')
+    expect(restored.positionById.get('region:player.mode')?.effectiveAction).toBe('lyrics')
+  })
+
   test('handles legacy duplicates by requiring explicit sourcePositionId and leaving other duplicates intact', () => {
     const root = makeSyntheticPlayerLayout({withLyricsToggle: true, withDisplayToggle: true})
     const draft = makeDraft()

@@ -2,8 +2,8 @@ import type {VisualComposition} from './compositionModel'
 import {normalizeVisualComposition} from './compositionModel'
 import {visualAdjustmentScopeChain, type VisualAdjustmentContext} from './layoutAdjustments'
 import type {VisualLayoutNode} from './layout'
-import {acceptRoles, isContainerType, walkLayoutTree} from './layoutViewHelpers'
-import {resolveVisualRegionPlan, resolveHostSlotSpec, type VisualButtonActionState, type VisualHostCallbacks} from './controlRegistry'
+import {acceptRoles, explicitRegionChoice, hostControlOf, isContainerType, walkLayoutTree} from './layoutViewHelpers'
+import {singleControlAction, resolveVisualRegionPlan, resolveHostSlotSpec, type VisualButtonActionState, type VisualHostCallbacks} from './controlRegistry'
 import {
   BUTTON_ACTION_SPECS,
   BUTTON_EXTRA_ACTION_IDS,
@@ -161,7 +161,12 @@ export type ResolvedButtonBindings = {
   readonly reason?: string
 }
 
-export type ButtonBindingValidationContext = {
+type ButtonHostContext = {
+  readonly lyricsToggleOmitted?: boolean
+  readonly snapshot?: VisualSelectionSnapshot
+}
+
+export type ButtonBindingValidationContext = ButtonHostContext & {
   readonly surface: string
   readonly layoutRoot: VisualLayoutNode
   readonly layoutRef: string
@@ -174,7 +179,7 @@ export type ButtonBindingValidationContext = {
   readonly capabilities: ButtonCapabilitySnapshot
 }
 
-export type ResolveButtonBindingsInput = {
+export type ResolveButtonBindingsInput = ButtonHostContext & {
   readonly surface: string
   readonly layoutRoot: VisualLayoutNode | undefined
   readonly layoutRef: string
@@ -186,7 +191,6 @@ export type ResolveButtonBindingsInput = {
   readonly window?: string
   readonly width?: number
   readonly capabilities: ButtonCapabilitySnapshot
-  readonly snapshot?: VisualSelectionSnapshot
   readonly isBuiltinLayout?: boolean
   readonly hostActionsSlotProvided?: boolean
 }
@@ -251,22 +255,6 @@ const POSITION_GROUP_LABELS: Readonly<Record<ButtonPositionGroup, string>> = Obj
   transport: '播放控制',
   bottom: '底部操作',
   toolbar: '工具栏'
-})
-
-const SINGLE_CONTROL_ACTIONS: Readonly<Record<string, ButtonActionId>> = Object.freeze({
-  back: 'back',
-  close: 'back',
-  collapse: 'back',
-  expand: 'back',
-  favorite: 'favorite',
-  queue: 'queue',
-  mode: 'mode',
-  previous: 'previous',
-  playPause: 'playPause',
-  play: 'play',
-  pause: 'pause',
-  next: 'next',
-  lyrics: 'lyrics'
 })
 
 const REGION_LABELS: Readonly<Record<string, string>> = Object.freeze({
@@ -575,7 +563,7 @@ function isTopBarRow(row: VisualLayoutNode | undefined): boolean {
 function positionGroupFor(regionId: string, parentIds: readonly string[], parentRow: VisualLayoutNode | undefined): ButtonPositionGroup {
   if (parentIds.includes('player.topbar')) return 'top'
   if (parentIds.includes('player.meta_action_row') || parentIds.includes('player.meta')) return 'meta'
-  if (parentIds.includes('player.dock_controls')) return 'bottom'
+  if (parentIds.includes('player.dock_controls') || parentIds.includes('player.dock_track_group')) return 'bottom'
   if (parentIds.includes('player.dock_tools')) return 'toolbar'
   if (TOP_REGIONS.has(regionId)) {
     if (regionId === 'player.favorite' && !isTopBarRow(parentRow) && rowHasRegion(parentRow, child => child.id === 'player.meta_actions')) {
@@ -691,7 +679,7 @@ function pushExtensionSlots(
 function shouldExpandAnchor(regionId: string, group: ButtonPositionGroup, rowNode: VisualLayoutNode | undefined, surface: string): readonly ('before' | 'after')[] {
   if (!rowNode || rowNode.type !== 'row') return []
   if (surface === 'large-screen-dock' || surface === 'player-bar' || surface === 'mini-player') return []
-  if (regionId === 'player.favorite' && group === 'top') return ['after']
+  if (regionId === 'player.favorite' && (group === 'top' || rowNode.id === 'player.dock_track_group')) return ['after']
   if (regionId === 'player.actions' && group === 'top') return ['before']
   if (regionId === 'player.mode' && group === 'bottom') return ['before']
   if (regionId === 'player.queue' && group === 'bottom') return ['after']
@@ -782,7 +770,8 @@ function appendSingleButtonCandidate(ctx: RegionVisitContext, regionId: string, 
     order: ctx.orderRef.value++
   })
   if (withExtensions) {
-    pushAnchorExtensions(ctx, regionId, instancePath, group, 'after', group === 'top' ? '右上扩展位' : '右侧扩展位')
+    const label = group === 'top' ? '右上扩展位' : '右侧扩展位'
+    pushAnchorExtensions(ctx, regionId, instancePath, group, 'after', regionId === 'player.favorite' && group === 'bottom' ? '曲目旁扩展位' : label)
   }
 }
 
@@ -820,7 +809,7 @@ function handleRegionNode(node: VisualLayoutNode, ctx: RegionVisitContext) {
     return
   }
   if (plan?.kind === 'control') {
-    const defaultAction = SINGLE_CONTROL_ACTIONS[plan.control]
+    const defaultAction = singleControlAction(plan.control)
     if (!defaultAction) {
       ctx.skipped.push(Object.freeze({regionId, reason: 'not_single_button', message: '该控件不是单个标准按钮（如进度条或音量滑杆）'}))
       return
@@ -829,8 +818,9 @@ function handleRegionNode(node: VisualLayoutNode, ctx: RegionVisitContext) {
     return
   }
   const slotSpec = resolveHostSlotSpec(regionId)
-  if (slotSpec && slotSpec.controls.length === 1 && Object.hasOwn(SINGLE_CONTROL_ACTIONS, slotSpec.controls[0])) {
-    appendSingleButtonCandidate(ctx, regionId, instancePath, group, SINGLE_CONTROL_ACTIONS[slotSpec.controls[0]], fixedAction, false)
+  const slotAction = slotSpec?.controls.length === 1 ? singleControlAction(slotSpec.controls[0]) : undefined
+  if (slotAction) {
+    appendSingleButtonCandidate(ctx, regionId, instancePath, group, slotAction, fixedAction, false)
     return
   }
   ctx.skipped.push(Object.freeze({regionId, reason: 'not_single_button', message: '该区域不是可编辑按钮'}))
@@ -1035,7 +1025,7 @@ function modelVersionString(input: {readonly scope: string; readonly composition
     c: input.compositionRef,
     f: input.surface,
     l: input.layoutRef,
-    p: input.candidates.map(item => `${item.id}:${item.fingerprint}`),
+    p: input.candidates.map(item => `${item.id}:${item.fingerprint}:${item.defaultAction}`),
     o: [...input.valid.entries()].sort(([a], [b]) => compareText(a, b)).map(([k, v]) => `${k}=${v.entry.action ?? '_'}:${v.entry.link ?? ''}`),
     a: [...input.supported].sort(compareText)
   }
@@ -1498,12 +1488,31 @@ function buildScopeContext(scope: string, input: {readonly platform?: string; re
   }
 }
 
-function collectAndValidateBindingOverrides(composition: VisualComposition, layoutRoot: VisualLayoutNode, ctx: NormalizedButtonBindingContext, scopeContext: VisualAdjustmentContext) {
-  const {candidates, skipped} = collectRawPositions(layoutRoot, ctx.surface, ctx.pageMenuSupported)
-  const candidateById = new Map(candidates.map(item => [item.id, item]))
-  const skippedByRegion = new Map(skipped.map(item => [item.regionId, item]))
+// Match the host's optional slot and existing region choices before counting
+// actions. Keep the layout fingerprint stable for saved swaps and restores.
+function visibleButtonCandidates(candidates: RawPositionCandidate[], host: ButtonHostContext, overrides: ReadonlyMap<string, ScopedOverrideCandidate>) {
+  return candidates.flatMap(candidate => {
+    const entry = host.snapshot?.byTarget[`region:${candidate.regionId}`]
+    const choice = explicitRegionChoice(entry)
+    if (choice === 'off' && !candidate.fixedAction && !overrides.has(candidate.id)) return []
+    if (candidate.kind !== 'single') return [candidate]
+    if (choice === 'host') {
+      const control = hostControlOf(entry)
+      const action = singleControlAction(control)
+      if (action) return [{...candidate, defaultAction: action}]
+    }
+    if (host.lyricsToggleOmitted && candidate.defaultAction === 'lyrics' && !candidate.fixedAction && resolveHostSlotSpec(candidate.regionId)?.id === 'lyrics_toggle' && !overrides.has(candidate.id)) return []
+    return [candidate]
+  })
+}
+
+function collectAndValidateBindingOverrides(composition: VisualComposition, layoutRoot: VisualLayoutNode, ctx: NormalizedButtonBindingContext, scopeContext: VisualAdjustmentContext, host: ButtonHostContext) {
+  const {candidates: rawCandidates, skipped} = collectRawPositions(layoutRoot, ctx.surface, ctx.pageMenuSupported)
   const rawOverrides = ctx.invalidContextReason ? new Map<string, ScopedOverrideCandidate>() : effectiveOverrideMap(composition, ctx.scope, scopeContext, ctx.compositionRef, ctx.surface, ctx.layoutRef)
+  const candidateById = new Map(rawCandidates.map(item => [item.id, item]))
+  const skippedByRegion = new Map(skipped.map(item => [item.regionId, item]))
   const {valid, invalidated} = validateOverrides(rawOverrides, candidateById, skippedByRegion, ctx.supportedSet)
+  const candidates = visibleButtonCandidates(rawCandidates, host, valid)
   const baselineCounts = countBaselineActions(candidates, ctx.supportedSet)
   return {candidates, skipped, candidateById, skippedByRegion, valid, invalidated, baselineCounts}
 }
@@ -1597,7 +1606,7 @@ export function resolveButtonBindings(input: ResolveButtonBindingsInput): Resolv
   }
 
   const scopeContext = buildScopeContext(ctx.scope, input)
-  const {candidates, skipped, candidateById, skippedByRegion, valid, invalidated, baselineCounts} = collectAndValidateBindingOverrides(input.composition, input.layoutRoot, ctx, scopeContext)
+  const {candidates, skipped, candidateById, skippedByRegion, valid, invalidated, baselineCounts} = collectAndValidateBindingOverrides(input.composition, input.layoutRoot, ctx, scopeContext, input)
   const parentRawOverrides = ctx.invalidContextReason ? new Map<string, ScopedOverrideCandidate>() : effectiveOverrideMap(input.composition, ctx.scope, scopeContext, ctx.compositionRef, ctx.surface, ctx.layoutRef, {scope: ctx.scope, compositionRef: ctx.compositionRef, layoutRef: ctx.layoutRef})
   const {valid: parentValid} = validateOverrides(parentRawOverrides, candidateById, skippedByRegion, ctx.supportedSet)
 
@@ -1643,7 +1652,7 @@ export function resolveButtonBindings(input: ResolveButtonBindingsInput): Resolv
     layoutRef: ctx.layoutRef,
     width: ctx.width,
     version,
-    validationContext: {surface: ctx.surface, layoutRoot: input.layoutRoot, layoutRef: ctx.layoutRef, compositionRef: ctx.compositionRef, scope: ctx.scope, ...scopeContext, width: ctx.width, capabilities: input.capabilities},
+    validationContext: {snapshot: input.snapshot, lyricsToggleOmitted: input.lyricsToggleOmitted, surface: ctx.surface, layoutRoot: input.layoutRoot, layoutRef: ctx.layoutRef, compositionRef: ctx.compositionRef, scope: ctx.scope, ...scopeContext, width: ctx.width, capabilities: input.capabilities},
     positions: Object.freeze(positions),
     positionById,
     positionsByRegion,
@@ -1667,7 +1676,7 @@ export function validateButtonBindingsForImport(composition: VisualComposition, 
   const ctx = normalizeBindingContext(context)
   if (ctx.invalidContextReason) return {ok: true}
   const scopeContext = buildScopeContext(ctx.scope, context)
-  const {candidates, valid, baselineCounts} = collectAndValidateBindingOverrides(composition, context.layoutRoot, ctx, scopeContext)
+  const {candidates, valid, baselineCounts} = collectAndValidateBindingOverrides(composition, context.layoutRoot, ctx, scopeContext, context)
   const positions = materializePositions(candidates, valid, new Map(), ctx.scope, ctx.width, ctx.supportedSet, ctx.disabledMap)
   const reachability = evaluateFinalReachability({
     baselineCounts,

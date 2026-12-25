@@ -140,6 +140,23 @@ export function isWidgetEntry(entry: VisualEffectiveEntry | undefined): entry is
   return Boolean(entry && entry.kind === 'plugin' && entry.category === 'widgets' && entry.document)
 }
 
+type ExplicitRegionChoice = 'host' | 'builtin' | 'off'
+
+/** Only a resolved, hosted selection is an explicit user choice.
+ * Automatic built-in defaults and missing/revoked fallback entries keep
+ * `source: 'builtin'` (or carry a fallback reason), so they continue to use
+ * the host's default content without being treated as explicit bindings.
+ * Explicit `builtin` ("宿主内置") deliberately resolves back to that same
+ * default host content, while `host/controls/*` and `off` replace it. */
+export function explicitRegionChoice(entry: VisualEffectiveEntry | undefined): ExplicitRegionChoice | undefined {
+  if (!entry || entry.source === 'builtin') return undefined
+  if (entry.kind === 'builtin' && entry.reason) return undefined
+  if (entry.kind === 'off') return 'off'
+  if (entry.kind === 'host') return 'host'
+  if (entry.kind === 'builtin') return 'builtin'
+  return undefined
+}
+
 export function hostControlOf(entry: VisualEffectiveEntry | undefined): string | undefined {
   if (!entry || (entry.kind !== 'host' && entry.kind !== 'builtin')) return undefined
   // Only host-origin entries can bind a host control. A plugin document or
