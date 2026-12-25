@@ -141,14 +141,14 @@ export function ExtensionsSettings({pluginId, onOpenPlugin, visible = true}: Rea
     <section className="extension-settings" aria-label="插件">
       <div className="plugin-toolbar">
         <div className="plugin-tabs" role="group" aria-label="插件页面">
-          <button type="button" data-focus="plugin-tab-market" aria-pressed={tab === 'market'} onClick={() => selectTab('market')}>
+          <button type="button" data-theme-part="button" data-theme-variant="plain" data-focus="plugin-tab-market" aria-pressed={tab === 'market'} onClick={() => selectTab('market')}>
             插件市场
           </button>
-          <button type="button" id="plugin-tab-installed" data-focus="plugin-tab-installed" aria-pressed={tab === 'installed'} onClick={() => selectTab('installed')}>
+          <button type="button" data-theme-part="button" data-theme-variant="plain" id="plugin-tab-installed" data-focus="plugin-tab-installed" aria-pressed={tab === 'installed'} onClick={() => selectTab('installed')}>
             已安装{unread ? ` (${unread})` : ''}
           </button>
         </div>
-        <button type="button" className="plugin-refresh" data-focus="plugin-refresh" aria-label="刷新插件目录" title="刷新插件目录" disabled={Boolean(busy)} onClick={() => void refresh()}>
+        <button type="button" className="plugin-refresh" data-theme-part="button" data-theme-variant="plain" data-focus="plugin-refresh" aria-label="刷新插件目录" title="刷新插件目录" disabled={Boolean(busy)} onClick={() => void refresh()}>
           <RefreshCw size={17} className={busy === 'initial' || busy === 'refresh' ? 'spin' : undefined} aria-hidden="true" />
         </button>
       </div>
@@ -230,7 +230,7 @@ export function ExtensionsSettings({pluginId, onOpenPlugin, visible = true}: Rea
       ) : !busy ? (
         <PluginEmpty
           action={
-            <button type="button" className="plugin-primary" onClick={() => selectTab('market')}>
+            <button type="button" className="plugin-primary" data-theme-part="button" data-theme-variant="primary" onClick={() => selectTab('market')}>
               前往插件市场
             </button>
           }
@@ -364,6 +364,8 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
             <button
               type="button"
               className="ui-btn ui-btn-ghost"
+              data-theme-part="button"
+              data-theme-variant="ghost"
               onClick={() => {
                 setApplied(undefined)
                 void applied
@@ -379,10 +381,14 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
           </div>
         )}
         <p className="plugin-detail-description">{entry.description}</p>
-        {reviewPermissions && (ready || busy === entry.id) && <p className="plugin-permission-note">{needsConsent.map(pluginPermissionLabel).join('、')}</p>}
+        {reviewPermissions && (ready || busy === entry.id) && (
+          <p className="plugin-permission-note" data-host-trusted="">
+            {needsConsent.map(pluginPermissionLabel).join('、')}
+          </p>
+        )}
         {installed?.executable && <ExtensionCommands plugin={entry.id} placement="plugin.tools" />}
         {installed?.executable && permissions.length > 0 && (
-          <section className="plugin-section">
+          <section className="plugin-section" data-host-trusted="">
             <h3>管理权限</h3>
             <ul className="plugin-permission-list">
               {permissions.map(permission => {
@@ -410,7 +416,7 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
           </section>
         )}
         {installed?.previousVersion && (
-          <button type="button" className="plugin-secondary" disabled={Boolean(busy) || checkingRollback} onClick={() => void confirmRollback()}>
+          <button type="button" className="plugin-secondary" data-theme-part="button" data-theme-variant="secondary" disabled={Boolean(busy) || checkingRollback} onClick={() => void confirmRollback()}>
             恢复到 {installed.previousVersion}
           </button>
         )}
@@ -434,7 +440,10 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
           <button
             className="plugin-primary"
             type="button"
+            data-theme-part="button"
+            data-theme-variant="primary"
             data-focus={`plugin-install-${entry.id}`}
+            data-host-trusted={reviewPermissions ? '' : undefined}
             disabled={Boolean(busy)}
             onClick={event => {
               const previous = event.currentTarget
@@ -454,13 +463,24 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
         )}
         {installed && (
           <>
-            <button type="button" className="plugin-secondary" data-focus={`plugin-enable-${entry.id}`} disabled={Boolean(busy) || (!installed.enabled && (installed.revoked || !installed.compatible || !installed.trusted))} onClick={() => void setEnabled(entry.id, !installed.enabled)}>
+            <button
+              type="button"
+              className="plugin-secondary"
+              data-theme-part="button"
+              data-theme-variant="secondary"
+              data-focus={`plugin-enable-${entry.id}`}
+              disabled={Boolean(busy) || (!installed.enabled && (installed.revoked || !installed.compatible || !installed.trusted))}
+              onClick={() => void setEnabled(entry.id, !installed.enabled)}
+            >
               {installed.enabled ? '停用' : '启用'}
             </button>
             <button
               type="button"
               className="plugin-secondary plugin-danger"
+              data-theme-part="button"
+              data-theme-variant="danger"
               data-focus={`plugin-remove-${entry.id}`}
+              data-host-trusted={confirmRemove ? '' : undefined}
               disabled={Boolean(busy)}
               onClick={event => {
                 if (!confirmRemove) {
@@ -479,13 +499,13 @@ function PluginDetailPage({entry, installed, snapshot, display, stats, busy, err
               {confirmRemove ? '确认卸载' : '卸载'}
             </button>
             {confirmRemove && installed.executable && (
-              <label className="plugin-remove-data">
+              <label className="plugin-remove-data" data-host-trusted="">
                 <input type="checkbox" disabled={Boolean(busy)} checked={clearPrivate} onChange={event => setClearPrivate(event.target.checked)} />
                 同时清除插件数据
               </label>
             )}
             {confirmRemove && (
-              <button type="button" className="plugin-secondary" disabled={Boolean(busy)} onClick={() => setConfirmRemove(false)}>
+              <button type="button" className="plugin-secondary" data-theme-part="button" data-theme-variant="secondary" data-host-trusted="" disabled={Boolean(busy)} onClick={() => setConfirmRemove(false)}>
                 取消
               </button>
             )}
@@ -565,7 +585,7 @@ function PluginRuntimeDetails({plugin, version}: Readonly<{plugin: string; versi
               </p>
             )}
             {status?.coolingDown && !status.safeMode && (
-              <button type="button" className="plugin-secondary" disabled={saving} onClick={() => void retry()}>
+              <button type="button" className="plugin-secondary" data-theme-part="button" data-theme-variant="secondary" disabled={saving} onClick={() => void retry()}>
                 允许下次启动
               </button>
             )}

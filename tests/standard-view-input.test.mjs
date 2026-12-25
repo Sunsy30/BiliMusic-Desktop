@@ -567,3 +567,33 @@ test('leading search row and tabs group into a sticky header before the list', (
   assert.ok(sticky.querySelector('.inputRow'))
   assert.ok(sticky.querySelector('[role="group"]'))
 })
+
+test('submit-only search shares the header and does not dispatch edits or deletions', async () => {
+  const {page, calls} = makePage({
+    roots: [1, 2],
+    models: {1: {component: 'Input', props: {...inputProps, enterKeyHint: 'search'}}, 2: {component: 'Text', props: {value: '榜单'}}},
+    rows: {1: {children: [], actions: {submit: 'search'}}, 2: {children: [], actions: {}}}
+  })
+  const slot = document.createElement('div')
+  document.body.append(slot)
+  const view = render(createElement(StandardView, {page, searchSlot: slot}))
+  const trigger = within(slot).getByRole('button', {name: '搜索歌曲'})
+  assert.equal(slot.hasAttribute('data-search-open'), false)
+  fireEvent.click(trigger)
+  assert.equal(slot.hasAttribute('data-search-open'), true)
+  const field = within(slot).getByRole('searchbox')
+  assert.ok(document.activeElement === field)
+  fireEvent.change(field, {target: {value: '星河'}})
+  fireEvent.change(field, {target: {value: '星'}})
+  assert.equal(calls.length, 0)
+  fireEvent.submit(field.form)
+  assert.deepEqual(calls, [{node: 1, event: 'submit', value: '星'}])
+  fireEvent.keyDown(field, {key: 'Escape'})
+  assert.equal(slot.hasAttribute('data-search-open'), false)
+  assert.ok(document.activeElement === trigger)
+  fireEvent.click(trigger)
+  assert.equal(slot.hasAttribute('data-search-open'), true)
+  view.unmount()
+  assert.equal(slot.hasAttribute('data-search-open'), false)
+  slot.remove()
+})

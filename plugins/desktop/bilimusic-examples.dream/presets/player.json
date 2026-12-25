@@ -5,15 +5,15 @@
     "lyrics.boat": "bilimusic-examples.dream/effects/rowboat-path",
     "lyrics.background": "bilimusic-examples.dream/effects/stardust",
     "player.primary": "host/controls/playPause",
-    "lyrics.path": "bilimusic-examples.dream/effects/verse"
+    "lyrics.bilingual": "bilimusic-examples.dream/effects/verse"
   },
   "params": {
-    "accent": "#62E7EF",
+    "accent": "#F6D2FF",
     "accent_alt": "#83CFCF",
-    "face": "#07111B",
-    "face_alt": "#153040",
+    "face": "#040D20",
+    "face_alt": "#123C56",
     "rim": "#40717C",
-    "ink": "#C9F6F2",
+    "ink": "#E4F6FD",
     "glow": 0.5,
     "surface_alpha": 0.54
   },
@@ -28,5 +28,77 @@
     "android",
     "car",
     "harmony"
+  ],
+  "options": [
+    {
+      "id": "lyric_color",
+      "type": "color",
+      "label": "歌词与背景色调",
+      "default": "#F6D2FF",
+      "group": "外观",
+      "order": 10,
+      "bindings": [
+        {
+          "type": "style",
+          "target": "layout:player",
+          "instancePath": "stage",
+          "contributionRef": "bilimusic-examples.dream/layouts/player",
+          "part": "lyrics.current",
+          "property": "color"
+        },
+        {
+          "type": "style",
+          "target": "layout:player",
+          "instancePath": "stage",
+          "contributionRef": "bilimusic-examples.dream/layouts/player",
+          "part": "background",
+          "property": "color"
+        }
+      ]
+    },
+    {
+      "id": "background_opacity",
+      "type": "number",
+      "label": "背景透明度",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "unit": "ratio",
+      "group": "外观",
+      "order": 20,
+      "bindings": [
+        {
+          "type": "style",
+          "target": "layout:player",
+          "instancePath": "stage",
+          "contributionRef": "bilimusic-examples.dream/layouts/player",
+          "part": "background",
+          "property": "opacity"
+        }
+      ]
+    },
+    {
+      "id": "motion_strength",
+      "type": "number",
+      "label": "动效强度",
+      "default": 1,
+      "min": 0,
+      "max": 1,
+      "step": 0.05,
+      "unit": "ratio",
+      "group": "外观",
+      "order": 30,
+      "bindings": [
+        {
+          "type": "style",
+          "target": "layout:player",
+          "instancePath": "stage",
+          "contributionRef": "bilimusic-examples.dream/layouts/player",
+          "part": "decoration",
+          "property": "opacity"
+        }
+      ]
+    }
   ]
 }

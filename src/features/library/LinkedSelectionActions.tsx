@@ -1,6 +1,7 @@
+import {TrackTrimDialog} from '../player/TrackTrimDialog'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
 import {useEffect, useRef, useState, type ReactNode} from 'react'
-import {Download, FolderPlus, ListPlus, Sparkles, Trash2} from '../../shared/icons'
+import {Download, FolderPlus, ListPlus, SkipForward, Sparkles, Trash2} from '../../shared/icons'
 import {FloatingListAction, FloatingListActions} from '../../shared/FloatingListActions'
 import {accountEpoch} from '../../services/accountScope'
 import {commandErrorMessage, removeLinkedVideos} from '../../services/desktopApi'
@@ -33,6 +34,7 @@ export function LinkedSelectionActions({
   readonly toolbarClass?: string
   readonly renderToolbar?: (controls: ReactNode) => ReactNode
 }) {
+  const [trimTracks, setTrimTracks] = useState<Track[]>()
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const matching = useLinkedMatchControls(folderId)
@@ -56,7 +58,7 @@ export function LinkedSelectionActions({
       if (alive.current && epoch === accountEpoch()) setBusy(false)
     }
   }
-  const apply = (target: 'queue' | 'playlist' | 'download') =>
+  const apply = (target: 'trim' | 'queue' | 'playlist' | 'download') =>
     run(async () => {
       const epoch = accountEpoch()
       const intent = playbackIntent()
@@ -64,6 +66,11 @@ export function LinkedSelectionActions({
       const result = await resolveSelectedTracks(selection.selected, current)
       if (!result || !current()) return
       const {tracks, failed} = result
+      if (target === 'trim') {
+        if (failed || !tracks.length) setMessage('部分曲目无法读取，请调整选择后重试')
+        else setTrimTracks(tracks)
+        return
+      }
       if (target === 'download') {
         const download = await prepareDownloadSelection(tracks, undefined, current)
         if (!download || !current()) return
@@ -123,6 +130,7 @@ export function LinkedSelectionActions({
         <FloatingListActions label="视频批量操作">
           <FloatingListAction label="下一首播放" short="下一首" icon={<ListPlus />} data-focus="linked-play-next" disabled={busy} onClick={() => void apply('queue')} />
           <FloatingListAction label="加入歌单" short="加歌单" icon={<FolderPlus />} data-focus="linked-add-to-playlist" disabled={busy} onClick={() => void apply('playlist')} />
+          <FloatingListAction label="跳过片头片尾" short="片头尾" icon={<SkipForward />} data-focus="batch-trim" disabled={busy} onClick={() => void apply('trim')} />
           <FloatingListAction label="下载所选" short="下载" icon={<Download />} data-focus="linked-download" disabled={busy} onClick={() => void apply('download')} />
           <FloatingListAction
             label="自动匹配"
@@ -140,6 +148,7 @@ export function LinkedSelectionActions({
           <FloatingListAction danger label="移除所选" short="移除" icon={<Trash2 />} data-focus="linked-remove-selected" title="每次最多移除 50 个视频" disabled={busy || videoIds.length > 50} onClick={() => setConfirmed(videoIds)} />
         </FloatingListActions>
       )}
+      {trimTracks && <TrackTrimDialog tracks={trimTracks} onClose={() => setTrimTracks(undefined)} />}
       {selection.selecting && feedback && (
         <p className="batch-message" role="status">
           {feedback}

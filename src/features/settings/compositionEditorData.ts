@@ -1,21 +1,29 @@
 import {useSyncExternalStore} from 'react'
 import {
+  VISUAL_LYRIC_SCALE_PARAM,
+  buttonActionLabel,
   collectLayoutRegions,
   collectVisualParamInstances,
   getVisualComposition,
   getScopedDraftOptionParam,
   getVisualSelection,
+  isBuiltinCompositionSnapshot,
   isVisualOptionValueCompatible,
   isVisualParamValueCompatible,
+  normalizeButtonActionId,
   resolveVisualEffectiveAppearance,
   subscribeVisualComposition,
   subscribeVisualSelection,
+  visualActiveCompositionRef,
+  visualActivePresetOptions,
   visualOptionDefaultValue,
   visualDeviceLookupKeys,
   type VisualComposition,
   type VisualLayoutValue,
   type VisualOptionDeclaration,
   type PreparedVisualSelection,
+  type ResolvedButtonBindings,
+  type ResolvedButtonPosition,
   type VisualCatalogListing,
   type VisualCompositionDraft,
   type VisualCompositionState,
@@ -161,11 +169,11 @@ export const SCOPE_OPTIONS = [
 ]
 
 const HOST_CONTROLS_BY_ACCEPT: Readonly<Record<string, readonly string[]>> = {
-  control: ['playPause', 'play', 'pause', 'previous', 'next', 'queue', 'favorite', 'lyrics', 'mode', 'volume', 'back', 'close', 'expand', 'collapse'],
+  control: ['volume'],
   progress: ['seek'],
   artwork: ['cover'],
   title: ['title'],
-  widget: ['volume', 'queue', 'favorite', 'lyrics']
+  widget: ['volume']
 }
 
 export const REASON_LABELS: Readonly<Record<string, string>> = {
@@ -301,9 +309,9 @@ function editorOptionIsOverridden(draft: ReturnType<typeof editorOptionDraft>, o
 
 export function collectEditorOptions(input: CollectEditorOptionsInput): EditorOptionState {
   const snapshot = input.snapshot
-  const declarations = snapshot?.preset?.options
-  if (!snapshot || !declarations?.length) return {params: [], values: {}, overridden: {}}
-  const compositionRef = snapshot.preset?.reference
+  const declarations = visualActivePresetOptions(snapshot)
+  if (!snapshot || !declarations.length) return {params: [], values: {}, overridden: {}}
+  const compositionRef = visualActiveCompositionRef(snapshot)
   const appearance = resolveVisualEffectiveAppearance(snapshot, input.composition, {context: input.context})
   const draft = editorOptionDraft(input)
   const params: DeclaredParam[] = []
@@ -313,8 +321,10 @@ export function collectEditorOptions(input: CollectEditorOptionsInput): EditorOp
     const effective = appearance.options[option.id]
     if (!effective?.active) continue
     const param = editorOptionParam(option)
+    const legacyValue = isBuiltinCompositionSnapshot(snapshot) && effective.source === 'default' && option.default === undefined && Object.prototype.hasOwnProperty.call(appearance.params, option.id) ? appearance.params[option.id] : undefined
     params.push(param)
-    values[param.instanceId] = effective.value
+    const optionValue = option.type === 'enum' && effective.source === 'default' && option.default === undefined ? '' : effective.value
+    values[param.instanceId] = legacyValue !== undefined && isVisualOptionValueCompatible(option, legacyValue) ? legacyValue : optionValue
     overridden[param.instanceId] = editorOptionIsOverridden(draft, option, compositionRef)
   }
   return {params, values, overridden}
@@ -466,15 +476,153 @@ export function presetSelectValueFor(draft: VisualCompositionState) {
   return raw
 }
 
+export type CompositionPresetChoice = {
+  readonly value: string
+  readonly title: string
+  readonly plugin: string
+  readonly label: string
+  readonly optionCount: number
+}
+
+export type CompositionWorkSummary = {
+  readonly hasCustomWork: boolean
+  readonly hasLegacyWork: boolean
+  readonly hasLayoutEdits: boolean
+  readonly hasRegionBindings: boolean
+  readonly hasButtonBindings: boolean
+  readonly hasLyricScale: boolean
+  readonly hasParamOverrides: boolean
+  readonly hasOptionOverrides: boolean
+  readonly tags: readonly string[]
+  readonly suggestedPanel: 'layout' | 'lyrics' | 'advanced'
+}
+
+export function availablePresetChoicesFor(catalog: VisualCatalogListing | undefined): CompositionPresetChoice[] {
+  const choices: CompositionPresetChoice[] = []
+  for (const record of catalog?.available ?? []) {
+    if (record.category !== 'presets') continue
+    const optionCount = Array.isArray(record.document.options) ? record.document.options.length : 0
+    choices.push({
+      value: record.reference,
+      title: record.title,
+      plugin: record.plugin,
+      label: record.title,
+      optionCount
+    })
+  }
+  return choices
+}
+
+export function unavailablePresetReasonFor(catalog: VisualCatalogListing | undefined, value: string): string | undefined {
+  if (!value || value === '__builtin' || value === '__inherit') return undefined
+  if (catalog?.available.some(record => record.category === 'presets' && record.reference === value)) return undefined
+  const unavailable = catalog?.unavailable.find(item => item.category === 'presets' && item.reference === value)
+  if (unavailable) return REASON_LABELS[unavailable.reason] ?? unavailable.reason
+  if (!catalog) return undefined
+  return '暂不可用，可能已停用或卸载'
+}
+
+export function inheritedPresetChoiceFor(draft: VisualCompositionState, catalog?: VisualCatalogListing): {readonly value: string; readonly label: string} | undefined {
+  const globalPreset = draft.intents.global.preset
+  if (!globalPreset) return undefined
+  if (globalPreset.kind === 'plugin') {
+    const title = recordTitle(globalPreset.ref, catalog) ?? '暂不可用'
+    return {value: '__inherit', label: `跟随全局 · ${title}`}
+  }
+  return {value: '__inherit', label: '跟随全局 · 内置播放器'}
+}
+
+function hasScopedKeyedEntry(table: Readonly<Record<string, unknown>> | undefined, scopeKeys: ReadonlySet<string>): boolean {
+  if (!table) return false
+  for (const key of Object.keys(table)) {
+    const separator = key.indexOf('|')
+    if (separator > 0 && scopeKeys.has(key.slice(0, separator))) return true
+  }
+  return false
+}
+
+function hasNonEmptyScopedRecord(table: Readonly<Record<string, object>> | undefined, scopeKeys: ReadonlySet<string>): boolean {
+  if (!table) return false
+  for (const key of scopeKeys) {
+    const entry = table[key]
+    if (entry && Object.keys(entry).length > 0) return true
+  }
+  return false
+}
+
+function hasNonPresetTarget(entry: Readonly<Record<string, unknown>> | undefined): boolean {
+  if (!entry) return false
+  return Object.keys(entry).some(target => target !== 'preset')
+}
+
+function inspectLegacyParamKeys(state: VisualCompositionState, deviceKeys: readonly string[], includeGlobal: boolean) {
+  let hasLyricScale = false
+  let hasLegacyParams = false
+  const visit = (record: Readonly<Record<string, unknown>> | undefined) => {
+    if (!record) return
+    for (const key of Object.keys(record)) {
+      if (key === VISUAL_LYRIC_SCALE_PARAM) hasLyricScale = true
+      else hasLegacyParams = true
+    }
+  }
+  if (includeGlobal) {
+    visit(state.composition.params)
+    visit(state.composition.paramsByScope?.global)
+  }
+  for (const key of deviceKeys) visit(state.composition.paramsByScope?.[key])
+  return {hasLyricScale, hasLegacyParams}
+}
+
+export function summarizeCompositionWork(state: VisualCompositionState, scope: {readonly device: string; readonly window?: string}): CompositionWorkSummary {
+  const deviceKeys = visualDeviceLookupKeys(scope.device, scope.window)
+  const localPresetBuiltin = deviceKeys.some(key => state.intents.devices[key]?.preset?.kind === 'builtin')
+  const includeGlobal = !localPresetBuiltin
+  const scopeKeys = new Set(includeGlobal ? [...deviceKeys, 'global'] : deviceKeys)
+  const hasLayoutEdits = hasScopedKeyedEntry(state.composition.layouts, scopeKeys) || hasScopedKeyedEntry(state.composition.adjustments, scopeKeys)
+  const hasDeviceRegionBindings = deviceKeys.some(key => hasNonPresetTarget(state.intents.devices[key]))
+  const hasGlobalRegionBindings = includeGlobal && (Object.keys(state.intents.regions).length > 0 || hasNonPresetTarget(state.intents.global))
+  const hasRegionBindings = hasDeviceRegionBindings || hasGlobalRegionBindings
+  const hasButtonBindings = hasNonEmptyScopedRecord(state.composition.buttonBindings, scopeKeys)
+  const {hasLyricScale, hasLegacyParams} = inspectLegacyParamKeys(state, deviceKeys, includeGlobal)
+  const hasInstanceOverrides = hasNonEmptyScopedRecord(state.composition.instanceParams, scopeKeys)
+  const hasOptionOverrides = hasNonEmptyScopedRecord(state.composition.optionParams, scopeKeys)
+  const hasParamOverrides = hasLegacyParams || hasInstanceOverrides
+  const tags: string[] = []
+  if (hasButtonBindings) tags.push('按钮配置')
+  if (hasLayoutEdits) tags.push('布局与顺序')
+  if (hasRegionBindings) tags.push('控件绑定')
+  if (hasLyricScale) tags.push('歌词字号')
+  if (hasOptionOverrides) tags.push('选项微调')
+  if (hasLegacyParams) tags.push('旧版参数')
+  else if (hasInstanceOverrides) tags.push('外观参数')
+  let suggestedPanel: CompositionWorkSummary['suggestedPanel'] = 'layout'
+  if (!hasLayoutEdits && !hasRegionBindings && !hasButtonBindings) {
+    if (hasOptionOverrides || hasParamOverrides) suggestedPanel = 'advanced'
+    else if (hasLyricScale) suggestedPanel = 'lyrics'
+  }
+  return {
+    hasCustomWork: hasLayoutEdits || hasRegionBindings || hasButtonBindings || hasLyricScale || hasParamOverrides || hasOptionOverrides,
+    hasLegacyWork: hasLegacyParams,
+    hasLayoutEdits,
+    hasRegionBindings,
+    hasButtonBindings,
+    hasLyricScale,
+    hasParamOverrides,
+    hasOptionOverrides,
+    tags,
+    suggestedPanel
+  }
+}
+
 export function presetSelectOptionsFor(catalog: VisualCatalogListing | undefined, value: string) {
   const options: {value: string; label: string}[] = [
     {value: '__builtin', label: '内置播放器'},
     {value: '__inherit', label: '跟随上层 / 预设'}
   ]
   for (const record of catalog?.available ?? []) {
-    if (record.category === 'presets') options.push({value: record.reference, label: `${record.title} · ${record.plugin}`})
+    if (record.category === 'presets') options.push({value: record.reference, label: record.title})
   }
-  if (!options.some(option => option.value === value)) options.push({value, label: `当前：${value}`})
+  if (!options.some(option => option.value === value)) options.push({value, label: '当前搭配暂不可用'})
   return options
 }
 
@@ -496,6 +644,7 @@ export type CompositionDiffItem = ReturnType<typeof import('../visual/index').di
 
 export function diffKindLabel(kind: CompositionDiffItem['kind']): string {
   if (kind === 'binding') return '绑定'
+  if (kind === 'button-bindings') return '按钮'
   if (kind === 'layout') return '布局树'
   if (kind === 'adjustment') return '区域调整'
   if (kind === 'instance-params') return '实例参数'
@@ -507,6 +656,10 @@ export function diffTargetLabel(item: CompositionDiffItem): string {
   if (item.kind === 'params') return item.key
   if (item.kind === 'instance-params') return `${item.instancePath} · ${item.param}`
   if (item.kind === 'option-params') return item.key
+  if (item.kind === 'button-bindings') {
+    const surfaceTarget = `layout:${item.surface}`
+    return `${importLayoutTargetLabel(surfaceTarget)} · 按钮位置`
+  }
   if (item.kind === 'adjustment') return `${item.target} · ${item.region}`
   return item.target
 }
@@ -515,6 +668,7 @@ export function diffItemKey(item: CompositionDiffItem): string {
   if (item.kind === 'params') return `params:${item.scope ?? 'global'}:${item.key}`
   if (item.kind === 'instance-params') return `instance-params:${item.scope}:${item.key}:${item.param}`
   if (item.kind === 'option-params') return `option-params:${item.scope}:${item.compositionRef ?? ''}:${item.key}`
+  if (item.kind === 'button-bindings') return `button-bindings:${item.scope}:${item.compositionRef}:${item.surface}:${item.layoutRef}:${item.positionId}`
   if (item.kind === 'layout') return `layout:${item.device}:${item.target}`
   if (item.kind === 'adjustment') return `adjustment:${item.device}:${item.target}:${item.region}`
   return `binding:${item.scope}:${item.target}`
@@ -579,6 +733,9 @@ const IMPORT_PARAM_LABELS: Readonly<Record<string, string>> = {
   blur: '背景模糊',
   caption: '中心短句',
   lyric_scale: '歌词字号',
+  lyric_align: '歌词对齐',
+  lyric_opacity: '非当前歌词透明度',
+  show_mode: '显示播放模式',
   surface_alpha: '表面透明度'
 }
 
@@ -602,6 +759,7 @@ export function importDeviceLabel(device: string, windowName?: string): string {
 
 export function importDiffScopeLabel(item: CompositionDiffItem): string {
   if (item.kind === 'binding') return importDeviceLabel(item.scope)
+  if (item.kind === 'button-bindings') return importDeviceLabel(item.scope)
   if (item.kind === 'params' || item.kind === 'instance-params' || item.kind === 'option-params') return importDeviceLabel(item.scope ?? 'global')
   return importDeviceLabel(item.device)
 }
@@ -631,6 +789,10 @@ export function importDiffTargetLabel(item: CompositionDiffItem, declaredParams?
   if (item.kind === 'params') return importParamLabel(item.key, declaredParams, paramIndex)
   if (item.kind === 'instance-params') return importParamLabel(item.param, declaredParams, paramIndex)
   if (item.kind === 'option-params') return importParamLabel(item.key, declaredParams, paramIndex)
+  if (item.kind === 'button-bindings') {
+    const surfaceTarget = `layout:${item.surface}`
+    return `${importLayoutTargetLabel(surfaceTarget)} · 按钮功能`
+  }
   if (item.kind === 'adjustment') return `${importLayoutTargetLabel(item.target)} · ${compositionRegionPublicLabel(item.region)}`
   if (item.kind === 'layout') return `${importLayoutTargetLabel(item.target)}布局`
   return importBindingTargetLabel(item.target)
@@ -662,8 +824,15 @@ function sanitizeImportRegionNames(value: string): string {
   return value.replace(/\b(?:player|lyrics)\.[a-z0-9_]+\b/g, id => compositionRegionPublicLabel(id))
 }
 
+function importButtonBindingValueLabel(value: string): string {
+  if (value === '默认' || value === '空白') return value
+  const id = normalizeButtonActionId(value)
+  return id ? buttonActionLabel(id) : value
+}
+
 export function importDiffValueLabel(item: CompositionDiffItem, value: string): string {
   if (item.kind === 'params' || item.kind === 'instance-params' || item.kind === 'option-params') return value
+  if (item.kind === 'button-bindings') return importButtonBindingValueLabel(value)
   if (item.kind === 'layout') return importLayoutValueLabel(value)
   if (item.kind === 'adjustment') return sanitizeImportRegionNames(value)
   return importChoiceValueLabel(value)
@@ -674,4 +843,142 @@ export function footerStatusText(applying: boolean, notice: string, catalogError
   if (notice) return notice
   if (catalogError) return catalogError
   return '更改只在点击应用后生效'
+}
+
+const TOP_BAR_CONTAINER_IDS = new Set(['player.topbar', 'lyrics.topbar'])
+const META_CONTAINER_IDS = new Set(['player.meta_action_row', 'player.meta'])
+const TOP_ACTION_REGION_IDS = new Set(['player.back', 'lyrics.back', 'player.actions', 'lyrics.actions'])
+const TITLE_REGION_IDS = new Set(['player.title', 'player.top', 'lyrics.title', 'lyrics.top'])
+const FAVORITE_REGION_IDS = new Set(['player.favorite', 'lyrics.favorite'])
+const CONTAINER_NODE_TYPES = new Set(['column', 'row', 'stack', 'scroll', 'grid', 'panel'])
+
+type RegionPlacementInfo = {
+  readonly inTopBar: boolean
+  readonly inMetaRow: boolean
+  readonly isFirstVisibleRow: boolean
+  readonly sharesRowWithTopAction: boolean
+  readonly isAfterFlex: boolean
+  readonly indexInRow: number
+  readonly rowLength: number
+}
+
+function isRowSpacerOrTitle(node: VisualLayoutNode): boolean {
+  if (node.grow && node.grow > 0) return true
+  return node.type === 'region' && Boolean(node.id && TITLE_REGION_IDS.has(node.id))
+}
+
+function isVisibleContainerNode(node: VisualLayoutNode): boolean {
+  return !node.hidden && CONTAINER_NODE_TYPES.has(node.type)
+}
+
+function recordRowRegionPlacement(placements: Map<string, RegionPlacementInfo>, children: readonly VisualLayoutNode[], parentIds: readonly string[], isFirstVisibleRow: boolean) {
+  const visible = children.filter(child => !child.hidden)
+  const inTopBar = parentIds.some(id => TOP_BAR_CONTAINER_IDS.has(id))
+  const inMetaRow = parentIds.some(id => META_CONTAINER_IDS.has(id))
+  const sharesRowWithTopAction = visible.some(child => child.type === 'region' && Boolean(child.id && TOP_ACTION_REGION_IDS.has(child.id)))
+  let seenFlexOrTitle = false
+  for (let index = 0; index < visible.length; index++) {
+    const child = visible[index]
+    if (child.type === 'region' && child.id && !placements.has(child.id)) {
+      placements.set(child.id, {
+        inTopBar,
+        inMetaRow,
+        isFirstVisibleRow,
+        sharesRowWithTopAction,
+        isAfterFlex: seenFlexOrTitle,
+        indexInRow: index,
+        rowLength: visible.length
+      })
+    }
+    if (isRowSpacerOrTitle(child)) seenFlexOrTitle = true
+  }
+}
+
+function collectRegionPlacements(root: VisualLayoutNode | undefined): Map<string, RegionPlacementInfo> {
+  const placements = new Map<string, RegionPlacementInfo>()
+  if (!root) return placements
+  let firstRowClaimed = false
+
+  const visit = (node: VisualLayoutNode, parentIds: readonly string[]) => {
+    if (node.hidden) return
+    const nextIds = typeof node.id === 'string' && node.id.length > 0 ? [...parentIds, node.id] : parentIds
+    const children = node.children ?? []
+    if (node.type === 'row') {
+      const hasVisibleRegion = children.some(child => !child.hidden && child.type === 'region' && Boolean(child.id))
+      const isFirstVisibleRow = hasVisibleRegion && !firstRowClaimed
+      if (isFirstVisibleRow) firstRowClaimed = true
+      recordRowRegionPlacement(placements, children, nextIds, isFirstVisibleRow)
+    }
+    for (const child of children) {
+      if (isVisibleContainerNode(child)) visit(child, nextIds)
+    }
+  }
+
+  visit(root, [])
+  return placements
+}
+
+function isTopBarFavoritePlacement(regionId: string, info: RegionPlacementInfo | undefined): boolean {
+  if (!info || !FAVORITE_REGION_IDS.has(regionId) || info.inMetaRow) return false
+  return info.inTopBar || info.sharesRowWithTopAction || info.isFirstVisibleRow
+}
+
+function topPositionLabel(info: RegionPlacementInfo): string {
+  const onRight = info.isAfterFlex || (info.rowLength > 1 && info.indexInRow === info.rowLength - 1)
+  return onRight ? '右上角按钮' : '左上角按钮'
+}
+
+function normalizeSinglePosition(position: ResolvedButtonPosition, info: RegionPlacementInfo | undefined): ResolvedButtonPosition {
+  if (position.kind === 'empty-slot') {
+    if (position.group !== 'top' && isTopBarFavoritePlacement(position.regionId, info)) {
+      return {...position, group: 'top', groupLabel: '顶部'}
+    }
+    return position
+  }
+  if (isTopBarFavoritePlacement(position.regionId, info)) {
+    const nextLabel = info ? topPositionLabel(info) : '右上角按钮'
+    if (position.group === 'top' && position.label === nextLabel) return position
+    return {...position, group: 'top', groupLabel: '顶部', label: nextLabel}
+  }
+  if (position.group === 'top' && position.label === '右上角按钮' && info && !info.isAfterFlex && info.indexInRow === 0) {
+    return {...position, label: '左上角按钮'}
+  }
+  if (position.label === '喜欢位置') {
+    const nextLabel = info?.isAfterFlex ? '曲目右侧按钮' : '曲目旁按钮'
+    return {...position, label: nextLabel}
+  }
+  return position
+}
+
+/** Reclassify and rename resolver positions purely from their rendered layout placement
+ * (never by package name) so top-row favorite buttons live under「顶部」with positional labels. */
+export function normalizeButtonBindingsPresentation(model: ResolvedButtonBindings, layoutRoot: VisualLayoutNode | undefined): ResolvedButtonBindings {
+  if (!model.positions.length) return model
+  const placements = collectRegionPlacements(layoutRoot)
+  let changed = false
+  const positions = model.positions.map(position => {
+    const next = normalizeSinglePosition(position, placements.get(position.regionId))
+    if (next !== position) changed = true
+    return next
+  })
+  if (!changed) return model
+  const positionById = new Map<string, ResolvedButtonPosition>()
+  const byRegion = new Map<string, ResolvedButtonPosition[]>()
+  const pendingEmptySlots: ResolvedButtonPosition[] = []
+  for (const position of positions) {
+    positionById.set(position.id, position)
+    const bucket = byRegion.get(position.regionId)
+    if (bucket) bucket.push(position)
+    else byRegion.set(position.regionId, [position])
+    if (position.pendingEmpty) pendingEmptySlots.push(position)
+  }
+  const positionsByRegion = new Map<string, readonly ResolvedButtonPosition[]>()
+  for (const [regionId, list] of byRegion) positionsByRegion.set(regionId, Object.freeze(list))
+  return {
+    ...model,
+    positions: Object.freeze(positions),
+    positionById,
+    positionsByRegion,
+    pendingEmptySlots: Object.freeze(pendingEmptySlots)
+  }
 }

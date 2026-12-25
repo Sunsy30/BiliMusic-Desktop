@@ -266,7 +266,7 @@ fn unauthorized() -> Response {
     let mut response = (StatusCode::UNAUTHORIZED, "缺少或无效的访问令牌").into_response();
     response.headers_mut().insert(
         WWW_AUTHENTICATE,
-        HeaderValue::from_static("Bearer realm=\"bmmcp\""),
+        HeaderValue::from_static("Bearer realm=\"bilimusic\""),
     );
     response
 }
@@ -321,7 +321,7 @@ mod tests {
                 .unwrap()
                 .to_str()
                 .unwrap(),
-            "Bearer realm=\"bmmcp\""
+            "Bearer realm=\"bilimusic\""
         );
         assert_eq!(
             harness.status(listing(), Some("wrong"), None).await,
@@ -459,7 +459,7 @@ mod tests {
                 .unwrap()
                 .to_str()
                 .unwrap(),
-            "Bearer realm=\"bmmcp\""
+            "Bearer realm=\"bilimusic\""
         );
         // The rejected request never reached the tool executor.
         assert_eq!(seen.0.lock().unwrap().len(), 1);

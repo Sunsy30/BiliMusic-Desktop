@@ -108,7 +108,7 @@ export function admitFeedbackFollowUp(pool, addressHash) {
   return admitFeedbackAccess(pool, `follow-up:${addressHash}`, FOLLOW_UP_ATTEMPT_LIMIT, '补充反馈过于频繁，请稍后再试。')
 }
 
-async function admitFeedbackAccess(pool, addressHash, maxAttempts, message) {
+export async function admitFeedbackAccess(pool, addressHash, maxAttempts, message) {
   const {
     rows: [allowed]
   } = await pool.query(
@@ -151,7 +151,7 @@ export async function lookupFeedbackUpdates(pool, input) {
   }
   const {rows} = await pool.query(
     `SELECT f.id,${updateRevisionSql} AS "updateRevision" FROM feedback f
-    WHERE f.tracking_key_hash=ANY($1::text[]) AND f.anonymous=false
+    WHERE (f.tracking_key_hash=ANY($1::text[]) OR f.id IN (SELECT feedback_id FROM feedback_device_keys WHERE key_hash=ANY($1::text[]))) AND f.anonymous=false
       AND (f.status_changed_at IS NOT NULL OR f.last_user_reply_at IS NOT NULL)`,
     [[...new Set(keys)].map(hashTrackingKey)]
   )
@@ -177,7 +177,7 @@ async function lookupFeedbackByHash(db, hash) {
       'hasDiagnostic',follow_up.has_diagnostic)) ORDER BY follow_up.created_at,follow_up.id)
       FROM (SELECT id,body,created_at,diagnostic IS NOT NULL AS has_diagnostic FROM feedback_follow_ups
         WHERE feedback_id=f.id ORDER BY created_at DESC,id DESC LIMIT $3) follow_up),'[]'::jsonb) AS follow_ups
-    FROM feedback f WHERE f.tracking_key_hash=$1 AND f.anonymous=false`,
+    FROM feedback f WHERE (f.tracking_key_hash=$1 OR f.id IN (SELECT feedback_id FROM feedback_device_keys WHERE key_hash=$1)) AND f.anonymous=false`,
     [hash, REPLY_LIMIT, FOLLOW_UP_LIMIT]
   )
   if (!item) throw feedbackNotFound()
@@ -228,7 +228,7 @@ async function findFollowUpTarget(db, hash, lock = false) {
     rows: [item]
   } = await db.query(
     `SELECT f.id,${canFollowUpSql} AS allowed FROM feedback f
-    WHERE f.tracking_key_hash=$1 AND f.anonymous=false${lock ? ' FOR UPDATE' : ''}`,
+    WHERE (f.tracking_key_hash=$1 OR f.id IN (SELECT feedback_id FROM feedback_device_keys WHERE key_hash=$1)) AND f.anonymous=false${lock ? ' FOR UPDATE' : ''}`,
     [hash]
   )
   if (!item) throw feedbackNotFound()
@@ -327,7 +327,7 @@ export async function confirmFeedbackResolution(pool, input) {
       rows: [item]
     } = await client.query(
       `SELECT f.id,f.status,${completionRevisionSql} AS completion_revision
-      FROM feedback f WHERE f.tracking_key_hash=$1 AND f.anonymous=false FOR UPDATE`,
+      FROM feedback f WHERE (f.tracking_key_hash=$1 OR f.id IN (SELECT feedback_id FROM feedback_device_keys WHERE key_hash=$1)) AND f.anonymous=false FOR UPDATE`,
       [hash]
     )
     if (!item) throw feedbackNotFound()

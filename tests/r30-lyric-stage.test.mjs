@@ -826,3 +826,45 @@ test('custom lyric layouts keep decorations outside the scrolling text and relea
   }
   assert.ok(region.querySelector('.lyric-stage-decoration') === null)
 })
+
+test('line-only stagger uses the authored span across graphemes and restores the original spans', async () => {
+  const world = visualWorld()
+  const verse = {
+    ...documents.bilingual,
+    tracks: [
+      {
+        target: 'text.word',
+        property: 'opacity',
+        keys: [
+          [0, 0],
+          [0.05, 1],
+          [1, 1]
+        ],
+        stagger: -0.6
+      }
+    ]
+  }
+  world.documents.set('luna.type/effects/bilingual-stagger', {document: verse})
+  const lines = [{timeMs: 1000, endTimeMs: 2000, text: '月光在指尖停泊，湖面的星光晃动'}]
+  const playback = makePlayback({progressSeconds: 1.2, durationSeconds: 100})
+  const stage = await stageFixture('studio.split/presets/clear-dream-stage', lines, playback, {world})
+  const scope = manualScope()
+  const dom = setupDom(lines, {activeIndex: 0, fallbackLine: true})
+  const controller = api.createLyricStageController({root: dom.root, selection: stage.selection, model: stage.model, scheduler: api.getSharedVisualScheduler(scope), decorationRoot: dom.decoration, scope})
+  const clusters = dom.root.querySelectorAll('[data-stage-cluster]')
+  const last = clusters[clusters.length - 1]
+  try {
+    controller.start()
+    assert.equal(clusters[0].style.opacity, '1')
+    assert.ok(Number(last.style.opacity) < 0.2)
+    playback.progressSeconds = 1.55
+    controller.paint()
+    assert.equal(last.style.opacity, '0')
+    playback.progressSeconds = 1.7
+    controller.paint()
+    assert.equal(last.style.opacity, '1')
+  } finally {
+    controller.destroy()
+  }
+  assert.equal(last.getAttribute('style') ?? '', '')
+})

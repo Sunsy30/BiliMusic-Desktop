@@ -1,5 +1,18 @@
 import type {SubtitlePreference} from '../domain/subtitleLanguage'
 
+export type SubtitleMode = 'subtitles' | 'lyrics' | 'off'
+
+// Legacy enabled meant using subtitles only when lyrics were missing.
+export function readSubtitleMode(): SubtitleMode {
+  const value = localStorage.getItem('lyrics-subtitles')
+  if (value === 'true') return 'lyrics'
+  return value === 'subtitles' ? 'subtitles' : 'off'
+}
+
+export function storeSubtitleMode(mode: SubtitleMode) {
+  localStorage.setItem('lyrics-subtitles', mode === 'subtitles' ? mode : String(mode === 'lyrics'))
+}
+
 const storageKey = 'lyrics-subtitle-language'
 const languageTag = /^[a-z0-9_-]{1,48}$/i
 

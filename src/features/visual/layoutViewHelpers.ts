@@ -94,8 +94,11 @@ export function hasRegionRole(root: VisualLayoutNode, id: string, role: string, 
   return found
 }
 
-export function hasSimultaneousDisplay(root: VisualLayoutNode): boolean {
-  return hasRegionRole(root, 'player.cover', 'artwork') && hasRegionRole(root, 'player.lyrics', 'text.line')
+export function hasDedicatedCoverAndLyrics(root: VisualLayoutNode): boolean {
+  // Match displayContentFor: a dedicated artwork region suppresses the
+  // compact fallback even when hidden. Hiding it must not introduce a
+  // switch to an empty cover or leave the lyrics in a stale cover mode.
+  return hasRegionRole(root, 'player.cover', 'artwork', {includeHidden: true}) && hasRegionRole(root, 'player.lyrics', 'text.line')
 }
 
 export function layoutRequiresLyricsToggle(root: VisualLayoutNode): boolean {
@@ -122,19 +125,36 @@ export function layoutHasLyricsToggle(root: VisualLayoutNode, options: {readonly
 }
 
 /** Required capabilities follow what the active layout can actually display.
- * A layout that presents cover and lyrics together has no exclusive display
+ * A layout with separate cover and lyrics regions has no exclusive display
  * to switch unless the host supplied a real switch or the document requires
  * one. In that case the lyrics toggle capability stays required so the safety
  * rail can restore a missing or clipped switch without faking a mounted
  * control. */
 export function requiredCapabilitiesForLayout(root: VisualLayoutNode | undefined, surface: string, options: {readonly hostDisplayToggle?: boolean; readonly playerBarHost?: PlayerBarHostProfile} = {}): readonly LayoutHostCapability[] {
   const required = surface === 'player-bar' && options.playerBarHost ? requiredCapabilitiesForPlayerBarHost(options.playerBarHost) : requiredCapabilitiesForSurface(surface)
-  if (!root || options.hostDisplayToggle || layoutRequiresLyricsToggle(root) || !hasSimultaneousDisplay(root)) return required
+  if (!root || options.hostDisplayToggle || layoutRequiresLyricsToggle(root) || !hasDedicatedCoverAndLyrics(root)) return required
   return required.filter(capability => capability !== 'lyrics')
 }
 
 export function isWidgetEntry(entry: VisualEffectiveEntry | undefined): entry is VisualEffectiveEntry {
   return Boolean(entry && entry.kind === 'plugin' && entry.category === 'widgets' && entry.document)
+}
+
+type ExplicitRegionChoice = 'host' | 'builtin' | 'off'
+
+/** Only a resolved, hosted selection is an explicit user choice.
+ * Automatic built-in defaults and missing/revoked fallback entries keep
+ * `source: 'builtin'` (or carry a fallback reason), so they continue to use
+ * the host's default content without being treated as explicit bindings.
+ * Explicit `builtin` ("宿主内置") deliberately resolves back to that same
+ * default host content, while `host/controls/*` and `off` replace it. */
+export function explicitRegionChoice(entry: VisualEffectiveEntry | undefined): ExplicitRegionChoice | undefined {
+  if (!entry || entry.source === 'builtin') return undefined
+  if (entry.kind === 'builtin' && entry.reason) return undefined
+  if (entry.kind === 'off') return 'off'
+  if (entry.kind === 'host') return 'host'
+  if (entry.kind === 'builtin') return 'builtin'
+  return undefined
 }
 
 export function hostControlOf(entry: VisualEffectiveEntry | undefined): string | undefined {

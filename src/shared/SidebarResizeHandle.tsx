@@ -1,22 +1,23 @@
 import {useLayoutEffect, useRef} from 'react'
 
 const storageKey = 'bilimusic-library-width'
-const defaultWidth = 210
+const holdDelay = 350
 const minWidth = 180
 const maxWidth = 420
 
-export function SidebarResizeHandle() {
+export function SidebarResizeHandle({tablet = false}: {readonly tablet?: boolean}) {
+  const defaultWidth = tablet ? 236 : 210
   const handle = useRef<HTMLDivElement>(null)
   const preferred = useRef(defaultWidth)
   const width = useRef(defaultWidth)
-  const drag = useRef<{pointerId: number; x: number; width: number} | null>(null)
-  const limit = () => Math.max(minWidth, Math.min(maxWidth, (handle.current?.parentElement?.clientWidth ?? 1180) - 68 - 560))
+  const drag = useRef<{pointerId: number; x: number; y: number; width: number; timer?: number} | null>(null)
+  const maximum = useRef(maxWidth)
   const apply = (value: number) => {
-    const next = Math.round(Math.max(minWidth, Math.min(limit(), value)))
+    const next = Math.round(Math.max(minWidth, Math.min(maximum.current, value)))
     width.current = next
     handle.current?.parentElement?.style.setProperty('--library-width', `${next}px`)
     handle.current?.setAttribute('aria-valuenow', String(next))
-    handle.current?.setAttribute('aria-valuemax', String(limit()))
+    handle.current?.setAttribute('aria-valuemax', String(maximum.current))
   }
   const save = (value: number) => {
     apply(value)
@@ -27,12 +28,13 @@ export function SidebarResizeHandle() {
       /* Keep resizing available when storage is full. */
     }
   }
-  const finish = (commit: boolean) => {
+  const finish = (pointerId: number, commit: boolean) => {
     const active = drag.current
-    if (!active) return
+    if (!active || active.pointerId !== pointerId) return
+    window.clearTimeout(active.timer)
     drag.current = null
     delete handle.current?.parentElement?.dataset.resizingSidebar
-    if (commit) save(width.current)
+    if (commit && active.timer === undefined) save(width.current)
     else apply(active.width)
     if (handle.current?.hasPointerCapture(active.pointerId)) handle.current.releasePointerCapture(active.pointerId)
   }
@@ -46,16 +48,22 @@ export function SidebarResizeHandle() {
     } catch {
       /* Use the default width if storage is unavailable. */
     }
-    apply(preferred.current)
-    const observer = new ResizeObserver(() => {
+    const measure = () => {
+      const style = getComputedStyle(shell)
+      const available = shell.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+      maximum.current = Math.max(minWidth, Math.min(maxWidth, Math.floor(available) - (tablet ? 76 : 68) - 560))
       if (!drag.current) apply(preferred.current)
-    })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
     observer.observe(shell)
     return () => {
       observer.disconnect()
+      window.clearTimeout(drag.current?.timer)
+      drag.current = null
       delete shell.dataset.resizingSidebar
     }
-  }, [])
+  }, [tablet])
 
   /* eslint-disable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex -- A focusable role="separator" is an ARIA widget; jsx-a11y's static role table treats separator as non-interactive. */
   return (
@@ -70,24 +78,34 @@ export function SidebarResizeHandle() {
       aria-valuemin={minWidth}
       aria-valuemax={maxWidth}
       aria-valuenow={defaultWidth}
+      onContextMenu={event => event.preventDefault()}
       onPointerDown={event => {
-        if (event.button !== 0) return
+        if (event.button !== 0 || drag.current || !event.isPrimary) return
         event.preventDefault()
-        drag.current = {
-          pointerId: event.pointerId,
-          x: event.clientX,
-          width: width.current
+        const {pointerId, clientX: x, clientY: y, currentTarget} = event
+        currentTarget.setPointerCapture(pointerId)
+        const activate = () => {
+          if (drag.current?.pointerId !== pointerId) return
+          drag.current.timer = undefined
+          currentTarget.parentElement!.dataset.resizingSidebar = 'true'
         }
-        event.currentTarget.setPointerCapture(event.pointerId)
-        event.currentTarget.parentElement!.dataset.resizingSidebar = 'true'
+        drag.current = {pointerId, x, y, width: width.current}
+        if (tablet && event.pointerType === 'touch') drag.current.timer = window.setTimeout(activate, holdDelay)
+        else activate()
       }}
       onPointerMove={event => {
         const active = drag.current
-        if (active?.pointerId === event.pointerId) apply(active.width + event.clientX - active.x)
+        if (active?.pointerId !== event.pointerId) return
+        const dx = event.clientX - active.x
+        if (active.timer !== undefined) {
+          if (Math.hypot(dx, event.clientY - active.y) > 8) finish(event.pointerId, false)
+          return
+        }
+        apply(active.width + dx)
       }}
-      onPointerUp={() => finish(true)}
-      onPointerCancel={() => finish(false)}
-      onLostPointerCapture={() => finish(true)}
+      onPointerUp={event => finish(event.pointerId, true)}
+      onPointerCancel={event => finish(event.pointerId, false)}
+      onLostPointerCapture={event => finish(event.pointerId, false)}
       onDoubleClick={() => save(defaultWidth)}
       onKeyDown={event => {
         if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -95,7 +113,7 @@ export function SidebarResizeHandle() {
           save(width.current + (event.key === 'ArrowLeft' ? -10 : 10))
         } else if (event.key === 'Home' || event.key === 'End') {
           event.preventDefault()
-          save(event.key === 'Home' ? minWidth : limit())
+          save(event.key === 'Home' ? minWidth : maximum.current)
         }
       }}
     />

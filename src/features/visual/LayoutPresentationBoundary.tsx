@@ -9,7 +9,7 @@ export function LayoutPresentationBoundary({presentation, styleOverrides, childr
   const sheet = useMemo(() => (hasPresentation || hasOverrides ? compilePartRules(presentation, id, styleOverrides) : ''), [presentation, id, styleOverrides, hasPresentation, hasOverrides])
   if (!hasPresentation && !hasOverrides) return <>{children}</>
   return (
-    <div className="presentation-boundary" data-presentation={id}>
+    <div id={'visual-layout-' + id} className="presentation-boundary" data-presentation={id}>
       {children}
       <style>{sheet}</style>
     </div>

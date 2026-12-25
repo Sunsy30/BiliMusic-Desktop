@@ -407,10 +407,18 @@ function renderFloatingLines({
     )
   }
   return (
-    <div className="floating-lyric-lines" onPointerDown={dragStart}>
+    <div className="floating-lyric-lines" data-reading={displayLanguage === 'romanization' || undefined} onPointerDown={dragStart}>
       {renderSlots.map(({line, index, active}, slot) => (
         <div key={slot} data-slot={slot} className={`floating-lyric-line ${active ? 'current' : 'upcoming'}`}>
-          <FloatingLyricMarquee identity={`${frame?.id}:${index}:${line?.timeMs}:${line?.text}`} line={line} active={active} timeMs={timeMs} clock={clock} centerSlot={alignment === 'center' ? slot : undefined} nextTimeMs={lines[index + 1]?.timeMs}>
+          <FloatingLyricMarquee
+            identity={`${frame?.id}:${index}:${line?.timeMs}:${line?.text}`}
+            line={line}
+            active={active || (displayLanguage === 'romanization' && Boolean(renderSlots[1]?.active))}
+            timeMs={timeMs}
+            clock={clock}
+            centerSlot={alignment === 'center' && displayLanguage !== 'romanization' ? slot : undefined}
+            nextTimeMs={lines[index + 1]?.timeMs}
+          >
             {floatingLineContent(line, active, slot, lines, frame, timeMs, clock)}
           </FloatingLyricMarquee>
         </div>
@@ -450,7 +458,7 @@ function layoutSurfaceState(layout: FloatingLyricsLayout | undefined, viewportWi
   const compactLayout = Boolean(layout && !builtinLayout && isFloatingLayoutCompact(viewportWidth))
   const layoutHasTranslation = Boolean(layout && floatingLayoutRendersRole(layout, 'translation', viewportWidth))
   let compactSlots = slots
-  if (compactLayout) compactSlots = displayLanguage === 'bilingual' && !layoutHasTranslation ? slots : singleFloatingSlot(slots)
+  if (compactLayout) compactSlots = displayLanguage === 'romanization' || (displayLanguage === 'bilingual' && !layoutHasTranslation) ? slots : singleFloatingSlot(slots)
   const compactOriginalSlots = compactLayout ? singleFloatingSlot(originalSlots) : originalSlots
   const layoutTitleVisible = Boolean(layout && floatingLayoutRendersRole(layout, 'title', viewportWidth))
   const layoutTitleDeclared = Boolean(layout && floatingLayoutDeclaresRole(layout, 'title', viewportWidth))
@@ -573,12 +581,14 @@ export function FloatingLyricsSurface({
     originalSlots = displayLanguage === 'original' ? slots : floatingDisplaySlots(lines, timeMs, Boolean(frame?.subtitles), 'original')
   const {compactLayout, compactSlots, compactOriginalSlots, showDragTitle} = layoutSurfaceState(effectiveLayout, viewportWidth, displayLanguage, slots, originalSlots)
   const hasTranslation = hasLyricTranslation(lines)
-  const mode = floatingLanguages.findIndex(item => item.id === language)
+  const hasReading = lines.some(line => Boolean(line.romanization?.trim()))
+  const choices = floatingLanguages.filter(item => item.id === 'original' || (item.id === 'romanization' ? hasReading : hasTranslation))
+  const mode = choices.findIndex(item => item.id === displayLanguage)
   const activeTranslation = activeFloatingTranslation(lines, timeMs, Boolean(frame?.subtitles))
   const lyricFrame = effectiveLayout && frame && !isFloatingBuiltinLayout(effectiveLayout) ? {...frame, title: '', artist: ''} : frame
   const lineOptions = {frame: lyricFrame, lines, alignment, displayLanguage, timeMs, clock, fontSize, dragStart, compact: compactLayout}
   const defaultLyrics = stage && !stage.overlay ? stage.content : renderFloatingLines({...lineOptions, renderSlots: compactSlots})
-  const originalLyrics = stage && !stage.overlay ? stage.content : renderFloatingLines({...lineOptions, renderSlots: compactOriginalSlots})
+  const originalLyrics = displayLanguage === 'romanization' || (stage && !stage.overlay) ? defaultLyrics : renderFloatingLines({...lineOptions, renderSlots: compactOriginalSlots})
   const mainContent = floatingSurfaceContent({layout: effectiveLayout, layoutParams: effectiveLayoutParams, stage, defaultLyrics, originalLyrics, frame, activeTranslation, dragStart, lineOptions, slots})
   return (
     <section
@@ -641,10 +651,10 @@ export function FloatingLyricsSurface({
           <button aria-label="歌词颜色" aria-expanded={colorsOpen} onClick={() => setColorsOpen(!colorsOpen)}>
             <Palette size={16} />
           </button>
-          {hasTranslation && (
-            <button type="button" className="floating-lyric-language" title={`悬浮歌词 · ${floatingLanguages[mode].label}`} aria-label={`悬浮歌词显示${floatingLanguages[mode].label}，点击切换`} onClick={() => update({language: floatingLanguages[(mode + 1) % floatingLanguages.length].id})}>
+          {(hasTranslation || hasReading) && (
+            <button type="button" className="floating-lyric-language" title={`悬浮歌词 · ${choices[mode].label}`} aria-label={`悬浮歌词显示${choices[mode].label}，点击切换`} onClick={() => update({language: choices[(mode + 1) % choices.length].id})}>
               <Languages size={16} />
-              <span>{floatingLanguages[mode].label}</span>
+              <span>{choices[mode].label}</span>
             </button>
           )}
           <span className="floating-font-controls">

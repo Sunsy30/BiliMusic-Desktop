@@ -72,7 +72,7 @@ export function floatingLineSlots(lines: LyricLine[], timeMs: number, subtitles 
   })
 }
 
-export type FloatingLanguage = 'original' | 'translation' | 'bilingual'
+export type FloatingLanguage = 'original' | 'translation' | 'bilingual' | 'romanization'
 
 export function translatedLyricLine(line: LyricLine | undefined): LyricLine | undefined {
   const text = line?.translation?.trim()
@@ -82,6 +82,7 @@ export function translatedLyricLine(line: LyricLine | undefined): LyricLine | un
 export const hasLyricTranslation = (lines: readonly LyricLine[]) => lines.some(line => Boolean(line.translation?.trim()))
 
 export function effectiveFloatingLanguage(lines: readonly LyricLine[], language: FloatingLanguage): FloatingLanguage {
+  if (language === 'romanization') return lines.some(line => line.romanization?.trim()) ? language : 'original'
   return language !== 'original' && hasLyricTranslation(lines) ? language : 'original'
 }
 
@@ -93,6 +94,15 @@ export function floatingDisplaySlots(lines: LyricLine[], timeMs: number, subtitl
     return slots.map(slot => ({...slot, line: translatedLyricLine(slot.line) ?? slot.line}))
   }
   const current = slots.find(slot => slot.active) ?? (!subtitles && timeMs < (lines[0]?.timeMs ?? 0) ? slots[0] : undefined)
+  if (displayLanguage === 'romanization') {
+    const line = current?.line
+    const text = line?.romanization?.trim()
+    const reading = line && text ? {timeMs: line.timeMs, endTimeMs: line.endTimeMs, text} : undefined
+    return [
+      {line: reading, index: current?.index ?? -1, active: false},
+      {line, index: current?.index ?? -1, active: current?.active ?? false}
+    ]
+  }
   return [
     {line: current?.line, index: current?.index ?? -1, active: current?.active ?? false},
     {line: translatedLyricLine(current?.line), index: current?.index ?? -1, active: false}

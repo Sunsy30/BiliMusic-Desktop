@@ -7,6 +7,7 @@ use tauri::{
 
 static STATE: Mutex<Option<tauri::ipc::Channel<Value>>> = Mutex::new(None);
 static LISTENING: Mutex<Option<tauri::ipc::Channel<Value>>> = Mutex::new(None);
+static SYSTEM_THEME: Mutex<Option<tauri::ipc::Channel<Value>>> = Mutex::new(None);
 
 pub fn publish_state(payload: String) {
     if let Ok(value) = serde_json::from_str::<Value>(&payload) {
@@ -26,9 +27,23 @@ pub fn publish_listening(payload: String) {
     }
 }
 
+pub fn publish_system_theme(payload: String) {
+    if let Ok(value) = serde_json::from_str::<Value>(&payload) {
+        let channel = SYSTEM_THEME.lock().unwrap().clone();
+        if let Some(channel) = channel {
+            let _ = channel.send(value);
+        }
+    }
+}
+
 #[tauri::command]
 fn observe(handler: tauri::ipc::Channel<Value>) {
     *STATE.lock().unwrap() = Some(handler);
+}
+
+#[tauri::command]
+fn observe_system_theme(handler: tauri::ipc::Channel<Value>) {
+    *SYSTEM_THEME.lock().unwrap() = Some(handler);
 }
 
 struct Native<R: Runtime>(tauri::plugin::PluginHandle<R>);
@@ -155,7 +170,7 @@ pub async fn resolved<R: Runtime>(app: &tauri::AppHandle<R>, request: u32, data:
 
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("ohos-player")
-        .invoke_handler(tauri::generate_handler![observe])
+        .invoke_handler(tauri::generate_handler![observe, observe_system_theme])
         .setup(|app, api| {
             app.manage(Native(api.register_ohos_plugin()?));
             Ok(())

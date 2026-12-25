@@ -1520,7 +1520,7 @@
     "src/styles/controls.css": {
       "chrome105": {
         "css-color-mix": {
-          "count": 47
+          "count": 43
         },
         "viewport-unit-variants": {
           "count": 1
@@ -1528,7 +1528,7 @@
       },
       "chrome91": {
         "css-color-mix": {
-          "count": 47
+          "count": 43
         },
         "css-has": {
           "count": 1
@@ -1539,7 +1539,7 @@
       },
       "safari13": {
         "css-color-mix": {
-          "count": 47
+          "count": 43
         },
         "css-has": {
           "count": 1
@@ -1554,7 +1554,7 @@
           "count": 1
         },
         "flexbox-gap": {
-          "count": 10
+          "count": 9
         },
         "viewport-unit-variants": {
           "count": 1
@@ -2000,7 +2000,7 @@
           "count": 2
         },
         "css-logical-props": {
-          "count": 15
+          "count": 14
         },
         "css-math-functions": {
           "count": 8
@@ -2031,13 +2031,13 @@
           "count": 2
         },
         "css-logical-props": {
-          "count": 15
+          "count": 14
         },
         "css-overscroll-behavior": {
           "count": 1
         },
         "css-touch-action": {
-          "count": 4
+          "count": 5
         },
         "flexbox-gap": {
           "count": 5
@@ -2469,6 +2469,9 @@
         },
         "css-matches-pseudo": {
           "count": 18
+        },
+        "css-touch-action": {
+          "count": 1
         },
         "flexbox-gap": {
           "count": 2

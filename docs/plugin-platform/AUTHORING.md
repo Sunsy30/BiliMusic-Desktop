@@ -31,7 +31,9 @@
 
 R42 起 `builtin/player@1`、`builtin/lyrics@1` 与 `builtin/compact-player@1` 公开完整页面的真实可替换区域：顶部返回/操作 `player.back`、`player.actions`，专辑区封面与视频舞台 `player.cover`、曲目信息 `player.title`，歌词内容 `player.lyrics`，歌词舞台装饰 `player.overlay`，以及播放栏的 `player.collapse`、`player.favorite`、`player.mode`、`player.transport`（紧凑页为 `player.previous`/`player.primary`/`player.next`）、`player.lyrics_toggle`、`player.queue`、`player.progress`、`player.accessory`、`player.toolbar`、`player.volume`、`player.commands`；紧凑页曲目信息旁另提供 `player.meta_actions`。作者可以只替换其中一个区域（例如只替换 `player.lyrics` 或封面），其余宿主区域、样式与播放会话保持不变；歌词内容区域只承载歌词呈现，不会递归创建播放页。`player.overlay` 只承载可替换或移除的舞台装饰，评论、编辑、章节与提示等宿主交互面板由宿主在布局面之外的宿主交互层独立挂载，不依赖 `player.view` 位置；移除或替换该区域不会隐藏这些面板。隐藏区域在角色扫描中跳过，但声明仍计入回退判断，不会在封面模式自动补回隐藏的标题或封面。
 
-R44 起上述 `player`、`lyrics` 与 `compact-player` 内置及派生模板中的 `player.volume` 是显式绑定区域：默认布局、预览、无效或撤权回退不渲染隐式音量，也不由安全控条补位；显式绑定 `host/controls/volume` 或音量小组件（含转盘）后仍按授权渲染并可操作，撤权后回到无音量默认。旧独立外部布局、常驻栏、迷你窗、大屏与独立悬浮歌词的音量与补位行为保持不变。
+R44 起上述 `player`、`lyrics` 与 `compact-player` 内置及派生模板中的 `player.volume` 是显式绑定区域：默认布局、预览、无效或撤权回退不渲染隐式音量，也不由安全控条补位；显式绑定 `host/controls/volume` 或音量小组件（含转盘）后仍按授权渲染并可操作，撤权后回到无音量默认。常驻栏、迷你窗、大屏与独立悬浮歌词的音量与补位行为保持不变。
+
+插件提供的 `player`、`compact-player` 和 `lyrics` 整页布局（包括派生布局）在正常播放和预览时只显示布局声明的控件。请自行安排返回、播放、进度等入口，宿主不会在底部补上缺少的控件或追加编辑、重置按钮。用户仍可从「我的 → 播放搭配」更换布局。加载失败或授权失效时仍由宿主提供恢复路径。
 
 R43 起 `builtin/player-bar@1` 公开应用内常驻栏的曲目轨道（`player.title`、`player.favorite`）、宽屏收起过渡（`player.collapse`）、播放模式/播控/歌词切换/队列（`player.mode`、`player.transport`、`player.lyrics_toggle`、`player.queue`）、进度（`player.progress`）与工具/音量/命令（`player.toolbar`、`player.volume`、`player.commands`）；`builtin/mini-player-window@1` 公开窗口操作（`player.collapse`、`player.back`）、封面（`player.cover`）、曲目信息（`player.title`）、喜欢/播控/队列/歌词/音量（`player.favorite`、`player.transport`、`player.queue`、`player.lyrics_toggle`、`player.volume`）与进度（`player.progress`），不再包含 `player.accessory`。旧 `builtin/mini-player@1` 仍只保留音量附件区域与旧挂载语义。
 
@@ -201,3 +203,7 @@ bilimusic-plugin preview my-plugin --port 0
 - 曲线超过关键帧上限、图集点/路径超限、栅格纹理超预算都会在 `warnings` 或 `report` 中明确标出，不把有损结果标成无损。
 - 预览与 Vite 插件只在本地运行，不访问账号凭据、网络资源或宿主私有数据；预览 API 只读当前工程清单与视觉文档。
 - 六套预设与八种效果的样本包、生产接线和冻结报告见 [冻结演练与作者样本](FREEZE_DRILL.md)。
+
+### 歌词逐字错峰
+
+整句计时的歌词使用 `text.word` 轨道时，非零 `stagger` 表示从首字到末字的总相位偏移。比如 `-0.3` 让末字比首字晚整句时长的 30% 开始，中间按字素均分。逐词时间戳优先使用各词自己的进度。横排超过 48 个字素或开启减少动态效果时不拆分单个合成词。具体节奏、颜色和关键帧由插件声明。

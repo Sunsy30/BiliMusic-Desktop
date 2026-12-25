@@ -12,9 +12,9 @@
 //! - the service stays `disabled` until the settings UI (MCP-09) starts it,
 //!   only ever binds loopback and revokes its token when stopped.
 //!
-//! Until the confirmation UI lands every call that needs an answer is denied;
-//! the descriptor's `confirm` policy therefore fails closed instead of running
-//! a risky tool silently.
+//! Calls the policy marks as confirmed ask the main window first. A closed
+//! window, the policy timeout or a stopped service denies the call, so nothing
+//! risky ever runs without an explicit answer.
 
 use super::{
     mcp_builtin::{FrontendReply, FrontendRequests, FrontendSession},
@@ -26,9 +26,9 @@ use crate::{
         gateway::{
             AccountSessions, AuthorizedSession, DEFAULT_RATE_LIMIT, DEFAULT_RATE_WINDOW, Gateway,
         },
-        lifecycle::{McpService, ServiceError, ServiceState},
+        lifecycle::{MAX_PORT, MIN_PORT, McpService, ServiceError, ServiceState, validate_port},
         policy::{ConfirmRequest, Confirmer, GrantLookup, PolicyInvoker},
-        registry::{RegisteredTool, ToolRegistryError},
+        registry::{RegisteredTool, ToolOwner, ToolRegistryError},
         search::{self, ToolSearch},
     },
     plugin_runtime::PluginFailure,
@@ -39,15 +39,23 @@ use std::{
     collections::HashMap,
     future::Future,
     pin::Pin,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
+use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 /// Host → window request for a built-in `bm.*` tool call.
 const REQUEST_EVENT: &str = "bilimusic-mcp-request";
 /// Host → window cancellation for one request.
 const CANCELLED_EVENT: &str = "bilimusic-mcp-request-cancelled";
+/// Host → window confirmation prompt for one call.
+const CONFIRM_EVENT: &str = "bilimusic-mcp-confirm";
+/// Host → window notice that a pending prompt no longer waits for an answer.
+const CONFIRM_CANCELLED_EVENT: &str = "bilimusic-mcp-confirm-cancelled";
 
 /// Running-instance grants read by the synchronous policy layer.
 ///
@@ -83,12 +91,152 @@ impl GrantLookup for McpGrants {
     }
 }
 
-/// Fails closed until MCP-09 adds the confirmation prompt.
-struct DenyConfirmer;
+/// Prompts waiting for an answer from the main window.
+///
+/// A dropped sender (service stopped, app exiting) resolves the waiting call
+/// as `false`, so nothing that needs an answer can run without one.
+#[derive(Default)]
+struct PendingPrompts {
+    prompts: Mutex<HashMap<u64, oneshot::Sender<bool>>>,
+    next_id: AtomicU64,
+}
 
-impl Confirmer for DenyConfirmer {
-    fn confirm(&self, _request: ConfirmRequest) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
-        Box::pin(std::future::ready(false))
+impl PendingPrompts {
+    fn register(&self) -> (u64, oneshot::Receiver<bool>) {
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+        let (sender, receiver) = oneshot::channel();
+        lock(&self.prompts).insert(id, sender);
+        (id, receiver)
+    }
+
+    /// Answers one prompt; `false` when it already timed out or was cancelled.
+    fn answer(&self, id: u64, approved: bool) -> bool {
+        lock(&self.prompts)
+            .remove(&id)
+            .is_some_and(|sender| sender.send(approved).is_ok())
+    }
+
+    /// Removes one prompt without answering it; `false` when it already settled.
+    fn remove(&self, id: u64) -> bool {
+        lock(&self.prompts).remove(&id).is_some()
+    }
+
+    /// Drops every pending prompt and returns the ids the window still shows.
+    fn cancel_all(&self) -> Vec<u64> {
+        let mut prompts = lock(&self.prompts);
+        let ids = prompts.keys().copied().collect();
+        prompts.clear();
+        ids
+    }
+}
+
+/// Window events for confirmation prompts; tests record them without Tauri.
+trait ConfirmEvents: Send + Sync + 'static {
+    /// Shows one prompt; `false` when the main window is unavailable.
+    fn prompt(&self, payload: Value) -> bool;
+
+    /// Tells the window a prompt no longer waits for an answer.
+    fn cancelled(&self, id: u64, reason: &str);
+}
+
+struct WindowConfirmEvents {
+    app: AppHandle,
+}
+
+impl ConfirmEvents for WindowConfirmEvents {
+    fn prompt(&self, payload: Value) -> bool {
+        self.app.emit_to("main", CONFIRM_EVENT, payload).is_ok()
+    }
+
+    fn cancelled(&self, id: u64, reason: &str) {
+        let _ = self.app.emit_to(
+            "main",
+            CONFIRM_CANCELLED_EVENT,
+            json!({"id": id, "reason": reason}),
+        );
+    }
+}
+
+/// Removes a prompt when the waiting call is dropped before it is answered
+/// (policy timeout, client cancellation or a dropped response future).
+struct PromptGuard {
+    prompts: Arc<PendingPrompts>,
+    events: Arc<dyn ConfirmEvents>,
+    id: u64,
+}
+
+impl Drop for PromptGuard {
+    fn drop(&mut self) {
+        if self.prompts.remove(self.id) {
+            self.events.cancelled(self.id, "expired");
+        }
+    }
+}
+
+/// Asks the main window before a call the policy marks as confirmed.
+///
+/// The prompt carries the tool, risk and the client's own arguments (shown
+/// locally, never logged). The window answers through `mcp_confirm`; a closed
+/// window, the policy timeout or a stopped service denies the call and tells
+/// the window to drop any prompt it still shows.
+struct HostConfirmer {
+    events: Arc<dyn ConfirmEvents>,
+    prompts: Arc<PendingPrompts>,
+}
+
+impl HostConfirmer {
+    fn new(app: AppHandle) -> Self {
+        Self::with_events(Arc::new(WindowConfirmEvents { app }))
+    }
+
+    fn with_events(events: Arc<dyn ConfirmEvents>) -> Self {
+        Self {
+            events,
+            prompts: Arc::new(PendingPrompts::default()),
+        }
+    }
+
+    fn answer(&self, id: u64, approved: bool) -> bool {
+        self.prompts.answer(id, approved)
+    }
+
+    fn cancel_all(&self) {
+        for id in self.prompts.cancel_all() {
+            self.events.cancelled(id, "cancelled");
+        }
+    }
+}
+
+impl Confirmer for HostConfirmer {
+    fn confirm(&self, request: ConfirmRequest) -> Pin<Box<dyn Future<Output = bool> + Send + '_>> {
+        let (id, receiver) = self.prompts.register();
+        let payload = json!({
+            "id": id,
+            "tool": request.tool,
+            "title": request.title,
+            "description": request.description,
+            "risk": request.risk,
+            "owner": match &request.owner {
+                ToolOwner::Builtin => "builtin",
+                ToolOwner::Plugin { id: plugin_id, .. } => plugin_id,
+            },
+            "arguments": request.arguments,
+        });
+        if !self.events.prompt(payload) {
+            self.prompts.remove(id);
+            return Box::pin(async { false });
+        }
+        // Arm cleanup before the first poll: dropping the future while the
+        // policy timeout or cancellation wins must not leave a sender behind.
+        let guard = PromptGuard {
+            prompts: self.prompts.clone(),
+            events: self.events.clone(),
+            id,
+        };
+        Box::pin(async move {
+            let _guard = guard;
+            receiver.await.unwrap_or(false)
+        })
     }
 }
 
@@ -167,6 +315,7 @@ pub struct McpHost {
     service: Arc<McpService>,
     gateway: Arc<Gateway>,
     frontend: Arc<FrontendSession>,
+    confirmer: Arc<HostConfirmer>,
 }
 
 impl McpHost {
@@ -189,10 +338,11 @@ impl McpHost {
             frontend.clone(),
             Arc::new(ToolSearch::new(tools.clone(), grants.clone())),
         ));
+        let confirmer = Arc::new(HostConfirmer::new(app.clone()));
         let invoker = Arc::new(PolicyInvoker::new(
             tools.clone(),
             grants.clone(),
-            Arc::new(DenyConfirmer),
+            confirmer.clone(),
             executor,
         ));
         let gateway = Gateway::new(
@@ -205,6 +355,7 @@ impl McpHost {
             service,
             gateway,
             frontend,
+            confirmer,
         })
     }
 
@@ -221,8 +372,14 @@ impl McpHost {
         }
     }
 
+    /// Cancels prompts waiting for the main window (for example on window close).
+    pub(crate) fn cancel_prompts(&self) {
+        self.confirmer.cancel_all();
+    }
+
     /// Stops listening and invalidates the token with the session.
     pub(crate) async fn shutdown(&self) {
+        self.confirmer.cancel_all();
         self.service.stop().await;
         self.gateway.revoke();
     }
@@ -256,6 +413,10 @@ fn account_session_failure() -> PluginFailure {
 
 fn service_failure(error: ServiceError) -> PluginFailure {
     match error {
+        ServiceError::InvalidPort { .. } => PluginFailure::new(
+            "invalid_argument",
+            format!("端口需在 {MIN_PORT}–{MAX_PORT} 之间"),
+        ),
         ServiceError::PortInUse { port } => {
             PluginFailure::new("port_in_use", format!("端口 {port} 已被占用"))
         }
@@ -283,6 +444,7 @@ pub async fn mcp_start(
     port: Option<u16>,
 ) -> Result<McpStatus, PluginFailure> {
     main_window(&window)?;
+    validate_port(port).map_err(service_failure)?;
     if host.service.state().await == ServiceState::Listening {
         return Ok(host.status(None).await);
     }
@@ -303,6 +465,7 @@ pub async fn mcp_stop(
     host: State<'_, McpHost>,
 ) -> Result<McpStatus, PluginFailure> {
     main_window(&window)?;
+    host.confirmer.cancel_all();
     host.service.stop().await;
     host.gateway.revoke();
     Ok(host.status(None).await)
@@ -353,6 +516,20 @@ pub fn mcp_complete(
     Ok(host.frontend.complete(&request, reply))
 }
 
+/// One answer from the main window to a confirmation prompt. Returns `false`
+/// when the prompt had already timed out or been cancelled.
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub fn mcp_confirm(
+    window: WebviewWindow,
+    host: State<'_, McpHost>,
+    id: u64,
+    approved: bool,
+) -> Result<bool, PluginFailure> {
+    main_window(&window)?;
+    Ok(host.confirmer.answer(id, approved))
+}
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -362,15 +539,18 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::infrastructure::bmmcp::policy::ToolExecutor;
     use crate::infrastructure::bmmcp::{
-        registry::{ToolConfirm, ToolDescriptor, ToolOwner, ToolRegistry, ToolRisk},
+        policy::{PolicyInvoker, ToolExecutor},
+        transport::ToolInvoker,
+    };
+    use crate::infrastructure::bmmcp::{
+        registry::{ToolConfirm, ToolDescriptor, ToolRegistry, ToolRisk},
         test_support::descriptor,
     };
     use crate::interface::mcp_builtin::BuiltinCaller;
     use rmcp::model::CallToolResponse;
     use serde_json::Map;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     fn builtin(name: &str) -> ToolDescriptor {
         ToolDescriptor {
@@ -571,22 +751,19 @@ mod tests {
     }
 
     #[test]
-    fn deny_confirmer_refuses_every_request() {
-        let request = ConfirmRequest {
-            tool: "sunsy30.know.delete".to_owned(),
-            title: None,
-            description: "删除".to_owned(),
-            risk: ToolRisk::Write,
-            owner: ToolOwner::plugin("sunsy30.know", "one"),
-            arguments: None,
-        };
-        assert!(!tauri::async_runtime::block_on(
-            DenyConfirmer.confirm(request)
-        ));
+    fn a_cancelled_prompt_refuses_the_call() {
+        let prompts = PendingPrompts::default();
+        let (id, mut receiver) = prompts.register();
+        prompts.cancel_all();
+        assert!(!prompts.answer(id, true));
+        assert!(receiver.try_recv().is_err());
     }
 
     #[test]
     fn service_errors_map_to_contract_codes() {
+        let invalid = service_failure(ServiceError::InvalidPort { port: 0 });
+        assert_eq!(invalid.code, "invalid_argument");
+        assert_eq!(invalid.message, "端口需在 1024–65535 之间");
         assert_eq!(
             service_failure(ServiceError::PortInUse { port: 7788 }).code,
             "port_in_use"
@@ -608,5 +785,188 @@ mod tests {
         ] {
             assert_eq!(state_label(state), label);
         }
+    }
+
+    #[test]
+    fn a_prompt_is_answered_once() {
+        let prompts = PendingPrompts::default();
+        let (id, mut receiver) = prompts.register();
+        assert!(prompts.answer(id, true));
+        assert_eq!(receiver.try_recv(), Ok(true));
+        assert!(!prompts.answer(id, true));
+    }
+
+    #[derive(Default)]
+    struct RecordingEvents {
+        prompts: Mutex<Vec<Value>>,
+        cancelled: Mutex<Vec<(u64, String)>>,
+    }
+
+    impl ConfirmEvents for RecordingEvents {
+        fn prompt(&self, payload: Value) -> bool {
+            lock(&self.prompts).push(payload);
+            true
+        }
+
+        fn cancelled(&self, id: u64, reason: &str) {
+            lock(&self.cancelled).push((id, reason.to_owned()));
+        }
+    }
+
+    #[derive(Default)]
+    struct ClosedWindowEvents {
+        cancelled: Mutex<Vec<(u64, String)>>,
+    }
+
+    impl ConfirmEvents for ClosedWindowEvents {
+        fn prompt(&self, _payload: Value) -> bool {
+            false
+        }
+
+        fn cancelled(&self, id: u64, reason: &str) {
+            lock(&self.cancelled).push((id, reason.to_owned()));
+        }
+    }
+
+    fn confirmation_request() -> ConfirmRequest {
+        ConfirmRequest {
+            tool: "sunsy30.know.write".to_owned(),
+            title: Some("写入歌单".to_owned()),
+            description: "需要用户确认的写入工具".to_owned(),
+            risk: ToolRisk::Write,
+            owner: ToolOwner::Builtin,
+            arguments: Some(Map::new()),
+        }
+    }
+
+    fn recording_confirmer() -> (HostConfirmer, Arc<RecordingEvents>) {
+        let events = Arc::new(RecordingEvents::default());
+        (HostConfirmer::with_events(events.clone()), events)
+    }
+
+    fn prompt_id(events: &RecordingEvents, index: usize) -> u64 {
+        lock(&events.prompts)[index]["id"].as_u64().unwrap()
+    }
+
+    #[test]
+    fn confirmation_emits_a_prompt_and_accepts_one_answer() {
+        let (confirmer, events) = recording_confirmer();
+        let pending = confirmer.confirm(confirmation_request());
+        {
+            let prompts = lock(&events.prompts);
+            assert_eq!(prompts.len(), 1);
+            assert_eq!(prompts[0]["tool"], "sunsy30.know.write");
+            assert_eq!(prompts[0]["owner"], "builtin");
+            assert_eq!(prompts[0]["risk"], "write");
+        }
+        let id = prompt_id(&events, 0);
+        assert!(confirmer.answer(id, true));
+        assert!(!confirmer.answer(id, true));
+        assert!(tauri::async_runtime::block_on(pending));
+        assert!(lock(&events.cancelled).is_empty());
+    }
+
+    #[test]
+    fn dropping_confirmation_future_cleans_up_and_notifies_the_window() {
+        let (confirmer, events) = recording_confirmer();
+        let pending = confirmer.confirm(confirmation_request());
+        let id = prompt_id(&events, 0);
+        drop(pending);
+        assert_eq!(
+            lock(&events.cancelled).as_slice(),
+            &[(id, "expired".to_owned())]
+        );
+        assert!(!confirmer.answer(id, true));
+        confirmer.cancel_all();
+        assert_eq!(lock(&events.cancelled).len(), 1);
+    }
+
+    #[test]
+    fn cancelling_all_prompts_reports_each_id_and_refuses_the_calls() {
+        let (confirmer, events) = recording_confirmer();
+        let first = confirmer.confirm(confirmation_request());
+        let second = confirmer.confirm(confirmation_request());
+        let ids = [prompt_id(&events, 0), prompt_id(&events, 1)];
+        confirmer.cancel_all();
+        let mut cancelled = lock(&events.cancelled).clone();
+        cancelled.sort();
+        let mut expected = vec![
+            (ids[0], "cancelled".to_owned()),
+            (ids[1], "cancelled".to_owned()),
+        ];
+        expected.sort();
+        assert_eq!(cancelled, expected);
+        assert!(!tauri::async_runtime::block_on(first));
+        assert!(!tauri::async_runtime::block_on(second));
+        assert!(!confirmer.answer(ids[0], true));
+        confirmer.cancel_all();
+        assert_eq!(lock(&events.cancelled).len(), 2);
+    }
+
+    #[test]
+    fn an_unavailable_window_denies_without_leaking_a_prompt() {
+        let events = Arc::new(ClosedWindowEvents::default());
+        let confirmer = HostConfirmer::with_events(events.clone());
+        let pending = confirmer.confirm(confirmation_request());
+        assert!(!tauri::async_runtime::block_on(pending));
+        assert!(!confirmer.answer(0, true));
+        assert!(lock(&events.cancelled).is_empty());
+    }
+
+    struct OkExecutor;
+
+    impl ToolExecutor for OkExecutor {
+        fn execute<'a>(
+            &'a self,
+            _tool: RegisteredTool,
+            _arguments: Option<Map<String, Value>>,
+            _session: Option<AuthorizedSession>,
+            _cancellation: CancellationToken,
+        ) -> Pin<Box<dyn Future<Output = Result<CallToolResponse, rmcp::ErrorData>> + Send + 'a>>
+        {
+            Box::pin(async {
+                Ok(
+                    rmcp::model::CallToolResult::success(vec![rmcp::model::ContentBlock::text(
+                        "ok",
+                    )])
+                    .into(),
+                )
+            })
+        }
+    }
+
+    #[test]
+    fn policy_timeout_drops_the_host_prompt_and_reports_expired() {
+        let tools = Arc::new(ToolRegistry::new());
+        let mut write = builtin("bm.test_write");
+        write.risk = ToolRisk::Write;
+        write.confirm = ToolConfirm::Always;
+        tools.register_builtin(write).unwrap();
+        let (confirmer, events) = recording_confirmer();
+        let invoker = PolicyInvoker::new(
+            tools.clone(),
+            Arc::new(McpGrants::default()),
+            Arc::new(confirmer),
+            Arc::new(OkExecutor),
+        )
+        .with_confirm_timeout(std::time::Duration::from_millis(10));
+        let response = tauri::async_runtime::block_on(invoker.invoke(
+            tools.get("bm.test_write").unwrap(),
+            None,
+            None,
+            CancellationToken::new(),
+        ))
+        .unwrap();
+        let CallToolResponse::Complete(result) = response else {
+            panic!("expected a completed refusal");
+        };
+        assert_eq!(result.is_error, Some(true));
+        let prompts = lock(&events.prompts);
+        assert_eq!(prompts.len(), 1);
+        let id = prompts[0]["id"].as_u64().unwrap();
+        assert_eq!(
+            lock(&events.cancelled).as_slice(),
+            &[(id, "expired".to_owned())]
+        );
     }
 }

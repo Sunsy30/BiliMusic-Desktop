@@ -3,9 +3,9 @@ import {dirname, join, relative, resolve} from 'node:path'
 import {build} from 'esbuild'
 import type {PluginManifest} from '@bilimusic/plugin-sdk'
 import {authoring, contract} from '../dist/sdk-source.js'
+import {expandLayoutFragments} from './fragments.mjs'
+import {listVisualContributions, normalizePackageEntry, readSafePackageFile, validateResolvedVisualDocument, VISUAL_CATEGORIES, type VisualCategory, type VisualContribution} from './visual-documents.mjs'
 
-const visualCategories = ['effects', 'widgets', 'layouts', 'presets'] as const
-type VisualCategory = (typeof visualCategories)[number]
 const sourceExtensions = ['.ts', '.mts', '.js', '.mjs']
 
 export interface VisualAuthoringOptions {
@@ -88,34 +88,139 @@ async function writeIfChanged(path: string, contents: string): Promise<boolean> 
   return true
 }
 
+interface PendingVisualSource {
+  category: VisualCategory
+  source: string
+  relativeSource: string
+  relativeOutput: string
+  output: string
+  id: string
+  reference?: string
+  document: unknown
+  expanded: boolean
+}
+
+interface StaticVisualDocument {
+  category: VisualCategory
+  entry: string
+  document: unknown
+  expanded: boolean
+}
+
+function sourceFallbackId(category: VisualCategory, relativeSource: string): string {
+  const base = relativeSource.slice(category.length + 1).replace(/\.(?:[cm]?[jt]sx?)$/u, '')
+  return base.replaceAll(/[\\/]+/g, '-').toLowerCase()
+}
+
+async function collectPendingSources(root: string, sourceRoot: string, manifest?: PluginManifest): Promise<PendingVisualSource[]> {
+  const byEntry = new Map<string, VisualContribution>()
+  if (manifest) {
+    for (const item of listVisualContributions(manifest)) byEntry.set(item.entry, item)
+  }
+  const pending: PendingVisualSource[] = []
+  const seenOutputs = new Map<string, string>()
+  for (const category of VISUAL_CATEGORIES) {
+    const sources = await listSources(join(sourceRoot, category))
+    for (const source of sources) {
+      const relativeSource = relative(sourceRoot, source)
+      const relativeOutput = normalizePackageEntry(relativeSource.replace(/\.(?:[cm]?[jt]sx?)$/u, '.json'))
+      const previousSource = seenOutputs.get(relativeOutput)
+      if (previousSource) {
+        throw new Error(`Multiple visual sources produce ${relativeOutput}: ${previousSource}, ${relativeSource}`)
+      }
+      seenOutputs.set(relativeOutput, relativeSource)
+      const matched = byEntry.get(relativeOutput)
+      const id = matched?.id ?? sourceFallbackId(category, relativeSource)
+      const evaluated = await evaluateVisualModule(root, source)
+      const document = category === 'layouts' ? expandLayoutFragments(evaluated, relativeSource) : evaluated
+      const expanded = category === 'layouts' && document !== evaluated
+      pending.push({
+        category,
+        source,
+        relativeSource,
+        relativeOutput,
+        output: join(root, relativeOutput),
+        id,
+        reference: matched?.reference,
+        document,
+        expanded
+      })
+    }
+  }
+  return pending
+}
+
+async function collectValidationDocuments(root: string, manifest: PluginManifest, pending: readonly PendingVisualSource[]): Promise<{documents: Map<string, unknown>; staticDocuments: StaticVisualDocument[]}> {
+  const pendingByEntry = new Map(pending.map(item => [item.relativeOutput, item]))
+  const documents = new Map<string, unknown>()
+  const staticDocuments: StaticVisualDocument[] = []
+
+  for (const item of listVisualContributions(manifest)) {
+    const compiled = pendingByEntry.get(item.entry)
+    if (compiled) {
+      documents.set(item.reference, compiled.document)
+      continue
+    }
+    const raw = await readSafePackageFile(root, item.entry)
+    if (raw === undefined) continue
+    const parsed = JSON.parse(raw) as unknown
+    if (item.category === 'layouts') {
+      const expanded = expandLayoutFragments(parsed, item.entry)
+      documents.set(item.reference, expanded)
+      if (expanded !== parsed) {
+        staticDocuments.push({category: 'layouts', entry: item.entry, document: expanded, expanded: true})
+      }
+      continue
+    }
+    documents.set(item.reference, parsed)
+    if (item.category === 'widgets') {
+      staticDocuments.push({category: 'widgets', entry: item.entry, document: parsed, expanded: false})
+    }
+  }
+
+  return {documents, staticDocuments}
+}
+
+async function validateVisualCompilation(root: string, manifest: PluginManifest, pending: readonly PendingVisualSource[]): Promise<void> {
+  const {documents, staticDocuments} = await collectValidationDocuments(root, manifest, pending)
+  for (const item of pending) {
+    try {
+      validateResolvedVisualDocument({
+        manifest,
+        category: item.category,
+        document: item.document,
+        documents,
+        expanded: item.expanded,
+        source: item.relativeSource
+      })
+    } catch (error) {
+      throw new Error(`Invalid ${item.category} document ${item.relativeSource}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+  for (const doc of staticDocuments) {
+    try {
+      validateResolvedVisualDocument({
+        manifest,
+        category: doc.category,
+        document: doc.document,
+        documents,
+        expanded: doc.expanded,
+        source: doc.entry
+      })
+    } catch (error) {
+      throw new Error(`Invalid ${doc.category} document ${doc.entry}: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+}
+
 /** Compile TypeScript or JavaScript visual sources into validated package JSON documents. */
-// eslint-disable-next-line sonarjs/cognitive-complexity -- Two-pass compilation collects package documents before cross-file option validation.
 export async function compileVisualSources(options: VisualAuthoringOptions = {}): Promise<CompiledVisualSource[]> {
   const root = resolve(options.root ?? process.cwd())
   const sourceRoot = resolve(root, options.sourceDir ?? 'src')
   const manifest = await readManifest(root)
-  const pending: {category: (typeof visualCategories)[number]; source: string; relativeSource: string; output: string; id: string; document: unknown}[] = []
-  const documents = new Map<string, unknown>()
-  for (const category of visualCategories) {
-    const sources = await listSources(join(sourceRoot, category))
-    for (const source of sources) {
-      const relativeSource = relative(sourceRoot, source)
-      const base = relativeSource.slice(category.length + 1).replace(/\.(?:[cm]?[jt]sx?)$/u, '')
-      const id = base.replaceAll(/[\\/]+/g, '-').toLowerCase()
-      const document = await evaluateVisualModule(root, source)
-      const output = join(root, relativeSource.replace(/\.(?:[cm]?[jt]sx?)$/u, '.json'))
-      pending.push({category, source, relativeSource, output, id, document})
-      if (manifest) documents.set(`${manifest.id}/${category}/${id}`, document)
-    }
-  }
+  const pending = await collectPendingSources(root, sourceRoot, manifest)
   if (manifest) {
-    for (const item of pending) {
-      try {
-        contract.validateVisualDocument(manifest, item.category, item.document, {documents})
-      } catch (error) {
-        throw new Error(`Invalid ${item.category} document ${item.relativeSource}: ${error instanceof Error ? error.message : String(error)}`)
-      }
-    }
+    await validateVisualCompilation(root, manifest, pending)
   }
   const compiled: CompiledVisualSource[] = []
   for (const item of pending) {
@@ -150,7 +255,7 @@ export function visualAuthoring(options: VisualAuthoringOptions = {}) {
     const relativeFile = relative(resolve(root, options.sourceDir ?? 'src'), resolve(file)).replaceAll('\\', '/')
     if (relativeFile.startsWith('../') || relativeFile.startsWith('..\\')) return false
     const category = relativeFile.split('/')[0]
-    return (visualCategories as readonly string[]).includes(category) && sourceExtensions.some(extension => file.endsWith(extension))
+    return (VISUAL_CATEGORIES as readonly string[]).includes(category) && sourceExtensions.some(extension => file.endsWith(extension))
   }
   return {
     name: 'bilimusic-visual-authoring',

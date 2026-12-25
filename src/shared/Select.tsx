@@ -1,7 +1,8 @@
 import {useControlFocus} from './uiAdapter'
 import {Popover} from './Frames'
+import {TrustedSurface} from './trustedSurface'
 import {viewportBounds} from './viewportRuntime'
-import {useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent} from 'react'
+import {useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent} from 'react'
 import {createPortal} from 'react-dom'
 import {Check, ChevronDown} from './icons'
 import {useOverlayDismiss} from './useOverlayDismiss'
@@ -34,6 +35,7 @@ export function Select({
   readonly wrapLabels?: boolean
   readonly 'data-focus'?: string
 }) {
+  const trusted = useContext(TrustedSurface)
   const listId = useId()
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -138,6 +140,7 @@ export function Select({
         type="button"
         role="combobox"
         className={className ? `ui-select ${className}` : 'ui-select'}
+        data-theme-part="select"
         data-focus={focusKey}
         title={options[selected]?.label}
         disabled={disabled || !enabled.length}
@@ -161,7 +164,7 @@ export function Select({
       </button>
       {open &&
         createPortal(
-          <Popover id={listId} ref={panel} className="ui-select-list" data-wrap-labels={wrapLabels || undefined} role="listbox" aria-label={label} data-overflow-panel>
+          <Popover id={listId} ref={panel} className="ui-select-list" variant="select" data-wrap-labels={wrapLabels || undefined} role="listbox" aria-label={label} data-host-trusted={trusted ? '' : undefined} data-overflow-panel>
             {options.map((option, index) => (
               <button
                 type="button"
@@ -170,6 +173,7 @@ export function Select({
                 id={`${listId}-${index}`}
                 key={option.value}
                 role="option"
+                data-theme-part="option"
                 aria-selected={index === selected}
                 aria-disabled={option.disabled || undefined}
                 data-active={index === activeIndex || undefined}

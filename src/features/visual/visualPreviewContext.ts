@@ -12,6 +12,9 @@ export type VisualPreviewContextValue = {
   readonly lyricScale?: number
   readonly selectedRegion?: string
   readonly onSelectRegion?: (id: string) => void
+  readonly selectedButtonPosition?: string
+  readonly onSelectButtonPosition?: (positionId: string) => void
+  readonly buttonBindingEditing?: boolean
   readonly readOnly?: boolean
 }
 

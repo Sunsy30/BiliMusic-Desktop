@@ -1,9 +1,9 @@
-import {useEffect, useMemo, useRef, useState} from 'react'
-import {ArrowDown, ArrowUp, Plus, RotateCcw, Trash2} from '../../shared/icons'
+import {useEffect, useId, useMemo, useRef, useState} from 'react'
+import {ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, RotateCcw, Trash2} from '../../shared/icons'
 import {Select} from '../../shared/Select'
 import {SharedDialog} from '../../shared/SharedDialog'
 import {DialogScrollRegion} from '../../shared/DialogScrollRegion'
-import {VISUAL_LAYOUT_REGION_TEMPLATES, collectLayoutRegions, resolveVisualLayout, type VisualCatalogListing, type VisualCompositionState, type VisualLayoutRegionTemplate, type VisualLayoutValue, type VisualSelectionSnapshot} from '../visual/index'
+import {VISUAL_LAYOUT_REGION_TEMPLATES, collectLayoutRegions, resolveVisualLayout, visualActivePresetOptions, type ResolvedButtonBindings, type VisualCatalogListing, type VisualCompositionState, type VisualLayoutRegionTemplate, type VisualLayoutValue, type VisualSelectionSnapshot} from '../visual/index'
 import type {CompositionImportFlow} from './useCompositionEditor'
 import {compositionRegionLabel, isWidgetRegion, isWidgetTemplate} from './compositionPanelHelpers'
 import {
@@ -32,6 +32,7 @@ type LayoutRegion = ReturnType<typeof collectLayoutRegions>[number]
 export type CompositionRegionMode = 'all' | 'widgets'
 
 export type CompositionLayoutPanelProps = {
+  readonly buttonModel?: ResolvedButtonBindings
   readonly draft: VisualCompositionState
   readonly catalog?: VisualCatalogListing
   readonly layoutTarget: string
@@ -214,6 +215,7 @@ export function CompositionLayoutPanel(props: CompositionLayoutPanelProps) {
   const hiddenRegions = (props.hiddenRegions ?? []).filter(region => mode === 'all' || isWidgetRegion(region))
   const activeSelected = mode === 'widgets' && !(selected && isWidgetRegion(selected)) ? listedRegions[0] : selected
   const currentLayoutValue = mode === 'all' ? choiceValueFromDraft(draft.intents, layoutTarget, scope, previewDevice, previewWindow) : 'builtin'
+  const buttonRegion = activeSelected && props.buttonModel?.positionsByRegion.has(activeSelected.id)
   const selectedBinding = activeSelected ? choiceValueFromDraft(draft.intents, `region:${activeSelected.id}`, scope, previewDevice, previewWindow) : '__inherit'
   const optionsForRegion = activeSelected ? bindingOptions(activeSelected, catalog, layoutSurface) : []
   if (activeSelected && !optionsForRegion.some(option => option.value === selectedBinding)) optionsForRegion.push({value: selectedBinding, label: `当前：${selectedBinding}`})
@@ -238,7 +240,7 @@ export function CompositionLayoutPanel(props: CompositionLayoutPanelProps) {
             onMove={props.onMove}
             onRemove={props.onRemove}
           />
-          <BindingEditor region={activeSelected} value={selectedBinding} options={optionsForRegion} disabled={disabled} onBind={props.onBind} />
+          {!buttonRegion && <BindingEditor region={activeSelected} value={selectedBinding} options={optionsForRegion} disabled={disabled} onBind={props.onBind} />}
           <AddRegionControl templates={templateChoices} templateId={templateId} mode={mode} disabled={disabled} onTemplateChange={props.onTemplateChange} onAdd={props.onAdd} />
           {props.onRestoreRegion && <HiddenRegionRows regions={hiddenRegions} disabled={disabled} onRestoreRegion={props.onRestoreRegion} />}
         </div>
@@ -361,14 +363,90 @@ function ParamControl({param, value, disabled, resetKey, onChange}: Readonly<{pa
   }
   if (param.type === 'boolean') {
     return (
-      <label className="composition-switch">
-        <input id={inputId} type="checkbox" checked={value === true} disabled={disabled} onChange={event => onChange(event.target.checked)} />
-        <span>{value === true ? '开启' : '关闭'}</span>
-      </label>
+      <span className="composition-switch">
+        <input id={inputId} type="checkbox" data-native="" checked={value === true} disabled={disabled} onChange={event => onChange(event.target.checked)} />
+        <span className="playback-setting-switch" aria-hidden="true" data-enabled={value === true}>
+          <i />
+        </span>
+      </span>
     )
   }
-  if (param.type === 'enum') return <Select label={label} value={textValue(value, param.default)} options={(param.values ?? []).map(option => ({value: option, label: param.valueLabels?.[option] ?? option}))} disabled={disabled} onChange={next => onChange(next)} />
+  if (param.type === 'enum')
+    return <Select id={inputId} label={label} value={textValue(value, param.default)} placeholder={value === '' ? '跟随搭配' : undefined} options={(param.values ?? []).map(option => ({value: option, label: param.valueLabels?.[option] ?? option}))} disabled={disabled} onChange={next => onChange(next)} />
   return <input id={inputId} className="composition-text" type="text" maxLength={Math.min(160, param.maxLength ?? 32)} value={textValue(value, param.default)} disabled={disabled} onChange={event => onChange(event.target.value)} />
+}
+
+type ParamGroup = {readonly name: string; readonly items: readonly DeclaredParam[]}
+
+function groupDeclaredParams(params: readonly DeclaredParam[]): readonly ParamGroup[] {
+  const groups: {name: string; items: DeclaredParam[]}[] = []
+  for (const param of params) {
+    const name = param.option?.group?.trim() ?? ''
+    const last = groups[groups.length - 1]
+    if (last && last.name === name) last.items.push(param)
+    else groups.push({name, items: [param]})
+  }
+  return groups
+}
+
+function ParamRows({
+  params,
+  values,
+  overridden,
+  disabled,
+  draftResetKey,
+  showSingleGroupHeading,
+  onChange,
+  onResetParam
+}: Readonly<{
+  params: readonly DeclaredParam[]
+  values: Readonly<Record<string, VisualLayoutValue | undefined>>
+  overridden: Readonly<Record<string, boolean>>
+  disabled: boolean
+  draftResetKey: string
+  showSingleGroupHeading: boolean
+  onChange: (param: DeclaredParam, value: VisualLayoutValue | null) => void
+  onResetParam: (param: DeclaredParam) => void
+}>) {
+  const groups = useMemo(() => groupDeclaredParams(params), [params])
+  const showHeadings = groups.length > 1 || (showSingleGroupHeading && Boolean(groups[0]?.name))
+  return (
+    <>
+      {groups.map((group, groupIndex) => {
+        const rows = group.items.map(param => {
+          const value = values[param.instanceId] ?? param.default
+          const label = param.label ?? param.id
+          const isOverridden = overridden[param.instanceId] === true
+          return (
+            <div key={param.instanceId} className={`composition-param${isOverridden ? ' overridden' : ''}`} data-param-id={param.instanceId} data-param-type={param.type}>
+              <div className="composition-param-label">
+                <label htmlFor={param.inputId}>{label}</label>
+                {isOverridden && (
+                  <button type="button" className="ui-btn ui-btn-ghost" aria-label={`重置参数 ${label}`} title="恢复预设值" disabled={disabled} onClick={() => onResetParam(param)}>
+                    <RotateCcw size={13} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+              <ParamControl param={param} value={value} disabled={disabled} resetKey={draftResetKey} onChange={next => onChange(param, next)} />
+            </div>
+          )
+        })
+        if (!showHeadings || !group.name) {
+          return (
+            <div key={`${group.name}:${groupIndex}`} className="composition-param-group">
+              {rows}
+            </div>
+          )
+        }
+        return (
+          <div key={`${group.name}:${groupIndex}`} className="composition-param-group" role="group" aria-label={group.name}>
+            <h5 className="composition-param-group-title">{group.name}</h5>
+            {rows}
+          </div>
+        )
+      })}
+    </>
+  )
 }
 
 export type CompositionParamsPanelProps = {
@@ -378,15 +456,41 @@ export type CompositionParamsPanelProps = {
   readonly title?: string
   readonly disabled?: boolean
   readonly resetKey?: string
+  readonly defaultAdvancedOpen?: boolean
   readonly onChange: (param: DeclaredParam, value: VisualLayoutValue | null) => void
   readonly onRestoreComposition?: () => void
 }
 
-export function CompositionParamsPanel({params, values, overridden, title = '精细参数', disabled = false, resetKey = '', onChange, onRestoreComposition}: CompositionParamsPanelProps) {
+export function CompositionParamsPanel({params, values, overridden, title = '精细参数', disabled = false, resetKey = '', defaultAdvancedOpen = false, onChange, onRestoreComposition}: CompositionParamsPanelProps) {
   const [controlReset, setControlReset] = useState(0)
+  const [advancedOpen, setAdvancedOpen] = useState(defaultAdvancedOpen)
+  const advancedPanelId = useId()
+  const panelRef = useRef<HTMLElement>(null)
+  const pendingFocusRef = useRef<string | undefined>(undefined)
   const draftResetKey = `${resetKey}|${controlReset}`
+  const basicParams = useMemo(() => params.filter(param => param.option?.advanced !== true), [params])
+  const advancedParams = useMemo(() => params.filter(param => param.option?.advanced === true), [params])
+  const advancedOverriddenCount = useMemo(() => advancedParams.filter(param => overridden[param.instanceId] === true).length, [advancedParams, overridden])
+  useEffect(() => {
+    if (controlReset === 0) return
+    const instanceId = pendingFocusRef.current
+    if (!instanceId) return
+    pendingFocusRef.current = undefined
+    const root = panelRef.current
+    if (!root) return
+    const block = Array.from(root.querySelectorAll<HTMLElement>('.composition-param')).find(item => item.dataset.paramId === instanceId)
+    const control = block?.querySelector<HTMLElement>('input:not([disabled]), button[role="combobox"]:not([disabled]), textarea:not([disabled])')
+    const fallback = root.querySelector<HTMLElement>('[data-focus="composition-reset-composition"]:not([disabled]), [data-focus="composition-params-more"]')
+    ;(control ?? fallback)?.focus({preventScroll: true})
+  }, [controlReset])
+  const resetParam = (param: DeclaredParam) => {
+    pendingFocusRef.current = param.instanceId
+    setControlReset(value => value + 1)
+    onChange(param, null)
+  }
+  const moreSummary = advancedOverriddenCount > 0 ? `${advancedParams.length} 项 · ${advancedOverriddenCount} 项已改` : `${advancedParams.length} 项`
   return (
-    <section className="composition-panel composition-params-panel" aria-label={title} data-material-role="surface" data-surface="card">
+    <section ref={panelRef} className="composition-panel composition-params-panel" aria-label={title} data-material-role="surface" data-surface="card">
       <div className="composition-panel-head">
         <h4>{title}</h4>
         {onRestoreComposition && (
@@ -398,6 +502,7 @@ export function CompositionParamsPanel({params, values, overridden, title = '精
             data-focus="composition-reset-composition"
             disabled={disabled}
             onClick={() => {
+              pendingFocusRef.current = undefined
               setControlReset(value => value + 1)
               onRestoreComposition()
             }}
@@ -408,36 +513,27 @@ export function CompositionParamsPanel({params, values, overridden, title = '精
         )}
       </div>
       {params.length === 0 && <p className="composition-empty">当前搭配没有声明可调参数。</p>}
-      <div className="composition-params">
-        {params.map(param => {
-          const value = values[param.instanceId] ?? param.default
-          const label = param.label ?? param.id
-          const isOverridden = overridden[param.instanceId] === true
-          return (
-            <div key={param.instanceId} className={`composition-param${isOverridden ? ' overridden' : ''}`}>
-              <div className="composition-param-label">
-                <label htmlFor={param.inputId}>{label}</label>
-                {isOverridden && (
-                  <button
-                    type="button"
-                    className="ui-btn ui-btn-ghost"
-                    aria-label={`重置参数 ${label}`}
-                    title="恢复预设值"
-                    disabled={disabled}
-                    onClick={() => {
-                      setControlReset(value => value + 1)
-                      onChange(param, null)
-                    }}
-                  >
-                    <RotateCcw size={13} aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-              <ParamControl param={param} value={value} disabled={disabled} resetKey={draftResetKey} onChange={next => onChange(param, next)} />
+      {basicParams.length > 0 && (
+        <div className="composition-params">
+          <ParamRows params={basicParams} values={values} overridden={overridden} disabled={disabled} draftResetKey={draftResetKey} showSingleGroupHeading={false} onChange={onChange} onResetParam={resetParam} />
+        </div>
+      )}
+      {advancedParams.length > 0 && (
+        <div className="composition-params-more-section">
+          <button type="button" className={`ui-btn ui-btn-ghost composition-params-more${advancedOpen ? ' open' : ''}`} aria-expanded={advancedOpen} aria-controls={advancedPanelId} data-focus="composition-params-more" onClick={() => setAdvancedOpen(open => !open)}>
+            <span className="composition-params-more-label">更多选项</span>
+            <span className="composition-params-more-meta">{moreSummary}</span>
+            <span className="composition-params-more-chevron" aria-hidden="true">
+              {advancedOpen ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+            </span>
+          </button>
+          {advancedOpen && (
+            <div id={advancedPanelId} className="composition-params composition-params-more-body">
+              <ParamRows params={advancedParams} values={values} overridden={overridden} disabled={disabled} draftResetKey={draftResetKey} showSingleGroupHeading onChange={onChange} onResetParam={resetParam} />
             </div>
-          )
-        })}
-      </div>
+          )}
+        </div>
+      )}
     </section>
   )
 }
@@ -497,7 +593,7 @@ export function CompositionImportDialog({flow}: Readonly<{flow: CompositionImpor
     const snapshot = candidate?.prepared?.snapshot
     const labels: Record<string, string> = {}
     if (!snapshot) return labels
-    for (const option of snapshot.preset?.options ?? []) {
+    for (const option of visualActivePresetOptions(snapshot)) {
       if (option.label && !Object.prototype.hasOwnProperty.call(labels, option.id)) labels[option.id] = option.label
     }
     for (const param of collectDeclaredParams(snapshot)) {

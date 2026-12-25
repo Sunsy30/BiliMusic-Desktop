@@ -18,6 +18,7 @@ const previewFlowLines = [
   {timeMs: 3000, text: '慢慢听'}
 ]
 function previewLine(language: string) {
+  if (language === 'romanization') return '春の風'
   if (language === 'bilingual') return 'The wind rises'
   return language === 'translation' ? 'Listen closely' : '慢慢听'
 }
@@ -75,20 +76,20 @@ export function FloatingLyricsSettings() {
                     style={{'--floating-font-size': `${fontSize}px`, '--floating-active': activeColor, '--floating-inactive': inactiveColor} as CSSProperties}
                   />
                 ) : (
-                  <div className="floating-preview-lines">
-                    <FloatingLyricMarquee identity="preview-first" active={false} timeMs={0} centerSlot={alignment === 'center' ? 0 : undefined}>
+                  <div className="floating-preview-lines" data-reading={language === 'romanization' || undefined}>
+                    <FloatingLyricMarquee identity="preview-first" active={false} timeMs={0} centerSlot={alignment === 'center' && language !== 'romanization' ? 0 : undefined}>
                       <p>
-                        {language === 'translation' ? (
-                          'The wind rises'
-                        ) : (
+                        {language === 'romanization' && 'haru no kaze'}
+                        {language === 'translation' && 'The wind rises'}
+                        {language !== 'romanization' && language !== 'translation' && (
                           <>
                             <span>起风</span>了
                           </>
                         )}
                       </p>
                     </FloatingLyricMarquee>
-                    <FloatingLyricMarquee identity="preview-next" active={false} timeMs={0} centerSlot={alignment === 'center' ? 1 : undefined}>
-                      <p>{previewLine(language)}</p>
+                    <FloatingLyricMarquee identity="preview-next" active={false} timeMs={0} centerSlot={alignment === 'center' && language !== 'romanization' ? 1 : undefined}>
+                      <p>{language === 'romanization' ? <span>{previewLine(language)}</span> : previewLine(language)}</p>
                     </FloatingLyricMarquee>
                   </div>
                 )}
@@ -118,11 +119,13 @@ export function FloatingLyricsSettings() {
                     <div className="floating-palette-setting">
                       <span>歌词语言</span>
                       <div className="floating-choice-options floating-language-options" role="group" aria-label="悬浮歌词语言">
-                        {floatingLanguages.map(item => (
-                          <button key={item.id} type="button" className="ui-btn ui-btn-ghost" aria-pressed={language === item.id} onClick={() => update({language: item.id})}>
-                            {item.label}
-                          </button>
-                        ))}
+                        {floatingLanguages
+                          .filter(item => !isMobile || item.id !== 'romanization')
+                          .map(item => (
+                            <button key={item.id} type="button" className="ui-btn ui-btn-ghost" aria-pressed={language === item.id} onClick={() => update({language: item.id})}>
+                              {item.label}
+                            </button>
+                          ))}
                       </div>
                     </div>
                   </div>

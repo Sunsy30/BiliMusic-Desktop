@@ -46,6 +46,7 @@ export type {
   VisualOptionDeclaration
 } from './contract.js'
 export {validateManifestObject} from './manifest.js'
+export {compileThemeStyles, parseThemeSource} from './theme-source.js'
 export {MARKETPLACE_IMAGE_LIMIT, MARKETPLACE_SCREENSHOT_LIMIT, validateMarketplaceAssets} from './marketplace.js'
 export type {MarketplaceAsset, MarketplaceAssets} from './marketplace.js'
 export {INTRODUCED_IN, NAME_MAX_BYTES, PERMISSIONS, STANDALONE_PERMISSIONS, SCOPE_MAX_BYTES, platformRules} from './permissions.js'

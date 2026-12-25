@@ -51,7 +51,7 @@ const {cleanup, fireEvent, render} = require('@testing-library/react')
 test.afterEach(cleanup)
 test.after(() => window.close())
 
-function Harness({renderer, closeState, onClosed}) {
+function Harness({renderer, closeState, onClosed, trusted, onExit}) {
   const [open, setOpen] = useState(false)
   useEffect(() => {
     const handle = event => {
@@ -70,6 +70,8 @@ function Harness({renderer, closeState, onClosed}) {
           {
             title: '共享对话框',
             className: 'test-dialog',
+            trusted,
+            onExit,
             canClose: () => closeState.allow,
             onClose: () => {
               setOpen(false)
@@ -84,10 +86,10 @@ function Harness({renderer, closeState, onClosed}) {
   return renderer ? createElement(SharedDialogProvider, {renderer}, content) : content
 }
 
-function mount(renderer) {
+function mount(renderer, options = {}) {
   const closeState = {allow: true}
   const closed = []
-  const view = render(createElement(Harness, {renderer, closeState, onClosed: () => closed.push(true)}))
+  const view = render(createElement(Harness, {renderer, closeState, onClosed: () => closed.push(true), trusted: options.trusted, onExit: options.onExit}))
   const trigger = view.getByTestId('trigger')
   trigger.focus()
   fireEvent.click(trigger)
@@ -153,6 +155,21 @@ test('large-screen shared dialog closes on Escape and restores trigger focus', (
   assert.ok(view.queryByRole('dialog') === null)
   assert.equal(closed.length, 1)
   assert.ok(document.activeElement === trigger)
+})
+
+test('trusted shared dialogs keep data-host-trusted on the dialog and its controls', () => {
+  for (const renderer of [undefined, renderLargeSharedDialog]) {
+    const {view} = mount(renderer, {trusted: true, onExit: () => {}})
+    const dialog = view.getByRole('dialog', {name: '共享对话框'})
+    assert.equal(dialog.getAttribute('data-host-trusted'), '')
+    assert.ok(dialog.querySelector('footer')?.closest('[data-host-trusted]'))
+    assert.ok(view.getByRole('button', {name: renderer ? '关闭共享对话框' : '关闭'}).closest('[data-host-trusted]'))
+    assert.ok(view.getByRole('button', {name: '退出页面'}).closest('[data-host-trusted]'))
+    view.unmount()
+  }
+
+  const plain = mount(renderLargeSharedDialog)
+  assert.equal(plain.view.getByRole('dialog', {name: '共享对话框'}).hasAttribute('data-host-trusted'), false)
 })
 
 const settingsDialogs = ['src/features/settings/DiagnosticsSettings.tsx', 'src/features/settings/FeedbackSettings.tsx', 'src/features/settings/LocalDataSettings.tsx', 'src/features/settings/PluginDetails.tsx', 'src/features/settings/UpdateSettings.tsx']

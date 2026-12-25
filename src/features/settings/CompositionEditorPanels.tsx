@@ -1,10 +1,9 @@
 import {useEffect, useRef, useState} from 'react'
-import {Download, MoreHorizontal, Plus, RotateCcw, X} from '../../shared/icons'
+import {AlertCircle, Check, ChevronRight, Download, Info, Layers, MoreHorizontal, Plus, RotateCcw, Settings2, SlidersHorizontal, X} from '../../shared/icons'
 import {Select} from '../../shared/Select'
 import {SharedDialog} from '../../shared/SharedDialog'
 import {CompositionDiffPanel, CompositionParamsPanel} from './CompositionPanels'
-import type {Scope} from './compositionEditorData'
-import type {CompositionDiffItem, DeclaredParam} from './compositionEditorData'
+import type {CompositionDiffItem, CompositionPresetChoice, CompositionWorkSummary, DeclaredParam, Scope} from './compositionEditorData'
 import type {VisualLayoutValue} from '../visual/index'
 
 export type CompositionOption = {readonly value: string; readonly label: string}
@@ -167,7 +166,9 @@ export function CompositionAdvancedPanel({
           当前为只读预览，修改不会写入该设备。
         </p>
       )}
-      {params.length > 0 && <CompositionParamsPanel params={params} title={paramsTitle} values={values} overridden={overridden} resetKey={`${contextKey}|${previewDevice}|${scope}|${readOnlyPreview ? '1' : '0'}`} onChange={onChangeParam} disabled={locked} onRestoreComposition={onRestoreComposition} />}
+      {params.length > 0 && (
+        <CompositionParamsPanel params={params} title={paramsTitle} values={values} overridden={overridden} resetKey={`${contextKey}|${previewDevice}|${scope}|${readOnlyPreview ? '1' : '0'}`} defaultAdvancedOpen onChange={onChangeParam} disabled={locked} onRestoreComposition={onRestoreComposition} />
+      )}
       <div className="composition-advanced-actions">
         <button type="button" className="ui-btn ui-btn-secondary" disabled={locked} aria-label="恢复默认内置搭配" data-focus="composition-reset-default" onClick={onResetDefaults}>
           <RotateCcw size={15} aria-hidden="true" />
@@ -265,7 +266,7 @@ export function CompositionMoreMenu({
 
 export function CompositionExitConfirm({count, onStay, onDiscard}: Readonly<{count: number; onStay: () => void; onDiscard: () => void}>) {
   return (
-    <SharedDialog trusted title="放弃未保存的修改？" className="composition-confirm-dialog" mobileSheet onClose={onStay}>
+    <SharedDialog trusted stacked title="放弃未保存的修改？" className="composition-confirm-dialog" layerClassName="composition-confirm-layer" mobileSheet onClose={onStay}>
       <div className="composition-confirm">
         <p>当前有 {count} 项搭配修改还没有应用，退出后会丢失。</p>
         <div className="composition-confirm-actions">
@@ -278,6 +279,238 @@ export function CompositionExitConfirm({count, onStay, onDiscard}: Readonly<{cou
         </div>
       </div>
     </SharedDialog>
+  )
+}
+
+export type CompositionPickerPanelProps = {
+  readonly currentLabel: string
+  readonly targetLabel: string
+  readonly value: string
+  readonly availableChoices: readonly CompositionPresetChoice[]
+  readonly inheritedChoice?: {readonly value: string; readonly label: string}
+  readonly unavailableReason?: string
+  readonly catalogError?: string
+  readonly dirtyCount: number
+  readonly readOnly: boolean
+  readonly onSwitchToCurrentDevice?: () => void
+  readonly optionCount: number
+  readonly hasDeclaredOptions: boolean
+  readonly contextKey?: string
+  readonly previewDevice?: string
+  readonly scope?: Scope
+  readonly params: readonly DeclaredParam[]
+  readonly values: Readonly<Record<string, VisualLayoutValue | undefined>>
+  readonly overridden: Readonly<Record<string, boolean>>
+  readonly onChangeParam: (param: DeclaredParam, value: VisualLayoutValue | null) => void
+  readonly onRestoreComposition?: () => void
+  readonly work: CompositionWorkSummary
+  readonly onSelectDefault: () => void
+  readonly onSelectMine: () => void
+  readonly onSelectPreset: (value: string) => void
+  readonly onContinueEditing: () => void
+  readonly onOpenButtons: () => void
+  readonly buttonSummary: string
+  readonly buttonEditable: boolean
+  readonly onOpenAdvanced: () => void
+}
+
+function pickerStatusBadge(readOnly: boolean, dirtyCount: number, unavailableReason: string | undefined, hasCustomWork: boolean): {readonly label: string; readonly tone: 'readonly' | 'dirty' | 'warning' | 'active'} {
+  if (readOnly) return {label: '只读预览', tone: 'readonly'}
+  if (dirtyCount > 0) return {label: `${dirtyCount} 项未应用`, tone: 'dirty'}
+  if (unavailableReason) return {label: '已回退内置', tone: 'warning'}
+  if (hasCustomWork) return {label: '已自定义', tone: 'active'}
+  return {label: '当前使用', tone: 'active'}
+}
+
+function PickerStatusCard({
+  currentLabel,
+  targetLabel,
+  badge,
+  optionCount,
+  hasDeclaredOptions
+}: Readonly<{
+  currentLabel: string
+  targetLabel: string
+  badge: {readonly label: string; readonly tone: 'readonly' | 'dirty' | 'warning' | 'active'}
+  optionCount: number
+  hasDeclaredOptions: boolean
+}>) {
+  return (
+    <section className="composition-picker-status" aria-label="当前搭配状态" data-material-role="surface" data-surface="card">
+      <div className="composition-picker-status-copy">
+        <strong className="composition-picker-current">{currentLabel}</strong>
+        {(targetLabel || optionCount > 0) && (
+          <div className="composition-picker-meta">
+            {targetLabel && <span>{targetLabel}</span>}
+            {optionCount > 0 && <span>{hasDeclaredOptions ? `${optionCount} 项选项` : `${optionCount} 项参数`}</span>}
+          </div>
+        )}
+      </div>
+      <span className={`composition-status-badge is-${badge.tone}`} role="status">
+        {badge.label}
+      </span>
+    </section>
+  )
+}
+
+function revealChoiceFocus(button: HTMLButtonElement) {
+  button.scrollIntoView?.({block: 'nearest', inline: 'nearest'})
+  const grid = button.closest<HTMLElement>('.composition-choice-grid')
+  if (!grid) return
+  const gridRect = grid.getBoundingClientRect()
+  const buttonRect = button.getBoundingClientRect()
+  if (gridRect.height <= 0 || buttonRect.height <= 0) return
+  const inset = Math.min(PRESET_FOCUS_INSET, gridRect.height / 4)
+  const top = gridRect.top + inset
+  const bottom = gridRect.bottom - inset
+  if (buttonRect.top < top) grid.scrollTop -= top - buttonRect.top
+  else if (buttonRect.bottom > bottom) grid.scrollTop += buttonRect.bottom - bottom
+}
+
+function PickerChoiceCard({
+  title,
+  subtitle,
+  selected,
+  disabled,
+  focusId,
+  tooltip,
+  onClick
+}: Readonly<{
+  title: string
+  subtitle: string
+  selected: boolean
+  disabled: boolean
+  focusId: string
+  tooltip?: string
+  onClick: () => void
+}>) {
+  return (
+    <button type="button" className={`ui-btn ui-btn-ghost composition-choice${selected ? ' selected' : ''}`} aria-pressed={selected} disabled={disabled} title={tooltip} data-focus={focusId} onFocus={event => revealChoiceFocus(event.currentTarget)} onClick={onClick}>
+      <span className="composition-choice-copy">
+        <strong>{title}</strong>
+        {subtitle && <small>{subtitle}</small>}
+      </span>
+      <span className="composition-choice-check" aria-hidden="true">
+        {selected && <Check size={16} />}
+      </span>
+    </button>
+  )
+}
+
+function PickerWorkCard({work, onContinueEditing}: Readonly<{work: CompositionWorkSummary; onContinueEditing: () => void}>) {
+  if (!work.hasCustomWork) return null
+  return (
+    <section className="composition-picker-work" aria-label="已编辑作品" data-material-role="surface" data-surface="card">
+      <span className="composition-picker-work-icon" aria-hidden="true">
+        <Layers size={17} />
+      </span>
+      <span className="composition-picker-work-copy">
+        <strong>{work.hasLegacyWork ? '检测到已有搭配配置' : '已有自定义编辑'}</strong>
+        <small>{work.tags.join(' · ')}</small>
+      </span>
+      <button type="button" className="ui-btn ui-btn-secondary composition-picker-work-action" data-focus="composition-continue-editing" onClick={onContinueEditing}>
+        继续编辑
+      </button>
+    </section>
+  )
+}
+
+export function CompositionPickerPanel(props: CompositionPickerPanelProps) {
+  const showMine = Boolean(props.inheritedChoice)
+  const builtinSelected = props.value === '__builtin' || (!showMine && props.value === '__inherit')
+  const mineSelected = showMine && props.value === '__inherit'
+  const choiceCount = 1 + (showMine ? 1 : 0) + props.availableChoices.length
+  const badge = pickerStatusBadge(props.readOnly, props.dirtyCount, props.unavailableReason, props.work.hasCustomWork)
+  const showOptions = props.hasDeclaredOptions && props.params.length > 0
+  const advancedHint = '区域与组件、排序、歌词字号及跨端预览'
+  return (
+    <div className="composition-picker">
+      <PickerStatusCard currentLabel={props.currentLabel} targetLabel={props.targetLabel} badge={badge} optionCount={props.optionCount} hasDeclaredOptions={props.hasDeclaredOptions} />
+
+      {props.readOnly && (
+        <div className="composition-picker-readonly" role="status">
+          <span>当前为其他设备的只读预览，修改不会写入本机。</span>
+          {props.onSwitchToCurrentDevice && (
+            <button type="button" className="ui-btn ui-btn-secondary composition-picker-inline-action" data-focus="composition-reset-device-preview" onClick={props.onSwitchToCurrentDevice}>
+              切回本设备
+            </button>
+          )}
+        </div>
+      )}
+
+      {(props.catalogError || props.unavailableReason) && (
+        <div className="composition-picker-alert" role="status">
+          <AlertCircle size={16} aria-hidden="true" />
+          <span>{props.catalogError ? `${props.catalogError}，仍可继续使用离线内置播放器。` : `原搭配暂不可用（${props.unavailableReason}），已回退到内置播放器。`}</span>
+        </div>
+      )}
+
+      <section className="composition-picker-section">
+        <div className="composition-picker-section-head">
+          <h4>选择播放搭配</h4>
+          <span className="composition-picker-count">{choiceCount} 款可用</span>
+        </div>
+        <div className={`composition-choice-grid${choiceCount === 1 ? ' single' : ''}`} role="group" aria-label="可用播放搭配">
+          <PickerChoiceCard title="内置播放器" subtitle="离线可用 · 默认播放布局" selected={builtinSelected} disabled={props.readOnly} focusId="composition-choice-builtin" onClick={props.onSelectDefault} />
+          {props.inheritedChoice && <PickerChoiceCard title="我的搭配" subtitle={props.inheritedChoice.label} selected={mineSelected} disabled={props.readOnly} focusId="composition-choice-mine" onClick={props.onSelectMine} />}
+          {props.availableChoices.map((choice, index) => {
+            const active = props.value === choice.value && !builtinSelected && !mineSelected
+            const subtitle = choice.optionCount > 0 ? `${choice.optionCount} 项可调` : ''
+            return <PickerChoiceCard key={choice.value} title={choice.title} subtitle={subtitle} selected={active} disabled={props.readOnly} focusId={`composition-choice-${index}`} tooltip={choice.label} onClick={() => props.onSelectPreset(choice.value)} />
+          })}
+        </div>
+        {props.availableChoices.length === 0 && (
+          <p className="composition-picker-empty">
+            <Info size={15} aria-hidden="true" />
+            <span>当前未安装其他播放搭配。离线也可使用内置播放器，或进入高级编辑调整区域与歌词字号。</span>
+          </p>
+        )}
+      </section>
+
+      {showOptions && (
+        <CompositionParamsPanel
+          params={props.params}
+          values={props.values}
+          overridden={props.overridden}
+          title="基础微调"
+          disabled={props.readOnly}
+          resetKey={`${props.contextKey ?? ''}|${props.previewDevice ?? ''}|${props.scope ?? 'device'}|${props.readOnly ? '1' : '0'}`}
+          defaultAdvancedOpen={false}
+          onChange={props.onChangeParam}
+          onRestoreComposition={props.onRestoreComposition}
+        />
+      )}
+
+      <PickerWorkCard work={props.work} onContinueEditing={props.onContinueEditing} />
+
+      <div className="composition-picker-entries">
+        <button type="button" className={`ui-btn ui-btn-ghost composition-picker-advanced composition-picker-buttons${props.buttonEditable ? '' : ' is-readonly'}`} data-focus="composition-open-buttons" aria-label="打开按钮配置" onClick={props.onOpenButtons}>
+          <span className="composition-picker-advanced-icon is-buttons" aria-hidden="true">
+            <Settings2 size={18} />
+          </span>
+          <span className="composition-picker-advanced-copy">
+            <strong>按钮配置</strong>
+            <small>{props.buttonSummary}</small>
+          </span>
+          <span className="composition-picker-advanced-chevron" aria-hidden="true">
+            <ChevronRight size={17} />
+          </span>
+        </button>
+
+        <button type="button" className="ui-btn ui-btn-ghost composition-picker-advanced" data-focus="composition-open-advanced" aria-label="打开高级编辑" onClick={props.onOpenAdvanced}>
+          <span className="composition-picker-advanced-icon" aria-hidden="true">
+            <SlidersHorizontal size={18} />
+          </span>
+          <span className="composition-picker-advanced-copy">
+            <strong>高级编辑</strong>
+            <small>{advancedHint}</small>
+          </span>
+          <span className="composition-picker-advanced-chevron" aria-hidden="true">
+            <ChevronRight size={17} />
+          </span>
+        </button>
+      </div>
+    </div>
   )
 }
 

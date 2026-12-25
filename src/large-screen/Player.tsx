@@ -35,6 +35,7 @@ import {WordLyric} from '../features/lyrics/WordLyric'
 import {hasTimedLyrics, lyricSupplementModes, nextLyricSupplement, type LyricSupplement} from '../domain/lrc'
 import {storedLyricLines, lyricAt} from '../domain/lyricTimeline'
 import {useLyricWindow} from '../features/lyrics/useLyricWindow'
+import {SubtitleModeSetting} from '../features/lyrics/SubtitleModeSetting'
 import {useBiliSubtitles} from '../features/lyrics/useBiliSubtitles'
 import {useAutoLyricAlignment} from '../features/lyrics/useAutoLyricAlignment'
 import {roundedLyricBias} from '../features/lyrics/biasWriter'
@@ -51,7 +52,7 @@ import type {Track} from '../domain/track'
 import {LargeLyricSearch} from './LyricSearch'
 import {LargeDialog} from './LargeDialog'
 import type {Navigate} from './Library'
-import {getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurfaceLayout, subscribeVisualComposition, subscribeVisualSelection} from '../features/visual'
+import {getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurfaceLayout, subscribeVisualComposition, subscribeVisualSelection, withOptionRegionsPreserved} from '../features/visual'
 import {VisualLayoutView, type VisualHostSlots} from '../features/visual/VisualLayoutView'
 import {CompositionEditorDialog} from '../features/settings/PlayerCompositionSettings'
 import {useVisualLyricScale} from '../features/visual/lyricScale'
@@ -79,7 +80,7 @@ export function LargeControls() {
           <SkipBack />
         </ThemeControlIcon>
       </button>
-      <button className="large-play" data-visual-control="playPause" data-visual-binding="playPause" data-primary-focus aria-label={status === 'playing' || busy ? '暂停' : '播放'} disabled={!current} onClick={() => void usePlayerStore.getState().toggle()}>
+      <button className="large-play" data-theme-part="button" data-theme-variant="plain" data-visual-control="playPause" data-visual-binding="playPause" data-primary-focus aria-label={status === 'playing' || busy ? '暂停' : '播放'} disabled={!current} onClick={() => void usePlayerStore.getState().toggle()}>
         {busy ? (
           <LoaderCircle className="spin" />
         ) : status === 'playing' ? (
@@ -626,6 +627,8 @@ export function LargePlayer({
     ...(lyricsOnly && issue ? {lyrics_error: issue} : {})
   }
   const builtinPage = isBuiltinLayoutSurface(largeSurface)
+  const preserveVideoRegions = video && largeSurface ? ['player.cover'] : undefined
+  const activeLargeSurface = largeSurface && preserveVideoRegions ? withOptionRegionsPreserved(largeSurface, preserveVideoRegions) : largeSurface
   const largeNodeClasses = lyricsOnly ? {...BUILTIN_LARGE_NODE_CLASSES, 'large.info': ''} : BUILTIN_LARGE_NODE_CLASSES
   const layoutCallbacks = {
     onBack,
@@ -637,19 +640,20 @@ export function LargePlayer({
   return (
     <div ref={player} className={`large-player${fullscreen ? ' is-fullscreen' : ''}`} data-mode={mode} data-density={density} data-wide-media={(wideMedia && !lyricsOnly) || undefined} data-media-error={mediaIssue ? true : undefined}>
       <LyricsBackdrop cover={lyricsOnly ? undefined : current.coverUrl} />
-      {largeSurface ? (
+      {activeLargeSurface ? (
         <VisualLayoutView
-          snapshot={largeSurface.snapshot ?? visualSelection}
-          layout={largeSurface.layout}
-          layoutRef={largeSurface.layoutRef}
-          layoutEntry={largeSurface.entry}
-          origin={largeSurface.origin}
-          surface={largeSurface.surface}
-          params={largeSurface.params}
-          appearance={largeSurface.appearance}
-          override={largeSurface.override}
+          snapshot={activeLargeSurface.snapshot ?? visualSelection}
+          layout={activeLargeSurface.layout}
+          layoutRef={activeLargeSurface.layoutRef}
+          layoutEntry={activeLargeSurface.entry}
+          origin={activeLargeSurface.origin}
+          surface={activeLargeSurface.surface}
+          params={activeLargeSurface.params}
+          appearance={activeLargeSurface.appearance}
+          override={activeLargeSurface.override}
           slots={builtinPage ? largeSlots : {lyrics: largeSlots.lyrics}}
           nodeClasses={builtinPage ? largeNodeClasses : undefined}
+          preserveOptionRegions={preserveVideoRegions}
           callbacks={layoutCallbacks}
           chapters={chapters.items}
           className={builtinPage ? 'builtin-large-layout' : 'external-large-layout'}
@@ -755,12 +759,12 @@ function RateSetting() {
   )
 }
 function CaptionSetting({inSettings = false}: {readonly inSettings?: boolean}) {
-  const {preferred, choice, togglePreference} = useBiliSubtitles()
+  const {mode, setMode, choice} = useBiliSubtitles()
+  if (inSettings) return <SubtitleModeSetting mode={mode} onChange={setMode} />
   return (
-    <button type="button" className={inSettings ? 'large-setting-toggle' : 'large-caption-toggle'} aria-pressed={preferred} onClick={togglePreference}>
+    <button type="button" className="large-caption-toggle" aria-pressed={mode !== 'off'} onClick={() => setMode(mode === 'off' ? 'lyrics' : 'off')}>
       {choice?.ai ? <Sparkles /> : <Captions />}
       <span>{choice?.ai ? 'AI 字幕' : '视频字幕'}</span>
-      {inSettings && <small>{preferred ? '已开启' : '未开启'}</small>}
     </button>
   )
 }

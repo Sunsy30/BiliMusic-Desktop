@@ -1,3 +1,4 @@
+import {WindowedRows} from '../shared/WindowedRows'
 import {useCollectionCatalog} from '../features/collections/useCollectionCatalog'
 import {ConfirmRemovalDialog} from '../shared/ConfirmRemovalDialog'
 import {LocateCurrentButton} from '../shared/LocateCurrentButton'
@@ -367,6 +368,8 @@ function TrackRowArt({track, cover, videoEntry}: {readonly track: Track; readonl
   )
 }
 
+const trackIdentity = (track: Track) => track.id
+
 export function TrackRows({
   tracks,
   source,
@@ -385,7 +388,7 @@ export function TrackRows({
   selection
 }: {
   readonly selection?: Pick<ReturnType<typeof useTrackSelection>, 'ids' | 'toggle'>
-  readonly listRef?: React.Ref<HTMLDivElement>
+  readonly listRef?: React.RefObject<HTMLDivElement | null>
   readonly currentRowId?: string
   readonly organizer?: Organizer
   readonly importedEntries?: ImportedEntry[]
@@ -425,8 +428,8 @@ export function TrackRows({
     onPlayed?.()
   }
   return (
-    <div className="large-tracks" data-track-selecting={(selection && selection.ids.size > 0) || undefined} ref={listRef} {...organizer?.listProps}>
-      {tracks.map((track, index) => {
+    <WindowedRows rows={tracks} identity={trackIdentity} estimate={89} enabled={tracks.length > 60 && !organizer?.editing} className="large-tracks" container={listRef} attributes={{...organizer?.listProps, ...(selection && selection.ids.size > 0 ? {'data-track-selecting': true} : {})}} spatialNavigation>
+      {(track, index, measure) => {
         const unavailable = offlineUnavailable(track, offline) || (!offline.offline && track.sourceExpired)
         const origin = track.titleOverridden ? undefined : origins.get(track.id)
         const hidden = visibilityScope && trackHidden(track, visibilityScope, rules)
@@ -434,7 +437,7 @@ export function TrackRows({
         const SelectionIcon = checked ? SquareCheck : Square
         const position = track.id === id && status === 'playing' ? <span className="large-playing-mark">ııı</span> : index + 1
         return (
-          <div {...organizer?.rowProps(track.id)} data-current-row={track.id === currentRowId ? track.id : undefined} data-offline-unavailable={unavailable || undefined} className={`large-track${track.id === id ? ' current' : ''}${hidden ? ' visibility-hidden' : ''}`} key={track.id}>
+          <div {...measure} {...organizer?.rowProps(track.id)} data-current-row={track.id === currentRowId ? track.id : undefined} data-offline-unavailable={unavailable || undefined} className={`large-track${track.id === id ? ' current' : ''}${hidden ? ' visibility-hidden' : ''}`} key={track.id}>
             <button
               disabled={!selection && (unavailable || Boolean(hidden))}
               className="large-track-main"
@@ -468,8 +471,8 @@ export function TrackRows({
               ))}
           </div>
         )
-      })}
-    </div>
+      }}
+    </WindowedRows>
   )
 }
 
@@ -727,9 +730,9 @@ export function LargePlaylist({
         </p>
       )}
       {linked && selection.selecting ? (
-        <div className="large-tracks large-linked-tracks" data-track-selecting={selection.selected.length > 0 || undefined}>
-          {tracks.map(track => (
-            <div className="large-track" key={track.id} data-offline-unavailable={offlineUnavailable(track, offline) || undefined}>
+        <WindowedRows rows={tracks} identity={trackIdentity} spatialNavigation estimate={89} enabled={tracks.length > 60} className="large-tracks large-linked-tracks" attributes={selection.selected.length ? {'data-track-selecting': true} : undefined}>
+          {(track, _index, measure) => (
+            <div {...measure} className="large-track" key={track.id} data-offline-unavailable={offlineUnavailable(track, offline) || undefined}>
               <button type="button" className="large-track-main" role="checkbox" data-focus={`track-${track.id}`} aria-checked={selection.ids.has(track.id)} onClick={() => selection.toggle(track.id)}>
                 <span className="large-track-number">{selection.ids.has(track.id) ? <Check /> : <span aria-hidden="true">□</span>}</span>
                 <span className="large-track-art">
@@ -742,8 +745,8 @@ export function LargePlaylist({
                 <span className="large-track-duration">{formatTrackDuration(track.durationSeconds)}</span>
               </button>
             </div>
-          ))}
-        </div>
+          )}
+        </WindowedRows>
       ) : (
         <TrackRows
           tracks={organizer.order(tracks, track => track.id)}

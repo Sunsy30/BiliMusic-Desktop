@@ -500,6 +500,46 @@ impl FeedbackClient {
             .map_err(|_| FeedbackError::Protocol)
     }
 
+    pub async fn devices(
+        &self,
+        body: &serde_json::Value,
+    ) -> Result<FeedbackDevices, FeedbackError> {
+        let response = self
+            .client
+            .post(self.endpoint("/api/v1/app/feedback/devices"))
+            .json(body)
+            .send()
+            .await
+            .map_err(|_| FeedbackError::Network)?;
+        let page: FeedbackDevices = read_json(accepted_response(response).await?).await?;
+        if page.items.len() > 50
+            || page.items.iter().any(|item| {
+                uuid::Uuid::parse_str(&item.id).is_err()
+                    || item.key.len() != 43
+                    || !item
+                        .key
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                    || item.title.len() > 1024
+                    || item.created_at.len() > 40
+                    || item.seq.parse::<i64>().map_or(true, |s| s <= 0)
+            })
+            || page
+                .invite
+                .as_ref()
+                .is_some_and(|v| v.len() != 12 || !v.bytes().all(|b| b.is_ascii_digit()))
+            || (!page.removed
+                && page
+                    .group
+                    .as_ref()
+                    .is_none_or(|g| uuid::Uuid::parse_str(g).is_err()))
+            || (page.more && page.items.is_empty())
+        {
+            return Err(FeedbackError::Protocol);
+        }
+        Ok(page)
+    }
+
     pub async fn status(&self, tracking_key: &str) -> Result<FeedbackStatus, FeedbackError> {
         let response = self
             .client
@@ -786,6 +826,30 @@ async fn read_json_with_limit<T: serde::de::DeserializeOwned>(
         bytes.extend_from_slice(&chunk);
     }
     serde_json::from_slice(&bytes).map_err(|_| FeedbackError::Protocol)
+}
+
+#[derive(Deserialize)]
+pub struct FeedbackDevices {
+    pub group: Option<String>,
+    pub invite: Option<String>,
+    pub connected: bool,
+    #[serde(default)]
+    pub waiting: bool,
+    #[serde(default)]
+    pub removed: bool,
+    #[serde(default)]
+    pub more: bool,
+    pub items: Vec<DeviceFeedback>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceFeedback {
+    pub id: String,
+    pub title: String,
+    pub created_at: String,
+    pub key: String,
+    pub seq: String,
 }
 
 #[cfg(test)]

@@ -1,3 +1,3 @@
 [default]
 description = "Native playback controls for the local BiliMusic window"
-permissions = ["allow-lyrics", "allow-play", "allow-control", "allow-snapshot", "allow-observe", "allow-queue"]
+permissions = ["allow-lyrics", "allow-play", "allow-control", "allow-snapshot", "allow-observe", "allow-observe-system-theme", "allow-queue"]

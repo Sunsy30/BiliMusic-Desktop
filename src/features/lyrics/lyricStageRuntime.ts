@@ -676,6 +676,18 @@ export class LyricStageController {
           }
         }
         this.wordElements = Array.from(next.querySelectorAll<HTMLElement>('[data-stage-word]'))
+        // A line-only LRC has a single synthetic word. A staggered effect
+        // can use its existing grapheme spans without inventing word times.
+        if (frame.wordTiming === 'line' && this.wordElements.length === 1 && this.primaryWordTracks.some(track => track.stagger !== 0) && !this.reducedMotion) {
+          const clusters = Array.from(this.wordElements[0].querySelectorAll<HTMLElement>('[data-stage-cluster]'))
+          if (clusters.length > 1 && clusters.length <= 48) {
+            this.wordElements = clusters
+            for (const cluster of clusters) {
+              this.activeLineElements.add(cluster)
+              this.tracker.set(cluster, 'display', 'inline-block')
+            }
+          }
+        }
         this.positionPathClusters(next, frame.activeIndex)
       }
     }
@@ -684,7 +696,7 @@ export class LyricStageController {
   private paintWords(frame: LyricStageFrame): void {
     if (!this.wordElements.length) return
     const hasTracks = this.primaryWordTracks.length > 0
-    for (const element of this.wordElements) {
+    for (const [index, element] of this.wordElements.entries()) {
       const rawIndex = Number(element.dataset.stageWord ?? '0')
       const wordIndex = Number.isFinite(rawIndex) && rawIndex >= 0 ? Math.floor(rawIndex) : 0
       const progress = frame.wordTiming === 'line' ? frame.lineProgress : (frame.words[wordIndex]?.progress ?? frame.lineProgress)
@@ -694,7 +706,10 @@ export class LyricStageController {
       const properties = new Map<string, number | string>()
       for (const track of this.primaryWordTracks) {
         if (this.reducedMotion && !reducedMotionKeepsProperty(track.property)) continue
-        properties.set(track.property, sampleCompiledTrack(track, progress, wordIndex))
+        // Line-only units share a clock. The author's stagger spans the
+        // full run regardless of text length. Timed words have their own clock.
+        const phase = frame.wordTiming === 'line' && this.wordElements.length > 1 ? index / (this.wordElements.length - 1) : 0
+        properties.set(track.property, sampleCompiledTrack(track, progress, phase))
       }
       if (!properties.size) continue
       const groups = new Map<string, Map<string, number | string>>()

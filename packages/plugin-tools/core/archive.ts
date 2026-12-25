@@ -2,10 +2,11 @@ import {inflateRawSync} from 'node:zlib'
 import type {PluginManifest} from '@bilimusic/plugin-sdk'
 import type {ThemeAssetKind} from '@bilimusic/plugin-sdk/theme'
 import {contract, limits, theme} from './sdk-source.js'
+import {parseThemeSource} from './theme-source.js'
 import {validateVisualPackage} from './visual-graph.js'
 
 const {isPackagePath, manifestResources, validateManifest, validateVisualDocument, VISUAL} = contract
-const {ICON_THEME_LIMIT, THEME_ASSET_SLOTS, THEME_LIMITS, validateIconThemeDocument, parseThemeDocument, checkMaterialVersion, validThemeAsset} = theme
+const {ICON_THEME_LIMIT, THEME_ASSET_SLOTS, THEME_LIMITS, validateIconThemeDocument, checkMaterialVersion, validThemeAsset} = theme
 
 /** Hard limits applied to plugin archives, generated from packages/plugin-sdk/limits.json. */
 export const LIMITS = Object.freeze({
@@ -65,8 +66,9 @@ function verifyTheme(files: ReadonlyMap<string, Uint8Array>, entry: string, minA
   const source = files.get(entry)
   check(source !== undefined, `Missing theme document: ${entry}`)
   check(source.length <= THEME_LIMITS.document, `Theme document exceeds its size limit: ${entry}`)
-  const document = parseThemeDocument(textDecoder.decode(source))
+  const document = parseThemeSource(textDecoder.decode(source))
   checkMaterialVersion(document, minAppVersion)
+  theme.checkThemePartsVersion(document, minAppVersion)
   const paths = new Set<string>()
   let themeBytes = 0
   for (const kind of Object.keys(THEME_ASSET_SLOTS) as ThemeAssetKind[]) {
@@ -79,6 +81,10 @@ function verifyTheme(files: ReadonlyMap<string, Uint8Array>, entry: string, minA
     }
   }
   check(themeBytes <= THEME_LIMITS.total, `Theme resources exceed their size limit: ${entry}`)
+  if (document.styles !== undefined) {
+    const compiled = Buffer.from(JSON.stringify(theme.packageTheme(document)))
+    check(compiled.length <= THEME_LIMITS.document, `Theme document exceeds its size limit after compiling styles: ${entry}`)
+  }
   return document
 }
 
@@ -99,6 +105,64 @@ function verifyEntrySource(files: ReadonlyMap<string, Uint8Array>, entry: string
   } catch {
     throw new Error(`Plugin entry source is not valid UTF-8: ${entry}`)
   }
+}
+
+/** Failure context attached to errors thrown while validating a single visual contribution. */
+export interface VisualValidationFailure {
+  category: 'layouts' | 'widgets' | 'effects' | 'presets'
+  id: string
+  entry: string
+  document: unknown
+  surface?: string
+}
+
+const visualValidationFailures = new WeakMap<object, VisualValidationFailure>()
+
+/** Return the failing visual contribution context recorded for a thrown validation error, if any. */
+export function getVisualValidationFailure(error: unknown): VisualValidationFailure | undefined {
+  return error && typeof error === 'object' ? visualValidationFailures.get(error) : undefined
+}
+
+function failureSurface(category: VisualValidationFailure['category'], document: unknown, documents: ReadonlyMap<string, unknown>): string | undefined {
+  if (!document || typeof document !== 'object' || Array.isArray(document)) return undefined
+  const record = document as Record<string, unknown>
+  if (typeof record.surface === 'string') return record.surface
+  if (category === 'presets' && typeof record.layout === 'string') {
+    const layout = documents.get(record.layout)
+    if (layout && typeof layout === 'object' && !Array.isArray(layout) && typeof (layout as Record<string, unknown>).surface === 'string') {
+      return (layout as Record<string, unknown>).surface as string
+    }
+  }
+  return undefined
+}
+
+interface VisualEntryValidation {
+  manifest: PluginManifest
+  category: VisualValidationFailure['category']
+  id: string
+  document: unknown
+  documents: ReadonlyMap<string, unknown>
+}
+
+function validateVisualEntry(input: VisualEntryValidation): void {
+  const {manifest, category, id, document, documents} = input
+  const contribution = manifest.contributes?.[category]?.find(item => item.id === id)
+  try {
+    validateVisualDocument(manifest, category, document, {documents})
+  } catch (error) {
+    if (error && typeof error === 'object' && contribution) {
+      const surface = failureSurface(category, document, documents)
+      visualValidationFailures.set(error, {
+        category,
+        id,
+        entry: contribution.entry,
+        document,
+        ...(surface ? {surface} : {})
+      })
+    }
+    throw error
+  }
+  check(contribution !== undefined, `Missing visual declaration: ${category}/${id}`)
 }
 
 // eslint-disable-next-line sonarjs/cognitive-complexity -- Package validation collects all visual documents before cross-file option checks.
@@ -126,7 +190,6 @@ function verifyVisualContributions(files: ReadonlyMap<string, Uint8Array>, manif
       else presets.set(contribution.id, document)
     }
   }
-  const context = {documents}
   const nonPresets = [
     ['layouts', layouts],
     ['widgets', widgets],
@@ -134,15 +197,11 @@ function verifyVisualContributions(files: ReadonlyMap<string, Uint8Array>, manif
   ] as const
   for (const [category, list] of nonPresets) {
     for (const [id, document] of list) {
-      const contribution = manifest.contributes?.[category]?.find(item => item.id === id)
-      validateVisualDocument(manifest, category, document, context)
-      check(contribution !== undefined, `Missing visual declaration: ${category}/${id}`)
+      validateVisualEntry({manifest, category, id, document, documents})
     }
   }
   for (const [id, document] of presets) {
-    const contribution = manifest.contributes?.presets?.find(item => item.id === id)
-    validateVisualDocument(manifest, 'presets', document, context)
-    check(contribution !== undefined, `Missing visual declaration: presets/${id}`)
+    validateVisualEntry({manifest, category: 'presets', id, document, documents})
   }
   validateVisualPackage(manifest, layouts, widgets)
 }
@@ -221,9 +280,10 @@ export function buildPluginArchive(files: Iterable<readonly [string, Uint8Array]
   // Both Vite and the CLI enter here. Never rewrite archives during reads.
   const normalized = new Map<string, Buffer>()
   verifyFiles(entries, (entry, doc) => {
-    if (!theme.needsMaterialUpgrade(doc)) return
+    if (doc.styles === undefined && !theme.needsMaterialUpgrade(doc)) return
     const bytes = Buffer.from(JSON.stringify(theme.packageTheme(doc)))
     if (bytes.length <= THEME_LIMITS.document) normalized.set(entry, bytes)
+    else if (doc.styles !== undefined) throw new Error(`Theme document exceeds its size limit after compiling styles: ${entry}`)
   })
   for (const [entry, data] of normalized) entries.set(entry, data)
   if (normalized.size) verifyPaths(entries)

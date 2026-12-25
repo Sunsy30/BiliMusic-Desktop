@@ -2,6 +2,7 @@ import {playbackClick} from '../shared/playbackClick'
 import {useModalFocus} from '../shared/useModalFocus'
 import {OverlayRoot} from '../shared/Frames'
 import {ConfirmRemovalDialog} from '../shared/ConfirmRemovalDialog'
+import {McpConfirmDialog} from '../features/mcp/McpConfirmDialog'
 import {ThemeControlIcon} from '../shared/ThemeControlIcon'
 import {isTopOverlay} from '../shared/overlayStack'
 import {useOverlayDismiss} from '../shared/useOverlayDismiss'
@@ -17,8 +18,9 @@ import type {VisualNavigationIntent} from '../features/motion/navigationRuntime'
 import {PlayerVolumeAccessory} from '../features/player/VisualVolumeControl'
 import {CompactVolumeControl} from '../features/player/CompactVolumeControl'
 import {CompositionEditorDialog} from '../features/settings/PlayerCompositionSettings'
-import {getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, restoreVisualBuiltinPreference, subscribeVisualComposition, subscribeVisualSelection, type ResolvedVisualSurfaceLayout} from '../features/visual/index'
+import {getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, restoreVisualBuiltinPreference, subscribeVisualComposition, subscribeVisualSelection, withOptionRegionsPreserved, type ResolvedVisualSurfaceLayout} from '../features/visual/index'
 import {VisualLayoutView, type VisualHostSlots} from '../features/visual/VisualLayoutView'
+import type {VisualHostCallbacks} from '../features/visual/controlRegistry'
 import {ListSkeleton} from '../shared/ListSkeleton'
 import {afterListMotion} from '../shared/navigationListMotion'
 import {ListActivity, useListDataDuringNavigation, useListReveal} from '../shared/useListMotion'
@@ -177,6 +179,7 @@ export function App() {
   const pluginUnread = usePluginStore(unreadPluginUpdates) > 0
   const feedbackUnread = useFeedbackUpdates(state => state.unreadIds.size > 0)
   const myNavigationLabel = ['我的', syncAttention, updateAvailable && '有新版本', feedbackUnread && '反馈有新进展', pluginUnread && '插件有更新'].filter(Boolean).join('，')
+  const [searchSlot, setSearchSlot] = useState<HTMLDivElement | null>(null)
   const [playlistsExpanded, setPlaylistsExpanded] = useState(() => localStorage.getItem('playlists-expanded') !== 'false')
   const [sleepTimerOpen, setSleepTimerOpen] = useState(false)
   const searchInput = useRef<HTMLInputElement>(null)
@@ -959,6 +962,8 @@ export function App() {
     readonly nodeClasses?: Readonly<Record<string, string>>
     readonly nodeAttributes?: Readonly<Record<string, Readonly<Record<string, string | number | boolean | undefined>>>>
     readonly nodeRefs?: Readonly<Record<string, RefObject<HTMLElement | null>>>
+    readonly preserveOptionRegions?: readonly string[]
+    readonly callbacks?: Partial<VisualHostCallbacks>
   }
   const renderVisualLayout = (surface: ResolvedVisualSurfaceLayout, className: string | undefined, options: LayoutPresentationMap = {}) => (
     <VisualLayoutView
@@ -970,12 +975,14 @@ export function App() {
       surface={surface.surface}
       params={surface.params}
       appearance={surface.appearance}
+      composition={visualComposition}
       override={surface.override}
       slots={options.slots}
       nodeClasses={options.nodeClasses}
       nodeAttributes={options.nodeAttributes}
       nodeRefs={options.nodeRefs}
-      callbacks={layoutCallbacks}
+      preserveOptionRegions={options.preserveOptionRegions}
+      callbacks={options.callbacks ? {...layoutCallbacks, ...options.callbacks} : layoutCallbacks}
       chapters={chapters.items}
       progressEndControl={isMobile && !tabletPlayer && chapters.items.length > 0 ? <ChapterTrigger model={chapters} variant="time" /> : undefined}
       onCustomize={surface.entry.kind === 'plugin' ? () => openCompositionEditor(surface.target) : undefined}
@@ -991,7 +998,17 @@ export function App() {
     </button>
   )
   const dockPlayButton = () => (
-    <button data-visual-control="playPause" data-visual-binding="playPause" data-playback-space-pointer data-playback-toggle aria-label={status === 'playing' || status === 'buffering' || status === 'resolving' ? '暂停' : '播放'} className="play-toggle" onClick={() => void toggle()}>
+    <button
+      data-theme-part="button"
+      data-theme-variant="plain"
+      data-visual-control="playPause"
+      data-visual-binding="playPause"
+      data-playback-space-pointer
+      data-playback-toggle
+      aria-label={status === 'playing' || status === 'buffering' || status === 'resolving' ? '暂停' : '播放'}
+      className="play-toggle"
+      onClick={() => void toggle()}
+    >
       {status === 'playing' || status === 'buffering' || status === 'resolving' ? (
         <ThemeControlIcon slot="pause">
           <Pause fill="currentColor" />
@@ -1052,6 +1069,17 @@ export function App() {
       </span>
     </button>
   )
+  const buildLyricsDockAttributes = (mode: BuiltinDockMode, tabletPlayer: boolean): Record<string, string | boolean | undefined> =>
+    mode === 'wide'
+      ? {
+          'data-dock-crossfade': tabletPlayer ? true : undefined,
+          'data-dock-lyrics-open': true,
+          'data-wide-tablet-dock': tabletPlayer ? true : undefined
+        }
+      : mode === 'compact'
+        ? {'data-tablet-lyrics-dock': tabletPlayer ? true : undefined}
+        : {}
+
   const builtinDockSlots = (mode: BuiltinDockMode): VisualHostSlots => {
     const phoneChapters = isMobile && !tabletPlayer && chapters.items.length > 0
     const progress = (
@@ -1114,33 +1142,34 @@ export function App() {
         layoutSurface={mode === 'compact' ? 'compact-player' : 'player'}
         onCustomizeComposition={surface.entry.kind === 'builtin' ? () => openCompositionEditor(surface.target) : undefined}
         renderLayout={(lyricSlots, presentation) => {
+          const buttonCallbacks = {
+            ...(lyricSlots.renderPageMenu ? {renderPageMenu: lyricSlots.renderPageMenu} : {}),
+            ...(lyricSlots.renderActions ? {renderActions: lyricSlots.renderActions} : {}),
+            ...(lyricSlots.actionHandlers ? {actionHandlers: lyricSlots.actionHandlers} : {}),
+            ...(lyricSlots.actionStates ? {actionStates: lyricSlots.actionStates} : {})
+          }
           // External layouts can request the app label and menu independently of built-in page chrome.
-          if (!builtinPage) return renderVisualLayout(surface, className, {slots: {lyrics: lyricSlots.lyrics, top: <strong>BiliMusic</strong>, actions: lyricSlots.pageMenu}})
+          if (!builtinPage) return renderVisualLayout(surface, className, {slots: {lyrics: lyricSlots.lyrics, top: <strong>BiliMusic</strong>, actions: lyricSlots.pageMenu}, callbacks: buttonCallbacks})
           const nodeClasses = {
             ...BUILTIN_PAGE_NODE_CLASSES,
             ...(mode === 'compact' ? {} : {'player.dock_track_group': `dock-track-group dock-swipe-${dockSwipePhase}`}),
             ...(presentation?.nodeClasses ?? {})
           }
-          const dockAttributes: Record<string, string | boolean | undefined> =
-            mode === 'wide'
-              ? {
-                  'data-dock-crossfade': tabletPlayer ? true : undefined,
-                  'data-dock-lyrics-open': true,
-                  'data-wide-tablet-dock': tabletPlayer ? true : undefined
-                }
-              : mode === 'compact'
-                ? {'data-tablet-lyrics-dock': tabletPlayer ? true : undefined}
-                : {}
+          const dockAttributes = buildLyricsDockAttributes(mode, tabletPlayer)
           const nodeAttributes = {
             ...(presentation?.nodeAttributes ?? {}),
             'player.dock': {...dockAttributes, inert: queueSheet && queueOpen ? true : undefined},
             ...(mode === 'compact' ? {} : {'player.dock_track_group': {'data-dock-track': 'lyrics'}})
           }
-          return renderVisualLayout(surface, className, {
+          const preserveOptionRegions = presentation?.videoActive ? ['player.cover'] : undefined
+          const renderedSurface = preserveOptionRegions ? withOptionRegionsPreserved(surface, preserveOptionRegions) : surface
+          return renderVisualLayout(renderedSurface, className, {
             slots: {...builtinDockSlots(mode), ...lyricSlots},
             nodeClasses,
             nodeAttributes,
-            nodeRefs: presentation?.nodeRefs ?? {}
+            nodeRefs: presentation?.nodeRefs ?? {},
+            preserveOptionRegions,
+            callbacks: buttonCallbacks
           })
         }}
       />
@@ -1440,7 +1469,7 @@ export function App() {
             <Sparkles size={16} /> 独立音乐空间 · {currentDisplayVersion}
           </div>
         </aside>
-        {!isMobile && <SidebarResizeHandle />}
+        {!compact && <SidebarResizeHandle tablet={isMobile} />}
 
         <main inert={browseInert || (queueSheet && queueOpen)} className="content-stage" data-dock-underlay={(isMobile && !embeddedActive && !extensionsActive && !detailActive) || undefined} data-stage-route={pageKey} data-edge-back={isMobile && backPreview ? '' : undefined}>
           {isMobile && <div className="stage-back-preview" ref={previewHost} aria-hidden="true" inert />}
@@ -1454,6 +1483,7 @@ export function App() {
                   {embeddedView.decoration && <ContributionIcon {...embeddedView.decoration} size={20} />}
                   {embeddedView.title}
                 </h1>
+                {embeddedView.standard && <div className="standard-search-slot" ref={setSearchSlot} />}
               </header>
             ) : extensionsActive ? (
               <header className="topbar recommendation-topbar">
@@ -1531,7 +1561,7 @@ export function App() {
               </form>
             )}
 
-            <StandardOutlet current={embeddedActive && embeddedView?.standard ? embeddedView.view : undefined} />
+            <StandardOutlet searchSlot={searchSlot} current={embeddedActive && embeddedView?.standard ? embeddedView.view : undefined} />
             {embeddedActive && embeddedView && !embeddedView.standard && <EmbeddedExtensionPage key={embeddedView.view} view={embeddedView} sidePanel={!isMobile && queuePresent ? queuePanel : undefined} blocked={miniMode || lyricsPresent || (isMobile && queuePresent)} />}
             <div className="stage-scroll" ref={searchScroll} hidden={!searchActive}>
               <ListActivity.Provider value={searchActive}>
@@ -1587,7 +1617,7 @@ export function App() {
               </div>
             </div>
             <RetainedStagePage key={`home:${pageAccount}`} active={homeActive} swipe>
-              <section className="hero" data-material-role="surface" data-surface="featured">
+              <section className="hero" data-material-role="surface" data-surface="featured" data-theme-part="card" data-theme-variant="featured">
                 {current?.coverUrl && (
                   <div className="hero-ambient" aria-hidden="true">
                     <img src={current.coverUrl.replace(/^(?:http:)?\/\//, 'https://')} alt="" decoding="async" referrerPolicy="no-referrer" />
@@ -1603,6 +1633,8 @@ export function App() {
                   </div>
                   <button
                     className="primary-action"
+                    data-theme-part="button"
+                    data-theme-variant="primary"
                     data-playback-toggle
                     onClick={() => {
                       if (current) void toggle()
@@ -1845,6 +1877,7 @@ export function App() {
             清空当前播放队列？正在播放的歌曲会继续播放。
           </ConfirmRemovalDialog>
         )}
+        <McpConfirmDialog />
         {!(isMobile && immersivePresent && !compactPlayer && isBuiltinLayoutSurface(normalSurfaceLayout)) && renderDock()}
         {desktopLyrics && (
           <div ref={desktopLyricsSurface} className="desktop-lyrics-surface lyrics-immersive" inert={!lyricsOpen}>

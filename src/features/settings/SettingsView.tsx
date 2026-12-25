@@ -74,7 +74,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
       )}
       <section className="settings-group" aria-labelledby="settings-appearance">
         <h3 id="settings-appearance">外观</h3>
-        <div className="settings-group-body" data-material-role="surface" data-surface="group">
+        <div className="settings-group-body" data-material-role="surface" data-surface="group" data-theme-part="card" data-theme-variant="group">
           <ThemeSettings />
           <PlayerCompositionSettings />
           <TextSizeSettings />
@@ -86,7 +86,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
       </section>
       <section className="settings-group" aria-labelledby="settings-features">
         <h3 id="settings-features">功能</h3>
-        <div className="settings-group-body" data-material-role="surface" data-surface="group">
+        <div className="settings-group-body" data-material-role="surface" data-surface="group" data-theme-part="card" data-theme-variant="group">
           <ExtensionSettingsEntry onOpen={onOpenExtensions} />
           <PluginSettingsEntry onOpen={onOpenPluginSettings} />
           <PluginBlobSettings />
@@ -95,7 +95,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
       </section>
       <section className="settings-group" aria-labelledby="settings-playback">
         <h3 id="settings-playback">播放与歌词</h3>
-        <div className="settings-group-body" data-material-role="surface" data-surface="group">
+        <div className="settings-group-body" data-material-role="surface" data-surface="group" data-theme-part="card" data-theme-variant="group">
           <WindowCloseSettings />
           <ResumeSettings />
           <KeepAwakeSettings />
@@ -108,7 +108,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
       </section>
       <section className="settings-group" aria-labelledby="settings-library">
         <h3 id="settings-library">音乐资料</h3>
-        <div className="settings-group-body" data-material-role="surface" data-surface="group">
+        <div className="settings-group-body" data-material-role="surface" data-surface="group" data-theme-part="card" data-theme-variant="group">
           <LocalDataSettings />
           <AutoMatchLinkedSetting />
           <SongRecognitionSettings />
@@ -149,7 +149,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
                   <strong>下载目录</strong>
                   <small>{loading ? '正在读取…' : downloadDirectory || '下载时选择保存位置'}</small>
                 </div>
-                <button className="ui-btn ui-btn-secondary" type="button" onClick={() => void chooseDirectory()} disabled={loading}>
+                <button className="ui-btn ui-btn-secondary" data-theme-part="button" data-theme-variant="secondary" type="button" onClick={() => void chooseDirectory()} disabled={loading}>
                   {loading ? <LoaderCircle className="spin" /> : <FolderOpen />}
                   更改
                 </button>
@@ -165,7 +165,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
       </section>
       <section className="settings-group" aria-labelledby="settings-about">
         <h3 id="settings-about">关于 BiliMusic</h3>
-        <div className="settings-group-body" data-material-role="surface" data-surface="group">
+        <div className="settings-group-body" data-material-role="surface" data-surface="group" data-theme-part="card" data-theme-variant="group">
           <UpdateSettings />
           <DiagnosticsSettings />
           <FeedbackSettings />

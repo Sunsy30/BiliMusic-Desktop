@@ -153,6 +153,7 @@ class PlaybackService : MediaSessionService() {
             .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
             .build()
     private val handler = Handler(Looper.getMainLooper())
+    private var sharedMediaReceiver: BroadcastReceiver? = null
     private val mediaButtons = MediaButtons(handler, ::hasOtherTracks) { controlFromMediaSession(it) }
     private var sleepEndsAt = 0L
     private var sleepDeadline = 0L
@@ -313,7 +314,9 @@ class PlaybackService : MediaSessionService() {
 
     private fun lyricSession() = "$engineInstanceId:$listeningSession"
 
-    internal fun refreshPlaybackLyrics() {
+    private var retryableLyricRequest: Long? = null
+
+    internal fun refreshPlaybackLyrics(allowRetry: Boolean = true) {
         lyricRequests.supersede()
         if (id.isEmpty() || player == null || playbackLyricsAccount != queue.accountSession ||
             FloatingLyricsOverlay.hasTimeline(id, lyricSession())
@@ -324,6 +327,7 @@ class PlaybackService : MediaSessionService() {
         if (profile != listeningProfile) return
         val resolve = resolveListener ?: return
         val request = lyricRequests.start(lyricSession(), profile, queue.accountSession)
+        retryableLyricRequest = request.takeIf { allowRetry }
         runCatching {
             resolve(
                 request,
@@ -416,6 +420,31 @@ class PlaybackService : MediaSessionService() {
     private fun hasOtherTracks(): Boolean {
         val current = queue.currentKey(id)
         return current.isNotEmpty() && queue.tracks.any { it.queueKey() != current }
+    }
+
+    internal val receivesSharedKeys: Boolean get() = sharedMediaReceiver != null
+    private val sharedPresses = mutableMapOf<Int, Pair<Int, Long>>()
+
+    internal fun handleSharedMediaButton(key: KeyEvent): Boolean {
+        // Only consume releases/repeats belonging to a press we accepted, even after it paused playback.
+        val press = key.deviceId to key.downTime
+        if (key.action == KeyEvent.ACTION_UP) return sharedPresses.remove(key.keyCode, press)
+        if (key.action != KeyEvent.ACTION_DOWN) return false
+        if (key.repeatCount != 0) return sharedPresses[key.keyCode] == press
+        if (key.downTime > 0 && sharedPresses[key.keyCode] == press) return true
+        sharedPresses.remove(key.keyCode)
+        if (stopping || !hasResumeTarget() || focusResume.pending || isCallAudioMode(audioManager.mode)) return false
+        if (!isPlaybackActive() && (status != "paused" || audioManager.isMusicActive)) return false
+        when (key.keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS, KeyEvent.KEYCODE_MEDIA_NEXT -> if (!hasOtherTracks()) return false
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> if (!togglePauses()) return false
+            KeyEvent.KEYCODE_MEDIA_PLAY -> if (togglePauses()) return false
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_STOP -> Unit
+            else -> return false
+        }
+        if (!handleMediaButton(key)) return false
+        sharedPresses[key.keyCode] = press
+        return true
     }
 
     internal fun handleMediaButton(key: KeyEvent): Boolean {
@@ -554,10 +583,23 @@ class PlaybackService : MediaSessionService() {
             return
         }
         if (result.optString("kind") == "lyrics") {
-            if (player == null || !lyricRequests.take(request, lyricSession(), currentProfile(), queue.accountSession)) return
-            result.optJSONObject("timeline")?.let { timeline ->
+            val profile = currentProfile() ?: return
+            if (player == null || !lyricRequests.take(request, lyricSession(), profile, queue.accountSession)) return
+            val timeline = result.optJSONObject("timeline")
+            if (timeline != null && (timeline.optJSONArray("lines")?.length() ?: 0) > 0) {
                 FloatingLyricsOverlay.setTimeline(timeline.put("id", id).put("session", lyricSession()))
                 notifyLyricsChanged()
+            } else if (request == retryableLyricRequest && FloatingLyricsOverlay.enabled) {
+                // Keep a cancellable ticket while the WebView sleeps. A foreground
+                // edit (including explicit clear) or queue transition invalidates it.
+                val ticket = lyricRequests.start(lyricSession(), profile, queue.accountSession)
+                handler.postDelayed({
+                    if (lyricRequests.take(ticket, lyricSession(), currentProfile(), queue.accountSession) &&
+                        FloatingLyricsOverlay.enabled && !stopping
+                    ) {
+                        refreshPlaybackLyrics(allowRetry = false)
+                    }
+                }, 3000)
             }
             return
         }
@@ -898,6 +940,16 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         instance = this
         audioManager = checkNotNull(getSystemService(AudioManager::class.java))
+        if (applicationInfo.packageName == MediaButtonReceiver.LARGE_SCREEN_PACKAGE) {
+            val filter = IntentFilter(Intent.ACTION_MEDIA_BUTTON).apply { priority = 1 }
+            val receiver = MediaButtonReceiver(registeredOnly = true)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(receiver, filter, RECEIVER_EXPORTED)
+            } else {
+                registerReceiver(receiver, filter)
+            }
+            sharedMediaReceiver = receiver
+        }
         mixWithOthers = mixingPreference.enabled
         mixWithOthersRevision = mixingPreference.revision
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -1334,6 +1386,13 @@ class PlaybackService : MediaSessionService() {
                 }
 
                 AndroidAudioFailure.OTHER -> {
+                    // A failed runtime check is not necessarily a decoder error.
+                    // Request a fresh compatible source once at the current position.
+                    if (retry && error == androidx.media3.common.PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK &&
+                        recover(compatibleAudio = true)
+                    ) {
+                        return@error
+                    }
                     fail("音频播放失败，请重试", code)
                 }
             }
@@ -2477,6 +2536,8 @@ class PlaybackService : MediaSessionService() {
         }
         session = null
         controller = null
+        sharedMediaReceiver?.let { unregisterReceiver(it) }
+        sharedMediaReceiver = null
         unregisterReceiver(unplugged)
         instance = null
         PlaybackWidget.refresh(this, null)

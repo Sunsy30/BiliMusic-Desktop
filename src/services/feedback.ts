@@ -59,3 +59,6 @@ export const readTrackedFeedbackUpdates = (accountSession: string) => invoke<Fee
 export const submitTrackedFeedbackFollowUp = (accountSession: string, localId: string, input: FeedbackFollowUpInput) => invoke<FeedbackStatus>('submit_tracked_feedback_follow_up', {accountSession, localId, input})
 export const confirmTrackedFeedback = (accountSession: string, localId: string, completionRevision: string, answer: FeedbackResolutionAnswer, reason?: string) => invoke<FeedbackStatus>('confirm_tracked_feedback', {accountSession, localId, completionRevision, answer, reason})
 export const openFeedbackLink = (destination: 'author' | 'website' | 'group') => invoke<void>('feedback_open_link', {destination})
+
+export type FeedbackConnection = {connected: boolean; changed: boolean; waiting: boolean; invite: string | null}
+export const syncFeedbackDevices = (accountSession: string, action: 'sync' | 'invite' | 'join' | 'disconnect', code?: string) => invoke<FeedbackConnection>('sync_feedback_devices', {accountSession, action, code})

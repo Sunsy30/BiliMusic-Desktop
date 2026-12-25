@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "补齐 MCP 工具契约：声明 tools.listChanged、广播列表变化并返回 not_found 错误码。",
+  "detail": "initialize 返回的 capabilities.tools.listChanged 为 true；ToolServer 在 initialized 时登记会话 peer，工具注册表发生有效变更后向所有活跃会话广播 notifications/tools/list_changed，慢连接合并变更并限制发送时间，会话结束或服务停止时移除并停止广播；未知或已撤销工具调用仍返回 JSON-RPC -32602，error.data.code 为 not_found。"
+}

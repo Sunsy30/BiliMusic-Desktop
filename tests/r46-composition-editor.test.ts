@@ -214,9 +214,10 @@ describe('R46 composition editor hook', () => {
       const adjustmentKey = mustAdjustmentKey('desktop', 'layout:player', 'builtin/player@1')
       expect(result.current.draft.composition.adjustments?.[adjustmentKey]).toEqual([{op: 'move', region: 'player.mode', after: 'player.transport'}])
       act(() => result.current.setBinding('region:player.favorite', 'host/controls/queue'))
-      act(() => result.current.setBinding('region:player.queue', 'host/controls/favorite'))
-      expect(result.current.draft.intents.devices.desktop?.['region:player.favorite']).toEqual({kind: 'host', ref: 'host/controls/queue'})
-      expect(result.current.draft.intents.devices.desktop?.['region:player.queue']).toEqual({kind: 'host', ref: 'host/controls/favorite'})
+      expect(result.current.draft.intents.devices.desktop?.['region:player.favorite']).toBeUndefined()
+      act(() => {
+        expect(result.current.assignButtonAction('region:player.favorite', 'queue').ok).toBe(true)
+      })
       act(() => result.current.removeRegion('player.accessory'))
       act(() => result.current.changeLyricScale(1.3))
       expect(result.current.draft.composition.paramsByScope?.desktop?.lyric_scale).toBeCloseTo(1.3)
@@ -234,13 +235,12 @@ describe('R46 composition editor hook', () => {
         {op: 'move', region: 'player.mode', after: 'player.transport'},
         {op: 'hide', region: 'player.accessory'}
       ])
-      expect(getVisualIntents().devices.desktop?.['region:player.favorite']).toEqual({kind: 'host', ref: 'host/controls/queue'})
-      expect(getVisualIntents().devices.desktop?.['region:player.queue']).toEqual({kind: 'host', ref: 'host/controls/favorite'})
+      expect(getVisualComposition().buttonBindings).toBeDefined()
       await act(async () => {
         await whenVisualSelectionSettled()
       })
-      expect(getVisualSelection().byTarget['region:player.favorite']).toMatchObject({kind: 'host', hostControl: 'queue'})
-      expect(getVisualSelection().byTarget['region:player.queue']).toMatchObject({kind: 'host', hostControl: 'favorite'})
+      expect(result.current.buttonModel?.positionById.get('region:player.favorite')?.effectiveAction).toBe('queue')
+      expect(result.current.buttonModel?.positionById.get('region:player.queue')?.effectiveAction).toBe('favorite')
       const persisted = JSON.parse(host.tracked.values.get(STATE_KEY) ?? '{}') as {composition?: {paramsByScope?: Record<string, Record<string, unknown>>}}
       expect(persisted.composition?.paramsByScope?.desktop?.lyric_scale).toBeCloseTo(1.3)
     } finally {

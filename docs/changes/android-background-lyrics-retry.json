@@ -1,0 +1,5 @@
+{
+  "kind": "fixed",
+  "platforms": ["android", "android-large", "android-large-armv7"],
+  "summary": "后台切歌后悬浮歌词暂时未加载时会自动重试一次。播放遇到 ExoPlayer 1004 错误时，会尝试从当前位置使用兼容音源续播。"
+}

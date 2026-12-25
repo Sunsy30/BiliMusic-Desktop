@@ -952,3 +952,34 @@
     padding-right: 16px;
   }
 }
+
+.feedback-pair {
+  display: grid;
+  gap: 10px;
+  padding: 12px 14px 6px;
+  margin: 6px 0 12px;
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: var(--text-14);
+  line-height: 1.55;
+}
+.feedback-pair p { margin: 0; overflow-wrap: anywhere; }
+.feedback-pair > div, .feedback-pair form { display: flex; align-items: center; justify-content: space-between; }
+.feedback-pair > div > * + *, .feedback-pair form > * + * { margin-left: 8px; }
+.feedback-pair input {
+  min-width: 0;
+  flex: 1;
+  min-height: 44px;
+  padding: 0 10px;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--base);
+  font-size: var(--text-16);
+  user-select: text;
+  -webkit-user-select: text;
+}
+.feedback-pair input:focus-visible { outline: 2px solid var(--cyan); }
+.feedback-pair output { color: var(--ink); font-size: var(--text-22); font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: .06em; text-align: center; user-select: text; -webkit-user-select: text; }
+.feedback-pair button { min-height: 44px; }

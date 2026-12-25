@@ -1360,3 +1360,22 @@
     opacity: 0.75;
   }
 }
+.pageSearch,
+.pageSearch form {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  justify-content: flex-end;
+}
+.pageSearch form {
+  flex: 1;
+  max-width: 420px;
+  background: var(--panel);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--line);
+}
+.pageSearch form:focus-within { border-color: var(--cyan); box-shadow: 0 0 0 1px var(--cyan); }
+.pageSearch button { flex: none; width: 44px; height: 44px; padding: 0; }
+.pageSearch button[hidden] { display: none; }
+.pageSearch .input:focus-visible { outline: none; }
+.pageSearch button[type="button"] { font-size: var(--text-13); }

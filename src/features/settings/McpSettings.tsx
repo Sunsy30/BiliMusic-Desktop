@@ -1,6 +1,6 @@
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {useEffect, useRef, useState, useSyncExternalStore} from 'react'
-import {commands, type McpStatus_Serialize as McpStatus} from '../../services/bindings.gen'
+import {commands} from '../../services/bindings.gen'
 import {commandErrorMessage, inDesktopShell} from '../../services/desktopApi'
 import {clearMcpRestoreState, getMcpPreferences, getMcpRestoreState, setMcpPreferences, subscribeMcpRestoreState} from '../../services/mcp'
 import {copyText} from '../../shared/copyText'
@@ -20,16 +20,17 @@ const STATE_LABELS: Record<string, string> = {
 const PORT_MIN = 1024
 const PORT_MAX = 65535
 
-function summary(status: McpStatus | undefined) {
-  if (!status) return '仅本机回环，默认关闭'
-  if (status.state === 'listening') return status.endpoint ? `仅本机回环 · ${status.endpoint.replace('http://', '')}` : '仅本机回环'
-  return STATE_LABELS[status.state] ?? status.state
+function summary(state: string | undefined, endpoint: string | null | undefined) {
+  if (!state) return '仅本机回环，默认关闭'
+  if (state === 'listening') return endpoint ? `仅本机回环 · ${endpoint.replace('http://', '')}` : '仅本机回环'
+  return STATE_LABELS[state] ?? state
 }
 
 export function McpSettings() {
   const client = useQueryClient()
   const [mode, setMode] = useState<'auto' | 'fixed'>('auto')
   const [port, setPort] = useState('')
+  const [portTouched, setPortTouched] = useState(false)
   const [token, setToken] = useState<string | null>(null)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
@@ -44,8 +45,12 @@ export function McpSettings() {
   })
   const restore = useSyncExternalStore(subscribeMcpRestoreState, getMcpRestoreState, getMcpRestoreState)
   const restoreFailure = restore.status === 'failed' ? `自动恢复失败：${commandErrorMessage(restore.error)}。服务已保持关闭，请检查端口后手动开启。` : ''
-  const listening = status.data?.state === 'listening'
-  const busy = status.isPending || status.data?.state === 'enabling' || status.data?.state === 'draining'
+  // A failed startup restore leaves the service stopped even if the settings
+  // query still holds an earlier "disabled" snapshot from its first poll.
+  const statusState = restore.status === 'failed' ? 'stopped' : status.data?.state
+  const endpoint = statusState === 'listening' ? status.data?.endpoint : undefined
+  const listening = statusState === 'listening'
+  const busy = status.isPending || statusState === 'enabling' || statusState === 'draining'
   const refresh = () => client.invalidateQueries({queryKey: ['mcp-status']})
   const fail = (cause: unknown) => {
     setMessage('')
@@ -131,7 +136,8 @@ export function McpSettings() {
 
   const portNumber = Number(port)
   const portValid = Number.isInteger(portNumber) && portNumber >= PORT_MIN && portNumber <= PORT_MAX
-  const portError = mode === 'fixed' && port !== '' && !portValid ? `端口需在 ${PORT_MIN}–${PORT_MAX} 之间` : ''
+  const portError = mode === 'fixed' && portTouched && !portValid ? `端口需在 ${PORT_MIN}–${PORT_MAX} 之间` : ''
+  const alert = portError || error || restoreFailure
 
   function savePort(nextMode: 'auto' | 'fixed', nextPort: string) {
     const value = Number(nextPort)
@@ -147,7 +153,7 @@ export function McpSettings() {
       return
     }
     if (mode === 'fixed' && !portValid) {
-      setError(`端口需在 ${PORT_MIN}–${PORT_MAX} 之间`)
+      setPortTouched(true)
       return
     }
     void operate('start', mode === 'fixed' ? portNumber : null)
@@ -161,7 +167,7 @@ export function McpSettings() {
       icon={<Link2 aria-hidden="true" />}
       summaryFocus="settings-mcp"
       title="MCP 服务"
-      description={summary(status.data)}
+      description={summary(statusState, endpoint)}
     >
       <div className="mcp-settings">
         <div className="mcp-toggle">
@@ -177,14 +183,14 @@ export function McpSettings() {
         <dl className="mcp-facts">
           <div>
             <dt>状态</dt>
-            <dd>{STATE_LABELS[status.data?.state ?? 'disabled'] ?? status.data?.state}</dd>
+            <dd>{STATE_LABELS[statusState ?? 'disabled'] ?? statusState}</dd>
           </div>
-          {status.data?.endpoint && (
+          {endpoint && (
             <div>
               <dt>端点</dt>
               <dd>
-                <code className="mcp-value">{status.data.endpoint}</code>
-                <button type="button" className="ui-btn ui-btn-ghost" data-focus="mcp-copy-endpoint" onClick={() => void copy(status.data?.endpoint ?? '', '端点已复制')}>
+                <code className="mcp-value">{endpoint}</code>
+                <button type="button" className="ui-btn ui-btn-ghost" data-focus="mcp-copy-endpoint" onClick={() => void copy(endpoint, '端点已复制')}>
                   <Copy size={15} aria-hidden="true" />
                   复制
                 </button>
@@ -206,6 +212,8 @@ export function McpSettings() {
                 onChange={value => {
                   const next = value === 'fixed' ? 'fixed' : 'auto'
                   setMode(next)
+                  setPortTouched(false)
+                  setError('')
                   savePort(next, port)
                 }}
               />
@@ -223,6 +231,8 @@ export function McpSettings() {
                   disabled={listening || saving}
                   onChange={event => {
                     setPort(event.target.value)
+                    setPortTouched(true)
+                    setError('')
                     savePort('fixed', event.target.value)
                   }}
                 />
@@ -254,9 +264,9 @@ export function McpSettings() {
           </div>
         </dl>
 
-        {portError && (
+        {alert && (
           <p className="inline-error" role="alert">
-            {portError}
+            {alert}
           </p>
         )}
         <p className="mcp-note">局域网与公网访问不在当前版本范围；关闭服务或退出应用会同时撤销令牌。</p>
@@ -268,11 +278,6 @@ export function McpSettings() {
         {message && (
           <p className="mcp-message" role="status">
             {message}
-          </p>
-        )}
-        {(error || restoreFailure) && (
-          <p className="inline-error" role="alert">
-            {error || restoreFailure}
           </p>
         )}
       </div>

@@ -8,7 +8,8 @@ import {policy} from './policy.mjs'
 import {HttpError} from './validation.mjs'
 import {admitFeedbackRequest, initializeFeedbackSubmissions, readFeedbackLookup, readFeedbackSubmission, saveFeedback} from './feedback-submission.mjs'
 import {createFeedbackAdmin, initializeFeedbackAdmin} from './feedback-admin.mjs'
-import {admitFeedbackFollowUp, admitFeedbackLookup, admitFeedbackResolution, admitFeedbackUpdateLookup, confirmFeedbackResolution, initializeFeedbackTracking, lookupFeedback, lookupFeedbackUpdates, readFeedbackFollowUp, removeExpiredFeedback, saveFeedbackFollowUp} from './feedback-tracking.mjs'
+import {initializeFeedbackDevices, syncFeedbackDevices} from './feedback-devices.mjs'
+import {admitFeedbackAccess, admitFeedbackFollowUp, admitFeedbackLookup, admitFeedbackResolution, admitFeedbackUpdateLookup, confirmFeedbackResolution, initializeFeedbackTracking, lookupFeedback, lookupFeedbackUpdates, readFeedbackFollowUp, removeExpiredFeedback, saveFeedbackFollowUp} from './feedback-tracking.mjs'
 import {updaterManifest, clientUpdatePath, updateRoute, validateUpdateDownload} from './updater.mjs'
 import {releases, websiteDownloads, resolveDownload} from './releases.mjs'
 import {createContributorsService, isGitHubLogin} from './contributors.mjs'
@@ -46,6 +47,7 @@ if (pool) {
   await initializePluginStats(pool)
   await initializeFeedbackSubmissions(pool)
   await initializeFeedbackTracking(pool)
+  await initializeFeedbackDevices(pool)
   await initializeFeedbackAdmin(pool)
 }
 function clientAddress(req) {
@@ -63,6 +65,8 @@ async function housekeeping() {
   await pool.query(`DELETE FROM feedback_limits WHERE GREATEST(window_start,daily_window_start) < now() - interval '24 hours';
     DELETE FROM feedback_lookup_limits WHERE window_start < now() - interval '24 hours';`)
   await removeExpiredFeedback(pool)
+  await pool.query(`UPDATE feedback_devices SET invite=NULL,expires=NULL WHERE expires<=now();
+    DELETE FROM feedback_groups WHERE (NOT paired AND touched<now()-interval '1 day') OR touched<now()-interval '180 days'`)
 }
 await housekeeping()
 const contributors = createContributorsService()
@@ -255,6 +259,15 @@ const server = http.createServer(async (req, res) => {
         }
       }
       return json(200, {...download, ...(downloadStats ? {downloadStats} : {})})
+    }
+    if (path === '/api/app/feedback/devices') {
+      if (req.method !== 'POST') throw new HttpError(405, '不支持此操作。')
+      if (req.headers.origin !== undefined) throw new HttpError(403, '请通过客户端连接。')
+      if (!pool) throw new HttpError(503, '反馈服务暂不可用。')
+      const body = await readFeedbackLookup(req, 4096)
+      const pairing = body?.action === 'join' || body?.action === 'invite'
+      await admitFeedbackAccess(pool, (pairing ? 'pair:' : 'device:') + clientAddressHash(req), pairing ? 20 : 240, '操作过于频繁，请稍后再试。')
+      return json(200, await syncFeedbackDevices(pool, body))
     }
     if (path === '/api/app/feedback/status' || path === '/api/app/feedback/updates') {
       if (req.method !== 'POST') throw new HttpError(405, '不支持此操作。')

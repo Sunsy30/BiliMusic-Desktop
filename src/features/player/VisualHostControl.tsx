@@ -20,6 +20,11 @@ type HostControlProps = {
   readonly chapters?: readonly PlaybackChapter[]
   readonly progressEndControl?: ReactNode
   readonly mountId?: string
+  readonly slotControl?: string
+  readonly primarySlot?: boolean
+  readonly plainSlot?: boolean
+  readonly themeVariant?: 'ghost' | 'plain'
+  readonly inert?: boolean
 }
 
 type CurrentTrack = VisualPlaybackTrack | null
@@ -53,10 +58,51 @@ function IconButton({
   onClick,
   mountId,
   control,
+  slotControl,
+  themeVariant = 'ghost',
+  inert = false,
   children
-}: Readonly<{className: string; focus?: string; label: string; title?: string; disabled?: boolean; pressed?: boolean; busy?: boolean; onClick: () => void; mountId?: string; control?: string; children: ReactNode}>) {
+}: Readonly<{
+  className: string
+  focus?: string
+  label: string
+  title?: string
+  disabled?: boolean
+  pressed?: boolean
+  busy?: boolean
+  onClick: () => void
+  mountId?: string
+  control?: string
+  slotControl?: string
+  themeVariant?: 'ghost' | 'plain'
+  inert?: boolean
+  children: ReactNode
+}>) {
+  if (inert) {
+    return (
+      <span className={className} data-theme-part="button" data-theme-variant={themeVariant} data-visual-mount={mountId} data-visual-control={control} data-visual-binding={control} data-visual-slot={slotControl} aria-hidden="true">
+        {children}
+      </span>
+    )
+  }
   return (
-    <button type="button" className={className} data-visual-mount={mountId} data-visual-control={control} data-visual-binding={control} data-focus={focus} aria-label={label} title={title ?? label} aria-pressed={pressed} aria-busy={busy || undefined} disabled={disabled} onClick={onClick}>
+    <button
+      type="button"
+      className={className}
+      data-theme-part="button"
+      data-theme-variant={themeVariant}
+      data-visual-mount={mountId}
+      data-visual-control={control}
+      data-visual-binding={control}
+      data-visual-slot={slotControl}
+      data-focus={focus}
+      aria-label={label}
+      title={title ?? label}
+      aria-pressed={pressed}
+      aria-busy={busy || undefined}
+      disabled={disabled}
+      onClick={onClick}
+    >
       {children}
     </button>
   )
@@ -226,19 +272,27 @@ type ControlRenderContext = {
   readonly focus: string
   readonly run: (action: () => void) => void
   readonly mountId?: string
+  readonly slotControl?: string
+  readonly primarySlot?: boolean
+  readonly themeVariant: 'ghost' | 'plain'
+  readonly inert: boolean
 }
 
 type ControlRenderer = (context: ControlRenderContext) => ReactElement
 
 function renderPlay(context: ControlRenderContext) {
-  const {spec, playback, params, className, active, disabled, focus, run, mountId} = context
+  const {spec, playback, params, className, active, disabled, focus, run, mountId, slotControl, primarySlot, themeVariant, inert} = context
   const label = playLabel(spec, active, params)
+  const playClassName = primarySlot === false || className.includes('visual-host-play') || className.includes('visual-host-control-plain') ? className : `${className} visual-host-play`
   return (
     <IconButton
-      className={`${className} visual-host-play`}
+      className={playClassName}
       focus={focus}
       mountId={mountId}
       control={spec.id}
+      slotControl={slotControl}
+      themeVariant={themeVariant}
+      inert={inert}
       label={label}
       disabled={disabled}
       onClick={() =>
@@ -255,13 +309,16 @@ function renderPlay(context: ControlRenderContext) {
 }
 
 function renderStep(context: ControlRenderContext) {
-  const {spec, playback, params, className, disabled, focus, run, mountId} = context
+  const {spec, playback, params, className, disabled, focus, run, mountId, slotControl, themeVariant, inert} = context
   return (
     <IconButton
       className={className}
       focus={focus}
       mountId={mountId}
       control={spec.id}
+      slotControl={slotControl}
+      themeVariant={themeVariant}
+      inert={inert}
       label={parameterLabel(spec, params, spec.purpose)}
       disabled={disabled}
       onClick={() =>
@@ -277,7 +334,7 @@ function renderStep(context: ControlRenderContext) {
 }
 
 function renderFavorite(context: ControlRenderContext) {
-  const {spec, playback, callbacks, params, className, current, disabled, focus, run, mountId} = context
+  const {spec, playback, callbacks, params, className, current, disabled, focus, run, mountId, slotControl, themeVariant, inert} = context
   const liked = Boolean(current?.liked)
   return (
     <IconButton
@@ -285,6 +342,9 @@ function renderFavorite(context: ControlRenderContext) {
       focus={focus}
       mountId={mountId}
       control={spec.id}
+      slotControl={slotControl}
+      themeVariant={themeVariant}
+      inert={inert}
       label={parameterLabel(spec, params, liked ? '取消喜欢' : '喜欢当前歌曲')}
       title={parameterLabel(spec, params, liked ? '取消喜欢' : '喜欢')}
       pressed={liked}
@@ -298,22 +358,36 @@ function renderFavorite(context: ControlRenderContext) {
 }
 
 function renderQueue(context: ControlRenderContext) {
-  const {spec, playback, params, className, disabled, focus, run, mountId} = context
+  const {spec, playback, params, className, disabled, focus, run, mountId, slotControl, themeVariant, inert} = context
   return (
-    <IconButton className={`${className}${playback.state.queueOpen ? ' visual-host-active' : ''}`} focus={focus} mountId={mountId} control={spec.id} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => playback.actions.toggleQueue())}>
+    <IconButton
+      className={`${className}${playback.state.queueOpen ? ' visual-host-active' : ''}`}
+      focus={focus}
+      mountId={mountId}
+      control={spec.id}
+      slotControl={slotControl}
+      themeVariant={themeVariant}
+      inert={inert}
+      label={parameterLabel(spec, params, spec.purpose)}
+      disabled={disabled}
+      onClick={() => run(() => playback.actions.toggleQueue())}
+    >
       <ListMusic size={18} aria-hidden="true" />
     </IconButton>
   )
 }
 
 function renderLyrics(context: ControlRenderContext) {
-  const {spec, callbacks, params, className, disabled, focus, run, mountId} = context
+  const {spec, callbacks, params, className, disabled, focus, run, mountId, slotControl, themeVariant, inert} = context
   return (
     <IconButton
       className={`${className}${callbacks.displayMode === 'lyrics' ? ' visual-host-active' : ''}`}
       focus={focus}
       mountId={mountId}
       control={spec.id}
+      slotControl={slotControl}
+      themeVariant={themeVariant}
+      inert={inert}
       label={parameterLabel(spec, params, spec.purpose)}
       pressed={callbacks.displayMode === 'lyrics'}
       disabled={disabled}
@@ -325,28 +399,40 @@ function renderLyrics(context: ControlRenderContext) {
 }
 
 function renderBack(context: ControlRenderContext) {
-  const {spec, callbacks, params, className, disabled, focus, run, mountId} = context
+  const {spec, callbacks, params, className, disabled, focus, run, mountId, slotControl, themeVariant, inert} = context
   return (
-    <IconButton className={className} focus={focus} mountId={mountId} control={spec.id} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => (callbacks.onBack ?? callbacks.onExpand)?.())}>
+    <IconButton className={className} focus={focus} mountId={mountId} control={spec.id} slotControl={slotControl} themeVariant={themeVariant} inert={inert} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => (callbacks.onBack ?? callbacks.onExpand)?.())}>
       <ChevronDown size={20} aria-hidden="true" />
     </IconButton>
   )
 }
 
 function renderExpand(context: ControlRenderContext) {
-  const {spec, callbacks, params, className, disabled, focus, run, mountId} = context
+  const {spec, callbacks, params, className, disabled, focus, run, mountId, slotControl, themeVariant, inert} = context
   return (
-    <IconButton className={className} focus={focus} mountId={mountId} control={spec.id} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => (callbacks.onExpand ?? callbacks.onBack)?.())}>
+    <IconButton className={className} focus={focus} mountId={mountId} control={spec.id} slotControl={slotControl} themeVariant={themeVariant} inert={inert} label={parameterLabel(spec, params, spec.purpose)} disabled={disabled} onClick={() => run(() => (callbacks.onExpand ?? callbacks.onBack)?.())}>
       <ChevronDown size={20} aria-hidden="true" />
     </IconButton>
   )
 }
 
 function renderMode(context: ControlRenderContext) {
-  const {spec, playback, params, className, disabled, focus, run, mountId} = context
+  const {spec, playback, params, className, disabled, focus, run, mountId, slotControl, themeVariant, inert} = context
   const {label, Icon} = modeDescriptor(playback.state.shuffled, playback.state.repeatMode)
   return (
-    <IconButton className={className} focus={focus} mountId={mountId} control={spec.id} label={parameterLabel(spec, params, `播放模式：${label}，点击切换`)} title={label} disabled={disabled} onClick={() => run(() => playback.actions.cyclePlaybackMode())}>
+    <IconButton
+      className={className}
+      focus={focus}
+      mountId={mountId}
+      control={spec.id}
+      slotControl={slotControl}
+      themeVariant={themeVariant}
+      inert={inert}
+      label={parameterLabel(spec, params, `播放模式：${label}，点击切换`)}
+      title={label}
+      disabled={disabled}
+      onClick={() => run(() => playback.actions.cyclePlaybackMode())}
+    >
       <Icon size={18} aria-hidden="true" />
     </IconButton>
   )
@@ -385,7 +471,7 @@ const CONTROL_RENDERERS: Readonly<Partial<Record<HostControlId, ControlRenderer>
   speed: renderSimpleDisplay
 })
 
-export function VisualHostControl({control, callbacks = {}, compact = false, params, guard, authorized, chapters, progressEndControl, mountId}: Readonly<HostControlProps>): ReactElement {
+export function VisualHostControl({control, callbacks = {}, compact = false, params, guard, authorized, chapters, progressEndControl, mountId, slotControl, primarySlot, plainSlot = false, themeVariant, inert = false}: Readonly<HostControlProps>): ReactElement {
   const playback = useVisualPlayback()
   const spec = getHostControlSpec(control)
   if (!spec) return <></>
@@ -395,7 +481,11 @@ export function VisualHostControl({control, callbacks = {}, compact = false, par
   const current = playback.state.current
   const status = playback.state.status
   const active = activeStatus(status)
-  const className = compact ? 'ui-btn ui-btn-ghost visual-host-control visual-host-control-compact' : 'ui-btn ui-btn-ghost visual-host-control'
+  let baseClassName = 'ui-btn ui-btn-ghost visual-host-control'
+  if (plainSlot) baseClassName = 'ui-btn visual-host-control visual-host-control-plain'
+  else if (compact) baseClassName = 'ui-btn ui-btn-ghost visual-host-control visual-host-control-compact'
+  const className = !plainSlot && primarySlot ? `${baseClassName} visual-host-play` : baseClassName
+  const resolvedThemeVariant = themeVariant ?? (plainSlot ? 'plain' : 'ghost')
   const isAuthorized = authorized ?? safeGuard(guard)
   const availability = resolveHostControlAvailability(spec, {
     preview: playback.preview,
@@ -417,6 +507,10 @@ export function VisualHostControl({control, callbacks = {}, compact = false, par
     disabled: availability.disabled,
     focus: spec.focus,
     mountId,
+    slotControl,
+    primarySlot,
+    themeVariant: resolvedThemeVariant,
+    inert,
     run: action => runIfAvailable(spec, playback, callbacks, normalized, guard, action)
   })
 }

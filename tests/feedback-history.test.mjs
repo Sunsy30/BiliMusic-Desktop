@@ -28,7 +28,7 @@ const {outputFiles} = await build({
             'react-hooks': `export * from 'react'; export const useState = initial => globalThis.feedbackHistoryState(initial)`,
             './FeedbackFollowUpComposer': 'export const FeedbackFollowUpComposer = () => null',
             '../../services/accountScope': 'export const accountEpoch = () => 0',
-            '../../services/feedback': 'export const readTrackedFeedback = null, readTrackedFeedbackStatus = null, confirmTrackedFeedback = null, submitTrackedFeedbackFollowUp = null',
+            '../../services/feedback': 'export const syncFeedbackDevices = null, readTrackedFeedback = null, readTrackedFeedbackStatus = null, confirmTrackedFeedback = null, submitTrackedFeedbackFollowUp = null',
             '../../services/userErrors': 'export const commandErrorMessage = String'
           }[path]
         }))

@@ -586,6 +586,24 @@ test('late part resolution after an account switch cannot start matching tracks'
   assert.deepEqual(fixture.snapshots, [])
 })
 
+test('a long car playlist windows the DOM but selects every song', () => {
+  native()
+  const playlist = {id: 'long-list', name: '车机歌单', trackCount: 200}
+  const template = toTrack(first, first.parts[0])
+  client.setQueryData(
+    accountQueryKey('library', playlist.id),
+    Array.from({length: 200}, (_, i) => ({...template, id: 'song-' + i, title: '歌曲' + i}))
+  )
+  const view = mount(() => createElement('div', {className: 'large-main'}, createElement(LargePlaylist, {playlist, onMore() {}, navigate() {}})), {})
+  const mounted = () => view.container.querySelectorAll('.large-track').length
+  assert.ok(mounted() > 0 && mounted() < 60)
+  const toolbar = within(view.container.querySelector('.large-sticky-list-toolbar'))
+  fireEvent.click(toolbar.getByRole('button', {name: '多选'}))
+  fireEvent.click(toolbar.getByRole('button', {name: '全选'}))
+  assert.ok(toolbar.getByText('已选 200 首'))
+  assert.ok(mounted() > 0 && mounted() < 60)
+})
+
 test('a local car playlist exposes selection and restores focus in its sticky toolbar', () => {
   native()
   const playlist = {id: 'local-car-list', name: '车机歌单', trackCount: 3}

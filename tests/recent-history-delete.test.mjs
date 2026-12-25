@@ -28,6 +28,7 @@ const {
         const stubs = {
           desktopApi: `export const checkHistoryDeletionScope=async()=>({canSync:false})
           export const removeHistoryRecords=async()=>0
+          export const getVideoParts=async()=>({parts:[]})
           export const commandErrorMessage=error=>String(error)`,
           accountScope: 'export const accountEpoch=()=>0',
           CollectionDialog: 'export const CollectionDialog=({children})=>children',

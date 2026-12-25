@@ -4,7 +4,8 @@ import {useOverlayDismiss} from './useOverlayDismiss'
 import {usePanelPresence} from './usePanelPresence'
 import {usePanelReveal} from './usePanelReveal'
 import {useVerticalDismiss} from './useVerticalDismiss'
-import {useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject} from 'react'
+import {TrustedSurface} from './trustedSurface'
+import {useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject} from 'react'
 import {createPortal} from 'react-dom'
 import {useCompactLayout} from './useCompactLayout'
 import {MoreHorizontal, X} from './icons'
@@ -230,6 +231,7 @@ function ActionMenuOverlay({
   descriptionId,
   drag,
   close,
+  trusted,
   children
 }: {
   readonly open: boolean
@@ -248,15 +250,18 @@ function ActionMenuOverlay({
   readonly descriptionId?: string
   readonly drag: DragHandleProps
   readonly close: () => void
+  readonly trusted: boolean
   readonly children: (close: () => void) => ReactNode
 }) {
   if (!open && !(isSheet && sheetPresent)) return null
   return createPortal(
-    <div ref={portal} className="action-menu-portal" inert={!open} data-sheet-open={(open && isSheet) || undefined}>
+    <div ref={portal} className="action-menu-portal" inert={!open} data-sheet-open={(open && isSheet) || undefined} data-host-trusted={trusted ? '' : undefined}>
       <div className={scrimClass(isSheet, floating)} role="presentation" onClick={close} />
       <div
         ref={menu}
         data-material-role="overlay"
+        data-theme-part="menu"
+        data-theme-variant={isSheet ? 'sheet' : 'actions'}
         data-overflow-panel
         data-touch-sheet={touch || undefined}
         className={panelClass(panelClassName, isSheet, floating)}
@@ -297,6 +302,7 @@ export function ActionMenu({
   description,
   triggerText,
   triggerFocus,
+  triggerAttributes,
   contextPosition,
   onOpenChange,
   children
@@ -316,10 +322,12 @@ export function ActionMenu({
   readonly description?: string
   readonly triggerText?: ReactNode
   readonly triggerFocus?: string
+  readonly triggerAttributes?: Readonly<Record<string, string | undefined>>
   readonly contextPosition?: {left: number; top: number; nonce: number}
   readonly onOpenChange?: (open: boolean) => void
   readonly children: (close: () => void) => ReactNode
 }) {
+  const trusted = useContext(TrustedSurface)
   const compact = useCompactLayout()
   const isSheet = resolveSheet(floating, touchSheet, sheet, compact)
   const touch = isSheet && touchSheet
@@ -366,9 +374,24 @@ export function ActionMenu({
   const modalOpen = resolveModalFocus(open, isSheet, sheetPresent, floating)
   useModalFocus(portal, modalOpen)
   useMenuDismissEffect({position, touch, isSheet, floating, menu, trigger, close})
+  const triggerThemeVariant = triggerAttributes?.['data-theme-variant'] ?? 'plain'
   return (
     <>
-      <button ref={trigger} type="button" {...activation} className={`action-menu-trigger ${triggerClassName}`.trim()} aria-label={label} title={label} aria-haspopup={overlayRole} aria-expanded={open} data-focus={triggerFocus} data-icon-only={visibleTriggerText === undefined || undefined}>
+      <button
+        ref={trigger}
+        type="button"
+        {...activation}
+        className={`action-menu-trigger ${triggerClassName}`.trim()}
+        data-theme-part="button"
+        aria-label={label}
+        title={label}
+        aria-haspopup={overlayRole}
+        aria-expanded={open}
+        data-focus={triggerFocus}
+        data-icon-only={visibleTriggerText === undefined || undefined}
+        {...triggerAttributes}
+        data-theme-variant={triggerThemeVariant}
+      >
         {icon ?? (visibleTriggerText === undefined ? <MoreHorizontal size={20} /> : null)}
         {visibleTriggerText !== undefined && <span className="action-menu-trigger-text">{visibleTriggerText}</span>}
       </button>
@@ -389,6 +412,7 @@ export function ActionMenu({
         descriptionId={descriptionId}
         drag={drag}
         close={close}
+        trusted={trusted}
       >
         {children}
       </ActionMenuOverlay>

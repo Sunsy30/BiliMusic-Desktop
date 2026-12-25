@@ -236,7 +236,7 @@ export function CardItem({
     </>
   )
   return (
-    <article className={classes('ui-card-item', extraClassName)} role="listitem" data-ui-row="card" data-material-role="surface" data-surface="card" data-selected={selected ? 'true' : undefined}>
+    <article className={classes('ui-card-item', extraClassName)} role="listitem" data-ui-row="card" data-material-role="surface" data-surface="card" data-theme-part="card" data-theme-variant="item" data-selected={selected ? 'true' : undefined}>
       {onClick ? (
         <button type="button" className="ui-card-item-main" aria-label={ariaLabel} data-focus={focusId} onClick={onClick}>
           {body}

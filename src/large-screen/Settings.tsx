@@ -245,7 +245,7 @@ function LargeAccount({openRequest}: {readonly openRequest: number}) {
       </button>
       <Failure error={profile.error} retry={() => void profile.refetch()} />
       {open && (
-        <LargeDialog title={profile.data?.loggedIn ? '账号信息' : '扫码登录'} onClose={() => setOpen(false)}>
+        <LargeDialog trusted title={profile.data?.loggedIn ? '账号信息' : '扫码登录'} onClose={() => setOpen(false)}>
           {profile.data?.loggedIn ? (
             <div className="large-account-profile">
               <h2>{profile.data.name}</h2>

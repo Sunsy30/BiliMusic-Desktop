@@ -1,0 +1,8 @@
+{
+  "kind": "changed",
+  "platforms": [
+    "all"
+  ],
+  "summary": "标准插件页支持在标题栏展开搜索，按回车或点击搜索后提交。",
+  "detail": "通过 standard-ui.header-search 提供首项搜索框的折叠入口，兼容没有标题栏插槽的页面。"
+}

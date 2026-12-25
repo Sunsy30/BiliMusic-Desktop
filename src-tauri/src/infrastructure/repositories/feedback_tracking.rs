@@ -1,3 +1,4 @@
+use crate::infrastructure::feedback::FeedbackDevices;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 
@@ -26,7 +27,7 @@ pub struct ConfirmedFeedbackKey {
     pub tracking_key: String,
 }
 
-// This table lives in the active profile database and is never read by sync or export.
+// This table lives in the active profile database and is excluded from library sync and export.
 fn initialize(connection: &Connection) -> rusqlite::Result<()> {
     connection.execute_batch(
         "CREATE TABLE IF NOT EXISTS feedback_tracking (
@@ -159,10 +160,155 @@ pub fn forget_pending(connection: &Connection, local_id: &str) -> rusqlite::Resu
     Ok(())
 }
 
+// Per-profile only. Device credentials and imported capabilities must never be
+// included in library exports, WebDAV sync, logs or WebView responses.
+pub struct DeviceBatch {
+    pub token: String,
+    pub after: i64,
+    pub group: Option<String>,
+    pub keys: Vec<String>,
+}
+pub fn device_batch(
+    c: &Connection,
+    new_token: Option<&str>,
+) -> rusqlite::Result<Option<DeviceBatch>> {
+    initialize(c)?;
+    c.execute_batch("CREATE TABLE IF NOT EXISTS feedback_device (
+        singleton INTEGER PRIMARY KEY CHECK(singleton=1), token TEXT NOT NULL, group_id TEXT, cursor INTEGER NOT NULL DEFAULT 0);
+        CREATE TABLE IF NOT EXISTS feedback_shared_items (
+        local_id TEXT PRIMARY KEY, imported INTEGER NOT NULL);")?;
+    if let Some(token) = new_token {
+        c.execute(
+            "INSERT OR IGNORE INTO feedback_device(singleton,token) VALUES(1,?1)",
+            [token],
+        )?;
+    }
+    let Some((token, after, group)) = c
+        .query_row(
+            "SELECT token,cursor,group_id FROM feedback_device WHERE singleton=1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .optional()?
+    else {
+        return Ok(None);
+    };
+    let mut stmt = c.prepare(
+        "SELECT tracking_key FROM feedback_tracking WHERE receipt_id IS NOT NULL
+        AND local_id NOT IN (SELECT local_id FROM feedback_shared_items) LIMIT 50",
+    )?;
+    let keys = stmt
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<Vec<String>>>()?;
+    Ok(Some(DeviceBatch {
+        token,
+        after,
+        keys,
+        group,
+    }))
+}
+
+pub fn apply_device_page(
+    c: &Connection,
+    batch: &DeviceBatch,
+    page: &FeedbackDevices,
+) -> rusqlite::Result<bool> {
+    let tx = c.unchecked_transaction()?;
+    let group: Option<String> = tx.query_row(
+        "SELECT group_id FROM feedback_device WHERE token=?1 AND cursor=?2",
+        params![batch.token, batch.after],
+        |row| row.get(0),
+    )?;
+    let changed = group != page.group;
+    if changed || page.removed {
+        tx.execute_batch("DELETE FROM feedback_tracking WHERE local_id IN (SELECT local_id FROM feedback_shared_items WHERE imported=1);
+            DELETE FROM feedback_shared_items;")?;
+    }
+    if page.removed {
+        tx.execute("DELETE FROM feedback_device", [])?;
+        tx.commit()?;
+        return Ok(group.is_some());
+    }
+    let mut cursor = if changed { 0 } else { batch.after };
+    for key in &batch.keys {
+        tx.execute("INSERT OR IGNORE INTO feedback_shared_items SELECT local_id,0 FROM feedback_tracking WHERE tracking_key=?1 AND receipt_id IS NOT NULL",[key])?;
+    }
+    let mut added = false;
+    for item in &page.items {
+        let seq = item
+            .seq
+            .parse::<i64>()
+            .map_err(|_| rusqlite::Error::InvalidQuery)?;
+        if seq <= cursor {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        cursor = seq;
+        let local_id = uuid::Uuid::new_v4().to_string();
+        let count = tx.execute(
+            "INSERT INTO feedback_tracking(local_id,tracking_key,title,created_at,receipt_id)
+            SELECT ?1,?2,?3,?4,?5 WHERE NOT EXISTS(SELECT 1 FROM feedback_tracking WHERE receipt_id=?5)",
+            params![local_id, item.key, item.title, item.created_at, item.id],
+        )?;
+        if count > 0 {
+            tx.execute("INSERT INTO feedback_shared_items VALUES(?1,1)", [local_id])?;
+            added = true;
+        }
+    }
+    tx.execute(
+        "UPDATE feedback_device SET cursor=?1,group_id=?2",
+        params![cursor, page.group],
+    )?;
+    tx.commit()?;
+    Ok(added || (changed && group.is_some()))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[test]
+    fn imported_feedback_is_deduplicated_scoped_and_revocable() {
+        let c = Connection::open_in_memory().unwrap();
+        assert!(device_batch(&c, None).unwrap().is_none());
+        let local = PendingFeedback {
+            local_id: "a".into(),
+            tracking_key: "original".into(),
+            is_new: true,
+        };
+        insert_pending(&c, &local, "fp", "original title", "private").unwrap();
+        assert!(
+            device_batch(&c, Some("device"))
+                .unwrap()
+                .unwrap()
+                .keys
+                .is_empty()
+        );
+        confirm(&c, "a", "r1").unwrap();
+        let batch = device_batch(&c, None).unwrap().unwrap();
+        assert_eq!(batch.keys, ["original"]);
+        let mut page: FeedbackDevices = serde_json::from_value(serde_json::json!({
+            "group":"group","connected":true,"items":[
+                {"seq":"1","key":"alias1","id":"r1","title":"duplicate","createdAt":"2026"},
+                {"seq":"2","key":"alias2","id":"r2","title":"other","createdAt":"2026"}
+            ]
+        }))
+        .unwrap();
+        assert!(apply_device_page(&c, &batch, &page).unwrap());
+        assert!(apply_device_page(&c, &batch, &page).is_err());
+        let next = device_batch(&c, None).unwrap().unwrap();
+        assert!(next.keys.is_empty());
+        assert_eq!(next.after, 2);
+        assert_eq!(list(&c).unwrap().len(), 2);
+        assert!(
+            !serde_json::to_string(&list(&c).unwrap())
+                .unwrap()
+                .contains("alias2")
+        );
+        page.removed = true;
+        assert!(apply_device_page(&c, &next, &page).unwrap());
+        assert_eq!(list(&c).unwrap().len(), 1);
+        assert_eq!(key(&c, "a").unwrap().as_deref(), Some("original"));
+        assert!(device_batch(&c, None).unwrap().is_none());
+    }
     #[test]
     fn old_tracking_records_keep_their_receipt_and_allow_a_missing_description() {
         let connection = Connection::open_in_memory().unwrap();

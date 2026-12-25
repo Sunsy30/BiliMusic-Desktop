@@ -1,0 +1,5 @@
+{
+  "kind": "fixed",
+  "platforms": ["android", "ios"],
+  "summary": "修复部分移动设备上默认播放页的播放和暂停图标偏离按钮中心的问题。"
+}

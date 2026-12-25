@@ -4,8 +4,10 @@ import android.app.Activity
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.media.MediaMetadata
@@ -1290,6 +1292,83 @@ class BackgroundPlaybackTest {
         assertEquals(70.0, service.snapshot().getDouble("position"), .1)
     }
 
+    private fun orderedMediaKey(
+        code: Int,
+        key: KeyEvent = KeyEvent(KeyEvent.ACTION_DOWN, code),
+    ): Boolean {
+        var forwarded = false
+        val fallback =
+            object : BroadcastReceiver() {
+                override fun onReceive(
+                    context: Context,
+                    intent: Intent,
+                ) {
+                    forwarded = true
+                }
+            }
+        val app = service.applicationContext
+        val filter = IntentFilter(Intent.ACTION_MEDIA_BUTTON)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            app.registerReceiver(fallback, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            app.registerReceiver(fallback, filter)
+        }
+        try {
+            val intent = mediaKeyIntent(key).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
+            app.sendOrderedBroadcast(intent, null)
+            idle()
+            return forwarded
+        } finally {
+            app.unregisterReceiver(fallback)
+        }
+    }
+
+    @Test
+    @Config(sdk = [29, 35])
+    fun carOrderedKeysControlOnlyAnAvailablePlayer() {
+        service.onDestroy()
+        val info = service.applicationInfo
+        val original = info.packageName
+        try {
+            info.packageName = "app.bilimusic.large"
+            service = Robolectric.buildService(PlaybackService::class.java).create().get()
+        } finally {
+            info.packageName = original
+        }
+        assertTrue(service.receivesSharedKeys)
+        assertTrue(orderedMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY))
+        load()
+        assertTrue(orderedMediaKey(KeyEvent.KEYCODE_VOLUME_UP))
+        val pause = KeyEvent.KEYCODE_MEDIA_PAUSE
+        assertTrue(orderedMediaKey(pause, KeyEvent(10, 11, KeyEvent.ACTION_UP, pause, 0)))
+        assertFalse(orderedMediaKey(pause, KeyEvent(20, 20, KeyEvent.ACTION_DOWN, pause, 0)))
+        assertFalse(orderedMediaKey(pause, KeyEvent(20, 20, KeyEvent.ACTION_DOWN, pause, 0)))
+        assertFalse(orderedMediaKey(pause, KeyEvent(20, 21, KeyEvent.ACTION_UP, pause, 0)))
+        assertEquals("paused", service.snapshot().getString("status"))
+        val audio = shadowOf(service.getSystemService(AudioManager::class.java)!!)
+        audio.setIsMusicActive(true)
+        assertTrue(orderedMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY))
+        assertEquals("paused", service.snapshot().getString("status"))
+        audio.setIsMusicActive(false)
+        assertFalse(orderedMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY))
+        assertEquals("playing", service.snapshot().getString("status"))
+        service.updateQueue(JSONObject().put("tracks", JSONArray(listOf(track("1")))).put("repeatMode", "off").toString())
+        assertTrue(orderedMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT))
+        assertTrue(requests.isEmpty())
+        service.updateQueue(checkNotNull(PlaybackService.queueData))
+        assertFalse(orderedMediaKey(KeyEvent.KEYCODE_MEDIA_NEXT))
+        assertEquals(1, requests.size)
+        service.onDestroy()
+        assertFalse(service.receivesSharedKeys)
+        assertTrue(orderedMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY))
+    }
+
+    @Test fun phoneDoesNotInterceptImplicitMediaKeys() {
+        load()
+        assertTrue(orderedMediaKey(KeyEvent.KEYCODE_MEDIA_PAUSE))
+        assertFalse(service.receivesSharedKeys)
+    }
+
     @Test fun headsetReceiverTargetsThisServiceAndConsumesKeyUpOnce() {
         load()
         val receiver = MediaButtonReceiver()
@@ -1441,6 +1520,53 @@ class BackgroundPlaybackTest {
             FloatingLyricsOverlay.command(service, """{"action":"system-title","enabled":false}""")
             FloatingLyricsOverlay.command(service, """{"action":"subtitle-preference","enabled":false}""")
         }
+    }
+
+    @Test fun runtimeCheckFailureUsesCompatibleAudioOnceAtTheSamePosition() {
+        load(source = "online")
+        service.control("seek", 32.0)
+        idle()
+        val sessionId = service.snapshot().getString("sessionId")
+        player().fail(PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK)
+        val fallback = requests.single()
+        assertTrue(fallback.second.getBoolean("compatibleAudio"))
+        assertEquals(32.0, fallback.second.getDouble("position"), 0.1)
+        reply(fallback, "online")
+        assertEquals(sessionId, service.snapshot().getString("sessionId"))
+        assertEquals("playing", service.snapshot().getString("status"))
+        player().fail(PlaybackException.ERROR_CODE_FAILED_RUNTIME_CHECK)
+        assertEquals(1, requests.size)
+        assertEquals("android_exo:1004", service.snapshot().getString("errorCode"))
+    }
+
+    @Test fun explicitClearCancelsPendingBackgroundLyricRetry() {
+        ShadowSettings.setCanDrawOverlays(true)
+        load()
+        FloatingLyricsOverlay.command(service, """{"action":"enable","enabled":true}""")
+        service.resolved(lyricRequests.last().first, JSONObject().put("kind", "lyrics"))
+        val playback = service.snapshot()
+        val scope = playback.getString("engineInstanceId") + ":" + playback.getString("sessionId")
+        service.acceptForegroundLyrics(JSONObject().put("id", "1").put("session", scope).put("cleared", true))
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofSeconds(4))
+        assertEquals(1, lyricRequests.size)
+    }
+
+    @Test fun missingBackgroundLyricsRetryOnceAndNeverCrossTrackChanges() {
+        ShadowSettings.setCanDrawOverlays(true)
+        load()
+        FloatingLyricsOverlay.command(service, """{"action":"enable","enabled":true}""")
+        val looper = shadowOf(android.os.Looper.getMainLooper())
+
+        fun miss() = service.resolved(lyricRequests.last().first, JSONObject().put("kind", "lyrics"))
+        miss()
+        mediaSession().transportCallback!!.onSkipToNext()
+        reply(requests.single())
+        miss()
+        looper.idleFor(java.time.Duration.ofSeconds(4))
+        assertEquals(listOf("1", "2", "2"), lyricRequests.map { it.second.getString("id") })
+        miss()
+        looper.idleFor(java.time.Duration.ofSeconds(4))
+        assertEquals(3, lyricRequests.size)
     }
 
     @Test fun nativeQueueRefreshesMatchedLyricsAndSubtitlesWithTheWebViewSuspended() {

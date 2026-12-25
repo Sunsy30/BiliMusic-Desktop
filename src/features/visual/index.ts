@@ -138,6 +138,7 @@ export {
   type VisualParamInstance,
   type VisualLegacyParamOwners,
   applyVisualOptionRegionsToLayout,
+  unhideOptionRegionsInLayout,
   clearScopedDraftOptionParam,
   clearVisualOptionParam,
   countVisualOptionParamValues,
@@ -148,7 +149,10 @@ export {
   normalizeVisualOptionParams,
   resolveVisualEffectiveAppearance,
   resolveVisualEffectiveParams,
+  visualActiveCompositionRef,
+  visualActivePresetOptions,
   visualEffectiveTargetParams,
+  visualOptionWritesToFlatParams,
   visualRegionRulesForLayout,
   visualResolvedInstanceParams,
   visualStyleOverridesForLayout,
@@ -156,6 +160,9 @@ export {
   withScopedDraftOptionParam,
   withVisualOptionParam,
   withoutScopedVisualOptionParams,
+  BUILTIN_PLAYER_COMPOSITION_REF,
+  BUILTIN_PLAYER_OPTIONS,
+  isBuiltinCompositionSnapshot,
   VISUAL_OPTION_PARAM_WILDCARD_REF,
   VISUAL_OPTION_PARAM_MAX_COMPOSITIONS_PER_SCOPE,
   VISUAL_OPTION_PARAM_MAX_ENTRIES,
@@ -301,7 +308,7 @@ export {
   type VisualLayoutValue
 } from './layout'
 
-export {isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, VISUAL_SURFACE_LAYOUT_CANDIDATES, visualSurfaceLayoutTargets, type ResolvedVisualSurface, type ResolvedVisualSurfaceLayout} from './layoutSurface'
+export {isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, withOptionRegionsPreserved, VISUAL_SURFACE_LAYOUT_CANDIDATES, visualSurfaceLayoutTargets, type ResolvedVisualSurface, type ResolvedVisualSurfaceLayout} from './layoutSurface'
 
 export {
   buildVisualCatalog,
@@ -371,9 +378,89 @@ export {
   type HostControlSpec,
   type HostSlotId,
   type HostSlotSpec,
+  type VisualButtonActionState,
+  type VisualButtonExtraActionId,
   type VisualHostCallbacks,
+  type VisualPageMenuRenderOptions,
   type VisualRegionPlan
 } from './controlRegistry'
+
+export {
+  BUTTON_ACTION_SPECS,
+  BUTTON_EXTRA_ACTION_IDS,
+  VISUAL_BUTTON_BINDING_MAX_COMPOSITIONS_PER_SCOPE,
+  VISUAL_BUTTON_BINDING_MAX_ENTRIES,
+  VISUAL_BUTTON_BINDING_MAX_FINGERPRINT_LENGTH,
+  VISUAL_BUTTON_BINDING_MAX_KEY_LENGTH,
+  VISUAL_BUTTON_BINDING_MAX_LAYOUTS_PER_SURFACE,
+  VISUAL_BUTTON_BINDING_MAX_LINK_LENGTH,
+  VISUAL_BUTTON_BINDING_MAX_PEERS,
+  VISUAL_BUTTON_BINDING_MAX_POSITIONS_PER_LAYOUT,
+  VISUAL_BUTTON_BINDING_MAX_SCOPES,
+  VISUAL_BUTTON_BINDING_MAX_SURFACES_PER_COMPOSITION,
+  VISUAL_BUTTON_BINDING_WILDCARD_REF,
+  buttonActionHostControlId,
+  buttonActionLabel,
+  buttonActionMatches,
+  buttonActionsOverlap,
+  computeButtonPositionFingerprint,
+  countVisualButtonBindingValues,
+  getButtonActionSpec,
+  inspectVisualButtonBindingEntry,
+  inspectVisualButtonBindings,
+  isButtonExtraAction,
+  isValidButtonPositionId,
+  listButtonActionSpecs,
+  makeExtensionPositionId,
+  makeRegionPositionId,
+  normalizeButtonActionId,
+  normalizeButtonBindingCompositionRef,
+  normalizeButtonBindingLayoutRef,
+  normalizeButtonBindingScope,
+  normalizeButtonBindingSurface,
+  normalizeVisualButtonBindings,
+  parseButtonPositionId,
+  type ButtonActionGroup,
+  type ButtonActionId,
+  type ButtonActionSpec,
+  type ButtonBindingEntryInspection,
+  type ButtonBindingScopesInspectionReason,
+  type ButtonCoreActionId,
+  type ButtonExtraActionId,
+  type ButtonPositionGroup,
+  type ButtonPositionKind,
+  type ButtonSubSlot,
+  type VisualButtonBindingEntry,
+  type VisualButtonBindingScopes,
+  type VisualButtonBindingScopesInspection
+} from './buttonBindingsModel'
+
+export {
+  BUTTON_BINDING_SURFACE_MATRIX,
+  assignAction,
+  defaultButtonCapabilitySnapshot,
+  deriveButtonCapabilitySnapshot,
+  deriveHostButtonCapabilities,
+  getButtonBindingSurfaceSupport,
+  resetButtonGroup,
+  resetButtonSurface,
+  resolveButtonBindings,
+  restoreButtonPosition,
+  withoutScopedVisualButtonBindings,
+  type AssignButtonActionCode,
+  type AssignButtonActionInput,
+  type AssignButtonActionResult,
+  type ButtonBindingDraftState,
+  type ButtonBindingInvalidation,
+  type ButtonCapabilitySnapshot,
+  type ButtonCatalogEntry,
+  type ButtonSkippedRegion,
+  type ButtonSurfaceSupport,
+  type ButtonSurfaceSupportInfo,
+  type ResolveButtonBindingsInput,
+  type ResolvedButtonBindings,
+  type ResolvedButtonPosition
+} from './buttonBindings'
 
 export {useVisualLyricScale} from './lyricScale'
 export {isSafeVisualStyleValue, normalizeVisualStyleOverride, normalizeVisualStyleOverrides, visualStylePropertyKind, type VisualStyleOverride} from './layoutPartRules'

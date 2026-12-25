@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["mac", "mac-intel", "windows", "windows-arm64", "linux-x64-deb", "linux-x64-appimage", "android", "ios", "ohos"],
+  "summary": "修复播放搭配预览多出歌词切换按钮、底部播控和进度条被裁切的问题，按钮与可添加的空位分开计数。",
+  "detail": "平板和桌面内置播放页可在预览中分别选中上一首、播放和下一首，交换后保留实际排列。按钮功能统一在「按钮配置」中编辑，旧版区域中的按钮替换将失效，保留新版按钮配置和区域布局。"
+}

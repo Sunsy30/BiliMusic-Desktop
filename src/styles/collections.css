@@ -44,7 +44,7 @@
 .collection-dialog.sync-track-repair footer { flex-wrap:wrap; }
 .sync-track-repair footer button { min-height:44px; }
 .sync-repair-backup { overflow-wrap:anywhere; }
-.collection-dialog input:where(:not([type=checkbox]):not([type=radio])){width:100%;background:var(--base);color:var(--ink);border:1px solid var(--line);padding:10px 12px;border-radius:9px;font:inherit;min-width:0}.collection-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+.collection-dialog input:where(:not([type=checkbox]):not([type=radio]):not([type=range])){width:100%;background:var(--base);color:var(--ink);border:1px solid var(--line);padding:10px 12px;border-radius:9px;font:inherit;min-width:0}.collection-dialog footer{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
 .collection-folder-options{display:grid;gap:3px;margin-bottom:12px}.collection-folder-options>button{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:12px;border:0;border-radius:9px;background:none;color:var(--ink);font:inherit;font-size:var(--text-13);cursor:pointer}.collection-folder-options>button span{flex:1}
 @media (hover: hover) and (pointer: fine) { .collection-folder-options>button:hover{background:var(--material-panel, var(--panel-raised))} }
 .collection-detail>header{display:flex;align-items:center;gap:16px;margin:20px 0}.collection-detail>header>.artwork{width:128px;height:72px;border-radius:10px;flex-shrink:0}.collection-detail>header>div{min-width:0;flex:1}.collection-detail h2{font-size:var(--text-22);overflow-wrap:anywhere;margin:0 0 8px}.collection-detail header p{color:var(--muted);font-size:var(--text-12);margin:0}.collection-detail header>.collection-bookmark{flex-shrink:0}
@@ -126,7 +126,8 @@
     color: var(--ink); background: var(--panel-raised);
   }
 }
-.library-entry-sidebar > .action-menu-trigger { width: 30px; flex-basis: 30px; }
+.library-panel .library-entry-sidebar > .action-menu-trigger,
+.library-panel .library-entry-sidebar > .creator-actions > .action-menu-trigger { width: 34px; flex: 0 0 34px; height: 34px; padding: 0; }
 
 .linked-folder .result-main {
   --linked-cover-width: 64px;

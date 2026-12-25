@@ -11,7 +11,8 @@ export function ResourceArtwork({
   onError,
   visualRole,
   visualKey,
-  visualSession
+  visualSession,
+  variant
 }: {
   readonly source: ArtworkSource
   readonly fallback?: ReactNode
@@ -20,6 +21,7 @@ export function ResourceArtwork({
   readonly visualRole?: 'artwork' | 'avatar' | 'title' | 'container'
   readonly visualKey?: string
   readonly visualSession?: string
+  readonly variant?: 'thumbnail' | 'progressive'
 }) {
   const ref = useRef<HTMLSpanElement>(null)
   const shown = useRef<Lease | undefined>(undefined)
@@ -125,7 +127,7 @@ export function ResourceArtwork({
     }
   }, [source, onError])
   return (
-    <span className={`artwork ${className}`} ref={ref} data-visual-role={visualRole} data-visual-key={visualKey} data-visual-session={visualSession}>
+    <span className={`artwork ${className}`} ref={ref} data-visual-role={visualRole} data-visual-key={visualKey} data-visual-session={visualSession} data-theme-part="cover" data-theme-variant={visualRole === 'avatar' ? 'avatar' : variant === 'thumbnail' ? 'thumbnail' : 'artwork'}>
       {url ? (
         <img
           key={url}

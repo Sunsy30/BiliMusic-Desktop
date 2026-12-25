@@ -1,7 +1,9 @@
 import { compileMaterials, expandValues, needsMaterialUpgrade } from './materials.mjs';
 export * from './materials.mjs';
-import { ICON_THEME_SLOTS, isPackagePath, PluginError } from './contract.mjs';
-export const THEME_TOKENS = Object.freeze(['background', 'surface', 'surfaceRaised', 'textPrimary', 'textMuted', 'border', 'accent', 'accentForeground', 'selection', 'focus', 'danger', 'warning', 'success']);
+import { validateThemeStyles } from './theme-styles.mjs';
+export * from './theme-styles.mjs';
+import { ICON_THEME_SLOTS, isPackagePath, PluginError, visualVersionAtLeast } from './contract.mjs';
+export const THEME_TOKENS = Object.freeze(['background', 'surface', 'surfaceRaised', 'textPrimary', 'textMuted', 'border', 'accent', 'accentForeground', 'brand', 'brandForeground', 'shadow', 'selection', 'focus', 'danger', 'warning', 'success']);
 export const THEME_ASSET_SLOTS = Object.freeze({
     fonts: Object.freeze(['ui', 'lyrics', 'mono']),
     icons: Object.freeze(['play', 'pause', 'previous', 'next', 'queue']),
@@ -14,6 +16,14 @@ export const THEME_LIMITS = Object.freeze({
     backgrounds: 768 * 1024,
     total: 2 * 1024 * 1024
 });
+/** Reject theme fields that older hosts cannot decode, including palette-only upgrades. */
+export function checkThemePartsVersion(doc, version) {
+    if (visualVersionAtLeast(version, '0.6.4'))
+        return;
+    const extended = [doc.light, doc.dark].some(palette => palette && (palette.brand !== undefined || palette.brandForeground !== undefined || palette.shadow !== undefined));
+    if (doc.styles !== undefined || extended)
+        throw new PluginError('invalid_argument', 'Theme parts require minAppVersion 0.6.4');
+}
 const color = value => typeof value === 'string' && /^#[\da-f]{6}$/i.test(value);
 const map = (value, keys, entry) => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.entries(value).every(([key, data]) => keys.includes(key) && entry(data));
 const assetPaths = (kind, slots, input) => map(input, slots, value => isPackagePath(value) && /^(?:assets|themes)\//.test(value) && value.endsWith(kind === 'fonts' ? '.woff2' : '.png'));
@@ -40,13 +50,16 @@ export function validateThemeDocument(document) {
     if (document && typeof document === 'object' && 'values' in document)
         document = expandValues(document, document.values);
     const source = document;
-    if (!map(document, [...channels, ...types, 'material', 'recipes', 'bindings', 'values'], () => true) ||
+    if (!map(document, [...channels, ...types, 'material', 'recipes', 'bindings', 'values', 'styles'], () => true) ||
         (source.material !== undefined && !validMaterial(source.material)) ||
         channels.some(mode => source[mode] !== undefined && !map(source[mode], THEME_TOKENS, color)) ||
-        types.some(kind => source[kind] !== undefined && !assetPaths(kind, THEME_ASSET_SLOTS[kind], source[kind]))) {
+        types.some(kind => source[kind] !== undefined && !assetPaths(kind, THEME_ASSET_SLOTS[kind], source[kind])) ||
+        (source.styles !== undefined && !Array.isArray(source.styles))) {
         throw new PluginError('invalid_argument', 'Invalid plugin theme document');
     }
-    const result = document;
+    const result = { ...document };
+    if (source.styles !== undefined)
+        result.styles = validateThemeStyles(source.styles);
     compileMaterials(result, 'light');
     compileMaterials(result, 'dark');
     return result;

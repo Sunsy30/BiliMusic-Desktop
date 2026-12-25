@@ -505,6 +505,8 @@ pub fn run() {
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::mcp_host::mcp_complete,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+            interface::mcp_host::mcp_confirm,
+            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_settings::plugin_settings,
             #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
             interface::plugin_io::extension_read_file,
@@ -560,6 +562,7 @@ pub fn run() {
             interface::feedback::submit_app_feedback,
             interface::feedback::list_tracked_feedback,
             interface::feedback::get_tracked_feedback_status,
+            interface::feedback::sync_feedback_devices,
             interface::feedback::get_tracked_feedback_updates,
             interface::feedback::confirm_tracked_feedback,
             interface::feedback::submit_tracked_feedback_follow_up,
@@ -637,6 +640,11 @@ pub fn run() {
         ])
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Destroyed) {
+                if window.label() == "main"
+                    && let Some(host) = window.try_state::<interface::mcp_host::McpHost>()
+                {
+                    host.cancel_prompts();
+                }
                 interface::drawing_budget::release_window(window.label());
             }
             #[cfg(desktop)]
@@ -651,6 +659,9 @@ pub fn run() {
             if window.label() == "main"
                 && let tauri::WindowEvent::CloseRequested { api, .. } = event
             {
+                if let Some(host) = window.try_state::<interface::mcp_host::McpHost>() {
+                    host.cancel_prompts();
+                }
                 // Keep the main WebView alive when hiding; otherwise exit the
                 // whole application, including lyrics and the tray icon.
                 api.prevent_close();

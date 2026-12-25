@@ -1,0 +1,5 @@
+{
+  "kind": "fixed",
+  "platforms": ["android-large", "android-large-armv7"],
+  "summary": "车机和电视浏览长歌单时按可见范围加载曲目行，减少打开和滚动歌单时的渲染开销。"
+}

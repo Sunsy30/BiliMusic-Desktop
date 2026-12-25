@@ -154,6 +154,7 @@ import './styles/interaction-motion.css'
 import './styles/visual-motion.css'
 import './styles/tablet.css'
 import './styles/controls.css'
+import './styles/components/time-stepper.css'
 import './features/chapters/chapters.css'
 import './features/comments/chapterEditor.css'
 

@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "补齐 R59 插件作者 CLI：新增 components 查询命令与 player-layout 派生布局模板。",
+  "detail": "在 @bilimusic/plugin-tools 中接入 R56 组件目录查询命令（支持 text、--surface、--json，区分仅区域并带缺失引用定位与建议），扩展 init --template player-layout 按 builtin/player@1 平台与 0.6.4 最低版本校验并生成可通过 validate/build/preview 的独立包，同时补充 r59-tools.test.mts 与 docs/plugin-platform/M15-guide.md。"
+}

@@ -1,0 +1,6 @@
+{
+  "kind": "changed",
+  "platforms": ["all"],
+  "summary": "播放搭配微调界面改为由 M13 声明驱动，内置播放器复用同一套声明与生效路径，并压缩移动端状态区与长列表高度。",
+  "detail": "按 R53 完成声明式微调界面与内置播放器接入：新增 src/features/visual/builtinOptions.ts，通过与插件预设相同的 VisualOptionDeclaration、optionParams（稳定引用 builtin/player）和 resolveVisualEffectiveAppearance/applyVisualOptionRegionsToLayout/visualStyleOverridesForLayout 声明与执行歌词字号（保留旧版 paramsByScope.desktop.lyric_scale 兼容与同步）、显示封面、显示播放模式及非车机端歌词对齐/非当前歌词透明度，避免未改动时污染旧版平铺参数映射；visual-composition.css 保持内置页在 LayoutPresentationBoundary 下的 display:contents 结构。共享 CompositionParamsPanel 将基础选项直接展示、advanced 选项收进按需展开的「更多选项」（高级设置面板内默认展开并保留折叠按钮），支持分组、条件显示/隐藏、Enum Select id 关联及单项恢复后的焦点归还。CompositionPickerPanel 在有声明选项时于成品选择区下方直接呈现「基础微调」，无选项插件预设仍不显示空表单或技术参数；压缩状态区并去掉与顶栏「当前设备」重复的设备文案，限制 .composition-choice-grid 高度并启用滚动以避免长列表挤走选项，手机端采用双列（<=340px 单列）且支持聚焦自动滚动。CompositionExitConfirm 改为 stacked 并置于 composition-confirm-layer 之上，关闭放弃时清理草稿与待提交状态并验证焦点闭环。同步更新 tests/r52-composition-picker.test.tsx，新增 tests/r53-options-ui.test.tsx。"
+}
