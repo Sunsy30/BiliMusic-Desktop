@@ -81,7 +81,7 @@ fn real_app_worker_runs_code_and_exchanges_scoped_calls_over_pipes() {
     );
     assert_eq!(
         read_frame(&mut output),
-        json!({"type":"call","id":1,"method":"host.getInfo","args":[]})
+        json!({"type":"call","id":1,"method":"host.getInfo","args":[],"invocation":1})
     );
     write_frame(
         &mut input,
