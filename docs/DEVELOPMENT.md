@@ -199,6 +199,7 @@ pnpm run ohos:build    # 共用前端构建 + ARM64 HAP
 ## 平台说明
 
 - [Android](ANDROID.md)
+- [鸿蒙主题跟随系统](OHOS_THEME.md)
 - [iOS 自签与构建](iOS-self-sign.md)
 - [坚果云同步](CLOUD_SYNC_USAGE.md)
 - [历史版本同步升级与回退](SYNC_HISTORICAL_UPGRADE.md)

@@ -20,6 +20,7 @@ import {CompactVolumeControl} from '../features/player/CompactVolumeControl'
 import {CompositionEditorDialog} from '../features/settings/PlayerCompositionSettings'
 import {getVisualComposition, getVisualSelection, isBuiltinLayoutSurface, resolveVisualSurface, resolveVisualSurfaceLayout, restoreVisualBuiltinPreference, subscribeVisualComposition, subscribeVisualSelection, withOptionRegionsPreserved, type ResolvedVisualSurfaceLayout} from '../features/visual/index'
 import {VisualLayoutView, type VisualHostSlots} from '../features/visual/VisualLayoutView'
+import type {VisualHostCallbacks} from '../features/visual/controlRegistry'
 import {ListSkeleton} from '../shared/ListSkeleton'
 import {afterListMotion} from '../shared/navigationListMotion'
 import {ListActivity, useListDataDuringNavigation, useListReveal} from '../shared/useListMotion'
@@ -962,6 +963,7 @@ export function App() {
     readonly nodeAttributes?: Readonly<Record<string, Readonly<Record<string, string | number | boolean | undefined>>>>
     readonly nodeRefs?: Readonly<Record<string, RefObject<HTMLElement | null>>>
     readonly preserveOptionRegions?: readonly string[]
+    readonly callbacks?: Partial<VisualHostCallbacks>
   }
   const renderVisualLayout = (surface: ResolvedVisualSurfaceLayout, className: string | undefined, options: LayoutPresentationMap = {}) => (
     <VisualLayoutView
@@ -973,13 +975,14 @@ export function App() {
       surface={surface.surface}
       params={surface.params}
       appearance={surface.appearance}
+      composition={visualComposition}
       override={surface.override}
       slots={options.slots}
       nodeClasses={options.nodeClasses}
       nodeAttributes={options.nodeAttributes}
       nodeRefs={options.nodeRefs}
       preserveOptionRegions={options.preserveOptionRegions}
-      callbacks={layoutCallbacks}
+      callbacks={options.callbacks ? {...layoutCallbacks, ...options.callbacks} : layoutCallbacks}
       chapters={chapters.items}
       progressEndControl={isMobile && !tabletPlayer && chapters.items.length > 0 ? <ChapterTrigger model={chapters} variant="time" /> : undefined}
       onCustomize={surface.entry.kind === 'plugin' ? () => openCompositionEditor(surface.target) : undefined}
@@ -1139,8 +1142,14 @@ export function App() {
         layoutSurface={mode === 'compact' ? 'compact-player' : 'player'}
         onCustomizeComposition={surface.entry.kind === 'builtin' ? () => openCompositionEditor(surface.target) : undefined}
         renderLayout={(lyricSlots, presentation) => {
+          const buttonCallbacks = {
+            ...(lyricSlots.renderPageMenu ? {renderPageMenu: lyricSlots.renderPageMenu} : {}),
+            ...(lyricSlots.renderActions ? {renderActions: lyricSlots.renderActions} : {}),
+            ...(lyricSlots.actionHandlers ? {actionHandlers: lyricSlots.actionHandlers} : {}),
+            ...(lyricSlots.actionStates ? {actionStates: lyricSlots.actionStates} : {})
+          }
           // External layouts can request the app label and menu independently of built-in page chrome.
-          if (!builtinPage) return renderVisualLayout(surface, className, {slots: {lyrics: lyricSlots.lyrics, top: <strong>BiliMusic</strong>, actions: lyricSlots.pageMenu}})
+          if (!builtinPage) return renderVisualLayout(surface, className, {slots: {lyrics: lyricSlots.lyrics, top: <strong>BiliMusic</strong>, actions: lyricSlots.pageMenu}, callbacks: buttonCallbacks})
           const nodeClasses = {
             ...BUILTIN_PAGE_NODE_CLASSES,
             ...(mode === 'compact' ? {} : {'player.dock_track_group': `dock-track-group dock-swipe-${dockSwipePhase}`}),
@@ -1159,7 +1168,8 @@ export function App() {
             nodeClasses,
             nodeAttributes,
             nodeRefs: presentation?.nodeRefs ?? {},
-            preserveOptionRegions
+            preserveOptionRegions,
+            callbacks: buttonCallbacks
           })
         }}
       />
@@ -1459,7 +1469,7 @@ export function App() {
             <Sparkles size={16} /> 独立音乐空间 · {currentDisplayVersion}
           </div>
         </aside>
-        {!isMobile && <SidebarResizeHandle />}
+        {!compact && <SidebarResizeHandle tablet={isMobile} />}
 
         <main inert={browseInert || (queueSheet && queueOpen)} className="content-stage" data-dock-underlay={(isMobile && !embeddedActive && !extensionsActive && !detailActive) || undefined} data-stage-route={pageKey} data-edge-back={isMobile && backPreview ? '' : undefined}>
           {isMobile && <div className="stage-back-preview" ref={previewHost} aria-hidden="true" inert />}

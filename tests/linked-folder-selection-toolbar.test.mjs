@@ -7,7 +7,7 @@ import {JSDOM} from 'jsdom'
 
 const require = createRequire(import.meta.url)
 const dom = new JSDOM('<div class="mobile-page"></div>', {url: 'http://localhost', pretendToBeVisual: true})
-for (const name of ['window', 'document', 'HTMLElement', 'Event', 'CustomEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+for (const name of ['window', 'localStorage', 'document', 'HTMLElement', 'Event', 'CustomEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   Object.defineProperty(globalThis, name, {value: name === 'window' ? dom.window : dom.window[name], configurable: true})
 }
 window.matchMedia = media => ({media, matches: media === '(prefers-reduced-motion: reduce)', addListener() {}, removeListener() {}})
@@ -90,7 +90,7 @@ test('linked-folder selection preserves its toolbar and cards and portals action
     within(bulk)
       .getAllByRole('button')
       .map(button => button.getAttribute('aria-label')),
-    ['下一首播放', '加入歌单', '下载所选', '自动匹配', '移除所选']
+    ['下一首播放', '加入歌单', '跳过片头片尾', '下载所选', '自动匹配', '移除所选']
   )
   assert.equal(toolbar.contains(bulk), false)
   fireEvent.click(within(bulk).getByRole('button', {name: '移除所选'}))
@@ -123,6 +123,26 @@ test('shared track batch actions appear after select all and disappear after cle
   assert.equal(pill(), null)
   assert(view.getByText('已选 0 首'))
   assert(view.getByRole('button', {name: '完成'}))
+})
+
+test('batch trim applies to the selected parts together and can be cleared', () => {
+  const tracks = [1, 2].map(cid => ({id: 'part-' + cid, title: '分段' + cid, source: {provider: 'bilibili', bvid: 'BV001', cid, page: cid}, partCount: 2, durationSeconds: 100}))
+  const view = mount(VideoPartsList, {tracks})
+  fireEvent.click(view.getByRole('button', {name: '多选'}))
+  fireEvent.click(view.getByRole('button', {name: '全选'}))
+  const open = () => fireEvent.click(within(pill()).getByRole('button', {name: '跳过片头片尾'}))
+  const body = within(document.body)
+  const read = () => JSON.parse(localStorage.getItem('bilimusic-track-trim-v1')).local
+  open()
+  fireEvent.change(body.getByLabelText('跳过片头（秒）'), {target: {value: '12'}})
+  fireEvent.change(body.getByLabelText('跳过片尾（秒）'), {target: {value: '8'}})
+  fireEvent.click(body.getByRole('button', {name: '统一应用'}))
+  assert.equal(read()['part-1'].introSeconds, 12)
+  assert.equal(read()['part-2'].outroSeconds, 8)
+  open()
+  assert.equal(body.getByLabelText('跳过片头（秒）').value, '12')
+  fireEvent.click(body.getByRole('button', {name: '清除设置'}))
+  assert.equal(read(), undefined)
 })
 
 test('a compact playlist keeps its active search when selection is completed', t => {

@@ -108,3 +108,36 @@ test('track trim bounds enforce minimum playable span, clear cleanly, and isolat
   trackTrim.clearTrackTrim('t1')
   assert.equal(trackTrim.getTrackTrim('t1'), undefined)
 })
+
+test('batch trims persist together, preserve unselected songs and reject stale or oversized edits', () => {
+  storage.clear()
+  const scope = 'user:batch'
+  trackTrim.setTrackTrimScope(scope)
+  trackTrim.saveTrackTrim('other', 7, 9)
+  const batch = (ids, start, end, epoch = 0) => trackTrim.saveSelectedTrims(ids, start, end, epoch, scope)
+  let changes = 0
+  const off = trackTrim.useTrackTrim.subscribe(() => changes++)
+  assert.equal(batch(['a', 'b', 'a'], 15, 20), undefined)
+  off()
+  assert.equal(changes, 1)
+  trackTrim.setTrackTrimScope(scope)
+  assert.deepEqual(trackTrim.getTrackTrim('a'), trackTrim.getTrackTrim('b'))
+  assert.deepEqual(trackTrim.effectiveTrackBounds(trackTrim.getTrackTrim('b'), 24), {introSeconds: 15, endSeconds: 20})
+  assert.ok(batch(['a'], 0, 0, 1))
+  assert.ok(
+    batch(
+      Array.from({length: 1000}, (_, i) => String(i)),
+      1,
+      2
+    )
+  )
+  assert.equal(trackTrim.getTrackTrim('0'), undefined)
+  assert.equal(trackTrim.getTrackTrim('a').introSeconds, 15)
+  trackTrim.setTrackTrimScope('user:other')
+  assert.ok(batch(['b'], 10, 20))
+  assert.equal(trackTrim.getTrackTrim('b'), undefined)
+  trackTrim.setTrackTrimScope(scope)
+  assert.equal(batch(['a', 'b'], 0, 0), undefined)
+  trackTrim.setTrackTrimScope(scope)
+  assert.deepEqual(Object.keys(trackTrim.useTrackTrim.getState().entries), ['other'])
+})

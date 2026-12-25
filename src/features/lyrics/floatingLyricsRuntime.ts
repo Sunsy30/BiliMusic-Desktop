@@ -10,7 +10,7 @@ import {getStoredLyrics, enrichStoredLyricLines, inDesktopShell} from '../../ser
 import {syncFloatingLyricsEnabled, nativeLyrics, setFloatingLyrics, setSystemTitleLyrics, useFloatingLyrics, type FloatingFrame} from '../../services/floatingLyrics'
 import {readFloatingPreferences, useFloatingPreferences, type FloatingPreferences} from '../../services/floatingLyricsPreferences'
 import {isAndroid, isMobile, isIOS, isOHOS} from '../../services/platform'
-import {readSubtitlePreference} from '../../services/subtitlePreference'
+import {readSubtitleMode, readSubtitlePreference} from '../../services/subtitlePreference'
 import {useThemeStore} from '../../services/theme'
 import {usePlayerStore, logicalPlaybackIdentity, playbackClock, nativeLyricPlaybackSession} from '../player/playerStore'
 import {getPlayerReadonlyState, subscribePlayerReadonly} from '../player/playerShell'
@@ -334,7 +334,7 @@ export function startFloatingLyrics() {
   if (isMobile && !isIOS) void setSystemTitleLyrics(localStorage.getItem('system-title-lyrics') === 'true').catch(() => undefined)
   let pendingSubtitles = Promise.resolve<unknown>(undefined)
   const syncSubtitles = () => {
-    const enabled = localStorage.getItem('lyrics-subtitles') === 'true'
+    const enabled = readSubtitleMode() !== 'off'
     const language = readSubtitlePreference()?.language ?? ''
     pendingSubtitles = pendingSubtitles
       .then(() => {

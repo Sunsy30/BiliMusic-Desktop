@@ -2,16 +2,19 @@ import {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {inspectCompositionParams} from '../visual/compositionModel'
 import {inspectVisualIntents} from '../visual/rules'
 import {
+  VISUAL_BUTTON_BINDING_WILDCARD_REF,
   VISUAL_LAYOUT_REGION_TEMPLATES,
   VISUAL_LYRIC_SCALE_PARAM,
   VisualCompositionImportError,
   addLayoutRegion,
+  assignAction,
   clearScopedDraftRegionAdjustment,
   collectEffectiveVisualAdjustments,
   collectLayoutRegions,
   commitVisualSelectionAsync,
   diffVisualComposition,
   exportVisualCompositionScope,
+  getButtonBindingSurfaceSupport,
   getVisualComposition,
   getVisualEditSnapshot,
   getVisualIntents,
@@ -21,12 +24,16 @@ import {
   getVisualScopeParams,
   getVisualSelection,
   isBuiltinCompositionSnapshot,
+  isBuiltinLayoutSurface,
   isVisualOptionValueCompatible,
   lockVisualLegacyParamOwners,
   listVisualContributions,
   mergeVisualCompositionImport,
   missingVisualDependencies,
   moveLayoutRegion,
+  normalizeButtonBindingCompositionRef,
+  normalizeButtonBindingLayoutRef,
+  normalizeButtonBindingSurface,
   normalizeVisualComposition,
   normalizeVisualLyricScale,
   parseVisualInstanceParamEntryKey,
@@ -34,15 +41,20 @@ import {
   createBuiltinDefaultDraft,
   mergePresetDocument,
   prepareVisualSelection,
+  resetButtonGroup,
+  resetButtonSurface,
+  resolveButtonBindings,
   resolveEffectiveVisualParams,
   resolveVisualInstanceParams,
   resolveVisualLayout,
   resolveVisualLyricScale,
   resolveVisualSurfaceLayout,
+  restoreButtonPosition,
   restoreVisualScopeDraft,
   selectLayoutRoot,
   visualActiveCompositionRef,
   visualActivePresetOptions,
+  visualAdjustmentScopeChain,
   visualLayoutTarget,
   visualInstanceParamIdentityKey,
   visualCompositionDraft,
@@ -57,7 +69,13 @@ import {
   withScopedDraftRegionAdjustment,
   withScopedDraftRegionHide,
   withScopedDraftRegionRestore,
+  type AssignButtonActionResult,
+  type ButtonActionId,
+  type ButtonPositionGroup,
   type PreparedVisualSelection,
+  type ResolvedButtonBindings,
+  type VisualAdjustmentContext,
+  type VisualButtonBindingScopes,
   type VisualCatalogListing,
   type VisualCompositionDiff,
   type VisualCompositionState,
@@ -69,6 +87,7 @@ import {
   type VisualRegionAdjustment,
   type VisualSelectionSnapshot
 } from '../visual/index'
+import {deriveHostButtonCapabilities, validateButtonBindingsForImport} from '../visual/buttonBindings'
 import {FLOATING_LAYOUT_REGION_TEMPLATES} from '../lyrics/floatingLyricsLayout'
 import {useCompactLayout} from '../../shared/useCompactLayout'
 import {
@@ -80,6 +99,7 @@ import {
   deviceWidthFor,
   downloadJson,
   isEditorParamValueCompatible,
+  normalizeButtonBindingsPresentation,
   readOnlyPreviewFor,
   useCompositionSnapshot,
   useVisualSelection,
@@ -94,6 +114,8 @@ type EditorBaseline = {
   readonly stateRevision: number
   readonly accountEpoch: number
 }
+
+const EMPTY_HIGHLIGHTED_BUTTONS: readonly string[] = []
 
 type EditTarget = ImportTarget
 
@@ -164,6 +186,7 @@ function importedScopes(state: VisualCompositionState): Set<string> {
   for (const key of Object.keys(state.composition.paramsByScope ?? {})) addScope(key)
   for (const key of Object.keys(state.composition.instanceParams ?? {})) addScope(key)
   for (const key of Object.keys(state.composition.optionParams ?? {})) addScope(key)
+  for (const key of Object.keys(state.composition.buttonBindings ?? {})) addScope(key)
   for (const key of Object.keys(state.composition.layouts)) {
     const separator = key.indexOf('|')
     if (separator > 0) addScope(key.slice(0, separator))
@@ -200,6 +223,17 @@ function validateLegacyMerge(choices: VisualCompositionState['intents']['global'
   if (!inspectVisualIntents({version: 1, global: choices}).ok) throw new VisualCompositionImportError('合并后的搭配意图超出预算，已拒绝导入', 'intents-over-budget')
 }
 
+function rehomeLegacyButtonBindings(raw: VisualCompositionState['composition']['buttonBindings'], targetScopeKey: string): VisualCompositionState['composition']['buttonBindings'] {
+  if (!raw) return undefined
+  const buttonBindings: Record<string, VisualButtonBindingScopes[string]> = {...raw}
+  const globalButtonBindings = buttonBindings.global
+  if (globalButtonBindings && targetScopeKey !== 'global') {
+    delete buttonBindings.global
+    buttonBindings[targetScopeKey] = globalButtonBindings
+  }
+  return buttonBindings
+}
+
 function rehomeLegacyImport(state: VisualCompositionState, targetScopeKey: string): {readonly state: VisualCompositionState; readonly sourceScope: string} {
   // Legacy v1 exports kept regions/global intents and params in shared fields,
   // while scoped global exports keep them under paramsByScope.global. Re-home
@@ -220,6 +254,7 @@ function rehomeLegacyImport(state: VisualCompositionState, targetScopeKey: strin
   const globalOptionParams = optionParams.global
   delete optionParams.global
   if (globalOptionParams) optionParams[targetScopeKey] = Object.freeze({...optionParams[targetScopeKey], ...globalOptionParams})
+  const buttonBindings = rehomeLegacyButtonBindings(state.composition.buttonBindings, targetScopeKey)
   const legacyParamOwners = {...(state.composition.legacyParamOwners ?? {})}
   const globalParamOwners = legacyParamOwners.global
   delete legacyParamOwners.global
@@ -235,6 +270,7 @@ function rehomeLegacyImport(state: VisualCompositionState, targetScopeKey: strin
         paramsByScope: Object.keys(paramsByScope).length ? paramsByScope : {},
         instanceParams: Object.keys(instanceParams).length ? instanceParams : {},
         optionParams: Object.keys(optionParams).length ? optionParams : {},
+        buttonBindings,
         legacyParamOwners: Object.keys(legacyParamOwners).length ? legacyParamOwners : undefined
       }
     )
@@ -274,6 +310,53 @@ function mergeImportPayload(parsed: Extract<ImportParseOutcome, {readonly ok: tr
     return {ok: false, error: '无法合并导入的搭配'}
   }
   return {ok: true, state, diffs: diffVisualComposition(currentState, state)}
+}
+
+function resolveButtonLayoutRef(selectedLayoutRef: string, surfaceResolution: ReturnType<typeof resolveVisualSurfaceLayout>, layoutSurface: string): string {
+  if (selectedLayoutRef) return selectedLayoutRef
+  if (surfaceResolution && isBuiltinLayoutSurface(surfaceResolution)) return `builtin/${layoutSurface}`
+  return VISUAL_BUTTON_BINDING_WILDCARD_REF
+}
+
+function collectScopedButtonSurfaces(scopedTable: VisualButtonBindingScopes[string] | undefined): Set<string> {
+  const surfaces = new Set<string>()
+  if (!scopedTable) return surfaces
+  for (const bySurface of Object.values(scopedTable)) {
+    for (const surface of Object.keys(bySurface)) surfaces.add(surface)
+  }
+  return surfaces
+}
+
+function validatePreparedImportButtonBindings(merged: VisualCompositionState, snapshot: VisualSelectionSnapshot, target: EditTarget): {readonly ok: true} | {readonly ok: false; readonly reason: string} {
+  const scopeKey = visualCompositionScopeKey({scope: 'device', device: target.device, window: target.window, platform: target.platform})
+  const surfaces = collectScopedButtonSurfaces(merged.composition.buttonBindings?.[scopeKey])
+  if (!surfaces.size) return {ok: true}
+  const compositionRef = visualActiveCompositionRef(snapshot) ?? VISUAL_BUTTON_BINDING_WILDCARD_REF
+  const width = deviceWidthFor(target.device)
+  for (const surface of surfaces) {
+    if (getButtonBindingSurfaceSupport(surface).support !== 'editable') continue
+    const surfaceResolution = resolveVisualSurfaceLayout(snapshot, merged.composition, surface)
+    if (!surfaceResolution) continue
+    const layoutRoot = selectLayoutRoot(surfaceResolution.layout, width)
+    const layoutRef = resolveButtonLayoutRef(surfaceResolution.layoutRef, surfaceResolution, surface)
+    const capabilities = deriveHostButtonCapabilities(surface, undefined, {hasTrack: true, preview: true})
+    const check = validateButtonBindingsForImport(merged.composition, {
+      surface,
+      layoutRoot,
+      layoutRef,
+      compositionRef,
+      scope: scopeKey,
+      platform: target.platform,
+      device: target.device,
+      window: target.window,
+      width,
+      capabilities,
+      snapshot: surfaceResolution.snapshot ?? snapshot,
+      lyricsToggleOmitted: isBuiltinLayoutSurface(surfaceResolution) && builtinPageOmitsLyricsToggle(surface)
+    })
+    if (!check.ok) return {ok: false, reason: check.reason}
+  }
+  return {ok: true}
 }
 
 async function prepareImportSelection(merged: VisualCompositionState, baseline: EditorBaseline): Promise<ImportPrepareOutcome> {
@@ -635,6 +718,12 @@ function useImportFlow(options: ImportFlowOptions) {
         setError(outcome.error)
         return
       }
+      const buttonValidation = validatePreparedImportButtonBindings(merge.state, outcome.prepared.snapshot, target)
+      if (!buttonValidation.ok) {
+        outcome.prepared.dispose()
+        setError(buttonValidation.reason)
+        return
+      }
       replaceCandidate({
         state: merge.state,
         prepared: outcome.prepared,
@@ -855,7 +944,104 @@ async function runApplyDraftTransaction(input: ApplyDraftTransaction): Promise<v
   }
 }
 
-export function useCompositionEditor() {
+type ButtonEntrySummary = {
+  readonly editable: boolean
+  readonly overrideCount: number
+  readonly reason: string
+}
+
+type UseCompositionEditorOptions = {
+  readonly buttonBindingsActive?: boolean
+}
+
+function refCandidates(ref: string): readonly string[] {
+  return ref === VISUAL_BUTTON_BINDING_WILDCARD_REF ? [VISUAL_BUTTON_BINDING_WILDCARD_REF] : [VISUAL_BUTTON_BINDING_WILDCARD_REF, ref]
+}
+
+function collectBucketPositionIds(byLayout: Readonly<Record<string, Readonly<Record<string, unknown>>>> | undefined, layoutRefs: readonly string[], out: Set<string>) {
+  if (!byLayout) return
+  for (const layoutKey of layoutRefs) {
+    if (!Object.hasOwn(byLayout, layoutKey)) continue
+    const bucket = byLayout[layoutKey]
+    if (!bucket) continue
+    for (const positionId of Object.keys(bucket)) out.add(positionId)
+  }
+}
+
+function collectCompOverridePositions(byComp: Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, Readonly<Record<string, unknown>>>>>>>> | undefined, compRefs: readonly string[], surface: string, layoutRefs: readonly string[], out: Set<string>) {
+  if (!byComp) return
+  for (const compKey of compRefs) {
+    if (!Object.hasOwn(byComp, compKey)) continue
+    const bySurface = byComp[compKey]
+    if (!bySurface || !Object.hasOwn(bySurface, surface)) continue
+    collectBucketPositionIds(bySurface[surface], layoutRefs, out)
+  }
+}
+
+function countScopedButtonOverridePositions(composition: VisualCompositionState['composition'], scopeContext: VisualAdjustmentContext, surface: string, compositionRef: string, layoutRef: string): number {
+  const tables = composition.buttonBindings
+  if (!tables) return 0
+  const normalizedSurface = normalizeButtonBindingSurface(surface)
+  const normalizedCompRef = normalizeButtonBindingCompositionRef(compositionRef)
+  const normalizedLayoutRef = normalizeButtonBindingLayoutRef(layoutRef)
+  if (!normalizedSurface || !normalizedCompRef || !normalizedLayoutRef) return 0
+  const compRefs = refCandidates(normalizedCompRef)
+  const layoutRefs = refCandidates(normalizedLayoutRef)
+  const positions = new Set<string>()
+  for (const scope of visualAdjustmentScopeChain(scopeContext)) {
+    if (Object.hasOwn(tables, scope)) collectCompOverridePositions(tables[scope], compRefs, normalizedSurface, layoutRefs, positions)
+  }
+  return positions.size
+}
+
+function builtinPageOmitsLyricsToggle(surface: string) {
+  return ['player', 'compact-player', 'lyrics', 'immersive'].includes(surface)
+}
+
+function resolveEditorButtonModel(input: {
+  readonly surface: string
+  readonly effectiveRoot: VisualLayoutNode | undefined
+  readonly layoutRef: string
+  readonly compositionRef: string
+  readonly composition: VisualCompositionState['composition']
+  readonly scope: string
+  readonly scopeContext: VisualAdjustmentContext
+  readonly width: number
+  readonly capabilities: ReturnType<typeof deriveHostButtonCapabilities>
+  readonly snapshot: VisualSelectionSnapshot | undefined
+  readonly surfaceResolution: ReturnType<typeof resolveVisualSurfaceLayout>
+}): ResolvedButtonBindings {
+  const layoutRoot = input.surfaceResolution ? selectLayoutRoot(input.surfaceResolution.layout, input.width) : input.effectiveRoot
+  const raw = resolveButtonBindings({
+    surface: input.surface,
+    layoutRoot,
+    layoutRef: input.layoutRef,
+    compositionRef: input.compositionRef,
+    composition: input.composition,
+    scope: input.scope,
+    ...input.scopeContext,
+    width: input.width,
+    capabilities: input.capabilities,
+    snapshot: input.surfaceResolution?.snapshot ?? input.snapshot,
+    lyricsToggleOmitted: isBuiltinLayoutSurface(input.surfaceResolution) && builtinPageOmitsLyricsToggle(input.surface),
+    ...(input.surfaceResolution ? {isBuiltinLayout: isBuiltinLayoutSurface(input.surfaceResolution), hostActionsSlotProvided: input.capabilities.pageMenuSupported} : {})
+  })
+  return normalizeButtonBindingsPresentation(raw, layoutRoot)
+}
+
+function summarizeButtonEntry(input: {readonly surface: string; readonly hasLayoutRoot: boolean; readonly composition: VisualCompositionState['composition']; readonly scopeContext: VisualAdjustmentContext; readonly compositionRef: string; readonly layoutRef: string}): ButtonEntrySummary {
+  const support = getButtonBindingSurfaceSupport(input.surface)
+  if (support.support !== 'editable') return {editable: false, overrideCount: 0, reason: support.reason}
+  if (!input.hasLayoutRoot) return {editable: false, overrideCount: 0, reason: '布局尚未加载'}
+  return {
+    editable: true,
+    overrideCount: countScopedButtonOverridePositions(input.composition, input.scopeContext, input.surface, input.compositionRef, input.layoutRef),
+    reason: ''
+  }
+}
+
+export function useCompositionEditor(options?: UseCompositionEditorOptions) {
+  const buttonBindingsActive = options?.buttonBindingsActive ?? true
   const compactViewport = useCompactLayout()
   const hostSnapshot = useVisualSelection()
   useCompositionSnapshot()
@@ -882,6 +1068,11 @@ export function useCompositionEditor() {
     setLayoutTarget(current => (current === previous ? defaultLocalTarget : current))
   }, [defaultLocalTarget])
   const [selectedRegion, setSelectedRegion] = useState<string>()
+  const [selectedButtonState, setSelectedButtonState] = useState<{readonly key: string; readonly id?: string}>({key: ''})
+  const [focusButtonPickerToken, setFocusButtonPickerToken] = useState(0)
+  const [highlightedButtonState, setHighlightedButtonState] = useState<{readonly key: string; readonly ids: readonly string[]}>({key: '', ids: EMPTY_HIGHLIGHTED_BUTTONS})
+  const [buttonPreviewWidth, setButtonPreviewWidth] = useState<number | undefined>(undefined)
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const [templateId, setTemplateId] = useState(initialTarget === 'layout:floating-lyrics' ? FLOATING_LAYOUT_REGION_TEMPLATES[0].id : VISUAL_LAYOUT_REGION_TEMPLATES[0].id)
   const [baseline, setBaseline] = useState<EditorBaseline>(() => readEditorBaseline())
   const refreshBaseline = useCallback(() => {
@@ -900,6 +1091,10 @@ export function useCompositionEditor() {
       activePreparedRef.current?.dispose()
       activePreparedRef.current = undefined
       applyingRef.current = false
+      if (highlightTimerRef.current !== undefined) {
+        clearTimeout(highlightTimerRef.current)
+        highlightTimerRef.current = undefined
+      }
     }
   }, [])
   const {draftState, past, future, notice, setNotice, changeDraftState, undo, redo, discardDraft: discardDraftHistory, replaceDraft, resetHistory} = useDraftHistory(lockedHostState, refreshBaseline)
@@ -968,6 +1163,108 @@ export function useCompositionEditor() {
     if (activeRef) return activeRef
     return declaredParams.find(param => param.compositionRef)?.compositionRef
   }, [preview.snapshot, declaredParams])
+  const effectiveButtonWidth = buttonPreviewWidth && buttonPreviewWidth > 0 ? buttonPreviewWidth : deviceWidthFor(previewDevice)
+  const buttonCapabilities = useMemo(() => (buttonBindingsActive ? deriveHostButtonCapabilities(layoutSurface, undefined, {hasTrack: true, preview: true}) : undefined), [buttonBindingsActive, layoutSurface])
+  const buttonScopeKey = useMemo(() => (editScope === 'global' ? 'global' : visualCompositionScopeKey({scope: 'device', device: previewDevice, window: editWindow, platform: currentPlatform})), [editScope, previewDevice, editWindow, currentPlatform])
+  const buttonScopeContext = useMemo<VisualAdjustmentContext>(() => (editScope === 'global' ? {} : {platform: currentPlatform, device: previewDevice, window: editWindow}), [editScope, currentPlatform, previewDevice, editWindow])
+  const buttonLayoutRef = resolveButtonLayoutRef(selectedLayoutRef, surfaceResolution, layoutSurface)
+  const buttonCompositionRef = currentCompositionRef ?? VISUAL_BUTTON_BINDING_WILDCARD_REF
+  const buttonContextKey = `${layoutSurface}|${previewDevice}|${editScope}|${buttonScopeKey}|${selectedLayoutRef}|${currentCompositionRef ?? ''}`
+  const rawSelectedButtonPosition = selectedButtonState.key === buttonContextKey ? selectedButtonState.id : undefined
+  const highlightedButtonPositions = highlightedButtonState.key === buttonContextKey ? highlightedButtonState.ids : EMPTY_HIGHLIGHTED_BUTTONS
+  const setSelectedButtonPosition = useCallback(
+    (id: string | undefined) => {
+      setSelectedButtonState(id !== undefined ? {key: buttonContextKey, id} : {key: buttonContextKey})
+    },
+    [buttonContextKey]
+  )
+  const setHighlightedButtonPositions = useCallback(
+    (ids: readonly string[]) => {
+      setHighlightedButtonState({key: buttonContextKey, ids})
+    },
+    [buttonContextKey]
+  )
+  const buttonBindingSummary = useMemo(
+    () =>
+      summarizeButtonEntry({
+        surface: layoutSurface,
+        hasLayoutRoot: Boolean(effectiveRoot),
+        composition: draftState.composition,
+        scopeContext: buttonScopeContext,
+        compositionRef: buttonCompositionRef,
+        layoutRef: buttonLayoutRef
+      }),
+    [layoutSurface, effectiveRoot, draftState.composition, buttonScopeContext, buttonCompositionRef, buttonLayoutRef]
+  )
+  const buttonModel: ResolvedButtonBindings | undefined = useMemo(() => {
+    if (!buttonBindingsActive || !buttonCapabilities) return undefined
+    return resolveEditorButtonModel({
+      surface: layoutSurface,
+      effectiveRoot,
+      layoutRef: buttonLayoutRef,
+      compositionRef: buttonCompositionRef,
+      composition: draftState.composition,
+      scope: buttonScopeKey,
+      scopeContext: buttonScopeContext,
+      width: effectiveButtonWidth,
+      capabilities: buttonCapabilities,
+      snapshot: preview.snapshot,
+      surfaceResolution
+    })
+  }, [buttonBindingsActive, layoutSurface, effectiveRoot, buttonLayoutRef, buttonCompositionRef, surfaceResolution, draftState.composition, buttonScopeKey, buttonScopeContext, effectiveButtonWidth, buttonCapabilities, preview.snapshot])
+  const resolveCurrentButtonModel = (): ResolvedButtonBindings => {
+    if (buttonModel) return buttonModel
+    const capabilities = buttonCapabilities ?? deriveHostButtonCapabilities(layoutSurface, undefined, {hasTrack: true, preview: true})
+    return resolveEditorButtonModel({
+      surface: layoutSurface,
+      effectiveRoot,
+      layoutRef: buttonLayoutRef,
+      compositionRef: buttonCompositionRef,
+      composition: draftState.composition,
+      scope: buttonScopeKey,
+      scopeContext: buttonScopeContext,
+      width: effectiveButtonWidth,
+      capabilities,
+      snapshot: preview.snapshot,
+      surfaceResolution
+    })
+  }
+  const selectedButtonPosition = rawSelectedButtonPosition && buttonModel?.positionById.has(rawSelectedButtonPosition) ? rawSelectedButtonPosition : undefined
+  useEffect(() => {
+    if (highlightTimerRef.current !== undefined) {
+      clearTimeout(highlightTimerRef.current)
+      highlightTimerRef.current = undefined
+    }
+  }, [buttonContextKey])
+  const flashHighlightedButtons = useCallback(
+    (positions: readonly string[]) => {
+      if (highlightTimerRef.current !== undefined) {
+        clearTimeout(highlightTimerRef.current)
+        highlightTimerRef.current = undefined
+      }
+      if (!positions.length) {
+        setHighlightedButtonPositions(EMPTY_HIGHLIGHTED_BUTTONS)
+        return
+      }
+      setHighlightedButtonPositions(positions)
+      const reduceMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      highlightTimerRef.current = setTimeout(
+        () => {
+          if (mountedRef.current) setHighlightedButtonPositions(EMPTY_HIGHLIGHTED_BUTTONS)
+          highlightTimerRef.current = undefined
+        },
+        reduceMotion ? 900 : 1600
+      )
+    },
+    [setHighlightedButtonPositions]
+  )
+  const selectButtonPositionFromPreview = useCallback(
+    (positionId: string) => {
+      setSelectedButtonPosition(positionId)
+      setFocusButtonPickerToken(token => token + 1)
+    },
+    [setSelectedButtonPosition]
+  )
 
   const cancelPendingApply = () => {
     operationRef.current += 1
@@ -1213,14 +1510,83 @@ export function useCompositionEditor() {
     }
   })
 
+  const assignButtonAction = (
+    positionId: string,
+    actionId: ButtonActionId | null,
+    options?: {
+      readonly sourcePositionId?: string
+      readonly expectedVersion?: string
+      readonly expectedScope?: string
+      readonly expectedCompositionRef?: string
+      readonly expectedLayoutRef?: string
+    }
+  ): AssignButtonActionResult<VisualCompositionState> => {
+    if (readOnlyPreview) {
+      return {ok: false, code: 'unsupported_surface', reason: '当前为其他设备的只读预览，不会修改本机按钮配置。'}
+    }
+    const result = assignAction(draftState, {
+      positionId,
+      actionId,
+      model: resolveCurrentButtonModel(),
+      ...(options?.sourcePositionId ? {sourcePositionId: options.sourcePositionId} : {}),
+      ...(options?.expectedVersion !== undefined ? {expectedVersion: options.expectedVersion} : {}),
+      ...(options?.expectedScope !== undefined ? {expectedScope: options.expectedScope} : {}),
+      ...(options?.expectedCompositionRef !== undefined ? {expectedCompositionRef: options.expectedCompositionRef} : {}),
+      ...(options?.expectedLayoutRef !== undefined ? {expectedLayoutRef: options.expectedLayoutRef} : {})
+    })
+    if (!result.ok) return result
+    if (result.changed) {
+      updateComposition(result.state)
+      flashHighlightedButtons(result.highlightPositions)
+      if (result.code === 'swapped') setNotice('已交换两个位置的按钮功能，可撤销恢复')
+      else if (result.code === 'moved') setNotice('已移动按钮功能至新位置，可撤销恢复')
+      else if (result.code === 'cleared') setNotice('已清空该按钮位置，应用后生效')
+      else setNotice('已更新按钮功能，应用后生效')
+    }
+    return result
+  }
+  const restoreButton = (positionId: string, options?: {readonly sourcePositionId?: string; readonly expectedVersion?: string}): AssignButtonActionResult<VisualCompositionState> => {
+    if (readOnlyPreview) {
+      return {ok: false, code: 'unsupported_surface', reason: '当前为其他设备的只读预览，不会修改本机按钮配置。'}
+    }
+    const result = restoreButtonPosition(draftState, resolveCurrentButtonModel(), positionId, options)
+    if (!result.ok) return result
+    if (result.changed) {
+      updateComposition(result.state)
+      flashHighlightedButtons(result.highlightPositions)
+      setNotice('已恢复该位置默认按钮功能，应用后生效')
+    }
+    return result
+  }
+  const resetButtonGroupAction = (group: ButtonPositionGroup) => {
+    if (readOnlyPreview) return
+    const currentButtonModel = resolveCurrentButtonModel()
+    const next = resetButtonGroup(draftState, currentButtonModel, group)
+    if (next === draftState) return
+    updateComposition(next)
+    if (selectedButtonPosition && currentButtonModel.positionById.get(selectedButtonPosition)?.group === group) setSelectedButtonPosition(undefined)
+    flashHighlightedButtons([])
+    setNotice('已恢复本组按钮默认功能，应用后生效')
+  }
+  const resetButtonSurfaceAction = () => {
+    if (readOnlyPreview) return
+    const next = resetButtonSurface(draftState, resolveCurrentButtonModel())
+    if (next === draftState) return
+    updateComposition(next)
+    setSelectedButtonPosition(undefined)
+    flashHighlightedButtons([])
+    setNotice('已恢复本页全部按钮默认功能，应用后生效')
+  }
   const undoDraft = () => {
     if (readOnlyPreview) return
     if (applyingRef.current) cancelPendingApply()
+    setHighlightedButtonPositions([])
     undo()
   }
   const redoDraft = () => {
     if (readOnlyPreview) return
     if (applyingRef.current) cancelPendingApply()
+    setHighlightedButtonPositions([])
     redo()
   }
   const changeDraftSafe = (next: VisualCompositionState) => {
@@ -1228,6 +1594,8 @@ export function useCompositionEditor() {
   }
   const discardDraftSafe = () => {
     cancelPendingApply()
+    setHighlightedButtonPositions([])
+    setSelectedButtonPosition(undefined)
     discardDraftHistory()
   }
   const setPreviewDeviceSafe = (value: string) => {
@@ -1257,6 +1625,19 @@ export function useCompositionEditor() {
     lyricScale,
     selectedRegion,
     setSelectedRegion,
+    selectedButtonPosition,
+    setSelectedButtonPosition,
+    selectButtonPositionFromPreview,
+    focusButtonPickerToken,
+    highlightedButtonPositions,
+    buttonBindingSummary,
+    buttonModel,
+    buttonPreviewWidth,
+    setButtonPreviewWidth,
+    assignButtonAction,
+    restoreButton,
+    resetButtonGroupAction,
+    resetButtonSurfaceAction,
     templateId,
     setTemplateId,
     catalog,

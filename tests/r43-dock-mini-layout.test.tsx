@@ -253,6 +253,12 @@ describe('R43 persistent player dock and standalone mini-player window', () => {
     expect(resolveVisualSurfaceLayout(undefined, undefined, 'mini-player-window')?.layoutRef).toBe('builtin/mini-player-window@1')
   })
 
+  test('wrapped playback toggle centers its icon independently of native button padding', async () => {
+    const css = await readFile('src/styles/visual-composition.css', 'utf8')
+    const rule = css.match(/\.builtin-page-layout \.dock-controls > \[data-region\] > button\.play-toggle\s*\{[^}]*\}/)?.[0] ?? ''
+    for (const declaration of ['padding: 0;', 'appearance: none;', 'align-items: center;', 'justify-content: center;']) expect(rule).toContain(declaration)
+  })
+
   test('built-in mini window title region stretches to the legacy track-info column without the extra left gap', async () => {
     const css = await readFile(join(process.cwd(), 'src/styles/visual-composition.css'), 'utf8')
     const rule = css.match(/\.builtin-mini-layout \.visual-layout-region\.mini-player-info\s*\{[^}]*\}/)?.[0] ?? ''

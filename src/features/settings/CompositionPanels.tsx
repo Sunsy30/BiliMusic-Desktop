@@ -3,7 +3,7 @@ import {ArrowDown, ArrowUp, ChevronDown, ChevronRight, Plus, RotateCcw, Trash2} 
 import {Select} from '../../shared/Select'
 import {SharedDialog} from '../../shared/SharedDialog'
 import {DialogScrollRegion} from '../../shared/DialogScrollRegion'
-import {VISUAL_LAYOUT_REGION_TEMPLATES, collectLayoutRegions, resolveVisualLayout, visualActivePresetOptions, type VisualCatalogListing, type VisualCompositionState, type VisualLayoutRegionTemplate, type VisualLayoutValue, type VisualSelectionSnapshot} from '../visual/index'
+import {VISUAL_LAYOUT_REGION_TEMPLATES, collectLayoutRegions, resolveVisualLayout, visualActivePresetOptions, type ResolvedButtonBindings, type VisualCatalogListing, type VisualCompositionState, type VisualLayoutRegionTemplate, type VisualLayoutValue, type VisualSelectionSnapshot} from '../visual/index'
 import type {CompositionImportFlow} from './useCompositionEditor'
 import {compositionRegionLabel, isWidgetRegion, isWidgetTemplate} from './compositionPanelHelpers'
 import {
@@ -32,6 +32,7 @@ type LayoutRegion = ReturnType<typeof collectLayoutRegions>[number]
 export type CompositionRegionMode = 'all' | 'widgets'
 
 export type CompositionLayoutPanelProps = {
+  readonly buttonModel?: ResolvedButtonBindings
   readonly draft: VisualCompositionState
   readonly catalog?: VisualCatalogListing
   readonly layoutTarget: string
@@ -214,6 +215,7 @@ export function CompositionLayoutPanel(props: CompositionLayoutPanelProps) {
   const hiddenRegions = (props.hiddenRegions ?? []).filter(region => mode === 'all' || isWidgetRegion(region))
   const activeSelected = mode === 'widgets' && !(selected && isWidgetRegion(selected)) ? listedRegions[0] : selected
   const currentLayoutValue = mode === 'all' ? choiceValueFromDraft(draft.intents, layoutTarget, scope, previewDevice, previewWindow) : 'builtin'
+  const buttonRegion = activeSelected && props.buttonModel?.positionsByRegion.has(activeSelected.id)
   const selectedBinding = activeSelected ? choiceValueFromDraft(draft.intents, `region:${activeSelected.id}`, scope, previewDevice, previewWindow) : '__inherit'
   const optionsForRegion = activeSelected ? bindingOptions(activeSelected, catalog, layoutSurface) : []
   if (activeSelected && !optionsForRegion.some(option => option.value === selectedBinding)) optionsForRegion.push({value: selectedBinding, label: `当前：${selectedBinding}`})
@@ -238,7 +240,7 @@ export function CompositionLayoutPanel(props: CompositionLayoutPanelProps) {
             onMove={props.onMove}
             onRemove={props.onRemove}
           />
-          <BindingEditor region={activeSelected} value={selectedBinding} options={optionsForRegion} disabled={disabled} onBind={props.onBind} />
+          {!buttonRegion && <BindingEditor region={activeSelected} value={selectedBinding} options={optionsForRegion} disabled={disabled} onBind={props.onBind} />}
           <AddRegionControl templates={templateChoices} templateId={templateId} mode={mode} disabled={disabled} onTemplateChange={props.onTemplateChange} onAdd={props.onAdd} />
           {props.onRestoreRegion && <HiddenRegionRows regions={hiddenRegions} disabled={disabled} onRestoreRegion={props.onRestoreRegion} />}
         </div>

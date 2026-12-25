@@ -45,6 +45,7 @@ const serviceText = await bundle('src/services/theme.ts')
 const iosServiceText = await bundle('src/services/theme.ts', {isIOS: true, isMobile: true})
 const carServiceText = await bundle('src/services/theme.ts', {isAndroid: true, isMobile: true, isLargeScreen: true})
 const androidServiceText = await bundle('src/services/theme.ts', {isAndroid: true, isMobile: true})
+const ohosServiceText = await bundle('src/services/theme.ts', {isOHOS: true, isMobile: true})
 
 test('an unknown or missing stored value keeps the dark default', () => {
   assert.equal(domain.parseThemePreference('light'), 'light')
@@ -365,6 +366,94 @@ test('Android phone also uses native theme, and a live update wins over the pend
     assert.equal(env.dataset.theme, 'light')
     useThemeStore.getState().setTheme('dark')
     bridge.emit('light')
+    assert.equal(env.dataset.theme, 'dark')
+  } finally {
+    restore()
+  }
+})
+
+/** HarmonyOS bridge: native updates arrive through a Tauri Channel rather than a plugin listener. */
+function ohosThemeBridge() {
+  let resolveTheme
+  let signalQuery
+  const queried = new Promise(resolve => {
+    signalQuery = resolve
+  })
+  const calls = []
+  class Channel {
+    static current
+    constructor() {
+      Channel.current = this
+      this.onmessage = () => undefined
+    }
+  }
+  const imports = spec => {
+    if (spec !== '@tauri-apps/api/core') return require(spec)
+    return {
+      Channel,
+      isTauri: () => true,
+      invoke: async (command, args) => {
+        if (command === 'plugin:ohos-player|observe_system_theme') {
+          assert.ok(args.handler instanceof Channel)
+          return undefined
+        }
+        assert.equal(command, 'plugin:ohos-player|control')
+        calls.push(args)
+        if (args.action === 'systemTheme') {
+          assert.equal(typeof Channel.current?.onmessage, 'function')
+          return new Promise(resolve => {
+            resolveTheme = resolve
+            signalQuery()
+          })
+        }
+      }
+    }
+  }
+  return {
+    imports,
+    calls,
+    queried,
+    emit: theme => Channel.current.onmessage({theme}),
+    async answer(theme) {
+      resolveTheme({theme})
+      await new Promise(resolve => setImmediate(resolve))
+    }
+  }
+}
+
+test('HarmonyOS follows the system theme through the player plugin while ArkWeb reports light', async () => {
+  try {
+    // ArkWeb answers the media query but keeps it light while Web dark mode is off.
+    const env = environment({stored: 'system', dark: false})
+    const bridge = ohosThemeBridge()
+    const {useThemeStore, systemThemeSupported} = evaluate(ohosServiceText, bridge.imports)
+    assert.equal(systemThemeSupported(), true)
+    await bridge.queried
+    await bridge.answer('dark')
+    assert.equal(env.dataset.theme, 'dark')
+    assert.deepEqual(bridge.calls.at(-1), {action: 'theme', value: 0})
+    bridge.emit('light')
+    assert.equal(env.dataset.theme, 'light')
+    assert.deepEqual(bridge.calls.at(-1), {action: 'theme', value: 1})
+    useThemeStore.getState().setTheme('dark')
+    bridge.emit('light')
+    assert.equal(env.dataset.theme, 'dark')
+    useThemeStore.getState().setTheme('system')
+    assert.equal(env.dataset.theme, 'light')
+    assert.equal(env.storage.get('bilimusic-theme'), 'system')
+  } finally {
+    restore()
+  }
+})
+
+test('a live HarmonyOS system theme change wins over a pending startup query', async () => {
+  try {
+    const env = environment({stored: 'system', dark: false})
+    const bridge = ohosThemeBridge()
+    evaluate(ohosServiceText, bridge.imports)
+    await bridge.queried
+    bridge.emit('dark')
+    await bridge.answer('light')
     assert.equal(env.dataset.theme, 'dark')
   } finally {
     restore()

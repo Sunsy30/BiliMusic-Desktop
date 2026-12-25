@@ -1,5 +1,5 @@
 import {useEffect, useRef, useState} from 'react'
-import {AlertCircle, Check, ChevronRight, Download, Info, Layers, MoreHorizontal, Plus, RotateCcw, SlidersHorizontal, X} from '../../shared/icons'
+import {AlertCircle, Check, ChevronRight, Download, Info, Layers, MoreHorizontal, Plus, RotateCcw, Settings2, SlidersHorizontal, X} from '../../shared/icons'
 import {Select} from '../../shared/Select'
 import {SharedDialog} from '../../shared/SharedDialog'
 import {CompositionDiffPanel, CompositionParamsPanel} from './CompositionPanels'
@@ -308,6 +308,9 @@ export type CompositionPickerPanelProps = {
   readonly onSelectMine: () => void
   readonly onSelectPreset: (value: string) => void
   readonly onContinueEditing: () => void
+  readonly onOpenButtons: () => void
+  readonly buttonSummary: string
+  readonly buttonEditable: boolean
   readonly onOpenAdvanced: () => void
 }
 
@@ -480,18 +483,33 @@ export function CompositionPickerPanel(props: CompositionPickerPanelProps) {
 
       <PickerWorkCard work={props.work} onContinueEditing={props.onContinueEditing} />
 
-      <button type="button" className="ui-btn ui-btn-ghost composition-picker-advanced" data-focus="composition-open-advanced" aria-label="打开高级编辑" onClick={props.onOpenAdvanced}>
-        <span className="composition-picker-advanced-icon" aria-hidden="true">
-          <SlidersHorizontal size={18} />
-        </span>
-        <span className="composition-picker-advanced-copy">
-          <strong>高级编辑</strong>
-          <small>{advancedHint}</small>
-        </span>
-        <span className="composition-picker-advanced-chevron" aria-hidden="true">
-          <ChevronRight size={17} />
-        </span>
-      </button>
+      <div className="composition-picker-entries">
+        <button type="button" className={`ui-btn ui-btn-ghost composition-picker-advanced composition-picker-buttons${props.buttonEditable ? '' : ' is-readonly'}`} data-focus="composition-open-buttons" aria-label="打开按钮配置" onClick={props.onOpenButtons}>
+          <span className="composition-picker-advanced-icon is-buttons" aria-hidden="true">
+            <Settings2 size={18} />
+          </span>
+          <span className="composition-picker-advanced-copy">
+            <strong>按钮配置</strong>
+            <small>{props.buttonSummary}</small>
+          </span>
+          <span className="composition-picker-advanced-chevron" aria-hidden="true">
+            <ChevronRight size={17} />
+          </span>
+        </button>
+
+        <button type="button" className="ui-btn ui-btn-ghost composition-picker-advanced" data-focus="composition-open-advanced" aria-label="打开高级编辑" onClick={props.onOpenAdvanced}>
+          <span className="composition-picker-advanced-icon" aria-hidden="true">
+            <SlidersHorizontal size={18} />
+          </span>
+          <span className="composition-picker-advanced-copy">
+            <strong>高级编辑</strong>
+            <small>{advancedHint}</small>
+          </span>
+          <span className="composition-picker-advanced-chevron" aria-hidden="true">
+            <ChevronRight size={17} />
+          </span>
+        </button>
+      </div>
     </div>
   )
 }

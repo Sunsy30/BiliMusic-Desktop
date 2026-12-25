@@ -1,5 +1,4 @@
 /* Shared settings component styles; layout/platform variants stay next to their controls. */
-.mobile-playback-settings .lyrics-subtitle-menu-item>.ai-subtitle-icon { margin-right:0; }
 .sleep-timer-settings .sleep-timer-custom label { display:flex;align-items:center;gap:4px;min-width:0;margin:0;white-space:nowrap;font-size:var(--text-13); }
 .sleep-timer-settings .sleep-timer-custom input { width:54px;margin:0; }
 .sleep-timer-settings > footer { margin-top:10px; }

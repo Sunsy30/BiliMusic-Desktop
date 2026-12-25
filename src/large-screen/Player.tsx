@@ -35,6 +35,7 @@ import {WordLyric} from '../features/lyrics/WordLyric'
 import {hasTimedLyrics, lyricSupplementModes, nextLyricSupplement, type LyricSupplement} from '../domain/lrc'
 import {storedLyricLines, lyricAt} from '../domain/lyricTimeline'
 import {useLyricWindow} from '../features/lyrics/useLyricWindow'
+import {SubtitleModeSetting} from '../features/lyrics/SubtitleModeSetting'
 import {useBiliSubtitles} from '../features/lyrics/useBiliSubtitles'
 import {useAutoLyricAlignment} from '../features/lyrics/useAutoLyricAlignment'
 import {roundedLyricBias} from '../features/lyrics/biasWriter'
@@ -758,12 +759,12 @@ function RateSetting() {
   )
 }
 function CaptionSetting({inSettings = false}: {readonly inSettings?: boolean}) {
-  const {preferred, choice, togglePreference} = useBiliSubtitles()
+  const {mode, setMode, choice} = useBiliSubtitles()
+  if (inSettings) return <SubtitleModeSetting mode={mode} onChange={setMode} />
   return (
-    <button type="button" className={inSettings ? 'large-setting-toggle' : 'large-caption-toggle'} aria-pressed={preferred} onClick={togglePreference}>
+    <button type="button" className="large-caption-toggle" aria-pressed={mode !== 'off'} onClick={() => setMode(mode === 'off' ? 'lyrics' : 'off')}>
       {choice?.ai ? <Sparkles /> : <Captions />}
       <span>{choice?.ai ? 'AI 字幕' : '视频字幕'}</span>
-      {inSettings && <small>{preferred ? '已开启' : '未开启'}</small>}
     </button>
   )
 }

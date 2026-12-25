@@ -302,6 +302,7 @@ export function ActionMenu({
   description,
   triggerText,
   triggerFocus,
+  triggerAttributes,
   contextPosition,
   onOpenChange,
   children
@@ -321,6 +322,7 @@ export function ActionMenu({
   readonly description?: string
   readonly triggerText?: ReactNode
   readonly triggerFocus?: string
+  readonly triggerAttributes?: Readonly<Record<string, string | undefined>>
   readonly contextPosition?: {left: number; top: number; nonce: number}
   readonly onOpenChange?: (open: boolean) => void
   readonly children: (close: () => void) => ReactNode
@@ -372,6 +374,7 @@ export function ActionMenu({
   const modalOpen = resolveModalFocus(open, isSheet, sheetPresent, floating)
   useModalFocus(portal, modalOpen)
   useMenuDismissEffect({position, touch, isSheet, floating, menu, trigger, close})
+  const triggerThemeVariant = triggerAttributes?.['data-theme-variant'] ?? 'plain'
   return (
     <>
       <button
@@ -380,13 +383,14 @@ export function ActionMenu({
         {...activation}
         className={`action-menu-trigger ${triggerClassName}`.trim()}
         data-theme-part="button"
-        data-theme-variant="plain"
         aria-label={label}
         title={label}
         aria-haspopup={overlayRole}
         aria-expanded={open}
         data-focus={triggerFocus}
         data-icon-only={visibleTriggerText === undefined || undefined}
+        {...triggerAttributes}
+        data-theme-variant={triggerThemeVariant}
       >
         {icon ?? (visibleTriggerText === undefined ? <MoreHorizontal size={20} /> : null)}
         {visibleTriggerText !== undefined && <span className="action-menu-trigger-text">{visibleTriggerText}</span>}

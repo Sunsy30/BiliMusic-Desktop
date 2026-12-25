@@ -15,13 +15,13 @@ import {isPlaybackOffline, useOfflinePlayback} from '../player/offlinePlayback'
 import {storedLyricLines} from '../../domain/lyricTimeline'
 import {hasTimedLyrics} from '../../domain/lrc'
 import {displaySubtitleChoice, lyricSubtitleLanguages, type SubtitleChoice} from '../../domain/subtitleLanguage'
-import {readSubtitlePreference, storeSubtitlePreference} from '../../services/subtitlePreference'
+import {type SubtitleMode, readSubtitleMode, storeSubtitleMode, readSubtitlePreference, storeSubtitlePreference} from '../../services/subtitlePreference'
 import {useAutoLyricAlignment} from './useAutoLyricAlignment'
 
 type SubtitleState = {
   scope: string
   active: boolean
-  preferred: boolean
+  mode: SubtitleMode
   busy: boolean
   choice?: SubtitleChoice
   choices: SubtitleChoice[]
@@ -29,13 +29,13 @@ type SubtitleState = {
   message: string
   select: (language: string) => void
   toggle: () => void
-  togglePreference: () => void
+  setMode: (mode: SubtitleMode) => void
   clearOverride: () => void
 }
 export function subtitleScope(source: TrackSource | undefined, epoch = accountEpoch()) {
   return source?.provider === 'bilibili' ? `${epoch}:${source.bvid}:${source.cid}` : ''
 }
-export const useSubtitleState = create<SubtitleState>(() => ({scope: '', active: false, preferred: false, busy: false, choices: [], message: '', select: () => {}, toggle: () => {}, togglePreference: () => {}, clearOverride: () => {}}))
+export const useSubtitleState = create<SubtitleState>(() => ({scope: '', active: false, mode: 'off', busy: false, choices: [], message: '', select: () => {}, toggle: () => {}, setMode: () => {}, clearOverride: () => {}}))
 // One session survives closing the lyric page, and feeds the page and overlays.
 export function useBiliSubtitles() {
   const state = useSubtitleState()
@@ -104,7 +104,7 @@ export function SubtitleController() {
 }
 
 function useSubtitleSession(source: TrackSource | undefined, lyrics: readonly LyricLine[], lyricsLoading: boolean, offline: boolean) {
-  const [enabled, setEnabled] = useState(() => localStorage.getItem('lyrics-subtitles') === 'true')
+  const [mode, setMode] = useState(readSubtitleMode)
   const scope = subtitleScope(source)
   const [override, setOverride] = useState<string>(() => sessionStorage.getItem('lyrics-subtitles-override') || '')
   const currentScope = scope && scope === override && sessionStorage.getItem('lyrics-subtitles-override') === scope
@@ -112,7 +112,7 @@ function useSubtitleSession(source: TrackSource | undefined, lyrics: readonly Ly
   const [notice, setNotice] = useState('')
   const [languagePreference, setLanguagePreference] = useState(readSubtitlePreference)
   const languages = useMemo(() => lyricSubtitleLanguages(lyrics), [lyrics])
-  const active = usable && enabled && (Boolean(currentScope) || (!lyrics.length && !lyricsLoading))
+  const active = usable && (mode === 'subtitles' || (mode === 'lyrics' && (Boolean(currentScope) || (!lyrics.length && !lyricsLoading))))
   const bvid = active ? source!.bvid : ''
   const cid = active ? source!.cid : 0
   const epoch = accountEpoch()
@@ -152,22 +152,22 @@ function useSubtitleSession(source: TrackSource | undefined, lyrics: readonly Ly
   }, [key, message, list.dataUpdatedAt, captions.errorUpdatedAt])
 
   const isCurrent = () => epoch === accountEpoch() && usePlayerStore.getState().current?.source === source
-  const changePreference = (next: boolean, trackOverride = '') => {
+  const changePreference = (next: SubtitleMode, trackOverride = '') => {
     if (!usable || !isCurrent()) return
-    localStorage.setItem('lyrics-subtitles', String(next))
+    storeSubtitleMode(next)
     sessionStorage.setItem('lyrics-subtitles-override', trackOverride)
     setOverride(trackOverride)
-    setEnabled(next)
+    setMode(next)
     window.dispatchEvent(new Event('bilimusic-subtitle-preference'))
   }
 
   return {
     active,
-    preferred: enabled,
+    mode,
     busy,
     choice,
     choices,
-    lines: active ? captions.data : undefined,
+    lines: active && captions.data?.length ? captions.data : undefined,
     message: message && notice === message ? notice : '',
     select: (language: string) => {
       if (!active || !isCurrent()) return
@@ -176,8 +176,8 @@ function useSubtitleSession(source: TrackSource | undefined, lyrics: readonly Ly
       setLanguagePreference(selected)
       storeSubtitlePreference(selected)
     },
-    toggle: () => changePreference(!active, active ? '' : scope),
-    togglePreference: () => changePreference(!enabled),
+    toggle: () => changePreference(active ? 'off' : 'lyrics', active ? '' : scope),
+    setMode: (next: SubtitleMode) => changePreference(next),
     clearOverride: () => {
       if (!scope || subtitleScope(usePlayerStore.getState().current?.source) !== scope || sessionStorage.getItem('lyrics-subtitles-override') !== scope) return
       sessionStorage.removeItem('lyrics-subtitles-override')

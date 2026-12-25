@@ -1,7 +1,9 @@
+import {TrackTrimDialog} from '../player/TrackTrimDialog'
+import type {Track} from '../../domain/track'
 import {FloatingListAction, FloatingListActions} from '../../shared/FloatingListActions'
 import {useEffect, useRef, useState} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
-import {Check, ListChecks, Trash2} from '../../shared/icons'
+import {Check, ListChecks, SkipForward, Trash2} from '../../shared/icons'
 import type {DownloadRecord} from '../../domain/downloads'
 import {downloadTitle} from '../../domain/downloadDirectories'
 import {BatchMatchButton} from '../library/BatchMatchButton'
@@ -141,6 +143,23 @@ export function useDownloadRemoval(records: DownloadRecord[], scope?: string) {
 
 type Removal = ReturnType<typeof useDownloadRemoval>
 
+function DownloadTrim({tracks, floating = false, disabled}: {readonly tracks: Track[]; readonly floating?: boolean; readonly disabled: boolean}) {
+  const [snapshot, setSnapshot] = useState<Track[]>()
+  const action = {disabled, 'data-focus': 'download-trim', onClick: () => setSnapshot(tracks)}
+  return (
+    <>
+      {floating ? (
+        <FloatingListAction {...action} label="跳过片头片尾" short="片头尾" icon={<SkipForward />} />
+      ) : (
+        <button type="button" className="ui-btn ui-btn-ghost" {...action}>
+          跳过片头片尾
+        </button>
+      )}
+      {snapshot && <TrackTrimDialog tracks={snapshot} onClose={() => setSnapshot(undefined)} />}
+    </>
+  )
+}
+
 export function DownloadSelectionControls({removal, onMatched, actions}: {readonly removal: Removal; readonly onMatched?: () => void; readonly actions?: React.ReactNode}) {
   const {selecting, eligibleCount, selectedCount, removing, selected} = removal
   const matchableTracks = selected.flatMap(record => (record.status === 'completed' && record.track ? [record.track] : []))
@@ -158,6 +177,7 @@ export function DownloadSelectionControls({removal, onMatched, actions}: {readon
             删除所选
           </button>
           {actions}
+          {matchableTracks.length > 0 && <DownloadTrim tracks={matchableTracks} disabled={removing} />}
           <BatchMatchButton tracks={matchableTracks} onMatched={onMatched} />
         </>
       )}
@@ -175,6 +195,7 @@ export function DownloadSelectionBar({removal, onMatched, children}: {readonly r
     <FloatingListActions label="下载批量操作">
       <FloatingListAction danger label="删除所选" short="删除" icon={<Trash2 />} disabled={!removal.selectedCount || removal.removing} onClick={removal.requestSelected} />
       {children}
+      {matchable.length > 0 && <DownloadTrim floating tracks={matchable} disabled={removal.removing} />}
       <BatchMatchButton floating tracks={matchable} onMatched={onMatched} />
     </FloatingListActions>
   )

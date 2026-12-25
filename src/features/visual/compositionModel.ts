@@ -4,6 +4,7 @@ import {normalizeVisualLayoutAdjustments, type VisualLayoutAdjustmentMap} from '
 import {normalizeVisualTarget, parseVisualReference} from './rules'
 import {normalizeVisualInstanceParamScopes, normalizeVisualLegacyParamOwners, type VisualInstanceParamScopes, type VisualLegacyParamOwners} from './instanceParamsModel'
 import {normalizeVisualOptionParams, type VisualOptionParamScopes} from './optionParamsModel'
+import {normalizeVisualButtonBindings, type VisualButtonBindingScopes} from './buttonBindingsModel'
 
 export const VISUAL_COMPOSITION_STORAGE_KEY = 'bilimusic.visual.composition.v1'
 export const VISUAL_COMPOSITION_SCHEMA = 1
@@ -27,6 +28,9 @@ export type VisualComposition = {
    * bindings live in the active preset; clearing an override restores the
    * independent instance/preset/default values underneath it. */
   readonly optionParams?: VisualOptionParamScopes
+  /** Optional bounded sparse button-binding overrides per scope, composition,
+   * surface, layout and position. Zero overrides omit this field completely. */
+  readonly buttonBindings?: VisualButtonBindingScopes
   readonly adjustments?: VisualLayoutAdjustmentMap
 }
 
@@ -142,6 +146,7 @@ export function normalizeVisualComposition(value: unknown): VisualComposition {
   const paramsByScope = normalizeCompositionParamsByScope(value.paramsByScope)
   const instanceParams = normalizeVisualInstanceParamScopes(value.instanceParams)
   const optionParams = normalizeVisualOptionParams(value.optionParams)
+  const buttonBindings = normalizeVisualButtonBindings(value.buttonBindings)
   const rawLegacyParamOwners = normalizeVisualLegacyParamOwners(value.legacyParamOwners)
   const legacyParamOwners: Record<string, Readonly<Record<string, string>>> = {}
   for (const [scope, owners] of Object.entries(rawLegacyParamOwners)) {
@@ -159,6 +164,7 @@ export function normalizeVisualComposition(value: unknown): VisualComposition {
     instanceParams?: VisualInstanceParamScopes
     legacyParamOwners?: VisualLegacyParamOwners
     optionParams?: VisualOptionParamScopes
+    buttonBindings?: VisualButtonBindingScopes
     adjustments?: VisualLayoutAdjustmentMap
   } = {
     version: 1 as const,
@@ -169,6 +175,7 @@ export function normalizeVisualComposition(value: unknown): VisualComposition {
   if (Object.keys(instanceParams).length) composition.instanceParams = instanceParams
   if (Object.keys(legacyParamOwners).length) composition.legacyParamOwners = Object.freeze(legacyParamOwners)
   if (Object.keys(optionParams).length) composition.optionParams = optionParams
+  if (Object.keys(buttonBindings).length) composition.buttonBindings = buttonBindings
   if (Object.keys(adjustments).length) composition.adjustments = Object.freeze(adjustments)
   return Object.freeze(composition)
 }

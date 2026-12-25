@@ -2,12 +2,24 @@ import {appendLyricPathLayer, resolveLyricStage} from '../lyrics/lyricStageRunti
 import {graphemeClusters, layoutClustersOnPath} from '../lyrics/lyricStage'
 import {compileVisualEffect} from '../visual/compiler'
 import {sampleCompiledPath} from '../visual/sampler'
-import {useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode, type RefObject} from 'react'
+import {useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {ChevronDown, MoreHorizontal, Palette, Settings2} from '../../shared/icons'
 import {VisualHostControl, type VisualHostCallbacks} from '../player/VisualHostControl'
 import {VisualLayoutView, type VisualHostSlots} from '../visual/VisualLayoutView'
-import {isBuiltinLayoutSurface, normalizeVisualLyricScale, resolveEffectiveVisualParams, resolveVisualEffectiveAppearance, resolveVisualSurfaceLayout, visualEffectiveTargetParams, type VisualCatalogListing, type VisualComposition, type VisualCompositionState, type VisualSelectionSnapshot} from '../visual/index'
+import {
+  isBuiltinLayoutSurface,
+  normalizeVisualLyricScale,
+  resolveEffectiveVisualParams,
+  resolveVisualEffectiveAppearance,
+  resolveVisualSurfaceLayout,
+  visualEffectiveTargetParams,
+  type ResolvedButtonBindings,
+  type VisualCatalogListing,
+  type VisualComposition,
+  type VisualCompositionState,
+  type VisualSelectionSnapshot
+} from '../visual/index'
 import {VisualPreviewContext, useVisualPreviewContext} from '../visual/visualPreviewContext'
 import {usePreviewVisualPlayback, useVisualPlaybackSelector} from '../visual/visualPlayback'
 import {FloatingLyricsLayoutPreview} from '../lyrics/FloatingLyricsLayoutView'
@@ -24,6 +36,13 @@ export type CompositionPreviewProps = {
   readonly lyrics?: ReactNode
   readonly selectedRegion?: string
   readonly onSelectRegion?: (id: string) => void
+  readonly buttonBindingEditing?: boolean
+  readonly selectedButtonPosition?: string
+  readonly highlightedButtonPositions?: readonly string[]
+  readonly onSelectButtonPosition?: (positionId: string) => void
+  readonly buttonBindings?: ResolvedButtonBindings
+  readonly onPreviewWidthChange?: (width: number) => void
+  readonly editScope?: 'device' | 'global'
   readonly lyricScale?: number
   readonly currentDevice?: boolean
 }
@@ -421,6 +440,116 @@ function builtinNodeClassesFor(surface: string): Readonly<Record<string, string>
   return BUILTIN_PAGE_NODE_CLASSES
 }
 
+type ButtonHighlightBox = {
+  readonly id: string
+  readonly left: number
+  readonly top: number
+  readonly width: number
+  readonly height: number
+  readonly selected: boolean
+  readonly swapped: boolean
+}
+
+function findButtonPositionNode(container: HTMLElement, positionId: string): HTMLElement | null {
+  for (const node of Array.from(container.querySelectorAll<HTMLElement>('[data-button-position]'))) {
+    if (node.getAttribute('data-button-position') === positionId) return node
+  }
+  return null
+}
+
+function findRegionFallbackNode(container: HTMLElement, regionId: string): HTMLElement | null {
+  for (const node of Array.from(container.querySelectorAll<HTMLElement>('[data-region]'))) {
+    if (node.getAttribute('data-region') === regionId) return node
+  }
+  return null
+}
+
+const EMPTY_HIGHLIGHT_POSITIONS: readonly string[] = []
+
+function isPointInsideRect(rect: DOMRect, clientX: number, clientY: number): boolean {
+  if (rect.width <= 0 || rect.height <= 0) return false
+  return clientX >= rect.left && clientX <= rect.right && clientY >= rect.top && clientY <= rect.bottom
+}
+
+function findSmallestHitId(container: HTMLElement, selector: string, clientX: number, clientY: number, resolveId: (node: HTMLElement) => string | undefined): string | undefined {
+  let bestId: string | undefined
+  let bestArea = Number.POSITIVE_INFINITY
+  for (const node of Array.from(container.querySelectorAll<HTMLElement>(selector))) {
+    const id = resolveId(node)
+    if (!id) continue
+    const rect = node.getBoundingClientRect()
+    if (!isPointInsideRect(rect, clientX, clientY)) continue
+    const area = rect.width * rect.height
+    if (area < bestArea) {
+      bestArea = area
+      bestId = id
+    }
+  }
+  return bestId
+}
+
+function resolveHitButtonPosition(container: HTMLElement, clientX: number, clientY: number, buttonBindings?: ResolvedButtonBindings): string | undefined {
+  const direct = findSmallestHitId(container, '[data-button-position]', clientX, clientY, node => node.getAttribute('data-button-position') ?? undefined)
+  if (direct || !buttonBindings) return direct
+  return findSmallestHitId(container, '[data-region]', clientX, clientY, node => {
+    const regionId = node.getAttribute('data-region')
+    if (!regionId) return undefined
+    const candidates = buttonBindings.positionsByRegion.get(regionId)
+    return candidates?.length === 1 ? candidates[0].id : undefined
+  })
+}
+
+function resolveHighlightTarget(content: HTMLElement, id: string, buttonBindings?: ResolvedButtonBindings): HTMLElement | null {
+  const direct = findButtonPositionNode(content, id)
+  if (direct || !buttonBindings) return direct
+  const pos = buttonBindings.positionById.get(id)
+  if (!pos || pos.pendingEmpty) return null
+  const siblings = buttonBindings.positionsByRegion.get(pos.regionId)
+  return siblings?.length === 1 ? findRegionFallbackNode(content, pos.regionId) : null
+}
+
+function buildHighlightBox(target: HTMLElement, stageRect: DOMRect, scaleX: number, scaleY: number, id: string, selectedPosition: string | undefined, highlightedSet: ReadonlySet<string>): ButtonHighlightBox | undefined {
+  const rect = target.getBoundingClientRect()
+  if (rect.width <= 0 || rect.height <= 0) return undefined
+  return {
+    id,
+    left: (rect.left - stageRect.left) / scaleX,
+    top: (rect.top - stageRect.top) / scaleY,
+    width: rect.width / scaleX,
+    height: rect.height / scaleY,
+    selected: id === selectedPosition,
+    swapped: highlightedSet.has(id)
+  }
+}
+
+function collectHighlightIds(selectedPosition: string | undefined, highlightedPositions: readonly string[]): Set<string> {
+  const ids = new Set<string>()
+  if (selectedPosition) ids.add(selectedPosition)
+  for (const id of highlightedPositions) ids.add(id)
+  return ids
+}
+
+function measureButtonHighlightBoxes(stage: HTMLElement, content: HTMLElement, dimensions: PreviewDimensions, fittedScale: number, selectedPosition: string | undefined, highlightedPositions: readonly string[], buttonBindings?: ResolvedButtonBindings): ButtonHighlightBox[] {
+  const ids = collectHighlightIds(selectedPosition, highlightedPositions)
+  if (!ids.size) return []
+  const stageRect = stage.getBoundingClientRect()
+  const scaleX = stageRect.width > 0 ? stageRect.width / dimensions.width : fittedScale
+  const scaleY = stageRect.height > 0 ? stageRect.height / dimensions.height : fittedScale
+  if (!Number.isFinite(scaleX) || scaleX <= 0 || !Number.isFinite(scaleY) || scaleY <= 0) return []
+  const highlightedSet = new Set(highlightedPositions)
+  const boxes: ButtonHighlightBox[] = []
+  for (const id of ids) {
+    const target = resolveHighlightTarget(content, id, buttonBindings)
+    const box = target ? buildHighlightBox(target, stageRect, scaleX, scaleY, id, selectedPosition, highlightedSet) : undefined
+    if (box) boxes.push(box)
+  }
+  return boxes
+}
+
+function stopHitPropagation(event: ReactPointerEvent<HTMLDivElement> | ReactMouseEvent<HTMLDivElement>) {
+  event.stopPropagation()
+}
+
 function PreviewFrame({
   device,
   surface,
@@ -428,6 +557,11 @@ function PreviewFrame({
   scale,
   fittedScale,
   frameRef,
+  buttonBindingEditing = false,
+  selectedButtonPosition,
+  highlightedButtonPositions = EMPTY_HIGHLIGHT_POSITIONS,
+  onSelectButtonPosition,
+  buttonBindings,
   children
 }: Readonly<{
   readonly device: string
@@ -436,8 +570,56 @@ function PreviewFrame({
   readonly scale: number
   readonly fittedScale: number
   readonly frameRef: RefObject<HTMLDivElement | null>
+  readonly buttonBindingEditing?: boolean
+  readonly selectedButtonPosition?: string
+  readonly highlightedButtonPositions?: readonly string[]
+  readonly onSelectButtonPosition?: (positionId: string) => void
+  readonly buttonBindings?: ResolvedButtonBindings
   readonly children: ReactNode
 }>) {
+  const stageRef = useRef<HTMLDivElement>(null)
+  const contentRef = useRef<HTMLDivElement>(null)
+  const [highlightBoxes, setHighlightBoxes] = useState<readonly ButtonHighlightBox[]>([])
+  const visibleHighlightBoxes = buttonBindingEditing ? highlightBoxes : []
+  useLayoutEffect(() => {
+    if (!buttonBindingEditing) return
+    let rafId: number | undefined
+    const measure = () => {
+      const stage = stageRef.current
+      const content = contentRef.current
+      if (!stage || !content) return
+      setHighlightBoxes(measureButtonHighlightBoxes(stage, content, dimensions, fittedScale, selectedButtonPosition, highlightedButtonPositions, buttonBindings))
+    }
+    const scheduleMeasure = () => {
+      if (rafId !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
+      if (typeof requestAnimationFrame === 'function') {
+        rafId = requestAnimationFrame(() => {
+          rafId = undefined
+          measure()
+        })
+      } else {
+        queueMicrotask(measure)
+      }
+    }
+    scheduleMeasure()
+    if (typeof window === 'undefined') {
+      return () => {
+        if (rafId !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
+      }
+    }
+    window.addEventListener('resize', scheduleMeasure)
+    return () => {
+      if (rafId !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId)
+      window.removeEventListener('resize', scheduleMeasure)
+    }
+  }, [buttonBindingEditing, selectedButtonPosition, highlightedButtonPositions, dimensions, fittedScale, buttonBindings])
+  const handleHitClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    event.preventDefault()
+    event.stopPropagation()
+    if (!onSelectButtonPosition || !contentRef.current) return
+    const matched = resolveHitButtonPosition(contentRef.current, event.clientX, event.clientY, buttonBindings)
+    if (matched) onSelectButtonPosition(matched)
+  }
   const frameStyle = {
     '--preview-width': `${dimensions.width}px`,
     '--preview-height': `${dimensions.height}px`,
@@ -453,23 +635,113 @@ function PreviewFrame({
     transform: `scale(${fittedScale})`
   } satisfies CSSProperties
   return (
-    <div ref={frameRef} className="composition-preview-frame" data-preview-device={device} data-preview-target={surface} data-preview-view="true" data-preview-width={dimensions.width} data-preview-height={dimensions.height} data-preview-lyric-scale={scale} aria-label="搭配预览" style={frameStyle}>
+    <div
+      ref={frameRef}
+      className="composition-preview-frame"
+      data-preview-device={device}
+      data-preview-target={surface}
+      data-preview-view="true"
+      data-preview-width={dimensions.width}
+      data-preview-height={dimensions.height}
+      data-preview-lyric-scale={scale}
+      data-button-hit-mode={buttonBindingEditing ? 'active' : undefined}
+      data-selected-button-position={buttonBindingEditing && selectedButtonPosition ? selectedButtonPosition : undefined}
+      aria-label="搭配预览"
+      style={frameStyle}
+    >
       <div className="composition-preview-viewport" style={viewportStyle}>
-        <div className="composition-preview-stage" data-preview-stage="true" style={stageStyle}>
-          {children}
+        <div ref={stageRef} className="composition-preview-stage" data-preview-stage="true" style={stageStyle}>
+          {buttonBindingEditing ? (
+            <>
+              <div ref={contentRef} className="composition-preview-content" inert>
+                {children}
+              </div>
+              {visibleHighlightBoxes.length > 0 && (
+                <div className="composition-preview-button-highlights" aria-hidden="true">
+                  {visibleHighlightBoxes.map(box => (
+                    <div
+                      key={box.id}
+                      className={`composition-preview-button-highlight-box${box.selected ? ' is-selected' : ''}${box.swapped ? ' is-swapped' : ''}`}
+                      data-button-highlight-box={box.id}
+                      style={{
+                        left: `${box.left}px`,
+                        top: `${box.top}px`,
+                        width: `${box.width}px`,
+                        height: `${box.height}px`
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
+              <div className="composition-preview-button-hit-layer" data-button-hit-layer="true" aria-hidden="true" onPointerDown={stopHitPropagation} onPointerUp={stopHitPropagation} onMouseDown={stopHitPropagation} onClick={handleHitClick} />
+            </>
+          ) : (
+            children
+          )}
         </div>
       </div>
     </div>
   )
 }
 
-export function CompositionPreview({snapshot, state, device, catalog, target, lyrics, selectedRegion, onSelectRegion, lyricScale, currentDevice}: CompositionPreviewProps) {
+function resolvePreviewLyricsContent(surface: string, snapshot: VisualSelectionSnapshot, catalog: VisualCatalogListing | undefined, composition: VisualComposition, lyrics: ReactNode | undefined): ReactNode {
+  let content: ReactNode
+  if (lyrics === null) {
+    content = (
+      <div className="visual-layout-lyrics-placeholder">
+        <strong>歌词舞台</strong>
+        <small>播放歌曲后在此显示歌词与舞台效果</small>
+      </div>
+    )
+  } else if (lyrics !== undefined) {
+    content = lyrics
+  } else {
+    content = surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} composition={composition} />
+  }
+  return content
+}
+
+function buildPreviewSlots(builtinPage: boolean, surface: string, lyricsContent: ReactNode): VisualHostSlots {
+  if (builtinPage) return buildBuiltinSlots(surface, lyricsContent)
+  return {
+    lyrics: lyricsContent,
+    top: <strong>BiliMusic</strong>,
+    actions: (
+      <div className="lyrics-actions visual-page-menu">
+        <MoreHorizontal size={20} aria-hidden="true" />
+      </div>
+    )
+  }
+}
+
+export function CompositionPreview({
+  snapshot,
+  state,
+  device,
+  catalog,
+  target,
+  lyrics,
+  selectedRegion,
+  onSelectRegion,
+  buttonBindingEditing = false,
+  selectedButtonPosition,
+  highlightedButtonPositions,
+  onSelectButtonPosition,
+  buttonBindings,
+  onPreviewWidthChange,
+  editScope,
+  lyricScale,
+  currentDevice
+}: CompositionPreviewProps) {
   const playback = usePreviewVisualPlayback()
   const frameRef = useRef<HTMLDivElement>(null)
   const surface = target.slice('layout:'.length)
   const liveViewport = usesLiveViewport(device, surface, currentDevice)
   const viewportKey = useSyncExternalStore(liveViewport ? subscribeWindowResize : noopSubscribe, liveViewport ? readWindowViewportKey : readEmptyViewportKey, readEmptyViewportKey)
   const dimensions = useMemo(() => previewDimensionsFor(device, surface, liveViewport ? parseViewportKey(viewportKey) : null), [device, liveViewport, surface, viewportKey])
+  useEffect(() => {
+    onPreviewWidthChange?.(dimensions.width)
+  }, [dimensions.width, onPreviewWidthChange])
   const fitted = useFittedPreviewScale(frameRef, dimensions)
   const scale = normalizeVisualLyricScale(lyricScale ?? 1)
   const contextValue = useMemo(
@@ -481,11 +753,26 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
       height: dimensions.height,
       lyricScale: scale,
       ...(selectedRegion !== undefined ? {selectedRegion} : {}),
-      ...(onSelectRegion ? {onSelectRegion} : {})
+      ...(onSelectRegion ? {onSelectRegion} : {}),
+      ...(buttonBindingEditing ? {buttonBindingEditing: true} : {}),
+      ...(buttonBindingEditing && selectedButtonPosition !== undefined ? {selectedButtonPosition} : {}),
+      ...(buttonBindingEditing && onSelectButtonPosition ? {onSelectButtonPosition} : {})
     }),
-    [device, dimensions.height, dimensions.width, onSelectRegion, scale, selectedRegion, surface, target]
+    [buttonBindingEditing, device, dimensions.height, dimensions.width, onSelectButtonPosition, onSelectRegion, scale, selectedButtonPosition, selectedRegion, surface, target]
   )
-  const frameProps = {device, surface, dimensions, scale, fittedScale: fitted.scale, frameRef}
+  const frameProps = {
+    device,
+    surface,
+    dimensions,
+    scale,
+    fittedScale: fitted.scale,
+    frameRef,
+    buttonBindingEditing,
+    selectedButtonPosition,
+    highlightedButtonPositions,
+    onSelectButtonPosition,
+    buttonBindings
+  }
   if (surface === FLOATING_LAYOUT_SURFACE) {
     const model = buildFloatingLayoutModel(snapshot, state.composition)
     if (!model) {
@@ -522,31 +809,16 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
   }
   const builtinPage = isBuiltinLayoutSurface(resolution)
   const hostClasses = previewHostClasses(device, surface, builtinPage)
-  const defaultLyrics = surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} composition={state.composition} />
-  let lyricsContent: ReactNode = defaultLyrics
-  if (lyrics === null) {
-    lyricsContent = (
-      <div className="visual-layout-lyrics-placeholder">
-        <strong>歌词舞台</strong>
-        <small>播放歌曲后在此显示歌词与舞台效果</small>
-      </div>
-    )
-  } else if (lyrics !== undefined) {
-    lyricsContent = lyrics
-  }
-  const slots = builtinPage
-    ? buildBuiltinSlots(surface, lyricsContent)
-    : {
-        lyrics: lyricsContent,
-        top: <strong>BiliMusic</strong>,
-        actions: (
-          <div className="lyrics-actions visual-page-menu">
-            <MoreHorizontal size={20} aria-hidden="true" />
-          </div>
-        )
-      }
+  const lyricsContent = resolvePreviewLyricsContent(surface, snapshot, catalog, state.composition, lyrics)
+  const slots = buildPreviewSlots(builtinPage, surface, lyricsContent)
   const nodeClasses = builtinPage ? builtinNodeClassesFor(surface) : undefined
-  const nodeAttributes = builtinPage && surface !== 'large-screen' && surface !== 'mini-player-window' ? {'player.dock_track_group': {'data-dock-track': 'lyrics'}} : undefined
+  const nodeAttributes =
+    builtinPage && surface !== 'large-screen' && surface !== 'mini-player-window'
+      ? {
+          'player.dock_track_group': {'data-dock-track': 'lyrics'},
+          'player.dock': {'data-tablet-lyrics-dock': device === 'tablet' && surface === 'compact-player' ? true : undefined}
+        }
+      : undefined
   const largeBuiltinSurface = surface === 'large-screen' && builtinPage
   const layoutView = (
     <VisualLayoutView
@@ -558,6 +830,7 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
       surface={surface}
       params={resolution.params}
       appearance={resolution.appearance}
+      composition={state.composition}
       override={resolution.override}
       slots={slots}
       nodeClasses={nodeClasses}
@@ -570,6 +843,10 @@ export function CompositionPreview({snapshot, state, device, catalog, target, ly
       lyrics={lyricsContent}
       selectedRegion={selectedRegion}
       onSelectRegion={onSelectRegion}
+      selectedButtonPosition={selectedButtonPosition}
+      onSelectButtonPosition={onSelectButtonPosition}
+      buttonBindingEditing={buttonBindingEditing}
+      {...(editScope ? {buttonScope: editScope} : {})}
       className={hostClasses.surfaceClass}
     />
   )

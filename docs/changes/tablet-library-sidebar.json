@@ -1,0 +1,5 @@
+{
+  "kind": "fixed",
+  "platforms": ["mac", "mac-intel", "windows", "windows-arm64", "linux-x64-deb", "linux-x64-appimage", "android", "ios", "ohos"],
+  "summary": "平板和电脑侧栏的 UP 主头像、名称与合集对齐，平板可长按分隔线拖动调整侧栏宽度，并记住设置。"
+}

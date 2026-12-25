@@ -1,3 +1,4 @@
+import {singleControlAction} from './controlRegistry'
 import {VISUAL, parseVisualPresetOptions, validateVisualDocument, type VisualOptionDeclaration} from '../../../packages/plugin-sdk/contract.mjs'
 import {assessCapabilityAccess, selectCapabilityProvider, sortCapabilityProviders, type CapabilityProviderDescriptor} from '../../domain/capabilitySelection'
 import {expandVisualLayoutDocument, getVisualBuiltinLayout, isVisualDerivedLayoutDocument, type VisualBuiltinLayoutReference} from './layout'
@@ -296,6 +297,12 @@ export function normalizeVisualChoice(value: unknown): VisualChoice | undefined 
   return undefined
 }
 
+// User button assignments belong only to composition.buttonBindings.
+// Plugin defaults and structural region choices are resolved separately.
+function isRegionButton(target: string, choice: VisualChoice) {
+  return target.startsWith('region:') && choice.kind === 'host' && Boolean(singleControlAction(choice.ref))
+}
+
 function freezeChoiceMap(value: unknown): Record<string, VisualChoice> {
   if (!isPlainRecord(value)) return Object.freeze({})
   const entries: [string, VisualChoice][] = []
@@ -303,7 +310,7 @@ function freezeChoiceMap(value: unknown): Record<string, VisualChoice> {
     if (entries.length >= MAX_INTENT_ENTRIES || DANGEROUS_KEYS.has(rawTarget)) break
     const target = normalizeVisualTarget(rawTarget)
     const choice = normalizeVisualChoice(rawChoice)
-    if (target && choice) entries.push([target, Object.freeze(choice)])
+    if (target && choice && !isRegionButton(target, choice)) entries.push([target, Object.freeze(choice)])
   }
   entries.sort(([left], [right]) => compareText(left, right))
   return Object.freeze(Object.fromEntries(entries))
@@ -404,7 +411,7 @@ export function withVisualPreference(intents: VisualIntents, scope: 'region' | '
   const next = cloneIntents(intents)
   const apply = (map: Record<string, VisualChoice>): Record<string, VisualChoice> => {
     const copy = {...map}
-    if (choice) copy[target] = choice
+    if (choice && !isRegionButton(target, choice)) copy[target] = choice
     else delete copy[target]
     return copy
   }

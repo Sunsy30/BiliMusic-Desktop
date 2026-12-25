@@ -1,4 +1,4 @@
-import {addPluginListener, invoke, isTauri} from '@tauri-apps/api/core'
+import {addPluginListener, Channel, invoke, isTauri} from '@tauri-apps/api/core'
 import {getCurrentWindow} from '@tauri-apps/api/window'
 import {flushSync} from 'react-dom'
 import {create} from 'zustand'
@@ -23,8 +23,11 @@ function systemQuery(): MediaQueryList | undefined {
   }
 }
 
-const usesNativeSystemTheme = isAndroid
-let androidSystemTheme: Theme | undefined
+// Android WebViews may report the activity theme or lack the media query.
+// HarmonyOS ArkWeb keeps `prefers-color-scheme` light while its dark mode is off,
+// so both mobile platforms read the system colour mode from the player plugin.
+const usesNativeSystemTheme = isAndroid || isOHOS
+let nativeSystemTheme: Theme | undefined
 let systemSupported: boolean | undefined
 /** Resolved once: a WebView either understands the media query for its whole life. */
 export function systemThemeSupported(): boolean {
@@ -40,7 +43,7 @@ export function systemThemeSupported(): boolean {
 }
 
 function systemTheme(): Theme {
-  if (androidSystemTheme) return androidSystemTheme
+  if (nativeSystemTheme) return nativeSystemTheme
   const query = systemQuery()
   if (!query || query.media === 'not all') return usesNativeSystemTheme ? 'dark' : 'light'
   return query.matches ? 'dark' : 'light'
@@ -202,24 +205,42 @@ export const useThemeStore = create<{theme: Theme; preference: ThemePreference; 
 applyTheme(initialTheme, initialPreference)
 
 // Android WebViews may report the activity theme or lack the media query entirely.
+// HarmonyOS ArkWeb answers the query, but keeps it light while the WebView dark
+// mode is off, so both read the system colour mode from the player plugin.
 // Subscribe before reading the initial value so configuration changes stay covered.
 if (usesNativeSystemTheme) {
   type SystemThemeResult = {theme?: Theme} | null
   const applyNativeTheme = (result: SystemThemeResult) => {
     const theme = result?.theme
     if (theme !== 'light' && theme !== 'dark') return
-    androidSystemTheme = theme
+    nativeSystemTheme = theme
     resyncWithSystem()
   }
-  const listener = addPluginListener<SystemThemeResult>('android-player', 'system-theme', applyNativeTheme)
-  void listener
-    .catch(() => undefined)
-    .then(() => invoke<SystemThemeResult>('plugin:android-player|control', {action: 'systemTheme'}))
+  const plugin = isOHOS ? 'ohos-player' : 'android-player'
+  // HarmonyOS has no plugin-listener bridge: native updates arrive through a
+  // Tauri Channel, the same transport as playback state.
+  const subscribeNativeTheme = async (): Promise<() => void> => {
+    if (isOHOS) {
+      const channel = new Channel<SystemThemeResult>()
+      channel.onmessage = applyNativeTheme
+      await invoke('plugin:ohos-player|observe_system_theme', {handler: channel})
+      return () => {
+        channel.onmessage = () => undefined
+      }
+    }
+    const listener = await addPluginListener<SystemThemeResult>('android-player', 'system-theme', applyNativeTheme)
+    return () => {
+      void listener.unregister().catch(() => undefined)
+    }
+  }
+  const listening = subscribeNativeTheme().catch(() => undefined)
+  void listening
+    .then(() => invoke<SystemThemeResult>(`plugin:${plugin}|control`, {action: 'systemTheme'}))
     .then(result => {
-      if (!androidSystemTheme) applyNativeTheme(result)
+      if (!nativeSystemTheme) applyNativeTheme(result)
     })
     .catch(() => undefined)
-  import.meta.hot?.dispose(() => void listener.then(subscription => subscription.unregister()).catch(() => undefined))
+  import.meta.hot?.dispose(() => void listening.then(stop => stop?.()))
 } else if (systemThemeSupported()) {
   const query = systemQuery()
   if (query) subscribeMediaQuery(query, resyncWithSystem)

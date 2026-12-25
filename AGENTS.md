@@ -5,6 +5,8 @@
 - 在当前工作区的改动上继续开发，保护用户已有修改。重构分步交付，先保留可回退的基线检查点，每次迁移一个职责。局部缺陷优先做局部修正。
 - 提交前核对仓库的提交身份。合并外部 PR 时保留作者提交及署名，检查与本地修改的冲突。每次合并 PR 或直接推送主分支，都在同一批变更里新增 [变更条目](docs/changes/)，记录实际改动、影响平台和相关 PR，并运行 `python3 scripts/release_changelog.py --check`。根目录 [CHANGELOG.md](CHANGELOG.md) 提供查阅入口。
 
+- 直接推送 main 前运行 `node scripts/tasks/check-release-static.mjs`（已启用 `.githooks/pre-push` 的干净工作区自动执行）。启动新构建的正式发布前，在目标提交运行 `pnpm run check:release`，含车机时再运行 `pnpm run check:release:car`。
+
 ## 界面修改与验收
 
 - 新增功能时同步完成样式，复用已有主题变量、搜索框、表单和工具栏组件。界面文案保留用户完成操作所需的信息，保留移动端原生文本选择、光标调整和粘贴能力。

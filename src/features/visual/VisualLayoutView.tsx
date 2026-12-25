@@ -1,7 +1,7 @@
 import {presentationBackdrop} from './layoutPartRules'
 import {LayoutPresentationBoundary} from './LayoutPresentationBoundary'
 import {LayoutNavigator, NavigationSlot, NavigationInput} from './LayoutNavigator'
-import {Component, Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEventHandler, type ReactNode, type Ref} from 'react'
+import {Component, Fragment, isValidElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEventHandler, type ReactNode, type Ref} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {RotateCcw, SlidersHorizontal} from '../../shared/icons'
 import {VisualHostControl, type VisualHostCallbacks} from '../player/VisualHostControl'
@@ -9,7 +9,7 @@ import {VisualWidgetRuntime} from './VisualWidgetRuntime'
 import {prepareWidgetControls, type WidgetControl, type VisualWidgetActionCallbacks} from './widgetRuntime'
 import type {VisualManifestLike} from './compiler'
 import {type LayoutHostCapability, type VisualLayoutDocument, type VisualLayoutNode, cloneLayoutTree, getVisualBuiltinLayout, layoutRegionTarget, normalizeVisualLayoutTree, parseVisualBuiltinLayoutReference, resolveVisualBuiltinLayout, selectLayoutRoot, visualLayoutExplicitPalette, visualLayoutTokens} from './layout'
-import {acceptRoles, hasRegionRole, hasDedicatedCoverAndLyrics, hostControlOf, isWidgetEntry, layoutHasLyricsToggle, nodeStyle, requiredCapabilitiesForLayout, safetyStatus} from './layoutViewHelpers'
+import {acceptRoles, hasRegionRole, hasDedicatedCoverAndLyrics, explicitRegionChoice, hostControlOf, isWidgetEntry, layoutHasLyricsToggle, nodeStyle, requiredCapabilitiesForLayout, safetyStatus} from './layoutViewHelpers'
 import {renderLayoutTree, type LayoutTreePolicies} from './layoutViewTree'
 import {getHostControlSpec, normalizeHostControlParams, resolveHostControlAvailability, resolveHostSlotSpec, resolveVisualRegionPlan, type HostControlId, type HostControlParams, type HostSlotId, type HostSlotSpec, type VisualRegionPlan} from './controlRegistry'
 import {useSafeArea, useViewportWidth} from './layoutViewHooks'
@@ -19,7 +19,7 @@ import {VisualLayoutViewReadOnly, type VisualReadOnlySlots, type VisualReadOnlyW
 import {getVisualSelection, isVisualSelectionCurrent, restoreVisualBuiltinPreference} from './host'
 import type {VisualComposition} from './composition'
 import {emptyVisualComposition} from './compositionModel'
-import {applyVisualOptionRegionsToLayout, resolveVisualEffectiveAppearance, visualResolvedInstanceParams, visualStyleOverridesForLayout, type VisualEffectiveAppearance} from './optionBindings'
+import {applyVisualOptionRegionsToLayout, resolveVisualEffectiveAppearance, visualActiveCompositionRef, visualResolvedInstanceParams, visualStyleOverridesForLayout, type VisualEffectiveAppearance} from './optionBindings'
 import {visualExtensionForEntry} from '../motion/visualBridge'
 import {resolveVisualSurfaceLayout} from './layoutSurface'
 import type {VisualEffectiveEntry, VisualSelectionSnapshot} from './rules'
@@ -27,6 +27,11 @@ import type {PlaybackChapter} from '../../domain/playbackChapters'
 import {auditLayoutMounts, layoutMountCheckSignature, layoutSurfaceInert, type LayoutMountAudit, type LayoutMountCheck} from './layoutMountAudit'
 import {observeLayoutMounts} from './layoutMountObserver'
 import {previewRegionSelectionProps, useVisualPreviewContext} from './visualPreviewContext'
+import {deriveHostButtonCapabilities, getButtonBindingSurfaceSupport, resolveButtonBindings, type ButtonCapabilitySnapshot, type ResolvedButtonBindings, type ResolvedButtonPosition} from './buttonBindings'
+import {VISUAL_BUTTON_BINDING_WILDCARD_REF, buttonActionHostControlId, makeRegionPositionId, normalizeButtonBindingCompositionRef, normalizeButtonBindingLayoutRef, normalizeButtonBindingSurface, type ButtonActionId, type VisualButtonBindingScopes} from './buttonBindingsModel'
+import {visualAdjustmentScopeChain, type VisualAdjustmentContext} from './layoutAdjustments'
+import {resolveVisualDeviceContext} from './device'
+import {VisualButtonBoundAction, VisualButtonEmptySlot, VisualButtonPreviewSlot} from './buttonControlRender'
 
 // Compatibility re-export for existing R33 imports; layout.ts and visual/index.ts remain the primary entry points.
 // eslint-disable-next-line react-refresh/only-export-components
@@ -106,6 +111,7 @@ export type VisualLayoutViewProps = {
   readonly surface: string
   readonly params?: Readonly<Record<string, unknown>>
   readonly appearance?: VisualEffectiveAppearance
+  readonly composition?: VisualComposition
   readonly override?: import('./layout').VisualLayoutOverride
   readonly lyrics?: ReactNode
   readonly slots?: VisualHostSlots
@@ -146,6 +152,12 @@ export type VisualLayoutViewProps = {
    * keeps its global layout rendering untouched. */
   readonly selectedRegion?: string
   readonly onSelectRegion?: (id: string) => void
+  /** Optional editor button-binding preview state. Production playback leaves these unset. */
+  readonly selectedButtonPosition?: string
+  readonly onSelectButtonPosition?: (positionId: string) => void
+  readonly buttonBindingEditing?: boolean
+  /** Optional explicit button-binding scope (for example `'global'` when previewing global edits). */
+  readonly buttonScope?: 'device' | 'global'
   /** Host-owned resident surface is intentionally covered or hidden (for
    * example the persistent player bar behind an open player surface). It
    * stays mounted for transitions but must not add a safety rail or recovery
@@ -200,6 +212,11 @@ type RenderContext = {
   readonly scopeSource: 'layout' | 'widget'
   readonly selectedRegion?: string
   readonly onSelectRegion?: (id: string) => void
+  readonly buttonBindings?: ResolvedButtonBindings
+  readonly buttonEditing: boolean
+  readonly selectedButtonPosition?: string
+  readonly onSelectButtonPosition?: (positionId: string) => void
+  readonly menuFavoriteCheckKeys: Set<string>
 }
 
 const EMPTY_RESULT: RenderResult = {content: null, empty: true, contentKind: 'empty'}
@@ -454,6 +471,134 @@ function widgetContent(entry: VisualEffectiveEntry, regionId: string, nodeKey: s
   }
 }
 
+function registerBoundMoreControl(position: ResolvedButtonPosition, context: RenderContext, nodeKey: string, mountId: string, includeFavorite: boolean) {
+  const authorized = context.authorized
+  const available = authorized && (context.preview || typeof context.mergedCallbacks.renderPageMenu === 'function')
+  context.checks.push({
+    key: mountId,
+    control: 'back',
+    actions: [],
+    source: mountCheckSource(context.scopeSource, context.scopeSource),
+    region: position.regionId,
+    focus: 'visual:more',
+    params: Object.freeze({}),
+    nodeKey,
+    kind: 'control',
+    mountId,
+    expectedBinding: 'more',
+    interactive: !context.preview,
+    capabilityActive: false,
+    declaredAvailable: available,
+    ...(available ? {} : {declaredReason: authorized ? 'missing_callback' : 'unauthorized'}),
+    authorize: context.guard
+  })
+  if (includeFavorite) context.menuFavoriteCheckKeys.add(mountId)
+  context.mountedControls.push(
+    Object.freeze({
+      control: 'more',
+      key: nodeKey,
+      checkKey: mountId,
+      region: position.regionId,
+      source: context.scopeSource,
+      focus: 'visual:more',
+      params: Object.freeze({}),
+      capabilities: Object.freeze([]),
+      actions: Object.freeze(available ? ['host.openMenu'] : []),
+      available,
+      ...(available ? {} : {reason: authorized ? 'missing_callback' : 'unauthorized'})
+    })
+  )
+}
+
+function renderBoundPositionContent(position: ResolvedButtonPosition, context: RenderContext, nodeKey: string, options: {readonly region?: string; readonly params?: unknown} = {}): RenderResult {
+  if (position.spaceCollapsed) return EMPTY_RESULT
+  const selected = context.selectedButtonPosition === position.id
+  if (position.effectiveAction === null) {
+    if (context.buttonEditing && (position.pendingEmpty || position.kind !== 'empty-slot')) {
+      return {
+        content: <VisualButtonEmptySlot position={position} selected={selected} onSelect={context.onSelectButtonPosition} />,
+        empty: false,
+        contentKind: 'control'
+      }
+    }
+    if (position.kind !== 'empty-slot' && position.symmetric) {
+      return {content: <span className="visual-button-spacer" aria-hidden="true" />, empty: false, contentKind: 'control'}
+    }
+    return EMPTY_RESULT
+  }
+  const action = position.effectiveAction
+  const mountId = `${nodeKey}:btn:${action}:${++context.mountSequence.value}`
+  const includeFavoriteInMenu = action === 'more' && Boolean(context.buttonBindings?.menuReachableActions.includes('favorite'))
+  let controlName: string = action
+  if (action === 'more') {
+    registerBoundMoreControl(position, context, nodeKey, mountId, includeFavoriteInMenu)
+  } else {
+    const hostControlId = buttonActionHostControlId(action)
+    if (hostControlId) {
+      registerControl(hostControlId, context, context.scopeSource, nodeKey, {
+        ...options,
+        mountId,
+        key: mountId,
+        kind: 'control',
+        interactive: !context.buttonEditing
+      })
+      controlName = hostControlId
+    }
+  }
+  const inner = (
+    <VisualButtonBoundAction
+      action={action}
+      position={position}
+      callbacks={context.mergedCallbacks}
+      compact
+      mountId={mountId}
+      guard={context.guard}
+      authorized={context.authorized}
+      preview={context.preview}
+      inertPreview={context.buttonEditing}
+      includeFavoriteInMenu={includeFavoriteInMenu}
+      selected={selected}
+      params={options.params}
+    />
+  )
+  const content =
+    context.buttonEditing && context.onSelectButtonPosition ? (
+      <VisualButtonPreviewSlot position={position} selected={selected} onSelect={context.onSelectButtonPosition}>
+        {inner}
+      </VisualButtonPreviewSlot>
+    ) : (
+      inner
+    )
+  return {content, empty: false, contentKind: 'control', control: controlName}
+}
+
+function boundTransportResult(context: RenderContext, nodeKey: string, regionId: string): RenderResult | undefined {
+  const bindings = context.buttonBindings
+  if (context.scopeSource !== 'layout' || !bindings?.editable) return undefined
+  // The built-in page provides three sibling controls. Other supplied slots
+  // (e.g. TV controls with their own focus handling) own their entire subtree.
+  const dock = context.nodeClasses?.['player.dock_controls'] === 'dock-controls'
+  if (context.hostSlots.transport !== undefined && !dock) return undefined
+  const positions = bindings.positionsByRegion.get(regionId)
+  if (positions?.some(position => position.kind === 'composite-item' && (context.buttonEditing || position.swapped))) {
+    const renderSub = (sub: 'previous' | 'playPause' | 'next') => {
+      const pos = bindings.positionById.get(makeRegionPositionId(regionId, sub))
+      if (!pos) return controlResult(sub, context, context.scopeSource, `${nodeKey}:${sub}`, {region: regionId}).content
+      return renderBoundPositionContent(pos, context, `${nodeKey}:${sub}`, {region: regionId}).content
+    }
+    const controls = (
+      <>
+        {renderSub('previous')}
+        {renderSub('playPause')}
+        {renderSub('next')}
+      </>
+    )
+    const content = dock ? controls : <div className="visual-host-row visual-host-transport">{controls}</div>
+    return {content, empty: false, contentKind: 'transport'}
+  }
+  return undefined
+}
+
 function transportResult(context: RenderContext, nodeKey: string, regionId: string): RenderResult {
   return {
     content: (
@@ -511,23 +656,6 @@ function hostSlotResult(spec: HostSlotSpec, nodeKey: string, context: RenderCont
   }
 }
 
-type ExplicitRegionChoice = 'host' | 'builtin' | 'off'
-
-/** Only a resolved, hosted selection is an explicit user choice.
- * Automatic built-in defaults and missing/revoked fallback entries keep
- * `source: 'builtin'` (or carry a fallback reason), so they continue to use
- * the host's default content without being treated as explicit bindings.
- * Explicit `builtin` ("宿主内置") deliberately resolves back to that same
- * default host content, while `host/controls/*` and `off` replace it. */
-function explicitRegionChoice(entry: VisualEffectiveEntry | undefined): ExplicitRegionChoice | undefined {
-  if (!entry || entry.source === 'builtin') return undefined
-  if (entry.kind === 'builtin' && entry.reason) return undefined
-  if (entry.kind === 'off') return 'off'
-  if (entry.kind === 'host') return 'host'
-  if (entry.kind === 'builtin') return 'builtin'
-  return undefined
-}
-
 function widgetRegionResult(entry: VisualEffectiveEntry | undefined, id: string, nodeKey: string, context: RenderContext, path: string): RenderResult | undefined {
   if (!isWidgetEntry(entry)) return undefined
   const controls = context.widgetControlsFor(entry, path)
@@ -553,9 +681,35 @@ function defaultSlotRegionResult(plan: Extract<VisualRegionPlan, {readonly kind:
   return plan.slot === 'lyrics' ? slotResult(nodeKey, context, id, 'lyrics') : EMPTY_RESULT
 }
 
-function replacementSlotResult(slotSpec: HostSlotSpec | undefined, id: string, nodeKey: string, context: RenderContext): RenderResult | undefined {
+function replacementSlotResult(plan: VisualRegionPlan | undefined, slotSpec: HostSlotSpec | undefined, id: string, nodeKey: string, context: RenderContext): RenderResult | undefined {
+  if (plan?.kind === 'transport' && context.hostSlots.transport !== null) {
+    const bound = boundTransportResult(context, nodeKey, id)
+    if (bound) return bound
+  }
   if (slotSpec && context.scopeSource === 'layout' && context.authorized && context.hostSlots[slotSpec.id] !== undefined) return hostSlotResult(slotSpec, nodeKey, context, id)
   return undefined
+}
+
+function boundMenuTriggerResult(id: string, node: VisualLayoutNode, nodeKey: string, context: RenderContext): RenderResult | undefined {
+  const bindings = context.buttonBindings
+  if (!bindings || context.scopeSource !== 'layout') return undefined
+  if (id !== 'player.actions' && id !== 'lyrics.actions') return undefined
+  const menuPos = bindings.positionById.get(makeRegionPositionId(id, 'menuTrigger'))
+  if (!menuPos) return undefined
+  const needsFavoriteInMenu = bindings.menuReachableActions.includes('favorite')
+  if (!menuPos.swapped && !context.buttonEditing && !needsFavoriteInMenu) return undefined
+  const menuResult = renderBoundPositionContent(menuPos, context, `${nodeKey}:menu`, {region: id, params: node.params})
+  const wrapped = typeof context.mergedCallbacks.renderActions === 'function' ? context.mergedCallbacks.renderActions(menuResult.content) : menuResult.content
+  return {content: wrapped, empty: false, contentKind: 'slot', ...(menuResult.control ? {control: menuResult.control} : {})}
+}
+
+function boundSingleControlResult(plan: VisualRegionPlan | undefined, id: string, node: VisualLayoutNode, nodeKey: string, context: RenderContext): RenderResult | undefined {
+  const bindings = context.buttonBindings
+  if (!bindings || context.scopeSource !== 'layout' || plan?.kind !== 'control') return undefined
+  const singlePos = bindings.positionById.get(makeRegionPositionId(id))
+  if (!singlePos || singlePos.kind !== 'single') return undefined
+  if (!singlePos.swapped && !context.buttonEditing) return undefined
+  return renderBoundPositionContent(singlePos, context, nodeKey, {region: id, params: node.params})
 }
 
 function regionContent(node: VisualLayoutNode, nodeKey: string, context: RenderContext, path: string): RenderResult {
@@ -567,19 +721,20 @@ function regionContent(node: VisualLayoutNode, nodeKey: string, context: RenderC
   const plan = resolveVisualRegionPlan(id, acceptList, node.requiredAction)
   const slotSpec = resolveHostSlotSpec(id)
   if (plan?.kind === 'slot' && context.scopeSource !== 'layout') return EMPTY_RESULT
+  const boundMenu = boundMenuTriggerResult(id, node, nodeKey, context)
+  if (boundMenu) return boundMenu
+  const boundSingle = boundSingleControlResult(plan, id, node, nodeKey, context)
+  if (boundSingle) return boundSingle
   const widget = widgetRegionResult(entry, id, nodeKey, context, path)
   if (widget) return widget
   if (plan?.kind === 'slot' && !context.authorized) return EMPTY_RESULT
   const choice = explicitRegionChoice(entry)
   if (choice === 'off' && !node.requiredAction) return EMPTY_RESULT
-  if (choice === 'host') {
-    const hostControl = hostControlOf(entry)
-    if (hostControl) return controlResult(hostControl, context, context.scopeSource, `${nodeKey}:${hostControl}`, {region: id, ref: entryReference, params: node.params})
-  }
-  if (plan?.kind === 'slot') return defaultSlotRegionResult(plan, slotSpec, id, nodeKey, context)
-  const replacementSlot = replacementSlotResult(slotSpec, id, nodeKey, context)
-  if (replacementSlot) return replacementSlot
   const hostControl = hostControlOf(entry)
+  if (choice === 'host' && hostControl) return controlResult(hostControl, context, context.scopeSource, `${nodeKey}:${hostControl}`, {region: id, ref: entryReference, params: node.params})
+  if (plan?.kind === 'slot') return defaultSlotRegionResult(plan, slotSpec, id, nodeKey, context)
+  const replacementSlot = replacementSlotResult(plan, slotSpec, id, nodeKey, context)
+  if (replacementSlot) return replacementSlot
   if (hostControl) return controlResult(hostControl, context, context.scopeSource, `${nodeKey}:${hostControl}`, {region: id, ref: entryReference, params: node.params})
   return regionControlResult(node, plan, id, nodeKey, context)
 }
@@ -617,28 +772,50 @@ class LayoutRegionBoundary extends Component<{readonly resetKey: string; readonl
   }
 }
 
-function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderContext, path: string) {
-  if (context.scopeSource === 'layout' && context.skipImplicitVolumeRegion && node.id === 'player.volume' && !node.requiredAction) {
-    context.skippedRegions.push(node.id)
-    return <Fragment key={nodeKey} />
-  }
-  const result = regionContent(node, nodeKey, context, path)
-  if (node.optional && result.empty) {
+function adjacentExtensionSlots(nodeId: string | undefined, context: RenderContext): readonly ResolvedButtonPosition[] {
+  if (context.scopeSource !== 'layout' || !nodeId || !context.buttonBindings) return []
+  const positions = context.buttonBindings.positionsByRegion.get(nodeId) ?? []
+  return positions.filter(pos => pos.kind === 'empty-slot' && !pos.spaceCollapsed && (pos.effectiveAction !== null || (context.buttonEditing && pos.pendingEmpty)))
+}
+
+function recordRenderedRegion(node: VisualLayoutNode, nodeKey: string, result: RenderResult, context: RenderContext) {
+  if (context.scopeSource !== 'layout') return
+  context.regions.push(
+    Object.freeze({
+      id: node.id ?? nodeKey,
+      key: nodeKey,
+      accept: acceptRoles(node.accept),
+      content: result.contentKind ?? 'empty',
+      ...(result.control ? {control: result.control} : {}),
+      available: !result.empty
+    })
+  )
+}
+
+function renderButtonExtensionSlot(pos: ResolvedButtonPosition, nodeKey: string, nodeId: string | undefined, context: RenderContext) {
+  const extKey = `${nodeKey}:ext:${pos.id}`
+  const extResult = renderBoundPositionContent(pos, context, extKey, {region: nodeId})
+  if (extResult.empty) return null
+  return (
+    <div key={extKey} className={classNames('visual-layout-node', 'visual-layout-region', 'visual-button-extension-region', pos.effectiveAction === null && 'visual-button-extension-empty')} data-region={pos.id} data-button-extension="true" data-mount-key={extKey}>
+      {extResult.content}
+    </div>
+  )
+}
+
+function shouldSkipImplicitVolumeRegion(node: VisualLayoutNode, context: RenderContext): boolean {
+  return context.scopeSource === 'layout' && Boolean(context.skipImplicitVolumeRegion) && node.id === 'player.volume' && !node.requiredAction
+}
+
+function maybeRecordRegion(node: VisualLayoutNode, nodeKey: string, result: RenderResult, skipRegion: boolean, context: RenderContext) {
+  if (skipRegion) {
     if (context.scopeSource === 'layout') context.skippedRegions.push(node.id ?? nodeKey)
-    return <Fragment key={nodeKey} />
+    return
   }
-  if (context.scopeSource === 'layout') {
-    context.regions.push(
-      Object.freeze({
-        id: node.id ?? nodeKey,
-        key: nodeKey,
-        accept: acceptRoles(node.accept),
-        content: result.contentKind ?? 'empty',
-        ...(result.control ? {control: result.control} : {}),
-        available: !result.empty
-      })
-    )
-  }
+  recordRenderedRegion(node, nodeKey, result, context)
+}
+
+function renderRegionElement(node: VisualLayoutNode, nodeKey: string, result: RenderResult, context: RenderContext) {
   const accept = Array.isArray(node.accept) ? node.accept.join(' ') : node.accept
   const extraClass = node.id ? context.nodeClasses?.[node.id] : undefined
   const attributes = node.id ? context.nodeAttributes?.[node.id] : undefined
@@ -663,6 +840,154 @@ function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderCo
       </LayoutRegionBoundary>
     </div>
   )
+}
+
+function isBuiltinTopbarActions(nodeId: string | undefined, context: RenderContext): boolean {
+  return nodeId === 'player.actions' && context.nodeClasses?.['player.topbar'] === 'lyrics-topbar'
+}
+
+function wrapBuiltinActionsContent(content: ReactNode, beforeNodes: readonly ReactNode[], afterNodes: readonly ReactNode[]): ReactNode {
+  let leading: readonly ReactNode[] = []
+  let trailing: ReactNode = content
+  if (isValidElement<{readonly children?: ReactNode}>(content) && content.type === Fragment) {
+    const raw = content.props.children
+    const items: readonly ReactNode[] = Array.isArray(raw) ? (raw as readonly ReactNode[]) : [raw]
+    if (items.length > 1) {
+      leading = items.slice(0, -1)
+      trailing = items[items.length - 1]
+    }
+  }
+  return (
+    <>
+      {leading.map((item, index) => (
+        <Fragment key={index}>{item}</Fragment>
+      ))}
+      <div className="visual-button-actions-group">
+        {beforeNodes}
+        {trailing}
+        {afterNodes}
+      </div>
+    </>
+  )
+}
+
+function renderRegionWithExtensions(nodeKey: string, nodeId: string | undefined, adjacent: readonly ResolvedButtonPosition[], regionElement: ReactNode, context: RenderContext) {
+  const beforeSlots = adjacent.filter(pos => pos.placement === 'before')
+  const afterSlots = adjacent.filter(pos => pos.placement === 'after')
+  return (
+    <Fragment key={nodeKey}>
+      {beforeSlots.map(pos => renderButtonExtensionSlot(pos, nodeKey, nodeId, context))}
+      {regionElement}
+      {afterSlots.map(pos => renderButtonExtensionSlot(pos, nodeKey, nodeId, context))}
+    </Fragment>
+  )
+}
+
+function renderBuiltinTopbarActions(node: VisualLayoutNode, nodeKey: string, result: RenderResult, adjacent: readonly ResolvedButtonPosition[], skipRegion: boolean, context: RenderContext) {
+  const beforeNodes = adjacent.filter(pos => pos.placement === 'before').map(pos => renderButtonExtensionSlot(pos, nodeKey, node.id, context))
+  const afterNodes = adjacent.filter(pos => pos.placement === 'after').map(pos => renderButtonExtensionSlot(pos, nodeKey, node.id, context))
+  if (!beforeNodes.some(Boolean) && !afterNodes.some(Boolean)) {
+    return skipRegion ? <Fragment key={nodeKey} /> : renderRegionElement(node, nodeKey, result, context)
+  }
+  const wrappedResult: RenderResult = {
+    ...result,
+    content: wrapBuiltinActionsContent(result.empty ? null : result.content, beforeNodes, afterNodes),
+    empty: false
+  }
+  return renderRegionElement(node, nodeKey, wrappedResult, context)
+}
+
+type ButtonBindingByComposition = VisualButtonBindingScopes[string]
+type ButtonBindingByLayout = ButtonBindingByComposition[string][string]
+
+function hasBucketEntries(byLayout: ButtonBindingByLayout | undefined, layoutRefs: readonly string[]): boolean {
+  if (!byLayout) return false
+  for (const layoutKey of layoutRefs) {
+    if (!Object.hasOwn(byLayout, layoutKey)) continue
+    const bucket = byLayout[layoutKey]
+    if (bucket && Object.keys(bucket).length > 0) return true
+  }
+  return false
+}
+
+function hasCompSurfaceOverrides(byComp: ButtonBindingByComposition | undefined, compRefs: readonly string[], surface: string, layoutRefs: readonly string[]): boolean {
+  if (!byComp) return false
+  for (const compKey of compRefs) {
+    if (!Object.hasOwn(byComp, compKey)) continue
+    const bySurface = byComp[compKey]
+    if (bySurface && Object.hasOwn(bySurface, surface) && hasBucketEntries(bySurface[surface], layoutRefs)) return true
+  }
+  return false
+}
+
+function refCandidates(ref: string): readonly string[] {
+  return ref === VISUAL_BUTTON_BINDING_WILDCARD_REF ? [VISUAL_BUTTON_BINDING_WILDCARD_REF] : [VISUAL_BUTTON_BINDING_WILDCARD_REF, ref]
+}
+
+function hasRelevantButtonBindingOverrides(composition: VisualComposition, scopeContext: VisualAdjustmentContext, compositionRef: string, surface: string, layoutRef: string): boolean {
+  const tables = composition.buttonBindings
+  if (!tables) return false
+  if (getButtonBindingSurfaceSupport(surface).support !== 'editable') return false
+  const normalizedSurface = normalizeButtonBindingSurface(surface)
+  const normalizedCompRef = normalizeButtonBindingCompositionRef(compositionRef)
+  const normalizedLayoutRef = normalizeButtonBindingLayoutRef(layoutRef)
+  if (!normalizedSurface || !normalizedCompRef || !normalizedLayoutRef) return false
+  const compRefs = refCandidates(normalizedCompRef)
+  const layoutRefs = refCandidates(normalizedLayoutRef)
+  for (const scope of visualAdjustmentScopeChain(scopeContext)) {
+    if (Object.hasOwn(tables, scope) && hasCompSurfaceOverrides(tables[scope], compRefs, normalizedSurface, layoutRefs)) return true
+  }
+  return false
+}
+
+function resolveButtonScopeKey(isGlobal: boolean, platform: string | undefined, device: string | undefined, windowName: string | undefined): string {
+  if (isGlobal) return 'global'
+  if (device) {
+    return resolveVisualDeviceContext({
+      ...(platform ? {platform} : {}),
+      device,
+      ...(windowName ? {window: windowName} : {})
+    }).scopeKey
+  }
+  return platform || 'global'
+}
+
+function areDisabledActionsEqual(left: ButtonCapabilitySnapshot['disabled'], right: ButtonCapabilitySnapshot['disabled']): boolean {
+  if (left === right) return true
+  const leftKeys = left ? Object.keys(left) : []
+  const rightKeys = right ? Object.keys(right) : []
+  if (leftKeys.length !== rightKeys.length) return false
+  return leftKeys.every(key => left?.[key as ButtonActionId] === right?.[key as ButtonActionId])
+}
+
+function areButtonCapabilitiesEqual(left: ButtonCapabilitySnapshot | undefined, right: ButtonCapabilitySnapshot | undefined): boolean {
+  if (left === right) return true
+  if (!left || !right) return false
+  if (Boolean(left.favoriteInMenuSupported) !== Boolean(right.favoriteInMenuSupported) || Boolean(left.pageMenuSupported) !== Boolean(right.pageMenuSupported)) return false
+  if (left.supported.length !== right.supported.length) return false
+  if (!left.supported.every((id, index) => id === right.supported[index])) {
+    const rightSupported = new Set(right.supported)
+    if (!left.supported.every(id => rightSupported.has(id))) return false
+  }
+  return areDisabledActionsEqual(left.disabled, right.disabled)
+}
+
+function renderRegion(node: VisualLayoutNode, nodeKey: string, context: RenderContext, path: string) {
+  if (shouldSkipImplicitVolumeRegion(node, context)) {
+    context.skippedRegions.push('player.volume')
+    return <Fragment key={nodeKey} />
+  }
+  const result = regionContent(node, nodeKey, context, path)
+  const adjacent = adjacentExtensionSlots(node.id, context)
+  const skipRegion = Boolean(node.optional && result.empty)
+  maybeRecordRegion(node, nodeKey, result, skipRegion, context)
+  if (skipRegion && !adjacent.length) return <Fragment key={nodeKey} />
+  if (adjacent.length && isBuiltinTopbarActions(node.id, context)) {
+    return renderBuiltinTopbarActions(node, nodeKey, result, adjacent, skipRegion, context)
+  }
+  const regionElement = skipRegion ? null : renderRegionElement(node, nodeKey, result, context)
+  if (!adjacent.length) return regionElement
+  return renderRegionWithExtensions(nodeKey, node.id, adjacent, result.empty ? null : regionElement, context)
 }
 
 function renderComponent(node: VisualLayoutNode, nodeKey: string, context: RenderContext, path: string) {
@@ -932,6 +1257,7 @@ function VisualLayoutViewBody({
   surface,
   params = EMPTY_PARAMS,
   appearance,
+  composition,
   override,
   lyrics,
   slots,
@@ -954,6 +1280,10 @@ function VisualLayoutViewBody({
   onMountInfo,
   selectedRegion: selectedRegionProp,
   onSelectRegion: onSelectRegionProp,
+  selectedButtonPosition: selectedButtonPositionProp,
+  onSelectButtonPosition: onSelectButtonPositionProp,
+  buttonBindingEditing: buttonBindingEditingProp,
+  buttonScope,
   inactive = false,
   preserveOptionRegions,
   recovery
@@ -963,6 +1293,9 @@ function VisualLayoutViewBody({
   const previewContext = useVisualPreviewContext()
   const selectedRegion = selectedRegionProp ?? previewContext?.selectedRegion
   const onSelectRegion = onSelectRegionProp ?? previewContext?.onSelectRegion
+  const selectedButtonPosition = selectedButtonPositionProp ?? previewContext?.selectedButtonPosition
+  const onSelectButtonPosition = onSelectButtonPositionProp ?? previewContext?.onSelectButtonPosition
+  const buttonEditing = localPreview && Boolean(buttonBindingEditingProp ?? previewContext?.buttonBindingEditing ?? onSelectButtonPosition)
   const viewportWidth = useViewportWidth()
   const safeArea = useSafeArea()
   const width = previewWidth ?? viewportWidth
@@ -1063,7 +1396,7 @@ function VisualLayoutViewBody({
     // for mount auditing, but never forward editor preview clicks to the real
     // host navigation or plugin callbacks.
     const previewNoop = () => undefined
-    const base = localPreview ? {...callbacks, onBack: previewNoop, onExpand: previewNoop, onQueue: undefined, onFavorite: undefined} : callbacks
+    const base = localPreview ? {...callbacks, onBack: previewNoop, onExpand: previewNoop, onQueue: undefined, onFavorite: undefined, renderPageMenu: undefined, renderActions: undefined, actionHandlers: undefined} : callbacks
     return {
       ...base,
       displayMode: effectiveDisplayMode,
@@ -1098,6 +1431,57 @@ function VisualLayoutViewBody({
   // scans. Suppress the compact fallback cover/title when a declaration is
   // hidden so mirroring the old page cannot bring back content the layout hid.
   const displayContent = root ? displayContentFor(effectiveDisplayMode, hostSlots.lyrics, !hasRegionRole(root, 'player.cover', 'artwork', {includeHidden: true}), !hasRegionRole(root, 'player.title', 'title', {includeHidden: true})) : null
+  const effectiveComposition = composition ?? EMPTY_COMPOSITION
+  const effectivePlatform = effectiveSnapshot.platform
+  const effectiveDevice = effectiveSnapshot.device
+  const effectiveWindow = effectiveSnapshot.window
+  const isGlobalButtonScope = buttonScope === 'global'
+  const buttonScopeContext = useMemo<VisualAdjustmentContext>(
+    () =>
+      isGlobalButtonScope
+        ? {}
+        : {
+            ...(effectivePlatform ? {platform: effectivePlatform} : {}),
+            ...(effectiveDevice ? {device: effectiveDevice} : {}),
+            ...(effectiveWindow ? {window: effectiveWindow} : {})
+          },
+    [isGlobalButtonScope, effectivePlatform, effectiveDevice, effectiveWindow]
+  )
+  const resolvedButtonScope = useMemo(() => resolveButtonScopeKey(isGlobalButtonScope, effectivePlatform, effectiveDevice, effectiveWindow), [isGlobalButtonScope, effectivePlatform, effectiveDevice, effectiveWindow])
+  const activeCompositionRef = useMemo(() => {
+    if (!effectiveComposition.buttonBindings && !buttonEditing) return VISUAL_BUTTON_BINDING_WILDCARD_REF
+    return snapshotProvided ? (visualActiveCompositionRef(effectiveSnapshot) ?? VISUAL_BUTTON_BINDING_WILDCARD_REF) : VISUAL_BUTTON_BINDING_WILDCARD_REF
+  }, [effectiveComposition.buttonBindings, buttonEditing, snapshotProvided, effectiveSnapshot])
+  const hasButtonBindingOverrides = useMemo(() => hasRelevantButtonBindingOverrides(effectiveComposition, buttonScopeContext, activeCompositionRef, surface, activeLayoutRef), [effectiveComposition, buttonScopeContext, activeCompositionRef, surface, activeLayoutRef])
+  const needsButtonBindings = Boolean(root && !fatal && layoutAuthorized && (hasButtonBindingOverrides || buttonEditing))
+  const capabilityCallbacks = localPreview ? callbacks : mergedCallbacks
+  const hasTrack = needsButtonBindings && Boolean(playback.state.current)
+  const hasRenderPageMenu = needsButtonBindings && typeof mergedCallbacks.renderPageMenu === 'function'
+  const capabilityOptions = localPreview ? {hasTrack, preview: true} : {hasTrack, preview: false, pageMenuSupported: hasRenderPageMenu}
+  const rawButtonCapabilities = needsButtonBindings ? deriveHostButtonCapabilities(surface, capabilityCallbacks, capabilityOptions) : undefined
+  const [buttonCapabilities, setButtonCapabilities] = useState<ButtonCapabilitySnapshot | undefined>(() => rawButtonCapabilities)
+  if (!areButtonCapabilitiesEqual(buttonCapabilities, rawButtonCapabilities)) {
+    setButtonCapabilities(rawButtonCapabilities)
+  }
+  const lyricsToggleOmitted = hostSlots.lyrics_toggle === null
+  const buttonBindings = useMemo(() => {
+    if (!needsButtonBindings || !root || !buttonCapabilities) return undefined
+    return resolveButtonBindings({
+      surface,
+      layoutRoot: root,
+      layoutRef: activeLayoutRef,
+      compositionRef: activeCompositionRef,
+      composition: effectiveComposition,
+      scope: resolvedButtonScope,
+      ...buttonScopeContext,
+      width,
+      capabilities: buttonCapabilities,
+      snapshot: effectiveSnapshot,
+      lyricsToggleOmitted,
+      isBuiltinLayout: activeLayoutEntry?.kind === 'builtin',
+      hostActionsSlotProvided: Boolean(buttonCapabilities.pageMenuSupported)
+    })
+  }, [needsButtonBindings, root, buttonCapabilities, surface, activeLayoutRef, activeCompositionRef, effectiveComposition, resolvedButtonScope, buttonScopeContext, width, effectiveSnapshot, activeLayoutEntry?.kind, lyricsToggleOmitted])
   const context: RenderContext = {
     snapshot: effectiveSnapshot,
     snapshotProvided,
@@ -1132,7 +1516,12 @@ function VisualLayoutViewBody({
     skipImplicitVolumeRegion,
     scopeSource: 'layout',
     ...(selectedRegion !== undefined ? {selectedRegion} : {}),
-    ...(onSelectRegion ? {onSelectRegion} : {})
+    ...(onSelectRegion ? {onSelectRegion} : {}),
+    ...(buttonBindings ? {buttonBindings} : {}),
+    buttonEditing,
+    ...(selectedButtonPosition !== undefined ? {selectedButtonPosition} : {}),
+    ...(onSelectButtonPosition ? {onSelectButtonPosition} : {}),
+    menuFavoriteCheckKeys: new Set()
   }
   const content = root && !fatal ? renderLayoutTree(root, 0, 'root', layoutTreePolicies(context)) : null
   const layoutChecks = [...context.checks]
@@ -1149,6 +1538,9 @@ function VisualLayoutViewBody({
   const layoutCapabilitySet = new Set<LayoutHostCapability>()
   for (const check of layoutChecks) {
     if (check.capability && check.capabilityActive && isMountedCheck(check)) layoutCapabilitySet.add(check.capability)
+    // Favorite is honestly counted as menu-reachable ONLY when the real `more`
+    // trigger passed DOM mount auditing and carries the real favorite item.
+    if (context.menuFavoriteCheckKeys.has(check.key) && isMountedCheck(check)) layoutCapabilitySet.add('favorite')
   }
   const layoutCapabilities = [...layoutCapabilitySet].sort(compareText)
   const playerBarHost = surface === 'player-bar' && hostLayout && width > 0 ? {mobile: hostLayout === 'mobile', width} : undefined
@@ -1301,13 +1693,23 @@ function VisualLayoutViewBody({
     '--layout-safe-bottom': `${safeArea.bottom}px`,
     '--layout-safe-left': `${safeArea.left}px`
   } as CSSProperties
+  const dynamicDock = buttonEditing || buttonBindings?.positions.some(pos => pos.swapped && pos.instancePath.split('/').includes('player.dock_controls'))
   const surfaceClass = classNames('visual-layout-surface', `visual-layout-surface-${surface}`, className)
   if (fatal || !root) {
     if (inactive) return null
     return <VisualLayoutFatalRecovery surface={surface} callbacks={mergedCallbacks} preview={localPreview} className={className} onRestore={restoreBuiltin} />
   }
   return (
-    <div ref={surfaceRef} className={surfaceClass} data-visual-layout={activeLayout.surface} data-layout-preview={localPreview || undefined} data-layout-recovery={activeRecovery || undefined} data-layout-palette={surfaceActive ? explicitPalette : undefined} style={surfaceStyle}>
+    <div
+      ref={surfaceRef}
+      className={surfaceClass}
+      data-dynamic-dock={dynamicDock || undefined}
+      data-visual-layout={activeLayout.surface}
+      data-layout-preview={localPreview || undefined}
+      data-layout-recovery={activeRecovery || undefined}
+      data-layout-palette={surfaceActive ? explicitPalette : undefined}
+      style={surfaceStyle}
+    >
       {layoutAuthorized && !inactive && (activeLayout.presentation || styleOverrides.length > 0) ? (
         <LayoutPresentationBoundary key={layoutIdentity} presentation={activeLayout.presentation} styleOverrides={styleOverrides}>
           {activeLayout.presentation?.navigation ? (
@@ -1481,5 +1883,5 @@ export function VisualSurfaceLayout({surface, snapshot, composition, targets, ..
   if (!resolved) {
     return <VisualLayoutView {...rest} layout={{schema: 1, surface, root: null as never}} layoutRef="builtin/unresolved" surface={surface} params={{}} recovery="invalid" onRestoreBuiltin={rest.onRestoreBuiltin} />
   }
-  return <VisualLayoutView {...rest} snapshot={resolved.snapshot} layout={resolved.layout} layoutRef={resolved.layoutRef} surface={resolved.surface} params={resolved.params} appearance={resolved.appearance} override={resolved.override} layoutEntry={resolved.entry} origin={resolved.origin} />
+  return <VisualLayoutView {...rest} snapshot={resolved.snapshot} layout={resolved.layout} layoutRef={resolved.layoutRef} surface={resolved.surface} params={resolved.params} appearance={resolved.appearance} composition={composition} override={resolved.override} layoutEntry={resolved.entry} origin={resolved.origin} />
 }
