@@ -1309,7 +1309,11 @@ class BackgroundPlaybackTest {
             }
         val app = service.applicationContext
         val filter = IntentFilter(Intent.ACTION_MEDIA_BUTTON)
-        ContextCompat.registerReceiver(app, fallback, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            ContextCompat.registerReceiver(app, fallback, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        } else {
+            ContextCompat.registerReceiver(app, fallback, filter, ContextCompat.RECEIVER_EXPORTED)
+        }
         try {
             val intent = mediaKeyIntent(key).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
             app.sendOrderedBroadcast(intent, null)
