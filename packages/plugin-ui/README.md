@@ -30,7 +30,7 @@ export default defineView((root, state) => {
 
 包在 `peerDependencies` 中把 `preact` 精确声明为 `"11.3.0"`，并保留 `peerDependenciesMeta.preact.optional: true`：未使用标准页的消费者不会被强制安装 Preact；使用标准页的作者项目可以不声明 Preact。若在 `package.json` 中声明，每处都须精确写为 `"preact": "11.3.0"`，已安装副本也须为 11.3.0，否则构建会以 `standard_preact_declaration` 或 `standard_preact_installed` 拒绝，其他 `preact/*` 子路径以 `standard_preact_subpath` 拒绝。详见[标准页运行时](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/STANDARD_RUNTIME.md#标准页运行时版本与导入限制)。
 
-当前标准页上下文只提供受限元素树、同步渲染和微任务队列。`useState` 与 `useLayoutEffect` 当前可用；`useEffect` 以及各项计时器、异步状态能力尚未交付，依赖未发布的 `standard-ui.timers` 和 `standard-ui.async-state`。这两个 feature 当前不会出现在 `host.getInfo().features` 中，视图内不要调用 `useEffect` 或依赖计时器，也不要按原型协议预留调用。网络、存储、播放请求和其他异步逻辑放到业务入口，通过已授权的 SDK 能力完成，再把结果作为页面状态更新交给视图。
+当前标准页上下文只提供受限元素树、同步渲染和微任务队列。`useState` 与 `useLayoutEffect` 当前可用；`useEffect` 以及各项计时器、异步状态能力尚未交付，依赖未发布的 `standard-ui.timers` 和 `standard-ui.async-state`。这两个 feature 当前不会出现在 `host.getInfo().features` 中，视图内不要调用 `useEffect` 或依赖计时器，也不要按原型协议预留调用。网络、存储、播放请求和其他异步逻辑放到业务入口，通过已授权的 SDK 能力完成，再把结果作为页面状态更新交给视图。宿主内部以独立的页面任务队列调度标准页消息，并在页面退出、挂起或关闭时合作式取消在途请求、丢弃迟到更新；这不提前发布计时器或异步状态。
 
 运行前读取 `host.getInfo()` 的 `protocols`、`components` 与 `features`。当前已交付的粗粒度 feature 是 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons`、`standard-ui.input`、`standard-ui.overlay`、`standard-ui.controls` 和 `standard-ui.menu`；组件只有列在 `components` 中且清单白名单已声明时才可用，缺少所需项时提供回退。`minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部组件和 feature；插件应按 `host.getInfo()` 检查能力并提供降级路径，不要预先提高 `minAppVersion` 到未发布的版本号。扩展 `Status` 属性（`busy`/`role`）与新增 `Progress` 不单独占用粗粒度 feature，随 `standard-ui: 2` 同批交付；使用前须确认 `protocols['standard-ui']` 支持 2 且宿主 `components` 与视图清单白名单包含对应组件。
 

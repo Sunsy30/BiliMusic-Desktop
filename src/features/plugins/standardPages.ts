@@ -124,6 +124,7 @@ export class StandardPage {
   readonly status = create<PageState>(() => ({loading: true, error: false, route: 0, exited: false}))
   memory: ItemState = {input: new Map()}
   private readonly pageAbort = new AbortController()
+  private readonly pendingRequests = new Set<string>()
   private readonly history: Route[] = []
   private pushing?: {from: Route; applying: boolean}
   private restoring?: number
@@ -175,7 +176,25 @@ export class StandardPage {
     return this.registry.forPlugin(this.session.manifest.id)
   }
   private call<T>(message: Record<string, unknown>): Promise<T> {
-    return invoke<T>('extension_standard_view', {instance: this.session.instance, id: this.declaration.id, page: this.id, message})
+    const requestId = requireRandomUuid()
+    this.pendingRequests.add(requestId)
+    return invoke<T>('extension_standard_view', {
+      instance: this.session.instance,
+      id: this.declaration.id,
+      page: this.id,
+      message,
+      requestId
+    }).finally(() => {
+      this.pendingRequests.delete(requestId)
+    })
+  }
+  private cancelPending() {
+    if (!this.pendingRequests.size) return
+    const requestIds = [...this.pendingRequests]
+    this.pendingRequests.clear()
+    for (const requestId of requestIds) {
+      void invoke('extension_cancel', {requestId}).catch(() => undefined)
+    }
   }
   check() {
     this.session.check()
@@ -186,6 +205,7 @@ export class StandardPage {
     if (!this.alive || this.exited) return
     this.exited = true
     ++this.version
+    this.cancelPending()
     this.status.setState({exited: true})
   }
   // Plain-JS renderers may allocate fresh node IDs when the parent is rebuilt.
@@ -398,6 +418,7 @@ export class StandardPage {
   }
   suspend = () => {
     this.active = false
+    this.cancelPending()
     if (this.pushing?.applying) void this.restore(this.pushing.from)
     else if (!this.restoring) ++this.version
     this.pushing = undefined
@@ -408,6 +429,7 @@ export class StandardPage {
   destroy(retain = false) {
     if (!this.alive) return
     this.alive = false
+    this.cancelPending()
     this.pageAbort.abort()
     this.session.signal.removeEventListener('abort', this.dispose)
     const timeline = operationTimelineForLocal(`view:${this.id}`)

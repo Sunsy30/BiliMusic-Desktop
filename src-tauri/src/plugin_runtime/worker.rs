@@ -1,7 +1,7 @@
 mod codec;
 mod standard;
 use super::{
-    PluginFailure,
+    Outcome, PluginFailure,
     protocol::{
         self, API_VERSION, CancelReason, FRAME_LIMIT, HostFrame, SOURCE_LIMIT, WorkerFrame,
     },
@@ -88,9 +88,14 @@ impl Loader for BuiltinModules {
 struct Outbox {
     frames: Vec<WorkerFrame>,
     bytes: usize,
+    current_invocation: Option<u64>,
 }
 
 impl Outbox {
+    fn set_invocation(&mut self, invocation: Option<u64>) {
+        self.current_invocation = invocation;
+    }
+
     fn push(&mut self, frame: String) -> rquickjs::Result<()> {
         if self.bytes.saturating_add(frame.len()) > FRAME_LIMIT || self.frames.len() >= 32 {
             return Err(Error::new_from_js_message(
@@ -100,14 +105,21 @@ impl Outbox {
             ));
         }
         let length = frame.len();
-        let frame = serde_json::from_str(&frame)
+        let mut frame: WorkerFrame = serde_json::from_str(&frame)
             .map_err(|_| Error::new_from_js_message("string", "frame", "invalid message"))?;
-        if !matches!(frame, WorkerFrame::Call { .. } | WorkerFrame::Cancel { .. }) {
-            return Err(Error::new_from_js_message(
-                "string",
-                "frame",
-                "unexpected message",
-            ));
+        match &mut frame {
+            WorkerFrame::Call { invocation, .. } | WorkerFrame::Cancel { invocation, .. } => {
+                if invocation.is_none() {
+                    *invocation = self.current_invocation;
+                }
+            }
+            _ => {
+                return Err(Error::new_from_js_message(
+                    "string",
+                    "frame",
+                    "unexpected message",
+                ));
+            }
         }
         self.bytes += length;
         self.frames.push(frame);
@@ -423,6 +435,7 @@ fn failure_from_exception(exception: JsValue<'_>) -> PluginFailure {
 }
 
 struct Bridge<'js> {
+    set_invocation: Function<'js>,
     complete: Function<'js>,
     cancel_pending: Function<'js>,
     count: Function<'js>,
@@ -502,7 +515,7 @@ fn finish<'js, W: Write>(
         let frame = input.recv().map_err(|_| PluginFailure::protocol())?;
         budget.set();
         match frame {
-            Some(HostFrame::Complete { id, outcome }) => {
+            Some(HostFrame::Complete { id, outcome, .. }) => {
                 let encoded = match &outcome {
                     Ok(value) => serde_json::to_string(value),
                     Err(failure) => serde_json::to_string(failure),
@@ -520,7 +533,7 @@ fn finish<'js, W: Write>(
                 let failure = cancel_failure(reason);
                 bridge
                     .cancel_pending
-                    .call::<_, ()>((failure.code, failure.message))
+                    .call::<_, usize>((failure.code, failure.message))
                     .map_err(|_| budget.failure(ctx))?;
             }
             // Stale or duplicate cancellations for other invocations are
@@ -529,6 +542,322 @@ fn finish<'js, W: Write>(
             _ => return Err(PluginFailure::protocol()),
         }
     }
+}
+
+struct ActiveInvocation<'js> {
+    id: u64,
+    method: String,
+    mode: u8,
+    state: Arc<InvocationState>,
+    kind: ActiveInvocationKind<'js>,
+    job_failure: Option<PluginFailure>,
+    pending_failure: Option<PluginFailure>,
+    cancel_processed: Option<CancelReason>,
+}
+
+enum ActiveInvocationKind<'js> {
+    Logic {
+        promise: Promise<'js>,
+    },
+    Standard {
+        promise: Promise<'js>,
+        opening: Option<standard::StandardOpen<'js>>,
+    },
+}
+
+fn drain_jobs_for(
+    ctx: &Ctx<'_>,
+    budget: &Budget,
+    job_failure: &mut Option<PluginFailure>,
+) -> Result<(), PluginFailure> {
+    loop {
+        match ctx.drain_jobs() {
+            Ok(()) => return Ok(()),
+            Err(_) if budget.interrupted() => return Err(budget.failure(ctx)),
+            Err(job) => {
+                if job_failure.is_none() {
+                    *job_failure = Some(match job.into_value(ctx) {
+                        Ok(exception) => failure_from_exception(exception),
+                        Err(_) => PluginFailure::new("internal", "插件无法完成操作"),
+                    });
+                }
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_invocation_env<'js>(
+    active: &ActiveInvocation<'js>,
+    codec_mode: &Rc<Cell<u8>>,
+    outbox: &Rc<RefCell<Outbox>>,
+    budget: &Budget,
+    logic_ctx: &Ctx<'js>,
+    ui_ctx: &Ctx<'js>,
+    bridge: &Bridge<'js>,
+    pages: &standard::Pages<'js>,
+    text_hook: &Option<Function<'js>>,
+    sdk_hook: &Option<Function<'js>>,
+) -> Result<(), PluginFailure> {
+    outbox.borrow_mut().set_invocation(Some(active.id));
+    budget.begin(active.state.clone());
+    budget.set();
+    codec_mode.set(active.mode);
+    codec::apply_mode(&[text_hook.clone(), sdk_hook.clone()], active.mode)
+        .map_err(|_| budget.failure(logic_ctx))?;
+    match &active.kind {
+        ActiveInvocationKind::Logic { .. } => bridge
+            .set_invocation
+            .call::<_, ()>((active.id,))
+            .map_err(|_| budget.failure(logic_ctx)),
+        ActiveInvocationKind::Standard { .. } => {
+            pages.set_invocation(ui_ctx, budget, Some(active.id))
+        }
+    }
+}
+
+fn drain_active<'js>(
+    active: &mut ActiveInvocation<'js>,
+    logic_ctx: &Ctx<'js>,
+    ui_ctx: &Ctx<'js>,
+    budget: &Budget,
+) -> Result<(), PluginFailure> {
+    let job_failure = &mut active.job_failure;
+    match &active.kind {
+        ActiveInvocationKind::Logic { .. } => drain_jobs_for(logic_ctx, budget, job_failure),
+        ActiveInvocationKind::Standard { .. } => drain_jobs_for(ui_ctx, budget, job_failure),
+    }
+}
+
+fn poll_active<'js>(
+    active: &mut ActiveInvocation<'js>,
+    logic_ctx: &Ctx<'js>,
+    ui_ctx: &Ctx<'js>,
+    bridge: &Bridge<'js>,
+    pages: &standard::Pages<'js>,
+    budget: &Budget,
+) -> Result<Option<(Outcome, Option<(String, Function<'js>)>)>, PluginFailure> {
+    if let Some(failure) = active.pending_failure.take() {
+        return Ok(Some((Err(failure), None)));
+    }
+    loop {
+        let result = match &active.kind {
+            ActiveInvocationKind::Logic { promise } => promise.result::<JsValue>(),
+            ActiveInvocationKind::Standard { promise, .. } => promise.result::<JsValue>(),
+        };
+        match result {
+            Some(Ok(value)) => {
+                let cancelled = active.cancel_processed.or_else(|| active.state.reason());
+                if cancelled.is_none()
+                    && let ActiveInvocationKind::Standard { promise, opening } = &mut active.kind
+                    && matches!(opening, Some(standard::StandardOpen::Factory { .. }))
+                {
+                    let Some(standard::StandardOpen::Factory { page, data }) = opening.take()
+                    else {
+                        unreachable!();
+                    };
+                    let handler = Function::from_value(value).map_err(|_| {
+                        PluginFailure::new("internal", "标准页面工厂未返回页面处理函数")
+                    })?;
+                    let next = handler
+                        .call::<_, Promise>((data,))
+                        .map_err(|_| budget.failure(ui_ctx))?;
+                    *promise = next;
+                    *opening = Some(standard::StandardOpen::Handler { page, handler });
+                    let job_failure = &mut active.job_failure;
+                    drain_jobs_for(ui_ctx, budget, job_failure)?;
+                    continue;
+                }
+                let outcome = if let Some(reason) = cancelled {
+                    Err(cancel_failure(reason))
+                } else {
+                    match &active.kind {
+                        ActiveInvocationKind::Logic { .. } => {
+                            let data = bridge
+                                .serialize
+                                .call::<_, String>((value,))
+                                .map_err(|_| budget.failure(logic_ctx))?;
+                            if data.len() > FRAME_LIMIT / 2 {
+                                Err(PluginFailure::new("limit_exceeded", "插件返回的数据过大"))
+                            } else {
+                                serde_json::from_str(&data).map_err(|_| {
+                                    PluginFailure::new("invalid_argument", "插件返回的数据无法传输")
+                                })
+                            }
+                        }
+                        ActiveInvocationKind::Standard { .. } => {
+                            let json = ui_ctx
+                                .json_stringify(value)
+                                .map_err(|_| budget.failure(ui_ctx))?
+                                .ok_or_else(PluginFailure::protocol)?
+                                .to_string()
+                                .map_err(|_| PluginFailure::protocol())?;
+                            if json.len() > protocol::UI_LIMIT {
+                                Err(PluginFailure::new("limit_exceeded", "标准页批次过大"))
+                            } else {
+                                serde_json::from_str(&json).map_err(|_| PluginFailure::protocol())
+                            }
+                        }
+                    }
+                };
+                let opening = match &mut active.kind {
+                    ActiveInvocationKind::Standard { opening, .. } => {
+                        if outcome.is_ok() {
+                            match opening.take() {
+                                Some(standard::StandardOpen::Handler { page, handler }) => {
+                                    Some((page, handler))
+                                }
+                                Some(standard::StandardOpen::Factory { .. }) | None => None,
+                            }
+                        } else {
+                            *opening = None;
+                            None
+                        }
+                    }
+                    ActiveInvocationKind::Logic { .. } => None,
+                };
+                return Ok(Some((outcome, opening)));
+            }
+            Some(Err(_)) => {
+                let failure = match &active.kind {
+                    ActiveInvocationKind::Logic { .. } => budget.failure(logic_ctx),
+                    ActiveInvocationKind::Standard { .. } => budget.failure(ui_ctx),
+                };
+                return Ok(Some((Err(failure), None)));
+            }
+            None => {
+                let pending = match &active.kind {
+                    ActiveInvocationKind::Logic { .. } => bridge
+                        .count
+                        .call::<_, usize>(())
+                        .map_err(|_| budget.failure(logic_ctx))?,
+                    ActiveInvocationKind::Standard { .. } => pages.pending_count(ui_ctx, budget)?,
+                };
+                if let Some(reason) = active.cancel_processed.or_else(|| active.state.reason()) {
+                    if active.cancel_processed.is_some() || pending == 0 {
+                        return Ok(Some((Err(cancel_failure(reason)), None)));
+                    }
+                    return Ok(None);
+                }
+                if pending == 0 {
+                    let failure = active
+                        .job_failure
+                        .take()
+                        .unwrap_or_else(|| PluginFailure::new("internal", "插件没有完成当前操作"));
+                    return Ok(Some((Err(failure), None)));
+                }
+                return Ok(None);
+            }
+        }
+    }
+}
+
+fn complete_payload(outcome: &Result<Value, PluginFailure>) -> Result<String, PluginFailure> {
+    match outcome {
+        Ok(value) => serde_json::to_string(value).map_err(|_| PluginFailure::protocol()),
+        Err(failure) => serde_json::to_string(failure).map_err(|_| PluginFailure::protocol()),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn settle_ready<'js, W: Write>(
+    active: &mut Vec<ActiveInvocation<'js>>,
+    codec_mode: &Rc<Cell<u8>>,
+    outbox: &Rc<RefCell<Outbox>>,
+    budget: &Budget,
+    logic_ctx: &Ctx<'js>,
+    ui_ctx: &Ctx<'js>,
+    bridge: &Bridge<'js>,
+    pages: &mut standard::Pages<'js>,
+    text_hook: &Option<Function<'js>>,
+    sdk_hook: &Option<Function<'js>>,
+    input: &HostInput,
+    output: &mut W,
+) -> Result<(bool, bool), PluginFailure> {
+    let mut forced = false;
+    let mut deactivated = false;
+    let mut index = 0;
+    while index < active.len() {
+        let env = apply_invocation_env(
+            &active[index],
+            codec_mode,
+            outbox,
+            budget,
+            logic_ctx,
+            ui_ctx,
+            bridge,
+            pages,
+            text_hook,
+            sdk_hook,
+        );
+        let polled = match env {
+            Err(failure) => {
+                active[index].pending_failure = Some(failure);
+                poll_active(&mut active[index], logic_ctx, ui_ctx, bridge, pages, budget)
+            }
+            Ok(()) => poll_active(&mut active[index], logic_ctx, ui_ctx, bridge, pages, budget),
+        };
+        let forced_here = budget.forced();
+        budget.end();
+        if forced_here {
+            forced = true;
+        }
+        match polled {
+            Ok(Some((outcome, opening))) => {
+                let invocation = active.remove(index);
+                input.finish(invocation.id);
+                if let Some((page, handler)) = opening
+                    && outcome.is_ok()
+                {
+                    pages.finish_opening(page, handler);
+                }
+                outbox
+                    .borrow_mut()
+                    .flush(&mut *output)
+                    .map_err(|_| PluginFailure::protocol())?;
+                protocol::write(
+                    &mut *output,
+                    &WorkerFrame::Return {
+                        id: invocation.id,
+                        outcome,
+                    },
+                )
+                .map_err(|_| PluginFailure::protocol())?;
+                if invocation.method == "deactivate" {
+                    deactivated = true;
+                }
+                if forced {
+                    break;
+                }
+            }
+            Ok(None) => {
+                index += 1;
+            }
+            Err(failure) => {
+                let invocation = active.remove(index);
+                input.finish(invocation.id);
+                outbox
+                    .borrow_mut()
+                    .flush(&mut *output)
+                    .map_err(|_| PluginFailure::protocol())?;
+                protocol::write(
+                    &mut *output,
+                    &WorkerFrame::Return {
+                        id: invocation.id,
+                        outcome: Err(failure),
+                    },
+                )
+                .map_err(|_| PluginFailure::protocol())?;
+                if invocation.method == "deactivate" {
+                    deactivated = true;
+                }
+                if forced {
+                    break;
+                }
+            }
+        }
+    }
+    Ok((forced, deactivated))
 }
 
 fn session<'js>(
@@ -547,8 +876,12 @@ fn session<'js>(
     } = startup;
     let (ctx, ui) = contexts;
     let codec_mode = Rc::new(Cell::new(startup_mode));
-    let mut pages = standard::Pages::new(Rc::clone(&codec_mode), Arc::clone(&stats));
     let outbox = Rc::new(RefCell::new(Outbox::default()));
+    let mut pages = standard::Pages::new(
+        Rc::clone(&codec_mode),
+        Arc::clone(&stats),
+        Rc::clone(&outbox),
+    );
     budget.set();
     let control = codec::CodecControl::from_budget(budget);
     let setup = (|| {
@@ -570,6 +903,7 @@ fn session<'js>(
         promise.finish::<()>()?;
         let activate = entry.get::<_, Function>("activate")?;
         let bridge = Bridge {
+            set_invocation: boot.get("setInvocation")?,
             complete: boot.get("complete")?,
             cancel_pending: boot.get("cancelPending")?,
             count: boot.get("count")?,
@@ -631,81 +965,290 @@ fn session<'js>(
         return Ok(());
     }
 
-    let mut last_id = 0;
+    let mut last_id = 0u64;
+    let mut active: Vec<ActiveInvocation<'js>> = Vec::new();
     while let Some(frame) = input.recv()? {
-        let (id, method, args, mode) = match frame {
+        let mut forced = false;
+        let mut deactivated = false;
+        match frame {
             HostFrame::Invoke {
                 id,
                 method,
                 args,
                 native_codec,
-            } if id > last_id => (
+            } if id > last_id => {
+                last_id = id;
+                let mode = super::native_codec::normalize_mode(native_codec);
+                let state = input.invocation(id);
+                budget.begin(state.clone());
+                budget.set();
+                codec_mode.set(mode);
+                outbox.borrow_mut().set_invocation(Some(id));
+                let mode_failure = codec::apply_mode(&[text_hook.clone(), sdk_hook.clone()], mode)
+                    .err()
+                    .map(|_| budget.failure(&ctx));
+                let started = if let Some(failure) = mode_failure {
+                    Err(failure)
+                } else if method == "$standard" {
+                    pages
+                        .start(&ui, args, Some(id), budget)
+                        .map(|job| ActiveInvocation {
+                            id,
+                            method: method.clone(),
+                            mode,
+                            state: Arc::clone(&state),
+                            kind: ActiveInvocationKind::Standard {
+                                promise: job.promise,
+                                opening: job.opening,
+                            },
+                            job_failure: None,
+                            pending_failure: None,
+                            cancel_processed: None,
+                        })
+                } else {
+                    bridge
+                        .set_invocation
+                        .call::<_, ()>((id,))
+                        .map_err(|_| budget.failure(&ctx))
+                        .and_then(|()| {
+                            let result = if method == "deactivate" {
+                                bridge.shutdown.call::<_, Promise>((
+                                    bridge.deactivate.clone(),
+                                    args.to_string(),
+                                ))
+                            } else {
+                                bridge
+                                    .invoke
+                                    .call::<_, Promise>((&method, args.to_string()))
+                            };
+                            result.map_err(|_| budget.failure(&ctx)).map(|promise| {
+                                ActiveInvocation {
+                                    id,
+                                    method: method.clone(),
+                                    mode,
+                                    state: Arc::clone(&state),
+                                    kind: ActiveInvocationKind::Logic { promise },
+                                    job_failure: None,
+                                    pending_failure: None,
+                                    cancel_processed: None,
+                                }
+                            })
+                        })
+                };
+                match started {
+                    Ok(invocation) => {
+                        active.push(invocation);
+                        let index = active.len() - 1;
+                        match apply_invocation_env(
+                            &active[index],
+                            &codec_mode,
+                            &outbox,
+                            budget,
+                            &ctx,
+                            &ui,
+                            &bridge,
+                            &pages,
+                            &text_hook,
+                            &sdk_hook,
+                        ) {
+                            Err(failure) => {
+                                if budget.forced() {
+                                    forced = true;
+                                }
+                                budget.end();
+                                active[index].pending_failure = Some(failure);
+                            }
+                            Ok(()) => {
+                                match drain_active(&mut active[index], &ctx, &ui, budget) {
+                                    Ok(()) => {}
+                                    Err(failure) => active[index].pending_failure = Some(failure),
+                                }
+                                if budget.forced() {
+                                    forced = true;
+                                }
+                                budget.end();
+                            }
+                        }
+                    }
+                    Err(failure) => {
+                        let forced_here = budget.forced();
+                        budget.end();
+                        input.finish(id);
+                        protocol::write(
+                            &mut output,
+                            &WorkerFrame::Return {
+                                id,
+                                outcome: Err(failure),
+                            },
+                        )?;
+                        if forced_here {
+                            break;
+                        }
+                        continue;
+                    }
+                }
+            }
+            HostFrame::Complete {
                 id,
-                method,
-                args,
-                super::native_codec::normalize_mode(native_codec),
-            ),
-            // Stale capability completions and duplicate/unknown cancellations
-            // are ignored while the worker is idle.
-            HostFrame::Complete { .. } | HostFrame::Cancel { .. } => continue,
+                outcome,
+                invocation,
+            } => {
+                let target = invocation.or_else(|| {
+                    if active.len() == 1 {
+                        Some(active[0].id)
+                    } else {
+                        None
+                    }
+                });
+                let Some(index) = target.and_then(|invocation| {
+                    active.iter().position(|active| active.id == invocation)
+                }) else {
+                    continue;
+                };
+                let prepared = apply_invocation_env(
+                    &active[index],
+                    &codec_mode,
+                    &outbox,
+                    budget,
+                    &ctx,
+                    &ui,
+                    &bridge,
+                    &pages,
+                    &text_hook,
+                    &sdk_hook,
+                );
+                match prepared {
+                    Err(failure) => {
+                        active[index].pending_failure = Some(failure);
+                        budget.end();
+                    }
+                    Ok(()) => match complete_payload(&outcome) {
+                        Err(failure) => {
+                            active[index].pending_failure = Some(failure);
+                            budget.end();
+                        }
+                        Ok(payload) => {
+                            let delivery = match &active[index].kind {
+                                ActiveInvocationKind::Logic { .. } => bridge
+                                    .complete
+                                    .call::<_, bool>((id, outcome.is_ok(), payload))
+                                    .map(|_| ())
+                                    .map_err(|_| budget.failure(&ctx)),
+                                ActiveInvocationKind::Standard { .. } => pages
+                                    .complete(&ui, budget, id, outcome.is_ok(), &payload)
+                                    .map(|_| ()),
+                            };
+                            match delivery {
+                                Ok(_) => {
+                                    match drain_active(&mut active[index], &ctx, &ui, budget) {
+                                        Ok(()) => {}
+                                        Err(failure) => {
+                                            active[index].pending_failure = Some(failure)
+                                        }
+                                    }
+                                    let forced_here = budget.forced();
+                                    budget.end();
+                                    if forced_here {
+                                        forced = true;
+                                    }
+                                }
+                                Err(failure) => {
+                                    active[index].pending_failure = Some(failure);
+                                    budget.end();
+                                }
+                            }
+                        }
+                    },
+                }
+            }
+            HostFrame::Cancel { id, reason } => {
+                let Some(index) = active.iter().position(|active| active.id == id) else {
+                    continue;
+                };
+                let prepared = apply_invocation_env(
+                    &active[index],
+                    &codec_mode,
+                    &outbox,
+                    budget,
+                    &ctx,
+                    &ui,
+                    &bridge,
+                    &pages,
+                    &text_hook,
+                    &sdk_hook,
+                );
+                match prepared {
+                    Err(failure) => {
+                        active[index].pending_failure = Some(failure);
+                        budget.end();
+                    }
+                    Ok(()) => {
+                        let effective = active[index].state.reason().unwrap_or(reason);
+                        active[index].cancel_processed = Some(effective);
+                        let failure = cancel_failure(effective);
+                        let cancellation = match &active[index].kind {
+                            ActiveInvocationKind::Logic { .. } => bridge
+                                .cancel_pending
+                                .call::<_, usize>((failure.code, failure.message))
+                                .map(|_| ())
+                                .map_err(|_| budget.failure(&ctx)),
+                            ActiveInvocationKind::Standard { .. } => {
+                                pages.cancel_pending(&ui, budget, &failure.code, &failure.message)
+                            }
+                        };
+                        match cancellation {
+                            Ok(()) => {
+                                match drain_active(&mut active[index], &ctx, &ui, budget) {
+                                    Ok(()) => {}
+                                    Err(failure) => active[index].pending_failure = Some(failure),
+                                }
+                                let forced_here = budget.forced();
+                                budget.end();
+                                if forced_here {
+                                    forced = true;
+                                }
+                            }
+                            Err(failure) => {
+                                active[index].pending_failure = Some(failure);
+                                budget.end();
+                            }
+                        }
+                    }
+                }
+            }
             _ => {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     "unexpected invocation",
                 ));
             }
-        };
-        last_id = id;
-        budget.begin(input.invocation(id));
-        budget.set();
-        codec_mode.set(mode);
-        let mode_failure = codec::apply_mode(&[text_hook.clone(), sdk_hook.clone()], mode)
-            .err()
-            .map(|_| budget.failure(&ctx));
-        let (outcome, forced) = if let Some(failure) = mode_failure {
-            (Err(failure), budget.forced())
-        } else if method == "$standard" {
-            let outcome = pages.invoke(&ui, args, budget);
-            let outcome = match budget.cancel_failure() {
-                Some(failure) => Err(failure),
-                None => outcome,
-            };
-            (outcome, budget.forced())
-        } else {
-            let result = if method == "deactivate" {
-                bridge
-                    .shutdown
-                    .call::<_, Promise>((bridge.deactivate.clone(), args.to_string()))
-            } else {
-                bridge
-                    .invoke
-                    .call::<_, Promise>((&method, args.to_string()))
-            };
-            let outcome = match result {
-                Ok(promise) => finish(
-                    FinishSession {
-                        ctx: &ctx,
-                        bridge: &bridge,
-                        outbox: &outbox,
-                        budget,
-                        input: &input,
-                        output: &mut output,
-                    },
-                    promise,
-                    Some(id),
-                ),
-                Err(_) => Err(budget.failure(&ctx)),
-            };
-            let outcome = match budget.cancel_failure() {
-                Some(failure) => Err(failure),
-                None => outcome,
-            };
-            (outcome, budget.forced())
-        };
-        budget.end();
-        input.finish(id);
-        protocol::write(&mut output, &WorkerFrame::Return { id, outcome })?;
-        if forced || method == "deactivate" {
+        }
+        let (forced_settle, deactivated_now) = settle_ready(
+            &mut active,
+            &codec_mode,
+            &outbox,
+            budget,
+            &ctx,
+            &ui,
+            &bridge,
+            &mut pages,
+            &text_hook,
+            &sdk_hook,
+            &input,
+            &mut output,
+        )
+        .map_err(|_| io::Error::other("worker protocol failure"))?;
+        if forced_settle {
+            forced = true;
+        }
+        if deactivated_now {
+            deactivated = true;
+        }
+        outbox
+            .borrow_mut()
+            .flush(&mut output)
+            .map_err(|_| io::Error::other("worker output failure"))?;
+        if forced || deactivated {
             break;
         }
     }
@@ -1019,6 +1562,274 @@ mod tests {
         );
     }
 
+    const STANDARD_CAPABILITY_SOURCE: &str = r#"
+        export default async function(page, initial) {
+            if (typeof __bilimusicRuntimeSend !== 'undefined') throw Error('logic bridge leaked')
+            return async msg => {
+                if (msg.kind === 'open') return initial
+                if (msg.kind === 'event' && initial === 'quick') return 'quick-' + msg.action
+                if (msg.kind === 'event') {
+                    const runtime = globalThis.__bilimusicStandardRuntime
+                    if (!runtime) throw Error('standard runtime missing')
+                    const value = await runtime.request('host.getInfo', [])
+                    return value.platform
+                }
+                return null
+            }
+        }
+    "#;
+
+    #[test]
+    fn standard_ui_capabilities_cancel_cooperatively_and_discard_late_complete() {
+        let worker = ObservedWorker::start("export function activate(){}", 0);
+        worker.invoke_raw(
+            1,
+            "$standard",
+            json!({
+                "page": "a",
+                "entry": "code/view.js",
+                "source": STANDARD_CAPABILITY_SOURCE,
+                "message": {"kind": "open", "value": "ready"}
+            }),
+            0,
+        );
+        match next_worker_frame(&worker.output) {
+            WorkerFrame::Return {
+                id: 1,
+                outcome: Ok(Value::String(value)),
+            } if value == "ready" => {}
+            other => panic!("open failed: {other:?}"),
+        }
+        worker.invoke_raw(
+            2,
+            "$standard",
+            json!({"page": "a", "message": {"kind": "event", "action": "play"}}),
+            0,
+        );
+        let call_a = match next_worker_frame(&worker.output) {
+            WorkerFrame::Call {
+                id,
+                method,
+                args,
+                invocation,
+                ..
+            } if method == "host.getInfo" && invocation == Some(2) && args.is_empty() => id,
+            other => panic!("unexpected frame: {other:?}"),
+        };
+        worker.invoke_raw(
+            3,
+            "$standard",
+            json!({
+                "page": "b",
+                "entry": "code/view.js",
+                "source": STANDARD_CAPABILITY_SOURCE,
+                "message": {"kind": "open", "value": "ready"}
+            }),
+            0,
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 3, outcome: Ok(Value::String(value)) } if value == "ready"
+        ));
+        worker.invoke_raw(
+            4,
+            "$standard",
+            json!({"page": "b", "message": {"kind": "event", "action": "play"}}),
+            0,
+        );
+        let call_b = match next_worker_frame(&worker.output) {
+            WorkerFrame::Call {
+                id,
+                method,
+                invocation,
+                ..
+            } if method == "host.getInfo" && invocation == Some(4) => id,
+            other => panic!("unexpected frame: {other:?}"),
+        };
+        send_host_frame(
+            &worker.input,
+            &HostFrame::Cancel {
+                id: 2,
+                reason: CancelReason::Cancelled,
+            },
+        );
+        let mut saw_cap_cancel = false;
+        let returned = loop {
+            match next_worker_frame(&worker.output) {
+                WorkerFrame::Cancel { id, invocation } if id == call_a && invocation == Some(2) => {
+                    saw_cap_cancel = true;
+                }
+                WorkerFrame::Return { id, outcome } if id == 2 => break outcome,
+                other => panic!("unexpected frame while cancelling: {other:?}"),
+            }
+        };
+        assert!(saw_cap_cancel, "pending capability cancel frame missing");
+        assert_eq!(returned.unwrap_err().code, "cancelled");
+        // A late receipt for the retired invocation is ignored and must not
+        // complete the other page's capability or end the worker session.
+        send_host_frame(
+            &worker.input,
+            &HostFrame::Complete {
+                id: call_a,
+                outcome: Ok(json!({"platform": "late"})),
+                invocation: Some(2),
+            },
+        );
+        send_host_frame(
+            &worker.input,
+            &HostFrame::Complete {
+                id: call_b,
+                outcome: Ok(json!({"platform": "alive"})),
+                invocation: Some(4),
+            },
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 4, outcome: Ok(Value::String(value)) } if value == "alive"
+        ));
+        worker.finish();
+    }
+
+    #[test]
+    fn standard_ui_pages_progress_concurrently_while_one_awaits_host_capability() {
+        let worker = ObservedWorker::start("export function activate(){}", 0);
+        worker.invoke_raw(
+            10,
+            "$standard",
+            json!({
+                "page": "slow",
+                "entry": "code/view.js",
+                "source": STANDARD_CAPABILITY_SOURCE,
+                "message": {"kind": "open", "value": "ready"}
+            }),
+            0,
+        );
+        match next_worker_frame(&worker.output) {
+            WorkerFrame::Return {
+                id: 10,
+                outcome: Ok(_),
+            } => {}
+            other => panic!("open 10 failed: {other:?}"),
+        }
+        worker.invoke_raw(
+            11,
+            "$standard",
+            json!({
+                "page": "quick",
+                "entry": "code/view.js",
+                "source": STANDARD_CAPABILITY_SOURCE,
+                "message": {"kind": "open", "value": "quick"}
+            }),
+            0,
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return {
+                id: 11,
+                outcome: Ok(_)
+            }
+        ));
+        worker.invoke_raw(
+            12,
+            "$standard",
+            json!({"page": "slow", "message": {"kind": "event", "action": "wait"}}),
+            0,
+        );
+        let pending = match next_worker_frame(&worker.output) {
+            WorkerFrame::Call {
+                id,
+                invocation,
+                method,
+                ..
+            } if method == "host.getInfo" && invocation == Some(12) => id,
+            other => panic!("unexpected frame: {other:?}"),
+        };
+        worker.invoke_raw(
+            13,
+            "$standard",
+            json!({"page": "quick", "message": {"kind": "event", "action": "go"}}),
+            0,
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 13, outcome: Ok(Value::String(value)) } if value == "quick-go"
+        ));
+        send_host_frame(
+            &worker.input,
+            &HostFrame::Complete {
+                id: pending,
+                outcome: Ok(json!({"platform": "slow-done"})),
+                invocation: Some(12),
+            },
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 12, outcome: Ok(Value::String(value)) } if value == "slow-done"
+        ));
+        worker.finish();
+    }
+
+    const STANDARD_ASYNC_OPEN_SOURCE: &str = r#"
+        export default async function(page, initial) {
+            const runtime = globalThis.__bilimusicStandardRuntime
+            const info = await runtime.request('host.getInfo', [])
+            return async msg => msg.kind === 'open'
+                ? initial + ':' + info.platform
+                : 'event-ok'
+        }
+    "#;
+
+    #[test]
+    fn standard_ui_async_factory_open_waits_for_host_capability_before_registering() {
+        let worker = ObservedWorker::start("export function activate(){}", 0);
+        worker.invoke_raw(
+            1,
+            "$standard",
+            json!({
+                "page": "async-open",
+                "entry": "code/view.js",
+                "source": STANDARD_ASYNC_OPEN_SOURCE,
+                "message": {"kind": "open", "value": "ready"}
+            }),
+            0,
+        );
+        let call = match next_worker_frame(&worker.output) {
+            WorkerFrame::Call {
+                id,
+                method,
+                invocation,
+                ..
+            } if method == "host.getInfo" && invocation == Some(1) => id,
+            other => panic!("unexpected frame: {other:?}"),
+        };
+        send_host_frame(
+            &worker.input,
+            &HostFrame::Complete {
+                id: call,
+                outcome: Ok(json!({"platform": "host-open"})),
+                invocation: Some(1),
+            },
+        );
+        match next_worker_frame(&worker.output) {
+            WorkerFrame::Return {
+                id: 1,
+                outcome: Ok(Value::String(value)),
+            } if value == "ready:host-open" => {}
+            other => panic!("unexpected frame: {other:?}"),
+        }
+        worker.invoke_raw(
+            2,
+            "$standard",
+            json!({"page": "async-open", "message": {"kind": "event", "action": "ping"}}),
+            0,
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 2, outcome: Ok(Value::String(value)) } if value == "event-ok"
+        ));
+        worker.finish();
+    }
+
     fn execute(source: &str, extras: &[HostFrame]) -> Vec<WorkerFrame> {
         execute_mode(source, false, extras)
     }
@@ -1047,6 +1858,7 @@ mod tests {
         let requests = [HostFrame::Complete {
             id: 1,
             outcome: Ok(json!({"platform":"macos"})),
+            invocation: None,
         }];
         let frames = execute(
             "export async function activate(sdk) { return (await sdk.host.getInfo()).platform }",
@@ -1088,6 +1900,7 @@ mod tests {
         let requests = [HostFrame::Complete {
             id: 1,
             outcome: Ok(json!([{"key":"previous","value":7,"revision":"r1"}])),
+            invocation: None,
         }];
         let frames = execute_mode(
             r#"
@@ -1125,6 +1938,7 @@ mod tests {
             &[HostFrame::Complete {
                 id: 1,
                 outcome: Ok(Value::Null),
+                invocation: None,
             }],
         );
         assert!(matches!(&frames[..],
@@ -1497,7 +2311,7 @@ mod tests {
             send_host_frame(&input_tx, &HostFrame::Cancel { id: 1, reason });
             assert!(matches!(
                 next_worker_frame(&output_rx),
-                WorkerFrame::Cancel { id } if id == call_id
+                WorkerFrame::Cancel { id, .. } if id == call_id
             ));
             let late_reason = match reason {
                 CancelReason::Cancelled => CancelReason::Timeout,
@@ -1954,6 +2768,7 @@ mod tests {
             &HostFrame::Complete {
                 id: call,
                 outcome: Ok(json!({"hostApiVersion": 2})),
+                invocation: None,
             },
         );
         assert!(matches!(
@@ -2154,6 +2969,7 @@ mod tests {
                             &HostFrame::Complete {
                                 id: call_id,
                                 outcome: Ok(Value::Null),
+                                invocation: None,
                             },
                         ) {
                             return (Value::Null, Some(error));

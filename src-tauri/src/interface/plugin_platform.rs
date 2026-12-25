@@ -14,8 +14,8 @@ use crate::{
     },
     plugin_runtime::{
         CallBudget, CallContext, CallOrigin, CallTerminal, CancelToken, HostCallback,
-        InteractivePause, PageStage, PluginCall, PluginFailure, PluginRuntime, RuntimeObserver,
-        RuntimePhase,
+        InteractivePause, PageJobKind, PageStage, PluginCall, PluginFailure, PluginRuntime,
+        RuntimeObserver, RuntimePhase,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -312,6 +312,7 @@ fn apply_provider_registration(
 
 struct DispatchEntry {
     plugin: Option<String>,
+    page: Option<String>,
     cancel: CancelToken,
     terminal: Arc<CallTerminal>,
 }
@@ -523,6 +524,24 @@ impl DispatchCancellation {
         request_id: String,
         plugin: Option<&str>,
     ) -> Result<DispatchGuard, PluginFailure> {
+        self.register_entry(request_id, plugin, None)
+    }
+
+    fn register_page_for(
+        self: &Arc<Self>,
+        request_id: String,
+        plugin: &str,
+        page: &str,
+    ) -> Result<DispatchGuard, PluginFailure> {
+        self.register_entry(request_id, Some(plugin), Some(page))
+    }
+
+    fn register_entry(
+        self: &Arc<Self>,
+        request_id: String,
+        plugin: Option<&str>,
+        page: Option<&str>,
+    ) -> Result<DispatchGuard, PluginFailure> {
         let mut state = self.state.lock().map_err(|_| internal())?;
         if let Some(index) = state.pre_cancelled.iter().position(|id| id == &request_id) {
             state.pre_cancelled.remove(index);
@@ -538,6 +557,7 @@ impl DispatchCancellation {
             request_id.clone(),
             DispatchEntry {
                 plugin: plugin.map(str::to_owned),
+                page: page.map(str::to_owned),
                 cancel: cancel.clone(),
                 terminal: Arc::clone(&terminal),
             },
@@ -569,6 +589,18 @@ impl DispatchCancellation {
             }
         }
         false
+    }
+
+    fn cancel_page(&self, plugin: &str, page: &str) {
+        if let Ok(state) = self.state.lock() {
+            let now = tokio::time::Instant::now();
+            for entry in state.active.values() {
+                if entry.plugin.as_deref() == Some(plugin) && entry.page.as_deref() == Some(page) {
+                    entry.terminal.mark_cancel_requested(now);
+                    entry.cancel.cancel();
+                }
+            }
+        }
     }
 
     fn cancel_all(&self) {
@@ -625,6 +657,58 @@ async fn wait_cancelled(guard: &mut Option<DispatchGuard>) {
     match guard {
         Some(guard) => guard.cancelled().await,
         None => std::future::pending::<()>().await,
+    }
+}
+
+/// Runs one standard-page job on the shared plugin worker with a page/request
+/// identity, cancellation token and host-owned single terminal outcome.
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn invoke_page_job(
+    host: &PluginHost,
+    runtime: &crate::plugin_runtime::PluginRuntime,
+    plugin_id: &str,
+    account: &str,
+    request_id: Option<String>,
+    method: &str,
+    args: Value,
+    page: &str,
+    kind: PageJobKind,
+) -> Reply {
+    let request_id = request_id.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    validate_request_id(&request_id)?;
+    let budget = Arc::new(CallBudget::new(DISPATCH_MAX_TIMEOUT));
+    let mut cancel_guard = Some(host.dispatches.register_page_for(
+        request_id.clone(),
+        plugin_id,
+        page,
+    )?);
+    let invocation = request_context(
+        Some(request_id.clone()),
+        CallOrigin::PageJob,
+        Arc::clone(&budget),
+        cancel_guard.as_ref(),
+        account,
+        None,
+    )
+    .with_page_job(page, kind);
+    let operation_id = Some(request_id.clone());
+    let operation = {
+        let invocation = invocation.clone();
+        async move {
+            let result = runtime
+                .invoke_with_context(method, args, invocation.clone(), operation_id)
+                .await?;
+            invocation.validate_binding(account, None)?;
+            Ok(result)
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = wait_cancelled(&mut cancel_guard) => invocation
+            .terminal
+            .cancel(tokio::time::Instant::now(), &invocation.budget),
+        _ = invocation.budget.wait_expired() => invocation.terminal.deadline(&invocation.budget),
+        outcome = operation => outcome,
     }
 }
 
@@ -1214,6 +1298,10 @@ impl PluginHost {
     /// and lifecycle removals always observe the same state.
     pub(crate) fn tools(&self) -> Arc<ToolRegistry> {
         self.tools.clone()
+    }
+
+    pub(super) fn cancel_page_jobs(&self, plugin: &str, page: &str) {
+        self.dispatches.cancel_page(plugin, page);
     }
 
     /// Activation can register tools before an Instance exists. Both failed
@@ -3689,6 +3777,53 @@ mod tests {
         let error = registry.register("req-pre".into()).err().unwrap();
         assert_eq!(error.code, "invalid_argument");
         drop(guard);
+        assert_eq!(registry.active_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn dispatch_cancellation_cancel_page_isolates_plugin_and_page() {
+        let registry = Arc::new(DispatchCancellation::default());
+        let mut target = registry
+            .register_page_for("target".into(), "plugin.one", "page-a")
+            .unwrap();
+        let mut sibling = registry
+            .register_page_for("sibling".into(), "plugin.one", "page-a")
+            .unwrap();
+        let other_page = registry
+            .register_page_for("other-page".into(), "plugin.one", "page-b")
+            .unwrap();
+        let other_plugin = registry
+            .register_page_for("other-plugin".into(), "plugin.two", "page-a")
+            .unwrap();
+        registry.cancel_page("plugin.one", "page-a");
+        tokio::time::timeout(Duration::from_millis(200), target.cancelled())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_millis(200), sibling.cancelled())
+            .await
+            .unwrap();
+        assert!(!*other_page.cancelled.borrow());
+        assert!(!*other_plugin.cancelled.borrow());
+        let cancelled = target.terminal().cancel(
+            tokio::time::Instant::now(),
+            &CallBudget::new(Duration::from_secs(1)),
+        );
+        assert_eq!(cancelled.unwrap_err().code, "cancelled");
+        registry.invalidate_plugin(
+            "plugin.one",
+            PluginFailure::new("stale_context", "插件运行上下文已变更"),
+        );
+        let outcome = other_page.terminal().result().unwrap();
+        assert_eq!(outcome.unwrap_err().code, "stale_context");
+        registry.invalidate_plugin(
+            "plugin.one",
+            PluginFailure::new("stale_context", "插件运行上下文已变更"),
+        );
+        assert!(other_plugin.terminal().result().is_none());
+        drop(target);
+        drop(sibling);
+        drop(other_page);
+        drop(other_plugin);
         assert_eq!(registry.active_count(), 0);
     }
 

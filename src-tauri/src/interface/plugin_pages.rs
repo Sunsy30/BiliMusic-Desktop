@@ -1,6 +1,6 @@
 use super::plugin_platform::{
-    Instance, PluginHost, current_account, main_window, record_timeline, timeline_code,
-    timeline_enabled, timeline_outcome,
+    Instance, PluginHost, current_account, invoke_page_job, main_window, record_timeline,
+    timeline_code, timeline_enabled, timeline_outcome,
 };
 use crate::{
     infrastructure::{
@@ -9,8 +9,8 @@ use crate::{
         plugins::{ExecutablePlugin, PluginRegistry},
     },
     plugin_runtime::{
-        PageAssets, PageBounds, PageCallback, PageHooks, PageMotion, PageRequest, PageStage,
-        PageStageCallback, PluginCall, PluginFailure, PluginPage,
+        PageAssets, PageBounds, PageCallback, PageHooks, PageJobKind, PageMotion, PageRequest,
+        PageStage, PageStageCallback, PluginCall, PluginFailure, PluginPage,
     },
 };
 use serde_json::{Value, json};
@@ -672,12 +672,24 @@ pub async fn extension_standard_view(
     id: String,
     page: String,
     message: Value,
+    request_id: Option<String>,
 ) -> Result<Value> {
     main_window(&window)?;
     let app = window.app_handle();
     let action_at = now_ms();
+    let account = current_account(app)?;
     let owner = host.page_owner(&instance).await?;
     let plugin = check_instance(app, &owner).await?;
+    if page.is_empty() || page.len() > 128 {
+        return Err(stale());
+    }
+    if message["kind"] == "close" {
+        host.cancel_page_jobs(&owner.owner.id, &page);
+    }
+    let page_kind = match message["kind"].as_str() {
+        Some("open" | "close" | "ack" | "resync") => PageJobKind::Control,
+        _ => PageJobKind::Ordinary,
+    };
     if !owner.owner.is_current(app).await?
         || !plugin.grants.iter().any(|g| {
             g.name == "views.open"
@@ -724,9 +736,20 @@ pub async fn extension_standard_view(
                     | "change"
             )
         );
-        let result=owner.runtime.invoke("view",json!({"id":declaration["registration"],"action":action,"payload":message["payload"],"window":page,
-         "context":{"trigger":"view","userInitiated":user,"actionAt":action_at,"view":page,"sourceEntryId":message["entry"]}})).await?;
-        if !owner.owner.is_current(app).await? {
+        let result = invoke_page_job(
+            &host,
+            &owner.runtime,
+            &owner.owner.id,
+            &account,
+            request_id,
+            "view",
+            json!({"id":declaration["registration"],"action":action,"payload":message["payload"],"window":page,
+             "context":{"trigger":"view","userInitiated":user,"actionAt":action_at,"view":page,"sourceEntryId":message["entry"]}}),
+            &page,
+            PageJobKind::Ordinary,
+        )
+        .await?;
+        if !owner.owner.is_current(app).await? || current_account(app)? != account {
             return Err(stale());
         }
         return Ok(result);
@@ -739,8 +762,19 @@ pub async fn extension_standard_view(
             std::str::from_utf8(plugin.asset(entry).ok_or_else(stale)?).map_err(|_| stale())?
         );
     }
-    let output = owner.runtime.invoke("$standard", args).await?;
-    if !owner.owner.is_current(app).await? {
+    let output = invoke_page_job(
+        &host,
+        &owner.runtime,
+        &owner.owner.id,
+        &account,
+        request_id,
+        "$standard",
+        args,
+        &page,
+        page_kind,
+    )
+    .await?;
+    if !owner.owner.is_current(app).await? || current_account(app)? != account {
         return Err(stale());
     }
     Ok(output)

@@ -324,7 +324,7 @@ export const commands = {
 	 *  Only the main renderer can drive a page. Load code from the currently
 	 *  authorized package, never from a message supplied by a plug-in.
 	 */
-	extensionStandardView: (instance: string, id: string, page: string, message: Value, options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_standard_view", { instance, id, page, message }, options),
+	extensionStandardView: (instance: string, id: string, page: string, message: Value, requestId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<Value>("extension_standard_view", { instance, id, page, message, requestId }, options),
 	extensionArtwork: (input: ArtworkInput, options?: InvokeOptions) => __TAURI_INVOKE<ArrayBuffer | number[]>("extension_artwork", { input }, options),
 	extensionCancelArtwork: (instance: string, ticket: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("extension_cancel_artwork", { instance, ticket }, options),
 	pluginBlob: (request: string, operation: BlobOperation_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Value>("plugin_blob", { request, operation }, options),

@@ -23,12 +23,12 @@ pub use page::{
     PageStageCallback, PluginPage,
 };
 pub use preparation::prepare_candidate;
-use schedule::{ExecutionQueue, QueuePushError};
+use schedule::{ExecutionQueue, PagePermit, PageQueue, QueuePushError};
 
 #[cfg(test)]
 pub(crate) use call_context::MAX_INTERACTIVE_WAIT;
 pub(crate) use call_context::{
-    CallBudget, CallContext, CallOrigin, CallTerminal, CancelToken, InteractivePause,
+    CallBudget, CallContext, CallOrigin, CallTerminal, CancelToken, InteractivePause, PageJobKind,
 };
 use protocol::{API_VERSION, CancelReason, HostFrame, SOURCE_LIMIT, WorkerFrame};
 use serde::{Deserialize, Serialize};
@@ -138,18 +138,23 @@ struct Execution {
     operation_id: Option<String>,
 }
 
-/// Closes the runtime queue when the worker task exits for any reason,
+/// Closes the runtime queues when the worker task exits for any reason,
 /// including a panic that skips the normal shutdown path.
-struct QueueCloseGuard(Arc<ExecutionQueue>);
+struct QueueCloseGuard {
+    queue: Arc<ExecutionQueue>,
+    pages: Arc<PageQueue>,
+}
 
 impl Drop for QueueCloseGuard {
     fn drop(&mut self) {
-        self.0.close();
+        self.queue.close();
+        self.pages.close();
     }
 }
 
 pub struct PluginRuntime {
     queue: Arc<ExecutionQueue>,
+    page_queue: Arc<PageQueue>,
     stop: watch::Sender<bool>,
     shutdown: watch::Sender<Option<Deactivation>>,
     observer: Option<RuntimeObserver>,
@@ -276,9 +281,11 @@ impl PluginRuntime {
             ));
         }
         let queue = Arc::new(ExecutionQueue::new(EXECUTIONS_QUEUED));
+        let page_queue = Arc::new(PageQueue::new());
         let inbound = Arc::clone(&queue);
+        let inbound_pages = Arc::clone(&page_queue);
         let (stop, mut stop_signal) = watch::channel(false);
-        let (shutdown, mut shutdown_signal) = watch::channel(None::<Deactivation>);
+        let (shutdown, shutdown_signal) = watch::channel(None::<Deactivation>);
         let (ready, ready_signal) = oneshot::channel();
         let (frames, incoming) = mpsc::channel::<WorkerFrame>(MAX_PARALLEL_CALLS);
         let reader = tokio::spawn(async move {
@@ -291,7 +298,10 @@ impl PluginRuntime {
 
         let connection_observer = observer.clone();
         tokio::spawn(async move {
-            let _queue_close_guard = QueueCloseGuard(Arc::clone(&inbound));
+            let _queue_close_guard = QueueCloseGuard {
+                queue: Arc::clone(&inbound),
+                pages: Arc::clone(&inbound_pages),
+            };
             #[cfg(test)]
             let r25_panic_worker = activation
                 .get("r25PanicOnWorkerInvoke")
@@ -345,159 +355,438 @@ impl PluginRuntime {
                 ready_result.as_ref().err(),
             );
             if ready.send(ready_result).is_ok() && started && !preparing {
+                let Connection {
+                    mut stdin,
+                    mut incoming,
+                    host,
+                    mut last_call_id,
+                    observer,
+                } = connection;
+                let (outbound_tx, mut outbound_rx) = mpsc::unbounded_channel::<HostFrame>();
+                let (done_tx, mut done_rx) = mpsc::unbounded_channel::<TaskDone>();
+                let mut active = std::collections::HashMap::<u64, Route>::new();
+                let mut call_owner = std::collections::HashMap::<u64, u64>::new();
                 let mut next_id: u64 = 0;
-                while shutdown_signal.borrow().is_none() {
-                    let Some(task) = (tokio::select! {
-                        biased;
-                        _ = stop_signal.changed() => None,
-                        _ = shutdown_signal.changed() => None,
-                        _ = transport.wait() => None,
-                        next = inbound.recv() => next,
-                    }) else {
-                        break;
-                    };
-                    #[cfg(test)]
-                    if r25_panic_worker
-                        && task.method == "command"
-                        && task.args.get("id").and_then(Value::as_str)
-                            == Some("__r25_test_worker_panic__")
-                    {
-                        panic!("injected plugin worker task failure");
-                    }
-                    if task.completion.is_closed() {
-                        continue;
-                    }
-                    let now = tokio::time::Instant::now();
-                    if task.context.cancel.is_cancelled() {
-                        let outcome = task.context.terminal.cancel(now, &task.context.budget);
-                        let _ = task.completion.send(outcome);
-                        continue;
-                    }
-                    if task.context.budget.is_expired(now) {
-                        let outcome = task.context.terminal.deadline(&task.context.budget);
-                        let _ = task.completion.send(outcome);
-                        continue;
-                    }
-                    next_id += 1;
-                    let operation = task
-                        .operation_id
-                        .unwrap_or_else(|| task.context.request_id.clone());
-                    connection.observe(&operation, RuntimePhase::Queue, task.queued_at, None);
-                    let started_at = Instant::now();
-                    let frame = HostFrame::Invoke {
-                        id: next_id,
-                        method: task.method.clone(),
-                        args: task.args.clone(),
-                        native_codec: native_codec::host_mode(),
-                    };
-                    let mut caller = Some(task.completion);
-                    let result = connection
-                        .exchange(
-                            frame,
-                            &task.method,
-                            task.args,
-                            Completion::Invocation {
-                                id: next_id,
-                                caller: &mut caller,
-                                stop: &mut stop_signal,
-                                shutdown: Some(&mut shutdown_signal),
-                            },
-                            &operation,
-                            task.context,
-                        )
-                        .await;
-                    let failure = match &result {
-                        Ok(outcome) => outcome.as_ref().err(),
-                        Err(error) => Some(error),
-                    };
-                    connection.observe(&operation, RuntimePhase::Execute, started_at, failure);
-                    match result {
-                        Ok(outcome) => {
-                            if let Some(caller) = caller {
-                                let _ = caller.send(outcome);
+                let mut ordinary_active = false;
+                let mut stop_rx = stop_signal.clone();
+                let mut shutdown_rx = shutdown_signal.clone();
+                let mut deactivation: Option<Deactivation> = None;
+                let mut deactivation_deadline: Option<tokio::time::Instant> = None;
+                let mut cleanup_started = false;
+                let mut deactivate_observed = false;
+                let mut fatal: Option<PluginFailure> = None;
+                let mut stopped = false;
+                let mut transport_gone = false;
+                loop {
+                    if deactivation.is_some() && !cleanup_started && active.is_empty() {
+                        cleanup_started = true;
+                        let Deactivation {
+                            context,
+                            deadline,
+                            started_at,
+                        } = deactivation.as_ref().expect("checked");
+                        let cleanup_started_at = *started_at;
+                        let cleanup_now = tokio::time::Instant::now();
+                        let cleanup = if *stop_signal.borrow() || *deadline <= cleanup_now {
+                            let failure = PluginFailure::new("timeout", "插件停用已达到回收时限");
+                            if let Some(observer) = &observer {
+                                deactivate_observed = true;
+                                observer(
+                                    &activation_id,
+                                    RuntimePhase::Deactivate,
+                                    cleanup_started_at.elapsed(),
+                                    Some(&failure),
+                                );
                             }
-                        }
-                        Err(failure) => {
-                            if let Some(caller) = caller {
-                                let _ = caller.send(Err(failure));
-                            }
+                            fatal = Some(failure);
+                            false
+                        } else {
+                            let id = next_id + 1;
+                            next_id = id;
+                            let cleanup_budget = Arc::new(CallBudget::new(
+                                deadline.saturating_duration_since(cleanup_now),
+                            ));
+                            let cleanup_context = CallContext::new(
+                                activation_id.clone(),
+                                CallOrigin::ExtensionCall,
+                                cleanup_budget,
+                            );
+                            let mut route = spawn_invocation(
+                                id,
+                                "deactivate".into(),
+                                context.clone(),
+                                cleanup_context,
+                                RouteClass::Deactivate,
+                                None,
+                                None,
+                                host.clone(),
+                                observer.clone(),
+                                outbound_tx.clone(),
+                                done_tx.clone(),
+                                stop_signal.clone(),
+                                None,
+                                activation_id.clone(),
+                            );
+                            route.started_at = cleanup_started_at;
+                            active.insert(id, route);
+                            true
+                        };
+                        if !cleanup {
                             break;
                         }
                     }
-                }
-                let cleanup = shutdown_signal.borrow_and_update().clone();
-                if let Some(Deactivation {
-                    context,
-                    deadline,
-                    started_at,
-                }) = cleanup
-                {
-                    let (caller, result) = oneshot::channel();
-                    let mut caller = Some(caller);
-                    let id = next_id + 1;
-                    let cleanup_now = tokio::time::Instant::now();
-                    let cleanup_budget = Arc::new(CallBudget::new(
-                        deadline.saturating_duration_since(cleanup_now),
-                    ));
-                    let cleanup_context = CallContext::new(
-                        activation_id.clone(),
-                        CallOrigin::ExtensionCall,
-                        cleanup_budget,
-                    );
-                    let cleanup = if *stop_signal.borrow() || deadline <= cleanup_now {
-                        Err(PluginFailure::new("timeout", "插件停用已达到回收时限"))
-                    } else {
-                        tokio::time::timeout_at(
-                            deadline,
-                            connection.exchange(
-                                HostFrame::Invoke {
-                                    id,
-                                    method: "deactivate".into(),
-                                    args: context.clone(),
-                                    native_codec: native_codec::host_mode(),
-                                },
-                                "deactivate",
-                                context,
-                                Completion::Invocation {
-                                    id,
-                                    caller: &mut caller,
-                                    stop: &mut stop_signal,
-                                    shutdown: None,
-                                },
-                                &activation_id,
-                                cleanup_context,
-                            ),
-                        )
-                        .await
-                        .map_err(|_| PluginFailure::new("timeout", "插件停用已达到回收时限"))
-                        .and_then(|outcome| outcome)
-                        .and_then(|outcome| outcome)
+                    enum CentralEvent {
+                        Stop,
+                        Shutdown,
+                        Deadline,
+                        Transport,
+                        Outbound(Option<HostFrame>),
+                        Done(Option<TaskDone>),
+                        Frame(Option<WorkerFrame>),
+                        Ordinary(Option<Execution>),
+                        Page(Option<(Execution, PagePermit)>),
+                    }
+                    let event = tokio::select! {
+                        biased;
+                        _ = stop_rx.wait_for(|value| *value) => CentralEvent::Stop,
+                        _ = shutdown_rx.wait_for(Option::is_some), if deactivation.is_none() => CentralEvent::Shutdown,
+                        _ = tokio::time::sleep_until(
+                            deactivation_deadline.unwrap_or_else(tokio::time::Instant::now)
+                        ), if deactivation_deadline.is_some() && deactivation.is_some() => CentralEvent::Deadline,
+                        _ = transport.wait() => CentralEvent::Transport,
+                        frame = outbound_rx.recv() => CentralEvent::Outbound(frame),
+                        done = done_rx.recv() => CentralEvent::Done(done),
+                        frame = incoming.recv() => CentralEvent::Frame(frame),
+                        task = inbound.recv(), if !ordinary_active && deactivation.is_none() => CentralEvent::Ordinary(task),
+                        item = inbound_pages.recv(), if deactivation.is_none() => CentralEvent::Page(item),
                     };
-                    connection.observe(
-                        &activation_id,
-                        RuntimePhase::Deactivate,
-                        started_at,
-                        cleanup.as_ref().err(),
-                    );
-                    drop(result);
+                    match event {
+                        CentralEvent::Stop => {
+                            stopped = true;
+                            break;
+                        }
+                        CentralEvent::Shutdown => {
+                            deactivation = shutdown_rx.borrow().clone();
+                            deactivation_deadline = deactivation.as_ref().map(|item| item.deadline);
+                        }
+                        CentralEvent::Deadline => {
+                            let failure = PluginFailure::new("timeout", "插件停用已达到回收时限");
+                            if let Some(deactivation) = deactivation.as_ref()
+                                && let Some(observer) = &observer
+                            {
+                                deactivate_observed = true;
+                                observer(
+                                    &activation_id,
+                                    RuntimePhase::Deactivate,
+                                    deactivation.started_at.elapsed(),
+                                    Some(&failure),
+                                );
+                            }
+                            fatal = Some(failure);
+                            break;
+                        }
+                        CentralEvent::Transport => {
+                            transport_gone = true;
+                            break;
+                        }
+                        CentralEvent::Outbound(frame) => {
+                            let Some(frame) = frame else {
+                                break;
+                            };
+                            if let Err(failure) =
+                                write_worker_frame(&mut stdin, &frame, &mut stop_rx).await
+                            {
+                                if failure.code != "cancelled" {
+                                    fatal = Some(failure);
+                                } else {
+                                    stopped = true;
+                                }
+                                break;
+                            }
+                        }
+                        CentralEvent::Done(done) => {
+                            let Some(done) = done else {
+                                break;
+                            };
+                            let mut cleanup_done = false;
+                            if let Some(route) = active.remove(&done.id) {
+                                call_owner.retain(|_, owner| *owner != done.id);
+                                match route.class {
+                                    RouteClass::Ordinary => ordinary_active = false,
+                                    RouteClass::Page => {}
+                                    RouteClass::Deactivate => {
+                                        cleanup_done = true;
+                                        if let Some(observer) = &observer {
+                                            deactivate_observed = true;
+                                            observer(
+                                                &activation_id,
+                                                RuntimePhase::Deactivate,
+                                                route.started_at.elapsed(),
+                                                done.failure.as_ref(),
+                                            );
+                                        }
+                                    }
+                                }
+                                if route.class != RouteClass::Deactivate
+                                    && let Some(observer) = &observer
+                                {
+                                    observer(
+                                        &route.operation,
+                                        RuntimePhase::Execute,
+                                        route.started_at.elapsed(),
+                                        done.failure.as_ref(),
+                                    );
+                                }
+                            }
+                            if done.fatal {
+                                fatal = Some(done.failure.unwrap_or_else(PluginFailure::protocol));
+                                break;
+                            }
+                            if cleanup_done {
+                                break;
+                            }
+                        }
+                        CentralEvent::Frame(frame) => match frame {
+                            Some(WorkerFrame::Call {
+                                id: call_id,
+                                method,
+                                args,
+                                programmatic,
+                                invocation,
+                            }) => {
+                                if call_id <= last_call_id
+                                    || !valid_method(&method)
+                                    || args.len() > 32
+                                {
+                                    fatal = Some(PluginFailure::protocol());
+                                    break;
+                                }
+                                last_call_id = call_id;
+                                let target = invocation.or_else(|| {
+                                    if active.len() == 1 {
+                                        active.keys().next().copied()
+                                    } else {
+                                        None
+                                    }
+                                });
+                                let Some(target) = target else {
+                                    fatal = Some(PluginFailure::protocol());
+                                    break;
+                                };
+                                if let Some(route) = active.get(&target) {
+                                    let forwarded = route.to_task.send(WorkerFrame::Call {
+                                        id: call_id,
+                                        method: method.clone(),
+                                        args: args.clone(),
+                                        programmatic,
+                                        invocation: Some(target),
+                                    });
+                                    if forwarded.is_ok() {
+                                        call_owner.insert(call_id, target);
+                                    } else {
+                                        let _ = outbound_tx.send(HostFrame::Complete {
+                                            id: call_id,
+                                            outcome: Err(PluginFailure::new(
+                                                "stale_context",
+                                                "插件调用已结束",
+                                            )),
+                                            invocation: Some(target),
+                                        });
+                                    }
+                                } else {
+                                    let _ = outbound_tx.send(HostFrame::Complete {
+                                        id: call_id,
+                                        outcome: Err(PluginFailure::new(
+                                            "stale_context",
+                                            "插件调用已结束",
+                                        )),
+                                        invocation: Some(target),
+                                    });
+                                }
+                            }
+                            Some(WorkerFrame::Cancel {
+                                id: call_id,
+                                invocation,
+                            }) => {
+                                let target = invocation
+                                    .or_else(|| call_owner.get(&call_id).copied())
+                                    .or_else(|| {
+                                        if active.len() == 1 {
+                                            active.keys().next().copied()
+                                        } else {
+                                            None
+                                        }
+                                    });
+                                if let Some(route) = target.and_then(|target| active.get(&target)) {
+                                    let _ = route.to_task.send(WorkerFrame::Cancel {
+                                        id: call_id,
+                                        invocation,
+                                    });
+                                }
+                            }
+                            Some(WorkerFrame::Return { id, outcome }) => {
+                                if let Some(route) = active.get(&id) {
+                                    let _ = route.to_task.send(WorkerFrame::Return { id, outcome });
+                                }
+                            }
+                            Some(WorkerFrame::Ready { .. }) => {
+                                fatal = Some(PluginFailure::protocol());
+                                break;
+                            }
+                            None => {
+                                fatal = Some(PluginFailure::disconnected());
+                                break;
+                            }
+                        },
+                        CentralEvent::Ordinary(task) => {
+                            let Some(task) = task else {
+                                break;
+                            };
+                            if task.completion.is_closed() {
+                                continue;
+                            }
+                            let now = tokio::time::Instant::now();
+                            if task.context.cancel.is_cancelled() {
+                                let outcome =
+                                    task.context.terminal.cancel(now, &task.context.budget);
+                                let _ = task.completion.send(outcome);
+                                continue;
+                            }
+                            if task.context.budget.is_expired(now) {
+                                let outcome = task.context.terminal.deadline(&task.context.budget);
+                                let _ = task.completion.send(outcome);
+                                continue;
+                            }
+                            #[cfg(test)]
+                            if r25_panic_worker
+                                && task.method == "command"
+                                && task.args.get("id").and_then(Value::as_str)
+                                    == Some("__r25_test_worker_panic__")
+                            {
+                                panic!("injected plugin worker task failure");
+                            }
+                            next_id += 1;
+                            let id = next_id;
+                            let operation = task
+                                .operation_id
+                                .unwrap_or_else(|| task.context.request_id.clone());
+                            connection_queue_observe(&observer, &operation, task.queued_at);
+                            ordinary_active = true;
+                            let route = spawn_invocation(
+                                id,
+                                task.method,
+                                task.args,
+                                task.context,
+                                RouteClass::Ordinary,
+                                None,
+                                Some(task.completion),
+                                host.clone(),
+                                observer.clone(),
+                                outbound_tx.clone(),
+                                done_tx.clone(),
+                                stop_signal.clone(),
+                                Some(shutdown_rx.clone()),
+                                operation,
+                            );
+                            active.insert(id, route);
+                        }
+                        CentralEvent::Page(item) => {
+                            let Some((task, permit)) = item else {
+                                break;
+                            };
+                            if task.completion.is_closed() {
+                                drop(permit);
+                                continue;
+                            }
+                            let now = tokio::time::Instant::now();
+                            if task.context.cancel.is_cancelled() {
+                                let outcome =
+                                    task.context.terminal.cancel(now, &task.context.budget);
+                                let _ = task.completion.send(outcome);
+                                drop(permit);
+                                continue;
+                            }
+                            if task.context.budget.is_expired(now) {
+                                let outcome = task.context.terminal.deadline(&task.context.budget);
+                                let _ = task.completion.send(outcome);
+                                drop(permit);
+                                continue;
+                            }
+                            next_id += 1;
+                            let id = next_id;
+                            let operation = task
+                                .operation_id
+                                .unwrap_or_else(|| task.context.request_id.clone());
+                            connection_queue_observe(&observer, &operation, task.queued_at);
+                            let route = spawn_invocation(
+                                id,
+                                task.method,
+                                task.args,
+                                task.context,
+                                RouteClass::Page,
+                                Some(permit),
+                                Some(task.completion),
+                                host.clone(),
+                                observer.clone(),
+                                outbound_tx.clone(),
+                                done_tx.clone(),
+                                stop_signal.clone(),
+                                Some(shutdown_rx.clone()),
+                                operation,
+                            );
+                            active.insert(id, route);
+                        }
+                    }
+                }
+                let active_failure = if stopped || *stop_signal.borrow() {
+                    Some(PluginFailure::stopped())
+                } else {
+                    fatal
+                        .clone()
+                        .or_else(|| transport_gone.then(PluginFailure::disconnected))
+                };
+                for (_, route) in active.drain() {
+                    if let (Some(observer), Some(failure)) = (&observer, &active_failure) {
+                        if route.class == RouteClass::Deactivate && !deactivate_observed {
+                            deactivate_observed = true;
+                            observer(
+                                &activation_id,
+                                RuntimePhase::Deactivate,
+                                route.started_at.elapsed(),
+                                Some(failure),
+                            );
+                        } else if route.class != RouteClass::Deactivate {
+                            observer(
+                                &route.operation,
+                                RuntimePhase::Execute,
+                                route.started_at.elapsed(),
+                                Some(failure),
+                            );
+                        }
+                    }
+                    route.handle.abort();
                 }
                 if !*stop_signal.borrow() && shutdown_signal.borrow().is_none() {
                     let failure = PluginFailure::new("plugin_worker_exit", "插件进程意外结束");
-                    connection.observe(
-                        &activation_id,
-                        RuntimePhase::Exit,
-                        activated_at,
-                        Some(&failure),
-                    );
+                    if let Some(observer) = &observer {
+                        observer(
+                            &activation_id,
+                            RuntimePhase::Exit,
+                            activated_at.elapsed(),
+                            Some(&failure),
+                        );
+                    }
                 }
             }
             inbound.close();
+            inbound_pages.close();
             reader.abort();
             transport.stop().await;
         });
 
         let runtime = Self {
             queue,
+            page_queue,
             stop,
             shutdown,
             observer,
@@ -559,20 +848,35 @@ impl PluginRuntime {
         let (completion, result) = oneshot::channel();
         let queued_at = Instant::now();
         let diagnostic_id = operation_id.clone();
-        let sent = self
-            .queue
-            .try_push(Execution {
-                method: method.to_owned(),
-                args,
-                completion,
-                queued_at,
-                context,
-                operation_id,
-            })
-            .map_err(|failure| match failure {
-                QueuePushError::Full => PluginFailure::new("busy", "插件执行队列已满"),
-                QueuePushError::Closed => PluginFailure::disconnected(),
-            });
+        let page_job = if context.origin == CallOrigin::PageJob {
+            match context.page_job.clone() {
+                Some(meta) if !meta.page.is_empty() => Some(meta),
+                _ => {
+                    return Err(PluginFailure::new(
+                        "invalid_argument",
+                        "页面任务缺少页面标识",
+                    ));
+                }
+            }
+        } else {
+            None
+        };
+        let execution = Execution {
+            method: method.to_owned(),
+            args,
+            completion,
+            queued_at,
+            context,
+            operation_id,
+        };
+        let sent = match page_job {
+            Some(meta) => self.page_queue.try_push(execution, meta.page, meta.kind),
+            None => self.queue.try_push(execution),
+        }
+        .map_err(|failure| match failure {
+            QueuePushError::Full => PluginFailure::new("busy", "插件执行队列已满"),
+            QueuePushError::Closed => PluginFailure::disconnected(),
+        });
         if let Err(error) = &sent
             && let Some(observer) = &self.observer
         {
@@ -624,13 +928,17 @@ impl PluginRuntime {
     }
 
     pub fn is_running(&self) -> bool {
-        !*self.stop.borrow() && self.shutdown.borrow().is_none() && !self.queue.is_closed()
+        !*self.stop.borrow()
+            && self.shutdown.borrow().is_none()
+            && !self.queue.is_closed()
+            && !self.page_queue.is_closed()
     }
 
     #[cfg(test)]
     pub(crate) fn test_fixture_running() -> Self {
         Self {
             queue: Arc::new(ExecutionQueue::new(1)),
+            page_queue: Arc::new(PageQueue::new()),
             stop: watch::channel(false).0,
             shutdown: watch::channel::<Option<Deactivation>>(None).0,
             observer: None,
@@ -638,7 +946,10 @@ impl PluginRuntime {
     }
 
     pub async fn closed(&self) {
-        self.queue.closed().await;
+        tokio::select! {
+            _ = self.queue.closed() => {}
+            _ = self.page_queue.closed() => {}
+        }
     }
 
     #[cfg(all(unix, test))]
@@ -653,6 +964,387 @@ impl Drop for PluginRuntime {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RouteClass {
+    Ordinary,
+    Page,
+    Deactivate,
+}
+
+struct Route {
+    to_task: mpsc::UnboundedSender<WorkerFrame>,
+    handle: tokio::task::JoinHandle<()>,
+    _permit: Option<PagePermit>,
+    class: RouteClass,
+    operation: String,
+    started_at: Instant,
+}
+
+struct TaskDone {
+    id: u64,
+    failure: Option<PluginFailure>,
+    fatal: bool,
+}
+
+fn connection_queue_observe(
+    observer: &Option<RuntimeObserver>,
+    operation: &str,
+    queued_at: Instant,
+) {
+    if let Some(observer) = observer {
+        observer(operation, RuntimePhase::Queue, queued_at.elapsed(), None);
+    }
+}
+
+async fn write_worker_frame(
+    stdin: &mut WorkerWriter,
+    frame: &HostFrame,
+    stop: &mut watch::Receiver<bool>,
+) -> Result<(), PluginFailure> {
+    tokio::select! {
+        biased;
+        _ = stop.wait_for(|value| *value) => Err(PluginFailure::stopped()),
+        result = tokio::time::timeout(PIPE_WRITE_TIMEOUT, protocol::write_async(stdin, frame)) => {
+            result.map_err(|_| PluginFailure::new("timeout", "插件进程未接收消息"))?
+                .map_err(|_| PluginFailure::protocol())
+        }
+    }
+}
+
+fn settle_invocation(caller: &mut Option<oneshot::Sender<Outcome>>, outcome: Outcome) {
+    if let Some(sender) = caller.take() {
+        let _ = sender.send(outcome);
+    }
+}
+
+async fn wait_shutdown_signal(signal: &mut Option<watch::Receiver<Option<Deactivation>>>) {
+    match signal {
+        Some(signal) => {
+            let _ = signal.wait_for(Option::is_some).await;
+        }
+        None => std::future::pending::<()>().await,
+    }
+}
+
+async fn wait_caller_closed(caller: &mut Option<oneshot::Sender<Outcome>>) {
+    match caller {
+        Some(sender) => sender.closed().await,
+        None => std::future::pending::<()>().await,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_invocation(
+    id: u64,
+    method: String,
+    args: Value,
+    context: CallContext,
+    class: RouteClass,
+    permit: Option<PagePermit>,
+    caller: Option<oneshot::Sender<Outcome>>,
+    host: HostCallback,
+    observer: Option<RuntimeObserver>,
+    outbound: mpsc::UnboundedSender<HostFrame>,
+    done: mpsc::UnboundedSender<TaskDone>,
+    stop: watch::Receiver<bool>,
+    shutdown: Option<watch::Receiver<Option<Deactivation>>>,
+    operation: String,
+) -> Route {
+    let started_at = Instant::now();
+    let invocation = method.clone();
+    let data = args.clone();
+    let _ = outbound.send(HostFrame::Invoke {
+        id,
+        method: method.clone(),
+        args: args.clone(),
+        native_codec: native_codec::host_mode(),
+    });
+    let (to_task, from_central) = mpsc::unbounded_channel();
+    let task_operation = operation.clone();
+    let handle = tokio::spawn(async move {
+        let result = run_invocation(
+            id,
+            method,
+            data,
+            invocation,
+            context,
+            caller,
+            host,
+            observer,
+            outbound,
+            from_central,
+            stop,
+            shutdown,
+            task_operation,
+        )
+        .await;
+        let (failure, fatal) = match &result {
+            Ok(outcome) => (outcome.as_ref().err().cloned(), false),
+            Err(failure) => (Some(failure.clone()), true),
+        };
+        let _ = done.send(TaskDone { id, failure, fatal });
+        let _ = result;
+    });
+    Route {
+        to_task,
+        handle,
+        _permit: permit,
+        class,
+        operation,
+        started_at,
+    }
+}
+
+enum InvocationEvent {
+    Stop,
+    Shutdown,
+    CallerClosed,
+    CancelSignal,
+    TerminalChanged,
+    BudgetChanged,
+    Timeout,
+    Drain,
+    Frame(Option<WorkerFrame>),
+    Work(Option<Result<(u64, Outcome), tokio::task::JoinError>>),
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_invocation(
+    invocation_id: u64,
+    method: String,
+    data: Value,
+    invocation: String,
+    context: CallContext,
+    mut caller: Option<oneshot::Sender<Outcome>>,
+    host: HostCallback,
+    observer: Option<RuntimeObserver>,
+    outbound: mpsc::UnboundedSender<HostFrame>,
+    mut inbound: mpsc::UnboundedReceiver<WorkerFrame>,
+    mut stop: watch::Receiver<bool>,
+    mut shutdown: Option<watch::Receiver<Option<Deactivation>>>,
+    operation: String,
+) -> Result<Outcome, PluginFailure> {
+    let _ = method;
+    let budget = context.budget.clone();
+    let terminal = context.terminal.clone();
+    let cancel = context.cancel.clone();
+    let mut timeout = Box::pin(tokio::time::sleep_until(budget.next_deadline()));
+    let mut drain = Box::pin(tokio::time::sleep_until(
+        tokio::time::Instant::now() + CANCEL_DRAIN_TIMEOUT,
+    ));
+    let mut budget_changed = budget.subscribe();
+    let mut cancel_changed = cancel.subscribe();
+    let mut terminal_changed = terminal.subscribe();
+    let mut active_caps = std::collections::HashMap::<u64, watch::Sender<bool>>::new();
+    let mut work = JoinSet::new();
+    let mut abort: Option<CancelReason> = None;
+    let result = loop {
+        let event = tokio::select! {
+            biased;
+            _ = stop.wait_for(|value| *value) => InvocationEvent::Stop,
+            _ = wait_shutdown_signal(&mut shutdown), if abort.is_none() => InvocationEvent::Shutdown,
+            _ = wait_caller_closed(&mut caller), if abort.is_none() => InvocationEvent::CallerClosed,
+            _ = cancel_changed.wait_for(|value| *value), if abort.is_none() => InvocationEvent::CancelSignal,
+            _ = terminal_changed.changed(), if abort.is_none() => InvocationEvent::TerminalChanged,
+            _ = budget_changed.changed(), if abort.is_none() => InvocationEvent::BudgetChanged,
+            _ = &mut timeout, if abort.is_none() => InvocationEvent::Timeout,
+            _ = &mut drain, if abort.is_some() => InvocationEvent::Drain,
+            frame = inbound.recv() => InvocationEvent::Frame(frame),
+            result = work.join_next(), if !work.is_empty() => InvocationEvent::Work(result),
+        };
+        match event {
+            InvocationEvent::Stop => break Err(PluginFailure::stopped()),
+            InvocationEvent::Shutdown
+            | InvocationEvent::CallerClosed
+            | InvocationEvent::CancelSignal
+            | InvocationEvent::TerminalChanged => {
+                if abort.is_some() {
+                    continue;
+                }
+                let outcome = match terminal.result() {
+                    Some(outcome) => outcome,
+                    None => terminal.cancel(tokio::time::Instant::now(), &budget),
+                };
+                settle_invocation(&mut caller, outcome);
+                let reason = terminal.cancel_reason().unwrap_or(CancelReason::Cancelled);
+                abort = Some(reason);
+                for cancel in active_caps.values() {
+                    let _ = cancel.send(true);
+                }
+                let sent = outbound
+                    .send(HostFrame::Cancel {
+                        id: invocation_id,
+                        reason,
+                    })
+                    .map_err(|_| PluginFailure::disconnected());
+                if let Err(failure) = sent {
+                    break Err(failure);
+                }
+                drain
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + CANCEL_DRAIN_TIMEOUT);
+            }
+            InvocationEvent::BudgetChanged => {
+                timeout.as_mut().reset(budget.next_deadline());
+            }
+            InvocationEvent::Timeout => {
+                if abort.is_some() {
+                    continue;
+                }
+                let outcome = terminal.deadline(&budget);
+                settle_invocation(&mut caller, outcome);
+                let reason = terminal.cancel_reason().unwrap_or(CancelReason::Timeout);
+                abort = Some(reason);
+                for cancel in active_caps.values() {
+                    let _ = cancel.send(true);
+                }
+                let sent = outbound
+                    .send(HostFrame::Cancel {
+                        id: invocation_id,
+                        reason,
+                    })
+                    .map_err(|_| PluginFailure::disconnected());
+                if let Err(failure) = sent {
+                    break Err(failure);
+                }
+                drain
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + CANCEL_DRAIN_TIMEOUT);
+            }
+            InvocationEvent::Drain => {
+                let reason = abort.unwrap_or(CancelReason::Timeout);
+                break Err(cancel_failure(reason));
+            }
+            InvocationEvent::Frame(frame) => match frame {
+                Some(WorkerFrame::Call {
+                    id: call_id,
+                    method,
+                    mut args,
+                    programmatic,
+                    ..
+                }) => {
+                    if let Some(reason) = abort {
+                        let outcome = Err(cancel_failure(reason));
+                        if outbound
+                            .send(HostFrame::Complete {
+                                id: call_id,
+                                outcome,
+                                invocation: Some(invocation_id),
+                            })
+                            .is_err()
+                        {
+                            break Err(PluginFailure::disconnected());
+                        }
+                        continue;
+                    }
+                    let _ = &mut args;
+                    if active_caps.len() >= MAX_PARALLEL_CALLS {
+                        break Err(PluginFailure::new(
+                            "limit_exceeded",
+                            "插件运行中的调用数量过多",
+                        ));
+                    }
+                    let (cap_cancel, mut cancelled) = watch::channel(false);
+                    let host = host.clone();
+                    let observer = observer.clone();
+                    let cap_operation = operation.clone();
+                    let mut trusted_context = data.clone();
+                    if programmatic && let Some(context) = trusted_context.as_object_mut() {
+                        context.insert("userInitiated".into(), Value::Bool(false));
+                        if let Some(nested) =
+                            context.get_mut("context").and_then(Value::as_object_mut)
+                        {
+                            nested.insert("userInitiated".into(), Value::Bool(false));
+                        }
+                    }
+                    let call = PluginCall {
+                        method,
+                        args,
+                        invocation: invocation.clone(),
+                        operation: cap_operation.clone(),
+                        context: trusted_context,
+                        programmatic,
+                        cancelled: cancelled.clone(),
+                        deadline: Some(budget.next_deadline()),
+                        budget: Some(budget.clone()),
+                    };
+                    active_caps.insert(call_id, cap_cancel);
+                    work.spawn(async move {
+                        let started_at = Instant::now();
+                        let track =
+                            !call.method.starts_with('$') && call.invocation != "deactivate";
+                        let outcome = tokio::select! {
+                            _ = cancelled.changed() => Err(PluginFailure::stopped()),
+                            outcome = async {
+                                if call.method == "$delay" {
+                                    delay(&call.args).await
+                                } else {
+                                    host(call).await
+                                }
+                            } => outcome,
+                        };
+                        if track && let Some(observer) = observer {
+                            observer(
+                                &cap_operation,
+                                RuntimePhase::Capability,
+                                started_at.elapsed(),
+                                outcome.as_ref().err(),
+                            );
+                        }
+                        (call_id, outcome)
+                    });
+                }
+                Some(WorkerFrame::Cancel { id: call_id, .. }) => {
+                    if let Some(cancel) = active_caps.get(&call_id) {
+                        let _ = cancel.send(true);
+                    }
+                }
+                Some(WorkerFrame::Return {
+                    id: returned,
+                    outcome,
+                }) if returned == invocation_id => {
+                    if let Some(reason) = abort {
+                        break Ok(Err(cancel_failure(reason)));
+                    }
+                    let final_outcome = terminal.commit(outcome);
+                    settle_invocation(&mut caller, final_outcome.clone());
+                    break Ok(final_outcome);
+                }
+                Some(_) => break Err(PluginFailure::protocol()),
+                None => break Err(PluginFailure::disconnected()),
+            },
+            InvocationEvent::Work(result) => {
+                let Some(Ok((call_id, mut outcome))) = result else {
+                    break Err(PluginFailure::protocol());
+                };
+                active_caps.remove(&call_id);
+                if let Some(reason) = abort {
+                    outcome = Err(cancel_failure(reason));
+                }
+                if outbound
+                    .send(HostFrame::Complete {
+                        id: call_id,
+                        outcome,
+                        invocation: Some(invocation_id),
+                    })
+                    .is_err()
+                {
+                    break Err(PluginFailure::disconnected());
+                }
+            }
+        }
+    };
+    for cancel in active_caps.values() {
+        let _ = cancel.send(true);
+    }
+    work.abort_all();
+    match &result {
+        Ok(outcome) => settle_invocation(&mut caller, outcome.clone()),
+        Err(failure) => settle_invocation(&mut caller, Err(failure.clone())),
+    }
+    result
+}
+
 struct Connection {
     stdin: WorkerWriter,
     incoming: mpsc::Receiver<WorkerFrame>,
@@ -661,6 +1353,7 @@ struct Connection {
     observer: Option<RuntimeObserver>,
 }
 
+#[allow(dead_code)]
 enum Completion<'a> {
     Startup(&'a mut watch::Receiver<bool>),
     Invocation {
@@ -885,6 +1578,7 @@ impl Connection {
                         method,
                         args,
                         programmatic,
+                        ..
                     }) => {
                         if id <= self.last_call_id || !valid_method(&method) || args.len() > 32 {
                             break Err(PluginFailure::protocol());
@@ -893,7 +1587,14 @@ impl Connection {
                         if let Some(reason) = abort {
                             let outcome = Err(cancel_failure(reason));
                             if let Err(error) = self
-                                .write(&HostFrame::Complete { id, outcome }, &mut stop)
+                                .write(
+                                    &HostFrame::Complete {
+                                        id,
+                                        outcome,
+                                        invocation: None,
+                                    },
+                                    &mut stop,
+                                )
                                 .await
                             {
                                 break Err(error);
@@ -956,7 +1657,7 @@ impl Connection {
                             (id, outcome)
                         });
                     }
-                    Some(WorkerFrame::Cancel { id }) => {
+                    Some(WorkerFrame::Cancel { id, .. }) => {
                         if let Some(cancel) = active.get(&id) {
                             let _ = cancel.send(true);
                         }
@@ -987,7 +1688,14 @@ impl Connection {
                         outcome = Err(cancel_failure(reason));
                     }
                     if let Err(error) = self
-                        .write(&HostFrame::Complete { id, outcome }, &mut stop)
+                        .write(
+                            &HostFrame::Complete {
+                                id,
+                                outcome,
+                                invocation: None,
+                            },
+                            &mut stop,
+                        )
                         .await
                     {
                         break Err(error);
