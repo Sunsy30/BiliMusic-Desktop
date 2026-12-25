@@ -20,6 +20,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
 import android.widget.LinearLayout
+import androidx.core.content.ContextCompat
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import app.tauri.plugin.Invoke
@@ -1308,11 +1309,7 @@ class BackgroundPlaybackTest {
             }
         val app = service.applicationContext
         val filter = IntentFilter(Intent.ACTION_MEDIA_BUTTON)
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            app.registerReceiver(fallback, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            app.registerReceiver(fallback, filter)
-        }
+        ContextCompat.registerReceiver(app, fallback, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         try {
             val intent = mediaKeyIntent(key).addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY)
             app.sendOrderedBroadcast(intent, null)
