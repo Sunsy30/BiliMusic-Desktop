@@ -378,13 +378,16 @@ impl PluginRuntime {
                 let mut stopped = false;
                 let mut transport_gone = false;
                 loop {
-                    if deactivation.is_some() && !cleanup_started && active.is_empty() {
+                    if let Some(deactivation) = deactivation.as_ref()
+                        && !cleanup_started
+                        && active.is_empty()
+                    {
                         cleanup_started = true;
                         let Deactivation {
                             context,
                             deadline,
                             started_at,
-                        } = deactivation.as_ref().expect("checked");
+                        } = deactivation;
                         let cleanup_started_at = *started_at;
                         let cleanup_now = tokio::time::Instant::now();
                         let cleanup = if *stop_signal.borrow() || *deadline <= cleanup_now {

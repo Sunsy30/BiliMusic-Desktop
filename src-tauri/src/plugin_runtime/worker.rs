@@ -1687,7 +1687,7 @@ mod tests {
                 WorkerFrame::Cancel { id, invocation } if id == call_a && invocation == Some(2) => {
                     saw_cap_cancel = true;
                 }
-                WorkerFrame::Return { id, outcome } if id == 2 => break outcome,
+                WorkerFrame::Return { id: 2, outcome } => break outcome,
                 other => panic!("unexpected frame while cancelling: {other:?}"),
             }
         };
@@ -2108,7 +2108,10 @@ mod tests {
         let mut saw_cancel = false;
         let cancelled = loop {
             match next_worker_frame(&worker.output) {
-                WorkerFrame::Cancel { invocation, .. } if invocation == Some(2) => {
+                WorkerFrame::Cancel {
+                    invocation: Some(2),
+                    ..
+                } => {
                     saw_cancel = true;
                 }
                 WorkerFrame::Return { id: 2, outcome } => break outcome,

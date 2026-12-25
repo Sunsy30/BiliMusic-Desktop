@@ -267,14 +267,8 @@ impl PageQueue {
                     }
                     *queue = kept;
                 }
-                let mut control_dropped_ref = &mut control_dropped;
-                let mut ordinary_dropped_ref = &mut ordinary_dropped;
-                retain(&mut bucket.control, &mut removed, &mut control_dropped_ref);
-                retain(
-                    &mut bucket.ordinary,
-                    &mut removed,
-                    &mut ordinary_dropped_ref,
-                );
+                retain(&mut bucket.control, &mut removed, &mut control_dropped);
+                retain(&mut bucket.ordinary, &mut removed, &mut ordinary_dropped);
             }
             for _ in 0..control_dropped {
                 Self::decrement(state, &page, PageJobKind::Control);
