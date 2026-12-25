@@ -1,9 +1,10 @@
-// Private host-capability transport for the shared standard UI context.
+// Narrow host-capability transport for the shared standard UI context.
 //
-// The page bundle never receives the logic entry bridge. Only this narrow
-// request/complete loop is exposed while standard UI page jobs run; pending
-// capabilities are scoped to the active page job so cancelling one page never
-// rejects another page's requests.
+// The page bundle never receives the logic entry bridge. This module owns the
+// page-scoped request/complete loop: public non-`$` SDK methods go through the
+// host's normal argument validation and manifest permission checks, while
+// pending capabilities stay scoped to the active page job so cancelling one
+// page never rejects another page's requests.
 const send = globalThis.__bilimusicStandardSend
 delete globalThis.__bilimusicStandardSend
 const parse = JSON.parse
@@ -37,6 +38,9 @@ export function setInvocation(invocation) {
 export function request(method, args) {
   if (typeof method !== 'string' || !method) {
     return Promise.reject(error('invalid_argument', '主机能力名称无效'))
+  }
+  if (method.startsWith('$')) {
+    return Promise.reject(error('permission_denied', '标准页不能调用内部宿主方法'))
   }
   const invocation = currentInvocation
   const ids = bucket(invocation, true)
@@ -96,14 +100,14 @@ export function count() {
   return bucket(currentInvocation, false)?.size ?? 0
 }
 
+export function resolved(value) {
+  return Promise.resolve(value)
+}
+
+// Page bundles only see the request entry. Invocation, completion and
+// cancellation controls remain private module exports used by the host.
 Object.defineProperty(globalThis, '__bilimusicStandardRuntime', {
-  value: Object.freeze({
-    request,
-    setInvocation,
-    complete,
-    cancelPending,
-    count,
-  }),
+  value: Object.freeze({ request }),
   enumerable: false,
   writable: false,
   configurable: false,

@@ -629,6 +629,13 @@ fn drain_active<'js>(
     }
 }
 
+fn take_opening<'js>(active: &mut ActiveInvocation<'js>) -> Option<standard::StandardOpen<'js>> {
+    match &mut active.kind {
+        ActiveInvocationKind::Standard { opening, .. } => opening.take(),
+        ActiveInvocationKind::Logic { .. } => None,
+    }
+}
+
 fn poll_active<'js>(
     active: &mut ActiveInvocation<'js>,
     logic_ctx: &Ctx<'js>,
@@ -636,9 +643,10 @@ fn poll_active<'js>(
     bridge: &Bridge<'js>,
     pages: &standard::Pages<'js>,
     budget: &Budget,
-) -> Result<Option<(Outcome, Option<(String, Function<'js>)>)>, PluginFailure> {
+) -> Result<Option<(Outcome, Option<standard::StandardOpen<'js>>)>, PluginFailure> {
     if let Some(failure) = active.pending_failure.take() {
-        return Ok(Some((Err(failure), None)));
+        let opening = take_opening(active);
+        return Ok(Some((Err(failure), opening)));
     }
     loop {
         let result = match &active.kind {
@@ -648,22 +656,41 @@ fn poll_active<'js>(
         match result {
             Some(Ok(value)) => {
                 let cancelled = active.cancel_processed.or_else(|| active.state.reason());
-                if cancelled.is_none()
-                    && let ActiveInvocationKind::Standard { promise, opening } = &mut active.kind
-                    && matches!(opening, Some(standard::StandardOpen::Factory { .. }))
-                {
-                    let Some(standard::StandardOpen::Factory { page, data }) = opening.take()
-                    else {
-                        unreachable!();
+                let convert_factory = cancelled.is_none()
+                    && matches!(
+                        &active.kind,
+                        ActiveInvocationKind::Standard { opening: Some(open), .. } if open.is_factory()
+                    );
+                if convert_factory {
+                    let advance = match &mut active.kind {
+                        ActiveInvocationKind::Standard { promise, opening } => {
+                            let Some(open) = opening.as_mut() else {
+                                unreachable!();
+                            };
+                            match open.take_data() {
+                                None => Err(PluginFailure::new("internal", "标准页面工厂状态无效")),
+                                Some(data) => match Function::from_value(value) {
+                                    Err(_) => Err(PluginFailure::new(
+                                        "internal",
+                                        "标准页面工厂未返回页面处理函数",
+                                    )),
+                                    Ok(handler) => match handler.call::<_, Promise>((data,)) {
+                                        Ok(next) => {
+                                            *promise = next;
+                                            open.set_handler(handler);
+                                            Ok(())
+                                        }
+                                        Err(_) => Err(budget.failure(ui_ctx)),
+                                    },
+                                },
+                            }
+                        }
+                        ActiveInvocationKind::Logic { .. } => unreachable!(),
                     };
-                    let handler = Function::from_value(value).map_err(|_| {
-                        PluginFailure::new("internal", "标准页面工厂未返回页面处理函数")
-                    })?;
-                    let next = handler
-                        .call::<_, Promise>((data,))
-                        .map_err(|_| budget.failure(ui_ctx))?;
-                    *promise = next;
-                    *opening = Some(standard::StandardOpen::Handler { page, handler });
+                    if let Err(failure) = advance {
+                        let opening = take_opening(active);
+                        return Ok(Some((Err(failure), opening)));
+                    }
                     let job_failure = &mut active.job_failure;
                     drain_jobs_for(ui_ctx, budget, job_failure)?;
                     continue;
@@ -700,22 +727,7 @@ fn poll_active<'js>(
                         }
                     }
                 };
-                let opening = match &mut active.kind {
-                    ActiveInvocationKind::Standard { opening, .. } => {
-                        if outcome.is_ok() {
-                            match opening.take() {
-                                Some(standard::StandardOpen::Handler { page, handler }) => {
-                                    Some((page, handler))
-                                }
-                                Some(standard::StandardOpen::Factory { .. }) | None => None,
-                            }
-                        } else {
-                            *opening = None;
-                            None
-                        }
-                    }
-                    ActiveInvocationKind::Logic { .. } => None,
-                };
+                let opening = take_opening(active);
                 return Ok(Some((outcome, opening)));
             }
             Some(Err(_)) => {
@@ -723,7 +735,8 @@ fn poll_active<'js>(
                     ActiveInvocationKind::Logic { .. } => budget.failure(logic_ctx),
                     ActiveInvocationKind::Standard { .. } => budget.failure(ui_ctx),
                 };
-                return Ok(Some((Err(failure), None)));
+                let opening = take_opening(active);
+                return Ok(Some((Err(failure), opening)));
             }
             None => {
                 let pending = match &active.kind {
@@ -735,7 +748,8 @@ fn poll_active<'js>(
                 };
                 if let Some(reason) = active.cancel_processed.or_else(|| active.state.reason()) {
                     if active.cancel_processed.is_some() || pending == 0 {
-                        return Ok(Some((Err(cancel_failure(reason)), None)));
+                        let opening = take_opening(active);
+                        return Ok(Some((Err(cancel_failure(reason)), opening)));
                     }
                     return Ok(None);
                 }
@@ -744,7 +758,8 @@ fn poll_active<'js>(
                         .job_failure
                         .take()
                         .unwrap_or_else(|| PluginFailure::new("internal", "插件没有完成当前操作"));
-                    return Ok(Some((Err(failure), None)));
+                    let opening = take_opening(active);
+                    return Ok(Some((Err(failure), opening)));
                 }
                 return Ok(None);
             }
@@ -803,13 +818,18 @@ fn settle_ready<'js, W: Write>(
             forced = true;
         }
         match polled {
-            Ok(Some((outcome, opening))) => {
+            Ok(Some((mut outcome, opening))) => {
                 let invocation = active.remove(index);
                 input.finish(invocation.id);
-                if let Some((page, handler)) = opening
-                    && outcome.is_ok()
-                {
-                    pages.finish_opening(page, handler);
+                if let Some(mut open) = opening {
+                    if outcome.is_ok() && open.is_handler() {
+                        let handler = open.take_handler().expect("opening handler checked");
+                        if !pages.finish_opening(open.page(), open.reservation(), handler) {
+                            outcome = Err(standard::stale());
+                        }
+                    } else {
+                        pages.release_opening(open.page(), open.reservation());
+                    }
                 }
                 outbox
                     .borrow_mut()
@@ -834,6 +854,9 @@ fn settle_ready<'js, W: Write>(
                 index += 1;
             }
             Err(failure) => {
+                if let Some(open) = take_opening(&mut active[index]) {
+                    pages.release_opening(open.page(), open.reservation());
+                }
                 let invocation = active.remove(index);
                 input.finish(invocation.id);
                 outbox
@@ -1516,6 +1539,11 @@ mod tests {
                     .resolve(&ctx, "code/ui.js", "preact/hooks", None)
                     .is_err()
             );
+            assert!(
+                modules
+                    .resolve(&ctx, "code/ui.js", "bilimusic/standard-ui.mjs", None)
+                    .is_err()
+            );
             assert_eq!(
                 modules.resolve(&ctx, "code/ui.js", "preact", None).unwrap(),
                 PREACT
@@ -1826,6 +1854,331 @@ mod tests {
         assert!(matches!(
             next_worker_frame(&worker.output),
             WorkerFrame::Return { id: 2, outcome: Ok(Value::String(value)) } if value == "event-ok"
+        ));
+        worker.finish();
+    }
+
+    const STANDARD_PRIVATE_METHOD_SOURCE: &str = r#"
+        export default async function(page, initial) {
+            return async msg => {
+                if (msg.kind === 'open') return 'ready'
+                const runtime = globalThis.__bilimusicStandardRuntime
+                if (!runtime) return 'missing'
+                try {
+                    await runtime.request('$subscribe', [])
+                    return 'unexpected'
+                } catch (failure) {
+                    return failure.code
+                }
+            }
+        }
+    "#;
+
+    const STANDARD_PUBLIC_SURFACE_SOURCE: &str = r#"
+        export default async function(page, initial) {
+            return async msg => {
+                if (msg.kind === 'open') return 'ready'
+                const runtime = globalThis.__bilimusicStandardRuntime
+                return [
+                    typeof runtime.request,
+                    typeof runtime.complete,
+                    typeof runtime.cancelPending,
+                    typeof runtime.setInvocation,
+                    typeof runtime.count,
+                    typeof runtime.resolved,
+                    typeof globalThis.__bilimusicStandardSend,
+                    typeof globalThis.__bilimusicRuntimeSend,
+                ].join(',')
+            }
+        }
+    "#;
+
+    #[test]
+    fn standard_ui_public_runtime_exposes_only_request() {
+        let worker = ObservedWorker::start("export function activate(){}", 0);
+        worker.invoke_raw(
+            1,
+            "$standard",
+            json!({
+                "page": "surface",
+                "entry": "code/view.js",
+                "source": STANDARD_PUBLIC_SURFACE_SOURCE,
+                "message": {"kind": "open", "value": "ready"}
+            }),
+            0,
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 1, outcome: Ok(Value::String(value)) } if value == "ready"
+        ));
+        worker.invoke_raw(
+            2,
+            "$standard",
+            json!({"page": "surface", "message": {"kind": "event", "action": "probe"}}),
+            0,
+        );
+        match next_worker_frame(&worker.output) {
+            WorkerFrame::Return {
+                id: 2,
+                outcome: Ok(Value::String(value)),
+            } => assert_eq!(
+                value,
+                "function,undefined,undefined,undefined,undefined,undefined,undefined,undefined"
+            ),
+            other => panic!("unexpected public surface result: {other:?}"),
+        }
+        worker.finish();
+    }
+
+    #[test]
+    fn standard_ui_host_capabilities_reject_internal_methods_before_dispatch() {
+        let worker = ObservedWorker::start("export function activate(){}", 0);
+        worker.invoke_raw(
+            1,
+            "$standard",
+            json!({
+                "page": "guard",
+                "entry": "code/view.js",
+                "source": STANDARD_PRIVATE_METHOD_SOURCE,
+                "message": {"kind": "open", "value": "ready"}
+            }),
+            0,
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 1, outcome: Ok(Value::String(value)) } if value == "ready"
+        ));
+        worker.invoke_raw(
+            2,
+            "$standard",
+            json!({"page": "guard", "message": {"kind": "event", "action": "probe"}}),
+            0,
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 2, outcome: Ok(Value::String(value)) } if value == "permission_denied"
+        ));
+        worker.finish();
+    }
+
+    #[test]
+    fn standard_ui_concurrent_same_page_open_is_rejected() {
+        let worker = ObservedWorker::start("export function activate(){}", 0);
+        worker.invoke_raw(
+            1,
+            "$standard",
+            json!({
+                "page": "same",
+                "entry": "code/view.js",
+                "source": STANDARD_ASYNC_OPEN_SOURCE,
+                "message": {"kind": "open", "value": "ready"}
+            }),
+            0,
+        );
+        let call = match next_worker_frame(&worker.output) {
+            WorkerFrame::Call {
+                id,
+                method,
+                invocation,
+                ..
+            } if method == "host.getInfo" && invocation == Some(1) => id,
+            other => panic!("unexpected frame: {other:?}"),
+        };
+        worker.invoke_raw(
+            2,
+            "$standard",
+            json!({
+                "page": "same",
+                "entry": "code/view.js",
+                "source": STANDARD_ASYNC_OPEN_SOURCE,
+                "message": {"kind": "open", "value": "other"}
+            }),
+            0,
+        );
+        match next_worker_frame(&worker.output) {
+            WorkerFrame::Return {
+                id: 2,
+                outcome: Err(failure),
+            } => assert_eq!(failure.code, "busy"),
+            other => panic!("concurrent open should be busy: {other:?}"),
+        }
+        send_host_frame(
+            &worker.input,
+            &HostFrame::Complete {
+                id: call,
+                outcome: Ok(json!({"platform": "host-open"})),
+                invocation: Some(1),
+            },
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 1, outcome: Ok(Value::String(value)) } if value == "ready:host-open"
+        ));
+        worker.invoke_raw(
+            3,
+            "$standard",
+            json!({"page": "same", "message": {"kind": "event", "action": "ping"}}),
+            0,
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 3, outcome: Ok(Value::String(value)) } if value == "event-ok"
+        ));
+        worker.finish();
+    }
+
+    #[test]
+    fn standard_ui_inflight_opens_reserve_capacity_until_released() {
+        let worker = ObservedWorker::start("export function activate(){}", 0);
+        let open = |id: u64, page: &str| {
+            worker.invoke_raw(
+                id,
+                "$standard",
+                json!({
+                    "page": page,
+                    "entry": "code/view.js",
+                    "source": STANDARD_ASYNC_OPEN_SOURCE,
+                    "message": {"kind": "open", "value": "ready"}
+                }),
+                0,
+            );
+        };
+        let next_call = |invocation: u64| match next_worker_frame(&worker.output) {
+            WorkerFrame::Call {
+                id,
+                method,
+                invocation: Some(found),
+                ..
+            } if method == "host.getInfo" && found == invocation => id,
+            other => panic!("unexpected frame for {invocation}: {other:?}"),
+        };
+        let complete = |call: u64, invocation: u64, outcome: Result<Value, PluginFailure>| {
+            send_host_frame(
+                &worker.input,
+                &HostFrame::Complete {
+                    id: call,
+                    outcome,
+                    invocation: Some(invocation),
+                },
+            );
+        };
+        let mut calls = Vec::new();
+        for (index, page) in ["p0", "p1", "p2", "p3"].into_iter().enumerate() {
+            let id = index as u64 + 1;
+            open(id, page);
+            calls.push(next_call(id));
+        }
+        // A fifth in-flight open exceeds the four-page limit.
+        open(5, "p4");
+        match next_worker_frame(&worker.output) {
+            WorkerFrame::Return {
+                id: 5,
+                outcome: Err(failure),
+            } => assert_eq!(failure.code, "busy"),
+            other => panic!("fifth in-flight open should be busy: {other:?}"),
+        }
+        // Factory failure releases p0's reservation.
+        complete(
+            calls[0],
+            1,
+            Err(PluginFailure::new("internal", "factory failed")),
+        );
+        match next_worker_frame(&worker.output) {
+            WorkerFrame::Return {
+                id: 1,
+                outcome: Err(failure),
+            } => assert_eq!(failure.code, "internal"),
+            other => panic!("failed open should return failure: {other:?}"),
+        }
+        open(6, "p4");
+        calls.push(next_call(6));
+        complete(calls[4], 6, Ok(json!({"platform": "p4"})));
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 6, outcome: Ok(Value::String(value)) } if value == "ready:p4"
+        ));
+        // Cancellation releases p1's reservation.
+        send_host_frame(
+            &worker.input,
+            &HostFrame::Cancel {
+                id: 2,
+                reason: CancelReason::Cancelled,
+            },
+        );
+        let mut saw_cancel = false;
+        let cancelled = loop {
+            match next_worker_frame(&worker.output) {
+                WorkerFrame::Cancel { invocation, .. } if invocation == Some(2) => {
+                    saw_cancel = true;
+                }
+                WorkerFrame::Return { id: 2, outcome } => break outcome,
+                other => panic!("unexpected frame while cancelling open: {other:?}"),
+            }
+        };
+        assert!(
+            saw_cancel,
+            "cancelled open should cancel its host capability"
+        );
+        assert_eq!(cancelled.unwrap_err().code, "cancelled");
+        open(7, "p5");
+        calls.push(next_call(7));
+        complete(calls[5], 7, Ok(json!({"platform": "p5"})));
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 7, outcome: Ok(Value::String(value)) } if value == "ready:p5"
+        ));
+        // Closing an in-flight open releases p2 and rejects its late handler.
+        worker.invoke_raw(
+            8,
+            "$standard",
+            json!({"page": "p2", "message": {"kind": "close"}}),
+            0,
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return {
+                id: 8,
+                outcome: Ok(Value::Null)
+            }
+        ));
+        open(9, "p2");
+        let fresh = next_call(9);
+        complete(calls[2], 3, Ok(json!({"platform": "stale"})));
+        match next_worker_frame(&worker.output) {
+            WorkerFrame::Return {
+                id: 3,
+                outcome: Err(failure),
+            } => assert_eq!(failure.code, "stale_context"),
+            other => panic!("closed open should be stale: {other:?}"),
+        }
+        // The late completion must not register the old handler on the new open.
+        worker.invoke_raw(
+            10,
+            "$standard",
+            json!({"page": "p2", "message": {"kind": "event", "action": "ping"}}),
+            0,
+        );
+        match next_worker_frame(&worker.output) {
+            WorkerFrame::Return {
+                id: 10,
+                outcome: Err(failure),
+            } => assert_eq!(failure.code, "stale_context"),
+            other => panic!("new open should still be pending: {other:?}"),
+        }
+        complete(fresh, 9, Ok(json!({"platform": "fresh"})));
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 9, outcome: Ok(Value::String(value)) } if value == "ready:fresh"
+        ));
+        worker.invoke_raw(
+            11,
+            "$standard",
+            json!({"page": "p2", "message": {"kind": "event", "action": "ping"}}),
+            0,
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 11, outcome: Ok(Value::String(value)) } if value == "event-ok"
         ));
         worker.finish();
     }

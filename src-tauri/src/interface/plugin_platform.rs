@@ -4235,6 +4235,11 @@ mod tests {
             ("activate", "blob.read", json!({"queueResolution": true})),
             ("prepare", "blob.read", json!({})),
             ("deactivate", "blob.read", json!({})),
+            (
+                "$standard",
+                "blob.read",
+                json!({"page": "page", "message": {"kind": "event"}}),
+            ),
             ("command", "$artwork", json!({})),
         ] {
             assert!(
@@ -4246,6 +4251,23 @@ mod tests {
         }
         host.set_blob_direct_debug(false);
         assert!(bridge.direct_adapter(&read).is_none());
+    }
+
+    #[test]
+    fn standard_page_capability_calls_use_frontend_validation_instead_of_direct_adapters() {
+        let host = PluginHost::default();
+        host.set_blob_direct_debug(true);
+        let call = plugin_call(
+            "$standard",
+            "blob.read",
+            json!({"page": "page", "message": {"kind": "event"}}),
+        );
+        assert!(!normal_logical_context(&call));
+        assert!(host.bridge.direct_adapter(&call).is_none());
+        let logical = plugin_call("view", "blob.read", json!({}));
+        assert!(normal_logical_context(&logical));
+        assert!(host.bridge.direct_adapter(&logical).is_some());
+        host.set_blob_direct_debug(false);
     }
 
     #[test]

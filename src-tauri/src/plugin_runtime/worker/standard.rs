@@ -18,17 +18,47 @@ struct StandardBridge<'js> {
     cancel_pending: Function<'js>,
     count: Function<'js>,
     set_invocation: Function<'js>,
+    resolved: Function<'js>,
 }
 
-pub(super) enum StandardOpen<'js> {
-    Factory {
-        page: String,
-        data: JsValue<'js>,
-    },
-    Handler {
-        page: String,
-        handler: Function<'js>,
-    },
+/// An opening page owns one reservation in `Pages::opening` until its handler
+/// is installed. The reservation keeps concurrent opens from sharing a page or
+/// crossing the four-page limit while the factory runs asynchronously.
+pub(super) struct StandardOpen<'js> {
+    page: String,
+    reservation: u64,
+    handler: Option<Function<'js>>,
+    data: Option<JsValue<'js>>,
+}
+
+impl<'js> StandardOpen<'js> {
+    pub(super) fn page(&self) -> &str {
+        &self.page
+    }
+
+    pub(super) fn reservation(&self) -> u64 {
+        self.reservation
+    }
+
+    pub(super) fn is_factory(&self) -> bool {
+        self.handler.is_none() && self.data.is_some()
+    }
+
+    pub(super) fn is_handler(&self) -> bool {
+        self.handler.is_some()
+    }
+
+    pub(super) fn take_data(&mut self) -> Option<JsValue<'js>> {
+        self.data.take()
+    }
+
+    pub(super) fn set_handler(&mut self, handler: Function<'js>) {
+        self.handler = Some(handler);
+    }
+
+    pub(super) fn take_handler(&mut self) -> Option<Function<'js>> {
+        self.handler.take()
+    }
 }
 
 pub(super) struct StandardJob<'js> {
@@ -39,6 +69,8 @@ pub(super) struct StandardJob<'js> {
 pub(super) struct Pages<'js> {
     factories: HashMap<String, Function<'js>>,
     instances: HashMap<String, Function<'js>>,
+    opening: HashMap<String, u64>,
+    next_reservation: u64,
     mode: Rc<Cell<u8>>,
     stats: Arc<NativeCodecStats>,
     text_mode: Option<Function<'js>>,
@@ -56,6 +88,8 @@ impl<'js> Pages<'js> {
         Self {
             factories: HashMap::new(),
             instances: HashMap::new(),
+            opening: HashMap::new(),
+            next_reservation: 0,
             mode,
             stats,
             text_mode: None,
@@ -73,7 +107,7 @@ impl<'js> Pages<'js> {
     }
 }
 
-fn stale() -> PluginFailure {
+pub(super) fn stale() -> PluginFailure {
     PluginFailure::new("stale_context", "标准页面实例已失效")
 }
 
@@ -125,6 +159,7 @@ impl<'js> Pages<'js> {
                 cancel_pending: boot.get("cancelPending").map_err(|_| budget.failure(ctx))?,
                 count: boot.get("count").map_err(|_| budget.failure(ctx))?,
                 set_invocation: boot.get("setInvocation").map_err(|_| budget.failure(ctx))?,
+                resolved: boot.get("resolved").map_err(|_| budget.failure(ctx))?,
             });
             self.initialized = true;
             self.apply_mode().map_err(|_| budget.failure(ctx))?;
@@ -187,29 +222,61 @@ impl<'js> Pages<'js> {
         let data = ctx.json_parse(encoded).map_err(|_| budget.failure(ctx))?;
         let handler = match kind {
             "open" => {
-                if self.instances.contains_key(&page) || self.instances.len() >= 4 {
+                let entry = entry.ok_or_else(stale)?;
+                let source = source.ok_or_else(stale)?;
+                if self.instances.contains_key(&page)
+                    || self.opening.contains_key(&page)
+                    || self.instances.len() + self.opening.len() >= 4
+                {
                     return Err(PluginFailure::new("busy", "标准页面已打开或超限"));
                 }
-                let factory = self.factory(
-                    ctx,
-                    entry.ok_or_else(stale)?,
-                    source.ok_or_else(stale)?,
-                    invocation,
-                    budget,
-                )?;
+                let factory = self.factory(ctx, entry, source, invocation, budget)?;
                 self.set_invocation_js(ctx, budget, invocation)?;
                 let state = ctx
                     .json_parse(message["value"].to_string())
                     .map_err(|_| budget.failure(ctx))?;
-                let promise = factory
-                    .call::<_, Promise>((page.clone(), state))
-                    .map_err(|_| budget.failure(ctx))?;
+                let reservation = self.next_reservation;
+                self.next_reservation = self.next_reservation.wrapping_add(1);
+                self.opening.insert(page.clone(), reservation);
+                let promise = match factory.call::<_, Promise>((page.clone(), state)) {
+                    Ok(promise) => promise,
+                    Err(_) => {
+                        self.opening.remove(&page);
+                        return Err(budget.failure(ctx));
+                    }
+                };
                 return Ok(StandardJob {
                     promise,
-                    opening: Some(StandardOpen::Factory { page, data }),
+                    opening: Some(StandardOpen {
+                        page,
+                        reservation,
+                        handler: None,
+                        data: Some(data),
+                    }),
                 });
             }
-            "close" => self.instances.remove(&page).ok_or_else(stale)?,
+            "close" => {
+                if let Some(handler) = self.instances.remove(&page) {
+                    handler
+                } else if self.opening.remove(&page).is_some() {
+                    // Closing an opening page releases its reservation and
+                    // makes its late handler completion stale. No handler was
+                    // registered yet, so acknowledge the close directly.
+                    let Some(bridge) = &self.bridge else {
+                        return Err(stale());
+                    };
+                    let promise = bridge
+                        .resolved
+                        .call::<_, Promise>((JsValue::new_null(ctx.clone()),))
+                        .map_err(|_| budget.failure(ctx))?;
+                    return Ok(StandardJob {
+                        promise,
+                        opening: None,
+                    });
+                } else {
+                    return Err(stale());
+                }
+            }
             "event" | "state" | "ack" | "resync" => {
                 self.instances.get(&page).cloned().ok_or_else(stale)?
             }
@@ -224,8 +291,24 @@ impl<'js> Pages<'js> {
         })
     }
 
-    pub(super) fn finish_opening(&mut self, page: String, handler: Function<'js>) {
-        self.instances.insert(page, handler);
+    pub(super) fn finish_opening(
+        &mut self,
+        page: &str,
+        reservation: u64,
+        handler: Function<'js>,
+    ) -> bool {
+        if self.opening.get(page) != Some(&reservation) || self.instances.contains_key(page) {
+            return false;
+        }
+        self.opening.remove(page);
+        self.instances.insert(page.to_owned(), handler);
+        true
+    }
+
+    pub(super) fn release_opening(&mut self, page: &str, reservation: u64) {
+        if self.opening.get(page) == Some(&reservation) {
+            self.opening.remove(page);
+        }
     }
 
     pub(super) fn set_invocation(
