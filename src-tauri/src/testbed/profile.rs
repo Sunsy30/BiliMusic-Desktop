@@ -21,6 +21,22 @@ pub(crate) const PROFILE_OWNER: &str = "host-testbed";
 const MAX_MARKER_BYTES: u64 = 64 * 1024;
 const MAX_LOCK_BYTES: u64 = 64 * 1024;
 
+#[cfg(test)]
+thread_local! {
+    static TEST_FAIL_PREPARE_LAYOUT: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+    static TEST_AFTER_PROFILE_LOCK_RELEASE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn run_test_after_profile_lock_release() {
+    let hook = TEST_AFTER_PROFILE_LOCK_RELEASE.with(|cell| cell.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TestbedError {
     pub exit_code: i32,
@@ -868,7 +884,7 @@ fn parse_marker(text: &str) -> Option<ProfileMarker> {
     })
 }
 
-fn initialize_marker(directory: &Path) -> Result<ProfileMarker, TestbedError> {
+fn initialize_marker(directory: &Path) -> Result<(ProfileMarker, bool), TestbedError> {
     let marker = ProfileMarker {
         profile_id: random_hex(24)?,
         created_at: now_iso8601(),
@@ -899,6 +915,10 @@ fn initialize_marker(directory: &Path) -> Result<ProfileMarker, TestbedError> {
                 file.sync_all()
             })();
             if result.is_err() {
+                // Remove a half-written marker so a failed initialization does
+                // not leave an invalid marker that blocks later prepare/reset.
+                drop(file);
+                let _ = fs::remove_file(&marker_path);
                 return Err(TestbedError::init("unable to write profile marker"));
             }
             #[cfg(unix)]
@@ -906,13 +926,13 @@ fn initialize_marker(directory: &Path) -> Result<ProfileMarker, TestbedError> {
                 use std::os::unix::fs::PermissionsExt;
                 let _ = fs::set_permissions(&marker_path, fs::Permissions::from_mode(0o600));
             }
-            Ok(marker)
+            Ok((marker, true))
         }
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             let Some(existing) = read_marker_if_present(directory)? else {
                 return Err(TestbedError::init("unable to write profile marker"));
             };
-            Ok(existing)
+            Ok((existing, false))
         }
         Err(_) => Err(TestbedError::init("unable to write profile marker")),
     }
@@ -939,6 +959,21 @@ fn ensure_private_directory(path: &Path, parent: Option<&Path>) -> Result<(), Te
 }
 
 fn prepare_layout(paths: &ProfilePaths) -> Result<(), TestbedError> {
+    #[cfg(test)]
+    {
+        let fail = TEST_FAIL_PREPARE_LAYOUT.with(|cell| {
+            let mut slot = cell.borrow_mut();
+            if slot.as_deref() == Some(paths.root.as_path()) {
+                slot.take();
+                true
+            } else {
+                false
+            }
+        });
+        if fail {
+            return Err(TestbedError::init("unable to prepare profile layout"));
+        }
+    }
     ensure_private_directory(&paths.data, None)?;
     ensure_private_directory(&paths.config, Some(&paths.data))?;
     ensure_private_directory(&paths.cache, None)?;
@@ -1086,7 +1121,7 @@ pub(crate) fn open_testbed_profile(
     let (directory, existed) = canonical_profile_path(input, &context.cwd)?;
     assert_profile_location(&directory, context)?;
     let mut created_root = false;
-    let mut marker_present_before = true;
+    let mut marker_created = false;
     let mut lock: Option<ProfileLock> = None;
     let result = (|| -> Result<ProfileSession, TestbedError> {
         if existed {
@@ -1119,11 +1154,11 @@ pub(crate) fn open_testbed_profile(
 
         let acquired = ProfileLock::acquire(&directory)?;
         lock = Some(acquired);
-        marker_present_before = symlink_meta(&directory.join(PROFILE_MARKER))?.is_some();
-        let marker = match read_marker_if_present(&directory)? {
-            Some(marker) => marker,
+        let (marker, created_marker) = match read_marker_if_present(&directory)? {
+            Some(marker) => (marker, false),
             None => initialize_marker(&directory)?,
         };
+        marker_created = created_marker;
         assert_private_directory(&directory)?;
         let paths = ProfilePaths::new(directory.clone());
         prepare_layout(&paths)?;
@@ -1135,25 +1170,24 @@ pub(crate) fn open_testbed_profile(
     })();
 
     if result.is_err() {
-        let had_lock = lock.is_some();
-        let clean_owned_root = created_root && had_lock && !marker_present_before;
+        // Clean up only while the OS lock is still held. Once it is released,
+        // another process may own the profile, so the only post-release action
+        // is a best-effort removal of the still-empty fresh root directory.
         if let Some(mut held) = lock.take() {
-            if clean_owned_root {
-                let _ = remove_children_except_lock(&directory);
+            if marker_created {
+                // This attempt created the marker. Remove the layout written by
+                // this attempt first (keeping the lock file), then the marker.
+                // If deleting children fails, keep the valid marker so a later
+                // prepare or reset can recover the partial profile.
+                if remove_children_except_lock(&directory).is_ok() {
+                    let _ = remove_profile_marker(&directory);
+                }
             }
             held.release();
         }
-        if created_root && !had_lock {
-            // Removing a failed fresh directory is only safe while it is still
-            // empty; a concurrent initializer may have taken ownership of it.
-            if fs::read_dir(&directory)
-                .map(|mut entries| entries.next().is_none())
-                .unwrap_or(false)
-            {
-                let _ = fs::remove_dir(&directory);
-            }
-        } else if clean_owned_root {
-            let _ = remove_children_except_lock(&directory);
+        if created_root {
+            #[cfg(test)]
+            run_test_after_profile_lock_release();
             let _ = fs::remove_dir(&directory);
         }
     }
@@ -1504,7 +1538,7 @@ pub(crate) fn assert_windows_private_acl(path: &Path) -> Result<(), TestbedError
 }
 
 #[cfg(target_os = "windows")]
-pub(crate) fn set_windows_private_acl(path: &Path) -> Result<(), TestbedError> {
+fn apply_windows_sddl(path: &Path, sddl: &str) -> Result<(), TestbedError> {
     use windows::Win32::{
         Foundation::{HLOCAL, LocalFree},
         Security::{
@@ -1518,8 +1552,6 @@ pub(crate) fn set_windows_private_acl(path: &Path) -> Result<(), TestbedError> {
         },
     };
     use windows::core::{BOOL, PCWSTR};
-    let sid = current_user_sid()?;
-    let sddl = format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
     let sddl_w: Vec<u16> = sddl.encode_utf16().chain(std::iter::once(0)).collect();
     let path_w = wide(path.as_os_str());
     unsafe {
@@ -1557,6 +1589,13 @@ pub(crate) fn set_windows_private_acl(path: &Path) -> Result<(), TestbedError> {
         LocalFree(Some(HLOCAL(descriptor.0 as _)));
         result
     }
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn set_windows_private_acl(path: &Path) -> Result<(), TestbedError> {
+    let sid = current_user_sid()?;
+    let sddl = format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+    apply_windows_sddl(path, &sddl)
 }
 
 #[cfg(test)]
@@ -1853,6 +1892,94 @@ mod tests {
         assert!(profile.join(PROFILE_MARKER).exists());
         session.lock.release();
         drop(session);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn failed_fresh_open_cleans_marker_and_allows_retry() {
+        let root = temp_root("failed-open");
+        let context = safe_context(&root);
+        let profile = root.join("profile");
+        // Fail layout preparation after the freshly created marker is written.
+        TEST_FAIL_PREPARE_LAYOUT.with(|cell| *cell.borrow_mut() = Some(profile.clone()));
+        let error = open_testbed_profile(&profile, &context)
+            .err()
+            .expect("injected layout failure");
+        assert_eq!(error.exit_code, EXIT_INIT);
+        assert!(
+            !profile.join(PROFILE_MARKER).exists(),
+            "failed fresh open must not leave a marker behind"
+        );
+        assert!(
+            !profile.exists(),
+            "failed fresh open must clean its empty profile root"
+        );
+
+        // Both prepare and reset remain usable after the failed attempt.
+        let mut session = open_testbed_profile(&profile, &context).expect("retry prepare");
+        session.lock.release();
+        drop(session);
+        reset_testbed_profile(&profile, &context).expect("reset after retry");
+        assert!(!profile.exists());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn failed_open_cleanup_does_not_delete_new_holder_after_release() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let root = temp_root("failed-open-holder");
+        let context = safe_context(&root);
+        let profile = root.join("profile");
+        let holder: Rc<RefCell<Option<ProfileSession>>> = Rc::new(RefCell::new(None));
+        let hook_profile = profile.clone();
+        let hook_root = root.clone();
+        let hook_holder = Rc::clone(&holder);
+        TEST_AFTER_PROFILE_LOCK_RELEASE.with(|cell| {
+            *cell.borrow_mut() = Some(Box::new(move || {
+                // Simulate another process opening the profile immediately
+                // after the failed attempt releases its lock.
+                let hook_context = safe_context(&hook_root);
+                let session = open_testbed_profile(&hook_profile, &hook_context)
+                    .expect("another holder opens after release");
+                let new_file = session.paths.data.join("new-holder.txt");
+                fs::write(&new_file, "owned by new holder").expect("write holder file");
+                *hook_holder.borrow_mut() = Some(session);
+            }));
+        });
+        TEST_FAIL_PREPARE_LAYOUT.with(|cell| *cell.borrow_mut() = Some(profile.clone()));
+        let error = open_testbed_profile(&profile, &context)
+            .err()
+            .expect("injected layout failure");
+        assert_eq!(error.exit_code, EXIT_INIT);
+
+        let mut session = holder.borrow_mut().take().expect("new holder ran");
+        let new_file = session.paths.data.join("new-holder.txt");
+        assert_eq!(
+            fs::read_to_string(&new_file).expect("new holder data must not be deleted"),
+            "owned by new holder"
+        );
+        assert!(profile.join(PROFILE_MARKER).exists());
+        session.lock.release();
+        drop(session);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn rejects_directory_with_broad_windows_acl() {
+        let root = temp_root("acl-broad");
+        let dir = root.join("broad");
+        create_private_directory(&dir).expect("create private dir");
+        assert_private_directory(&dir).expect("initially private");
+        // Keep the allowed owner/SYSTEM/Administrators ACEs but add Everyone.
+        let sid = current_user_sid().expect("current user sid");
+        let sddl =
+            format!("D:P(A;OICI;FA;;;{sid})(A;OICI;FA;;;WD)(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+        apply_windows_sddl(&dir, &sddl).expect("apply broad DACL");
+        let error = assert_private_directory(&dir).expect_err("broad ACL must be rejected");
+        assert_eq!(error.exit_code, EXIT_INIT);
+        assert_eq!(error.message, "profile directory permissions are too broad");
         fs::remove_dir_all(&root).ok();
     }
 }

@@ -730,21 +730,6 @@ pub fn run() {
             #[cfg(mobile)]
             let _ = (window, event);
         });
-    let mut context = tauri::generate_context!();
-    #[cfg(desktop)]
-    testbed::apply_tauri_directories(&mut context);
-    let app = match builder.build(context) {
-        Ok(app) => app,
-        Err(error) => {
-            #[cfg(desktop)]
-            if testbed_mode() {
-                eprintln!("BiliMusic testbed: profile initialization failed");
-                testbed::release_session();
-                std::process::exit(3);
-            }
-            panic!("failed to build BiliMusic: {error}");
-        }
-    };
     let on_run_event = |app: &tauri::AppHandle, event: tauri::RunEvent| {
         #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
         if matches!(event, tauri::RunEvent::Resumed)
@@ -782,35 +767,44 @@ pub fn run() {
         #[cfg(not(target_os = "macos"))]
         let _ = (app, event);
     };
-    #[cfg(desktop)]
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
     {
-        #[cfg(feature = "plugin-testbed")]
-        {
-            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                app.run_return(move |app, event| {
-                    if matches!(event, tauri::RunEvent::Ready) {
-                        TESTBED_READY.store(true, std::sync::atomic::Ordering::Release);
-                    }
-                    on_run_event(app, event);
-                })
-            }));
-            testbed::release_session();
-            match outcome {
-                Ok(exit_code) => std::process::exit(exit_code),
-                Err(_) => {
-                    let ready = TESTBED_READY.load(std::sync::atomic::Ordering::Acquire);
-                    std::process::exit(if ready { 4 } else { 3 });
+        let mut context = tauri::generate_context!();
+        testbed::apply_tauri_directories(&mut context);
+        let app = match builder.build(context) {
+            Ok(app) => app,
+            Err(error) => {
+                if testbed_mode() {
+                    eprintln!("BiliMusic testbed: profile initialization failed");
+                    testbed::release_session();
+                    std::process::exit(3);
                 }
+                panic!("failed to build BiliMusic: {error}");
+            }
+        };
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            app.run_return(move |app, event| {
+                if matches!(event, tauri::RunEvent::Ready) {
+                    TESTBED_READY.store(true, std::sync::atomic::Ordering::Release);
+                }
+                on_run_event(app, event);
+            })
+        }));
+        testbed::release_session();
+        match outcome {
+            Ok(exit_code) => std::process::exit(exit_code),
+            Err(_) => {
+                let ready = TESTBED_READY.load(std::sync::atomic::Ordering::Acquire);
+                std::process::exit(if ready { 4 } else { 3 });
             }
         }
-        #[cfg(not(feature = "plugin-testbed"))]
-        {
-            let exit_code = app.run_return(on_run_event);
-            std::process::exit(exit_code);
-        }
     }
-    #[cfg(not(desktop))]
+    #[cfg(not(all(desktop, feature = "plugin-testbed")))]
     {
-        app.run(on_run_event);
+        // Production builds keep the original startup chain unchanged.
+        builder
+            .build(tauri::generate_context!())
+            .expect("failed to build BiliMusic")
+            .run(on_run_event);
     }
 }

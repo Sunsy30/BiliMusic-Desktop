@@ -225,8 +225,8 @@ pub fn is_active() -> bool {
     }
 }
 
+#[cfg(feature = "plugin-testbed")]
 pub fn release_session() {
-    #[cfg(feature = "plugin-testbed")]
     if let Some(session) = SESSION.get() {
         if let Ok(mut guard) = session.lock.lock()
             && let Some(mut lock) = guard.take()
@@ -236,8 +236,8 @@ pub fn release_session() {
     }
 }
 
+#[cfg(feature = "plugin-testbed")]
 pub fn apply_tauri_directories<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
-    #[cfg(feature = "plugin-testbed")]
     if let Some(session) = SESSION.get() {
         use tauri::utils::config::{AppDirectoriesOverride, AppDirectoryOverrides};
         let paths = &session.paths;
@@ -249,10 +249,6 @@ pub fn apply_tauri_directories<R: tauri::Runtime>(context: &mut tauri::Context<R
                 cache: Some(paths.cache.clone()),
                 log: Some(paths.logs.clone()),
             }));
-    }
-    #[cfg(not(feature = "plugin-testbed"))]
-    {
-        let _ = context;
     }
 }
 
