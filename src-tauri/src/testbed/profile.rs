@@ -27,11 +27,31 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
     static TEST_AFTER_PROFILE_LOCK_RELEASE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
         const { std::cell::RefCell::new(None) };
+    static TEST_BEFORE_RESET_LOCK: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
+    static TEST_AFTER_RESET_MARKER_REMOVAL: std::cell::RefCell<Option<Box<dyn FnOnce()>>> =
+        const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(test)]
 fn run_test_after_profile_lock_release() {
     let hook = TEST_AFTER_PROFILE_LOCK_RELEASE.with(|cell| cell.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
+#[cfg(test)]
+fn run_test_before_reset_lock() {
+    let hook = TEST_BEFORE_RESET_LOCK.with(|cell| cell.borrow_mut().take());
+    if let Some(hook) = hook {
+        hook();
+    }
+}
+
+#[cfg(test)]
+fn run_test_after_reset_marker_removal() {
+    let hook = TEST_AFTER_RESET_MARKER_REMOVAL.with(|cell| cell.borrow_mut().take());
     if let Some(hook) = hook {
         hook();
     }
@@ -95,12 +115,14 @@ fn try_acquire_os_lock(file: &File) -> Result<(), TestbedError> {
     // The lock lives far beyond the small JSON record, so other processes can
     // inspect it (including the TypeScript dev profile implementation).
     const LOCK_OFFSET: u32 = 1024 * 1024;
-    let mut overlapped = OVERLAPPED::default();
-    overlapped.Anonymous = OVERLAPPED_0 {
-        Anonymous: OVERLAPPED_0_0 {
-            Offset: LOCK_OFFSET,
-            OffsetHigh: 0,
+    let mut overlapped = OVERLAPPED {
+        Anonymous: OVERLAPPED_0 {
+            Anonymous: OVERLAPPED_0_0 {
+                Offset: LOCK_OFFSET,
+                OffsetHigh: 0,
+            },
         },
+        ..Default::default()
     };
     unsafe {
         LockFileEx(
@@ -131,12 +153,14 @@ fn release_os_lock(file: &File) {
         System::IO::{OVERLAPPED, OVERLAPPED_0, OVERLAPPED_0_0},
     };
     const LOCK_OFFSET: u32 = 1024 * 1024;
-    let mut overlapped = OVERLAPPED::default();
-    overlapped.Anonymous = OVERLAPPED_0 {
-        Anonymous: OVERLAPPED_0_0 {
-            Offset: LOCK_OFFSET,
-            OffsetHigh: 0,
+    let mut overlapped = OVERLAPPED {
+        Anonymous: OVERLAPPED_0 {
+            Anonymous: OVERLAPPED_0_0 {
+                Offset: LOCK_OFFSET,
+                OffsetHigh: 0,
+            },
         },
+        ..Default::default()
     };
     unsafe {
         let _ = UnlockFileEx(HANDLE(file.as_raw_handle()), None, 1, 0, &mut overlapped);
@@ -236,6 +260,61 @@ fn path_matches_handle(path: &Path, handle: &File) -> Result<bool, TestbedError>
     Ok(symlink_meta(path)?.is_some_and(|meta| meta.is_file() && !is_link_or_reparse(&meta)))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DirectoryIdentity {
+    first: u64,
+    second: u64,
+}
+
+#[cfg(target_os = "windows")]
+fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_READ_ATTRIBUTES: u32 = 0x80;
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+    let meta = symlink_meta(directory)?
+        .ok_or_else(|| TestbedError::init("profile directory is missing"))?;
+    if is_link_or_reparse(&meta) || !meta.is_dir() {
+        return Err(TestbedError::init("profile directory is invalid"));
+    }
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(directory)
+        .map_err(|_| TestbedError::init("unable to inspect the profile directory"))?;
+    if !file.metadata().map(|meta| meta.is_dir()).unwrap_or(false) {
+        return Err(TestbedError::init("profile directory is invalid"));
+    }
+    let (volume, index) = handle_identity(&file)
+        .map_err(|_| TestbedError::init("unable to inspect the profile directory"))?;
+    Ok(DirectoryIdentity {
+        first: volume as u64,
+        second: index,
+    })
+}
+
+#[cfg(unix)]
+fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedError> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = symlink_meta(directory)?
+        .ok_or_else(|| TestbedError::init("profile directory is missing"))?;
+    if is_link_or_reparse(&meta) || !meta.is_dir() {
+        return Err(TestbedError::init("profile directory is invalid"));
+    }
+    Ok(DirectoryIdentity {
+        first: meta.dev(),
+        second: meta.ino(),
+    })
+}
+
+#[cfg(not(any(unix, target_os = "windows")))]
+fn directory_identity(directory: &Path) -> Result<DirectoryIdentity, TestbedError> {
+    let _ = directory;
+    Err(TestbedError::init(
+        "profile directory inspection is not supported",
+    ))
+}
+
 fn parse_lock_content(content: &[u8]) -> Result<Option<LockOwner>, TestbedError> {
     if content.is_empty() {
         return Ok(None);
@@ -307,10 +386,7 @@ impl ProfileLock {
                 return Err(TestbedError::lock_busy());
             }
 
-            let mut content = read_lock_content(&file).map_err(|error| {
-                release_os_lock(&file);
-                error
-            })?;
+            let mut content = read_lock_content(&file).inspect_err(|_| release_os_lock(&file))?;
             // Another implementation (the TypeScript dev CLI) creates the shared
             // metadata with an exclusive create and writes it immediately after.
             // An existing empty or partially written record may therefore still
@@ -318,10 +394,7 @@ impl ProfileLock {
             if existed && !lock_content_ready(&content) {
                 for _ in 0..3 {
                     std::thread::sleep(std::time::Duration::from_millis(20));
-                    content = read_lock_content(&file).map_err(|error| {
-                        release_os_lock(&file);
-                        error
-                    })?;
+                    content = read_lock_content(&file).inspect_err(|_| release_os_lock(&file))?;
                     if lock_content_ready(&content) {
                         break;
                     }
@@ -343,10 +416,7 @@ impl ProfileLock {
                 // taking ownership. This protects a competing writer that does
                 // not participate in the OS lock (for example the TypeScript dev
                 // CLI).
-                let latest = read_lock_content(&file).map_err(|error| {
-                    release_os_lock(&file);
-                    error
-                })?;
+                let latest = read_lock_content(&file).inspect_err(|_| release_os_lock(&file))?;
                 if latest != content {
                     release_os_lock(&file);
                     return Err(TestbedError::lock_busy());
@@ -357,10 +427,7 @@ impl ProfileLock {
                 }
             }
 
-            let token = random_hex(16).map_err(|error| {
-                release_os_lock(&file);
-                error
-            })?;
+            let token = random_hex(16).inspect_err(|_| release_os_lock(&file))?;
             let record = format!(
                 "{{\"pid\":{},\"token\":\"{}\",\"createdAt\":\"{}\"}}\n",
                 std::process::id(),
@@ -638,12 +705,12 @@ fn canonical_profile_path(input: &Path, cwd: &Path) -> Result<(PathBuf, bool), T
     // name. A symlink/junction in an ancestor would otherwise be silently
     // followed by canonicalize.
     for ancestor in target.ancestors() {
-        if let Some(meta) = symlink_meta(ancestor)? {
-            if is_link_or_reparse(&meta) {
-                return Err(TestbedError::init(
-                    "profile path must not contain a link or reparse point",
-                ));
-            }
+        if let Some(meta) = symlink_meta(ancestor)?
+            && is_link_or_reparse(&meta)
+        {
+            return Err(TestbedError::init(
+                "profile path must not contain a link or reparse point",
+            ));
         }
     }
     let mut current = target.clone();
@@ -950,10 +1017,10 @@ fn ensure_private_directory(path: &Path, parent: Option<&Path>) -> Result<(), Te
     }
     if let Some(parent) = parent {
         ensure_private_directory(parent, None)?;
-    } else if let Some(parent) = path.parent() {
-        if !parent.exists() {
-            return Err(TestbedError::init("profile layout parent is missing"));
-        }
+    } else if let Some(parent) = path.parent()
+        && !parent.exists()
+    {
+        return Err(TestbedError::init("profile layout parent is missing"));
     }
     create_private_directory(path)
 }
@@ -1114,6 +1181,35 @@ fn remove_profile_marker(directory: &Path) -> Result<(), TestbedError> {
     Ok(())
 }
 
+/// What a reset observed before it took the lock: the profile id from the
+/// ownership marker and the identity of the directory that held it. After the
+/// lock is acquired both have to match again before anything is deleted.
+struct ProfileOwnership {
+    identity: DirectoryIdentity,
+    profile_id: String,
+}
+
+impl ProfileOwnership {
+    fn capture(directory: &Path, marker: &ProfileMarker) -> Result<Self, TestbedError> {
+        Ok(Self {
+            identity: directory_identity(directory)?,
+            profile_id: marker.profile_id.clone(),
+        })
+    }
+
+    fn verify(&self, directory: &Path) -> Result<(), TestbedError> {
+        let marker = read_marker_if_present(directory)?
+            .ok_or_else(|| TestbedError::init("profile ownership was lost"))?;
+        if marker.profile_id != self.profile_id {
+            return Err(TestbedError::init("profile ownership changed"));
+        }
+        if directory_identity(directory)? != self.identity {
+            return Err(TestbedError::init("profile directory changed"));
+        }
+        Ok(())
+    }
+}
+
 pub(crate) fn open_testbed_profile(
     input: &Path,
     context: &SecurityContext,
@@ -1205,37 +1301,53 @@ pub(crate) fn reset_testbed_profile(
     assert_profile_location(&directory, context)?;
     let marker = read_marker_if_present(&directory)?
         .ok_or_else(|| TestbedError::init("profile directory is not a testbed profile"))?;
-    let _ = marker;
     assert_private_directory(&directory)?;
+    let ownership = ProfileOwnership::capture(&directory, &marker)?;
+    #[cfg(test)]
+    run_test_before_reset_lock();
     let mut lock = ProfileLock::acquire(&directory)?;
     let result = (|| -> Result<(), TestbedError> {
-        let current = read_marker_if_present(&directory)?
-            .ok_or_else(|| TestbedError::init("profile directory is not a testbed profile"))?;
-        let _ = current;
+        // Confirm the snapshot taken before the lock still describes the
+        // directory and marker now that the lock is held, and check again
+        // before deleting anything. If another session took over in between,
+        // stop without touching its profile.
+        ownership.verify(&directory)?;
         assert_private_directory(&directory)?;
         assert_safe_removal_tree(&directory)?;
         remove_children_except_lock(&directory)?;
+        ownership.verify(&directory)?;
+        // Remove the ownership marker while the lock file still guards the
+        // profile path. Removing the lock file first would let another
+        // prepare create a new lock at the same path and lose its marker.
+        remove_profile_marker(&directory)?;
+        #[cfg(test)]
+        run_test_after_reset_marker_removal();
         lock.remove_metadata_while_locked()
             .map_err(|_| TestbedError::init("unable to remove profile lock"))?;
-        // Keep the ownership marker until profile data and lock metadata are
-        // gone so a partial deletion failure can be retried by --reset-profile.
-        remove_profile_marker(&directory)?;
         Ok(())
     })();
     if result.is_ok() {
-        // The OS lock is still held while the tree is removed. The lock
-        // metadata file is already gone; drop the handle and remove the now
-        // empty profile root without ignoring a concurrent replacement.
+        // The lock file has to be unlinked before the empty root can be
+        // removed. Once the lock path is gone a new prepare may create a
+        // fresh lock, marker and data, so the root removal below only removes
+        // an empty directory that still has the identity verified above.
         release_os_lock(&lock.file);
         lock.released = true;
         drop(lock);
-        let root_meta = symlink_meta(&directory)?;
-        if root_meta.is_some() {
-            if !root_meta.unwrap().is_dir() {
+        #[cfg(test)]
+        run_test_after_profile_lock_release();
+        if let Some(root_meta) = symlink_meta(&directory)? {
+            if is_link_or_reparse(&root_meta) || !root_meta.is_dir() {
                 return Err(TestbedError::init("profile root changed during reset"));
             }
-            fs::remove_dir(&directory)
-                .map_err(|_| TestbedError::init("unable to remove profile directory"))?;
+            if directory_identity(&directory)? != ownership.identity {
+                return Err(TestbedError::init("profile root changed during reset"));
+            }
+            match fs::remove_dir(&directory) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return Err(TestbedError::init("unable to remove profile directory")),
+            }
         }
         return Ok(());
     }
@@ -1322,7 +1434,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, month as u32, day as u32)
 }
 
-#[cfg(all(target_os = "windows"))]
+#[cfg(target_os = "windows")]
 fn process_is_alive(pid: u32) -> bool {
     use windows::Win32::{
         Foundation::CloseHandle,
@@ -1422,8 +1534,7 @@ fn widestr_to_string(ptr: windows::core::PWSTR) -> Option<String> {
     if ptr.is_null() {
         return None;
     }
-    let value = unsafe { ptr.to_string().ok() };
-    value
+    unsafe { ptr.to_string().ok() }
 }
 
 #[cfg(target_os = "windows")]
@@ -1892,6 +2003,166 @@ mod tests {
         assert!(profile.join(PROFILE_MARKER).exists());
         session.lock.release();
         drop(session);
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn reset_keeps_new_session_from_interleaved_prepare_and_can_retry() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        let root = temp_root("reset-interleave");
+        let context = safe_context(&root);
+        let profile = root.join("profile");
+        let mut session = open_testbed_profile(&profile, &context).expect("open");
+        let old_profile_id = session.marker.profile_id.clone();
+        let old_data = session.paths.data.join("old.txt");
+        session.lock.release();
+        drop(session);
+        fs::write(&old_data, "old").expect("old data");
+
+        // A prepare that runs after the reset removed the marker but before it
+        // withdrew the lock path must still be refused by the held lock.
+        let busy_checked = Rc::new(RefCell::new(false));
+        let marker_hook_profile = profile.clone();
+        let marker_hook_root = root.clone();
+        let marker_check = Rc::clone(&busy_checked);
+        TEST_AFTER_RESET_MARKER_REMOVAL.with(|cell| {
+            *cell.borrow_mut() = Some(Box::new(move || {
+                let ctx = safe_context(&marker_hook_root);
+                let error = open_testbed_profile(&marker_hook_profile, &ctx)
+                    .err()
+                    .expect("prepare during reset must be refused");
+                assert_eq!(error.exit_code, EXIT_LOCK_BUSY);
+                assert!(!marker_hook_profile.join(PROFILE_MARKER).exists());
+                assert!(marker_hook_profile.join(PROFILE_LOCK).is_file());
+                *marker_check.borrow_mut() = true;
+            }));
+        });
+
+        // A prepare that wins right after the reset released its lock owns a
+        // new session: the reset must not delete its data, lock or marker.
+        let holder: Rc<RefCell<Option<ProfileSession>>> = Rc::new(RefCell::new(None));
+        let after_hook_profile = profile.clone();
+        let after_hook_root = root.clone();
+        let after_hook_holder = Rc::clone(&holder);
+        TEST_AFTER_PROFILE_LOCK_RELEASE.with(|cell| {
+            *cell.borrow_mut() = Some(Box::new(move || {
+                let ctx = safe_context(&after_hook_root);
+                let session = open_testbed_profile(&after_hook_profile, &ctx)
+                    .expect("new holder opens after reset releases the lock");
+                let data = session.paths.data.join("new-holder.txt");
+                fs::write(&data, "new holder data").expect("new holder data");
+                *after_hook_holder.borrow_mut() = Some(session);
+            }));
+        });
+
+        let error = reset_testbed_profile(&profile, &context).expect_err("reset must stop");
+        assert_eq!(error.exit_code, EXIT_INIT);
+        assert_eq!(error.message, "unable to remove profile directory");
+        assert!(
+            *busy_checked.borrow(),
+            "marker-removal interleaving not exercised"
+        );
+
+        let mut session = holder.borrow_mut().take().expect("new holder ran");
+        let new_data = session.paths.data.join("new-holder.txt");
+        assert_eq!(
+            fs::read_to_string(&new_data).expect("new holder data kept"),
+            "new holder data"
+        );
+        let new_marker = parse_marker(
+            &fs::read_to_string(profile.join(PROFILE_MARKER)).expect("new marker kept"),
+        )
+        .expect("valid new marker");
+        assert_ne!(new_marker.profile_id, old_profile_id);
+        let busy = open_testbed_profile(&profile, &context)
+            .err()
+            .expect("new holder still holds the lock");
+        assert_eq!(busy.exit_code, EXIT_LOCK_BUSY);
+
+        session.lock.release();
+        drop(session);
+        reset_testbed_profile(&profile, &context).expect("retry reset after new holder exits");
+        assert!(!profile.exists());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn reset_stops_when_marker_changes_before_lock() {
+        let root = temp_root("reset-owner-marker");
+        let context = safe_context(&root);
+        let profile = root.join("profile");
+        let mut session = open_testbed_profile(&profile, &context).expect("open");
+        let data = session.paths.data.join("owned.txt");
+        let marker_text = fs::read_to_string(profile.join(PROFILE_MARKER)).expect("marker");
+        session.lock.release();
+        drop(session);
+        fs::write(&data, "owned").expect("data");
+
+        let hook_profile = profile.clone();
+        TEST_BEFORE_RESET_LOCK.with(|cell| {
+            *cell.borrow_mut() = Some(Box::new(move || {
+                let mut value: Value = serde_json::from_str(&marker_text).expect("marker json");
+                value["testbed"]["profileId"] = json!("b".repeat(48));
+                fs::write(
+                    hook_profile.join(PROFILE_MARKER),
+                    serde_json::to_string(&value).expect("encode marker"),
+                )
+                .expect("rewrite marker");
+            }));
+        });
+
+        let error =
+            reset_testbed_profile(&profile, &context).expect_err("changed marker must stop reset");
+        assert_eq!(error.exit_code, EXIT_INIT);
+        assert_eq!(error.message, "profile ownership changed");
+        assert_eq!(fs::read_to_string(&data).expect("owned data kept"), "owned");
+        let marker = fs::read_to_string(profile.join(PROFILE_MARKER)).expect("marker kept");
+        assert!(marker.contains(&"b".repeat(48)));
+
+        // The aborted reset released its lock, so a later reset can proceed.
+        reset_testbed_profile(&profile, &context).expect("later reset succeeds");
+        assert!(!profile.exists());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn reset_stops_when_directory_is_replaced_before_lock() {
+        let root = temp_root("reset-owner-dir");
+        let context = safe_context(&root);
+        let profile = root.join("profile");
+        let mut session = open_testbed_profile(&profile, &context).expect("open");
+        let marker_text = fs::read_to_string(profile.join(PROFILE_MARKER)).expect("marker");
+        session.lock.release();
+        drop(session);
+
+        let displaced = root.join("profile-old");
+        let hook_profile = profile.clone();
+        let hook_displaced = displaced.clone();
+        TEST_BEFORE_RESET_LOCK.with(|cell| {
+            *cell.borrow_mut() = Some(Box::new(move || {
+                fs::rename(&hook_profile, &hook_displaced).expect("move old profile");
+                fs::create_dir_all(&hook_profile).expect("new profile directory");
+                harden_private_directory(&hook_profile).expect("harden new profile directory");
+                fs::write(hook_profile.join("new-holder.txt"), "new").expect("new holder data");
+                fs::write(hook_profile.join(PROFILE_MARKER), marker_text)
+                    .expect("new profile marker");
+            }));
+        });
+
+        let error = reset_testbed_profile(&profile, &context)
+            .expect_err("replaced directory must stop reset");
+        assert_eq!(error.exit_code, EXIT_INIT);
+        assert_eq!(error.message, "profile directory changed");
+        assert_eq!(
+            fs::read_to_string(profile.join("new-holder.txt")).expect("new data kept"),
+            "new"
+        );
+        assert!(profile.join(PROFILE_MARKER).exists());
+        assert!(displaced.join(PROFILE_MARKER).exists());
+        assert!(!displaced.join("new-holder.txt").exists());
+        reset_testbed_profile(&profile, &context).expect("later reset of replaced profile");
+        assert!(!profile.exists());
         fs::remove_dir_all(&root).ok();
     }
 
