@@ -67,7 +67,7 @@ import {clearPlaybackError, closeQueuePanel, dismissQueueFeedback, getPlayerRead
 import {installWindowShortcuts} from './windowShortcuts'
 import {connectMediaSession} from '../features/player/mediaSession'
 import {SearchView} from '../features/search/SearchView'
-import {ExtensionsSettings} from '../features/settings/ExtensionsSettings'
+import {ExtensionsSettings, PluginPageHeader} from '../features/settings/ExtensionsSettings'
 import {SimpleSearchLanding} from '../features/search/SimpleSearchLanding'
 import {ExploreLanding} from '../features/search/ExploreLanding'
 import {ContributionIcon, ExtensionCommands, ExtensionTools, useHasExploreSlots} from '../features/plugins/Contributions'
@@ -1495,12 +1495,7 @@ export function App() {
                 {embeddedView.standard && <div className="standard-search-slot" ref={setSearchSlot} />}
               </header>
             ) : extensionsActive ? (
-              <header className="topbar recommendation-topbar">
-                <button type="button" aria-label={pluginId ? '返回插件列表' : '返回设置'} onClick={closeExtensionsPage}>
-                  <ArrowLeft size={19} />
-                </button>
-                <h1>{pluginId ? '插件详情' : activeNav}</h1>
-              </header>
+              <PluginPageHeader pluginId={pluginId} settings={activeNav === '插件设置'} onBack={closeExtensionsPage} onError={setActionError} />
             ) : (
               <form className={`topbar ${searchActive ? 'searching' : ''}${exploreLandingActive ? ' explore-topbar' : ''}${selectedCollection ? ' scoped-content-search' : ''}${activeFolder !== undefined ? ' collections-folder-topbar' : ''}`} onSubmit={submitSearch}>
                 <div className="mobile-page-heading">

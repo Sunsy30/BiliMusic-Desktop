@@ -42,8 +42,13 @@ const paths = location.pathname.split('/').filter(Boolean)
 const authorPage = paths.length === 3 && paths[1] === 'authors'
 const pluginPage = paths.length === 2
 const marketPage = !authorPage && !pluginPage
-for (const marketOnly of document.querySelectorAll('#plugin-market-actions, #plugin-developer, #plugin-submit')) {
+for (const marketOnly of document.querySelectorAll('#plugin-market-actions, #plugin-developer')) {
   marketOnly.hidden = !marketPage
+}
+// Place the deep-linked guide before the async results so loading, retrying
+// and updating statistics never shift it or require a second scroll.
+if (marketPage && location.hash === '#plugin-developer') {
+  searchBox.before(document.querySelector('#plugin-developer'))
 }
 let marketFilters = readMarketFilters(location.search, categories, query.maxLength)
 let statistics

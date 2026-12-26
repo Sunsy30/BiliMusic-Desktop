@@ -160,6 +160,25 @@ export function PluginOwnershipBadge({display}: Readonly<{display?: PluginDispla
   ) : null
 }
 
+export function PluginExternalLink({href, onFailure, onOpen, children, ...props}: Readonly<{href: string; className: string; title?: string; onFailure: () => void; onOpen?: () => void; children: ReactNode}>) {
+  return (
+    <a
+      {...props}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={event => {
+        if (!isTauri()) return
+        event.preventDefault()
+        onOpen?.()
+        void invoke('extension_open_external', {url: href}).catch(onFailure)
+      }}
+    >
+      {children}
+    </a>
+  )
+}
+
 function PluginContacts({display}: Readonly<{display: PluginDisplay}>) {
   const [failed, setFailed] = useState(false)
   const {author, maintainers, repository, supportUrl, official} = display
@@ -169,20 +188,9 @@ function PluginContacts({display}: Readonly<{display: PluginDisplay}>) {
     const href = pluginDisplayLink(url)
     if (!href) return <>{label}</>
     return (
-      <a
-        className="plugin-external-link"
-        href={href}
-        target="_blank"
-        rel="noopener noreferrer"
-        onClick={event => {
-          if (!isTauri()) return
-          event.preventDefault()
-          setFailed(false)
-          void invoke('extension_open_external', {url: href}).catch(() => setFailed(true))
-        }}
-      >
+      <PluginExternalLink className="plugin-external-link" href={href} onOpen={() => setFailed(false)} onFailure={() => setFailed(true)}>
         {label}
-      </a>
+      </PluginExternalLink>
     )
   }
 

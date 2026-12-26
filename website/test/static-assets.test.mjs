@@ -170,6 +170,8 @@ test('home and market serve the new plugin sections with versioned assets', asyn
     const market = await (await fetch(`${url}/plugins`)).text()
     assert.match(market, /清晰区分官方与社区来源，附维护者、源码仓库与独立反馈入口/)
     assert.match(market, /id="plugin-developer"[^>]* hidden>/)
+    assert.ok(market.includes('<h2 id="plugin-developer-title">插件投稿指南</h2>'))
+    assert.ok(market.includes('href="https://github.com/licpp/BiliMusic-Plugins/blob/main/SUBMITTING.md#准备-pr">查看投稿步骤'))
     assert.match(market, /官方推荐用 Vite 直接生成 <code>\.bmplugin<\/code>/)
     assert.match(market, /data-copy-command/)
     for (const field of ['sort', 'category', 'platform']) assert.ok(market.includes(`id="plugin-${field}" name="${field}"`))
@@ -180,8 +182,8 @@ test('home and market serve the new plugin sections with versioned assets', asyn
       [home, 'style.css?v=plugin-tabs-3', /\.plugin-command-tablist/],
       [home, 'app.js?v=mirrors-5', /plugin-command-tabs\.js\?v=1/],
       [market, 'style.css?v=contributors-3', /\.command-copy/],
-      [market, 'plugins.css?v=8', /\.plugin-ownership-badge/],
-      [market, 'plugins.js?v=10', /plugin-community-note/]
+      [market, 'plugins.css?v=9', /\.plugin-ownership-badge/],
+      [market, 'plugins.js?v=11', /plugin-community-note/]
     ]) {
       assert.ok(page.includes(`"/${asset}"`), asset)
       const response = await fetch(`${url}/${asset}`)
