@@ -182,9 +182,8 @@ export function VisualButtonEmptySlot({
   const attrs = buttonPositionDataAttributes(position, {selected, empty: true})
   const label = `${position.label}（空位，点击添加功能）`
   return (
-    <div
-      role="button"
-      tabIndex={0}
+    <button
+      type="button"
       className={selected ? 'visual-button-empty-slot visual-button-selected' : 'visual-button-empty-slot'}
       data-focus={`visual:button-slot:${position.id}`}
       aria-label={label}
@@ -193,16 +192,10 @@ export function VisualButtonEmptySlot({
         event.stopPropagation()
         onSelect?.(position.id)
       }}
-      onKeyDown={event => {
-        if (event.key !== 'Enter' && event.key !== ' ') return
-        event.preventDefault()
-        event.stopPropagation()
-        onSelect?.(position.id)
-      }}
       {...attrs}
     >
       <Plus size={18} aria-hidden="true" />
-    </div>
+    </button>
   )
 }
 

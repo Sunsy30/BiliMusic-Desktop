@@ -207,10 +207,15 @@ test('playlist row playback keeps the full sorted queue during search', t => {
   fireEvent.click(view.getByRole('button', {name: '搜索列表中的音乐'}))
   fireEvent.change(view.getByRole('searchbox'), {target: {value: 'Bravo'}})
   const row = view.getByRole('article')
-  const copy = view.getByText('Bravo').closest('[role=button]')
+  const copy = view.getByText('Bravo').closest('button')
+  assert.equal(copy.type, 'button')
   fireEvent.click(within(row).getByRole('button', {name: '播放 Bravo'}))
   fireEvent.click(copy)
-  fireEvent.keyDown(copy, {key: 'Enter'})
+  copy.focus()
+  assert.equal(copy.ownerDocument.activeElement === copy, true)
+  // jsdom does not synthesize the native keyboard click.
+  assert.equal(fireEvent.keyDown(copy, {key: 'Enter'}), true)
+  fireEvent.click(copy, {detail: 0})
   fireEvent.doubleClick(row)
   const sorted = [tracks[2], tracks[1], tracks[0]]
   const expectedSource = {kind: 'playlist', title: playlist.name, playlistKey: `playlist:${playlist.id}`}

@@ -2,7 +2,7 @@
 .queue-tree .queue-video, .queue-tree .queue-entry { flex-shrink: 0; min-width: 0; }
 .queue-tree .queue-entry {
   display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 2px 5px;
-  border: 0; border-radius: 10px; color: var(--muted);
+  border: 0; border-radius: var(--radius-control); color: var(--muted);
 }
 .queue-tree .queue-entry > button.queue-row-main {
   display: grid; grid-template-columns: 25px minmax(0, 1fr) auto; gap: 8px; align-items: center;
@@ -14,7 +14,7 @@
 .queue-tree .queue-entry > .action-menu-trigger { display: grid; place-items: center; width: 32px; height: 36px; color: var(--muted); }
 .queue-tree .queue-entry > .queue-drag-handle {
   padding: 0;
-  border-radius: 8px; color: var(--muted); cursor: grab; touch-action: none; user-select: none;
+  border-radius: var(--radius-item); color: var(--muted); cursor: grab; touch-action: none; user-select: none;
 }
 .queue-tree .queue-drag-handle:is(:focus-visible) { color: var(--cyan); }
 @media (hover: hover) and (pointer: fine) { .queue-tree .queue-drag-handle:hover { color: var(--cyan); } }
@@ -63,7 +63,7 @@
 .queue-switch-notice {
   position: absolute; bottom: calc(100% + 12px); left: 50%; z-index: 10;
   display: flex; align-items: center; gap: 8px; max-width: min(300px, 85vw); width: max-content;
-  padding: 8px 12px; border: 1px solid var(--line); border-radius: 16px;
+  padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-group);
   background: var(--panel-raised); color: var(--ink); font-size: var(--text-12);
   pointer-events: none; transform: translateX(-50%);
 }
@@ -80,7 +80,7 @@
 .queue-drawer[data-resizing-queue] { user-select:none;cursor:col-resize; }
 .queue-drawer:not(.queue-sheet) { left:auto; }
 .queue-drawer:not(.queue-sheet) .now-card { display:flex;align-items:center;gap:12px; }
-.queue-drawer:not(.queue-sheet) .now-art { width:52px;height:52px;flex:0 0 52px;aspect-ratio:1;border-radius:9px; }
+.queue-drawer:not(.queue-sheet) .now-art { width:52px;height:52px;flex:0 0 52px;aspect-ratio:1;border-radius:var(--radius-control); }
 .queue-drawer:not(.queue-sheet) .now-meta { min-width:0;flex:1;padding:0; }
 
 .queue-track-title { min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }

@@ -450,27 +450,22 @@ export function LibraryView({
                     </i>
                     {currentId === track.id && <PlayingMark />}
                   </button>
-                  <div
+                  <button
+                    type="button"
                     className="library-copy"
                     data-playback-space-pointer={(!selection.selecting && !unavailable) || undefined}
-                    role={selection.selecting ? undefined : 'button'}
                     aria-current={currentId === track.id ? 'true' : undefined}
-                    aria-disabled={(!selection.selecting && unavailable) || undefined}
-                    tabIndex={selection.selecting || unavailable ? undefined : 0}
+                    aria-pressed={selection.selecting ? selection.ids.has(track.id) : undefined}
+                    disabled={!selection.selecting && unavailable}
+                    tabIndex={selection.selecting ? -1 : undefined}
                     onClick={selection.selecting ? () => selection.toggle(track.id) : playTrack}
-                    onKeyDown={event => {
-                      if (!unavailable && !selection.selecting && (event.key === 'Enter' || event.key === ' ')) {
-                        event.preventDefault()
-                        void playSortedTrack(source)
-                      }
-                    }}
                   >
                     <strong>{playlistTrackTitle(track, entry?.song)}</strong>
                     <small>
                       {originalSong ? originalSong.artists.join(' / ') || '歌手未知' : trackSubtitle(track)}
                       {originalSong?.album || track.album ? ` · ${originalSong?.album || track.album}` : ''}
                     </small>
-                  </div>
+                  </button>
                   <span className="library-duration">{formatTrackDuration(track.durationSeconds)}</span>
                   <TrackSelectionSlot selecting={selection.selecting} checked={selection.ids.has(track.id)} title={track.title} onSelect={() => selection.toggle(track.id)}>
                     <div className="library-track-actions ui-tail-actions">
