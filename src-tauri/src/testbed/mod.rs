@@ -1,8 +1,11 @@
-#[cfg(feature = "plugin-testbed")]
+// Slice A only enables the testbed profile on Windows. Other desktop targets
+// reject the testbed arguments explicitly below and keep the normal startup
+// path available without compiling the profile implementation.
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub(crate) mod paths;
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod profile;
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod secrets;
 
 use std::ffi::OsString;
@@ -119,13 +122,13 @@ pub(crate) fn parse_cli(
     }
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 struct ActiveSession {
     paths: paths::ProfilePaths,
     lock: std::sync::Mutex<Option<profile::ProfileLock>>,
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 static SESSION: std::sync::OnceLock<ActiveSession> = std::sync::OnceLock::new();
 
 pub fn run_if_requested() -> Option<i32> {
@@ -140,7 +143,7 @@ pub fn run_if_requested() -> Option<i32> {
     execute(action)
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 fn execute(action: CliAction) -> Option<i32> {
     match action {
         CliAction::Reset(directory) => {
@@ -207,6 +210,15 @@ fn execute(action: CliAction) -> Option<i32> {
     }
 }
 
+#[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
+fn execute(action: CliAction) -> Option<i32> {
+    let _ = action;
+    // Unsupported platforms reject the testbed mode outright instead of
+    // falling through to the normal application startup.
+    eprintln!("BiliMusic testbed: testbed profile mode is only supported on Windows");
+    Some(2)
+}
+
 #[cfg(not(feature = "plugin-testbed"))]
 fn execute(action: CliAction) -> Option<i32> {
     let _ = action;
@@ -215,28 +227,30 @@ fn execute(action: CliAction) -> Option<i32> {
 }
 
 pub fn is_active() -> bool {
-    #[cfg(feature = "plugin-testbed")]
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     {
         SESSION.get().is_some()
     }
-    #[cfg(not(feature = "plugin-testbed"))]
+    #[cfg(not(all(feature = "plugin-testbed", target_os = "windows")))]
     {
         false
     }
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub fn release_session() {
-    if let Some(session) = SESSION.get() {
-        if let Ok(mut guard) = session.lock.lock()
-            && let Some(mut lock) = guard.take()
-        {
-            lock.release();
-        }
+    if let Some(session) = SESSION.get()
+        && let Ok(mut guard) = session.lock.lock()
+        && let Some(mut lock) = guard.take()
+    {
+        lock.release();
     }
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
+pub fn release_session() {}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub fn apply_tauri_directories<R: tauri::Runtime>(context: &mut tauri::Context<R>) {
     if let Some(session) = SESSION.get() {
         use tauri::utils::config::{AppDirectoriesOverride, AppDirectoryOverrides};
@@ -252,18 +266,21 @@ pub fn apply_tauri_directories<R: tauri::Runtime>(context: &mut tauri::Context<R
     }
 }
 
+#[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
+pub fn apply_tauri_directories<R: tauri::Runtime>(_context: &mut tauri::Context<R>) {}
+
 pub fn temp_dir() -> Option<std::path::PathBuf> {
-    #[cfg(feature = "plugin-testbed")]
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
     {
         SESSION.get().map(|session| session.paths.temp.clone())
     }
-    #[cfg(not(feature = "plugin-testbed"))]
+    #[cfg(not(all(feature = "plugin-testbed", target_os = "windows")))]
     {
         None
     }
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 fn secret_store() -> Result<&'static std::path::Path, ()> {
     SESSION
         .get()
@@ -271,19 +288,34 @@ fn secret_store() -> Result<&'static std::path::Path, ()> {
         .ok_or(())
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub fn secret_read(service: &str, key: &str) -> Result<Option<String>, ()> {
     secrets::secret_read(secret_store()?, service, key).map_err(|_| ())
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub fn secret_set(service: &str, key: &str, value: &str) -> Result<(), ()> {
     secrets::secret_set(secret_store()?, service, key, value).map_err(|_| ())
 }
 
-#[cfg(feature = "plugin-testbed")]
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub fn secret_delete(service: &str, key: &str) -> Result<(), ()> {
     secrets::secret_delete(secret_store()?, service, key).map_err(|_| ())
+}
+
+#[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
+pub fn secret_read(_service: &str, _key: &str) -> Result<Option<String>, ()> {
+    Err(())
+}
+
+#[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
+pub fn secret_set(_service: &str, _key: &str, _value: &str) -> Result<(), ()> {
+    Err(())
+}
+
+#[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
+pub fn secret_delete(_service: &str, _key: &str) -> Result<(), ()> {
+    Err(())
 }
 
 #[cfg(test)]
@@ -324,5 +356,18 @@ mod tests {
         ] {
             assert!(parse_cli(args(&invalid)).is_err(), "{invalid:?}");
         }
+    }
+
+    #[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
+    #[test]
+    fn rejects_testbed_mode_on_unsupported_platforms() {
+        for action in [
+            CliAction::Prepare(OsString::from("profile")),
+            CliAction::Reset(OsString::from("profile")),
+        ] {
+            assert_eq!(execute(action), Some(2));
+        }
+        assert!(!is_active());
+        assert!(temp_dir().is_none());
     }
 }
