@@ -253,9 +253,10 @@ impl PluginRuntime {
     }
 
     async fn launch_with_transport(
-        (mut transport, stdin, mut stdout): (
+        (mut transport, stdin, mut stdout, mut log_stdout): (
             WorkerTransport,
             WorkerWriter,
+            worker_transport::WorkerReader,
             worker_transport::WorkerReader,
         ),
         source: String,
@@ -291,6 +292,16 @@ impl PluginRuntime {
                 }
             }
         });
+        let (log_frames, log_incoming) = mpsc::channel::<Option<WorkerFrame>>(8);
+        let log_reader = tokio::spawn(async move {
+            loop {
+                let next = protocol::read_async(&mut log_stdout).await.ok().flatten();
+                let closed = next.is_none();
+                if log_frames.send(next).await.is_err() || closed {
+                    break;
+                }
+            }
+        });
 
         let connection_observer = observer.clone();
         tokio::spawn(async move {
@@ -306,6 +317,8 @@ impl PluginRuntime {
             let mut connection = Connection {
                 stdin,
                 incoming,
+                log_incoming,
+                log_open: true,
                 host,
                 last_call_id: 0,
                 observer: connection_observer,
@@ -500,6 +513,7 @@ impl PluginRuntime {
             }
             inbound.close();
             reader.abort();
+            log_reader.abort();
             transport.stop().await;
         });
 
@@ -663,6 +677,8 @@ impl Drop for PluginRuntime {
 struct Connection {
     stdin: WorkerWriter,
     incoming: mpsc::Receiver<WorkerFrame>,
+    log_incoming: mpsc::Receiver<Option<WorkerFrame>>,
+    log_open: bool,
     host: HostCallback,
     last_call_id: u64,
     observer: Option<RuntimeObserver>,
@@ -736,6 +752,7 @@ enum ExchangeEvent {
     Timeout,
     Drain,
     Frame(Option<WorkerFrame>),
+    LogFrame(Option<WorkerFrame>),
     Work(Option<Result<(u64, Outcome), tokio::task::JoinError>>),
 }
 
@@ -822,6 +839,9 @@ impl Connection {
                 _ = &mut timeout, if abort.is_none() => ExchangeEvent::Timeout,
                 _ = &mut drain, if abort.is_some() => ExchangeEvent::Drain,
                 frame = self.incoming.recv() => ExchangeEvent::Frame(frame),
+                log_frame = self.log_incoming.recv(), if self.log_open => {
+                    ExchangeEvent::LogFrame(log_frame.flatten())
+                }
                 result = work.join_next(), if !work.is_empty() => ExchangeEvent::Work(result),
             };
             match event {
@@ -989,6 +1009,13 @@ impl Connection {
                     Some(_) => break Err(PluginFailure::protocol()),
                     None => break Err(PluginFailure::disconnected()),
                 },
+                ExchangeEvent::LogFrame(frame) => match frame {
+                    Some(WorkerFrame::LogBatch { entries, dropped }) => {
+                        let _ = self.log_gate.accept(&entries, dropped, Instant::now())?;
+                    }
+                    Some(_) => break Err(PluginFailure::protocol()),
+                    None => self.log_open = false,
+                },
                 ExchangeEvent::Work(result) => {
                     let Some(Ok((id, mut outcome))) = result else {
                         break Err(PluginFailure::protocol());
@@ -1044,7 +1071,13 @@ pub fn run_worker_if_requested() -> Option<i32> {
     {
         Some(
             if process_limits::apply()
-                .and_then(|()| worker::run(std::io::stdin(), std::io::stdout().lock()))
+                .and_then(|()| {
+                    worker::run(
+                        std::io::stdin(),
+                        std::io::stdout().lock(),
+                        std::io::stderr(),
+                    )
+                })
                 .is_ok()
             {
                 0

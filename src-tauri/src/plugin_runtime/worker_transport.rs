@@ -4,7 +4,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 pub(super) type WorkerReader = Pin<Box<dyn AsyncRead + Send>>;
 pub(super) type WorkerWriter = Pin<Box<dyn AsyncWrite + Send>>;
-type Connection = (WorkerTransport, WorkerWriter, WorkerReader);
+type Connection = (WorkerTransport, WorkerWriter, WorkerReader, WorkerReader);
 
 pub(super) enum WorkerTransport {
     #[cfg(desktop)]
@@ -39,7 +39,7 @@ impl WorkerTransport {
             .current_dir(std::env::temp_dir())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .kill_on_drop(true);
         #[cfg(target_os = "windows")]
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
@@ -49,7 +49,13 @@ impl WorkerTransport {
             .map_err(|_| PluginFailure::new("internal", "无法启动插件进程"))?;
         let input = child.stdin.take().ok_or_else(PluginFailure::protocol)?;
         let output = child.stdout.take().ok_or_else(PluginFailure::protocol)?;
-        Ok((Self::Process(child), Box::pin(input), Box::pin(output)))
+        let logs = child.stderr.take().ok_or_else(PluginFailure::protocol)?;
+        Ok((
+            Self::Process(child),
+            Box::pin(input),
+            Box::pin(output),
+            Box::pin(logs),
+        ))
     }
 
     #[cfg(mobile)]
@@ -59,10 +65,15 @@ impl WorkerTransport {
 
     #[cfg(all(unix, any(mobile, test)))]
     pub(super) fn spawn_embedded() -> Result<Connection, PluginFailure> {
-        let (worker, stream) = embedded::ThreadWorker::spawn()
+        let (worker, stream, logs) = embedded::ThreadWorker::spawn()
             .map_err(|_| PluginFailure::new("internal", "无法启动插件执行线程"))?;
         let (output, input) = stream.into_split();
-        Ok((Self::Embedded(worker), Box::pin(input), Box::pin(output)))
+        Ok((
+            Self::Embedded(worker),
+            Box::pin(input),
+            Box::pin(output),
+            Box::pin(logs),
+        ))
     }
 
     pub(super) async fn wait(&mut self) {
@@ -108,16 +119,22 @@ mod embedded {
 
     pub(in crate::plugin_runtime) struct ThreadWorker {
         control: UnixStream,
+        log_control: UnixStream,
         cancelled: Arc<AtomicBool>,
         done: oneshot::Receiver<()>,
     }
 
     impl ThreadWorker {
-        pub(super) fn spawn() -> io::Result<(Self, tokio::net::UnixStream)> {
+        pub(super) fn spawn() -> io::Result<(Self, tokio::net::UnixStream, tokio::net::UnixStream)>
+        {
             let (host, worker_stream) = UnixStream::pair()?;
+            let (log_host, worker_logs) = UnixStream::pair()?;
             let control = host.try_clone()?;
+            let log_control = log_host.try_clone()?;
             host.set_nonblocking(true)?;
+            log_host.set_nonblocking(true)?;
             let host = tokio::net::UnixStream::from_std(host)?;
+            let log_host = tokio::net::UnixStream::from_std(log_host)?;
             let input = worker_stream.try_clone()?;
             let cancelled = Arc::new(AtomicBool::new(false));
             let cancellation = Arc::clone(&cancelled);
@@ -125,16 +142,19 @@ mod embedded {
             thread::Builder::new()
                 .name("bilimusic-plugin".into())
                 .spawn(move || {
-                    let _ = worker::run_cancellable(input, worker_stream, cancellation);
+                    let _ =
+                        worker::run_cancellable(input, worker_stream, worker_logs, cancellation);
                     let _ = finish.send(());
                 })?;
             Ok((
                 Self {
                     control,
+                    log_control,
                     cancelled,
                     done,
                 },
                 host,
+                log_host,
             ))
         }
 
@@ -145,6 +165,7 @@ mod embedded {
         pub(super) fn cancel(&self) {
             self.cancelled.store(true, Ordering::Release);
             let _ = self.control.shutdown(Shutdown::Both);
+            let _ = self.log_control.shutdown(Shutdown::Both);
         }
     }
 
@@ -164,7 +185,7 @@ mod tests {
 
     #[tokio::test]
     async fn isolated_interpreter_transport_interrupts_without_stopping_other_workers() {
-        let (mut stuck, mut stuck_input, _) = WorkerTransport::spawn_embedded().unwrap();
+        let (mut stuck, mut stuck_input, _, _) = WorkerTransport::spawn_embedded().unwrap();
         protocol::write_async(
             &mut stuck_input,
             &HostFrame::Start {
@@ -177,7 +198,8 @@ mod tests {
         )
         .await
         .unwrap();
-        let (mut independent, mut input, mut output) = WorkerTransport::spawn_embedded().unwrap();
+        let (mut independent, mut input, mut output, _) =
+            WorkerTransport::spawn_embedded().unwrap();
         protocol::write_async(
             &mut input,
             &HostFrame::Start {

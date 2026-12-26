@@ -532,11 +532,15 @@ fn finish<'js, W: Write>(
     }
 }
 
-fn flush_logs(log_state: &logging::LogState, output: &mut impl Write) -> io::Result<()> {
-    for frame in log_state.drain_batches() {
-        protocol::write(output, &frame)?;
+fn flush_logs(log_state: &logging::LogState, log_sender: Option<&mpsc::SyncSender<WorkerFrame>>) {
+    if let Some(sender) = log_sender {
+        log_state.flush_into(sender);
     }
-    Ok(())
+}
+
+struct SessionSink<W> {
+    output: W,
+    log_sender: Option<mpsc::SyncSender<WorkerFrame>>,
 }
 
 fn session<'js>(
@@ -544,10 +548,14 @@ fn session<'js>(
     startup: Startup,
     budget: &Budget,
     input: HostInput,
-    mut output: impl Write,
+    sink: SessionSink<impl Write>,
     stats: Arc<codec::NativeCodecStats>,
     startup_mode: u8,
 ) -> io::Result<()> {
+    let SessionSink {
+        mut output,
+        log_sender,
+    } = sink;
     let Startup {
         source,
         activation,
@@ -612,7 +620,7 @@ fn session<'js>(
     let (bridge, startup, text_hook, sdk_hook) = match setup {
         Ok(setup) => setup,
         Err(_) => {
-            flush_logs(&log_state, &mut output)?;
+            flush_logs(&log_state, log_sender.as_ref());
             return protocol::write(
                 &mut output,
                 &WorkerFrame::Ready {
@@ -636,7 +644,7 @@ fn session<'js>(
         None,
     );
     let started = ready.is_ok();
-    flush_logs(&log_state, &mut output)?;
+    flush_logs(&log_state, log_sender.as_ref());
     protocol::write(
         &mut output,
         &WorkerFrame::Ready {
@@ -721,7 +729,7 @@ fn session<'js>(
         };
         budget.end();
         input.finish(id);
-        flush_logs(&log_state, &mut output)?;
+        flush_logs(&log_state, log_sender.as_ref());
         protocol::write(&mut output, &WorkerFrame::Return { id, outcome })?;
         if forced || method == "deactivate" {
             break;
@@ -732,10 +740,15 @@ fn session<'js>(
 }
 
 #[cfg(any(desktop, test))]
-pub(super) fn run(input: impl Read + Send + 'static, output: impl Write) -> io::Result<()> {
+pub(super) fn run(
+    input: impl Read + Send + 'static,
+    output: impl Write,
+    log_output: impl Write + Send + 'static,
+) -> io::Result<()> {
     run_with(
         input,
         output,
+        log_output,
         Arc::new(AtomicBool::new(false)),
         super::native_codec::env_mode(),
         Arc::new(codec::NativeCodecStats::default()),
@@ -746,11 +759,13 @@ pub(super) fn run(input: impl Read + Send + 'static, output: impl Write) -> io::
 pub(super) fn run_cancellable(
     input: impl Read + Send + 'static,
     output: impl Write,
+    log_output: impl Write + Send + 'static,
     cancelled: Arc<AtomicBool>,
 ) -> io::Result<()> {
     run_with(
         input,
         output,
+        log_output,
         cancelled,
         super::native_codec::host_mode(),
         Arc::new(codec::NativeCodecStats::default()),
@@ -814,28 +829,39 @@ fn create_runtime(cancelled: Arc<AtomicBool>) -> io::Result<(Runtime, Budget)> {
 fn run_with(
     mut input: impl Read + Send + 'static,
     output: impl Write,
+    log_output: impl Write + Send + 'static,
     cancelled: Arc<AtomicBool>,
     startup_mode: u8,
     stats: Arc<codec::NativeCodecStats>,
 ) -> io::Result<()> {
     let startup = read_startup(&mut input)?;
     let startup_mode = super::native_codec::normalize_mode(startup_mode);
+    let log_channel = if startup.logging {
+        Some(logging::LogChannel::spawn(log_output)?)
+    } else {
+        None
+    };
     let (runtime, budget) = create_runtime(cancelled)?;
     let input = HostInput::spawn(input);
     let to_io = |_| io::Error::other("cannot initialize plug-in runtime");
     let context = Context::full(&runtime).map_err(to_io)?;
     let ui = Context::full(&runtime).map_err(to_io)?;
-    (&context, &ui).with(|contexts| {
+    let log_sender = log_channel.as_ref().map(logging::LogChannel::sender);
+    let result = (&context, &ui).with(|contexts| {
         session(
             contexts,
             startup,
             &budget,
             input,
-            output,
+            SessionSink { output, log_sender },
             stats,
             startup_mode,
         )
-    })
+    });
+    if let Some(channel) = log_channel {
+        channel.close();
+    }
+    result
 }
 
 #[cfg(test)]
@@ -852,6 +878,7 @@ struct WorkerMemoryUsage {
 fn run_measured(
     mut input: impl Read + Send + 'static,
     output: impl Write,
+    log_output: impl Write + Send + 'static,
     cancelled: Arc<AtomicBool>,
     startup_mode: u8,
     stats: Arc<codec::NativeCodecStats>,
@@ -859,23 +886,32 @@ fn run_measured(
 ) -> io::Result<(WorkerMemoryUsage, Option<String>)> {
     let startup = read_startup(&mut input)?;
     let startup_mode = super::native_codec::normalize_mode(startup_mode);
+    let log_channel = if startup.logging {
+        Some(logging::LogChannel::spawn(log_output)?)
+    } else {
+        None
+    };
     let (runtime, mut budget) = create_runtime(cancelled)?;
     budget.set_interpreter_budget(interpreter_budget);
     let input = HostInput::spawn(input);
     let to_io = |_| io::Error::other("cannot initialize plug-in runtime");
     let context = Context::full(&runtime).map_err(to_io)?;
     let ui = Context::full(&runtime).map_err(to_io)?;
+    let log_sender = log_channel.as_ref().map(logging::LogChannel::sender);
     let result = (&context, &ui).with(|contexts| {
         session(
             contexts,
             startup,
             &budget,
             input,
-            output,
+            SessionSink { output, log_sender },
             stats,
             startup_mode,
         )
     });
+    if let Some(channel) = log_channel {
+        channel.close();
+    }
     let usage = runtime.memory_usage();
     let memory = WorkerMemoryUsage {
         malloc_size: usage.malloc_size,
@@ -912,10 +948,35 @@ mod tests {
         activation: Value,
         extras: &[HostFrame],
     ) -> Vec<WorkerFrame> {
-        execute_with_logging(source, preparing, activation, extras, false)
+        execute_with_logging(source, preparing, activation, extras, false).0
     }
 
-    fn execute_logged(source: &str, extras: &[HostFrame]) -> Vec<WorkerFrame> {
+    #[derive(Clone, Default)]
+    struct SharedOutput(Arc<Mutex<Vec<u8>>>);
+
+    impl SharedOutput {
+        fn take(&self) -> Vec<u8> {
+            std::mem::take(&mut self.0.lock().unwrap())
+        }
+    }
+
+    impl Write for SharedOutput {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn parse_frames(bytes: &[u8]) -> Vec<WorkerFrame> {
+        let mut slice = bytes;
+        std::iter::from_fn(|| protocol::read(&mut slice).unwrap()).collect()
+    }
+
+    fn execute_logged(source: &str, extras: &[HostFrame]) -> (Vec<WorkerFrame>, Vec<WorkerFrame>) {
         execute_with_logging(source, false, json!({"reason":"command"}), extras, true)
     }
 
@@ -925,7 +986,7 @@ mod tests {
         activation: Value,
         extras: &[HostFrame],
         logging: bool,
-    ) -> Vec<WorkerFrame> {
+    ) -> (Vec<WorkerFrame>, Vec<WorkerFrame>) {
         let mut requests = Vec::new();
         protocol::write(
             &mut requests,
@@ -942,9 +1003,15 @@ mod tests {
             protocol::write(&mut requests, frame).unwrap();
         }
         let mut responses = Vec::new();
-        run(io::Cursor::new(requests), &mut responses).unwrap();
-        let mut responses = responses.as_slice();
-        std::iter::from_fn(|| protocol::read(&mut responses).unwrap()).collect()
+        let log_output = SharedOutput::default();
+        run(
+            io::Cursor::new(requests),
+            &mut responses,
+            log_output.clone(),
+        )
+        .unwrap();
+        let logs = log_output.take();
+        (parse_frames(&responses), parse_frames(&logs))
     }
 
     fn log_batches(frames: &[WorkerFrame]) -> Vec<(&[protocol::LogEntry], u64)> {
@@ -1389,7 +1456,7 @@ mod tests {
         )
         .unwrap();
         let mut responses = Vec::new();
-        let error = run(io::Cursor::new(requests), &mut responses).unwrap_err();
+        let error = run(io::Cursor::new(requests), &mut responses, io::sink()).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(responses.is_empty());
     }
@@ -1502,6 +1569,7 @@ mod tests {
                     tx: output_tx,
                     buffer: Vec::new(),
                 },
+                io::sink(),
             )
         });
         send_host_frame(
@@ -1688,6 +1756,7 @@ mod tests {
         run_with(
             io::Cursor::new(requests),
             &mut responses,
+            io::sink(),
             Arc::new(AtomicBool::new(false)),
             mode,
             Arc::clone(&stats),
@@ -1882,6 +1951,7 @@ mod tests {
                         tx: output_tx,
                         buffer: Vec::new(),
                     },
+                    io::sink(),
                     Arc::new(AtomicBool::new(false)),
                     initial_mode,
                     worker_stats,
@@ -2138,6 +2208,7 @@ mod tests {
                         tx: output_tx,
                         buffer: Vec::new(),
                     },
+                    io::sink(),
                     Arc::new(AtomicBool::new(false)),
                     mode,
                     worker_stats,
@@ -2708,7 +2779,7 @@ mod tests {
         )
         .unwrap();
         let mut responses = Vec::new();
-        run(io::Cursor::new(requests), &mut responses).unwrap();
+        run(io::Cursor::new(requests), &mut responses, io::sink()).unwrap();
         let mut stream = responses.as_slice();
         let frames: Vec<WorkerFrame> =
             std::iter::from_fn(|| protocol::read(&mut stream).unwrap()).collect();
@@ -2755,9 +2826,9 @@ mod tests {
                 return [typeof console.debug, typeof __bilimusicLogInfo, typeof __bilimusicLogDebug]
             }
         "#;
-        let frames = execute_logged(source, &[]);
-        let batches = log_batches(&frames);
-        assert_eq!(batches.len(), 1, "{frames:?}");
+        let (business, logs) = execute_logged(source, &[]);
+        let batches = log_batches(&logs);
+        assert_eq!(batches.len(), 1, "{logs:?}");
         let (entries, dropped) = batches[0];
         assert_eq!(dropped, 0);
         assert_eq!(
@@ -2785,15 +2856,19 @@ mod tests {
         );
         assert!(entries.iter().all(|entry| entry.at > 0));
         assert!(
-            matches!(frames.last(), Some(WorkerFrame::Ready { outcome: Ok(value), .. }) if value == &json!(["function", "undefined", "undefined"])),
-            "{frames:?}"
+            matches!(&business[..], [WorkerFrame::Ready { outcome: Ok(value), .. }] if value == &json!(["function", "undefined", "undefined"])),
+            "{business:?}"
         );
     }
 
     #[test]
-    fn console_serializer_is_bounded_for_hostile_values() {
+    fn console_serializer_is_bounded_and_never_runs_plugin_code() {
         let source = r#"
             export function activate() {
+                const hits = {
+                    getter: 0, inherited: 0, arrayProto: 0, map: 0, set: 0,
+                    proxy: 0, symbol: 0, convert: 0
+                }
                 const circular = {}
                 circular.self = circular
                 console.log('circular', circular)
@@ -2805,28 +2880,96 @@ mod tests {
                     deep = deep.next
                 }
                 console.log('depth', root)
+                console.log('huge-array', new Array(1e9))
 
-                const getter = { get bad() { throw new Error('boom') } }
-                console.log('getter', getter)
+                const getter = { get bad() { hits.getter += 1; throw new Error('boom') } }
+                const setterOnly = { set value(next) { hits.getter += 1 } }
+                let bothStored = 1
+                const both = {
+                    get value() { hits.getter += 1; return bothStored },
+                    set value(next) { hits.getter += 1; bothStored = next }
+                }
+                console.log('getter', getter, setterOnly, both)
                 console.log('after-getter', 'ok')
 
-                console.log('huge-array', new Array(1e9))
-                console.log('bigint', 12345678901234567890n)
-                console.log('collections', new Map([['a', 1], ['b', {x: 2}]]), new Set([1, 'two']))
+                const inherited = Object.create({
+                    get inherited() { hits.inherited += 1; return 'parent' }
+                })
+                inherited.own = 1
+                console.log('inherited', inherited)
+
+                Object.defineProperty(Array.prototype, '0', {
+                    configurable: true,
+                    get() { hits.arrayProto += 1; return 'proto' }
+                })
+                const sparse = [1]
+                delete sparse[0]
+                sparse.length = 2
+                console.log('array-proto', sparse)
+                delete Array.prototype[0]
+
+                const map = new Map([['a', 1], ['b', {x: 2}]])
+                map.entries = function() {
+                    hits.map += 1
+                    return { next() { hits.map += 1; return { done: true } } }
+                }
+                Object.defineProperty(map, 'size', {
+                    configurable: true,
+                    get() { hits.map += 1; return 99 }
+                })
+                const set = new Set([1, 'two'])
+                set.values = function() {
+                    hits.set += 1
+                    return { next() { hits.set += 1; return { done: true } } }
+                }
+                Object.defineProperty(set, 'size', {
+                    configurable: true,
+                    get() { hits.set += 1; return 99 }
+                })
+                console.log('collections', map, set)
+
+                const proxy = new Proxy({a: 1}, {
+                    get() { hits.proxy += 1; return 1 },
+                    getOwnPropertyDescriptor() { hits.proxy += 1; return undefined },
+                    ownKeys() { hits.proxy += 1; return [] }
+                })
+                console.log('proxy', proxy)
+
+                const symbol = Symbol('s')
+                Object.defineProperty(Symbol.prototype, 'description', {
+                    configurable: true,
+                    get() { hits.symbol += 1; return 'read' }
+                })
+                console.log('symbol', symbol)
+
+                const convert = {
+                    valueOf() { hits.convert += 1; return 1 },
+                    toString() { hits.convert += 1; return 'x' },
+                    [Symbol.toPrimitive]() { hits.convert += 1; return 'x' },
+                    get nested() { hits.getter += 1; return 42 }
+                }
+                console.log('convert', convert)
+
+                const error = new Error('boom')
+                Object.defineProperty(error, 'name', {
+                    configurable: true,
+                    get() { hits.getter += 1; return 'Read' }
+                })
+                console.log('error', error)
+
+                console.log('bigint', 12345678901234567890n, 42n, 1n << 200n)
                 const rejected = Promise.reject(2)
                 rejected.catch(() => {})
                 console.log('promises', Promise.resolve(1), rejected, new Promise(() => {}))
                 console.log('long', 'x'.repeat(2_000_000))
-                const reentrant = { get nested() { console.warn('inner'); return 42 } }
-                console.log('reentrant', reentrant)
-                console.log('scalars', Symbol('s'), -0, NaN, Infinity)
+                console.log('scalars', -0, NaN, Infinity)
                 console.log('args', 1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
                 console.log(undefined, 'undefined-skipped')
-                return 'done'
+                return { hits, parsed: JSON.parse('{"ok":true}') }
             }
         "#;
-        let frames = execute_logged(source, &[]);
-        let batches = log_batches(&frames);
+        let (business, logs) = execute_logged(source, &[]);
+        let batches = log_batches(&logs);
         let entries: Vec<&protocol::LogEntry> = batches
             .iter()
             .flat_map(|(entries, _)| entries.iter())
@@ -2846,46 +2989,82 @@ mod tests {
         let depth = &entry("depth").args[1];
         assert!(depth.contains("[MaxDepth]"), "{depth}");
         assert!(!depth.contains("next: {next: {next: {next: {next: {next: {next: {next:"));
+        let huge = &entry("huge-array").args[1];
+        assert!(huge.contains("+999999968 more"), "{huge}");
+        assert!(huge.len() <= 512, "{huge}");
         assert_eq!(
             entry("getter").args,
-            vec!["getter".to_string(), "{\"bad\": [Error: boom]}".to_string()]
+            vec![
+                "getter".to_string(),
+                "{\"bad\": [Getter]}".to_string(),
+                "{\"value\": [Setter]}".to_string(),
+                "{\"value\": [Getter/Setter]}".to_string(),
+            ]
         );
         assert_eq!(
             entry("after-getter").args,
             vec!["after-getter".to_string(), "ok".to_string()]
         );
-        let huge = &entry("huge-array").args[1];
-        assert!(huge.contains("+999999968 more"), "{huge}");
-        assert!(huge.len() <= 512, "{huge}");
+        assert_eq!(
+            entry("inherited").args,
+            vec!["inherited".to_string(), "{\"own\": 1}".to_string()]
+        );
+        assert_eq!(
+            entry("array-proto").args,
+            vec![
+                "array-proto".to_string(),
+                "[undefined, undefined]".to_string()
+            ]
+        );
+        assert_eq!(
+            entry("collections").args,
+            vec![
+                "collections".to_string(),
+                "[Map]".to_string(),
+                "[Set]".to_string()
+            ]
+        );
+        assert_eq!(
+            entry("proxy").args,
+            vec!["proxy".to_string(), "[Proxy]".to_string()]
+        );
+        assert_eq!(
+            entry("symbol").args,
+            vec!["symbol".to_string(), "[Symbol]".to_string()]
+        );
+        assert_eq!(
+            entry("convert").args,
+            vec![
+                "convert".to_string(),
+                "{\"valueOf\": [Function], \"toString\": [Function], \"nested\": [Getter]}"
+                    .to_string(),
+            ]
+        );
+        assert_eq!(
+            entry("error").args,
+            vec!["error".to_string(), "[Error: boom]".to_string()]
+        );
         assert_eq!(
             entry("bigint").args,
-            vec!["bigint".to_string(), "12345678901234567890".to_string()]
+            vec![
+                "bigint".to_string(),
+                "12345678901234567890".to_string(),
+                "42".to_string(),
+                "[BigInt]".to_string(),
+            ]
         );
-        let collections = &entry("collections").args;
-        assert!(collections[1].contains("Map(2)"), "{collections:?}");
-        assert!(collections[1].contains("\"a\" => 1"), "{collections:?}");
-        assert!(collections[2].contains("Set(2)"), "{collections:?}");
         let promises = &entry("promises").args;
         assert!(promises[1].starts_with("[Promise("), "{promises:?}");
         assert!(promises[2].starts_with("[Promise("), "{promises:?}");
         assert!(promises[3].starts_with("[Promise("), "{promises:?}");
         let long = &entry("long").args[1];
         assert!(long.len() <= 2048, "{} bytes", long.len());
-        assert!(long.contains("…(+"), "{}", &long[long.len() - 40..]);
-        let nested = entries
-            .iter()
-            .find(|entry| entry.level == protocol::LogLevel::Warn && entry.args == ["[Nested]"])
-            .unwrap_or_else(|| panic!("missing nested entry in {entries:?}"));
-        assert!(nested.at > 0);
-        assert_eq!(
-            entry("reentrant").args,
-            vec!["reentrant".to_string(), "{\"nested\": 42}".to_string()]
-        );
+        assert!(long.contains("…(+1997984 chars)"), "{long}");
+        assert!(!entries.iter().any(|entry| entry.args == ["[Nested]"]));
         assert_eq!(
             entry("scalars").args,
             vec![
                 "scalars".to_string(),
-                "Symbol(s)".to_string(),
                 "-0".to_string(),
                 "NaN".to_string(),
                 "Infinity".to_string(),
@@ -2898,9 +3077,64 @@ mod tests {
             entry("undefined-skipped").args,
             vec!["undefined-skipped".to_string()]
         );
+        let expected = json!({
+            "hits": {
+                "getter": 0, "inherited": 0, "arrayProto": 0, "map": 0,
+                "set": 0, "proxy": 0, "symbol": 0, "convert": 0
+            },
+            "parsed": {"ok": true}
+        });
         assert!(
-            matches!(frames.last(), Some(WorkerFrame::Ready { outcome: Ok(value), .. }) if value == &json!("done")),
-            "{frames:?}"
+            matches!(business.last(), Some(WorkerFrame::Ready { outcome: Ok(value), .. }) if value == &expected),
+            "{business:?}"
+        );
+    }
+
+    #[test]
+    fn logging_does_not_change_business_results_or_side_effects() {
+        let source = r#"
+            export function activate() {
+                const hits = { getter: 0, proxy: 0, convert: 0 }
+                const getter = { get value() { hits.getter += 1; return 1 } }
+                const proxy = new Proxy({x: 1}, {
+                    get() { hits.proxy += 1; return 1 },
+                    ownKeys() { hits.proxy += 1; return [] },
+                    getOwnPropertyDescriptor() { hits.proxy += 1; return undefined }
+                })
+                const converting = {
+                    valueOf() { hits.convert += 1; return 1 },
+                    toString() { hits.convert += 1; return 'x' }
+                }
+                for (let index = 0; index < 300; index++) {
+                    console.log('item', index, getter, proxy, converting, [1, 2, 3], {a: index})
+                }
+                const values = [1, 2, 3].map(value => value * 2)
+                return {hits, values, text: `v${values.join('-')}`}
+            }
+        "#;
+        let disabled = execute(source, &[]);
+        let (business, logs) = execute_logged(source, &[]);
+        assert!(
+            log_batches(&logs)
+                .iter()
+                .any(|(entries, dropped)| { !entries.is_empty() || *dropped > 0 })
+        );
+        let value = |frames: &[WorkerFrame]| match frames.last() {
+            Some(WorkerFrame::Ready {
+                outcome: Ok(value), ..
+            }) => value.clone(),
+            other => panic!("unexpected ready frame: {other:?}"),
+        };
+        let disabled = value(&disabled);
+        let enabled = value(&business);
+        assert_eq!(disabled, enabled);
+        assert_eq!(
+            disabled,
+            json!({
+                "hits": {"getter": 0, "proxy": 0, "convert": 0},
+                "values": [2, 4, 6],
+                "text": "v2-4-6"
+            })
         );
     }
 
@@ -2908,12 +3142,16 @@ mod tests {
     fn console_rate_limit_splits_batches_and_reports_dropped_entries() {
         let source = r#"
             export function activate() {
-                for (let index = 0; index < 210; index++) console.log('entry', index)
+                for (let index = 0; index < 200; index++) console.log('entry', index)
+                let reads = 0
+                const guarded = { get value() { reads += 1; return 1 } }
+                for (let index = 0; index < 10; index++) console.log('guarded', guarded)
+                return reads
             }
         "#;
-        let frames = execute_logged(source, &[]);
-        let batches = log_batches(&frames);
-        assert_eq!(batches.len(), 4, "{frames:?}");
+        let (business, logs) = execute_logged(source, &[]);
+        let batches = log_batches(&logs);
+        assert_eq!(batches.len(), 4, "{logs:?}");
         assert_eq!(
             batches
                 .iter()
@@ -2934,11 +3172,8 @@ mod tests {
             assert!(entries.len() <= super::super::logging_generated::MAX_BATCH_ENTRIES);
         }
         assert!(
-            matches!(
-                frames.last(),
-                Some(WorkerFrame::Ready { outcome: Ok(_), .. })
-            ),
-            "{frames:?}"
+            matches!(business.last(), Some(WorkerFrame::Ready { outcome: Ok(value), .. }) if value == &json!(0)),
+            "{business:?}"
         );
     }
 
@@ -2955,24 +3190,179 @@ mod tests {
             }),
             native_codec: 0,
         };
-        let frames = execute_logged("export function activate() {}", &[call]);
-        let batches = log_batches(&frames);
-        assert_eq!(batches.len(), 1, "{frames:?}");
+        let (business, logs) = execute_logged("export function activate() {}", &[call]);
+        let batches = log_batches(&logs);
+        assert_eq!(batches.len(), 1, "{logs:?}");
         let (entries, dropped) = batches[0];
         assert_eq!(dropped, 0);
-        assert_eq!(entries.len(), 1, "{frames:?}");
+        assert_eq!(entries.len(), 1, "{logs:?}");
         assert_eq!(entries[0].level, protocol::LogLevel::Warn);
         assert_eq!(
             entries[0].args,
             vec!["ui".to_string(), "mounted".to_string()]
         );
         assert!(
-            matches!(&frames[..], [
+            matches!(&business[..], [
                 WorkerFrame::Ready { outcome: Ok(_), .. },
-                WorkerFrame::LogBatch { .. },
                 WorkerFrame::Return { id: 1, outcome: Ok(value) },
             ] if value == &json!("ok")),
+            "{business:?}"
+        );
+    }
+
+    struct BlockingLogOutput {
+        started: mpsc::Sender<()>,
+        release: Arc<(Mutex<bool>, std::sync::Condvar)>,
+        bytes: Arc<Mutex<Vec<u8>>>,
+    }
+
+    impl Write for BlockingLogOutput {
+        fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+            let (lock, condvar) = &*self.release;
+            let mut released = lock.lock().unwrap();
+            let _ = self.started.send(());
+            while !*released {
+                released = condvar.wait(released).unwrap();
+            }
+            drop(released);
+            self.bytes.lock().unwrap().extend_from_slice(data);
+            Ok(data.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn slow_log_consumer_does_not_block_business_frames_or_cancellation() {
+        let source = r#"
+            export function activate(sdk) {
+                sdk.commands.bind('value', async () => 'ok')
+                sdk.commands.bind('spin', async () => {
+                    while (true) {}
+                })
+                for (let index = 0; index < 400; index++) {
+                    console.log('flood', index, 'x'.repeat(64))
+                }
+                return 'started'
+            }
+        "#;
+        let (input_tx, input_rx) = mpsc::channel();
+        let (output_tx, output_rx) = mpsc::channel();
+        let (started_tx, started_rx) = mpsc::channel();
+        let release = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+        let bytes = Arc::new(Mutex::new(Vec::new()));
+        let log_output = BlockingLogOutput {
+            started: started_tx,
+            release: Arc::clone(&release),
+            bytes: Arc::clone(&bytes),
+        };
+        let worker = thread::spawn(move || {
+            run(
+                ChannelInput {
+                    rx: input_rx,
+                    pending: Vec::new(),
+                    offset: 0,
+                },
+                ChannelOutput {
+                    tx: output_tx,
+                    buffer: Vec::new(),
+                },
+                log_output,
+            )
+        });
+        send_host_frame(
+            &input_tx,
+            &HostFrame::Start {
+                protocol: API_VERSION,
+                source: source.into(),
+                activation: json!({"reason": "command"}),
+                preparing: false,
+                logging: true,
+            },
+        );
+        started_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("log writer did not reach the slow sink");
+        let ready = try_next_worker_frame(&output_rx, Duration::from_secs(2))
+            .expect("Ready was blocked by the slow log consumer");
+        assert!(
+            matches!(ready, WorkerFrame::Ready { protocol, outcome: Ok(_) } if protocol == API_VERSION),
+            "{ready:?}"
+        );
+
+        send_host_frame(
+            &input_tx,
+            &HostFrame::Invoke {
+                id: 1,
+                method: "command".into(),
+                args: json!({"id": "value", "args": null, "context": {}}),
+                native_codec: 0,
+            },
+        );
+        let returned = try_next_worker_frame(&output_rx, Duration::from_secs(2))
+            .expect("Return was blocked by the slow log consumer");
+        assert!(
+            matches!(returned, WorkerFrame::Return { id: 1, outcome: Ok(ref value) } if value == &json!("ok")),
+            "{returned:?}"
+        );
+
+        send_host_frame(
+            &input_tx,
+            &HostFrame::Invoke {
+                id: 2,
+                method: "command".into(),
+                args: json!({"id": "spin", "args": null, "context": {}}),
+                native_codec: 0,
+            },
+        );
+        send_host_frame(
+            &input_tx,
+            &HostFrame::Cancel {
+                id: 2,
+                reason: CancelReason::Cancelled,
+            },
+        );
+        let cancelled = try_next_worker_frame(&output_rx, Duration::from_secs(2))
+            .expect("cancellation was blocked by the slow log consumer");
+        assert!(
+            matches!(
+                cancelled,
+                WorkerFrame::Return { id: 2, outcome: Err(ref failure) } if failure.code == "cancelled"
+            ),
+            "{cancelled:?}"
+        );
+
+        {
+            let (lock, condvar) = &*release;
+            *lock.lock().unwrap() = true;
+            condvar.notify_all();
+        }
+        drop(input_tx);
+        worker
+            .join()
+            .expect("worker thread panicked")
+            .expect("worker session failed");
+        let log_bytes = bytes.lock().unwrap().clone();
+        let frames = parse_frames(&log_bytes);
+        assert!(!frames.is_empty(), "no log frames were written");
+        assert!(
+            frames
+                .iter()
+                .all(|frame| matches!(frame, WorkerFrame::LogBatch { .. })),
             "{frames:?}"
+        );
+        let batches = log_batches(&frames);
+        assert!(
+            batches
+                .iter()
+                .any(|(entries, dropped)| !entries.is_empty() || *dropped > 0),
+            "{batches:?}"
+        );
+        assert!(
+            batches.iter().any(|(_, dropped)| *dropped > 0),
+            "slow consumer should drop log batches instead of blocking"
         );
     }
 }

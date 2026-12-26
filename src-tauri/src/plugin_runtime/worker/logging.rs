@@ -2,27 +2,76 @@
 //!
 //! Plugin `console.*` methods call private native functions installed before
 //! the platform source evaluates. Disabled or rate-limited calls return before
-//! reading arguments. Enabled calls serialize values with strict depth, size,
-//! key and element limits, batch the results per invocation, and leave the
-//! 8 MiB business-frame channel untouched.
+//! reading arguments. Enabled calls serialize values through raw QuickJS type
+//! checks and own-property descriptors so logging never runs plugin code,
+//! getters, proxy traps or conversions, and bounds every read and allocation.
+//! Batches are handed to a dedicated writer thread through a bounded
+//! non-blocking channel so a slow consumer can drop logs but never block
+//! business frames or cancellation.
 
 use super::super::{
     logging_generated as limits,
-    protocol::{LogEntry, LogLevel, WorkerFrame},
+    protocol::{self, LogEntry, LogLevel, WorkerFrame},
 };
 use rquickjs::{
-    Atom, Coerced, Ctx, Exception, Function, IntoJs, Object, Value,
-    function::{Func, Rest, This},
+    Ctx, Function, Value,
+    function::{IntoJsFunc, ParamRequirement, Params},
     qjs,
 };
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
+    ffi::CStr,
+    io::{self, Write},
     rc::Rc,
+    sync::mpsc::{self, SyncSender},
+    thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const _: () = assert!(limits::CONTRACT_VERSION == 1);
+
+const LOG_QUEUE_DEPTH: usize = 4;
+const MAX_KEY_BYTES: usize = 512;
+
+/// Dedicated worker log writer. The worker thread only enqueues batches into
+/// this bounded channel; a slow output can fill the queue but never block the
+/// runtime or cancellation path.
+pub(super) struct LogChannel {
+    sender: SyncSender<WorkerFrame>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl LogChannel {
+    pub(super) fn spawn(output: impl Write + Send + 'static) -> io::Result<Self> {
+        let (sender, receiver) = mpsc::sync_channel::<WorkerFrame>(LOG_QUEUE_DEPTH);
+        let thread = thread::Builder::new()
+            .name("bilimusic-plugin-logs".into())
+            .spawn(move || {
+                let mut output = output;
+                while let Ok(frame) = receiver.recv() {
+                    if protocol::write(&mut output, &frame).is_err() {
+                        break;
+                    }
+                }
+            })?;
+        Ok(Self {
+            sender,
+            thread: Some(thread),
+        })
+    }
+
+    pub(super) fn sender(&self) -> SyncSender<WorkerFrame> {
+        self.sender.clone()
+    }
+
+    pub(super) fn close(mut self) {
+        drop(self.sender);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
 
 pub(super) struct LogState {
     enabled: bool,
@@ -72,6 +121,11 @@ impl LogState {
         self.dropped.set(self.dropped.get().saturating_add(1));
     }
 
+    fn mark_dropped_reported(&self, delta: u64) {
+        self.reported_dropped
+            .set(self.reported_dropped.get().saturating_add(delta));
+    }
+
     fn push_entry(&self, entry: LogEntry) {
         let size = entry.args.iter().map(String::len).sum::<usize>();
         let mut inner = self.inner.borrow_mut();
@@ -86,7 +140,7 @@ impl LogState {
         inner.pending.push(entry);
     }
 
-    fn emit<'js>(self: &Rc<Self>, ctx: &Ctx<'js>, level: LogLevel, args: Vec<Value<'js>>) {
+    fn emit_params<'js>(&self, ctx: &Ctx<'js>, level: LogLevel, params: &Params<'_, 'js>) {
         if !self.enabled {
             return;
         }
@@ -107,7 +161,7 @@ impl LogState {
             return;
         }
         self.serializing.set(true);
-        let rendered = render_args(ctx, args);
+        let rendered = render_params(ctx, params);
         self.serializing.set(false);
         if ctx.has_exception() {
             let _ = ctx.catch();
@@ -119,29 +173,34 @@ impl LogState {
         });
     }
 
-    /// Drain pending entries into bounded log batches.
-    pub(super) fn drain_batches(&self) -> Vec<WorkerFrame> {
-        let dropped_total = self.dropped.get();
-        let dropped_delta = dropped_total.saturating_sub(self.reported_dropped.get());
-        self.reported_dropped.set(dropped_total);
+    /// Enqueue pending entries into the bounded log channel without blocking.
+    /// Anything that cannot be queued is counted as dropped and reported on a
+    /// later successful batch.
+    pub(super) fn flush_into(&self, sender: &SyncSender<WorkerFrame>) {
         let entries = {
             let mut inner = self.inner.borrow_mut();
             let entries = std::mem::take(&mut inner.pending);
             inner.pending_bytes = 0;
             entries
         };
+        let mut dropped_delta = self
+            .dropped
+            .get()
+            .saturating_sub(self.reported_dropped.get());
         if entries.is_empty() {
             if dropped_delta == 0 {
-                return Vec::new();
+                return;
             }
-            return vec![WorkerFrame::LogBatch {
+            let frame = WorkerFrame::LogBatch {
                 entries: Vec::new(),
                 dropped: dropped_delta,
-            }];
+            };
+            if sender.try_send(frame).is_ok() {
+                self.mark_dropped_reported(dropped_delta);
+            }
+            return;
         }
         let mut entries = VecDeque::from(entries);
-        let mut batches = Vec::new();
-        let mut dropped_left = dropped_delta;
         while !entries.is_empty() {
             let mut batch = Vec::new();
             let mut bytes = 0usize;
@@ -157,38 +216,80 @@ impl LogState {
                 bytes = bytes.saturating_add(size);
                 batch.push(entry);
             }
-            batches.push(WorkerFrame::LogBatch {
+            let batch_len = batch.len() as u64;
+            let frame = WorkerFrame::LogBatch {
                 entries: batch,
-                dropped: if batches.is_empty() { dropped_left } else { 0 },
-            });
-            dropped_left = 0;
+                dropped: dropped_delta,
+            };
+            match sender.try_send(frame) {
+                Ok(()) => {
+                    if dropped_delta > 0 {
+                        self.mark_dropped_reported(dropped_delta);
+                        dropped_delta = 0;
+                    }
+                }
+                Err(_) => {
+                    let lost = batch_len.saturating_add(entries.len() as u64);
+                    self.dropped.set(self.dropped.get().saturating_add(lost));
+                    return;
+                }
+            }
         }
-        batches
+    }
+}
+
+struct ConsoleFunction {
+    state: Rc<LogState>,
+    level: LogLevel,
+}
+
+impl<'js> IntoJsFunc<'js, ()> for ConsoleFunction {
+    fn param_requirements() -> ParamRequirement {
+        ParamRequirement::any()
+    }
+
+    fn call<'a>(&self, params: Params<'a, 'js>) -> rquickjs::Result<Value<'js>> {
+        let ctx = params.ctx().clone();
+        self.state.emit_params(&ctx, self.level, &params);
+        Ok(Value::new_undefined(ctx))
     }
 }
 
 pub(super) fn install_natives<'js>(ctx: &Ctx<'js>, state: Rc<LogState>) -> rquickjs::Result<()> {
     let globals = ctx.globals();
-    globals.set(
-        limits::NATIVE_DEBUG,
-        log_function(Rc::clone(&state), LogLevel::Debug),
+    let debug = Function::new::<(), _>(
+        ctx.clone(),
+        ConsoleFunction {
+            state: Rc::clone(&state),
+            level: LogLevel::Debug,
+        },
     )?;
-    globals.set(
-        limits::NATIVE_INFO,
-        log_function(Rc::clone(&state), LogLevel::Info),
+    let info = Function::new::<(), _>(
+        ctx.clone(),
+        ConsoleFunction {
+            state: Rc::clone(&state),
+            level: LogLevel::Info,
+        },
     )?;
-    globals.set(
-        limits::NATIVE_WARN,
-        log_function(Rc::clone(&state), LogLevel::Warn),
+    let warn = Function::new::<(), _>(
+        ctx.clone(),
+        ConsoleFunction {
+            state: Rc::clone(&state),
+            level: LogLevel::Warn,
+        },
     )?;
-    globals.set(limits::NATIVE_ERROR, log_function(state, LogLevel::Error))?;
+    let error = Function::new::<(), _>(
+        ctx.clone(),
+        ConsoleFunction {
+            state,
+            level: LogLevel::Error,
+        },
+    )?;
+    globals.set(limits::NATIVE_DEBUG, debug)?;
+    globals.set(limits::NATIVE_INFO, info)?;
+    globals.set(limits::NATIVE_WARN, warn)?;
+    globals.set(limits::NATIVE_ERROR, error)?;
     Ok(())
-}
-
-fn log_function<'js>(state: Rc<LogState>, level: LogLevel) -> impl IntoJs<'js> {
-    Func::from(move |ctx: Ctx<'js>, args: Rest<Value<'js>>| {
-        state.emit(&ctx, level, args.0);
-    })
 }
 
 fn now_ms() -> u64 {
@@ -198,13 +299,17 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-fn render_args<'js>(ctx: &Ctx<'js>, args: Vec<Value<'js>>) -> Vec<String> {
+fn render_params<'js>(ctx: &Ctx<'js>, params: &Params<'_, 'js>) -> Vec<String> {
     let mut rendered = Vec::new();
     let mut remaining = limits::MAX_ENTRY_BYTES;
-    for value in args.into_iter().take(limits::MAX_ARGS) {
+    let count = params.len().min(limits::MAX_ARGS);
+    for index in 0..count {
         if remaining == 0 {
             break;
         }
+        let Some(value) = params.arg(index) else {
+            break;
+        };
         if value.is_undefined() {
             continue;
         }
@@ -272,14 +377,10 @@ fn floor_char_boundary(text: &str, mut index: usize) -> usize {
     index
 }
 
-fn clamp_string(raw: &str, max_bytes: usize) -> String {
-    if raw.len() <= max_bytes {
-        return raw.to_owned();
-    }
-    let total_units = raw.encode_utf16().count();
+fn clamp_utf16_prefix(prefix: &str, max_bytes: usize, total_units: usize) -> String {
     let reserve = 32.min(max_bytes / 2);
-    let initial = floor_char_boundary(raw, max_bytes.saturating_sub(reserve));
-    let prefix = &raw[..initial];
+    let initial = floor_char_boundary(prefix, max_bytes.saturating_sub(reserve));
+    let prefix = &prefix[..initial];
     let used_units = prefix.encode_utf16().count();
     let suffix = format!("…(+{} chars)", total_units.saturating_sub(used_units));
     let allowed = max_bytes.saturating_sub(suffix.len());
@@ -289,6 +390,183 @@ fn clamp_string(raw: &str, max_bytes: usize) -> String {
         "{prefix}…(+{} chars)",
         total_units.saturating_sub(used_units)
     )
+}
+
+fn js_string_length(ctx: &Ctx<'_>, raw: qjs::JSValue) -> usize {
+    let raw_ctx = ctx.as_raw().as_ptr();
+    // SAFETY: `raw` is a primitive string owned by `ctx`; reading its length
+    // uses QuickJS's internal string fast path without running JS.
+    let length = unsafe { qjs::JS_GetProperty(raw_ctx, raw, qjs::JS_ATOM_length as qjs::JSAtom) };
+    // SAFETY: `JS_GetProperty` returns an owned `JSValue`; wrapping takes it.
+    let length_value = unsafe { Value::from_raw(ctx.clone(), length) };
+    length_value.as_int().unwrap_or(0).max(0) as usize
+}
+
+fn js_string_code_unit(ctx: &Ctx<'_>, raw: qjs::JSValue, index: usize) -> u16 {
+    let raw_ctx = ctx.as_raw().as_ptr();
+    // SAFETY: for a primitive string, index lookup returns a one-code-unit
+    // string without consulting prototypes or calling JS.
+    let character = unsafe { qjs::JS_GetPropertyUint32(raw_ctx, raw, index as u32) };
+    if unsafe { qjs::JS_IsException(character) } {
+        return 0;
+    }
+    let mut len: qjs::size_t = 0;
+    // SAFETY: converting a one-code-unit string to UTF-16 cannot run JS.
+    let pointer = unsafe { qjs::JS_ToCStringLenUTF16(raw_ctx, &mut len, character) };
+    let unit = if pointer.is_null() || len == 0 {
+        0
+    } else {
+        // SAFETY: QuickJS returned at least one UTF-16 code unit.
+        unsafe { *pointer }
+    };
+    if !pointer.is_null() {
+        // SAFETY: `pointer` came from `JS_ToCStringLenUTF16`.
+        unsafe { qjs::JS_FreeCStringUTF16(raw_ctx, pointer) };
+    }
+    // SAFETY: `character` is an owned value returned by
+    // `JS_GetPropertyUint32`.
+    unsafe { qjs::JS_FreeValue(raw_ctx, character) };
+    unit
+}
+
+fn bounded_js_string(ctx: &Ctx<'_>, raw: qjs::JSValue, max_bytes: usize) -> String {
+    if max_bytes == 0 {
+        return String::new();
+    }
+    let total_units = js_string_length(ctx, raw);
+    if total_units == 0 {
+        return String::new();
+    }
+    let read_units = total_units.min(max_bytes);
+    let mut units = Vec::with_capacity(read_units);
+    for index in 0..read_units {
+        units.push(js_string_code_unit(ctx, raw, index));
+    }
+    let prefix = String::from_utf16_lossy(&units);
+    if total_units <= read_units && prefix.len() <= max_bytes {
+        prefix
+    } else {
+        clamp_utf16_prefix(&prefix, max_bytes, total_units)
+    }
+}
+
+struct OwnedAtom {
+    raw_ctx: *mut qjs::JSContext,
+    atom: qjs::JSAtom,
+}
+
+impl Drop for OwnedAtom {
+    fn drop(&mut self) {
+        // SAFETY: the atom was duplicated for this guard in the same context.
+        unsafe { qjs::JS_FreeAtom(self.raw_ctx, self.atom) };
+    }
+}
+
+struct OwnProperty<'js> {
+    flags: i32,
+    value: Value<'js>,
+    getter: Value<'js>,
+    setter: Value<'js>,
+}
+
+impl OwnProperty<'_> {
+    fn is_accessor(&self) -> bool {
+        self.flags & qjs::JS_PROP_GETSET as i32 != 0
+    }
+
+    fn accessor_summary(&self) -> &'static str {
+        match (self.getter.is_undefined(), self.setter.is_undefined()) {
+            (false, false) => "[Getter/Setter]",
+            (false, true) => "[Getter]",
+            (true, false) => "[Setter]",
+            (true, true) => "[Accessor]",
+        }
+    }
+}
+
+fn own_property<'js>(
+    ctx: &Ctx<'js>,
+    object: qjs::JSValue,
+    atom: qjs::JSAtom,
+) -> Option<OwnProperty<'js>> {
+    let raw_ctx = ctx.as_raw().as_ptr();
+    let mut desc = std::mem::MaybeUninit::<qjs::JSPropertyDescriptor>::uninit();
+    // SAFETY: `object` is a non-proxy object whose own-property lookup does
+    // not run JS; `desc` is initialized only when the call returns 1.
+    let found = unsafe { qjs::JS_GetOwnProperty(raw_ctx, desc.as_mut_ptr(), object, atom) };
+    if found != 1 {
+        return None;
+    }
+    // SAFETY: `found == 1` means QuickJS initialized all descriptor fields
+    // with owned values.
+    let desc = unsafe { desc.assume_init() };
+    Some(OwnProperty {
+        flags: desc.flags,
+        // SAFETY: the descriptor owns one reference to each value.
+        value: unsafe { Value::from_raw(ctx.clone(), desc.value) },
+        getter: unsafe { Value::from_raw(ctx.clone(), desc.getter) },
+        setter: unsafe { Value::from_raw(ctx.clone(), desc.setter) },
+    })
+}
+
+fn own_enumerable_string_keys(ctx: &Ctx<'_>, object: qjs::JSValue) -> (Vec<OwnedAtom>, u32) {
+    let raw_ctx = ctx.as_raw().as_ptr();
+    let mut tab: *mut qjs::JSPropertyEnum = std::ptr::null_mut();
+    let mut len: u32 = 0;
+    let flags = (qjs::JS_GPN_STRING_MASK | qjs::JS_GPN_ENUM_ONLY) as i32;
+    // SAFETY: `object` is a non-proxy object with the ordinary Object class;
+    // enumerating its own enumerable string keys cannot run JS.
+    let result = unsafe { qjs::JS_GetOwnPropertyNames(raw_ctx, &mut tab, &mut len, object, flags) };
+    if result < 0 || tab.is_null() {
+        return (Vec::new(), 0);
+    }
+    let count = (len as usize).min(limits::MAX_OBJECT_KEYS);
+    let mut keys = Vec::with_capacity(count);
+    // SAFETY: QuickJS returned `len` entries in `tab`.
+    unsafe {
+        for index in 0..count {
+            let atom = (*tab.add(index)).atom;
+            let atom = qjs::JS_DupAtom(raw_ctx, atom);
+            keys.push(OwnedAtom { raw_ctx, atom });
+        }
+        qjs::JS_FreePropertyEnum(raw_ctx, tab, len);
+    }
+    (keys, len)
+}
+
+fn atom_to_bounded_string(ctx: &Ctx<'_>, atom: qjs::JSAtom, max_bytes: usize) -> String {
+    let raw_ctx = ctx.as_raw().as_ptr();
+    // SAFETY: converting a property atom to its string value does not run JS.
+    let raw_key = unsafe { qjs::JS_AtomToString(raw_ctx, atom) };
+    // SAFETY: `JS_AtomToString` returns an owned value.
+    let key = unsafe { Value::from_raw(ctx.clone(), raw_key) };
+    if key.is_string() {
+        bounded_js_string(ctx, key.as_raw(), max_bytes)
+    } else {
+        String::new()
+    }
+}
+
+fn own_string_property(
+    ctx: &Ctx<'_>,
+    object: qjs::JSValue,
+    name: &CStr,
+    max_bytes: usize,
+) -> Option<String> {
+    let raw_ctx = ctx.as_raw().as_ptr();
+    // SAFETY: `name` is a valid NUL-terminated string.
+    let atom = unsafe { qjs::JS_NewAtom(raw_ctx, name.as_ptr()) };
+    if atom == qjs::JS_ATOM_NULL {
+        return None;
+    }
+    let property = own_property(ctx, object, atom);
+    // SAFETY: the temporary atom belongs to this function.
+    unsafe { qjs::JS_FreeAtom(raw_ctx, atom) };
+    let property = property?;
+    if property.is_accessor() || !property.value.is_string() {
+        return None;
+    }
+    Some(bounded_js_string(ctx, property.value.as_raw(), max_bytes))
 }
 
 struct Renderer<'a, 'js> {
@@ -321,54 +599,20 @@ impl<'a, 'js> Renderer<'a, 'js> {
             out.push(&format_float(value));
             return;
         }
-        if let Some(value) = value.as_string() {
-            let raw = value.to_string_lossy().unwrap_or_default();
-            let clamped = clamp_string(&raw, limits::MAX_VALUE_STRING_BYTES);
-            if nested {
-                match serde_json::to_string(&clamped) {
-                    Ok(quoted) => {
-                        out.push(&quoted);
-                    }
-                    Err(_) => {
-                        out.push("\"…\"");
-                    }
-                }
-            } else {
-                out.push(&clamped);
-            }
+        if value.is_string() {
+            self.write_string(value.as_raw(), nested, out);
             return;
         }
-        if let Some(symbol) = value.as_symbol() {
-            let description = symbol
-                .description()
-                .ok()
-                .and_then(|value| {
-                    value
-                        .as_string()
-                        .and_then(|text| text.to_string_lossy().ok())
-                })
-                .map(|text| clamp_string(&text, limits::MAX_VALUE_STRING_BYTES));
-            match description {
-                Some(description) => {
-                    out.push(&format!("Symbol({description})"));
-                }
-                None => {
-                    out.push("Symbol()");
-                }
-            }
+        if value.is_symbol() {
+            out.push("[Symbol]");
             return;
         }
         if value.is_big_int() {
-            match value.get::<Coerced<String>>() {
-                Ok(text) => {
-                    let clamped = clamp_string(&text.0, limits::MAX_VALUE_STRING_BYTES);
-                    out.push(&clamped);
-                }
-                Err(_) => {
-                    let _ = self.ctx.catch();
-                    out.push("[BigInt]");
-                }
-            }
+            out.push(&bigint_text(self.ctx, value));
+            return;
+        }
+        if value.is_proxy() {
+            out.push("[Proxy]");
             return;
         }
         if value.is_function() {
@@ -395,57 +639,48 @@ impl<'a, 'js> Renderer<'a, 'js> {
             self.write_array(value, depth, out);
             return;
         }
-        let Some(object) = value.as_object() else {
-            out.push("[Value]");
-            return;
-        };
         match class_name(self.ctx, value).as_deref() {
-            Some("Map") => {
-                self.write_collection(value, object, depth, true, out);
-                return;
+            Some("Object") => self.write_object(value, depth, out),
+            Some(name) => {
+                out.push("[");
+                out.push(name);
+                out.push("]");
             }
-            Some("Set") => {
-                self.write_collection(value, object, depth, false, out);
-                return;
+            None => {
+                out.push("[Object]");
             }
-            _ => {}
         }
-        self.write_object(value, object, depth, out);
+    }
+
+    fn write_string(&self, raw: qjs::JSValue, nested: bool, out: &mut Bounded) {
+        let clamped = bounded_js_string(self.ctx, raw, limits::MAX_VALUE_STRING_BYTES);
+        if nested {
+            match serde_json::to_string(&clamped) {
+                Ok(quoted) => {
+                    out.push(&quoted);
+                }
+                Err(_) => {
+                    out.push("\"…\"");
+                }
+            }
+        } else {
+            out.push(&clamped);
+        }
     }
 
     fn write_error(&self, value: &Value<'js>, out: &mut Bounded) {
-        let Some(object) = value.as_object() else {
-            out.push("[Error]");
-            return;
-        };
-        let Some(exception) = Exception::from_object(object.clone()) else {
-            out.push("[Error]");
-            return;
-        };
-        let name = object
-            .get::<_, Option<Coerced<String>>>("name")
-            .ok()
-            .flatten()
-            .map(|name| clamp_string(&name.0, 128))
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "Error".into());
-        let message = exception
-            .message()
-            .map(|message| clamp_string(&message, limits::MAX_VALUE_STRING_BYTES))
-            .unwrap_or_default();
-        out.push(&name);
-        if !message.is_empty() {
+        out.push("[Error");
+        if let Some(message) = own_string_property(
+            self.ctx,
+            value.as_raw(),
+            c"message",
+            limits::MAX_VALUE_STRING_BYTES,
+        ) && !message.is_empty()
+        {
             out.push(": ");
             out.push(&message);
         }
-        let stack = exception
-            .stack()
-            .map(|stack| clamp_string(&stack, limits::MAX_VALUE_STRING_BYTES))
-            .unwrap_or_default();
-        if !stack.is_empty() {
-            out.push("\n");
-            out.push(&stack);
-        }
+        out.push("]");
     }
 
     fn write_array(&mut self, value: &Value<'js>, depth: usize, out: &mut Bounded) {
@@ -458,12 +693,17 @@ impl<'a, 'js> Renderer<'a, 'js> {
             out.push("[Circular]");
             return;
         }
-        let Some(array) = value.as_array() else {
+        let raw = value.as_raw();
+        let raw_ctx = self.ctx.as_raw().as_ptr();
+        let mut length: i64 = 0;
+        // SAFETY: `value` is a non-proxy Array; length is an own data property
+        // and cannot invoke getters or proxy traps.
+        if unsafe { qjs::JS_GetLength(raw_ctx, raw, &mut length) } < 0 {
             out.push("[Array]");
             return;
-        };
-        let len = array.len();
-        let count = len.min(limits::MAX_ARRAY_ITEMS);
+        }
+        let length = u64::try_from(length).unwrap_or(0);
+        let count = length.min(limits::MAX_ARRAY_ITEMS as u64) as usize;
         self.stack.push(identity);
         out.push("[");
         for index in 0..count {
@@ -473,28 +713,33 @@ impl<'a, 'js> Renderer<'a, 'js> {
             if index > 0 {
                 out.push(", ");
             }
-            match array.get::<Value>(index) {
-                Ok(item) => self.write_value(&item, depth + 1, true, out),
-                Err(_) => {
-                    let summary = exception_summary(self.ctx);
-                    out.push(&summary);
+            // SAFETY: creating a numeric atom does not run JS.
+            let atom = unsafe { qjs::JS_NewAtomUInt32(raw_ctx, index as u32) };
+            if atom == qjs::JS_ATOM_NULL {
+                out.push("[Error]");
+                continue;
+            }
+            let property = own_property(self.ctx, raw, atom);
+            // SAFETY: the atom belongs to this iteration.
+            unsafe { qjs::JS_FreeAtom(raw_ctx, atom) };
+            match property {
+                Some(property) if property.is_accessor() => {
+                    out.push(property.accessor_summary());
+                }
+                Some(property) => self.write_value(&property.value, depth + 1, true, out),
+                None => {
+                    out.push("undefined");
                 }
             }
         }
-        if len > count && !out.truncated {
-            out.push(&format!(", …(+{} more)", len - count));
+        if length > count as u64 && !out.truncated {
+            out.push(&format!(", …(+{} more)", length - count as u64));
         }
         out.push("]");
         self.stack.pop();
     }
 
-    fn write_object(
-        &mut self,
-        value: &Value<'js>,
-        object: &Object<'js>,
-        depth: usize,
-        out: &mut Bounded,
-    ) {
+    fn write_object(&mut self, value: &Value<'js>, depth: usize, out: &mut Bounded) {
         if depth >= limits::MAX_DEPTH {
             out.push("[MaxDepth]");
             return;
@@ -504,195 +749,89 @@ impl<'a, 'js> Renderer<'a, 'js> {
             out.push("[Circular]");
             return;
         }
+        let raw = value.as_raw();
+        let (keys, total) = own_enumerable_string_keys(self.ctx, raw);
+        let count = keys.len();
         self.stack.push(identity);
-        let mut keys = object.keys::<Atom>();
-        let total = keys.len();
-        let count = total.min(limits::MAX_OBJECT_KEYS);
         out.push("{");
         let mut written = 0usize;
-        for _ in 0..count {
+        for key in keys {
             if out.truncated {
                 break;
             }
-            let Some(key) = keys.next() else {
-                break;
-            };
-            let key = match key {
-                Ok(key) => key,
-                Err(_) => {
-                    let summary = exception_summary(self.ctx);
-                    if written > 0 {
-                        out.push(", ");
-                    }
-                    out.push(&summary);
-                    written += 1;
-                    break;
+            let key_text = atom_to_bounded_string(self.ctx, key.atom, MAX_KEY_BYTES);
+            let quoted = serde_json::to_string(&key_text).unwrap_or_else(|_| "\"…\"".into());
+            let Some(property) = own_property(self.ctx, raw, key.atom) else {
+                if written > 0 {
+                    out.push(", ");
                 }
+                out.push(&quoted);
+                out.push(": [Error]");
+                written += 1;
+                continue;
             };
-            let key_text = key.to_string_lossy().unwrap_or_default();
-            let property = match object.get::<_, Value>(key) {
-                Ok(value) => value,
-                Err(_) => {
-                    let summary = exception_summary(self.ctx);
-                    if written > 0 {
-                        out.push(", ");
-                    }
-                    let key_text = clamp_string(&key_text, 512);
-                    let key_text =
-                        serde_json::to_string(&key_text).unwrap_or_else(|_| "\"…\"".into());
-                    out.push(&key_text);
-                    out.push(": ");
-                    out.push(&summary);
-                    written += 1;
-                    continue;
-                }
-            };
-            if property.is_undefined() {
+            if !property.is_accessor() && property.value.is_undefined() {
                 continue;
             }
             if written > 0 {
                 out.push(", ");
             }
-            let key_text = clamp_string(&key_text, 512);
-            let key_text = serde_json::to_string(&key_text).unwrap_or_else(|_| "\"…\"".into());
-            out.push(&key_text);
+            out.push(&quoted);
             out.push(": ");
-            self.write_value(&property, depth + 1, true, out);
+            if property.is_accessor() {
+                out.push(property.accessor_summary());
+            } else {
+                self.write_value(&property.value, depth + 1, true, out);
+            }
             written += 1;
         }
-        if total > count && !out.truncated {
+        if total as usize > count && !out.truncated {
             if written > 0 {
                 out.push(", ");
             }
-            out.push(&format!("…(+{} more)", total - count));
+            out.push(&format!("…(+{} more)", total as usize - count));
         }
         out.push("}");
         self.stack.pop();
     }
+}
 
-    fn write_collection(
-        &mut self,
-        value: &Value<'js>,
-        object: &Object<'js>,
-        depth: usize,
-        is_map: bool,
-        out: &mut Bounded,
-    ) {
-        let name = if is_map { "Map" } else { "Set" };
-        if depth >= limits::MAX_DEPTH {
-            out.push("[MaxDepth]");
-            return;
-        }
-        let identity = identity(value);
-        if self.stack.contains(&identity) {
-            out.push("[Circular]");
-            return;
-        }
-        let size = object
-            .get::<_, Option<Coerced<i64>>>("size")
-            .ok()
-            .flatten()
-            .map(|value| value.0.max(0) as usize)
-            .unwrap_or(0);
-        self.stack.push(identity);
-        out.push(&format!("{name}({size}) {{"));
-        let entries: rquickjs::Result<Object<'js>> = (|| {
-            let method = if is_map { "entries" } else { "values" };
-            let entries: Function<'js> = object.get(method)?;
-            let iterator: Object<'js> = entries.call((This(object.clone()),))?;
-            Ok(iterator)
-        })();
-        match entries {
-            Ok(iterator) => {
-                let next: Function<'js> = match iterator.get("next") {
-                    Ok(next) => next,
-                    Err(_) => {
-                        let summary = exception_summary(self.ctx);
-                        out.push(&summary);
-                        out.push("}");
-                        self.stack.pop();
-                        return;
-                    }
-                };
-                let count = size.min(limits::MAX_ARRAY_ITEMS);
-                for index in 0..count {
-                    if out.truncated {
-                        break;
-                    }
-                    let step: Object<'js> = match next.call((This(iterator.clone()),)) {
-                        Ok(step) => step,
-                        Err(_) => {
-                            if index > 0 {
-                                out.push(", ");
-                            }
-                            let summary = exception_summary(self.ctx);
-                            out.push(&summary);
-                            break;
-                        }
-                    };
-                    let done = step.get::<_, bool>("done").unwrap_or(true);
-                    if done {
-                        break;
-                    }
-                    let item = match step.get::<_, Value>("value") {
-                        Ok(item) => item,
-                        Err(_) => {
-                            if index > 0 {
-                                out.push(", ");
-                            }
-                            let summary = exception_summary(self.ctx);
-                            out.push(&summary);
-                            break;
-                        }
-                    };
-                    if index > 0 {
-                        out.push(", ");
-                    }
-                    if is_map {
-                        self.write_map_entry(&item, depth, out);
-                    } else {
-                        self.write_value(&item, depth + 1, true, out);
-                    }
-                }
-                if size > count && !out.truncated {
-                    if count > 0 {
-                        out.push(", ");
-                    }
-                    out.push(&format!("…(+{} more)", size - count));
-                }
-            }
-            Err(_) => {
-                let summary = exception_summary(self.ctx);
-                out.push(&summary);
-            }
-        }
-        out.push("}");
-        self.stack.pop();
+fn bigint_text(ctx: &Ctx<'_>, value: &Value<'_>) -> String {
+    let raw = value.as_raw();
+    let tag = unsafe { qjs::JS_VALUE_GET_TAG(raw) };
+    if tag == qjs::JS_TAG_SHORT_BIG_INT {
+        // SAFETY: short BigInts store their signed 32-bit value inline.
+        let short = unsafe { qjs::JS_VALUE_GET_INT(raw) };
+        return short.to_string();
     }
-
-    fn write_map_entry(&mut self, item: &Value<'js>, depth: usize, out: &mut Bounded) {
-        let Some(pair) = item.as_array() else {
-            out.push("[Entry]");
-            return;
-        };
-        if pair.len() != 2 {
-            out.push("[Entry]");
-            return;
-        }
-        let key = pair.get::<Value>(0);
-        let value = pair.get::<Value>(1);
-        match (key, value) {
-            (Ok(key), Ok(value)) => {
-                self.write_value(&key, depth + 1, true, out);
-                out.push(" => ");
-                self.write_value(&value, depth + 1, true, out);
-            }
-            _ => {
-                let summary = exception_summary(self.ctx);
-                out.push(&summary);
-            }
+    let raw_ctx = ctx.as_raw().as_ptr();
+    let mut signed: i64 = 0;
+    // SAFETY: `value` is a primitive BigInt; conversion cannot run JS.
+    if unsafe { qjs::JS_ToBigInt64(raw_ctx, &mut signed, raw) } == 0 {
+        // SAFETY: creating a comparison BigInt does not run JS.
+        let check = unsafe { qjs::JS_NewBigInt64(raw_ctx, signed) };
+        // SAFETY: both operands are BigInt primitives in this context.
+        let equal = unsafe { qjs::JS_IsStrictEqual(raw_ctx, check, raw) };
+        // SAFETY: `check` is owned.
+        unsafe { qjs::JS_FreeValue(raw_ctx, check) };
+        if equal {
+            return signed.to_string();
         }
     }
+    let mut unsigned: u64 = 0;
+    // SAFETY: `value` is a primitive BigInt; conversion cannot run JS.
+    if unsafe { qjs::JS_ToBigUint64(raw_ctx, &mut unsigned, raw) } == 0 {
+        // SAFETY: creating a comparison BigInt does not run JS.
+        let check = unsafe { qjs::JS_NewBigUint64(raw_ctx, unsigned) };
+        // SAFETY: both operands are BigInt primitives in this context.
+        let equal = unsafe { qjs::JS_IsStrictEqual(raw_ctx, check, raw) };
+        // SAFETY: `check` is owned.
+        unsafe { qjs::JS_FreeValue(raw_ctx, check) };
+        if equal {
+            return unsigned.to_string();
+        }
+    }
+    "[BigInt]".into()
 }
 
 fn format_float(value: f64) -> String {
@@ -710,7 +849,9 @@ fn format_float(value: f64) -> String {
 }
 
 fn identity(value: &Value<'_>) -> usize {
-    unsafe { value.as_raw().u.uint64 as usize }
+    // SAFETY: reading the pointer bits from a live JSValue has no side effects
+    // and works for both 32-bit (u64 encoding) and 64-bit (NaN-boxed) builds.
+    unsafe { qjs::JS_VALUE_GET_PTR(value.as_raw()) as usize }
 }
 
 fn class_name(ctx: &Ctx<'_>, value: &Value<'_>) -> Option<String> {
@@ -722,7 +863,7 @@ fn class_name(ctx: &Ctx<'_>, value: &Value<'_>) -> Option<String> {
         if atom == 0 {
             return None;
         }
-        let mut len: u64 = 0;
+        let mut len: qjs::size_t = 0;
         let ptr = qjs::JS_AtomToCStringLen(raw, &mut len, atom);
         qjs::JS_FreeAtom(raw, atom);
         if ptr.is_null() {
@@ -735,33 +876,54 @@ fn class_name(ctx: &Ctx<'_>, value: &Value<'_>) -> Option<String> {
     }
 }
 
-fn exception_summary(ctx: &Ctx<'_>) -> String {
-    if !ctx.has_exception() {
-        return "[Error]".into();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    fn entry(index: usize) -> LogEntry {
+        LogEntry {
+            level: LogLevel::Info,
+            at: index as u64,
+            args: vec![format!("entry-{index}")],
+        }
     }
-    let thrown = ctx.catch();
-    if let Some(object) = thrown.as_object()
-        && object.is_error()
-    {
-        let name = object
-            .get::<_, Option<Coerced<String>>>("name")
-            .ok()
-            .flatten()
-            .map(|name| name.0)
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "Error".into());
-        let message = Exception::from_object(object.clone())
-            .and_then(|error| error.message())
-            .unwrap_or_default();
-        return if message.is_empty() {
-            format!("[{name}]")
-        } else {
-            format!("[{name}: {}]", clamp_string(&message, 512))
-        };
+
+    #[test]
+    fn flush_into_drops_full_queue_and_reports_loss_later() {
+        let state = LogState::new(true);
+        for index in 0..130 {
+            state.push_entry(entry(index));
+        }
+        let (sender, receiver) = mpsc::sync_channel(1);
+        state.flush_into(&sender);
+        let first = receiver.try_recv().expect("first batch should be queued");
+        match first {
+            WorkerFrame::LogBatch { entries, dropped } => {
+                assert_eq!(entries.len(), limits::MAX_BATCH_ENTRIES);
+                assert_eq!(dropped, 0);
+            }
+            other => panic!("unexpected frame: {other:?}"),
+        }
+        assert!(receiver.try_recv().is_err());
+        assert!(state.inner.borrow().pending.is_empty());
+        let dropped = state.dropped.get();
+        assert_eq!(dropped, (64 + 2) as u64);
+
+        state.flush_into(&sender);
+        let report = receiver
+            .try_recv()
+            .expect("dropped entries should be reported");
+        match report {
+            WorkerFrame::LogBatch { entries, dropped } => {
+                assert!(entries.is_empty());
+                assert_eq!(dropped, 66);
+            }
+            other => panic!("unexpected frame: {other:?}"),
+        }
+        assert_eq!(state.reported_dropped.get(), 66);
+
+        state.flush_into(&sender);
+        assert!(receiver.try_recv().is_err());
     }
-    if let Some(text) = thrown.as_string() {
-        let text = text.to_string_lossy().unwrap_or_default();
-        return format!("[Thrown: {}]", clamp_string(&text, 512));
-    }
-    "[Thrown]".into()
 }
