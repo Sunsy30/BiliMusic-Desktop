@@ -1002,6 +1002,7 @@
       "ActionMenu",
       "Artwork",
       "CollectionDialog",
+      "Dialog",
       "ListSkeleton",
       "OverlayRoot",
       "PageFrame",

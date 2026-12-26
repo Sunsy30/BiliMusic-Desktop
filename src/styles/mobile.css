@@ -152,7 +152,6 @@
   :root[data-layout="mobile"] { -webkit-tap-highlight-color:transparent; }
   :root[data-layout="mobile"] button { touch-action:manipulation;-webkit-touch-callout:none;transition:transform 120ms var(--ease-out),opacity 120ms var(--ease-out); }
   :root[data-layout="mobile"] button:enabled:active { opacity:.82; }
-  :root[data-layout="mobile"] .rail-button:active { opacity:.88;transform:scale(.97); }
   :root[data-layout="mobile"] :is(.dock-track,[role="tab"]):active { opacity:.76; }
   /* The cover overlays the video while it loads. Keep the video eligible to
      decode and paint in WKWebView even before the cover is removed. */

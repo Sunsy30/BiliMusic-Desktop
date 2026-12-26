@@ -105,7 +105,7 @@ function MetadataEditor({track, onClose: close, onSaved, renderDialog, isCurrent
   const catalogRequest = useRef(0)
   const sourceRequest = useRef(0)
   const dialog = useRef<HTMLDivElement>(null)
-  const dismiss = useDialogExit(dialog, !isMobile && !renderDialog, close)
+  const {dismiss, exitProps} = useDialogExit(dialog, !isMobile && !renderDialog, close)
   const onClose = () => {
     cancelRecognition()
     dismiss()
@@ -384,6 +384,7 @@ function MetadataEditor({track, onClose: close, onSaved, renderDialog, isCurrent
   return (
     <OverlayRoot
       ref={dialog}
+      {...exitProps}
       data-dialog-motion=""
       className="dialog-backdrop"
       role="presentation"
