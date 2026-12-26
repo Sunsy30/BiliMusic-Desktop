@@ -300,6 +300,9 @@ describe('R52 finished-product picker and layered advanced editor', () => {
       const trigger = requiredElement<HTMLButtonElement>(view.container, 'button.composition-setting')
       expect(trigger.textContent).toContain('播放搭配')
       expect(trigger.textContent).toContain('当前 内置播放器 · 桌面')
+      // Grouped settings rows sit on the group surface; painting a nested card surface makes the row read as pressed.
+      expect(trigger.getAttribute('data-material-role')).toBeNull()
+      expect(trigger.getAttribute('data-surface')).toBeNull()
       fireEvent.click(trigger)
 
       await waitFor(() => expect(document.querySelector('.composition-editor[data-composition-mode="select"]') !== null).toBe(true))
