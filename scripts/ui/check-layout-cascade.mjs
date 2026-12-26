@@ -55,8 +55,8 @@ try {
     if (!scope) {
       assert.notEqual(background, 'rgb(23, 40, 68)', label)
     } else if (['sibling', 'palette', 'face', 'ink'].includes(scope)) {
-      assert.equal(background, ['palette', 'face'].includes(scope) ? 'rgb(23, 35, 49)' : 'rgb(23, 40, 68)', label)
-      assert.equal(color, ['palette', 'ink'].includes(scope) ? 'rgb(204, 238, 255)' : 'rgb(255, 255, 255)', label)
+      assert.equal(background, 'rgb(23, 40, 68)', label)
+      assert.equal(color, 'rgb(255, 255, 255)', label)
     } else {
       assert.equal(background, 'rgba(0, 0, 0, 0)', label)
       assert.equal(color, scope === 'custom' && control === 'previous' ? 'rgb(130, 72, 24)' : 'rgb(23, 35, 49)', label)
@@ -71,7 +71,7 @@ try {
     button.classList.add('visual-host-liked')
     return getComputedStyle(button).color
   })
-  assert.equal(liked, 'rgb(18, 122, 86)', 'palette/ghost/favorite liked')
+  assert.equal(liked, 'rgb(255, 255, 255)', 'palette/ghost/favorite liked follows theme buttons')
   console.log('Layout cascade checked', results.length, 'buttons + liked palette', browser.version())
 } finally {
   await browser.close()
