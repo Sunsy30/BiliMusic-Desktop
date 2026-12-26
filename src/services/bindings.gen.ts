@@ -1013,6 +1013,21 @@ export type ConnectionInfo_Serialize = {
 	promptLabel?: string,
 };
 
+/**  Optional worker console configuration declared by a plugin manifest. */
+export type ConsoleConfig = ConsoleConfig_Serialize | ConsoleConfig_Deserialize;
+
+/**  Optional worker console configuration declared by a plugin manifest. */
+export type ConsoleConfig_Deserialize = {
+	/**  Allows console serialization to invoke explicit inspect hooks. Disabled by default. */
+	inspectHooks?: boolean,
+};
+
+/**  Optional worker console configuration declared by a plugin manifest. */
+export type ConsoleConfig_Serialize = {
+	/**  Allows console serialization to invoke explicit inspect hooks. Disabled by default. */
+	inspectHooks?: boolean,
+};
+
 export type Contribution = { kind: "rankedList"; provider: Provider } | { kind: "recommendation"; provider: Provider } | { kind: "theme"; tokens: ThemeTokens };
 
 /**
@@ -1393,6 +1408,7 @@ export type ExecutableManifest_Deserialize = {
 	minAppVersion: string,
 	platforms: Platform[],
 	minWebView?: Partial<{ [key in Platform]: string }> | null,
+	console?: ConsoleConfig_Deserialize,
 	entry?: string | null,
 	permissions: PermissionRequest_Deserialize[],
 	dependencies?: Dependency_Deserialize[],
@@ -1407,6 +1423,7 @@ export type ExecutableManifest_Serialize = {
 	minAppVersion: string,
 	platforms: Platform[],
 	minWebView?: Partial<{ [key in Platform]: string }>,
+	console?: ConsoleConfig_Serialize,
 	entry: string | null,
 	permissions: PermissionRequest_Serialize[],
 	dependencies?: Dependency_Serialize[],

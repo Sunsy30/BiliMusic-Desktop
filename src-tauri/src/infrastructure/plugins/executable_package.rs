@@ -169,7 +169,7 @@ fn valid_dependencies(dependencies: &[Dependency], supported: &[Platform]) -> bo
 #[serde(rename_all = "camelCase")]
 pub struct ConsoleConfig {
     /// Allows console serialization to invoke explicit inspect hooks. Disabled by default.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub inspect_hooks: bool,
 }
 
