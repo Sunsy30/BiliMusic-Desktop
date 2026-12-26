@@ -7,7 +7,7 @@ import {JSDOM} from 'jsdom'
 
 const require = createRequire(import.meta.url)
 const dom = new JSDOM('<div class="mobile-page"></div>', {url: 'http://localhost', pretendToBeVisual: true})
-for (const name of ['window', 'localStorage', 'document', 'HTMLElement', 'Event', 'CustomEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+for (const name of ['window', 'localStorage', 'document', 'Element', 'HTMLElement', 'Event', 'CustomEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   Object.defineProperty(globalThis, name, {value: name === 'window' ? dom.window : dom.window[name], configurable: true})
 }
 window.matchMedia = media => ({media, matches: media === '(prefers-reduced-motion: reduce)', addListener() {}, removeListener() {}})
