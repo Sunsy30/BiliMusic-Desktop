@@ -90,11 +90,16 @@ pub async fn playback_cache_limit(
 pub async fn playback_cache_clear(
     app: AppHandle,
     proxy: State<'_, MediaProxy>,
+    playing_track_id: Option<String>,
 ) -> Result<CacheStatus, String> {
     let cache = proxy.cache()?.clone();
-    tauri::async_runtime::spawn_blocking(move || mutate_cache(&app, &cache, PlaybackCache::clear))
-        .await
-        .map_err(|_| "无法清理播放缓存".to_owned())?
+    tauri::async_runtime::spawn_blocking(move || {
+        mutate_cache(&app, &cache, |cache| {
+            cache.clear_except(playing_track_id.as_deref())
+        })
+    })
+    .await
+    .map_err(|_| "无法清理播放缓存".to_owned())?
 }
 
 fn mutate_cache(

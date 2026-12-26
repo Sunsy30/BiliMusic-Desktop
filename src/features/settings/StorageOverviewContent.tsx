@@ -1,29 +1,16 @@
 import {LoaderCircle, RefreshCw} from '../../shared/icons'
 import {CompactRow, RowGroup} from '../../shared/Rows'
 import type {StorageErrorKind, StorageOverview_Serialize as StorageOverview} from '../../services/bindings.gen'
+import {cacheOptions, canClear, isCache, storageSize as size, type Consumer} from './storageCleanup'
 import './storage-overview-settings.css'
 
-const MIB = 1024 * 1024
-
-const labels: Record<string, string> = {
-  playback_cache: '播放缓存',
-  plugin_artwork: '插件封面缓存',
-  hot_search: '热搜缓存',
-  sync_cache: '同步缓存',
-  updates: '安装包缓存',
-  music_lexicon: '音乐词库',
-  diagnostics: '诊断记录',
-  plugin_data: '插件数据',
-  plugin_blobs: '插件 Blob',
-  main_database: '主数据库',
-  recommendations: '推荐数据库',
-  downloads: '下载文件'
-}
-
-function size(bytes: number) {
-  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GB`
-  if (bytes >= MIB) return `${(bytes / MIB).toFixed(bytes % MIB ? 1 : 0)} MB`
-  return `${Math.ceil(Math.max(0, bytes) / 1024)} KB`
+const otherData: Record<string, [string, string]> = {
+  music_lexicon: ['音乐词库', '用于识别歌曲'],
+  plugin_data: ['插件数据', '已安装的插件与配置'],
+  plugin_blobs: ['插件文件', '可在「插件存储」中单独管理'],
+  main_database: ['主数据库', '歌单、收藏与本机设置'],
+  recommendations: ['推荐数据库', '推荐来源与偏好'],
+  downloads: ['下载文件', '请在下载列表中逐首管理']
 }
 
 function errorLabel(kind: StorageErrorKind) {
@@ -55,18 +42,59 @@ function levelLabel(volume: StorageOverview['volumes'][number]) {
   return '空间充足'
 }
 
-function consumerDetail(consumer: StorageOverview['consumers'][number]) {
-  if (consumer.errorKind) return `无法读取占用（${errorLabel(consumer.errorKind)}）`
-  let limit: string
-  if (consumer.limitBytes == null) limit = '无固定上限'
-  else if (consumer.limitBytes > 0) limit = `上限 ${size(consumer.limitBytes)}`
-  else limit = '未启用'
-  return consumer.reclaimable ? `${limit} · 可回收` : limit
+function consumerDetail(item: Consumer) {
+  if (item.errorKind) return `无法读取占用（${errorLabel(item.errorKind)}）`
+  if (item.id === 'diagnostics') return '占用包含所有账号，清空仅影响当前账号和设备公共记录'
+  if (!isCache(item) && Object.hasOwn(otherData, item.id)) return otherData[item.id][1]
+  if (isCache(item) && !item.reclaimable) return '暂无可清理内容'
+  if (item.id === 'playback_cache') return item.limitBytes ? `上限 ${size(item.limitBytes)} · 清理影响离线播放` : '清理影响离线播放'
+  if (item.limitBytes == null) return isCache(item) ? null : '无固定上限'
+  return item.limitBytes > 0 ? `上限 ${size(item.limitBytes)}` : '未启用'
 }
 
-export function StorageOverviewContent({data, loading = false, error, refreshing = false, onRefresh}: {readonly data?: StorageOverview; readonly loading?: boolean; readonly error?: string; readonly refreshing?: boolean; readonly onRefresh?: () => void}) {
+function consumerTitle(item: Consumer) {
+  if (isCache(item)) return cacheOptions[item.id].title
+  if (item.id === 'diagnostics') return '诊断记录'
+  return Object.hasOwn(otherData, item.id) ? otherData[item.id][0] : item.id
+}
+
+function ConsumerRows({items, label}: {readonly items: Consumer[]; readonly label: string}) {
+  return (
+    <RowGroup as="ul" className="storage-consumers" aria-label={label}>
+      {items.map(item => (
+        <CompactRow
+          as="li"
+          key={item.id}
+          title={consumerTitle(item)}
+          description={consumerDetail(item)}
+          tail={
+            <span className="storage-consumer-size" data-error={item.errorKind || undefined}>
+              {item.errorKind ? '—' : size(item.bytes)}
+            </span>
+          }
+        />
+      ))}
+    </RowGroup>
+  )
+}
+
+type OverviewProps = {
+  readonly data?: StorageOverview
+  readonly loading?: boolean
+  readonly error?: string
+  readonly refreshing?: boolean
+  readonly notice?: {text: string; error: boolean}
+  readonly onRefresh?: () => void
+  readonly onClean?: () => void
+  readonly onDiagnostics?: () => void
+}
+
+export function StorageOverviewContent({data, loading = false, error, refreshing = false, onRefresh, onClean, onDiagnostics, notice}: OverviewProps) {
   const volumes = data?.volumes ?? []
   const consumers = data?.consumers.filter(consumer => consumer.bytes > 0 || consumer.errorKind) ?? []
+  const caches = consumers.filter(isCache)
+  const records = consumers.filter(item => item.id === 'diagnostics')
+  const other = consumers.filter(item => !isCache(item) && item.id !== 'diagnostics')
   return (
     <div className="storage-overview">
       {loading && (
@@ -111,33 +139,46 @@ export function StorageOverviewContent({data, loading = false, error, refreshing
           ) : (
             <p className="storage-overview-state">无法读取磁盘剩余空间。</p>
           )}
-          <CompactRow className="storage-total" title="应用占用合计" tail={<strong>{size(data.totalBytes)}</strong>} />
-          {consumers.length > 0 ? (
-            <RowGroup as="ul" className="storage-consumers" aria-label="应用占用明细">
-              {consumers.map(consumer => (
-                <CompactRow
-                  as="li"
-                  key={consumer.id}
-                  title={labels[consumer.id] ?? consumer.id}
-                  description={consumerDetail(consumer)}
-                  tail={
-                    <span className="storage-consumer-size" data-error={consumer.errorKind || undefined}>
-                      {consumer.errorKind ? '—' : size(consumer.bytes)}
-                    </span>
-                  }
-                />
-              ))}
-            </RowGroup>
-          ) : (
-            <p className="storage-overview-state">暂未发现应用占用的存储空间。</p>
-          )}
           <div className="storage-overview-actions">
-            <button type="button" className="ui-btn ui-btn-secondary" disabled={refreshing} onClick={() => onRefresh?.()}>
+            <CompactRow className="storage-total" title="应用占用合计" tail={<strong>{size(data.totalBytes)}</strong>} />
+            <button type="button" className="ui-btn ui-btn-ghost" aria-label="刷新" title="刷新" data-focus="storage-refresh" disabled={refreshing} onClick={onRefresh}>
               {refreshing ? <LoaderCircle size={16} className="spin" /> : <RefreshCw size={16} />}
-              刷新
             </button>
-            <small>仅统计，不会修改或删除任何文件。</small>
           </div>
+          {(caches.length > 0 || notice) && (
+            <div className="storage-section">
+              <div className="storage-section-head">
+                <strong>本机缓存</strong>
+                <button type="button" className="ui-btn ui-btn-primary" disabled={!caches.some(canClear) || refreshing || !!error} data-focus="storage-clean" onClick={onClean}>
+                  清理缓存
+                </button>
+              </div>
+              {notice && (
+                <p className="storage-overview-state" role={notice.error ? 'alert' : 'status'}>
+                  {notice.text}
+                </p>
+              )}
+              {caches.length > 0 && <ConsumerRows label="缓存占用" items={caches} />}
+            </div>
+          )}
+          {records.length > 0 && (
+            <div className="storage-section">
+              <div className="storage-section-head">
+                <strong>不可恢复</strong>
+                <button type="button" className="ui-btn ui-btn-secondary" data-focus="storage-diagnostics" aria-label="查看与清空诊断记录" disabled={refreshing || !!error || !!records[0].errorKind} onClick={onDiagnostics}>
+                  查看与清空
+                </button>
+              </div>
+              <ConsumerRows label="本机记录" items={records} />
+            </div>
+          )}
+          {other.length > 0 && (
+            <div className="storage-section">
+              <strong>清理时保留</strong>
+              <ConsumerRows label="其他应用占用" items={other} />
+            </div>
+          )}
+          {consumers.length === 0 && <p className="storage-overview-state">暂未发现应用占用的存储空间。</p>}
         </>
       )}
     </div>

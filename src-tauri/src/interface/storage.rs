@@ -12,7 +12,6 @@ use std::{collections::BTreeSet, path::PathBuf};
 use tauri::{AppHandle, Manager, State};
 
 /// Read-only view of local disk space and the app-managed storage consumers.
-/// Phase 0 only reports: nothing is deleted and no write policy changes.
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn storage_overview(
@@ -65,17 +64,10 @@ pub async fn storage_overview(
         blob_paths.push(configured_blob_root);
     }
 
-    let sync_caches = [
-        "sync-v2-cache",
-        "import-entry-cache",
-        "chapter-sync-cache",
-        "favorite-order-sync-cache",
-        "import-playlist-order-sync-cache",
-        "visibility-cache",
-    ]
-    .into_iter()
-    .map(|name| data_dir.join(name))
-    .collect();
+    let sync_caches = crate::sync::CACHE_DIRS
+        .iter()
+        .map(|name| data_dir.join(name))
+        .collect();
 
     let mut specs = vec![
         ConsumerSpec {
@@ -118,7 +110,7 @@ pub async fn storage_overview(
             id: "diagnostics",
             paths: vec![data_dir.join("diagnostics-v1")],
             limit_bytes: None,
-            reclaimable: true,
+            reclaimable: false,
         },
         ConsumerSpec {
             id: "plugin_data",
@@ -155,14 +147,101 @@ pub async fn storage_overview(
     let playback_cache = proxy.cache().ok().cloned();
     let state = storage.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        if let Some(cache) = playback_cache
-            && let Ok(status) = cache.status()
-            && let Some(spec) = specs.iter_mut().find(|spec| spec.id == "playback_cache")
-        {
-            spec.limit_bytes = Some(status.limit_bytes);
+        // Empty SQLite indexes still occupy disk space. Offer cleanup only for payloads.
+        let status = playback_cache.and_then(|cache| cache.status().ok());
+        for spec in &mut specs {
+            match spec.id {
+                "playback_cache" => {
+                    spec.limit_bytes = status.as_ref().map(|status| status.limit_bytes);
+                    spec.reclaimable = status.as_ref().is_some_and(|status| status.used_bytes > 0);
+                }
+                "plugin_artwork" => {
+                    spec.reclaimable = super::plugin_pages::has_cached_artwork(&cache_dir)
+                }
+                _ => {}
+            }
         }
+        // A user-initiated refresh can immediately follow a cleanup on either volume.
+        state.invalidate(&cache_dir);
+        state.invalidate(&data_dir);
         state.overview(specs)
     })
     .await
     .map_err(|_| "无法读取存储信息".to_owned())
+}
+
+/// These caches are disposable. Playback and diagnostics have separate commands
+/// with their own active-track and account-session checks.
+#[derive(Debug, serde::Deserialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum StorageCache {
+    PluginArtwork,
+    HotSearch,
+    SyncCache,
+    Updates,
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub async fn storage_clear_cache(app: AppHandle, cache: StorageCache) -> Result<(), String> {
+    let cache_dir = || {
+        app.path()
+            .app_cache_dir()
+            .map_err(|_| "无法读取应用缓存目录")
+    };
+    match cache {
+        StorageCache::SyncCache => {
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .map_err(|_| "无法读取应用数据目录")?;
+            app.state::<crate::sync::SyncState>()
+                .clear_cache(&data_dir)
+                .await
+        }
+        StorageCache::PluginArtwork => {
+            super::plugin_pages::clear_artwork_cache(
+                app.state::<super::plugin_platform::PluginHost>().inner(),
+                cache_dir()?,
+                app.state::<StorageState>().inner().clone(),
+            )
+            .await
+        }
+        StorageCache::HotSearch => {
+            storage_governance::clear_hot_search_cache(&app, &cache_dir()?).await
+        }
+        StorageCache::Updates => {
+            app.state::<crate::infrastructure::update_install::UpdateState>()
+                .clear_cache(&cache_dir()?)
+                .await
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cleanup_only_accepts_named_disposable_caches() {
+        for id in ["plugin_artwork", "hot_search", "sync_cache", "updates"] {
+            assert!(serde_json::from_value::<StorageCache>(serde_json::json!(id)).is_ok());
+        }
+        for id in [
+            "downloads",
+            "main_database",
+            "diagnostics",
+            "playback_cache",
+            "plugin_data",
+            "plugin_blobs",
+            "recommendations",
+            "music_lexicon",
+            "../updates",
+            "/tmp",
+            "unknown",
+        ] {
+            assert!(serde_json::from_value::<StorageCache>(serde_json::json!(id)).is_err());
+        }
+    }
 }
