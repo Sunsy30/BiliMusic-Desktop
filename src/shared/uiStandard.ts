@@ -3,6 +3,7 @@ import {useButton} from '@react-aria/button'
 import {useFocusRing} from '@react-aria/focus'
 import {computePosition, flip, shift, offset, size} from '@floating-ui/dom'
 import type {Popup} from './uiAdapter'
+import {popupOrigin} from './popupOrigin'
 import {viewportBounds} from './viewportRuntime'
 
 export function useMenuTrigger(trigger: RefObject<HTMLButtonElement | null>, activate: () => void, disabled: boolean) {
@@ -51,6 +52,9 @@ export function placeMenu({trigger, panel, anchor, matchWidth}: Popup) {
   })
     .then(({x, y}) => {
       if (!current || !panel.isConnected) return false
+      // flip and shift may have moved the menu to a different corner.
+      const rect = reference.getBoundingClientRect()
+      panel.style.transformOrigin = popupOrigin(rect.left + rect.width / 2, rect.top + rect.height / 2, x, y, panel.offsetWidth, panel.offsetHeight)
       panel.style.left = x + 'px'
       panel.style.top = y + 'px'
       return true

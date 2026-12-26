@@ -1,4 +1,4 @@
-import {popupOrigin} from '../../shared/uiAdapter'
+import {popupOrigin} from '../../shared/popupOrigin'
 import {PanelTransition} from '../../shared/PanelTransition'
 import {HistoryDeleteDialog} from './HistoryDeleteDialog'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
