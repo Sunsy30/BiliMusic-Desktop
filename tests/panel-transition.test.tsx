@@ -2,7 +2,8 @@
 import {cleanup, render} from '@testing-library/react'
 import {afterEach, expect, test, vi} from 'vitest'
 import {PanelTransition} from '../src/shared/PanelTransition'
-import {popupOrigin} from '../src/shared/uiAdapter'
+import {placeMenu} from '../src/shared/uiStandard'
+import {popupOrigin} from '../src/shared/popupOrigin'
 
 afterEach(() => {
   cleanup()
@@ -24,4 +25,21 @@ test('closing content is inert and reversing the exit reuses the live node', () 
   view.rerender(show('three'))
   expect(view.getByText('three') === first).toBe(true)
   expect(first.closest('[inert]') === null).toBe(true)
+})
+
+test('standard floating placement anchors the transition after computing the final position', async () => {
+  const trigger = document.createElement('button')
+  const panel = document.createElement('div')
+  document.body.append(trigger, panel)
+  trigger.getBoundingClientRect = () => new DOMRect(400, 100, 40, 40)
+  Object.defineProperties(panel, {offsetWidth: {value: 180}, offsetHeight: {value: 120}})
+  const release = placeMenu({trigger, panel, anchor: {left: 440, top: 146, anchorTop: 100}, matchWidth: false})
+  try {
+    await vi.waitFor(() => expect(panel.style.top).not.toBe(''))
+    expect(panel.style.transformOrigin).toBe('right top')
+  } finally {
+    release()
+    panel.remove()
+    trigger.remove()
+  }
 })

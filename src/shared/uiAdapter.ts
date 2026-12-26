@@ -1,3 +1,4 @@
+import {popupOrigin} from './popupOrigin'
 import type {RefObject, MouseEvent} from 'react'
 import {viewportBounds} from './viewportRuntime'
 export type Anchor = {left: number; top: number; anchorTop?: number}
@@ -29,8 +30,4 @@ export function placeMenu({trigger, panel, anchor, matchWidth}: Popup) {
   panel.style.top = Math.max(area.top, Math.min(maxTop, anchor.top <= maxTop ? anchor.top : above)) + 'px'
   panel.style.transformOrigin = popupOrigin(anchor.left, anchor.top, panel.offsetLeft, panel.offsetTop, rect.width, rect.height)
   return () => {}
-}
-
-export function popupOrigin(x: number, y: number, left: number, top: number, width: number, height: number) {
-  return `${x > left + width / 2 ? 'right' : 'left'} ${y > top + height / 2 ? 'bottom' : 'top'}`
 }
