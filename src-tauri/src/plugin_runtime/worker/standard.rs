@@ -1,6 +1,7 @@
 use super::{
     Budget, Ctx, Function, Module, PluginFailure, Promise, Value,
     codec::{self, CodecControl, NativeCodecStats},
+    logging::{self, LogState},
     protocol::{SOURCE_LIMIT, StandardInvocation, UI_LIMIT},
 };
 use std::{cell::Cell, collections::HashMap, rc::Rc, sync::Arc};
@@ -10,17 +11,23 @@ pub(super) struct Pages<'js> {
     instances: HashMap<String, Function<'js>>,
     mode: Rc<Cell<u8>>,
     stats: Arc<NativeCodecStats>,
+    logs: Rc<LogState>,
     text_mode: Option<Function<'js>>,
     initialized: bool,
 }
 
 impl<'js> Pages<'js> {
-    pub(super) fn new(mode: Rc<Cell<u8>>, stats: Arc<NativeCodecStats>) -> Self {
+    pub(super) fn new(
+        mode: Rc<Cell<u8>>,
+        stats: Arc<NativeCodecStats>,
+        logs: Rc<LogState>,
+    ) -> Self {
         Self {
             factories: HashMap::new(),
             instances: HashMap::new(),
             mode,
             stats,
+            logs,
             text_mode: None,
             initialized: false,
         }
@@ -64,6 +71,8 @@ impl<'js> Pages<'js> {
                 Arc::clone(&self.stats),
             )
             .map_err(|_| budget.failure(ctx))?;
+            logging::install_natives(ctx, Rc::clone(&self.logs))
+                .map_err(|_| budget.failure(ctx))?;
             self.text_mode = codec::install_text_hook(ctx).map_err(|_| budget.failure(ctx))?;
             self.initialized = true;
             self.apply_mode().map_err(|_| budget.failure(ctx))?;

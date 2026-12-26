@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "levels": ["debug", "info", "warn", "error"],
+  "natives": {
+    "debug": "__bilimusicLogDebug",
+    "info": "__bilimusicLogInfo",
+    "warn": "__bilimusicLogWarn",
+    "error": "__bilimusicLogError"
+  },
+  "console": {
+    "debug": "debug",
+    "log": "info",
+    "info": "info",
+    "warn": "warn",
+    "error": "error"
+  },
+  "limits": {
+    "maxDepth": 6,
+    "maxEntryBytes": 8192,
+    "maxValueStringBytes": 2048,
+    "maxObjectKeys": 32,
+    "maxArrayItems": 32,
+    "maxArgs": 8,
+    "maxBatchEntries": 64,
+    "maxBatchBytes": 65536,
+    "maxPendingEntries": 1024,
+    "maxPendingBytes": 524288,
+    "rateWindowMs": 1000,
+    "maxWorkerEntriesPerWindow": 200,
+    "maxHostEntriesPerWindow": 400
+  }
+}

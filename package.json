@@ -46,6 +46,7 @@
     "plugins:contracts": "node scripts/tasks/plugins.mjs contracts",
     "plugins:permissions": "node scripts/tasks/plugins.mjs permissions",
     "plugins:limits": "node scripts/tasks/plugins.mjs limits",
+    "plugins:logging": "node scripts/tasks/plugins.mjs logging",
     "plugins:renew": "node scripts/tasks/plugins.mjs renew",
     "plugins:revoke": "node scripts/tasks/plugins.mjs revoke",
     "preview": "node scripts/tasks/frontend.mjs preview",

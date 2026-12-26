@@ -36,6 +36,16 @@ test('host contracts pin the standard provider contracts at version 1', () => {
   ok(Object.isFrozen(HOST_CONTRACTS))
 })
 
+test('manifest console options are optional, strict, and default off', () => {
+  doesNotThrow(() => validateManifest(manifest({})))
+  doesNotThrow(() => validateManifest(manifest({console: {}})))
+  doesNotThrow(() => validateManifest(manifest({console: {inspectHooks: false}})))
+  doesNotThrow(() => validateManifest(manifest({console: {inspectHooks: true}})))
+  for (const value of [null, true, [], {inspectHooks: 'true'}, {inspectHooks: 1}, {inspectHooks: null}, {unknown: true}]) {
+    throws(() => validateManifest(manifest({console: value})), {code: 'invalid_argument'})
+  }
+})
+
 test('plugin ids accept the same two-label shapes as the previous anchored pattern', () => {
   for (const id of ['a.b', 'author.tool', 'a0.b9', 'a-b.c-1']) {
     doesNotThrow(() => validateArgs('extensions.call', extensionCall(id)))

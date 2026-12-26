@@ -804,6 +804,16 @@ export interface PluginManifest {
   minAppVersion: string
   platforms: Platform[]
   minWebView?: Partial<Record<Platform, string>>
+  /** Optional worker console configuration. Worker logging must also be enabled by the host. */
+  console?: {
+    /**
+     * Allows console serialization to call an explicit data method keyed by
+     * `Symbol.for('bilimusic.log.inspect')` on an object or its prototype chain. Disabled by
+     * default. Enabling it runs plugin code during logging (with a warning) and falls back to
+     * safe tokens or summaries on exceptions, timeouts, accessors, proxies, and output limits.
+     */
+    inspectHooks?: boolean
+  }
   entry: string | null
   permissions: PermissionRequest[]
   dependencies?: PluginDependency[]
