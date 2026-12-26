@@ -94,24 +94,76 @@ test('route history preserves legacy Input drafts for the parent route', async t
   assert.equal(page.memory.input.get('title'), 'half-typed')
   backEmbeddedView(true)
 })
-test('back during dispatch consumes the pending push and ignores the late child', async t => {
+test('back during dispatch cancels only that push request and ignores the late child', async t => {
   let complete
+  const invocations = []
   const {current, press} = await setup(
     t,
     () =>
       new Promise(resolve => {
         complete = resolve
-      })
+      }),
+    'push',
+    invocations
   )
   const request = press()
   await tick()
+  const dispatch = invocations.find(entry => entry.command === 'extension_standard_view' && entry.message?.kind === 'dispatch')
+  assert.ok(dispatch, 'dispatch invocation was sent')
+  assert.equal(typeof dispatch.requestId, 'string')
+  assert.equal(invocations.filter(entry => entry.command === 'extension_cancel').length, 0)
   backEmbeddedView()
+  await tick()
+  const cancels = invocations.filter(entry => entry.command === 'extension_cancel')
+  assert.equal(cancels.length, 1)
+  assert.equal(cancels[0].requestId, dispatch.requestId)
   complete('Detail')
   await request
   assert.equal(current(), 'Home')
   assert.ok(useEmbeddedExtensionView.getState().current)
   backEmbeddedView()
   assert.equal(useEmbeddedExtensionView.getState().current, undefined)
+})
+test('suspend drops queued events before sending and quick resume still updates the page', async t => {
+  const invocations = []
+  const {page, current, press} = await setup(t, () => 'Detail', 'push', invocations)
+  const original = globalThis.send
+  let releaseFirst
+  const held = new Promise(resolve => {
+    releaseFirst = resolve
+  })
+  let first = true
+  let seenEvents = 0
+  globalThis.send = async args => {
+    if (args.message?.kind === 'event') {
+      seenEvents++
+      if (first) {
+        first = false
+        await held
+      }
+    }
+    return original(args)
+  }
+  const firstPress = press()
+  const secondPress = press()
+  await tick()
+  assert.equal(seenEvents, 1)
+  page.suspend()
+  const resumed = page.show('Resumed')
+  releaseFirst()
+  await Promise.all([firstPress, secondPress, resumed])
+  await tick()
+  assert.equal(seenEvents, 1, 'queued event was discarded before reaching the host')
+  const events = invocations.filter(entry => entry.command === 'extension_standard_view' && entry.message?.kind === 'event')
+  assert.equal(events.length, 1)
+  const cancels = invocations.filter(entry => entry.command === 'extension_cancel')
+  assert.equal(cancels.length, 1)
+  assert.equal(cancels[0].requestId, events[0].requestId)
+  assert.equal(current(), 'Resumed')
+  const updates = invocations.filter(entry => entry.command === 'extension_standard_view' && entry.message?.kind === 'state')
+  assert.equal(updates.length, 1)
+  assert.equal(updates[0].message.value, 'Resumed')
+  page.destroy()
 })
 test('ordinary actions retain existing back behavior', async t => {
   const {current, press} = await setup(t, () => 'Other', null)

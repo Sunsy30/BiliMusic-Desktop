@@ -126,7 +126,7 @@ export class StandardPage {
   private readonly pageAbort = new AbortController()
   private readonly pendingRequests = new Set<string>()
   private readonly history: Route[] = []
-  private pushing?: {from: Route; applying: boolean}
+  private pushing?: {from: Route; applying: boolean; requestId?: string}
   private restoring?: number
   private alive = true
   private active = true
@@ -175,8 +175,9 @@ export class StandardPage {
   get source() {
     return this.registry.forPlugin(this.session.manifest.id)
   }
-  private call<T>(message: Record<string, unknown>): Promise<T> {
+  private call<T>(message: Record<string, unknown>, track?: (requestId: string) => void): Promise<T> {
     const requestId = requireRandomUuid()
+    track?.(requestId)
     this.pendingRequests.add(requestId)
     return invoke<T>('extension_standard_view', {
       instance: this.session.instance,
@@ -188,13 +189,12 @@ export class StandardPage {
       this.pendingRequests.delete(requestId)
     })
   }
+  private cancelRequest(requestId: string) {
+    if (!this.pendingRequests.delete(requestId)) return
+    void invoke('extension_cancel', {requestId}).catch(() => undefined)
+  }
   private cancelPending() {
-    if (!this.pendingRequests.size) return
-    const requestIds = [...this.pendingRequests]
-    this.pendingRequests.clear()
-    for (const requestId of requestIds) {
-      void invoke('extension_cancel', {requestId}).catch(() => undefined)
-    }
+    for (const requestId of [...this.pendingRequests]) this.cancelRequest(requestId)
   }
   check() {
     this.session.check()
@@ -205,6 +205,7 @@ export class StandardPage {
     if (!this.alive || this.exited) return
     this.exited = true
     ++this.version
+    this.runtime.invalidate()
     this.cancelPending()
     this.status.setState({exited: true})
   }
@@ -366,12 +367,18 @@ export class StandardPage {
     if (!this.visible || this.exited) return false
     const pending = this.pushing
     this.pushing = undefined
+    this.runtime.invalidate()
     this.accountRoutes()
     if (pending) {
       // A cancelled dispatch must not enter the child later. If the UI update
       // already began, the session serializes restoration after its final ack.
+      // While the dispatch request is still pending, cancel just that request
+      // so the parent restore and other pages are unaffected.
       if (pending.applying) void this.restore(pending.from)
-      else ++this.version
+      else {
+        ++this.version
+        if (pending.requestId) this.cancelRequest(pending.requestId)
+      }
       return true
     }
     const previous = this.history.pop()
@@ -395,11 +402,13 @@ export class StandardPage {
     const request = typeof result === 'string' ? {action: result} : (result as StandardAction)
     if (typeof request.action !== 'string') return
     this.check()
-    const push = request.navigation === 'push' && navigationEvents.has(event) ? {from: this.parentRoute(), applying: false} : undefined
+    const push: {from: Route; applying: boolean; requestId?: string} | undefined = request.navigation === 'push' && navigationEvents.has(event) ? {from: this.parentRoute(), applying: false} : undefined
     if (push) this.pushing = push
     this.accountRoutes()
     try {
-      const state = await this.call({kind: 'dispatch', action: request.action, payload: 'payload' in request ? request.payload : null, event, entry})
+      const state = await this.call({kind: 'dispatch', action: request.action, payload: 'payload' in request ? request.payload : null, event, entry}, requestId => {
+        if (push) push.requestId = requestId
+      })
       if (state == null || !this.visible || this.exited || revision !== this.version) return
       if (push) push.applying = true
       await this.runtime.update(state)
@@ -418,6 +427,7 @@ export class StandardPage {
   }
   suspend = () => {
     this.active = false
+    this.runtime.invalidate()
     this.cancelPending()
     if (this.pushing?.applying) void this.restore(this.pushing.from)
     else if (!this.restoring) ++this.version

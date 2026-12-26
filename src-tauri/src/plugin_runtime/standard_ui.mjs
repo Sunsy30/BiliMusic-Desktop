@@ -7,12 +7,13 @@
 // page never rejects another page's requests.
 const send = globalThis.__bilimusicStandardSend
 delete globalThis.__bilimusicStandardSend
+const nextCallId = globalThis.__bilimusicNextCallId
+delete globalThis.__bilimusicNextCallId
 const parse = JSON.parse
 const stringify = JSON.stringify
 const pending = new Map()
 const buckets = new Map()
 let currentInvocation = null
-let nextId = 0
 
 function error(code, message) {
   return Object.assign(new Error(message || '操作已取消'), { code: code || 'cancelled' })
@@ -25,6 +26,11 @@ function bucket(invocation, create) {
     buckets.set(invocation, ids)
   }
   return ids
+}
+
+function release(invocation, ids, id) {
+  ids.delete(id)
+  if (ids.size === 0) buckets.delete(invocation)
 }
 
 function transmit(id, method, args) {
@@ -47,7 +53,7 @@ export function request(method, args) {
   if (ids.size >= 16) {
     return Promise.reject(error('busy', '插件执行中的操作过多'))
   }
-  const id = ++nextId
+  const id = nextCallId()
   const list = Array.isArray(args) ? args : args === undefined ? [] : [args]
   return new Promise((resolve, reject) => {
     pending.set(id, { resolve, reject, invocation })
@@ -56,7 +62,7 @@ export function request(method, args) {
       transmit(id, method, list)
     } catch (failure) {
       pending.delete(id)
-      ids.delete(id)
+      release(invocation, ids, id)
       reject(failure)
     }
   })
@@ -66,7 +72,8 @@ export function complete(id, succeeded, payload) {
   const task = pending.get(id)
   if (!task) return false
   pending.delete(id)
-  bucket(task.invocation, false)?.delete(id)
+  const ids = bucket(task.invocation, false)
+  if (ids) release(task.invocation, ids, id)
   const value = parse(payload)
   if (succeeded) task.resolve(value)
   else task.reject(Object.assign(error(value?.code, value?.message), value ?? {}))

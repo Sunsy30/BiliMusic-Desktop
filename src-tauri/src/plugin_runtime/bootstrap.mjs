@@ -2,6 +2,8 @@ import { createSdk } from '@bilimusic/plugin-sdk'
 
 const send = globalThis.__bilimusicRuntimeSend
 delete globalThis.__bilimusicRuntimeSend
+const nextCallId = globalThis.__bilimusicNextCallId
+delete globalThis.__bilimusicNextCallId
 const parse = JSON.parse
 const stringify = JSON.stringify
 const create = Object.create
@@ -9,7 +11,6 @@ const pending = new Map()
 const buckets = new Map()
 const timers = new Map()
 const TimerAbortController = globalThis.AbortController
-let nextId = 0
 let nextTimer = 0
 let currentInvocation = null
 
@@ -47,7 +48,7 @@ function request(method, args, { signal, programmatic = false } = {}) {
   if (pending.size >= 16) return Promise.reject(error('busy', '插件执行中的操作过多'))
   const invocation = currentInvocation
   const ids = bucket(invocation, true)
-  const id = ++nextId
+  const id = nextCallId()
   return new Promise((resolve, reject) => {
     const abort = () => {
       if (!pending.delete(id)) return

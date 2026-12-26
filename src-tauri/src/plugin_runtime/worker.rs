@@ -649,9 +649,55 @@ fn poll_active<'js>(
         return Ok(Some((Err(failure), opening)));
     }
     loop {
+        if let ActiveInvocationKind::Logic { promise } = &active.kind {
+            // Keep the logic-entry cleanup contract: a settled command still
+            // waits for every host call and timer started by its async work,
+            // so cancellation and completion release the pending quotas before
+            // Return. Standard pages only complete once their promise settles.
+            let pending = bridge
+                .count
+                .call::<_, usize>(())
+                .map_err(|_| budget.failure(logic_ctx))?;
+            if pending > 0 {
+                return Ok(None);
+            }
+            let outcome = match promise.result::<JsValue>() {
+                Some(Ok(value)) => {
+                    let cancelled = active.cancel_processed.or_else(|| active.state.reason());
+                    if let Some(reason) = cancelled {
+                        Err(cancel_failure(reason))
+                    } else {
+                        let data = bridge
+                            .serialize
+                            .call::<_, String>((value,))
+                            .map_err(|_| budget.failure(logic_ctx))?;
+                        if data.len() > FRAME_LIMIT / 2 {
+                            Err(PluginFailure::new("limit_exceeded", "插件返回的数据过大"))
+                        } else {
+                            serde_json::from_str(&data).map_err(|_| {
+                                PluginFailure::new("invalid_argument", "插件返回的数据无法传输")
+                            })
+                        }
+                    }
+                }
+                Some(Err(_)) => Err(budget.failure(logic_ctx)),
+                None => {
+                    let cancelled = active.cancel_processed.or_else(|| active.state.reason());
+                    if let Some(reason) = cancelled {
+                        Err(cancel_failure(reason))
+                    } else {
+                        Err(active.job_failure.take().unwrap_or_else(|| {
+                            PluginFailure::new("internal", "插件没有完成当前操作")
+                        }))
+                    }
+                }
+            };
+            let opening = take_opening(active);
+            return Ok(Some((outcome, opening)));
+        }
         let result = match &active.kind {
-            ActiveInvocationKind::Logic { promise } => promise.result::<JsValue>(),
             ActiveInvocationKind::Standard { promise, .. } => promise.result::<JsValue>(),
+            ActiveInvocationKind::Logic { .. } => unreachable!(),
         };
         match result {
             Some(Ok(value)) => {
@@ -698,54 +744,28 @@ fn poll_active<'js>(
                 let outcome = if let Some(reason) = cancelled {
                     Err(cancel_failure(reason))
                 } else {
-                    match &active.kind {
-                        ActiveInvocationKind::Logic { .. } => {
-                            let data = bridge
-                                .serialize
-                                .call::<_, String>((value,))
-                                .map_err(|_| budget.failure(logic_ctx))?;
-                            if data.len() > FRAME_LIMIT / 2 {
-                                Err(PluginFailure::new("limit_exceeded", "插件返回的数据过大"))
-                            } else {
-                                serde_json::from_str(&data).map_err(|_| {
-                                    PluginFailure::new("invalid_argument", "插件返回的数据无法传输")
-                                })
-                            }
-                        }
-                        ActiveInvocationKind::Standard { .. } => {
-                            let json = ui_ctx
-                                .json_stringify(value)
-                                .map_err(|_| budget.failure(ui_ctx))?
-                                .ok_or_else(PluginFailure::protocol)?
-                                .to_string()
-                                .map_err(|_| PluginFailure::protocol())?;
-                            if json.len() > protocol::UI_LIMIT {
-                                Err(PluginFailure::new("limit_exceeded", "标准页批次过大"))
-                            } else {
-                                serde_json::from_str(&json).map_err(|_| PluginFailure::protocol())
-                            }
-                        }
+                    let json = ui_ctx
+                        .json_stringify(value)
+                        .map_err(|_| budget.failure(ui_ctx))?
+                        .ok_or_else(PluginFailure::protocol)?
+                        .to_string()
+                        .map_err(|_| PluginFailure::protocol())?;
+                    if json.len() > protocol::UI_LIMIT {
+                        Err(PluginFailure::new("limit_exceeded", "标准页批次过大"))
+                    } else {
+                        serde_json::from_str(&json).map_err(|_| PluginFailure::protocol())
                     }
                 };
                 let opening = take_opening(active);
                 return Ok(Some((outcome, opening)));
             }
             Some(Err(_)) => {
-                let failure = match &active.kind {
-                    ActiveInvocationKind::Logic { .. } => budget.failure(logic_ctx),
-                    ActiveInvocationKind::Standard { .. } => budget.failure(ui_ctx),
-                };
+                let failure = budget.failure(ui_ctx);
                 let opening = take_opening(active);
                 return Ok(Some((Err(failure), opening)));
             }
             None => {
-                let pending = match &active.kind {
-                    ActiveInvocationKind::Logic { .. } => bridge
-                        .count
-                        .call::<_, usize>(())
-                        .map_err(|_| budget.failure(logic_ctx))?,
-                    ActiveInvocationKind::Standard { .. } => pages.pending_count(ui_ctx, budget)?,
-                };
+                let pending = pages.pending_count(ui_ctx, budget)?;
                 if let Some(reason) = active.cancel_processed.or_else(|| active.state.reason()) {
                     if active.cancel_processed.is_some() || pending == 0 {
                         let opening = take_opening(active);
@@ -907,11 +927,34 @@ fn session<'js>(
     );
     budget.set();
     let control = codec::CodecControl::from_budget(budget);
+    let next_call_id = Rc::new(Cell::new(0_u64));
     let setup = (|| {
         let pending = outbox.clone();
         ctx.globals().set(
             "__bilimusicRuntimeSend",
             Func::from(move |frame: String| pending.borrow_mut().push(frame)),
+        )?;
+        // Both JavaScript contexts share one host-call id sequence: the host
+        // validates ids monotonically per worker connection, so a standard
+        // page request must never reuse an id already issued by the logic
+        // entry (or vice versa).
+        let logic_next = Rc::clone(&next_call_id);
+        ctx.globals().set(
+            "__bilimusicNextCallId",
+            Func::from(move || {
+                let next = logic_next.get() + 1;
+                logic_next.set(next);
+                next as f64
+            }),
+        )?;
+        let ui_next = Rc::clone(&next_call_id);
+        ui.globals().set(
+            "__bilimusicNextCallId",
+            Func::from(move || {
+                let next = ui_next.get() + 1;
+                ui_next.set(next);
+                next as f64
+            }),
         )?;
         codec::install(&ctx, control.clone(), Arc::clone(&stats))?;
         let text_hook = codec::install_text_hook(&ctx)?;
@@ -1797,6 +1840,361 @@ mod tests {
         worker.finish();
     }
 
+    const UNIFIED_CALL_ID_SOURCE: &str = r#"
+        export function activate(sdk) {
+            if (typeof globalThis.__bilimusicNextCallId !== 'undefined') throw Error('allocator leaked')
+            sdk.commands.bind('info', async () => {
+                const info = await sdk.host.getInfo();
+                return info.platform;
+            });
+        }
+    "#;
+
+    fn expect_host_capability(worker: &ObservedWorker, invocation: u64, after: u64) -> u64 {
+        match next_worker_frame(&worker.output) {
+            WorkerFrame::Call {
+                id,
+                method,
+                invocation: owner,
+                args,
+                ..
+            } if method == "host.getInfo" && owner == Some(invocation) && args.is_empty() => {
+                assert!(
+                    id > after,
+                    "call id {id} must advance past previous host call id {after}"
+                );
+                id
+            }
+            other => panic!("unexpected frame: {other:?}"),
+        }
+    }
+
+    fn complete_host_capability(worker: &ObservedWorker, id: u64, invocation: u64, platform: &str) {
+        send_host_frame(
+            &worker.input,
+            &HostFrame::Complete {
+                id,
+                outcome: Ok(json!({"platform": platform})),
+                invocation: Some(invocation),
+            },
+        );
+    }
+
+    #[test]
+    fn logic_and_standard_contexts_share_monotonic_host_call_ids() {
+        let worker = ObservedWorker::start(UNIFIED_CALL_ID_SOURCE, 0);
+        let open = |id: u64, page: &str| {
+            worker.invoke_raw(
+                id,
+                "$standard",
+                json!({
+                    "page": page,
+                    "entry": "code/view.js",
+                    "source": STANDARD_CAPABILITY_SOURCE,
+                    "message": {"kind": "open", "value": "ready"}
+                }),
+                0,
+            );
+            assert!(matches!(
+                next_worker_frame(&worker.output),
+                WorkerFrame::Return { id: got, outcome: Ok(Value::String(value)) }
+                    if got == id && value == "ready"
+            ));
+        };
+        let event = |id: u64, page: &str| {
+            worker.invoke_raw(
+                id,
+                "$standard",
+                json!({"page": page, "message": {"kind": "event", "action": "play"}}),
+                0,
+            );
+        };
+
+        worker.invoke(1, "info", 0);
+        let logic_call = expect_host_capability(&worker, 1, 0);
+        complete_host_capability(&worker, logic_call, 1, "logic-one");
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 1, outcome: Ok(Value::String(value)) } if value == "logic-one"
+        ));
+
+        open(2, "shared");
+        event(3, "shared");
+        let page_call = expect_host_capability(&worker, 3, logic_call);
+        complete_host_capability(&worker, page_call, 3, "page-one");
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 3, outcome: Ok(Value::String(value)) } if value == "page-one"
+        ));
+
+        worker.invoke(4, "info", 0);
+        let logic_again = expect_host_capability(&worker, 4, page_call);
+        complete_host_capability(&worker, logic_again, 4, "logic-two");
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 4, outcome: Ok(Value::String(value)) } if value == "logic-two"
+        ));
+
+        event(5, "shared");
+        let page_again = expect_host_capability(&worker, 5, logic_again);
+        complete_host_capability(&worker, page_again, 5, "page-two");
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 5, outcome: Ok(Value::String(value)) } if value == "page-two"
+        ));
+        worker.finish();
+    }
+
+    const LOGIC_ASYNC_CLEANUP_SOURCE: &str = r#"
+        export function activate(sdk) {
+            let ticks = 0
+            sdk.commands.bind('start', async () => {
+                setTimeout(() => { ticks += 1 }, 10)
+                return 'started'
+            })
+            sdk.commands.bind('tick', async () => ticks)
+            sdk.commands.bind('delayed', async () => {
+                setTimeout(() => { ticks += 1 }, 10)
+                const info = await sdk.host.getInfo()
+                return info.platform
+            })
+            sdk.commands.bind('timer', async () => {
+                setTimeout(() => { ticks += 1 }, 10000)
+                const info = await sdk.host.getInfo()
+                return info.platform
+            })
+            sdk.commands.bind('burst', async () => {
+                for (let i = 0; i < 16; i++) setTimeout(() => { ticks += 1 }, 10000)
+                return 'scheduled'
+            })
+        }
+    "#;
+
+    #[test]
+    fn logic_command_waits_for_pending_timers_and_host_calls_before_returning() {
+        let worker = ObservedWorker::start(LOGIC_ASYNC_CLEANUP_SOURCE, 0);
+        worker.invoke(1, "start", 0);
+        let delay = match next_worker_frame(&worker.output) {
+            WorkerFrame::Call {
+                id,
+                method,
+                invocation,
+                ..
+            } if method == "$delay" && invocation == Some(1) => id,
+            other => panic!("unexpected frame: {other:?}"),
+        };
+        assert!(
+            try_next_worker_frame(&worker.output, Duration::from_millis(80)).is_err(),
+            "command returned before its timer settled"
+        );
+        send_host_frame(
+            &worker.input,
+            &HostFrame::Complete {
+                id: delay,
+                outcome: Ok(Value::Null),
+                invocation: Some(1),
+            },
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 1, outcome: Ok(Value::String(value)) } if value == "started"
+        ));
+        worker.invoke(2, "tick", 0);
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 2, outcome: Ok(value) } if value == json!(1)
+        ));
+
+        // A host call resolving before the timer must not let the command return
+        // and drop the timer; the timer callback still runs before Return.
+        worker.invoke(3, "delayed", 0);
+        let mut delay = None;
+        let mut info = None;
+        for _ in 0..2 {
+            match next_worker_frame(&worker.output) {
+                WorkerFrame::Call {
+                    id,
+                    method,
+                    invocation,
+                    ..
+                } if invocation == Some(3) && method == "$delay" => delay = Some(id),
+                WorkerFrame::Call {
+                    id,
+                    method,
+                    invocation,
+                    ..
+                } if invocation == Some(3) && method == "host.getInfo" => info = Some(id),
+                other => panic!("unexpected frame: {other:?}"),
+            }
+        }
+        let delay = delay.expect("timer call missing");
+        let info = info.expect("host call missing");
+        send_host_frame(
+            &worker.input,
+            &HostFrame::Complete {
+                id: info,
+                outcome: Ok(json!({"platform": "host-done"})),
+                invocation: Some(3),
+            },
+        );
+        assert!(
+            try_next_worker_frame(&worker.output, Duration::from_millis(80)).is_err(),
+            "command returned with its timer still pending"
+        );
+        send_host_frame(
+            &worker.input,
+            &HostFrame::Complete {
+                id: delay,
+                outcome: Ok(Value::Null),
+                invocation: Some(3),
+            },
+        );
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 3, outcome: Ok(Value::String(value)) } if value == "host-done"
+        ));
+        worker.invoke(4, "tick", 0);
+        assert!(matches!(
+            next_worker_frame(&worker.output),
+            WorkerFrame::Return { id: 4, outcome: Ok(value) } if value == json!(2)
+        ));
+
+        // Seventeen sequential commands each scheduling a timer and awaiting a
+        // host call must never hit the bridge's 16-pending-call quota.
+        let mut next_id = 10;
+        for platform in 0..17 {
+            worker.invoke(next_id, "timer", 0);
+            let mut delay = None;
+            let mut info = None;
+            for _ in 0..2 {
+                match next_worker_frame(&worker.output) {
+                    WorkerFrame::Call {
+                        id,
+                        method,
+                        invocation,
+                        ..
+                    } if invocation == Some(next_id) && method == "$delay" => delay = Some(id),
+                    WorkerFrame::Call {
+                        id,
+                        method,
+                        invocation,
+                        ..
+                    } if invocation == Some(next_id) && method == "host.getInfo" => info = Some(id),
+                    other => panic!("unexpected frame: {other:?}"),
+                }
+            }
+            let delay = delay.expect("timer call missing");
+            let info = info.expect("host call missing");
+            let platform = format!("platform-{platform}");
+            send_host_frame(
+                &worker.input,
+                &HostFrame::Complete {
+                    id: delay,
+                    outcome: Ok(Value::Null),
+                    invocation: Some(next_id),
+                },
+            );
+            send_host_frame(
+                &worker.input,
+                &HostFrame::Complete {
+                    id: info,
+                    outcome: Ok(json!({"platform": platform})),
+                    invocation: Some(next_id),
+                },
+            );
+            match next_worker_frame(&worker.output) {
+                WorkerFrame::Return {
+                    id,
+                    outcome: Ok(Value::String(value)),
+                } if id == next_id && value == platform => {}
+                other => panic!("unexpected command result: {other:?}"),
+            }
+            next_id += 1;
+        }
+        worker.finish();
+    }
+
+    #[test]
+    fn logic_async_cleanup_releases_timer_quota_after_cancel_and_timeout() {
+        for (reason, expected) in [
+            (CancelReason::Cancelled, "cancelled"),
+            (CancelReason::Timeout, "timeout"),
+        ] {
+            let worker = ObservedWorker::start(LOGIC_ASYNC_CLEANUP_SOURCE, 0);
+            worker.invoke(1, "timer", 0);
+            let mut calls = Vec::new();
+            for _ in 0..2 {
+                match next_worker_frame(&worker.output) {
+                    WorkerFrame::Call {
+                        id,
+                        method,
+                        invocation,
+                        ..
+                    } if invocation == Some(1)
+                        && (method == "$delay" || method == "host.getInfo") =>
+                    {
+                        calls.push(id)
+                    }
+                    other => panic!("unexpected frame: {other:?}"),
+                }
+            }
+            calls.sort();
+            send_host_frame(&worker.input, &HostFrame::Cancel { id: 1, reason });
+            let mut cancelled = Vec::new();
+            let returned = loop {
+                match next_worker_frame(&worker.output) {
+                    WorkerFrame::Cancel { id, invocation } if invocation == Some(1) => {
+                        cancelled.push(id)
+                    }
+                    WorkerFrame::Return { id: 1, outcome } => break outcome,
+                    other => panic!("unexpected frame while cancelling: {other:?}"),
+                }
+            };
+            cancelled.sort();
+            assert_eq!(returned.unwrap_err().code, expected);
+            assert_eq!(
+                cancelled, calls,
+                "pending timer and host call must be released"
+            );
+
+            // All 16 slots are free again; filling every one of them succeeds
+            // and the next cancel releases them in turn.
+            worker.invoke(2, "burst", 0);
+            let mut timers = Vec::new();
+            for _ in 0..16 {
+                match next_worker_frame(&worker.output) {
+                    WorkerFrame::Call {
+                        id,
+                        method,
+                        invocation,
+                        ..
+                    } if invocation == Some(2) && method == "$delay" => timers.push(id),
+                    other => panic!("unexpected frame: {other:?}"),
+                }
+            }
+            timers.sort();
+            assert!(
+                try_next_worker_frame(&worker.output, Duration::from_millis(80)).is_err(),
+                "burst command returned with timers pending"
+            );
+            send_host_frame(&worker.input, &HostFrame::Cancel { id: 2, reason });
+            let mut cancelled = Vec::new();
+            let returned = loop {
+                match next_worker_frame(&worker.output) {
+                    WorkerFrame::Cancel { id, invocation } if invocation == Some(2) => {
+                        cancelled.push(id)
+                    }
+                    WorkerFrame::Return { id: 2, outcome } => break outcome,
+                    other => panic!("unexpected frame while cancelling burst: {other:?}"),
+                }
+            };
+            cancelled.sort();
+            assert_eq!(returned.unwrap_err().code, expected);
+            assert_eq!(cancelled, timers);
+            worker.finish();
+        }
+    }
+
     const STANDARD_ASYNC_OPEN_SOURCE: &str = r#"
         export default async function(page, initial) {
             const runtime = globalThis.__bilimusicStandardRuntime
@@ -1888,6 +2286,7 @@ mod tests {
                     typeof runtime.resolved,
                     typeof globalThis.__bilimusicStandardSend,
                     typeof globalThis.__bilimusicRuntimeSend,
+                    typeof globalThis.__bilimusicNextCallId,
                 ].join(',')
             }
         }
@@ -1923,7 +2322,7 @@ mod tests {
                 outcome: Ok(Value::String(value)),
             } => assert_eq!(
                 value,
-                "function,undefined,undefined,undefined,undefined,undefined,undefined,undefined"
+                "function,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined"
             ),
             other => panic!("unexpected public surface result: {other:?}"),
         }
@@ -3022,10 +3421,11 @@ mod tests {
                     preparing: false,
                 },
             );
-            assert!(matches!(
-                next_worker_frame(&output_rx),
-                WorkerFrame::Ready { protocol, outcome: Ok(_) } if protocol == API_VERSION
-            ));
+            let ready = next_worker_frame(&output_rx);
+            assert!(
+                matches!(&ready, WorkerFrame::Ready { protocol, outcome: Ok(_) } if *protocol == API_VERSION),
+                "worker start failed: {ready:?}"
+            );
             Self {
                 stats,
                 input: input_tx,

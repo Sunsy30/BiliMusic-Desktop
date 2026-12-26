@@ -12,6 +12,7 @@ function stale(): never {
 export class StandardSession {
   readonly tree: StandardTree
   private closed = false
+  private invalidated = 0
   private tail: Promise<unknown> = Promise.resolve()
   private pending = 0
   constructor(
@@ -22,21 +23,26 @@ export class StandardSession {
   ) {
     this.tree = new StandardTree(page, allowed)
   }
-  private current() {
+  invalidate() {
+    this.invalidated++
+  }
+  private current(generation?: number) {
     if (this.closed) stale()
     this.check()
+    if (generation !== undefined && generation !== this.invalidated) stale()
   }
-  private async exchange(message: Message) {
-    this.current()
+  private async exchange(message: Message, generation: number) {
+    this.current(generation)
     let response = await this.send(message)
-    this.current()
+    this.current(generation)
     let result = response?.result
     while (response?.batch) {
       const reply = this.tree.receive(response as Packet)
       if (this.tree.failed) throw this.tree.failure ?? new PluginError('invalid_argument', '页面更新失败，请重试')
       if (reply.kind === 'resync') result = undefined
+      this.current(generation)
       response = await this.send(reply)
-      this.current()
+      this.current(generation)
     }
     if (this.tree.incomplete) throw new PluginError('invalid_argument', '页面更新中断，请重试')
     return result
@@ -44,8 +50,12 @@ export class StandardSession {
   private queue(build: () => Message) {
     if (this.pending >= 4) return Promise.reject(new PluginError('busy', '页面仍在更新'))
     this.pending++
+    const generation = this.invalidated
     const next = this.tail
-      .then(() => this.exchange(build()))
+      .then(() => {
+        this.current(generation)
+        return this.exchange(build(), generation)
+      })
       .finally(() => {
         this.pending--
       })

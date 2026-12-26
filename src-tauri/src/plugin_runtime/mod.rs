@@ -824,6 +824,39 @@ impl PluginRuntime {
             .await
     }
 
+    /// Test-only entry point for a standard page job; mirrors the page queue
+    /// origin used by `extension_standard_view` without a Tauri window.
+    #[cfg(desktop)]
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    pub async fn invoke_page_with_budget(
+        &self,
+        method: &str,
+        args: Value,
+        deadline: Option<tokio::time::Instant>,
+        operation_id: Option<String>,
+        page: &str,
+        control: bool,
+    ) -> Outcome {
+        let now = tokio::time::Instant::now();
+        let limit = deadline.map_or(now + OPERATION_TIMEOUT, |limit| {
+            limit.min(now + OPERATION_TIMEOUT)
+        });
+        let budget = Arc::new(CallBudget::from_deadline(limit));
+        let request_id = operation_id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let kind = if control {
+            PageJobKind::Control
+        } else {
+            PageJobKind::Ordinary
+        };
+        let context =
+            CallContext::new(request_id, CallOrigin::PageJob, budget).with_page_job(page, kind);
+        self.invoke_with_context(method, args, context, operation_id)
+            .await
+    }
+
     pub(crate) async fn invoke_with_context(
         &self,
         method: &str,
