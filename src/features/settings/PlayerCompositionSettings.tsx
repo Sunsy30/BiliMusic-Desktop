@@ -1,5 +1,5 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode} from 'react'
-import {ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Layers, Palette, Shapes, SlidersHorizontal, Type} from '../../shared/icons'
+import {ArrowLeft, Check, ChevronDown, ChevronLeft, ChevronRight, Columns2, Layers, Palette, Shapes, SlidersHorizontal, Type} from '../../shared/icons'
 import {Select} from '../../shared/Select'
 import {SharedDialog} from '../../shared/SharedDialog'
 import {CompositionPreview} from './CompositionPreview'
@@ -307,7 +307,7 @@ export function PlayerCompositionSettings({large = false}: Readonly<{large?: boo
         }}
       >
         <span className="settings-icon">
-          <Palette size={20} aria-hidden="true" />
+          <Columns2 size={20} aria-hidden="true" />
         </span>
         <span>
           <strong>播放搭配</strong>
