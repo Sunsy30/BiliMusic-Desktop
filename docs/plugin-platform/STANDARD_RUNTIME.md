@@ -37,9 +37,17 @@ export default preactView(({state}) => h(Stack, {gap: 'small'}, h(Text, {value: 
 
 分组内每行备注相同时，备注统一显示在标题右侧。备注不同时，各自显示在对应名称下。可通过 `contributes.icons` 为名称前缀声明图标。图标 ID 为 `field-` 加上用连字符分隔的 Unicode 码点，使用小写十六进制且不补零。例如前缀「来源」对应 `field-6765-6e90`。多个前缀匹配时选最长的一个。图标从插件自身的矢量资源加载，不影响旧版显示文字。
 
+## 标准页宿主能力调用
+
+标准页运行时可使用宿主注入的稳定入口 `globalThis.__bilimusicStandardRuntime.request(method, args)` 请求宿主公共能力；该入口只暴露 `request`，调用归属、回执与取消控制保留在宿主侧。它是页面作用域的窄能力通道，不是逻辑入口 SDK：`method` 必须是不以 `$` 开头的公开 SDK 方法，`args` 为参数数组（省略视为空数组），返回宿主结果的 Promise。`$` 前缀的内部宿主方法在发送前以 `permission_denied` 拒绝；每个调用最多保留 16 个待回执请求，超出返回 `busy`。
+
+能力调用沿用插件清单授权和 SDK 合同校验：请求从 worker 的 `$standard` 调用上下文发出，不属于普通逻辑上下文，因此宿主跳过原生 direct adapter，统一交给前端能力层执行 `validateRequest`、`permissionsForCall` 与授权检查。这是预期边界，不新增权限。该上下文只包含页面运行信息，不携带逻辑入口动作的 `userInitiated`、选择或视图上下文：依赖用户手势的方法会以 `permission_denied` 拒绝；需要交互提示、业务编排或写入的流程仍放在逻辑入口，通过页面动作或状态回传。
+
+待回执请求按页面任务隔离；`extension_cancel`、页面关闭、导航退出、挂起或插件停止会取消当前页面任务的待回执能力、向宿主发送取消并以取消错误拒绝 Promise，迟到回执被忽略，不影响其他页面。此通道不提供计时器、异步状态或 `useEffect`，相关能力仍按下方功能标识检查。
+
 ## Hooks、计时器与功能标识
 
-当前标准页视图运行在只提供受限元素树、同步渲染和微任务队列的独立上下文中。`useState` 与 `useLayoutEffect` 当前可用；`useEffect` 当前不可用，计时器、异步状态和按页面调度的异步任务依赖尚未发布的 `standard-ui.timers` 与 `standard-ui.async-state`，当前视图内不可用。不要在视图代码中调用 `useEffect`、`setTimeout` 或依赖原型协议预留行为；把异步逻辑放在业务入口，通过已授权的 SDK 能力处理，再把结果作为页面状态经 `update` 或 `state` 传回。
+当前标准页视图运行在只提供受限元素树、同步渲染和微任务队列的独立上下文中。`useState` 与 `useLayoutEffect` 当前可用；`useEffect` 当前不可用，计时器、异步状态和按页面调度的用户异步任务依赖尚未发布的 `standard-ui.timers` 与 `standard-ui.async-state`，当前视图内不可用。不要在视图代码中调用 `useEffect`、`setTimeout` 或依赖原型协议预留行为；需要业务编排或用户手势的异步逻辑放在业务入口，通过已授权的 SDK 能力处理，再把结果作为页面状态经 `update` 或 `state` 传回；页面作用域的公共宿主能力请求见上节。宿主内部会把标准页的打开、关闭、回执、状态和事件/动作处理作为页面任务调度，并在页面退出、挂起或关闭时合作式取消在途请求；这不改变上述尚未发布的视图能力。
 
 页面不应假定未列出的能力存在。打开页面前检查 `host.getInfo()` 的 `protocols['standard-ui']`、`components` 与 `features`；当前交付的粗粒度 feature 为 `standard-ui.layout`、`standard-ui.display`、`standard-ui.icons`、`standard-ui.input`、`standard-ui.overlay`、`standard-ui.controls` 与 `standard-ui.menu`：使用新 Input 属性或 `clear` 事件前须确认 `standard-ui.input`，使用 Dialog 前须确认 `standard-ui.overlay`，使用扩展 Button/IconButton 属性或新增 Pressable 前须确认 `standard-ui.controls`，使用扩展 Menu 属性前须确认 `standard-ui.menu`。使用扩展 `Status` 属性（`busy`/`role`）或 `Progress` 前不新增粗粒度 feature token，须确认 `protocols['standard-ui']` 支持 2、宿主 `components` 包含对应组件并在清单 `components` 白名单声明；`Status` 扩展与 `Progress` 随 `standard-ui: 2` 同批交付。使用 `Dialog` 或 `DialogFooter` 前须确认 `standard-ui.overlay` 且同时在清单 `components` 白名单声明所需组件。清单 `minAppVersion` 是最低声明版本，不代表所有 0.6.0 客户端都支持 `standard-ui: 2` 的全部 feature 或组件：运行前必须按 `protocols['standard-ui']`、`components` 与 `features` 检查所需能力，缺少所需项时提供降级页面或自定义页，或把所需能力对应的首个应用版本写入 `minAppVersion`；插件不应预先提高 `minAppVersion` 到尚未发布的版本号，而应保留 feature 检查与降级路径。清单 `components` 白名单只能声明实际使用、且本次宿主 `components` 中包含的组件；旧宿主保留 `standard-ui: 1` 兼容，缺少新组件或 feature 时提供降级页面或自定义页。
 
@@ -81,7 +89,10 @@ export default preactView(({state}) => h(Stack, {gap: 'small'}, h(Text, {value: 
 
 ## 传输与回收
 
-- 同一运行时的两个 QuickJS Context 共用 48 MiB 堆和执行时间限制。逻辑入口没有 DOM。只有 UI 包引入 Remote DOM polyfill，标准页没有 SDK 传输函数。
+- 同一运行时的两个 QuickJS Context 共用 48 MiB 堆和执行时间限制。逻辑入口没有 DOM。只有 UI 包引入 Remote DOM polyfill，标准页不获得逻辑入口 SDK 传输函数，只通过上节窄宿主能力入口请求公开宿主能力。
 - 每个页面独立维护序号、基准修订和回调表。`open` 提交首棵树，`state` 推送业务数据，`event` 分发已校验的动作。每个分块携带 `batch`、`full`、`last`，最多 64 KiB。收到 `ack` 后再发下一块。单页最多 4,096 个节点，深度最多 32。
 - 宿主在私有副本上验证结构、权限和动作归属，只有最后一块通过才提交给 `RemoteReceiver`。`resync` 使用宿主最后确认的序号重建，连续两次失败后允许手动重试。`close` 直接使订阅、动作和迟到的响应失效。
+- 打开中的页面在工厂完成前占用页面名额并拒绝同页并发打开；失败、取消或关闭会释放名额，关闭后迟到的处理函数不会重新注册页面。
+- 同一插件的标准页任务与普通插件调用共用 worker，但页面任务进入独立公平队列，不占用普通调用的 FIFO 顺序。每页预留 6 个普通任务与 2 个控制任务槽（合计 8），插件范围预留 24 个普通任务与 8 个控制任务槽（合计 32）；队列按页面轮转，控制任务按突发上限让普通任务取得进展。普通队列满时返回 `busy`，控制任务和在途主机能力回执仍有独立空间，释放或丢弃等待任务后配额恢复。
+- 页面任务携带宿主生成的页面、请求和操作标识，并使用宿主侧取消令牌与单次终态：`extension_cancel`、页面关闭、导航退出、挂起、插件停止和账号切换会取消对应页面或请求的在途任务。取消先通知 worker 合作式收尾，页面迟到的 Return、状态更新或能力回执会被丢弃，不会回滚版本、重新打开对话框或写回页面；合作式取消完成后 worker 保持可用。同步阻塞 JavaScript 不承诺单页硬隔离，需要强制中断时仍沿用现有 worker 结束与重启语义。
 - `node --test tests/standard-tree.test.mjs` 回放单行更新、倒序、丢批、重试和回收。`pnpm run test:rust plugin_runtime::worker` 通过 esbuild 打包实际 Preact 入口，再交给 QuickJS 执行。

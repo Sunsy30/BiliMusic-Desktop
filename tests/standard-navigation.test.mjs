@@ -14,14 +14,14 @@ const {outputFiles} = await build({
       name: 'ipc',
       setup(plugin) {
         plugin.onResolve({filter: /^@tauri-apps\/api\/core$/}, () => ({path: 'ipc', namespace: 'ipc'}))
-        plugin.onLoad({filter: /.*/, namespace: 'ipc'}, () => ({contents: 'export const isTauri = () => false;export const invoke = (_, args) => globalThis.send(args)'}))
+        plugin.onLoad({filter: /.*/, namespace: 'ipc'}, () => ({contents: 'export const isTauri = () => false;export const invoke = (command, args) => globalThis.send({command, ...args})'}))
       }
     }
   ]
 })
 const {isDetailHeader, openStandard, useStandardPages, backEmbeddedView, useEmbeddedExtensionView, PluginSession} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 const tick = () => new Promise(resolve => setImmediate(resolve))
-async function setup(t, dispatch, navigation = 'push') {
+async function setup(t, dispatch, navigation = 'push', invocations = null) {
   const session = new PluginSession('session', {id: 'example'}, [{name: 'views.open'}])
   const create = defineView((root, initial) => {
     const button = element('Button', {})
@@ -36,7 +36,10 @@ async function setup(t, dispatch, navigation = 'push') {
   // Initialize the lazy Remote DOM before the host captures the focus origin.
   element('Stack', {})
   globalThis.requestAnimationFrame = () => 0
-  globalThis.send = async ({page, message}) => {
+  globalThis.send = async args => {
+    invocations?.push(args)
+    const {page, message} = args
+    if (!message) return null
     if (message.kind === 'open') worker = await create(page, message.value)
     if (message.kind === 'dispatch') return dispatch(message)
     return worker(message)
@@ -161,6 +164,36 @@ test('an exited page rejects in-flight and later plugin responses until it is re
   await press()
   assert.equal(dispatched, 1, 'events are ignored while the page is exited')
   assert.equal(current(), 'Home')
+})
+
+test('exit, suspend and destroy cancel every pending page request id', async t => {
+  for (const mode of ['exit', 'suspend', 'destroy']) {
+    let complete
+    const invocations = []
+    const {page, press} = await setup(
+      t,
+      () =>
+        new Promise(resolve => {
+          complete = resolve
+        }),
+      'push',
+      invocations
+    )
+    const request = press()
+    await tick()
+    const dispatch = invocations.find(entry => entry.command === 'extension_standard_view' && entry.message?.kind === 'dispatch')
+    assert.ok(dispatch, 'dispatch invocation was sent')
+    assert.equal(typeof dispatch.requestId, 'string')
+    if (mode === 'exit') page.exit()
+    else if (mode === 'suspend') page.suspend()
+    else page.destroy()
+    await tick()
+    const cancels = invocations.filter(entry => entry.command === 'extension_cancel' && entry.requestId === dispatch.requestId)
+    assert.equal(cancels.length, 1, `${mode} sends extension_cancel for the pending request`)
+    complete('Late')
+    await request
+    if (mode !== 'destroy') page.destroy()
+  }
 })
 
 test('only a passive avatar and title group above a nested track list becomes a detail heading', () => {

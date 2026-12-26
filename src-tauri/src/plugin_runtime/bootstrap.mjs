@@ -6,10 +6,25 @@ const parse = JSON.parse
 const stringify = JSON.stringify
 const create = Object.create
 const pending = new Map()
+const buckets = new Map()
 const timers = new Map()
 const TimerAbortController = globalThis.AbortController
 let nextId = 0
 let nextTimer = 0
+let currentInvocation = null
+
+function bucket(invocation, create) {
+  let ids = buckets.get(invocation)
+  if (!ids && create) {
+    ids = new Set()
+    buckets.set(invocation, ids)
+  }
+  return ids
+}
+
+export function setInvocation(invocation) {
+  currentInvocation = invocation ?? null
+}
 
 function error(code, message) {
   return Object.assign(new Error(message), { code })
@@ -30,20 +45,27 @@ function transmit(type, id, method, args, programmatic) {
 function request(method, args, { signal, programmatic = false } = {}) {
   if (signal?.aborted) return Promise.reject(error('cancelled', '操作已取消'))
   if (pending.size >= 16) return Promise.reject(error('busy', '插件执行中的操作过多'))
+  const invocation = currentInvocation
+  const ids = bucket(invocation, true)
   const id = ++nextId
   return new Promise((resolve, reject) => {
     const abort = () => {
       if (!pending.delete(id)) return
+      ids.delete(id)
+      if (ids.size === 0) buckets.delete(invocation)
       transmit('cancel', id)
       reject(error('cancelled', '操作已取消'))
     }
-    pending.set(id, { resolve, reject, cleanup: () => signal?.removeEventListener('abort', abort) })
+    pending.set(id, { resolve, reject, invocation, cleanup: () => signal?.removeEventListener('abort', abort) })
+    ids.add(id)
     signal?.addEventListener('abort', abort, { once: true })
     try {
       transmit('call', id, method, args, programmatic)
     } catch (failure) {
       pending.get(id)?.cleanup()
       pending.delete(id)
+      ids.delete(id)
+      if (ids.size === 0) buckets.delete(invocation)
       reject(failure)
     }
   })
@@ -121,27 +143,39 @@ export function shutdown(deactivate, context) {
 
 export function complete(id, succeeded, payload) {
   const task = pending.get(id)
-  if (!task) return
+  if (!task) return false
   pending.delete(id)
+  const ids = bucket(task.invocation, false)
+  ids?.delete(id)
+  if (ids?.size === 0) buckets.delete(task.invocation)
   task.cleanup()
   const value = parse(payload)
   if (succeeded) task.resolve(value)
   else task.reject(Object.assign(error(value.code, value.message), value))
+  return true
 }
 
 export function cancelPending(code, message) {
-  for (const id of [...pending.keys()]) {
+  const invocation = currentInvocation
+  const ids = bucket(invocation, false)
+  if (!ids) return 0
+  let count = 0
+  for (const id of [...ids]) {
     const task = pending.get(id)
     if (!task) continue
     pending.delete(id)
+    ids.delete(id)
     task.cleanup()
     transmit('cancel', id)
     task.reject(error(code, message))
+    count++
   }
+  if (ids.size === 0) buckets.delete(invocation)
+  return count
 }
 
 export function count() {
-  return pending.size
+  return bucket(currentInvocation, false)?.size ?? 0
 }
 
 export function serialize(value) {
