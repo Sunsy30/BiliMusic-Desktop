@@ -2142,9 +2142,10 @@ mod tests {
             let mut cancelled = Vec::new();
             let returned = loop {
                 match next_worker_frame(&worker.output) {
-                    WorkerFrame::Cancel { id, invocation } if invocation == Some(1) => {
-                        cancelled.push(id)
-                    }
+                    WorkerFrame::Cancel {
+                        id,
+                        invocation: Some(1),
+                    } => cancelled.push(id),
                     WorkerFrame::Return { id: 1, outcome } => break outcome,
                     other => panic!("unexpected frame while cancelling: {other:?}"),
                 }
@@ -2180,9 +2181,10 @@ mod tests {
             let mut cancelled = Vec::new();
             let returned = loop {
                 match next_worker_frame(&worker.output) {
-                    WorkerFrame::Cancel { id, invocation } if invocation == Some(2) => {
-                        cancelled.push(id)
-                    }
+                    WorkerFrame::Cancel {
+                        id,
+                        invocation: Some(2),
+                    } => cancelled.push(id),
                     WorkerFrame::Return { id: 2, outcome } => break outcome,
                     other => panic!("unexpected frame while cancelling burst: {other:?}"),
                 }
