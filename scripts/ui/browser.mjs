@@ -147,6 +147,17 @@ async function responsiveDialog(page) {
   await page.keyboard.press('Escape')
   await dialog.waitFor({state: 'detached'})
   await focused(trigger)
+
+  // The default close control is replaced at each breakpoint, unlike the action above.
+  await trigger.click()
+  await focused(dialog.locator('header [data-standard-dialog-close]'))
+  await page.setViewportSize({width: 820, height: 1180})
+  await focused(dialog.locator('.collection-sheet-handle'))
+  await page.setViewportSize({width: 1180, height: 820})
+  await focused(dialog.locator('header [data-standard-dialog-close]'))
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({state: 'detached'})
+  await focused(trigger)
 }
 function scenarios(cases) {
   const scenarios = []

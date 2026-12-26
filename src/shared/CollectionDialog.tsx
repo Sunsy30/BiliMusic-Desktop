@@ -182,14 +182,16 @@ export function CollectionDialog({
   const drag = useVerticalDismiss(panel, sheet && !closing && dismissible, requestClose)
   useOverlayDismiss(layer, true, requestClose, raise)
   useModalFocus(layer, true, undefined, focusOptions(initialFocus, restoreFocus, fallbackFocus))
-  // A sheet handle can disappear on rotation. Keep the existing focus
-  // whenever possible, and never steal focus from an overlay above us.
+  // Rotation swaps the header close button and the sheet handle. Keep focus
+  // on surviving controls, and leave initial focus to useModalFocus.
+  const previousSheet = useRef(sheet)
   useLayoutEffect(() => {
+    const changed = previousSheet.current !== sheet
+    previousSheet.current = sheet
     const element = layer.current
-    if (!sheet && element && document.activeElement === document.body && isTopOverlay(element)) {
-      element.querySelector<HTMLElement>('header button, button:enabled, input:enabled')?.focus({preventScroll: true})
-    }
-  }, [sheet])
+    if (!changed || closing || !element || !isTopOverlay(element) || document.activeElement !== document.body) return
+    panel.current?.querySelector<HTMLButtonElement>('[data-standard-dialog-close]:enabled')?.focus({preventScroll: true})
+  }, [sheet, closing])
   const layerClasses = layerClassNames(sheet, stacked, scrollLayer, presentation, layerClassName)
   const panelClasses = panelClassNames(className, sheet, scrollLayer)
   return createPortal(
