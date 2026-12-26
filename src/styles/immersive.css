@@ -161,7 +161,8 @@
 .lyrics-bias .bias-save-error { color:var(--coral); }
 .lyrics-bias button:disabled { opacity:.4;cursor:default; }
 .lyrics-timing-preview p[role="button"] { cursor:pointer; }
-.lyrics-timing-preview p[role="button"]:hover,.lyrics-timing-preview p[role="button"]:focus-visible { color:var(--ink);text-decoration:underline;text-underline-offset:6px; }
+.lyrics-timing-preview p[role="button"]:focus-visible { color:var(--ink);text-decoration:underline;text-underline-offset:6px; }
+@media (hover: hover) and (pointer: fine) { .lyrics-timing-preview p[role="button"]:hover { color:var(--ink);text-decoration:underline;text-underline-offset:6px; } }
 @media (min-width:961px) {
   /* The wide tablet layout also reserves room for system bars and cutouts. */
   .app-shell.lyrics-immersive.frame-browser { grid-template-rows:minmax(0,1fr) calc(80px + var(--safe-area-bottom)); }

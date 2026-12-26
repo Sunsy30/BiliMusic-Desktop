@@ -34,10 +34,10 @@
   cursor: default;
   transition: background 120ms ease, color 120ms ease;
 }
-.desktop-window-control:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); }
+@media (hover: hover) and (pointer: fine) { .desktop-window-control:hover { color: var(--ink); background: color-mix(in srgb, var(--ink) 8%, transparent); } }
 .desktop-window-control:active { background: color-mix(in srgb, var(--ink) 13%, transparent); }
 .desktop-window-control:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
-.desktop-window-control[data-window-control="close"]:hover { color: #fff; background: #e5484d; }
+@media (hover: hover) and (pointer: fine) { .desktop-window-control[data-window-control="close"]:hover { color: #fff; background: #e5484d; } }
 .desktop-window-control[data-window-control="close"]:active { background: #cf3a3f; }
 .desktop-window-control-glyph { display: grid; place-items: center; pointer-events: none; }
 

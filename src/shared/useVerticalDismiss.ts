@@ -1,4 +1,4 @@
-import {useEffect, useRef, type PointerEvent, type RefObject, type MouseEvent} from 'react'
+import {useCallback, useEffect, useRef, type PointerEvent, type RefObject, type MouseEvent} from 'react'
 import {dragDismissDirection, swipeAxis} from './gestureRelease'
 
 type DismissOptions = {
@@ -8,29 +8,37 @@ type DismissOptions = {
   settle?: (offset: number, dismissed: boolean) => void
 }
 
+// Follow the finger until the upper detent, then approach a bounded overshoot.
+export function dismissOffset(distance: number, limit: number) {
+  const excess = -distance - limit
+  return excess <= 0 ? distance : -limit - (36 * excess) / (72 + excess)
+}
+
 export function useVerticalDismiss<T extends HTMLElement = HTMLButtonElement>(panel: RefObject<HTMLElement | null>, enabled: boolean, dismiss: () => void, {expand, upLimit, tap = dismiss, settle}: DismissOptions = {}) {
-  const gesture = useRef<{id: number; x: number; y: number; time: number; axis?: ReturnType<typeof swipeAxis>} | null>(null)
+  const gesture = useRef<{id: number; x: number; y: number; time: number; offset: number; original: string; axis?: ReturnType<typeof swipeAxis>} | null>(null)
   const suppressClick = useRef(false)
-  const reset = () => {
+  const reset = useCallback(() => {
+    const pointer = gesture.current
+    if (!pointer) return
     gesture.current = null
     panel.current?.removeAttribute('data-panel-dragging')
-    panel.current?.style.removeProperty('--panel-drag-y')
-  }
+    if (panel.current && pointer.axis === 'vertical') panel.current.style.setProperty('transform', pointer.original)
+  }, [panel])
   const release = (dismissed: boolean) => {
-    const offset = settle && Number.parseFloat(panel.current?.style.getPropertyValue('--panel-drag-y') || '0')
+    const offset = gesture.current?.offset
     reset()
     if (offset) settle?.(offset, dismissed)
   }
   useEffect(() => {
     if (!enabled) reset()
     return reset
-  }, [enabled])
+  }, [enabled, reset])
 
   return {
     onPointerDown(event: PointerEvent<T>) {
       suppressClick.current = false
       if (!enabled || !event.isPrimary || event.button !== 0 || event.pointerType === 'mouse' || panel.current?.hasAttribute('data-player-moving')) return
-      gesture.current = {id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp}
+      gesture.current = {id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp, offset: 0, original: panel.current?.style.transform ?? ''}
       if (event.target instanceof Element) event.target.setPointerCapture(event.pointerId)
       panel.current?.setAttribute('data-panel-dragging', '')
     },
@@ -41,7 +49,8 @@ export function useVerticalDismiss<T extends HTMLElement = HTMLButtonElement>(pa
       pointer.axis ??= swipeAxis(event.clientX - pointer.x, distance)
       suppressClick.current ||= Boolean(pointer.axis)
       if (pointer.axis !== 'vertical') return
-      panel.current?.style.setProperty('--panel-drag-y', `${Math.max(-(upLimit?.() ?? 0), distance)}px`)
+      pointer.offset = dismissOffset(distance, upLimit?.() ?? 0)
+      if (panel.current) panel.current.style.setProperty('transform', `translate3d(0,${pointer.offset}px,0)`)
     },
     onPointerUp(event: PointerEvent<T>) {
       const pointer = gesture.current

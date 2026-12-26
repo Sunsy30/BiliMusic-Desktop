@@ -16,7 +16,8 @@
   padding: 0;
   border-radius: 8px; color: var(--muted); cursor: grab; touch-action: none; user-select: none;
 }
-.queue-tree .queue-drag-handle:is(:hover,:focus-visible) { color: var(--cyan); }
+.queue-tree .queue-drag-handle:is(:focus-visible) { color: var(--cyan); }
+@media (hover: hover) and (pointer: fine) { .queue-tree .queue-drag-handle:hover { color: var(--cyan); } }
 .queue-tree .queue-drag-handle:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
 .queue-tree :is([data-queue-block],[data-queue-part]) { position: relative; }
 .queue-tree [data-queue-drop]::after {
@@ -78,7 +79,8 @@
 .queue-drawer:not(.queue-sheet) { width:var(--queue-width,300px);max-width:calc(100vw - 48px); }
 .queue-resize-handle { position:absolute;inset:0 auto 0 0;z-index:2;width:8px;cursor:col-resize;touch-action:none; }
 .queue-resize-handle::after { content:'';position:absolute;inset:16px auto 16px 0;width:2px;border-radius:2px;background:transparent;transition:background 120ms; }
-.queue-resize-handle:is(:hover,:focus-visible)::after,.queue-drawer[data-resizing-queue] .queue-resize-handle::after { background:var(--cyan); }
+.queue-resize-handle:is(:focus-visible)::after,.queue-drawer[data-resizing-queue] .queue-resize-handle::after { background:var(--cyan); }
+@media (hover: hover) and (pointer: fine) { .queue-resize-handle:hover::after { background:var(--cyan); } }
 .queue-resize-handle:focus-visible { outline:0; }
 .queue-drawer[data-resizing-queue] { user-select:none;cursor:col-resize; }
 .queue-drawer:not(.queue-sheet) { left:auto; }

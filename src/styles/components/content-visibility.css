@@ -12,7 +12,7 @@
 .visibility-tools > button > svg{width:16px;height:16px;flex:none}
 @media(max-width:420px){.video-parts-toolbar{align-items:flex-start;flex-wrap:wrap}.video-parts-toolbar>span{padding-top:10px;white-space:nowrap}.video-parts-actions{flex:1 1 auto;justify-content:flex-end;flex-wrap:wrap;min-width:0}.video-parts-actions .visibility-tools{flex-wrap:nowrap}.visibility-restore{padding:7px;font-size:var(--text-12)}}
 .visibility-restore{border:0;background:transparent;font-family:inherit;cursor:pointer}
-.visibility-restore:hover{background:color-mix(in srgb,var(--cyan) 10%,transparent)}
+@media (hover: hover) and (pointer: fine) { .visibility-restore:hover{background:color-mix(in srgb,var(--cyan) 10%,transparent)} }
 .visibility-restore:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
 .video-parts-toolbar .visibility-tools button{background:transparent}
 .video-parts-toolbar .visibility-tools button[aria-pressed=true]{background:color-mix(in srgb,var(--cyan) 10%,transparent)}

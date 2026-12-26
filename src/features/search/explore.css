@@ -22,7 +22,7 @@
   border-radius: 9px;
   cursor: pointer;
 }
-.recommendation-topbar > button:hover { color: var(--ink); background: var(--line); }
+@media (hover: hover) and (pointer: fine) { .recommendation-topbar > button:hover { color: var(--ink); background: var(--line); } }
 .quick-actions.home-quick-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 .explore-landing { padding: 4px 0 18px; }
@@ -49,7 +49,7 @@
   cursor: pointer;
 }
 .explore-landing .explore-daily { --explore-accent: var(--brand-accent); }
-.explore-landing .explore-card:hover { border-color: var(--explore-accent); }
+@media (hover: hover) and (pointer: fine) { .explore-landing .explore-card:hover { border-color: var(--explore-accent); } }
 .explore-card-mark {
   display: grid;
   justify-items: center;
@@ -132,7 +132,7 @@
   text-align: left;
   cursor: pointer;
 }
-.explore-hot .explore-ranks button:hover { color: var(--cyan); background: var(--panel); }
+@media (hover: hover) and (pointer: fine) { .explore-hot .explore-ranks button:hover { color: var(--cyan); background: var(--panel); } }
 .explore-rank { color: var(--muted); font-size: .9em; font-variant-numeric: tabular-nums; }
 .explore-ranks li:nth-child(-n+3) .explore-rank { color: var(--cyan); font-weight: 700; }
 .explore-rank-copy { display: flex; align-items: center; min-width: 0; }
@@ -157,7 +157,7 @@
   font-size: var(--text-13);
   cursor: pointer;
 }
-.explore-hot-action:hover { text-decoration: underline; }
+@media (hover: hover) and (pointer: fine) { .explore-hot-action:hover { text-decoration: underline; } }
 .explore-hot-status { margin: 8px 4px; color: var(--muted); font-size: var(--text-12); }
 .explore-hot-message { min-height: 60px; padding: 8px 0; }
 

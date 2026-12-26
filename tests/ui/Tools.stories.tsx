@@ -120,3 +120,15 @@ import '../../src/styles/safe-area.css'
 
 import {ViewportProvider} from '../../src/shared/ViewportProvider'
 import '../../src/shared/viewport.css'
+
+function NavigationPreview() {
+  useLayoutEffect(() => {
+    document.documentElement.dataset.layout = 'mobile'
+  }, [])
+  return (
+    <button type="button" className="rail-button">
+      音乐库
+    </button>
+  )
+}
+export const Navigation = {render: NavigationPreview}

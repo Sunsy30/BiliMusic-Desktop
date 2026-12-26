@@ -3,7 +3,7 @@
 .playlist-import-dialog .import-footer>button { min-height:40px;border-radius:12px;font-size:var(--text-12);font-weight:550;letter-spacing:0; }
 .playlist-import-dialog .import-primary { color:var(--extension-accent-foreground, var(--base));background:var(--cyan); }
 .playlist-import-dialog .import-secondary { background:var(--base);border:1px solid var(--line);color:var(--muted); }
-.playlist-import-dialog .import-secondary:hover { color:var(--ink);border-color:var(--muted); }
+@media (hover: hover) and (pointer: fine) { .playlist-import-dialog .import-secondary:hover { color:var(--ink);border-color:var(--muted); } }
 .import-result-tools .import-review-search { min-width:0;width:auto;flex:1;max-width:300px;background:var(--base);border-radius:11px; }
 .playlist-import-dialog .import-review-search { min-height:43px;gap:8px;padding:5px 9px 5px 7px;border:1px solid transparent;border-radius:13px;background:var(--base);transition:background 140ms,border-color 140ms,box-shadow 140ms; }
 .import-search-icon { display:grid;place-items:center;flex:0 0 28px;width:28px;height:28px;border-radius:9px;color:var(--muted); }

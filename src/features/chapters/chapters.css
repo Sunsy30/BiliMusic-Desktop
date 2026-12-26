@@ -77,7 +77,7 @@
 .chapter-rows li button > span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .chapter-rows li button[aria-current="true"] { color:var(--cyan);background:var(--playing-mark-surface);font-weight:650; }
 @media(hover:hover) {
-  .chapter-rows li button:hover,.chapter-list-edit:hover,.chapter-directory header .chapter-dismiss:hover { background:var(--line);color:var(--ink); }
+  @media (hover: hover) and (pointer: fine) { .chapter-rows li button:hover, .chapter-list-edit:hover, .chapter-directory header .chapter-dismiss:hover { background:var(--line);color:var(--ink); } }
 }
 .collection-dialog.chapter-sheet { display:flex;flex-direction:column; }
 :root[data-layout="mobile"] .dialog-backdrop .collection-dialog:is(.chapter-sheet,.chapter-editor-dialog) {

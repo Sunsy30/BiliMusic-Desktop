@@ -343,9 +343,9 @@
   }
   :root[data-layout="mobile"] .library-panel .library-entry-sidebar > .creator-actions > .action-menu-trigger,
   :root[data-layout="mobile"] .library-panel .library-entry-sidebar > .action-menu-trigger {
-    width: 36px;
-    flex-basis: 36px;
-    height: 36px;
+    width: 40px;
+    flex-basis: 40px;
+    height: 40px;
   }
 
   /* Touch-sized topbar & stage safe areas — left-aligned desktop-grade visual flow */
@@ -397,9 +397,9 @@
     font-weight: 500;
     color: var(--muted);
   }
-  :root[data-layout="mobile"] :is(.library-tabs, .listening-tabs).segmented-tabs > button:hover {
+  @media (hover: hover) and (pointer: fine) { :root[data-layout="mobile"] :is(.library-tabs, .listening-tabs).segmented-tabs > button:hover {
     color: color-mix(in srgb, var(--ink) 86%, var(--muted));
-  }
+  } }
   :root[data-layout="mobile"] :is(.library-tabs, .listening-tabs).segmented-tabs > button[aria-selected="true"] {
     color: var(--ink);
     font-weight: 700;
@@ -468,11 +468,11 @@
     height: 40px;
   }
   :root[data-layout="mobile"] .avatar {
-    width: 38px;
-    height: 38px;
-    min-width: 38px;
-    min-height: 38px;
-    flex-basis: 38px;
+    width: 40px;
+    height: 40px;
+    min-width: 40px;
+    min-height: 40px;
+    flex-basis: 40px;
   }
   :root[data-layout="mobile"] .search-field {
     height: 44px;
@@ -503,8 +503,8 @@
     padding-top: 4px;
   }
   :root[data-layout="mobile"] .app-shell > .player-dock .progress input[type="range"] {
-    height: 20px;
-    min-height: 20px;
+    height: 32px;
+    min-height: 32px;
   }
   :root[data-layout="mobile"] .dock-controls {
     grid-template-columns: 40px 40px 48px 40px 40px;

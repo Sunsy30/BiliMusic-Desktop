@@ -90,7 +90,7 @@
 .video-fullscreen-transport .video-danmaku-toggle { position:relative;font-size:var(--text-15); }
 .video-fullscreen-transport .video-danmaku-toggle:not([aria-pressed="true"]) { opacity:.6; }
 .video-fullscreen-transport { position:absolute;z-index:3;left:max(20px,var(--video-safe-left));right:max(20px,var(--video-safe-right));bottom:max(16px,var(--video-safe-bottom));display:flex;align-items:center;gap:12px;padding:8px 12px;border-radius:18px;background:#05101a77;color:#fff;font-size:var(--text-12); }
-.video-fullscreen-transport button { display:grid;place-items:center;flex:0 0 36px;width:36px;height:36px;border:0;border-radius:50%;background:#ffffff20;color:#fff;font-size:var(--text-20); }
+.video-fullscreen-transport button { display:grid;place-items:center;flex:0 0 40px;width:40px;height:40px;border:0;border-radius:50%;background:#ffffff20;color:#fff;font-size:var(--text-20); }
 .video-fullscreen-transport input { flex:1;min-width:0;height:4px;border:0;outline:0;accent-color:var(--cyan); }
 @media (prefers-reduced-motion:reduce) {
   .video-fullscreen-toolbar,.video-fullscreen-transport { transition:none; }
@@ -116,7 +116,7 @@
 .action-menu-floating-scrim { z-index:229;background:#0003; }
 .action-menu-panel.action-menu-floating-panel { z-index:230;inset:max(12px,var(--safe-area-top)) max(12px,var(--safe-area-right)) auto auto;width:296px;max-width:calc(100vw - max(24px,var(--safe-area-left) + var(--safe-area-right)));max-height:calc(var(--app-viewport-height) - max(24px,var(--safe-area-top) + var(--safe-area-bottom)));overflow-y:auto;overscroll-behavior:contain;padding:10px;border-radius:16px; }
 .action-menu-floating-heading { position:sticky;top:-10px;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 -2px 4px;padding:4px 4px 8px;background:var(--panel);color:var(--muted);font-size:var(--text-12); }
-.action-menu-floating-heading button { display:grid;place-items:center;width:36px;height:36px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--ink); }
+.action-menu-floating-heading button { display:grid;place-items:center;width:40px;height:40px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--ink); }
 .action-menu-floating-panel>label { padding:10px;gap:6px; }
 .action-menu-floating-panel>button { min-height:40px; }
 @media(orientation:portrait) {

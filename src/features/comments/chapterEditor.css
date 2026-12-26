@@ -71,10 +71,9 @@
 :root[data-theme="light"] .chapter-edit-form .chapter-edit-confirm { color: #fff; }
 .chapter-edit-error { color: var(--coral); font-size: var(--text-13); }
 @media (hover: hover) {
-  .chapter-edit-form :is(.chapter-edit-add,.chapter-edit-remove,.chapter-edit-cancel):hover:not(:disabled),
-  .comment-chapter-status .chapter-edit-cancel:hover { background: var(--panel-raised); }
-  .chapter-edit-form .chapter-edit-remove:hover:not(:disabled) { color: var(--coral); }
-  .chapter-edit-form .chapter-edit-confirm:hover:not(:disabled) { filter: brightness(.94); }
+  @media (hover: hover) and (pointer: fine) { .chapter-edit-form :is(.chapter-edit-add,.chapter-edit-remove,.chapter-edit-cancel):hover:not(:disabled), .comment-chapter-status .chapter-edit-cancel:hover { background: var(--panel-raised); } }
+  @media (hover: hover) and (pointer: fine) { .chapter-edit-form .chapter-edit-remove:hover:not(:disabled) { color: var(--coral); } }
+  @media (hover: hover) and (pointer: fine) { .chapter-edit-form .chapter-edit-confirm:hover:not(:disabled) { filter: brightness(.94); } }
 }
 .comment-chapter-status {
   display: flex;

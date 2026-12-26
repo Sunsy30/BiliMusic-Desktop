@@ -9,9 +9,9 @@
   border: 0;
   background: transparent;
 }
-.entry-queue .entry-queue-row > button:hover {
+@media (hover: hover) and (pointer: fine) { .entry-queue .entry-queue-row > button:hover {
   background: var(--panel-raised);
-}
+} }
 .entry-queue .entry-queue-row[data-current-row] { background: var(--panel-raised); }
 .entry-queue .entry-queue-row > button.entry-queue-play {
   display: grid;
