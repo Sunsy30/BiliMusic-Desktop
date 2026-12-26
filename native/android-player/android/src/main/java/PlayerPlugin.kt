@@ -83,8 +83,13 @@ internal fun playbackWindowMargins(
     immersive: Boolean,
     keepSystemInsets: Boolean,
     mobileEdition: Boolean,
+    videoFullscreen: Boolean = false,
 ): Insets =
     when {
+        // Rotation can switch the page to tablet width. Keep the video edge-to-edge
+        // and pass the cutout to the toolbar via the existing CSS safe insets.
+        mobileEdition && videoFullscreen -> Insets.NONE
+
         immersive && !keepSystemInsets -> Insets.NONE
 
         // Let the page and bottom navigation paint behind the system bars.
@@ -508,16 +513,21 @@ class PlayerPlugin(
 
     private fun setVideoFullscreen(enabled: Boolean) {
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        if (enabled && previousOrientation == null) {
+        if (enabled) {
+            if (previousOrientation != null) return
             previousOrientation = activity.requestedOrientation
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
             if (!largeScreen) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else if (!enabled) {
+        } else {
             val original = previousOrientation ?: return
             previousOrientation = null
             activity.requestedOrientation = original
             controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+        managedWebView?.let {
+            androidx.core.view.ViewCompat
+                .requestApplyInsets(it)
         }
     }
 
@@ -559,7 +569,14 @@ class PlayerPlugin(
                         .ime(),
                 )
             val params = view.layoutParams as? android.view.ViewGroup.MarginLayoutParams
-            val margins = playbackWindowMargins(bars, immersive, keepSystemInsets, mobileEdition)
+            val margins =
+                playbackWindowMargins(
+                    bars,
+                    immersive,
+                    keepSystemInsets,
+                    mobileEdition,
+                    videoFullscreen = previousOrientation != null,
+                )
             val left = margins.left
             val top = margins.top
             val right = margins.right

@@ -1,3 +1,5 @@
+/* Glass creates a stacking context on the bar. Lift that context above result covers. */
+.topbar.searching { position:relative;z-index:var(--layer-heading); }
 .search-suggestions>button { min-height:40px;font-size:var(--text-13); }
 .search-suggestions>button>span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .search-suggestions>button>svg { flex-shrink:0;opacity:.65; }
