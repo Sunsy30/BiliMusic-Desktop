@@ -1,4 +1,4 @@
-import {useEffect, useRef, type PointerEvent, type RefObject, type MouseEvent} from 'react'
+import {useCallback, useEffect, useRef, type PointerEvent, type RefObject, type MouseEvent} from 'react'
 import {dragDismissDirection, swipeAxis} from './gestureRelease'
 
 type DismissOptions = {
@@ -17,13 +17,13 @@ export function dismissOffset(distance: number, limit: number) {
 export function useVerticalDismiss<T extends HTMLElement = HTMLButtonElement>(panel: RefObject<HTMLElement | null>, enabled: boolean, dismiss: () => void, {expand, upLimit, tap = dismiss, settle}: DismissOptions = {}) {
   const gesture = useRef<{id: number; x: number; y: number; time: number; offset: number; original: string; axis?: ReturnType<typeof swipeAxis>} | null>(null)
   const suppressClick = useRef(false)
-  const reset = () => {
+  const reset = useCallback(() => {
     const pointer = gesture.current
     if (!pointer) return
     gesture.current = null
     panel.current?.removeAttribute('data-panel-dragging')
-    if (panel.current && pointer.axis === 'vertical') panel.current.style.transform = pointer.original
-  }
+    if (panel.current && pointer.axis === 'vertical') panel.current.style.setProperty('transform', pointer.original)
+  }, [panel])
   const release = (dismissed: boolean) => {
     const offset = gesture.current?.offset
     reset()
@@ -32,7 +32,7 @@ export function useVerticalDismiss<T extends HTMLElement = HTMLButtonElement>(pa
   useEffect(() => {
     if (!enabled) reset()
     return reset
-  }, [enabled])
+  }, [enabled, reset])
 
   return {
     onPointerDown(event: PointerEvent<T>) {
@@ -50,7 +50,7 @@ export function useVerticalDismiss<T extends HTMLElement = HTMLButtonElement>(pa
       suppressClick.current ||= Boolean(pointer.axis)
       if (pointer.axis !== 'vertical') return
       pointer.offset = dismissOffset(distance, upLimit?.() ?? 0)
-      if (panel.current) panel.current.style.transform = `translate3d(0,${pointer.offset}px,0)`
+      if (panel.current) panel.current.style.setProperty('transform', `translate3d(0,${pointer.offset}px,0)`)
     },
     onPointerUp(event: PointerEvent<T>) {
       const pointer = gesture.current
