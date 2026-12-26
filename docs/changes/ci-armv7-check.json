@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["android-large-armv7"],
+  "summary": "共享 Rust 和 Android 原生 Rust 代码改动时自动检查车机 ARMv7 编译兼容性。",
+  "detail": "针对 #334 暴露的 32 位类型差异，使用大屏配置独立检查宿主库，无需为共享 Rust 改动额外构建 APK。"
+}
