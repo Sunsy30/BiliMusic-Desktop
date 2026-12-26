@@ -142,7 +142,7 @@ const {
       setup(builder) {
         builder.onResolve({filter: /^(react|\.\.\/services\/platform)$/}, args => ({path: args.path, namespace: 'fixtures'}))
         builder.onLoad({filter: /.*/, namespace: 'fixtures'}, args => ({
-          contents: args.path === 'react' ? 'export const useLayoutEffect = effect => captureEffect(effect); export const useEffect = useLayoutEffect; export const useState = initial => [typeof initial === "function" ? initial() : initial, captureState];' : 'export const isLargeScreen = largeEdition;'
+          contents: args.path === 'react' ? 'export const useLayoutEffect = effect => captureEffect(effect); export const useEffect = useLayoutEffect; export const useState = initial => [retainedState ?? (typeof initial === "function" ? initial() : initial), captureState];' : 'export const isLargeScreen = largeEdition;'
         }))
       }
     }
@@ -177,6 +177,7 @@ test('shared responsive and presence hooks mount and clean up with both media qu
       const context = createContext({
         module: {exports: {}},
         largeEdition,
+        retainedState: undefined,
         captureEffect: effect => effects.push(effect),
         captureState: value => states.push(value),
         window: {
@@ -197,10 +198,17 @@ test('shared responsive and presence hooks mount and clean up with both media qu
       const {useCompactLayout, usePanelPresence} = context.module.exports
       assert.equal(useCompactLayout(), false)
       assert.equal(usePanelPresence(false, 150), false)
+      // A never-opened menu owns no timer or listener. Model a retained exit separately.
+      effects.pop()()
+      assert.equal(timers.size, 0)
+      assert.equal(active.size, 0)
+      context.retainedState = true
+      assert.equal(usePanelPresence(false, 150), true)
       for (let mount = 0; mount < 2; mount++) {
         query.matches = false
         const cleanup = effects.map(effect => effect())
         assert.equal(active.size, largeEdition ? 1 : 2)
+        assert.equal(timers.size, 1)
         query.matches = true
         for (const listener of active) listener()
         assert.equal(states.at(-1), false)

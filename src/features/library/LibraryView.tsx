@@ -379,16 +379,17 @@ export function LibraryView({
 
       {filter.trim() && !visibleTracks.length && Boolean(tracks.data?.length) && <p className="collection-empty">没有匹配的音乐</p>}
       {favoriteError && <p className="inline-error">{favoriteError}</p>}
-      {createPortal(
-        <PanelTransition>
-          {deleteNotice && (
-            <button type="button" className="library-toast" aria-live="polite" onClick={() => setDeleteNotice('')}>
-              {deleteNotice}
-            </button>
-          )}
-        </PanelTransition>,
-        document.body
-      )}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <PanelTransition>
+            {deleteNotice && (
+              <button type="button" className="library-toast" aria-live="polite" onClick={() => setDeleteNotice('')}>
+                {deleteNotice}
+              </button>
+            )}
+          </PanelTransition>,
+          document.body
+        )}
       {organizer.error && (
         <p className="inline-error" role="alert">
           {organizer.error}
