@@ -173,4 +173,6 @@ card[item]:selected { border: 2px solid var(--theme-border); box-shadow: 4px 4px
 
 本批新增独立部件 `cover-frame`（封面外框，与 `cover[artwork]` 分层，含 `dock` 底栏播放器封面变体）、`track-row` 列表行根部件、`current` 状态，并把 `selected` 扩展到宿主持有的 `data-selected="true"`；`cover` 不包含 `frame` 变体，封面外框请使用 `cover-frame`。以上均为新增项，向后兼容，旧主题（不含 `styles` 或只使用既有部件/状态）不受影响，无需迁移。
 
+新增的 `cover-frame`（含 `dock`）、`track-row` 和 `:current` 要求 `minAppVersion` 至少为 `0.6.5`。
+
 使用 `styles`、`brand`、`brandForeground` 或 `shadow` 时，打包工具要求 `minAppVersion` 至少为 `0.6.4`；不支持该字段的旧宿主会拒绝整个主题文档，因此旧版本客户端仍应使用不含 `styles` 的旧包。

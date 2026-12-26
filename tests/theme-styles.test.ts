@@ -4,7 +4,7 @@ import {build} from 'esbuild'
 import {readFile} from 'node:fs/promises'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import type {PluginManifest} from '../packages/plugin-sdk/sdk.mjs'
-import {THEME_PARTS, THEME_STYLE_LIMITS, renderThemeStyles, validateThemeStyles} from '../packages/plugin-sdk/theme.mjs'
+import {checkThemePartsVersion, THEME_PARTS, THEME_STYLE_LIMITS, renderThemeStyles, validateThemeStyles} from '../packages/plugin-sdk/theme.mjs'
 
 type ThemeStyleRule = {part: string; variant?: string; states?: string[]; declarations: Record<string, string>}
 type ProjectTools = {
@@ -467,4 +467,13 @@ test('host runtime injects, replaces and clears scoped theme styles', () => {
   assert.equal(controller.apply(invalid, false), false)
   assert.equal(styles.length, 1)
   assert.ok(styles[0].textContent.includes('[data-theme-part="button"]'))
+})
+
+test('extended theme parts require 0.6.5 while legacy styles still target 0.6.4', () => {
+  for (const selector of ['cover-frame', 'cover-frame[dock]', 'track-row', 'card[item]:current']) {
+    const doc = {styles: validateThemeStyles(compileThemeStyles(selector + ' { border-radius: 4px; }'))}
+    assert.throws(() => checkThemePartsVersion(doc, '0.6.4'), /minAppVersion 0.6.5/)
+    checkThemePartsVersion(doc, '0.6.5')
+  }
+  checkThemePartsVersion({styles: validateThemeStyles([primary])}, '0.6.4')
 })

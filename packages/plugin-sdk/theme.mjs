@@ -18,6 +18,11 @@ export const THEME_LIMITS = Object.freeze({
 });
 /** Reject theme fields that older hosts cannot decode, including palette-only upgrades. */
 export function checkThemePartsVersion(doc, version) {
+    if (visualVersionAtLeast(version, '0.6.5'))
+        return;
+    if (doc.styles?.some(rule => rule.part === 'cover-frame' || rule.part === 'track-row' || rule.states?.includes('current'))) {
+        throw new PluginError('invalid_argument', 'Extended theme parts require minAppVersion 0.6.5');
+    }
     if (visualVersionAtLeast(version, '0.6.4'))
         return;
     const extended = [doc.light, doc.dark].some(palette => palette && (palette.brand !== undefined || palette.brandForeground !== undefined || palette.shadow !== undefined));

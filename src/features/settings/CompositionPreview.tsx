@@ -256,7 +256,7 @@ function PreviewCoverMedia() {
   const coverUrl = useVisualPlaybackSelector(state => state.current?.coverUrl)
   return (
     <div className="lyrics-media">
-      <div className="lyrics-cover">
+      <div className="lyrics-cover" data-theme-part="cover-frame">
         <Artwork src={coverUrl} adaptAspect variant="progressive" />
       </div>
     </div>

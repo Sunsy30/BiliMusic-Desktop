@@ -50,7 +50,7 @@ test('manual location centers and highlights the same row after scrolling away a
     offsetWidth: 200,
     classList: {remove() {}, add: t.mock.fn()}
   }
-  const root = {current: {querySelector: selector => (selector === '[data-current-row="track-75"]' ? row : null)}}
+  const root = {current: {querySelector: selector => (selector === '[data-current-row="track-75"]' || selector === '[data-locate-group="BV42"] [data-current-row]' ? row : null)}}
   const locate = hooks.render(() => useLocateCurrentRow(root, true, 'track-75'))
   hooks.commit()
   flush()
@@ -66,6 +66,11 @@ test('manual location centers and highlights the same row after scrolling away a
     Array(2).fill({top: 450, behavior: 'smooth'})
   )
   assert.equal(row.classList.add.mock.callCount(), 2)
+  scroller.scrollTop = 0
+  locate('BV42')
+  flush()
+  assert.equal(scroller.scrollTop, 450)
+  assert.equal(row.classList.add.mock.callCount(), 3)
   hooks.unmount()
 })
 
