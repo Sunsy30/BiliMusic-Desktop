@@ -179,10 +179,34 @@ async function responsiveDialog(page) {
 function dialogScenarios() {
   return ['responsive-dialog', 'dark-dialog'].map(name => ({name, dir: 'artifacts/ui-plugin/storybook', url: 'iframe.html?id=library-tools--' + name + '&viewMode=story', target: '#storybook-root .ui-btn-danger', width: 1180, height: 820, action: responsiveDialog}))
 }
+async function searchLayer(page) {
+  const input = page.getByRole('combobox')
+  await input.focus()
+  assert.notEqual(await page.locator('.topbar').evaluate(el => getComputedStyle(el).backdropFilter), 'none')
+  for (const label of ['搜索历史', 'B站搜索建议']) {
+    if (label === 'B站搜索建议') await input.fill('音乐')
+    const list = page.getByRole('listbox', {name: label})
+    await list.waitFor()
+    const hit = await list.evaluate(el => {
+      const a = el.getBoundingClientRect()
+      const b = document.querySelector('.video-result-cover').getBoundingClientRect()
+      const left = Math.max(a.left, b.left),
+        right = Math.min(a.right, b.right)
+      const top = Math.max(a.top, b.top),
+        bottom = Math.min(a.bottom, b.bottom)
+      return left < right && top < bottom && el.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2))
+    })
+    assert.ok(hit, label + ' must receive clicks over the video cover')
+  }
+  await page.getByRole('option', {name: '音乐现场'}).click()
+  assert.equal(await input.inputValue(), '音乐现场')
+}
+
 function scenarios(cases) {
   const scenarios = []
   if (cases.has('controls')) {
     scenarios.push(...dialogScenarios())
+    scenarios.push({name: 'search-layer', dir: 'artifacts/ui-plugin/storybook', url: 'iframe.html?id=library-tools--search-layer&viewMode=story', target: '.search-suggestions', width: 900, height: 600, action: searchLayer})
     scenarios.push({name: 'navigation', dir: 'artifacts/ui-plugin/storybook', url: 'iframe.html?id=library-tools--navigation&viewMode=story', target: '.rail-button', width: 390, height: 700, action: navigation})
     for (const name of ['ready', 'light', 'plugin', 'glass', 'empty', 'disabled', 'loading', 'long', 'error-state', 'selected']) {
       const phone = ['ready', 'plugin', 'long', 'error-state'].includes(name)
