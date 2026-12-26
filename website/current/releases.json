@@ -8,22 +8,22 @@
       "status": "available",
       "architecture": "Apple Silicon · M1 / M2 / M3 / M4 等",
       "requirements": "macOS 12+",
-      "file": "BiliMusic_0.6.4_build3-all_macOS_arm64.dmg",
-      "size": 16287128,
-      "sha256": "1be8ea9b980e6cfc94df80dd479f86d42ba7696896af328756cb64ae95a2de1d",
+      "file": "BiliMusic_0.6.4_build4-all_macOS_arm64.dmg",
+      "size": 16289682,
+      "sha256": "5b9da6e7c394154bbc57e597f7cb1f727865bebe5b1ed77590473dfe499d4845",
       "channels": [
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_macOS_arm64.dmg"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_macOS_arm64.dmg"
         }
       ],
       "signature": "adhoc",
       "notarized": false,
       "version": "0.6.4",
-      "build": 3,
-      "sourceCommit": "2ebada7c4651a2218f5fb440f0856305ddfb0256",
-      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_macOS_arm64.dmg"
+      "build": 4,
+      "sourceCommit": "b510395fe6ce5f670b85ef59070bde23cd9ec636",
+      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_macOS_arm64.dmg"
     },
     {
       "id": "mac-intel",
@@ -31,22 +31,22 @@
       "status": "available",
       "architecture": "Intel · x64",
       "requirements": "macOS 12+",
-      "file": "BiliMusic_0.6.4_build3-all_macOS_x64.dmg",
-      "size": 16942852,
-      "sha256": "12252ce0be1ea881a345d1e920b206ca859b4124cacf9db74f33bac8217499c4",
+      "file": "BiliMusic_0.6.4_build4-all_macOS_x64.dmg",
+      "size": 16944261,
+      "sha256": "b327917f0113c7132dd23cc73fa6c8549eeb656b6328d6b5d6d24b0b910b46cc",
       "channels": [
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_macOS_x64.dmg"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_macOS_x64.dmg"
         }
       ],
       "signature": "adhoc",
       "notarized": false,
       "version": "0.6.4",
-      "build": 3,
-      "sourceCommit": "2ebada7c4651a2218f5fb440f0856305ddfb0256",
-      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_macOS_x64.dmg"
+      "build": 4,
+      "sourceCommit": "b510395fe6ce5f670b85ef59070bde23cd9ec636",
+      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_macOS_x64.dmg"
     },
     {
       "id": "windows",
@@ -54,20 +54,20 @@
       "status": "available",
       "architecture": "x64 · 64 位",
       "requirements": "Windows 10 / 11 · 需要 WebView2",
-      "file": "BiliMusic_0.6.4_build3-all_Windows_x64_setup.exe",
-      "size": 10944601,
-      "sha256": "f09560171c3b00da0a87f471637a8b96ab9ecf580539a5c1b96779160be63c0c",
+      "file": "BiliMusic_0.6.4_build4-all_Windows_x64_setup.exe",
+      "size": 10946294,
+      "sha256": "4eef33b72b7a6169addc182fd6461b1c9ddf781a64240b6a1f55f91fbe9c7250",
       "channels": [
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Windows_x64_setup.exe"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Windows_x64_setup.exe"
         }
       ],
       "version": "0.6.4",
-      "build": 3,
-      "sourceCommit": "2ebada7c4651a2218f5fb440f0856305ddfb0256",
-      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Windows_x64_setup.exe"
+      "build": 4,
+      "sourceCommit": "b510395fe6ce5f670b85ef59070bde23cd9ec636",
+      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Windows_x64_setup.exe"
     },
     {
       "id": "windows-arm64",
@@ -75,20 +75,20 @@
       "status": "available",
       "architecture": "ARM64 · 64 位",
       "requirements": "Windows 10 / 11 · 需要 WebView2",
-      "file": "BiliMusic_0.6.4_build3-all_Windows_arm64_setup.exe",
-      "size": 9941806,
-      "sha256": "176afbd8b7eb07548a9ec17d5c747ee551710fab0e6675853c32959136735b88",
+      "file": "BiliMusic_0.6.4_build4-all_Windows_arm64_setup.exe",
+      "size": 9943464,
+      "sha256": "1f43588cd0329e00f39b78d102a5e68666a1b96c85e58990dd3f3a2ee5371b77",
       "channels": [
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Windows_arm64_setup.exe"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Windows_arm64_setup.exe"
         }
       ],
       "version": "0.6.4",
-      "build": 3,
-      "sourceCommit": "2ebada7c4651a2218f5fb440f0856305ddfb0256",
-      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Windows_arm64_setup.exe"
+      "build": 4,
+      "sourceCommit": "b510395fe6ce5f670b85ef59070bde23cd9ec636",
+      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Windows_arm64_setup.exe"
     },
     {
       "id": "android",
@@ -98,19 +98,19 @@
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Android_arm64.apk"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Android_arm64.apk"
         }
       ],
-      "file": "BiliMusic_0.6.4_build3-all_Android_arm64.apk",
+      "file": "BiliMusic_0.6.4_build4-all_Android_arm64.apk",
       "size": 31844118,
-      "sha256": "81b82636169305255ed8cfcb04e10ef53f7581936cfea65b873ec7d626808bcc",
+      "sha256": "0d2c977c9e598600bd72764ce566b11017cb5e71fec11f23eb60f4a36279983e",
       "architecture": "ARM64 · 64 位",
       "requirements": "Android 8+ · 下载 APK 后安装",
       "packageFormat": "apk",
       "version": "0.6.4",
-      "build": 3,
-      "sourceCommit": "2ebada7c4651a2218f5fb440f0856305ddfb0256",
-      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Android_arm64.apk"
+      "build": 4,
+      "sourceCommit": "b510395fe6ce5f670b85ef59070bde23cd9ec636",
+      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Android_arm64.apk"
     },
     {
       "id": "android-large",
@@ -119,19 +119,19 @@
       "architecture": "ARM64 / ARMv7",
       "requirements": "Android 8+ · 支持触控与遥控器",
       "version": "0.6.4",
-      "file": "BiliMusic_0.6.4_build3-all_Android_LargeScreen_universal.apk",
+      "file": "BiliMusic_0.6.4_build4-all_Android_LargeScreen_universal.apk",
       "size": 51488671,
-      "sha256": "6a2a34d89e6dbfe0403987b762613b36eb5f6d02d335130da4aa0721483844bb",
+      "sha256": "c99eca7b0c76c3ebc646b0019a9326f06bc605bd8872f6e25643b60c482bc156",
       "channels": [
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Android_LargeScreen_universal.apk"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Android_LargeScreen_universal.apk"
         }
       ],
-      "build": 3,
-      "sourceCommit": "2ebada7c4651a2218f5fb440f0856305ddfb0256",
-      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Android_LargeScreen_universal.apk"
+      "build": 4,
+      "sourceCommit": "b510395fe6ce5f670b85ef59070bde23cd9ec636",
+      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Android_LargeScreen_universal.apk"
     },
     {
       "id": "android-large-armv7",
@@ -140,19 +140,19 @@
       "architecture": "ARM64 / ARMv7",
       "requirements": "Android 8+ · 支持触控与遥控器",
       "version": "0.6.4",
-      "file": "BiliMusic_0.6.4_build3-all_Android_LargeScreen_universal.apk",
+      "file": "BiliMusic_0.6.4_build4-all_Android_LargeScreen_universal.apk",
       "size": 51488671,
-      "sha256": "6a2a34d89e6dbfe0403987b762613b36eb5f6d02d335130da4aa0721483844bb",
+      "sha256": "c99eca7b0c76c3ebc646b0019a9326f06bc605bd8872f6e25643b60c482bc156",
       "channels": [
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Android_LargeScreen_universal.apk"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Android_LargeScreen_universal.apk"
         }
       ],
-      "build": 3,
-      "sourceCommit": "2ebada7c4651a2218f5fb440f0856305ddfb0256",
-      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Android_LargeScreen_universal.apk"
+      "build": 4,
+      "sourceCommit": "b510395fe6ce5f670b85ef59070bde23cd9ec636",
+      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Android_LargeScreen_universal.apk"
     },
     {
       "id": "ios",
@@ -166,16 +166,16 @@
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_iOS_arm64-unsigned.ipa"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_iOS_arm64-unsigned.ipa"
         }
       ],
-      "file": "BiliMusic_0.6.4_build3-all_iOS_arm64-unsigned.ipa",
-      "size": 14147110,
-      "sha256": "857d825d96adf99403db054f575037f1c0b8769df0f959a360459444a24379a6",
+      "file": "BiliMusic_0.6.4_build4-all_iOS_arm64-unsigned.ipa",
+      "size": 14148803,
+      "sha256": "a5dba7341ad04dcfa869f24df8ca4c710975df93c44f1f0c4534c73597c7b9c3",
       "version": "0.6.4",
-      "build": 3,
-      "sourceCommit": "2ebada7c4651a2218f5fb440f0856305ddfb0256",
-      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_iOS_arm64-unsigned.ipa"
+      "build": 4,
+      "sourceCommit": "b510395fe6ce5f670b85ef59070bde23cd9ec636",
+      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_iOS_arm64-unsigned.ipa"
     },
     {
       "id": "ohos",
@@ -187,19 +187,19 @@
       "packageFormat": "hap",
       "signature": "unsigned",
       "releaseStatus": "experimental",
-      "file": "BiliMusic_0.6.4_build3-all_HarmonyOS_NEXT_arm64-unsigned.hap",
-      "size": 29099465,
-      "sha256": "0ec66fc3b996841635688bebb83222cc2540ad521d33500f16f69d84b49f2849",
-      "sourceCommit": "2ebada7c4651a2218f5fb440f0856305ddfb0256",
+      "file": "BiliMusic_0.6.4_build4-all_HarmonyOS_NEXT_arm64-unsigned.hap",
+      "size": 29103689,
+      "sha256": "7d1b7085c15aa14a90f6c579b1d8ba9f6b4efe3128cd2a81e5eaebed0bed3697",
+      "sourceCommit": "b510395fe6ce5f670b85ef59070bde23cd9ec636",
       "channels": [
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_HarmonyOS_NEXT_arm64-unsigned.hap"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_HarmonyOS_NEXT_arm64-unsigned.hap"
         }
       ],
-      "build": 3,
-      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_HarmonyOS_NEXT_arm64-unsigned.hap"
+      "build": 4,
+      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_HarmonyOS_NEXT_arm64-unsigned.hap"
     },
     {
       "id": "linux-x64-appimage",
@@ -207,21 +207,21 @@
       "status": "available",
       "architecture": "X64",
       "requirements": "Linux 测试版 · 尚未完成实机测试",
-      "file": "BiliMusic_0.6.4_build3-all_Linux_x64.AppImage",
-      "size": 92469752,
-      "sha256": "56aec28f225e550fc176942eecc6ba8d5ced012272cd437c5b948e6246ec3166",
+      "file": "BiliMusic_0.6.4_build4-all_Linux_x64.AppImage",
+      "size": 92477944,
+      "sha256": "79a3689dc2b898739eef93700bf6cb105f28755d399297f1d030414b862a3dff",
       "channels": [
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Linux_x64.AppImage"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Linux_x64.AppImage"
         }
       ],
       "version": "0.6.4",
       "releaseStatus": "experimental",
-      "build": 3,
-      "sourceCommit": "2ebada7c4651a2218f5fb440f0856305ddfb0256",
-      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Linux_x64.AppImage"
+      "build": 4,
+      "sourceCommit": "b510395fe6ce5f670b85ef59070bde23cd9ec636",
+      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Linux_x64.AppImage"
     },
     {
       "id": "linux-x64-deb",
@@ -229,21 +229,21 @@
       "status": "available",
       "architecture": "X64",
       "requirements": "Linux 测试版 · 尚未完成实机测试",
-      "file": "BiliMusic_0.6.4_build3-all_Linux_x64.deb",
-      "size": 14598192,
-      "sha256": "9ee82505164b911181f0be8e6379eb6e6989edda3804f9952408f40e78c02d79",
+      "file": "BiliMusic_0.6.4_build4-all_Linux_x64.deb",
+      "size": 14598540,
+      "sha256": "8c932d2f5ff3fd43d772df8f33093b6b8d8b147b496ca80c2498d8a1f334df9f",
       "channels": [
         {
           "id": "github",
           "name": "GitHub",
-          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Linux_x64.deb"
+          "url": "https://github.com/licpp/BiliMusic-Desktop/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Linux_x64.deb"
         }
       ],
       "version": "0.6.4",
       "releaseStatus": "experimental",
-      "build": 3,
-      "sourceCommit": "2ebada7c4651a2218f5fb440f0856305ddfb0256",
-      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build3-all_Linux_x64.deb"
+      "build": 4,
+      "sourceCommit": "b510395fe6ce5f670b85ef59070bde23cd9ec636",
+      "cnbUrl": "https://cnb.cool/bilimusic-desktop/releases/-/releases/download/v0.6.4/BiliMusic_0.6.4_build4-all_Linux_x64.deb"
     }
   ],
   "history": [
@@ -252,6 +252,8 @@
       "publishedAt": "2026-12-23T16:02:03+08:00",
       "kind": "release",
       "changes": [
+        "修复播放搭配预览多出歌词切换按钮、底部播控和进度条被裁切的问题，按钮与可添加的空位分开计数。",
+        "减少打开大型 B 站关联收藏夹时的卡顿，尤其是收藏内容有较多变动时。",
         "多选歌曲后可以统一设置或清除跳过片头、片尾的秒数，短曲自动限制跳过时长。",
         "播放搭配新增按钮配置，支持按表面和设备范围交换、清空、恢复并导入导出标准按钮绑定。",
         "修复部分移动设备上默认播放页的播放和暂停图标偏离按钮中心的问题。",
@@ -821,6 +823,43 @@
     }
   ],
   "updateNotes": [
+    {
+      "version": "0.6.4",
+      "builds": {
+        "android": 4,
+        "mac": 4,
+        "mac-intel": 4,
+        "windows": 4,
+        "windows-arm64": 4,
+        "linux-x64-appimage": 4,
+        "linux-x64-deb": 4,
+        "ios": 4,
+        "ohos": 4
+      },
+      "changes": [
+        {
+          "id": "button-configuration-preview",
+          "text": "修复播放搭配预览多出歌词切换按钮、底部播控和进度条被裁切的问题，按钮与可添加的空位分开计数。"
+        },
+        {
+          "id": "linked-folder-refresh-performance",
+          "text": "减少打开大型 B 站关联收藏夹时的卡顿，尤其是收藏内容有较多变动时。"
+        }
+      ]
+    },
+    {
+      "version": "0.6.4",
+      "builds": {
+        "android-large": 4,
+        "android-large-armv7": 4
+      },
+      "changes": [
+        {
+          "id": "linked-folder-refresh-performance",
+          "text": "减少打开大型 B 站关联收藏夹时的卡顿，尤其是收藏内容有较多变动时。"
+        }
+      ]
+    },
     {
       "version": "0.6.4",
       "builds": {
@@ -2022,46 +2061,6 @@
         {
           "id": "lexicon-multilingual-and-plugin-ranking",
           "text": "音乐词库定期补充网易云独立原创、民谣、说唱、国风与 ACG 曲目，并加深华语、日语、欧美及韩语热门歌手的曲目覆盖。插件匹配歌曲时使用与歌单导入一致的播放量、评论数和当前账号的 UP 主偏好。"
-        }
-      ]
-    },
-    {
-      "version": "0.5.3",
-      "builds": {
-        "android": 1
-      },
-      "changes": [
-        {
-          "id": "download-audio-tags",
-          "text": "下载的歌曲会写入歌名、歌手、专辑、封面和来源信息，并生成同名 .lrc 歌词，第三方播放器能直接识别。"
-        },
-        {
-          "id": "downloaded-auto-match",
-          "text": "下载列表里可以多选已下载的歌曲，一键自动匹配歌曲信息和歌词。"
-        },
-        {
-          "id": "extension-theme-startup-and-lyrics",
-          "text": "使用插件主题启动时不再闪回默认配色，歌词页配色随当前主题切换。"
-        },
-        {
-          "id": "linked-folder-auto-match",
-          "text": "设置里新增「关联收藏夹后自动匹配」，默认关闭；新建关联后自动开始匹配该收藏夹。"
-        },
-        {
-          "id": "linked-folder-card-corners",
-          "text": "手机与平板上，关联收藏夹的视频卡片恢复圆角与描边。"
-        },
-        {
-          "id": "lyric-contrast-touch-scrub-and-floating-bar",
-          "text": "优化插件主题下的未唱歌词对比度、移动端悬浮操作栏居中排版以及触控进度条的短按跳转与相对拖动。"
-        },
-        {
-          "id": "mobile-long-press-selection",
-          "text": "Android 手机与平板长按普通文字不再震动，也不会出现蓝色文字选中。"
-        },
-        {
-          "id": "mobile-text-selection-compatibility",
-          "text": "保留移动端视频简介与反馈原文的长按选择，统一插件搜索框的主题焦点效果。"
         }
       ]
     }
