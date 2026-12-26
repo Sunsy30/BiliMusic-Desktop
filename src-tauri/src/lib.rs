@@ -1,3 +1,6 @@
+#[cfg(all(feature = "plugin-testbed", not(debug_assertions)))]
+compile_error!("the plugin-testbed feature is debug-only and cannot be enabled in release builds");
+
 #[cfg(target_os = "android")]
 mod android_playback;
 #[cfg(all(test, desktop))]
@@ -21,6 +24,8 @@ mod ohos_playback;
 pub mod plugin_runtime;
 mod sync;
 #[cfg(desktop)]
+mod testbed;
+#[cfg(desktop)]
 mod tray_player;
 mod window_lifecycle;
 #[cfg(target_os = "windows")]
@@ -34,6 +39,25 @@ use infrastructure::providers::lrclib::LrclibProvider;
 use infrastructure::providers::music_catalog::MusicCatalogProvider;
 use infrastructure::repositories::auth::AuthRepository;
 use tauri::Manager;
+
+#[cfg(desktop)]
+pub fn prepare_testbed_process() -> Option<i32> {
+    testbed::run_if_requested()
+}
+
+#[cfg(all(desktop, feature = "plugin-testbed"))]
+static TESTBED_READY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn testbed_mode() -> bool {
+    #[cfg(desktop)]
+    {
+        testbed::is_active()
+    }
+    #[cfg(not(desktop))]
+    {
+        false
+    }
+}
 
 #[cfg(desktop)]
 fn show_main_window(app: &tauri::AppHandle) {
@@ -63,33 +87,41 @@ pub fn run() {
         )
         .manage(infrastructure::music_lexicon::MusicLexiconState::default());
     #[cfg(all(desktop, not(target_env = "ohos")))]
-    let builder = builder.plugin(
-        tauri_plugin_updater::Builder::new()
-            .pubkey(include_str!("../update-public-key.txt").trim())
-            .build(),
-    );
-    #[cfg(desktop)]
-    let builder = builder
-        .plugin(
-            tauri_plugin_window_state::Builder::default()
-                .with_denylist(&[
-                    "floating-lyrics",
-                    "floating-lyrics-unlock",
-                    tray_player::LABEL,
-                ])
-                .with_filter(|label| {
-                    !label.starts_with("plugin-page-") && !label.starts_with("plugin-lyrics-")
-                })
-                .with_state_flags(
-                    tauri_plugin_window_state::StateFlags::SIZE
-                        | tauri_plugin_window_state::StateFlags::POSITION
-                        | tauri_plugin_window_state::StateFlags::MAXIMIZED,
-                )
+    let builder = if testbed_mode() {
+        builder
+    } else {
+        builder.plugin(
+            tauri_plugin_updater::Builder::new()
+                .pubkey(include_str!("../update-public-key.txt").trim())
                 .build(),
         )
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main_window(app);
-        }));
+    };
+    #[cfg(desktop)]
+    let builder = if testbed_mode() {
+        builder
+    } else {
+        builder
+            .plugin(
+                tauri_plugin_window_state::Builder::default()
+                    .with_denylist(&[
+                        "floating-lyrics",
+                        "floating-lyrics-unlock",
+                        tray_player::LABEL,
+                    ])
+                    .with_filter(|label| {
+                        !label.starts_with("plugin-page-") && !label.starts_with("plugin-lyrics-")
+                    })
+                    .with_state_flags(
+                        tauri_plugin_window_state::StateFlags::SIZE
+                            | tauri_plugin_window_state::StateFlags::POSITION
+                            | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+                    )
+                    .build(),
+            )
+            .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+                show_main_window(app);
+            }))
+    };
     #[cfg(target_os = "android")]
     let builder = builder
         .plugin(tauri_plugin_android_player::init())
@@ -101,17 +133,21 @@ pub fn run() {
         .plugin(tauri_plugin_ohos_player::init())
         .plugin(plugin_runtime::init_ohos_pages());
     #[cfg(not(target_env = "ohos"))]
-    let builder = builder
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_notification::init())
-        .plugin(
-            tauri_plugin_opener::Builder::new()
-                .open_js_links_on_click(false)
-                .build(),
-        );
+    let builder = if testbed_mode() {
+        builder
+    } else {
+        builder
+            .plugin(tauri_plugin_dialog::init())
+            .plugin(tauri_plugin_notification::init())
+            .plugin(
+                tauri_plugin_opener::Builder::new()
+                    .open_js_links_on_click(false)
+                    .build(),
+            )
+    };
     let builder = builder.plugin(tauri_plugin_store::Builder::default().build());
 
-    builder
+    let builder = builder
         .setup(|app| {
             use infrastructure::diagnostics::{Diagnostics, Outcome, Step};
             let app_data = app.path().app_data_dir()?;
@@ -213,9 +249,23 @@ pub fn run() {
                         .ok()
                         .map(|path| path.join("music-hot-search-v1")),
                 )?);
-                global_shortcuts::start(app.handle().clone());
+                let shortcuts_enabled = {
+                    #[cfg(desktop)]
+                    {
+                        !testbed_mode()
+                    }
+                    #[cfg(not(desktop))]
+                    {
+                        true
+                    }
+                };
+                if shortcuts_enabled {
+                    global_shortcuts::start(app.handle().clone());
+                }
                 #[cfg(desktop)]
-                desktop_media::initialize(app.handle());
+                if !testbed_mode() {
+                    desktop_media::initialize(app.handle());
+                }
                 #[cfg(target_os = "ios")]
                 ios_playback::initialize(app.handle().clone());
                 #[cfg(target_os = "android")]
@@ -229,9 +279,11 @@ pub fn run() {
                     interface::media::observe_ohos_listening(app.handle().clone());
                 }
                 #[cfg(desktop)]
-                tray_player::initialize(app.handle()).inspect_err(|_| {
-                    diagnostics.startup_step(Step::NativeReady, Outcome::Failed);
-                })?;
+                if !testbed_mode() {
+                    tray_player::initialize(app.handle()).inspect_err(|_| {
+                        diagnostics.startup_step(Step::NativeReady, Outcome::Failed);
+                    })?;
+                }
                 diagnostics.startup_step(Step::NativeReady, Outcome::Succeeded);
             }
             diagnostics.startup_step(Step::WebviewReady, Outcome::Started);
@@ -662,6 +714,11 @@ pub fn run() {
                 if let Some(host) = window.try_state::<interface::mcp_host::McpHost>() {
                     host.cancel_prompts();
                 }
+                if testbed_mode() {
+                    // Visible testbed prepare has no tray or close prompt. Let
+                    // the normal window close complete and keep the profile.
+                    return;
+                }
                 // Keep the main WebView alive when hiding; otherwise exit the
                 // whole application, including lyrics and the tray icon.
                 api.prevent_close();
@@ -672,44 +729,82 @@ pub fn run() {
             }
             #[cfg(mobile)]
             let _ = (window, event);
-        })
-        .build(tauri::generate_context!())
-        .expect("failed to build BiliMusic")
-        .run(|app, event| {
-            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
-            if matches!(event, tauri::RunEvent::Resumed)
-                && let Some(registry) = app.try_state::<infrastructure::plugins::PluginRegistry>()
-            {
-                registry.recheck_desktop_authority();
-            }
-            if matches!(event, tauri::RunEvent::Exit) {
-                interface::drawing_budget::release_all_windows();
-                if let Some(diagnostics) =
-                    app.try_state::<infrastructure::diagnostics::Diagnostics>()
-                {
-                    diagnostics.flush_on_exit();
-                }
-            }
-            // Exit drains in-flight MCP calls and invalidates the token with
-            // the sessions (MCP-11).
-            #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
-            if matches!(event, tauri::RunEvent::Exit)
-                && let Some(host) = app.try_state::<interface::mcp_host::McpHost>()
-            {
-                tauri::async_runtime::block_on(host.shutdown());
-            }
-            #[cfg(desktop)]
-            if let tauri::RunEvent::ExitRequested { code, ref api, .. } = event {
-                floating_lyrics::remember_placement(app);
-                if let Some(host) = app.try_state::<interface::plugin_platform::PluginHost>() {
-                    host.defer_exit(app, code, api);
-                }
-            }
-            #[cfg(target_os = "macos")]
-            if matches!(event, tauri::RunEvent::Reopen { .. }) {
-                show_main_window(app);
-            }
-            #[cfg(not(target_os = "macos"))]
-            let _ = (app, event);
         });
+    let on_run_event = |app: &tauri::AppHandle, event: tauri::RunEvent| {
+        #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+        if matches!(event, tauri::RunEvent::Resumed)
+            && let Some(registry) = app.try_state::<infrastructure::plugins::PluginRegistry>()
+        {
+            registry.recheck_desktop_authority();
+        }
+        if matches!(event, tauri::RunEvent::Exit) {
+            interface::drawing_budget::release_all_windows();
+            if let Some(diagnostics) = app.try_state::<infrastructure::diagnostics::Diagnostics>() {
+                diagnostics.flush_on_exit();
+            }
+        }
+        // Exit drains in-flight MCP calls and invalidates the token with
+        // the sessions (MCP-11).
+        #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
+        if matches!(event, tauri::RunEvent::Exit)
+            && let Some(host) = app.try_state::<interface::mcp_host::McpHost>()
+        {
+            tauri::async_runtime::block_on(host.shutdown());
+        }
+        #[cfg(desktop)]
+        if let tauri::RunEvent::ExitRequested { code, ref api, .. } = event
+            && !testbed_mode()
+        {
+            floating_lyrics::remember_placement(app);
+            if let Some(host) = app.try_state::<interface::plugin_platform::PluginHost>() {
+                host.defer_exit(app, code, api);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if matches!(event, tauri::RunEvent::Reopen { .. }) {
+            show_main_window(app);
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app, event);
+    };
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    {
+        let mut context = tauri::generate_context!();
+        testbed::apply_tauri_directories(&mut context);
+        let app = match builder.build(context) {
+            Ok(app) => app,
+            Err(error) => {
+                if testbed_mode() {
+                    eprintln!("BiliMusic testbed: profile initialization failed");
+                    testbed::release_session();
+                    std::process::exit(3);
+                }
+                panic!("failed to build BiliMusic: {error}");
+            }
+        };
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            app.run_return(move |app, event| {
+                if matches!(event, tauri::RunEvent::Ready) {
+                    TESTBED_READY.store(true, std::sync::atomic::Ordering::Release);
+                }
+                on_run_event(app, event);
+            })
+        }));
+        testbed::release_session();
+        match outcome {
+            Ok(exit_code) => std::process::exit(exit_code),
+            Err(_) => {
+                let ready = TESTBED_READY.load(std::sync::atomic::Ordering::Acquire);
+                std::process::exit(if ready { 4 } else { 3 });
+            }
+        }
+    }
+    #[cfg(not(all(desktop, feature = "plugin-testbed")))]
+    {
+        // Production builds keep the original startup chain unchanged.
+        builder
+            .build(tauri::generate_context!())
+            .expect("failed to build BiliMusic")
+            .run(on_run_event);
+    }
 }

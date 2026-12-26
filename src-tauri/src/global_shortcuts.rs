@@ -53,6 +53,11 @@ pub async fn global_shortcuts_apply(
     } else {
         vec![]
     };
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    if crate::testbed::is_active() {
+        let _ = bindings;
+        return Ok(Registration::default());
+    }
     #[cfg(windows)]
     {
         windows::apply(bindings).await
