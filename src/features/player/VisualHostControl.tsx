@@ -201,7 +201,8 @@ export function VisualHostProgress({compact = false, chapters, endControl, param
       sessionKey={sessionKey}
       getSessionKey={getSessionKey}
       onSeek={onSeek}
-      chapters={chapters}
+      // Keep the progress.track styling hook even without live chapters.
+      chapters={chapters ?? (playback.preview ? [] : undefined)}
       endControl={endControl}
       ariaLabel={label}
       focus={spec?.focus}

@@ -4,6 +4,7 @@ import {Artwork} from '../../shared/Artwork'
 import {entryPlayer, usePlayerStore} from '../player/playerStore'
 import {rowLabel, visibleRows} from '../player/entryPlayer'
 import {VisualPlaybackProvider} from './VisualPlaybackProvider'
+import {useVisualPreviewContext} from './visualPreviewContext'
 import {useVisualPlayback} from './visualPlayback'
 
 import type {LayoutNavigation, LayoutPage as Mode} from '../../../packages/plugin-sdk/contract.mjs'
@@ -29,12 +30,14 @@ export function LayoutNavigator({children, guard, preview, config}: Readonly<{co
   const queue = usePlayerStore(s => (preview ? undefined : s.queue))
   const entries = usePlayerStore(s => (preview ? undefined : s.occurrences))
   const rows = useMemo(() => entries && visibleRows(entries), [entries])
-  const count = rows?.length ?? queue?.length ?? (current ? 1 : 0)
+  const sample = preview ? playback.sampleQueue : undefined
+  const count = sample?.length ?? rows?.length ?? queue?.length ?? (current ? 1 : 0)
   const playing = useMemo(() => (rows ? rows.findIndex(row => row.queueEntryId === entries?.current) : (queue?.findIndex(track => track.id === current?.id) ?? 0)), [queue, current?.id, rows, entries])
   const source = entries ?? queue
   const cursor = selection?.source === source ? (selection?.index ?? null) : null
   const setCursor = (i: number | null) => setSelection(i === null ? null : {index: i, source})
-  const mode = page
+  const previewPage = useVisualPreviewContext()?.page
+  const mode = preview && previewPage && config.pages[previewPage] ? previewPage : page
   const index = Math.min(Math.max(0, count - 1), cursor ?? Math.max(0, playing))
   const lastPick = useRef(selection)
   useEffect(() => {
@@ -82,7 +85,7 @@ export function LayoutNavigator({children, guard, preview, config}: Readonly<{co
           const i = start + n
           return (
             <button type="button" className="ui-btn ui-btn-ghost" key={i} aria-pressed={i === index} disabled={preview} onClick={() => choose(i)}>
-              {rows ? rowLabel(rows[i], i) : queue?.[i]?.displayTitle || queue?.[i]?.title || current?.title}
+              {rows ? rowLabel(rows[i], i) : sample?.[i]?.title || queue?.[i]?.displayTitle || queue?.[i]?.title || current?.title}
             </button>
           )
         })}

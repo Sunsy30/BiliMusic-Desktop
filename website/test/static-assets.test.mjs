@@ -271,6 +271,24 @@ test('plugin pages and published files use their respective static routes and ca
     assert.match(desktop.headers.get('cache-control') || '', /immutable/)
     assert.deepEqual(Buffer.from(await desktop.arrayBuffer()), desktopPackage)
 
+    const preview = `previews/v1/${'b'.repeat(64)}/${hash}.json`
+    const asset = `previews/v1/assets/${hash}.bin`
+    for (const name of [preview, asset, 'previews/v1/assets/private.bin', preview + '.bak', preview.replace('v1/', 'v2/')]) {
+      await mkdir(resolve(directory, dirname(name)), {recursive: true})
+      await writeFile(resolve(directory, name), name === preview ? '{}' : desktopPackage)
+      const response = await fetch(`${url}/plugin-registry/${name}`)
+      if (name === preview) {
+        assert.equal(response.status, 200)
+        assert.equal(response.headers.get('cache-control'), 'no-cache')
+        assert.deepEqual(await response.json(), {})
+      } else if (name === asset) {
+        assert.equal(response.status, 200)
+        assert.equal(response.headers.get('content-type'), 'application/octet-stream')
+        assert.match(response.headers.get('cache-control'), /immutable/)
+        assert.deepEqual(Buffer.from(await response.arrayBuffer()), desktopPackage)
+      } else assert.equal(response.status, 404)
+    }
+
     const trustFile = resolve(directory, 'trust-desktop.json')
     const trustUrl = `${url}/plugin-registry/trust-desktop.json`
     const stamp = new Date('2026-01-01T00:00:00Z')

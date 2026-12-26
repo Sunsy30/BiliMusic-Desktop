@@ -184,6 +184,29 @@ pub struct ExecutableManifest {
 }
 
 impl ExecutableManifest {
+    fn matches_release(&self, id: &str, release: &DesktopRelease) -> bool {
+        self.format == BMPLUGIN
+            && self.host_api_version == release.host_api_version
+            && self.id == id
+            && self.version == release.version
+            && self.min_app_version == release.min_app_version
+            && self.platforms == release.platforms
+            && self.min_web_view == release.min_web_view
+            && release.permission_requests().as_ref() == Some(&self.permissions)
+            && self.dependencies == release.dependencies
+            && !self
+                .dependencies
+                .iter()
+                .any(|dependency| dependency.id == self.id)
+    }
+
+    pub(super) fn style_contribution(kind: &str) -> bool {
+        matches!(
+            kind,
+            "themes" | "iconThemes" | "layouts" | "presets" | "widgets" | "effects"
+        )
+    }
+
     pub(super) fn is_pure_theme(&self, kind: &str) -> bool {
         self.entry.is_none()
             && self.contributes.len() == 1
@@ -204,6 +227,70 @@ pub struct ExecutablePlugin {
 }
 
 impl ExecutablePlugin {
+    /// Reuse the package's resource readers and validators without accepting an
+    /// entrypoint, installation, grants or arbitrary files from a preview.
+    pub(super) fn from_preview(
+        id: &str,
+        release: &DesktopRelease,
+        manifest: ExecutableManifest,
+        documents: BTreeMap<String, Value>,
+    ) -> Option<Self> {
+        if !manifest.matches_release(id, release)
+            || manifest.entry.is_some()
+            || manifest.contributes.is_empty()
+            || documents.len() > limits_generated::FILE_COUNT
+        {
+            return None;
+        }
+        let mut resources = BTreeMap::new();
+        for (kind, declarations) in &manifest.contributes {
+            if !ExecutableManifest::style_contribution(kind) {
+                return None;
+            }
+            for declaration in declarations.as_array()? {
+                let path = declaration.get("entry")?.as_str()?;
+                if !package_path(path) || !path.ends_with(".json") {
+                    return None;
+                }
+                if !resources.contains_key(path) {
+                    resources.insert(
+                        path.to_owned(),
+                        serde_json::to_vec(documents.get(path)?).ok()?,
+                    );
+                }
+            }
+        }
+        if resources.len() != documents.len()
+            || manifest
+                .contributes
+                .get("iconThemes")
+                .is_some_and(|icons| !super::icon_themes::valid_declarations(icons, &resources))
+        {
+            return None;
+        }
+        visual::validate(&manifest, &resources)?;
+        Some(Self {
+            manifest,
+            digest: release.sha256.clone(),
+            grants: vec![],
+            resources: Arc::new(resources),
+        })
+    }
+
+    pub(super) fn add_preview_asset(&mut self, path: String, bytes: Vec<u8>) {
+        Arc::make_mut(&mut self.resources)
+            .entry(path)
+            .or_insert(bytes);
+    }
+
+    pub(crate) fn retain_style_contributions(&mut self) {
+        self.manifest.entry = None;
+        self.manifest
+            .contributes
+            .retain(|kind, _| ExecutableManifest::style_contribution(kind));
+        self.grants.clear();
+    }
+
     pub(super) fn resource_bytes(&self) -> usize {
         self.resources.values().map(Vec::len).sum()
     }
@@ -714,27 +801,13 @@ pub(super) fn verify_executable(
     }
     let manifest: ExecutableManifest =
         serde_json::from_slice(resources.get("manifest.json")?).ok()?;
-    let permissions: Vec<PermissionRequest> =
-        serde_json::from_value(release.permissions.clone()).ok()?;
-    if manifest.format != BMPLUGIN
-        || manifest.host_api_version != release.host_api_version
-        || manifest.id != id
-        || manifest.version != release.version
-        || manifest.min_app_version != release.min_app_version
-        || manifest.platforms != release.platforms
-        || manifest.min_web_view != release.min_web_view
+    if !manifest.matches_release(id, release)
         || (manifest.min_web_view.is_some()
             && !manifest
                 .contributes
                 .get("views")
                 .and_then(Value::as_array)
                 .is_some_and(|views| !views.is_empty()))
-        || manifest.permissions != permissions
-        || manifest.dependencies != release.dependencies
-        || manifest
-            .dependencies
-            .iter()
-            .any(|dependency| dependency.id == manifest.id)
         || !manifest.entry.as_ref().is_none_or(|path| {
             path.starts_with("code/")
                 && path.ends_with(".js")

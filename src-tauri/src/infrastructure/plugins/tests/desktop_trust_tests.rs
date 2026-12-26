@@ -666,6 +666,129 @@ fn appearance_release(id: &str, with_code: bool, icons: bool, files: &mut Files)
     release
 }
 
+fn sign_preview(signer: &SigningKey, data: &Value) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    serde_json::to_writer(&mut encoder, data).unwrap();
+    let bytes = encoder.finish().unwrap();
+    serde_json::to_vec(&json!({
+        "payload": STANDARD.encode(&bytes),
+        "signature": STANDARD.encode(signer.0.sign(&bytes).as_ref())
+    }))
+    .unwrap()
+}
+
+#[test]
+fn style_preview_requires_a_signed_projection_and_never_downloads_a_package() {
+    run(async {
+        let root = SigningKey::new();
+        let signer = SigningKey::new();
+        let legacy = SigningKey::new();
+        let directory = TemporaryRegistry::new();
+        let id = "demo.preview";
+        let mut files = Files::new();
+        let release = appearance_release(id, true, true, &mut files);
+        let digest = release["sha256"].as_str().unwrap();
+        let path = format!(
+            "/plugin-registry/previews/v1/{}/{digest}.json",
+            schema::sha256(&signer.public_key())
+        );
+        let asset = b"sample";
+        let hash = schema::sha256(asset);
+        let asset_path = format!("/plugin-registry/previews/v1/assets/{hash}.bin");
+        let data = json!({
+            "format":"bm-style-preview/1", "sha256": digest,
+            "manifest":{"id": id, "format":"bmplugin/1","hostApiVersion":2, "version":"1.0.0",
+                "minAppVersion":"0.4.7","platforms":["macos"],"entry":null,"permissions":[],
+                "contributes":{
+                    "iconThemes":[{"id":"sample","title":"Sample","entry":"icons/sample.json"}],
+                    "themes":[{"id":"skin","title":"Skin","entry":"themes/skin.json"}]
+                }
+            },
+            "documents":{
+                "icons/sample.json":{"format":"vector-v1","icons":{"play":["M0 0H4V4Z"]}},
+                "themes/skin.json":{"backgrounds":{"app":"assets/test.png"}}
+            },
+            "assets":{"assets/test.png": hash}
+        });
+        let mut fixture = Fixture::new(&signer, 1, 1, vec![], files);
+        fixture.catalog["plugins"] = json!([plugin(id, "theme", vec![release])]);
+        let host = Host::start(fixture.publication(&root, &signer)).await;
+        let client = registry(&directory, &legacy, &root, &[&host]);
+        let version = Version::new(1, 0, 0);
+        let preview = || client.style_preview_package(id, &version, None);
+        assert!(preview().await.is_err());
+        client.refresh().await.unwrap();
+        assert!(
+            client
+                .style_preview_package(id, &Version::new(1, 0, 1), None)
+                .await
+                .is_err()
+        );
+        assert!(preview().await.is_err()); // A package is available, but no preview yet.
+        let mut mismatch = data.clone();
+        mismatch["sha256"] = json!("f".repeat(64));
+        let mut code = data.clone();
+        code["manifest"]["entry"] = json!("code/main.js");
+        let mut oversized = data.clone();
+        oversized["padding"] = json!("x".repeat(2 * 1024 * 1024));
+        for bad in [
+            sign_preview(&legacy, &data),
+            sign_preview(&signer, &mismatch),
+            sign_preview(&signer, &code),
+            sign_preview(&signer, &oversized),
+        ] {
+            fixture.files.insert(path.clone(), bad);
+            host.publish(fixture.publication(&root, &signer));
+            assert!(preview().await.is_err());
+        }
+        fixture
+            .files
+            .insert(path.clone(), sign_preview(&signer, &data));
+        fixture.files.insert(asset_path.clone(), b"wrong".to_vec());
+        host.publish(fixture.publication(&root, &signer));
+        let projected = preview().await.unwrap();
+        assert!(projected.icon_theme("sample").is_some());
+        assert!(projected.manifest.entry.is_none() && projected.grants.is_empty());
+        assert!(projected.asset("assets/test.png").is_none());
+        assert!(!host.requests().contains(&asset_path));
+        let request_count = host.requests().len();
+        assert!(preview().await.is_ok());
+        assert_eq!(host.requests().len(), request_count);
+        let skin = || client.style_preview_package(id, &version, Some("skin"));
+        assert!(skin().await.is_err());
+        fixture.files.insert(asset_path.clone(), asset.to_vec());
+        host.publish(fixture.publication(&root, &signer));
+        assert_eq!(
+            skin().await.unwrap().asset("assets/test.png"),
+            Some(asset.as_slice())
+        );
+        assert!(
+            !host
+                .requests()
+                .iter()
+                .any(|name| name.ends_with(".bmplugin"))
+        );
+        assert!(client.active_executables().await.is_empty());
+        assert_eq!(
+            serde_json::to_value(client.snapshot().await).unwrap()["desktopInstalled"],
+            json!([])
+        );
+        client
+            .install_executable(id, version.clone(), vec![])
+            .await
+            .unwrap();
+        host.publish(Files::new());
+        let local = preview().await.unwrap();
+        assert_eq!(projected.digest, local.digest);
+        assert!(local.manifest.entry.is_some()); // from the installed blob, never activated
+        fixture.catalog["revision"] = json!(2);
+        fixture.catalog["revoked"] = json!([{"id":id,"version":"1.0.0"}]);
+        host.publish(fixture.publication(&root, &signer));
+        client.refresh().await.unwrap();
+        assert!(matches!(preview().await, Err(PluginError::Revoked)));
+    });
+}
+
 #[test]
 fn signed_theme_install_enable_and_reset_preserve_other_plugins_and_restart_state() {
     run(async {

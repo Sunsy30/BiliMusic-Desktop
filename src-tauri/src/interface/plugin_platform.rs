@@ -2596,6 +2596,65 @@ pub async fn extension_retry_runtime(
 
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
+pub async fn extension_style_preview(
+    window: WebviewWindow,
+    registry: State<'_, PluginRegistry>,
+    host: State<'_, PluginHost>,
+    plugin_id: String,
+    version: semver::Version,
+) -> Result<Value, PluginFailure> {
+    let package = load_style_preview(&window, &registry, &host, &plugin_id, &version, None).await?;
+    Ok(theme_resources::preview(package))
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
+pub async fn extension_style_preview_theme(
+    window: WebviewWindow,
+    registry: State<'_, PluginRegistry>,
+    host: State<'_, PluginHost>,
+    plugin_id: String,
+    version: semver::Version,
+    theme_id: String,
+) -> Result<theme_resources::ThemeView, PluginFailure> {
+    let package = load_style_preview(
+        &window,
+        &registry,
+        &host,
+        &plugin_id,
+        &version,
+        Some(&theme_id),
+    )
+    .await?;
+    theme_resources::theme(&package, &theme_id)
+        .ok_or_else(|| PluginFailure::new("not_found", "此主题暂时无法预览"))
+}
+
+async fn load_style_preview(
+    window: &WebviewWindow,
+    registry: &PluginRegistry,
+    host: &PluginHost,
+    plugin_id: &str,
+    version: &semver::Version,
+    theme_id: Option<&str>,
+) -> Result<ExecutablePlugin, PluginFailure> {
+    main_window(window)?;
+    let unavailable = || PluginFailure::new("not_found", "暂时无法预览此外观");
+    if host.safe_mode(window.app_handle())? {
+        return Err(unavailable());
+    }
+    let package = registry
+        .style_preview_package(plugin_id, version, theme_id)
+        .await
+        .map_err(|_| unavailable())?;
+    if host.safe_mode(window.app_handle())? {
+        return Err(unavailable());
+    }
+    Ok(package)
+}
+
+#[tauri::command]
+#[cfg_attr(all(test, desktop), specta::specta)]
 pub async fn extension_theme(
     window: WebviewWindow,
     registry: State<'_, PluginRegistry>,
