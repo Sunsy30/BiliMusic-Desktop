@@ -78,6 +78,8 @@ export function FolderEditor({
         <button
           type="button"
           className={iconOnly ? 'collection-icon library-create-action' : 'collection-flat-button'}
+          data-theme-part={iconOnly ? 'button' : undefined}
+          data-theme-variant={iconOnly ? 'icon' : undefined}
           title={title}
           aria-label={title}
           disabled={disabled}

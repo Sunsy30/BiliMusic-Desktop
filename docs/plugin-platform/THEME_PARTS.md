@@ -10,16 +10,19 @@
 
 | 部件 | 变体 | 覆盖的宿主内容 |
 | --- | --- | --- |
-| `button` | `primary`、`secondary`、`ghost`、`danger`、`plain`、`playback` | 主操作按钮、次级按钮、文本/图标按钮、危险操作按钮、操作菜单的触发按钮，以及主播放按钮（首页底栏、迷你播放器与大屏播放器的主播放键）；`playback` 是主播放键的独立视觉角色，可单独设置形状、阴影与按压反馈，不再继承 `plain` 或 `ghost` 的按钮样式，旧主题保留原有基础样式 |
-| `card` | `featured`、`group`、`item`、`plain` | 首页主卡片（hero）、设置分组容器、列表卡片条目等 |
+| `button` | `primary`、`secondary`、`ghost`、`danger`、`plain`、`playback`、`icon` | 主操作按钮、次级按钮、文本/图标按钮、危险操作按钮、操作菜单的触发按钮、主播放按钮（首页底栏、迷你播放器与大屏播放器的主播放键）以及无文字的独立工具栏图标按钮；`playback` 是主播放键的独立视觉角色，可单独设置形状、阴影与按压反馈，不再继承 `plain` 或 `ghost` 的按钮样式，旧主题保留原有基础样式；`icon` 用于收藏库、关注页、下载页与播放队列的纯图标操作按钮，带文字的按钮仍按其语义使用其他变体 |
+| `card` | `featured`、`group`、`item`、`plain`、`collection` | 首页主卡片（hero）、设置分组容器、列表卡片条目等；`collection` 是收藏库与关注页中的歌单/作者目录卡片（侧栏中的同行条目使用 `track-row`，不再重复标记卡片） |
 | `cover` | `artwork`、`avatar`、`thumbnail` | 本地或资源封面/图片、头像、缩略图；只作用于图片本身，封面外框请使用独立部件 `cover-frame` |
 | `cover-frame` | `dock` | 封面外层容器（首页大封面、迷你播放器封面、底栏播放器封面、播放页/视觉布局/歌词页封面模式等）；负责外框、圆角、描边与阴影并裁切内部图片，内部图片继续保留自己的 `cover[artwork]` 或 `cover[thumbnail]`，旧主题只命中内层图片时仍只有一层装饰；`cover-frame[dock]` 表示底栏播放器封面，可单独覆盖底栏外框与阴影 |
 | `select` | — | 普通下拉选择器的触发按钮 |
 | `menu` | `select`、`actions`、`sheet` | 下拉选择弹层、操作菜单弹层、对话框与底部面板 |
 | `option` | — | 下拉与菜单中的选项按钮 |
 | `track-row` | — | 列表行根元素（首页最近播放、歌单与收藏列表、关联文件夹、视频分 P、播放队列、大屏列表和媒体行）；背景、圆角、描边与阴影作用于整行根，行内按钮、封面与菜单继续由各自的部件与宿主控制；行的列表分隔线属于宿主分隔层，不是 `track-row` 的边框 |
+| `tabs` | `segmented`、`line` | 页签容器：收藏库与关注页的桌面下划线页签、移动端与平板的胶囊页签，以及听歌统计的周期页签；内部页签按钮复用 `button[plain]` 并通过 `selected` 状态表示当前页签，滑动指示条由宿主控制 |
+| `sidebar` | `rail`、`library`、`queue` | 左侧主导航栏、收藏库导航面板与播放队列抽屉；内部按钮、列表行和菜单继续使用各自公开部件 |
+| `titlebar` | `desktop` | 桌面窗口标题栏（含拖动区域）；窗口控制按钮（最小化、最大化、关闭）保持宿主控制，不开放给主题；大屏播放页顶栏不属于桌面标题栏，不在此契约内 |
 
-没有列出的组件（侧栏、顶栏文字、播放页 M12 区域、标准页内部控件等）不在已开放范围内；它们继续由现有配色令牌、材质或各自的公开贡献契约控制。
+没有列出的组件（顶栏文字、播放页 M12 区域、标准页内部控件等）不在已开放范围内；它们继续由现有配色令牌、材质或各自的公开贡献契约控制。
 
 ## 状态
 
@@ -174,5 +177,7 @@ card[item]:selected { border: 2px solid var(--theme-border); box-shadow: 4px 4px
 第一批只覆盖 `button`、`card`、`cover`、`select`、`menu`、`option` 及其上面的变体/状态；更多部件、语义字阶、程序化纹理和播放页专属能力会在后续批次按同一机制扩展，且以新增部件/字段的方式保持向后兼容。旧主题（不含 `styles`）无需迁移；工具与宿主对旧主题的打包输出保持逐字节不变。
 
 本批新增独立部件 `cover-frame`（封面外框，与 `cover[artwork]` 分层，含 `dock` 底栏播放器封面变体）、`track-row` 列表行根部件、`current` 状态，并把 `selected` 扩展到宿主持有的 `data-selected="true"`；`cover` 不包含 `frame` 变体，封面外框请使用 `cover-frame`。以上均为新增项，向后兼容，旧主题（不含 `styles` 或只使用既有部件/状态）不受影响，无需迁移。
+
+第二批新增 `button[playback]`（三处主播放键独立视觉角色）与 `button[icon]`（独立纯图标工具栏按钮）、`card[collection]`（歌单/作者目录卡片）、`tabs[segmented|line]`（页签容器）、`sidebar[rail|library|queue]`（侧栏与队列抽屉）与 `titlebar[desktop]`（桌面窗口标题栏，窗口控制按钮不开放）。`hover` 规则统一包在 `@media (hover: hover) and (pointer: fine)` 内。以上均为新增项，旧主题继续使用原有基础样式，无需迁移。
 
 使用 `styles`、`brand`、`brandForeground` 或 `shadow` 时，打包工具要求 `minAppVersion` 至少为 `0.6.4`；不支持该字段的旧宿主会拒绝整个主题文档，因此旧版本客户端仍应使用不含 `styles` 的旧包。

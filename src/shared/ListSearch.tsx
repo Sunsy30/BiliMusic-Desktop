@@ -86,7 +86,7 @@ export function ListSearch({query, onChange, count, label = '搜索列表中的�
           </button>
         </label>
       ) : (
-        <button ref={trigger} type="button" disabled={disabled} className="collection-icon" title={label} aria-label={label} onClick={() => focusSearch(() => setOpen(true), input)}>
+        <button ref={trigger} type="button" disabled={disabled} className="collection-icon" data-theme-part="button" data-theme-variant="icon" title={label} aria-label={label} onClick={() => focusSearch(() => setOpen(true), input)}>
           <Search size={18} />
         </button>
       )}

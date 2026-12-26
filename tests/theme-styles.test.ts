@@ -89,7 +89,7 @@ test('theme styles accept button playback and scope hover rules to hover-capable
   assert.ok(!hoverBlock.includes(':focus-visible'))
   assert.ok(css.includes(`${scope} [data-theme-part="button"][data-theme-variant="playback"]:active${guard}{`))
   assert.ok(css.includes(`${scope} [data-theme-part="button"][data-theme-variant="playback"]:focus-visible${guard}{`))
-  assert.deepEqual(THEME_PARTS['button'], ['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback'])
+  assert.deepEqual(THEME_PARTS['button'], ['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback', 'icon'])
 })
 
 test('theme styles reject arbitrary CSS, private selectors and unbounded values', () => {
@@ -125,8 +125,43 @@ test('theme styles reject arbitrary CSS, private selectors and unbounded values'
     Array.from({length: THEME_STYLE_LIMITS.rules + 1}, () => ({part: 'button', declarations: {'color': 'var(--theme-text)'}}))
   ]
   for (const value of invalid) assert.throws(() => validateThemeStyles(value), /Invalid plugin theme styles/)
-  assert.deepEqual(Object.keys(THEME_PARTS), ['button', 'card', 'cover', 'cover-frame', 'select', 'menu', 'option', 'track-row'])
+  assert.deepEqual(Object.keys(THEME_PARTS), ['button', 'card', 'cover', 'cover-frame', 'select', 'menu', 'option', 'track-row', 'tabs', 'sidebar', 'titlebar'])
   assert.deepEqual(THEME_PARTS['cover-frame'], ['dock'])
+})
+
+test('theme styles support collection cards, icon buttons, tabs, sidebar and desktop titlebar', () => {
+  const rules = validateThemeStyles([
+    {part: 'card', variant: 'collection', declarations: {'background-color': 'var(--theme-surface)'}},
+    {part: 'button', variant: 'icon', declarations: {'border-radius': '4px'}},
+    {part: 'tabs', variant: 'line', declarations: {'border-color': 'var(--theme-border)'}},
+    {part: 'tabs', variant: 'segmented', declarations: {'border-radius': '10px'}},
+    {part: 'tabs', variant: 'line', states: ['selected'], declarations: {'border-color': 'var(--theme-accent)'}},
+    {part: 'sidebar', variant: 'rail', declarations: {'background-color': 'var(--theme-background)'}},
+    {part: 'sidebar', variant: 'library', declarations: {'background-color': 'var(--theme-surface)'}},
+    {part: 'sidebar', variant: 'queue', declarations: {'background-color': 'var(--theme-background)'}},
+    {part: 'titlebar', variant: 'desktop', declarations: {'background-color': 'var(--theme-background)'}}
+  ])
+  const css = renderThemeStyles(rules)
+  const scope = ':root[data-extension-theme]'
+  const guard = ':not([data-host-trusted]):not([data-host-trusted] *)'
+  assert.ok(css.includes(`${scope} [data-theme-part="card"][data-theme-variant="collection"]${guard}{`))
+  assert.ok(css.includes(`${scope} [data-theme-part="button"][data-theme-variant="icon"]${guard}{`))
+  assert.ok(css.includes(`${scope} [data-theme-part="tabs"][data-theme-variant="line"]${guard}{`))
+  assert.ok(css.includes(`${scope} [data-theme-part="tabs"][data-theme-variant="segmented"]${guard}{`))
+  assert.ok(css.includes(`${scope} [data-theme-part="tabs"][data-theme-variant="line"]:is([aria-selected="true"], [data-selected="true"])${guard}{`))
+  assert.ok(css.includes(`${scope} [data-theme-part="sidebar"][data-theme-variant="queue"]${guard}{`))
+  assert.ok(css.includes(`${scope} [data-theme-part="titlebar"][data-theme-variant="desktop"]${guard}{`))
+  const compiled = compileThemeStyles('tabs[line] { border-color: var(--theme-border); } sidebar[rail] { background-color: var(--theme-background); } titlebar[desktop] { background-color: var(--theme-background); } card[collection] { background-color: var(--theme-surface); } button[icon] { border-radius: 4px; }')
+  assert.deepEqual(
+    compiled.map(rule => [rule.part, rule.variant]),
+    [
+      ['tabs', 'line'],
+      ['sidebar', 'rail'],
+      ['titlebar', 'desktop'],
+      ['card', 'collection'],
+      ['button', 'icon']
+    ]
+  )
 })
 
 test('theme styles support cover-frame, track-row, current and the selected data attribute', () => {

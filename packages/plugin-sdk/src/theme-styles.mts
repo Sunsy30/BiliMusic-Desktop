@@ -2,14 +2,17 @@ import {PluginError} from './contract.mjs'
 
 /** Public, versioned component surfaces a theme may style. */
 export const THEME_PARTS = Object.freeze({
-  button: Object.freeze(['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback'] as const),
-  card: Object.freeze(['featured', 'group', 'item', 'plain'] as const),
+  button: Object.freeze(['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback', 'icon'] as const),
+  card: Object.freeze(['featured', 'group', 'item', 'plain', 'collection'] as const),
   cover: Object.freeze(['artwork', 'avatar', 'thumbnail'] as const),
   'cover-frame': Object.freeze(['dock'] as const),
   select: Object.freeze([] as const),
   menu: Object.freeze(['select', 'actions', 'sheet'] as const),
   option: Object.freeze([] as const),
-  'track-row': Object.freeze([] as const)
+  'track-row': Object.freeze([] as const),
+  tabs: Object.freeze(['segmented', 'line'] as const),
+  sidebar: Object.freeze(['rail', 'library', 'queue'] as const),
+  titlebar: Object.freeze(['desktop'] as const)
 } as const)
 
 export const THEME_STYLE_STATES = Object.freeze(['hover', 'active', 'focus-visible', 'disabled', 'selected', 'pressed', 'expanded', 'current'] as const)

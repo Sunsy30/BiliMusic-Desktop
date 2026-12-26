@@ -44,14 +44,17 @@ export interface ComponentCatalogQuery {
 }
 
 export const COMPONENT_CATALOG_THEME_PARTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  'button': ['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback'],
-  'card': ['featured', 'group', 'item', 'plain'],
+  'button': ['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback', 'icon'],
+  'card': ['featured', 'group', 'item', 'plain', 'collection'],
   'cover': ['artwork', 'avatar', 'thumbnail'],
   'cover-frame': ['dock'],
   'select': [],
   'menu': ['select', 'actions', 'sheet'],
   'option': [],
-  'track-row': []
+  'track-row': [],
+  'tabs': ['segmented', 'line'],
+  'sidebar': ['rail', 'library', 'queue'],
+  'titlebar': ['desktop']
 })
 
 export const COMPONENT_CATALOG_THEME_STATES: readonly string[] = Object.freeze(['hover', 'active', 'focus-visible', 'disabled', 'selected', 'pressed', 'expanded', 'current'])

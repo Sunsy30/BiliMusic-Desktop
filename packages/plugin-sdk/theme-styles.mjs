@@ -1,14 +1,17 @@
 import { PluginError } from './contract.mjs';
 /** Public, versioned component surfaces a theme may style. */
 export const THEME_PARTS = Object.freeze({
-    button: Object.freeze(['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback']),
-    card: Object.freeze(['featured', 'group', 'item', 'plain']),
+    button: Object.freeze(['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback', 'icon']),
+    card: Object.freeze(['featured', 'group', 'item', 'plain', 'collection']),
     cover: Object.freeze(['artwork', 'avatar', 'thumbnail']),
     'cover-frame': Object.freeze(['dock']),
     select: Object.freeze([]),
     menu: Object.freeze(['select', 'actions', 'sheet']),
     option: Object.freeze([]),
-    'track-row': Object.freeze([])
+    'track-row': Object.freeze([]),
+    tabs: Object.freeze(['segmented', 'line']),
+    sidebar: Object.freeze(['rail', 'library', 'queue']),
+    titlebar: Object.freeze(['desktop'])
 });
 export const THEME_STYLE_STATES = Object.freeze(['hover', 'active', 'focus-visible', 'disabled', 'selected', 'pressed', 'expanded', 'current']);
 /** Colours a declaration may reference. They resolve through the active theme mode. */

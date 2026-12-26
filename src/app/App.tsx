@@ -1348,7 +1348,7 @@ export function App() {
         <ThemeBackdrop cover={current?.coverUrl} />
         {isMobile && <DockGlass />}
         {isMobile && immersivePresent && !compactPlayer && <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" open={lyricsOpen} />}
-        <aside inert={browseInert || (queueSheet && queueOpen)} className="rail" aria-label="主导航">
+        <aside inert={browseInert || (queueSheet && queueOpen)} className="rail" aria-label="主导航" data-theme-part="sidebar" data-theme-variant="rail">
           <button
             className="brand-mark"
             aria-label="BiliMusic 首页"
@@ -1396,7 +1396,7 @@ export function App() {
           </nav>
         </aside>
 
-        <aside inert={browseInert || (queueSheet && queueOpen)} id="library-navigation" className="library-panel" data-material-role="surface" aria-label="收藏库导航">
+        <aside inert={browseInert || (queueSheet && queueOpen)} id="library-navigation" className="library-panel" data-material-role="surface" aria-label="收藏库导航" data-theme-part="sidebar" data-theme-variant="library">
           <header className="library-brand">
             <h1>BiliMusic</h1>
           </header>
@@ -1818,6 +1818,8 @@ export function App() {
           aria-modal={(queueSheet && queueOpen) || undefined}
           data-material-role="overlay"
           className={`queue-drawer${queueSheet ? ' queue-sheet' : ''}`}
+          data-theme-part="sidebar"
+          data-theme-variant="queue"
           aria-hidden={!queueOpen}
           inert={!queueOpen}
           {...(queueSheet
@@ -1847,17 +1849,27 @@ export function App() {
             <div className="queue-header-actions inline-action-group">
               <span className="queue-locate-host" ref={setQueueLocateHost} />
               {queue.length > 1 && (
-                <button type="button" className="ui-btn ui-btn-ghost inline-action" aria-pressed={queueSorting} aria-label={queueSorting ? '完成整理' : '整理播放队列'} title={queueSorting ? '完成整理' : '整理播放队列'} onClick={() => setQueueSorting(value => !value)}>
+                <button type="button" className="ui-btn ui-btn-ghost inline-action" data-theme-part="button" data-theme-variant="icon" aria-pressed={queueSorting} aria-label={queueSorting ? '完成整理' : '整理播放队列'} title={queueSorting ? '完成整理' : '整理播放队列'} onClick={() => setQueueSorting(value => !value)}>
                   {queueSorting ? <Check /> : <ListFilter />}
                 </button>
               )}
-              <button type="button" className="ui-btn ui-btn-ghost inline-action" disabled={queueSorting || queue.length < 2} onClick={reverseQueue} aria-pressed={queueReversed} aria-label={queueReversed ? '恢复原序' : '倒序播放'} title={queueReversed ? '恢复原序' : '倒序播放'}>
+              <button
+                type="button"
+                className="ui-btn ui-btn-ghost inline-action"
+                data-theme-part="button"
+                data-theme-variant="icon"
+                disabled={queueSorting || queue.length < 2}
+                onClick={reverseQueue}
+                aria-pressed={queueReversed}
+                aria-label={queueReversed ? '恢复原序' : '倒序播放'}
+                title={queueReversed ? '恢复原序' : '倒序播放'}
+              >
                 <ArrowDownUp />
               </button>
-              <button type="button" className="ui-btn ui-btn-ghost inline-action" disabled={queueSorting || !queue.length} onClick={() => setConfirmQueueClear(true)} aria-label="清空队列">
+              <button type="button" className="ui-btn ui-btn-ghost inline-action" data-theme-part="button" data-theme-variant="icon" disabled={queueSorting || !queue.length} onClick={() => setConfirmQueueClear(true)} aria-label="清空队列">
                 <Trash2 />
               </button>
-              <button type="button" className="ui-btn ui-btn-ghost inline-action" onClick={toggleQueue} aria-label="收起队列">
+              <button type="button" className="ui-btn ui-btn-ghost inline-action" data-theme-part="button" data-theme-variant="icon" onClick={toggleQueue} aria-label="收起队列">
                 {queueSheet ? <ChevronDown /> : <X />}
               </button>
             </div>
