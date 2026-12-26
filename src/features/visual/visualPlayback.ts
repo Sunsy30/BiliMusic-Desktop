@@ -1,7 +1,7 @@
 import {createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore} from 'react'
-import {isLocalTrack} from '../../domain/track'
 import {logicalPlaybackIdentity, usePlayerStore} from '../player/playerStore'
 import {currentPlaybackSessionKey, playbackSessionKey} from '../player/playbackSession'
+import {isLocalTrack} from '../../domain/track'
 
 export type VisualPlaybackTrack = {
   readonly id: string
