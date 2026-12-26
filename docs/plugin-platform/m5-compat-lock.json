@@ -24,7 +24,7 @@
       "peerDependencies": {}
     },
     "@bilimusic/plugin-sdk": {
-      "version": "1.10.0",
+      "version": "1.11.0",
       "exports": {
         ".": {
           "types": "./sdk.d.mts",
@@ -63,7 +63,7 @@
       "peerDependencies": {}
     },
     "@bilimusic/plugin-tools": {
-      "version": "1.8.0",
+      "version": "1.9.0",
       "exports": {
         ".": "./dist/cli.mjs",
         "./core": {
@@ -76,7 +76,7 @@
         }
       },
       "dependencies": {
-        "@bilimusic/plugin-sdk": "1.10.0",
+        "@bilimusic/plugin-sdk": "1.11.0",
         "@iconify/utils": "3.1.7",
         "esbuild": "0.28.2",
         "postcss": "8.5.35",
