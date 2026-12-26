@@ -2061,8 +2061,8 @@ mod tests {
 
         // Seventeen sequential commands each scheduling a timer and awaiting a
         // host call must never hit the bridge's 16-pending-call quota.
-        let mut next_id = 10;
-        for platform in 0..17 {
+        for offset in 0..17_u64 {
+            let next_id = 10 + offset;
             worker.invoke(next_id, "timer", 0);
             let mut delay = None;
             let mut info = None;
@@ -2085,7 +2085,7 @@ mod tests {
             }
             let delay = delay.expect("timer call missing");
             let info = info.expect("host call missing");
-            let platform = format!("platform-{platform}");
+            let platform = format!("platform-{offset}");
             send_host_frame(
                 &worker.input,
                 &HostFrame::Complete {
@@ -2109,7 +2109,6 @@ mod tests {
                 } if id == next_id && value == platform => {}
                 other => panic!("unexpected command result: {other:?}"),
             }
-            next_id += 1;
         }
         worker.finish();
     }

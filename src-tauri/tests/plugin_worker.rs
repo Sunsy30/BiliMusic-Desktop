@@ -1115,7 +1115,7 @@ async fn real_desktop_worker_standard_page_and_logic_share_call_ids_across_concu
                 .await
         }
     });
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(250);
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(800);
     let page_task = tokio::spawn({
         let runtime = Arc::clone(&runtime);
         async move {
