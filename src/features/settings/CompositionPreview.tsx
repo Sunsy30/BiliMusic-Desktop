@@ -357,7 +357,7 @@ function buildBuiltinSlots(surface: string, lyrics: ReactNode): VisualHostSlots 
       transport: (
         <div className="large-controls">
           <VisualHostControl control="previous" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
-          <VisualHostControl control="playPause" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
+          <VisualHostControl control="playPause" themeVariant="playback" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
           <VisualHostControl control="next" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
         </div>
       ),
@@ -371,7 +371,7 @@ function buildBuiltinSlots(surface: string, lyrics: ReactNode): VisualHostSlots 
       transport: (
         <>
           <VisualHostControl control="previous" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
-          <VisualHostControl control="playPause" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
+          <VisualHostControl control="playPause" themeVariant="playback" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
           <VisualHostControl control="next" callbacks={PREVIEW_HOST_CALLBACKS} compact={false} />
         </>
       ),

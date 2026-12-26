@@ -431,6 +431,9 @@ function normalizeDeclarations(input: unknown, stateful: boolean): Record<string
   }
   return output
 }
+// These roots own native hit targets and drawer gestures. A theme may paint
+// them, but must not move them or replace their host-managed transitions.
+const chromePaint = new Set(['color', 'background', 'background-color', 'border-color', 'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius', 'box-shadow'])
 function normalizeRule(input: unknown): ThemeStyleRule {
   if (!input || typeof input !== 'object' || Array.isArray(input)) invalid()
   const rule = input as Record<string, unknown>
@@ -440,11 +443,13 @@ function normalizeRule(input: unknown): ThemeStyleRule {
   const variant = rule.variant
   if (variant !== undefined && (typeof variant !== 'string' || !partVariants(part as ThemeStylePart).has(variant))) invalid()
   const states = normalizeStates(rule.states)
+  const declarations = normalizeDeclarations(rule.declarations, states !== undefined)
+  if ((part === 'titlebar' || part === 'sidebar') && Object.keys(declarations).some(property => !chromePaint.has(property))) invalid()
   return {
     part: part as ThemeStylePart,
     ...(variant !== undefined ? {variant: variant as ThemeStyleVariant} : {}),
     ...(states ? {states} : {}),
-    declarations: normalizeDeclarations(rule.declarations, states !== undefined)
+    declarations
   }
 }
 

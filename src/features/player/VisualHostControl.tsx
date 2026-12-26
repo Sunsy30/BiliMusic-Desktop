@@ -10,6 +10,8 @@ import {PlaybackProgressBar} from './PlayerProgress'
 
 export type {VisualHostCallbacks} from '../visual/controlRegistry'
 
+type ControlThemeVariant = 'ghost' | 'plain' | 'playback'
+
 type HostControlProps = {
   readonly control: string
   readonly callbacks: VisualHostCallbacks
@@ -23,7 +25,7 @@ type HostControlProps = {
   readonly slotControl?: string
   readonly primarySlot?: boolean
   readonly plainSlot?: boolean
-  readonly themeVariant?: 'ghost' | 'plain'
+  readonly themeVariant?: ControlThemeVariant
   readonly inert?: boolean
 }
 
@@ -74,7 +76,7 @@ function IconButton({
   mountId?: string
   control?: string
   slotControl?: string
-  themeVariant?: 'ghost' | 'plain'
+  themeVariant?: ControlThemeVariant
   inert?: boolean
   children: ReactNode
 }>) {
@@ -274,7 +276,7 @@ type ControlRenderContext = {
   readonly mountId?: string
   readonly slotControl?: string
   readonly primarySlot?: boolean
-  readonly themeVariant: 'ghost' | 'plain'
+  readonly themeVariant: ControlThemeVariant
   readonly inert: boolean
 }
 

@@ -172,14 +172,13 @@ card[item]:selected { border: 2px solid var(--theme-border); box-shadow: 4px 4px
 - 当前行及其相邻行的宿主分隔线仍由宿主按原有规则隐藏，行高不随当前/选中状态变化；主题不应依赖宿主分隔线作为自身描边。
 - 旧材质主题把 `data-current-row` 作为选中行回落的既有行为保持不变。
 
+## 窗口与侧栏
+
+`titlebar` 和 `sidebar` 的基础规则、变体和状态只接受 `color`、`background`、`background-color`、`border-color`、`border-radius`（含四个单角属性）和 `box-shadow`。宿主负责标题栏高度、窗口按键热区、侧栏尺寸和抽屉拖动过渡。需要描边时可使用内阴影。
+
 ## 兼容与版本
 
-第一批只覆盖 `button`、`card`、`cover`、`select`、`menu`、`option` 及其上面的变体/状态；更多部件、语义字阶、程序化纹理和播放页专属能力会在后续批次按同一机制扩展，且以新增部件/字段的方式保持向后兼容。旧主题（不含 `styles`）无需迁移；工具与宿主对旧主题的打包输出保持逐字节不变。
-
-本批新增独立部件 `cover-frame`（封面外框，与 `cover[artwork]` 分层，含 `dock` 底栏播放器封面变体）、`track-row` 列表行根部件、`current` 状态，并把 `selected` 扩展到宿主持有的 `data-selected="true"`；`cover` 不包含 `frame` 变体，封面外框请使用 `cover-frame`。以上均为新增项，向后兼容，旧主题（不含 `styles` 或只使用既有部件/状态）不受影响，无需迁移。
-
-第二批新增 `button[playback]`（三处主播放键独立视觉角色）与 `button[icon]`（独立纯图标工具栏按钮）、`card[collection]`（歌单/作者目录卡片）、`tabs[segmented|line]`（页签容器）、`sidebar[rail|library|queue]`（侧栏与队列抽屉）与 `titlebar[desktop]`（桌面窗口标题栏，窗口控制按钮不开放）。`hover` 规则统一包在 `@media (hover: hover) and (pointer: fine)` 内。显式布局 `face`/`ink` 配色只作用于布局面板与宿主默认控件，不再覆盖已标记主题按钮的背景与前景；按钮由主题 `button` 部件与局部规则决定。以上均为新增项，旧主题继续使用原有基础样式，无需迁移。
-
-新增的 `cover-frame`（含 `dock`）、`track-row` 和 `:current` 要求 `minAppVersion` 至少为 `0.6.5`。
-
-使用 `styles`、`brand`、`brandForeground` 或 `shadow` 时，打包工具要求 `minAppVersion` 至少为 `0.6.4`；不支持该字段的旧宿主会拒绝整个主题文档，因此旧版本客户端仍应使用不含 `styles` 的旧包。
+- **0.6.4** 支持基础 `styles` 和 `brand`、`brandForeground`、`shadow`。原有部件、变体和状态保持原门槛，旧主题无需迁移。
+- **0.6.5** 起支持 `cover-frame`（含 `dock`）、`track-row`、`:current`、`button[playback]`、`button[icon]`、`card[collection]`、`tabs`、`sidebar`、`titlebar` 及新增部件的全部变体。使用任一项时，清单的 `minAppVersion` 至少为 `0.6.5`。封面外框使用 `cover-frame`，封面图片仍使用 `cover[artwork]`。
+- 0.6.5 在宿主持有的 `data-selected="true"` 上也匹配 `:selected`。分 P 部分选中时，仅选中的子行使用该样式。展开后当前分 P 可见时高亮子行，否则高亮父行。
+- `hover` 规则仅在 `(hover: hover) and (pointer: fine)` 下生效。布局的 `face` 和 `ink` 作用于面板和宿主默认控件，主题按钮由 `button` 及布局局部规则设置。

@@ -529,8 +529,18 @@ test('host runtime injects, replaces and clears scoped theme styles', () => {
   assert.ok(styles[0].textContent.includes('[data-theme-part="button"]'))
 })
 
+test('window and sidebar chrome accept paint without changing host hit targets or motion', () => {
+  for (const part of ['titlebar', 'sidebar']) {
+    for (const declarations of [{'min-height': '48px'}, {padding: '12px'}, {margin: '2px'}, {transform: 'translateY(2px)'}, {transition: 'transform 200ms'}, {border: '2px solid var(--theme-border)'}]) {
+      assert.throws(() => validateThemeStyles([{part, declarations}]), /Invalid plugin theme styles/)
+    }
+    assert.throws(() => compileThemeStyles(part + ':hover { transform: translateY(2px); }'), /Invalid plugin theme styles/)
+    assert.equal(compileThemeStyles(part + ' { background-color: var(--theme-surface); border-radius: 8px; }').length, 1)
+  }
+})
+
 test('extended theme parts require 0.6.5 while legacy styles still target 0.6.4', () => {
-  for (const selector of ['cover-frame', 'cover-frame[dock]', 'track-row', 'card[item]:current']) {
+  for (const selector of ['cover-frame', 'cover-frame[dock]', 'track-row', 'card[item]:current', 'button[playback]', 'button[icon]', 'card[collection]', 'tabs', 'tabs[line]', 'sidebar', 'sidebar[queue]', 'titlebar', 'titlebar[desktop]']) {
     const doc = {styles: validateThemeStyles(compileThemeStyles(selector + ' { border-radius: 4px; }'))}
     assert.throws(() => checkThemePartsVersion(doc, '0.6.4'), /minAppVersion 0.6.5/)
     checkThemePartsVersion(doc, '0.6.5')
