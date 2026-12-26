@@ -48,7 +48,7 @@ for (const marketOnly of document.querySelectorAll('#plugin-market-actions, #plu
 // Place the deep-linked guide before the async results so loading, retrying
 // and updating statistics never shift it or require a second scroll.
 if (marketPage && location.hash === '#plugin-developer') {
-  searchBox.before(document.querySelector('#plugin-developer'))
+  heading.before(document.querySelector('#plugin-developer'))
 }
 let marketFilters = readMarketFilters(location.search, categories, query.maxLength)
 let statistics
