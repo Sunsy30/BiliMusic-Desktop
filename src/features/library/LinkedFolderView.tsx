@@ -47,8 +47,8 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
   const client = useQueryClient()
   const offline = useOfflinePlayback()
   const folder = useQuery({queryKey: linkedFolderKey(folderId), queryFn: () => getLinkedFolder(folderId)})
-  const {refreshing, refresh, error: refreshError, read, message, pause, paused, canRetry} = useLinkedFolderRefresh(folderId, folder.isPending, offline.offline)
   const refreshedAt = folder.data?.refreshedAt
+  const {refreshing, refresh, error: refreshError, read, message, pause, paused, canRetry} = useLinkedFolderRefresh(folderId, folder.isPending, offline.offline, refreshedAt)
   const visibleFolder = useListDataDuringNavigation(folder.data, folderId)
   const videoIds = useMemo(() => visibleFolder?.videos.map(video => video.bvid) ?? [], [visibleFolder])
   const matchedCovers = useLinkedMatchedCovers(videoIds)

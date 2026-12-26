@@ -525,9 +525,9 @@ export function LargePlaylist({
   const [filter, setFilter] = useFilter(filterState),
     [openerError, setOpenerError] = useState<unknown>()
   const offline = useOfflinePlayback()
-  const refresh = useLinkedFolderRefresh(linked, query.isPending, offline.offline)
   const regularPlaylist = Array.isArray(query.data)
   const refreshedAt = regularPlaylist ? undefined : (query.data as LinkedFolder | null | undefined)?.refreshedAt
+  const refresh = useLinkedFolderRefresh(linked, query.isPending, offline.offline, refreshedAt)
   const verify = async () => {
     const epoch = accountEpoch()
     setOpenerError(undefined)

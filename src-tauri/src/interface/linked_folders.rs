@@ -5,7 +5,9 @@ use crate::infrastructure::providers::bilibili::{
 use crate::infrastructure::repositories::{
     auth::AuthRepository,
     playlists::PlaylistRecord,
-    track_cleanup::{collect_unreferenced, linked_folder_candidates},
+    track_cleanup::{
+        collect_unreferenced, linked_folder_candidates, removed_linked_folder_candidates,
+    },
 };
 use crate::interface::error::CommandError;
 use rusqlite::{Connection, OptionalExtension, params};
@@ -364,8 +366,9 @@ fn save_folder(
     let tx = connection
         .unchecked_transaction()
         .map_err(CommandError::database)?;
-    let candidates = linked_folder_candidates(&tx, folder.id).map_err(CommandError::database)?;
     let encoded = serde_json::to_string(&videos).map_err(CommandError::database)?;
+    let candidates = removed_linked_folder_candidates(&tx, folder.id, &encoded)
+        .map_err(CommandError::database)?;
     tx.execute(
         "INSERT INTO linked_bili_folders(folder_id,owner_uid,name,videos_json,refreshed_at)
          VALUES(?1,?2,?3,?4,unixepoch()) ON CONFLICT(folder_id) DO UPDATE
@@ -694,8 +697,8 @@ pub async fn bili_linked_remove_selected(
         let tx = connection
             .unchecked_transaction()
             .map_err(CommandError::database)?;
-        let candidates =
-            linked_folder_candidates(&tx, folder_id).map_err(CommandError::database)?;
+        let candidates = removed_linked_folder_candidates(&tx, folder_id, &encoded)
+            .map_err(CommandError::database)?;
         tx.execute(
             "UPDATE linked_bili_folders SET videos_json=?2 WHERE folder_id=?1",
             params![folder_id, encoded],
@@ -777,6 +780,40 @@ mod tests {
             "medias": [{ "bvid": bvid }]
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn failed_refresh_cleanup_rolls_back_snapshot_and_personalization() {
+        let c = Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&c).unwrap();
+        let folder = FavoriteFolder {
+            id: 7,
+            title: "Test".into(),
+            media_count: 1,
+        };
+        let old = favorite_page("BV1GJ411x7h7", false).medias.unwrap();
+        save_folder(&c, folder.clone(), 42, old).unwrap();
+        c.execute_batch("
+            INSERT INTO source_items(id,provider,bvid,cid) VALUES ('s','bilibili','BV1GJ411x7h7',1);
+            INSERT INTO tracks(id,source_item_id,title) VALUES ('t','s','Test');
+            INSERT INTO metadata_overrides(track_id,title) VALUES ('t','Edit');
+            INSERT INTO lyrics(track_id,provider,raw_text,parsed_json) VALUES ('t','local','Words','[]');
+            CREATE TRIGGER fail_cleanup BEFORE DELETE ON lyrics BEGIN SELECT RAISE(ABORT,'stop'); END;
+        ").unwrap();
+        assert!(save_folder(&c, folder.clone(), 42, vec![]).is_err());
+        assert_eq!(read(&c, 7).unwrap().unwrap().videos[0].bvid, "BV1GJ411x7h7");
+        let count = || {
+            c.query_row(
+                "SELECT COUNT(*) FROM metadata_overrides JOIN lyrics USING(track_id)",
+                [],
+                |r| r.get::<_, i64>(0),
+            )
+            .unwrap()
+        };
+        assert_eq!(count(), 1);
+        c.execute_batch("DROP TRIGGER fail_cleanup").unwrap();
+        save_folder(&c, folder, 42, vec![]).unwrap();
+        assert_eq!(count(), 0);
     }
 
     #[tokio::test]
