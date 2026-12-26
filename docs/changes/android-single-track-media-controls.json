@@ -1,0 +1,5 @@
+{
+  "kind": "fixed",
+  "platforms": ["android", "android-large"],
+  "summary": "Android 系统媒体卡片在队列只有一首歌时也显示上一首和下一首。点击任一按钮回到曲首，暂停时保持暂停。"
+}

@@ -30,6 +30,7 @@ internal class SystemSessionPlayer(
     private var rows: List<SystemPlaybackQueue.Row> = emptyList()
     private var playlist: List<MediaItemData> = emptyList()
     private var currentIndex = -1
+    private var lastSeekRevision = 0L
     private var mediaText: SystemMediaText? = null
     private var artwork: ByteArray? = null
     private var projection = State.Builder().build()
@@ -41,6 +42,7 @@ internal class SystemSessionPlayer(
         status: String,
         positionMs: Long,
         rate: Float,
+        seekRevision: Long,
         canSkip: Boolean,
         error: String?,
     ) {
@@ -118,7 +120,11 @@ internal class SystemSessionPlayer(
         if (indexChanged && rows.getOrNull(queue.currentIndex) != null && currentIndex >= 0) {
             // Keep the framework PlaybackState's active queue index current after reordering.
             state.setPositionDiscontinuity(Player.DISCONTINUITY_REASON_INTERNAL, positionMs.coerceAtLeast(0))
+        } else if (seekRevision != lastSeekRevision && queue.currentIndex >= 0) {
+            // Media3 can otherwise coalesce short seeks, leaving a paused card at the old position.
+            state.setPositionDiscontinuity(Player.DISCONTINUITY_REASON_SEEK, positionMs.coerceAtLeast(0))
         }
+        lastSeekRevision = seekRevision
         currentIndex = queue.currentIndex
         val playbackState =
             when {
