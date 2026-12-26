@@ -1001,7 +1001,7 @@ export function App() {
   const dockPlayButton = () => (
     <button
       data-theme-part="button"
-      data-theme-variant="plain"
+      data-theme-variant="playback"
       data-visual-control="playPause"
       data-visual-binding="playPause"
       data-playback-space-pointer

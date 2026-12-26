@@ -2,7 +2,7 @@ import {PluginError} from './contract.mjs'
 
 /** Public, versioned component surfaces a theme may style. */
 export const THEME_PARTS = Object.freeze({
-  button: Object.freeze(['primary', 'secondary', 'ghost', 'danger', 'plain'] as const),
+  button: Object.freeze(['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback'] as const),
   card: Object.freeze(['featured', 'group', 'item', 'plain'] as const),
   cover: Object.freeze(['artwork', 'avatar', 'thumbnail'] as const),
   'cover-frame': Object.freeze(['dock'] as const),
@@ -550,12 +550,14 @@ export function renderThemeStyles(rules: ThemeStyleRule[]): string {
   const validated = validateThemeStyles(rules)
   if (!validated.length) return ''
   const body = validated
-    .map(
-      rule =>
-        `${selector(rule)}{${Object.entries(rule.declarations)
-          .map(([property, value]) => `${property}:${value}`)
-          .join(';')}}`
-    )
+    .map(rule => {
+      const ruleCss = `${selector(rule)}{${Object.entries(rule.declarations)
+        .map(([property, value]) => `${property}:${value}`)
+        .join(';')}}`
+      // Hover feedback is only meaningful on devices whose primary input can hover.
+      // Touch presses stay on :active and keyboard focus stays on :focus-visible.
+      return rule.states?.includes('hover') ? `@media (hover: hover) and (pointer: fine){${ruleCss}}` : ruleCss
+    })
     .join('')
   const motion = ':root[data-extension-theme] [data-theme-part]:not([data-host-trusted]):not([data-host-trusted] *)'
   return body + `@media (prefers-reduced-motion: reduce){${motion}{transition-duration:0.01ms !important;transition-delay:0ms !important;animation-duration:0.01ms !important;}}`

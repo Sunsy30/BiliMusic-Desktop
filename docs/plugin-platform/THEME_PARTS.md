@@ -10,7 +10,7 @@
 
 | 部件 | 变体 | 覆盖的宿主内容 |
 | --- | --- | --- |
-| `button` | `primary`、`secondary`、`ghost`、`danger`、`plain` | 主操作按钮、次级按钮、文本/图标按钮、危险操作按钮，以及操作菜单的触发按钮 |
+| `button` | `primary`、`secondary`、`ghost`、`danger`、`plain`、`playback` | 主操作按钮、次级按钮、文本/图标按钮、危险操作按钮、操作菜单的触发按钮，以及主播放按钮（首页底栏、迷你播放器与大屏播放器的主播放键）；`playback` 是主播放键的独立视觉角色，可单独设置形状、阴影与按压反馈，不再继承 `plain` 或 `ghost` 的按钮样式，旧主题保留原有基础样式 |
 | `card` | `featured`、`group`、`item`、`plain` | 首页主卡片（hero）、设置分组容器、列表卡片条目等 |
 | `cover` | `artwork`、`avatar`、`thumbnail` | 本地或资源封面/图片、头像、缩略图；只作用于图片本身，封面外框请使用独立部件 `cover-frame` |
 | `cover-frame` | `dock` | 封面外层容器（首页大封面、迷你播放器封面、底栏播放器封面、播放页/视觉布局/歌词页封面模式等）；负责外框、圆角、描边与阴影并裁切内部图片，内部图片继续保留自己的 `cover[artwork]` 或 `cover[thumbnail]`，旧主题只命中内层图片时仍只有一层装饰；`cover-frame[dock]` 表示底栏播放器封面，可单独覆盖底栏外框与阴影 |
@@ -35,6 +35,8 @@
 | `pressed` | `[aria-pressed="true"]` |
 | `expanded` | `[aria-expanded="true"]` |
 | `current` | `[data-current-row]`（宿主在当前播放或当前选中的行根元素上带有该属性；暂停时仍保留，表示“当前曲目/当前行”而不是“正在播放”，避免状态切换时高亮闪烁） |
+
+`hover` 状态生成的规则会被包在 `@media (hover: hover) and (pointer: fine)` 内：只有支持悬停的输入环境才应用悬停样式，触屏点按后不会残留悬停效果。触屏按压反馈请使用 `active`，键盘焦点请使用 `focus-visible`，这些状态不受悬停媒体约束。宿主自身的 `:hover` 样式同样只在支持悬停的输入环境生效。
 
 当前批次不开放 `focus` 的轮廓颜色/宽度、可见性、显隐或布局尺寸，焦点可见性、禁用语义、对比度保护和系统减少动效始终由宿主保证。
 

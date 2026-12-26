@@ -173,7 +173,7 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
     expect(playerFixture.calls).toEqual([])
   })
 
-  test('MiniPlayer and LargeControls playPause buttons expose plain theme part and keep disabled and click behavior', () => {
+  test('MiniPlayer and LargeControls playPause buttons expose playback theme part and keep disabled and click behavior', () => {
     playerFixture.reset({current: null, status: 'idle'})
     const queryClient = new QueryClient({defaultOptions: {queries: {retry: false}}})
     const mini = render(
@@ -183,14 +183,14 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
     )
     const miniButton = mini.container.querySelector('button.mini-play-toggle[data-visual-control="playPause"]') as HTMLButtonElement | null
     expect(miniButton?.getAttribute('data-theme-part')).toBe('button')
-    expect(miniButton?.getAttribute('data-theme-variant')).toBe('plain')
+    expect(miniButton?.getAttribute('data-theme-variant')).toBe('playback')
     expect(miniButton?.disabled).toBe(true)
     expect(miniButton?.getAttribute('aria-label')).toBe('播放')
 
     const large = render(<LargeControls />)
     const largeButton = large.container.querySelector('button.large-play[data-visual-control="playPause"]') as HTMLButtonElement | null
     expect(largeButton?.getAttribute('data-theme-part')).toBe('button')
-    expect(largeButton?.getAttribute('data-theme-variant')).toBe('plain')
+    expect(largeButton?.getAttribute('data-theme-variant')).toBe('playback')
     expect(largeButton?.disabled).toBe(true)
     expect(largeButton?.getAttribute('aria-label')).toBe('播放')
 
@@ -206,13 +206,13 @@ describe('R58 host control theme parts and controlled layout scoping', () => {
     expect(playerFixture.calls).toEqual([['toggle'], ['toggle']])
   })
 
-  test('App dockPlayButton retains plain theme part, playback hook, aria-label and toggle binding', async () => {
+  test('App dockPlayButton retains playback theme part, playback hook, aria-label and toggle binding', async () => {
     const source = await readFile(join(process.cwd(), 'src/app/App.tsx'), 'utf8')
     const start = source.indexOf('const dockPlayButton = () => (')
     expect(start).toBeGreaterThan(-1)
     const snippet = source.slice(start, source.indexOf('const dockNextButton', start))
     expect(snippet).toContain('data-theme-part="button"')
-    expect(snippet).toContain('data-theme-variant="plain"')
+    expect(snippet).toContain('data-theme-variant="playback"')
     expect(snippet).toContain('data-visual-control="playPause"')
     expect(snippet).toContain('data-playback-toggle')
     expect(snippet).toContain('aria-label=')
