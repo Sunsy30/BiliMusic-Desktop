@@ -7,7 +7,7 @@ button.ui-select {
   min-height: 44px;
   padding: 8px 12px;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: var(--panel);
   color: var(--ink);
   font: inherit;
@@ -44,7 +44,7 @@ button.ui-select:focus { outline: 2px solid var(--cyan); outline-offset: 2px; }
   overflow: auto;
   overscroll-behavior: contain;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--panel-raised);
   color: var(--ink);
   box-shadow: var(--overlay-shadow);
@@ -61,7 +61,7 @@ button.ui-select:focus { outline: 2px solid var(--cyan); outline-offset: 2px; }
   background: transparent;
   font: inherit;
   text-align: left;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   cursor: pointer;
 }
 .ui-select-list svg { margin-left: 8px; }

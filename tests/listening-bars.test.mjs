@@ -53,7 +53,7 @@ test('hover, touch, keyboard navigation and outside dismissal share the selected
     weekly: true
   }
   const render = () => module.exports.ListeningBars(props)
-  let buttons = find(render(), n => n.props?.role === 'button')
+  let buttons = find(render(), n => n.type === 'button' && n.props.type === 'button')
   buttons[0].props.onPointerEnter()
   assert.equal(selected, '2026-11-13')
   let tip = find(render(), n => n.props?.role === 'tooltip')[0]

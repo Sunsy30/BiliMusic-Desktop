@@ -15,7 +15,7 @@ html:root[data-aux-window="tray"],
   gap: 4px;
   padding: 9px 11px 6px;
   border: 1px solid var(--line);
-  border-radius: 14px;
+  border-radius: var(--radius-group);
   background: var(--panel);
   color: var(--ink);
   outline: none;
@@ -31,7 +31,7 @@ html:root[data-aux-window="tray"],
 .tray-player-artwork {
   width: 40px;
   height: 40px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
 }
 
 .tray-player-info {
@@ -88,7 +88,7 @@ html:root[data-aux-window="tray"],
   gap: 5px;
   color: var(--muted);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   background: transparent;
   cursor: pointer;
 }
@@ -100,11 +100,11 @@ html:root[data-aux-window="tray"],
   width: 34px;
   height: 34px;
   border-radius: 50%;
-  color: var(--base);
+  color: var(--theme-on-accent);
   background: var(--cyan);
 }
 @media (hover: hover) and (pointer: fine) { .tray-player-controls .tray-player-toggle:enabled:hover {
-  color: var(--base);
+  color: var(--theme-on-accent);
   background: color-mix(in srgb, var(--cyan) 88%, var(--ink));
 } }
 .tray-player-actions {

@@ -87,9 +87,9 @@
   :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .lyrics-track-meta small { font-size:var(--text-12); }
   :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .lyrics-meta-copy { min-width:0; }
   :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .lyrics-meta-actions { display:flex;gap:12px; }
-  :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .lyrics-meta-actions button { display:grid;place-items:center;width:36px;height:44px;padding:0;border:0;border-radius:12px;color:var(--ink);background:transparent;box-shadow:none; }
+  :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .lyrics-meta-actions button { display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:12px;color:var(--ink);background:transparent;box-shadow:none; }
   :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .lyrics-topbar .lyrics-comments-trigger { display:none; }
-  :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .lyrics-meta-actions button.liked { color:var(--coral); }
+  :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .lyrics-meta-actions button.liked { color:var(--favorite); }
   :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .lyrics-album-pane:not(.video-fullscreen) .lyrics-media .video-mode-toggle { display:none; }
   :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .dock-track-group { display:none; }
   :is(.app-shell,.mobile-player-surface,.desktop-lyrics-surface).lyrics-immersive .progress { padding-right:0; }

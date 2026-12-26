@@ -73,7 +73,7 @@
     width: 96px;
     height: 96px;
     margin: 0;
-    border-radius: 12px;
+    border-radius: var(--radius-card);
     box-shadow: none;
   }
   :root[data-layout="mobile"] .hero .hero-cover-button:has([data-artwork-wide]) {
@@ -127,7 +127,7 @@
   :root[data-layout="mobile"] .collection-entries > .library-entry {
     padding: 4px var(--layout-row-inline);
     border: 1px solid var(--line);
-    border-radius: 13px;
+    border-radius: var(--radius-card);
     background: color-mix(in srgb, var(--panel) 84%, transparent);
   }
   :root[data-layout="mobile"] :is(.listening-library, .collections-view) .playlist-card {
@@ -135,14 +135,14 @@
     gap: 12px;
     padding: 4px 0;
     border: 0;
-    border-radius: 10px;
+    border-radius: var(--radius-control);
     background: transparent;
   }
   :root[data-layout="mobile"] :is(.listening-library, .collections-view) .playlist-card-cover {
     width: 48px;
     height: 48px;
     flex: 0 0 48px;
-    border-radius: 9px;
+    border-radius: var(--radius-control);
   }
   :root[data-layout="mobile"] :is(.listening-library, .collections-view) .playlist-card strong {
     font-size: var(--text-14);
@@ -299,7 +299,7 @@
   :root[data-layout="mobile"] .brand-mark {
     width: 44px;
     height: 44px;
-    border-radius: 14px;
+    border-radius: var(--radius-group);
   }
   :root[data-layout="mobile"] .rail-nav {
     gap: 8px;
@@ -308,7 +308,7 @@
   :root[data-layout="mobile"] .rail-button {
     width: 58px;
     min-height: 54px;
-    border-radius: 14px;
+    border-radius: var(--radius-group);
     gap: 4px;
   }
   :root[data-layout="mobile"] .rail-button > .mobile-nav-label {
@@ -339,7 +339,7 @@
   :root[data-layout="mobile"] .library-panel .creator-sidebar-row .creator-open {
     min-height: 48px;
     padding: 7px 8px;
-    border-radius: 11px;
+    border-radius: var(--radius-card);
   }
   :root[data-layout="mobile"] .library-panel .library-entry-sidebar > .creator-actions > .action-menu-trigger,
   :root[data-layout="mobile"] .library-panel .library-entry-sidebar > .action-menu-trigger {
@@ -451,8 +451,8 @@
     --rail-import-inset: 13px;
   }
   :root[data-layout="mobile"] .playlists-view .hub-list-toolbar[data-actions-in-header] {
-    height: 32px;
-    min-height: 32px;
+    height: 44px;
+    min-height: 44px;
     padding-inline: 0;
   }
   :root[data-layout="mobile"] .playlists-view .hub-list-toolbar[data-actions-in-header] .hub-summary {
@@ -476,7 +476,7 @@
   }
   :root[data-layout="mobile"] .search-field {
     height: 44px;
-    border-radius: 14px;
+    border-radius: var(--radius-group);
   }
   :root[data-layout="mobile"] .search-field input {
     font-size: var(--text-15);
@@ -525,8 +525,8 @@
   }
   :root[data-layout="mobile"] .icon-action,
   :root[data-layout="mobile"] .row-actions button {
-    min-width: 38px;
-    min-height: 38px;
+    min-width: 44px;
+    min-height: 44px;
   }
 
   /* Floating rounded right-side queue panel on tablet landscape */
@@ -536,7 +536,7 @@
     bottom: calc(100px + var(--safe-area-bottom));
     width: min(350px, 38vw);
     border: 1px solid var(--line);
-    border-radius: 20px;
+    border-radius: var(--radius-panel);
     box-shadow: 0 20px 56px rgba(0, 0, 0, .38);
   }
   :root[data-layout="mobile"][data-theme="light"] .queue-drawer:not(.queue-sheet) {
@@ -546,8 +546,8 @@
     padding: 20px 18px 14px;
   }
   :root[data-layout="mobile"] .queue-drawer:not(.queue-sheet) .queue-header-actions {
-    --toolbar-action-width:34px;
-    --toolbar-action-height:34px;
+    --toolbar-action-width:44px;
+    --toolbar-action-height:44px;
   }
   :root[data-layout="mobile"] .queue-drawer:not(.queue-sheet) .queue-entry {
     min-height: 52px;
@@ -578,7 +578,7 @@
     height: min(84dvh, 780px);
     padding: 0;
     border: 1px solid var(--line);
-    border-radius: 24px;
+    border-radius: var(--radius-sheet);
     background: var(--panel);
     box-shadow: 0 28px 80px rgba(0, 0, 0, .44);
   }

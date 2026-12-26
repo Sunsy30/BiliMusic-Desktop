@@ -171,6 +171,27 @@
   --brand-accent: var(--cyan);
   --line: var(--trusted-line);
   --coral: var(--trusted-danger);
+  /* Inherited aliases have already resolved on the themed root. Rebind
+     them here as well as their inputs, including for nested controls. */
+  --theme-background: var(--base);
+  --theme-surface: var(--panel);
+  --theme-surface-raised: var(--panel-raised);
+  --theme-text: var(--ink);
+  --theme-text-muted: var(--muted);
+  --theme-border: var(--line);
+  --theme-accent: var(--cyan);
+  --theme-on-accent: var(--trusted-action-text);
+  --on-accent: var(--trusted-action-text);
+  --theme-brand: var(--brand);
+  --theme-on-brand: var(--brand-foreground);
+  --theme-shadow: var(--shadow-color);
+  --theme-danger: var(--trusted-danger);
+  --danger: var(--theme-danger);
+  --theme-warning: var(--trusted-danger);
+  --theme-success: var(--trusted-accent);
+  --theme-focus: var(--trusted-accent);
+  --theme-selection: var(--trusted-accent);
+  --extension-theme-selection: var(--trusted-line);
   --extension-theme-danger: var(--trusted-danger);
   --extension-theme-accent-text: var(--trusted-action-text);
   --extension-theme-focus: var(--cyan);

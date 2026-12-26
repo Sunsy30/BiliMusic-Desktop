@@ -7,7 +7,7 @@ import {JSDOM} from 'jsdom'
 
 const require = createRequire(import.meta.url)
 const dom = new JSDOM('<div class="mobile-page"></div>', {url: 'http://localhost', pretendToBeVisual: true})
-for (const name of ['window', 'localStorage', 'document', 'HTMLElement', 'Event', 'CustomEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
+for (const name of ['window', 'localStorage', 'document', 'Element', 'HTMLElement', 'Event', 'CustomEvent', 'getComputedStyle', 'requestAnimationFrame', 'cancelAnimationFrame']) {
   Object.defineProperty(globalThis, name, {value: name === 'window' ? dom.window : dom.window[name], configurable: true})
 }
 window.matchMedia = media => ({media, matches: media === '(prefers-reduced-motion: reduce)', addListener() {}, removeListener() {}})
@@ -207,10 +207,15 @@ test('playlist row playback keeps the full sorted queue during search', t => {
   fireEvent.click(view.getByRole('button', {name: '搜索列表中的音乐'}))
   fireEvent.change(view.getByRole('searchbox'), {target: {value: 'Bravo'}})
   const row = view.getByRole('article')
-  const copy = view.getByText('Bravo').closest('[role=button]')
+  const copy = view.getByText('Bravo').closest('button')
+  assert.equal(copy.type, 'button')
   fireEvent.click(within(row).getByRole('button', {name: '播放 Bravo'}))
   fireEvent.click(copy)
-  fireEvent.keyDown(copy, {key: 'Enter'})
+  copy.focus()
+  assert.equal(copy.ownerDocument.activeElement === copy, true)
+  // jsdom does not synthesize the native keyboard click.
+  assert.equal(fireEvent.keyDown(copy, {key: 'Enter'}), true)
+  fireEvent.click(copy, {detail: 0})
   fireEvent.doubleClick(row)
   const sorted = [tracks[2], tracks[1], tracks[0]]
   const expectedSource = {kind: 'playlist', title: playlist.name, playlistKey: `playlist:${playlist.id}`}

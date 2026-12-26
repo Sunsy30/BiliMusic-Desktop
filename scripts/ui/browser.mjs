@@ -129,6 +129,23 @@ async function responsiveDialog(page) {
   const dialog = page.getByRole('dialog')
   const discard = button(page, '放弃修改')
   await trigger.click()
+  const colors = locator =>
+    locator.evaluate(el => {
+      const style = getComputedStyle(el)
+      return [style.color, style.borderTopColor]
+    })
+  const host = (await page.locator('html').getAttribute('data-theme')) === 'light' ? 'rgb(186, 67, 52)' : 'rgb(255, 115, 88)'
+  const themed = await page.evaluate(() => {
+    const probe = document.createElement('span')
+    probe.style.color = 'var(--extension-theme-danger)'
+    document.body.append(probe)
+    const value = getComputedStyle(probe).color
+    probe.remove()
+    return value
+  })
+  assert.notEqual(themed, host)
+  assert.deepEqual(await colors(page.locator('#storybook-root .ui-btn-danger')), [themed, themed])
+  assert.deepEqual(await colors(discard), [host, host])
   await discard.focus()
   for (const width of [1180, 820, 1180]) {
     await page.setViewportSize({width, height: 820})
@@ -159,10 +176,13 @@ async function responsiveDialog(page) {
   await dialog.waitFor({state: 'detached'})
   await focused(trigger)
 }
+function dialogScenarios() {
+  return ['responsive-dialog', 'dark-dialog'].map(name => ({name, dir: 'artifacts/ui-plugin/storybook', url: 'iframe.html?id=library-tools--' + name + '&viewMode=story', target: '#storybook-root .ui-btn-danger', width: 1180, height: 820, action: responsiveDialog}))
+}
 function scenarios(cases) {
   const scenarios = []
   if (cases.has('controls')) {
-    scenarios.push({name: 'responsive-dialog', dir: 'artifacts/ui-plugin/storybook', url: 'iframe.html?id=library-tools--responsive-dialog&viewMode=story', target: '#storybook-root button', width: 1180, height: 820, action: responsiveDialog})
+    scenarios.push(...dialogScenarios())
     scenarios.push({name: 'navigation', dir: 'artifacts/ui-plugin/storybook', url: 'iframe.html?id=library-tools--navigation&viewMode=story', target: '.rail-button', width: 390, height: 700, action: navigation})
     for (const name of ['ready', 'light', 'plugin', 'glass', 'empty', 'disabled', 'loading', 'long', 'error-state', 'selected']) {
       const phone = ['ready', 'plugin', 'long', 'error-state'].includes(name)

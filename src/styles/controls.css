@@ -184,7 +184,7 @@
   gap: 5px;
   padding: 4px;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-card);
   background: var(--base);
 }
 .playback-rate-pills > button {
@@ -193,7 +193,7 @@
   min-height: 32px;
   padding: 0 4px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   background: transparent;
   color: var(--muted);
   font: inherit;
@@ -278,7 +278,7 @@
 .playback-rate-quick {
   margin-top: 12px;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  border-radius: 13px;
+  border-radius: var(--radius-card);
 }
 .playback-rate-quick > button {
   min-height: 38px;
@@ -298,7 +298,7 @@
 .action-menu-panel:not(.action-menu-sheet) .touch-option-trigger {
   min-height: 38px;
   padding: 7px 9px;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   font-size: var(--text-12-5);
   gap: 9px;
   transition: background var(--motion-feedback) ease;
@@ -323,7 +323,7 @@
   margin: 4px 6px 6px;
   padding: 4px;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-card);
   background: var(--base);
 }
 .action-menu-panel:not(.action-menu-sheet) .touch-option-list[data-option-layout="grid"] {
@@ -334,7 +334,7 @@
   min-height: 34px;
   padding: 6px 10px;
   border: 1px solid transparent;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
   background: transparent;
   color: var(--muted);
   font-size: var(--text-12);
@@ -371,7 +371,7 @@
   padding: 22px 24px 24px;
   background: var(--panel);
   border: 1px solid var(--line);
-  border-radius: 20px;
+  border-radius: var(--radius-panel);
   box-shadow: 0 24px 72px rgba(0, 0, 0, .5);
 }
 :root[data-theme="light"] .account-dialog {
@@ -394,7 +394,7 @@
   width: 34px;
   height: 34px;
   border: 0;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: color-mix(in srgb, var(--ink) 5%, transparent);
   color: var(--muted);
   cursor: pointer;
@@ -416,7 +416,7 @@
   display: grid;
   place-items: center;
   padding: 12px;
-  border-radius: 18px;
+  border-radius: var(--radius-panel);
   background: #ffffff /* theme-white: qr quiet zone */;
   border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
   box-shadow: 0 12px 32px rgba(0, 0, 0, .2);
@@ -428,7 +428,7 @@
 .qr-frame > svg {
   display: block;
   padding: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-item);
 }
 .qr-frame.expired > svg {
   filter: blur(4px);
@@ -439,7 +439,7 @@
   place-items: center;
   width: 188px;
   height: 188px;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--panel-raised);
   color: var(--cyan);
 }
@@ -472,9 +472,9 @@
 }
 .qr-status-pill[data-state="expired"],
 .qr-status-pill[data-state="error"] {
-  color: var(--coral);
-  background: color-mix(in srgb, var(--coral) 12%, var(--panel-raised));
-  border-color: color-mix(in srgb, var(--coral) 34%, transparent);
+  color: var(--theme-danger);
+  background: color-mix(in srgb, var(--theme-danger) 12%, var(--panel-raised));
+  border-color: color-mix(in srgb, var(--theme-danger) 34%, transparent);
 }
 .qr-login-actions {
   display: flex;
@@ -562,7 +562,7 @@
   margin-top: 22px;
   padding: 9px 18px;
   border: 1px solid color-mix(in srgb, var(--coral) 34%, transparent);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: color-mix(in srgb, var(--coral) 10%, transparent);
   color: var(--coral);
   font: inherit;
@@ -596,7 +596,7 @@
   min-height: 58px;
   padding: 10px 11px;
   border: 1px solid var(--line);
-  border-radius: 11px;
+  border-radius: var(--radius-card);
   background: var(--base);
   color: var(--muted);
   text-align: left;
@@ -696,7 +696,7 @@
   min-height: 24px;
   padding: 2px 9px;
   border: 1px solid;
-  border-radius: 7px;
+  border-radius: var(--radius-item);
   font-size: var(--text-11);
   font-weight: 700;
   line-height: 1;
@@ -706,7 +706,7 @@
   --lv-color: #93a3b1;
   gap: 2px;
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-item);
   color: var(--lv-color);
   border-color: color-mix(in srgb, var(--lv-color) 36%, transparent);
   background: color-mix(in srgb, var(--lv-color) 12%, var(--panel));
@@ -844,7 +844,7 @@
 .settings-card > button:not(.auto-resume-switch) {
   min-height: 36px;
   padding: 8px 14px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   font-size: var(--text-12-5);
   font-weight: 550;
   transition: background var(--motion-feedback) ease, border-color var(--motion-feedback) ease, color var(--motion-feedback) ease;
