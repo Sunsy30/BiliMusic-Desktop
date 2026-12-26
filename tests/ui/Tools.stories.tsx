@@ -134,13 +134,25 @@ function NavigationPreview() {
 }
 export const Navigation = {render: NavigationPreview}
 
-function DialogPreview() {
+function DialogPreview({mode}: {readonly mode: 'light' | 'dark'}) {
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.dataset.theme = mode
+    root.dataset.layout = 'desktop'
+    const controller = createExtensionTheme(root, document)
+    const theme = {...glass, light: {...glass.light, danger: '#5a130f'}, dark: {...glass.dark, danger: '#ffc1bb'}}
+    controller.apply({plugin: 'preview.glass', version: '1.0.0', theme: {id: 'glass', document: theme, assets: {}}}, false, true)
+    return () => controller.clear()
+  }, [mode])
   const [open, setOpen] = useState(false)
   useLayoutEffect(installWindowShortcuts, [])
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}>
         编辑搭配
+      </button>
+      <button type="button" className="ui-btn ui-btn-danger">
+        普通操作
       </button>
       {open && (
         <CollectionDialog title="放弃未保存的修改？" presentation="auto" trusted onClose={() => setOpen(false)}>
@@ -152,4 +164,5 @@ function DialogPreview() {
     </>
   )
 }
-export const ResponsiveDialog = {render: DialogPreview}
+export const ResponsiveDialog = {render: () => <DialogPreview mode="light" />}
+export const DarkDialog = {render: () => <DialogPreview mode="dark" />}
