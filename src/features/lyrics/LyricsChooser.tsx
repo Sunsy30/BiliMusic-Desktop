@@ -1,3 +1,4 @@
+import {useDialogExit} from '../../shared/useDialogExit'
 import {useModalFocus} from '../../shared/useModalFocus'
 import {OverlayRoot} from '../../shared/Frames'
 import {useOverlayDismiss} from '../../shared/useOverlayDismiss'
@@ -52,7 +53,8 @@ export function LyricsChooser(p: Props) {
   const [updateMetadata, setUpdateMetadata] = useMatchMetadataPreference()
   const dialog = useRef<HTMLDivElement>(null)
   useModalFocus(dialog, !isMobile)
-  useOverlayDismiss(dialog, !isMobile, p.onClose)
+  const dismiss = useDialogExit(dialog, !isMobile, p.onClose)
+  useOverlayDismiss(dialog, !isMobile, dismiss)
   const manualInput = useRef<HTMLTextAreaElement>(null)
   const toggleManual = () => {
     if (p.manualOpen) {
@@ -259,10 +261,11 @@ export function LyricsChooser(p: Props) {
   return (
     <OverlayRoot
       ref={dialog}
+      data-dialog-motion=""
       className="lyric-chooser-backdrop"
       role="presentation"
       onMouseDown={event => {
-        if (event.target === event.currentTarget) p.onClose()
+        if (event.target === event.currentTarget) dismiss()
       }}
     >
       <div className="lyric-chooser" role="dialog" aria-modal="true" aria-label="选择歌词版本">
@@ -271,7 +274,7 @@ export function LyricsChooser(p: Props) {
             <span className="eyebrow">LYRICS</span>
             <h3>选择歌词版本</h3>
           </div>
-          <button onClick={p.onClose} aria-label="关闭">
+          <button onClick={dismiss} aria-label="关闭">
             <X />
           </button>
         </header>

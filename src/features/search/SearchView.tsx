@@ -1,3 +1,4 @@
+import {PanelTransition} from '../../shared/PanelTransition'
 import {useListRows} from '../../shared/useListRows'
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
 import {ListSkeleton} from '../../shared/ListSkeleton'
@@ -474,7 +475,7 @@ function VideoResultsView({query, active = true, onCollectionOpen}: VideoResults
               正在加载分 P
             </p>
           )}
-          {notice}
+          <PanelTransition>{notice}</PanelTransition>
         </CollectionDialog>
       )}
       {loadMore}

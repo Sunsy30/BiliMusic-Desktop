@@ -166,7 +166,10 @@ input[type="range"]:is(:focus-visible,:active,[data-scrubbing])::-moz-range-thum
 @media (hover: hover) and (pointer: fine) { input[type="range"]:hover::-moz-range-thumb { transform: scale(1.32); opacity: 1; box-shadow: 0 0 0 4px var(--line); } }
 input[type="range"]:focus-visible { outline: 2px solid var(--cyan); outline-offset: 4px; border-radius: 5px; }
 :root[data-theme="light"] .app-shell { background: linear-gradient(145deg,#f1f5fb,#f6f8fc); }
-:root[data-theme="light"] :is(.rail,.library-panel) { background: rgba(255,255,255,.78); }
+:root[data-theme="light"] {
+  --overlay-shadow: 0 0 0 1px var(--line), 0 2px 6px rgba(22,38,60,.06), 0 12px 32px rgba(22,38,60,.12);
+  --control-inset: var(--base);
+}
 :root[data-theme="light"] .content-stage { background: transparent; }
 :root[data-theme="light"] .queue-drawer { background: rgba(255,255,255,.88); backdrop-filter: blur(22px) saturate(1.2); -webkit-backdrop-filter: blur(22px) saturate(1.2); border-color: var(--line); }
 :root[data-theme="light"] .player-dock { --dock-fill:var(--panel);--dock-divider:var(--line);--dock-shadow:0 -4px 20px rgba(24,46,72,.05); }
@@ -211,7 +214,7 @@ img { -webkit-user-drag: none; }
 .row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 4px; }
 .track-row { grid-template-columns:34px minmax(190px,1.5fr) minmax(100px,.7fr) minmax(110px,.8fr) 46px 64px; }
 .downloads-view .download-list article { grid-template-columns:38px minmax(0,1fr) auto 94px; }
-.track-context-menu { position: fixed; z-index: 120; min-width: 210px; max-width: 230px; max-height: calc(100% - 16px); overflow-y: auto; overscroll-behavior: contain; padding: 6px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel); color: var(--ink); box-shadow: 0 10px 40px #0003; }
+.track-context-menu { position: fixed; z-index: 120; min-width: 210px; max-width: 230px; max-height: calc(100% - 16px); overflow-y: auto; overscroll-behavior: contain; padding: 6px; border: 1px solid var(--line); border-radius: 11px; background: var(--panel-raised); color: var(--ink); box-shadow: var(--overlay-shadow); }
 .track-context-menu > small { display: block; padding: 8px; font-size: var(--text-10); color: var(--muted); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .track-context-menu button { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px; border: 0; border-radius: 6px; background: transparent; color: inherit; text-align: left; cursor: pointer; font-size: var(--text-12); }
 .track-context-menu button:focus-visible { background: var(--line); outline: none; }
@@ -259,3 +262,7 @@ img { -webkit-user-drag: none; }
 
 .artwork > img { outline: 1px solid rgba(255,255,255,.08); outline-offset: -1px; }
 :root[data-theme="light"] .artwork > img { outline-color: rgba(0,0,0,.08); }
+
+:root[data-theme="light"]:not([data-extension-theme]) :is(.search-field,.metadata-dialog input,.playlist-create input,.playlist-management input,.lyric-search-form input,.lyrics-manual-form textarea) {
+  background: var(--control-inset);
+}

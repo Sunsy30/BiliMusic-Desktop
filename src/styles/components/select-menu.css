@@ -45,9 +45,9 @@ button.ui-select:focus { outline: 2px solid var(--cyan); outline-offset: 2px; }
   overscroll-behavior: contain;
   border: 1px solid var(--line);
   border-radius: 12px;
-  background: var(--panel);
+  background: var(--panel-raised);
   color: var(--ink);
-  box-shadow: 0 12px 32px rgba(0,0,0,.24);
+  box-shadow: var(--overlay-shadow);
 }
 .ui-select-list button[role="option"] {
   display: flex;

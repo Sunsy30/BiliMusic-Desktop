@@ -1026,6 +1026,7 @@
       "src/shared/DialogScrollRegion.tsx": "component",
       "src/shared/FloatingListActions.tsx": "overlay",
       "src/shared/Frames.tsx": "overlay",
+      "src/shared/PanelTransition.tsx": "component",
       "src/shared/HighlightRing.tsx": "component",
       "src/shared/ListBackToTop.tsx": "overlay",
       "src/shared/ListSearch.tsx": "component",

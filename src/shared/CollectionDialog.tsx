@@ -1,3 +1,4 @@
+import {usePanelReveal} from './usePanelReveal'
 import {TrustedSurface} from './trustedSurface'
 import {useModalFocus} from './useModalFocus'
 import {Dialog, Sheet, OverlayRoot} from './Frames'
@@ -121,6 +122,7 @@ export function CollectionDialog({
   const layer = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
   const [closing, setClosing] = useState(false)
+  usePanelReveal(panel, !closing)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const recoveryFrame = useRef<number | undefined>(undefined)
   const onCloseRef = useRef(onClose)
@@ -197,6 +199,7 @@ export function CollectionDialog({
         <Panel
           data-host-trusted={trusted ? '' : undefined}
           ref={panel}
+          data-dialog-motion=""
           data-closing={closing || undefined}
           data-scroll={enhanced ? scroll : undefined}
           className={panelClasses}

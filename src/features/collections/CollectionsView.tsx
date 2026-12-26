@@ -1,3 +1,4 @@
+import {PanelTransition} from '../../shared/PanelTransition'
 import {useListRows} from '../../shared/useListRows'
 import {RowGroup} from '../../shared/Rows'
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
@@ -234,7 +235,7 @@ export function CollectionsView({
           </p>
         )}
         {expanded && (entriesInOrder.length > 0 ? entries : !loadingCollections && <p className="sidebar-empty">暂无收藏</p>)}
-        {moveError}
+        <PanelTransition>{moveError}</PanelTransition>
       </section>
     )
   const inHeader = headingHost !== undefined
@@ -380,7 +381,7 @@ export function CollectionsView({
         </p>
       )}
       {entries}
-      {moveError}
+      <PanelTransition>{moveError}</PanelTransition>
     </section>
   )
 }

@@ -1,3 +1,4 @@
+import {PanelTransition} from '../../shared/PanelTransition'
 import {playbackClick} from '../../shared/playbackClick'
 import {LocateCurrentButton} from '../../shared/LocateCurrentButton'
 import {WindowedRows} from '../../shared/WindowedRows'
@@ -378,13 +379,16 @@ export function LibraryView({
 
       {filter.trim() && !visibleTracks.length && Boolean(tracks.data?.length) && <p className="collection-empty">没有匹配的音乐</p>}
       {favoriteError && <p className="inline-error">{favoriteError}</p>}
-      {deleteNotice &&
-        createPortal(
-          <button type="button" className="library-toast" aria-live="polite" onClick={() => setDeleteNotice('')}>
-            {deleteNotice}
-          </button>,
-          document.body
-        )}
+      {createPortal(
+        <PanelTransition>
+          {deleteNotice && (
+            <button type="button" className="library-toast" aria-live="polite" onClick={() => setDeleteNotice('')}>
+              {deleteNotice}
+            </button>
+          )}
+        </PanelTransition>,
+        document.body
+      )}
       {organizer.error && (
         <p className="inline-error" role="alert">
           {organizer.error}

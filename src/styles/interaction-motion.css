@@ -80,7 +80,7 @@
 .collection-dialog.collection-dialog-mobile-sheet[data-closing] {
   opacity: .94;
   transform: translate3d(0, 100%, 0);
-  transition: transform 160ms cubic-bezier(.32,.72,0,1), opacity 145ms ease;
+  transition: transform 150ms var(--ease-drawer), opacity 145ms ease;
 }
 :root[data-layout="mobile"] .lyrics-view:not([data-panel-open]) { transform:translateY(var(--lyrics-exit-y,38px)); }
 :root[data-layout="mobile"] .lyrics-view[data-panel-open] { transition-duration:245ms; }
@@ -241,12 +241,13 @@
 .action-menu-portal > .action-menu-panel.action-menu-sheet {
   animation:none;
   opacity:0;
-  transform:translateY(16px);
-  transition:transform 150ms ease-out,opacity 150ms ease;
+  transform:translateY(100%);
+  transition:transform 150ms var(--ease-drawer),opacity 150ms var(--ease-out);
 }
 .action-menu-portal > .action-menu-panel.action-menu-sheet[data-panel-open] {
   opacity:1;
-  transform:translateY(var(--panel-drag-y,0px));
+  transition-duration:195ms;
+  transform:translateY(0);
 }
 .action-menu-portal > .action-menu-panel.action-menu-sheet[data-panel-dragging] { transition:none; }
 @media (prefers-reduced-motion:reduce) {
@@ -373,4 +374,44 @@
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
+}
+
+/* Presence keeps only the outgoing frame mounted. The host owns focus. */
+.transition-slot { display: contents; }
+.transition-slot[inert] *, .ui-select-list[inert], .mini-volume-panel[inert],
+[data-dialog-motion]:not([data-panel-open]) { pointer-events: none; }
+.transition-slot .library-toast, .transition-slot .queue-switch-notice,
+.transition-slot .track-context-menu, .action-menu-portal > .action-menu-panel:not(.action-menu-sheet),
+.ui-select-list, .mini-volume-panel, [data-dialog-motion] {
+  opacity: 0;
+  transition: opacity 110ms var(--ease-out), transform 110ms var(--ease-out);
+}
+.transition-slot .track-context-menu, .action-menu-portal > .action-menu-panel:not(.action-menu-sheet),
+.ui-select-list, .mini-volume-panel, .collection-dialog[data-dialog-motion] { transform: scale(.96); }
+.transition-slot .queue-switch-notice { transform: translate(-50%, 6px); }
+.transition-slot .library-toast { transform: translateY(6px); }
+.transition-slot .lyrics-alignment-toast { transform: translate(-50%, 6px); }
+[data-dialog-motion].dialog-backdrop, [data-dialog-motion].lyric-chooser-backdrop { animation: none; }
+[data-dialog-motion] > [role="dialog"] { transform: scale(.96); transition: transform 110ms var(--ease-out); }
+.collection-dialog.collection-dialog-mobile-sheet[data-dialog-motion] {
+  transform: translateY(100%);
+  transition: transform 150ms var(--ease-drawer), opacity 150ms var(--ease-out);
+}
+.transition-slot[data-panel-open] .library-toast, .transition-slot[data-panel-open] .queue-switch-notice,
+.transition-slot[data-panel-open] .track-context-menu,
+.action-menu-portal > .action-menu-panel:not(.action-menu-sheet)[data-panel-open],
+.ui-select-list[data-panel-open], .mini-volume-panel[data-panel-open], [data-dialog-motion][data-panel-open],
+[data-dialog-motion][data-panel-open] > [role="dialog"], .collection-dialog[data-dialog-motion][data-panel-open] {
+  opacity: 1;
+  transform: none;
+  transition-duration: 150ms;
+}
+.transition-slot[data-panel-open] .queue-switch-notice,
+.transition-slot[data-panel-open] .lyrics-alignment-toast { transform: translateX(-50%); }
+.collection-dialog.collection-dialog-mobile-sheet[data-dialog-motion][data-panel-open] { transition-duration: 195ms; }
+.collection-dialog.collection-dialog-mobile-sheet[data-panel-dragging] { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .transition-slot .library-toast, .transition-slot .queue-switch-notice, .transition-slot .track-context-menu,
+  .action-menu-portal > .action-menu-panel:not(.action-menu-sheet), .ui-select-list, .mini-volume-panel,
+  [data-dialog-motion], [data-dialog-motion] > [role="dialog"], .collection-dialog.collection-dialog-mobile-sheet[data-dialog-motion] { transition: none; }
 }
