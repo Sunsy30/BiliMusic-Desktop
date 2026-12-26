@@ -12,10 +12,10 @@
 
 ## 二、宿主控件部件接入（R58）
 
-- **按钮部件标注**：`VisualHostControl` 的 `IconButton` 标记 `data-theme-part="button" data-theme-variant="ghost"`；`App.tsx` 的 `dockPlayButton`、`MiniPlayer.tsx` 的播放/暂停按钮、`large-screen/Player.tsx` 的 `LargeControls` 主播放按钮标记 `data-theme-part="button" data-theme-variant="plain"`。保留原有事件、键盘导航、媒体键、`disabled`、`aria-label` 与 `data-focus`。
+- **按钮部件标注**：`VisualHostControl` 的 `IconButton` 标记 `data-theme-part="button" data-theme-variant="ghost"`；`App.tsx` 的 `dockPlayButton`、`MiniPlayer.tsx` 的播放/暂停按钮、`large-screen/Player.tsx` 的 `LargeControls` 主播放按钮标记 `data-theme-part="button" data-theme-variant="playback"`。保留原有事件、键盘导航、媒体键、`disabled`、`aria-label` 与 `data-focus`。
 - **统一局部作用域权重**：`LayoutPresentationBoundary` 在现有边界容器上输出真实宿主 ID `id={"visual-layout-" + id}`（`id` 为 `useId` 过滤后的字符），并保留 `data-presentation={id}`。`src/features/visual/layoutPartRules.ts` 已移除 `partTarget` 对 `playPause` 的单按钮特判，也不再重复 `:root` 堆权重，改为以 `#visual-layout-<scope>[data-presentation="<scope>"]` 作为统一 `baseRoot` 编译所有公开部件的局部选择器，不使用 `!important` 或逗号拼装选择器列表，兼容旧 WebView，且不影响 `background` 的 `::before` 伪元素与 `lyrics.text` 的 `[data-stage-word]` 阴影转发。
 - **与 `#315` 全局主题及用户微调的层叠关系**：`baseRoot` 包含真实宿主边界 ID，权重高于 `#315` 通过 `renderThemeStyles` 输出的无 ID 全局主题默认规则以及预览坞覆写规则，保证全局主题提供默认值、布局局部规则覆盖默认值。用户微调 `overrideRoot` 在同一实际边界 ID 上限定两次（`#visual-layout-<scope>#visual-layout-<scope>[data-presentation="<scope>"]`），提升一个 ID 级别，确保在同一实例上跨不同部件稳定压过更具体的作者规则。实际最终计算样式需以真实 Chrome 验证为准。
-- **作者显式 `face`/`ink` 布局配色（#331）**：`visualLayoutExplicitPalette(effectiveParams)` 复用 `tokenColor` 校验显式且合法的 `face`/`ink`，仅在 `surfaceActive` 时向 `.visual-layout-surface` 写入宿主私有属性 `data-layout-palette`（按需包含 `face` 与/或 `ink`）；未提供或非法时不写入，保持 `#315` 主题默认。`visual-composition.css` 中对应的色彩规则仅提升前景/背景（不使用 `!important`、不修改尺寸/焦点/禁用/安全回退控件），并同步提升 `.visual-host-play`、`:hover:not(:disabled)`、`.visual-host-active` 与 `.visual-host-liked` 原有色彩，保持整体优先级为 **主题默认 < 作者显式配色 < 部件局部规则（ID） < 用户覆盖（双 ID）**。
+- **作者显式 `face`/`ink` 布局配色（#331）**：`visualLayoutExplicitPalette(effectiveParams)` 复用 `tokenColor` 校验显式且合法的 `face`/`ink`，仅在 `surfaceActive` 时向 `.visual-layout-surface` 写入宿主私有属性 `data-layout-palette`（按需包含 `face` 与/或 `ink`）；未提供或非法时不写入，保持 `#315` 主题默认。显式配色通过 `--layout-face`、`--layout-ink` 等令牌作用于布局面板表面与宿主默认控件，不再用 `data-layout-palette` 覆盖已标记主题按钮的背景与前景；按钮颜色交由 `#315` 的 `button` 部件规则与局部 ID 规则决定，保持整体优先级为 **主题默认 < 部件局部规则（ID） < 用户覆盖（双 ID）**。
 - **相邻布局隔离**：每个 `LayoutPresentationBoundary` 生成独立的 `id`（`visual-layout-<scope>`）与 `data-presentation` 作用域；即使相邻布局包含相同 `data-layout-id`，样式也不会互串，更不会作用于受控布局之外的宿主 DOM。
 
 ## 三、授权与安全边界

@@ -16,11 +16,29 @@ export const THEME_LIMITS = Object.freeze({
     backgrounds: 768 * 1024,
     total: 2 * 1024 * 1024
 });
+function needsThemeParts065(rule) {
+    if (rule.states?.includes('current'))
+        return true;
+    switch (rule.part) {
+        case 'button':
+            return rule.variant === 'playback' || rule.variant === 'icon';
+        case 'card':
+            return rule.variant === 'collection';
+        case 'cover-frame':
+        case 'track-row':
+        case 'tabs':
+        case 'sidebar':
+        case 'titlebar':
+            return true;
+        default:
+            return false;
+    }
+}
 /** Reject theme fields that older hosts cannot decode, including palette-only upgrades. */
 export function checkThemePartsVersion(doc, version) {
     if (visualVersionAtLeast(version, '0.6.5'))
         return;
-    if (doc.styles?.some(rule => rule.part === 'cover-frame' || rule.part === 'track-row' || rule.states?.includes('current'))) {
+    if (doc.styles?.some(needsThemeParts065)) {
         throw new PluginError('invalid_argument', 'Extended theme parts require minAppVersion 0.6.5');
     }
     if (visualVersionAtLeast(version, '0.6.4'))

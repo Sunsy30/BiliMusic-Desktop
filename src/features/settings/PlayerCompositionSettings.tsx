@@ -299,8 +299,6 @@ export function PlayerCompositionSettings({large = false}: Readonly<{large?: boo
         ref={editButton}
         type="button"
         className="settings-card settings-navigation composition-setting"
-        data-material-role="surface"
-        data-surface="card"
         data-focus={large ? 'settings-composition-edit' : undefined}
         aria-haspopup="dialog"
         onClick={() => {

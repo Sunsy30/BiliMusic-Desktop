@@ -298,6 +298,8 @@ function StandardCollectionDetail({
               {searchQuery === undefined && (
                 <button
                   className="collection-icon"
+                  data-theme-part="button"
+                  data-theme-variant="icon"
                   aria-label="搜索列表"
                   aria-expanded={searchOpen}
                   onClick={() => {

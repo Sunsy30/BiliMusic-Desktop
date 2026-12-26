@@ -467,6 +467,7 @@ function StatisticsBody() {
         panelId="statistics-panel"
         label="统计范围"
         className="listening-period"
+        variant="segmented"
         fill
         renderPanel={(value, active) => (
           <StatisticsPeriod loading={loading} ready={Boolean(data?.[value])} active={active}>

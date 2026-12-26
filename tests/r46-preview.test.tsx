@@ -457,6 +457,14 @@ describe('R46 composition preview renders real surfaces and keeps interactions l
     expect(playerFixture.calls).toEqual([])
   })
 
+  test('mini window uses the playback theme only for the central play control', () => {
+    const snapshot = snapshotWith()
+    const view = render(<CompositionPreview snapshot={snapshot} state={emptyState(snapshot)} device="desktop" target="layout:mini-player-window" />)
+    const buttons = view.container.querySelectorAll('[data-theme-variant="playback"]')
+    expect(buttons.length).toBe(1)
+    expect(buttons[0].getAttribute('data-visual-control')).toBe('playPause')
+  })
+
   test('car large-screen preview renders the built-in large layout with local controls and region selection', async () => {
     const snapshot = snapshotWith([], {platform: 'car', device: 'car'})
     const state = emptyState(snapshot)
@@ -464,6 +472,7 @@ describe('R46 composition preview renders real surfaces and keeps interactions l
     const view = render(<CompositionPreview snapshot={snapshot} state={state} device="car" target="layout:large-screen" selectedRegion="player.title" onSelectRegion={id => selected.push(id)} />)
     const frame = view.container.querySelector('.composition-preview-frame') as HTMLElement
     expect(frame.dataset.previewTarget).toBe('large-screen')
+    expect(frame.querySelector('[data-visual-control="playPause"]')?.getAttribute('data-theme-variant')).toBe('playback')
     expect(frame.dataset.previewWidth).toBe('1280')
     expect(frame.dataset.previewHeight).toBe('720')
     expect(view.container.querySelector('.composition-preview-large.large-player')).not.toBeNull()

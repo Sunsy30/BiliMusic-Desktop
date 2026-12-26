@@ -189,6 +189,8 @@ export function CreatorManager({items, sidebar = false, expanded = true, actions
               <button
                 type="button"
                 className="collection-icon library-create-action"
+                data-theme-part="button"
+                data-theme-variant="icon"
                 title="新建关注文件夹"
                 aria-label="新建关注文件夹"
                 onClick={() => {

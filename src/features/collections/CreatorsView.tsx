@@ -227,7 +227,7 @@ export function CreatorsView({
           <h3>{folders.find(f => f.id === selectedFolder)?.name || '关注文件夹'}</h3>
           <div className="collections-heading-actions">
             {!folderId && (
-              <button className="collection-icon" aria-label="返回关注" onClick={() => setGroup('all')}>
+              <button className="collection-icon" data-theme-part="button" data-theme-variant="icon" aria-label="返回关注" onClick={() => setGroup('all')}>
                 <ArrowLeft size={18} />
               </button>
             )}
@@ -503,7 +503,7 @@ export function CreatorPage({item, onOpen, searchQuery, active = true}: {readonl
         <div className="creator-header-actions">
           {followed && resumeButton}
           {!followed && <CreatorFollow item={item} />}
-          <button className="collection-icon" aria-label="刷新投稿" onClick={() => void result.refetch()}>
+          <button className="collection-icon" data-theme-part="button" data-theme-variant="icon" aria-label="刷新投稿" onClick={() => void result.refetch()}>
             <RefreshCw size={18} />
           </button>
           {followed && <CreatorActions item={saved.data!.items.find(value => value.bvid === item.bvid)!} folders={(saved.data?.folders || []).filter(f => f.scope === 'creators')} />}

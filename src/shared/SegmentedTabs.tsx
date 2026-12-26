@@ -3,7 +3,27 @@ import {isMobile} from '../services/platform'
 
 export type TabOption<T> = {id: T; label: string}
 
-export function SegmentedTabs<T extends string>({tabs, value, onChange, idPrefix, panelId, label, className}: {readonly tabs: readonly TabOption<T>[]; readonly value: T; readonly onChange: (value: T) => void; readonly idPrefix: string; readonly panelId: string; readonly label: string; readonly className: string}) {
+export type TabsVariant = 'segmented' | 'line'
+
+export function SegmentedTabs<T extends string>({
+  tabs,
+  value,
+  onChange,
+  idPrefix,
+  panelId,
+  label,
+  className,
+  variant = 'segmented'
+}: {
+  readonly tabs: readonly TabOption<T>[]
+  readonly value: T
+  readonly onChange: (value: T) => void
+  readonly idPrefix: string
+  readonly panelId: string
+  readonly label: string
+  readonly className: string
+  readonly variant?: TabsVariant
+}) {
   const listRef = useRef<HTMLDivElement>(null)
   const selected = Math.max(
     0,
@@ -40,6 +60,8 @@ export function SegmentedTabs<T extends string>({tabs, value, onChange, idPrefix
       className={`${className} segmented-tabs`}
       role="tablist"
       data-material-role="control"
+      data-theme-part="tabs"
+      data-theme-variant={variant}
       tabIndex={-1}
       aria-label={label}
       style={{'--tab-index': selected, '--tab-count': tabs.length} as CSSProperties}
@@ -54,7 +76,7 @@ export function SegmentedTabs<T extends string>({tabs, value, onChange, idPrefix
     >
       <span className="segmented-tab-indicator" data-swipe-indicator aria-hidden="true" />
       {tabs.map(tab => (
-        <button key={tab.id} id={`${idPrefix}-${tab.id}`} role="tab" aria-selected={tab.id === value} aria-controls={panelId} tabIndex={tab.id === value ? 0 : -1} onClick={() => onChange(tab.id)}>
+        <button key={tab.id} data-theme-part="button" data-theme-variant="plain" id={`${idPrefix}-${tab.id}`} role="tab" aria-selected={tab.id === value} aria-controls={panelId} tabIndex={tab.id === value ? 0 : -1} onClick={() => onChange(tab.id)}>
           {tab.label}
         </button>
       ))}

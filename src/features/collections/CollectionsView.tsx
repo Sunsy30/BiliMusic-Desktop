@@ -245,6 +245,8 @@ export function CollectionsView({
       ref={filterTrigger}
       type="button"
       className="collection-icon library-search-action"
+      data-theme-part="button"
+      data-theme-variant="icon"
       aria-label="搜索收藏合集"
       title="搜索收藏合集"
       aria-expanded={searchOpen}

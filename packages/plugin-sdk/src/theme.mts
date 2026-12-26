@@ -46,10 +46,28 @@ export type ThemeDocument = MaterialLibrary & {light?: ThemePalette; dark?: Them
   [K in ThemeAssetKind]?: Partial<Record<(typeof THEME_ASSET_SLOTS)[K][number], string>>
 }
 
+function needsThemeParts065(rule: ThemeStyleRule): boolean {
+  if (rule.states?.includes('current')) return true
+  switch (rule.part) {
+    case 'button':
+      return rule.variant === 'playback' || rule.variant === 'icon'
+    case 'card':
+      return rule.variant === 'collection'
+    case 'cover-frame':
+    case 'track-row':
+    case 'tabs':
+    case 'sidebar':
+    case 'titlebar':
+      return true
+    default:
+      return false
+  }
+}
+
 /** Reject theme fields that older hosts cannot decode, including palette-only upgrades. */
 export function checkThemePartsVersion(doc: ThemeDocument, version: string) {
   if (visualVersionAtLeast(version, '0.6.5')) return
-  if (doc.styles?.some(rule => rule.part === 'cover-frame' || rule.part === 'track-row' || rule.states?.includes('current'))) {
+  if (doc.styles?.some(needsThemeParts065)) {
     throw new PluginError('invalid_argument', 'Extended theme parts require minAppVersion 0.6.5')
   }
   if (visualVersionAtLeast(version, '0.6.4')) return

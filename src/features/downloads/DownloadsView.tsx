@@ -267,7 +267,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
         ) : (
           <>
             {group && (
-              <button ref={backButton} className="ui-btn ui-btn-ghost downloads-toolbar-icon" type="button" aria-label="返回下载目录" data-focus="download-back" onClick={() => changeDirectory()}>
+              <button ref={backButton} className="ui-btn ui-btn-ghost downloads-toolbar-icon" data-theme-part="button" data-theme-variant="icon" type="button" aria-label="返回下载目录" data-focus="download-back" onClick={() => changeDirectory()}>
                 <ArrowLeft size={18} />
               </button>
             )}
@@ -319,7 +319,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
                     ))}
                   </div>
                 )}
-                <button ref={searchButton} type="button" className="ui-btn ui-btn-ghost downloads-toolbar-icon downloads-search-trigger" aria-label="搜索下载" data-focus="download-search" onClick={() => focusSearch(() => setSearchOpen(true), searchInput)}>
+                <button ref={searchButton} type="button" className="ui-btn ui-btn-ghost downloads-toolbar-icon downloads-search-trigger" data-theme-part="button" data-theme-variant="icon" aria-label="搜索下载" data-focus="download-search" onClick={() => focusSearch(() => setSearchOpen(true), searchInput)}>
                   <Search size={18} />
                 </button>
               </>

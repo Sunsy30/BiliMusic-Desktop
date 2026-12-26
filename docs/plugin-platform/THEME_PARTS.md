@@ -10,16 +10,19 @@
 
 | 部件 | 变体 | 覆盖的宿主内容 |
 | --- | --- | --- |
-| `button` | `primary`、`secondary`、`ghost`、`danger`、`plain` | 主操作按钮、次级按钮、文本/图标按钮、危险操作按钮，以及操作菜单的触发按钮 |
-| `card` | `featured`、`group`、`item`、`plain` | 首页主卡片（hero）、设置分组容器、列表卡片条目等 |
+| `button` | `primary`、`secondary`、`ghost`、`danger`、`plain`、`playback`、`icon` | 主操作按钮、次级按钮、文本/图标按钮、危险操作按钮、操作菜单的触发按钮、主播放按钮（首页底栏、迷你播放器与大屏播放器的主播放键）以及无文字的独立工具栏图标按钮；`playback` 是主播放键的独立视觉角色，可单独设置形状、阴影与按压反馈，不再继承 `plain` 或 `ghost` 的按钮样式，旧主题保留原有基础样式；`icon` 用于收藏库、关注页、下载页与播放队列的纯图标操作按钮，带文字的按钮仍按其语义使用其他变体 |
+| `card` | `featured`、`group`、`item`、`plain`、`collection` | 首页主卡片（hero）、设置分组容器、列表卡片条目等；`collection` 是收藏库与关注页中的歌单/作者目录卡片（侧栏中的同行条目使用 `track-row`，不再重复标记卡片） |
 | `cover` | `artwork`、`avatar`、`thumbnail` | 本地或资源封面/图片、头像、缩略图；只作用于图片本身，封面外框请使用独立部件 `cover-frame` |
 | `cover-frame` | `dock` | 封面外层容器（首页大封面、迷你播放器封面、底栏播放器封面、播放页/视觉布局/歌词页封面模式等）；负责外框、圆角、描边与阴影并裁切内部图片，内部图片继续保留自己的 `cover[artwork]` 或 `cover[thumbnail]`，旧主题只命中内层图片时仍只有一层装饰；`cover-frame[dock]` 表示底栏播放器封面，可单独覆盖底栏外框与阴影 |
 | `select` | — | 普通下拉选择器的触发按钮 |
 | `menu` | `select`、`actions`、`sheet` | 下拉选择弹层、操作菜单弹层、对话框与底部面板 |
 | `option` | — | 下拉与菜单中的选项按钮 |
 | `track-row` | — | 列表行根元素（首页最近播放、歌单与收藏列表、关联文件夹、视频分 P、播放队列、大屏列表和媒体行）；背景、圆角、描边与阴影作用于整行根，行内按钮、封面与菜单继续由各自的部件与宿主控制；行的列表分隔线属于宿主分隔层，不是 `track-row` 的边框 |
+| `tabs` | `segmented`、`line` | 页签容器：收藏库与关注页的桌面下划线页签、移动端与平板的胶囊页签，以及听歌统计的周期页签；内部页签按钮复用 `button[plain]` 并通过 `selected` 状态表示当前页签，滑动指示条由宿主控制 |
+| `sidebar` | `rail`、`library`、`queue` | 左侧主导航栏、收藏库导航面板与播放队列抽屉；内部按钮、列表行和菜单继续使用各自公开部件 |
+| `titlebar` | `desktop` | 桌面窗口标题栏（含拖动区域）；窗口控制按钮（最小化、最大化、关闭）保持宿主控制，不开放给主题；大屏播放页顶栏不属于桌面标题栏，不在此契约内 |
 
-没有列出的组件（侧栏、顶栏文字、播放页 M12 区域、标准页内部控件等）不在已开放范围内；它们继续由现有配色令牌、材质或各自的公开贡献契约控制。
+没有列出的组件（顶栏文字、播放页 M12 区域、标准页内部控件等）不在已开放范围内；它们继续由现有配色令牌、材质或各自的公开贡献契约控制。
 
 ## 状态
 
@@ -35,6 +38,8 @@
 | `pressed` | `[aria-pressed="true"]` |
 | `expanded` | `[aria-expanded="true"]` |
 | `current` | `[data-current-row]`（宿主在当前播放或当前选中的行根元素上带有该属性；暂停时仍保留，表示“当前曲目/当前行”而不是“正在播放”，避免状态切换时高亮闪烁） |
+
+`hover` 状态生成的规则会被包在 `@media (hover: hover) and (pointer: fine)` 内：只有支持悬停的输入环境才应用悬停样式，触屏点按后不会残留悬停效果。触屏按压反馈请使用 `active`，键盘焦点请使用 `focus-visible`，这些状态不受悬停媒体约束。宿主自身的 `:hover` 样式同样只在支持悬停的输入环境生效。
 
 当前批次不开放 `focus` 的轮廓颜色/宽度、可见性、显隐或布局尺寸，焦点可见性、禁用语义、对比度保护和系统减少动效始终由宿主保证。
 
@@ -167,12 +172,13 @@ card[item]:selected { border: 2px solid var(--theme-border); box-shadow: 4px 4px
 - 当前行及其相邻行的宿主分隔线仍由宿主按原有规则隐藏，行高不随当前/选中状态变化；主题不应依赖宿主分隔线作为自身描边。
 - 旧材质主题把 `data-current-row` 作为选中行回落的既有行为保持不变。
 
+## 窗口与侧栏
+
+`titlebar` 和 `sidebar` 的基础规则、变体和状态只接受 `color`、`background`、`background-color`、`border-color`、`border-radius`（含四个单角属性）和 `box-shadow`。宿主负责标题栏高度、窗口按键热区、侧栏尺寸和抽屉拖动过渡。需要描边时可使用内阴影。
+
 ## 兼容与版本
 
-第一批只覆盖 `button`、`card`、`cover`、`select`、`menu`、`option` 及其上面的变体/状态；更多部件、语义字阶、程序化纹理和播放页专属能力会在后续批次按同一机制扩展，且以新增部件/字段的方式保持向后兼容。旧主题（不含 `styles`）无需迁移；工具与宿主对旧主题的打包输出保持逐字节不变。
-
-本批新增独立部件 `cover-frame`（封面外框，与 `cover[artwork]` 分层，含 `dock` 底栏播放器封面变体）、`track-row` 列表行根部件、`current` 状态，并把 `selected` 扩展到宿主持有的 `data-selected="true"`；`cover` 不包含 `frame` 变体，封面外框请使用 `cover-frame`。以上均为新增项，向后兼容，旧主题（不含 `styles` 或只使用既有部件/状态）不受影响，无需迁移。
-
-新增的 `cover-frame`（含 `dock`）、`track-row` 和 `:current` 要求 `minAppVersion` 至少为 `0.6.5`。
-
-使用 `styles`、`brand`、`brandForeground` 或 `shadow` 时，打包工具要求 `minAppVersion` 至少为 `0.6.4`；不支持该字段的旧宿主会拒绝整个主题文档，因此旧版本客户端仍应使用不含 `styles` 的旧包。
+- **0.6.4** 支持基础 `styles` 和 `brand`、`brandForeground`、`shadow`。原有部件、变体和状态保持原门槛，旧主题无需迁移。
+- **0.6.5** 起支持 `cover-frame`（含 `dock`）、`track-row`、`:current`、`button[playback]`、`button[icon]`、`card[collection]`、`tabs`、`sidebar`、`titlebar` 及新增部件的全部变体。使用任一项时，清单的 `minAppVersion` 至少为 `0.6.5`。封面外框使用 `cover-frame`，封面图片仍使用 `cover[artwork]`。
+- 0.6.5 在宿主持有的 `data-selected="true"` 上也匹配 `:selected`。分 P 部分选中时，仅选中的子行使用该样式。展开后当前分 P 可见时高亮子行，否则高亮父行。
+- `hover` 规则仅在 `(hover: hover) and (pointer: fine)` 下生效。布局的 `face` 和 `ink` 作用于面板和宿主默认控件，主题按钮由 `button` 及布局局部规则设置。
