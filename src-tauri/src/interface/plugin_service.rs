@@ -242,6 +242,17 @@ impl PluginServices {
         _app: &tauri::AppHandle,
         target: &Binding,
     ) -> Result<Option<Credential>, PluginFailure> {
+        #[cfg(all(desktop, feature = "plugin-testbed"))]
+        if crate::testbed::is_active() {
+            let raw = crate::testbed::secret_read("app.bilimusic.plugins", &target.key)
+                .map_err(|_| storage_error())?;
+            let saved: Option<Saved> = raw
+                .map(|value| serde_json::from_str(&value).map_err(|_| storage_error()))
+                .transpose()?;
+            return Ok(saved
+                .filter(|item| item.authority == target.authority)
+                .map(|item| item.credential));
+        }
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
         let saved: Option<Saved> = match keyring::Entry::new("app.bilimusic.plugins", &target.key)
             .map_err(|_| storage_error())?
@@ -284,6 +295,13 @@ impl PluginServices {
             authority: target.authority.clone(),
             credential,
         };
+        #[cfg(all(desktop, feature = "plugin-testbed"))]
+        if crate::testbed::is_active() {
+            let value = serde_json::to_string(&value).map_err(|_| storage_error())?;
+            crate::testbed::secret_set("app.bilimusic.plugins", &target.key, &value)
+                .map_err(|_| storage_error())?;
+            return Ok(());
+        }
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
         {
             let value = serde_json::to_string(&value).map_err(|_| storage_error())?;
@@ -313,6 +331,16 @@ impl PluginServices {
     }
 
     fn remove(&self, _app: &tauri::AppHandle, target: &Binding) -> Result<(), PluginFailure> {
+        #[cfg(all(desktop, feature = "plugin-testbed"))]
+        if crate::testbed::is_active() {
+            crate::testbed::secret_delete("app.bilimusic.plugins", &target.key)
+                .map_err(|_| storage_error())?;
+            self.handles
+                .lock()
+                .map_err(|_| storage_error())?
+                .retain(|_, item| item.key != target.key);
+            return Ok(());
+        }
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "windows"))]
         match keyring::Entry::new("app.bilimusic.plugins", &target.key)
             .map_err(|_| storage_error())?

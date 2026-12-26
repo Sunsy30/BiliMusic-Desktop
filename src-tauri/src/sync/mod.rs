@@ -198,6 +198,21 @@ fn secret(
     remove: bool,
 ) -> Result<Option<String>, String> {
     let key = format!("sync-{}-{}", c.uid, c.provider);
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    if crate::testbed::is_active() {
+        if remove {
+            return crate::testbed::secret_delete("app.bilimusic.sync", &key)
+                .map(|()| None)
+                .map_err(|_| "无法删除同步凭据".into());
+        }
+        if let Some(value) = value {
+            return crate::testbed::secret_set("app.bilimusic.sync", &key, value)
+                .map(|()| None)
+                .map_err(|_| "无法保存同步凭据".into());
+        }
+        return crate::testbed::secret_read("app.bilimusic.sync", &key)
+            .map_err(|_| "无法读取同步凭据，请重新连接".into());
+    }
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     {
         let _ = app;

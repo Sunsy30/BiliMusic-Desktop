@@ -233,6 +233,11 @@ pub async fn app_download_update(
     request_id: String,
     on_progress: Channel<Progress>,
 ) -> Result<(), String> {
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    if crate::testbed::is_active() {
+        let _ = (&app, &state, &request_id, &on_progress);
+        return Err("集成测试配置不提供更新功能".into());
+    }
     let mut session = state.0.try_lock().map_err(|_| "更新操作正在进行，请稍候")?;
     valid_request(&session, &request_id)?;
     if session.bytes.is_some() || session.path.is_some() {
@@ -337,6 +342,11 @@ pub async fn app_install_update(
     state: State<'_, UpdateState>,
     request_id: String,
 ) -> Result<String, String> {
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    if crate::testbed::is_active() {
+        let _ = (&app, &state, &request_id);
+        return Err("集成测试配置不提供更新功能".into());
+    }
     let session = state.0.try_lock().map_err(|_| "更新操作正在进行，请稍候")?;
     valid_request(&session, &request_id)?;
     match session.plan.as_ref().ok_or("更新信息已失效")? {

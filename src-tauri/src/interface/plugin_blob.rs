@@ -91,6 +91,14 @@ impl Blobs {
         &self,
         window: &WebviewWindow,
     ) -> Result<Option<BlobMigrationTarget>, PluginFailure> {
+        #[cfg(all(desktop, feature = "plugin-testbed"))]
+        if crate::testbed::is_active() {
+            let _ = (self, window);
+            return Err(PluginFailure::new(
+                "unavailable",
+                "集成测试配置不打开文件选择",
+            ));
+        }
         if !BlobStorage::root_supported() {
             return Err(failure(BlobError::Unsupported));
         }

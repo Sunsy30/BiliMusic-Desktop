@@ -162,6 +162,11 @@ fn scan_local_playlist(directory: &Path) -> Result<ExternalPlaylist, CommandErro
 pub async fn local_playlist_pick(
     window: tauri::Window,
 ) -> Result<Option<ExternalPlaylist>, CommandError> {
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    if crate::testbed::is_active() {
+        let _ = &window;
+        return Err(CommandError::provider("集成测试配置不打开文件选择"));
+    }
     let (sender, result) = tokio::sync::oneshot::channel();
     window
         .dialog()
