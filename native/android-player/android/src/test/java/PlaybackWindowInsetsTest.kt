@@ -25,7 +25,28 @@ class PlaybackWindowInsetsTest {
         assertEquals(Insets.NONE, playbackWindowMargins(bars, immersive = true, keepSystemInsets = false, mobileEdition = true))
     }
 
+    @Test fun fullscreenVideoSurvivesRotationAndRestoresBrowseMargins() {
+        for (cutout in listOf(Insets.of(36, 0, 0, 0), Insets.of(0, 0, 36, 0))) {
+            for (tabletWidth in listOf(false, true)) {
+                for (lyricsOpen in listOf(false, true)) {
+                    assertEquals(
+                        Insets.NONE,
+                        playbackWindowMargins(cutout, lyricsOpen, tabletWidth, mobileEdition = true, videoFullscreen = true),
+                    )
+                }
+            }
+            assertEquals(
+                cutout,
+                playbackWindowMargins(cutout, immersive = true, keepSystemInsets = true, mobileEdition = true, videoFullscreen = false),
+            )
+        }
+    }
+
     @Test fun carAndTvKeepTheirNativeBrowseInsets() {
         assertEquals(bars, playbackWindowMargins(bars, immersive = false, keepSystemInsets = false, mobileEdition = false))
+        assertEquals(
+            bars,
+            playbackWindowMargins(bars, immersive = false, keepSystemInsets = false, mobileEdition = false, videoFullscreen = true),
+        )
     }
 }

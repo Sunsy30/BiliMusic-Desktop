@@ -51,14 +51,17 @@ export function MultipartSelectionDetails({
   return (
     <div id={id} className="multipart-selection-details" role="group" aria-label={`${video.videoTitle || video.title} 的分 P`}>
       {parts.length > 0
-        ? parts.map(part => (
-            <div className="multipart-selection-part" key={part.id}>
-              <span className="multipart-selection-page">P{part.source.page}</span>
-              <strong title={part.title}>{part.title}</strong>
-              <small>{part.durationSeconds ? formatDuration(part.durationSeconds) : '—'}</small>
-              <TrackSelectionSlot selecting checked={selection.partChecked(video, part)} title={part.title} focusId={`select-part-${part.id}`} onSelect={() => selection.togglePart(video, part, parts)} />
-            </div>
-          ))
+        ? parts.map(part => {
+            const checked = selection.partChecked(video, part)
+            return (
+              <div className="multipart-selection-part" data-theme-part="track-row" data-selected={checked ? 'true' : undefined} key={part.id}>
+                <span className="multipart-selection-page">P{part.source.page}</span>
+                <strong title={part.title}>{part.title}</strong>
+                <small>{part.durationSeconds ? formatDuration(part.durationSeconds) : '—'}</small>
+                <TrackSelectionSlot selecting checked={checked} title={part.title} focusId={`select-part-${part.id}`} onSelect={() => selection.togglePart(video, part, parts)} />
+              </div>
+            )
+          })
         : empty}
     </div>
   )

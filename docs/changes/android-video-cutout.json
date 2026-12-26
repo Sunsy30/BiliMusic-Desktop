@@ -1,0 +1,5 @@
+{
+  "kind": "fixed",
+  "platforms": ["android"],
+  "summary": "修复 Android 视频全屏横屏后摄像头一侧可能出现的空白边，播放控件继续避让屏幕开孔。"
+}

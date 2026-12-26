@@ -8,6 +8,7 @@ import {afterEach, describe, expect, test, vi} from 'vitest'
 import type {Playlist} from '../src/domain/library'
 import type {Track} from '../src/domain/track'
 import {trackOccurrence} from '../src/domain/playbackQueue'
+import {rememberVideoPages} from '../src/services/videoPages'
 import {linkedFolderKey} from '../src/services/linkedFolders'
 import {accountQueryKey} from '../src/services/queryKeys'
 
@@ -333,6 +334,36 @@ describe('M1 B1 host DOM markers', () => {
     for (const row of partRows) assert.ok(row.getAttribute('data-theme-part') === 'track-row')
     assert.ok(partRows[0].getAttribute('data-current-row') === null)
     assert.ok(partRows[1].getAttribute('data-current-row') === 'video-part-2')
+  })
+
+  test('linked parts have a single current row, keep group location and separate mixed from selected', () => {
+    const bvid = 'BV0000000042'
+    const video = {bvid, title: '分集', cover: '', duration: 220}
+    const parts = [1, 2].map(page => ({title: '分集' + page, page, cid: page, durationSeconds: 110, coverUrl: ''}))
+    rememberVideoPages(bvid, parts)
+    client.setQueryData(linkedFolderKey(42), {folderId: 42, name: '通勤电台', refreshedAt: Math.floor(Date.now() / 1000), videos: [video]})
+    client.setQueryData(accountQueryKey('collection-parts', bvid), {...video, parts})
+    const id = 'bilibili:' + bvid + ':2'
+    resetPlayer({current: makeTrack({id, source: {provider: 'bilibili', bvid, cid: 2, page: 2}}), status: 'paused'})
+    const {container} = mount(<LinkedFolderView playlist={{id: 'linked:42', name: '通勤电台', biliFolderId: 42, trackCount: 1} as Playlist & {biliFolderId: number}} onUnlink={() => {}} />)
+    const current = () => Array.from(container.querySelectorAll('[data-theme-part="track-row"][data-current-row]'), el => el.getAttribute('data-current-row'))
+    expect(current()).toEqual([id])
+    expect(container.querySelector('[data-locate-group="' + bvid + '"] [data-current-row]')?.getAttribute('data-current-row')).toBe(id)
+    fireEvent.click(container.querySelector('.result-main')!)
+    expect(current()).toEqual([bvid])
+    fireEvent.click(container.querySelector('.result-main')!)
+    expect(current()).toEqual([id])
+    fireEvent.click(container.querySelector('[data-focus="linked-multiselect"]')!)
+    if (!container.querySelector('.multipart-selection-part')) fireEvent.click(container.querySelector('.multipart-disclosure')!)
+    expect(current()).toEqual([bvid])
+    const checks = container.querySelectorAll('.multipart-selection-part input')
+    fireEvent.click(checks[0])
+    const heading = container.querySelector('.search-result-heading')!
+    expect(heading.querySelector('input')?.getAttribute('aria-checked')).toBe('mixed')
+    expect(heading.hasAttribute('data-selected')).toBe(false)
+    expect(container.querySelectorAll('.multipart-selection-part[data-theme-part="track-row"][data-selected="true"]').length).toBe(1)
+    fireEvent.click(checks[1])
+    expect(heading.getAttribute('data-selected')).toBe('true')
   })
 
   test('multi-select rows expose data-selected only for selected rows while current survives paused playback', () => {

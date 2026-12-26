@@ -274,7 +274,7 @@ describe('R46 composition preview renders real surfaces and keeps interactions l
     expect(view.container.querySelector('.visual-host-title strong')?.textContent).toBe('清梦测试曲')
     expect(view.container.querySelector('.lyrics-meta-heading h1')?.textContent).toContain('清梦测试曲')
     expect(view.container.querySelector('.composition-preview-lyrics .lyric-line-body')).not.toBeNull()
-    expect(view.container.querySelector('.lyrics-cover .artwork')).not.toBeNull()
+    expect(view.container.querySelector('.lyrics-cover[data-theme-part="cover-frame"] .artwork')).not.toBeNull()
     const selectedTitle = view.container.querySelector('[data-region="player.title"]') as HTMLElement
     expect(selectedTitle.dataset.previewSelected).toBe('true')
     expect(selectedTitle.dataset.previewSelectable).toBe('true')
@@ -388,6 +388,7 @@ describe('R46 composition preview renders real surfaces and keeps interactions l
     expect(surface.className).toContain('builtin-compact-layout')
     expect(view.container.querySelector('.lyrics-meta-heading h1')?.textContent).toContain('清梦测试曲')
     expect(view.container.querySelector('.player-dock')).not.toBeNull()
+    expect(view.container.querySelector('.lyrics-cover')?.getAttribute('data-theme-part')).toBe('cover-frame')
     expect(view.container.querySelector('.compact-volume')).toBeNull()
     expect(playerFixture.hookCalls).toBe(0)
     expect(playerFixture.calls).toEqual([])

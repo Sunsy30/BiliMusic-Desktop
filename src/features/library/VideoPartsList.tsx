@@ -11,7 +11,7 @@ import {useManagedVisibilityScope} from '../../shared/useManagedVisibilityScope'
 import {VideoResultRow} from '../../shared/VideoResultRow'
 import {RowGroup} from '../../shared/Rows'
 import {isMobile} from '../../services/platform'
-import {Fragment, useMemo, useRef, useState, type MouseEvent, type ReactNode} from 'react'
+import {Fragment, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode} from 'react'
 import {Eye, ListChecks, Play} from '../../shared/icons'
 import type {Track} from '../../domain/track'
 import {formatDuration} from '../../shared/time'
@@ -34,6 +34,7 @@ export function VideoPartsList({
   renderDetails,
   videoCollection = false,
   locateCurrent = false,
+  onCurrentPart,
   onOpenParts,
   onStartSelection,
   playbackTracks = tracks,
@@ -67,6 +68,7 @@ export function VideoPartsList({
   readonly totalCount?: number
   readonly videoCollection?: boolean
   readonly locateCurrent?: boolean
+  readonly onCurrentPart?: (visible: boolean) => void
   readonly onOpenParts?: (track: Track) => void
   readonly onStartSelection?: () => void
   readonly queueSource?: QueueSource
@@ -108,6 +110,13 @@ export function VideoPartsList({
   const rows = useRef<HTMLDivElement>(null)
   useListReveal(rows, loading, visibleTracks.length > 0)
   const activeTrack = visibleTracks.find(track => track.id === currentId) ?? (videoCollection ? visibleTracks.find(track => track.source.bvid === currentBvid) : undefined)
+  // Keep the parent current while parts load or the active part is hidden.
+  const hasCurrentPart = Boolean(activeTrack)
+  useLayoutEffect(() => {
+    if (!onCurrentPart || !hasCurrentPart) return
+    onCurrentPart(true)
+    return () => onCurrentPart(false)
+  }, [onCurrentPart, hasCurrentPart])
   const playingIndex = locateCurrent && activeTrack ? visibleTracks.indexOf(activeTrack) : -1
   const rendered = useListRows(visibleTracks, `video-parts:${queueSource?.collectionRef || tracks[0]?.source.bvid || ''}`, {through: playingIndex})
   useLocateCurrentRow(root, locateCurrent, activeTrack?.id)
@@ -358,7 +367,7 @@ function VideoPartsRow({
           publishedAt={track.publishedAt}
           access={access}
           currentId={currentId}
-          selected={Boolean(checked)}
+          selected={checked === true}
           disabled={!selecting && (hidden || unavailable)}
           onClick={selecting ? onSelect : play}
           actions={
@@ -378,7 +387,15 @@ function VideoPartsRow({
 
   const label = track.partCount === 1 ? '视频' : `P${track.source.page}`
   return (
-    <div ref={ref} data-theme-part="track-row" data-offline-unavailable={unavailable || undefined} data-current-row={currentId} data-selected={checked ? 'true' : undefined} className={`part-entry video-part-row${selecting ? '' : ' playing-row'}${hidden ? ' visibility-hidden' : ''}`} onContextMenu={onContextMenu}>
+    <div
+      ref={ref}
+      data-theme-part="track-row"
+      data-offline-unavailable={unavailable || undefined}
+      data-current-row={currentId}
+      data-selected={checked === true ? 'true' : undefined}
+      className={`part-entry video-part-row${selecting ? '' : ' playing-row'}${hidden ? ' visibility-hidden' : ''}`}
+      onContextMenu={onContextMenu}
+    >
       <button type="button" className="video-part-play" disabled={!selecting && (hidden || unavailable)} aria-current={active ? 'true' : undefined} aria-label={`${selecting ? '选择' : '播放'} ${track.title}`} onClick={selecting ? onSelect : playbackClick(play, '.video-part-index, .video-part-play > svg')}>
         <span className="video-part-index">{active ? <PlayingMark /> : label}</span>
         <span className="video-part-copy">

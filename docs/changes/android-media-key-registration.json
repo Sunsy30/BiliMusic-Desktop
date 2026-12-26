@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["android", "android-large", "android-large-armv7"],
+  "summary": "显式声明 Android 媒体按键广播接收器的导出范围，修复安全检查并保留旧版车机的外部按键支持。",
+  "pr": 335
+}

@@ -24,6 +24,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.view.KeyEvent
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
@@ -943,11 +944,7 @@ class PlaybackService : MediaSessionService() {
         if (applicationInfo.packageName == MediaButtonReceiver.LARGE_SCREEN_PACKAGE) {
             val filter = IntentFilter(Intent.ACTION_MEDIA_BUTTON).apply { priority = 1 }
             val receiver = MediaButtonReceiver(registeredOnly = true)
-            if (Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(receiver, filter, RECEIVER_EXPORTED)
-            } else {
-                registerReceiver(receiver, filter)
-            }
+            ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
             sharedMediaReceiver = receiver
         }
         mixWithOthers = mixingPreference.enabled

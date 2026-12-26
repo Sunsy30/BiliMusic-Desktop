@@ -300,16 +300,18 @@ function LinkedVideoRow({
   const openOrPlay = multiple ? onOpen : playbackClick(play)
   const rowTitle = entry.title || video.bvid
   const disclosure = useMultipartDisclosure(rowTitle, expanded, onOpen, `expand-${entry.id}`)
-  const playing = current && !expanded
+  const [hasCurrentPart, setHasCurrentPart] = useState(false)
+  const playing = current && !hasCurrentPart
+  const checked = selection.state(entry)
   const actions = {openParts: multiple ? onOpen : undefined, rowPrimary: multiple ? ('detail' as const) : ('play' as const), play, linkedVideo: {onRemove, multipart: multiple}, editLyrics: true}
   return (
-    <article ref={ref} data-offline-unavailable={unavailable || undefined} className="result-card">
+    <article ref={ref} data-offline-unavailable={unavailable || undefined} className="result-card" data-locate-group={current ? video.bvid : undefined}>
       <div
-        className={expanded || selecting ? 'search-result-heading' : 'search-result-heading playing-row'}
+        className={hasCurrentPart || selecting ? 'search-result-heading' : 'search-result-heading playing-row'}
         data-theme-part="track-row"
         data-selecting={selecting || undefined}
-        data-current-row={current ? video.bvid : undefined}
-        data-selected={selection.state(entry) ? 'true' : undefined}
+        data-current-row={playing ? video.bvid : undefined}
+        data-selected={checked === true ? 'true' : undefined}
         onContextMenu={selecting ? undefined : event => showTrackMenu(event, entry, undefined, queue, actions)}
       >
         <button
@@ -346,7 +348,7 @@ function LinkedVideoRow({
           {!selecting && multiple && (expanded ? <ChevronDown size={18} /> : <ChevronRight size={18} />)}
         </button>
         {selecting && canExpand && disclosure.button}
-        <TrackSelectionSlot selecting={selecting} checked={selection.state(entry)} title={rowTitle} onSelect={() => selection.toggle(entry.id)}>
+        <TrackSelectionSlot selecting={selecting} checked={checked} title={rowTitle} onSelect={() => selection.toggle(entry.id)}>
           <TrackMenuButton track={entry} tracks={queue} actions={actions} label={`操作 ${rowTitle}`} />
         </TrackSelectionSlot>
       </div>
@@ -362,7 +364,7 @@ function LinkedVideoRow({
           !selecting &&
           multiple && (
             <ListActivity.Provider value={active}>
-              <LinkedVideoParts folderId={folderId} bvid={video.bvid} partOverrides={partOverrides} queue={queue} title={title} />
+              <LinkedVideoParts onCurrentPart={setHasCurrentPart} folderId={folderId} bvid={video.bvid} partOverrides={partOverrides} queue={queue} title={title} />
             </ListActivity.Provider>
           )
         ))}
@@ -377,7 +379,7 @@ function linkedVideoByline(video: FavoriteVideo, artist: string | undefined, exp
   return [artist, expired ? '已失效' : duration, playCount].filter(Boolean).join(' · ')
 }
 
-function LinkedVideoParts({folderId, bvid, partOverrides, queue, title}: {readonly folderId: number; readonly bvid: string; readonly partOverrides: ReadonlyMap<string, LinkedTrackOverrides>; readonly queue: Track[]; readonly title: string}) {
+function LinkedVideoParts({folderId, bvid, partOverrides, queue, title, onCurrentPart}: {readonly onCurrentPart: (visible: boolean) => void; readonly folderId: number; readonly bvid: string; readonly partOverrides: ReadonlyMap<string, LinkedTrackOverrides>; readonly queue: Track[]; readonly title: string}) {
   const detail = useQuery({queryKey: accountQueryKey('collection-parts', bvid), queryFn: () => getVideoParts(bvid)})
   if (detail.isLoading) return <p className="batch-message">正在加载分 P…</p>
   if (detail.error)
@@ -392,5 +394,5 @@ function LinkedVideoParts({folderId, bvid, partOverrides, queue, title}: {readon
     const track = toTrack(video, part)
     return applyLinkedTrackOverrides(track, partOverrides.get(track.id))
   })
-  return <VideoPartsList savedContainer locateCurrent linkedFolderId={folderId} queueSource={{kind: 'season', title, origin: 'linked-favorite', playlistKey: `linkedFolder:${folderId}`}} playbackTracks={seasonPlaybackQueue(queue, tracks[0], tracks)} tracks={tracks} />
+  return <VideoPartsList onCurrentPart={onCurrentPart} savedContainer locateCurrent linkedFolderId={folderId} queueSource={{kind: 'season', title, origin: 'linked-favorite', playlistKey: `linkedFolder:${folderId}`}} playbackTracks={seasonPlaybackQueue(queue, tracks[0], tracks)} tracks={tracks} />
 }
