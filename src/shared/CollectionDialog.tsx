@@ -1,7 +1,8 @@
+import {isTopOverlay} from './overlayStack'
 import {usePanelReveal} from './usePanelReveal'
 import {TrustedSurface} from './trustedSurface'
 import {useModalFocus} from './useModalFocus'
-import {Dialog, Sheet, OverlayRoot} from './Frames'
+import {Dialog, OverlayRoot} from './Frames'
 import {DialogScrollRegion} from './DialogScrollRegion'
 import {useOverlayDismiss} from './useOverlayDismiss'
 import {useVerticalDismiss} from './useVerticalDismiss'
@@ -181,7 +182,14 @@ export function CollectionDialog({
   const drag = useVerticalDismiss(panel, sheet && !closing && dismissible, requestClose)
   useOverlayDismiss(layer, true, requestClose, raise)
   useModalFocus(layer, true, undefined, focusOptions(initialFocus, restoreFocus, fallbackFocus))
-  const Panel = sheet ? Sheet : Dialog
+  // A sheet handle can disappear on rotation. Keep the existing focus
+  // whenever possible, and never steal focus from an overlay above us.
+  useLayoutEffect(() => {
+    const element = layer.current
+    if (!sheet && element && document.activeElement === document.body && isTopOverlay(element)) {
+      element.querySelector<HTMLElement>('header button, button:enabled, input:enabled')?.focus({preventScroll: true})
+    }
+  }, [sheet])
   const layerClasses = layerClassNames(sheet, stacked, scrollLayer, presentation, layerClassName)
   const panelClasses = panelClassNames(className, sheet, scrollLayer)
   return createPortal(
@@ -196,7 +204,9 @@ export function CollectionDialog({
       }}
     >
       <TrustedSurface.Provider value={trusted}>
-        <Panel
+        <Dialog
+          mode={sheet ? 'sheet' : 'dialog'}
+          inert={closing}
           data-host-trusted={trusted ? '' : undefined}
           ref={panel}
           data-dialog-motion=""
@@ -238,7 +248,7 @@ export function CollectionDialog({
             )}
           </header>
           {dialogBody({title, children, footer, hasFooter, scrollLayout, bodyScroll, scroll})}
-        </Panel>
+        </Dialog>
       </TrustedSurface.Provider>
     </OverlayRoot>,
     document.body

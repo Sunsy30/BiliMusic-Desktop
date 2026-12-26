@@ -1,3 +1,4 @@
+import {CollectionDialog} from '../../src/shared/CollectionDialog'
 import {useLayoutEffect, useState} from 'react'
 import {ActionMenu} from '../../src/shared/ActionMenu'
 import {SegmentedTabs} from '../../src/shared/SegmentedTabs'
@@ -132,3 +133,23 @@ function NavigationPreview() {
   )
 }
 export const Navigation = {render: NavigationPreview}
+
+function DialogPreview() {
+  const [open, setOpen] = useState(false)
+  useLayoutEffect(installWindowShortcuts, [])
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>
+        编辑搭配
+      </button>
+      {open && (
+        <CollectionDialog title="放弃未保存的修改？" presentation="auto" trusted onClose={() => setOpen(false)}>
+          <button type="button" className="ui-btn ui-btn-danger">
+            放弃修改
+          </button>
+        </CollectionDialog>
+      )}
+    </>
+  )
+}
+export const ResponsiveDialog = {render: DialogPreview}

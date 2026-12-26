@@ -53,7 +53,7 @@ export function LyricsChooser(p: Props) {
   const [updateMetadata, setUpdateMetadata] = useMatchMetadataPreference()
   const dialog = useRef<HTMLDivElement>(null)
   useModalFocus(dialog, !isMobile)
-  const dismiss = useDialogExit(dialog, !isMobile, p.onClose)
+  const {dismiss, exitProps} = useDialogExit(dialog, !isMobile, p.onClose)
   useOverlayDismiss(dialog, !isMobile, dismiss)
   const manualInput = useRef<HTMLTextAreaElement>(null)
   const toggleManual = () => {
@@ -261,6 +261,7 @@ export function LyricsChooser(p: Props) {
   return (
     <OverlayRoot
       ref={dialog}
+      {...exitProps}
       data-dialog-motion=""
       className="lyric-chooser-backdrop"
       role="presentation"

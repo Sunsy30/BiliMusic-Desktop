@@ -142,7 +142,8 @@ const {
       setup(builder) {
         builder.onResolve({filter: /^(react|\.\.\/services\/platform)$/}, args => ({path: args.path, namespace: 'fixtures'}))
         builder.onLoad({filter: /.*/, namespace: 'fixtures'}, args => ({
-          contents: args.path === 'react' ? 'export const useLayoutEffect = effect => captureEffect(effect); export const useEffect = useLayoutEffect; export const useState = initial => [retainedState ?? (typeof initial === "function" ? initial() : initial), captureState];' : 'export const isLargeScreen = largeEdition;'
+          contents:
+            args.path === 'react' ? 'export const useLayoutEffect = effect => captureEffect(effect); export const useEffect = useLayoutEffect; export const useState = initial => [retainedState ?? (typeof initial === "function" ? initial() : initial), captureState];' : 'export const isLargeScreen = largeEdition;'
         }))
       }
     }
