@@ -89,9 +89,31 @@ const windows = [
   ['floating-unlock', 'lyrics-unlock', '.floating-unlock-window', 64, 48],
   ['tray', 'tray', '.tray-player', 360, 460]
 ]
+async function navigation(page) {
+  const rail = page.locator('.rail-button')
+  const measure = () => rail.evaluate(el => [el.getBoundingClientRect().width, Number(getComputedStyle(el).opacity)])
+  for (const width of [390, 320]) {
+    await page.setViewportSize({width, height: 700})
+    for (const reducedMotion of ['reduce', 'no-preference']) {
+      await page.emulateMedia({reducedMotion})
+      await rail.hover()
+      const [before, opacity] = await measure()
+      await page.mouse.down()
+      await page.waitForFunction(() => document.querySelector('.rail-button:active') && !document.querySelector('.rail-button').getAnimations().length)
+      const [pressed, feedback] = await measure()
+      assert.ok(feedback < opacity)
+      assert.ok(Math.abs(pressed / before - (reducedMotion === 'reduce' ? 1 : 0.97)) < 0.001)
+      await page.mouse.up()
+      await page.waitForFunction(() => !document.querySelector('.rail-button').getAnimations().length)
+      assert.deepEqual(await measure(), [before, opacity])
+    }
+  }
+}
+
 function scenarios(cases) {
   const scenarios = []
   if (cases.has('controls')) {
+    scenarios.push({name: 'navigation', dir: 'artifacts/ui-plugin/storybook', url: 'iframe.html?id=library-tools--navigation&viewMode=story', target: '.rail-button', width: 390, height: 700, action: navigation})
     for (const name of ['ready', 'light', 'plugin', 'empty', 'disabled', 'loading', 'long', 'error-state', 'selected']) {
       const phone = ['ready', 'plugin', 'long', 'error-state'].includes(name)
       scenarios.push({name, dir: 'artifacts/ui-plugin/storybook', url: 'iframe.html?id=library-tools--' + name + '&viewMode=story', target: '.preview', width: phone ? 393 : 764, height: phone ? 852 : 640, action: controls})
