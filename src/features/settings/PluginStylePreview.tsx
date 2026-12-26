@@ -9,7 +9,6 @@ import {createExtensionTheme, type InstalledTheme} from '../plugins/theme'
 import {CompositionPreview} from './CompositionPreview'
 import {stylePages, type PreviewTheme, type StylePackage} from './pluginStylePages'
 import {PluginIconThemeChoices} from './PluginIconThemeChoices'
-import '../../styles/visual-composition.css'
 import '../../styles/composition-editor.css'
 import '../lyrics/lyrics-backdrop.css'
 import './plugin-style-preview.css'
@@ -96,6 +95,8 @@ function usePreviewSwipe(step: (offset: number) => void) {
     event.currentTarget.style.removeProperty('--gallery-drag')
   }
   return {
+    // Preserve native scrolling and zoom on WebKit versions without directional touch-action.
+    style: globalThis.CSS?.supports?.('touch-action', 'pan-y pinch-zoom') ? {touchAction: 'pan-y pinch-zoom'} : undefined,
     onPointerDown(event: DragEvent) {
       if (event.pointerType === 'mouse' || !event.isPrimary) return
       drag.current = {id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp}
@@ -180,7 +181,7 @@ function Gallery({pages, plugin, version, platform}: Readonly<Props & {pages: Pa
             </div>
           )}
         </div>
-        <div className="style-gallery-viewport" ref={viewport} data-paged={multiple || undefined} {...(multiple ? swipe : {})}>
+        <div className="style-gallery-viewport" ref={viewport} {...(multiple ? swipe : {})}>
           <PageBoundary key={index}>
             <div className="style-gallery-canvas" inert aria-hidden="true">
               {page.kind === 'layout' && <CompositionPreview {...page.props} demoPlaying={canPlay && visible && !paused} />}

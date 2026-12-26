@@ -164,7 +164,8 @@ test('asset requests are per theme, shared across modes, and keep a usable palet
   expect(invoke).toHaveBeenCalledTimes(3)
 })
 
-test('multi-set icon pages accept horizontal swipes, leave vertical scroll alone and release capture on cancellation', async () => {
+test.each([true, false])('multi-set icon pages preserve scrolling and release cancelled swipes (directional touch-action=%s)', async supported => {
+  vi.stubGlobal('CSS', {...globalThis.CSS, supports: (key: string, value: string) => supported && key === 'touch-action' && value === 'pan-y pinch-zoom'})
   const bundle = example('material-icons')
   const {manifest, documents} = bundle
   const first = manifest.contributes!.iconThemes![0]
@@ -175,6 +176,7 @@ test('multi-set icon pages accept horizontal swipes, leave vertical scroll alone
   const {container, findByLabelText} = render(preview(bundle))
   const next = await findByLabelText('下一页预览')
   const viewport = container.querySelector<HTMLElement>('.style-gallery-viewport')!
+  expect(viewport.style.touchAction || '').toBe(supported ? 'pan-y pinch-zoom' : '')
   const touch = (type: string, clientX: number, clientY = 120) => {
     const event = new MouseEvent(type, {clientX, clientY, bubbles: true})
     fireEvent(viewport, Object.assign(event, {pointerId: 7, pointerType: 'touch', isPrimary: true}))
