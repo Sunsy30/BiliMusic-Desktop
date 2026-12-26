@@ -1,18 +1,18 @@
 html[data-mini-player],html[data-mini-player] body,html[data-mini-player] #root { width:100%;height:100%;min-width:0;min-height:0;overflow:hidden; }
 html[data-mini-player],html[data-mini-player] body,html[data-mini-player] #root { background:transparent!important; }
 .app-shell[hidden] { display:none!important; }
-.mini-player { position:fixed;inset:0;display:grid;grid-template-columns:14px 42px minmax(50px,1fr) auto;grid-template-rows:44px 8px;align-content:center;align-items:center;gap:0 7px;padding:7px 12px 7px 6px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:16px;isolation:isolate;outline:none;user-select:none;-webkit-user-select:none; }
+.mini-player { position:fixed;inset:0;display:grid;grid-template-columns:24px 42px minmax(50px,1fr) auto;grid-template-rows:44px 8px;align-content:center;align-items:center;gap:0 7px;padding:7px 12px 7px 6px;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:16px;isolation:isolate;outline:none;user-select:none;-webkit-user-select:none; }
 .mini-player[data-queue-open] { grid-template-rows:44px 8px minmax(0,1fr);align-content:start; }
 .mini-player-drag { position:absolute;inset:0;z-index:-1; }
 .mini-player button { display:grid;place-items:center;min-width:24px;height:30px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted);font-family:inherit;cursor:pointer; }
-.mini-player button:hover { color:var(--ink);background:color-mix(in srgb,var(--muted) 10%,transparent); }
+@media (hover: hover) and (pointer: fine) { .mini-player button:hover { color:var(--ink);background:color-mix(in srgb,var(--muted) 10%,transparent); } }
 .mini-player button:disabled { opacity:.4;cursor:default; }
 .mini-player button:focus-visible { outline:2px solid var(--cyan);outline-offset:1px; }
 .mini-player-error { position:fixed;inset:auto 22px 6px 100px;display:flex;align-items:center;gap:6px;z-index:10;background:var(--panel);color:var(--coral);font-size:var(--text-11);border-radius:6px;padding:4px 8px; }
 .mini-player-error span { flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis; }
 .mini-player-error button { display:grid;place-items:center;border:0;background:none;color:inherit;padding:0;cursor:pointer; }
 .mini-window-actions { display:flex;flex-direction:column;gap:0;align-self:center; }
-.mini-window-actions button { width:14px;min-width:14px;height:20px;color:var(--faint); }
+.mini-window-actions button { width:24px;min-width:24px;height:24px;color:var(--faint); }
 .mini-player .mini-artwork-button { display:block;width:42px;height:42px;padding:0;overflow:hidden;border-radius:9px; }
 .mini-artwork-button .artwork { width:100%;height:100%; }
 .mini-player-info { display:grid;min-width:0;gap:3px;align-self:center;cursor:grab; }
@@ -52,5 +52,5 @@ html[data-mini-player],html[data-mini-player] body,html[data-mini-player] #root 
 /* Header actions share the same plain icon treatment as playback controls. */
 .topbar-actions > button,.app-shell .lyrics-actions > button { display:grid;place-items:center;width:36px;height:36px;min-width:36px;padding:0;border:0;border-radius:10px;background:transparent;color:var(--muted);box-shadow:none; }
 .app-shell .lyrics-actions > .lyrics-subtitle-toggle[aria-pressed] { padding:0;border:0;background:transparent;box-shadow:none; }
-.topbar-actions > button:hover,.lyrics-actions > button:hover { color:var(--ink);background:color-mix(in srgb,var(--muted) 9%,transparent); }
+@media (hover: hover) and (pointer: fine) { .topbar-actions > button:hover, .lyrics-actions > button:hover { color:var(--ink);background:color-mix(in srgb,var(--muted) 9%,transparent); } }
 .lyrics-actions > button[aria-pressed="true"] { color:var(--cyan); }

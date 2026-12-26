@@ -274,7 +274,7 @@
 
 
 .collection-resume { display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px;padding:8px 12px;border:0;border-radius:20px;background:var(--playing-row-surface);color:var(--cyan);font:inherit;font-size:var(--text-12);font-weight:600;cursor:pointer; }
-.collection-resume:hover { background:color-mix(in srgb,var(--cyan) 13%,transparent); }
+@media (hover: hover) and (pointer: fine) { .collection-resume:hover { background:color-mix(in srgb,var(--cyan) 13%,transparent); } }
 .collection-resume:focus-visible { outline:2px solid var(--cyan);outline-offset:2px; }
 .collection-resume:disabled { opacity:.65; }
 .creator-row { display:flex;align-items:center;gap:14px;padding:14px 0;border-bottom:1px solid var(--line); }
@@ -299,7 +299,7 @@
 .creator-sidebar-row strong { font-size:var(--text-12); }
 .creator-sidebar-row small { font-size:var(--text-10); }
 .lyrics-track-meta .lyrics-uploader { display:inline-block;padding:0;border:0;background:transparent;color:var(--muted);font-size:var(--text-12);text-align:left;cursor:pointer; }
-.lyrics-track-meta .lyrics-uploader:hover { color:var(--cyan); }
+@media (hover: hover) and (pointer: fine) { .lyrics-track-meta .lyrics-uploader:hover { color:var(--cyan); } }
 @media(max-width:960px) {
   .video-part-copy > strong { white-space:normal;line-height:1.45; }
 }
@@ -420,7 +420,7 @@
 
 .batch-match-control { display:inline-flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap; }
 .batch-match-control>button { display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:var(--ink);font:inherit;cursor:pointer; }
-.batch-match-control>button:hover { background:transparent;color:var(--cyan); }
+@media (hover: hover) and (pointer: fine) { .batch-match-control>button:hover { background:transparent;color:var(--cyan); } }
 .batch-match-control>button:disabled { opacity:.45;cursor:default; }
 .batch-match-progress { display:inline-flex;align-items:center;gap:5px;color:var(--muted);font-size:var(--text-12); }
 .linked-match-status { display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0 12px; }

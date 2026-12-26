@@ -11,7 +11,7 @@
   color: var(--ink);
   box-shadow: 0 3px 12px rgba(0, 0, 0, .11);
 }
-.playlist-back-top.icon-action:hover { color: var(--cyan); }
+@media (hover: hover) and (pointer: fine) { .playlist-back-top.icon-action:hover { color: var(--cyan); } }
 .playlist-back-top:focus-visible, .playlist-duplicate-row label:focus-within {
   outline: 2px solid var(--cyan);
   outline-offset: 2px;

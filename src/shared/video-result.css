@@ -68,8 +68,8 @@
   opacity: 0;
 }
 @media (hover: hover) {
-  .video-result-row:hover:not([data-current-row]) { background: var(--panel-raised); }
-  .video-result-play:hover:not(:disabled) .video-result-play-icon { opacity: 1; }
+  @media (hover: hover) and (pointer: fine) { .video-result-row:hover:not([data-current-row]) { background: var(--panel-raised); } }
+  @media (hover: hover) and (pointer: fine) { .video-result-play:hover:not(:disabled) .video-result-play-icon { opacity: 1; } }
 }
 .video-result-play:focus-visible .video-result-play-icon { opacity: 1; }
 .video-result-copy {

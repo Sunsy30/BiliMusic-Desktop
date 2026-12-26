@@ -317,10 +317,10 @@
   cursor: pointer;
   user-select: none;
 }
-.inputClear:hover {
+@media (hover: hover) and (pointer: fine) { .inputClear:hover {
   color: var(--ink);
   background: var(--line);
-}
+} }
 .fieldDescription {
   margin-top: 4px;
   color: var(--muted);

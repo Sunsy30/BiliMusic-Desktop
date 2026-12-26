@@ -40,7 +40,7 @@
   text-overflow: ellipsis;
 }
 .search-history-shortcuts > button + button { margin-left: 6px; }
-.search-history-strip button:hover { color: var(--cyan); }
+@media (hover: hover) and (pointer: fine) { .search-history-strip button:hover { color: var(--cyan); } }
 .search-history-strip button:focus-visible,
 .search-history-dialog button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 
@@ -81,7 +81,7 @@
 }
 .search-history-items button > svg { flex-shrink: 0; margin-right: 10px; color: var(--muted); }
 .search-history-items button > span { min-width: 0; word-break: break-word; overflow-wrap: anywhere; }
-.search-history-dialog .search-history-items button:hover { background: var(--panel-raised); }
+@media (hover: hover) and (pointer: fine) { .search-history-dialog .search-history-items button:hover { background: var(--panel-raised); } }
 .search-history-actions { flex-shrink: 0; display: flex; justify-content: flex-end; margin-top: 8px; }
 .search-history-actions > button { min-height: 40px; color: var(--muted); }
 .search-history-dialog .search-history-empty { margin: 10px 3px; }

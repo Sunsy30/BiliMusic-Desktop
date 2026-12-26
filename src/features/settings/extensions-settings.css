@@ -116,14 +116,10 @@
 /* Touch WebViews keep :hover after a press, which left plugin cards and
    buttons painted in --panel-raised (pure white on light themes). */
 @media (hover: hover) {
-  .extension-settings .plugin-tabs button:hover,
-  .extension-settings .plugin-refresh:hover,
-  .extension-settings .plugin-search button:hover,
-  .extension-settings .plugin-secondary:not(:disabled):hover,
-  .extension-settings .plugin-stars button:hover {
+  @media (hover: hover) and (pointer: fine) { .extension-settings .plugin-tabs button:hover, .extension-settings .plugin-refresh:hover, .extension-settings .plugin-search button:hover, .extension-settings .plugin-secondary:not(:disabled):hover, .extension-settings .plugin-stars button:hover {
     background: var(--panel-raised);
     color: var(--ink);
-  }
+  } }
 }
 .plugin-list {
   list-style: none;
@@ -154,7 +150,7 @@
 .plugin-entry:last-child .plugin-entry-main { border-radius: 0 0 13px 13px; }
 .plugin-entry:only-child .plugin-entry-main { border-radius: 13px; }
 @media (hover: hover) {
-  .extension-settings .plugin-entry-main:hover { background: var(--panel-raised); }
+  @media (hover: hover) and (pointer: fine) { .extension-settings .plugin-entry-main:hover { background: var(--panel-raised); } }
 }
 .plugin-icon {
   position: relative;
@@ -283,8 +279,7 @@
   font-weight: 700;
 }
 @media (hover: hover) {
-  .extension-settings .plugin-primary:hover,
-  .extension-settings .plugin-detail-actions .plugin-primary:hover { background: var(--panel); color: var(--cyan); }
+  @media (hover: hover) and (pointer: fine) { .extension-settings .plugin-primary:hover, .extension-settings .plugin-detail-actions .plugin-primary:hover { background: var(--panel); color: var(--cyan); } }
 }
 .extension-settings .plugin-detail-actions .plugin-danger { color: var(--coral); }
 .plugin-remove-data { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-13); color: var(--ink); }
@@ -430,9 +425,9 @@
   font: inherit;
   cursor: pointer;
 }
-.extension-preview-link:hover {
+@media (hover: hover) and (pointer: fine) { .extension-preview-link:hover {
   border-color: var(--brand-accent);
-}
+} }
 .extension-preview-link:focus-visible {
   outline: 2px solid var(--cyan);
   outline-offset: 2px;
@@ -591,11 +586,14 @@
   color: var(--ui-button-ink, var(--ink));
   font-size: var(--text-rem-1);
 }
-.plugin-appearance-setting.large-setting-row .plugin-appearance-options > .ui-btn:hover,
 .plugin-appearance-setting.large-setting-row .plugin-appearance-options > .ui-btn[aria-pressed="true"] {
   border-color: var(--cyan);
   background: var(--panel-raised);
 }
+@media (hover: hover) and (pointer: fine) { .plugin-appearance-setting.large-setting-row .plugin-appearance-options > .ui-btn:hover {
+  border-color: var(--cyan);
+  background: var(--panel-raised);
+} }
 
 .plugin-icon-theme-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .plugin-icon-theme-preview {

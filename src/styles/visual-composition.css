@@ -1183,8 +1183,8 @@
   }
 
   :root[data-layout='mobile'] .app-shell > .builtin-page-layout .player-dock .progress input[type='range'] {
-    height: 20px;
-    min-height: 20px;
+    height: 32px;
+    min-height: 32px;
   }
 
   :root[data-layout='mobile'] .builtin-page-layout .dock-controls > [data-region] > button {

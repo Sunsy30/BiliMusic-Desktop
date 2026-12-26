@@ -11,7 +11,7 @@ html:root[data-aux-window="tray"],
 .tray-player {
   height: 100%;
   display: grid;
-  grid-template-rows: minmax(40px, 1fr) 16px 34px 25px;
+  grid-template-rows: minmax(40px, 1fr) 16px 34px 28px;
   gap: 4px;
   padding: 9px 11px 6px;
   border: 1px solid var(--line);
@@ -93,7 +93,7 @@ html:root[data-aux-window="tray"],
   cursor: pointer;
 }
 .tray-player button:disabled { opacity: .4; cursor: default; }
-.tray-player button:enabled:hover { background: var(--line); color: var(--ink); }
+@media (hover: hover) and (pointer: fine) { .tray-player button:enabled:hover { background: var(--line); color: var(--ink); } }
 .tray-player button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 1px; }
 .tray-player-controls button { width: 32px; height: 30px; padding: 0; }
 .tray-player-controls .tray-player-toggle {
@@ -103,14 +103,14 @@ html:root[data-aux-window="tray"],
   color: var(--base);
   background: var(--cyan);
 }
-.tray-player-controls .tray-player-toggle:enabled:hover {
+@media (hover: hover) and (pointer: fine) { .tray-player-controls .tray-player-toggle:enabled:hover {
   color: var(--base);
   background: color-mix(in srgb, var(--cyan) 88%, var(--ink));
-}
+} }
 .tray-player-actions {
   justify-content: space-between;
   border-top: 1px solid var(--line);
   padding-top: 2px;
 }
-.tray-player-actions button { height: 22px; padding: 0 4px; font-size: var(--text-11); white-space: nowrap; }
-.tray-player-actions button:last-child:enabled:hover { color: var(--coral); }
+.tray-player-actions button { height: 28px; padding: 0 4px; font-size: var(--text-11); white-space: nowrap; }
+@media (hover: hover) and (pointer: fine) { .tray-player-actions button:last-child:enabled:hover { color: var(--coral); } }

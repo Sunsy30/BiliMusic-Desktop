@@ -68,7 +68,7 @@
 .playlist-link-mark { display:inline-block;vertical-align:-2px;margin-left:6px;color:var(--muted);flex-shrink:0; }
 .playlist-destinations { display:grid;gap:4px;max-height:50dvh;overflow:auto;overscroll-behavior:contain; }
 .playlist-destinations > button { display:grid;grid-template-columns:40px minmax(0,1fr) 20px;align-items:center;gap:12px;min-height:66px;padding:10px;border:0;border-radius:12px;background:transparent;text-align:left;color:var(--ink); }
-.playlist-destinations > button:hover { background:var(--line); }
+@media (hover: hover) and (pointer: fine) { .playlist-destinations > button:hover { background:var(--line); } }
 .playlist-destinations > button > span:nth-child(2) { display:grid;gap:5px;min-width:0; }
 .playlist-destinations strong { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--text-14); }
 .playlist-destinations small,.playlist-capability-note { color:var(--muted);font-size:var(--text-12);line-height:1.6; }

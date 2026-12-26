@@ -54,20 +54,22 @@
   color: var(--extension-accent-foreground, #ffffff);
   background: var(--cyan);
 }
-:root[data-extension-theme][data-layout="large"] .large-primary:hover,
-:root[data-extension-theme][data-layout="large"] .large-play:hover {
+@media (hover: hover) and (pointer: fine) { :root[data-extension-theme][data-layout="large"] .large-primary:hover, :root[data-extension-theme][data-layout="large"] .large-play:hover {
   color: var(--extension-accent-foreground, #ffffff);
   background: var(--extension-accent-hover);
-}
+} }
 :root[data-extension-theme] .collection-filters > button[aria-pressed=true],
 :root[data-extension-theme][data-layout="large"] .large-nav-items > button[aria-current="page"],
 :root[data-extension-theme][data-layout="large"] .large-tabs > button[aria-selected="true"],
 :root[data-extension-theme] .brand-mark,
-:root[data-extension-theme] .coral-bg,
-:root[data-extension-theme] .parts-list .video-part-play:not([aria-current="true"]):hover {
+:root[data-extension-theme] .coral-bg {
   color: var(--cyan);
   background: var(--extension-accent-tint);
 }
+@media (hover: hover) and (pointer: fine) { :root[data-extension-theme] .parts-list .video-part-play:not([aria-current="true"]):hover {
+  color: var(--cyan);
+  background: var(--extension-accent-tint);
+} }
 :root[data-extension-theme] input[type="checkbox"].track-select {
   --checkbox-accent: var(--cyan);
 }

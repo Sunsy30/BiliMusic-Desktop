@@ -80,8 +80,8 @@
 .library-panel .library-action-rail>.library-import-action>span,
 .listening-library .library-action-rail>.library-import-action>span { display:inline;font-size:inherit; }
 .library-panel .library-action-rail>.library-import-action { font-size:var(--text-11); }
-.library-panel .library-action-rail button:is(:hover,:focus-visible),
-.listening-library .library-action-rail button:is(:hover,:focus-visible) { color:var(--cyan);background:color-mix(in srgb,var(--cyan) 8%,transparent); }
+.library-panel .library-action-rail button:is(:focus-visible),.listening-library .library-action-rail button:is(:focus-visible) { color:var(--cyan);background:color-mix(in srgb,var(--cyan) 8%,transparent); }
+@media (hover: hover) and (pointer: fine) { .library-panel .library-action-rail button:hover, .listening-library .library-action-rail button:hover { color:var(--cyan);background:var(--line); } }
 .library-panel .library-action-rail button.organizer-done,
 .listening-library .library-action-rail button.organizer-done { color:var(--cyan); }
 .library-panel .library-action-rail button:disabled,.listening-library .library-action-rail button:disabled { opacity:.4;cursor:default; }
