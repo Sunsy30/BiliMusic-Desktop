@@ -2,7 +2,8 @@ import {useLayoutEffect, useRef, type RefObject} from 'react'
 import {findScrollRoot, measureScrollOcclusion} from './scrollLayout'
 
 function scrollToCurrentRow(host: HTMLElement | null, rowId: string, manual = false) {
-  const row = host?.querySelector<HTMLElement>(`[data-current-row="${CSS.escape(rowId)}"]`)
+  const id = CSS.escape(rowId)
+  const row = host?.querySelector<HTMLElement>(`[data-current-row="${id}"]`) ?? host?.querySelector<HTMLElement>(`[data-locate-group="${id}"] [data-current-row]`)
   if (!row) {
     if (!host?.dispatchEvent || !host.ownerDocument?.defaultView) return false
     const jump = new host.ownerDocument.defaultView.CustomEvent('locate-row', {cancelable: true, detail: rowId})

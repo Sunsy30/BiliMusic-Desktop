@@ -5,12 +5,14 @@ export const THEME_PARTS = Object.freeze({
   button: Object.freeze(['primary', 'secondary', 'ghost', 'danger', 'plain'] as const),
   card: Object.freeze(['featured', 'group', 'item', 'plain'] as const),
   cover: Object.freeze(['artwork', 'avatar', 'thumbnail'] as const),
+  'cover-frame': Object.freeze(['dock'] as const),
   select: Object.freeze([] as const),
   menu: Object.freeze(['select', 'actions', 'sheet'] as const),
-  option: Object.freeze([] as const)
+  option: Object.freeze([] as const),
+  'track-row': Object.freeze([] as const)
 } as const)
 
-export const THEME_STYLE_STATES = Object.freeze(['hover', 'active', 'focus-visible', 'disabled', 'selected', 'pressed', 'expanded'] as const)
+export const THEME_STYLE_STATES = Object.freeze(['hover', 'active', 'focus-visible', 'disabled', 'selected', 'pressed', 'expanded', 'current'] as const)
 
 /** Colours a declaration may reference. They resolve through the active theme mode. */
 export const THEME_STYLE_COLORS = Object.freeze({
@@ -319,9 +321,10 @@ const selectors: Record<ThemeStyleState, string> = {
   active: ':active',
   'focus-visible': ':focus-visible',
   disabled: ':is(:disabled, [aria-disabled="true"])',
-  selected: '[aria-selected="true"]',
+  selected: ':is([aria-selected="true"], [data-selected="true"])',
   pressed: '[aria-pressed="true"]',
-  expanded: '[aria-expanded="true"]'
+  expanded: '[aria-expanded="true"]',
+  current: '[data-current-row]'
 }
 const normalizers: Record<string, Normalizer> = {
   color: textColor,

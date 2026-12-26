@@ -1057,7 +1057,9 @@ export function App() {
     >
       {mode === 'desktop' && (
         <>
-          <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
+          <span className="dock-cover-frame" data-theme-part="cover-frame" data-theme-variant="dock">
+            <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
+          </span>
           <span className="dock-track-copy">
             <strong>{chapters.song?.title || current?.title || '尚未播放'}</strong>
             <small>{current ? playingArtist : '从音乐库选择歌曲'}</small>
@@ -1197,7 +1199,9 @@ export function App() {
     >
       {!(wideTabletDock && showCollapse) && (
         <>
-          <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
+          <span className="dock-cover-frame" data-theme-part="cover-frame" data-theme-variant="dock">
+            <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
+          </span>
           <span className="dock-track-copy">
             <strong>{chapters.song?.title || current?.title || '尚未播放'}</strong>
             <small>{current ? playingArtist : '从音乐库选择歌曲'}</small>
@@ -1652,7 +1656,7 @@ export function App() {
                   </button>
                 </div>
                 {current && (
-                  <button className="hero-cover-button" onClick={event => showLyrics(event.currentTarget, !compactPlayer || event.detail === 0)} aria-label="查看当前歌曲歌词">
+                  <button className="hero-cover-button" data-theme-part="cover-frame" onClick={event => showLyrics(event.currentTarget, !compactPlayer || event.detail === 0)} aria-label="查看当前歌曲歌词">
                     <Artwork src={current.coverUrl} adaptAspect visualRole="artwork" visualKey={`track:${current.id}`} />
                   </button>
                 )}
@@ -1731,6 +1735,7 @@ export function App() {
                           return (
                             <div
                               className="track-row playing-row"
+                              data-theme-part="track-row"
                               data-visual-role="container"
                               data-visual-key={`track-row:${track.id}`}
                               data-offline-unavailable={offlineUnavailable(track, offline) || undefined}

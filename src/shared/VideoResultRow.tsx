@@ -25,6 +25,7 @@ export function VideoResultRow({
   publishedAt,
   access,
   currentId,
+  selected,
   disabled,
   playback,
   onClick,
@@ -45,6 +46,7 @@ export function VideoResultRow({
   readonly publishedAt?: number
   readonly access?: BiliVideoAccess
   readonly currentId?: string
+  readonly selected?: boolean
   readonly disabled?: boolean
   readonly playback?: boolean
   readonly onClick: () => void
@@ -53,7 +55,7 @@ export function VideoResultRow({
 }) {
   const showStats = playCount !== undefined || Boolean(publishedAt)
   return (
-    <div className="video-result-row playing-row" data-current-row={currentId} data-visual-role={visualKey ? 'container' : undefined} data-visual-key={visualKey ? `video:${visualKey}` : undefined}>
+    <div className="video-result-row playing-row" data-theme-part="track-row" data-current-row={currentId} data-selected={selected ? 'true' : undefined} data-visual-role={visualKey ? 'container' : undefined} data-visual-key={visualKey ? `video:${visualKey}` : undefined}>
       <button type="button" className="video-result-play" aria-label={ariaLabel} aria-current={currentId ? 'true' : undefined} data-focus={focusId} disabled={disabled} onContextMenu={onContextMenu} onClick={playback ? playbackClick(onClick, '.video-result-cover') : onClick}>
         <span className="video-result-cover">
           <Artwork variant="thumbnail" src={coverUrl} elementRef={coverRef} visualRole={visualKey ? 'artwork' : undefined} visualKey={visualKey ? `video:${visualKey}` : undefined} />

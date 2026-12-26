@@ -544,7 +544,9 @@ export function LargePlayer({
             )}
           </div>
         ) : (
-          <Artwork adaptAspect variant="progressive" className="large-player-cover" src={current.coverUrl} onAspectRatio={ratio => setCoverAspect({url: current.coverUrl, ratio})} />
+          <span className="large-player-cover" data-theme-part="cover-frame">
+            <Artwork adaptAspect variant="progressive" className="large-player-cover-artwork" src={current.coverUrl} onAspectRatio={ratio => setCoverAspect({url: current.coverUrl, ratio})} />
+          </span>
         )}
       </div>
       {video && !fullscreen && (

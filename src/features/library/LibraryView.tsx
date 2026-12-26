@@ -419,6 +419,7 @@ export function LibraryView({
               return (
                 <article
                   {...measure}
+                  data-theme-part="track-row"
                   data-row-id={track.id}
                   data-material-role="row"
                   className={selection.selecting ? 'library-track selecting' : 'library-track playing-row'}
@@ -426,6 +427,7 @@ export function LibraryView({
                   data-offline-unavailable={unavailable || undefined}
                   data-import-entry={entry?.entryId}
                   data-current-row={currentId === track.id ? track.id : undefined}
+                  data-selected={selection.ids.has(track.id) ? 'true' : undefined}
                   key={track.id}
                   onDoubleClick={event => {
                     if (selection.selecting || unavailable || (event.target as Element).closest('button, a, input, label, [role="button"]')) {

@@ -1479,7 +1479,7 @@ export function LyricsView({
   const mediaPane = (
     <div className="lyrics-media" ref={artworkFit.stage} data-volume-accessory={mediaMode === 'cover' && Accessory && accessoryVisible ? accessoryMode : undefined}>
       {Accessory && mediaMode === 'cover' && <Accessory surface="compact-player" setLyrics={setLyricsFocus} onAvailable={setAccessoryVisible} />}
-      <div ref={videoCover} style={artworkFit.style} className={mediaMode === 'video' ? 'lyrics-cover video-active' : 'lyrics-cover'} data-swipe-cover={swipeCover || undefined} data-media-mode={mediaMode} {...(swipeCover ? coverDrag : {})}>
+      <div ref={videoCover} style={artworkFit.style} className={mediaMode === 'video' ? 'lyrics-cover video-active' : 'lyrics-cover'} data-theme-part={mediaMode === 'cover' ? 'cover-frame' : undefined} data-swipe-cover={swipeCover || undefined} data-media-mode={mediaMode} {...(swipeCover ? coverDrag : {})}>
         {videoUrl && mediaMode === 'video' && <SyncedVideo key={videoScope} onReload={reloadVideo} src={videoUrl} poster={coverUrl} track={current} codecs={videoSource?.codecs} diagnostic={videoSource?.diagnostic} active suspended={!open} onReady={markVideoReady} onFailed={failVideo} />}
         {mediaMode === 'video' ? (
           <>

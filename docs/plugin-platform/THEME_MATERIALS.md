@@ -159,7 +159,7 @@ npx --yes @bilimusic/plugin-tools@1.5.0 dev .
 
 ## 组件部件与受控样式
 
-`material` 作用于声明过的区域材质；具体组件的形状、描边、排版、硬阴影和按压反馈由主题的 `styles` 控制，只开放公开的 `button`、`card`、`cover`、`select`、`menu`、`option` 部件与受限属性，颜色引用 `--theme-*` 令牌。配色文档新增的可选键 `brand`、`brandForeground`、`shadow` 为精确品牌填充与硬阴影提供颜色。详见[主题部件与受控样式](THEME_PARTS.md)。
+`material` 作用于声明过的区域材质；具体组件的形状、描边、排版、硬阴影和按压反馈由主题的 `styles` 控制，只开放公开的 `button`、`card`、`cover`、`cover-frame`、`select`、`menu`、`option`、`track-row` 部件与受限属性，颜色引用 `--theme-*` 令牌。配色文档新增的可选键 `brand`、`brandForeground`、`shadow` 为精确品牌填充与硬阴影提供颜色。详见[主题部件与受控样式](THEME_PARTS.md)。
 
 ## 降级与验证
 

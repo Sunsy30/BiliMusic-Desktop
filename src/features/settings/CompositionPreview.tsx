@@ -256,7 +256,7 @@ function PreviewCoverMedia() {
   const coverUrl = useVisualPlaybackSelector(state => state.current?.coverUrl)
   return (
     <div className="lyrics-media">
-      <div className="lyrics-cover">
+      <div className="lyrics-cover" data-theme-part="cover-frame">
         <Artwork src={coverUrl} adaptAspect variant="progressive" />
       </div>
     </div>
@@ -276,7 +276,9 @@ function PreviewCollapseButton() {
   const current = useVisualPlaybackSelector(state => state.current)
   return (
     <button type="button" className="dock-track" data-visual-control="collapse" data-visual-binding="collapse" aria-label="收起歌词" onClick={() => undefined}>
-      <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect />
+      <span className="dock-cover-frame" data-theme-part="cover-frame" data-theme-variant="dock">
+        <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect />
+      </span>
       <span className="dock-track-copy">
         <strong>{current?.title || '清梦测试曲'}</strong>
         <small>{current?.artist || '歌手未知'}</small>
@@ -312,7 +314,9 @@ function PreviewLargeCover() {
   return (
     <div className="large-media-stage">
       <div className="large-media-frame">
-        <Artwork className="large-player-cover" src={coverUrl} adaptAspect variant="progressive" />
+        <span className="large-player-cover" data-theme-part="cover-frame">
+          <Artwork className="large-player-cover-artwork" src={coverUrl} adaptAspect variant="progressive" />
+        </span>
       </div>
     </div>
   )

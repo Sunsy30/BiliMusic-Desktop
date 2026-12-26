@@ -108,7 +108,7 @@
 
 .library-toolbar-icons > .locate-current-button > svg { width:18px;height:18px; }
 @media (hover: hover) and (pointer: fine) { .library-toolbar-icons > button.locate-current-button:hover:not(:disabled) { color:var(--cyan);border-color:transparent;background:var(--material-panel, var(--panel-raised)); } }
-.library-list-toolbar-compact:not([data-search-open]) .library-toolbar-icons>button.ui-btn.locate-current-button { display:inline-flex; }
+.library-list-toolbar-compact:not([data-search-open]) .library-toolbar-icons>button.locate-current-button { display:inline-flex; }
 /* Keep the action row intact. Reserve a full touch target for every icon
    before spending the available space on button labels. */
 @media(max-width:480px) {

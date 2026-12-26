@@ -67,7 +67,7 @@ export function EntryList({queue, sorting, locateHost, compact, list}: Readonly<
             if (entryPlayer.queue?.queueId === queue.queueId) void entryPlayer.select(id)
           }
           return (
-            <div {...measure} className="entry-queue-row" data-current-row={selected ? id : undefined}>
+            <div {...measure} className="entry-queue-row" data-theme-part="track-row" data-current-row={selected ? id : undefined}>
               <button type="button" className="entry-queue-play" data-row-primary="" data-focus={'queue-entry-' + id} aria-current={selected || undefined} aria-label={(row.status === 'unavailable' ? '重试 ' : '播放 ') + title} onClick={select}>
                 <span>{selected && row.status === 'ready' ? <PlayingMark /> : index + 1}</span>
                 <strong>

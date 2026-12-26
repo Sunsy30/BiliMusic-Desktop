@@ -47,12 +47,14 @@ export const COMPONENT_CATALOG_THEME_PARTS: Readonly<Record<string, readonly str
   'button': ['primary', 'secondary', 'ghost', 'danger', 'plain'],
   'card': ['featured', 'group', 'item', 'plain'],
   'cover': ['artwork', 'avatar', 'thumbnail'],
+  'cover-frame': ['dock'],
   'select': [],
   'menu': ['select', 'actions', 'sheet'],
-  'option': []
+  'option': [],
+  'track-row': []
 })
 
-export const COMPONENT_CATALOG_THEME_STATES: readonly string[] = Object.freeze(['hover', 'active', 'focus-visible', 'disabled', 'selected', 'pressed', 'expanded'])
+export const COMPONENT_CATALOG_THEME_STATES: readonly string[] = Object.freeze(['hover', 'active', 'focus-visible', 'disabled', 'selected', 'pressed', 'expanded', 'current'])
 
 export const COMPONENT_CATALOG: readonly ComponentCatalogEntry[] = Object.freeze<ComponentCatalogEntry[]>([
   {

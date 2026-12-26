@@ -437,7 +437,16 @@ export function TrackRows({
         const SelectionIcon = checked ? SquareCheck : Square
         const position = track.id === id && status === 'playing' ? <span className="large-playing-mark">ııı</span> : index + 1
         return (
-          <div {...measure} {...organizer?.rowProps(track.id)} data-current-row={track.id === currentRowId ? track.id : undefined} data-offline-unavailable={unavailable || undefined} className={`large-track${track.id === id ? ' current' : ''}${hidden ? ' visibility-hidden' : ''}`} key={track.id}>
+          <div
+            {...measure}
+            {...organizer?.rowProps(track.id)}
+            data-theme-part="track-row"
+            data-current-row={track.id === currentRowId ? track.id : undefined}
+            data-selected={checked ? 'true' : undefined}
+            data-offline-unavailable={unavailable || undefined}
+            className={`large-track${track.id === id ? ' current' : ''}${hidden ? ' visibility-hidden' : ''}`}
+            key={track.id}
+          >
             <button
               disabled={!selection && (unavailable || Boolean(hidden))}
               className="large-track-main"
@@ -732,7 +741,7 @@ export function LargePlaylist({
       {linked && selection.selecting ? (
         <WindowedRows rows={tracks} identity={trackIdentity} spatialNavigation estimate={89} enabled={tracks.length > 60} className="large-tracks large-linked-tracks" attributes={selection.selected.length ? {'data-track-selecting': true} : undefined}>
           {(track, _index, measure) => (
-            <div {...measure} className="large-track" key={track.id} data-offline-unavailable={offlineUnavailable(track, offline) || undefined}>
+            <div {...measure} data-theme-part="track-row" data-current-row={track.id === currentRowId ? track.id : undefined} data-selected={selection.ids.has(track.id) ? 'true' : undefined} className="large-track" key={track.id} data-offline-unavailable={offlineUnavailable(track, offline) || undefined}>
               <button type="button" className="large-track-main" role="checkbox" data-focus={`track-${track.id}`} aria-checked={selection.ids.has(track.id)} onClick={() => selection.toggle(track.id)}>
                 <span className="large-track-number">{selection.ids.has(track.id) ? <Check /> : <span aria-hidden="true">□</span>}</span>
                 <span className="large-track-art">
