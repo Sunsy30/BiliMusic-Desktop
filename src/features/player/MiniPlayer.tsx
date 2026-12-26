@@ -1,3 +1,5 @@
+import {usePanelReveal} from '../../shared/usePanelReveal'
+import {usePanelPresence} from '../../shared/usePanelPresence'
 import {playbackClick} from '../../shared/playbackClick'
 import {usePlayingChapter} from '../chapters/playingChapter'
 import {EntryList} from './EntryList'
@@ -200,13 +202,17 @@ function MiniVolumeGroup(props: {
   const current = usePlayerStore(state => state.current)
   const volume = usePlayerStore(state => state.volume)
   const volumeWheel = useVolumeWheel()
+  const panel = useRef<HTMLDivElement>(null)
+  const visible = open && !accessoryVisible && !layoutSurface
+  const present = usePanelPresence(visible, 110)
+  usePanelReveal(panel, visible)
   return (
     <div ref={volumeWheel} className="mini-volume-group" data-visual-control="volume" data-visual-binding="volume">
       <button ref={triggerRef} type="button" title="音量" aria-label="音量" aria-expanded={open} onClick={onToggle}>
         <Volume2 size={18} />
       </button>
-      {open && !accessoryVisible && !layoutSurface && (
-        <div className="mini-volume-panel">
+      {present && !accessoryVisible && !layoutSurface && (
+        <div className="mini-volume-panel" ref={panel} inert={!open}>
           <RangeControl data-playback-space-range aria-label="迷你播放器音量" min={0} max={1} step={0.01} value={volume} onChange={event => usePlayerStore.getState().setVolume(Number(event.target.value))} />
           <small>{Math.round(volume * 100)}%</small>
         </div>

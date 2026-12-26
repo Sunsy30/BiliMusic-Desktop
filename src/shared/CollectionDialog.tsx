@@ -1,6 +1,8 @@
+import {isTopOverlay} from './overlayStack'
+import {usePanelReveal} from './usePanelReveal'
 import {TrustedSurface} from './trustedSurface'
 import {useModalFocus} from './useModalFocus'
-import {Dialog, Sheet, OverlayRoot} from './Frames'
+import {Dialog, OverlayRoot} from './Frames'
 import {DialogScrollRegion} from './DialogScrollRegion'
 import {useOverlayDismiss} from './useOverlayDismiss'
 import {useVerticalDismiss} from './useVerticalDismiss'
@@ -121,6 +123,7 @@ export function CollectionDialog({
   const layer = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
   const [closing, setClosing] = useState(false)
+  usePanelReveal(panel, !closing)
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const recoveryFrame = useRef<number | undefined>(undefined)
   const onCloseRef = useRef(onClose)
@@ -179,7 +182,16 @@ export function CollectionDialog({
   const drag = useVerticalDismiss(panel, sheet && !closing && dismissible, requestClose)
   useOverlayDismiss(layer, true, requestClose, raise)
   useModalFocus(layer, true, undefined, focusOptions(initialFocus, restoreFocus, fallbackFocus))
-  const Panel = sheet ? Sheet : Dialog
+  // Rotation swaps the header close button and the sheet handle. Keep focus
+  // on surviving controls, and leave initial focus to useModalFocus.
+  const previousSheet = useRef(sheet)
+  useLayoutEffect(() => {
+    const changed = previousSheet.current !== sheet
+    previousSheet.current = sheet
+    const element = layer.current
+    if (!changed || closing || !element || !isTopOverlay(element) || document.activeElement !== document.body) return
+    panel.current?.querySelector<HTMLButtonElement>('[data-standard-dialog-close]:enabled')?.focus({preventScroll: true})
+  }, [sheet, closing])
   const layerClasses = layerClassNames(sheet, stacked, scrollLayer, presentation, layerClassName)
   const panelClasses = panelClassNames(className, sheet, scrollLayer)
   return createPortal(
@@ -194,9 +206,12 @@ export function CollectionDialog({
       }}
     >
       <TrustedSurface.Provider value={trusted}>
-        <Panel
+        <Dialog
+          mode={sheet ? 'sheet' : 'dialog'}
+          inert={closing}
           data-host-trusted={trusted ? '' : undefined}
           ref={panel}
+          data-dialog-motion=""
           data-closing={closing || undefined}
           data-scroll={enhanced ? scroll : undefined}
           className={panelClasses}
@@ -235,7 +250,7 @@ export function CollectionDialog({
             )}
           </header>
           {dialogBody({title, children, footer, hasFooter, scrollLayout, bodyScroll, scroll})}
-        </Panel>
+        </Dialog>
       </TrustedSurface.Provider>
     </OverlayRoot>,
     document.body

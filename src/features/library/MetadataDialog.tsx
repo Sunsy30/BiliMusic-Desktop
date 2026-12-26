@@ -1,3 +1,4 @@
+import {useDialogExit} from '../../shared/useDialogExit'
 import {useModalFocus} from '../../shared/useModalFocus'
 import {OverlayRoot} from '../../shared/Frames'
 import {useOverlayDismiss} from '../../shared/useOverlayDismiss'
@@ -103,9 +104,11 @@ function MetadataEditor({track, onClose: close, onSaved, renderDialog, isCurrent
   const [coverUrl, setCoverUrl] = useState(track.coverUrl || '')
   const catalogRequest = useRef(0)
   const sourceRequest = useRef(0)
+  const dialog = useRef<HTMLDivElement>(null)
+  const {dismiss, exitProps} = useDialogExit(dialog, !isMobile && !renderDialog, close)
   const onClose = () => {
     cancelRecognition()
-    close()
+    dismiss()
   }
   const [restoring, setRestoring] = useState(false)
   const [restoreError, setRestoreError] = useState('')
@@ -122,7 +125,6 @@ function MetadataEditor({track, onClose: close, onSaved, renderDialog, isCurrent
   const [selectedCatalogId, setSelectedCatalogId] = useState<string | null>(null)
   const [catalogOpen, setCatalogOpen] = useState(false)
   const compact = useCompactLayout()
-  const dialog = useRef<HTMLDivElement>(null)
   useModalFocus(dialog, !isMobile && !renderDialog)
   useOverlayDismiss(dialog, !isMobile && !renderDialog, onClose)
   const [catalogSource, setCatalogSource] = useState<CatalogSource>('auto')
@@ -382,6 +384,8 @@ function MetadataEditor({track, onClose: close, onSaved, renderDialog, isCurrent
   return (
     <OverlayRoot
       ref={dialog}
+      {...exitProps}
+      data-dialog-motion=""
       className="dialog-backdrop"
       role="presentation"
       onMouseDown={event => {

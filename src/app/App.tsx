@@ -1,3 +1,4 @@
+import {PanelTransition} from '../shared/PanelTransition'
 import {playbackClick} from '../shared/playbackClick'
 import {useModalFocus} from '../shared/useModalFocus'
 import {OverlayRoot} from '../shared/Frames'
@@ -1084,12 +1085,14 @@ export function App() {
     const phoneChapters = isMobile && !tabletPlayer && chapters.items.length > 0
     const progress = (
       <>
-        {queueFeedback && (
-          <div className="queue-switch-notice" key={queueFeedback.serial} role="status">
-            <ListMusic size={15} />
-            <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>
-          </div>
-        )}
+        <PanelTransition>
+          {queueFeedback && (
+            <div className="queue-switch-notice" role="status">
+              <ListMusic size={15} />
+              <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>
+            </div>
+          )}
+        </PanelTransition>
         <PlayerProgress chapters={chapters.items} endControl={phoneChapters ? <ChapterTrigger model={chapters} variant="time" /> : undefined} />
       </>
     )
@@ -1250,12 +1253,14 @@ export function App() {
       queue: dockQueueButton(attachQueueRef),
       progress: (
         <>
-          {queueFeedback && (!compactPlayer || !lyricsOpen) && (
-            <div className="queue-switch-notice" key={queueFeedback.serial} role="status">
-              <ListMusic size={15} />
-              <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>
-            </div>
-          )}
+          <PanelTransition>
+            {queueFeedback && (!compactPlayer || !lyricsOpen) && (
+              <div className="queue-switch-notice" role="status">
+                <ListMusic size={15} />
+                <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>
+              </div>
+            )}
+          </PanelTransition>
           <PlayerProgress chapters={detailDock ? chapters.items : undefined} endControl={phoneChapters ? <ChapterTrigger model={chapters} variant="time" /> : undefined} />
         </>
       ),

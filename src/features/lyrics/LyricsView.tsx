@@ -1,3 +1,4 @@
+import {PanelTransition} from '../../shared/PanelTransition'
 import {selectionFeedback} from '../../services/selectionFeedback'
 import {SeekPreviewRatio, SeekPreviewWriter} from '../visual/seekPreview'
 import {ChapterSongEditor} from '../chapters/ChapterSongEditor'
@@ -1926,11 +1927,13 @@ export function LyricsView({
           }}
         />
       )}
-      {open && autoMatch.notice && (
-        <button type="button" className="library-toast track-auto-match-toast" aria-label={autoMatch.notice.message} data-tone={autoMatch.notice.tone} onClick={autoMatch.dismiss}>
-          <span role={autoMatch.notice.tone === 'error' ? 'alert' : 'status'}>{autoMatch.notice.message}</span>
-        </button>
-      )}
+      <PanelTransition>
+        {open && autoMatch.notice && (
+          <button type="button" className="library-toast track-auto-match-toast" aria-label={autoMatch.notice.message} data-tone={autoMatch.notice.tone} onClick={autoMatch.dismiss}>
+            <span role={autoMatch.notice.tone === 'error' ? 'alert' : 'status'}>{autoMatch.notice.message}</span>
+          </button>
+        )}
+      </PanelTransition>
       {open && replacingVideo && <PlayingVideoReplacement track={replacingVideo} onClose={() => setReplacingVideo(null)} />}
     </>
   )

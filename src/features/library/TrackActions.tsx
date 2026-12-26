@@ -1,3 +1,5 @@
+import {popupOrigin} from '../../shared/popupOrigin'
+import {PanelTransition} from '../../shared/PanelTransition'
 import {HistoryDeleteDialog} from './HistoryDeleteDialog'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
 import {useOverlayDismiss} from '../../shared/useOverlayDismiss'
@@ -136,6 +138,7 @@ export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: 
       const height = viewport?.height ?? window.innerHeight
       panel.style.left = `${Math.max(left + 8, Math.min(menu.x, left + width - panel.offsetWidth - 8))}px`
       panel.style.top = `${Math.max(top + 8, Math.min(menu.y, top + height - panel.offsetHeight - 8))}px`
+      panel.style.transformOrigin = popupOrigin(menu.x, menu.y, panel.offsetLeft, panel.offsetTop, panel.offsetWidth, panel.offsetHeight)
     }
     place()
     const observer = new ResizeObserver(place)
@@ -441,38 +444,40 @@ export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: 
   }
   return createPortal(
     <>
-      {menu && (
-        <div className="track-menu-layer" ref={menuLayer}>
-          <div
-            className="track-menu-scrim"
-            role="presentation"
-            onClick={event => {
-              event.stopPropagation()
-              closeMenu()
-            }}
-          />
-          <div
-            ref={element}
-            className="track-context-menu"
-            role="menu"
-            aria-label="歌曲操作"
-            tabIndex={-1}
-            onContextMenu={event => event.preventDefault()}
-            onKeyDown={event => {
-              if (!['ArrowDown', 'ArrowUp'].includes(event.key)) {
-                return
-              }
-              event.preventDefault()
-              const buttons = [...element.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
-              const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
-              buttons[(index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus()
-            }}
-          >
-            <small>{menu.track.title}</small>
-            {menuButtons}
+      <PanelTransition>
+        {menu && (
+          <div className="track-menu-layer" ref={menuLayer}>
+            <div
+              className="track-menu-scrim"
+              role="presentation"
+              onClick={event => {
+                event.stopPropagation()
+                closeMenu()
+              }}
+            />
+            <div
+              ref={element}
+              className="track-context-menu"
+              role="menu"
+              aria-label="歌曲操作"
+              tabIndex={-1}
+              onContextMenu={event => event.preventDefault()}
+              onKeyDown={event => {
+                if (!['ArrowDown', 'ArrowUp'].includes(event.key)) {
+                  return
+                }
+                event.preventDefault()
+                const buttons = [...element.current!.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+                const index = buttons.indexOf(document.activeElement as HTMLButtonElement)
+                buttons[(index + (event.key === 'ArrowDown' ? 1 : buttons.length - 1)) % buttons.length]?.focus()
+              }}
+            >
+              <small>{menu.track.title}</small>
+              {menuButtons}
+            </div>
           </div>
-        </div>
-      )}
+        )}
+      </PanelTransition>
       {historyTrack && (
         <HistoryDeleteDialog
           tracks={[historyTrack]}
@@ -548,16 +553,20 @@ export function TrackActionsHost({onOpenDownloads}: {readonly onOpenDownloads?: 
         />
       )}
       {matching && <TrackLyricsDialog key={matching.id} track={matching} onClose={() => setMatching(null)} />}
-      {error && (
-        <button className="library-toast" aria-live="assertive" onClick={() => setError('')}>
-          {error}
-        </button>
-      )}
-      {autoMatch.notice && (
-        <button type="button" className="library-toast track-auto-match-toast" aria-label={autoMatch.notice.message} data-tone={autoMatch.notice.tone} onClick={autoMatch.dismiss}>
-          <span role={autoMatch.notice.tone === 'error' ? 'alert' : 'status'}>{autoMatch.notice.message}</span>
-        </button>
-      )}
+      <PanelTransition>
+        {error && (
+          <button className="library-toast" aria-live="assertive" onClick={() => setError('')}>
+            {error}
+          </button>
+        )}
+      </PanelTransition>
+      <PanelTransition>
+        {autoMatch.notice && (
+          <button type="button" className="library-toast track-auto-match-toast" aria-label={autoMatch.notice.message} data-tone={autoMatch.notice.tone} onClick={autoMatch.dismiss}>
+            <span role={autoMatch.notice.tone === 'error' ? 'alert' : 'status'}>{autoMatch.notice.message}</span>
+          </button>
+        )}
+      </PanelTransition>
     </>,
     document.body
   )

@@ -50,7 +50,21 @@ async function controls(page) {
   if (state === 'error') await button(page, '重试').click()
   if (state === 'selected') assert.match(await select.innerText(), /按歌名/)
   await select.click()
-  await page.getByRole('option', {name: '按歌手'}).click()
+  const artist = page.getByRole('option', {name: '按歌手'})
+  await artist.hover()
+  await page.waitForFunction(
+    () => {
+      const row = document.querySelector('[role=option]:hover')
+      if (!row) return false
+      const fill = getComputedStyle(row).backgroundColor
+      return fill !== 'rgba(0, 0, 0, 0)' && fill !== getComputedStyle(row.closest('[role=listbox]')).backgroundColor
+    },
+    undefined,
+    {timeout: 1500}
+  )
+  assert.equal(await page.locator('[role=option][aria-selected=true] svg').count(), 1)
+  assert.notEqual(await page.locator('[role=option][data-active]').evaluate(el => getComputedStyle(el).boxShadow), 'none')
+  await artist.click()
   assert.match(await select.innerText(), /按歌手/)
   await search.click()
   const input = page.getByRole('searchbox')
@@ -110,11 +124,47 @@ async function navigation(page) {
   }
 }
 
+async function responsiveDialog(page) {
+  const trigger = button(page, '编辑搭配')
+  const dialog = page.getByRole('dialog')
+  const discard = button(page, '放弃修改')
+  await trigger.click()
+  await discard.focus()
+  for (const width of [1180, 820, 1180]) {
+    await page.setViewportSize({width, height: 820})
+    await page.locator(width > 960 ? '[data-ui-panel=dialog]' : '[data-ui-panel=sheet]').waitFor()
+    await page.waitForFunction(
+      () => {
+        const panel = document.querySelector('[role=dialog]')
+        return panel && getComputedStyle(panel).opacity === '1' && getComputedStyle(panel).pointerEvents !== 'none'
+      },
+      undefined,
+      {timeout: 1500}
+    )
+    await focused(discard)
+    await discard.click({trial: true})
+  }
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({state: 'detached'})
+  await focused(trigger)
+
+  // The default close control is replaced at each breakpoint, unlike the action above.
+  await trigger.click()
+  await focused(dialog.locator('header [data-standard-dialog-close]'))
+  await page.setViewportSize({width: 820, height: 1180})
+  await focused(dialog.locator('.collection-sheet-handle'))
+  await page.setViewportSize({width: 1180, height: 820})
+  await focused(dialog.locator('header [data-standard-dialog-close]'))
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({state: 'detached'})
+  await focused(trigger)
+}
 function scenarios(cases) {
   const scenarios = []
   if (cases.has('controls')) {
+    scenarios.push({name: 'responsive-dialog', dir: 'artifacts/ui-plugin/storybook', url: 'iframe.html?id=library-tools--responsive-dialog&viewMode=story', target: '#storybook-root button', width: 1180, height: 820, action: responsiveDialog})
     scenarios.push({name: 'navigation', dir: 'artifacts/ui-plugin/storybook', url: 'iframe.html?id=library-tools--navigation&viewMode=story', target: '.rail-button', width: 390, height: 700, action: navigation})
-    for (const name of ['ready', 'light', 'plugin', 'empty', 'disabled', 'loading', 'long', 'error-state', 'selected']) {
+    for (const name of ['ready', 'light', 'plugin', 'glass', 'empty', 'disabled', 'loading', 'long', 'error-state', 'selected']) {
       const phone = ['ready', 'plugin', 'long', 'error-state'].includes(name)
       scenarios.push({name, dir: 'artifacts/ui-plugin/storybook', url: 'iframe.html?id=library-tools--' + name + '&viewMode=story', target: '.preview', width: phone ? 393 : 764, height: phone ? 852 : 640, action: controls})
     }

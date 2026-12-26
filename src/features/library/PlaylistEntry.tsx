@@ -1,3 +1,4 @@
+import {PanelTransition} from '../../shared/PanelTransition'
 import {useState, type ComponentProps} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
 import {Album, FolderOpen, Heart, Link2, ListPlus, Pencil, Play, RefreshCw, ScanSearch, Trash2, Unlink2} from '../../shared/icons'
@@ -208,11 +209,13 @@ export function PlaylistMenu({
           </>
         )}
       </ActionMenu>
-      {error && !action && (
-        <button type="button" className="library-toast" aria-live="assertive" onClick={() => setError('')}>
-          {error}
-        </button>
-      )}
+      <PanelTransition>
+        {error && !action && (
+          <button type="button" className="library-toast" aria-live="assertive" onClick={() => setError('')}>
+            {error}
+          </button>
+        )}
+      </PanelTransition>
       {action && (
         <CollectionDialog
           title={title}
