@@ -258,6 +258,7 @@ struct Budget {
     forced: Arc<AtomicBool>,
     instance_cancelled: Arc<AtomicBool>,
     current: Arc<Mutex<Option<Arc<InvocationState>>>>,
+    inspect: Arc<logging::InspectClock>,
     // Bench harness only; production always uses INTERPRETER_BUDGET.
     #[cfg(test)]
     interpreter_budget: Duration,
@@ -269,29 +270,33 @@ impl Budget {
         let expired = Arc::new(AtomicBool::new(false));
         let forced = Arc::new(AtomicBool::new(false));
         let current = Arc::new(Mutex::new(None::<Arc<InvocationState>>));
+        let inspect = logging::InspectClock::new();
         let clock = deadline.clone();
         let flag = expired.clone();
         let forced_flag = forced.clone();
         let active = current.clone();
         let instance = cancelled.clone();
+        let inspect_clock = Arc::clone(&inspect);
         runtime.set_interrupt_handler(Some(Box::new(move || {
             let call_cancelled = active
                 .lock()
                 .ok()
                 .and_then(|slot| slot.clone())
                 .is_some_and(|state| state.is_cancelled());
-            let interrupted = instance.load(Ordering::Acquire)
+            let budget_interrupted = instance.load(Ordering::Acquire)
                 || call_cancelled
                 || clock
                     .lock()
                     .ok()
                     .and_then(|value| *value)
                     .is_some_and(|limit| Instant::now() >= limit);
-            if interrupted {
+            if budget_interrupted {
                 flag.store(true, Ordering::Relaxed);
                 forced_flag.store(true, Ordering::Relaxed);
+                inspect_clock.mark_budget_interrupt();
+                return true;
             }
-            interrupted
+            inspect_clock.expired()
         })));
         Self {
             deadline,
@@ -299,9 +304,14 @@ impl Budget {
             forced,
             instance_cancelled: cancelled,
             current,
+            inspect,
             #[cfg(test)]
             interpreter_budget: INTERPRETER_BUDGET,
         }
+    }
+
+    fn inspect_clock(&self) -> Arc<logging::InspectClock> {
+        Arc::clone(&self.inspect)
     }
 
     fn begin(&self, state: Arc<InvocationState>) {
@@ -311,6 +321,7 @@ impl Budget {
             .unwrap_or_else(|poison| poison.into_inner()) = Some(state);
         self.expired.store(false, Ordering::Relaxed);
         self.forced.store(false, Ordering::Relaxed);
+        self.inspect.reset();
     }
 
     fn end(&self) {
@@ -321,6 +332,7 @@ impl Budget {
         self.clear();
         self.expired.store(false, Ordering::Relaxed);
         self.forced.store(false, Ordering::Relaxed);
+        self.inspect.reset();
     }
 
     #[cfg(test)]
@@ -330,6 +342,7 @@ impl Budget {
 
     fn set(&self) {
         self.expired.store(false, Ordering::Relaxed);
+        self.inspect.reset();
         #[cfg(test)]
         let budget = self.interpreter_budget;
         #[cfg(not(test))]
@@ -561,10 +574,11 @@ fn session<'js>(
         activation,
         preparing,
         logging,
+        inspect_hooks,
     } = startup;
     let (ctx, ui) = contexts;
     let codec_mode = Rc::new(Cell::new(startup_mode));
-    let log_state = logging::LogState::new(logging);
+    let log_state = logging::LogState::new(logging, inspect_hooks, budget.inspect_clock());
     let mut pages = standard::Pages::new(
         Rc::clone(&codec_mode),
         Arc::clone(&stats),
@@ -777,6 +791,7 @@ struct Startup {
     activation: Value,
     preparing: bool,
     logging: bool,
+    inspect_hooks: bool,
 }
 
 fn read_startup(input: &mut impl Read) -> io::Result<Startup> {
@@ -786,6 +801,7 @@ fn read_startup(input: &mut impl Read) -> io::Result<Startup> {
         activation,
         preparing,
         logging,
+        inspect_hooks,
     }) = protocol::read(input)?
     else {
         return Err(io::Error::new(
@@ -813,6 +829,7 @@ fn read_startup(input: &mut impl Read) -> io::Result<Startup> {
         activation,
         preparing,
         logging,
+        inspect_hooks,
     })
 }
 
@@ -977,7 +994,28 @@ mod tests {
     }
 
     fn execute_logged(source: &str, extras: &[HostFrame]) -> (Vec<WorkerFrame>, Vec<WorkerFrame>) {
-        execute_with_logging(source, false, json!({"reason":"command"}), extras, true)
+        execute_with_flags(
+            source,
+            false,
+            json!({"reason":"command"}),
+            extras,
+            true,
+            false,
+        )
+    }
+
+    fn execute_logged_with_inspect(
+        source: &str,
+        extras: &[HostFrame],
+    ) -> (Vec<WorkerFrame>, Vec<WorkerFrame>) {
+        execute_with_flags(
+            source,
+            false,
+            json!({"reason":"command"}),
+            extras,
+            true,
+            true,
+        )
     }
 
     fn execute_with_logging(
@@ -986,6 +1024,17 @@ mod tests {
         activation: Value,
         extras: &[HostFrame],
         logging: bool,
+    ) -> (Vec<WorkerFrame>, Vec<WorkerFrame>) {
+        execute_with_flags(source, preparing, activation, extras, logging, false)
+    }
+
+    fn execute_with_flags(
+        source: &str,
+        preparing: bool,
+        activation: Value,
+        extras: &[HostFrame],
+        logging: bool,
+        inspect_hooks: bool,
     ) -> (Vec<WorkerFrame>, Vec<WorkerFrame>) {
         let mut requests = Vec::new();
         protocol::write(
@@ -996,6 +1045,7 @@ mod tests {
                 activation,
                 preparing,
                 logging,
+                inspect_hooks,
             },
         )
         .unwrap();
@@ -1452,6 +1502,7 @@ mod tests {
                 activation: json!({"reason": "command"}),
                 preparing: false,
                 logging: false,
+                inspect_hooks: false,
             },
         )
         .unwrap();
@@ -1580,6 +1631,7 @@ mod tests {
                 activation: json!({"reason": "command"}),
                 preparing: false,
                 logging: false,
+                inspect_hooks: false,
             },
         );
         assert!(matches!(
@@ -1749,6 +1801,7 @@ mod tests {
                 activation,
                 preparing: false,
                 logging: false,
+                inspect_hooks: false,
             },
         )
         .unwrap();
@@ -1970,6 +2023,7 @@ mod tests {
                     activation: json!({"reason": "command"}),
                     preparing: false,
                     logging: false,
+                    inspect_hooks: false,
                 },
             );
             assert!(matches!(
@@ -2223,6 +2277,7 @@ mod tests {
                     activation,
                     preparing: false,
                     logging: false,
+                    inspect_hooks: false,
                 },
             ) {
                 Err(error) => Some(error),
@@ -2747,6 +2802,7 @@ mod tests {
                 activation: json!({"reason": "command"}),
                 preparing: false,
                 logging: false,
+                inspect_hooks: false,
             },
         )
         .unwrap();
@@ -3090,6 +3146,178 @@ mod tests {
         );
     }
 
+    fn log_entries(frames: &[WorkerFrame]) -> Vec<protocol::LogEntry> {
+        log_batches(frames)
+            .into_iter()
+            .flat_map(|(entries, _)| entries.iter().cloned())
+            .collect()
+    }
+
+    #[test]
+    fn console_inspect_hooks_are_opt_in_bounded_and_isolated() {
+        let source = r#"
+            export function activate() {
+                const inspect = Symbol.for('bilimusic.log.inspect')
+                const hits = {hook: 0, getter: 0, proxy: 0, throwing: 0, self: 0, looped: 0, child: 0}
+                class Token { constructor(label) { this.label = label } }
+                Token.prototype[inspect] = function() {
+                    hits.hook += 1
+                    console.log('inside hook')
+                    return `Token(${this.label})`
+                }
+                class Child { constructor() { this.own = 1 } }
+                Child.prototype[inspect] = function() { hits.child += 1; return 'child-hook' }
+                class Wrapper {}
+                Wrapper.prototype[inspect] = function() { hits.hook += 1; return new Child() }
+                console.log('token', new Token('a'))
+
+                const plain = {}
+                Object.defineProperty(plain, inspect, {
+                    get() { hits.getter += 1; return () => 'bad' }
+                })
+                console.log('accessor', plain)
+
+                const proxied = new Proxy(new Token('p'), {
+                    get(target, key, receiver) {
+                        if (key === inspect) hits.proxy += 1
+                        return Reflect.get(target, key, receiver)
+                    },
+                    getPrototypeOf(target) {
+                        hits.proxy += 1
+                        return Reflect.getPrototypeOf(target)
+                    }
+                })
+                console.log('proxy', proxied)
+
+                class Thrower {}
+                Thrower.prototype[inspect] = function() { hits.throwing += 1; throw new Error('boom') }
+                console.log('thrower', new Thrower(), 'after-throw')
+
+                class Self {}
+                Self.prototype[inspect] = function() { hits.self += 1; return this }
+                console.log('self', new Self())
+                console.log('wrapper', new Wrapper())
+
+                class Spinner {}
+                Spinner.prototype[inspect] = function() { hits.looped += 1; while (true) {} }
+                console.log('timeout', new Spinner(), 'after-timeout')
+                console.log('after-timeout-hook', new Token('b'))
+                console.log('business', 'still-runs')
+                return {hits, label: new Token('c').label}
+            }
+        "#;
+        let value = |frames: &[WorkerFrame]| match frames.last() {
+            Some(WorkerFrame::Ready {
+                outcome: Ok(value), ..
+            }) => value.clone(),
+            other => panic!("unexpected ready frame: {other:?}"),
+        };
+        let zero_hits = json!({
+            "hook": 0, "getter": 0, "proxy": 0, "throwing": 0, "self": 0, "looped": 0, "child": 0
+        });
+
+        // Both the default flag and disabled logging skip hook lookup completely.
+        let default_logged = execute_logged(source, &[]);
+        assert_eq!(
+            value(&default_logged.0),
+            json!({"hits": zero_hits, "label": "c"})
+        );
+        assert!(log_entries(&default_logged.1).iter().all(|entry| {
+            !entry
+                .args
+                .iter()
+                .any(|arg| arg == super::logging::INSPECT_WARNING)
+        }));
+        let disabled_logging = execute_with_flags(
+            source,
+            false,
+            json!({"reason": "command"}),
+            &[],
+            false,
+            true,
+        );
+        assert!(log_batches(&disabled_logging.1).is_empty());
+        assert_eq!(
+            value(&disabled_logging.0),
+            json!({"hits": zero_hits, "label": "c"})
+        );
+
+        let (business, logs) = execute_logged_with_inspect(source, &[]);
+        assert_eq!(
+            value(&business),
+            json!({
+                "hits": {
+                    "hook": 3, "getter": 0, "proxy": 0, "throwing": 1,
+                    "self": 1, "looped": 1, "child": 0
+                },
+                "label": "c"
+            })
+        );
+        let entries = log_entries(&logs);
+        assert_eq!(
+            entries
+                .iter()
+                .filter(|entry| entry.level == protocol::LogLevel::Warn
+                    && entry.args == [super::logging::INSPECT_WARNING])
+                .count(),
+            1
+        );
+        let find = |first: &str| {
+            entries
+                .iter()
+                .find(|entry| entry.args.first().is_some_and(|arg| arg == first))
+                .unwrap_or_else(|| panic!("missing log entry {first}: {entries:?}"))
+        };
+        assert_eq!(find("token").args, ["token", "Token(a)"]);
+        assert_eq!(find("accessor").args, ["accessor", "{}"]);
+        assert_eq!(find("proxy").args, ["proxy", "[Proxy]"]);
+        assert_eq!(
+            find("thrower").args,
+            ["thrower", "[InspectError]", "after-throw"]
+        );
+        assert_eq!(find("self").args, ["self", "[Circular]"]);
+        assert_eq!(find("wrapper").args, ["wrapper", "{\"own\": 1}"]);
+        assert_eq!(
+            find("timeout").args,
+            ["timeout", "[InspectTimeout]", "after-timeout"]
+        );
+        assert_eq!(
+            find("after-timeout-hook").args,
+            ["after-timeout-hook", "Token(b)"]
+        );
+        assert_eq!(find("business").args, ["business", "still-runs"]);
+        assert!(entries.iter().any(|entry| entry.args == ["[Nested]"]));
+    }
+
+    #[test]
+    fn console_inspect_hook_budget_falls_back_to_safe_serialization() {
+        let source = r#"
+            export function activate() {
+                const inspect = Symbol.for('bilimusic.log.inspect')
+                let calls = 0
+                class Box { constructor(n) { this.n = n } }
+                Box.prototype[inspect] = function() { calls += 1; return `#${this.n}` }
+                const boxes = []
+                for (let index = 0; index < 40; index++) boxes.push(new Box(index))
+                console.log('boxes', boxes)
+                return calls
+            }
+        "#;
+        let (business, logs) = execute_logged_with_inspect(source, &[]);
+        assert!(
+            matches!(business.last(), Some(WorkerFrame::Ready { outcome: Ok(value), .. }) if value == &json!(16)),
+            "{business:?}"
+        );
+        let entries = log_entries(&logs);
+        let boxes = entries
+            .iter()
+            .find(|entry| entry.args.first().is_some_and(|arg| arg == "boxes"))
+            .expect("boxes log entry");
+        assert_eq!(boxes.args.len(), 2);
+        assert!(boxes.args[1].contains("#15"), "{:?}", boxes.args);
+        assert!(boxes.args[1].len() <= super::super::logging_generated::MAX_ENTRY_BYTES);
+    }
+
     #[test]
     fn logging_does_not_change_business_results_or_side_effects() {
         let source = r#"
@@ -3280,6 +3508,7 @@ mod tests {
                 activation: json!({"reason": "command"}),
                 preparing: false,
                 logging: true,
+                inspect_hooks: false,
             },
         );
         started_rx

@@ -24,7 +24,11 @@ use std::{
     ffi::CStr,
     io::{self, Write},
     rc::Rc,
-    sync::mpsc::{self, SyncSender},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, AtomicU64, Ordering},
+        mpsc::{self, SyncSender},
+    },
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -33,6 +37,93 @@ const _: () = assert!(limits::CONTRACT_VERSION == 1);
 
 const LOG_QUEUE_DEPTH: usize = 4;
 const MAX_KEY_BYTES: usize = 512;
+const INSPECT_SYMBOL: &CStr = c"bilimusic.log.inspect";
+const MAX_INSPECT_HOOKS: usize = 16;
+const MAX_INSPECT_PROTOTYPE_DEPTH: usize = 64;
+const INSPECT_BUDGET: Duration = Duration::from_millis(50);
+const INACTIVE_DEADLINE_NS: u64 = u64::MAX;
+pub(super) const INSPECT_WARNING: &str = "[console] inspect hooks enabled: serialization may run plugin code, cause side effects, and delay the worker";
+
+/// Deadline and interrupt state shared by the worker budget handler and the
+/// console serializer. Hook calls arm a bounded native deadline; timeout
+/// interrupts are isolated from the worker's own budget interruption flags.
+pub(super) struct InspectClock {
+    started: Instant,
+    deadline_ns: AtomicU64,
+    timed_out: AtomicBool,
+    budget_interrupted: AtomicBool,
+}
+
+impl InspectClock {
+    pub(super) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            started: Instant::now(),
+            deadline_ns: AtomicU64::new(INACTIVE_DEADLINE_NS),
+            timed_out: AtomicBool::new(false),
+            budget_interrupted: AtomicBool::new(false),
+        })
+    }
+
+    fn now_ns(&self) -> u64 {
+        let elapsed = self.started.elapsed().as_nanos();
+        u64::try_from(elapsed).unwrap_or(INACTIVE_DEADLINE_NS - 1)
+    }
+
+    /// Returns true and records a timeout when an armed hook deadline passed.
+    pub(super) fn expired(&self) -> bool {
+        let deadline = self.deadline_ns.load(Ordering::Relaxed);
+        if deadline == INACTIVE_DEADLINE_NS {
+            return false;
+        }
+        if self.now_ns() >= deadline {
+            self.timed_out.store(true, Ordering::Relaxed);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn timed_out(&self) -> bool {
+        self.timed_out.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn mark_budget_interrupt(&self) {
+        self.budget_interrupted.store(true, Ordering::Release);
+    }
+
+    pub(super) fn budget_interrupted(&self) -> bool {
+        self.budget_interrupted.load(Ordering::Acquire)
+    }
+
+    fn arm(&self, budget: Duration) -> InspectGuard<'_> {
+        let now = self.now_ns();
+        let span = u64::try_from(budget.as_nanos()).unwrap_or(INACTIVE_DEADLINE_NS / 2);
+        let deadline = now.saturating_add(span).min(INACTIVE_DEADLINE_NS - 1);
+        self.timed_out.store(false, Ordering::Relaxed);
+        self.deadline_ns.store(deadline, Ordering::Release);
+        InspectGuard { clock: self }
+    }
+
+    pub(super) fn reset(&self) {
+        self.deadline_ns
+            .store(INACTIVE_DEADLINE_NS, Ordering::Release);
+        self.timed_out.store(false, Ordering::Relaxed);
+        self.budget_interrupted.store(false, Ordering::Release);
+    }
+}
+
+struct InspectGuard<'a> {
+    clock: &'a InspectClock,
+}
+
+impl Drop for InspectGuard<'_> {
+    fn drop(&mut self) {
+        self.clock
+            .deadline_ns
+            .store(INACTIVE_DEADLINE_NS, Ordering::Release);
+        self.clock.timed_out.store(false, Ordering::Relaxed);
+    }
+}
 
 /// Dedicated worker log writer. The worker thread only enqueues batches into
 /// this bounded channel; a slow output can fill the queue but never block the
@@ -75,6 +166,8 @@ impl LogChannel {
 
 pub(super) struct LogState {
     enabled: bool,
+    inspect_hooks: bool,
+    clock: Arc<InspectClock>,
     serializing: Cell<bool>,
     dropped: Cell<u64>,
     reported_dropped: Cell<u64>,
@@ -89,9 +182,12 @@ struct LogInner {
 }
 
 impl LogState {
-    pub(super) fn new(enabled: bool) -> Rc<Self> {
-        Rc::new(Self {
+    pub(super) fn new(enabled: bool, inspect_hooks: bool, clock: Arc<InspectClock>) -> Rc<Self> {
+        let inspect_hooks = enabled && inspect_hooks;
+        let state = Rc::new(Self {
             enabled,
+            inspect_hooks,
+            clock,
             serializing: Cell::new(false),
             dropped: Cell::new(0),
             reported_dropped: Cell::new(0),
@@ -101,7 +197,15 @@ impl LogState {
                 window_start: Instant::now(),
                 window_entries: 0,
             }),
-        })
+        });
+        if inspect_hooks {
+            state.push_entry(LogEntry {
+                level: LogLevel::Warn,
+                at: now_ms(),
+                args: vec![INSPECT_WARNING.into()],
+            });
+        }
+        state
     }
 
     fn allow_rate(&self) -> bool {
@@ -140,29 +244,34 @@ impl LogState {
         inner.pending.push(entry);
     }
 
-    fn emit_params<'js>(&self, ctx: &Ctx<'js>, level: LogLevel, params: &Params<'_, 'js>) {
+    fn emit_params<'js>(&self, ctx: &Ctx<'js>, level: LogLevel, params: &Params<'_, 'js>) -> bool {
         if !self.enabled {
-            return;
+            return false;
         }
         if self.serializing.get() {
             if !self.allow_rate() {
                 self.drop_entry();
-                return;
+                return false;
             }
             self.push_entry(LogEntry {
                 level,
                 at: now_ms(),
                 args: vec!["[Nested]".into()],
             });
-            return;
+            return false;
         }
         if !self.allow_rate() {
             self.drop_entry();
-            return;
+            return false;
         }
         self.serializing.set(true);
-        let rendered = render_params(ctx, params);
+        let rendered = render_params(ctx, params, self.inspect_hooks, &self.clock);
         self.serializing.set(false);
+        let Some(rendered) = rendered else {
+            // A worker budget interrupt happened inside a hook. Leave the
+            // uncatchable exception pending so the business frame aborts.
+            return true;
+        };
         if ctx.has_exception() {
             let _ = ctx.catch();
         }
@@ -171,6 +280,7 @@ impl LogState {
             at: now_ms(),
             args: rendered,
         });
+        false
     }
 
     /// Enqueue pending entries into the bounded log channel without blocking.
@@ -250,7 +360,9 @@ impl<'js> IntoJsFunc<'js, ()> for ConsoleFunction {
 
     fn call<'a>(&self, params: Params<'a, 'js>) -> rquickjs::Result<Value<'js>> {
         let ctx = params.ctx().clone();
-        self.state.emit_params(&ctx, self.level, &params);
+        if self.state.emit_params(&ctx, self.level, &params) {
+            return Err(rquickjs::Error::Exception);
+        }
         Ok(Value::new_undefined(ctx))
     }
 }
@@ -299,10 +411,74 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-fn render_params<'js>(ctx: &Ctx<'js>, params: &Params<'_, 'js>) -> Vec<String> {
+fn inspect_symbol_atom(ctx: &Ctx<'_>) -> Option<OwnedAtom> {
+    let raw_ctx = ctx.as_raw().as_ptr();
+    // SAFETY: the description is a valid static NUL-terminated C string.
+    let symbol = unsafe { qjs::JS_NewSymbol(raw_ctx, INSPECT_SYMBOL.as_ptr(), true) };
+    if unsafe { qjs::JS_IsException(symbol) } {
+        let _ = ctx.catch();
+        return None;
+    }
+    // SAFETY: `JS_ValueToAtom` duplicates the atom for a symbol value.
+    let atom = unsafe { qjs::JS_ValueToAtom(raw_ctx, symbol) };
+    // SAFETY: `symbol` is owned by this function.
+    unsafe { qjs::JS_FreeValue(raw_ctx, symbol) };
+    if atom == qjs::JS_ATOM_NULL {
+        return None;
+    }
+    Some(OwnedAtom { raw_ctx, atom })
+}
+
+fn lookup_inspect_hook<'js>(
+    ctx: &Ctx<'js>,
+    object: qjs::JSValue,
+    atom: qjs::JSAtom,
+) -> Option<Value<'js>> {
+    let raw_ctx = ctx.as_raw().as_ptr();
+    // SAFETY: `JS_DupValue` returns an owned reference for the caller guard.
+    let mut current = unsafe { Value::from_raw(ctx.clone(), qjs::JS_DupValue(raw_ctx, object)) };
+    for _ in 0..MAX_INSPECT_PROTOTYPE_DEPTH {
+        if !current.is_object() || current.is_proxy() {
+            return None;
+        }
+        if let Some(property) = own_property(ctx, current.as_raw(), atom) {
+            if property.is_accessor() {
+                return None;
+            }
+            if property.value.is_object()
+                && !property.value.is_proxy()
+                && property.value.is_function()
+            {
+                return Some(property.value);
+            }
+            return None;
+        }
+        // SAFETY: non-proxy prototype lookup cannot run plugin code.
+        let prototype = unsafe { qjs::JS_GetPrototype(raw_ctx, current.as_raw()) };
+        if unsafe { qjs::JS_IsException(prototype) } {
+            let _ = ctx.catch();
+            return None;
+        }
+        // SAFETY: `JS_GetPrototype` returns an owned value.
+        let prototype = unsafe { Value::from_raw(ctx.clone(), prototype) };
+        if prototype.is_null() || prototype.is_undefined() {
+            return None;
+        }
+        current = prototype;
+    }
+    None
+}
+
+fn render_params<'js>(
+    ctx: &Ctx<'js>,
+    params: &Params<'_, 'js>,
+    inspect_hooks: bool,
+    clock: &InspectClock,
+) -> Option<Vec<String>> {
     let mut rendered = Vec::new();
     let mut remaining = limits::MAX_ENTRY_BYTES;
     let count = params.len().min(limits::MAX_ARGS);
+    let mut renderer = Renderer::new(ctx, inspect_hooks, clock);
     for index in 0..count {
         if remaining == 0 {
             break;
@@ -314,16 +490,19 @@ fn render_params<'js>(ctx: &Ctx<'js>, params: &Params<'_, 'js>) -> Vec<String> {
             continue;
         }
         let mut writer = Bounded::new(remaining);
-        let mut renderer = Renderer {
-            ctx,
-            stack: Vec::new(),
-        };
         renderer.write_value(&value, 0, false, &mut writer);
+        if renderer.aborted {
+            return None;
+        }
         let text = writer.finish();
         remaining = remaining.saturating_sub(text.len());
         rendered.push(text);
     }
-    rendered
+    if renderer.aborted {
+        None
+    } else {
+        Some(rendered)
+    }
 }
 
 struct Bounded {
@@ -571,10 +750,108 @@ fn own_string_property(
 
 struct Renderer<'a, 'js> {
     ctx: &'a Ctx<'js>,
+    clock: &'a InspectClock,
     stack: Vec<usize>,
+    inspect_hooks: bool,
+    inspect_atom: Option<OwnedAtom>,
+    hook_deadline: Instant,
+    hooks_remaining: usize,
+    aborted: bool,
 }
 
 impl<'a, 'js> Renderer<'a, 'js> {
+    fn new(ctx: &'a Ctx<'js>, inspect_hooks: bool, clock: &'a InspectClock) -> Self {
+        let inspect_atom = inspect_hooks.then(|| inspect_symbol_atom(ctx)).flatten();
+        Self {
+            ctx,
+            clock,
+            stack: Vec::new(),
+            inspect_hooks: inspect_hooks && inspect_atom.is_some(),
+            inspect_atom,
+            hook_deadline: Instant::now() + INSPECT_BUDGET,
+            hooks_remaining: MAX_INSPECT_HOOKS,
+            aborted: false,
+        }
+    }
+
+    fn invoke_inspect_hook(
+        &mut self,
+        value: &Value<'js>,
+        hook: &Value<'js>,
+        depth: usize,
+        nested: bool,
+        out: &mut Bounded,
+    ) {
+        self.hooks_remaining = self.hooks_remaining.saturating_sub(1);
+        let remaining = self.hook_deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            self.hooks_remaining = 0;
+            out.push("[InspectTimeout]");
+            return;
+        }
+        let raw_ctx = self.ctx.as_raw().as_ptr();
+        let (raw_result, budget_interrupted, timed_out) = {
+            let guard = self.clock.arm(remaining);
+            // SAFETY: `hook` is a non-proxy callable function and `value` is
+            // the inspected object; the deadline bounds execution via the
+            // runtime interrupt handler. No arguments are passed.
+            let result = unsafe {
+                qjs::JS_Call(
+                    raw_ctx,
+                    hook.as_raw(),
+                    value.as_raw(),
+                    0,
+                    std::ptr::null_mut(),
+                )
+            };
+            let budget_interrupted = self.clock.budget_interrupted();
+            let timed_out = self.clock.timed_out() || self.clock.expired();
+            drop(guard);
+            (result, budget_interrupted, timed_out)
+        };
+        let is_exception = unsafe { qjs::JS_IsException(raw_result) };
+        if budget_interrupted {
+            if is_exception {
+                // Leave the worker's uncatchable exception pending.
+                self.aborted = true;
+                return;
+            }
+            // SAFETY: a successful result is owned by this function.
+            unsafe { qjs::JS_FreeValue(raw_ctx, raw_result) };
+            self.hooks_remaining = 0;
+            out.push("[InspectTimeout]");
+            return;
+        }
+        if timed_out {
+            if is_exception {
+                let _ = self.ctx.catch();
+            } else {
+                // SAFETY: a successful result is owned by this function.
+                unsafe { qjs::JS_FreeValue(raw_ctx, raw_result) };
+            }
+            self.hooks_remaining = 0;
+            out.push("[InspectTimeout]");
+            return;
+        }
+        if is_exception {
+            let _ = self.ctx.catch();
+            out.push("[InspectError]");
+            return;
+        }
+        // SAFETY: `JS_Call` returned an owned value.
+        let returned = unsafe { Value::from_raw(self.ctx.clone(), raw_result) };
+        if returned.is_object() && identity(&returned) == identity(value) {
+            out.push("[Circular]");
+            return;
+        }
+        let value_identity = identity(value);
+        self.stack.push(value_identity);
+        let previous = std::mem::replace(&mut self.inspect_hooks, false);
+        self.write_value(&returned, depth + 1, nested, out);
+        self.inspect_hooks = previous;
+        self.stack.pop();
+    }
+
     fn write_value(&mut self, value: &Value<'js>, depth: usize, nested: bool, out: &mut Bounded) {
         if out.truncated {
             return;
@@ -630,6 +907,27 @@ impl<'a, 'js> Renderer<'a, 'js> {
                 .unwrap_or(0);
             out.push(&format!("[Promise({state})]"));
             return;
+        }
+        if self.inspect_hooks
+            && depth < limits::MAX_DEPTH
+            && self.hooks_remaining > 0
+            && value.is_object()
+            && !value.is_proxy()
+            && !value.is_function()
+            && !value.is_promise()
+            && let Some(atom) = self.inspect_atom.as_ref().map(|owned| owned.atom)
+            && let Some(hook) = lookup_inspect_hook(self.ctx, value.as_raw(), atom)
+        {
+            if self
+                .hook_deadline
+                .saturating_duration_since(Instant::now())
+                .is_zero()
+            {
+                self.hooks_remaining = 0;
+            } else {
+                self.invoke_inspect_hook(value, &hook, depth, nested, out);
+                return;
+            }
         }
         if value.is_error() {
             self.write_error(value, out);
@@ -891,7 +1189,7 @@ mod tests {
 
     #[test]
     fn flush_into_drops_full_queue_and_reports_loss_later() {
-        let state = LogState::new(true);
+        let state = LogState::new(true, false, InspectClock::new());
         for index in 0..130 {
             state.push_entry(entry(index));
         }

@@ -194,6 +194,7 @@ mod tests {
                 activation: json!({}),
                 preparing: false,
                 logging: false,
+                inspect_hooks: false,
             },
         )
         .await
@@ -208,6 +209,7 @@ mod tests {
                 activation: json!({}),
                 preparing: false,
                 logging: false,
+                inspect_hooks: false,
             },
         )
         .await

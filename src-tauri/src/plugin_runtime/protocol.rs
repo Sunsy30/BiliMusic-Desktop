@@ -31,6 +31,8 @@ pub(super) enum HostFrame {
         preparing: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         logging: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        inspect_hooks: bool,
     },
     Invoke {
         id: u64,
@@ -330,28 +332,39 @@ mod tests {
     }
 
     #[test]
-    fn start_logging_flag_is_private_and_legacy_compatible() {
+    fn start_logging_flags_are_private_and_legacy_compatible() {
         let legacy: HostFrame =
             serde_json::from_str(r#"{"type":"start","protocol":2,"source":"x","activation":{}}"#)
                 .unwrap();
-        assert!(matches!(legacy, HostFrame::Start { logging: false, .. }));
+        assert!(matches!(
+            legacy,
+            HostFrame::Start {
+                logging: false,
+                inspect_hooks: false,
+                ..
+            }
+        ));
         let enabled = serde_json::to_string(&HostFrame::Start {
             protocol: API_VERSION,
             source: "x".into(),
             activation: Value::Null,
             preparing: false,
             logging: true,
+            inspect_hooks: true,
         })
         .unwrap();
         assert!(enabled.contains(r#""logging":true"#), "{enabled}");
+        assert!(enabled.contains(r#""inspect_hooks":true"#), "{enabled}");
         let disabled = serde_json::to_string(&HostFrame::Start {
             protocol: API_VERSION,
             source: "x".into(),
             activation: Value::Null,
             preparing: false,
             logging: false,
+            inspect_hooks: false,
         })
         .unwrap();
         assert!(!disabled.contains("logging"), "{disabled}");
+        assert!(!disabled.contains("inspect_hooks"), "{disabled}");
     }
 }

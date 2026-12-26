@@ -171,7 +171,7 @@ impl PluginRuntime {
         activation: Value,
         host: HostCallback,
     ) -> Result<Self, PluginFailure> {
-        Self::launch(source, activation, host, false, None).await
+        Self::launch(source, activation, host, false, None, false).await
     }
 
     #[cfg(desktop)]
@@ -189,6 +189,7 @@ impl PluginRuntime {
             host,
             false,
             None,
+            false,
         )
         .await
     }
@@ -198,8 +199,17 @@ impl PluginRuntime {
         activation: Value,
         host: HostCallback,
         observer: RuntimeObserver,
+        inspect_hooks: bool,
     ) -> Result<Self, PluginFailure> {
-        Self::launch(source, activation, host, false, Some(observer)).await
+        Self::launch(
+            source,
+            activation,
+            host,
+            false,
+            Some(observer),
+            inspect_hooks,
+        )
+        .await
     }
 
     async fn probe(
@@ -209,7 +219,7 @@ impl PluginRuntime {
     ) -> Result<(), PluginFailure> {
         let runtime = tokio::time::timeout(
             PREPARATION_TIMEOUT,
-            Self::launch(source, context, host, true, None),
+            Self::launch(source, context, host, true, None, false),
         )
         .await
         .map_err(|_| PluginFailure::new("timeout", "插件更新准备超时"))??;
@@ -223,6 +233,7 @@ impl PluginRuntime {
         host: HostCallback,
         preparing: bool,
         observer: Option<RuntimeObserver>,
+        inspect_hooks: bool,
     ) -> Result<Self, PluginFailure> {
         Self::launch_with_transport(
             WorkerTransport::spawn()?,
@@ -231,6 +242,7 @@ impl PluginRuntime {
             host,
             preparing,
             observer,
+            inspect_hooks,
         )
         .await
     }
@@ -248,6 +260,7 @@ impl PluginRuntime {
             host,
             false,
             None,
+            false,
         )
         .await
     }
@@ -264,6 +277,7 @@ impl PluginRuntime {
         host: HostCallback,
         preparing: bool,
         observer: Option<RuntimeObserver>,
+        inspect_hooks: bool,
     ) -> Result<Self, PluginFailure> {
         let activated_at = Instant::now();
         if source.is_empty() {
@@ -340,6 +354,7 @@ impl PluginRuntime {
                         activation: activation.clone(),
                         preparing,
                         logging,
+                        inspect_hooks,
                     },
                     if preparing { "prepare" } else { "activate" },
                     activation,

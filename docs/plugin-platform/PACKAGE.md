@@ -24,11 +24,38 @@ assets/icon.png
 | `minAppVersion` | 验证可运行的最低客户端版本。API 主版本相同的新增能力仍须校验能力及最低宿主版本。 |
 | `platforms` | 作者支持的平台集合，可选 `macos`、`windows`、`linux`、`ios`、`android`、`car` 和 `harmony`。 |
 | `minWebView` | 可选的页面引擎要求，类型为 `Partial<Record<Platform, string>>`。仅在插件声明自定义页面及对应平台的 `views.open` 时使用，省略的平台沿用宿主基线。 |
+| `console` | 可选的工作进程控制台配置。`console.inspectHooks` 默认为 `false`；为 `true` 时允许控制台序列化调用显式的 `Symbol.for('bilimusic.log.inspect')` 数据方法。见[控制台序列化 Hook](#控制台序列化-hook)。 |
 | `entry` | 包内 JS 入口路径。纯声明式插件填 `null`，无运行实例。 |
 | `permissions` | 按 SDK 声明操作名、范围、必需性和可选的平台子集。相同操作合并为单项。本机授权单独存储。具体判定见 [权限与平台](PERMISSIONS.md)。 |
 | `contributes` | 按 SDK 声明命令、页面、设置、主题和界面位置。声明使用插件内 ID，宿主组合插件 ID 形成全局引用。执行中的资源归属于该实例。 |
 
 作者信息、简介、市场图标、截图、分类和更新日志沿用外部 `plugin.json` 等目录资料。运行时使用的图标、主题字体与页面资源放进签名包。清单和目录共同声明的身份、版本、格式、平台、最低版本及权限须逐项一致。资源引用使用规范化包内相对路径。
+
+### 控制台序列化 Hook
+
+插件的 `console.*` 默认只使用宿主的安全序列化：不执行 getter、Proxy trap、类型转换或 `toString`/`toJSON`。需要在日志中展示自定义对象摘要时，可在清单中显式开启：
+
+```json
+{
+  "console": { "inspectHooks": true }
+}
+```
+
+该开关默认为 `false`，且只在宿主开启工作进程控制台日志时生效。开启后宿主会记录一条警告：序列化日志可能执行插件代码，产生副作用或延迟。除非确有需要，不要为普通插件开启。
+
+Hook 必须是对象或其原型链上以 `Symbol.for('bilimusic.log.inspect')` 为键的函数数据属性；宿主以该对象为 `this`、不传参数调用一次：
+
+```js
+const inspect = Symbol.for('bilimusic.log.inspect')
+Token.prototype[inspect] = function () {
+  return `Token(${this.id})`
+}
+```
+
+- 宿主不会调用 getter/accessor，也不会读取 Proxy 或 Proxy 原型的 trap；命中等价属性时直接回退安全摘要。`toString`、`valueOf`、`toJSON` 和普通属性 getter 同样不会在序列化时执行。
+- 返回值由同一套有界安全序列化渲染，且不会再次触发 Hook；返回对象自身得到 `[Circular]`，Hook 内再次调用 `console.*` 得到 `[Nested]`。
+- 每次 `console.*` 最多调用 16 次 Hook，并共享 50ms 截止时间；截止后宿主通过 QuickJS 中断隔离，超时输出 `[InspectTimeout]`，抛出异常输出 `[InspectError]`，仍受单条日志字节上限、深度、参数、数组项、对象键和日志队列限制。
+- 开启时只记录一次风险警告；关闭日志或未开启该清单开关时不会查找或调用 Hook。
 
 本格式的验收限额定为压缩包 16 MiB、展开总量 64 MiB、文件数 2,048、清单 64 KiB。打包器按规范路径排序、固定归档时间和模式，使用存储或 Deflate 压缩，省略目录条目与本机元数据。发布工具和客户端共用验证夹具。解包器只接受 UTF-8 规范路径和普通文件，拒绝父路径、绝对路径、系统保留文件名、符号链接、大小写冲突、重复条目、加密条目和外层嵌套安装包。检查实际累计读入字节，避免依赖归档声明大小。脚本以打包后的源码主入口执行，依赖在作者构建时解析，运行环境只加载包内已验证的代码和资源。
 
