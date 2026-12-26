@@ -24,7 +24,7 @@ afterEach(() => {
 })
 
 describe('M1 B2 host DOM markers', () => {
-  test('SegmentedTabs exposes the requested tabs variant and marks its buttons as plain buttons', () => {
+  test('SegmentedTabs exposes the requested tabs variant and marks its buttons as tab buttons', () => {
     const view = render(
       <SegmentedTabs
         tabs={[
@@ -48,7 +48,7 @@ describe('M1 B2 host DOM markers', () => {
     assert.equal(buttons.length, 2)
     for (const button of buttons) {
       assert.equal(button.getAttribute('data-theme-part'), 'button')
-      assert.equal(button.getAttribute('data-theme-variant'), 'plain')
+      assert.equal(button.getAttribute('data-theme-variant'), 'tab')
     }
     assert.equal(buttons[0].getAttribute('aria-selected'), 'true')
   })

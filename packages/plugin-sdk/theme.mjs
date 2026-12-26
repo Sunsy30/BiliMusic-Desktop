@@ -21,7 +21,7 @@ function needsThemeParts065(rule) {
         return true;
     switch (rule.part) {
         case 'button':
-            return rule.variant === 'playback' || rule.variant === 'icon';
+            return rule.variant === 'playback' || rule.variant === 'icon' || rule.variant === 'tab';
         case 'card':
             return rule.variant === 'collection';
         case 'cover-frame':

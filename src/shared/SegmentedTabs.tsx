@@ -76,7 +76,7 @@ export function SegmentedTabs<T extends string>({
     >
       <span className="segmented-tab-indicator" data-swipe-indicator aria-hidden="true" />
       {tabs.map(tab => (
-        <button key={tab.id} data-theme-part="button" data-theme-variant="plain" id={`${idPrefix}-${tab.id}`} role="tab" aria-selected={tab.id === value} aria-controls={panelId} tabIndex={tab.id === value ? 0 : -1} onClick={() => onChange(tab.id)}>
+        <button key={tab.id} data-theme-part="button" data-theme-variant="tab" id={`${idPrefix}-${tab.id}`} role="tab" aria-selected={tab.id === value} aria-controls={panelId} tabIndex={tab.id === value ? 0 : -1} onClick={() => onChange(tab.id)}>
           {tab.label}
         </button>
       ))}
