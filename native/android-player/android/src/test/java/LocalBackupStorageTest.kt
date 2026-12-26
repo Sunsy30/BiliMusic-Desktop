@@ -95,7 +95,7 @@ class LocalBackupStorageTest {
     }
 }
 
-private class BackupDocumentProvider(
+internal class BackupDocumentProvider(
     app: Context,
 ) : ContentProvider() {
     private val root = app.cacheDir.resolve("backup-documents").apply { mkdirs() }

@@ -338,7 +338,19 @@ impl LibraryRepository {
         patch: &MetadataPatch,
     ) -> rusqlite::Result<TrackRecord> {
         Self::write_metadata(connection, id, patch, MetadataOverrideSource::Manual)?;
-        Self::get(connection, id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)
+        Self::get_playable(connection, id)?.ok_or(rusqlite::Error::QueryReturnedNoRows)
+    }
+
+    /// Playback and metadata only. The regular library, favorites and sync stay Bilibili-only.
+    pub(crate) fn get_playable(
+        connection: &Connection,
+        id: &str,
+    ) -> rusqlite::Result<Option<TrackRecord>> {
+        if id.starts_with(super::local_music::PREFIX) {
+            super::local_music::get(connection, id)
+        } else {
+            Self::get(connection, id)
+        }
     }
 
     pub(crate) fn write_metadata(

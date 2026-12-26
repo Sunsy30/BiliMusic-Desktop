@@ -247,6 +247,17 @@ pub fn run() {
             interface::playback_cache::playback_cache_limit,
             interface::playback_cache::playback_cache_clear,
             interface::storage::storage_overview,
+            interface::local_music::local_music_summary,
+            interface::local_music::local_music_tracks,
+            interface::local_music::local_music_create_playlist,
+            interface::local_music::local_music_rename_playlist,
+            interface::local_music::local_music_delete_playlist,
+            interface::local_music::local_music_add_tracks,
+            interface::local_music::local_music_remove_tracks,
+            interface::local_music::local_music_import,
+            interface::local_music::local_music_cover,
+            interface::local_music::local_music_lyrics,
+            interface::local_music::local_music_fill_cover,
             #[cfg(desktop)]
             desktop_media::desktop_media_update,
             #[cfg(desktop)]

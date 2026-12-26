@@ -237,3 +237,11 @@ test('performer edition alias improves recall without accepting another recordin
     assert.equal(chooseAutomaticLyrics(wanted, [{...good, ...bad}]), undefined)
   }
 })
+
+test('a local recording can match lyrics by its file tags with no video source', async () => {
+  const id = 'local:music:00000000-0000-4000-8000-000000000001'
+  const recording = {id, source: {provider: 'local', bvid: id, cid: 1, page: 1}, title: '测试录音', artist: '样本歌手', durationSeconds: 260, coverUrl: id}
+  const result = await automaticLookup(recording, {...candidate, trackName: recording.title, artistName: recording.artist})
+  assert.deepEqual(result.queries, [{title: recording.title, artist: recording.artist}])
+  assert.equal(result.writes, 1)
+})

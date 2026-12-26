@@ -48,7 +48,7 @@ import {isAndroid} from '../services/platform'
 import {TouchOptions} from '../shared/TouchOptions'
 import {Artwork} from '../shared/Artwork'
 import {formatDuration} from '../shared/time'
-import type {Track} from '../domain/track'
+import {isLocalTrack, type Track} from '../domain/track'
 import {LargeLyricSearch} from './LyricSearch'
 import {LargeDialog} from './LargeDialog'
 import type {Navigate} from './Library'
@@ -254,10 +254,12 @@ export function LargePlayer({
   const playbackFailed = status === 'error'
   const offline = isPlaybackOffline(useOfflinePlayback(s => s.offline))
   useSourceTitleMetadata(current)
-  const [mode, setMode] = useState<PlayerMode>(() => {
+  const [savedMode, setMode] = useState<PlayerMode>(() => {
     const saved = localStorage.getItem('lyrics-media-mode')
     return saved === 'video' || saved === 'lyrics' ? saved : 'cover'
   })
+  const local = isLocalTrack(current)
+  const mode = local && savedMode === 'video' ? 'cover' : savedMode
   const lyricsOnly = mode === 'lyrics'
   const [fullscreenRequested, setFullscreen] = useState(false),
     [settings, setSettings] = useState(false),
@@ -304,8 +306,8 @@ export function LargePlayer({
   const epoch = accountEpoch(),
     playbackSession = usePlayerStore(logicalPlaybackIdentity)
   const trackId = current?.id,
-    bvid = current?.source.bvid || '',
-    cid = current?.source.cid || 0
+    bvid = local ? '' : current?.source.bvid || '',
+    cid = bvid ? current?.source.cid || 0 : 0
   const canPlayVideo = mode === 'video' && canPlayLyricsVideo(current, offline, status === 'resolving')
   // eslint-disable-next-line react-hooks/use-memo -- createVideoRefreshScope is a factory keyed by these values.
   const videoRefresh = useMemo(createVideoRefreshScope, [epoch, playbackSession, trackId, bvid, cid, revision, canPlayVideo])
@@ -364,7 +366,7 @@ export function LargePlayer({
     [videoRefresh, video, epoch, playbackSession, bvid, cid, source.data?.diagnostic, sourceClient, trackId, revision, setReadyFrame]
   )
   const videoReady = video && readyFrame?.scope === videoRefresh && readyFrame.url === source.data?.videoUrl
-  const danmaku = useLargeDanmaku(current?.source.cid || 0, videoReady)
+  const danmaku = useLargeDanmaku(cid, videoReady)
   useEffect(() => {
     if (!fullscreen || !isAndroid) {
       return
@@ -451,11 +453,13 @@ export function LargePlayer({
   )
   const modeSwitch = (
     <div className="large-player-modes" role="group" aria-label="播放界面" data-visual-control="lyrics" data-visual-binding="display.toggle">
-      {(Object.keys(playerModes) as PlayerMode[]).map(value => (
-        <button key={value} type="button" data-focus={`player-${value === 'cover' ? 'music' : value}`} data-focus-down={value === 'video' && video ? 'video-fullscreen' : undefined} aria-pressed={mode === value} onClick={() => chooseMode(value)}>
-          {playerModes[value]}
-        </button>
-      ))}
+      {(Object.keys(playerModes) as PlayerMode[])
+        .filter(value => !local || value !== 'video')
+        .map(value => (
+          <button key={value} type="button" data-focus={`player-${value === 'cover' ? 'music' : value}`} data-focus-down={value === 'video' && video ? 'video-fullscreen' : undefined} aria-pressed={mode === value} onClick={() => chooseMode(value)}>
+            {playerModes[value]}
+          </button>
+        ))}
     </div>
   )
   const headerHeading = (
@@ -577,7 +581,7 @@ export function LargePlayer({
   )
   const progressElement = <LargeProgress chapters={chapters.items} />
   const controlsElement = <LargeControls />
-  const favoriteButton = (
+  const favoriteButton = local ? null : (
     <button className={current.liked ? 'liked' : ''} data-visual-control="favorite" data-visual-binding="favorite" aria-pressed={current.liked} aria-label={current.liked ? '取消喜欢' : '喜欢'} onClick={onFavorite}>
       <Heart fill={current.liked ? 'currentColor' : 'none'} />
     </button>
@@ -616,7 +620,7 @@ export function LargePlayer({
     lyrics: lyricsContent,
     favorite: favoriteButton,
     mode: <PlaybackModeButton />,
-    ...(!lyricsOnly ? {collection: collectionButton} : {}),
+    ...(!local && !lyricsOnly ? {collection: collectionButton} : {}),
     ...(lyricsOnly ? {lyrics_queue: queueButton, lyrics_chapter: <ChapterTrigger model={chapters} variant="text" />, lyrics_progress: progressElement, lyrics_transport: controlsElement} : {}),
     actions: (
       <>
@@ -696,15 +700,19 @@ export function LargePlayer({
             </button>
             <RateSetting />
             {video && <LargeDanmakuSettings state={danmaku} />}
-            <CaptionSetting inSettings />
-            <CaptionLanguageSetting />
-            <TrackTrimEntry
-              track={current}
-              onOpen={() => {
-                setSettings(false)
-                setTrimOpen(true)
-              }}
-            />
+            {!local && (
+              <>
+                <CaptionSetting inSettings />
+                <CaptionLanguageSetting />
+                <TrackTrimEntry
+                  track={current}
+                  onOpen={() => {
+                    setSettings(false)
+                    setTrimOpen(true)
+                  }}
+                />
+              </>
+            )}
             <button
               onClick={() => {
                 setSettings(false)
@@ -718,7 +726,7 @@ export function LargePlayer({
         </LargeDialog>
       )}
       {compositionOpen && <CompositionEditorDialog large initialTarget={largeSurface?.target ?? 'layout:large-screen'} onClose={() => setCompositionOpen(false)} />}
-      {current && trimOpen && <TrackTrimDialog key={current.id} track={current} onClose={() => setTrimOpen(false)} />}
+      {current && !local && trimOpen && <TrackTrimDialog key={current.id} track={current} onClose={() => setTrimOpen(false)} />}
     </div>
   )
 }
@@ -834,7 +842,7 @@ function LargeLyrics({track, toolsHost, density, fullStage}: {readonly track: Tr
     client.setQueryData(key, latest)
     if (latest) window.dispatchEvent(new CustomEvent('bilimusic-lyric-bias', {detail: latest}))
   }
-  const autoAlignment = useAutoLyricAlignment({track, stored: stored.data, lines, enabled: false, manualEnabled: biasOpen && canAdjustBias && !biasBusy, biasOpen, onAligned: () => setBiasError(''), onConflict: applyBiasConflict})
+  const autoAlignment = useAutoLyricAlignment({track, stored: stored.data, lines, enabled: false, manualEnabled: track.source.provider === 'bilibili' && biasOpen && canAdjustBias && !biasBusy, biasOpen, onAligned: () => setBiasError(''), onConflict: applyBiasConflict})
   const [supplementPreference, setSupplementPreference] = useState<LyricSupplement>(() => {
     const saved = localStorage.getItem('lyrics-supplement')
     return saved === 'romanization' || saved === 'translation' ? saved : 'off'
@@ -1075,7 +1083,7 @@ function LargeLyrics({track, toolsHost, density, fullStage}: {readonly track: Tr
           <Music2 />
           <h2>{captions.busy || stored.isPending ? '正在寻找歌词…' : '暂无歌词'}</h2>
           {captions.message && <p>{captions.message}</p>}
-          <CaptionSetting />
+          {track.source.provider === 'bilibili' && <CaptionSetting />}
         </div>
       )}
       {lines.length > 0 && captions.message && (
@@ -1089,9 +1097,11 @@ function LargeLyrics({track, toolsHost, density, fullStage}: {readonly track: Tr
         <LargeDialog title="歌词偏移" onClose={() => setBiasOpen(false)}>
           <p className="large-muted">{((stored.data?.biasMs || 0) / 1000).toFixed(1)} 秒</p>
           <div className="large-options">
-            <button disabled={autoAlignment.busy || biasBusy} aria-busy={autoAlignment.busy} onClick={() => void autoAlignment.run()}>
-              {autoAlignment.busy ? <LoaderCircle className="spin" /> : <Sparkles />}自动对齐
-            </button>
+            {track.source.provider === 'bilibili' && (
+              <button disabled={autoAlignment.busy || biasBusy} aria-busy={autoAlignment.busy} onClick={() => void autoAlignment.run()}>
+                {autoAlignment.busy ? <LoaderCircle className="spin" /> : <Sparkles />}自动对齐
+              </button>
+            )}
             <button aria-disabled={biasBusy || autoAlignment.busy} onClick={() => void adjustBias(-500)}>
               提前 0.5秒
             </button>

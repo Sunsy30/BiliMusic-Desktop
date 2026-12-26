@@ -382,7 +382,8 @@ class PlaybackService : MediaSessionService() {
     internal fun widgetAction(action: String) {
         // Play mode lives in the in-app queue: forward the tap and repaint once it is written back.
         when (action) {
-            "cyclemode", "favorite" -> emitAction(action)
+            "cyclemode" -> emitAction(action)
+            "favorite" -> if (!id.startsWith("local:music:")) emitAction(action)
         }
     }
 
@@ -2296,6 +2297,7 @@ class PlaybackService : MediaSessionService() {
                     canSkip = hasOtherTracks(),
                     liked = liked,
                     mode = WidgetPlayback.Mode.fromQueue(queue),
+                    canFavorite = !id.startsWith("local:music:"),
                     position = lastPosition,
                     duration = playbackDuration,
                 )

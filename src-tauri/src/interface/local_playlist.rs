@@ -32,22 +32,7 @@ fn is_audio(path: &Path) -> bool {
         })
 }
 
-fn filename_metadata(stem: &str) -> (&str, &str) {
-    let stem = stem.trim();
-    let rest = stem.trim_start_matches(|ch: char| ch.is_ascii_digit());
-    let digits = stem.len() - rest.len();
-    let numbered = (1..=3).contains(&digits) && rest.starts_with(['.', '、'])
-        || digits == 2 && stem.starts_with('0') && rest.starts_with(' ');
-    let stem = if numbered {
-        rest.trim_start_matches([' ', '.', '、'])
-    } else {
-        stem
-    };
-    stem.split_once(" - ")
-        .filter(|(artist, title)| !artist.trim().is_empty() && !title.trim().is_empty())
-        .map(|(artist, title)| (title.trim(), artist.trim()))
-        .unwrap_or((stem, ""))
-}
+use super::local_music::filename_metadata;
 
 fn metadata(path: &Path) -> Option<Song> {
     let stem = path.file_stem()?.to_string_lossy();

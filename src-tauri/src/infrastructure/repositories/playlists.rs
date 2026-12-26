@@ -382,6 +382,12 @@ impl PlaylistRepository {
         track_ids: &[String],
         append: bool,
     ) -> rusqlite::Result<()> {
+        if track_ids
+            .iter()
+            .any(|id| id.starts_with(super::local_music::PREFIX))
+        {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
         let mut seen = std::collections::HashSet::new();
         let ids = track_ids
             .iter()
