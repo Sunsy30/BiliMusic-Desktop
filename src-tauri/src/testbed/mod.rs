@@ -398,7 +398,13 @@ pub fn start_minimal(app: &tauri::AppHandle) -> Result<(), i32> {
     {
         return Err(process::EXIT_PARENT_GONE);
     }
-    let handle = control::start(&session.paths).map_err(|error| {
+    let host_version = app.package_info().version.to_string();
+    let exit_app = app.clone();
+    let handle = control::start(&session.paths, &host_version, move || {
+        request_exit(profile::EXIT_INTERNAL);
+        exit_app.exit(profile::EXIT_INTERNAL);
+    })
+    .map_err(|error| {
         eprintln!("BiliMusic testbed: {}", error.message);
         error.exit_code
     })?;
