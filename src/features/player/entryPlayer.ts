@@ -666,8 +666,8 @@ export class EntryPlayer {
     const rows = extra.map(row => (row.sourceId === id ? row : {...row, sourceId: id}))
     this.change({kind: 'insert', where: 'last', rows, sources: {[id]: adapterOrigin(source)}})
   }
-  private async extendTail(q: EntryQueue) {
-    if (q.current !== q.entries.at(-1)?.queueEntryId || this.ports.read().repeatMode === 'one') return true
+  private async extendTail(q: EntryQueue, ended: boolean) {
+    if (ended && this.ports.read().repeatMode === 'one') return true
     const intent = this.intent
     const pause = this.pauseRevision
     const beforePause = () => this.intent === intent && this.pauseRevision === pause && !this.pausedByUser
@@ -683,7 +683,7 @@ export class EntryPlayer {
     const q = this.queue
     if (!q) return
     const tail = direction === 1 && q.current === q.entries.at(-1)?.queueEntryId && q.entries.at(-1)?.sourceId
-    if (tail && !(await this.extendTail(q))) return
+    if (tail && !(await this.extendTail(q, ended))) return
     await this.traverse(q, direction, ended)
   }
   private async traverse(q: EntryQueue, direction: 1 | -1, ended: boolean) {
