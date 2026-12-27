@@ -26,7 +26,7 @@ function bootFixture(initial = []) {
   const media = new Map()
   const localStorage = {getItem: key => storage.get(key), setItem: (...args) => storage.set(...args), removeItem: key => storage.delete(key)}
   const root = {style: {setProperty: (...args) => properties.set(...args), removeProperty: key => properties.delete(key)}, dataset: {}}
-  const document = {documentElement: root, fonts: new Set(), querySelector: () => ({setAttribute: (...args) => meta.set(...args)}), addEventListener() {}}
+  const document = {documentElement: root, fonts: new Set(), querySelector: () => ({setAttribute: (...args) => meta.set(...args)}), addEventListener() {}, removeEventListener() {}}
   const window = Object.assign(new EventTarget(), {
     matchMedia(query) {
       if (!media.has(query)) media.set(query, Object.assign(new EventTarget(), {matches: false, media: query}))
@@ -464,6 +464,47 @@ test('theme variants load by scoped version and a superseded response cannot cha
     assert.equal(storage.has(bootKey), false)
     assert.equal(storage.get(preferenceKey), 'default:')
     beforeList.stop()
+    layer.stop()
+
+    // Wallpaper installation never enters the theme list. Race two reads
+    // across a disable/re-enable of the very same package and declaration.
+    const paper = {plugin: 'demo.paper', version: '1.0.1', theme: {id: 'picture', title: 'Picture', entry: 'assets/picture.json'}}
+    const picture = {id: paper.theme.id, document: {backgrounds: {app: 'assets/background.png'}, customization: {background: 'user'}}, assets: {}}
+    desktop = [otherTheme]
+    let activePaper = paper
+    const overlays = installExtensionAppearance({...ports, wallpaper: () => activePaper})
+    try {
+      overlays.refresh()
+      const stale = pending.at(-1)
+      assert.equal(stale.args.pluginId, paper.plugin)
+      activePaper = undefined
+      overlays.refresh()
+      activePaper = paper
+      overlays.refresh()
+      stale.resolve(picture)
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(body.dataset.wallpaper, undefined)
+      pending.at(-1).resolve(picture)
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(body.dataset.wallpaper, 'live')
+      assert.equal(storage.get(preferenceKey), 'default:')
+      assert.equal(chosen.at(-1), undefined)
+      window.dispatchEvent(new CustomEvent('bilimusic-extension-theme-selected', {detail: {plugin: otherTheme.plugin, themeId: 'dawn'}}))
+      assert.equal(pending.at(-1).args.pluginId, otherTheme.plugin)
+      pending.at(-1).resolve({...candidate.theme, id: 'dawn', document: {...document, material: {background: {source: 'nowPlaying'}}}})
+      await Promise.resolve()
+      assert.equal(chosen.at(-1).plugin, otherTheme.plugin)
+      assert.equal(body.dataset.wallpaper, 'live')
+      assert.equal(body.dataset.extensionTheme, otherTheme.plugin)
+      const preference = storage.get(preferenceKey)
+      overlays.invalidateWallpaper(new Set([paper.plugin]))
+      assert.equal(body.dataset.wallpaper, undefined)
+      assert.equal(body.dataset.extensionTheme, otherTheme.plugin)
+      assert.equal(storage.get(preferenceKey), preference)
+      assert.equal(rootStyle.has('--wallpaper-position'), false)
+    } finally {
+      overlays.stop()
+    }
   } finally {
     layer.stop()
     for (const [key, descriptor] of Object.entries(initial)) {
@@ -889,4 +930,95 @@ test('recipe replacement is atomic and reset removes all role and trusted tokens
     false
   )
   theme.clear()
+})
+
+test('personalized backgrounds follow mode, orientation and profile without exposing the photo in boot or gallery previews', () => {
+  const fixture = bootFixture()
+  const {root, properties, storage} = fixture
+  const before = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {value: fixture.localStorage, configurable: true})
+  const theme = createExtensionTheme(root, fixture.document)
+  const doc = {customization: {background: 'user', controls: ['blur', 'opacity', 'accentFromImage', 'brightness', 'saturation', 'panelOpacity', 'chromeOpacity']}, material: {background: {source: 'app', shade: 0.7, blur: 1}, chrome: {opacity: 0.78}, panel: {opacity: 0.8}}}
+  const active = {...candidate, theme: {id: 'sample', document: doc, assets: {}}}
+  const selection = {
+    owner: {...active, plugin: 'test.wallpaper'},
+    doc,
+    serial: 1,
+    prefs: {
+      values: {brightness: 93, saturation: 90, blur: 7, opacity: 70, accentFromImage: true, panelOpacity: 54, chromeOpacity: 99},
+      photos: {shared: {url: 'blob:private-image', accent: '#0a4356', crops: {portrait: {x: 0.18, y: 0.46, zoom: 2.3}, landscape: {x: 0.43, y: 0.65, zoom: 1.1}}}, dark: {url: 'blob:dark-image', crops: {}}}
+    }
+  }
+  try {
+    root.dataset.theme = 'light'
+    theme.apply(active, false, 'standard', selection, 'portrait')
+    assert.equal(root.dataset.wallpaper, 'live')
+    assert.equal(properties.get('--wallpaper-position'), '18% 46%')
+    assert.equal(properties.get('--wallpaper-zoom'), '2.3')
+    assert.equal(properties.get('--wallpaper-opacity'), '0.7')
+    assert.equal(properties.get('--material-filter'), 'blur(7px) saturate(0.9) brightness(93%)')
+    assert.match(properties.get('--material-panel'), /0\.54\)$/)
+    assert.match(properties.get('--material-chrome'), /0\.99\)$/)
+    assert.match(properties.get('--extension-theme-backgrounds-app'), /blob:private-image/)
+    assert.doesNotMatch(storage.get(bootKey), /blob:|private-image|#0a4356|data:image/i)
+    assert.equal(theme.apply(active, false, 'standard', selection, 'portrait'), false)
+    theme.apply(active, false, 'standard', selection, 'landscape')
+    assert.equal(properties.get('--wallpaper-zoom'), '1.1')
+    root.dataset.theme = 'dark'
+    theme.apply(active, false, 'android', selection)
+    assert.equal(properties.get('--wallpaper-zoom'), '1')
+    assert.match(properties.get('--extension-theme-backgrounds-app'), /blob:dark-image/)
+    theme.apply(active, false, 'off', selection)
+    assert.equal(root.dataset.wallpaper, undefined)
+    assert.equal(properties.has('--extension-theme-backgrounds-app'), false)
+    theme.apply(active, true, 'off', selection)
+    assert.equal(root.dataset.extensionTheme, undefined)
+    assert.equal(properties.size, 0)
+    const gallery = createExtensionTheme(root, fixture.document, {preview: true})
+    gallery.apply(active, false, 'standard', selection)
+    assert.equal(properties.has('--extension-theme-backgrounds-app'), false)
+    assert.equal(properties.get('--material-filter'), 'blur(1px) saturate(1)')
+    gallery.clear()
+  } finally {
+    theme.clear()
+    if (before) Object.defineProperty(globalThis, 'localStorage', before)
+    else delete globalThis.localStorage
+  }
+})
+
+test('wallpapers overlay default and plugin themes independently, then restore the theme background', () => {
+  const {root, properties, document} = bootFixture()
+  root.dataset.theme = 'light'
+  const theme = createExtensionTheme(root, document)
+  const selection = {serial: 1, owner: {plugin: 'example.paper', version: '1.0.0', theme: {id: 'paper', assets: {}}}, doc: {customization: {background: 'user', controls: ['blur']}}, prefs: {values: {blur: 4}, photos: {shared: {url: 'blob:user-photo', crops: {}}}}}
+  const cover = {plugin: 'demo.cover', version: '1.2.3', theme: {id: 'classic', document: {light: {background: '#f7faff', accent: '#113355'}, material: {background: {source: 'nowPlaying', blur: 17}}}, assets: {}}}
+  theme.apply(undefined, false, 'standard', selection)
+  assert.equal(root.dataset.extensionTheme, undefined)
+  assert.equal(properties.has('--base'), false)
+  assert.equal(theme.backdropSource, 'app')
+  assert.equal(properties.get('--extension-theme-backgrounds-app'), 'url("blob:user-photo")')
+  theme.apply(cover, false, 'standard', selection)
+  assert.equal(root.dataset.extensionTheme, cover.plugin)
+  assert.equal(properties.get('--base'), '#f7faff')
+  assert.equal(properties.get('--cyan'), '#113355')
+  assert.equal(theme.backdropSource, 'app')
+  assert.match(properties.get('--material-filter'), /blur\(4px\)/)
+  theme.apply(cover, false, 'standard')
+  assert.equal(root.dataset.wallpaper, undefined)
+  assert.equal(root.dataset.extensionTheme, cover.plugin)
+  assert.equal(theme.backdropSource, 'nowPlaying')
+  assert.equal(properties.has('--extension-theme-backgrounds-app'), false)
+  assert.match(properties.get('--material-filter'), /blur\(17px\)/)
+  theme.apply(cover, false, 'standard', selection)
+  theme.apply(undefined, false, 'standard', selection)
+  assert.equal(root.dataset.extensionTheme, undefined)
+  assert.equal(properties.get('--extension-theme-backgrounds-app'), 'url("blob:user-photo")')
+  theme.apply(undefined, false)
+  assert.equal(properties.size, 0)
+})
+
+test('only plugin settings expose the wallpaper controls, alongside safety and acceleration', async () => {
+  const [general, picker, detail] = await Promise.all(['PluginSettings', 'PluginThemeSetting', 'PluginDetails'].map(name => readFile(new URL('../src/features/settings/' + name + '.tsx', import.meta.url), 'utf8')))
+  assert.match(general, /<PluginRuntimeSetting setting="safe-mode" \/>\s*<WallpaperSetting \/>/)
+  assert.doesNotMatch(picker + detail, /WallpaperSetting|ThemePersonalization/)
 })

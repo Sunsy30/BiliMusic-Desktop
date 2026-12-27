@@ -176,3 +176,40 @@ node packages/plugin-tools/dist/cli.mjs build /path/to/my-theme
 ```
 
 扩展主题的 `validate` 会按明暗模式列出标准、Android 和静态模式的生效区域及对比度修正、效果降级。建议在浅色和深色下分别切换浅色封面、深色封面和无封面歌曲，再打开播放队列、歌词和设置检查文字、滚动边缘与返回行为。相关讨论见 [#101](https://github.com/licpp/BiliMusic-Desktop/issues/101)。
+
+## 独立壁纸插件
+
+从 0.6.6 起，作者可用 `contributes.wallpapers` 提供独立的应用背景。壁纸按工具类投稿，启用后在「插件设置 → 通用」中显示可展开的一行，和「插件安全模式」并列。选择主题、图标或播放器布局不影响壁纸。只允许一个壁纸插件生效，停用后恢复当前主题自己的背景，包括随播放封面切换的背景。
+
+独立包使用 `hostApiVersion: 2`、`minAppVersion: "0.6.6"`、`entry: null` 和 `permissions: []`。清单的贡献区只声明一个壁纸，标题用作设置入口名称。
+
+```json
+{
+  "contributes": {
+    "wallpapers": [
+      {"id": "landscape", "title": "山间壁纸", "entry": "assets/wallpaper.json"}
+    ]
+  }
+}
+```
+
+`assets/wallpaper.json` 引用包内默认 PNG，并列出用户可调整的选项。
+
+```json
+{
+  "backgrounds": {"app": "assets/landscape.png"},
+  "customization": {
+    "background": "user",
+    "controls": ["opacity", "blur", "brightness", "saturation", "panelOpacity", "chromeOpacity", "accentFromImage"]
+  },
+  "material": {
+    "background": {"source": "app", "shade": 0.48, "blur": 2, "saturation": 1},
+    "dark": {"background": {"shade": 0.62}}
+  }
+}
+```
+
+- `backgrounds.app` 和 `customization.background` 必填。`controls` 可省略，提供时必须非空且不重复。允许图片、卡片、导航栏不透明度（0–100%）、模糊（0–64 px）、亮度和饱和度（0–200%）。图片取色默认关闭，需用户手动开启。
+- `material` 可省略，仅允许背景及其明暗模式覆盖。壁纸不能声明配色、按钮、字体和其他主题样式。主题依然管理图标、字形、播放页和其他材质。宿主为文字保留对比度保护，车机采用静态背景，系统强制颜色或减少透明度时暂停壁纸效果。
+- 用户可选本机 JPG、PNG 或 WebP，最大 20 MiB、3200 万像素，长边最多 16384 像素。宿主将图片缩至长边不超过 2560 像素，重新编码后按插件与壁纸 ID 保存在本机。明暗模式可共用或分别选图，每张图分横竖屏保存 1–4 倍取景。
+- 图片和路径不会传给插件，也不会写入启动配色、市场预览或跨端同步数据。卸载时选择不保留私有数据会一并清除。示例源码见[拾光壁纸](https://github.com/licpp/wallpaper)。

@@ -828,6 +828,8 @@ export interface PluginManifest {
     providers?: ProviderDeclaration[]
     iconThemes?: {id: string; title: string; entry: string}[]
     themes?: {id: string; title: string; entry: string}[]
+    /** One independent app background. Exclusive of any other contribution, code or grants. */
+    wallpapers?: [{id: string; title: string; entry: string}]
     activationEvents?: ActivationEvent[]
     layouts?: VisualContribution[]
     widgets?: VisualContribution[]

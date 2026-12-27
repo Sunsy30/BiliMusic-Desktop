@@ -911,3 +911,15 @@ html[data-layout="large"],html[data-layout="large"] body,html[data-layout="large
 .large-dialog .standard-dialog-footer > button{min-height:var(--large-target,44px);margin-left:8px}
 .large-setting-stack > .subtitle-mode-row { grid-column:1/-1;font-size:var(--text-rem-1);gap:14px;padding:0 12px; }
 .large-setting-stack .subtitle-mode-slider > button { min-height:var(--large-target); }
+
+:root[data-layout="large"][data-wallpaper="static"] .large-shell {
+  background: var(--material-veil), var(--wallpaper-wash), var(--extension-theme-backgrounds-app, none) center / cover, var(--base);
+}
+:root[data-layout="large"][data-wallpaper="static"] .large-shell > .large-nav,
+:root[data-layout="large"][data-wallpaper="static"] .large-shell > .large-dock {
+  background: var(--bm-chrome-fill, var(--material-chrome-layer, var(--material-chrome,var(--panel))));
+}
+:root[data-layout="large"][data-wallpaper="static"] .large-surface,
+:root[data-layout="large"][data-wallpaper="static"] .large-home-shortcuts > button {
+  background: var(--bm-surface-fill, var(--material-panel, var(--panel)));
+}

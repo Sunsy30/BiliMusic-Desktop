@@ -288,6 +288,22 @@ pub struct ExecutablePlugin {
 }
 
 impl ExecutablePlugin {
+    // Installation and IPC must agree on which PNGs the host can render.
+    pub(crate) fn valid_theme_png(kind: &str, bytes: &[u8]) -> bool {
+        let (limit, dimension) = match kind {
+            "icons" => (64 * 1024, 128),
+            "backgrounds" => (768 * 1024, 2048),
+            _ => return false,
+        };
+        (45..=limit).contains(&bytes.len())
+            && bytes.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
+            && bytes[16..24]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|axis| (1..=dimension).contains(&u32::from_be_bytes(*axis)))
+    }
+
     /// Reuse the package's resource readers and validators without accepting an
     /// entrypoint, installation, grants or arbitrary files from a preview.
     pub(super) fn from_preview(
@@ -329,6 +345,7 @@ impl ExecutablePlugin {
         {
             return None;
         }
+        declarations::validate_themes(&manifest, &resources)?;
         visual::validate(&manifest, &resources)?;
         Some(Self {
             manifest,
@@ -888,6 +905,7 @@ pub(super) fn verify_executable(
                     | "settings"
                     | "configuration"
                     | "themes"
+                    | "wallpapers"
                     | "icons"
                     | "iconThemes"
                     | "activationEvents"
@@ -936,22 +954,8 @@ pub(super) fn verify_executable(
         return None;
     }
     declarations::validate(&manifest, &resources)?;
+    declarations::validate_themes(&manifest, &resources)?;
     visual::validate(&manifest, &resources)?;
-    if let Some(entries) = manifest.contributes.get("themes")
-        && !entries.as_array()?.iter().all(|entry| {
-            entry
-                .get("entry")
-                .and_then(Value::as_str)
-                .is_some_and(|path| {
-                    path.ends_with(".json")
-                        && resources
-                            .get(path)
-                            .is_some_and(|content| std::str::from_utf8(content).is_ok())
-                })
-        })
-    {
-        return None;
-    }
     Some(ExecutablePlugin {
         manifest,
         digest: release.sha256.clone(),

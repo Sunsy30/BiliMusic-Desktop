@@ -1,3 +1,4 @@
+import {WallpaperSetting} from './ThemePersonalization'
 import {useState} from 'react'
 import {ChevronRight, Settings} from '../../shared/icons'
 import {isPluginActive, usePluginStore} from '../../services/pluginRegistry'
@@ -29,7 +30,7 @@ export function PluginSettingsEntry({onOpen}: Readonly<{onOpen: () => void}>) {
       </span>
       <span>
         <strong>插件设置</strong>
-        <small>{hasExtensionHost ? '页面加速与安全模式' : '调整已启用插件的选项'}</small>
+        <small>{hasExtensionHost ? '页面加速、安全模式与插件选项' : '调整已启用插件的选项'}</small>
       </span>
       <ChevronRight size={18} aria-hidden="true" />
     </button>
@@ -47,6 +48,7 @@ export function PluginSettings({compact = false}: Readonly<{compact?: boolean}>)
           <div className="settings-group-body" data-material-role="surface" data-surface="group">
             <PluginRuntimeSetting setting="acceleration" />
             <PluginRuntimeSetting setting="safe-mode" />
+            <WallpaperSetting />
           </div>
         </section>
       )}

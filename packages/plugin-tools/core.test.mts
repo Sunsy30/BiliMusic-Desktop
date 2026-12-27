@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import {spawnSync} from 'node:child_process'
 import {test} from 'node:test'
-import {validateManifestObject} from './dist/index.js'
+import {buildPluginArchive, readPluginArchive, validateManifestObject} from './dist/index.js'
 
 const manifest = {
   id: 'test-author.demo',
@@ -17,6 +17,45 @@ const manifest = {
 test('validateManifestObject returns the normalized manifest', () => {
   assert.equal(validateManifestObject(structuredClone(manifest)).id, 'test-author.demo')
   assert.throws(() => validateManifestObject({...manifest, platforms: ['unknown']}), /Invalid plugin manifest/)
+})
+
+test('wallpaper archives keep the original document and require a bounded PNG without theme content', () => {
+  const entry = 'themes/background.json'
+  const app = 'assets/background.png'
+  const declaration = {...manifest, minAppVersion: '0.6.6', contributes: {wallpapers: [{id: 'background', title: 'Lake', entry}]}}
+  const document = {backgrounds: {app}, customization: {background: 'user', controls: ['blur', 'opacity']}, material: {background: {source: 'app', blur: 3}, dark: {background: {shade: 0.6}}}}
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64')
+  const pack = (source: string, png = image) =>
+    buildPluginArchive([
+      ['manifest.json', Buffer.from(JSON.stringify(declaration))],
+      [entry, Buffer.from(source)],
+      [app, png]
+    ])
+  const original = JSON.stringify(document)
+  const archive = readPluginArchive(pack(original))
+  assert.equal(archive.files.get(entry)?.toString(), original)
+  assert.deepEqual(archive.manifest.contributes, declaration.contributes)
+  for (const extra of [
+    {backgrounds: {}},
+    {backgrounds: {app, player: app}},
+    {backgrounds: {app: 'assets/missing.png'}},
+    {customization: {controls: ['opacity']}},
+    {customization: {background: 'user', controls: ['opacity', 'opacity']}},
+    {material: {light: {background: {source: 'nowPlaying'}}}},
+    {material: {background: {blur: 65}}},
+    {material: {panel: {opacity: 0.7}}},
+    {light: {accent: '#ff0000'}},
+    {icons: {play: app}},
+    {styles: []},
+    {values: {blur: 6}},
+    {bindings: {canvas: {opacity: 1}}}
+  ])
+    assert.throws(() => pack(JSON.stringify({...document, ...extra})), /Invalid plugin wallpaper|Missing or invalid wallpaper/)
+  assert.throws(() => pack(original.replace('"app":', '"app":"other.png","\\u0061pp":')), /duplicate key/)
+  assert.throws(() => pack(original, Buffer.from('<svg />')), /Missing or invalid wallpaper/)
+  const oversized = Buffer.from(image)
+  oversized.writeUInt32BE(4096, 16)
+  assert.throws(() => pack(original, oversized), /Missing or invalid wallpaper/)
 })
 
 test('importing the shared core does not load esbuild', () => {

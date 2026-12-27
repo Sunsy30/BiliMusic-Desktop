@@ -594,7 +594,7 @@ test('real host.getInfo and pluginCapability integration distinguish statistics.
     './library': {},
     './io': {},
     './notifications': {},
-    './appearanceRuntime': {installExtensionAppearance: () => ({stop: noop, refresh: noop})},
+    './appearanceRuntime': {installExtensionAppearance: () => ({stop: noop, refresh: noop, invalidateWallpaper: noop})},
     './theme': {isPureTheme: () => false, themeDeclarations: () => []},
     './selection': {holdSelection: () => ({release: noop})},
     './downloadEvents': {installDownloadEvents: () => ({stop: noop, refresh: noop})},

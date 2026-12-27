@@ -62,7 +62,7 @@ async function fixture(t) {
     './notifications': {},
     './theme': {},
     './selection': {},
-    './appearanceRuntime': {installExtensionAppearance: () => ({stop: noop, refresh: noop})},
+    './appearanceRuntime': {installExtensionAppearance: () => ({stop: noop, refresh: noop, invalidateWallpaper: noop})},
     './downloadEvents': {installDownloadEvents: () => ({stop: noop, refresh: noop})},
     './embeddedView': {dismissEmbeddedView: noop, forgetEmbeddedView: noop},
     './workspace': {createApplicationHandlers: () => ({}), suspendScheduledTasks: noop, disposeHostedState: noop, reconcileScheduledTasks: noop}

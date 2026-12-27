@@ -6,6 +6,7 @@ import {compareVersions} from '../shared/version'
 import type {IconThemeSelection} from './extensionIconTheme'
 import {permissionLabels as generatedPermissionLabels} from './permissionLabels.generated'
 import {pluginDisplayFor, readPluginDisplayIndex} from './pluginMarketDisplay'
+import {removeThemePreferences} from './themeStorage'
 import {clearLegacyPluginStorage, legacyPluginStorage} from './pluginPrivateStorage'
 
 export type PluginPlatform = Platform
@@ -605,7 +606,10 @@ export const usePluginStore = create<PluginState>(() => ({
   selectIconTheme: selection => run('plugin_select_icon_theme', 'icon-theme', {selection}),
   async uninstall(id, retainPrivate = true) {
     const removed = await run('plugin_uninstall', id, {id, retainPrivate})
-    if (removed && !retainPrivate) clearLegacyPluginStorage(id)
+    if (removed && !retainPrivate) {
+      clearLegacyPluginStorage(id)
+      if (typeof indexedDB !== 'undefined') await removeThemePreferences(id).catch(() => usePluginStore.getState().reportError('插件已卸载，但本机壁纸设置未能清除。'))
+    }
     return removed
   },
   async grantPermission(id, permission, signal, wait) {

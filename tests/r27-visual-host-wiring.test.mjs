@@ -66,7 +66,7 @@ const stubs = {
   './notifications': {code: 'export const notificationHandlers = {}'},
   './theme': {code: 'export const isPureTheme = () => false; export const themeDeclarations = () => []'},
   './selection': {code: 'export const holdSelection = () => ({release() {}})'},
-  './appearanceRuntime': {code: 'export const installExtensionAppearance = () => ({stop() {}, refresh() {}})'},
+  './appearanceRuntime': {code: 'export const installExtensionAppearance = () => ({stop() {}, refresh() {}, invalidateWallpaper() {}})'},
   './downloadEvents': {code: 'export const installDownloadEvents = () => ({stop() {}, refresh() {}})'},
   './embeddedView': {code: 'export const dismissEmbeddedView = () => {}; export const forgetEmbeddedView = () => {}'},
   './workspace': {

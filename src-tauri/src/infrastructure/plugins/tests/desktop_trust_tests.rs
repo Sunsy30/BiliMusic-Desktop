@@ -666,6 +666,153 @@ fn appearance_release(id: &str, with_code: bool, icons: bool, files: &mut Files)
     release
 }
 
+fn wallpaper_release(id: &str, version: &str, files: &mut Files) -> Value {
+    let mut release = json!({
+        "format": "bmplugin/1", "version": version, "hostApiVersion": 2,
+        "minAppVersion": "0.6.6", "platforms": ["macos","windows","linux","android","ios","car","harmony"], "permissions": []
+    });
+    let mut manifest = release.clone();
+    manifest["id"] = json!(id);
+    manifest["entry"] = Value::Null;
+    manifest["contributes"] = json!({"wallpapers": [
+        {"id": "sample", "title": "Sample", "entry": "themes/sample.json"}
+    ]});
+    let document = json!({
+        "backgrounds":{"app":"assets/lake.png"},
+        "customization":{"background":"user","controls":["blur","opacity"]},
+        "material":{"background":{"source":"app","blur":4},"dark":{"background":{"shade":[0.1,0.2,0.3]}}}
+    });
+    let mut archive = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options =
+        zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    let png = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap();
+    for (path, bytes) in [
+        ("manifest.json", serde_json::to_vec(&manifest).unwrap()),
+        ("themes/sample.json", serde_json::to_vec(&document).unwrap()),
+        ("assets/lake.png", png),
+    ] {
+        archive.start_file(path, options).unwrap();
+        archive.write_all(&bytes).unwrap();
+    }
+    let bytes = archive.finish().unwrap().into_inner();
+    let digest = schema::sha256(&bytes);
+    release["size"] = json!(bytes.len());
+    release["sha256"] = json!(digest);
+    release["changelog"] = json!([]);
+    files.insert(
+        format!("/plugin-registry/packages/{id}/{version}/{digest}.bmplugin"),
+        bytes,
+    );
+    release
+}
+
+#[test]
+fn signed_wallpapers_are_exclusive_only_with_other_wallpapers() {
+    run(async {
+        let root = SigningKey::new();
+        let signer = SigningKey::new();
+        let legacy = SigningKey::new();
+        let directory = TemporaryRegistry::new();
+        let mut files = Files::new();
+        let theme = "demo.skin";
+        let first = "demo.wall";
+        let second = "demo.wall2";
+        let plugins = vec![
+            plugin(
+                theme,
+                "theme",
+                vec![theme_release(theme, false, &mut files)],
+            ),
+            plugin(
+                first,
+                "tool",
+                vec![
+                    wallpaper_release(first, "1.1.0", &mut files),
+                    wallpaper_release(first, "1.0.0", &mut files),
+                ],
+            ),
+            plugin(
+                second,
+                "tool",
+                vec![wallpaper_release(second, "1.0.0", &mut files)],
+            ),
+        ];
+        let mut fixture = Fixture::new(&signer, 1, 1, vec![], files);
+        fixture.catalog["plugins"] = json!(plugins);
+        let host = Host::start(fixture.publication(&root, &signer)).await;
+        let open = || {
+            let mut client = registry(&directory, &legacy, &root, &[&host]);
+            client.version = Version::new(0, 6, 6);
+            client
+        };
+        let client = open();
+        client.refresh().await.unwrap();
+        async fn active(client: &PluginRegistry) -> Vec<String> {
+            client
+                .active_executables()
+                .await
+                .into_iter()
+                .map(|p| p.manifest.id)
+                .collect()
+        }
+        for id in [theme, first] {
+            client
+                .install_executable(id, Version::new(1, 0, 0), vec![])
+                .await
+                .unwrap();
+        }
+        assert_eq!(active(&client).await, [theme, first]);
+        client
+            .install_executable(second, Version::new(1, 0, 0), vec![])
+            .await
+            .unwrap();
+        assert_eq!(active(&client).await, [theme, second]);
+        client.set_enabled(first, true).await.unwrap();
+        client
+            .install_executable(first, Version::new(1, 1, 0), vec![])
+            .await
+            .unwrap();
+        assert_eq!(active(&client).await, [theme, first]);
+        let restarted = open();
+        restarted.rollback_executable(first).await.unwrap();
+        assert_eq!(active(&restarted).await, [theme, first]);
+        restarted.reset_plugin_theme().await.unwrap();
+        assert_eq!(active(&restarted).await, [first]);
+        restarted.set_enabled(theme, true).await.unwrap();
+        assert_eq!(active(&restarted).await, [theme, first]);
+        restarted.uninstall(first).await.unwrap();
+        assert_eq!(active(&restarted).await, [theme]);
+
+        for platform in [
+            Platform::Windows,
+            Platform::Linux,
+            Platform::Ios,
+            Platform::Android,
+            Platform::Car,
+            Platform::Harmony,
+        ] {
+            let directory = TemporaryRegistry::new();
+            let mut client = directory.client_for(platform, &legacy, vec![host.url.clone()]);
+            client.desktop_recovery_key = Some(root.public_key());
+            client.version = Version::new(0, 6, 5);
+            client.refresh().await.unwrap();
+            let version = Version::new(1, 1, 0);
+            assert!(matches!(
+                client
+                    .install_executable(first, version.clone(), vec![])
+                    .await,
+                Err(PluginError::Incompatible)
+            ));
+            client.version = Version::new(0, 6, 6);
+            client
+                .install_executable(first, version, vec![])
+                .await
+                .unwrap();
+            assert_eq!(active(&client).await, [first]);
+        }
+    });
+}
+
 fn sign_preview(signer: &SigningKey, data: &Value) -> Vec<u8> {
     let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
     serde_json::to_writer(&mut encoder, data).unwrap();
