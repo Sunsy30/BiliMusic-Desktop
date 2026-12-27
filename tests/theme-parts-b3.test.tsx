@@ -60,11 +60,24 @@ describe('M1 B3 host DOM markers', () => {
     assert.match(source, /data-theme-part="button" data-theme-variant="tab"/)
   })
 
-  test('extended themes hide the host tab indicator', async () => {
+  test('only selected tab fills take over the host indicator', async () => {
+    const {createExtensionTheme} = await import('../src/features/plugins/theme')
+    const root = document.documentElement
+    const controller = createExtensionTheme(root, document)
+    const apply = (version: string, declarations: Record<string, string>, states = ['selected']) => {
+      const styles = [{part: 'button', variant: 'tab', states, declarations}]
+      assert.equal(controller.apply({plugin: 'test.theme', version, theme: {id: 'tabs', document: {light: {accent: '#D8202A'}, styles}, assets: {}}}, false), true)
+    }
+    const fill = {'background-color': 'var(--theme-accent)'}
+    apply('1.0.0', fill, ['selected', 'hover'])
+    assert.equal(root.dataset.themeTabFill, undefined)
+    apply('1.0.1', fill)
+    assert.equal(root.dataset.themeTabFill, '')
+    apply('1.0.2', {color: 'var(--theme-text)'})
+    assert.equal(root.dataset.themeTabFill, undefined)
+    controller.clear()
     const css = await readFile(join(process.cwd(), 'src/styles/material-roles.css'), 'utf8')
-    assert.match(css, /:root\[data-extension-theme\] \.segmented-tabs > \.segmented-tab-indicator,[\s\S]*?display: none;/)
-    assert.match(css, /:root\[data-layout="desktop"\]\[data-extension-theme\] :is\(\.listening-tabs,\.library-tabs\)\.segmented-tabs > \.segmented-tab-indicator/)
-    assert.match(css, /:root\[data-layout="mobile"\]\[data-extension-theme\] :is\(\.library-tabs,\.listening-tabs\)\.segmented-tabs > \.segmented-tab-indicator/)
+    assert.ok(css.includes('[data-theme-tab-fill] .segmented-tabs > .segmented-tab-indicator'))
     const main = await readFile(join(process.cwd(), 'src/main.tsx'), 'utf8')
     const material = main.indexOf("import './styles/material-roles.css'")
     assert.ok(material > main.indexOf("import './styles/mobile-pages.css'"))
