@@ -61,6 +61,12 @@ type Ports = {
   ahead?: () => boolean
 }
 type Edit = Parameters<typeof editEntries>[2]
+// A continuous source may keep returning new pages with no playable entries.
+const MAX_PAGES_PER_ADVANCE = 5
+function atSourceTail(queue: EntryQueue, direction: -1 | 1) {
+  const tail = queue.entries.at(-1)
+  return direction === 1 && !!tail?.sourceId && queue.current === tail.queueEntryId
+}
 export const rowLabel = (row: Occurrence, index: number) => row.content?.title ?? row.track?.displayTitle ?? row.track?.title ?? '第 ' + (index + 1) + ' 首'
 const recoverableCodes = new Set(['permission_denied', 'stale_context', 'offline', 'timeout', 'network_error', 'rate_limited', 'cancelled', 'busy'])
 function isRecoverableResolutionError(error: unknown): boolean {
@@ -666,8 +672,12 @@ export class EntryPlayer {
     const rows = extra.map(row => (row.sourceId === id ? row : {...row, sourceId: id}))
     this.change({kind: 'insert', where: 'last', rows, sources: {[id]: adapterOrigin(source)}})
   }
-  private async extendTail(q: EntryQueue) {
-    if (q.current !== q.entries.at(-1)?.queueEntryId || this.ports.read().repeatMode === 'one') return true
+  private async extendTail(q: EntryQueue, pages: number) {
+    if (this.ports.read().repeatMode === 'one') return true
+    if (pages >= MAX_PAGES_PER_ADVANCE) {
+      this.ports.stopped(new Error('连续多页没有可播放的歌曲'))
+      return false
+    }
     const intent = this.intent
     const pause = this.pauseRevision
     const beforePause = () => this.intent === intent && this.pauseRevision === pause && !this.pausedByUser
@@ -682,24 +692,29 @@ export class EntryPlayer {
   async advance(direction: -1 | 1, ended = false) {
     const q = this.queue
     if (!q) return
-    const tail = direction === 1 && q.current === q.entries.at(-1)?.queueEntryId && q.entries.at(-1)?.sourceId
-    if (tail && !(await this.extendTail(q))) return
-    await this.traverse(q, direction, ended)
-  }
-  private async traverse(q: EntryQueue, direction: 1 | -1, ended: boolean) {
     const visited = new Set<string>()
-    const budget = q.entries.length
-    while (visited.size < budget && this.queue?.queueId === q.queueId) {
+    let pages = 0
+    while (this.queue?.queueId === q.queueId) {
+      const active = this.queue
+      if (atSourceTail(active, direction) && !(await this.extendTail(active, pages++))) return
       const state = this.ports.read()
-      const next = this.order.choose(state, direction, ended)
-      if (!next || visited.has(next.id)) break
+      const next = this.nextUnvisited(state, direction, ended, visited)
+      if (!next) break
       visited.add(next.id)
       const expected = this.intent + 1
       const pause = this.pauseRevision
       if (await this.select(next.id, {shuffle: next.shuffle}, ended)) return
-      if (!ended || expected !== this.intent || pause !== this.pauseRevision) return
+      if (!ended || !this.canStart(q.queueId, next.id, expected, pause)) return
       if (state.repeatMode === 'one') break
     }
+    this.stopTraversal(q, visited)
+  }
+  private stopTraversal(q: EntryQueue, visited: Set<string>) {
     if (this.queue?.queueId === q.queueId) this.ports.stopped(visited.size ? new Error('当前队列没有可播放的歌曲') : undefined)
+  }
+  private nextUnvisited(state: State, direction: -1 | 1, ended: boolean, visited: Set<string>) {
+    if (!state.occurrences || visited.size >= state.occurrences.entries.length) return
+    const next = this.order.choose(state, direction, ended)
+    return next && !visited.has(next.id) ? next : undefined
   }
 }
