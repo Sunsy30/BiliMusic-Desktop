@@ -1,0 +1,9 @@
+{
+  "kind": "internal",
+  "platforms": [
+    "windows",
+    "windows-arm64"
+  ],
+  "summary": "为 debug-only plugin-testbed 增加隐藏最小运行模式与进程回收基础。",
+  "detail": "PR #357。独立 --profile 或 BILIMUSIC_PLUGIN_TESTBED=1+DATA_DIR 进入隐藏最小模式：复用隔离 profile 锁与数据根并准备 WebView 数据目录，主窗口设为不可见并加载 about:blank，跳过 updater/single-instance/window-state/store/托盘/快捷键/媒体、provider/账号/网络及 WebView 诊断观察等生产副作用；生产数据目录同时按原路径和规范路径检查重叠，隔离数据库无法打开时保留原件并退出，可见准备模式保留恢复界面。校验合同版本/仅离线/父 PID 配置，持有父进程句柄，父进程消失以退出码 6 退出，统一退出码优先级（初始化 3/内部 4/父失 6），Windows Job Object kill-on-close 约束子进程树随宿主退出回收。此切片不启动控制面或 ready 输出。"
+}

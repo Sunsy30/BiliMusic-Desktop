@@ -795,8 +795,13 @@ fn assert_profile_location(
     if directory.parent().is_none() {
         return Err(TestbedError::init("profile directory is not allowed"));
     }
+    let overlaps =
+        |root: &Path| is_same_or_inside(root, directory) || is_same_or_inside(directory, root);
     for production in &context.production_roots {
-        if is_same_or_inside(production, directory) || is_same_or_inside(directory, production) {
+        // A Windows environment path may use 8.3 names. Keep the lexical
+        // guard and compare the same resolved prefix as the profile, even
+        // before the production data directory has been created.
+        if overlaps(production) || overlaps(&canonical_profile_path(production, &context.cwd)?.0) {
             return Err(TestbedError::init(
                 "profile directory overlaps BiliMusic production data",
             ));
@@ -1862,7 +1867,14 @@ mod tests {
             production.join("nested"),
             root.join("production"),
         ] {
-            assert!(open_testbed_profile(&candidate, &context).is_err());
+            let error = open_testbed_profile(&candidate, &context)
+                .err()
+                .expect("reject overlap");
+            assert_eq!(
+                error.message,
+                "profile directory overlaps BiliMusic production data"
+            );
+            assert!(!candidate.exists());
         }
         let repo = root.join("repo");
         fs::create_dir_all(repo.join(".git")).expect("git");
@@ -2172,7 +2184,9 @@ mod tests {
         let context = safe_context(&root);
         let profile = root.join("profile");
         // Fail layout preparation after the freshly created marker is written.
-        TEST_FAIL_PREPARE_LAYOUT.with(|cell| *cell.borrow_mut() = Some(profile.clone()));
+        let (resolved, _) =
+            canonical_profile_path(&profile, &context.cwd).expect("resolve profile");
+        TEST_FAIL_PREPARE_LAYOUT.with(|cell| *cell.borrow_mut() = Some(resolved));
         let error = open_testbed_profile(&profile, &context)
             .err()
             .expect("injected layout failure");
@@ -2218,7 +2232,9 @@ mod tests {
                 *hook_holder.borrow_mut() = Some(session);
             }));
         });
-        TEST_FAIL_PREPARE_LAYOUT.with(|cell| *cell.borrow_mut() = Some(profile.clone()));
+        let (resolved, _) =
+            canonical_profile_path(&profile, &context.cwd).expect("resolve profile");
+        TEST_FAIL_PREPARE_LAYOUT.with(|cell| *cell.borrow_mut() = Some(resolved));
         let error = open_testbed_profile(&profile, &context)
             .err()
             .expect("injected layout failure");

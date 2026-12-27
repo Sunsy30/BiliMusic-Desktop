@@ -196,6 +196,14 @@ fn sanitize_detail(error: &dyn std::fmt::Display) -> String {
 pub fn open_database_with_recovery(
     data_dir: PathBuf,
 ) -> Result<(Database, StartupBootStatus), Box<dyn std::error::Error>> {
+    open_database_for_startup(data_dir, true)
+}
+
+/// Only an interactive startup can recover using an in-memory placeholder.
+pub(crate) fn open_database_for_startup(
+    data_dir: PathBuf,
+    allow_recovery: bool,
+) -> Result<(Database, StartupBootStatus), Box<dyn std::error::Error>> {
     let safe_mode = safe_mode_enabled(&data_dir);
     let expected_path = Database::active_database_path(&data_dir);
     match Database::open_at(data_dir.clone()) {
@@ -213,6 +221,7 @@ pub fn open_database_with_recovery(
                 preserved_database_path: Some(expected_path.to_string_lossy().into_owned()),
             },
         )),
+        Err(error) if !allow_recovery => Err(error),
         Err(error) => {
             let fallback = Database::recovery_fallback(data_dir)?;
             Ok((
@@ -244,6 +253,26 @@ mod tests {
         ));
         std::fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    fn hidden_startup_rejects_corruption_and_can_reopen_after_repair() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_path_buf();
+        let path = Database::active_database_path(&data);
+        let original = b"invalid sqlite bytes must be preserved";
+        std::fs::write(&path, original).unwrap();
+
+        assert!(open_database_for_startup(data.clone(), false).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        let (placeholder, status) = open_database_with_recovery(data.clone()).unwrap();
+        assert!(status.recovery_required && !status.database_ok);
+        drop(placeholder);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        std::fs::rename(&path, data.join("original.bak")).unwrap();
+        let (_db, status) = open_database_for_startup(data, false).unwrap();
+        assert!(status.database_ok && !status.recovery_required);
     }
 
     #[test]
