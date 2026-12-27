@@ -244,7 +244,22 @@ fn remove_chunk(directory: &Path, index: u64, size: u64) -> Result<(), String> {
 impl PlaybackCache {
     #[cfg(test)]
     pub fn open(root: PathBuf, config_path: PathBuf) -> Result<Self, String> {
-        Self::open_with_storage(root, config_path, StorageState::default())
+        use super::storage_governance::{StorageThresholds, VolumeSpace, VolumeSpaceCache};
+
+        // Ordinary cache tests need a writable volume even on low-space CI
+        // runners. Governance tests inject their own probe via open_with_storage.
+        let storage = StorageState::with_probe(
+            VolumeSpaceCache::new(Duration::from_secs(5)),
+            StorageThresholds::default(),
+            std::sync::Arc::new(|_| {
+                Ok(VolumeSpace {
+                    total_bytes: 64 << 30,
+                    available_bytes: 32 << 30,
+                    volume_id: "test-cache".into(),
+                })
+            }),
+        );
+        Self::open_with_storage(root, config_path, storage)
     }
 
     pub fn open_with_storage(
