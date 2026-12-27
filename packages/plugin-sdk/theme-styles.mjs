@@ -1,14 +1,19 @@
 import { PluginError } from './contract.mjs';
 /** Public, versioned component surfaces a theme may style. */
 export const THEME_PARTS = Object.freeze({
-    button: Object.freeze(['primary', 'secondary', 'ghost', 'danger', 'plain']),
-    card: Object.freeze(['featured', 'group', 'item', 'plain']),
+    button: Object.freeze(['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback', 'icon', 'tab', 'toolbar']),
+    card: Object.freeze(['featured', 'group', 'item', 'plain', 'collection']),
     cover: Object.freeze(['artwork', 'avatar', 'thumbnail']),
+    'cover-frame': Object.freeze(['dock']),
     select: Object.freeze([]),
     menu: Object.freeze(['select', 'actions', 'sheet']),
-    option: Object.freeze([])
+    option: Object.freeze([]),
+    'track-row': Object.freeze([]),
+    tabs: Object.freeze(['segmented', 'line']),
+    sidebar: Object.freeze(['rail', 'library', 'queue']),
+    titlebar: Object.freeze(['desktop'])
 });
-export const THEME_STYLE_STATES = Object.freeze(['hover', 'active', 'focus-visible', 'disabled', 'selected', 'pressed', 'expanded']);
+export const THEME_STYLE_STATES = Object.freeze(['hover', 'active', 'focus-visible', 'disabled', 'selected', 'pressed', 'expanded', 'current']);
 /** Colours a declaration may reference. They resolve through the active theme mode. */
 export const THEME_STYLE_COLORS = Object.freeze({
     background: '--theme-background',
@@ -356,9 +361,10 @@ const selectors = {
     active: ':active',
     'focus-visible': ':focus-visible',
     disabled: ':is(:disabled, [aria-disabled="true"])',
-    selected: '[aria-selected="true"]',
+    selected: ':is([aria-selected="true"], [data-selected="true"])',
     pressed: '[aria-pressed="true"]',
-    expanded: '[aria-expanded="true"]'
+    expanded: '[aria-expanded="true"]',
+    current: '[data-current-row]'
 };
 const normalizers = {
     color: textColor,
@@ -471,6 +477,9 @@ function normalizeDeclarations(input, stateful) {
     }
     return output;
 }
+// These roots own native hit targets and drawer gestures. A theme may paint
+// them, but must not move them or replace their host-managed transitions.
+const chromePaint = new Set(['color', 'background', 'background-color', 'border-color', 'border-radius', 'border-top-left-radius', 'border-top-right-radius', 'border-bottom-left-radius', 'border-bottom-right-radius', 'box-shadow']);
 function normalizeRule(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input))
         invalid();
@@ -484,11 +493,14 @@ function normalizeRule(input) {
     if (variant !== undefined && (typeof variant !== 'string' || !partVariants(part).has(variant)))
         invalid();
     const states = normalizeStates(rule.states);
+    const declarations = normalizeDeclarations(rule.declarations, states !== undefined);
+    if ((part === 'titlebar' || part === 'sidebar') && Object.keys(declarations).some(property => !chromePaint.has(property)))
+        invalid();
     return {
         part: part,
         ...(variant !== undefined ? { variant: variant } : {}),
         ...(states ? { states } : {}),
-        declarations: normalizeDeclarations(rule.declarations, states !== undefined)
+        declarations
     };
 }
 function applyColors(colors, declarations) {
@@ -602,9 +614,14 @@ export function renderThemeStyles(rules) {
     if (!validated.length)
         return '';
     const body = validated
-        .map(rule => `${selector(rule)}{${Object.entries(rule.declarations)
-        .map(([property, value]) => `${property}:${value}`)
-        .join(';')}}`)
+        .map(rule => {
+        const ruleCss = `${selector(rule)}{${Object.entries(rule.declarations)
+            .map(([property, value]) => `${property}:${value}`)
+            .join(';')}}`;
+        // Hover feedback is only meaningful on devices whose primary input can hover.
+        // Touch presses stay on :active and keyboard focus stays on :focus-visible.
+        return rule.states?.includes('hover') ? `@media (hover: hover) and (pointer: fine){${ruleCss}}` : ruleCss;
+    })
         .join('');
     const motion = ':root[data-extension-theme] [data-theme-part]:not([data-host-trusted]):not([data-host-trusted] *)';
     return body + `@media (prefers-reduced-motion: reduce){${motion}{transition-duration:0.01ms !important;transition-delay:0ms !important;animation-duration:0.01ms !important;}}`;

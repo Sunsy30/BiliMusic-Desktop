@@ -253,12 +253,14 @@ class PlaybackService : MediaSessionService() {
         controller?.let { controllerListener?.invoke(it) }
     }
 
-    fun updateQueue(data: String) {
+    fun updateQueue(data: String) = updateQueue(JSONObject(data))
+
+    fun updateQueue(data: JSONObject) {
         val owner = queue.owner
         val account = queue.accountSession
         val version = queue.version
-        val couldSkip = hasOtherTracks()
-        queue.update(JSONObject(data))
+        val hadTrackControls = hasTrackControls()
+        queue.update(data)
         if (owner == queue.owner && version == queue.version) return
         if (resolvingNative && (owner != queue.owner || account != queue.accountSession || !queue.accepts(nativeTrack))) control("pause")
         if (account != queue.accountSession) {
@@ -291,7 +293,7 @@ class PlaybackService : MediaSessionService() {
         }
         if (id.isNotEmpty()) {
             updateMetadata()
-            if (metadataChanged || couldSkip != hasOtherTracks()) updateSystemPlayback() else updateSessionPlaybackState()
+            if (metadataChanged || hadTrackControls != hasTrackControls()) updateSystemPlayback() else updateSessionPlaybackState()
         }
         // The queue may also carry a new play mode; repaint the widget unless the metadata path already did.
         if (!metadataChanged) refreshWidget()
@@ -382,7 +384,8 @@ class PlaybackService : MediaSessionService() {
     internal fun widgetAction(action: String) {
         // Play mode lives in the in-app queue: forward the tap and repaint once it is written back.
         when (action) {
-            "cyclemode", "favorite" -> emitAction(action)
+            "cyclemode" -> emitAction(action)
+            "favorite" -> if (!id.startsWith("local:music:")) emitAction(action)
         }
     }
 
@@ -407,8 +410,7 @@ class PlaybackService : MediaSessionService() {
         if (expireSleepIfNeeded()) return
         val target = queue.target(id, direction, ended)
         if (direction < 0 && (target == null || target.queueKey() == queue.currentKey(id))) {
-            samplePlaybackPosition()
-            if (lastPosition > 0) control("seek", 0.0)
+            seekToStart()
             return
         }
         if (target == null) {
@@ -417,6 +419,15 @@ class PlaybackService : MediaSessionService() {
         }
         resolveTrack(target, restart = queue.restart(ended))
     }
+
+    private fun seekToStart() {
+        samplePlaybackPosition()
+        if (lastPosition > 0) control("seek", 0.0)
+    }
+
+    // A single queued item still supports restarting from the system media card.
+    // Keep hardware double-tap and shared car keys tied to a distinct destination.
+    private fun hasTrackControls() = id.isNotEmpty() && queue.tracks.isNotEmpty()
 
     private fun hasOtherTracks(): Boolean {
         val current = queue.currentKey(id)
@@ -469,10 +480,20 @@ class PlaybackService : MediaSessionService() {
         mediaButtons.cancel()
         if (action == "pause" || (action == "toggle" && togglePauses())) emitAction("pause")
         when (action) {
-            "previous" -> if (hasOtherTracks()) advance(-1)
-            "next" -> if (hasOtherTracks()) advance(1)
+            "previous" -> navigateFromSystem(-1)
+            "next" -> navigateFromSystem(1)
             "resume" -> if (status != "playing" && status != "buffering") control("resume-user")
             else -> control(action)
+        }
+    }
+
+    private fun navigateFromSystem(direction: Int) {
+        if (!hasTrackControls()) return
+        if (hasOtherTracks()) {
+            advance(direction)
+        } else if (!expireSleepIfNeeded()) {
+            // Resolving the same track again could restore a checkpoint or resume paused audio.
+            seekToStart()
         }
     }
 
@@ -2278,6 +2299,7 @@ class PlaybackService : MediaSessionService() {
                     canSkip = hasOtherTracks(),
                     liked = liked,
                     mode = WidgetPlayback.Mode.fromQueue(queue),
+                    canFavorite = !id.startsWith("local:music:"),
                     position = lastPosition,
                     duration = playbackDuration,
                 )
@@ -2294,7 +2316,8 @@ class PlaybackService : MediaSessionService() {
             status,
             (lastPosition * 1000).toLong(),
             playbackRate,
-            hasOtherTracks(),
+            seekRevision,
+            hasTrackControls(),
             error,
         )
         if (session == null && id.isNotEmpty()) createSession()
@@ -2425,7 +2448,7 @@ class PlaybackService : MediaSessionService() {
         NotificationState(
             mediaText(),
             artwork?.bitmap,
-            hasOtherTracks(),
+            hasTrackControls(),
             status == "playing" || status == "buffering",
         )
 

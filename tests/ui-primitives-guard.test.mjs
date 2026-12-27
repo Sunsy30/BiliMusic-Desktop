@@ -125,7 +125,7 @@ test('queue, video parts and creator toolbar buttons share their action and glyp
       const buttons = [...toolbar.matchAll(/<button\b[\s\S]*?<\/button>/g)]
       assert.ok(buttons.length > 0, path)
       for (const [button] of buttons) {
-        assert.match(button, /className="(?:ui-btn ui-btn-ghost|collection-flat-button) inline-action"/, path)
+        assert.match(button, /className="(?:ui-btn ui-btn-ghost|collection-flat-button|collection-icon) inline-action"/, path)
         assert.doesNotMatch(button, /\b(?:size|style)=/, path)
       }
     })
@@ -133,7 +133,8 @@ test('queue, video parts and creator toolbar buttons share their action and glyp
 
   const [queueList, locate, global, queue, creators] = await Promise.all(['src/features/player/QueueList.tsx', 'src/shared/LocateCurrentButton.tsx', 'src/styles/global.css', 'src/styles/queue.css', 'src/styles/components/creators.css'].map(path => readFile(path, 'utf8')))
   assert.match(queueList, /<LocateCurrentButton\s+className="inline-action"/)
-  assert.match(locate, /'ui-btn ui-btn-ghost locate-current-button ' \+ className/)
+  assert.match(locate, /'collection-icon locate-current-button ' \+ className/)
+  assert.doesNotMatch(locate, /ui-btn/)
   assert.match(locate, /<LocateFixed\s*\/>/)
   const actions = global.match(/\.inline-action-group button\.inline-action\s*\{([^}]+)\}/)?.[1]
   assert.match(global, /--text-toolbar-action:\s*var\(--text-13\)/)
@@ -144,6 +145,7 @@ test('queue, video parts and creator toolbar buttons share their action and glyp
   for (const dimension of ['width', 'height']) assert.ok(glyph.includes(`${dimension}:var(--toolbar-icon-size, 16px)`))
   assert.match(queue, /\.queue-sheet \.queue-header-actions\s*\{\s*--toolbar-action-width:44px;\s*--toolbar-action-height:44px;/)
   assert.doesNotMatch(queue, /\.queue-header-actions[^{}]*\.locate-current-button/)
+  assert.match(queue, /\.queue-locate-host\s*>\s*\.locate-current-button\s*\{[^}]*width:var\(--toolbar-action-width,30px\)/)
   assert.doesNotMatch(creators, /\.creator-video-sort\s*>\s*button/)
 })
 

@@ -1,3 +1,4 @@
+import {PanelTransition} from '../shared/PanelTransition'
 import {playbackClick} from '../shared/playbackClick'
 import {useModalFocus} from '../shared/useModalFocus'
 import {OverlayRoot} from '../shared/Frames'
@@ -66,7 +67,7 @@ import {clearPlaybackError, closeQueuePanel, dismissQueueFeedback, getPlayerRead
 import {installWindowShortcuts} from './windowShortcuts'
 import {connectMediaSession} from '../features/player/mediaSession'
 import {SearchView} from '../features/search/SearchView'
-import {ExtensionsSettings} from '../features/settings/ExtensionsSettings'
+import {ExtensionsSettings, PluginPageHeader} from '../features/settings/ExtensionsSettings'
 import {SimpleSearchLanding} from '../features/search/SimpleSearchLanding'
 import {ExploreLanding} from '../features/search/ExploreLanding'
 import {ContributionIcon, ExtensionCommands, ExtensionTools, useHasExploreSlots} from '../features/plugins/Contributions'
@@ -80,6 +81,10 @@ import type {SeasonSummary} from '../domain/bilibili'
 import {ScopedSearchField} from '../features/search/ScopedSearchField'
 import {SearchField} from '../features/search/SearchField'
 import {useSearchHistory} from '../features/search/useSearchHistory'
+import {LocalMusicDialogs} from '../features/library/LocalMusicDialogs'
+import {TrackLyricsDialog} from '../features/lyrics/TrackLyricsDialog'
+import {useArtworkUrl} from '../shared/useArtworkUrl'
+import {isLocalTrack} from '../domain/track'
 import {LibraryView, MusicLibraryView} from '../features/library/LibraryView'
 import {LyricsView} from '../features/lyrics/LyricsView'
 import {formatDuration} from '../shared/time'
@@ -296,7 +301,7 @@ export function App() {
     setSearchFocused(false)
   }, [embeddedView])
   const [feedbackLoginRequested, requestFeedbackLogin] = useState(false)
-  const [libraryTab, setLibraryTab] = useState<'saved' | 'recent' | 'downloads'>('saved')
+  const [libraryTab, setLibraryTab] = useState<'saved' | 'recent' | 'downloads' | 'local'>('saved')
   const [query, setQuery] = useState('')
   const [submittedQuery, setSubmittedQuery] = useState('')
   const searchScroll = useRef<HTMLDivElement>(null)
@@ -459,7 +464,8 @@ export function App() {
   const allPlaylists = rankList(playlists.data || [FAVORITES_PLAYLIST], displayPreferences.data?.preferences || [], playlistEntity)
   const sidebarOrganizer = useOrganizer(
     allPlaylists.map(item => ({id: playlistEntity(item), name: item.name})),
-    '整理歌单'
+    '整理歌单',
+    {themeVariant: 'toolbar'}
   )
   const activePlaylist = allPlaylists.find(playlist => activeNav === `playlist:${playlist.id}`)
   const activeFolder = activeNav.startsWith('collections:') ? activeNav.slice('collections:'.length) : undefined
@@ -579,6 +585,7 @@ export function App() {
     />
   )
   const current = usePlayerStore(state => state.current)
+  const currentCover = useArtworkUrl(current?.coverUrl)
   const playingArtist = chapters.song?.artist ?? (current ? trackSubtitle(current) : '')
   const playingSummary = current?.album && !chapters.song ? `${playingArtist} · ${current.album}` : playingArtist
   useEffect(() => {
@@ -768,7 +775,7 @@ export function App() {
   const toggleCurrentFavorite = async (expectedId = current?.id) => {
     const latest = usePlayerStore.getState().current
     const epoch = accountEpoch()
-    if (!latest || latest.id !== expectedId || pageAccount !== epoch) return
+    if (!latest || isLocalTrack(latest) || latest.id !== expectedId || pageAccount !== epoch) return
     const id = latest.id
     const desired = !latest.liked
     const requests = favoriteRequests.current
@@ -1000,7 +1007,7 @@ export function App() {
   const dockPlayButton = () => (
     <button
       data-theme-part="button"
-      data-theme-variant="plain"
+      data-theme-variant="playback"
       data-visual-control="playPause"
       data-visual-binding="playPause"
       data-playback-space-pointer
@@ -1056,7 +1063,9 @@ export function App() {
     >
       {mode === 'desktop' && (
         <>
-          <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
+          <span className="dock-cover-frame" data-theme-part="cover-frame" data-theme-variant="dock">
+            <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
+          </span>
           <span className="dock-track-copy">
             <strong>{chapters.song?.title || current?.title || '尚未播放'}</strong>
             <small>{current ? playingArtist : '从音乐库选择歌曲'}</small>
@@ -1084,12 +1093,14 @@ export function App() {
     const phoneChapters = isMobile && !tabletPlayer && chapters.items.length > 0
     const progress = (
       <>
-        {queueFeedback && (
-          <div className="queue-switch-notice" key={queueFeedback.serial} role="status">
-            <ListMusic size={15} />
-            <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>
-          </div>
-        )}
+        <PanelTransition>
+          {queueFeedback && (
+            <div className="queue-switch-notice" role="status">
+              <ListMusic size={15} />
+              <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>
+            </div>
+          )}
+        </PanelTransition>
         <PlayerProgress chapters={chapters.items} endControl={phoneChapters ? <ChapterTrigger model={chapters} variant="time" /> : undefined} />
       </>
     )
@@ -1194,7 +1205,9 @@ export function App() {
     >
       {!(wideTabletDock && showCollapse) && (
         <>
-          <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
+          <span className="dock-cover-frame" data-theme-part="cover-frame" data-theme-variant="dock">
+            <Artwork variant="thumbnail" src={current?.coverUrl} className="dock-cover" adaptAspect visualRole="artwork" visualKey={current ? `track:${current.id}` : undefined} />
+          </span>
           <span className="dock-track-copy">
             <strong>{chapters.song?.title || current?.title || '尚未播放'}</strong>
             <small>{current ? playingArtist : '从音乐库选择歌曲'}</small>
@@ -1207,20 +1220,21 @@ export function App() {
       </span>
     </button>
   )
-  const barHeartButton = () => (
-    <button
-      className={current?.liked ? 'dock-heart liked' : 'dock-heart'}
-      data-visual-control="favorite"
-      data-visual-binding="favorite"
-      disabled={!current}
-      aria-busy={favoritePending}
-      aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'}
-      aria-pressed={Boolean(current?.liked)}
-      onClick={() => void toggleCurrentFavorite()}
-    >
-      <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
-    </button>
-  )
+  const barHeartButton = () =>
+    isLocalTrack(current) ? null : (
+      <button
+        className={current?.liked ? 'dock-heart liked' : 'dock-heart'}
+        data-visual-control="favorite"
+        data-visual-binding="favorite"
+        disabled={!current}
+        aria-busy={favoritePending}
+        aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'}
+        aria-pressed={Boolean(current?.liked)}
+        onClick={() => void toggleCurrentFavorite()}
+      >
+        <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
+      </button>
+    )
   const renderDock = () => {
     const detailDock = isMobile && !compactPlayer && lyricsOpen
     const browseDock = true
@@ -1250,12 +1264,14 @@ export function App() {
       queue: dockQueueButton(attachQueueRef),
       progress: (
         <>
-          {queueFeedback && (!compactPlayer || !lyricsOpen) && (
-            <div className="queue-switch-notice" key={queueFeedback.serial} role="status">
-              <ListMusic size={15} />
-              <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>
-            </div>
-          )}
+          <PanelTransition>
+            {queueFeedback && (!compactPlayer || !lyricsOpen) && (
+              <div className="queue-switch-notice" role="status">
+                <ListMusic size={15} />
+                <span>{queueFeedback.title ? `已切换到 ${queueFeedback.title}` : '已切换播放队列'}</span>
+              </div>
+            )}
+          </PanelTransition>
           <PlayerProgress chapters={detailDock ? chapters.items : undefined} endControl={phoneChapters ? <ChapterTrigger model={chapters} variant="time" /> : undefined} />
         </>
       ),
@@ -1336,10 +1352,10 @@ export function App() {
       <ExtensionTools />
       <PluginPermissionDialog />
       <div hidden={miniMode} className={`app-shell ${queueOpen ? 'queue-visible' : ''} ${desktopLyrics ? 'desktop-lyrics-present' : immersivePresent && !compactPlayer ? 'lyrics-immersive frame-browser' : ''}`}>
-        <ThemeBackdrop cover={current?.coverUrl} />
+        <ThemeBackdrop cover={currentCover} />
         {isMobile && <DockGlass />}
-        {isMobile && immersivePresent && !compactPlayer && <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" open={lyricsOpen} />}
-        <aside inert={browseInert || (queueSheet && queueOpen)} className="rail" aria-label="主导航">
+        {isMobile && immersivePresent && !compactPlayer && <LyricsBackdrop cover={currentCover} className="immersive-backdrop" open={lyricsOpen} />}
+        <aside inert={browseInert || (queueSheet && queueOpen)} className="rail" aria-label="主导航" data-theme-part="sidebar" data-theme-variant="rail">
           <button
             className="brand-mark"
             aria-label="BiliMusic 首页"
@@ -1387,7 +1403,7 @@ export function App() {
           </nav>
         </aside>
 
-        <aside inert={browseInert || (queueSheet && queueOpen)} id="library-navigation" className="library-panel" data-material-role="surface" aria-label="收藏库导航">
+        <aside inert={browseInert || (queueSheet && queueOpen)} id="library-navigation" className="library-panel" data-material-role="surface" aria-label="收藏库导航" data-theme-part="sidebar" data-theme-variant="library">
           <header className="library-brand">
             <h1>BiliMusic</h1>
           </header>
@@ -1409,7 +1425,7 @@ export function App() {
               </button>
               <div className="sidebar-heading-actions library-action-rail" hidden={!playlistsExpanded}>
                 {sidebarOrganizer.controls}
-                <ActionMenu disabled={sidebarOrganizer.editing} panelClassName="sidebar-add-menu" label={importRunning ? '查看导入进度' : '新建或导入歌单'} icon={importRunning ? <LoaderCircle size={15} className="spin" /> : <Plus size={16} />}>
+                <ActionMenu disabled={sidebarOrganizer.editing} panelClassName="sidebar-add-menu" label={importRunning ? '查看导入进度' : '新建或导入歌单'} icon={importRunning ? <LoaderCircle size={15} className="spin" /> : <Plus size={16} />} triggerAttributes={{'data-theme-variant': 'toolbar'}}>
                   {close => (
                     <>
                       <button
@@ -1486,12 +1502,7 @@ export function App() {
                 {embeddedView.standard && <div className="standard-search-slot" ref={setSearchSlot} />}
               </header>
             ) : extensionsActive ? (
-              <header className="topbar recommendation-topbar">
-                <button type="button" aria-label={pluginId ? '返回插件列表' : '返回设置'} onClick={closeExtensionsPage}>
-                  <ArrowLeft size={19} />
-                </button>
-                <h1>{pluginId ? '插件详情' : activeNav}</h1>
-              </header>
+              <PluginPageHeader pluginId={pluginId} settings={activeNav === '插件设置'} onBack={closeExtensionsPage} onError={setActionError} />
             ) : (
               <form className={`topbar ${searchActive ? 'searching' : ''}${exploreLandingActive ? ' explore-topbar' : ''}${selectedCollection ? ' scoped-content-search' : ''}${activeFolder !== undefined ? ' collections-folder-topbar' : ''}`} onSubmit={submitSearch}>
                 <div className="mobile-page-heading">
@@ -1618,9 +1629,9 @@ export function App() {
             </div>
             <RetainedStagePage key={`home:${pageAccount}`} active={homeActive} swipe>
               <section className="hero" data-material-role="surface" data-surface="featured" data-theme-part="card" data-theme-variant="featured">
-                {current?.coverUrl && (
+                {currentCover && (
                   <div className="hero-ambient" aria-hidden="true">
-                    <img src={current.coverUrl.replace(/^(?:http:)?\/\//, 'https://')} alt="" decoding="async" referrerPolicy="no-referrer" />
+                    <img src={currentCover.replace(/^(?:http:)?\/\//, 'https://')} alt="" decoding="async" referrerPolicy="no-referrer" />
                   </div>
                 )}
                 <div className="hero-copy">
@@ -1647,7 +1658,7 @@ export function App() {
                   </button>
                 </div>
                 {current && (
-                  <button className="hero-cover-button" onClick={event => showLyrics(event.currentTarget, !compactPlayer || event.detail === 0)} aria-label="查看当前歌曲歌词">
+                  <button className="hero-cover-button" data-theme-part="cover-frame" onClick={event => showLyrics(event.currentTarget, !compactPlayer || event.detail === 0)} aria-label="查看当前歌曲歌词">
                     <Artwork src={current.coverUrl} adaptAspect visualRole="artwork" visualKey={`track:${current.id}`} />
                   </button>
                 )}
@@ -1726,6 +1737,7 @@ export function App() {
                           return (
                             <div
                               className="track-row playing-row"
+                              data-theme-part="track-row"
                               data-visual-role="container"
                               data-visual-key={`track-row:${track.id}`}
                               data-offline-unavailable={offlineUnavailable(track, offline) || undefined}
@@ -1808,6 +1820,8 @@ export function App() {
           aria-modal={(queueSheet && queueOpen) || undefined}
           data-material-role="overlay"
           className={`queue-drawer${queueSheet ? ' queue-sheet' : ''}`}
+          data-theme-part="sidebar"
+          data-theme-variant="queue"
           aria-hidden={!queueOpen}
           inert={!queueOpen}
           {...(queueSheet
@@ -1837,17 +1851,36 @@ export function App() {
             <div className="queue-header-actions inline-action-group">
               <span className="queue-locate-host" ref={setQueueLocateHost} />
               {queue.length > 1 && (
-                <button type="button" className="ui-btn ui-btn-ghost inline-action" aria-pressed={queueSorting} aria-label={queueSorting ? '完成整理' : '整理播放队列'} title={queueSorting ? '完成整理' : '整理播放队列'} onClick={() => setQueueSorting(value => !value)}>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-ghost inline-action"
+                  data-theme-part="button"
+                  data-theme-variant="toolbar"
+                  aria-pressed={queueSorting}
+                  aria-label={queueSorting ? '完成整理' : '整理播放队列'}
+                  title={queueSorting ? '完成整理' : '整理播放队列'}
+                  onClick={() => setQueueSorting(value => !value)}
+                >
                   {queueSorting ? <Check /> : <ListFilter />}
                 </button>
               )}
-              <button type="button" className="ui-btn ui-btn-ghost inline-action" disabled={queueSorting || queue.length < 2} onClick={reverseQueue} aria-pressed={queueReversed} aria-label={queueReversed ? '恢复原序' : '倒序播放'} title={queueReversed ? '恢复原序' : '倒序播放'}>
+              <button
+                type="button"
+                className="ui-btn ui-btn-ghost inline-action"
+                data-theme-part="button"
+                data-theme-variant="toolbar"
+                disabled={queueSorting || queue.length < 2}
+                onClick={reverseQueue}
+                aria-pressed={queueReversed}
+                aria-label={queueReversed ? '恢复原序' : '倒序播放'}
+                title={queueReversed ? '恢复原序' : '倒序播放'}
+              >
                 <ArrowDownUp />
               </button>
-              <button type="button" className="ui-btn ui-btn-ghost inline-action" disabled={queueSorting || !queue.length} onClick={() => setConfirmQueueClear(true)} aria-label="清空队列">
+              <button type="button" className="ui-btn ui-btn-ghost inline-action" data-theme-part="button" data-theme-variant="toolbar" disabled={queueSorting || !queue.length} onClick={() => setConfirmQueueClear(true)} aria-label="清空队列">
                 <Trash2 />
               </button>
-              <button type="button" className="ui-btn ui-btn-ghost inline-action" onClick={toggleQueue} aria-label="收起队列">
+              <button type="button" className="ui-btn ui-btn-ghost inline-action" data-theme-part="button" data-theme-variant="toolbar" onClick={toggleQueue} aria-label="收起队列">
                 {queueSheet ? <ChevronDown /> : <X />}
               </button>
             </div>
@@ -1859,9 +1892,11 @@ export function App() {
                 <strong>{chapters.song?.title || current?.title || '尚未播放'}</strong>
                 <small>{current ? playingArtist : '选择一首歌开始'}</small>
               </div>
-              <button className={current?.liked ? 'icon-action liked' : 'icon-action'} aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'} aria-pressed={Boolean(current?.liked)} onClick={() => void toggleCurrentFavorite()} disabled={!current}>
-                <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
-              </button>
+              {!isLocalTrack(current) && (
+                <button className={current?.liked ? 'icon-action liked' : 'icon-action'} aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'} aria-pressed={Boolean(current?.liked)} onClick={() => void toggleCurrentFavorite()} disabled={!current}>
+                  <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
+                </button>
+              )}
             </div>
           </div>
           <QueueList open={queueOpen} visible={queuePresent} sorting={queueSorting} locateHost={queueLocateHost} />
@@ -1881,13 +1916,13 @@ export function App() {
         {!(isMobile && immersivePresent && !compactPlayer && isBuiltinLayoutSurface(normalSurfaceLayout)) && renderDock()}
         {desktopLyrics && (
           <div ref={desktopLyricsSurface} className="desktop-lyrics-surface lyrics-immersive" inert={!lyricsOpen}>
-            <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" />
+            <LyricsBackdrop cover={currentCover} className="immersive-backdrop" />
             {normalSurfaceLayout ? renderPlayerLayout(normalSurfaceLayout, isBuiltinLayoutSurface(normalSurfaceLayout) ? 'desktop-player-layout builtin-page-layout' : 'desktop-player-layout', 'desktop') : null}
           </div>
         )}
         {mobilePlayer.present && (
           <div ref={mobilePlayer.ref} data-player-moving="" className="mobile-player-surface lyrics-immersive" inert={!lyricsOpen || (queueSheet && queueOpen)}>
-            <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" />
+            <LyricsBackdrop cover={currentCover} className="immersive-backdrop" />
             {compactLayout ? renderPlayerLayout(compactLayout, isBuiltinLayoutSurface(compactLayout) ? 'builtin-page-layout builtin-compact-layout' : undefined, 'compact') : null}
           </div>
         )}
@@ -1985,6 +2020,7 @@ export function App() {
             </form>
           </OverlayRoot>
         )}
+        <LocalMusicDialogs lyrics={(track, onClose) => <TrackLyricsDialog track={track} onClose={onClose} />} />
         <TrackActionsHost
           onOpenDownloads={() => {
             setLibraryTab('downloads')

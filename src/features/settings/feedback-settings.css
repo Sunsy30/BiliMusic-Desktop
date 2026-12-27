@@ -159,10 +159,12 @@
   text-align: left;
   overflow-wrap: break-word;
 }
-.feedback-diagnostic-choices > button:hover,
 .feedback-diagnostic-choices > button:focus {
   background: var(--panel-raised);
 }
+@media (hover: hover) and (pointer: fine) { .feedback-diagnostic-choices > button:hover {
+  background: var(--panel-raised);
+} }
 .feedback-diagnostic-choices p,
 .feedback-diagnostic-error { color: var(--muted); }
 .feedback-diagnostic-error { display: block; padding: 0 0 8px; }
@@ -242,11 +244,14 @@
   width: 18px;
   height: 18px;
 }
-.feedback-image-add:hover:not(:disabled),
 .feedback-image-add:focus {
   color: var(--cyan);
   border-color: var(--cyan);
 }
+@media (hover: hover) and (pointer: fine) { .feedback-image-add:hover:not(:disabled) {
+  color: var(--cyan);
+  border-color: var(--cyan);
+} }
 .feedback-disclosure-fields,
 .feedback-consent {
   border-top: 1px solid var(--line);
@@ -510,10 +515,10 @@
   font: inherit;
   text-align: left;
 }
-.feedback-support-list > button:hover {
+@media (hover: hover) and (pointer: fine) { .feedback-support-list > button:hover {
   border-color: var(--cyan);
   background: var(--panel-raised);
-}
+} }
 .feedback-support-icon {
   display: grid;
   place-items: center;

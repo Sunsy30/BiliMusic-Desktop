@@ -10,11 +10,11 @@ R19 对齐记录：#220（合入提交 `86a5d504`）与 #222（合入提交 `595
 
 | 项目 | 来源 | 当前基线 |
 | --- | --- | --- |
-| 宿主应用基础版本 | `package.json`、`src-tauri/Cargo.toml` | `0.6.4` |
+| 宿主应用基础版本 | `package.json`、`src-tauri/Cargo.toml` | `0.6.5` |
 | 宿主 API 版本 | `packages/plugin-sdk/contract.mjs` | `HOST_API_VERSION = 2` |
-| `@bilimusic/plugin-sdk` | `packages/plugin-sdk/package.json` | `1.10.0` |
+| `@bilimusic/plugin-sdk` | `packages/plugin-sdk/package.json` | `1.12.0` |
 | `@bilimusic/plugin-ui` | `packages/plugin-ui/package.json` | `1.3.0` |
-| `@bilimusic/plugin-tools` | `packages/plugin-tools/package.json` | `1.8.0`（依赖 `@bilimusic/plugin-sdk` 精确版本 `1.10.0`） |
+| `@bilimusic/plugin-tools` | `packages/plugin-tools/package.json` | `1.10.0`（依赖 `@bilimusic/plugin-sdk` 精确版本 `1.12.0`） |
 | 独立替换样本 | `packages/plugin-tools/examples/r18-independent-sample/` | `bilimusic-examples.r18-independent-sample@1.0.0`，`minAppVersion: 0.6.2`，覆盖 macos / windows / linux / ios / android / car / harmony |
 
 实时基线与契约摘要通过下列命令获取，演练前把命令输出（`host.baselineSha` 与 `contracts.digests`）记录到演练执行记录中：

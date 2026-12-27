@@ -4,7 +4,7 @@ import {isMobile} from '../services/platform'
 import {ListSkeleton} from './ListSkeleton'
 import {ListActivity} from './useListMotion'
 import {usePageMotion} from './pageMotion'
-import {SegmentedTabs, type TabOption} from './SegmentedTabs'
+import {SegmentedTabs, type TabOption, type TabsVariant} from './SegmentedTabs'
 import {beginNavigationGesture} from './navigationGestureHooks'
 
 export function SwipeTabPages<T extends string>({
@@ -15,6 +15,7 @@ export function SwipeTabPages<T extends string>({
   panelId,
   label,
   className,
+  variant,
   fill,
   tabActions,
   renderPanel
@@ -26,6 +27,7 @@ export function SwipeTabPages<T extends string>({
   readonly panelId: string
   readonly label: string
   readonly className: string
+  readonly variant?: TabsVariant
   readonly fill?: boolean
   readonly tabActions?: ReactNode
   readonly renderPanel: (value: T, active: boolean) => ReactNode
@@ -78,7 +80,7 @@ export function SwipeTabPages<T extends string>({
     }
     onChange(next)
   }
-  const controls = <SegmentedTabs tabs={tabs} value={value} onChange={choose} idPrefix={idPrefix} panelId={panelId} label={label} className={className} />
+  const controls = <SegmentedTabs tabs={tabs} value={value} onChange={choose} idPrefix={idPrefix} panelId={panelId} label={label} className={className} variant={variant ?? (isMobile ? 'segmented' : 'line')} />
 
   if (!isMobile)
     return (

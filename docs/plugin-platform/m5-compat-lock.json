@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "task": "R17",
   "host": {
-    "packageVersion": "0.6.4",
-    "cargoPackageVersion": "0.6.4",
+    "packageVersion": "0.6.5",
+    "cargoPackageVersion": "0.6.5",
     "hostApiVersion": 2
   },
   "packages": {
@@ -24,7 +24,7 @@
       "peerDependencies": {}
     },
     "@bilimusic/plugin-sdk": {
-      "version": "1.10.0",
+      "version": "1.12.0",
       "exports": {
         ".": {
           "types": "./sdk.d.mts",
@@ -63,7 +63,7 @@
       "peerDependencies": {}
     },
     "@bilimusic/plugin-tools": {
-      "version": "1.8.0",
+      "version": "1.10.0",
       "exports": {
         ".": "./dist/cli.mjs",
         "./core": {
@@ -76,7 +76,7 @@
         }
       },
       "dependencies": {
-        "@bilimusic/plugin-sdk": "1.10.0",
+        "@bilimusic/plugin-sdk": "1.12.0",
         "@iconify/utils": "3.1.7",
         "esbuild": "0.28.2",
         "postcss": "8.5.35",
@@ -141,8 +141,8 @@
         "bytes": 10410
       },
       "scripts/plugins/catalog.mjs": {
-        "sha256": "fbe13e07995d5d67a86635fb882c1d67e94045157a2b93df852a96991ddbe830",
-        "bytes": 48586
+        "sha256": "42741d87b78ee2411b4409722c9527835badbe7267a45eaf3ae1b8e3b118ff56",
+        "bytes": 48861
       },
       "scripts/plugins/schema.mjs": {
         "sha256": "e64d3c23f395e191076ac6a2760fa7b19bc59b7306a93446088eeedc707148ea",

@@ -100,7 +100,8 @@ function websiteIndex(catalog, authors, plugins, releaseUrls = new Map(), previo
   }
 }
 
-function indexProjection(index) {
+function indexProjection({stylePreviews, ...index}) {
+  if (stylePreviews !== undefined && stylePreviews !== 1) throw new Error('Invalid style preview version')
   const organizations = new Map()
   const authors = index.authors.map(({organization, maintainers, ...author}) => {
     if (organization !== undefined) validateIndexOrganization(organization)
@@ -788,6 +789,8 @@ export async function renewDesktopV4({previous, output, privateKey, recoveryPubl
       plugins.set(id, metadata)
     }
     index = websiteIndex(renewed, authors, plugins, releaseUrls, authority.index)
+    // This metadata-only renewal leaves marketplace-generated files in place.
+    if (authority.index.stylePreviews === 1) index.stylePreviews = 1
   }
   return writeDesktopV4(target, content, renewed, signer, root, index)
 }

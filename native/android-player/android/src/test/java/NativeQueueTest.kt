@@ -17,6 +17,29 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28], manifest = Config.NONE)
 class NativeQueueTest {
     @Test
+    fun pagedQueueCommitsOnlyContiguousTracksFromOneSession() {
+        val pages = QueuePages()
+
+        fun page(
+            offset: Int,
+            session: String,
+        ) = JSONObject()
+            .put("accountSession", session)
+            .put("owner", "webview")
+            .put("version", 1)
+            .put("pageOffset", offset)
+            .put("pageTotal", 2)
+            .put("tracks", JSONArray().put(track(offset.toString())))
+            .put("repeatMode", "all")
+        assertNull(pages.accept(page(0, "A")))
+        assertTrue(runCatching { pages.accept(page(1, "B")) }.isFailure)
+        val queue = NativeQueue()
+        queue.update(requireNotNull(pages.accept(page(1, "A"))))
+        assertEquals("1", queue.target("0", 1, true)!!.getString("id"))
+        assertTrue(runCatching { pages.accept(page(1, "A")) }.isFailure)
+    }
+
+    @Test
     fun consecutiveEntriesWithSameMediaAndNoWebView() {
         val name = "tests/fixtures/native-occurrences.json"
         val root = generateSequence(java.io.File("").absoluteFile) { it.parentFile }.first { java.io.File(it, name).exists() }

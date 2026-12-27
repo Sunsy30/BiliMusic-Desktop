@@ -1,3 +1,5 @@
+import {usePanelReveal} from './usePanelReveal'
+import {usePanelPresence} from './usePanelPresence'
 import {useControlFocus} from './uiAdapter'
 import {Popover} from './Frames'
 import {TrustedSurface} from './trustedSurface'
@@ -51,6 +53,8 @@ export function Select({
     close()
     if (isLargeLayout() && document.activeElement !== trigger.current) trigger.current?.focus({preventScroll: true})
   }
+  const present = usePanelPresence(open, 110)
+  usePanelReveal(panel, open)
   useOverlayDismiss(panel, open, dismissFromOverlay, true)
 
   useLayoutEffect(() => {
@@ -66,6 +70,8 @@ export function Select({
     const above = Math.max(0, rect.top - top - gap)
     const placeAbove = list.offsetHeight > below && above > below
     list.style.maxHeight = `${Math.min(320, placeAbove ? above : below)}px`
+    const rightAligned = Number.parseFloat(list.style.left) < rect.left - 1
+    list.style.transformOrigin = `${rightAligned ? 'right' : 'left'} ${placeAbove ? 'bottom' : 'top'}`
     list.style.top = `${placeAbove ? rect.top - gap - list.offsetHeight : rect.bottom + gap}px`
   }, [open, options.length])
 
@@ -162,9 +168,9 @@ export function Select({
         <span>{options[selected]?.label ?? placeholder ?? ''}</span>
         <ChevronDown size={16} aria-hidden="true" />
       </button>
-      {open &&
+      {present &&
         createPortal(
-          <Popover id={listId} ref={panel} className="ui-select-list" variant="select" data-wrap-labels={wrapLabels || undefined} role="listbox" aria-label={label} data-host-trusted={trusted ? '' : undefined} data-overflow-panel>
+          <Popover inert={!open} aria-hidden={!open || undefined} id={listId} ref={panel} className="ui-select-list" variant="select" data-wrap-labels={wrapLabels || undefined} role="listbox" aria-label={label} data-host-trusted={trusted ? '' : undefined} data-overflow-panel>
             {options.map((option, index) => (
               <button
                 type="button"

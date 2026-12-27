@@ -2,7 +2,7 @@ import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {invoke} from '@tauri-apps/api/core'
 import {type ReactNode, useState} from 'react'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
-import {Copy, FolderInput, FolderOpen, HardDrive, LoaderCircle, Trash2} from '../../shared/icons'
+import {Copy, Folder, FolderInput, FolderOpen, LoaderCircle, Trash2} from '../../shared/icons'
 import {Select} from '../../shared/Select'
 import {copyText} from '../../shared/copyText'
 import type {BlobDiagnostics_Serialize as BlobDiagnostics, BlobLocation_Serialize as BlobLocation, BlobMigrationReport, BlobMigrationTarget, BlobOverview as PluginBlobUsage, BlobSettingsOverview, BlobUsage} from '../../services/bindings.gen'
@@ -175,7 +175,7 @@ export function PluginBlobSettings() {
   }
   return (
     <>
-      <SettingsDisclosure icon={<HardDrive />} summaryFocus="plugin-blob-storage" title="插件存储" description={description ?? '查看存储诊断'}>
+      <SettingsDisclosure icon={<Folder aria-hidden="true" />} summaryFocus="plugin-blob-storage" title="插件存储" description={description ?? '查看存储诊断'}>
         {rows.length > 0 && (
           <>
             <ul className="plugin-blob-rows">

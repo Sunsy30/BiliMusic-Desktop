@@ -14,7 +14,10 @@ import {LargeDownloadDialogHost} from './DownloadDialog'
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {AlertCircle, ArrowLeft, Cloud, Download, Heart, Home, Library, Play, Search, Settings, Trash2} from '../shared/icons'
-import type {Track} from '../domain/track'
+import {LocalMusicDialogs} from '../features/library/LocalMusicDialogs'
+import {openLocal} from '../features/library/localMusicState'
+import {LargeLyricSearch} from './LyricSearch'
+import {isLocalTrack, type Track} from '../domain/track'
 import {Artwork} from '../shared/Artwork'
 import {captureBookmark, restoreView, type FocusBookmark} from './navigation'
 import {LargeKeyboardBar, dismissLargeKeyboard} from './keyboard'
@@ -43,7 +46,7 @@ import {LargeTrackActions, type LinkedTrackActions} from './TrackActions'
 import {LargeOffline} from './Offline'
 import {currentDisplayVersion} from '../shared/version'
 import {PluginSettings} from '../features/settings/PluginSettings'
-import {ExtensionsSettings} from '../features/settings/ExtensionsSettings'
+import {ExtensionsSettings, PluginPageHeader} from '../features/settings/ExtensionsSettings'
 import {ExtensionTools} from '../features/plugins/Contributions'
 import {StandardOutlet} from '../features/plugins/StandardView'
 import {EmbeddedExtensionPage} from '../features/plugins/EmbeddedExtensionPage'
@@ -233,6 +236,7 @@ export function LargeScreenApp() {
     }
   }, [route.kind])
   const favorite = async (track: Track) => {
+    if (isLocalTrack(track)) return
     if (toggling.current) return
     toggling.current = true
     const epoch = accountEpoch()
@@ -254,7 +258,7 @@ export function LargeScreenApp() {
   const favoriteCurrent = () => {
     if (current) void favorite(current).catch(e => setActionError(commandErrorMessage(e)))
   }
-  const showMenu = (track: Track, visibilityScope?: string, replaceVideo?: () => void, rowPrimary?: TrackActionRowPrimary) => setMenu({track, visibilityScope, replaceVideo, rowPrimary})
+  const showMenu = (track: Track, visibilityScope?: string, replaceVideo?: () => void, rowPrimary?: TrackActionRowPrimary) => (isLocalTrack(track) ? openLocal({kind: 'track', track}) : setMenu({track, visibilityScope, replaceVideo, rowPrimary}))
   const activePlaylist = route.kind === 'playlist' ? route.playlist : route.kind === 'player' ? route.previewFrom : undefined
   const filterKey = route.kind === 'folder' ? `folder:${route.id}` : activePlaylist ? `playlist:${activePlaylist.id}` : route.kind === 'collection' ? `collection:${route.item.bvid}` : `library:${tab}`
   const filterState: [string, (value: string) => void] = [filters[filterKey] || '', value => setFilters(previous => ({...previous, [filterKey]: value}))]
@@ -338,12 +342,7 @@ export function LargeScreenApp() {
             {route.kind === 'settings' && <LargeSettings loginRequested={feedbackLoginRequested} onOpenExtensions={() => navigate({kind: 'extensions'})} onOpenPluginSettings={() => navigate({kind: 'plugin-settings'})} />}
             {extensionsDetail && (
               <>
-                <header className="recommendation-topbar large-recommendation-topbar">
-                  <button type="button" className="large-icon" aria-label={pluginId ? '返回插件列表' : '返回设置'} onClick={back}>
-                    <ArrowLeft />
-                  </button>
-                  <h1>{route.kind === 'plugin-settings' ? '插件设置' : pluginId ? '插件详情' : '插件'}</h1>
-                </header>
+                <PluginPageHeader large pluginId={pluginId} settings={route.kind === 'plugin-settings'} onBack={back} onError={setActionError} />
                 {route.kind === 'plugin-settings' ? <PluginSettings /> : <ExtensionsSettings pluginId={pluginId} onOpenPlugin={id => navigate({kind: 'extensions', pluginId: id})} />}
               </>
             )}
@@ -374,7 +373,8 @@ export function LargeScreenApp() {
               />
             </footer>
           )}
-          {queueOpen && <LargeQueue onClose={() => setQueueOpen(false)} onMore={track => setMenu({track, queue: true})} />}
+          <LocalMusicDialogs lyrics={(track, onClose) => <LargeLyricSearch track={track} onClose={onClose} />} />
+          {queueOpen && <LargeQueue onClose={() => setQueueOpen(false)} onMore={track => (isLocalTrack(track) ? openLocal({kind: 'track', track}) : setMenu({track, queue: true}))} />}
           {menu && (
             <LargeTrackActions
               key={menu.track.id}

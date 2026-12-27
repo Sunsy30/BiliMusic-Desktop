@@ -33,5 +33,5 @@
 }
 .lyric-clear-action > button > svg { flex: none; margin-right: 5px; }
 .lyric-clear-action > .action-danger { color: var(--coral); }
-.lyric-clear-action > button:hover { background: var(--line); }
+@media (hover: hover) and (pointer: fine) { .lyric-clear-action > button:hover { background: var(--line); } }
 .lyric-clear-action > button:disabled { opacity: .5; cursor: default; }

@@ -120,6 +120,32 @@ pub(crate) async fn resolve(app: &tauri::AppHandle, payload: &Value) -> Option<V
     if let Some(lyrics) = saved.as_ref().and_then(saved_timeline) {
         return Some(lyrics);
     }
+    if id.starts_with(super::LOCAL_MUSIC_PREFIX) {
+        // A background transition may reach an unplayed song while the
+        // WebView sleeps. Read the sidecar/tag off the audio startup path and
+        // never undo a user's explicit clear, selection or timing adjustment.
+        if saved.is_some() {
+            return None;
+        }
+        let host = app.clone();
+        let expected = session.clone();
+        let key = id.to_owned();
+        let lines = tokio::task::spawn_blocking(move || {
+            let db = host.state::<Database>();
+            let text = crate::interface::local_music::read_lyrics(&db, &expected, &key).ok()??;
+            Some(parse_timed_lrc(&text))
+        })
+        .await
+        .ok()??;
+        let (current_session, current) = current_selection()?;
+        if current_session != session {
+            return None;
+        }
+        if let Some(saved) = current {
+            return saved_timeline(&saved);
+        }
+        return (!lines.is_empty()).then(|| timeline(lines, 0, false));
+    }
     let offline_only = payload["offlineOnly"].as_bool() == Some(true);
     let mut restored = None;
     if !offline_only

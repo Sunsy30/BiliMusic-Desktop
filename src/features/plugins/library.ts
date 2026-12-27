@@ -6,7 +6,7 @@ import {favoriteVideoTrack, getSeason, seasonCollection} from '../../services/me
 import {toTrack} from '../../services/collectionTrack'
 import {usePlayerStore} from '../player/playerStore'
 import {candidateLines} from '../../domain/lrc'
-import type {Track} from '../../domain/track'
+import {isLocalTrack, type Track} from '../../domain/track'
 import type {LyricCandidate, LyricLine, Playlist} from '../../services/desktopApi'
 import {checkCall, confirm, failure, integer, list, page, record, requireAction, string, whileWaitingForUser, type Call, type Data, type PluginSession} from './context'
 import {lyricLine, trackInfo, type Handler} from './music'
@@ -58,7 +58,9 @@ function selectedPlaylist(session: PluginSession, input: Data) {
 }
 
 function selectTracks(session: PluginSession, items: unknown, limit: number = MUSIC_LIMITS.tracks) {
-  return list(items, limit).map(ref => session.read<Track>('track', ref))
+  const tracks = list(items, limit).map(ref => session.read<Track>('track', ref))
+  if (tracks.some(isLocalTrack)) failure('unsupported', '本地歌曲只能加入本地歌单')
+  return tracks
 }
 
 async function materializeTracks(session: PluginSession, tracks: Track[]) {
@@ -250,6 +252,7 @@ async function planAction(session: PluginSession, action: Data): Promise<Plan> {
     return {local: {kind: 'bookmark', item, enabled: action.enabled}, target: item.title}
   }
   const track = session.read<Track>('track', action.track)
+  if (isLocalTrack(track)) failure('unsupported', '本地歌曲不能写入同步音乐库')
   if (kind === 'track.favorite') {
     session.allow('library.write', 'targets', 'favorite')
     const [source] = await materializeTracks(session, [track])
@@ -496,6 +499,7 @@ export const libraryHandlers: Record<string, Handler> = {
     const target = record(record(call.args[0]).target)
     if (!target.tracks) failure('invalid_argument', '请先解析并选择视频分 P')
     const tracks = list(target.tracks, MUSIC_LIMITS.downloads).map(ref => session.read<Track>('track', ref))
+    if (tracks.some(isLocalTrack)) failure('unsupported', '本地歌曲无需下载')
     await confirm(session, call, `下载 ${tracks.length} 首歌曲`)
     const directory = await whileWaitingForUser(call, () => open({directory: true, multiple: false, title: '选择下载目录'}))
     if (!directory) failure('user_cancelled', '已取消下载')

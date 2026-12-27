@@ -6,6 +6,7 @@ pub mod feedback;
 #[cfg(any(not(feature = "external-desktop-plugins"), test))]
 pub mod hot_search;
 pub mod linked_folders;
+pub mod local_music;
 
 #[cfg(all(desktop, not(target_env = "ohos")))]
 pub mod local_playlist;

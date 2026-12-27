@@ -42,7 +42,7 @@
 @media(hover:hover) and (pointer: fine) {
   .lyrics-scroll:hover p { --lyric-focus-blur:0px;opacity:max(var(--lyric-opacity,.54),.56); }
   .lyrics-scroll:hover p.active { opacity:1; }
-  .lyrics-scroll p[data-lyric-clickable]:hover { background-color:color-mix(in srgb,var(--ink) 7%,transparent);opacity:.96; }
+  .lyrics-scroll p[data-lyric-clickable]:hover { background-color:var(--line);opacity:.96; }
   .lyrics-scroll p[data-lyric-clickable].active:hover { opacity:1; }
 }
 @media(hover:none) {
@@ -116,13 +116,13 @@
 :is(.lyric-chooser,.mobile-lyrics-chooser) .lyrics-search-submit { display:flex;align-items:center;justify-content:center;gap:7px;min-height:42px;padding:10px 15px;border:0;border-radius:12px;background:var(--cyan);color:var(--extension-accent-foreground, var(--on-accent));font-family:inherit;font-size:var(--text-13);font-weight:600;white-space:nowrap;cursor:pointer; }
 :root[data-theme] :is(.lyric-chooser,.mobile-lyrics-chooser) .lyrics-search-submit { background:var(--cyan);color:var(--extension-accent-foreground, var(--on-accent)); }
 :is(.lyric-chooser,.mobile-lyrics-chooser) .lyrics-paste-action { display:flex;align-items:center;gap:8px;padding:10px 12px;border:0;border-radius:11px;background:transparent;color:var(--muted);font:inherit;font-size:var(--text-12);cursor:pointer; }
-.lyrics-lookup-tools .lyrics-paste-action:hover { color:var(--cyan);background:var(--line); }
+@media (hover: hover) and (pointer: fine) { .lyrics-lookup-tools .lyrics-paste-action:hover { color:var(--cyan);background:var(--line); } }
 .lyrics-manual-form textarea { font-family:inherit;line-height:1.8;border-radius:12px;background:var(--base); }
 .mobile-manual-lyrics textarea { width:100%;min-height:220px;padding:15px;border:1px solid var(--line);border-radius:15px;background:var(--panel);color:var(--ink);font:inherit;font-size:var(--text-16);line-height:1.8;resize:vertical;outline:none; }
 .lyrics-manual-form button { justify-self:end;border:0;border-radius:11px;padding:10px 14px;background:var(--cyan);color:var(--extension-accent-foreground, var(--on-accent));font:inherit;font-size:var(--text-12); }
 :is(.lyric-chooser,.mobile-lyrics-chooser) .candidate-list { display:grid;gap:5px;padding:4px 14px 16px; }
 :is(.lyric-chooser,.mobile-lyrics-chooser) .candidate-list>button { display:grid;grid-template-columns:minmax(0,1fr) auto 18px;align-items:center;gap:12px;width:100%;min-height:74px;padding:13px 12px;border:0;border-radius:13px;background:transparent;color:var(--ink);font-family:inherit;text-align:left;cursor:pointer; }
-:is(.lyric-chooser,.mobile-lyrics-chooser) .candidate-list>button:hover { background:var(--line); }
+@media (hover: hover) and (pointer: fine) { :is(.lyric-chooser,.mobile-lyrics-chooser) .candidate-list>button:hover { background:var(--line); } }
 .candidate-list>button>span:first-child { min-width:0;display:grid;gap:5px; }
 .candidate-list strong { font-size:var(--text-14);font-weight:600;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .candidate-list small { color:var(--muted);font-size:var(--text-11);line-height:1.6; }
@@ -139,7 +139,7 @@
 .lyrics-dock-actions { display:flex;align-items:center;gap:5px; }
 .lyrics-dock-actions:empty { display:none; }
 .lyrics-dock-actions>button { display:grid;place-items:center;width:32px;height:34px;flex:0 0 32px;padding:0;border:0;border-radius:9px;background:transparent;color:var(--muted);cursor:pointer; }
-.lyrics-dock-actions>button:hover { background:var(--line);color:var(--ink); }
+@media (hover: hover) and (pointer: fine) { .lyrics-dock-actions>button:hover { background:var(--line);color:var(--ink); } }
 .lyrics-dock-actions>button[aria-pressed="true"] { color:var(--cyan); }
 @media(max-width:680px){
  .mobile-lyrics-chooser .mobile-lookup-fields { padding:0;gap:14px; }.mobile-lyrics-chooser .lyric-query-fields { display:grid;gap:10px; }
@@ -156,7 +156,8 @@
 .lyrics-scroll p.browse-target { color:var(--cyan);opacity:1; }
 .lyrics-scroll p.browse-target::after { content:'';position:absolute;left:14px;right:15px;top:calc(100% + 4px);transform:translateY(-50%);height:1px;background:currentColor;opacity:.4;pointer-events:none; }
 .lyric-seek-button { position:absolute;right:-29px;top:calc(100% + 4px);transform:translateY(-50%);z-index:1;display:grid;place-items:center;width:44px;height:44px;padding:0;border:0;border-radius:50%;background:transparent;color:var(--cyan);cursor:pointer;touch-action:manipulation; }
-.lyric-seek-button:hover,.lyric-seek-button:focus-visible { background:color-mix(in srgb,var(--cyan) 12%,transparent); }
+.lyric-seek-button:focus-visible { background:color-mix(in srgb,var(--cyan) 12%,transparent); }
+@media (hover: hover) and (pointer: fine) { .lyric-seek-button:hover { background:var(--line); } }
 @media(max-width:960px) {
  :root[data-platform="desktop"] .desktop-lyrics-surface.lyrics-immersive {
   grid-template-rows:minmax(0,1fr) 92px var(--desktop-nav-height);
@@ -249,7 +250,8 @@
 .lyrics-title-button:focus-visible { outline:2px solid var(--cyan);outline-offset:3px;border-radius:8px; }
 .lyrics-title-viewport { flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .lyrics-title-copy-icon { flex:none;color:var(--muted);transform:translateY(-.28em); }
-.lyrics-title-button:hover .lyrics-title-copy-icon,.lyrics-title-button:focus-visible .lyrics-title-copy-icon,.lyrics-title-copy-icon[data-copy-status="copied"] { color:var(--cyan); }
+.lyrics-title-button:focus-visible .lyrics-title-copy-icon,.lyrics-title-copy-icon[data-copy-status="copied"] { color:var(--cyan); }
+@media (hover: hover) and (pointer: fine) { .lyrics-title-button:hover .lyrics-title-copy-icon { color:var(--cyan); } }
 .lyrics-title-button .lyrics-title-copy-icon[data-copy-status="failed"] { color:var(--coral); }
 .lyrics-title-feedback { position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap; }
 .lyrics-track-title[data-scrolling] .lyrics-title-viewport { text-overflow:clip;-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 9px),transparent);mask-image:linear-gradient(to right,#000 calc(100% - 9px),transparent); }

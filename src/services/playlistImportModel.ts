@@ -5,7 +5,7 @@ import type {Track} from '../domain/track'
 
 import type {ImportSong} from '../domain/importedEntry'
 export type {ImportSong} from '../domain/importedEntry'
-export type ImportPlaylist = {name: string; source: 'netease' | 'qq' | 'kugou' | 'kuwo' | 'migu' | 'spotify' | 'text'; songs: ImportSong[]; reportedCount: number; unavailableCount: number}
+export type ImportPlaylist = {name: string; source: 'netease' | 'qq' | 'kugou' | 'kuwo' | 'migu' | 'spotify' | 'apple' | 'text'; songs: ImportSong[]; reportedCount: number; unavailableCount: number}
 export type ImportChoice = {track: Track; evidence: SongCandidate}
 
 // Search metadata can prioritize inspection, but only verified parts can win.
@@ -68,7 +68,6 @@ export function parseSongList(text: string): ImportPlaylist {
     songs.push({sourceId: `text:${key}`, title: clean, artists, durationSeconds: duration ? Number(duration[1]) * 60 + Number(duration[2]) : undefined})
   }
   if (!songs.length) throw new Error('没有识别到歌曲，请按每行「歌名 - 歌手」粘贴')
-  if (songs.length > 5000) throw new Error('一次最多导入 5000 首，请分批导入')
   return {name: '导入的歌单', source: 'text', songs, reportedCount: songs.length, unavailableCount: 0}
 }
 
@@ -118,7 +117,8 @@ export function playlistLinkPlatform(input: string): string | undefined {
     const groups: [string[], string][] = [
       [['music.163.com', '163cn.tv'], '网易云音乐'],
       [['y.qq.com'], 'QQ 音乐'],
-      [['kugou.com', 'm.kugou.com', 'www.kugou.com', 'm3ws.kugou.com', 't.kugou.com'], '酷狗音乐'],
+      [['kugou.com', 'm.kugou.com', 'www.kugou.com', 'm3ws.kugou.com', 't.kugou.com', 'activity.kugou.com'], '酷狗音乐'],
+      [['music.apple.com'], 'Apple Music'],
       [['kuwo.cn', 'www.kuwo.cn', 'm.kuwo.cn', 'h5app.kuwo.cn'], '酷我音乐'],
       [['music.migu.cn', 'm.music.migu.cn', 'h5.nf.migu.cn', 'c.migu.cn'], '咪咕音乐']
     ]

@@ -42,7 +42,7 @@
   font-size: var(--text-12);
   white-space: nowrap;
 }
-.search-layout-button:hover { background: var(--line); }
+@media (hover: hover) and (pointer: fine) { .search-layout-button:hover { background: var(--line); } }
 .search-layout-button[aria-pressed="true"] {
   background: var(--playing-row-surface, var(--panel-raised));
   border-color: var(--cyan);

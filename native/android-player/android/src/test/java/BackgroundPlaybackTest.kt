@@ -1807,26 +1807,109 @@ class BackgroundPlaybackTest {
         assertTrue(requests.isEmpty())
     }
 
-    @Test fun singleTrackKeepsPlayingWithoutAdvertisingUnavailableSkips() {
-        load()
-        val manager = service.getSystemService(NotificationManager::class.java)
+    private fun updateTracks(vararg tracks: JSONObject) {
+        service.updateQueue(JSONObject().put("tracks", JSONArray(tracks.toList())).put("repeatMode", "off").toString())
+        idle()
+    }
 
-        fun actions() =
-            manager.activeNotifications
-                .single()
-                .notification.actions
-                .map { it.title.toString() }
-        assertEquals(listOf("上一首", "暂停", "下一首"), actions())
-        service.updateQueue(JSONObject().put("tracks", JSONArray(listOf(track("1")))).put("repeatMode", "off").toString())
+    private fun assertTransportButtons(center: String) {
+        val manager = service.getSystemService(NotificationManager::class.java)
+        val notification = manager.activeNotifications.single().notification
+        assertEquals(listOf("上一首", center, "下一首"), notification.actions.map { it.title.toString() })
+        val skips = PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SKIP_TO_NEXT
+        assertEquals(skips, mediaSession().publishedPlaybackState!!.actions and skips)
+    }
+
+    @Test fun systemTransportTracksQueueChangesWithoutReloadingTheSession() {
+        updateTracks()
+        load()
+        val token = session().platformToken
+        updateTracks(track("1"), track("2"))
+        assertTransportButtons("暂停")
+        mediaSession().transportCallback!!.onSkipToNext()
+        reply(requests.single())
+        assertEquals("2", service.snapshot().getString("id"))
+        assertTransportButtons("暂停")
+        updateTracks(track("2"))
+        assertTransportButtons("暂停")
+        service.control("pause")
+        updateTracks(track("2"), track("3"))
+        assertSame(token, session().platformToken)
+        assertTransportButtons("播放")
+        mediaSession().transportCallback!!.onSkipToPrevious()
+        reply(requests.last())
+        assertEquals("3", service.snapshot().getString("id"))
+    }
+
+    @Test fun singleTrackSystemTransportRestartsWithoutResolvingOrChangingPlayState() {
+        updateTracks(track("1"))
+        load()
+        assertTransportButtons("暂停")
+        val callback = mediaSession().transportCallback!!
+        val media = player()
+        media.moveTo(21_000)
+        callback.onSkipToNext()
+        idle()
+        assertEquals(0.0, service.snapshot().getDouble("position"), .1)
+        assertEquals("playing", service.snapshot().getString("status"))
+        service.control("pause")
+        idle()
+        assertTransportButtons("播放")
+        media.moveTo(30_000)
+        callback.onSkipToPrevious()
+        idle()
+        assertEquals(0.0, service.snapshot().getDouble("position"), .1)
+        assertEquals("paused", service.snapshot().getString("status"))
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun singleTrackRestartPublishesEvenASubsecondSeekToThePausedCard() {
+        updateTracks(track("1"))
+        load()
+        player().moveTo(600)
+        service.control("pause")
+        idle()
         val session = mediaSession()
-        assertEquals(
-            0L,
-            session.publishedPlaybackState!!.actions and
-                (PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SKIP_TO_NEXT),
-        )
-        assertEquals(listOf("暂停"), actions())
+        assertEquals(600L, session.publishedPlaybackState!!.position)
         session.transportCallback!!.onSkipToNext()
-        session.transportCallback!!.onSkipToPrevious()
+        idle()
+        assertEquals(0L, player().currentPosition)
+        assertEquals(0L, session.publishedPlaybackState!!.position)
+        assertEquals(PlaybackState.STATE_PAUSED, session.publishedPlaybackState!!.state)
+    }
+
+    @Test fun singleTrackNotificationRestartDoesNotConsumeSharedCarKeysOrResolveAgain() {
+        load()
+        updateTracks(track("1"))
+        val media = player()
+        media.moveTo(25_000)
+        assertFalse(service.handleSharedMediaButton(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT)))
+        assertEquals(25.0, service.snapshot().getDouble("position"), .1)
+        media.seekDelay = 300
+        val before = media.seekCalls
+        service.onStartCommand(Intent(service, PlaybackService::class.java).setAction("previous"), 0, 2)
+        service.onStartCommand(Intent(service, PlaybackService::class.java).setAction("next"), 0, 3)
+        assertEquals(before + 1, media.seekCalls)
+        assertEquals(0.0, service.snapshot().getDouble("position"), .1)
+        assertTrue(requests.isEmpty())
+    }
+
+    @Test fun emptyQueueWithdrawsBothTransportButtonsAndIgnoresStaleActions() {
+        load()
+        assertTransportButtons("暂停")
+        updateTracks()
+        val manager = service.getSystemService(NotificationManager::class.java)
+        val notification = manager.activeNotifications.single().notification
+        assertEquals(listOf("暂停"), notification.actions.map { it.title.toString() })
+        val session = mediaSession()
+        val skips = PlaybackState.ACTION_SKIP_TO_PREVIOUS or PlaybackState.ACTION_SKIP_TO_NEXT
+        assertEquals(0L, session.publishedPlaybackState!!.actions and skips)
+        val media = player()
+        media.moveTo(20_000)
+        service.onStartCommand(Intent(service, PlaybackService::class.java).setAction("next"), 0, 2)
+        service.onStartCommand(Intent(service, PlaybackService::class.java).setAction("previous"), 0, 3)
+        idle()
+        assertEquals(20.0, service.snapshot().getDouble("position"), .1)
         assertEquals("playing", service.snapshot().getString("status"))
         assertTrue(requests.isEmpty())
     }

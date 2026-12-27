@@ -54,20 +54,22 @@
   color: var(--extension-accent-foreground, #ffffff);
   background: var(--cyan);
 }
-:root[data-extension-theme][data-layout="large"] .large-primary:hover,
-:root[data-extension-theme][data-layout="large"] .large-play:hover {
+@media (hover: hover) and (pointer: fine) { :root[data-extension-theme][data-layout="large"] .large-primary:hover, :root[data-extension-theme][data-layout="large"] .large-play:hover {
   color: var(--extension-accent-foreground, #ffffff);
   background: var(--extension-accent-hover);
-}
+} }
 :root[data-extension-theme] .collection-filters > button[aria-pressed=true],
 :root[data-extension-theme][data-layout="large"] .large-nav-items > button[aria-current="page"],
 :root[data-extension-theme][data-layout="large"] .large-tabs > button[aria-selected="true"],
 :root[data-extension-theme] .brand-mark,
-:root[data-extension-theme] .coral-bg,
-:root[data-extension-theme] .parts-list .video-part-play:not([aria-current="true"]):hover {
+:root[data-extension-theme] .coral-bg {
   color: var(--cyan);
   background: var(--extension-accent-tint);
 }
+@media (hover: hover) and (pointer: fine) { :root[data-extension-theme] .parts-list .video-part-play:not([aria-current="true"]):hover {
+  color: var(--cyan);
+  background: var(--extension-accent-tint);
+} }
 :root[data-extension-theme] input[type="checkbox"].track-select {
   --checkbox-accent: var(--cyan);
 }
@@ -83,11 +85,24 @@
   box-shadow: 0 0 0 3px var(--line);
 }
 :root[data-extension-theme] .search-field input::placeholder { color: var(--muted); }
-:root[data-extension-theme][data-theme="light"] .settings-organized .settings-icon,
-:root[data-extension-theme][data-theme="light"] .settings-statistics-entry .settings-icon {
-  color: var(--cyan);
-  background: var(--panel-raised);
+:root[data-extension-theme] .settings-organized,
+:root[data-extension-theme] .settings-statistics-entry {
+  /* Resolve icon colors before trusted settings rows rebind the palette for their controls. */
+  --settings-icon-ink: var(--muted);
+  --settings-icon-fill: var(--line);
 }
+:root[data-extension-theme][data-theme="light"] .settings-organized,
+:root[data-extension-theme][data-theme="light"] .settings-statistics-entry {
+  --settings-icon-ink: var(--cyan);
+  --settings-icon-fill: var(--panel-raised);
+}
+:root[data-extension-theme][data-theme] .settings-organized .settings-icon,
+:root[data-extension-theme][data-theme] .settings-statistics-entry .settings-icon {
+  color: var(--settings-icon-ink);
+  background: var(--settings-icon-fill);
+}
+:root[data-extension-theme] .large-setting-section { --settings-icon-ink: var(--cyan); }
+:root[data-extension-theme] .large-setting-section .settings-icon { color: var(--settings-icon-ink); }
 :root[data-extension-theme] .settings-card .theme-options,
 :root[data-extension-theme][data-theme="light"] .settings-card .theme-options { background: var(--base); }
 :root[data-extension-theme] .settings-card .theme-options > button.selected,
@@ -122,9 +137,9 @@
   :root[data-extension-theme] .plugin-search:focus-within {
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 12%, transparent);
   }
-  :root[data-extension-theme][data-theme="light"] .settings-organized .settings-icon,
-  :root[data-extension-theme][data-theme="light"] .settings-statistics-entry .settings-icon {
-    background: color-mix(in srgb, var(--cyan) 12%, var(--panel));
+  :root[data-extension-theme][data-theme="light"] .settings-organized,
+  :root[data-extension-theme][data-theme="light"] .settings-statistics-entry {
+    --settings-icon-fill: color-mix(in srgb, var(--cyan) 12%, var(--panel));
   }
   :root[data-extension-theme] .settings-card .theme-options > button.selected,
   :root[data-extension-theme][data-theme="light"] .settings-card .theme-options > button.selected {

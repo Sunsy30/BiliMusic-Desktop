@@ -46,23 +46,6 @@ struct PlayNextEntry: Decodable {
     let ticket: Int64
 }
 
-struct QueueArgs: Decodable {
-    let currentQueueEntryId: String?
-    let offlineOnly: Bool?
-    let accountSession: String?
-    let version: Int64?
-    let owner: String?
-    let entryOrigins: [String: [String]]?
-    let entryOrder: [String]?
-    let playNextEntries: [PlayNextEntry]?
-    let tracks: [QueueTrack]
-    let repeatMode: String
-    let shuffled: Bool
-    let autoResume: Bool?
-    let resumeThresholdSeconds: Double?
-    let collectionPlayback: Bool?
-}
-
 struct SecretArgs: Decodable {
     let key: String
     let value: String?
@@ -238,6 +221,7 @@ class PlayerPlugin: Plugin {
     private var sourceReply: ((String?) -> Void)?
     private var state = PlayerSnapshot()
     private var tracks: [QueueTrack] = []
+    private let queuePages = QueuePages()
     private var queueCursor: String?
 
     private func queueKey(_ media: String?) -> String {
@@ -666,8 +650,19 @@ class PlayerPlugin: Plugin {
     }
 
     @objc public func queue(_ invoke: Invoke) throws {
-        let args = try invoke.parseArgs(QueueArgs.self)
+        let page = try invoke.parseArgs(QueueArgs.self)
         onMain { [self] in
+            let args: QueueArgs
+            do {
+                guard let complete = try queuePages.accept(page) else {
+                    invoke.resolve()
+                    return
+                }
+                args = complete
+            } catch {
+                invoke.reject("无效的播放队列")
+                return
+            }
             let owner = args.owner ?? "legacy"
             if retiredQueueOwners.contains(owner) {
                 invoke.resolve()
@@ -677,9 +672,7 @@ class PlayerPlugin: Plugin {
             guard owner != queueOwner || version > queueVersion else { invoke.resolve()
                 return
             }
-            guard args.tracks.count <= 10000,
-                  ["off", "one", "all"].contains(args.repeatMode)
-            else { invoke.reject("无效的播放队列")
+            guard ["off", "one", "all"].contains(args.repeatMode) else { invoke.reject("无效的播放队列")
                 return
             }
             let replacedOwner = owner != queueOwner || queueSession != args.accountSession
@@ -849,35 +842,24 @@ class PlayerPlugin: Plugin {
         }
     }
 
-    private var localBackupPicker: LocalBackupPicker?
+    private let localPicker = LocalDocumentPickerHost()
 
     @objc public func exportLocalBackupToDirectory(_ invoke: Invoke) throws {
         let args = try invoke.parseArgs(LocalBackupArgs.self)
-        openLocalBackupPicker(invoke, export: args)
+        openLocalPicker(invoke, .backup(args))
     }
 
     @objc public func pickLocalBackupFromDirectory(_ invoke: Invoke) {
-        openLocalBackupPicker(invoke, export: nil)
+        openLocalPicker(invoke, .backup(nil))
     }
 
-    private func openLocalBackupPicker(_ invoke: Invoke, export: LocalBackupArgs?) {
+    @objc public func pick_local_music(_ invoke: Invoke) throws {
+        try openLocalPicker(invoke, .music(invoke.parseArgs(LocalMusicArgs.self)))
+    }
+
+    private func openLocalPicker(_ invoke: Invoke, _ purpose: LocalDocumentPickerHost.Purpose) {
         onMain { [self] in
-            guard localBackupPicker == nil, var presenter = webview?.window?.rootViewController else {
-                invoke.reject("无法打开系统文件夹选择器")
-                return
-            }
-            while let presented = presenter.presentedViewController {
-                presenter = presented
-            }
-            guard presenter.viewIfLoaded?.window != nil, !presenter.isBeingDismissed else {
-                invoke.reject("无法打开系统文件夹选择器，请重试")
-                return
-            }
-            let picker = LocalBackupPicker(invoke: invoke, export: export) { [weak self] in
-                self?.localBackupPicker = nil
-            }
-            localBackupPicker = picker
-            picker.present(from: presenter)
+            localPicker.present(from: webview?.window?.rootViewController, invoke: invoke, purpose: purpose)
         }
     }
 

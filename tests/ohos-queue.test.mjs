@@ -80,3 +80,36 @@ test('Harmony steps through repeated videos and pending occurrences after the pa
   }
   assert.equal(q.target(media.at(-1), 1, true), undefined)
 })
+
+test('Harmony advances past 10,000 imported tracks and retains the remote queue bound', () => {
+  const q = new NativeQueue()
+  const tracks = Array.from({length: 10001}, (_, i) => {
+    const id = 'local:music:00000000-0000-4000-8000-' + String(i).padStart(12, '0')
+    return track(id, {source: {provider: 'local', bvid: id, cid: 1, page: 1}})
+  })
+  q.update(mirror({tracks}))
+  assert.equal(q.target(tracks[9999].id, 1, true).id, tracks[10000].id)
+  assert.throws(() => q.update(mirror({version: 2, tracks: tracks.map((_, i) => track(String(i)))})))
+  assert.equal(q.tracks.length, tracks.length)
+})
+
+test('paged remote mirrors commit atomically across the old limit and reject mixed sessions', () => {
+  const q = new NativeQueue()
+  q.update(mirror())
+  const tracks = Array.from({length: 10001}, (_, i) => track(String(i)))
+  const page = pageOffset => mirror({version: 2, pageTotal: tracks.length, pageOffset, tracks: tracks.slice(pageOffset, pageOffset + 512)})
+  assert.equal(q.update(page(0)), false)
+  assert.throws(() => q.update({...page(512), accountSession: 'other'}))
+  assert.throws(() => q.update(page(1024)))
+  for (let i = 512; i < tracks.length; i += 512) {
+    assert.equal(q.version, 1)
+    assert.equal(q.tracks[0].id, 'a')
+    q.update(page(i))
+  }
+  assert.equal(q.tracks.length, tracks.length)
+  assert.equal(q.target('511', 1, true).id, '512')
+  assert.equal(q.target('10000', -1, false).id, '9999')
+  assert.equal(q.target('9999', 1, true).id, '10000')
+  assert.equal(q.update(page(0)), false)
+  assert.equal(q.version, 2)
+})

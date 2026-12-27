@@ -2,6 +2,7 @@ import {useEffect, useRef, useState} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
 import {FolderHeart, Layers, UserRoundPlus} from '../shared/icons'
 import {FollowingImport} from '../features/collections/FollowingImport'
+import {ImportFavorites} from '../features/library/ImportFavorites'
 import {FavoriteFolderImport} from '../features/library/FavoriteFolderImport'
 import {SubscribedSeasonImport} from '../features/library/SubscribedSeasonImport'
 import {accountEpoch} from '../services/accountScope'
@@ -16,15 +17,17 @@ const entries = {
   creators: {title: '导入 B 站关注', Icon: UserRoundPlus}
 }
 
-export function LargeLibraryImport({scope, navigate, onViewCollections, onImported}: {readonly scope: LibraryTab; readonly navigate: Navigate; readonly onViewCollections: () => void; readonly onImported: (message: string) => void}) {
+export function LargeLibraryImport({scope, navigate, onViewCollections, onImported}: {readonly scope: Exclude<LibraryTab, 'local'>; readonly navigate: Navigate; readonly onViewCollections: () => void; readonly onImported: (message: string) => void}) {
   const client = useQueryClient()
   const {title, Icon} = entries[scope]
+  const [picker, setPicker] = useState(false)
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const revision = useRef(0)
   const close = () => {
     revision.current++
+    setPicker(false)
     setOpen(false)
     setBusy(false)
     setError('')
@@ -53,7 +56,12 @@ export function LargeLibraryImport({scope, navigate, onViewCollections, onImport
       close()
       navigate({kind: 'playlist', playlist})
     } catch (cause) {
-      if (current()) setError(commandErrorMessage(cause))
+      if (!current()) return
+      const message = commandErrorMessage(cause)
+      if (picker) {
+        close()
+        onImported(message)
+      } else setError(message)
     }
   }
   const login = () => {
@@ -69,12 +77,24 @@ export function LargeLibraryImport({scope, navigate, onViewCollections, onImport
         data-focus={`library-import-${scope}`}
         onClick={() => {
           onImported('')
-          setOpen(true)
+          if (scope === 'playlists') setPicker(true)
+          else setOpen(true)
         }}
       >
         <Icon size={22} />
-        <span>{title}</span>
+        <span>{scope === 'playlists' ? '导入歌单' : title}</span>
       </button>
+      {picker && (
+        <ImportFavorites
+          onClose={close}
+          onImported={id => void openPlaylist(id)}
+          onViewCollections={onViewCollections}
+          onLargeFavorites={() => {
+            setPicker(false)
+            setOpen(true)
+          }}
+        />
+      )}
       {open && (
         <LargeDialog
           title={title}

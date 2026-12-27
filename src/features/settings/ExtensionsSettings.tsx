@@ -5,7 +5,7 @@ import {invoke} from '@tauri-apps/api/core'
 import {ask} from '@tauri-apps/plugin-dialog'
 import {accountEpoch} from '../../services/accountScope'
 import {commandErrorMessage} from '../../services/userErrors'
-import {ChevronRight, Puzzle, RefreshCw, Search, X} from '../../shared/icons'
+import {ArrowLeft, ArrowUpRight, ChevronRight, Puzzle, RefreshCw, Search, X} from '../../shared/icons'
 import {diagnosticsRecent, type DiagnosticRecord} from '../../services/diagnostics'
 import {
   applicablePluginPermissions,
@@ -35,7 +35,7 @@ import {DiagnosticTimeline} from './DiagnosticTimeline'
 import {beginCompositionInstall, type InstalledComposition} from './installedComposition'
 import {PluginInstallPlan} from './PluginInstallPlan'
 import {pluginDisplayFor, type PluginDisplay} from '../../services/pluginMarketDisplay'
-import {PluginCommunityLine, PluginDetails, PluginIcon, PluginOwnershipBadge, PluginRatingSelector} from './PluginDetails'
+import {PluginCommunityLine, PluginDetails, PluginExternalLink, PluginIcon, PluginOwnershipBadge, PluginRatingSelector} from './PluginDetails'
 import './extensions-settings.css'
 
 const marketMessages = {
@@ -59,6 +59,23 @@ export function ExtensionSettingsEntry({onOpen}: {readonly onOpen: () => void}) 
       </span>
       <ChevronRight size={18} aria-hidden="true" />
     </button>
+  )
+}
+
+export function PluginPageHeader({pluginId, settings, large, onBack, onError}: Readonly<{pluginId?: string; settings: boolean; large?: boolean; onBack: () => void; onError: (message: string) => void}>) {
+  return (
+    <header className={large ? 'recommendation-topbar large-recommendation-topbar' : 'topbar recommendation-topbar'}>
+      <button type="button" className={large ? 'large-icon' : undefined} aria-label={pluginId ? '返回插件列表' : '返回设置'} onClick={onBack}>
+        <ArrowLeft size={large ? undefined : 19} />
+      </button>
+      <h1>{pluginId ? '插件详情' : settings ? '插件设置' : '插件'}</h1>
+      {!pluginId && !settings && (
+        <PluginExternalLink className="ui-btn ui-btn-ghost plugin-submit-link" data-focus="plugin-submit" href="https://bilimusic.cn/plugins#plugin-developer" title="打开官网插件投稿指南" onFailure={() => onError('无法打开投稿指南，请在浏览器中访问 bilimusic.cn/plugins')}>
+          投稿插件
+          <ArrowUpRight size={16} aria-hidden="true" />
+        </PluginExternalLink>
+      )}
+    </header>
   )
 }
 

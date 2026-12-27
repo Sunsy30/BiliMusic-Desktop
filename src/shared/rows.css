@@ -288,10 +288,9 @@ button.ui-card-item-main {
   }
 }
 @media (pointer: fine) {
-  button.ui-media-row-main:hover .ui-media-row-title,
-  button.ui-card-item-main:hover .ui-card-item-title {
+  @media (hover: hover) and (pointer: fine) { button.ui-media-row-main:hover .ui-media-row-title, button.ui-card-item-main:hover .ui-card-item-title {
     color: var(--cyan);
-  }
+  } }
 }
 @media (prefers-reduced-motion: reduce) {
   .ui-page-header-actions,

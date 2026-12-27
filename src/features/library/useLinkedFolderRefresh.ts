@@ -5,12 +5,17 @@ import {biliPauseMessage, biliRequestPause} from '../../services/biliRequestStat
 import {linkedRefreshKey, loadStaleLinkedFolder, reloadLinkedFolder, type LinkedRefreshState} from '../../services/linkedFolders'
 import {commandErrorMessage} from '../../services/userErrors'
 
-export function useLinkedFolderRefresh(folderId: number | undefined, localPending: boolean, offline: boolean) {
+// Cached views only display the refresh state. Keep page counts in the query
+// cache for first-load observers without rerendering a populated list per page.
+const statusOnly = (state: LinkedRefreshState): LinkedRefreshState => ({...state, read: 0})
+
+export function useLinkedFolderRefresh(folderId: number | undefined, localPending: boolean, offline: boolean, refreshedAt: number | undefined) {
   const client = useQueryClient()
   const epoch = accountEpoch()
   const {data} = useQuery<LinkedRefreshState>({
     queryKey: linkedRefreshKey(folderId),
-    queryFn: skipToken
+    queryFn: skipToken,
+    select: refreshedAt ? statusOnly : undefined
   })
   const refreshing = Boolean(data?.refreshing)
   const error = data?.error

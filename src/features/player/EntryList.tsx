@@ -16,8 +16,8 @@ import {isMobile} from '../../services/platform'
 import {chooseTrackPlaylist} from '../library/trackActionStore'
 import './entry-list.css'
 
-type Props = {queue: EntryQueue; sorting?: boolean; locateHost?: HTMLElement | null; compact?: boolean; list?: RefObject<HTMLDivElement | null>}
-export function EntryList({queue, sorting, locateHost, compact, list}: Readonly<Props>) {
+type Props = {queue: EntryQueue; sorting?: boolean; locateHost?: HTMLElement | null; compact?: boolean; list?: RefObject<HTMLDivElement | null>; themeVariant?: 'toolbar'}
+export function EntryList({queue, sorting, locateHost, compact, list, themeVariant}: Readonly<Props>) {
   const fallback = useRef<HTMLDivElement>(null)
   const container = list ?? fallback
   const rows = useMemo(() => visibleRows(queue), [queue])
@@ -51,7 +51,7 @@ export function EntryList({queue, sorting, locateHost, compact, list}: Readonly<
           }}
         />
       )}
-      {locateHost && createPortal(<LocateCurrentButton playingIndex={current} onLocate={() => locate(queue.current)} />, locateHost)}
+      {locateHost && createPortal(<LocateCurrentButton playingIndex={current} onLocate={() => locate(queue.current)} themeVariant={themeVariant ?? 'icon'} />, locateHost)}
       <WindowedRows container={container} rows={rows} identity={rowKey} className="entry-queue" estimate={compact ? 42 : 58} onRange={range}>
         {(row, index, measure) => {
           const id = row.queueEntryId
@@ -67,7 +67,7 @@ export function EntryList({queue, sorting, locateHost, compact, list}: Readonly<
             if (entryPlayer.queue?.queueId === queue.queueId) void entryPlayer.select(id)
           }
           return (
-            <div {...measure} className="entry-queue-row" data-current-row={selected ? id : undefined}>
+            <div {...measure} className="entry-queue-row" data-theme-part="track-row" data-current-row={selected ? id : undefined}>
               <button type="button" className="entry-queue-play" data-row-primary="" data-focus={'queue-entry-' + id} aria-current={selected || undefined} aria-label={(row.status === 'unavailable' ? '重试 ' : '播放 ') + title} onClick={select}>
                 <span>{selected && row.status === 'ready' ? <PlayingMark /> : index + 1}</span>
                 <strong>

@@ -2,7 +2,11 @@ use rusqlite::Connection;
 
 // The enclosing query binds `t` to the exact track. A followed creator alone does
 // not retain every upload. Only its exact saved collection checkpoint does.
-pub(crate) const SAVED_TRACK_REFERENCE: &str = "(
+// A single lookup can stop on the first hit. For a batch, index linked BVs
+// once per statement while keeping every other retention rule identical.
+macro_rules! saved_track_reference {
+    ($linked:literal) => {
+        concat!("(
     EXISTS(SELECT 1 FROM favorites WHERE track_id=t.id)
     OR EXISTS(SELECT 1 FROM playlist_items WHERE track_id=t.id)
     OR EXISTS(
@@ -14,10 +18,19 @@ pub(crate) const SAVED_TRACK_REFERENCE: &str = "(
             OR EXISTS(SELECT 1 FROM source_title_cache st JOIN collections col
                 ON col.bvid='season:'||json_extract(st.season_json,'$.uploaderId')||':'||json_extract(st.season_json,'$.id')
                 WHERE st.track_id=t.id)
-            OR EXISTS(SELECT 1 FROM linked_bili_folders f, json_each(f.videos_json) v
-                WHERE json_extract(v.value,'$.bvid')=s.bvid)
+            OR ", $linked, "
         ))
-)";
+)")
+    };
+}
+pub(crate) const SAVED_TRACK_REFERENCE: &str = saved_track_reference!(
+    "EXISTS(SELECT 1 FROM linked_bili_folders f, json_each(f.videos_json) v
+            WHERE json_extract(v.value,'$.bvid')=s.bvid)"
+);
+const BATCH_SAVED_TRACK_REFERENCE: &str = saved_track_reference!(
+    "s.bvid IN (SELECT json_extract(v.value,'$.bvid')
+                FROM linked_bili_folders f CROSS JOIN json_each(f.videos_json) v)"
+);
 
 pub(crate) const LOCAL_TRACK_REFERENCE: &str = "(
     EXISTS(SELECT 1 FROM local_audio WHERE track_id=t.id)
@@ -30,11 +43,23 @@ pub fn collect_unreferenced(c: &Connection, ids: &[String]) -> rusqlite::Result<
     if ids.is_empty() {
         return Ok(());
     }
-    let mut referenced = c.prepare_cached(&format!(
-        "SELECT EXISTS(SELECT 1 FROM tracks t WHERE t.id=?1 AND (
-            EXISTS(SELECT 1 FROM play_history WHERE track_id=t.id)
-            OR {SAVED_TRACK_REFERENCE} OR {LOCAL_TRACK_REFERENCE}))"
-    ))?;
+    let encoded = serde_json::to_string(ids)
+        .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    let saved = if ids.len() == 1 {
+        SAVED_TRACK_REFERENCE
+    } else {
+        BATCH_SAVED_TRACK_REFERENCE
+    };
+    let unreferenced = track_ids(
+        c,
+        &format!(
+            "SELECT DISTINCT candidate.value FROM json_each(?1) candidate
+             WHERE NOT EXISTS(SELECT 1 FROM tracks t WHERE t.id=candidate.value AND (
+                 EXISTS(SELECT 1 FROM play_history WHERE track_id=t.id)
+                 OR {saved} OR {LOCAL_TRACK_REFERENCE}))"
+        ),
+        [encoded],
+    )?;
     let mut metadata = c.prepare("DELETE FROM metadata_overrides WHERE track_id=?1")?;
     let mut lyrics = c.prepare("DELETE FROM lyrics WHERE track_id=?1")?;
     let mut positions = c.prepare("DELETE FROM playback_positions WHERE track_id=?1")?;
@@ -48,14 +73,12 @@ pub fn collect_unreferenced(c: &Connection, ids: &[String]) -> rusqlite::Result<
              SELECT s.bvid,s.cid FROM tracks t JOIN source_items s ON s.id=t.source_item_id
              WHERE t.id=?1 AND s.provider='bilibili')",
     )?;
-    for id in ids.iter().collect::<std::collections::BTreeSet<_>>() {
-        if !referenced.query_row([id], |row| row.get::<_, bool>(0))? {
-            metadata.execute([id])?;
-            lyrics.execute([id])?;
-            positions.execute([id])?;
-            chapters.execute([id])?;
-            songs.execute([id])?;
-        }
+    for id in &unreferenced {
+        metadata.execute([id])?;
+        lyrics.execute([id])?;
+        positions.execute([id])?;
+        chapters.execute([id])?;
+        songs.execute([id])?;
     }
     Ok(())
 }
@@ -103,12 +126,28 @@ pub fn playlist_candidates(c: &Connection, id: &str) -> rusqlite::Result<Vec<Str
 }
 
 pub fn linked_folder_candidates(c: &Connection, id: i64) -> rusqlite::Result<Vec<String>> {
+    removed_linked_folder_candidates(c, id, "[]")
+}
+
+/// Compute the BV difference before expanding to all locally known parts.
+/// CROSS JOIN keeps the JSON traversal outside the indexed track lookups.
+pub fn removed_linked_folder_candidates(
+    c: &Connection,
+    id: i64,
+    replacement: &str,
+) -> rusqlite::Result<Vec<String>> {
     track_ids(
         c,
-        "SELECT DISTINCT t.id FROM linked_bili_folders f, json_each(f.videos_json) v
-         JOIN source_items s ON s.bvid=json_extract(v.value,'$.bvid') AND s.provider='bilibili'
-         JOIN tracks t ON t.source_item_id=s.id WHERE f.folder_id=?1",
-        [id],
+        "WITH removed(bvid) AS (
+            SELECT json_extract(v.value,'$.bvid')
+            FROM linked_bili_folders f CROSS JOIN json_each(f.videos_json) v
+            WHERE f.folder_id=?1
+            EXCEPT SELECT json_extract(value,'$.bvid') FROM json_each(?2)
+         )
+         SELECT t.id FROM removed r
+         CROSS JOIN source_items s ON s.provider='bilibili' AND s.bvid=r.bvid
+         CROSS JOIN tracks t ON t.source_item_id=s.id",
+        rusqlite::params![id, replacement],
     )
 }
 
@@ -151,6 +190,86 @@ mod tests {
         )
         .unwrap();
         c
+    }
+
+    #[test]
+    fn folder_difference_ignores_order_duplicates_edits_and_additions_but_includes_every_part() {
+        let c = database();
+        c.execute_batch(r#"
+            INSERT INTO source_items(id,provider,bvid,cid) VALUES ('part','bilibili','BVold',2);
+            INSERT INTO tracks(id,source_item_id,title) VALUES ('part','part','Part two');
+            INSERT INTO linked_bili_folders VALUES (42,1,'A','[{"bvid":"BVold"},{"bvid":"BVnew"},{"bvid":"BVold"}]',0);
+        "#).unwrap();
+        let changed = r#"[{"bvid":"BVnew"},{"bvid":"BVadded"},{"bvid":"BVold","title":"edit"}]"#;
+        assert!(
+            removed_linked_folder_candidates(&c, 42, changed)
+                .unwrap()
+                .is_empty()
+        );
+        let mut removed =
+            removed_linked_folder_candidates(&c, 42, r#"[{"bvid":"BVnew"}]"#).unwrap();
+        removed.sort();
+        assert_eq!(removed, ["old", "part"]);
+        assert!(removed_linked_folder_candidates(&c, 42, "invalid").is_err());
+    }
+
+    #[test]
+    fn batch_cleanup_matches_single_checks_and_keeps_every_live_reference() {
+        let c = database();
+        c.execute_batch(r#"
+            WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<10)
+            INSERT INTO source_items(id,provider,bvid,cid)
+            SELECT i,'bilibili','BV'||i,1 FROM seq;
+            INSERT INTO source_items(id,provider,bvid,cid) VALUES ('part','bilibili','BV1',2);
+            INSERT INTO tracks(id,source_item_id,title) SELECT id,id,'Test' FROM source_items WHERE id NOT IN ('old','new');
+            INSERT INTO metadata_overrides(track_id,title) SELECT id,'Edit' FROM tracks;
+            INSERT INTO linked_bili_folders VALUES (42,1,'Other','[{"bvid":"BV1"},{}]',0);
+            INSERT INTO playlists(id,name) VALUES ('p','Playlist');
+            INSERT INTO playlist_items(playlist_id,track_id,position) VALUES ('p','2',1);
+            INSERT INTO favorites(track_id) VALUES ('3');
+            INSERT INTO play_history(track_id) VALUES ('4');
+            INSERT INTO downloads(id,track_id,target_path,status) VALUES ('d','5','x','completed');
+            INSERT INTO local_audio VALUES ('6','audio');
+            INSERT INTO collections(bvid) VALUES ('BV7'),('season:30:4');
+            INSERT INTO source_title_cache(track_id,video_title,part_title,part_count,season_json)
+                VALUES ('8','Title','Part',1,'{"uploaderId":30,"id":4}');
+            INSERT INTO saved_chapters VALUES ('BV1',2,'{}'),('BV9',1,'{}');
+            INSERT INTO chapter_songs VALUES ('BV1',2,'{}'),('BV9',1,'{}');
+            SAVEPOINT before_cleanup;
+        "#).unwrap();
+        let mut ids = track_ids(
+            &c,
+            "SELECT id FROM tracks WHERE id NOT IN ('old','new')",
+            [],
+        )
+        .unwrap();
+        ids.push("9".into());
+        let kept = || {
+            track_ids(
+                &c,
+                "SELECT track_id FROM metadata_overrides ORDER BY track_id",
+                [],
+            )
+            .unwrap()
+        };
+        for id in &ids {
+            collect_unreferenced(&c, std::slice::from_ref(id)).unwrap();
+        }
+        let expected = kept();
+        assert_eq!(
+            expected,
+            ["1", "2", "3", "4", "5", "6", "7", "8", "new", "old", "part"]
+        );
+        c.execute_batch("ROLLBACK TO before_cleanup; RELEASE before_cleanup")
+            .unwrap();
+        collect_unreferenced(&c, &ids).unwrap();
+        assert_eq!(kept(), expected);
+        for table in ["chapter_songs", "saved_chapters"] {
+            assert_eq!(
+                track_ids(&c, &format!("SELECT bvid FROM {table}"), []).unwrap(),
+                ["BV1"]
+            );
+        }
     }
 
     #[test]

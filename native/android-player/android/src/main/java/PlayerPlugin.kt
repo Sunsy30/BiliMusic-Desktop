@@ -83,8 +83,13 @@ internal fun playbackWindowMargins(
     immersive: Boolean,
     keepSystemInsets: Boolean,
     mobileEdition: Boolean,
+    videoFullscreen: Boolean = false,
 ): Insets =
     when {
+        // Rotation can switch the page to tablet width. Keep the video edge-to-edge
+        // and pass the cutout to the toolbar via the existing CSS safe insets.
+        mobileEdition && videoFullscreen -> Insets.NONE
+
         immersive && !keepSystemInsets -> Insets.NONE
 
         // Let the page and bottom navigation paint behind the system bars.
@@ -188,6 +193,39 @@ class PlayerPlugin(
             Configuration.UI_MODE_NIGHT_NO -> "light"
             else -> null
         }
+
+    @Command
+    fun pick_local_music(invoke: Invoke) {
+        val args = invoke.parseArgs(LocalMusicArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                chooseLocalMusic(args.directory) { startActivityForResult(invoke, it, "localMusicChosen") }
+            } catch (_: Exception) {
+                invoke.reject("无法打开系统选择器，请安装或启用文件管理器后重试")
+            }
+        }
+    }
+
+    @ActivityCallback
+    fun localMusicChosen(
+        invoke: Invoke,
+        result: ActivityResult,
+    ) {
+        val data = result.data
+        if (result.resultCode != Activity.RESULT_OK || data == null) {
+            invoke.resolve(JSObject().put("cancelled", true).put("copied", 0).put("failed", 0))
+            return
+        }
+        val args = invoke.parseArgs(LocalMusicArgs::class.java)
+        kotlin.concurrent.thread(name = "local-music-import") {
+            try {
+                val picker = LocalMusicPicker(activity.contentResolver, java.io.File(args.staging), args.reserveBytes)
+                invoke.resolve(picker.importSelection(data, args.directory))
+            } catch (_: Exception) {
+                invoke.reject("无法读取所选音乐，请检查文件权限和剩余空间")
+            }
+        }
+    }
 
     private val localBackupStorage by lazy { LocalBackupStorage(activity.contentResolver) }
 
@@ -483,15 +521,20 @@ class PlayerPlugin(
         }
     }
 
+    private val queuePages = QueuePages()
+
     @Command
     fun queue(invoke: Invoke) {
         val args = invoke.parseArgs(LyricsArgs::class.java)
         activity.runOnUiThread {
             try {
-                // Validate even when no service has been started yet.
-                NativeQueue().update(org.json.JSONObject(args.data))
-                PlaybackService.queueData = args.data
-                PlaybackService.instance?.updateQueue(args.data)
+                val page = org.json.JSONObject(args.data)
+                val complete = queuePages.accept(page)
+                if (complete != null) {
+                    val service = PlaybackService.instance
+                    if (service == null) NativeQueue().update(complete) else service.updateQueue(complete)
+                    PlaybackService.queueData = if (page.has("pageOffset")) complete.toString() else args.data
+                }
                 invoke.resolve()
             } catch (_: Exception) {
                 invoke.reject("无效的播放队列")
@@ -508,16 +551,21 @@ class PlayerPlugin(
 
     private fun setVideoFullscreen(enabled: Boolean) {
         val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-        if (enabled && previousOrientation == null) {
+        if (enabled) {
+            if (previousOrientation != null) return
             previousOrientation = activity.requestedOrientation
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             controller.hide(WindowInsetsCompat.Type.systemBars())
             if (!largeScreen) activity.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else if (!enabled) {
+        } else {
             val original = previousOrientation ?: return
             previousOrientation = null
             activity.requestedOrientation = original
             controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+        managedWebView?.let {
+            androidx.core.view.ViewCompat
+                .requestApplyInsets(it)
         }
     }
 
@@ -559,7 +607,14 @@ class PlayerPlugin(
                         .ime(),
                 )
             val params = view.layoutParams as? android.view.ViewGroup.MarginLayoutParams
-            val margins = playbackWindowMargins(bars, immersive, keepSystemInsets, mobileEdition)
+            val margins =
+                playbackWindowMargins(
+                    bars,
+                    immersive,
+                    keepSystemInsets,
+                    mobileEdition,
+                    videoFullscreen = previousOrientation != null,
+                )
             val left = margins.left
             val top = margins.top
             val right = margins.right

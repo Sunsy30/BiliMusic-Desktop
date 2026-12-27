@@ -1,3 +1,5 @@
+import {LocalMusicView} from './LocalMusicView'
+import {PanelTransition} from '../../shared/PanelTransition'
 import {playbackClick} from '../../shared/playbackClick'
 import {LocateCurrentButton} from '../../shared/LocateCurrentButton'
 import {WindowedRows} from '../../shared/WindowedRows'
@@ -49,11 +51,12 @@ import {PlaylistDuplicateReview, usePlaylistDuplicateNotice} from './PlaylistDup
 import {canEditPlaylistTracks} from './playlistEditing'
 import type {ImportedEntry, ImportedEntriesSnapshot} from '../../domain/importedEntry'
 
-export type LibraryTab = 'saved' | 'recent' | 'downloads'
+export type LibraryTab = 'saved' | 'recent' | 'downloads' | 'local'
 const libraryTabs: TabOption<LibraryTab>[] = [
   {id: 'saved', label: '已收藏'},
   {id: 'recent', label: '最近播放'},
-  {id: 'downloads', label: '下载'}
+  {id: 'downloads', label: '下载'},
+  {id: 'local', label: '本地音乐'}
 ]
 const trackIdentity = (track: Track) => track.id
 
@@ -69,7 +72,12 @@ export function MusicLibraryView({tab, onTabChange, fill, active = true}: {reado
         label="音乐库视图"
         className="library-tabs"
         fill={fill}
-        renderPanel={(pane, selected) => (pane === 'downloads' ? <DownloadsView active={active && selected} fill={fill} /> : <LibraryView fill={fill} recent={pane === 'recent'} active={active && selected} />)}
+        renderPanel={(pane, selected) => {
+          const visible = active && selected
+          if (pane === 'local') return <LocalMusicView active={visible} fill={fill} />
+          if (pane === 'downloads') return <DownloadsView active={visible} fill={fill} />
+          return <LibraryView fill={fill} recent={pane === 'recent'} active={visible} />
+        }}
       />
     </div>
   )
@@ -210,6 +218,7 @@ export function LibraryView({
   }, [trackRows, client, active])
   const refresh = () => Promise.all([client.invalidateQueries({queryKey: accountQueryKey('library')}), client.invalidateQueries({queryKey: accountQueryKey('playlists')}), client.invalidateQueries({queryKey: accountQueryKey('home-recent')})])
   const organizer = useOrganizer(editable && !filter.trim() ? visibleTracks.map(track => ({id: track.id, name: playlistTrackTitle(track)})) : [], '整理曲目', {
+    themeVariant: 'toolbar',
     expected: trackRows?.map(track => track.id),
     saveOrder: async (expected, ordered) => {
       const epoch = accountEpoch()
@@ -282,6 +291,7 @@ export function LibraryView({
           actions={
             <BatchTrackActions
               allowAutoMatch
+              themeVariant="toolbar"
               selection={selection}
               total={visibleTracks.length}
               onMatched={ids => {
@@ -307,29 +317,30 @@ export function LibraryView({
         >
           <div className={`library-list-toolbar${compact ? ' library-list-toolbar-compact' : ''}`}>
             <div className="collection-actions">
-              <button className="collection-primary" aria-label={playTitle} title={playTitle} disabled={!visibleTracks.some(track => !offlineUnavailable(track, offline))} onClick={() => void playVisible()}>
+              <button className="collection-primary" data-theme-part="button" data-theme-variant="primary" aria-label={playTitle} title={playTitle} disabled={!visibleTracks.some(track => !offlineUnavailable(track, offline))} onClick={() => void playVisible()}>
                 <Play size={16} />
                 <span>{playLabel}</span>
               </button>
-              <button type="button" className="collection-flat-button library-select-action" aria-label="多选" title="多选" data-focus="library-multiselect" disabled={organizer.editing || !visibleTracks.length} onClick={selection.enter}>
+              <button type="button" className="collection-flat-button library-select-action" data-theme-part="button" data-theme-variant="toolbar" aria-label="多选" title="多选" data-focus="library-multiselect" disabled={organizer.editing || !visibleTracks.length} onClick={selection.enter}>
                 <ListChecks size={16} />
                 <span>多选</span>
               </button>
               {!compact && (
-                <button disabled={!visibleTracks.length} onClick={() => playNext(visibleTracks)}>
+                <button data-theme-part="button" data-theme-variant="toolbar" disabled={!visibleTracks.length} onClick={() => playNext(visibleTracks)}>
                   <ListPlus size={16} />
                   下一首播放
                 </button>
               )}
             </div>
             <div className="library-toolbar-icons">
-              <LocateCurrentButton playingIndex={playingIndex} onLocate={locateCurrent} />
-              {!recent && !organizer.editing && <ListSort entity={sortEntity} customOrder={editable} />}
+              <LocateCurrentButton playingIndex={playingIndex} onLocate={locateCurrent} themeVariant="toolbar" />
+              {!recent && !organizer.editing && <ListSort entity={sortEntity} customOrder={editable} themeVariant="toolbar" />}
               {editable && organizer.controls}
               <ListSearch key={scope} query={filter} onChange={changeFilter} count={visibleTracks.length} disabled={organizer.editing} />
               {playlist ? (
                 <PlaylistMenu
                   playlist={playlist}
+                  themeVariant="toolbar"
                   disabled={organizer.editing}
                   onRemoved={onPlaylistDeleted}
                   missingCount={imported.missing.length}
@@ -350,7 +361,7 @@ export function LibraryView({
                 />
               ) : (
                 compact && (
-                  <ActionMenu sheet label="列表操作">
+                  <ActionMenu sheet label="列表操作" triggerAttributes={{'data-theme-variant': 'toolbar'}}>
                     {close => (
                       <button
                         disabled={!visibleTracks.length}
@@ -378,11 +389,15 @@ export function LibraryView({
 
       {filter.trim() && !visibleTracks.length && Boolean(tracks.data?.length) && <p className="collection-empty">没有匹配的音乐</p>}
       {favoriteError && <p className="inline-error">{favoriteError}</p>}
-      {deleteNotice &&
+      {typeof document !== 'undefined' &&
         createPortal(
-          <button type="button" className="library-toast" aria-live="polite" onClick={() => setDeleteNotice('')}>
-            {deleteNotice}
-          </button>,
+          <PanelTransition>
+            {deleteNotice && (
+              <button type="button" className="library-toast" aria-live="polite" onClick={() => setDeleteNotice('')}>
+                {deleteNotice}
+              </button>
+            )}
+          </PanelTransition>,
           document.body
         )}
       {organizer.error && (
@@ -414,6 +429,7 @@ export function LibraryView({
               return (
                 <article
                   {...measure}
+                  data-theme-part="track-row"
                   data-row-id={track.id}
                   data-material-role="row"
                   className={selection.selecting ? 'library-track selecting' : 'library-track playing-row'}
@@ -421,6 +437,7 @@ export function LibraryView({
                   data-offline-unavailable={unavailable || undefined}
                   data-import-entry={entry?.entryId}
                   data-current-row={currentId === track.id ? track.id : undefined}
+                  data-selected={selection.ids.has(track.id) ? 'true' : undefined}
                   key={track.id}
                   onDoubleClick={event => {
                     if (selection.selecting || unavailable || (event.target as Element).closest('button, a, input, label, [role="button"]')) {
@@ -445,27 +462,22 @@ export function LibraryView({
                     </i>
                     {currentId === track.id && <PlayingMark />}
                   </button>
-                  <div
+                  <button
+                    type="button"
                     className="library-copy"
                     data-playback-space-pointer={(!selection.selecting && !unavailable) || undefined}
-                    role={selection.selecting ? undefined : 'button'}
                     aria-current={currentId === track.id ? 'true' : undefined}
-                    aria-disabled={(!selection.selecting && unavailable) || undefined}
-                    tabIndex={selection.selecting || unavailable ? undefined : 0}
+                    aria-pressed={selection.selecting ? selection.ids.has(track.id) : undefined}
+                    disabled={!selection.selecting && unavailable}
+                    tabIndex={selection.selecting ? -1 : undefined}
                     onClick={selection.selecting ? () => selection.toggle(track.id) : playTrack}
-                    onKeyDown={event => {
-                      if (!unavailable && !selection.selecting && (event.key === 'Enter' || event.key === ' ')) {
-                        event.preventDefault()
-                        void playSortedTrack(source)
-                      }
-                    }}
                   >
                     <strong>{playlistTrackTitle(track, entry?.song)}</strong>
                     <small>
                       {originalSong ? originalSong.artists.join(' / ') || '歌手未知' : trackSubtitle(track)}
                       {originalSong?.album || track.album ? ` · ${originalSong?.album || track.album}` : ''}
                     </small>
-                  </div>
+                  </button>
                   <span className="library-duration">{formatTrackDuration(track.durationSeconds)}</span>
                   <TrackSelectionSlot selecting={selection.selecting} checked={selection.ids.has(track.id)} title={track.title} onSelect={() => selection.toggle(track.id)}>
                     <div className="library-track-actions ui-tail-actions">

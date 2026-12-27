@@ -42,7 +42,7 @@ export function DesktopTitleBar() {
   return (
     <>
       <WindowResizeHandles isMaximized={isMaximized} />
-      <header className="desktop-titlebar" data-desktop-titlebar="" data-platform={desktopChromePlatform}>
+      <header className="desktop-titlebar" data-desktop-titlebar="" data-platform={desktopChromePlatform} data-theme-part="titlebar" data-theme-variant="desktop">
         <div className="desktop-titlebar-drag" data-tauri-drag-region aria-hidden="true" />
         {desktopChromePlatform !== 'macos' && <DesktopWindowControls expanded={isMaximized} />}
       </header>

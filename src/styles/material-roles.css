@@ -155,6 +155,10 @@
 :root[data-layout='mobile'][data-extension-theme][data-theme-paint~='control-selected'] .segmented-tabs > .segmented-tab-indicator {
   background: var(--bm-control-selected-fill);
 }
+/* Keep the host indicator unless the theme supplies its own selected fill. */
+:root[data-layout][data-extension-theme][data-theme-tab-fill] .segmented-tabs > .segmented-tab-indicator {
+  display: none;
+}
 /* These values are supplied from the host's built-in palette, never from
    a theme recipe. Protect the foreground, typography and action semantics. */
 :root[data-extension-theme][data-theme] [data-host-trusted][data-host-trusted],
@@ -171,6 +175,27 @@
   --brand-accent: var(--cyan);
   --line: var(--trusted-line);
   --coral: var(--trusted-danger);
+  /* Inherited aliases have already resolved on the themed root. Rebind
+     them here as well as their inputs, including for nested controls. */
+  --theme-background: var(--base);
+  --theme-surface: var(--panel);
+  --theme-surface-raised: var(--panel-raised);
+  --theme-text: var(--ink);
+  --theme-text-muted: var(--muted);
+  --theme-border: var(--line);
+  --theme-accent: var(--cyan);
+  --theme-on-accent: var(--trusted-action-text);
+  --on-accent: var(--trusted-action-text);
+  --theme-brand: var(--brand);
+  --theme-on-brand: var(--brand-foreground);
+  --theme-shadow: var(--shadow-color);
+  --theme-danger: var(--trusted-danger);
+  --danger: var(--theme-danger);
+  --theme-warning: var(--trusted-danger);
+  --theme-success: var(--trusted-accent);
+  --theme-focus: var(--trusted-accent);
+  --theme-selection: var(--trusted-accent);
+  --extension-theme-selection: var(--trusted-line);
   --extension-theme-danger: var(--trusted-danger);
   --extension-theme-accent-text: var(--trusted-action-text);
   --extension-theme-focus: var(--cyan);
@@ -206,16 +231,6 @@
    opaque block through translucent or tinted theme cards. */
 :root[data-extension-theme][data-theme] .settings-organized .settings-group-body > .settings-card[data-host-trusted] {
   background: transparent;
-}
-:root[data-extension-theme][data-theme='light'] .settings-card[data-host-trusted] > .settings-icon,
-:root[data-extension-theme][data-theme='light'] .settings-card[data-host-trusted] > summary > .settings-icon {
-  background: var(--panel-raised);
-}
-@supports (color: color-mix(in srgb, white, black)) {
-  :root[data-extension-theme][data-theme='light'] .settings-card[data-host-trusted] > .settings-icon,
-  :root[data-extension-theme][data-theme='light'] .settings-card[data-host-trusted] > summary > .settings-icon {
-    background: color-mix(in srgb, var(--cyan) 12%, var(--panel-raised));
-  }
 }
 :root[data-extension-theme][data-theme][data-theme-paint~='surface-tile'] .settings-card > .settings-icon,
 :root[data-extension-theme][data-theme][data-theme-paint~='surface-tile'] .settings-card > summary > .settings-icon {

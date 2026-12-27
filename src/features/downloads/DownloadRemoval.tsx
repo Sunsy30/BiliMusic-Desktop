@@ -192,7 +192,7 @@ export function DownloadSelectionControls({removal, onMatched, actions}: {readon
 export function DownloadSelectionBar({removal, onMatched, children}: {readonly removal: Removal; readonly onMatched: () => void; readonly children?: React.ReactNode}) {
   const matchable = removal.selected.flatMap(record => (record.status === 'completed' && record.track ? [record.track] : []))
   return (
-    <FloatingListActions label="下载批量操作">
+    <FloatingListActions label="下载批量操作" themeVariant="toolbar">
       <FloatingListAction danger label="删除所选" short="删除" icon={<Trash2 />} disabled={!removal.selectedCount || removal.removing} onClick={removal.requestSelected} />
       {children}
       {matchable.length > 0 && <DownloadTrim floating tracks={matchable} disabled={removal.removing} />}

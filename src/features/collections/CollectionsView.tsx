@@ -1,3 +1,4 @@
+import {PanelTransition} from '../../shared/PanelTransition'
 import {useListRows} from '../../shared/useListRows'
 import {RowGroup} from '../../shared/Rows'
 import {useListDataDuringNavigation, useListReveal} from '../../shared/useListMotion'
@@ -139,7 +140,8 @@ export function CollectionsView({
   const organizer = useOrganizer(organizerItems, '整理收藏', {
     layout: sidebar ? 'list' : 'grid',
     manualSortEntity: collectionOrderEntity(folderId),
-    scope: `collections:${root ? 'root' : folderId}`
+    scope: `collections:${root ? 'root' : folderId}`,
+    themeVariant: 'toolbar'
   })
   const matchedFolders = root ? folders.filter(item => matches(item.name)) : []
   const matchedLinked = root ? linkedFolders.filter(item => matches(item.name)) : []
@@ -234,7 +236,7 @@ export function CollectionsView({
           </p>
         )}
         {expanded && (entriesInOrder.length > 0 ? entries : !loadingCollections && <p className="sidebar-empty">暂无收藏</p>)}
-        {moveError}
+        <PanelTransition>{moveError}</PanelTransition>
       </section>
     )
   const inHeader = headingHost !== undefined
@@ -244,6 +246,8 @@ export function CollectionsView({
       ref={filterTrigger}
       type="button"
       className="collection-icon library-search-action"
+      data-theme-part="button"
+      data-theme-variant="toolbar"
       aria-label="搜索收藏合集"
       title="搜索收藏合集"
       aria-expanded={searchOpen}
@@ -257,14 +261,14 @@ export function CollectionsView({
       <Search size={18} />
     </button>
   )
-  const sortControl = (root || folder) && <ListSort entity={collectionOrderEntity(folderId)} disabled={organizer.editing} />
+  const sortControl = (root || folder) && <ListSort entity={collectionOrderEntity(folderId)} disabled={organizer.editing} themeVariant="toolbar" />
   const actions = (
     <div className={`collections-heading-actions hub-toolbar-actions${root ? ' library-action-rail' : ''}`}>
       {organizer.controls}
       {root && <FolderEditor iconOnly action="create" disabled={organizer.editing} onDone={refresh} />}
       {searchTrigger}
       {sortControl}
-      {!root && folder && <FolderMenu folder={folder} onChanged={refresh} onRemoved={() => onFolderRemoved?.(folder.id)} />}
+      {!root && folder && <FolderMenu themeVariant="toolbar" folder={folder} onChanged={refresh} onRemoved={() => onFolderRemoved?.(folder.id)} />}
     </div>
   )
   const compactActions = (
@@ -275,7 +279,7 @@ export function CollectionsView({
         <>
           {searchTrigger}
           {sortControl}
-          {!root && folder && <FolderMenu folder={folder} onChanged={refresh} onRemoved={() => onFolderRemoved?.(folder.id)} onOrganize={organizer.start} organizeDisabled={!organizer.canEdit} onSearchAll={onSearchAll} />}
+          {!root && folder && <FolderMenu themeVariant="toolbar" folder={folder} onChanged={refresh} onRemoved={() => onFolderRemoved?.(folder.id)} onOrganize={organizer.start} organizeDisabled={!organizer.canEdit} onSearchAll={onSearchAll} />}
         </>
       )}
     </div>
@@ -380,7 +384,7 @@ export function CollectionsView({
         </p>
       )}
       {entries}
-      {moveError}
+      <PanelTransition>{moveError}</PanelTransition>
     </section>
   )
 }

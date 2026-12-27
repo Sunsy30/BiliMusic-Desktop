@@ -4,7 +4,7 @@ import {requireRandomUuid} from '../../shared/randomUuid'
 import type {StorageValue} from 'zustand/middleware'
 import {invoke} from '@tauri-apps/api/core'
 import {configureQueueIdGenerator, legacyQueue, normalizeQueueSources, persistQueueSources, queueSourceBindings, readyTracks, type QueueDraft, type EntryQueue, type PluginSourceBinding} from '../../domain/playbackQueue'
-import type {Track} from '../../domain/track'
+import {isLocalTrackId, type Track} from '../../domain/track'
 import {accountEpoch} from '../../services/accountScope'
 import {packQueueBase} from '../../domain/contentVisibility'
 
@@ -37,7 +37,7 @@ export const playbackIndex = new QueueIndex()
 // page/session capabilities, which must never survive a process restart.
 function durable(_key: string, value: unknown) {
   if (['password', 'cookie', 'token', 'authorization', 'accountSession', 'trackRef', 'viewHandle', 'playUrl', 'audioUrl', 'mediaUrl', 'artwork', 'artworkUrls'].includes(_key)) return undefined
-  if (_key === 'coverUrl' && typeof value === 'string') return /^https?:\/\//.test(value) ? value.split(/[?#]/, 1)[0] : undefined
+  if (_key === 'coverUrl' && typeof value === 'string' && !isLocalTrackId(value)) return /^https?:\/\//.test(value) ? value.split(/[?#]/, 1)[0] : undefined
   if (_key === 'playback' && (value as {kind?: string} | undefined)?.kind === 'track') return undefined
   if (_key === 'status' && value === 'resolving') return 'pending'
   return value

@@ -42,7 +42,10 @@ fn png(bytes: &[u8], size: usize, dimension: u32) -> bool {
             .all(|value| (1..=dimension).contains(value))
 }
 
-fn load_theme(plugin: &ExecutablePlugin, declaration: &Value) -> Option<ThemeView> {
+fn theme_document<'a>(
+    plugin: &ExecutablePlugin,
+    declaration: &'a Value,
+) -> Option<(&'a str, Value)> {
     let id = declaration.get("id")?.as_str()?;
     if id.is_empty()
         || id.len() > 64
@@ -58,6 +61,11 @@ fn load_theme(plugin: &ExecutablePlugin, declaration: &Value) -> Option<ThemeVie
     }
     let document: Value = serde_json::from_slice(bytes).ok()?;
     document.as_object()?;
+    Some((id, document))
+}
+
+fn load_theme(plugin: &ExecutablePlugin, declaration: &Value) -> Option<ThemeView> {
+    let (id, document) = theme_document(plugin, declaration)?;
     let mut assets = BTreeMap::new();
     let mut used = 0;
     for (kind, slots) in [
@@ -100,6 +108,41 @@ fn load_theme(plugin: &ExecutablePlugin, declaration: &Value) -> Option<ThemeVie
         document,
         assets,
     })
+}
+
+/// Export only the closed declarative formats. Never provide a path-based
+/// asset reader, executable entries, plugin state or actual grants to previews.
+pub(super) fn preview(mut plugin: ExecutablePlugin) -> Value {
+    plugin.retain_style_contributions();
+    let mut documents = BTreeMap::new();
+    // Several declarations may alias the same large resource. Bound the
+    // expanded response independently of the archive size.
+    let mut remaining = 6 * 1024 * 1024usize;
+    for (kind, declarations) in &plugin.manifest.contributes {
+        for item in declarations.as_array().into_iter().flatten() {
+            let Some(id) = item["id"].as_str() else {
+                continue;
+            };
+            let doc = match kind.as_str() {
+                "themes" => theme_document(&plugin, item).map(|(id, document)| {
+                        let has_assets = ["fonts", "icons", "backgrounds"].iter()
+                            .any(|kind| document[*kind].as_object().is_some_and(|map| !map.is_empty()));
+                        serde_json::json!({"id": id, "document": document, "hasAssets": has_assets, "assets": {}})
+                    }),
+                "iconThemes" => plugin.icon_theme(id),
+                _ => plugin.visual_document(kind, id),
+            };
+            if let Some(doc) = doc {
+                let size = doc.to_string().len();
+                if size > remaining {
+                    break;
+                }
+                remaining -= size;
+                documents.insert(format!("{}/{kind}/{id}", plugin.manifest.id), doc);
+            }
+        }
+    }
+    serde_json::json!({"manifest": plugin.manifest, "documents": documents})
 }
 
 pub(super) fn theme(plugin: &ExecutablePlugin, id: &str) -> Option<ThemeView> {

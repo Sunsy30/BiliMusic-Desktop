@@ -1,6 +1,6 @@
 //! Read public playlist metadata only. No playback URLs, login cookies or external plugins.
 use super::error::CommandError;
-use super::playlist_import::{ExternalPlaylist, MAX_SONGS, http_cover, json, limited_body};
+use super::playlist_import::{ExternalPlaylist, http_cover, json, limited_body};
 use crate::infrastructure::repositories::imported_entries::Song;
 use reqwest::{Client, Url};
 use serde_json::{Value, json as value};
@@ -190,9 +190,6 @@ fn append_page(
             songs.push(song);
         }
     }
-    if songs.len() > MAX_SONGS {
-        return Err(CommandError::validation("一次最多导入 5000 首，请分批导入"));
-    }
     if seen.len() == before {
         return Err(error("歌单分页读取中断，未保存不完整结果，请重试"));
     }
@@ -255,7 +252,7 @@ pub(super) async fn read(
     let mut seen = HashSet::new();
     #[cfg(test)]
     let mut received = 0;
-    for page in 1..=101 {
+    for page in 1usize.. {
         let r = match source {
             "kugou" => {
                 let mut p = kg_list_params(&id);
@@ -321,9 +318,6 @@ pub(super) async fn read(
         };
         let items = items.ok_or_else(|| error("歌单内容不完整，请稍后重试"))?;
         reported = reported.max(total);
-        if reported > MAX_SONGS {
-            return Err(CommandError::validation("一次最多导入 5000 首，请分批导入"));
-        }
         #[cfg(test)]
         {
             eprintln!(
@@ -335,9 +329,6 @@ pub(super) async fn read(
         if !append_page(source, items, &mut songs, &mut seen)? || total > 0 && songs.len() >= total
         {
             break;
-        }
-        if page == 101 {
-            return Err(error("歌单分页过多，请分批导入"));
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
@@ -377,8 +368,8 @@ mod tests {
         assert!(!append_page("kuwo", &[], &mut songs, &mut seen).unwrap());
     }
     #[test]
-    fn page_limits_count_unique_readable_songs() {
-        let items: Vec<_> = (0..MAX_SONGS)
+    fn page_after_five_thousand_is_kept() {
+        let items: Vec<_> = (0..5000)
             .map(|id| value!({"id":id,"name":"歌名"}))
             .collect();
         let mut songs = Vec::new();
@@ -387,11 +378,11 @@ mod tests {
         assert!(
             append_page(
                 "kuwo",
-                &[value!({"id":MAX_SONGS,"name":"另一首"})],
+                &[value!({"id":5000,"name":"另一首"})],
                 &mut songs,
                 &mut seen
             )
-            .is_err()
+            .unwrap()
         );
     }
     #[test]

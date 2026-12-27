@@ -22,7 +22,7 @@ const {keepAwakePreference, setKeepAwakePreference, lyricsKeepAwakeActive, useKe
 })
 const {KeepAwakeSettings} = await loadComponent('src/features/settings/KeepAwakeSettings.tsx', {
   react: React,
-  '../../shared/icons': {Sun: () => null},
+  '../../shared/icons': {MonitorPlay: () => null},
   '../player/keepAwake': await loadComponent('src/features/player/keepAwake.ts', {
     react: React,
     '../../services/platform': platform,

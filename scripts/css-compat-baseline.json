@@ -401,7 +401,7 @@
           "count": 20
         },
         "css-color-mix": {
-          "count": 10
+          "count": 7
         },
         "css-env-function": {
           "count": 7
@@ -410,7 +410,7 @@
           "count": 9
         },
         "css-logical-props": {
-          "count": 16
+          "count": 17
         },
         "css-matches-pseudo": {
           "count": 1
@@ -526,13 +526,13 @@
           "count": 2
         },
         "css-has": {
-          "count": 11
+          "count": 10
         },
         "css-logical-props": {
           "count": 14
         },
         "css-matches-pseudo": {
-          "count": 14
+          "count": 13
         },
         "css-math-functions": {
           "count": 18
@@ -561,7 +561,7 @@
           "count": 12
         },
         "css-has": {
-          "count": 11
+          "count": 10
         },
         "css-scrollbar-width": {
           "count": 2
@@ -581,13 +581,13 @@
           "count": 12
         },
         "css-has": {
-          "count": 11
+          "count": 10
         },
         "css-logical-props": {
           "count": 14
         },
         "css-matches-pseudo": {
-          "count": 14
+          "count": 13
         },
         "css-overscroll-behavior": {
           "count": 4
@@ -658,7 +658,7 @@
           "count": 1
         },
         "css-has": {
-          "count": 5
+          "count": 11
         },
         "css-logical-props": {
           "count": 2
@@ -678,7 +678,7 @@
           "count": 1
         },
         "css-has": {
-          "count": 5
+          "count": 11
         }
       },
       "safari13": {
@@ -686,7 +686,7 @@
           "count": 1
         },
         "css-has": {
-          "count": 5
+          "count": 11
         },
         "css-logical-props": {
           "count": 2
@@ -1200,6 +1200,9 @@
         "css-has": {
           "count": 1
         },
+        "css-logical-props": {
+          "count": 1
+        },
         "css-matches-pseudo": {
           "count": 2
         },
@@ -1228,6 +1231,9 @@
         "css-has": {
           "count": 1
         },
+        "css-logical-props": {
+          "count": 1
+        },
         "css-matches-pseudo": {
           "count": 2
         },
@@ -1239,7 +1245,7 @@
     "src/styles/components/lyrics.css": {
       "chrome105": {
         "css-color-mix": {
-          "count": 14
+          "count": 13
         },
         "css-unprefixed-mask": {
           "count": 2
@@ -1250,7 +1256,7 @@
       },
       "chrome66": {
         "css-color-mix": {
-          "count": 14
+          "count": 13
         },
         "css-has": {
           "count": 1
@@ -1279,7 +1285,7 @@
       },
       "chrome91": {
         "css-color-mix": {
-          "count": 14
+          "count": 13
         },
         "css-has": {
           "count": 1
@@ -1293,7 +1299,7 @@
       },
       "safari13": {
         "css-color-mix": {
-          "count": 14
+          "count": 13
         },
         "css-has": {
           "count": 1
@@ -1656,7 +1662,7 @@
           "count": 15
         },
         "css-logical-props": {
-          "count": 11
+          "count": 14
         },
         "css-matches-pseudo": {
           "count": 4
@@ -1708,7 +1714,7 @@
           "count": 3
         },
         "css-logical-props": {
-          "count": 11
+          "count": 14
         },
         "css-matches-pseudo": {
           "count": 4
@@ -2190,7 +2196,7 @@
           "count": 2
         },
         "css-logical-props": {
-          "count": 9
+          "count": 11
         },
         "css-matches-pseudo": {
           "count": 3
@@ -2350,7 +2356,7 @@
     "src/styles/recommendations.css": {
       "chrome105": {
         "css-color-mix": {
-          "count": 39
+          "count": 32
         },
         "css-scrollbar-width": {
           "count": 1
@@ -2364,7 +2370,7 @@
           "count": 1
         },
         "css-color-mix": {
-          "count": 39
+          "count": 32
         },
         "css-logical-props": {
           "count": 1
@@ -2390,7 +2396,7 @@
           "count": 1
         },
         "css-color-mix": {
-          "count": 39
+          "count": 32
         },
         "css-scrollbar-width": {
           "count": 1
@@ -2404,7 +2410,7 @@
           "count": 1
         },
         "css-color-mix": {
-          "count": 39
+          "count": 32
         },
         "css-logical-props": {
           "count": 1
@@ -2495,6 +2501,9 @@
       "safari13": {
         "css-logical-props": {
           "count": 6
+        },
+        "css-matches-pseudo": {
+          "count": 1
         },
         "css-unprefixed-mask": {
           "count": 3

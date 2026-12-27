@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "调整下载仓库和同步网络模块的测试位置，修复 macOS 原生检查。",
+  "detail": "将两个 Rust 测试模块移到文件末尾，满足 Clippy 1.101 的检查要求，保留下载和同步行为。"
+}
