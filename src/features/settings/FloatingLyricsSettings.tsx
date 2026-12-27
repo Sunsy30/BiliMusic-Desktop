@@ -11,11 +11,11 @@ import {commandErrorMessage} from '../../services/desktopApi'
 
 // Centered original preview uses several short sentences so packing and true centering are visible.
 const previewFlowLines = [
-  {timeMs: 0, text: '起风了'},
-  {timeMs: 1200, text: '听'},
-  {timeMs: 1800, text: '风的声音'},
-  {timeMs: 2400, text: '向前走'},
-  {timeMs: 3000, text: '慢慢听'}
+  {timeMs: 0, text: '起风了', translation: 'The wind rises'},
+  {timeMs: 1200, text: '听', translation: 'Listen'},
+  {timeMs: 1800, text: '风的声音', translation: 'The sound of wind'},
+  {timeMs: 2400, text: '向前走', translation: 'Keep walking on'},
+  {timeMs: 3000, text: '慢慢听', translation: 'Listen slowly'}
 ]
 function previewLine(language: string) {
   if (language === 'romanization') return '春の風'
@@ -66,12 +66,13 @@ export function FloatingLyricsSettings() {
             <div className="floating-settings-row">
               <div className="floating-settings-preview" aria-label="悬浮歌词样式预览" style={{'--preview-active': activeColor, '--preview-inactive': inactiveColor, '--preview-font-size': `${fontSize}px`} as CSSProperties}>
                 <small>样式预览</small>
-                {alignment === 'center' && language === 'original' ? (
+                {alignment === 'center' && language !== 'romanization' ? (
                   <FloatingCenteredLines
                     lines={previewFlowLines}
                     timeMs={1300}
                     fontSize={fontSize}
                     identityPrefix="preview-flow"
+                    language={language === 'translation' || language === 'bilingual' ? language : 'original'}
                     className="floating-lyric-lines floating-preview-lines"
                     style={{'--floating-font-size': `${fontSize}px`, '--floating-active': activeColor, '--floating-inactive': inactiveColor} as CSSProperties}
                   />

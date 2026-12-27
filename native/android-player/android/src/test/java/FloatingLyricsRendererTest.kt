@@ -13,6 +13,8 @@ import android.view.View
 import android.view.WindowManager.LayoutParams
 import android.widget.LinearLayout
 import android.widget.TextView
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -421,5 +423,75 @@ class FloatingLyricsRendererTest {
         assertEquals(0f, centeredLyricOffset(0, 400f, 260f), 0f)
         assertEquals(140f, centeredLyricOffset(1, 400f, 260f), 0f)
         assertEquals(0f, centeredLyricOffset(1, 400f, 450f), 0f)
+    }
+
+    @Test fun translationRowsFollowOriginalTimelinesAndFallBackWithoutInheritingWordTimings() {
+        val words =
+            JSONArray().put(
+                JSONObject()
+                    .put("text", "原文")
+                    .put("startTimeMs", 0.0)
+                    .put("endTimeMs", 500.0),
+            )
+        val lines =
+            JSONArray()
+                .put(
+                    JSONObject()
+                        .put("timeMs", 0.0)
+                        .put("text", "原文")
+                        .put("words", words),
+                ).put(
+                    JSONObject()
+                        .put("timeMs", 1000.0)
+                        .put("text", "无译文")
+                        .put("words", words),
+                )
+        val translations = JSONArray().put(0, JSONObject().put("timeMs", 0.0).put("text", "Translated"))
+        val result = FloatingLyricsFlow.translatedLines(lines, translations)
+        assertEquals("Translated", result.getJSONObject(0).getString("text"))
+        assertFalse("translated rows never inherit original word timings", result.getJSONObject(0).has("words"))
+        assertEquals("无译文", result.getJSONObject(1).getString("text"))
+        assertTrue("missing translations keep the original line", result.getJSONObject(1).has("words"))
+        assertEquals(1000.0, result.getJSONObject(1).getDouble("timeMs"), 0.0)
+    }
+
+    @Test fun bilingualRowsKeepOneSentenceEachAndScrollWhenLong() {
+        val rows = FloatingLyricsFlow.singleRows(listOf(80f, 300f, 50f), 200f)
+        assertEquals(listOf(listOf(0), listOf(1), listOf(2)), rows.map { it.indices })
+        assertEquals(listOf(false, true, false), rows.map { it.scrolling })
+        assertEquals(listOf(80f, 300f, 50f), rows.map { it.width })
+        assertTrue(FloatingLyricsFlow.singleRows(emptyList(), 200f).isEmpty())
+    }
+
+    @Test fun centeredTranslationRowsShareTheSameMidlineAndLongRowsScroll() {
+        for (text in listOf("译文短句", "Translated line")) {
+            for (size in listOf(28f, 48f)) {
+                val view = label(text, size = size).apply { flowCentered = true }
+                arrange(view, 720)
+                val bitmap = pixels(view)
+                var left = bitmap.width
+                var right = -1
+                for (y in 0 until bitmap.height) {
+                    for (x in 0 until bitmap.width) {
+                        if (Color.alpha(bitmap.getPixel(x, y)) == 0) continue
+                        if (x < left) left = x
+                        if (x > right) right = x
+                    }
+                }
+                assertTrue("$text at $size painted no pixels", right > left)
+                assertTrue(
+                    "translation row not centered: '$text' size=$size left=$left right=${bitmap.width - 1 - right}",
+                    kotlin.math.abs(left - (bitmap.width - 1 - right)) <= 2,
+                )
+            }
+        }
+        val longText = "This is a long translated sentence that must scroll across the centered row"
+        val long = label(longText, size = 28f).apply { flowCentered = true }
+        arrange(long, 360)
+        long.showLyric(longText, "long-translation", true, 0f)
+        val start = pixels(long)
+        long.showLyric(longText, "long-translation", true, 0.5f)
+        val scrolled = pixels(long)
+        assertFalse("long translation rows scroll while active", start.sameAs(scrolled))
     }
 }

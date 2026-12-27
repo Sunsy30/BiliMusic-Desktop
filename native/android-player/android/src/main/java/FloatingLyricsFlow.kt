@@ -91,6 +91,31 @@ internal object FloatingLyricsFlow {
         return if (currentLine >= 0 && lineIndex <= currentLine) CenteredLyricState.SUNG else CenteredLyricState.UPCOMING
     }
 
+    /** Bilingual rows keep a single sentence each so a long sentence scrolls instead of sharing a row. */
+    fun singleRows(
+        widths: List<Float>,
+        availableWidth: Float,
+    ): List<CenteredLyricRow> =
+        widths.mapIndexed { index, measured ->
+            val width = if (measured.isFinite()) measured.coerceAtLeast(0f) else Float.POSITIVE_INFINITY
+            val scrolling = availableWidth > 0f && width > availableWidth + EPSILON
+            CenteredLyricRow(listOf(index), width, scrolling)
+        }
+
+    /** Translation mode keeps the original sentence timings and falls back to the original line. */
+    fun translatedLines(
+        lines: org.json.JSONArray,
+        translations: org.json.JSONArray,
+    ): org.json.JSONArray {
+        val result = org.json.JSONArray()
+        for (index in 0 until lines.length()) {
+            val original = lines.optJSONObject(index)
+            val translated = translations.optJSONObject(index)
+            result.put(index, translated ?: original ?: org.json.JSONObject())
+        }
+        return result
+    }
+
     /** Rows alternate physical positions like the existing two-row lyrics, keeping a group while it changes from upcoming to active. */
     fun slots(
         rows: List<CenteredLyricRow>,

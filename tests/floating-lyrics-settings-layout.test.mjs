@@ -157,3 +157,102 @@ test('centered lyrics reuse geometry across clock frames but refresh timings, te
   assert.equal(active(), '新歌')
   assert.equal(reads, 5)
 })
+
+async function withMeasuredWidths(widths, run) {
+  const element = dom.window.Element.prototype
+  const html = dom.window.HTMLElement.prototype
+  const clientWidth = Object.getOwnPropertyDescriptor(html, 'clientWidth')
+  const bounds = Object.getOwnPropertyDescriptor(element, 'getBoundingClientRect')
+  Object.defineProperty(html, 'clientWidth', {configurable: true, get: () => 200})
+  Object.defineProperty(element, 'getBoundingClientRect', {
+    configurable: true,
+    value() {
+      return {width: widths.get(this.textContent) ?? 0, height: 0, top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON() {}}
+    }
+  })
+  globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window)
+  try {
+    await run()
+  } finally {
+    if (clientWidth) Object.defineProperty(html, 'clientWidth', clientWidth)
+    else delete html.clientWidth
+    if (bounds) Object.defineProperty(element, 'getBoundingClientRect', bounds)
+    else delete element.getBoundingClientRect
+    delete globalThis.getComputedStyle
+  }
+}
+
+test('centered translation rows pack translated sentences and keep long ones scrolling', async () => {
+  const lines = [
+    {timeMs: 0, text: '原文一', translation: '短译'},
+    {timeMs: 1000, text: '原文二', translation: '第二句译文'},
+    {timeMs: 2000, text: '原文三', translation: '超长译文需要滚动展示'}
+  ]
+  const widths = new Map([
+    ['短译', 60],
+    ['第二句译文', 80],
+    ['超长译文需要滚动展示', 300]
+  ])
+  await withMeasuredWidths(widths, () => {
+    const view = render(createElement(FloatingCenteredLines, {lines, timeMs: 1500, fontSize: 28, identityPrefix: 'translation', language: 'translation', className: 'floating-lyric-lines'}))
+    const rows = view.container.querySelectorAll('[data-flow-row]')
+    assert.equal(rows.length, 1)
+    assert.equal(rows[0].textContent, '短译第二句译文')
+    assert.equal(rows[0].querySelectorAll('.floating-flow-segment').length, 2)
+    assert.equal(view.container.querySelector('.floating-flow-segment.current')?.textContent, '第二句译文')
+    assert.equal(view.container.querySelectorAll('.floating-lyric-viewport').length, 1, 'the long translation keeps its own scrolling row')
+    assert.match(view.container.querySelector('[data-slot="1"]').className, /\bupcoming\b/)
+    cleanup()
+    const longView = render(createElement(FloatingCenteredLines, {lines, timeMs: 2500, fontSize: 28, identityPrefix: 'translation-long', language: 'translation', className: 'floating-lyric-lines'}))
+    const longRow = longView.container.querySelector('[data-slot="1"]')
+    assert.match(longRow.className, /\bcurrent\b/)
+    assert.equal(longRow.querySelectorAll('.floating-lyric-viewport').length, 1)
+    assert.equal(longRow.textContent, '超长译文需要滚动展示')
+  })
+})
+
+test('centered bilingual rows show the original above its translation, one sentence per row, and scroll long rows', async () => {
+  const lines = [
+    {timeMs: 0, text: '短原文', translation: '短译文'},
+    {timeMs: 1000, text: '这是一句很长的原文句子', translation: 'This is a very long translated sentence'}
+  ]
+  const widths = new Map([
+    ['短原文', 60],
+    ['短译文', 50],
+    ['这是一句很长的原文句子', 300],
+    ['This is a very long translated sentence', 320]
+  ])
+  await withMeasuredWidths(widths, () => {
+    const short = render(createElement(FloatingCenteredLines, {lines, timeMs: 100, fontSize: 28, identityPrefix: 'bilingual-short', language: 'bilingual', className: 'floating-lyric-lines'}))
+    const shortRows = short.container.querySelectorAll('.floating-lyric-line')
+    assert.equal(shortRows.length, 2)
+    assert.equal(shortRows[0].textContent, '短原文')
+    assert.equal(shortRows[1].textContent, '短译文')
+    assert.ok(shortRows[0].hasAttribute('data-flow-row'))
+    assert.ok(shortRows[1].hasAttribute('data-flow-row'))
+    assert.match(shortRows[0].className, /\bcurrent\b/)
+    assert.match(shortRows[1].className, /\bupcoming\b/)
+    cleanup()
+    const long = render(createElement(FloatingCenteredLines, {lines, timeMs: 1500, fontSize: 28, identityPrefix: 'bilingual-long', language: 'bilingual', className: 'floating-lyric-lines'}))
+    const longRows = long.container.querySelectorAll('.floating-lyric-line')
+    assert.equal(longRows.length, 2)
+    assert.equal(longRows[0].textContent, '这是一句很长的原文句子')
+    assert.equal(longRows[1].textContent, 'This is a very long translated sentence')
+    assert.equal(longRows[0].querySelectorAll('.floating-lyric-viewport').length, 1)
+    assert.equal(longRows[1].querySelectorAll('.floating-lyric-viewport').length, 1)
+    assert.equal(longRows[0].querySelectorAll('.floating-flow-segment').length, 0, 'each bilingual row holds one sentence')
+    assert.equal(longRows[1].querySelectorAll('.floating-flow-segment').length, 0, 'each bilingual row holds one sentence')
+  })
+})
+
+test('centered bilingual settings preview keeps the original above the translation', async () => {
+  const view = await open()
+  const center = within(view.container).getByRole('button', {name: '居中'})
+  require('@testing-library/react').act(() => center.click())
+  const preview = view.getByLabelText('悬浮歌词样式预览')
+  assert.ok(preview.querySelector('[data-floating-layout="flow"]'))
+  const rows = preview.querySelectorAll('.floating-lyric-line')
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].textContent, '听')
+  assert.equal(rows[1].textContent, 'Listen')
+})

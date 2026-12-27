@@ -50,7 +50,7 @@ test('existing lyric settings migrate with colors and invalid color input falls 
   assert.equal(value.activeColor, '#aabbcc')
   assert.equal(value.inactiveColor, '#91a6b5')
 })
-const {centeredLyricOffset, effectiveFloatingLanguage, floatingDisplaySlots, floatingCenteredSlots, packFloatingCenteredRows, hasLyricTranslation} = await moduleAt('src/domain/lyricTimeline.ts')
+const {centeredLyricOffset, effectiveFloatingLanguage, floatingDisplaySlots, floatingCenteredSlots, packFloatingCenteredRows, hasLyricTranslation, translatedFloatingLines, bilingualCenteredSlots} = await moduleAt('src/domain/lyricTimeline.ts')
 test('saved bilingual or translation preference keeps original slots when the track has no translation', () => {
   const lines = [
     {timeMs: 1000, text: '第一行', translation: ' '},
@@ -214,4 +214,60 @@ test('desktop readings stay above the timed original without requiring translate
   assert.equal(slots[1].line, lyrics[0])
   assert.equal(floatingDisplaySlots(lyrics, 2100, false, 'romanization')[0].line, undefined)
   assert.equal(effectiveFloatingLanguage([lyrics[1]], 'romanization'), 'original')
+})
+
+test('translation mode keeps original timing and falls back to the original line when a translation is missing', () => {
+  const words = [{text: '原文一', startTimeMs: 1000, endTimeMs: 1500}]
+  const lines = [
+    {timeMs: 1000, text: '原文一', translation: 'First line', words},
+    {timeMs: 2000, text: '原文二'},
+    {timeMs: 3000, text: '原文三', translation: 'Third line', words}
+  ]
+  const translated = translatedFloatingLines(lines)
+  assert.deepEqual(
+    translated.map(line => line.text),
+    ['First line', '原文二', 'Third line']
+  )
+  assert.equal(translated[0].timeMs, 1000)
+  assert.equal(translated[0].words, undefined, 'translated text never inherits original word timings')
+  assert.equal(translated[1], lines[1], 'missing translations keep the original line and word timings')
+  assert.equal(translated[2].words, undefined)
+})
+
+test('bilingual centered slots keep the original above its translation with one sentence per row', () => {
+  const lines = [
+    {timeMs: 1000, text: '第一句', translation: 'First', endTimeMs: 1900},
+    {timeMs: 2000, text: '第二句', translation: 'Second'}
+  ]
+  const before = bilingualCenteredSlots(lines, 500, false)
+  assert.deepEqual(
+    before.map(slot => slot.segments.map(segment => [segment.line.text, segment.active, segment.scroll ?? false])),
+    [[['第一句', false, false]], [['First', false, false]]]
+  )
+  const active = bilingualCenteredSlots(lines, 1200, false)
+  assert.deepEqual(
+    active.map(slot => slot.segments.map(segment => [segment.line.text, segment.active, segment.scroll ?? false])),
+    [[['第一句', true, false]], [['First', false, true]]]
+  )
+  const second = bilingualCenteredSlots(lines, 2100, false)
+  assert.deepEqual(
+    second.map(slot => slot.segments.map(segment => segment.line.text)),
+    [['第二句'], ['Second']]
+  )
+  const ended = bilingualCenteredSlots(lines, 1950, true)
+  assert.deepEqual(
+    ended.map(slot => slot.segments.length),
+    [0, 0],
+    'subtitles hide both rows after the sentence ends'
+  )
+  const missing = bilingualCenteredSlots(
+    [
+      {timeMs: 0, text: '没有译文'},
+      {timeMs: 1000, text: '有', translation: 'Has'}
+    ],
+    100,
+    false
+  )
+  assert.equal(missing[0].segments[0].line.text, '没有译文')
+  assert.equal(missing[1].segments.length, 0)
 })

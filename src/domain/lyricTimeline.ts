@@ -110,8 +110,39 @@ export function floatingDisplaySlots(lines: LyricLine[], timeMs: number, subtitl
 }
 
 export type FloatingCenteredRow = {indices: number[]; width: number; scrolling: boolean}
-export type FloatingCenteredSegment = {line: LyricLine; index: number; active: boolean; sung: boolean}
+export type FloatingCenteredSegment = {line: LyricLine; index: number; active: boolean; sung: boolean; scroll?: boolean}
 export type FloatingCenteredSlot = {segments: FloatingCenteredSegment[]; scrolling: boolean}
+
+/** Translation mode mirrors the original lyrics: translated text falls back to the original line. */
+export function translatedFloatingLines(lines: readonly LyricLine[]): LyricLine[] {
+  return lines.map(line => translatedLyricLine(line) ?? line)
+}
+
+// Bilingual mode keeps the physical rows fixed: the top row is the current original
+// sentence and the bottom row is its translation. Each row holds a single sentence so
+// a long sentence scrolls instead of sharing the row with its neighbour.
+export function bilingualCenteredSlots(lines: LyricLine[], timeMs: number, subtitles: boolean): [FloatingCenteredSlot, FloatingCenteredSlot] {
+  const empty = (): FloatingCenteredSlot => ({segments: [], scrolling: false})
+  if (!lines.length) return [empty(), empty()]
+  const active = lyricAt(lines, timeMs, !subtitles)
+  const index = active >= 0 ? active : !subtitles && timeMs < lines[0].timeMs ? 0 : -1
+  if (index < 0) return [empty(), empty()]
+  const original = lines[index]
+  const activeNow = active === index
+  const top: FloatingCenteredSlot = {
+    segments: [{line: original, index, active: activeNow, sung: false}],
+    scrolling: false
+  }
+  const translated = translatedLyricLine(original)
+  if (!translated) return [top, empty()]
+  return [
+    top,
+    {
+      segments: [{line: translated, index, active: false, sung: false, scroll: activeNow}],
+      scrolling: false
+    }
+  ]
+}
 
 // Centered mode reads like a continuous lyric stream: consecutive short sentences share a
 // physical row until the measured width is full. A sentence wider than the viewport keeps
