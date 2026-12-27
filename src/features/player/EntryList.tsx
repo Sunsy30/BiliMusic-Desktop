@@ -87,7 +87,7 @@ export function EntryList({queue, sorting, locateHost, compact, list, themeVaria
                     </button>
                   </>
                 ) : (
-                  <ActionMenu label={'队列操作 ' + title} sheet={isMobile} triggerAttributes={themeVariant === 'toolbar' ? {'data-theme-variant': 'toolbar'} : undefined}>
+                  <ActionMenu label={'队列操作 ' + title} sheet={isMobile}>
                     {close => (
                       <>
                         {!offline && row.content && (

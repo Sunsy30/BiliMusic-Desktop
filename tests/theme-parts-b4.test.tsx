@@ -84,4 +84,13 @@ describe('M1 B4 toolbar button markers', () => {
       assert.equal(/data-theme-variant="toolbar"/.test(content), false, name)
     }
   })
+
+  test('playlist card and queue row menus stay plain instead of opting into toolbar', async () => {
+    const playlistEntry = await source('src/features/library/PlaylistEntry.tsx')
+    assert.equal(/data-theme-variant': 'toolbar'/.test(playlistEntry), false)
+    const entryList = await source('src/features/player/EntryList.tsx')
+    assert.equal(/data-theme-variant': 'toolbar'/.test(entryList), false)
+    const queueList = await source('src/features/player/QueueList.tsx')
+    assert.equal(/data-theme-variant': 'toolbar'/.test(queueList), false)
+  })
 })

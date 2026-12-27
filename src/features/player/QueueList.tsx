@@ -246,7 +246,7 @@ function QueueActions({
     )
   return (
     <>
-      <ActionMenu sheet={isMobile} contextPosition={contextPosition} label={`队列操作：${title}`} triggerAttributes={{'data-theme-variant': 'toolbar'}}>
+      <ActionMenu sheet={isMobile} contextPosition={contextPosition} label={`队列操作：${title}`}>
         {close => (
           <>
             <button

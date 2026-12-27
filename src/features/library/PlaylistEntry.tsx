@@ -85,7 +85,7 @@ export function PlaylistMenu({
     })
   return (
     <>
-      <ActionMenu sheet label={`${label}操作：${playlist.name}`} contextPosition={contextPosition} disabled={disabled} triggerAttributes={{'data-theme-variant': 'toolbar'}}>
+      <ActionMenu sheet label={`${label}操作：${playlist.name}`} contextPosition={contextPosition} disabled={disabled}>
         {close => (
           <>
             <ExtensionCommands placement="playlist.context" menu onInvoke={close} getSelection={async () => ({playlist, tracks: await listPlaylistTracks(playlist.id)})} />
