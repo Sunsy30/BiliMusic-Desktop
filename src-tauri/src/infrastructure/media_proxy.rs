@@ -3125,6 +3125,13 @@ mod tests {
             size += bytes.len();
         }
         assert_eq!(size, CHUNK_SIZE as usize);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while cache.status().unwrap().used_bytes < CHUNK_SIZE {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("completed block is persisted after the response closes");
         assert_eq!(cache.status().unwrap().used_bytes, CHUNK_SIZE);
         drop(response);
         drop(proxy);
