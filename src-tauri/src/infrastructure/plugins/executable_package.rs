@@ -163,6 +163,59 @@ fn valid_dependencies(dependencies: &[Dependency], supported: &[Platform]) -> bo
         })
 }
 
+/// Optional worker console configuration declared by a plugin manifest.
+#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[cfg_attr(all(test, desktop), derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct ConsoleConfig {
+    // Even an empty config is an unknown manifest field on older hosts.
+    #[serde(skip)]
+    declared: bool,
+    /// Allows console serialization to invoke explicit inspect hooks. Disabled by default.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inspect_hooks: bool,
+}
+
+impl<'de> Deserialize<'de> for ConsoleConfig {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let map = serde_json::Map::<String, Value>::deserialize(deserializer)?;
+        let mut config = Self {
+            declared: true,
+            inspect_hooks: false,
+        };
+        for (key, value) in map {
+            match key.as_str() {
+                "inspectHooks" => {
+                    config.inspect_hooks = value.as_bool().ok_or_else(|| {
+                        <D::Error as serde::de::Error>::custom(
+                            "console.inspectHooks must be a boolean",
+                        )
+                    })?;
+                }
+                _ => {
+                    return Err(<D::Error as serde::de::Error>::custom(
+                        "unknown console option",
+                    ));
+                }
+            }
+        }
+        Ok(config)
+    }
+}
+
+impl ConsoleConfig {
+    fn is_absent(&self) -> bool {
+        !self.declared
+    }
+
+    fn supports_minimum(&self, minimum: &Version) -> bool {
+        self.is_absent() || minimum >= &Version::new(0, 6, 6)
+    }
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -175,6 +228,8 @@ pub struct ExecutableManifest {
     pub platforms: Vec<Platform>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) min_web_view: MinimumWebView,
+    #[serde(default, skip_serializing_if = "ConsoleConfig::is_absent")]
+    console: ConsoleConfig,
     pub entry: Option<String>,
     pub permissions: Vec<PermissionRequest>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -184,12 +239,18 @@ pub struct ExecutableManifest {
 }
 
 impl ExecutableManifest {
+    /// Whether the plugin opted into running explicit console inspect hooks.
+    pub fn console_inspect_hooks(&self) -> bool {
+        self.console.inspect_hooks
+    }
+
     fn matches_release(&self, id: &str, release: &DesktopRelease) -> bool {
         self.format == BMPLUGIN
             && self.host_api_version == release.host_api_version
             && self.id == id
             && self.version == release.version
             && self.min_app_version == release.min_app_version
+            && self.console.supports_minimum(&self.min_app_version)
             && self.platforms == release.platforms
             && self.min_web_view == release.min_web_view
             && release.permission_requests().as_ref() == Some(&self.permissions)
@@ -362,6 +423,7 @@ impl ExecutablePlugin {
                 Platform::Harmony,
             ],
             min_web_view: None,
+            console: ConsoleConfig::default(),
             entry: Some("code/main.js".into()),
             permissions: Vec::new(),
             dependencies: Vec::new(),
@@ -1078,6 +1140,75 @@ mod tests {
             "placement": "explore.rankings",
             "template": "rankedList"
         })
+    }
+
+    #[test]
+    fn manifest_console_inspect_hooks_default_off_and_stay_strict() {
+        let manifest = |console: Option<Value>| {
+            let mut input = json!({
+                "format": "bmplugin/1",
+                "id": "fixture.console",
+                "version": "1.0.0",
+                "hostApiVersion": 2,
+                "minAppVersion": "0.6.4",
+                "platforms": ["windows"],
+                "entry": null,
+                "permissions": []
+            });
+            if let Some(console) = console {
+                input["console"] = console;
+            }
+            serde_json::from_value::<ExecutableManifest>(input)
+        };
+        let default = manifest(None).unwrap();
+        assert!(!default.console_inspect_hooks());
+        assert!(default.console.supports_minimum(&default.min_app_version));
+        for value in [
+            json!({}),
+            json!({"inspectHooks": false}),
+            json!({"inspectHooks": true}),
+        ] {
+            let explicit = manifest(Some(value)).unwrap();
+            assert!(!explicit.console.supports_minimum(&Version::new(0, 6, 5)));
+            assert!(explicit.console.supports_minimum(&Version::new(0, 6, 6)));
+            assert!(
+                serde_json::to_value(&explicit)
+                    .unwrap()
+                    .get("console")
+                    .is_some()
+            );
+        }
+        assert!(
+            !serde_json::to_string(&default)
+                .unwrap()
+                .contains("\"console\":")
+        );
+        assert!(!manifest(Some(json!({}))).unwrap().console_inspect_hooks());
+        assert!(
+            !manifest(Some(json!({"inspectHooks": false})))
+                .unwrap()
+                .console_inspect_hooks()
+        );
+        let enabled = manifest(Some(json!({"inspectHooks": true}))).unwrap();
+        assert!(enabled.console_inspect_hooks());
+        assert!(
+            serde_json::to_string(&enabled)
+                .unwrap()
+                .contains(r#""console":{"inspectHooks":true}"#)
+        );
+        for invalid in [
+            json!(null),
+            json!(true),
+            json!([]),
+            json!({"inspectHooks": "yes"}),
+            json!({"inspectHooks": 1}),
+            json!({"unknown": true}),
+        ] {
+            assert!(
+                manifest(Some(invalid.clone())).is_err(),
+                "accepted {invalid}"
+            );
+        }
     }
 
     #[test]

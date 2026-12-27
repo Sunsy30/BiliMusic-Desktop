@@ -1169,6 +1169,7 @@ struct PreparedActivation {
     authority_epoch: u64,
     authority_expires_at: u64,
     source: String,
+    inspect_hooks: bool,
 }
 
 enum ActivationPlan {
@@ -1835,6 +1836,7 @@ impl PluginHost {
     ) -> Result<PreparedActivation, PluginFailure> {
         let version = plugin.manifest.version.to_string();
         let digest = plugin.digest.clone();
+        let inspect_hooks = plugin.manifest.console_inspect_hooks();
         let manifest = serde_json::to_value(&plugin.manifest).map_err(|_| internal())?;
         let grants = plugin.grants.clone();
         let blob_identity = registry.blob_identity(&plugin.manifest.id);
@@ -1864,6 +1866,7 @@ impl PluginHost {
             authority_epoch,
             authority_expires_at,
             source,
+            inspect_hooks,
         })
     }
 
@@ -1981,6 +1984,7 @@ impl PluginHost {
             authority_epoch,
             authority_expires_at,
             source,
+            inspect_hooks,
         } = match plan {
             ActivationPlan::Reuse(instance) => return Ok(instance),
             ActivationPlan::Start(prepared) => prepared,
@@ -2052,7 +2056,7 @@ impl PluginHost {
             tokio::select! {
                 biased;
                 _ = changes.changed() => Err(cancelled()),
-                runtime = PluginRuntime::start_observed(source, activation, callback, observer) => runtime,
+                runtime = PluginRuntime::start_observed(source, activation, callback, observer, inspect_hooks) => runtime,
             }
         };
         let verified = if runtime.is_ok() {

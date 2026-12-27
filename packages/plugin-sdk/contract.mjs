@@ -2409,6 +2409,7 @@ function dependencyVersion(value) {
 }
 const dependencyRequirement = value => typeof value === 'string' && value.length <= 160 && value.split(',').every(dependencyVersion);
 const dependencies = array(object({ id: pluginId, range: dependencyRequirement }, { optional: bool, platforms: platformList }), 24);
+const consoleConfig = object({}, { inspectHooks: bool });
 const manifestShape = object({
     format: one(PACKAGE_FORMAT),
     id: pluginId,
@@ -2418,7 +2419,7 @@ const manifestShape = object({
     platforms: platformList,
     entry: any(one(null), code),
     permissions: array(permission, PERMISSIONS.length)
-}, { contributes: contributions, dependencies, minWebView: plain });
+}, { contributes: contributions, dependencies, minWebView: plain, console: consoleConfig });
 const contributionSections = (contributes) => [contributes.commands, contributes.views, contributes.slots, contributes.settings, contributes.themes, contributes.providers, contributes.iconThemes, contributes.icons, contributes.layouts, contributes.widgets, contributes.effects, contributes.presets];
 function assertWebViewRequirement(manifest, platforms, permissions, contributes) {
     if (manifest.minWebView !== undefined && (!contributes.views?.some(view => view.renderer !== 'standard') || !validMinimumWebView(manifest.minWebView, platforms, permissions))) {
@@ -5156,6 +5157,9 @@ export function validateManifest(manifest) {
         throw new PluginError('invalid_argument', 'Invalid plugin manifest');
     const typed = manifest;
     const { entry, platforms, permissions, contributes = {} } = typed;
+    if (own(typed, 'console') && !visualVersionAtLeast(typed.minAppVersion, '0.6.6')) {
+        throw new PluginError('invalid_argument', 'Console options require app 0.6.6', { field: 'minAppVersion' });
+    }
     assertWebViewRequirement(typed, platforms, permissions, contributes);
     assertUniquePermissionNames(permissions);
     assertPermissionPlatforms(permissions, platforms);

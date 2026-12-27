@@ -18,6 +18,25 @@ const nativeCodecBridge = (() => {
   return bridge
 })()
 
+/** @internal Private console natives captured and deleted before plugin code runs. */
+const nativeLogBridge = (() => {
+  const root = globalThis as unknown as Record<string, unknown>
+  const take = (name: string): ((...args: unknown[]) => void) => {
+    const fn = root[name]
+    delete root[name]
+    return typeof fn === 'function' ? (fn as (...args: unknown[]) => void) : noopLog
+  }
+  return {
+    debug: take('__bilimusicLogDebug'),
+    info: take('__bilimusicLogInfo'),
+    warn: take('__bilimusicLogWarn'),
+    error: take('__bilimusicLogError')
+  }
+})()
+
+/** @internal Fallback console sink when the host did not install log natives. */
+function noopLog(): void {}
+
 /** @internal Native text capability selection, updated by the host per request. */
 let nativeTextMode = 0
 
@@ -353,9 +372,32 @@ async function invokeMicrotask(callback: () => void): Promise<void> {
   callback()
 }
 
+/**
+ * Console API exposed to plugin logic and standard pages.
+ *
+ * Methods are always available. When enhanced plugin logging is disabled the
+ * host discards calls without reading or serializing arguments. Enabled calls
+ * are rendered by the host's bounded serializer, not by `JSON.stringify`.
+ */
+declare const console: {
+  debug(...args: unknown[]): void
+  log(...args: unknown[]): void
+  info(...args: unknown[]): void
+  warn(...args: unknown[]): void
+  error(...args: unknown[]): void
+}
+
 // Framework schedulers can yield within the current invocation, without a host timer.
 ;(() => {
   const target = globalThis as unknown as Record<string, unknown>
   target.queueMicrotask = queueMicrotask
+  target.console = {
+    debug: nativeLogBridge.debug,
+    log: nativeLogBridge.info,
+    info: nativeLogBridge.info,
+    warn: nativeLogBridge.warn,
+    error: nativeLogBridge.error
+  }
+  if (target.console !== console) throw new Error('failed to install console')
   Object.assign(globalThis, {AbortSignal, AbortController, TextEncoder, TextDecoder})
 })()

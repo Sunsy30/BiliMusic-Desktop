@@ -1,0 +1,8 @@
+{
+  "kind": "internal",
+  "platforms": [
+    "all"
+  ],
+  "summary": "为插件沙箱加入常驻 console API 与有界日志序列化基础。",
+  "detail": "console 五个方法始终存在并把调用交给 Rust 有界序列化器，按共享 logging.json 限制深度、字符串与条目体积、对象键/数组元素数量并实现 worker 与宿主双层限流和 LogBatch 帧；增强日志默认关闭，尚未接入持久化、诊断会话与界面。"
+}

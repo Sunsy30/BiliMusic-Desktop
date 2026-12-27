@@ -1,5 +1,7 @@
 #[cfg(any(desktop, target_os = "ios", target_os = "android", target_env = "ohos"))]
 mod call_context;
+mod logging_gate;
+mod logging_generated;
 mod native_codec;
 mod page;
 mod preparation;
@@ -30,6 +32,7 @@ pub(crate) use call_context::MAX_INTERACTIVE_WAIT;
 pub(crate) use call_context::{
     CallBudget, CallContext, CallOrigin, CallTerminal, CancelToken, InteractivePause,
 };
+use logging_gate::HostLogGate;
 use protocol::{API_VERSION, CancelReason, HostFrame, SOURCE_LIMIT, WorkerFrame};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -168,7 +171,7 @@ impl PluginRuntime {
         activation: Value,
         host: HostCallback,
     ) -> Result<Self, PluginFailure> {
-        Self::launch(source, activation, host, false, None).await
+        Self::launch(source, activation, host, false, None, false).await
     }
 
     #[cfg(desktop)]
@@ -186,6 +189,7 @@ impl PluginRuntime {
             host,
             false,
             None,
+            false,
         )
         .await
     }
@@ -195,8 +199,17 @@ impl PluginRuntime {
         activation: Value,
         host: HostCallback,
         observer: RuntimeObserver,
+        inspect_hooks: bool,
     ) -> Result<Self, PluginFailure> {
-        Self::launch(source, activation, host, false, Some(observer)).await
+        Self::launch(
+            source,
+            activation,
+            host,
+            false,
+            Some(observer),
+            inspect_hooks,
+        )
+        .await
     }
 
     async fn probe(
@@ -206,7 +219,7 @@ impl PluginRuntime {
     ) -> Result<(), PluginFailure> {
         let runtime = tokio::time::timeout(
             PREPARATION_TIMEOUT,
-            Self::launch(source, context, host, true, None),
+            Self::launch(source, context, host, true, None, false),
         )
         .await
         .map_err(|_| PluginFailure::new("timeout", "插件更新准备超时"))??;
@@ -220,6 +233,7 @@ impl PluginRuntime {
         host: HostCallback,
         preparing: bool,
         observer: Option<RuntimeObserver>,
+        inspect_hooks: bool,
     ) -> Result<Self, PluginFailure> {
         Self::launch_with_transport(
             WorkerTransport::spawn()?,
@@ -228,6 +242,7 @@ impl PluginRuntime {
             host,
             preparing,
             observer,
+            inspect_hooks,
         )
         .await
     }
@@ -245,14 +260,16 @@ impl PluginRuntime {
             host,
             false,
             None,
+            false,
         )
         .await
     }
 
     async fn launch_with_transport(
-        (mut transport, stdin, mut stdout): (
+        (mut transport, stdin, mut stdout, mut log_stdout): (
             WorkerTransport,
             WorkerWriter,
+            worker_transport::WorkerReader,
             worker_transport::WorkerReader,
         ),
         source: String,
@@ -260,6 +277,7 @@ impl PluginRuntime {
         host: HostCallback,
         preparing: bool,
         observer: Option<RuntimeObserver>,
+        inspect_hooks: bool,
     ) -> Result<Self, PluginFailure> {
         let activated_at = Instant::now();
         if source.is_empty() {
@@ -288,6 +306,16 @@ impl PluginRuntime {
                 }
             }
         });
+        let (log_frames, log_incoming) = mpsc::channel::<Option<WorkerFrame>>(8);
+        let log_reader = tokio::spawn(async move {
+            loop {
+                let next = protocol::read_async(&mut log_stdout).await.ok().flatten();
+                let closed = next.is_none();
+                if log_frames.send(next).await.is_err() || closed {
+                    break;
+                }
+            }
+        });
 
         let connection_observer = observer.clone();
         tokio::spawn(async move {
@@ -298,12 +326,17 @@ impl PluginRuntime {
                 .and_then(Value::as_bool)
                 == Some(true);
             let activation_id = uuid::Uuid::new_v4().to_string();
+            // Enhanced logging stays off until the diagnostics session wires its opt-in sink.
+            let logging = false;
             let mut connection = Connection {
                 stdin,
                 incoming,
+                log_incoming,
+                log_open: true,
                 host,
                 last_call_id: 0,
                 observer: connection_observer,
+                log_gate: HostLogGate::new(logging),
             };
             let startup_budget = Arc::new(CallBudget::from_deadline(
                 tokio::time::Instant::now() + OPERATION_TIMEOUT,
@@ -320,6 +353,8 @@ impl PluginRuntime {
                         source,
                         activation: activation.clone(),
                         preparing,
+                        logging,
+                        inspect_hooks,
                     },
                     if preparing { "prepare" } else { "activate" },
                     activation,
@@ -493,6 +528,7 @@ impl PluginRuntime {
             }
             inbound.close();
             reader.abort();
+            log_reader.abort();
             transport.stop().await;
         });
 
@@ -656,9 +692,12 @@ impl Drop for PluginRuntime {
 struct Connection {
     stdin: WorkerWriter,
     incoming: mpsc::Receiver<WorkerFrame>,
+    log_incoming: mpsc::Receiver<Option<WorkerFrame>>,
+    log_open: bool,
     host: HostCallback,
     last_call_id: u64,
     observer: Option<RuntimeObserver>,
+    log_gate: HostLogGate,
 }
 
 enum Completion<'a> {
@@ -728,6 +767,7 @@ enum ExchangeEvent {
     Timeout,
     Drain,
     Frame(Option<WorkerFrame>),
+    LogFrame(Option<WorkerFrame>),
     Work(Option<Result<(u64, Outcome), tokio::task::JoinError>>),
 }
 
@@ -814,6 +854,9 @@ impl Connection {
                 _ = &mut timeout, if abort.is_none() => ExchangeEvent::Timeout,
                 _ = &mut drain, if abort.is_some() => ExchangeEvent::Drain,
                 frame = self.incoming.recv() => ExchangeEvent::Frame(frame),
+                log_frame = self.log_incoming.recv(), if self.log_open => {
+                    ExchangeEvent::LogFrame(log_frame.flatten())
+                }
                 result = work.join_next(), if !work.is_empty() => ExchangeEvent::Work(result),
             };
             match event {
@@ -961,6 +1004,9 @@ impl Connection {
                             let _ = cancel.send(true);
                         }
                     }
+                    Some(WorkerFrame::LogBatch { entries, dropped }) => {
+                        let _ = self.log_gate.accept(&entries, dropped, Instant::now())?;
+                    }
                     Some(WorkerFrame::Ready {
                         protocol: API_VERSION,
                         outcome,
@@ -977,6 +1023,13 @@ impl Connection {
                     }
                     Some(_) => break Err(PluginFailure::protocol()),
                     None => break Err(PluginFailure::disconnected()),
+                },
+                ExchangeEvent::LogFrame(frame) => match frame {
+                    Some(WorkerFrame::LogBatch { entries, dropped }) => {
+                        let _ = self.log_gate.accept(&entries, dropped, Instant::now())?;
+                    }
+                    Some(_) => break Err(PluginFailure::protocol()),
+                    None => self.log_open = false,
                 },
                 ExchangeEvent::Work(result) => {
                     let Some(Ok((id, mut outcome))) = result else {
@@ -1033,7 +1086,13 @@ pub fn run_worker_if_requested() -> Option<i32> {
     {
         Some(
             if process_limits::apply()
-                .and_then(|()| worker::run(std::io::stdin(), std::io::stdout().lock()))
+                .and_then(|()| {
+                    worker::run(
+                        std::io::stdin(),
+                        std::io::stdout().lock(),
+                        std::io::stderr(),
+                    )
+                })
                 .is_ok()
             {
                 0

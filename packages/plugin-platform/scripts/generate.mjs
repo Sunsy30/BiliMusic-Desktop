@@ -156,6 +156,10 @@ function validatePublicDeclaration(filePath, sourceFile, declaration) {
     requireJsDoc(filePath, sourceFile, declaration, `interface ${declaration.name.text}`)
   } else if (ts.isTypeAliasDeclaration(declaration)) {
     requireJsDoc(filePath, sourceFile, declaration, `type ${declaration.name.text}`)
+  } else if (ts.isVariableStatement(declaration)) {
+    for (const variable of declaration.declarationList.declarations) {
+      requireJsDoc(filePath, sourceFile, declaration, `variable ${variable.name.getText(sourceFile)}`)
+    }
   }
 }
 
@@ -216,6 +220,16 @@ export function collectGeneratedDeclarations(dtsText, label) {
         kind: ts.isClassDeclaration(statement) ? 'class' : 'function',
         text: declarationText(sourceFile, statement, {stripExport: false})
       })
+    } else if (ts.isVariableStatement(statement)) {
+      const declaration = statement.declarationList.declarations[0]
+      if (statement.declarationList.declarations.length !== 1 || !ts.isIdentifier(declaration.name) || statement.declarationList.getFirstToken(sourceFile)?.kind !== ts.SyntaxKind.ConstKeyword) {
+        throw new Error(`${label}: generated variable declarations must be a single const binding`)
+      }
+      declarations.push({
+        name: declaration.name.text,
+        kind: 'const',
+        text: declarationText(sourceFile, statement, {stripExport: false})
+      })
     } else if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) {
       throw new Error(`${label}: top-level type helper '${statement.name.text}' leaked into generated declarations; inline it or make it a global binding`)
     } else {
@@ -252,13 +266,18 @@ export function collectRustTypeDeclarations(text) {
   return declarations
 }
 
+function globalValues(context) {
+  const global = runInContext('globalThis', context)
+  return new Map(Object.getOwnPropertyNames(global).map(name => [name, Object.getOwnPropertyDescriptor(global, name)?.value]))
+}
+
 export function discoverRuntimeGlobals(runtimeJs) {
-  const baseline = createContext({})
-  const before = new Set(Object.getOwnPropertyNames(runInContext('globalThis', baseline)))
   const context = createContext({})
+  const before = globalValues(context)
   runInContext(runtimeJs, context)
-  return Object.getOwnPropertyNames(runInContext('globalThis', context))
-    .filter(name => !before.has(name))
+  return [...globalValues(context)]
+    .filter(([name, value]) => !before.has(name) || !Object.is(before.get(name), value))
+    .map(([name]) => name)
     .sort()
 }
 

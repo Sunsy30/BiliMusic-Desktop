@@ -192,7 +192,7 @@ export default tseslint.config(
     // Integration tests evaluate the bundled store with `new Function` and run
     // throwaway HTTP/SQLite fixtures on 127.0.0.1; those are the harness, not
     // production code paths.
-    files: ['tests/**/*.mjs', 'website/test/**/*.mjs', 'packages/plugin-platform/test/**/*.mjs'],
+    files: ['tests/**/*.{mjs,mts}', 'website/test/**/*.mjs', 'packages/plugin-platform/test/**/*.mjs'],
     rules: {
       'security/detect-eval-with-expression': 'off',
       'security/detect-non-literal-require': 'off',

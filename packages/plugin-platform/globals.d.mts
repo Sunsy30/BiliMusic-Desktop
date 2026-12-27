@@ -148,6 +148,21 @@ declare global {
    */
   function queueMicrotask(callback: () => void): void
 
+  /**
+   * Console API exposed to plugin logic and standard pages.
+   *
+   * Methods are always available. When enhanced plugin logging is disabled the
+   * host discards calls without reading or serializing arguments. Enabled calls
+   * are rendered by the host's bounded serializer, not by `JSON.stringify`.
+   */
+  const console: {
+    debug(...args: unknown[]): void
+    log(...args: unknown[]): void
+    info(...args: unknown[]): void
+    warn(...args: unknown[]): void
+    error(...args: unknown[]): void
+  }
+
   /**  Standard Base64 failures. Base64 is padded RFC 4648 standard alphabet. */
   type CodecBase64Error =
     /**  Input length is not a multiple of four. */

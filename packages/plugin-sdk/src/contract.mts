@@ -2673,6 +2673,7 @@ function dependencyVersion(value: string): boolean {
 }
 const dependencyRequirement: Check = value => typeof value === 'string' && value.length <= 160 && value.split(',').every(dependencyVersion)
 const dependencies = array(object({id: pluginId, range: dependencyRequirement}, {optional: bool, platforms: platformList}), 24)
+const consoleConfig = object({}, {inspectHooks: bool})
 
 const manifestShape = object(
   {
@@ -2685,7 +2686,7 @@ const manifestShape = object(
     entry: any(one(null), code),
     permissions: array(permission, PERMISSIONS.length)
   },
-  {contributes: contributions, dependencies, minWebView: plain}
+  {contributes: contributions, dependencies, minWebView: plain, console: consoleConfig}
 )
 
 type Contributes = NonNullable<PluginManifest['contributes']>
@@ -5269,6 +5270,9 @@ export function validateManifest(manifest: unknown): PluginManifest {
   if (!manifestShape(manifest)) throw new PluginError('invalid_argument', 'Invalid plugin manifest')
   const typed = manifest as PluginManifest
   const {entry, platforms, permissions, contributes = {}} = typed
+  if (own(typed, 'console') && !visualVersionAtLeast(typed.minAppVersion, '0.6.6')) {
+    throw new PluginError('invalid_argument', 'Console options require app 0.6.6', {field: 'minAppVersion'})
+  }
   assertWebViewRequirement(typed, platforms, permissions, contributes)
   assertUniquePermissionNames(permissions)
   assertPermissionPlatforms(permissions, platforms)
