@@ -77,14 +77,16 @@ function externalImports(source: string): string[] {
   return found
 }
 
+const standardRuntimeImport = '@bilimusic/standard-view-runtime'
+
 function assertOnlyBarePreactExternal(ui: string) {
   const imports = externalImports(ui)
   assert.ok(imports.length > 0, 'standard UI keeps the host-provided preact import')
-  assert.deepEqual([...new Set(imports)], ['preact'])
+  assert.deepEqual([...new Set(imports)].sort(), [standardRuntimeImport, 'preact'])
   assert.doesNotMatch(ui, /["']preact\/(?:hooks|jsx-runtime|jsx-dev-runtime)["']/u)
 }
 
-test('P-01 builds a standard view with the toolchain hooks and JSX runtime and keeps only preact external', async t => {
+test('P-01 builds a standard view with the toolchain hooks and JSX runtime and keeps only pinned host imports external', async t => {
   const root = await makeStandardProject(t, {packageJson: declaredPackage, installedPreact: '11.3.0'})
   const built = await buildProject(root, {write: false})
   const ui = uiOf(built)
@@ -370,4 +372,16 @@ test('P-09 keeps logic and WebView projects unaffected by standard Preact checks
 
   const declared = await validateAuthorPreactProject(join(logic), {dependencies: {preact: '^11.0.0'}})
   assert.equal(declared.ok, false)
+})
+
+test('P-10 rejects author imports of the internal standard runtime', async t => {
+  const root = await makeStandardProject(t, {
+    packageJson: declaredPackage,
+    installedPreact: '11.3.0',
+    ui: `import {registerRoot} from '@bilimusic/standard-view-runtime'\nexport default () => <div>{String(registerRoot)}</div>\n`
+  })
+  await assert.rejects(buildProject(root, {write: false}), (error: unknown) => {
+    assert.match(String(error), /Standard UI cannot import "@bilimusic\/standard-view-runtime"/u)
+    return true
+  })
 })
