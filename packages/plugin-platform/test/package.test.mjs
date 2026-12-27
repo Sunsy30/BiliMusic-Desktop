@@ -146,6 +146,11 @@ const codecOptions: Partial<CodecTextDecodeOptions> = {fatal: true, ignoreBOM: f
 const codecError: CodecError = 'unsupported_label'
 const codecKind: CodecErrorKind = 'base64_invalid_length'
 const base64Error: CodecBase64Error = 'invalid_padding'
+const timerId: number = setTimeout((value: string, count: number) => {
+  void value
+  void count
+}, 10, 'value', 1)
+clearTimeout(timerId)
 void text
 void codecInto
 void codecOptions
@@ -164,9 +169,6 @@ void encoded
 const encoder = new TextEncoder()
 const encoded: Uint8Array = encoder.encode('a')
 void encoded
-`,
-      'standard-timers-probe.mts': `import type {} from '@bilimusic/plugin-platform/standard'
-setTimeout(() => {}, 1)
 `,
       'globals-timers-probe.mts': `import type {} from '@bilimusic/plugin-platform/globals'
 setTimeout(() => {}, 1)
@@ -189,13 +191,11 @@ void element
     }
     assert.deepEqual(typecheck(root, 'view.mts', domLib), [], 'custom WebView uses browser DOM globals without importing package types')
 
-    for (const name of ['standard-timers-probe.mts', 'globals-timers-probe.mts']) {
-      const diagnostics = typecheck(root, name, esLib)
-      assert.ok(
-        diagnostics.some(diagnostic => diagnostic.code === 2304 && diagnostic.message.includes('setTimeout')),
-        `${name} must not expose timers: ${JSON.stringify(diagnostics)}`
-      )
-    }
+    const globalsTimerDiagnostics = typecheck(root, 'globals-timers-probe.mts', esLib)
+    assert.ok(
+      globalsTimerDiagnostics.some(diagnostic => diagnostic.code === 2304 && diagnostic.message.includes('setTimeout')),
+      `globals-timers-probe.mts must not expose timers: ${JSON.stringify(globalsTimerDiagnostics)}`
+    )
     const noImportDiagnostics = typecheck(root, 'no-import-probe.mts', esLib)
     assert.ok(
       noImportDiagnostics.some(diagnostic => diagnostic.code === 2304 && diagnostic.message.includes('queueMicrotask')),

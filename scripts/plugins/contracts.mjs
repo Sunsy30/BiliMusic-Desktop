@@ -5,7 +5,7 @@ import {docTextIssue} from '../doc-quality.mjs'
 export const minimumApp = '0.6.0'
 export const protocols = {'bilimusic.content.browse': 1, 'bilimusic.content.resolve': 1, 'standard-ui': 2, 'standard-navigation': 1, 'player.queue-entries': 1}
 export const limits = {pageEntries: 200, batchBytes: 65536, unacknowledged: 4, nodes: 4096, depth: 32, icons: 64, navigationDepth: 8, navigationBytes: 131072}
-export const standardUiFeatures = ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu']
+export const standardUiFeatures = ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu', 'standard-ui.timers']
 // Theme mapping slots stay stable for extension icon themes; the host icon
 // reference whitelist excludes slots that only themes resolve.
 export const iconThemeSlots = [

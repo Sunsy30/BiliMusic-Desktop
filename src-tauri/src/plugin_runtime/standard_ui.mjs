@@ -13,7 +13,14 @@ const parse = JSON.parse
 const stringify = JSON.stringify
 const pending = new Map()
 const buckets = new Map()
+const timers = new Map()
+const pageStates = new Map()
+const PAGE_TIMER_LIMIT = 16
+const PLUGIN_TIMER_LIMIT = 32
+const MAX_TIMER_DELAY = 15_000
 let currentInvocation = null
+let currentPage = null
+let nextTimer = 0
 
 function error(code, message) {
   return Object.assign(new Error(message || '操作已取消'), { code: code || 'cancelled' })
@@ -37,8 +44,9 @@ function transmit(id, method, args) {
   send(stringify({ type: 'call', id, method, args, programmatic: false }))
 }
 
-export function setInvocation(invocation) {
+export function setInvocation(invocation, page) {
   currentInvocation = invocation ?? null
+  currentPage = page ?? null
 }
 
 export function request(method, args) {
@@ -111,11 +119,112 @@ export function resolved(value) {
   return Promise.resolve(value)
 }
 
-// Page bundles only see the request entry. Invocation, completion and
-// cancellation controls remain private module exports used by the host.
+function timerCount(page) {
+  let total = 0
+  for (const timer of timers.values()) {
+    if (timer.page === page) total++
+  }
+  return total
+}
+
+function dropTimer(timer) {
+  timers.delete(timer.id)
+}
+
+function clearPageTimers(page) {
+  for (const timer of [...timers.values()]) {
+    if (timer.page !== page) continue
+    try {
+      transmit(nextCallId(), '$timerClear', [timer.id])
+    } catch {}
+    dropTimer(timer)
+  }
+}
+
+function setTimeout(callback, millis, ...args) {
+  if (typeof callback !== 'function') {
+    throw new TypeError('Timer callback must be a function')
+  }
+  const page = currentPage
+  if (!page || pageStates.get(page) !== 'active') {
+    throw error('stale_context', '标准页面已失效')
+  }
+  if (timerCount(page) >= PAGE_TIMER_LIMIT || timers.size >= PLUGIN_TIMER_LIMIT) {
+    throw error('limit_exceeded', '标准页计时器数量过多')
+  }
+  const duration = Math.min(MAX_TIMER_DELAY, Math.max(0, Math.trunc(Number(millis) || 0)))
+  const id = ++nextTimer
+  transmit(nextCallId(), '$timerSet', [id, duration])
+  timers.set(id, {id, page, callback, args, phase: 'pending'})
+  return id
+}
+
+function clearTimeout(id) {
+  const timer = timers.get(id)
+  if (!timer || timer.phase !== 'pending' || timer.page !== currentPage) return
+  try {
+    transmit(nextCallId(), '$timerClear', [timer.id])
+  } catch {
+    return
+  }
+  dropTimer(timer)
+}
+
+export function activatePage(page) {
+  pageStates.set(page, 'active')
+}
+
+export function suspendPage(page) {
+  if (pageStates.get(page) === 'closed') return
+  clearPageTimers(page)
+  pageStates.set(page, 'suspended')
+}
+
+export function closePage(page) {
+  clearPageTimers(page)
+  pageStates.set(page, 'closed')
+}
+
+export function runTimer(id) {
+  const timer = timers.get(id)
+  if (!timer || timer.phase !== 'pending') return Promise.resolve(null)
+  if (currentPage !== timer.page || pageStates.get(timer.page) !== 'active') {
+    dropTimer(timer)
+    return Promise.resolve(null)
+  }
+  timer.phase = 'running'
+  try {
+    const result = timer.callback(...timer.args)
+    if (result && (typeof result === 'object' || typeof result === 'function') && typeof result.then === 'function') {
+      return Promise.resolve(result).then(
+        () => {
+          dropTimer(timer)
+          return null
+        },
+        failure => {
+          dropTimer(timer)
+          throw failure
+        }
+      )
+    }
+  } catch (failure) {
+    dropTimer(timer)
+    return Promise.reject(failure)
+  }
+  dropTimer(timer)
+  return Promise.resolve(null)
+}
+
+// Page bundles only see the request entry plus the two one-shot timer
+// functions. Invocation, completion and cancellation controls remain private
+// module exports used by the host.
 Object.defineProperty(globalThis, '__bilimusicStandardRuntime', {
   value: Object.freeze({ request }),
   enumerable: false,
   writable: false,
   configurable: false,
+})
+Object.defineProperties(globalThis, {
+  setTimeout: { value: setTimeout, enumerable: false, writable: false, configurable: true },
+  clearTimeout: { value: clearTimeout, enumerable: false, writable: false, configurable: true },
 })

@@ -4,7 +4,7 @@ import {readFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import test from 'node:test'
 import ts from 'typescript'
-import {bootstrapPath, collectJsDocComments, generateOutputs, outputPaths, packageDir, platformSourcePath, rustGlobalsPath, timersSourcePath, validateGeneratedDocumentation} from '../scripts/generate.mjs'
+import {bootstrapPath, collectJsDocComments, generateOutputs, outputPaths, packageDir, platformSourcePath, rustGlobalsPath, standardRuntimePath, standardTimersSourcePath, timersSourcePath, validateGeneratedDocumentation} from '../scripts/generate.mjs'
 
 function declareGlobalStatements(filePath, text) {
   const sourceFile = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
@@ -71,6 +71,7 @@ test('generated declarations preserve source JSDoc and document every public dec
   assert.match(outputs[outputPaths.globals], /Minimal `AbortSignal` implementation exposed to the plugin sandbox/)
   assert.match(outputs[outputPaths.globals], /Standard Base64 failures/)
   assert.match(outputs[outputPaths.logic], /Schedules a timer callback through the host bootstrap/)
+  assert.match(outputs[outputPaths.standard], /Schedules a one-shot timer callback in the standard page context/)
   assert.ok(collectJsDocComments(outputs[outputPaths.globals]).length > 10)
   assert.throws(
     () =>
@@ -95,9 +96,10 @@ test('generated declarations preserve source JSDoc and document every public dec
 })
 
 test('runtime globals, bootstrap timers, declarations and fixture APIs cross-check without a second list', async () => {
-  const {outputs, runtimeGlobals, bootstrapGlobals, platformDeclarations, timerDeclarations, rustDeclarations} = generateOutputs()
+  const {outputs, runtimeGlobals, bootstrapGlobals, standardRuntimeGlobals, platformDeclarations, timerDeclarations, standardTimerDeclarations, rustDeclarations} = generateOutputs()
   assert.ok(platformDeclarations.length > 0)
   assert.ok(timerDeclarations.length > 0)
+  assert.ok(standardTimerDeclarations.length > 0)
   assert.ok(rustDeclarations.length > 0)
 
   const globalsEntry = parseEntry(outputPaths.globals, outputs[outputPaths.globals])
@@ -108,13 +110,15 @@ test('runtime globals, bootstrap timers, declarations and fixture APIs cross-che
   const standardText = outputs[outputPaths.standard]
   assert.match(standardText, /^\/\/\/ <reference path="\.\/globals\.d\.mts" \/>$/m)
   const standardEntry = parseEntry(outputPaths.standard, standardText)
-  assert.equal(standardEntry.values.size, 0, 'standard must reuse shared globals without redeclaring timers or globals')
+  assert.deepEqual([...standardEntry.values].sort(), [...standardRuntimeGlobals].sort(), 'standard extra declarations must equal standard-runtime-installed globals')
+  assert.deepEqual([...standardEntry.values].sort(), standardTimerDeclarations.map(item => item.name).sort())
   assert.equal(standardEntry.types.size, 0)
 
   const logicEntry = parseEntry(outputPaths.logic, outputs[outputPaths.logic])
   assert.deepEqual([...logicEntry.values].sort(), [...bootstrapGlobals].sort(), 'logic extra declarations must equal bootstrap-installed globals')
   assert.equal(logicEntry.types.size, 0)
   for (const name of logicEntry.values) assert.equal(globalsEntry.values.has(name), false, `${name} must not be duplicated between logic and globals`)
+  for (const name of standardEntry.values) assert.equal(globalsEntry.values.has(name), false, `${name} must not be duplicated between standard and globals`)
 
   const fixture = JSON.parse(await readFile(new URL('../fixtures/codec-conformance.json', import.meta.url), 'utf8'))
   const platformApiNames = new Set(fixture.cases.map(entry => entry.api).filter(api => /^[A-Z]/.test(api)))
@@ -129,6 +133,8 @@ test('runtime globals, bootstrap timers, declarations and fixture APIs cross-che
 test('generator inputs keep source paths and bootstrap globals discoverable', async () => {
   await readFile(platformSourcePath, 'utf8')
   await readFile(timersSourcePath, 'utf8')
+  await readFile(standardTimersSourcePath, 'utf8')
+  await readFile(standardRuntimePath, 'utf8')
   await readFile(rustGlobalsPath, 'utf8')
   const bootstrap = await readFile(bootstrapPath, 'utf8')
   assert.match(bootstrap, /Object\.defineProperties\(globalThis/)

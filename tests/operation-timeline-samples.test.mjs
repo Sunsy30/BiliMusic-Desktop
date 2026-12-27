@@ -172,6 +172,7 @@ function pageFixture() {
     async invoke(command, payload) {
       operations.push(command)
       if (command === 'extension_standard_view') {
+        if (payload.message.kind === 'suspend') return undefined
         if (payload.message.kind === 'open') {
           const gate = gates.get(payload.id)
           if (gate) await gate.promise

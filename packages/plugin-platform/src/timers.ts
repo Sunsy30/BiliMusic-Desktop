@@ -1,6 +1,6 @@
 // Type-only source for the timer globals installed by the host bootstrap on the logic entry.
 // The generator verifies these declared names against the host bootstrap's actual global
-// definitions; standard pages and custom WebView pages do not include them.
+// definitions; standard pages use their own bounded timer types and custom WebView pages do not include them.
 // These timers use the host's bounded scheduler (single delay at most 15 seconds and a
 // per-instance pending operation limit), not browser or Node timers, and add no permissions.
 

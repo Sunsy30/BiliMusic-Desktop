@@ -20,6 +20,10 @@ struct StandardBridge<'js> {
     count: Function<'js>,
     set_invocation: Function<'js>,
     resolved: Function<'js>,
+    activate_page: Function<'js>,
+    suspend_page: Function<'js>,
+    close_page: Function<'js>,
+    run_timer: Function<'js>,
 }
 
 /// An opening page owns one reservation in `Pages::opening` until its handler
@@ -65,6 +69,7 @@ impl<'js> StandardOpen<'js> {
 pub(super) struct StandardJob<'js> {
     pub(super) promise: Promise<'js>,
     pub(super) opening: Option<StandardOpen<'js>>,
+    pub(super) page: String,
 }
 
 pub(super) struct Pages<'js> {
@@ -123,6 +128,7 @@ impl<'js> Pages<'js> {
         code: String,
         invocation: Option<u64>,
         budget: &Budget,
+        page: &str,
     ) -> Result<Function<'js>, PluginFailure> {
         if code.is_empty()
             || code.len() > SOURCE_LIMIT
@@ -166,10 +172,15 @@ impl<'js> Pages<'js> {
                 count: boot.get("count").map_err(|_| budget.failure(ctx))?,
                 set_invocation: boot.get("setInvocation").map_err(|_| budget.failure(ctx))?,
                 resolved: boot.get("resolved").map_err(|_| budget.failure(ctx))?,
+                activate_page: boot.get("activatePage").map_err(|_| budget.failure(ctx))?,
+                suspend_page: boot.get("suspendPage").map_err(|_| budget.failure(ctx))?,
+                close_page: boot.get("closePage").map_err(|_| budget.failure(ctx))?,
+                run_timer: boot.get("runTimer").map_err(|_| budget.failure(ctx))?,
             });
             self.initialized = true;
             self.apply_mode().map_err(|_| budget.failure(ctx))?;
-            self.set_invocation_js(ctx, budget, invocation)?;
+            self.set_invocation_js(ctx, budget, invocation, Some(page))?;
+            self.activate_page_js(ctx, budget, page)?;
         }
         // A factory failure before the page opens must not leave a half-installed bridge.
         if self.bridge.is_none() {
@@ -191,13 +202,84 @@ impl<'js> Pages<'js> {
         ctx: &Ctx<'js>,
         budget: &Budget,
         invocation: Option<u64>,
+        page: Option<&str>,
     ) -> Result<(), PluginFailure> {
         let Some(bridge) = &self.bridge else {
             return Ok(());
         };
         bridge
             .set_invocation
-            .call::<_, ()>((invocation,))
+            .call::<_, ()>((invocation, page.map(str::to_owned)))
+            .map_err(|_| budget.failure(ctx))
+    }
+
+    fn activate_page_js(
+        &self,
+        ctx: &Ctx<'js>,
+        budget: &Budget,
+        page: &str,
+    ) -> Result<(), PluginFailure> {
+        let Some(bridge) = &self.bridge else {
+            return Ok(());
+        };
+        bridge
+            .activate_page
+            .call::<_, ()>((page,))
+            .map_err(|_| budget.failure(ctx))
+    }
+
+    fn suspend_page_js(
+        &self,
+        ctx: &Ctx<'js>,
+        budget: &Budget,
+        page: &str,
+    ) -> Result<(), PluginFailure> {
+        let Some(bridge) = &self.bridge else {
+            return Ok(());
+        };
+        bridge
+            .suspend_page
+            .call::<_, ()>((page,))
+            .map_err(|_| budget.failure(ctx))
+    }
+
+    fn close_page_js(
+        &self,
+        ctx: &Ctx<'js>,
+        budget: &Budget,
+        page: &str,
+    ) -> Result<(), PluginFailure> {
+        let Some(bridge) = &self.bridge else {
+            return Ok(());
+        };
+        bridge
+            .close_page
+            .call::<_, ()>((page,))
+            .map_err(|_| budget.failure(ctx))
+    }
+
+    fn resolved_js(&self, ctx: &Ctx<'js>, budget: &Budget) -> Result<Promise<'js>, PluginFailure> {
+        let Some(bridge) = &self.bridge else {
+            return Err(stale());
+        };
+        bridge
+            .resolved
+            .call::<_, Promise>((JsValue::new_null(ctx.clone()),))
+            .map_err(|_| budget.failure(ctx))
+    }
+
+    fn run_timer_js(
+        &self,
+        ctx: &Ctx<'js>,
+        budget: &Budget,
+        id: u64,
+    ) -> Result<Promise<'js>, PluginFailure> {
+        let Some(bridge) = &self.bridge else {
+            return Err(stale());
+        };
+        bridge
+            .run_timer
+            .call::<_, Promise>((id,))
             .map_err(|_| budget.failure(ctx))
     }
 
@@ -223,7 +305,7 @@ impl<'js> Pages<'js> {
             return Err(PluginFailure::new("limit_exceeded", "标准页消息过大"));
         }
         if self.bridge.is_some() {
-            self.set_invocation_js(ctx, budget, invocation)?;
+            self.set_invocation_js(ctx, budget, invocation, Some(&page))?;
         }
         let data = ctx.json_parse(encoded).map_err(|_| budget.failure(ctx))?;
         let handler = match kind {
@@ -236,8 +318,16 @@ impl<'js> Pages<'js> {
                 {
                     return Err(PluginFailure::new("busy", "标准页面已打开或超限"));
                 }
-                let factory = self.factory(ctx, entry, source, invocation, budget)?;
-                self.set_invocation_js(ctx, budget, invocation)?;
+                self.set_invocation_js(ctx, budget, invocation, Some(&page))?;
+                self.activate_page_js(ctx, budget, &page)?;
+                let factory = match self.factory(ctx, entry, source, invocation, budget, &page) {
+                    Ok(factory) => factory,
+                    Err(failure) => {
+                        let _ = self.close_page_js(ctx, budget, &page);
+                        return Err(failure);
+                    }
+                };
+                self.set_invocation_js(ctx, budget, invocation, Some(&page))?;
                 let state = ctx
                     .json_parse(message["value"].to_string())
                     .map_err(|_| budget.failure(ctx))?;
@@ -248,44 +338,74 @@ impl<'js> Pages<'js> {
                     Ok(promise) => promise,
                     Err(_) => {
                         self.opening.remove(&page);
+                        let _ = self.close_page_js(ctx, budget, &page);
                         return Err(budget.failure(ctx));
                     }
                 };
                 return Ok(StandardJob {
                     promise,
                     opening: Some(StandardOpen {
-                        page,
+                        page: page.clone(),
                         reservation,
                         handler: None,
                         data: Some(data),
                     }),
+                    page,
                 });
             }
             "close" => {
+                self.close_page_js(ctx, budget, &page)?;
                 if let Some(handler) = self.instances.remove(&page) {
                     handler
                 } else if self.opening.remove(&page).is_some() {
                     // Closing an opening page releases its reservation and
                     // makes its late handler completion stale. No handler was
                     // registered yet, so acknowledge the close directly.
-                    let Some(bridge) = &self.bridge else {
-                        return Err(stale());
-                    };
-                    let promise = bridge
-                        .resolved
-                        .call::<_, Promise>((JsValue::new_null(ctx.clone()),))
-                        .map_err(|_| budget.failure(ctx))?;
+                    let promise = self.resolved_js(ctx, budget)?;
                     return Ok(StandardJob {
                         promise,
                         opening: None,
+                        page,
                     });
                 } else {
                     return Err(stale());
                 }
             }
-            "event" | "state" | "ack" | "resync" => {
-                self.instances.get(&page).cloned().ok_or_else(stale)?
+            "suspend" => {
+                self.suspend_page_js(ctx, budget, &page)?;
+                let promise = self.resolved_js(ctx, budget)?;
+                return Ok(StandardJob {
+                    promise,
+                    opening: None,
+                    page,
+                });
             }
+            "timer" => {
+                let timer_id = message["id"]
+                    .as_u64()
+                    .filter(|id| *id > 0)
+                    .ok_or_else(PluginFailure::protocol)?;
+                if !self.instances.contains_key(&page) && !self.opening.contains_key(&page) {
+                    let promise = self.resolved_js(ctx, budget)?;
+                    return Ok(StandardJob {
+                        promise,
+                        opening: None,
+                        page,
+                    });
+                }
+                let promise = self.run_timer_js(ctx, budget, timer_id)?;
+                return Ok(StandardJob {
+                    promise,
+                    opening: None,
+                    page,
+                });
+            }
+            "event" | "state" => {
+                let handler = self.instances.get(&page).cloned().ok_or_else(stale)?;
+                self.activate_page_js(ctx, budget, &page)?;
+                handler
+            }
+            "ack" | "resync" => self.instances.get(&page).cloned().ok_or_else(stale)?,
             _ => return Err(PluginFailure::protocol()),
         };
         let promise = handler
@@ -294,6 +414,7 @@ impl<'js> Pages<'js> {
         Ok(StandardJob {
             promise,
             opening: None,
+            page,
         })
     }
 
@@ -322,8 +443,16 @@ impl<'js> Pages<'js> {
         ctx: &Ctx<'js>,
         budget: &Budget,
         invocation: Option<u64>,
+        page: Option<&str>,
     ) -> Result<(), PluginFailure> {
-        self.set_invocation_js(ctx, budget, invocation)
+        self.set_invocation_js(ctx, budget, invocation, page)
+    }
+
+    pub(super) fn close_page_best_effort(&mut self, _ctx: &Ctx<'js>, page: &str) {
+        let Some(bridge) = &self.bridge else {
+            return;
+        };
+        let _ = bridge.close_page.call::<_, ()>((page,));
     }
 
     pub(super) fn complete(
