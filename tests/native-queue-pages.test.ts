@@ -22,10 +22,14 @@ test.each(['android-player', 'ios-player', 'ohos-player'] as const)('streams ord
   await writeNativeQueue(plugin, tracks, 'all', false, 10)
   const calls = vi.mocked(invoke).mock.calls.slice(1)
   expect(calls).toHaveLength(20)
+  let owner: string | undefined
   for (const [index, [command, args]] of calls.entries()) {
     expect(command).toBe('plugin:' + plugin + '|queue')
     const page = plugin === 'android-player' ? JSON.parse((args as {data: string}).data) : args
     const start = index * 512
+    owner ??= page.owner
+    expect(owner).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i)
+    expect(page.owner).toBe(owner)
     expect(page.pageOffset).toBe(start)
     expect(page.pageTotal).toBe(tracks.length)
     expect(page.tracks.map((track: Track) => track.id)).toEqual(tracks.slice(start, start + 512).map(track => track.id))

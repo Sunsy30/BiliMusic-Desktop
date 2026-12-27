@@ -1,4 +1,5 @@
 import {invoke} from '@tauri-apps/api/core'
+import {requireRandomUuid} from '../../shared/randomUuid'
 import type {EntryQueue} from '../../domain/playbackQueue'
 import {accountEpoch} from '../../services/accountScope'
 import type {PlayNextEntry} from '../../domain/playNext'
@@ -37,7 +38,7 @@ function projectOccurrences(q: EntryQueue, origins: Record<string, string[]> = {
 }
 
 let version = 0
-const owner = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+let queueOwner: string | undefined
 export async function nativeQueueEnvelope(
   tracks: Track[],
   repeatMode: string,
@@ -45,6 +46,7 @@ export async function nativeQueueEnvelope(
   threshold: ResumeThreshold,
   source?: {occurrences?: EntryQueue; offlineOnly?: boolean; collectionRef?: string; kind: string; entryOrigins?: Record<string, string[]>; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]}
 ) {
+  const owner = (queueOwner ??= requireRandomUuid())
   const epoch = accountEpoch(),
     currentVersion = ++version
   const accountSession = await invoke<string>('account_session')
