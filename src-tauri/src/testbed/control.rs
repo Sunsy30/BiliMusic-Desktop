@@ -7,15 +7,16 @@
 //! driver can reconnect while the host stays alive. Origin/Host checks and
 //! frame limits are defence in depth, not a replacement for authentication.
 //!
-//! This slice provides the authenticated `/session` WebSocket handshake,
-//! single-session admission and token rotation only; control requests and
-//! readiness records are added in the following slice.
+//! This slice adds the v1 request envelope (`shutdown`) and the startup ready
+//! record on top of the authenticated `/session` WebSocket handshake,
+//! single-session admission and token rotation.
 
 use super::{
     CONTRACT,
     paths::ProfilePaths,
-    profile::{self, CONTROL_TOKEN_FILE, EXIT_INIT, TestbedError},
+    profile::{self, CONTROL_TOKEN_FILE, EXIT_INIT, EXIT_INTERNAL, TestbedError},
 };
+use crate::plugin_runtime::protocol::FRAME_LIMIT;
 use axum::{
     Json, Router,
     extract::{
@@ -33,19 +34,41 @@ use std::{
     io::Write,
     net::Ipv4Addr,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use tokio_util::sync::CancellationToken;
 
-const MAX_FRAME: usize = 64 * 1024;
 const MAX_FAILED_AUTH: u32 = 5;
 const CACHE_MAX_BYTES: u64 = 512 * 1024 * 1024;
+const HOST_API_VERSION: u64 = 2;
 
 pub(crate) struct ControlHandle {
     state: Arc<Inner>,
+    ready_json: String,
+    ready_file: Option<PathBuf>,
+    ready_written: AtomicBool,
 }
 
 impl ControlHandle {
+    pub(crate) fn mark_ready(&self) -> Result<(), TestbedError> {
+        if self.ready_written.swap(true, Ordering::AcqRel) {
+            return Ok(());
+        }
+        if let Some(path) = &self.ready_file {
+            write_ready_file(path, &self.ready_json)?;
+        }
+        let mut stdout = std::io::stdout().lock();
+        writeln!(stdout, "{}", self.ready_json)
+            .and_then(|()| stdout.flush())
+            .map_err(|_| {
+                TestbedError::new(EXIT_INTERNAL, "unable to write testbed ready record")
+            })?;
+        Ok(())
+    }
+
     pub(crate) fn cancellation(&self) -> CancellationToken {
         self.state.cancel.clone()
     }
@@ -60,6 +83,7 @@ struct Auth {
     active: bool,
     failed: u32,
     stopped: bool,
+    shutting_down: bool,
 }
 
 struct Inner {
@@ -68,18 +92,25 @@ struct Inner {
     hello: Value,
     cancel: CancellationToken,
     on_fatal: Box<dyn Fn() + Send + Sync>,
+    on_shutdown: Box<dyn Fn(i32) + Send + Sync>,
 }
 
 pub(crate) fn start(
     paths: &ProfilePaths,
     host_version: &str,
+    identifier: &str,
+    ready_file: Option<PathBuf>,
     on_fatal: impl Fn() + Send + Sync + 'static,
+    on_shutdown: impl Fn(i32) + Send + Sync + 'static,
 ) -> Result<ControlHandle, TestbedError> {
     start_with_registration(
         paths,
         tokio::net::TcpListener::from_std,
         host_version,
+        identifier,
+        ready_file,
         on_fatal,
+        on_shutdown,
     )
 }
 
@@ -87,7 +118,10 @@ fn start_with_registration(
     paths: &ProfilePaths,
     register: impl FnOnce(std::net::TcpListener) -> std::io::Result<tokio::net::TcpListener>,
     host_version: &str,
+    identifier: &str,
+    ready_file: Option<PathBuf>,
     on_fatal: impl Fn() + Send + Sync + 'static,
+    on_shutdown: impl Fn(i32) + Send + Sync + 'static,
 ) -> Result<ControlHandle, TestbedError> {
     // Do not publish a credential or spawn a task until registration has succeeded.
     let listener = {
@@ -102,9 +136,14 @@ fn start_with_registration(
                 TestbedError::new(EXIT_INIT, "unable to initialize testbed control listener")
             })?
     };
+    let address = listener
+        .local_addr()
+        .map_err(|_| TestbedError::new(EXIT_INIT, "unable to read testbed control address"))?;
+    let port = address.port();
     // Profile preparation removed stale credentials under lock. Never replace
     // another entry that appeared after that preflight.
     let token_file = paths.run.join(CONTROL_TOKEN_FILE);
+    let instance_id = profile::random_hex(16)?;
     let token = profile::random_hex(16)?;
     write_private_token(&token_file, &token)?;
     let capabilities = json!({
@@ -130,6 +169,24 @@ fn start_with_registration(
         "frontend": frontend,
         "environment": environment
     });
+    let ready = json!({
+        "contract": CONTRACT,
+        "instanceId": instance_id,
+        "pid": std::process::id(),
+        "port": port,
+        "url": format!("http://127.0.0.1:{port}"),
+        "ws": format!("ws://127.0.0.1:{port}/session"),
+        "tokenFile": &token_file,
+        "identifier": identifier,
+        "dataDir": &paths.root,
+        "hostVersion": host_version,
+        "hostApiVersion": HOST_API_VERSION,
+        "platform": std::env::consts::OS,
+        "frontend": &frontend,
+        "capabilities": &capabilities,
+        "environment": &environment
+    })
+    .to_string();
     let cancel = CancellationToken::new();
     let state = Arc::new(Inner {
         auth: Mutex::new(Auth {
@@ -137,11 +194,13 @@ fn start_with_registration(
             active: false,
             failed: 0,
             stopped: false,
+            shutting_down: false,
         }),
         token_file,
         hello,
         cancel: cancel.clone(),
         on_fatal: Box::new(on_fatal),
+        on_shutdown: Box::new(on_shutdown),
     });
     let router = Router::new()
         .route("/health", get(health))
@@ -158,7 +217,44 @@ fn start_with_registration(
             eprintln!("BiliMusic testbed: control plane stopped with an error");
         }
     });
-    Ok(ControlHandle { state })
+    Ok(ControlHandle {
+        state,
+        ready_json: ready,
+        ready_file,
+        ready_written: AtomicBool::new(false),
+    })
+}
+
+fn write_ready_file(path: &Path, ready: &str) -> Result<(), TestbedError> {
+    let Some(name) = path.file_name() else {
+        return Err(TestbedError::new(
+            EXIT_INTERNAL,
+            "invalid testbed ready file path",
+        ));
+    };
+    let temp = path.with_file_name(format!(
+        "{}.{}.tmp",
+        name.to_string_lossy(),
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&temp);
+    let result = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .map_err(|_| TestbedError::new(EXIT_INTERNAL, "unable to write testbed ready file"))?;
+        file.write_all(format!("{ready}\n").as_bytes())
+            .and_then(|()| file.sync_all())
+            .map_err(|_| TestbedError::new(EXIT_INTERNAL, "unable to write testbed ready file"))?;
+        drop(file);
+        fs::rename(&temp, path)
+            .map_err(|_| TestbedError::new(EXIT_INTERNAL, "unable to publish testbed ready file"))
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
 }
 
 fn write_private_token(path: &Path, token: &str) -> Result<(), TestbedError> {
@@ -281,7 +377,8 @@ fn error_response(status: StatusCode, code: &str, message: &str) -> Response {
 }
 
 async fn health(State(state): State<Arc<Inner>>) -> Response {
-    if lock_auth(&state).stopped {
+    let auth = lock_auth(&state);
+    if auth.stopped || auth.shutting_down {
         return (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({"ok": false, "contract": CONTRACT})),
@@ -306,7 +403,7 @@ async fn session(
     let token = token.to_owned();
     {
         let mut auth = lock_auth(&state);
-        if auth.stopped {
+        if auth.stopped || auth.shutting_down {
             return error_response(
                 StatusCode::SERVICE_UNAVAILABLE,
                 "stopped",
@@ -340,8 +437,13 @@ async fn session(
             );
         }
     }
-    ws.max_message_size(MAX_FRAME)
-        .max_frame_size(MAX_FRAME)
+    // One eval result is delivered as a single WebSocket message bounded by
+    // the shared runtime frame limit (`FRAME_LIMIT`, 8 MiB) so the control
+    // plane never accepts more than the runtime channel can transfer. Larger
+    // results require extending the transport protocol (chunking, streaming,
+    // or batched handle reads), not raising this single-frame cap.
+    ws.max_message_size(FRAME_LIMIT)
+        .max_frame_size(FRAME_LIMIT)
         .on_upgrade(move |socket| async move { run_session(socket, state, token).await })
 }
 
@@ -398,7 +500,7 @@ enum Admission {
 
 fn admit(state: &Inner, presented: &str) -> Admission {
     let mut auth = lock_auth(state);
-    if auth.stopped || state.cancel.is_cancelled() {
+    if auth.stopped || auth.shutting_down || state.cancel.is_cancelled() {
         return Admission::Stopped;
     }
     if auth.active {
@@ -470,6 +572,7 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
         return;
     }
 
+    let mut shutdown_code = None;
     loop {
         tokio::select! {
             () = state.cancel.cancelled() => {
@@ -478,6 +581,27 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
             }
             incoming = socket.recv() => {
                 match incoming {
+                    Some(Ok(Message::Text(text))) => match handle_request(text.as_str()) {
+                        Outcome { reply, shutdown: Some(code) } => {
+                            let _ = socket.send(Message::Text(reply.into())).await;
+                            shutdown_code = Some(code);
+                            break;
+                        }
+                        Outcome { reply, shutdown: None } => {
+                            if socket.send(Message::Text(reply.into())).await.is_err() {
+                                break;
+                            }
+                        }
+                    },
+                    Some(Ok(Message::Binary(_))) => {
+                        send_error(
+                            &mut socket,
+                            Value::Null,
+                            "invalid_request",
+                            "binary frames are not accepted",
+                        )
+                        .await;
+                    }
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
                     Some(Ok(_)) => {}
                 }
@@ -485,7 +609,84 @@ async fn run_session(mut socket: WebSocket, state: Arc<Inner>, presented: String
         }
     }
     let _ = socket.send(Message::Close(None)).await;
-    finish_session(&state);
+    if let Some(code) = shutdown_code {
+        request_shutdown(&state, code);
+    } else {
+        finish_session(&state);
+    }
+}
+
+fn request_shutdown(state: &Inner, code: i32) {
+    let accepted = {
+        let mut auth = lock_auth(state);
+        if auth.stopped || auth.shutting_down {
+            false
+        } else {
+            auth.active = false;
+            auth.token = None;
+            auth.shutting_down = true;
+            true
+        }
+    };
+    if accepted {
+        state.cancel.cancel();
+        (state.on_shutdown)(code);
+    }
+}
+
+struct Outcome {
+    reply: String,
+    shutdown: Option<i32>,
+}
+
+fn reply_error(id: Value, code: &str, message: &str) -> Outcome {
+    Outcome {
+        reply: json!({"v": 1, "id": id, "error": {"code": code, "message": message}}).to_string(),
+        shutdown: None,
+    }
+}
+
+fn handle_request(text: &str) -> Outcome {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return reply_error(Value::Null, "invalid_request", "request must be valid JSON");
+    };
+    let id = value.get("id").cloned().unwrap_or(Value::Null);
+    if value.get("v").and_then(Value::as_u64) != Some(1) {
+        return reply_error(
+            id,
+            "contract_mismatch",
+            "unsupported control protocol version",
+        );
+    }
+    let Some(method) = value.get("method").and_then(Value::as_str) else {
+        return reply_error(id, "invalid_request", "method is required");
+    };
+    match method {
+        "shutdown" => {
+            let code = match value.pointer("/params/code") {
+                None => 0,
+                Some(code) => match code.as_i64() {
+                    Some(code) if (0..=125).contains(&code) => code,
+                    _ => {
+                        return reply_error(
+                            id,
+                            "invalid_request",
+                            "shutdown code must be between 0 and 125",
+                        );
+                    }
+                },
+            };
+            Outcome {
+                reply: json!({"v": 1, "id": id, "result": {"ok": true}}).to_string(),
+                shutdown: Some(code as i32),
+            }
+        }
+        _ => reply_error(
+            id,
+            "unsupported_capability",
+            "control method is not available in this testbed build",
+        ),
+    }
 }
 
 fn finish_session(state: &Inner) {
@@ -493,7 +694,7 @@ fn finish_session(state: &Inner) {
         let mut auth = lock_auth(state);
         auth.active = false;
         auth.token = None;
-        if auth.stopped || state.cancel.is_cancelled() {
+        if auth.stopped || auth.shutting_down || state.cancel.is_cancelled() {
             return;
         }
         match profile::random_hex(16) {
@@ -517,12 +718,21 @@ fn finish_session(state: &Inner) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
     fn state_with_token(
         token_file: PathBuf,
         token: Option<&str>,
         fatal: Arc<AtomicBool>,
+    ) -> Arc<Inner> {
+        state_with_shutdown(token_file, token, fatal, Arc::new(AtomicI32::new(-1)))
+    }
+
+    fn state_with_shutdown(
+        token_file: PathBuf,
+        token: Option<&str>,
+        fatal: Arc<AtomicBool>,
+        shutdown: Arc<AtomicI32>,
     ) -> Arc<Inner> {
         Arc::new(Inner {
             auth: Mutex::new(Auth {
@@ -530,11 +740,13 @@ mod tests {
                 active: false,
                 failed: 0,
                 stopped: false,
+                shutting_down: false,
             }),
             token_file,
             hello: Value::Null,
             cancel: CancellationToken::new(),
             on_fatal: Box::new(move || fatal.store(true, Ordering::SeqCst)),
+            on_shutdown: Box::new(move |code| shutdown.store(code, Ordering::SeqCst)),
         })
     }
 
@@ -607,7 +819,15 @@ mod tests {
         fs::write(&token, "stale").expect("stale credential");
         let next = profile::open_testbed_profile(&path, &context).expect("retry");
         assert!(!sibling.exists() && !token.exists());
-        let handle = start(&next.paths, "test-version", || {}).expect("start");
+        let handle = start(
+            &next.paths,
+            "test-version",
+            "test.identifier",
+            None,
+            || {},
+            |_| {},
+        )
+        .expect("start");
         profile::assert_private_file(&token).expect("private credential");
         assert_eq!(fs::metadata(&token).expect("token").len(), 32);
         handle.stop();
@@ -688,15 +908,201 @@ mod tests {
             &session.paths,
             |_| Err(std::io::Error::other("registration failed")),
             "test-version",
+            "test.identifier",
+            None,
             || {},
+            |_| {},
         );
         assert!(matches!(failed, Err(error) if error.exit_code == EXIT_INIT));
         assert!(!token.exists());
         drop(session);
         let retry = profile::open_testbed_profile(&path, &context).expect("retry");
-        start(&retry.paths, "test-version", || {})
-            .expect("start after failure")
-            .stop();
+        start(
+            &retry.paths,
+            "test-version",
+            "test.identifier",
+            None,
+            || {},
+            |_| {},
+        )
+        .expect("start after failure")
+        .stop();
         assert!(!token.exists());
+    }
+
+    #[test]
+    fn ready_file_is_published_atomically_without_token_value() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let context = profile::SecurityContext::for_tests(root.path().to_owned(), vec![]);
+        let session =
+            profile::open_testbed_profile(&root.path().join("profile"), &context).expect("open");
+        let ready_dir = root.path().join("ready");
+        fs::create_dir(&ready_dir).expect("ready dir");
+        let ready_file = ready_dir.join("ready.json");
+        let handle = start(
+            &session.paths,
+            "test-version",
+            "test.identifier",
+            Some(ready_file.clone()),
+            || {},
+            |_| {},
+        )
+        .expect("start");
+        let token_file = session.paths.run.join(CONTROL_TOKEN_FILE);
+        let token = fs::read_to_string(&token_file).expect("token");
+
+        handle.mark_ready().expect("ready");
+        handle.mark_ready().expect("idempotent ready");
+        let text = fs::read_to_string(&ready_file).expect("ready file");
+        assert_eq!(text, format!("{}\n", handle.ready_json));
+        assert!(!text.contains(&token));
+        let record: Value = serde_json::from_str(&text).expect("ready json");
+        let port = record["port"].as_u64().expect("port");
+        assert!(port > 0);
+        assert_eq!(record["contract"], CONTRACT);
+        assert_eq!(
+            record["instanceId"].as_str().map(str::len),
+            Some(32),
+            "instance id"
+        );
+        assert_eq!(record["pid"].as_u64(), Some(u64::from(std::process::id())));
+        assert_eq!(record["url"], format!("http://127.0.0.1:{port}"));
+        assert_eq!(record["ws"], format!("ws://127.0.0.1:{port}/session"));
+        assert_eq!(record["tokenFile"], token_file.to_string_lossy().as_ref());
+        assert_eq!(record["identifier"], "test.identifier");
+        assert_eq!(
+            record["dataDir"],
+            session.paths.root.to_string_lossy().as_ref()
+        );
+        assert_eq!(record["hostVersion"], "test-version");
+        assert_eq!(record["hostApiVersion"], HOST_API_VERSION);
+        assert_eq!(record["platform"], std::env::consts::OS);
+        assert_eq!(record["frontend"]["kind"], "none");
+        assert_eq!(record["capabilities"]["executablePlugins"], false);
+        assert_eq!(record["capabilities"]["eval"], false);
+        assert_eq!(record["environment"]["offline"], true);
+        assert_eq!(
+            record["environment"]["cacheDir"],
+            session.paths.cache.to_string_lossy().as_ref()
+        );
+        assert_eq!(record["environment"]["cacheMaxBytes"], CACHE_MAX_BYTES);
+        assert_eq!(fs::read_dir(&ready_dir).expect("entries").count(), 1);
+        handle.stop();
+        assert!(!token_file.exists());
+    }
+
+    #[test]
+    fn ready_file_reports_internal_error_when_it_cannot_be_written() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let ready = root.path().join("ready.json");
+        write_ready_file(&ready, r#"{"contract":"x"}"#).expect("write");
+        assert_eq!(
+            fs::read_to_string(&ready).expect("read"),
+            "{\"contract\":\"x\"}\n"
+        );
+        assert_eq!(fs::read_dir(root.path()).expect("entries").count(), 1);
+        let missing = root.path().join("missing").join("ready.json");
+        let error = write_ready_file(&missing, "{}").expect_err("missing directory");
+        assert_eq!(error.exit_code, EXIT_INTERNAL);
+        let error = write_ready_file(Path::new(""), "{}").expect_err("empty path");
+        assert_eq!(error.exit_code, EXIT_INTERNAL);
+    }
+
+    #[test]
+    fn request_envelope_accepts_only_shutdown_in_dev02a1() {
+        let reply = handle_request("not json");
+        let reply: Value = serde_json::from_str(&reply.reply).expect("json");
+        assert_eq!(reply["id"], Value::Null);
+        assert_eq!(reply["error"]["code"], "invalid_request");
+
+        let reply: Value =
+            serde_json::from_str(&handle_request(r#"{"v":2,"id":"s1","method":"shutdown"}"#).reply)
+                .expect("json");
+        assert_eq!(reply["id"], "s1");
+        assert_eq!(reply["error"]["code"], "contract_mismatch");
+
+        let reply: Value =
+            serde_json::from_str(&handle_request(r#"{"v":1,"id":"s1"}"#).reply).expect("json");
+        assert_eq!(reply["error"]["code"], "invalid_request");
+
+        let reply: Value = serde_json::from_str(
+            &handle_request(r#"{"v":1,"id":"s1","method":"install","params":{}}"#).reply,
+        )
+        .expect("json");
+        assert_eq!(reply["error"]["code"], "unsupported_capability");
+
+        let outcome = handle_request(r#"{"v":1,"id":"s1","method":"shutdown"}"#);
+        let reply: Value = serde_json::from_str(&outcome.reply).expect("json");
+        assert_eq!(reply["v"], 1);
+        assert_eq!(reply["id"], "s1");
+        assert_eq!(reply["result"]["ok"], true);
+        assert_eq!(outcome.shutdown, Some(0));
+
+        assert_eq!(
+            handle_request(r#"{"v":1,"id":"s1","method":"shutdown","params":{"code":125}}"#)
+                .shutdown,
+            Some(125)
+        );
+        for text in [
+            r#"{"v":1,"id":"s1","method":"shutdown","params":{"code":126}}"#,
+            r#"{"v":1,"id":"s1","method":"shutdown","params":{"code":-1}}"#,
+            r#"{"v":1,"id":"s1","method":"shutdown","params":{"code":"0"}}"#,
+        ] {
+            let outcome = handle_request(text);
+            let reply: Value = serde_json::from_str(&outcome.reply).expect("json");
+            assert_eq!(reply["error"]["code"], "invalid_request", "{text}");
+            assert_eq!(outcome.shutdown, None, "{text}");
+        }
+    }
+
+    #[test]
+    fn shutdown_stops_rotation_and_notifies_host_once() {
+        let root = tempfile::tempdir().expect("temp dir");
+        let token_file = root.path().join(CONTROL_TOKEN_FILE);
+        write_private_token(&token_file, "old-token").expect("token");
+        let fatal = Arc::new(AtomicBool::new(false));
+        let shutdown = Arc::new(AtomicI32::new(-1));
+        let state = state_with_shutdown(
+            token_file.clone(),
+            Some("old-token"),
+            fatal.clone(),
+            shutdown.clone(),
+        );
+        assert_eq!(admit(&state, "old-token"), Admission::Accepted);
+        assert!(!token_file.exists());
+
+        request_shutdown(&state, 7);
+        assert_eq!(shutdown.load(Ordering::SeqCst), 7);
+        {
+            let auth = lock_auth(&state);
+            assert!(auth.shutting_down);
+            assert!(!auth.stopped);
+            assert!(!auth.active);
+            assert!(auth.token.is_none());
+        }
+        assert!(state.cancel.is_cancelled());
+        finish_session(&state);
+        assert!(!token_file.exists(), "no rotation after shutdown");
+        assert_eq!(admit(&state, "old-token"), Admission::Stopped);
+        request_shutdown(&state, 9);
+        assert_eq!(shutdown.load(Ordering::SeqCst), 7);
+        assert!(!fatal.load(Ordering::SeqCst));
+
+        let stopped_shutdown = Arc::new(AtomicI32::new(-1));
+        let stopped_state = state_with_shutdown(
+            root.path().join("stopped.token"),
+            Some("token"),
+            fatal,
+            stopped_shutdown.clone(),
+        );
+        stop_plane(&stopped_state);
+        request_shutdown(&stopped_state, 5);
+        assert_eq!(stopped_shutdown.load(Ordering::SeqCst), -1);
+        assert!(!lock_auth(&stopped_state).shutting_down);
+    }
+
+    #[test]
+    fn websocket_limit_uses_shared_frame_limit() {
+        assert_eq!(FRAME_LIMIT, 8 * 1024 * 1024);
     }
 }
