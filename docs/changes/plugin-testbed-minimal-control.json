@@ -1,0 +1,9 @@
+{
+  "kind": "internal",
+  "platforms": [
+    "windows",
+    "windows-arm64"
+  ],
+  "summary": "为 debug-only plugin-testbed 增加隐藏最小生命周期模式与需一次性凭据认证的回环控制面。",
+  "detail": "独立 --profile 或 BILIMUSIC_PLUGIN_TESTBED=1+DATA_DIR 进入隐藏最小模式：复用隔离 profile 锁与数据根，隐藏主窗口加载 about:blank，跳过 updater/single-instance/window-state/store/托盘/快捷键/媒体与 provider/账号/网络初始化；仅绑定 127.0.0.1:0，GET /health 只返回存活与合同版本，/session 先用 profile 私有 run 目录的一次性 token 文件 + Authorization Bearer 常量时间校验，成功才占用单会话、删除 token 并发送 hello，连接关闭后重签 token，限制认证失败次数、Origin/Sec-Fetch-*/Host 与 64KiB 帧；ready 记录写 stdout 与可选 READY_FILE（不含 token），父 PID 消失退出 6，Windows Job Object kill-on-close 约束子进程树，shutdown 关闭清理并释放 profile 锁；启动清理上次异常退出遗留的 token 文件，认证/就绪/退出链路已在 Windows debug 构建完成实测。"
+}

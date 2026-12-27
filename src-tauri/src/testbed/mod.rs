@@ -1,8 +1,11 @@
-// Slice A only enables the testbed profile on Windows. Other desktop targets
-// reject the testbed arguments explicitly below and keep the normal startup
-// path available without compiling the profile implementation.
+// Testbed modes are only available on Windows. Other desktop targets reject
+// the testbed arguments explicitly and keep normal startup untouched.
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+mod control;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub(crate) mod paths;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+mod process;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod profile;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
@@ -10,12 +13,18 @@ mod secrets;
 
 use std::ffi::OsString;
 
-const CLI_USAGE: &str = "usage: --prepare --profile <dir> | --reset-profile --profile <dir>";
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+pub(crate) const CONTRACT: &str = "bilimusic.plugin-testbed/1";
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+const TOKEN_FILE: &str = "control.token";
+const CLI_USAGE: &str =
+    "usage: --prepare --profile <dir> | --reset-profile --profile <dir> | --profile <dir>";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum CliAction {
     Prepare(OsString),
     Reset(OsString),
+    Minimal(OsString),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -116,23 +125,109 @@ pub(crate) fn parse_cli(
     } else if reset {
         Ok(Some(CliAction::Reset(profile)))
     } else {
-        Err(CliError::new(
-            "standalone --profile is not supported; use --prepare or --reset-profile",
-        ))
+        Ok(Some(CliAction::Minimal(profile)))
     }
+}
+
+fn parse_request(
+    args: Vec<OsString>,
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Result<Option<CliAction>, CliError> {
+    let cli = parse_cli(args)?;
+    let env_minimal = match env("BILIMUSIC_PLUGIN_TESTBED") {
+        None => None,
+        Some(value) => match value.to_str() {
+            Some("") | Some("0") => None,
+            Some("1") => Some(
+                env("BILIMUSIC_PLUGIN_TESTBED_DATA_DIR")
+                    .filter(|value| !value.is_empty())
+                    .ok_or_else(|| {
+                        CliError::new("BILIMUSIC_PLUGIN_TESTBED_DATA_DIR is required")
+                    })?,
+            ),
+            _ => return Err(CliError::new("BILIMUSIC_PLUGIN_TESTBED must be 1")),
+        },
+    };
+    match (cli, env_minimal) {
+        (Some(_), Some(_)) => Err(CliError::new(
+            "testbed profile arguments cannot be combined with BILIMUSIC_PLUGIN_TESTBED=1",
+        )),
+        (Some(action), None) => Ok(Some(action)),
+        (None, Some(directory)) => Ok(Some(CliAction::Minimal(directory))),
+        (None, None) => Ok(None),
+    }
+}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct MinimalConfig {
+    ready_file: Option<std::path::PathBuf>,
+    parent_pid: Option<u32>,
+}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+fn parse_minimal_config(env: impl Fn(&str) -> Option<OsString>) -> Result<MinimalConfig, CliError> {
+    if let Some(contract) = env("BILIMUSIC_PLUGIN_TESTBED_CONTRACT")
+        && !contract
+            .to_str()
+            .is_some_and(|value| matches!(value, "" | "1" | CONTRACT))
+    {
+        return Err(CliError::new("unsupported testbed contract version"));
+    }
+    if let Some(offline) = env("BILIMUSIC_PLUGIN_TESTBED_OFFLINE")
+        && !matches!(offline.to_str(), Some("" | "1"))
+    {
+        return Err(CliError::new(
+            "online testbed mode is not supported in DEV-02a1",
+        ));
+    }
+    let ready_file = env("BILIMUSIC_PLUGIN_TESTBED_READY_FILE")
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from);
+    let parent_pid = match env("BILIMUSIC_PLUGIN_TESTBED_PARENT_PID") {
+        None => None,
+        Some(value) => {
+            let text = value
+                .to_str()
+                .map(str::trim)
+                .ok_or_else(|| CliError::new("invalid testbed parent pid"))?;
+            let pid: u32 = text
+                .parse()
+                .map_err(|_| CliError::new("invalid testbed parent pid"))?;
+            if pid == 0 {
+                return Err(CliError::new("invalid testbed parent pid"));
+            }
+            Some(pid)
+        }
+    };
+    Ok(MinimalConfig {
+        ready_file,
+        parent_pid,
+    })
+}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+enum SessionMode {
+    Prepare,
+    Minimal(MinimalConfig),
 }
 
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 struct ActiveSession {
     paths: paths::ProfilePaths,
     lock: std::sync::Mutex<Option<profile::ProfileLock>>,
+    mode: SessionMode,
+    control: std::sync::Mutex<Option<control::ControlHandle>>,
+    requested_exit: std::sync::atomic::AtomicI32,
 }
 
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 static SESSION: std::sync::OnceLock<ActiveSession> = std::sync::OnceLock::new();
 
 pub fn run_if_requested() -> Option<i32> {
-    let action = match parse_cli(std::env::args_os().skip(1)) {
+    let action = match parse_request(std::env::args_os().skip(1).collect(), |name| {
+        std::env::var_os(name)
+    }) {
         Ok(None) => return None,
         Ok(Some(action)) => action,
         Err(error) => {
@@ -141,6 +236,18 @@ pub fn run_if_requested() -> Option<i32> {
         }
     };
     execute(action)
+}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+fn install_panic_hook() {
+    std::panic::set_hook(Box::new(|_| {
+        let ready = crate::TESTBED_READY.load(std::sync::atomic::Ordering::Acquire);
+        if ready {
+            eprintln!("BiliMusic testbed: internal failure");
+        } else {
+            eprintln!("BiliMusic testbed: profile initialization failed");
+        }
+    }));
 }
 
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
@@ -156,56 +263,112 @@ fn execute(action: CliAction) -> Option<i32> {
                 }
             }
         }
-        CliAction::Prepare(directory) => {
-            let context = profile::SecurityContext::from_process();
-            match profile::open_testbed_profile(std::path::Path::new(&directory), &context) {
-                Ok(session) => {
-                    let profile::ProfileSession {
-                        paths,
-                        lock,
-                        marker: _,
-                    } = session;
-                    let mut lock = lock;
-                    if let Err(error) = profile::prepare_webview_data_directory(&paths) {
-                        lock.release();
-                        eprintln!("BiliMusic testbed: {}", error.message);
-                        return Some(error.exit_code);
-                    }
-                    let active = ActiveSession {
-                        paths,
-                        lock: std::sync::Mutex::new(Some(lock)),
-                    };
-                    match SESSION.set(active) {
-                        // Continue into the normal Tauri startup with the
-                        // isolated profile session active.
-                        Ok(()) => {
-                            std::panic::set_hook(Box::new(|_| {
-                                let ready =
-                                    crate::TESTBED_READY.load(std::sync::atomic::Ordering::Acquire);
-                                if ready {
-                                    eprintln!("BiliMusic testbed: internal failure");
-                                } else {
-                                    eprintln!("BiliMusic testbed: profile initialization failed");
-                                }
-                            }));
-                            None
-                        }
-                        Err(active) => {
-                            if let Ok(mut guard) = active.lock.lock()
-                                && let Some(mut lock) = guard.take()
-                            {
-                                lock.release();
-                            }
-                            eprintln!("BiliMusic testbed: internal initialization error");
-                            Some(4)
-                        }
-                    }
+        CliAction::Prepare(directory) => execute_prepare(directory),
+        CliAction::Minimal(directory) => execute_minimal(directory),
+    }
+}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+fn execute_prepare(directory: OsString) -> Option<i32> {
+    let context = profile::SecurityContext::from_process();
+    match profile::open_testbed_profile(std::path::Path::new(&directory), &context) {
+        Ok(session) => {
+            let profile::ProfileSession {
+                paths,
+                lock,
+                marker: _,
+            } = session;
+            let mut lock = lock;
+            if let Err(error) = profile::prepare_webview_data_directory(&paths) {
+                lock.release();
+                eprintln!("BiliMusic testbed: {}", error.message);
+                return Some(error.exit_code);
+            }
+            let active = ActiveSession {
+                paths,
+                lock: std::sync::Mutex::new(Some(lock)),
+                mode: SessionMode::Prepare,
+                control: std::sync::Mutex::new(None),
+                requested_exit: std::sync::atomic::AtomicI32::new(0),
+            };
+            match SESSION.set(active) {
+                // Continue into the normal Tauri startup with the isolated
+                // profile session active.
+                Ok(()) => {
+                    install_panic_hook();
+                    None
                 }
-                Err(error) => {
-                    eprintln!("BiliMusic testbed: {}", error.message);
-                    Some(error.exit_code)
+                Err(active) => {
+                    if let Ok(mut guard) = active.lock.lock()
+                        && let Some(mut lock) = guard.take()
+                    {
+                        lock.release();
+                    }
+                    eprintln!("BiliMusic testbed: internal initialization error");
+                    Some(4)
                 }
             }
+        }
+        Err(error) => {
+            eprintln!("BiliMusic testbed: {}", error.message);
+            Some(error.exit_code)
+        }
+    }
+}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+fn execute_minimal(directory: OsString) -> Option<i32> {
+    let config = match parse_minimal_config(|name| std::env::var_os(name)) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("BiliMusic testbed: {}", error.message);
+            return Some(2);
+        }
+    };
+    let context = profile::SecurityContext::from_process();
+    let session = match profile::open_testbed_profile(std::path::Path::new(&directory), &context) {
+        Ok(session) => session,
+        Err(error) => {
+            eprintln!("BiliMusic testbed: {}", error.message);
+            return Some(error.exit_code);
+        }
+    };
+    let profile::ProfileSession {
+        paths,
+        lock,
+        marker: _,
+    } = session;
+    let mut lock = lock;
+    if let Err(error) = profile::prepare_webview_data_directory(&paths) {
+        lock.release();
+        eprintln!("BiliMusic testbed: {}", error.message);
+        return Some(error.exit_code);
+    }
+    if let Err(error) = process::contain_process_tree() {
+        lock.release();
+        eprintln!("BiliMusic testbed: {}", error.message);
+        return Some(error.exit_code);
+    }
+    let active = ActiveSession {
+        paths,
+        lock: std::sync::Mutex::new(Some(lock)),
+        mode: SessionMode::Minimal(config),
+        control: std::sync::Mutex::new(None),
+        requested_exit: std::sync::atomic::AtomicI32::new(0),
+    };
+    match SESSION.set(active) {
+        Ok(()) => {
+            install_panic_hook();
+            None
+        }
+        Err(active) => {
+            if let Ok(mut guard) = active.lock.lock()
+                && let Some(mut lock) = guard.take()
+            {
+                lock.release();
+            }
+            eprintln!("BiliMusic testbed: internal initialization error");
+            Some(4)
         }
     }
 }
@@ -237,13 +400,131 @@ pub fn is_active() -> bool {
     }
 }
 
+#[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
+pub fn is_minimal() -> bool {
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    {
+        SESSION
+            .get()
+            .is_some_and(|session| matches!(session.mode, SessionMode::Minimal(_)))
+    }
+    #[cfg(not(all(feature = "plugin-testbed", target_os = "windows")))]
+    {
+        false
+    }
+}
+
+#[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
+pub fn request_exit(code: i32) {
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    if let Some(session) = SESSION.get() {
+        let _ = session.requested_exit.compare_exchange(
+            0,
+            code,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        );
+    }
+    #[cfg(not(all(feature = "plugin-testbed", target_os = "windows")))]
+    let _ = code;
+}
+
+#[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
+pub fn final_exit_code(reported: i32) -> i32 {
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    if let Some(session) = SESSION.get() {
+        let requested = session
+            .requested_exit
+            .load(std::sync::atomic::Ordering::Acquire);
+        if requested != 0 {
+            return requested;
+        }
+    }
+    reported
+}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+pub fn start_minimal(app: &tauri::AppHandle) -> Result<(), i32> {
+    let Some(session) = SESSION.get() else {
+        return Ok(());
+    };
+    let SessionMode::Minimal(config) = &session.mode else {
+        return Ok(());
+    };
+    let handle = match control::start(app, &session.paths, config.ready_file.clone()) {
+        Ok(handle) => handle,
+        Err(error) => {
+            eprintln!("BiliMusic testbed: {}", error.message);
+            return Err(error.exit_code);
+        }
+    };
+    let cancel = handle.cancellation();
+    *session
+        .control
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
+    if let Some(parent_pid) = config.parent_pid {
+        spawn_parent_monitor(app.clone(), parent_pid, cancel);
+    }
+    Ok(())
+}
+
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+fn spawn_parent_monitor(
+    app: tauri::AppHandle,
+    parent_pid: u32,
+    cancel: tokio_util::sync::CancellationToken,
+) {
+    tauri::async_runtime::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_millis(250));
+        loop {
+            tokio::select! {
+                () = cancel.cancelled() => break,
+                _ = interval.tick() => {}
+            }
+            if !profile::process_is_alive(parent_pid) {
+                request_exit(6);
+                app.exit(6);
+                break;
+            }
+        }
+    });
+}
+
+#[cfg(not(all(feature = "plugin-testbed", target_os = "windows")))]
+#[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
+pub fn start_minimal(_app: &tauri::AppHandle) -> Result<(), i32> {
+    Ok(())
+}
+
+#[cfg_attr(not(feature = "plugin-testbed"), allow(dead_code))]
+pub fn mark_ready() -> Result<(), &'static str> {
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    if let Some(session) = SESSION.get() {
+        let guard = session
+            .control
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(handle) = guard.as_ref() {
+            return handle.mark_ready().map_err(|error| error.message);
+        }
+    }
+    Ok(())
+}
+
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub fn release_session() {
-    if let Some(session) = SESSION.get()
-        && let Ok(mut guard) = session.lock.lock()
-        && let Some(mut lock) = guard.take()
-    {
-        lock.release();
+    if let Some(session) = SESSION.get() {
+        if let Ok(mut guard) = session.control.lock()
+            && let Some(handle) = guard.take()
+        {
+            handle.stop();
+        }
+        if let Ok(mut guard) = session.lock.lock()
+            && let Some(mut lock) = guard.take()
+        {
+            lock.release();
+        }
     }
 }
 
@@ -255,7 +536,9 @@ pub fn apply_tauri_directories<R: tauri::Runtime>(context: &mut tauri::Context<R
     if let Some(session) = SESSION.get() {
         use tauri::utils::config::{AppDirectoriesOverride, AppDirectoryOverrides};
         let paths = &session.paths;
-        context.config_mut().app.app_directories_override =
+        let minimal = matches!(session.mode, SessionMode::Minimal(_));
+        let config = context.config_mut();
+        config.app.app_directories_override =
             Some(AppDirectoriesOverride::Directories(AppDirectoryOverrides {
                 config: Some(paths.config.clone()),
                 data: Some(paths.data.clone()),
@@ -263,6 +546,13 @@ pub fn apply_tauri_directories<R: tauri::Runtime>(context: &mut tauri::Context<R
                 cache: Some(paths.cache.clone()),
                 log: Some(paths.logs.clone()),
             }));
+        if minimal {
+            let blank: tauri::Url = "about:blank".parse().expect("valid about:blank URL");
+            for window in &mut config.app.windows {
+                window.visible = false;
+                window.url = tauri::WebviewUrl::External(blank.clone());
+            }
+        }
     }
 }
 
@@ -326,6 +616,15 @@ mod tests {
         values.iter().map(OsString::from).collect()
     }
 
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+        move |name| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| OsString::from(value))
+        }
+    }
+
     #[test]
     fn absent_and_unknown_non_testbed_arguments_preserve_production_startup() {
         assert_eq!(parse_cli(args(&[])).expect("empty"), None);
@@ -333,7 +632,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_prepare_and_reset_and_rejects_bad_combinations() {
+    fn parses_prepare_reset_minimal_and_rejects_bad_combinations() {
         assert_eq!(
             parse_cli(args(&["--profile", "C:/tmp/p", "--prepare"])).expect("prepare"),
             Some(CliAction::Prepare(OsString::from("C:/tmp/p")))
@@ -342,10 +641,13 @@ mod tests {
             parse_cli(args(&["--reset-profile", "--profile=C:/tmp/p"])).expect("reset"),
             Some(CliAction::Reset(OsString::from("C:/tmp/p")))
         );
+        assert_eq!(
+            parse_cli(args(&["--profile", "C:/tmp/p"])).expect("minimal"),
+            Some(CliAction::Minimal(OsString::from("C:/tmp/p")))
+        );
         for invalid in [
             vec!["--prepare"],
             vec!["--reset-profile"],
-            vec!["--profile", "p"],
             vec!["--profile"],
             vec!["--profile", "--prepare"],
             vec!["--profile="],
@@ -358,16 +660,85 @@ mod tests {
         }
     }
 
+    #[test]
+    fn environment_opt_in_requires_data_dir_and_does_not_combine_with_cli() {
+        assert_eq!(
+            parse_request(
+                args(&[]),
+                env(&[
+                    ("BILIMUSIC_PLUGIN_TESTBED", "1"),
+                    ("BILIMUSIC_PLUGIN_TESTBED_DATA_DIR", "p")
+                ])
+            )
+            .expect("env minimal"),
+            Some(CliAction::Minimal(OsString::from("p")))
+        );
+        assert!(parse_request(args(&[]), env(&[("BILIMUSIC_PLUGIN_TESTBED", "1")])).is_err());
+        assert!(
+            parse_request(
+                args(&["--profile", "p"]),
+                env(&[
+                    ("BILIMUSIC_PLUGIN_TESTBED", "1"),
+                    ("BILIMUSIC_PLUGIN_TESTBED_DATA_DIR", "p")
+                ])
+            )
+            .is_err()
+        );
+        assert_eq!(
+            parse_request(args(&[]), env(&[("BILIMUSIC_PLUGIN_TESTBED", "0")])).expect("off"),
+            None
+        );
+        assert!(parse_request(args(&[]), env(&[("BILIMUSIC_PLUGIN_TESTBED", "yes")])).is_err());
+    }
+
+    #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+    #[test]
+    fn minimal_environment_validates_contract_offline_and_parent_pid() {
+        assert_eq!(
+            parse_minimal_config(env(&[])).expect("defaults"),
+            MinimalConfig {
+                ready_file: None,
+                parent_pid: None,
+            }
+        );
+        assert_eq!(
+            parse_minimal_config(env(&[
+                (
+                    "BILIMUSIC_PLUGIN_TESTBED_CONTRACT",
+                    "bilimusic.plugin-testbed/1"
+                ),
+                ("BILIMUSIC_PLUGIN_TESTBED_OFFLINE", "1"),
+                ("BILIMUSIC_PLUGIN_TESTBED_READY_FILE", "ready.json"),
+                ("BILIMUSIC_PLUGIN_TESTBED_PARENT_PID", "42"),
+            ]))
+            .expect("valid"),
+            MinimalConfig {
+                ready_file: Some(std::path::PathBuf::from("ready.json")),
+                parent_pid: Some(42),
+            }
+        );
+        assert!(parse_minimal_config(env(&[("BILIMUSIC_PLUGIN_TESTBED_CONTRACT", "2")])).is_err());
+        assert!(parse_minimal_config(env(&[("BILIMUSIC_PLUGIN_TESTBED_OFFLINE", "0")])).is_err());
+        assert!(
+            parse_minimal_config(env(&[("BILIMUSIC_PLUGIN_TESTBED_PARENT_PID", "0")])).is_err()
+        );
+        assert!(
+            parse_minimal_config(env(&[("BILIMUSIC_PLUGIN_TESTBED_PARENT_PID", "x")])).is_err()
+        );
+    }
+
     #[cfg(all(feature = "plugin-testbed", not(target_os = "windows")))]
     #[test]
     fn rejects_testbed_mode_on_unsupported_platforms() {
         for action in [
             CliAction::Prepare(OsString::from("profile")),
             CliAction::Reset(OsString::from("profile")),
+            CliAction::Minimal(OsString::from("profile")),
         ] {
             assert_eq!(execute(action), Some(2));
         }
         assert!(!is_active());
+        assert!(!is_minimal());
         assert!(temp_dir().is_none());
     }
 }
