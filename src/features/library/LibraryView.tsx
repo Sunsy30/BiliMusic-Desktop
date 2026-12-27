@@ -1,3 +1,4 @@
+import {LocalMusicView} from './LocalMusicView'
 import {PanelTransition} from '../../shared/PanelTransition'
 import {playbackClick} from '../../shared/playbackClick'
 import {LocateCurrentButton} from '../../shared/LocateCurrentButton'
@@ -50,11 +51,12 @@ import {PlaylistDuplicateReview, usePlaylistDuplicateNotice} from './PlaylistDup
 import {canEditPlaylistTracks} from './playlistEditing'
 import type {ImportedEntry, ImportedEntriesSnapshot} from '../../domain/importedEntry'
 
-export type LibraryTab = 'saved' | 'recent' | 'downloads'
+export type LibraryTab = 'saved' | 'recent' | 'downloads' | 'local'
 const libraryTabs: TabOption<LibraryTab>[] = [
   {id: 'saved', label: '已收藏'},
   {id: 'recent', label: '最近播放'},
-  {id: 'downloads', label: '下载'}
+  {id: 'downloads', label: '下载'},
+  {id: 'local', label: '本地音乐'}
 ]
 const trackIdentity = (track: Track) => track.id
 
@@ -70,7 +72,12 @@ export function MusicLibraryView({tab, onTabChange, fill, active = true}: {reado
         label="音乐库视图"
         className="library-tabs"
         fill={fill}
-        renderPanel={(pane, selected) => (pane === 'downloads' ? <DownloadsView active={active && selected} fill={fill} /> : <LibraryView fill={fill} recent={pane === 'recent'} active={active && selected} />)}
+        renderPanel={(pane, selected) => {
+          const visible = active && selected
+          if (pane === 'local') return <LocalMusicView active={visible} fill={fill} />
+          if (pane === 'downloads') return <DownloadsView active={visible} fill={fill} />
+          return <LibraryView fill={fill} recent={pane === 'recent'} active={visible} />
+        }}
       />
     </div>
   )

@@ -288,6 +288,17 @@ export const commands = {
 	operationTimelineClear: (options?: InvokeOptions) => __TAURI_INVOKE<null>("operation_timeline_clear", undefined, options),
 	diagnosticsSaveReport: (expectedAccountSession: string, operation: string | null, area: Area | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("diagnostics_save_report", { expectedAccountSession, operation, area }, options),
 	localPlaylistPick: (options?: InvokeOptions) => __TAURI_INVOKE<ExternalPlaylist_Serialize | null>("local_playlist_pick", undefined, options),
+	localMusicSummary: (expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<LocalMusicSummary>("local_music_summary", { expectedAccountSession }, options),
+	localMusicTracks: (expectedAccountSession: string, playlistId: string | null, offset: number, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize[]>("local_music_tracks", { expectedAccountSession, playlistId, offset, limit }, options),
+	localMusicCreatePlaylist: (expectedAccountSession: string, name: string, trackIds: string[] | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("local_music_create_playlist", { expectedAccountSession, name, trackIds }, options),
+	localMusicRenamePlaylist: (expectedAccountSession: string, playlistId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("local_music_rename_playlist", { expectedAccountSession, playlistId, name }, options),
+	localMusicDeletePlaylist: (expectedAccountSession: string, playlistId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("local_music_delete_playlist", { expectedAccountSession, playlistId }, options),
+	localMusicAddTracks: (expectedAccountSession: string, playlistId: string, trackIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("local_music_add_tracks", { expectedAccountSession, playlistId, trackIds }, options),
+	localMusicRemoveTracks: (expectedAccountSession: string, playlistId: string | null, trackIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("local_music_remove_tracks", { expectedAccountSession, playlistId, trackIds }, options),
+	localMusicImport: (expectedAccountSession: string, directory: boolean, options?: InvokeOptions) => __TAURI_INVOKE<LocalMusicImport>("local_music_import", { expectedAccountSession, directory }, options),
+	localMusicCover: (expectedAccountSession: string, trackId: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("local_music_cover", { expectedAccountSession, trackId }, options),
+	localMusicLyrics: (expectedAccountSession: string, trackId: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("local_music_lyrics", { expectedAccountSession, trackId }, options),
+	localMusicFillCover: (expectedAccountSession: string, trackId: string, coverUrl: string, options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize | null>("local_music_fill_cover", { expectedAccountSession, trackId, coverUrl }, options),
 	appDownloadUpdate: (requestId: string, onProgress: Channel<UpdateProgress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<null>("app_download_update", { requestId, onProgress }, options),
 	appInstallUpdate: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("app_install_update", { requestId }, options),
 	floatingLyricsConfigure: (locked: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_configure", { locked }, options),
@@ -2138,6 +2149,24 @@ export type LocalDataCounts = {
 export type LocalDataPreview = {
 	warnings: [string],
 } & Manifest;
+
+export type LocalMusicImport = {
+	cancelled: boolean,
+	imported: number,
+	duplicates: number,
+	failed: number,
+};
+
+export type LocalMusicPlaylist = {
+	id: string,
+	name: string,
+	count: number,
+};
+
+export type LocalMusicSummary = {
+	total: number,
+	playlists: LocalMusicPlaylist[],
+};
 
 export type LoudnessGain = {
 	gainDb: number | null,

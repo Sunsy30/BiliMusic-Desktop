@@ -194,6 +194,7 @@ def prepare_hap():
     shutil.copy2(ROOT / 'native/ohos-player/ohos/OutputGain.ets', ets / 'OutputGain.ets')
     shutil.copy2(ROOT / 'native/ohos-player/ohos/Artwork.ets', ets / 'Artwork.ets')
     shutil.copy2(ROOT / 'native/ohos-player/ohos/LocalBackup.ets', ets / 'LocalBackup.ets')
+    shutil.copy2(ROOT / 'native/ohos-player/ohos/LocalMusic.ets', ets / 'LocalMusic.ets')
     shutil.copy2(ROOT / 'native/ohos-player/ohos/WebDAV.ets', ets / 'WebDAV.ets')
     shutil.copy2(ROOT / 'native/ohos-player/ohos/NeteaseLogin.ets', ets / 'NeteaseLogin.ets')
     native_types = entry / 'src/main/cpp/types/libbilimusic_lib'

@@ -2,6 +2,7 @@ import {createContext, useCallback, useContext, useEffect, useMemo, useSyncExter
 import {getSharedVisualScheduler} from './sampler'
 import {logicalPlaybackIdentity, usePlayerStore} from '../player/playerStore'
 import {currentPlaybackSessionKey, playbackSessionKey} from '../player/playbackSession'
+import {isLocalTrack} from '../../domain/track'
 
 export type VisualPlaybackTrack = {
   readonly id: string
@@ -443,11 +444,12 @@ export const visualPlaybackCommands = Object.freeze({
   },
   setPlaybackMode: applyLivePlaybackMode,
   favorite: (callbacks: LiveVisualPlaybackCallbacks) => {
+    const track = usePlayerStore.getState().current
+    if (isLocalTrack(track)) return
     if (callbacks.onFavorite) {
       callbacks.onFavorite()
       return
     }
-    const track = usePlayerStore.getState().current
     if (track?.id && typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('bilimusic-favorite-toggle', {detail: track.id}))
   }
 })

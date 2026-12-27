@@ -38,13 +38,17 @@ export class NativeQueue {
   checkpointThreshold(): number { return this.autoResume ? this.threshold : -1; }
   private collection: boolean = false;
   update(args: QueueUpdate): boolean {
-    if (!Array.isArray(args.tracks) || args.tracks.length > 10000 || !['off','one','all'].includes(args.repeatMode) || !args.accountSession || !args.owner || !Number.isSafeInteger(args.version) || args.version <= 0) throw new Error('无效的播放队列');
+    if (!Array.isArray(args.tracks) || !['off','one','all'].includes(args.repeatMode) || !args.accountSession || !args.owner || !Number.isSafeInteger(args.version) || args.version <= 0) throw new Error('无效的播放队列');
     if (this.retiredOwners.has(args.owner)) return false;
     if (args.owner === this.owner && args.version <= this.version) return false;
     const previous = this.accountSession === args.accountSession ? this.expanded : {} as Record<string, QueueTrack[]>;
     const next: QueueTrack[] = [], expanded: Record<string, QueueTrack[]> = {}, seen: Set<string> = new Set();
+    let remoteCount = 0;
     for (const track of args.tracks) {
-      if (!track.id || !track.source || (track.source.provider !== 'bilibili' && !(track.source.provider === 'queue' && track.queueEntryId === track.id && track.queueId))) throw new Error('无效的队列歌曲');
+      if (!track.id || !track.source) throw new Error('无效的队列歌曲');
+      const local = track.source.provider === 'local' && track.id.startsWith('local:music:') && track.source.bvid === track.id;
+      if (!local && ++remoteCount > 10000) throw new Error('无效的播放队列');
+      if (!local && (track.source.provider !== 'bilibili' && !(track.source.provider === 'queue' && track.queueEntryId === track.id && track.queueId))) throw new Error('无效的队列歌曲');
       const parts = track.resolveParts ? previous[track.id] : undefined;
       if (parts) expanded[track.id] = parts;
       for (const item of parts ?? [track]) if (!seen.has(this.key(item))) { seen.add(this.key(item)); next.push(item); }

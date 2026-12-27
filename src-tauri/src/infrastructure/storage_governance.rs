@@ -998,6 +998,20 @@ impl StorageState {
         self.reserved_bytes(&volume_id)
     }
 
+    /// A system picker copies an unknown number of documents. Native code
+    /// rechecks current free space for each file against this minimum, which
+    /// includes in-flight reservations plus the normal user-data margin.
+    #[cfg(any(test, target_os = "android", target_os = "ios", target_env = "ohos"))]
+    pub(crate) fn import_margin(&self, path: &Path) -> u64 {
+        let Ok(space) = self.probe_fresh_path(path) else {
+            return self.thresholds.danger_bytes(0);
+        };
+        let check = self.check_space(&space.volume_id, &space, 0, WriteClass::UserData);
+        self.thresholds
+            .danger_bytes(space.total_bytes)
+            .saturating_add(check.reserved)
+    }
+
     pub fn register_reclaimer(&self, reclaimer: Arc<dyn StorageReclaimer>) {
         let mut reclaimers = self
             .inner
@@ -1747,6 +1761,21 @@ mod tests {
     }
 
     const VOLUME_SPACE_TTL_FOR_TEST: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn local_music_native_copy_margin_includes_other_reservations() {
+        let state = state_with_space(VolumeSpace {
+            total_bytes: 10_000,
+            available_bytes: 4_000,
+            volume_id: "vol-a".into(),
+        });
+        let path = Path::new("/vol-a/staging");
+        let initial = state.thresholds.danger_bytes(10_000);
+        let reservation = state.reserve(path, 250, WriteClass::UserData).unwrap();
+        assert_eq!(state.import_margin(path), initial + 250);
+        drop(reservation);
+        assert_eq!(state.import_margin(path), initial);
+    }
 
     #[test]
     fn reservations_gate_disposable_and_user_data_at_distinct_thresholds() {

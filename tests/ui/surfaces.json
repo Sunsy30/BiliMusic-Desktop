@@ -484,7 +484,8 @@
       "ListSkeleton",
       "OverlayRoot",
       "RowGroup",
-      "Select"
+      "Select",
+      "SharedDialog"
     ],
     "cases": [
       "controls",
@@ -503,6 +504,9 @@
       "src/features/library/LibraryArtworkEntry.tsx": "component",
       "src/features/library/LibraryEntry.tsx": "component",
       "src/features/library/LibraryView.tsx": "overlay",
+      "src/features/library/LocalMusicDialogs.tsx": "overlay",
+      "src/features/library/local-music.css": "styles",
+      "src/features/library/LocalMusicView.tsx": "overlay",
       "src/features/library/LinkedFolderView.tsx": "overlay",
       "src/features/library/LinkedMatchControls.tsx": "component",
       "src/features/library/LinkedSelectionActions.tsx": "overlay",
@@ -683,6 +687,7 @@
       "src-tauri/src/interface/recommendation.rs": "native",
       "src-tauri/src/ios_playback.rs": "native",
       "src-tauri/src/lib.rs": "native",
+      "src-tauri/src/native_playback/lyrics.rs": "native",
       "src-tauri/src/native_playback.rs": "native",
       "src-tauri/src/plugin_runtime/android_page.rs": "native",
       "src-tauri/src/plugin_runtime/page.js": "dynamic",

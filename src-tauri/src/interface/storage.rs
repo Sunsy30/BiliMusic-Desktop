@@ -137,6 +137,12 @@ pub async fn storage_overview(
             reclaimable: false,
         },
         ConsumerSpec {
+            id: "local_music",
+            paths: vec![super::local_music::private_root(&data_dir)],
+            limit_bytes: None,
+            reclaimable: false,
+        },
+        ConsumerSpec {
             id: "downloads",
             paths: download_files,
             limit_bytes: None,
@@ -230,6 +236,7 @@ mod tests {
         }
         for id in [
             "downloads",
+            "local_music",
             "main_database",
             "diagnostics",
             "playback_cache",

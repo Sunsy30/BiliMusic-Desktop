@@ -273,3 +273,15 @@ test('cloud, playlist, and listening history evidence uses only the declared rec
   assert.deepEqual(await issue('1'), {})
   assert.deepEqual(await issue('2'), {})
 })
+
+test('a local playback handle exposes no video identifiers and cannot resolve video chapters or enrich via video metadata', async () => {
+  const env = await fixture()
+  const id = 'local:music:00000000-0000-4000-8000-000000000001'
+  env.player.current = {...env.track, id, source: {provider: 'local', bvid: id, cid: 1, page: 1}}
+  const {track} = playerSnapshot(env.session)
+  assert.deepEqual(track.source, {provider: 'local'})
+  assert.ok(!JSON.stringify(track).includes(id))
+  await assert.rejects(musicHandlers['chapters.readCurrent'](env.session, {}), {code: 'unsupported'})
+  await assert.rejects(env.execute([{...env.enrichment, track: track.ref}]), {code: 'unsupported'})
+  assert.deepEqual(env.invokeCalls, [])
+})

@@ -1911,6 +1911,7 @@ pub(crate) fn audio_mime(path: &std::path::Path) -> Option<&'static str> {
         "flac" => Some("audio/flac"),
         "aac" => Some("audio/aac"),
         "wav" => Some("audio/wav"),
+        "ogg" | "opus" => Some("audio/ogg"),
         _ => None,
     }
 }

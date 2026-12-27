@@ -40,6 +40,31 @@ pub async fn cancel_netease_web_login<R: Runtime>(app: &tauri::AppHandle<R>) -> 
 }
 
 #[cfg(target_os = "android")]
+/// Rust supplies the private destination. Do not grant this operation a webview ACL.
+pub async fn pick_local_music<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    staging: &std::path::Path,
+    directory: bool,
+    reserve_bytes: u64,
+) -> Result<serde_json::Value, String> {
+    app.state::<Credentials<R>>()
+        .0
+        .run_mobile_plugin_async(
+            "pick_local_music",
+            serde_json::json!({
+                "staging": staging,
+                "directory": directory,
+                "reserveBytes": reserve_bytes,
+            }),
+        )
+        .await
+        .map_err(|err| match err {
+            tauri::plugin::mobile::PluginInvokeError::InvokeRejected(error) => error.to_string(),
+            _ => "无法打开本地音乐选择器，请重试".to_owned(),
+        })
+}
+
+#[cfg(target_os = "android")]
 pub async fn diagnostic_environment<R: Runtime>(
     app: &tauri::AppHandle<R>,
 ) -> Option<serde_json::Value> {

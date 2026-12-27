@@ -81,6 +81,10 @@ import type {SeasonSummary} from '../domain/bilibili'
 import {ScopedSearchField} from '../features/search/ScopedSearchField'
 import {SearchField} from '../features/search/SearchField'
 import {useSearchHistory} from '../features/search/useSearchHistory'
+import {LocalMusicDialogs} from '../features/library/LocalMusicDialogs'
+import {TrackLyricsDialog} from '../features/lyrics/TrackLyricsDialog'
+import {useArtworkUrl} from '../shared/useArtworkUrl'
+import {isLocalTrack} from '../domain/track'
 import {LibraryView, MusicLibraryView} from '../features/library/LibraryView'
 import {LyricsView} from '../features/lyrics/LyricsView'
 import {formatDuration} from '../shared/time'
@@ -297,7 +301,7 @@ export function App() {
     setSearchFocused(false)
   }, [embeddedView])
   const [feedbackLoginRequested, requestFeedbackLogin] = useState(false)
-  const [libraryTab, setLibraryTab] = useState<'saved' | 'recent' | 'downloads'>('saved')
+  const [libraryTab, setLibraryTab] = useState<'saved' | 'recent' | 'downloads' | 'local'>('saved')
   const [query, setQuery] = useState('')
   const [submittedQuery, setSubmittedQuery] = useState('')
   const searchScroll = useRef<HTMLDivElement>(null)
@@ -580,6 +584,7 @@ export function App() {
     />
   )
   const current = usePlayerStore(state => state.current)
+  const currentCover = useArtworkUrl(current?.coverUrl)
   const playingArtist = chapters.song?.artist ?? (current ? trackSubtitle(current) : '')
   const playingSummary = current?.album && !chapters.song ? `${playingArtist} · ${current.album}` : playingArtist
   useEffect(() => {
@@ -769,7 +774,7 @@ export function App() {
   const toggleCurrentFavorite = async (expectedId = current?.id) => {
     const latest = usePlayerStore.getState().current
     const epoch = accountEpoch()
-    if (!latest || latest.id !== expectedId || pageAccount !== epoch) return
+    if (!latest || isLocalTrack(latest) || latest.id !== expectedId || pageAccount !== epoch) return
     const id = latest.id
     const desired = !latest.liked
     const requests = favoriteRequests.current
@@ -1214,20 +1219,21 @@ export function App() {
       </span>
     </button>
   )
-  const barHeartButton = () => (
-    <button
-      className={current?.liked ? 'dock-heart liked' : 'dock-heart'}
-      data-visual-control="favorite"
-      data-visual-binding="favorite"
-      disabled={!current}
-      aria-busy={favoritePending}
-      aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'}
-      aria-pressed={Boolean(current?.liked)}
-      onClick={() => void toggleCurrentFavorite()}
-    >
-      <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
-    </button>
-  )
+  const barHeartButton = () =>
+    isLocalTrack(current) ? null : (
+      <button
+        className={current?.liked ? 'dock-heart liked' : 'dock-heart'}
+        data-visual-control="favorite"
+        data-visual-binding="favorite"
+        disabled={!current}
+        aria-busy={favoritePending}
+        aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'}
+        aria-pressed={Boolean(current?.liked)}
+        onClick={() => void toggleCurrentFavorite()}
+      >
+        <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
+      </button>
+    )
   const renderDock = () => {
     const detailDock = isMobile && !compactPlayer && lyricsOpen
     const browseDock = true
@@ -1345,9 +1351,9 @@ export function App() {
       <ExtensionTools />
       <PluginPermissionDialog />
       <div hidden={miniMode} className={`app-shell ${queueOpen ? 'queue-visible' : ''} ${desktopLyrics ? 'desktop-lyrics-present' : immersivePresent && !compactPlayer ? 'lyrics-immersive frame-browser' : ''}`}>
-        <ThemeBackdrop cover={current?.coverUrl} />
+        <ThemeBackdrop cover={currentCover} />
         {isMobile && <DockGlass />}
-        {isMobile && immersivePresent && !compactPlayer && <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" open={lyricsOpen} />}
+        {isMobile && immersivePresent && !compactPlayer && <LyricsBackdrop cover={currentCover} className="immersive-backdrop" open={lyricsOpen} />}
         <aside inert={browseInert || (queueSheet && queueOpen)} className="rail" aria-label="主导航" data-theme-part="sidebar" data-theme-variant="rail">
           <button
             className="brand-mark"
@@ -1622,9 +1628,9 @@ export function App() {
             </div>
             <RetainedStagePage key={`home:${pageAccount}`} active={homeActive} swipe>
               <section className="hero" data-material-role="surface" data-surface="featured" data-theme-part="card" data-theme-variant="featured">
-                {current?.coverUrl && (
+                {currentCover && (
                   <div className="hero-ambient" aria-hidden="true">
-                    <img src={current.coverUrl.replace(/^(?:http:)?\/\//, 'https://')} alt="" decoding="async" referrerPolicy="no-referrer" />
+                    <img src={currentCover.replace(/^(?:http:)?\/\//, 'https://')} alt="" decoding="async" referrerPolicy="no-referrer" />
                   </div>
                 )}
                 <div className="hero-copy">
@@ -1876,9 +1882,11 @@ export function App() {
                 <strong>{chapters.song?.title || current?.title || '尚未播放'}</strong>
                 <small>{current ? playingArtist : '选择一首歌开始'}</small>
               </div>
-              <button className={current?.liked ? 'icon-action liked' : 'icon-action'} aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'} aria-pressed={Boolean(current?.liked)} onClick={() => void toggleCurrentFavorite()} disabled={!current}>
-                <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
-              </button>
+              {!isLocalTrack(current) && (
+                <button className={current?.liked ? 'icon-action liked' : 'icon-action'} aria-label={current?.liked ? '取消喜欢当前歌曲' : '喜欢当前歌曲'} aria-pressed={Boolean(current?.liked)} onClick={() => void toggleCurrentFavorite()} disabled={!current}>
+                  <Heart size={19} fill={current?.liked ? 'currentColor' : 'none'} />
+                </button>
+              )}
             </div>
           </div>
           <QueueList open={queueOpen} visible={queuePresent} sorting={queueSorting} locateHost={queueLocateHost} />
@@ -1898,13 +1906,13 @@ export function App() {
         {!(isMobile && immersivePresent && !compactPlayer && isBuiltinLayoutSurface(normalSurfaceLayout)) && renderDock()}
         {desktopLyrics && (
           <div ref={desktopLyricsSurface} className="desktop-lyrics-surface lyrics-immersive" inert={!lyricsOpen}>
-            <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" />
+            <LyricsBackdrop cover={currentCover} className="immersive-backdrop" />
             {normalSurfaceLayout ? renderPlayerLayout(normalSurfaceLayout, isBuiltinLayoutSurface(normalSurfaceLayout) ? 'desktop-player-layout builtin-page-layout' : 'desktop-player-layout', 'desktop') : null}
           </div>
         )}
         {mobilePlayer.present && (
           <div ref={mobilePlayer.ref} data-player-moving="" className="mobile-player-surface lyrics-immersive" inert={!lyricsOpen || (queueSheet && queueOpen)}>
-            <LyricsBackdrop cover={current?.coverUrl} className="immersive-backdrop" />
+            <LyricsBackdrop cover={currentCover} className="immersive-backdrop" />
             {compactLayout ? renderPlayerLayout(compactLayout, isBuiltinLayoutSurface(compactLayout) ? 'builtin-page-layout builtin-compact-layout' : undefined, 'compact') : null}
           </div>
         )}
@@ -2002,6 +2010,7 @@ export function App() {
             </form>
           </OverlayRoot>
         )}
+        <LocalMusicDialogs lyrics={(track, onClose) => <TrackLyricsDialog track={track} onClose={onClose} />} />
         <TrackActionsHost
           onOpenDownloads={() => {
             setLibraryTab('downloads')

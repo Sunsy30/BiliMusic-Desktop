@@ -14,7 +14,10 @@ import {LargeDownloadDialogHost} from './DownloadDialog'
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {AlertCircle, ArrowLeft, Cloud, Download, Heart, Home, Library, Play, Search, Settings, Trash2} from '../shared/icons'
-import type {Track} from '../domain/track'
+import {LocalMusicDialogs} from '../features/library/LocalMusicDialogs'
+import {openLocal} from '../features/library/localMusicState'
+import {LargeLyricSearch} from './LyricSearch'
+import {isLocalTrack, type Track} from '../domain/track'
 import {Artwork} from '../shared/Artwork'
 import {captureBookmark, restoreView, type FocusBookmark} from './navigation'
 import {LargeKeyboardBar, dismissLargeKeyboard} from './keyboard'
@@ -233,6 +236,7 @@ export function LargeScreenApp() {
     }
   }, [route.kind])
   const favorite = async (track: Track) => {
+    if (isLocalTrack(track)) return
     if (toggling.current) return
     toggling.current = true
     const epoch = accountEpoch()
@@ -254,7 +258,7 @@ export function LargeScreenApp() {
   const favoriteCurrent = () => {
     if (current) void favorite(current).catch(e => setActionError(commandErrorMessage(e)))
   }
-  const showMenu = (track: Track, visibilityScope?: string, replaceVideo?: () => void, rowPrimary?: TrackActionRowPrimary) => setMenu({track, visibilityScope, replaceVideo, rowPrimary})
+  const showMenu = (track: Track, visibilityScope?: string, replaceVideo?: () => void, rowPrimary?: TrackActionRowPrimary) => (isLocalTrack(track) ? openLocal({kind: 'track', track}) : setMenu({track, visibilityScope, replaceVideo, rowPrimary}))
   const activePlaylist = route.kind === 'playlist' ? route.playlist : route.kind === 'player' ? route.previewFrom : undefined
   const filterKey = route.kind === 'folder' ? `folder:${route.id}` : activePlaylist ? `playlist:${activePlaylist.id}` : route.kind === 'collection' ? `collection:${route.item.bvid}` : `library:${tab}`
   const filterState: [string, (value: string) => void] = [filters[filterKey] || '', value => setFilters(previous => ({...previous, [filterKey]: value}))]
@@ -369,7 +373,8 @@ export function LargeScreenApp() {
               />
             </footer>
           )}
-          {queueOpen && <LargeQueue onClose={() => setQueueOpen(false)} onMore={track => setMenu({track, queue: true})} />}
+          <LocalMusicDialogs lyrics={(track, onClose) => <LargeLyricSearch track={track} onClose={onClose} />} />
+          {queueOpen && <LargeQueue onClose={() => setQueueOpen(false)} onMore={track => (isLocalTrack(track) ? openLocal({kind: 'track', track}) : setMenu({track, queue: true}))} />}
           {menu && (
             <LargeTrackActions
               key={menu.track.id}

@@ -10,6 +10,7 @@ const otherData: Record<string, [string, string]> = {
   plugin_blobs: ['插件文件', '可在「插件存储」中单独管理'],
   main_database: ['主数据库', '歌单、收藏与本机设置'],
   recommendations: ['推荐数据库', '推荐来源与偏好'],
+  local_music: ['本地音乐', '导入的音频副本，请在本地音乐中管理'],
   downloads: ['下载文件', '请在下载列表中逐首管理']
 }
 

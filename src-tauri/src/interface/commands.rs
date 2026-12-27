@@ -1049,7 +1049,7 @@ pub fn lyrics_save(
         .lock()
         .map_err(|_| CommandError::database("数据库正忙"))?;
     check_account_session(&connection, &expected_account_session)?;
-    if LibraryRepository::get(&connection, &track_id)
+    if LibraryRepository::get_playable(&connection, &track_id)
         .map_err(CommandError::database)?
         .is_none()
     {

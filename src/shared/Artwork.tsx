@@ -1,3 +1,4 @@
+import {useArtworkUrl} from './useArtworkUrl'
 import {ResourceArtwork} from './ResourceArtwork'
 import type {ArtworkSource} from './artworkQueue'
 import {Music2} from './icons'
@@ -21,7 +22,12 @@ type ArtworkProps = {
 }
 export function Artwork(props: ArtworkProps) {
   if (props.resource) return <ResourceArtwork source={props.resource} className={props.className} fallback={props.fallback ?? <Music2 aria-hidden="true" />} onError={props.onError} visualRole={props.visualRole} visualKey={props.visualKey} visualSession={props.visualSession} variant={props.variant} />
+  if (props.src?.startsWith('local:music:')) return <LocalArtwork {...props} />
   return <SourceArtwork {...props} />
+}
+function LocalArtwork(props: ArtworkProps) {
+  const src = useArtworkUrl(props.src)
+  return <SourceArtwork {...props} src={src} />
 }
 function SourceArtwork({src, className = '', fallback = <Music2 aria-hidden="true" />, adaptAspect = false, variant, onAspectRatio, imageOverlay, elementRef, onError, visualRole, visualKey, visualSession}: ArtworkProps) {
   const normalized = src?.replace(/^(?:http:)?\/\//, 'https://')

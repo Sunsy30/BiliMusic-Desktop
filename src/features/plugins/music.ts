@@ -14,7 +14,7 @@ import {showingOriginal, sourceKey} from '../../services/chapterSource'
 import {accountEpoch} from '../../services/accountScope'
 import {listOfficialChapters, readSavedChapters, writeSavedChapters, type SavedChapter, type SavedChapterSnapshot} from '../../services/playbackChapters'
 import {withTrackTitle} from '../../domain/sourceTitle'
-import type {Track} from '../../domain/track'
+import {isLocalTrack, type Track} from '../../domain/track'
 import type {LyricLine} from '../../domain/lyrics'
 import type {Season} from '../../domain/bilibili'
 import {type Call, type Grant, type PluginSession, confirm, failure, integer, list, page, record, requireAction, string} from './context'
@@ -37,7 +37,7 @@ export function trackInfo(session: PluginSession, track: Track) {
     album: track.album,
     artwork: artwork(session, track.coverUrl),
     durationMs: Math.round(track.durationSeconds * 1000),
-    source: {provider: 'bilibili', videoId: track.source.bvid, partId: String(track.source.cid), part: track.source.page}
+    source: isLocalTrack(track) ? {provider: 'local'} : {provider: 'bilibili', videoId: track.source.bvid, partId: String(track.source.cid), part: track.source.page}
   }
 }
 
@@ -203,6 +203,7 @@ async function chapters(session: PluginSession, call: Call) {
   const state = usePlayerStore.getState()
   if (!state.current) failure('not_found', '当前没有可以查看的章节')
   const track = state.current
+  if (isLocalTrack(track)) failure('unsupported', '本地歌曲没有视频章节')
   const identity = logicalPlaybackIdentity()
   const durationMs = Math.round((state.durationSeconds || track.durationSeconds) * 1000)
   const part = {bvid: track.source.bvid, cid: track.source.cid}
@@ -248,6 +249,7 @@ async function enrichPlayerTracks(session: PluginSession, call: Call, tracks: Tr
   const actions = list(enrich, MUSIC_LIMITS.tracks).map(raw => {
     const item = record(raw)
     const track = session.read<Track>('track', item.track)
+    if (isLocalTrack(track)) failure('unsupported', '本地歌曲不支持视频资料补全')
     const index = indexes.get(track.id)
     if (index === undefined) failure('invalid_argument', '补全曲目不在操作范围内')
     return {enrichment: resolveEnrichment(session, item), index}
@@ -276,6 +278,7 @@ async function playAction(session: PluginSession, call: Call) {
       const start = action.startAt === undefined ? 0 : integer(action.startAt, 0, tracks.length - 1)
       if (!tracks[start]) failure('invalid_argument', '请选择播放曲目')
       const summary = action.collection ? session.read<Season['summary']>('collection', action.collection) : undefined
+      if (summary && tracks.some(isLocalTrack)) failure('unsupported', '本地歌曲不属于视频合集')
       if (action.enrich !== undefined) await enrichPlayerTracks(session, call, tracks, action.enrich)
       const selected = tracks[start]
       requireAction(call)
@@ -492,6 +495,7 @@ export const musicHandlers: Record<string, Handler> = {
     const origin = args.origin ? record(args.origin) : undefined
     if (selected) {
       const track = session.read<Track>('track', selected)
+      if (isLocalTrack(track)) failure('unsupported', '本地歌曲不能用作匹配视频')
       return {decision: 'matched', candidates: [{track: trackInfo(session, track), score: 0, evidence: ['manual']}], chosen: selected, ...(await issueEnrichment(session, track, origin, identity))}
     }
     const sourceId = options && record(options).origin ? string(record(record(options).origin).recordId) : identity.title

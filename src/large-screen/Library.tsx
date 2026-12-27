@@ -1,3 +1,4 @@
+import {LocalMusicView} from '../features/library/LocalMusicView'
 import {WindowedRows} from '../shared/WindowedRows'
 import {useCollectionCatalog} from '../features/collections/useCollectionCatalog'
 import {ConfirmRemovalDialog} from '../shared/ConfirmRemovalDialog'
@@ -83,14 +84,14 @@ import {VideoDescriptionBody, videoDescriptionBvid} from '../features/video/Vide
 import type {TrackActionRowPrimary} from '../features/library/trackActionModel'
 import {cachedVideoDetail, cachedVideoPages} from '../services/videoPages'
 
-export type LibraryTab = 'playlists' | 'collections' | 'creators'
+export type LibraryTab = 'local' | 'playlists' | 'collections' | 'creators'
 export type Route =
   | {kind: 'home' | 'library' | 'search' | 'offline' | 'settings'}
   | {kind: 'extensions'; pluginId?: string}
   | {kind: 'plugin-settings'}
   | {kind: 'player'; previewFrom?: Playlist}
   | {kind: 'playlist'; playlist: Playlist}
-  | {kind: 'folder'; id: string; title: string; scope: LibraryTab}
+  | {kind: 'folder'; id: string; title: string; scope: Exclude<LibraryTab, 'local'>}
   | {kind: 'collection'; item: Collection; resume?: CollectionResumeRequest; parentRef?: string}
   | {kind: 'creator'; item: Collection; tab?: 'videos' | 'seasons'; query?: string; order?: CreatorVideoOrder}
 export type Navigate = (route: Route) => void
@@ -241,8 +242,8 @@ function CollectionCard({item, navigate, opener}: {readonly item: Collection; re
   )
 }
 export function LargeLibrary({tab, setTab, navigate, folder, filterState}: {readonly filterState?: FilterState; readonly tab: LibraryTab; readonly setTab: (tab: LibraryTab) => void; readonly navigate: Navigate; readonly folder?: Extract<Route, {kind: 'folder'}>}) {
-  const playlists = useQuery({queryKey: accountQueryKey('playlists'), queryFn: listPlaylists})
-  const collections = useQuery({queryKey: accountQueryKey('collections'), queryFn: listCollections})
+  const playlists = useQuery({queryKey: accountQueryKey('playlists'), queryFn: listPlaylists, enabled: tab !== 'local'})
+  const collections = useQuery({queryKey: accountQueryKey('collections'), queryFn: listCollections, enabled: tab !== 'local'})
   const prefs = useListPreferences(),
     preferences = prefs.data?.preferences || []
   const [filter, setFilter] = useFilter(filterState)
@@ -276,7 +277,7 @@ export function LargeLibrary({tab, setTab, navigate, folder, filterState}: {read
       )}
       {!folder && (
         <div className="large-tabs" role="tablist" aria-label="音乐库分类">
-          {(['playlists', 'collections', 'creators'] as const).map((t, i) => (
+          {(['playlists', 'collections', 'creators', 'local'] as const).map((t, i) => (
             <button
               role="tab"
               aria-selected={tab === t}
@@ -288,58 +289,62 @@ export function LargeLibrary({tab, setTab, navigate, folder, filterState}: {read
                 setTab(t)
               }}
             >
-              {['歌单', '收藏', '关注'][i]}
+              {['歌单', '收藏', '关注', '本地音乐'][i]}
             </button>
           ))}
         </div>
       )}
-      <div className={folder ? 'large-library-tools large-sticky-list-toolbar' : 'large-library-tools'}>
-        <ListFilter value={filter} onChange={setFilter} label={scope === 'creators' ? '查找关注的 UP 主' : '查找音乐库'} />
-        {!folder && <LargeLibraryImport key={scope} scope={scope} navigate={navigate} onViewCollections={() => setFilter('')} onImported={setImportNotice} />}
-      </div>
-      {importNotice && (
-        <p className="large-library-import-notice" role="status">
-          {importNotice}
-        </p>
-      )}
-      <Failure
-        error={error}
-        retry={() => {
-          void playlists.refetch()
-          void collections.refetch()
-        }}
-      />
-      <Failure error={opener.error} />
-      <div className="large-grid">
-        {scope === 'playlists' ? (
-          rankList(playlists.data || [], preferences, playlistEntity)
-            .filter(p => matches(p.name))
-            .map(p => <Card playlist key={p.id} id={`playlist-${p.id}`} title={p.name} subtitle={`${p.trackCount} ${p.biliFolderId ? '个视频' : '首'}`} cover={p.coverUrl} linked={Boolean(p.biliFolderId)} onClick={() => navigate({kind: 'playlist', playlist: p})} />)
-        ) : (
-          <>
-            {rankList(folders, preferences, f => `${scope === 'creators' ? 'creatorFolder' : 'collectionFolder'}:${f.id}`)
-              .filter(f => matches(f.name))
-              .map(f => (
-                <Card
-                  key={f.id}
-                  id={`folder-${f.id}`}
-                  folder
-                  creatorFolder={scope === 'creators' ? f.id : undefined}
-                  title={f.name}
-                  cover={scope === 'creators' ? undefined : collections.data?.items.find(i => i.folderId === f.id && i.coverUrl)?.coverUrl}
-                  onClick={() => navigate({kind: 'folder', id: f.id, title: f.name, scope})}
-                />
-              ))}
-            {rankList(items, preferences, i => `collection:${i.bvid}`)
-              .filter(i => matches(i.note || i.title))
-              .map(i => (
-                <CollectionCard key={i.bvid} item={i} navigate={navigate} opener={opener} />
-              ))}
-          </>
-        )}
-      </div>
-      {!error && !(scope === 'playlists' ? playlists.isPending || playlists.data?.length : collections.isPending || items.length || folders.length) && (
-        <Empty>{folder ? '暂无内容' : scope === 'creators' ? '可以从 B 站导入关注的 UP 主' : scope === 'collections' ? '可以从 B 站导入订阅合集' : '可以从 B 站导入收藏夹'}</Empty>
+      {scope === 'local' ? (
+        <LocalMusicView large />
+      ) : (
+        <>
+          <div className={folder ? 'large-library-tools large-sticky-list-toolbar' : 'large-library-tools'}>
+            <ListFilter value={filter} onChange={setFilter} label={scope === 'creators' ? '查找关注的 UP 主' : '查找音乐库'} />
+            {!folder && <LargeLibraryImport key={scope} scope={scope} navigate={navigate} onViewCollections={() => setFilter('')} onImported={setImportNotice} />}
+          </div>
+          {importNotice && (
+            <p className="large-library-import-notice" role="status">
+              {importNotice}
+            </p>
+          )}
+          <Failure
+            error={error}
+            retry={() => {
+              void playlists.refetch()
+              void collections.refetch()
+            }}
+          />
+          <Failure error={opener.error} />
+          <div className="large-grid">
+            {scope === 'playlists' ? (
+              rankList(playlists.data || [], preferences, playlistEntity)
+                .filter(p => matches(p.name))
+                .map(p => <Card playlist key={p.id} id={`playlist-${p.id}`} title={p.name} subtitle={`${p.trackCount} ${p.biliFolderId ? '个视频' : '首'}`} cover={p.coverUrl} linked={Boolean(p.biliFolderId)} onClick={() => navigate({kind: 'playlist', playlist: p})} />)
+            ) : (
+              <>
+                {rankList(folders, preferences, f => `${scope === 'creators' ? 'creatorFolder' : 'collectionFolder'}:${f.id}`)
+                  .filter(f => matches(f.name))
+                  .map(f => (
+                    <Card
+                      key={f.id}
+                      id={`folder-${f.id}`}
+                      folder
+                      creatorFolder={scope === 'creators' ? f.id : undefined}
+                      title={f.name}
+                      cover={scope === 'creators' ? undefined : collections.data?.items.find(i => i.folderId === f.id && i.coverUrl)?.coverUrl}
+                      onClick={() => navigate({kind: 'folder', id: f.id, title: f.name, scope})}
+                    />
+                  ))}
+                {rankList(items, preferences, i => `collection:${i.bvid}`)
+                  .filter(i => matches(i.note || i.title))
+                  .map(i => (
+                    <CollectionCard key={i.bvid} item={i} navigate={navigate} opener={opener} />
+                  ))}
+              </>
+            )}
+          </div>
+          {!error && !(scope === 'playlists' ? playlists.isPending || playlists.data?.length : collections.isPending || items.length || folders.length) && <Empty>{folder ? '暂无内容' : {creators: '可以从 B 站导入关注的 UP 主', collections: '可以从 B 站导入订阅合集', playlists: '可以从 B 站导入收藏夹'}[scope]}</Empty>}
+        </>
       )}
     </>
   )
