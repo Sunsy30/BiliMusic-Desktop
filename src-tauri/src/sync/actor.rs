@@ -89,6 +89,20 @@ impl Lease {
                 .all(|(d, n)| expected.get(d).copied().unwrap_or(0) == *n)
     }
     pub fn reserve(&mut self, domain: &str, previous: u64, next: u64) -> Result<(), String> {
+        if previous.checked_add(1) != Some(next) {
+            return Err("同步序号必须连续".into());
+        }
+        self.reserve_range(domain, previous, next)
+    }
+
+    // Seal the whole interval before SQLite publishes any dot. A rollback leaves
+    // the disk watermark ahead of SQLite, forcing a fresh actor on the next write.
+    pub(crate) fn reserve_range(
+        &mut self,
+        domain: &str,
+        previous: u64,
+        next: u64,
+    ) -> Result<(), String> {
         let lock = self.path.with_extension("reservation");
         let file = std::fs::OpenOptions::new()
             .create_new(true)
@@ -106,7 +120,7 @@ impl Lease {
         if disk.actor != self.identity.actor
             || disk.instance != self.identity.instance
             || disk.reserved.get(domain).copied().unwrap_or(0) != previous
-            || previous.checked_add(1) != Some(next)
+            || next <= previous
         {
             return Err("同步序号发生回退或并发写入，需先恢复写入身份".into());
         }

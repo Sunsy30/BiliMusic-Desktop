@@ -72,7 +72,20 @@ export async function nativeQueueEnvelope(
 }
 
 export async function writeNativeQueue(plugin: 'android-player' | 'ios-player' | 'ohos-player', ...args: Parameters<typeof nativeQueueEnvelope>) {
+  const epoch = accountEpoch()
   const envelope = await nativeQueueEnvelope(...args)
-  await invoke(`plugin:${plugin}|queue`, plugin === 'android-player' ? {data: JSON.stringify(envelope)} : envelope)
+  // Keep the complete native queue for background playback. Send track payloads
+  // in order, and publish order, visibility and play-next metadata only at commit.
+  const pageSize = 512
+  const total = envelope.tracks.length
+  const {owner, accountSession, version: revision, repeatMode, shuffled} = envelope
+  for (let offset = 0; offset < Math.max(total, 1); offset += pageSize) {
+    if (epoch !== accountEpoch()) throw new Error('ACCOUNT_SESSION_EXPIRED')
+    if (revision !== version) break
+    const header = offset + pageSize >= total ? envelope : {owner, accountSession, version: revision, repeatMode, shuffled}
+    const page = total <= pageSize ? envelope : {...header, tracks: envelope.tracks.slice(offset, offset + pageSize), pageOffset: offset, pageTotal: total}
+    await invoke(`plugin:${plugin}|queue`, plugin === 'android-player' ? {data: JSON.stringify(page)} : page)
+  }
+  if (epoch !== accountEpoch()) throw new Error('ACCOUNT_SESSION_EXPIRED')
   return envelope.accountSession
 }
