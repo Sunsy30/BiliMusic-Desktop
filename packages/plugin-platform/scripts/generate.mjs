@@ -11,8 +11,10 @@ export const packageDir = resolve(scriptDir, '..')
 const rootDir = resolve(packageDir, '../..')
 export const platformSourcePath = join(packageDir, 'src/platform.ts')
 export const timersSourcePath = join(packageDir, 'src/timers.ts')
+export const standardTimersSourcePath = join(packageDir, 'src/standard-timers.ts')
 export const rustGlobalsPath = join(packageDir, 'src/generated/rust-globals.ts')
 export const bootstrapPath = join(rootDir, 'src-tauri/src/plugin_runtime/bootstrap.mjs')
+export const standardRuntimePath = join(rootDir, 'src-tauri/src/plugin_runtime/standard_ui.mjs')
 export const outputPaths = {
   platform: join(packageDir, 'platform.js'),
   globals: join(packageDir, 'globals.d.mts'),
@@ -359,33 +361,43 @@ function assertNoDuplicateDeclarations(declarationGroups) {
   }
 }
 
-function validateDeclarations({platformDeclarations, timerDeclarations, rustDeclarations, runtimeGlobals, bootstrapGlobals}) {
+function validateDeclarations({platformDeclarations, timerDeclarations, standardTimerDeclarations, rustDeclarations, runtimeGlobals, bootstrapGlobals, standardRuntimeGlobals}) {
   assertSameNames('platform.ts declarations vs runtime globals', platformDeclarations.map(item => item.name).sort(), runtimeGlobals)
   assertSameNames('src/timers.ts declarations vs bootstrap globals', timerDeclarations.map(item => item.name).sort(), bootstrapGlobals)
-  assertNoDuplicateDeclarations([platformDeclarations, timerDeclarations, rustDeclarations])
+  assertSameNames('src/standard-timers.ts declarations vs standard runtime globals', standardTimerDeclarations.map(item => item.name).sort(), standardRuntimeGlobals)
+  assertNoDuplicateDeclarations([platformDeclarations, rustDeclarations])
+  assertNoDuplicateDeclarations([timerDeclarations, platformDeclarations, rustDeclarations])
+  assertNoDuplicateDeclarations([standardTimerDeclarations, platformDeclarations, rustDeclarations])
 }
 
-export function generateOutputs({platformSource = platformSourcePath, timersSource = timersSourcePath, rustGlobals = rustGlobalsPath, bootstrap = bootstrapPath} = {}) {
+function publicRuntimeGlobals(source) {
+  return discoverBootstrapGlobals(source).filter(name => !name.startsWith('__'))
+}
+
+export function generateOutputs({platformSource = platformSourcePath, timersSource = timersSourcePath, standardTimersSource = standardTimersSourcePath, rustGlobals = rustGlobalsPath, bootstrap = bootstrapPath, standardRuntime = standardRuntimePath} = {}) {
   const platform = compileTypeScript(platformSource, {declarationOnly: false})
   const timers = compileTypeScript(timersSource, {declarationOnly: true})
+  const standardTimers = compileTypeScript(standardTimersSource, {declarationOnly: true})
   if (!existsSync(rustGlobals)) {
     const relativeGlobals = relative(rootDir, rustGlobals)
     throw new Error(`Missing generated Rust/Specta types at ${relativeGlobals}. Run the Rust exporter before building @bilimusic/plugin-platform.`)
   }
   const platformDeclarations = collectGeneratedDeclarations(platform.dts, 'platform')
   const timerDeclarations = collectGeneratedDeclarations(timers.dts, 'timers')
+  const standardTimerDeclarations = collectGeneratedDeclarations(standardTimers.dts, 'standard-timers')
   const rustDeclarations = collectRustTypeDeclarations(readFileSync(rustGlobals, 'utf8'))
 
   const runtimeGlobals = discoverRuntimeGlobals(`(() => {\n${indentLines(platform.js.trimEnd(), '  ')}\n})()`)
   const bootstrapGlobals = discoverBootstrapGlobals(readFileSync(bootstrap, 'utf8'))
-  validateDeclarations({platformDeclarations, timerDeclarations, rustDeclarations, runtimeGlobals, bootstrapGlobals})
+  const standardRuntimeGlobals = publicRuntimeGlobals(readFileSync(standardRuntime, 'utf8'))
+  validateDeclarations({platformDeclarations, timerDeclarations, standardTimerDeclarations, rustDeclarations, runtimeGlobals, bootstrapGlobals, standardRuntimeGlobals})
 
   const runtimeJs = `// @generated from packages/plugin-platform/src/platform.ts by packages/plugin-platform/scripts/generate.mjs; do not edit.\n\n(() => {\n${indentLines(platform.js.trimEnd(), '  ')}\n})()\n`
   const sharedDeclarations = [...platformDeclarations, ...rustDeclarations]
   const outputs = {
     [outputPaths.platform]: runtimeJs,
     [outputPaths.globals]: renderGlobalsEntry(sharedDeclarations),
-    [outputPaths.standard]: renderReferencedEntry('standard', 'standard page sandbox globals without logic timers', []),
+    [outputPaths.standard]: renderReferencedEntry('standard', 'standard page sandbox globals with standard page timers', standardTimerDeclarations),
     [outputPaths.logic]: renderReferencedEntry('logic', 'logic entry sandbox globals with host-bootstrap timers', timerDeclarations)
   }
   const formattedOutputs = Object.fromEntries(Object.entries(outputs).map(([path, content]) => [path, formatGeneratedOutput(path, content)]))
@@ -393,11 +405,12 @@ export function generateOutputs({platformSource = platformSourcePath, timersSour
     sources: [
       {label: relative(rootDir, platformSource), text: readFileSync(platformSource, 'utf8')},
       {label: relative(rootDir, timersSource), text: readFileSync(timersSource, 'utf8')},
+      {label: relative(rootDir, standardTimersSource), text: readFileSync(standardTimersSource, 'utf8')},
       {label: relative(rootDir, rustGlobals), text: readFileSync(rustGlobals, 'utf8')}
     ],
     outputs: formattedOutputs
   })
-  return {outputs: formattedOutputs, runtimeGlobals, bootstrapGlobals, platformDeclarations, timerDeclarations, rustDeclarations}
+  return {outputs: formattedOutputs, runtimeGlobals, bootstrapGlobals, standardRuntimeGlobals, platformDeclarations, timerDeclarations, standardTimerDeclarations, rustDeclarations}
 }
 
 function main() {

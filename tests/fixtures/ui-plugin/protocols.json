@@ -153,7 +153,8 @@
     "standard-ui.input",
     "standard-ui.overlay",
     "standard-ui.controls",
-    "standard-ui.menu"
+    "standard-ui.menu",
+    "standard-ui.timers"
   ],
   "examples": {
     "BrowseRequest": {

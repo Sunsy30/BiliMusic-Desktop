@@ -587,6 +587,8 @@ enum ActiveInvocationKind<'js> {
     Standard {
         promise: Promise<'js>,
         opening: Option<standard::StandardOpen<'js>>,
+        page: String,
+        timer: bool,
     },
 }
 
@@ -635,8 +637,8 @@ fn apply_invocation_env<'js>(
             .set_invocation
             .call::<_, ()>((active.id,))
             .map_err(|_| budget.failure(logic_ctx)),
-        ActiveInvocationKind::Standard { .. } => {
-            pages.set_invocation(ui_ctx, budget, Some(active.id))
+        ActiveInvocationKind::Standard { page, .. } => {
+            pages.set_invocation(ui_ctx, budget, Some(active.id), Some(page))
         }
     }
 }
@@ -727,6 +729,18 @@ fn poll_active<'js>(
         match result {
             Some(Ok(value)) => {
                 let cancelled = active.cancel_processed.or_else(|| active.state.reason());
+                // Resolving a nested timeout may run its parent's continuation
+                // in this microtask turn. Drain its capability replies before
+                // releasing the child invocation that owns those requests.
+                if cancelled.is_none()
+                    && matches!(
+                        active.kind,
+                        ActiveInvocationKind::Standard { timer: true, .. }
+                    )
+                    && pages.pending_count(ui_ctx, budget, true)? > 0
+                {
+                    return Ok(None);
+                }
                 let convert_factory = cancelled.is_none()
                     && matches!(
                         &active.kind,
@@ -734,7 +748,9 @@ fn poll_active<'js>(
                     );
                 if convert_factory {
                     let advance = match &mut active.kind {
-                        ActiveInvocationKind::Standard { promise, opening } => {
+                        ActiveInvocationKind::Standard {
+                            promise, opening, ..
+                        } => {
                             let Some(open) = opening.as_mut() else {
                                 unreachable!();
                             };
@@ -790,7 +806,7 @@ fn poll_active<'js>(
                 return Ok(Some((Err(failure), opening)));
             }
             None => {
-                let pending = pages.pending_count(ui_ctx, budget)?;
+                let pending = pages.pending_count(ui_ctx, budget, false)?;
                 if let Some(reason) = active.cancel_processed.or_else(|| active.state.reason()) {
                     if active.cancel_processed.is_some() || pending == 0 {
                         let opening = take_opening(active);
@@ -867,13 +883,16 @@ fn settle_ready<'js, W: Write>(
                 let invocation = active.remove(index);
                 input.finish(invocation.id);
                 if let Some(mut open) = opening {
+                    let page = open.page().to_owned();
                     if outcome.is_ok() && open.is_handler() {
                         let handler = open.take_handler().expect("opening handler checked");
                         if !pages.finish_opening(open.page(), open.reservation(), handler) {
+                            pages.close_page_best_effort(ui_ctx, &page);
                             outcome = Err(standard::stale());
                         }
                     } else {
                         pages.release_opening(open.page(), open.reservation());
+                        pages.close_page_best_effort(ui_ctx, &page);
                     }
                 }
                 outbox
@@ -900,7 +919,9 @@ fn settle_ready<'js, W: Write>(
             }
             Err(failure) => {
                 if let Some(open) = take_opening(&mut active[index]) {
+                    let page = open.page().to_owned();
                     pages.release_opening(open.page(), open.reservation());
+                    pages.close_page_best_effort(ui_ctx, &page);
                 }
                 let invocation = active.remove(index);
                 input.finish(invocation.id);
@@ -1092,6 +1113,7 @@ fn session<'js>(
                 let started = if let Some(failure) = mode_failure {
                     Err(failure)
                 } else if method == "$standard" {
+                    let timer = args["message"]["kind"] == "timer";
                     pages
                         .start(&ui, args, Some(id), budget)
                         .map(|job| ActiveInvocation {
@@ -1102,6 +1124,8 @@ fn session<'js>(
                             kind: ActiveInvocationKind::Standard {
                                 promise: job.promise,
                                 opening: job.opening,
+                                page: job.page,
+                                timer,
                             },
                             job_failure: None,
                             pending_failure: None,
@@ -1176,6 +1200,7 @@ fn session<'js>(
                         let forced_here = budget.forced();
                         budget.end();
                         input.finish(id);
+                        outbox.borrow_mut().flush(&mut output)?;
                         protocol::write(
                             &mut output,
                             &WorkerFrame::Return {

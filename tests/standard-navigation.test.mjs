@@ -42,6 +42,7 @@ async function setup(t, dispatch, navigation = 'push', invocations = null) {
     if (!message) return null
     if (message.kind === 'open') worker = await create(page, message.value)
     if (message.kind === 'dispatch') return dispatch(message)
+    if (message.kind === 'suspend' || message.kind === 'resume') return {}
     return worker(message)
   }
   t.after(() => {
@@ -271,7 +272,8 @@ test('only a passive avatar and title group above a nested track list becomes a 
 
 for (const mode of ['back', 'suspend', 'lost response']) {
   test(`a child batch pending delivery never blocks parent recovery on ${mode}`, async t => {
-    const {page, current, press} = await setup(t, () => 'Child')
+    const calls = []
+    const {page, current, press} = await setup(t, () => 'Child', 'push', calls)
     const original = globalThis.send
     const gate = Promise.withResolvers()
     const commits = []
@@ -294,6 +296,11 @@ for (const mode of ['back', 'suspend', 'lost response']) {
     gate.resolve()
     await child
     await tick()
+    if (mode === 'suspend') {
+      assert.equal(page.visible, false)
+      assert.ok(calls.some(entry => entry.message?.kind === 'state' && entry.message.value === 'Home'))
+      assert.ok(!calls.some(entry => entry.message?.kind === 'resume'))
+    }
     if (mode !== 'back') await page.show(undefined)
     assert.equal(page.status.getState().error, false)
     assert.equal(current(), 'Home')
@@ -309,14 +316,91 @@ for (const mode of ['back', 'suspend', 'lost response']) {
   })
 }
 
-test('resuming an idle page reuses its tree without IPC', async t => {
+test('resuming an idle page reuses its tree after notifying the host of suspend', async t => {
   const calls = []
   const {page, current} = await setup(t, () => 'Child', 'push', calls)
   const before = calls.length
   page.suspend()
   await page.show(undefined)
   assert.equal(current(), 'Home')
-  assert.equal(calls.length, before)
+  const extra = calls.slice(before)
+  assert.deepEqual(
+    extra.map(entry => entry.message.kind),
+    ['suspend', 'resume']
+  )
+  assert.equal(extra[0].command, 'extension_standard_view')
+  assert.equal(extra[0].message.kind, 'suspend')
+  assert.equal(extra[0].requestId, undefined)
+  page.destroy()
+})
+test('a failed resume can be retried without recreating the page', async t => {
+  const {page, current} = await setup(t, () => 'Child')
+  const original = globalThis.send
+  let attempts = 0
+  globalThis.send = async args => {
+    if (args.message?.kind === 'resume' && ++attempts === 1) throw new Error('interrupted')
+    return original(args)
+  }
+  page.suspend()
+  await page.show('Resumed')
+  assert.equal(page.status.getState().error, true)
+  await page.retry()
+  assert.equal(attempts, 2)
+  assert.equal(current(), 'Resumed')
+  assert.equal(page.status.getState().error, false)
+  page.destroy()
+})
+
+test('resume waits until the host receives the page suspension', async t => {
+  const calls = []
+  const {page, current} = await setup(t, () => 'Child', 'push', calls)
+  const original = globalThis.send
+  const gate = Promise.withResolvers()
+  let seenSuspend = false
+  globalThis.send = async args => {
+    if (args.message?.kind === 'suspend') {
+      seenSuspend = true
+      await gate.promise
+    }
+    return original(args)
+  }
+  const before = calls.length
+  page.suspend()
+  const resumed = page.show('Resumed')
+  await tick()
+  assert.equal(seenSuspend, true)
+  assert.deepEqual(
+    calls.slice(before).map(entry => entry.message?.kind),
+    [],
+    'state update waits for the suspension command to finish'
+  )
+  gate.resolve()
+  await resumed
+  await tick()
+  const after = calls.slice(before).map(entry => entry.message?.kind)
+  assert.deepEqual(after.slice(0, 3), ['suspend', 'resume', 'state'])
+  assert.equal(current(), 'Resumed')
+  page.destroy()
+})
+test('exit and suspend share one host suspension notice and reopening allows another', async t => {
+  const calls = []
+  const {page} = await setup(t, () => 'Child', 'push', calls)
+  const before = calls.length
+  page.exit()
+  page.suspend()
+  await tick()
+  assert.deepEqual(
+    calls.slice(before).map(entry => entry.message?.kind),
+    ['suspend']
+  )
+  await page.show('Again')
+  await tick()
+  page.suspend()
+  await tick()
+  assert.deepEqual(
+    calls.slice(before).map(entry => entry.message?.kind),
+    ['suspend', 'resume', 'state', 'ack', 'suspend']
+  )
   page.destroy()
 })
 

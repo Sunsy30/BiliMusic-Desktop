@@ -20,7 +20,7 @@ test('generated request, result and UI fixtures reject undeclared fields', () =>
 test('standard UI v2 advertises only the delivered primitives and feature tokens', () => {
   assert.equal(protocols['standard-ui'], 2)
   assert.deepEqual(features, [...STANDARD_UI_FEATURES])
-  assert.deepEqual([...STANDARD_UI_FEATURES], ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu'])
+  assert.deepEqual([...STANDARD_UI_FEATURES], ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu', 'standard-ui.timers'])
   assert.equal(HOST_ICON_SLOTS.length, 143)
   assert.equal(ICON_THEME_SLOTS.length, 152)
   for (const slot of ['calendar-days', 'x', 'chevron-down', 'list-music', 'more-horizontal']) assert.ok(HOST_ICON_SLOTS.includes(slot), slot)
@@ -29,7 +29,7 @@ test('standard UI v2 advertises only the delivered primitives and feature tokens
     assert.equal(ICON_THEME_SLOTS.includes(slot), true, slot)
   }
   assert.ok(features.every(token => token.startsWith('standard-ui.')))
-  for (const absent of ['standard-ui.timers', 'standard-ui.async-state']) {
+  for (const absent of ['standard-ui.async-state']) {
     assert.equal(features.includes(absent), false)
   }
   for (const name of ['Stack', 'Grid', 'Text', 'Input', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon', 'IconButton', 'Pressable', 'Progress', 'Status', 'Dialog', 'DialogFooter']) {

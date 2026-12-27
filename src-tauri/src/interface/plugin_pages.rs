@@ -692,11 +692,23 @@ pub async fn extension_standard_view(
     if page.is_empty() || page.len() > 128 {
         return Err(stale());
     }
-    if message["kind"] == "close" {
-        host.cancel_page_jobs(&owner.owner.id, &page);
+    // Only TimerHub may construct an expiry job.
+    if message["kind"] == "timer" {
+        return Err(stale());
+    }
+    match message["kind"].as_str() {
+        Some("close") => {
+            host.cancel_page_jobs(&owner.owner.id, &page);
+            owner.runtime.page_closed(&page);
+        }
+        Some("suspend") if !owner.runtime.page_is_closed(&page) => {
+            host.cancel_page_jobs(&owner.owner.id, &page);
+            owner.runtime.page_suspended(&page);
+        }
+        _ => {}
     }
     let page_kind = match message["kind"].as_str() {
-        Some("open" | "close" | "ack" | "resync") => PageJobKind::Control,
+        Some("open" | "close" | "suspend" | "resume" | "ack" | "resync") => PageJobKind::Control,
         _ => PageJobKind::Ordinary,
     };
     if !owner.owner.is_current(app).await?

@@ -17,7 +17,15 @@ scope.__bilimusicStandardSend = (frame: string) => {
   frames.push(JSON.parse(frame) as Frame)
 }
 const code = `${source}\nexport function __state() { return {pending, buckets} }\n`
+const originalTimers = {
+  setTimeout: Object.getOwnPropertyDescriptor(globalThis, 'setTimeout'),
+  clearTimeout: Object.getOwnPropertyDescriptor(globalThis, 'clearTimeout')
+}
 const runtime = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
+for (const key of ['setTimeout', 'clearTimeout'] as const) {
+  const descriptor = originalTimers[key]
+  if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+}
 const state = runtime.__state() as SessionState
 
 function reset() {

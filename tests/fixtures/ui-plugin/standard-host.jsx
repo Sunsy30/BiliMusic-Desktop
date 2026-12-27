@@ -90,6 +90,7 @@ export function setup() {
     if (cmd === 'extension_cancel') return null
     if (cmd !== 'extension_standard_view') throw Error(cmd)
     const {page, message} = args
+    if (message.kind === 'suspend' || message.kind === 'resume') return {}
     if (message.kind === 'dispatch') {
       if (message.action === 'tab') return message.payload
       window.lastSong = message.payload

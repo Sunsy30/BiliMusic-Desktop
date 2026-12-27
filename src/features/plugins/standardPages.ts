@@ -131,6 +131,8 @@ export class StandardPage {
   private alive = true
   private active = true
   private exited = false
+  private notifiedSuspend = false
+  private suspending: Promise<void> = Promise.resolve()
   private opened = false
   private initial: unknown
   private version = 0
@@ -193,6 +195,21 @@ export class StandardPage {
     if (!this.pendingRequests.delete(requestId)) return
     void invoke('extension_cancel', {requestId}).catch(() => undefined)
   }
+  private noticeSuspend() {
+    if ('directory' in this.declaration || !this.alive || this.notifiedSuspend) return
+    this.notifiedSuspend = true
+    const notice = () =>
+      invoke('extension_standard_view', {
+        instance: this.session.instance,
+        id: this.declaration.id,
+        page: this.id,
+        message: {kind: 'suspend'}
+      }).then(
+        () => undefined,
+        () => undefined
+      )
+    this.suspending = this.suspending.then(notice, notice)
+  }
   private cancelPending() {
     for (const requestId of [...this.pendingRequests]) this.cancelRequest(requestId)
   }
@@ -206,6 +223,7 @@ export class StandardPage {
     this.exited = true
     ++this.version
     this.runtime.invalidate()
+    this.noticeSuspend()
     this.cancelPending()
     this.status.setState({exited: true})
   }
@@ -302,6 +320,22 @@ export class StandardPage {
       this.status.setState({loading: false, error: false})
       return
     }
+    if (this.opened && this.notifiedSuspend) {
+      // A hidden page can exchange resync/state messages to restore a parent.
+      // Only a real show may re-enable timers, including when the tree is idle.
+      this.suspending = this.suspending
+        .catch(() => undefined)
+        .then(async () => {
+          if (!this.visible || this.exited) return
+          try {
+            await this.call({kind: 'resume'})
+          } catch (error) {
+            this.notifiedSuspend = true
+            throw error
+          }
+        })
+    }
+    this.notifiedSuspend = false
     const revision = ++this.version
     const restoring = this.restoring?.route
     const reset = initial !== undefined && (this.history.length || this.pushing || this.restoring)
@@ -311,6 +345,8 @@ export class StandardPage {
     this.initial = this.latest
     this.accountRoutes()
     try {
+      await this.suspending
+      if (!this.alive || revision !== this.version) return
       await this.showRuntime(initial, restoring)
       this.opened = true
       this.check()
@@ -328,6 +364,7 @@ export class StandardPage {
     if (this.alive) this.status.setState({loading: false, error: true})
   }
   async retry() {
+    if (this.visible && this.notifiedSuspend) return this.show(this.latest)
     if (!this.opened && !this.runtime.tree.incomplete) return this.show(this.initial)
     try {
       await this.runtime.retry(this.latest)
@@ -434,6 +471,7 @@ export class StandardPage {
   suspend = () => {
     this.active = false
     this.runtime.invalidate()
+    this.noticeSuspend()
     this.cancelPending()
     if (this.pushing?.applying) void this.restore(this.pushing.from)
     else if (this.restoring) void this.restore(this.restoring.route)

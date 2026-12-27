@@ -140,6 +140,7 @@ test('standard page content and interactive are observed from real rendering, no
     async invoke(command, payload) {
       operations.push(command)
       if (command === 'extension_standard_view') {
+        if (payload.message.kind === 'suspend' || payload.message.kind === 'resume') return undefined
         if (payload.message.kind === 'open') {
           await gate.promise
           ui ??= await standardTree(payload.page, payload.message.value)
@@ -318,6 +319,7 @@ test('click timeline is reused by views.open and standard local open does not fa
   globalThis.timelinePages = {
     async invoke(command, payload) {
       if (command === 'extension_standard_view') {
+        if (payload.message.kind === 'suspend' || payload.message.kind === 'resume') return undefined
         if (payload.message.kind === 'open') {
           await gate.promise
           ui ??= await standardTree(payload.page, payload.message.value)
@@ -481,6 +483,7 @@ test('disabled timeline skips page interaction DOM queries', async t => {
   globalThis.timelinePages = {
     async invoke(command, payload) {
       if (command === 'extension_standard_view') {
+        if (payload.message.kind === 'suspend' || payload.message.kind === 'resume') return undefined
         if (payload.message.kind === 'open') {
           await gate.promise
           ui ??= await standardTree(payload.page, payload.message.value)
