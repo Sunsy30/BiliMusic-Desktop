@@ -41,6 +41,14 @@ afterEach(() => {
 })
 
 describe('StorageOverviewContent', () => {
+  test('keeps private audio imports out of cache cleanup', () => {
+    const data = {...normal, consumers: [...normal.consumers, {...normal.consumers[2], id: 'local_music'}]}
+    render(<StorageOverviewContent data={data} onRefresh={vi.fn()} />)
+    const items = within(screen.getByRole('list', {name: '其他应用占用'}))
+    expect(items.getByText('本地音乐')).toBeTruthy()
+    expect(items.getByText(/导入的音频副本/)).toBeTruthy()
+  })
+
   test('renders volume summary, total and compact consumer rows with right-aligned full sizes', () => {
     const onRefresh = vi.fn()
     const {container} = render(<StorageOverviewContent data={normal} onRefresh={onRefresh} />)

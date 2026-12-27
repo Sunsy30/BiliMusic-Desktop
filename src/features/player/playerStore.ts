@@ -1257,7 +1257,9 @@ export const usePlayerStore = create<PlayerState>()(
             if (request === playRequest) set({status: 'error', error: playbackIssue('audio-source', error, 'B 站视频已失效')})
             return
           }
-          if (useOfflinePlayback.getState().offline && typeof error === 'object' && error !== null && 'code' in error && error.code === 'offline_unavailable') {
+          // Local files stay in the offline projection. Advancing as if playback
+          // ended would immediately reselect a missing file in repeat mode.
+          if (!isLocalTrack(track) && useOfflinePlayback.getState().offline && typeof error === 'object' && error !== null && 'code' in error && error.code === 'offline_unavailable') {
             useOfflinePlayback.setState(state => ({
               library: state.library ? indexOfflineTracks([...state.library.byId.values()].filter(item => item.id !== track.id)) : null
             }))

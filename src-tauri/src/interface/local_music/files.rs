@@ -138,7 +138,7 @@ fn fingerprint(path: &Path) -> io::Result<String> {
     Ok(STANDARD.encode(digest.finish().as_ref()))
 }
 
-fn private_root(data: &Path) -> PathBuf {
+pub(crate) fn private_root(data: &Path) -> PathBuf {
     data.join("local-music")
 }
 

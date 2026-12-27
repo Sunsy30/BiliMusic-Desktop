@@ -3,6 +3,7 @@
 mod files;
 #[cfg(all(desktop, not(target_env = "ohos")))]
 pub(super) use files::filename_metadata;
+pub(super) use files::private_root;
 mod import;
 #[cfg(test)]
 mod tests;

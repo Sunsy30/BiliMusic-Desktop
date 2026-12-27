@@ -1823,6 +1823,26 @@ test('play next works after a downloaded part without replacing its unresolved v
   assert.equal(store.getState().current.id, '3')
 })
 
+test('missing local audio stops with an actionable error without skipping or retrying offline', async () => {
+  for (const repeatMode of ['off', 'one', 'all']) {
+    const {store, module} = setup()
+    const id = 'local:music:00000000-0000-4000-8000-000000000001'
+    const song = {...track('1'), id, source: {provider: 'local', bvid: id, cid: 1, page: 1}}
+    module.useOfflinePlayback.setState({offline: true, library: module.indexOfflineTracks([])})
+    store.setState({repeatMode})
+    let attempts = 0
+    globalThis.testApi.plan = async () => {
+      if (++attempts > 1) throw new Error('unexpected retry')
+      throw {code: 'offline_unavailable', message: '本地音频文件不可用，请检查文件位置或重新导入', retryable: false}
+    }
+    await store.getState().playFromList([song], id)
+    assert.equal(attempts, 1)
+    assert.equal(store.getState().status, 'error')
+    assert.match(store.getState().error.message, /重新导入/)
+    assert.equal(store.getState().queue[0].id, id)
+  }
+})
+
 test('local library rows restore, skip offline and keep the original queue without requesting video quality or syncing positions', async () => {
   const tracks = [1, 2, 3].map(n => {
     const id = 'local:music:00000000-0000-4000-8000-' + String(n).padStart(12, '0')
