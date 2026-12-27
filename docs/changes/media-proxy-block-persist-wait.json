@@ -1,0 +1,10 @@
+{
+  "pr": 359,
+  "kind": "internal",
+  "platforms": [
+    "windows",
+    "windows-arm64"
+  ],
+  "summary": "修复 media_proxy 全块响应测试对后台缓存写入时序的偶发假设。",
+  "detail": "decoder_gets_first_packet_before_rest_of_cache_block_arrives 在读完指定 range 响应后立即断言 cache used_bytes == CHUNK_SIZE，但后台 cache.write 可能尚未持久化完成（Windows 复现 1/5）。测试改为与相邻流式测试相同的 2 秒有界轮询等待缓存完成，保留原断言且不改动生产代码；修复后目标测试 12/12 通过。仅调整本地测试时序，不改变发布行为。"
+}
