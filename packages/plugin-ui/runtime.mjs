@@ -71,3 +71,72 @@ export function coverSnapshot(_page, _version) { }
 export function isActive(page, _generation) {
     return activePages.has(page);
 }
+/**
+ * Report whether any dirty render is pending for a page.
+ *
+ * @param _page page identifier.
+ * @returns whether a dirty render is pending.
+ */
+export function pendingDirty(_page) {
+    return false;
+}
+/**
+ * Report whether any Preact frame work is pending.
+ *
+ * @returns whether a frame tick is pending.
+ */
+export function pendingFrame() {
+    return false;
+}
+/**
+ * Run a callback in a page context when called outside the worker.
+ *
+ * @param _context page context descriptor.
+ * @param callback callback to run.
+ * @returns the callback result.
+ */
+export function withPageContext(_context, callback) {
+    return callback();
+}
+/**
+ * Prepare a normal page task slot when called outside the worker.
+ *
+ * @returns an empty task preparation receipt.
+ */
+export function prepareNormalTask() {
+    return '';
+}
+/**
+ * Mark the currently loading entry bundle as built by the toolchain.
+ *
+ * @param marker entry build marker.
+ * @returns whether the marker is accepted.
+ */
+export function registerEntryBuild(marker) {
+    return typeof marker === 'string' && marker.length > 0 && marker.length <= 128 && /^[A-Za-z0-9._/-]+$/.test(marker);
+}
+/**
+ * Create a per-module Preact hooks handle when called outside the worker.
+ *
+ * @returns a minimal hooks copy handle.
+ */
+export function createCopyHandle() {
+    const claims = new Set();
+    return {
+        coordinator: false,
+        claims,
+        owns: component => typeof component === 'object' && component !== null && claims.has(component),
+        claimComponent(component) {
+            if (typeof component !== 'object' || component === null)
+                return false;
+            claims.add(component);
+            return true;
+        },
+        noteAfterPaint() { },
+        promote() { },
+        wrap: (_kind, callback) => callback,
+        beforeChain: () => 0,
+        afterChain() { },
+        checkComponent: component => typeof component === 'object' && component !== null && claims.has(component)
+    };
+}

@@ -56,4 +56,56 @@ export declare function coverSnapshot(_page: string, _version: number): void;
  * @returns whether the page is active.
  */
 export declare function isActive(page: string, _generation?: number | null): boolean;
+/**
+ * Report whether any dirty render is pending for a page.
+ *
+ * @param _page page identifier.
+ * @returns whether a dirty render is pending.
+ */
+export declare function pendingDirty(_page: string): boolean;
+/**
+ * Report whether any Preact frame work is pending.
+ *
+ * @returns whether a frame tick is pending.
+ */
+export declare function pendingFrame(): boolean;
+/**
+ * Run a callback in a page context when called outside the worker.
+ *
+ * @param _context page context descriptor.
+ * @param callback callback to run.
+ * @returns the callback result.
+ */
+export declare function withPageContext<T>(_context: unknown, callback: () => T): T;
+/**
+ * Prepare a normal page task slot when called outside the worker.
+ *
+ * @returns an empty task preparation receipt.
+ */
+export declare function prepareNormalTask(): string;
+/**
+ * Mark the currently loading entry bundle as built by the toolchain.
+ *
+ * @param marker entry build marker.
+ * @returns whether the marker is accepted.
+ */
+export declare function registerEntryBuild(marker: string): boolean;
+type CopyHandle = {
+    coordinator: boolean;
+    claims: Set<object>;
+    owns: (component: unknown) => boolean;
+    claimComponent: (component: unknown) => boolean;
+    noteAfterPaint: (callback: unknown) => void;
+    promote: (page: string, generation: number) => void;
+    wrap: <T>(kind: string, callback: T) => T;
+    beforeChain: (kind: string) => number;
+    afterChain: (kind: string, before: number) => void;
+    checkComponent: (component: unknown) => boolean;
+};
+/**
+ * Create a per-module Preact hooks handle when called outside the worker.
+ *
+ * @returns a minimal hooks copy handle.
+ */
+export declare function createCopyHandle(): CopyHandle;
 export {};
