@@ -1,6 +1,5 @@
 import {createRequire} from 'node:module'
-import {mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises'
-import {tmpdir} from 'node:os'
+import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {fileURLToPath, pathToFileURL} from 'node:url'
 import {createContext, runInContext, type Context} from 'node:vm'
@@ -99,9 +98,10 @@ const uninstrumentedHooksCjs = (
 let preactCounter = 1
 
 export async function buildStandardEntries(views: Record<string, string>): Promise<Record<string, string>> {
-  const dir = await mkdtemp(join(tmpdir(), 'bm-standard-ui-'))
+  const cache = join(ROOT, 'node_modules', '.cache')
+  await mkdir(cache, {recursive: true})
+  const dir = await mkdtemp(join(cache, 'bm-standard-ui-'))
   try {
-    await symlink(join(ROOT, 'node_modules'), join(dir, 'node_modules'), 'junction')
     await mkdir(join(dir, 'code'))
     const manifest = {
       format: 'bmplugin/1',
