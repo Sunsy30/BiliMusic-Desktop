@@ -61,6 +61,16 @@ type Ports = {
   ahead?: () => boolean
 }
 type Edit = Parameters<typeof editEntries>[2]
+function atSourceTail(queue: EntryQueue, direction: -1 | 1) {
+  const source = queue.entries.at(-1)?.sourceId
+  if (direction !== 1 || !source) return false
+  for (let i = queue.entries.length - 1; i >= 0; i--) {
+    const row = queue.entries[i]
+    if (row.sourceId !== source) return false
+    if (!row.hidden) return row.queueEntryId === queue.current
+  }
+  return false
+}
 export const rowLabel = (row: Occurrence, index: number) => row.content?.title ?? row.track?.displayTitle ?? row.track?.title ?? '第 ' + (index + 1) + ' 首'
 const recoverableCodes = new Set(['permission_denied', 'stale_context', 'offline', 'timeout', 'network_error', 'rate_limited', 'cancelled', 'busy'])
 function isRecoverableResolutionError(error: unknown): boolean {
@@ -666,8 +676,8 @@ export class EntryPlayer {
     const rows = extra.map(row => (row.sourceId === id ? row : {...row, sourceId: id}))
     this.change({kind: 'insert', where: 'last', rows, sources: {[id]: adapterOrigin(source)}})
   }
-  private async extendTail(q: EntryQueue) {
-    if (q.current !== q.entries.at(-1)?.queueEntryId || this.ports.read().repeatMode === 'one') return true
+  private async extendTail(q: EntryQueue, ended: boolean) {
+    if (ended && this.ports.read().repeatMode === 'one') return true
     const intent = this.intent
     const pause = this.pauseRevision
     const beforePause = () => this.intent === intent && this.pauseRevision === pause && !this.pausedByUser
@@ -682,8 +692,7 @@ export class EntryPlayer {
   async advance(direction: -1 | 1, ended = false) {
     const q = this.queue
     if (!q) return
-    const tail = direction === 1 && q.current === q.entries.at(-1)?.queueEntryId && q.entries.at(-1)?.sourceId
-    if (tail && !(await this.extendTail(q))) return
+    if (atSourceTail(q, direction) && !(await this.extendTail(q, ended))) return
     await this.traverse(q, direction, ended)
   }
   private async traverse(q: EntryQueue, direction: 1 | -1, ended: boolean) {

@@ -69,6 +69,32 @@ function createHarness() {
   return {engine, player, played, errors, rows, page: () => pendingPage}
 }
 
+test('manual next at the page boundary plays the next page in single repeat mode', async () => {
+  const {engine, player, played, rows, page} = createHarness()
+  player.repeatMode = 'one'
+  expect(await engine.select(rows[1].queueEntryId)).toBe(true)
+
+  const advancing = engine.advance(1)
+  expect(page()).toBeDefined()
+  page()!.resolve([occurrence(3), occurrence(4)])
+  await advancing
+
+  expect(played.map(row => row.id)).toEqual(['track-2', 'track-3'])
+  expect(player.repeatMode).toBe('one')
+})
+
+test('natural end at the page boundary repeats the current track without loading another page', async () => {
+  const {engine, player, played, rows, page} = createHarness()
+  player.repeatMode = 'one'
+  expect(await engine.select(rows[1].queueEntryId)).toBe(true)
+
+  const advancing = engine.advance(1, true)
+  expect(page()).toBeUndefined()
+  await advancing
+
+  expect(played.map(row => row.id)).toEqual(['track-2', 'track-2'])
+})
+
 test('system pause during plugin list pagination appends the next page without autoplaying', async () => {
   const {engine, player, played, errors, rows, page} = createHarness()
   expect(await engine.select(rows[1].queueEntryId)).toBe(true)
@@ -86,3 +112,16 @@ test('system pause during plugin list pagination appends the next page without a
   expect(engine.pausedIntent).toBe(true)
   expect(errors).toEqual([])
 })
+
+for (const mode of ['one', 'off'] as const)
+  test('manual or automatic next at last visible track: ' + mode, async () => {
+    const {engine, player, played, rows, page} = createHarness()
+    player.repeatMode = mode
+    await engine.select(rows[0].queueEntryId)
+    engine.filter(t => t.id !== 'track-2')
+    const step = engine.advance(1, mode === 'off')
+    expect(page()).toBeDefined()
+    page()?.resolve([occurrence(3)])
+    await step
+    expect(played.map(t => t.id)).toEqual(['track-1', 'track-3'])
+  })
