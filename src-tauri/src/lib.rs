@@ -59,6 +59,17 @@ fn testbed_mode() -> bool {
     }
 }
 
+fn testbed_minimal() -> bool {
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    {
+        testbed::is_minimal()
+    }
+    #[cfg(not(all(desktop, feature = "plugin-testbed")))]
+    {
+        false
+    }
+}
+
 #[cfg(desktop)]
 fn show_main_window(app: &tauri::AppHandle) {
     #[cfg(target_os = "macos")]
@@ -145,7 +156,11 @@ pub fn run() {
                     .build(),
             )
     };
-    let builder = builder.plugin(tauri_plugin_store::Builder::default().build());
+    let builder = if testbed_minimal() {
+        builder
+    } else {
+        builder.plugin(tauri_plugin_store::Builder::default().build())
+    };
 
     let builder = builder
         .setup(|app| {
@@ -206,9 +221,9 @@ pub fn run() {
             #[cfg(desktop)]
             app.manage(interface::plugin_window::PluginWindows::default());
 
-            if recovery_required {
-                // Recovery keeps only the controls needed by the recovery shell and
-                // must not let any optional background service abort startup.
+            if recovery_required || testbed_minimal() {
+                // Recovery and the hidden testbed minimal shell keep only the controls
+                // they need and must not let optional background services start.
                 diagnostics.startup_step(Step::MediaProxy, Outcome::Skipped);
                 diagnostics.startup_step(Step::NativeReady, Outcome::Skipped);
             } else {
@@ -286,10 +301,14 @@ pub fn run() {
                 }
                 diagnostics.startup_step(Step::NativeReady, Outcome::Succeeded);
             }
-            diagnostics.startup_step(Step::WebviewReady, Outcome::Started);
-            #[cfg(target_os = "windows")]
-            if let Some(webview) = app.get_webview_window("main") {
-                interface::diagnostics::observe_windows_webview(webview, diagnostics);
+            if testbed_minimal() {
+                diagnostics.startup_step(Step::WebviewReady, Outcome::Skipped);
+            } else {
+                diagnostics.startup_step(Step::WebviewReady, Outcome::Started);
+                #[cfg(target_os = "windows")]
+                if let Some(webview) = app.get_webview_window("main") {
+                    interface::diagnostics::observe_windows_webview(webview, diagnostics);
+                }
             }
             Ok(())
         })
@@ -796,6 +815,10 @@ pub fn run() {
                 panic!("failed to build BiliMusic: {error}");
             }
         };
+        if let Err(code) = testbed::start_minimal(app.handle()) {
+            testbed::release_session();
+            std::process::exit(code);
+        }
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             app.run_return(move |app, event| {
                 if matches!(event, tauri::RunEvent::Ready) {
@@ -806,10 +829,10 @@ pub fn run() {
         }));
         testbed::release_session();
         match outcome {
-            Ok(exit_code) => std::process::exit(exit_code),
+            Ok(exit_code) => std::process::exit(testbed::final_exit_code(exit_code)),
             Err(_) => {
                 let ready = TESTBED_READY.load(std::sync::atomic::Ordering::Acquire);
-                std::process::exit(if ready { 4 } else { 3 });
+                std::process::exit(testbed::final_exit_code(if ready { 4 } else { 3 }));
             }
         }
     }
