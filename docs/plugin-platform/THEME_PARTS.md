@@ -10,7 +10,7 @@
 
 | 部件 | 变体 | 覆盖的宿主内容 |
 | --- | --- | --- |
-| `button` | `primary`、`secondary`、`ghost`、`danger`、`plain`、`playback`、`icon`、`tab` | 主操作按钮、次级按钮、文本/图标按钮、危险操作按钮、操作菜单的触发按钮、主播放按钮（首页底栏、迷你播放器与大屏播放器的主播放键）、无文字的独立工具栏图标按钮以及页签按钮；`playback` 是主播放键的独立视觉角色，可单独设置形状、阴影与按压反馈，不再继承 `plain` 或 `ghost` 的按钮样式，旧主题保留原有基础样式；`icon` 用于收藏库、关注页、下载页与播放队列的纯图标操作按钮，带文字的按钮仍按其语义使用其他变体；`tab` 是 `tabs` 容器内的页签按钮，通过 `selected` 状态表示当前页签，不再复用 `plain` |
+| `button` | `primary`、`secondary`、`ghost`、`danger`、`plain`、`playback`、`icon`、`tab`、`toolbar` | 主操作按钮、次级按钮、文本/图标按钮、危险操作按钮、操作菜单的触发按钮、主播放按钮（首页底栏、迷你播放器与大屏播放器的主播放键）、独立图标按钮、页签按钮以及列表/工具栏操作按钮；`playback` 是主播放键的独立视觉角色，可单独设置形状、阴影与按压反馈，不再继承 `plain` 或 `ghost` 的按钮样式，旧主题保留原有基础样式；`toolbar` 用于列表与工具栏中的操作按钮，包括纯图标、图标加文字、纯文字按钮以及排序、更多等工具栏菜单触发按钮（收藏库、关注页、下载页与播放队列等）；`icon` 保留给不在列表工具栏中的独立图标按钮；`plain` 继续用于通用文本/图标按钮与不在列表工具栏中的操作菜单触发按钮；`tab` 是 `tabs` 容器内的页签按钮，通过 `selected` 状态表示当前页签，不再复用 `plain` |
 | `card` | `featured`、`group`、`item`、`plain`、`collection` | 首页主卡片（hero）、设置分组容器、列表卡片条目等；`collection` 是收藏库与关注页中的歌单/作者目录卡片（侧栏中的同行条目使用 `track-row`，不再重复标记卡片） |
 | `cover` | `artwork`、`avatar`、`thumbnail` | 本地或资源封面/图片、头像、缩略图；只作用于图片本身，封面外框请使用独立部件 `cover-frame` |
 | `cover-frame` | `dock` | 封面外层容器（首页大封面、迷你播放器封面、底栏播放器封面、播放页/视觉布局/歌词页封面模式等）；负责外框、圆角、描边与阴影并裁切内部图片，内部图片继续保留自己的 `cover[artwork]` 或 `cover[thumbnail]`，旧主题只命中内层图片时仍只有一层装饰；`cover-frame[dock]` 表示底栏播放器封面，可单独覆盖底栏外框与阴影 |
@@ -179,7 +179,7 @@ card[item]:selected { border: 2px solid var(--theme-border); box-shadow: 4px 4px
 ## 兼容与版本
 
 - **0.6.4** 支持基础 `styles` 和 `brand`、`brandForeground`、`shadow`。原有部件、变体和状态保持原门槛，旧主题无需迁移。
-- **0.6.5** 起支持 `cover-frame`（含 `dock`）、`track-row`、`:current`、`button[playback]`、`button[icon]`、`button[tab]`、`card[collection]`、`tabs`、`sidebar`、`titlebar` 及新增部件的全部变体。使用任一项时，清单的 `minAppVersion` 至少为 `0.6.5`。封面外框使用 `cover-frame`，封面图片仍使用 `cover[artwork]`。页签按钮使用 `button[tab]`，不再复用 `button[plain]`。
+- **0.6.5** 起支持 `cover-frame`（含 `dock`）、`track-row`、`:current`、`button[playback]`、`button[icon]`、`button[tab]`、`button[toolbar]`、`card[collection]`、`tabs`、`sidebar`、`titlebar` 及新增部件的全部变体。使用任一项时，清单的 `minAppVersion` 至少为 `0.6.5`。封面外框使用 `cover-frame`，封面图片仍使用 `cover[artwork]`。页签按钮使用 `button[tab]`，不再复用 `button[plain]`；列表与工具栏操作按钮使用 `button[toolbar]`，`button[icon]` 保留给不在列表工具栏中的独立图标按钮。
 - 0.6.5 在宿主持有的 `data-selected="true"` 上也匹配 `:selected`。分 P 部分选中时，仅选中的子行使用该样式。展开后当前分 P 可见时高亮子行，否则高亮父行。
 - 扩展主题启用时，宿主隐藏分段页签的指示条（手机胶囊与桌面下划线），当前页签由 `button[tab]:selected` 表达。
 - `hover` 规则仅在 `(hover: hover) and (pointer: fine)` 下生效。布局的 `face` 和 `ink` 作用于面板和宿主默认控件，主题按钮由 `button` 及布局局部规则设置。

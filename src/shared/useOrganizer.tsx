@@ -20,7 +20,7 @@ function manualOrderChanges(ordered: string[], preferences: ListPreference[], en
   return changes
 }
 
-export function useOrganizer(items: OrganizeItem[], label: string, options: {saveOrder?: SaveOrder; expected?: string[]; layout?: 'grid' | 'list'; scope?: string; manualSortEntity?: string} = {}) {
+export function useOrganizer(items: OrganizeItem[], label: string, options: {saveOrder?: SaveOrder; expected?: string[]; layout?: 'grid' | 'list'; scope?: string; manualSortEntity?: string; themeVariant?: 'toolbar'} = {}) {
   const query = useListPreferences(),
     savePreferences = useSaveListPreferences()
   const scope = options.scope ?? ''
@@ -233,15 +233,15 @@ export function useOrganizer(items: OrganizeItem[], label: string, options: {sav
       <span className="organizer-controls" data-editing={Boolean(activeDraft)}>
         {activeDraft ? (
           <>
-            <button type="button" title="取消整理" aria-label="取消整理" disabled={busy} onClick={cancel}>
+            <button type="button" title="取消整理" aria-label="取消整理" {...(options.themeVariant ? {'data-theme-part': 'button', 'data-theme-variant': options.themeVariant} : {})} disabled={busy} onClick={cancel}>
               <X size={17} />
             </button>
-            <button type="button" className="organizer-done" title="完成整理" aria-label="完成整理" disabled={busy} onClick={() => void finish()}>
+            <button type="button" className="organizer-done" title="完成整理" aria-label="完成整理" {...(options.themeVariant ? {'data-theme-part': 'button', 'data-theme-variant': options.themeVariant} : {})} disabled={busy} onClick={() => void finish()}>
               {busy ? <LoaderCircle className="spin" size={17} /> : <Check size={17} />}
             </button>
           </>
         ) : (
-          <button type="button" title={label} aria-label={label} disabled={!canEdit} onClick={start}>
+          <button type="button" title={label} aria-label={label} {...(options.themeVariant ? {'data-theme-part': 'button', 'data-theme-variant': options.themeVariant} : {})} disabled={!canEdit} onClick={start}>
             <ListFilter size={18} />
           </button>
         )}

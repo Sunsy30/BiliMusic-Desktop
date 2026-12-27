@@ -158,8 +158,8 @@ export function VideoPartsList({
   const listActions = (
     <div className="video-parts-actions inline-action-group">
       {extraListActions}
-      {scope && <VisibilityControls scope={scope} rules={rules} shown={manage} exitLabel={toolbar ? '完成' : undefined} onShow={shown => setShownScope(shown ? scope : undefined)} tracks={managementTracks} hiddenCount={tracks.filter(rowHidden).length} />}
-      <button type="button" className="collection-flat-button inline-action" aria-label="多选" title="多选" data-focus="video-parts-multiselect" disabled={!visibleTracks.length} onClick={startSelection}>
+      {scope && <VisibilityControls scope={scope} rules={rules} shown={manage} exitLabel={toolbar ? '完成' : undefined} themeVariant="toolbar" onShow={shown => setShownScope(shown ? scope : undefined)} tracks={managementTracks} hiddenCount={tracks.filter(rowHidden).length} />}
+      <button type="button" className="collection-flat-button inline-action" data-theme-part="button" data-theme-variant="toolbar" aria-label="多选" title="多选" data-focus="video-parts-multiselect" disabled={!visibleTracks.length} onClick={startSelection}>
         <ListChecks />
         <span>多选</span>
       </button>
@@ -178,6 +178,7 @@ export function VideoPartsList({
         selecting={selection.selecting}
         actions={
           <BatchTrackActions
+            themeVariant="toolbar"
             selection={{...selection, exit: exitSelection}}
             total={visibleTracks.length}
             allSelected={videoCollection ? multipart.allSelected : undefined}

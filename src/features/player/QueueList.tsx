@@ -32,7 +32,7 @@ export function QueueList(props: QueueListProps) {
   if (occurrences)
     return props.visible ? (
       <div className="queue-list" data-virtual-scroll="">
-        <EntryList key={occurrences.queueId} queue={occurrences} sorting={props.sorting} locateHost={props.locateHost} />
+        <EntryList key={occurrences.queueId} queue={occurrences} sorting={props.sorting} locateHost={props.locateHost} themeVariant="toolbar" />
       </div>
     ) : null
   return <QueueListLifetime key={key} {...props} />
@@ -92,6 +92,7 @@ function QueueListRows({open, sorting, memory, locateHost}: Omit<QueueListProps,
         createPortal(
           <LocateCurrentButton
             className="inline-action"
+            themeVariant="toolbar"
             playingIndex={playingIndex}
             onLocate={() => {
               if (activeFolder && !activeExpanded) setGroupOpen(activeGroup.key, true)
@@ -245,7 +246,7 @@ function QueueActions({
     )
   return (
     <>
-      <ActionMenu sheet={isMobile} contextPosition={contextPosition} label={`队列操作：${title}`}>
+      <ActionMenu sheet={isMobile} contextPosition={contextPosition} label={`队列操作：${title}`} triggerAttributes={{'data-theme-variant': 'toolbar'}}>
         {close => (
           <>
             <button

@@ -125,6 +125,7 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
       <StickyListToolbar className="linked-folder-tools">
         <LinkedSelectionActions
           folderId={folderId}
+          themeVariant="toolbar"
           total={visibleTracks.length}
           selection={selection}
           onFolderChanged={folderChanged}
@@ -132,13 +133,15 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
             <TrackSelectionToolbar selecting={selection.selecting} actions={actions}>
               <div className="library-list-toolbar">
                 <div className="collection-actions">
-                  <button type="button" className="collection-primary" aria-label="添加视频" title="添加视频" disabled={busy} onClick={() => setAdding(value => !value)}>
+                  <button type="button" className="collection-primary" data-theme-part="button" data-theme-variant="primary" aria-label="添加视频" title="添加视频" disabled={busy} onClick={() => setAdding(value => !value)}>
                     <Plus size={16} />
                     <span>添加视频</span>
                   </button>
                   <button
                     type="button"
                     className="collection-flat-button library-select-action"
+                    data-theme-part="button"
+                    data-theme-variant="toolbar"
                     aria-label="多选"
                     title="多选"
                     data-focus="linked-multiselect"
@@ -153,8 +156,8 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
                   </button>
                 </div>
                 <div className="library-toolbar-icons">
-                  <LocateCurrentButton playingIndex={playingIndex} onLocate={locateCurrent} />
-                  <ListSort entity={sortEntity} />
+                  <LocateCurrentButton playingIndex={playingIndex} onLocate={locateCurrent} themeVariant="toolbar" />
+                  <ListSort entity={sortEntity} themeVariant="toolbar" />
                   <ListSearch query={filter} onChange={setFilter} count={visibleVideos.length} label="搜索歌单中的视频" />
                   <PlaylistMenu playlist={playlist} onRefresh={refresh} onRemoved={onUnlink} />
                 </div>
@@ -172,7 +175,7 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
           >
             {/* eslint-disable-next-line jsx-a11y/no-autofocus -- the add-video form focuses its input when it opens */}
             <input autoFocus value={bvid} onChange={event => setBvid(event.target.value)} aria-label="视频 BV 号" placeholder="输入视频 BV 号" maxLength={32} />
-            <button type="submit" className="collection-flat-button" disabled={busy || !bvid.trim()}>
+            <button type="submit" className="collection-flat-button" data-theme-part="button" data-theme-variant="primary" disabled={busy || !bvid.trim()}>
               添加到 B 站收藏夹
             </button>
           </form>

@@ -140,7 +140,8 @@ export function CollectionsView({
   const organizer = useOrganizer(organizerItems, '整理收藏', {
     layout: sidebar ? 'list' : 'grid',
     manualSortEntity: collectionOrderEntity(folderId),
-    scope: `collections:${root ? 'root' : folderId}`
+    scope: `collections:${root ? 'root' : folderId}`,
+    themeVariant: 'toolbar'
   })
   const matchedFolders = root ? folders.filter(item => matches(item.name)) : []
   const matchedLinked = root ? linkedFolders.filter(item => matches(item.name)) : []
@@ -246,7 +247,7 @@ export function CollectionsView({
       type="button"
       className="collection-icon library-search-action"
       data-theme-part="button"
-      data-theme-variant="icon"
+      data-theme-variant="toolbar"
       aria-label="搜索收藏合集"
       title="搜索收藏合集"
       aria-expanded={searchOpen}
@@ -260,7 +261,7 @@ export function CollectionsView({
       <Search size={18} />
     </button>
   )
-  const sortControl = (root || folder) && <ListSort entity={collectionOrderEntity(folderId)} disabled={organizer.editing} />
+  const sortControl = (root || folder) && <ListSort entity={collectionOrderEntity(folderId)} disabled={organizer.editing} themeVariant="toolbar" />
   const actions = (
     <div className={`collections-heading-actions hub-toolbar-actions${root ? ' library-action-rail' : ''}`}>
       {organizer.controls}

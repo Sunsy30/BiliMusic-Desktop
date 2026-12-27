@@ -211,6 +211,7 @@ export function LibraryView({
   }, [trackRows, client, active])
   const refresh = () => Promise.all([client.invalidateQueries({queryKey: accountQueryKey('library')}), client.invalidateQueries({queryKey: accountQueryKey('playlists')}), client.invalidateQueries({queryKey: accountQueryKey('home-recent')})])
   const organizer = useOrganizer(editable && !filter.trim() ? visibleTracks.map(track => ({id: track.id, name: playlistTrackTitle(track)})) : [], '整理曲目', {
+    themeVariant: 'toolbar',
     expected: trackRows?.map(track => track.id),
     saveOrder: async (expected, ordered) => {
       const epoch = accountEpoch()
@@ -283,6 +284,7 @@ export function LibraryView({
           actions={
             <BatchTrackActions
               allowAutoMatch
+              themeVariant="toolbar"
               selection={selection}
               total={visibleTracks.length}
               onMatched={ids => {
@@ -308,24 +310,24 @@ export function LibraryView({
         >
           <div className={`library-list-toolbar${compact ? ' library-list-toolbar-compact' : ''}`}>
             <div className="collection-actions">
-              <button className="collection-primary" aria-label={playTitle} title={playTitle} disabled={!visibleTracks.some(track => !offlineUnavailable(track, offline))} onClick={() => void playVisible()}>
+              <button className="collection-primary" data-theme-part="button" data-theme-variant="primary" aria-label={playTitle} title={playTitle} disabled={!visibleTracks.some(track => !offlineUnavailable(track, offline))} onClick={() => void playVisible()}>
                 <Play size={16} />
                 <span>{playLabel}</span>
               </button>
-              <button type="button" className="collection-flat-button library-select-action" aria-label="多选" title="多选" data-focus="library-multiselect" disabled={organizer.editing || !visibleTracks.length} onClick={selection.enter}>
+              <button type="button" className="collection-flat-button library-select-action" data-theme-part="button" data-theme-variant="toolbar" aria-label="多选" title="多选" data-focus="library-multiselect" disabled={organizer.editing || !visibleTracks.length} onClick={selection.enter}>
                 <ListChecks size={16} />
                 <span>多选</span>
               </button>
               {!compact && (
-                <button disabled={!visibleTracks.length} onClick={() => playNext(visibleTracks)}>
+                <button data-theme-part="button" data-theme-variant="toolbar" disabled={!visibleTracks.length} onClick={() => playNext(visibleTracks)}>
                   <ListPlus size={16} />
                   下一首播放
                 </button>
               )}
             </div>
             <div className="library-toolbar-icons">
-              <LocateCurrentButton playingIndex={playingIndex} onLocate={locateCurrent} />
-              {!recent && !organizer.editing && <ListSort entity={sortEntity} customOrder={editable} />}
+              <LocateCurrentButton playingIndex={playingIndex} onLocate={locateCurrent} themeVariant="toolbar" />
+              {!recent && !organizer.editing && <ListSort entity={sortEntity} customOrder={editable} themeVariant="toolbar" />}
               {editable && organizer.controls}
               <ListSearch key={scope} query={filter} onChange={changeFilter} count={visibleTracks.length} disabled={organizer.editing} />
               {playlist ? (
@@ -351,7 +353,7 @@ export function LibraryView({
                 />
               ) : (
                 compact && (
-                  <ActionMenu sheet label="列表操作">
+                  <ActionMenu sheet label="列表操作" triggerAttributes={{'data-theme-variant': 'toolbar'}}>
                     {close => (
                       <button
                         disabled={!visibleTracks.length}

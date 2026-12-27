@@ -50,7 +50,7 @@ function needsThemeParts065(rule: ThemeStyleRule): boolean {
   if (rule.states?.includes('current')) return true
   switch (rule.part) {
     case 'button':
-      return rule.variant === 'playback' || rule.variant === 'icon' || rule.variant === 'tab'
+      return rule.variant === 'playback' || rule.variant === 'icon' || rule.variant === 'tab' || rule.variant === 'toolbar'
     case 'card':
       return rule.variant === 'collection'
     case 'cover-frame':

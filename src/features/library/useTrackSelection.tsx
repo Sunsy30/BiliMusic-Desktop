@@ -65,8 +65,10 @@ export function BatchTrackActions({
   downloadScope,
   allowAutoMatch = false,
   linkedFolderId,
-  onChoosePlaylist = chooseTrackPlaylist
+  onChoosePlaylist = chooseTrackPlaylist,
+  themeVariant
 }: {
+  readonly themeVariant?: 'toolbar'
   readonly selection: Pick<ReturnType<typeof useTrackSelection>, 'selected' | 'all' | 'exit'>
   readonly allSelected?: boolean
   readonly selectionStatus?: string
@@ -136,16 +138,16 @@ export function BatchTrackActions({
   return (
     <>
       <div className={toolbarClass} role="group" aria-label="曲目选择">
-        <button className="ui-btn ui-btn-ghost" data-focus="batch-select-all" onClick={all} disabled={removing}>
+        <button className="ui-btn ui-btn-ghost" {...(themeVariant ? {'data-theme-part': 'button', 'data-theme-variant': themeVariant} : {})} data-focus="batch-select-all" onClick={all} disabled={removing}>
           {(allSelected ?? (total > 0 && selected.length === total)) ? '取消全选' : '全选'}
         </button>
         <span role="status">{selectionStatus ?? `已选 ${selected.length} 首`}</span>
-        <button className="ui-btn ui-btn-ghost track-selection-done" data-focus="batch-selection-done" onClick={exit} disabled={removing}>
+        <button className="ui-btn ui-btn-ghost track-selection-done" {...(themeVariant ? {'data-theme-part': 'button', 'data-theme-variant': themeVariant} : {})} data-focus="batch-selection-done" onClick={exit} disabled={removing}>
           完成
         </button>
       </div>
       {selected.length > 0 && (
-        <FloatingListActions label="曲目批量操作" status={message}>
+        <FloatingListActions label="曲目批量操作" status={message} themeVariant={themeVariant}>
           <FloatingListAction label="下一首播放" short="下一首" icon={<ListPlus />} disabled={removing} onClick={() => void apply('queue')} />
           <FloatingListAction label="加入歌单" short="加歌单" icon={<FolderPlus />} disabled={removing} onClick={() => void apply('playlist')} />
           <FloatingListAction label="跳过片头片尾" short="片头尾" icon={<SkipForward />} data-focus="batch-trim" disabled={removing} onClick={() => void apply('trim')} />

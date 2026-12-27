@@ -34,7 +34,7 @@ export function ImportPlaylistButton({onClick, sidebar = false, disabled}: {read
   const state = usePlaylistImport(value => value.job?.state)
   const running = state === 'matching' || state === 'waiting' || state === 'saving'
   return (
-    <button type="button" className={`playlist-import-trigger library-import-action${sidebar ? ' sidebar-import-trigger' : ''}`} aria-label="导入歌单" title="导入歌单" disabled={disabled} onClick={onClick}>
+    <button type="button" className={`playlist-import-trigger library-import-action${sidebar ? ' sidebar-import-trigger' : ''}`} data-theme-part="button" data-theme-variant="toolbar" aria-label="导入歌单" title="导入歌单" disabled={disabled} onClick={onClick}>
       {running ? <LoaderCircle size={16} className="spin" /> : <ListPlus size={17} />}
       <span>{running ? '导入中' : '导入'}</span>
     </button>

@@ -33,7 +33,7 @@ export function CollectionMenu({item, contextPosition, onOpen, additionalActions
   }
   return (
     <>
-      <ActionMenu sheet label={`合集操作：${item.title || item.bvid}`} contextPosition={contextPosition}>
+      <ActionMenu sheet label={`合集操作：${item.title || item.bvid}`} contextPosition={contextPosition} triggerAttributes={{'data-theme-variant': 'toolbar'}}>
         {close => (
           <>
             {additionalActions?.(close)}

@@ -85,7 +85,7 @@ export function PlaylistMenu({
     })
   return (
     <>
-      <ActionMenu sheet label={`${label}操作：${playlist.name}`} contextPosition={contextPosition} disabled={disabled}>
+      <ActionMenu sheet label={`${label}操作：${playlist.name}`} contextPosition={contextPosition} disabled={disabled} triggerAttributes={{'data-theme-variant': 'toolbar'}}>
         {close => (
           <>
             <ExtensionCommands placement="playlist.context" menu onInvoke={close} getSelection={async () => ({playlist, tracks: await listPlaylistTracks(playlist.id)})} />
@@ -254,7 +254,7 @@ export function PlaylistMenu({
               <button type="button" className="collection-flat-button" disabled={busy} onClick={() => setAction(undefined)}>
                 取消
               </button>
-              <button type="submit" className={action === 'rename' ? 'collection-primary' : 'collection-flat-button action-danger'} disabled={busy || (action === 'rename' && !name.trim())}>
+              <button type="submit" className={action === 'rename' ? 'collection-primary' : 'collection-flat-button action-danger'} data-theme-part={action === 'rename' ? 'button' : undefined} data-theme-variant={action === 'rename' ? 'primary' : undefined} disabled={busy || (action === 'rename' && !name.trim())}>
                 {busy ? '处理中…' : title}
               </button>
             </footer>

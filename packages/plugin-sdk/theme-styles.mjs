@@ -1,7 +1,7 @@
 import { PluginError } from './contract.mjs';
 /** Public, versioned component surfaces a theme may style. */
 export const THEME_PARTS = Object.freeze({
-    button: Object.freeze(['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback', 'icon', 'tab']),
+    button: Object.freeze(['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback', 'icon', 'tab', 'toolbar']),
     card: Object.freeze(['featured', 'group', 'item', 'plain', 'collection']),
     cover: Object.freeze(['artwork', 'avatar', 'thumbnail']),
     'cover-frame': Object.freeze(['dock']),

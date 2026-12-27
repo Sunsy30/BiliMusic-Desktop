@@ -79,7 +79,7 @@ export function FolderEditor({
           type="button"
           className={iconOnly ? 'collection-icon library-create-action' : 'collection-flat-button'}
           data-theme-part={iconOnly ? 'button' : undefined}
-          data-theme-variant={iconOnly ? 'icon' : undefined}
+          data-theme-variant={iconOnly ? 'toolbar' : undefined}
           title={title}
           aria-label={title}
           disabled={disabled}
@@ -130,7 +130,7 @@ export function FolderEditor({
               <button type="button" className="collection-flat-button" disabled={busy} onClick={close}>
                 取消
               </button>
-              <button className="collection-primary" type="submit" disabled={busy || (action !== 'delete' && !name.trim())}>
+              <button className="collection-primary" data-theme-part="button" data-theme-variant="primary" type="submit" disabled={busy || (action !== 'delete' && !name.trim())}>
                 {busy ? '处理中…' : '确认'}
               </button>
             </footer>
@@ -167,7 +167,7 @@ export function FolderMenu({
   const [action, setAction] = useState<'rename' | 'delete' | 'icon'>()
   return (
     <>
-      <ActionMenu sheet label={`${creator ? '关注文件夹' : '收藏夹'}操作：${folder.name}`} contextPosition={contextPosition}>
+      <ActionMenu sheet label={`${creator ? '关注文件夹' : '收藏夹'}操作：${folder.name}`} contextPosition={contextPosition} triggerAttributes={{'data-theme-variant': 'toolbar'}}>
         {close => (
           <>
             {onOpen && (

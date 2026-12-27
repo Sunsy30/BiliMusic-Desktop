@@ -41,7 +41,7 @@ export function CreatorActions({item, folders, contextPosition}: {readonly item:
         setContext({left: event.clientX, top: event.clientY, nonce: Date.now()})
       }}
     >
-      <ActionMenu label="UP 主操作" contextPosition={contextPosition || context} sheet>
+      <ActionMenu label="UP 主操作" contextPosition={contextPosition || context} sheet triggerAttributes={{'data-theme-variant': 'toolbar'}}>
         {close => (
           <>
             <button
@@ -96,7 +96,7 @@ export function CreatorActions({item, folders, contextPosition}: {readonly item:
               {/* eslint-disable-next-line jsx-a11y/no-autofocus -- the creator note dialog focuses its field when it opens */}
               <input autoFocus aria-label="UP 主备注" maxLength={160} value={note} onChange={event => setNote(event.target.value)} placeholder="添加备注，原昵称会保留" />
             </label>
-            <button className="collection-primary" disabled={busy}>
+            <button className="collection-primary" data-theme-part="button" data-theme-variant="primary" disabled={busy}>
               保存
             </button>
             {error && (
@@ -145,7 +145,7 @@ export function CreatorManager({items, sidebar = false, expanded = true, actions
             {items.length > 0 && <small className="sidebar-count">{items.length}</small>}
           </button>
           <div className="sidebar-heading-actions library-action-rail" hidden={sidebar && !expanded}>
-            <ActionMenu panelClassName="sidebar-add-menu" label="导入或新建关注分组" icon={<Plus size={16} />}>
+            <ActionMenu panelClassName="sidebar-add-menu" label="导入或新建关注分组" icon={<Plus size={16} />} triggerAttributes={{'data-theme-variant': 'toolbar'}}>
               {close => (
                 <>
                   <button
@@ -190,7 +190,7 @@ export function CreatorManager({items, sidebar = false, expanded = true, actions
                 type="button"
                 className="collection-icon library-create-action"
                 data-theme-part="button"
-                data-theme-variant="icon"
+                data-theme-variant="toolbar"
                 title="新建关注文件夹"
                 aria-label="新建关注文件夹"
                 onClick={() => {
@@ -199,7 +199,7 @@ export function CreatorManager({items, sidebar = false, expanded = true, actions
               >
                 <FolderPlus size={18} />
               </button>
-              <button type="button" className="collection-icon creator-import-entry library-import-action" title="从 B站导入关注" aria-label="从 B站导入关注" onClick={openImport}>
+              <button type="button" className="collection-icon creator-import-entry library-import-action" data-theme-part="button" data-theme-variant="toolbar" title="从 B站导入关注" aria-label="从 B站导入关注" onClick={openImport}>
                 <UserRoundPlus size={18} />
                 <span>导入</span>
               </button>

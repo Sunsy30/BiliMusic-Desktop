@@ -10,8 +10,10 @@ export function VisibilityControls({
   onShow,
   tracks,
   hiddenCount,
-  exitLabel
+  exitLabel,
+  themeVariant
 }: {
+  readonly themeVariant?: 'toolbar'
   readonly exitLabel?: string
   readonly hiddenCount?: number
   readonly scope: string
@@ -27,7 +29,7 @@ export function VisibilityControls({
   const relevant = rules.filter(r => r.hidden && (r.scope === scope || (scope.startsWith('season:') && tracks.some(t => r.scope === `video:${t.source.bvid}`))))
   return (
     <div className="visibility-tools">
-      <button type="button" className="collection-flat-button inline-action" aria-label={shown && exitLabel ? `${exitLabel}，${label}` : label} title={label} aria-pressed={shown} onClick={() => onShow(!shown)}>
+      <button type="button" className="collection-flat-button inline-action" {...(themeVariant ? {'data-theme-part': 'button', 'data-theme-variant': themeVariant} : {})} aria-label={shown && exitLabel ? `${exitLabel}，${label}` : label} title={label} aria-pressed={shown} onClick={() => onShow(!shown)}>
         {shown ? <Eye /> : <EyeOff />}
         <span>{shown && exitLabel ? exitLabel : label}</span>
       </button>
@@ -35,6 +37,7 @@ export function VisibilityControls({
         <button
           type="button"
           className="collection-flat-button inline-action"
+          {...(themeVariant ? {'data-theme-part': 'button', 'data-theme-variant': themeVariant} : {})}
           aria-label="全部恢复"
           title="全部恢复"
           disabled={busy}

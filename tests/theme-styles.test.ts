@@ -89,7 +89,7 @@ test('theme styles accept button playback and scope hover rules to hover-capable
   assert.ok(!hoverBlock.includes(':focus-visible'))
   assert.ok(css.includes(`${scope} [data-theme-part="button"][data-theme-variant="playback"]:active${guard}{`))
   assert.ok(css.includes(`${scope} [data-theme-part="button"][data-theme-variant="playback"]:focus-visible${guard}{`))
-  assert.deepEqual(THEME_PARTS['button'], ['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback', 'icon', 'tab'])
+  assert.deepEqual(THEME_PARTS['button'], ['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback', 'icon', 'tab', 'toolbar'])
 })
 
 test('theme styles reject arbitrary CSS, private selectors and unbounded values', () => {
@@ -129,11 +129,12 @@ test('theme styles reject arbitrary CSS, private selectors and unbounded values'
   assert.deepEqual(THEME_PARTS['cover-frame'], ['dock'])
 })
 
-test('theme styles support collection cards, icon buttons, tabs, sidebar and desktop titlebar', () => {
+test('theme styles support collection cards, icon, tab and toolbar buttons, sidebar and desktop titlebar', () => {
   const rules = validateThemeStyles([
     {part: 'card', variant: 'collection', declarations: {'background-color': 'var(--theme-surface)'}},
     {part: 'button', variant: 'icon', declarations: {'border-radius': '4px'}},
     {part: 'button', variant: 'tab', declarations: {'border-radius': '0px'}},
+    {part: 'button', variant: 'toolbar', declarations: {'border-radius': '4px'}},
     {part: 'tabs', variant: 'line', declarations: {'border-color': 'var(--theme-border)'}},
     {part: 'tabs', variant: 'segmented', declarations: {'border-radius': '10px'}},
     {part: 'tabs', variant: 'line', states: ['selected'], declarations: {'border-color': 'var(--theme-accent)'}},
@@ -148,13 +149,14 @@ test('theme styles support collection cards, icon buttons, tabs, sidebar and des
   assert.ok(css.includes(`${scope} [data-theme-part="card"][data-theme-variant="collection"]${guard}{`))
   assert.ok(css.includes(`${scope} [data-theme-part="button"][data-theme-variant="icon"]${guard}{`))
   assert.ok(css.includes(`${scope} [data-theme-part="button"][data-theme-variant="tab"]${guard}{`))
+  assert.ok(css.includes(`${scope} [data-theme-part="button"][data-theme-variant="toolbar"]${guard}{`))
   assert.ok(css.includes(`${scope} [data-theme-part="tabs"][data-theme-variant="line"]${guard}{`))
   assert.ok(css.includes(`${scope} [data-theme-part="tabs"][data-theme-variant="segmented"]${guard}{`))
   assert.ok(css.includes(`${scope} [data-theme-part="tabs"][data-theme-variant="line"]:is([aria-selected="true"], [data-selected="true"])${guard}{`))
   assert.ok(css.includes(`${scope} [data-theme-part="sidebar"][data-theme-variant="queue"]${guard}{`))
   assert.ok(css.includes(`${scope} [data-theme-part="titlebar"][data-theme-variant="desktop"]${guard}{`))
   const compiled = compileThemeStyles(
-    'tabs[line] { border-color: var(--theme-border); } sidebar[rail] { background-color: var(--theme-background); } titlebar[desktop] { background-color: var(--theme-background); } card[collection] { background-color: var(--theme-surface); } button[icon] { border-radius: 4px; } button[tab] { border-radius: 0px; }'
+    'tabs[line] { border-color: var(--theme-border); } sidebar[rail] { background-color: var(--theme-background); } titlebar[desktop] { background-color: var(--theme-background); } card[collection] { background-color: var(--theme-surface); } button[icon] { border-radius: 4px; } button[tab] { border-radius: 0px; } button[toolbar] { border-radius: 4px; }'
   )
   assert.deepEqual(
     compiled.map(rule => [rule.part, rule.variant]),
@@ -164,7 +166,8 @@ test('theme styles support collection cards, icon buttons, tabs, sidebar and des
       ['titlebar', 'desktop'],
       ['card', 'collection'],
       ['button', 'icon'],
-      ['button', 'tab']
+      ['button', 'tab'],
+      ['button', 'toolbar']
     ]
   )
 })
@@ -545,7 +548,7 @@ test('window and sidebar chrome accept paint without changing host hit targets o
 })
 
 test('extended theme parts require 0.6.5 while legacy styles still target 0.6.4', () => {
-  for (const selector of ['cover-frame', 'cover-frame[dock]', 'track-row', 'card[item]:current', 'button[playback]', 'button[icon]', 'button[tab]', 'card[collection]', 'tabs', 'tabs[line]', 'sidebar', 'sidebar[queue]', 'titlebar', 'titlebar[desktop]']) {
+  for (const selector of ['cover-frame', 'cover-frame[dock]', 'track-row', 'card[item]:current', 'button[playback]', 'button[icon]', 'button[tab]', 'button[toolbar]', 'card[collection]', 'tabs', 'tabs[line]', 'sidebar', 'sidebar[queue]', 'titlebar', 'titlebar[desktop]']) {
     const doc = {styles: validateThemeStyles(compileThemeStyles(selector + ' { border-radius: 4px; }'))}
     assert.throws(() => checkThemePartsVersion(doc, '0.6.4'), /minAppVersion 0.6.5/)
     checkThemePartsVersion(doc, '0.6.5')
