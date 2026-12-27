@@ -17,7 +17,7 @@ const entries = {
   creators: {title: '导入 B 站关注', Icon: UserRoundPlus}
 }
 
-export function LargeLibraryImport({scope, navigate, onViewCollections, onImported}: {readonly scope: LibraryTab; readonly navigate: Navigate; readonly onViewCollections: () => void; readonly onImported: (message: string) => void}) {
+export function LargeLibraryImport({scope, navigate, onViewCollections, onImported}: {readonly scope: Exclude<LibraryTab, 'local'>; readonly navigate: Navigate; readonly onViewCollections: () => void; readonly onImported: (message: string) => void}) {
   const client = useQueryClient()
   const {title, Icon} = entries[scope]
   const [picker, setPicker] = useState(false)

@@ -12,6 +12,7 @@ const stubComponents = [
   'FloatingLyricsSettings',
   'UpdateSettings',
   'PlaybackCacheSettings',
+  'StorageOverviewSettings',
   'ResumeSettings',
   'KeepAwakeSettings',
   'LoudnessSettings',

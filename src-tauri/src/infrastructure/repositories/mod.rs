@@ -2,6 +2,7 @@ pub mod auth;
 pub mod downloads;
 pub mod feedback_tracking;
 pub mod library;
+pub mod local_music;
 pub mod lyrics;
 pub mod offline_subtitle;
 pub mod playlists;

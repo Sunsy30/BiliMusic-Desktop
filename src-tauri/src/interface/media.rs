@@ -281,6 +281,10 @@ pub async fn record(
     observed_at: Option<i64>,
     session_id: Option<&str>,
 ) -> Result<(), String> {
+    // Listening statistics are synced. Local library identities stay on this device.
+    if id.starts_with(crate::infrastructure::repositories::local_music::PREFIX) {
+        return Ok(());
+    }
     if !seconds.is_finite() || seconds <= 0.0 || seconds > 300.0 {
         return Err("收听时长无效".into());
     }

@@ -1,3 +1,4 @@
+import {isLocalTrackId} from '../../domain/track'
 import type {ReactElement, ReactNode} from 'react'
 import {Artwork} from '../../shared/Artwork'
 import {Heart, ListMusic, ListOrdered, Pause, Play, Repeat1, Repeat2, Shuffle, SkipBack, SkipForward, Volume2, Captions, ChevronDown} from '../../shared/icons'
@@ -481,6 +482,7 @@ export function VisualHostControl({control, callbacks = {}, compact = false, par
   if (spec.id === 'volume') return <VisualHostVolume compact={compact} params={params} guard={guard} authorized={authorized} mountId={mountId} />
   const normalized = normalizeHostControlParams(spec.id, params)
   const current = playback.state.current
+  if (spec.id === 'favorite' && isLocalTrackId(current?.id)) return <></>
   const status = playback.state.status
   const active = activeStatus(status)
   let baseClassName = 'ui-btn ui-btn-ghost visual-host-control'

@@ -80,3 +80,15 @@ test('Harmony steps through repeated videos and pending occurrences after the pa
   }
   assert.equal(q.target(media.at(-1), 1, true), undefined)
 })
+
+test('Harmony advances past 10,000 imported tracks and retains the remote queue bound', () => {
+  const q = new NativeQueue()
+  const tracks = Array.from({length: 10001}, (_, i) => {
+    const id = 'local:music:00000000-0000-4000-8000-' + String(i).padStart(12, '0')
+    return track(id, {source: {provider: 'local', bvid: id, cid: 1, page: 1}})
+  })
+  q.update(mirror({tracks}))
+  assert.equal(q.target(tracks[9999].id, 1, true).id, tracks[10000].id)
+  assert.throws(() => q.update(mirror({version: 2, tracks: tracks.map((_, i) => track(String(i)))})))
+  assert.equal(q.tracks.length, tracks.length)
+})

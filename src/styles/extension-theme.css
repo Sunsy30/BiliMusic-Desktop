@@ -85,11 +85,24 @@
   box-shadow: 0 0 0 3px var(--line);
 }
 :root[data-extension-theme] .search-field input::placeholder { color: var(--muted); }
-:root[data-extension-theme][data-theme="light"] .settings-organized .settings-icon,
-:root[data-extension-theme][data-theme="light"] .settings-statistics-entry .settings-icon {
-  color: var(--cyan);
-  background: var(--panel-raised);
+:root[data-extension-theme] .settings-organized,
+:root[data-extension-theme] .settings-statistics-entry {
+  /* Resolve icon colors before trusted settings rows rebind the palette for their controls. */
+  --settings-icon-ink: var(--muted);
+  --settings-icon-fill: var(--line);
 }
+:root[data-extension-theme][data-theme="light"] .settings-organized,
+:root[data-extension-theme][data-theme="light"] .settings-statistics-entry {
+  --settings-icon-ink: var(--cyan);
+  --settings-icon-fill: var(--panel-raised);
+}
+:root[data-extension-theme][data-theme] .settings-organized .settings-icon,
+:root[data-extension-theme][data-theme] .settings-statistics-entry .settings-icon {
+  color: var(--settings-icon-ink);
+  background: var(--settings-icon-fill);
+}
+:root[data-extension-theme] .large-setting-section { --settings-icon-ink: var(--cyan); }
+:root[data-extension-theme] .large-setting-section .settings-icon { color: var(--settings-icon-ink); }
 :root[data-extension-theme] .settings-card .theme-options,
 :root[data-extension-theme][data-theme="light"] .settings-card .theme-options { background: var(--base); }
 :root[data-extension-theme] .settings-card .theme-options > button.selected,
@@ -124,9 +137,9 @@
   :root[data-extension-theme] .plugin-search:focus-within {
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--cyan) 12%, transparent);
   }
-  :root[data-extension-theme][data-theme="light"] .settings-organized .settings-icon,
-  :root[data-extension-theme][data-theme="light"] .settings-statistics-entry .settings-icon {
-    background: color-mix(in srgb, var(--cyan) 12%, var(--panel));
+  :root[data-extension-theme][data-theme="light"] .settings-organized,
+  :root[data-extension-theme][data-theme="light"] .settings-statistics-entry {
+    --settings-icon-fill: color-mix(in srgb, var(--cyan) 12%, var(--panel));
   }
   :root[data-extension-theme] .settings-card .theme-options > button.selected,
   :root[data-extension-theme][data-theme="light"] .settings-card .theme-options > button.selected {

@@ -520,7 +520,7 @@ async fn playback_plan_with_loudness(
             .0
             .lock()
             .map_err(|_| CommandError::database("数据库正忙"))?;
-        let track = LibraryRepository::get(&connection, track_id)
+        let track = LibraryRepository::get_playable(&connection, track_id)
             .map_err(CommandError::database)?
             .ok_or_else(|| CommandError::new("track_missing", "歌曲不存在", false))?;
         let mut statement = connection.prepare("SELECT target_path FROM downloads WHERE track_id=?1 AND status='completed' ORDER BY updated_at DESC").map_err(CommandError::database)?;
@@ -615,6 +615,23 @@ async fn source_plan(
             true,
         )
     })?;
+    if track_id.starts_with(crate::infrastructure::repositories::local_music::PREFIX) {
+        let path = super::local_music::audio_path(database, account, track_id)?;
+        if !tokio::fs::symlink_metadata(&path)
+            .await
+            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+        {
+            return Err(CommandError::new(
+                "offline_unavailable",
+                "本地音频文件不可用，请检查文件位置或重新导入",
+                false,
+            ));
+        }
+        return Ok(PlaybackPlan::direct(
+            media_proxy.register_local(path).await,
+            Source::LocalDownload,
+        ));
+    }
     for path in paths
         .into_iter()
         .filter(|_| !prefer_online.unwrap_or(false))
@@ -965,6 +982,70 @@ mod progressive_mp4_tests {
     use crate::infrastructure::diagnostics::Source;
     use crate::infrastructure::repositories::downloads::DownloadRepository;
     use serde_json::json;
+
+    #[tokio::test]
+    async fn local_music_is_direct_without_quality_and_never_falls_back_to_online() {
+        use crate::infrastructure::repositories::local_music::{self, AudioFile, ImportTrack};
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("private.opus");
+        let sample = b"OggS-test";
+        std::fs::write(&path, sample).unwrap();
+        let c = rusqlite::Connection::open_in_memory().unwrap();
+        crate::infrastructure::migrations::migrate(&c).unwrap();
+        let id = "local:music:fixture";
+        local_music::insert(
+            &c,
+            &ImportTrack {
+                id: id.into(),
+                file: AudioFile {
+                    path: path.to_str().unwrap().into(),
+                    fingerprint: None,
+                },
+                title: "fixture".into(),
+                artist: None,
+                album: None,
+                duration: 10,
+                has_cover: false,
+            },
+        )
+        .unwrap();
+        let db = Database(std::sync::Mutex::new(c), directory.path().to_path_buf());
+        let provider = BilibiliProvider::new().unwrap();
+        let proxy = MediaProxy::start().await.unwrap();
+        let request = |offline_only| PlaybackPlanRequest {
+            database: &db,
+            provider: &provider,
+            media_proxy: &proxy,
+            track_id: id.into(),
+            refresh: Some(true),
+            prefer_online: Some(true),
+            startup: PlaybackStartup::Selected,
+            offline_only,
+        };
+        for offline in [true, false] {
+            let plan = playback_plan(request(offline)).await.unwrap();
+            assert!(matches!(plan.source, Source::LocalDownload));
+            assert!(plan.requested_quality.is_none() && plan.actual_quality.is_none());
+            assert!(plan.url.starts_with("http://127.0.0.1:") && !plan.url.contains("private"));
+            let response = reqwest::Client::builder()
+                .no_proxy()
+                .build()
+                .unwrap()
+                .get(plan.url)
+                .header("Range", "bytes=0-3")
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 206);
+            assert_eq!(response.headers()["content-type"], "audio/ogg");
+            assert_eq!(response.bytes().await.unwrap().as_ref(), &sample[..4]);
+        }
+        std::fs::remove_file(path).unwrap();
+        assert_eq!(
+            playback_plan(request(false)).await.err().unwrap().code,
+            "offline_unavailable"
+        );
+    }
 
     #[tokio::test]
     async fn playback_plan_keeps_progressive_mp4_direct_for_online_and_downloaded_audio() {

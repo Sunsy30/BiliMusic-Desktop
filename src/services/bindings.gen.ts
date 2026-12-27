@@ -127,14 +127,12 @@ export const commands = {
 	trackPlaybackPlan: (trackId: string, refresh: boolean | null, preferOnline: boolean | null, offlineOnly: boolean | null, loudness: PlaybackLoudnessOptions | null, options?: InvokeOptions) => __TAURI_INVOKE<PlaybackPlan_Serialize>("track_playback_plan", { trackId, refresh, preferOnline, offlineOnly, loudness }, options),
 	trackPlaybackUrl: (trackId: string, refresh: boolean | null, preferOnline: boolean | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("track_playback_url", { trackId, refresh, preferOnline }, options),
 	offlinePlayableTracks: (options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize[]>("offline_playable_tracks", undefined, options),
-	playbackCacheClear: (options?: InvokeOptions) => __TAURI_INVOKE<CacheStatus>("playback_cache_clear", undefined, options),
+	playbackCacheClear: (playingTrackId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<CacheStatus>("playback_cache_clear", { playingTrackId }, options),
 	playbackCacheLimit: (megabytes: number, options?: InvokeOptions) => __TAURI_INVOKE<CacheStatus>("playback_cache_limit", { megabytes }, options),
 	playbackCacheStatus: (options?: InvokeOptions) => __TAURI_INVOKE<CacheStatus>("playback_cache_status", undefined, options),
-	/**
-	 *  Read-only view of local disk space and the app-managed storage consumers.
-	 *  Phase 0 only reports: nothing is deleted and no write policy changes.
-	 */
+	/**  Read-only view of local disk space and the app-managed storage consumers. */
 	storageOverview: (options?: InvokeOptions) => __TAURI_INVOKE<StorageOverview_Serialize>("storage_overview", undefined, options),
+	storageClearCache: (cache: StorageCache, options?: InvokeOptions) => __TAURI_INVOKE<null>("storage_clear_cache", { cache }, options),
 	externalPlaylistRead: (input: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalPlaylist_Serialize>("external_playlist_read", { input, requestId }, options),
 	playlistImportArchive: (expectedScope: string, expectedAccountSession: string | null, playlistId: string, document: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("playlist_import_archive", { expectedScope, expectedAccountSession, playlistId, document }, options),
 	playlistImportCommit: (expectedScope: string, expectedAccountSession: string | null, playlistId: string, name: string, entries: ImportEntry_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<PlaylistRecord_Serialize>("playlist_import_commit", { expectedScope, expectedAccountSession, playlistId, name, entries }, options),
@@ -288,6 +286,17 @@ export const commands = {
 	operationTimelineClear: (options?: InvokeOptions) => __TAURI_INVOKE<null>("operation_timeline_clear", undefined, options),
 	diagnosticsSaveReport: (expectedAccountSession: string, operation: string | null, area: Area | null, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("diagnostics_save_report", { expectedAccountSession, operation, area }, options),
 	localPlaylistPick: (options?: InvokeOptions) => __TAURI_INVOKE<ExternalPlaylist_Serialize | null>("local_playlist_pick", undefined, options),
+	localMusicSummary: (expectedAccountSession: string, options?: InvokeOptions) => __TAURI_INVOKE<LocalMusicSummary>("local_music_summary", { expectedAccountSession }, options),
+	localMusicTracks: (expectedAccountSession: string, playlistId: string | null, offset: number, limit: number, options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize[]>("local_music_tracks", { expectedAccountSession, playlistId, offset, limit }, options),
+	localMusicCreatePlaylist: (expectedAccountSession: string, name: string, trackIds: string[] | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("local_music_create_playlist", { expectedAccountSession, name, trackIds }, options),
+	localMusicRenamePlaylist: (expectedAccountSession: string, playlistId: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("local_music_rename_playlist", { expectedAccountSession, playlistId, name }, options),
+	localMusicDeletePlaylist: (expectedAccountSession: string, playlistId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("local_music_delete_playlist", { expectedAccountSession, playlistId }, options),
+	localMusicAddTracks: (expectedAccountSession: string, playlistId: string, trackIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("local_music_add_tracks", { expectedAccountSession, playlistId, trackIds }, options),
+	localMusicRemoveTracks: (expectedAccountSession: string, playlistId: string | null, trackIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<number>("local_music_remove_tracks", { expectedAccountSession, playlistId, trackIds }, options),
+	localMusicImport: (expectedAccountSession: string, directory: boolean, options?: InvokeOptions) => __TAURI_INVOKE<LocalMusicImport>("local_music_import", { expectedAccountSession, directory }, options),
+	localMusicCover: (expectedAccountSession: string, trackId: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("local_music_cover", { expectedAccountSession, trackId }, options),
+	localMusicLyrics: (expectedAccountSession: string, trackId: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("local_music_lyrics", { expectedAccountSession, trackId }, options),
+	localMusicFillCover: (expectedAccountSession: string, trackId: string, coverUrl: string, options?: InvokeOptions) => __TAURI_INVOKE<TrackRecord_Serialize | null>("local_music_fill_cover", { expectedAccountSession, trackId, coverUrl }, options),
 	appDownloadUpdate: (requestId: string, onProgress: Channel<UpdateProgress_Deserialize>, options?: InvokeOptions) => __TAURI_INVOKE<null>("app_download_update", { requestId, onProgress }, options),
 	appInstallUpdate: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("app_install_update", { requestId }, options),
 	floatingLyricsConfigure: (locked: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("floating_lyrics_configure", { locked }, options),
@@ -2139,6 +2148,24 @@ export type LocalDataPreview = {
 	warnings: [string],
 } & Manifest;
 
+export type LocalMusicImport = {
+	cancelled: boolean,
+	imported: number,
+	duplicates: number,
+	failed: number,
+};
+
+export type LocalMusicPlaylist = {
+	id: string,
+	name: string,
+	count: number,
+};
+
+export type LocalMusicSummary = {
+	total: number,
+	playlists: LocalMusicPlaylist[],
+};
+
 export type LoudnessGain = {
 	gainDb: number | null,
 };
@@ -3183,6 +3210,12 @@ export type StartupRetryResult_Serialize = {
 };
 
 export type Step = "resolve" | "source" | "media-ready" | "start" | "buffer" | "decode" | "quality-switch" | "control" | "recovery" | "track-record" | "audio-focus" | "media-key" | "export" | "transfer" | "convert" | "destination" | "exchange" | "backoff" | "database" | "media-proxy" | "native-ready" | "webview-ready" | "webview-process" | "process-exit" | "previous-startup" | "plugin-activate" | "plugin-queue" | "plugin-execute" | "plugin-capability" | "plugin-render" | "plugin-package-check" | "plugin-page-skeleton" | "plugin-page-created" | "plugin-page-loaded" | "plugin-page-painted" | "plugin-page-visible" | "plugin-page-reopened" | "plugin-page-presented" | "plugin-page-restored" | "plugin-deactivate" | "plugin-exit" | "update-check" | "update-download" | "update-verify" | "update-install";
+
+/**
+ *  These caches are disposable. Playback and diagnostics have separate commands
+ *  with their own active-track and account-session checks.
+ */
+export type StorageCache = "plugin_artwork" | "hot_search" | "sync_cache" | "updates";
 
 export type StorageConsumer = StorageConsumer_Serialize | StorageConsumer_Deserialize;
 

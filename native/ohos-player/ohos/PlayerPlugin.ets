@@ -18,6 +18,7 @@ import { Artwork } from './Artwork';
 import { AutomaticResumePolicy, playbackStartPosition } from './ResumePolicy';
 import { putWebDAV, WebDAVUpload } from './WebDAV';
 import { LocalBackupArgs, pickLocalBackup } from './LocalBackup';
+import { LocalMusicArgs, pickLocalMusic } from './LocalMusic';
 import { NeteaseLoginDialog } from './NeteaseLogin';
 import native from 'libbilimusic_lib.so';
 import { NativeQueue, QueueUpdate, QueueTrack, ResolveResult, NotificationLyricLine } from './NativeQueue';
@@ -488,8 +489,9 @@ export class PlayerPlugin {
       this.cancelResolution(); this.upgradeIntent += 1; this.pendingUpgradeUrl = ''; this.cancelSourceSwitch?.();
       intent = this.playbackIntent;
     }
-    if (request.plugin === 'ohos-player' && (request.command === 'exportLocalBackupToDirectory' || request.command === 'pickLocalBackupFromDirectory')) {
-      this.localBackup(request);
+    if (request.plugin === 'ohos-player' && (request.command === 'exportLocalBackupToDirectory' ||
+      request.command === 'pickLocalBackupFromDirectory' || request.command === 'pick_local_music')) {
+      void this.localPicker(request);
       return;
     }
     if (request.plugin === 'ohos-player' && request.command === 'webdav_put') {
@@ -549,22 +551,28 @@ export class PlayerPlugin {
     }
   }
 
-  private localBackupOpen: boolean = false;
+  private localPickerOpen: boolean = false;
 
-  private async localBackup(request: Request): Promise<void> {
-    if (this.localBackupOpen || this.destroyed) {
-      native.tauriOhosPluginResponse(request.id, false, JSON.stringify({ message: '文件夹选择器暂不可用，请重试' } as BridgeError));
+  private async localPicker(request: Request): Promise<void> {
+    if (this.localPickerOpen || this.destroyed) {
+      native.tauriOhosPluginResponse(request.id, false, JSON.stringify({ message: '文件选择器暂不可用，请重试' } as BridgeError));
       return;
     }
-    this.localBackupOpen = true;
+    this.localPickerOpen = true;
     try {
-      const args = JSON.parse(request.payload) as LocalBackupArgs;
-      const result = await pickLocalBackup(this.context, request.command === 'exportLocalBackupToDirectory', args);
-      native.tauriOhosPluginResponse(request.id, true, JSON.stringify(result));
+      if (request.command === 'pick_local_music') {
+        const args = JSON.parse(request.payload) as LocalMusicArgs;
+        const result = await pickLocalMusic(this.context, args);
+        native.tauriOhosPluginResponse(request.id, true, JSON.stringify(result));
+      } else {
+        const args = JSON.parse(request.payload) as LocalBackupArgs;
+        const result = await pickLocalBackup(this.context, request.command === 'exportLocalBackupToDirectory', args);
+        native.tauriOhosPluginResponse(request.id, true, JSON.stringify(result));
+      }
     } catch (error) {
       native.tauriOhosPluginResponse(request.id, false, JSON.stringify({ message: (error as Error).message } as BridgeError));
     } finally {
-      this.localBackupOpen = false;
+      this.localPickerOpen = false;
     }
   }
 

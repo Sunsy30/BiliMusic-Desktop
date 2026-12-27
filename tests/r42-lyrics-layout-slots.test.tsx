@@ -251,6 +251,26 @@ describe('R42 LyricsView layout host slots', () => {
     }
   })
 
+  test('imported local music keeps lyric editing and timing without video, remote favorites or quality options', async () => {
+    installBrowserStubs()
+    const previous = fixture.state.current
+    const id = 'local:music:12345678-0000-4000-8000-000000000001'
+    fixture.state.current = {...(previous as object), id, source: {provider: 'local', bvid: id, cid: 1, page: 1}}
+    const client = new QueryClient({defaultOptions: {queries: {retry: false, gcTime: Infinity}}})
+    try {
+      const view = render(hostLayoutTree(expandDerivedPlayerLayout([]), client, chaptersFixture()))
+      await waitFor(() => expect(Boolean(view.container.querySelector('.lyrics-scroll'))).toBe(true))
+      expect(Boolean(view.container.querySelector('.lyrics-dock-comments,.lyrics-dock-ai,[data-visual-control="favorite"]'))).toBe(false)
+      fireEvent.click(view.getByRole('button', {name: '歌词页面更多操作'}))
+      await view.findByRole('menuitem', {name: '调整歌词时间'})
+      expect(Boolean(view.queryByText(/加入本地歌单/))).toBe(true)
+      expect(view.queryAllByText(/音质|查看分 P|下载歌曲|视频字幕|查看评论/).length).toBe(0)
+    } finally {
+      fixture.state.current = previous
+      client.clear()
+    }
+  })
+
   test('host interaction panels survive a real derived layout that removes player.overlay and stay single-instance with back dismissal', async () => {
     installBrowserStubs()
     const previousTrack = fixture.state.current

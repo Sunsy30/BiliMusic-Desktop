@@ -21,8 +21,9 @@ import {Channel, invoke, isTauri} from '@tauri-apps/api/core'
 import {getVideoParts} from './videoPages'
 export {getVideoParts} from './videoPages'
 import {toTrack} from './collectionTrack'
-import type {Track} from '../domain/track'
+import {isLocalTrack, isLocalTrackId, type Track} from '../domain/track'
 import {attachSupplementalLyrics, candidateLines} from '../domain/lrc'
+import {readLocalMusicLyrics} from './localMusicLyrics'
 import {lookupSongs} from './songLookup'
 import {fromStoredTrack, toTrackInput} from './trackSerialization'
 import {getLyricMatchVersion, prepareRecommendationBindings, replacePlaylistTrackVideo, saveManualLyricsWithMetadata, updateTrackMetadata} from './trackMetadataCommands'
@@ -100,7 +101,10 @@ async function scopedInvoke<T>(command: string, args: Record<string, unknown>): 
 }
 async function write<T>(command: string, args: Record<string, unknown>): Promise<T> {
   const value = await scopedInvoke<T>(command, args)
-  if (command === 'lyrics_save' || command === 'lyrics_clear') window.dispatchEvent(new CustomEvent('bilimusic-lyrics-updated', {detail: value}))
+  if (command === 'lyrics_save' || command === 'lyrics_clear') {
+    window.dispatchEvent(new CustomEvent('bilimusic-lyrics-updated', {detail: value}))
+    if (isLocalTrackId((value as StoredLyrics).trackId)) return value
+  }
   window.dispatchEvent(new Event('bilimusic-data-changed'))
   return value
 }
@@ -129,7 +133,12 @@ type PlaybackLoudness = {mode: LoudnessMode; revision: number}
 export const configureLoudnessMode = (mode: LoudnessMode, trackId: string | undefined, revision: number) => invoke<{gainDb: number}>('playback_configure_loudness', {mode, trackId, revision})
 export const getTrackPlaybackPlan = (track: Track, refresh = false, preferOnline = false, offlineOnly = false, loudness?: PlaybackLoudness) =>
   invoke<{url: string; upgradeUrl?: string; loudnessGainDb?: number; source?: DiagnosticSource; requestedQuality?: number; actualQuality?: number; codec?: string}>('track_playback_plan', {trackId: track.id, refresh, preferOnline, ...(offlineOnly ? {offlineOnly} : {}), loudness})
+function requireOnlineTrack(trackId: string) {
+  if (isLocalTrackId(trackId)) throw new Error('本地歌曲只能加入本地歌单')
+}
+
 export async function saveLibraryTrack(track: Track): Promise<Track> {
+  requireOnlineTrack(track.id)
   if (!inDesktopShell) return track
   if (track.recommendationBinding) {
     const source = {...track}
@@ -153,7 +162,9 @@ export const getVideoSource = (bvid: string, cid: number, refresh = false, compa
 export const getDanmaku = (cid: number) => invoke<DanmakuItem[]>('bili_danmaku', {cid})
 
 export async function recordPlayedTrack(track: Track): Promise<Track> {
-  if (!inDesktopShell) return track
+  // The device library owns this record. Inserting it into the online library
+  // would create a fake video and leak it to history and sync.
+  if (!inDesktopShell || isLocalTrack(track)) return track
   const stored = await write<StoredTrack>('library_record_play', {track: toTrackInput(track)})
   window.dispatchEvent(new Event('bilimusic-recent-changed'))
   return withTrackTitle({...sourceTrack(track), ...fromStoredTrack(stored), sourceTitleContext: stored.sourceTitleContext || track.sourceTitleContext, videoTitle: stored.sourceVideoTitle || track.videoTitle, partCount: track.partCount})
@@ -192,7 +203,10 @@ export async function clearSearchHistory(): Promise<void> {
   await scopedInvoke('search_history_clear', {})
 }
 
-export const toggleStoredFavorite = (trackId: string) => write<boolean>('library_toggle_favorite', {trackId})
+export async function toggleStoredFavorite(trackId: string) {
+  requireOnlineTrack(trackId)
+  return write<boolean>('library_toggle_favorite', {trackId})
+}
 export async function updateStoredMetadata(trackId: string, patch: MetadataPatch): Promise<Track> {
   return updateTrackMetadata(trackId, patch)
 }
@@ -267,6 +281,7 @@ export async function getStoredLyrics(trackId: string, offlineOnly = globalThis.
   // empty so captions cannot appear when the subtitle switch is off.
   if (epoch !== accountEpoch()) return null
   if (stored?.provider === 'bilibili') return null
+  if (!stored && isLocalTrackId(trackId)) return readLocalMusicLyrics(trackId)
   if (!offlineOnly && stored && !stored.rawText && stored.provider !== 'local') {
     try {
       const candidate = await restoreSelectedLyrics(stored, epoch)
@@ -315,7 +330,7 @@ export async function setStoredLyricsBias(trackId: string, biasMs: number, expec
   if (result.status === 'conflict') {
     throw new LyricBiasConflict(result.lyrics?.provider === 'bilibili' ? null : result.lyrics)
   }
-  window.dispatchEvent(new Event('bilimusic-data-changed'))
+  if (!isLocalTrackId(trackId)) window.dispatchEvent(new Event('bilimusic-data-changed'))
   return result.lyrics
 }
 
@@ -334,12 +349,20 @@ export async function listPlaylistTracks(playlistId: string): Promise<Track[]> {
   const entries = new Map(snapshot?.entries.filter(entry => entry.trackId).map(entry => [entry.trackId!, entry]))
   return records.map(record => withTrackTitle({...fromStoredTrack(record), importedEntry: entries.get(record.id)}))
 }
-export const addTracksToPlaylist = (playlistId: string, trackIds: string[], append = false) => write<void>('playlist_add_tracks', {playlistId, trackIds, append})
-export const addTrackToPlaylist = (playlistId: string, trackId: string) => write<void>('playlist_add_track', {playlistId, trackId})
+export async function addTracksToPlaylist(playlistId: string, trackIds: string[], append = false) {
+  trackIds.forEach(requireOnlineTrack)
+  return write<void>('playlist_add_tracks', {playlistId, trackIds, append})
+}
+export async function addTrackToPlaylist(playlistId: string, trackId: string) {
+  requireOnlineTrack(trackId)
+  return write<void>('playlist_add_track', {playlistId, trackId})
+}
 export const removeTrackFromPlaylist = (playlistId: string, trackId: string) => write<void>('playlist_remove_track', {playlistId, trackId})
 export const removeTracksFromPlaylist = (playlistId: string, trackIds: string[]) => write<void>('playlist_remove_tracks', {playlistId, trackIds})
 export const reorderPlaylist = (playlistId: string, expected: string[], ordered: string[]) => write<void>('playlist_reorder', {playlistId, expected, ordered})
 export async function replacePlaylistVideo(playlistId: string, previous: string, track: Track, keepExisting?: boolean) {
+  requireOnlineTrack(track.id)
+  requireOnlineTrack(previous)
   return replacePlaylistTrackVideo(playlistId, previous, track, keepExisting)
 }
 export const deletePlaylist = (playlistId: string) => write<void>('playlist_delete', {playlistId})
@@ -390,6 +413,7 @@ export async function downloadTrack(track: Track, targetDirectory: string, skipE
 }
 
 function downloadRequest(track: Track, options: DownloadOptions) {
+  if (isLocalTrack(track)) throw new Error('本地歌曲无需下载')
   return {
     trackId: track.id,
     bvid: track.source.bvid,
