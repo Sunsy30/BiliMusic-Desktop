@@ -195,6 +195,8 @@ pub fn builder() -> tauri_specta::Builder<tauri::Wry> {
             crate::interface::plugin_platform::extension_set_safe_mode,
             crate::interface::plugin_platform::extension_stop_all,
             crate::interface::plugin_platform::extension_task_scope,
+            crate::interface::plugin_platform::extension_style_preview,
+            crate::interface::plugin_platform::extension_style_preview_theme,
             crate::interface::plugin_platform::extension_theme,
             crate::interface::plugin_platform::extension_visual_document,
             crate::interface::plugin_pages::extension_close_view,

@@ -21,13 +21,17 @@ import {
   type VisualSelectionSnapshot
 } from '../visual/index'
 import {VisualPreviewContext, useVisualPreviewContext} from '../visual/visualPreviewContext'
-import {usePreviewVisualPlayback, useVisualPlaybackSelector} from '../visual/visualPlayback'
+import {GalleryLyrics} from '../visual/GalleryLyrics'
+import {usePreviewVisualPlayback, useVisualPlaybackSelector, type VisualPlaybackTrack} from '../visual/visualPlayback'
 import {FloatingLyricsLayoutPreview} from '../lyrics/FloatingLyricsLayoutView'
 import {buildFloatingLayoutModel, FLOATING_LAYOUT_SURFACE, floatingWindowSnapshot} from '../lyrics/floatingLyricsLayout'
 import {previewExtensionManifest, previewWidthFor} from './compositionEditorData'
 import './composition-preview.css'
 
 export type CompositionPreviewProps = {
+  readonly sampleQueue?: readonly VisualPlaybackTrack[]
+  readonly demoPlaying?: boolean
+  readonly page?: import('../../../packages/plugin-sdk/contract.mjs').LayoutPage
   readonly snapshot: VisualSelectionSnapshot
   readonly state: VisualCompositionState
   readonly device: string
@@ -196,7 +200,7 @@ function PreviewLyricsSample({snapshot, catalog, composition}: {readonly snapsho
   const path = useMemo(() => previewPath(snapshot, catalog, composition), [snapshot, catalog, composition])
   const scale = normalizeVisualLyricScale(preview?.lyricScale ?? 1)
   return (
-    <div className="lyrics-scroll composition-preview-lyrics" data-preview-lyrics="true" data-lyric-stage={path ? 'active' : undefined} data-lyric-scale={scale} style={{'--preview-lyric-scale': String(scale)} as CSSProperties}>
+    <div className="lyrics-scroll composition-preview-lyrics" data-preview-lyrics="true" data-following="true" data-lyric-stage={path ? 'active' : undefined} data-lyric-scale={scale} style={{'--preview-lyric-scale': String(scale)} as CSSProperties}>
       <div className="lyric-scroll-content">
         {sampleLines.map((line, index) => (
           <p key={`${index}:${line.text}`} className={line.className || undefined}>
@@ -688,7 +692,7 @@ function PreviewFrame({
   )
 }
 
-function resolvePreviewLyricsContent(surface: string, snapshot: VisualSelectionSnapshot, catalog: VisualCatalogListing | undefined, composition: VisualComposition, lyrics: ReactNode | undefined): ReactNode {
+function resolvePreviewLyricsContent(surface: string, composition: VisualComposition, {snapshot, catalog, lyrics, sampleQueue, page}: Pick<CompositionPreviewProps, 'snapshot' | 'catalog' | 'lyrics' | 'sampleQueue' | 'page'>): ReactNode {
   let content: ReactNode
   if (lyrics === null) {
     content = (
@@ -699,6 +703,8 @@ function resolvePreviewLyricsContent(surface: string, snapshot: VisualSelectionS
     )
   } else if (lyrics !== undefined) {
     content = lyrics
+  } else if (sampleQueue?.length && (!page || page === 'lyrics')) {
+    content = <GalleryLyrics snapshot={snapshot} catalog={catalog} lines={sampleLines} />
   } else {
     content = surface === 'large-screen' ? <PreviewLargeLyrics /> : <PreviewLyricsSample snapshot={snapshot} catalog={catalog} composition={composition} />
   }
@@ -718,7 +724,14 @@ function buildPreviewSlots(builtinPage: boolean, surface: string, lyricsContent:
   }
 }
 
+function usePreviewPlayer(sampleQueue: readonly VisualPlaybackTrack[] | undefined, playing: boolean, snapshot: VisualSelectionSnapshot, surface: string) {
+  return usePreviewVisualPlayback(sampleQueue, playing && !snapshot.reducedMotion && surface !== FLOATING_LAYOUT_SURFACE)
+}
+
 export function CompositionPreview({
+  sampleQueue,
+  demoPlaying = true,
+  page,
   snapshot,
   state,
   device,
@@ -737,9 +750,9 @@ export function CompositionPreview({
   lyricScale,
   currentDevice
 }: CompositionPreviewProps) {
-  const playback = usePreviewVisualPlayback()
   const frameRef = useRef<HTMLDivElement>(null)
   const surface = target.slice('layout:'.length)
+  const playback = usePreviewPlayer(sampleQueue, demoPlaying, snapshot, surface)
   const liveViewport = usesLiveViewport(device, surface, currentDevice)
   const viewportKey = useSyncExternalStore(liveViewport ? subscribeWindowResize : noopSubscribe, liveViewport ? readWindowViewportKey : readEmptyViewportKey, readEmptyViewportKey)
   const dimensions = useMemo(() => previewDimensionsFor(device, surface, liveViewport ? parseViewportKey(viewportKey) : null), [device, liveViewport, surface, viewportKey])
@@ -750,6 +763,7 @@ export function CompositionPreview({
   const scale = normalizeVisualLyricScale(lyricScale ?? 1)
   const contextValue = useMemo(
     () => ({
+      ...(page ? {page} : {}),
       device,
       surface,
       target,
@@ -762,7 +776,7 @@ export function CompositionPreview({
       ...(buttonBindingEditing && selectedButtonPosition !== undefined ? {selectedButtonPosition} : {}),
       ...(buttonBindingEditing && onSelectButtonPosition ? {onSelectButtonPosition} : {})
     }),
-    [buttonBindingEditing, device, dimensions.height, dimensions.width, onSelectButtonPosition, onSelectRegion, scale, selectedButtonPosition, selectedRegion, surface, target]
+    [page, buttonBindingEditing, device, dimensions.height, dimensions.width, onSelectButtonPosition, onSelectRegion, scale, selectedButtonPosition, selectedRegion, surface, target]
   )
   const frameProps = {
     device,
@@ -813,7 +827,7 @@ export function CompositionPreview({
   }
   const builtinPage = isBuiltinLayoutSurface(resolution)
   const hostClasses = previewHostClasses(device, surface, builtinPage)
-  const lyricsContent = resolvePreviewLyricsContent(surface, snapshot, catalog, state.composition, lyrics)
+  const lyricsContent = resolvePreviewLyricsContent(surface, state.composition, {snapshot, catalog, lyrics, sampleQueue, page})
   const slots = buildPreviewSlots(builtinPage, surface, lyricsContent)
   const nodeClasses = builtinPage ? builtinNodeClassesFor(surface) : undefined
   const nodeAttributes =

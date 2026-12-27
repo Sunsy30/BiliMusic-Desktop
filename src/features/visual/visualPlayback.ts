@@ -1,4 +1,5 @@
-import {createContext, useCallback, useContext, useMemo, useState, useSyncExternalStore} from 'react'
+import {createContext, useCallback, useContext, useEffect, useMemo, useSyncExternalStore} from 'react'
+import {getSharedVisualScheduler} from './sampler'
 import {logicalPlaybackIdentity, usePlayerStore} from '../player/playerStore'
 import {currentPlaybackSessionKey, playbackSessionKey} from '../player/playbackSession'
 
@@ -43,6 +44,7 @@ export type VisualPlaybackActions = {
 
 export type VisualPlaybackController = {
   readonly preview: boolean
+  readonly sampleQueue?: readonly VisualPlaybackTrack[]
   readonly state: VisualPlaybackState
   readonly actions: VisualPlaybackActions
   readonly getState?: () => VisualPlaybackState
@@ -169,24 +171,25 @@ function cloneTrack(value: unknown): VisualPlaybackTrack | undefined {
   }
 }
 
-function capturePreviewPlayback(): PreviewPlaybackState {
-  const raw = usePlayerStore.getState() as unknown as Record<string, unknown>
+function capturePreviewPlayback(sampleQueue?: readonly VisualPlaybackTrack[]): PreviewPlaybackState {
+  const sampleOnly = Boolean(sampleQueue?.length)
+  const raw = (sampleOnly ? {} : usePlayerStore.getState()) as unknown as Record<string, unknown>
   const status = typeof raw.status === 'string' && PLAYBACK_STATUSES.has(raw.status) ? (raw.status as VisualPlaybackStatus) : 'idle'
   const repeatMode = typeof raw.repeatMode === 'string' && REPEAT_MODES.has(raw.repeatMode) ? (raw.repeatMode as VisualPlaybackRepeatMode) : 'off'
   const queue = Array.isArray(raw.queue) ? raw.queue.map(cloneTrack).filter((track): track is VisualPlaybackTrack => Boolean(track)) : []
   const capturedCurrent = cloneTrack(raw.current)
   if (!capturedCurrent) {
     return {
-      current: {...PREVIEW_SAMPLE_TRACK},
+      current: sampleQueue?.[0] ?? {...PREVIEW_SAMPLE_TRACK},
       status: 'paused',
-      progressSeconds: 32,
-      durationSeconds: PREVIEW_SAMPLE_TRACK.durationSeconds ?? 120,
+      progressSeconds: sampleOnly ? 29 : 32,
+      durationSeconds: sampleQueue?.[0]?.durationSeconds ?? PREVIEW_SAMPLE_TRACK.durationSeconds ?? 120,
       volume: 0.5,
       queueOpen: false,
       shuffled: false,
       repeatMode: 'off',
       rate: 1,
-      queue: [{...PREVIEW_SAMPLE_TRACK}, {...PREVIEW_SAMPLE_NEXT_TRACK}],
+      queue: sampleQueue?.length ? sampleQueue : [{...PREVIEW_SAMPLE_TRACK}, {...PREVIEW_SAMPLE_NEXT_TRACK}],
       sessionVersion: 0,
       sessionKey: 'preview:0'
     }
@@ -305,6 +308,7 @@ function liveVisualPlaybackState(): VisualPlaybackState {
 // The preview clock and reducer live outside the real player store. The
 // snapshot is captured once at mount and later changes stay local.
 type PreviewStore = {
+  readonly getStructuralState: () => PreviewPlaybackState
   readonly getState: () => PreviewPlaybackState
   readonly subscribe: (listener: () => void) => () => void
   readonly dispatch: (action: PreviewPlaybackAction) => void
@@ -312,9 +316,11 @@ type PreviewStore = {
 
 function createPreviewStore(initial: PreviewPlaybackState): PreviewStore {
   let state = initial
+  let structural = initial
   const listeners = new Set<() => void>()
   return {
     getState: () => state,
+    getStructuralState: () => structural,
     subscribe: listener => {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -323,14 +329,57 @@ function createPreviewStore(initial: PreviewPlaybackState): PreviewStore {
       const next = previewPlaybackReducer(state, action)
       if (next === state) return
       state = next
+      if (action.type !== 'seek') structural = next
       for (const listener of [...listeners]) listener()
     }
   }
 }
 
-export function usePreviewVisualPlayback(): VisualPlaybackController {
-  const [store] = useState(() => createPreviewStore(capturePreviewPlayback()))
-  const state = useSyncExternalStore(store.subscribe, store.getState, store.getState)
+// The gallery drives both the progress bar and the lyric stage from one
+// local timebase. Never advance the editor's snapshot or the actual player.
+function useGalleryClock(store: PreviewStore, sampleOnly: boolean, playing: boolean) {
+  useEffect(() => {
+    if (!sampleOnly) return
+    const preference = window.matchMedia?.('(prefers-reduced-motion: reduce)')
+    const scheduler = getSharedVisualScheduler()
+    let stop: (() => void) | undefined
+    function sync() {
+      stop?.()
+      stop = undefined
+      const active = playing && !document.hidden && !preference?.matches
+      if (active !== (store.getState().status === 'playing')) store.dispatch({type: 'toggle'})
+      if (!active) return
+      let previous = scheduler.now()
+      stop = scheduler.subscribe(
+        now => {
+          const elapsed = now - previous
+          if (elapsed < 32) return
+          previous = now
+          const current = store.getState()
+          if (current.status !== 'playing' || !current.durationSeconds) return
+          store.dispatch({type: 'seek', seconds: (current.progressSeconds + Math.min(250, elapsed) / 1000) % current.durationSeconds})
+        },
+        {autoFrame: true}
+      )
+    }
+    sync()
+    document.addEventListener('visibilitychange', sync)
+    preference?.addEventListener?.('change', sync)
+    return () => {
+      stop?.()
+      document.removeEventListener('visibilitychange', sync)
+      preference?.removeEventListener?.('change', sync)
+    }
+  }, [store, sampleOnly, playing])
+}
+
+export function usePreviewVisualPlayback(sampleQueue?: readonly VisualPlaybackTrack[], demoPlaying = true): VisualPlaybackController {
+  const sampleOnly = Boolean(sampleQueue?.length)
+  const store = useMemo(() => createPreviewStore(capturePreviewPlayback(sampleQueue)), [sampleQueue])
+  useGalleryClock(store, sampleOnly, demoPlaying)
+  // Keep tick updates local to progress and lyric consumers.
+  const read = sampleOnly ? store.getStructuralState : store.getState
+  const state = useSyncExternalStore(store.subscribe, read, read)
   const actions = useMemo<VisualPlaybackActions>(
     () => ({
       toggle: () => store.dispatch({type: 'toggle'}),
@@ -348,12 +397,13 @@ export function usePreviewVisualPlayback(): VisualPlaybackController {
   return useMemo(
     () => ({
       preview: true,
+      ...(sampleOnly ? {sampleQueue: state.queue} : {}),
       state,
       actions,
-      getState: () => store.getState(),
+      getState: store.getState,
       subscribe: store.subscribe
     }),
-    [state, actions, store]
+    [state, actions, store, sampleOnly]
   )
 }
 

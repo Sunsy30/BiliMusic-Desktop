@@ -145,7 +145,10 @@ use std::{collections::BTreeMap, fs, io, path::PathBuf};
 
 #[path = "install_plan.rs"]
 mod install_plan;
+#[path = "style_preview.rs"]
+mod style_preview;
 pub use install_plan::{InstallPlan, PlanConsent};
+pub(super) use style_preview::PreviewCache;
 
 #[derive(Serialize)]
 #[cfg_attr(all(test, desktop), derive(specta::Type))]

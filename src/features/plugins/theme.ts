@@ -116,7 +116,7 @@ function sampleAppBackground(document: Document, source: string) {
   })
 }
 
-export function createExtensionTheme(root: HTMLElement, document: Document) {
+export function createExtensionTheme(root: HTMLElement, document: Document, {preview = false} = {}) {
   const paletteKeys = new Set(Object.keys(paletteTokens({}, 'dark').tokens))
   const appProperties = [appBackdrop, appCanvasColor, appBackground]
   const properties = new Set<string>()
@@ -216,7 +216,7 @@ export function createExtensionTheme(root: HTMLElement, document: Document) {
     const hadTheme = Boolean(current || root.dataset.extensionTheme)
     if (!candidate) {
       clear()
-      saveBootTheme()
+      if (!preview) saveBootTheme()
       return hadTheme
     }
     const {theme} = candidate
@@ -250,7 +250,7 @@ export function createExtensionTheme(root: HTMLElement, document: Document) {
     const source = validThemeAsset('backgrounds', decodeAsset(raw, THEME_LIMITS.backgrounds)) ? `data:image/png;base64,${raw}` : undefined
     const finish = (image: string | undefined, backdrop?: string) => {
       if (!highContrast) setAppBackground(image, base, backdrop)
-      saveBootTheme(candidate, declaration, backdrop, allowMaterial)
+      if (!preview) saveBootTheme(candidate, declaration, backdrop, allowMaterial)
     }
     if (!source || typeof Image === 'undefined') {
       finish(source)

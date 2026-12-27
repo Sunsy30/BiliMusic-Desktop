@@ -1,3 +1,15 @@
+.plugin-submit-link {
+  --ui-button-ink: var(--cyan);
+  margin-left: auto;
+  min-height: var(--large-target, 44px);
+  font-size: var(--text-14);
+  white-space: nowrap;
+  text-decoration: none;
+}
+.plugin-submit-link svg { margin-left: 4px; }
+.plugin-submit-link:focus-visible { outline: 2px solid var(--cyan); outline-offset: -2px; }
+[data-layout="large"] .plugin-submit-link { font-size: var(--text-rem-1); }
+
 .extension-settings {
   --plugin-star: #efbe72;
   --plugin-body: var(--text-15);

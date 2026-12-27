@@ -193,6 +193,7 @@ pub struct PluginRegistry {
     desktop_epoch_changes: std::sync::atomic::AtomicU64,
     desktop_memory_fence: std::sync::Mutex<Option<(u64, bool)>>,
     verified_packages: std::sync::Mutex<desktop::VerifiedPackages>,
+    preview_cache: std::sync::Mutex<desktop::PreviewCache>,
     #[cfg(test)]
     desktop_test_catalog: std::sync::Mutex<Option<executable_package::DesktopCatalog>>,
     desktop_clock: desktop_trust::TrustClock,
@@ -312,6 +313,7 @@ impl PluginRegistry {
             desktop_epoch_changes: std::sync::atomic::AtomicU64::new(0),
             desktop_memory_fence: std::sync::Mutex::new(None),
             verified_packages: std::sync::Mutex::default(),
+            preview_cache: std::sync::Mutex::default(),
             #[cfg(test)]
             desktop_test_catalog: std::sync::Mutex::new(None),
             desktop_clock: desktop_trust::TrustClock::default(),

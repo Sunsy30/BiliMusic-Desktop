@@ -1278,8 +1278,12 @@ function resolveRemainingTargets(
 }
 
 export function resolveVisualSelection(input: {readonly intents: VisualIntents; readonly extensions: readonly VisualExtension[]; readonly documents: ReadonlyMap<string, VisualDocumentInput>; readonly context: VisualResolutionContext; readonly revision?: number}): VisualSelectionSnapshot {
-  const intents = normalizeVisualIntents(input.intents)
-  const catalog = buildVisualCatalog({extensions: input.extensions, documents: input.documents, context: input.context})
+  return resolveCatalogSelection(buildVisualCatalog(input), input.intents, input.revision)
+}
+
+/** Multiple independent previews can share validation of the same package. */
+export function resolveCatalogSelection(catalog: VisualCatalog, choices: VisualIntents, revision = 0): VisualSelectionSnapshot {
+  const intents = normalizeVisualIntents(choices)
   const context = catalog.context
   const deviceKeys = visualDeviceKeys({platform: context.platform, device: context.device, window: context.window})
   const targets = collectTargetSet(intents, deviceKeys)
@@ -1297,12 +1301,12 @@ export function resolveVisualSelection(input: {readonly intents: VisualIntents; 
     for (const target of defaults.keys()) targets.add(target)
     const requiredActions = resolveLayoutTargets(targets, intents, catalog, deviceKeys, defaults, true, localPreset, entries, ranks)
     resolveRemainingTargets(targets, intents, catalog, deviceKeys, defaults, true, localPreset, requiredActions, entries, ranks)
-    return freezeSnapshot(intents, context, input.revision ?? 0, entries, preset, [], ranks)
+    return freezeSnapshot(intents, context, revision, entries, preset, [], ranks)
   }
   const emptyDefaults = new Map<string, PresetDefault>()
   const requiredActions = resolveLayoutTargets(targets, intents, catalog, deviceKeys, emptyDefaults, false, false, entries, ranks)
   resolveRemainingTargets(targets, intents, catalog, deviceKeys, emptyDefaults, false, false, requiredActions, entries, ranks)
-  return freezeSnapshot(intents, context, input.revision ?? 0, entries, undefined, [], ranks)
+  return freezeSnapshot(intents, context, revision, entries, undefined, [], ranks)
 }
 
 function freezeSnapshot(

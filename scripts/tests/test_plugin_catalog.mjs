@@ -240,6 +240,12 @@ test('hosted release bytes are mirrored and source extensions stay outside the s
   assert.deepEqual(await readFile(join(output, getPackagePath(website, website.releases[0]))), archive)
   const verify = () => verifyDesktopV4Distribution({directory: output, recoveryPublicKey: recovery.publicPath})
   assert.deepEqual(await verify(), catalog)
+  index.stylePreviews = 2
+  await writeFile(join(output, 'index-v4.json'), JSON.stringify(index))
+  await assert.rejects(verify(), /Invalid style preview version/)
+  index.stylePreviews = 1
+  await writeFile(join(output, 'index-v4.json'), JSON.stringify(index))
+  assert.deepEqual(await verify(), catalog)
   website.releases[0].size++
   await writeFile(join(output, 'index-v4.json'), JSON.stringify(index))
   await assert.rejects(verify(), /V4 website index differs/)
