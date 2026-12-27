@@ -333,6 +333,7 @@ export function LibraryView({
               {playlist ? (
                 <PlaylistMenu
                   playlist={playlist}
+                  themeVariant="toolbar"
                   disabled={organizer.editing}
                   onRemoved={onPlaylistDeleted}
                   missingCount={imported.missing.length}

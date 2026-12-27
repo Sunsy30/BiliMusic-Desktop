@@ -26,7 +26,8 @@ export function PlaylistMenu({
   missingCount,
   contextPosition,
   listActions,
-  disabled
+  disabled,
+  themeVariant = 'plain'
 }: {
   readonly playlist: Playlist
   readonly listActions?: {playLabel?: string; play: () => void; playNext: () => void; disabled: boolean}
@@ -38,6 +39,7 @@ export function PlaylistMenu({
   readonly missingCount?: number
   readonly contextPosition?: MenuPosition
   readonly disabled?: boolean
+  readonly themeVariant?: 'plain' | 'toolbar'
 }) {
   const client = useQueryClient()
   const [action, setAction] = useState<'rename' | 'delete' | 'unlink'>()
@@ -85,7 +87,7 @@ export function PlaylistMenu({
     })
   return (
     <>
-      <ActionMenu sheet label={`${label}操作：${playlist.name}`} contextPosition={contextPosition} disabled={disabled}>
+      <ActionMenu sheet label={`${label}操作：${playlist.name}`} contextPosition={contextPosition} disabled={disabled} triggerAttributes={themeVariant === 'toolbar' ? {'data-theme-variant': 'toolbar'} : undefined}>
         {close => (
           <>
             <ExtensionCommands placement="playlist.context" menu onInvoke={close} getSelection={async () => ({playlist, tracks: await listPlaylistTracks(playlist.id)})} />

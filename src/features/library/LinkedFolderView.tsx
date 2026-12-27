@@ -159,7 +159,7 @@ export function LinkedFolderView({playlist, onUnlink}: {readonly playlist: Playl
                   <LocateCurrentButton playingIndex={playingIndex} onLocate={locateCurrent} themeVariant="toolbar" />
                   <ListSort entity={sortEntity} themeVariant="toolbar" />
                   <ListSearch query={filter} onChange={setFilter} count={visibleVideos.length} label="搜索歌单中的视频" />
-                  <PlaylistMenu playlist={playlist} onRefresh={refresh} onRemoved={onUnlink} />
+                  <PlaylistMenu playlist={playlist} onRefresh={refresh} onRemoved={onUnlink} themeVariant="toolbar" />
                 </div>
               </div>
             </TrackSelectionToolbar>

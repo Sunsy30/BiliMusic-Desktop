@@ -85,9 +85,16 @@ describe('M1 B4 toolbar button markers', () => {
     }
   })
 
-  test('playlist card and queue row menus stay plain instead of opting into toolbar', async () => {
+  test('playlist card and queue row menus stay plain while playlist toolbars opt into toolbar', async () => {
     const playlistEntry = await source('src/features/library/PlaylistEntry.tsx')
-    assert.equal(/data-theme-variant': 'toolbar'/.test(playlistEntry), false)
+    assert.match(playlistEntry, /themeVariant = 'plain'/)
+    assert.match(playlistEntry, /triggerAttributes=\{themeVariant === 'toolbar' \? \{'data-theme-variant': 'toolbar'\} : undefined\}/)
+    assert.match(playlistEntry, /menu=\{position => <PlaylistMenu playlist=\{playlist\} contextPosition=\{position\} onOpen=\{onOpen\} onRemoved=\{onRemoved\} \/>\}/)
+    assert.equal((playlistEntry.match(/themeVariant="toolbar"/g) || []).length, 0)
+    const library = await source('src/features/library/LibraryView.tsx')
+    assert.match(library, /<PlaylistMenu\s+playlist=\{playlist\}\s+themeVariant="toolbar"/)
+    const linkedFolder = await source('src/features/library/LinkedFolderView.tsx')
+    assert.match(linkedFolder, /<PlaylistMenu playlist=\{playlist\} onRefresh=\{refresh\} onRemoved=\{onUnlink\} themeVariant="toolbar" \/>/)
     const entryList = await source('src/features/player/EntryList.tsx')
     assert.equal(/data-theme-variant': 'toolbar'/.test(entryList), false)
     const queueList = await source('src/features/player/QueueList.tsx')
