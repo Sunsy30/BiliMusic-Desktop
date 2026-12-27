@@ -1,6 +1,8 @@
 // Testbed modes are only available on Windows. Other desktop targets reject
 // the testbed arguments explicitly and keep normal startup untouched.
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+mod control;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub(crate) mod paths;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod process;
@@ -206,6 +208,7 @@ struct ActiveSession {
     paths: paths::ProfilePaths,
     lock: std::sync::Mutex<Option<profile::ProfileLock>>,
     mode: SessionMode,
+    control: std::sync::Mutex<Option<control::ControlHandle>>,
     requested_exit: std::sync::atomic::AtomicI32,
 }
 
@@ -304,6 +307,7 @@ fn open_session(directory: OsString, mode: SessionMode) -> Option<i32> {
         paths: session.paths,
         lock: std::sync::Mutex::new(Some(session.lock)),
         mode,
+        control: std::sync::Mutex::new(None),
         requested_exit: std::sync::atomic::AtomicI32::new(0),
     };
     if SESSION.set(active).is_err() {
@@ -386,21 +390,43 @@ pub fn start_minimal(app: &tauri::AppHandle) -> Result<(), i32> {
     let Some(session) = SESSION.get() else {
         return Ok(());
     };
-    if let SessionMode::Minimal(Some(parent)) = &session.mode {
-        if !parent.is_alive().map_err(|error| error.exit_code)? {
-            return Err(process::EXIT_PARENT_GONE);
-        }
-        spawn_parent_monitor(app.clone(), parent);
+    let SessionMode::Minimal(parent) = &session.mode else {
+        return Ok(());
+    };
+    if let Some(parent) = parent
+        && !parent.is_alive().map_err(|error| error.exit_code)?
+    {
+        return Err(process::EXIT_PARENT_GONE);
+    }
+    let handle = control::start(&session.paths).map_err(|error| {
+        eprintln!("BiliMusic testbed: {}", error.message);
+        error.exit_code
+    })?;
+    let cancel = handle.cancellation();
+    *session
+        .control
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
+    if let Some(parent) = parent {
+        spawn_parent_monitor(app.clone(), parent, cancel);
     }
     Ok(())
 }
 
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-fn spawn_parent_monitor(app: tauri::AppHandle, parent: &'static process::ParentProcess) {
+fn spawn_parent_monitor(
+    app: tauri::AppHandle,
+    parent: &'static process::ParentProcess,
+    cancel: tokio_util::sync::CancellationToken,
+) {
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_millis(250));
         loop {
-            interval.tick().await;
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => break,
+                _ = interval.tick() => {}
+            }
             let code = match parent.is_alive() {
                 Ok(true) => continue,
                 Ok(false) => process::EXIT_PARENT_GONE,
@@ -436,11 +462,23 @@ pub(crate) fn check_file_picker(active: bool) -> Result<(), crate::interface::er
 
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub fn release_session() {
-    if let Some(session) = SESSION.get()
-        && let Ok(mut guard) = session.lock.lock()
-        && let Some(mut lock) = guard.take()
-    {
-        lock.release();
+    if let Some(session) = SESSION.get() {
+        if let Some(handle) = session
+            .control
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
+            handle.stop();
+        }
+        if let Some(mut lock) = session
+            .lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .take()
+        {
+            lock.release();
+        }
     }
 }
 

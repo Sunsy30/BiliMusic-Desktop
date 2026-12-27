@@ -1,0 +1,9 @@
+{
+  "kind": "internal",
+  "platforms": [
+    "windows",
+    "windows-arm64"
+  ],
+  "summary": "为隐藏最小 testbed 增加只监听回环的控制面基础（/health、一次性 token 文件与请求防护）。",
+  "detail": "PR #358。在 profile 锁内预检旧凭据，遇到同名目录保留内容并停止启动。仅绑定 127.0.0.1:0，宿主初始化及监听注册成功后才写入私有 token 文件，失败释放锁并允许重试；拒绝 Origin/Sec-Fetch-* 与非法 Host 请求并设置 no-store，GET /health 仅返回存活与合同版本；取消时关闭监听并删除 token 文件。此切片不输出 ready 记录，也不提供 WebSocket /session 或控制命令。"
+}
