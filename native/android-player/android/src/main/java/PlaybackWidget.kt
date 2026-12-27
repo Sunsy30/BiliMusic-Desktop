@@ -12,15 +12,15 @@ import android.widget.RemoteViews
 internal data class WidgetPlayback(
     val title: String,
     val artist: String,
-    /** Current timed lyric line, empty when the track has none. Only the wide layout shows it. */
-    val lyric: String,
+    /** Current timed lyric line, null when the track has none. Only the wide layout shows it. */
+    val lyric: SystemTitleLyric?,
     val cover: Bitmap?,
     val playing: Boolean,
     val canSkip: Boolean,
     val liked: Boolean,
     val mode: Mode,
     val canFavorite: Boolean = true,
-    /** Playback position and duration in seconds; zero when nothing is loaded. Only the wide layout shows progress. */
+    /** Playback position and duration in seconds; zero when nothing is loaded. */
     val position: Double = 0.0,
     val duration: Double = 0.0,
 ) {
@@ -42,6 +42,48 @@ internal data class WidgetPlayback(
                     queue.repeat == "all" -> REPEAT_ALL
                     else -> SEQUENTIAL
                 }
+        }
+    }
+}
+
+/**
+ * The two text slots under the title on the wide widget: [upper] is the artist row and [lower] is
+ * the lyric row. Bilingual moves the original line onto the artist row and the translation onto
+ * the lyric row, so compact hosts do not need an extra row; without a translation it falls back to
+ * the regular artist + original lyric layout.
+ */
+internal data class WidgetSubtitleRows(
+    val upper: String,
+    val lower: String?,
+)
+
+internal fun widgetSubtitleRows(
+    state: WidgetPlayback?,
+    mode: String,
+    idleSubtitle: String,
+    unknownArtist: String,
+): WidgetSubtitleRows {
+    val artist =
+        state?.artist.orEmpty().ifBlank {
+            if (state == null) idleSubtitle else unknownArtist
+        }
+    val lyric = state?.lyric?.takeIf { it.original.isNotBlank() }
+    return when (mode) {
+        WidgetLyricMode.TRANSLATION -> {
+            val text = lyric?.let { it.translation.ifBlank { it.original } }
+            WidgetSubtitleRows(artist, text)
+        }
+
+        WidgetLyricMode.BILINGUAL -> {
+            when {
+                lyric == null -> WidgetSubtitleRows(artist, null)
+                lyric.translation.isNotBlank() -> WidgetSubtitleRows(lyric.original, lyric.translation)
+                else -> WidgetSubtitleRows(artist, lyric.original)
+            }
+        }
+
+        else -> {
+            WidgetSubtitleRows(artist, lyric?.original)
         }
     }
 }
@@ -68,6 +110,7 @@ internal object PlaybackWidget {
             compactLayout(context),
             state,
             compact = true,
+            showRing = scaled,
         )
         update(
             context,
@@ -77,6 +120,7 @@ internal object PlaybackWidget {
             state,
             compact = false,
             showProgress = !scaled,
+            showRing = scaled,
         )
     }
 
@@ -88,11 +132,12 @@ internal object PlaybackWidget {
         state: WidgetPlayback?,
         compact: Boolean,
         showProgress: Boolean = false,
+        showRing: Boolean = false,
     ) {
         val ids = manager.getAppWidgetIds(provider)
         if (ids.isEmpty()) return
         val views = RemoteViews(context.packageName, layout)
-        bind(context, views, state, compact, showProgress)
+        bind(context, views, state, compact, showProgress, showRing)
         runCatching { manager.updateAppWidget(ids, views) }
             .onFailure { android.util.Log.w("BiliWidget", "update failed", it) }
     }
@@ -116,6 +161,7 @@ internal object PlaybackWidget {
         state: WidgetPlayback?,
         compact: Boolean,
         showProgress: Boolean,
+        showRing: Boolean,
     ) {
         val playing = state?.playing == true
         val canSkip = state?.canSkip == true
@@ -159,17 +205,18 @@ internal object PlaybackWidget {
         )
         views.setOnClickPendingIntent(R.id.widget_heart, control(context, "favorite", REQUEST_FAVORITE))
         if (!compact) {
-            views.setTextViewText(
-                R.id.widget_artist,
-                state?.artist.orEmpty().ifBlank {
-                    context.getString(if (state == null) R.string.widget_idle_subtitle else R.string.widget_unknown_artist)
-                },
-            )
+            val rows =
+                widgetSubtitleRows(
+                    state,
+                    WidgetLyricMode.mode(context),
+                    context.getString(R.string.widget_idle_subtitle),
+                    context.getString(R.string.widget_unknown_artist),
+                )
+            views.setTextViewText(R.id.widget_artist, rows.upper)
+            views.setTextViewText(R.id.widget_lyric, rows.lower.orEmpty())
             // The lyric line only exists in the wide layout; an empty line collapses to GONE so the
             // title/artist column keeps its old two-line centring for tracks without lyrics.
-            val lyric = state?.lyric.orEmpty()
-            views.setTextViewText(R.id.widget_lyric, lyric)
-            views.setViewVisibility(R.id.widget_lyric, if (lyric.isBlank()) View.GONE else View.VISIBLE)
+            views.setViewVisibility(R.id.widget_lyric, if (rows.lower == null) View.GONE else View.VISIBLE)
             val mode = state?.mode
             views.setImageViewResource(R.id.widget_mode, mode?.icon ?: R.drawable.ic_widget_repeat)
             views.setContentDescription(R.id.widget_mode, context.getString(mode?.description ?: R.string.widget_mode))
@@ -178,27 +225,82 @@ internal object PlaybackWidget {
         if (showProgress) {
             bindProgress(views, state)
         }
+        if (showRing) {
+            bindRing(context, views, state, compact)
+        }
         open(context, REQUEST_OPEN)?.let { views.setOnClickPendingIntent(R.id.widget_root, it) }
     }
 
     /**
-     * Updates only the progress line, about once a second while the player runs. The widget is
-     * rebound every few seconds anyway; a partial update keeps the cover bitmap out of the parcel.
-     * The vivo layout has no progress row yet, so hosts that scale widgets down skip this.
+     * Updates the progress line or the vivo cover ring, about once a second while the player runs.
+     * The widget is rebound every few seconds anyway; a partial update keeps the cover bitmap out of
+     * the parcel. Hosts that scale widgets down have no progress row, so they get a ring around the
+     * cover on both the 2x2 and 2x4 layouts instead.
      */
     fun refreshProgress(
         context: Context,
         position: Double,
         duration: Double,
     ) {
-        if (WidgetHostScale.rendersWidgetsScaled() || duration <= 0.5) return
+        if (duration <= 0.5) return
         val manager = AppWidgetManager.getInstance(context) ?: return
+        if (WidgetHostScale.rendersWidgetsScaled()) {
+            updateRing(context, manager, MusicWidgetCompact::class.java, compactLayout(context), compact = true, position, duration)
+            updateRing(context, manager, MusicWidgetWide::class.java, wideLayout(context), compact = false, position, duration)
+            return
+        }
         val ids = manager.getAppWidgetIds(ComponentName(context, MusicWidgetWide::class.java))
         if (ids.isEmpty()) return
         val views = RemoteViews(context.packageName, wideLayout(context))
         fillProgress(views, position, duration)
         runCatching { manager.partiallyUpdateAppWidget(ids, views) }
             .onFailure { android.util.Log.w("BiliWidget", "progress update failed", it) }
+    }
+
+    private fun updateRing(
+        context: Context,
+        manager: AppWidgetManager,
+        provider: Class<*>,
+        layout: Int,
+        compact: Boolean,
+        position: Double,
+        duration: Double,
+    ) {
+        val ids = manager.getAppWidgetIds(ComponentName(context, provider))
+        if (ids.isEmpty()) return
+        val views = RemoteViews(context.packageName, layout)
+        fillRing(context, views, compact, position, duration)
+        runCatching { manager.partiallyUpdateAppWidget(ids, views) }
+            .onFailure { android.util.Log.w("BiliWidget", "ring update failed", it) }
+    }
+
+    private fun bindRing(
+        context: Context,
+        views: RemoteViews,
+        state: WidgetPlayback?,
+        compact: Boolean,
+    ) {
+        fillRing(context, views, compact, state?.position ?: 0.0, state?.duration ?: 0.0)
+    }
+
+    private fun fillRing(
+        context: Context,
+        views: RemoteViews,
+        compact: Boolean,
+        position: Double,
+        duration: Double,
+    ) {
+        val size =
+            context.resources.getDimensionPixelSize(
+                if (compact) R.dimen.widget_cover_size_2x2_vivo else R.dimen.widget_cover_size_vivo,
+            )
+        val bitmap = WidgetProgressRing.draw(context, size, position, duration)
+        if (bitmap == null) {
+            views.setViewVisibility(R.id.widget_cover_ring, View.GONE)
+            return
+        }
+        views.setViewVisibility(R.id.widget_cover_ring, View.VISIBLE)
+        views.setImageViewBitmap(R.id.widget_cover_ring, bitmap)
     }
 
     // Hosts that draw widgets below nominal size (vivo) bind the *_vivo layouts, whose dimensions

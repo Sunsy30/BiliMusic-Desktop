@@ -104,6 +104,7 @@
   line-height: 1.5;
 }
 .settings-disclosure-error { color: var(--danger, var(--coral)); }
+.widget-mode-label { display: block; margin: 12px 0 6px; color: var(--muted); font-size: var(--text-12); font-weight: 550; }
 [data-layout="large"] .settings-disclosure-note,
 [data-layout="large"] .settings-disclosure-error { font-size: var(--text-rem-0-9); }
 

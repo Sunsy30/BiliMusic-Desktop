@@ -912,12 +912,7 @@ class PlaybackService : MediaSessionService() {
                     pendingUpgradeUrl = null
                     if (url != null) switchSource(url, id, source = "online") { /* Keep the initial stream if preparation fails. */ }
                 }
-                if (mediaLyric() != displayedLyric) {
-                    updateMetadata()
-                    publish()
-                } else {
-                    publish(false)
-                }
+                publish(notify = displayedLyric.update(mediaLyric()))
                 if (status == "playing" && prepared && !seeking) {
                     val second = lastPosition.toLong()
                     if (second != lastWidgetSecond) {
@@ -1356,7 +1351,7 @@ class PlaybackService : MediaSessionService() {
                         if (!startReadyMedia(media)) return@state
                     }
                     if (status == "paused" && !focusResume.pending) stopForeground(STOP_FOREGROUND_DETACH)
-                    if (mediaLyric() != displayedLyric) updateMetadata()
+                    displayedLyric.update(mediaLyric())
                     publish()
                 }
 
@@ -2293,7 +2288,7 @@ class PlaybackService : MediaSessionService() {
                 WidgetPlayback(
                     title = title.ifBlank { "BiliMusic" },
                     artist = artist,
-                    lyric = mediaLyric().orEmpty(),
+                    lyric = SystemTitleLyrics.currentLine(id, lyricPosition().second),
                     cover = artwork?.bitmap,
                     playing = status == "playing" || status == "buffering",
                     canSkip = hasOtherTracks(),
@@ -2323,11 +2318,11 @@ class PlaybackService : MediaSessionService() {
         if (session == null && id.isNotEmpty()) createSession()
     }
 
-    private var displayedLyric: String? = null
+    private val displayedLyric = DisplayedLyric()
 
-    private fun mediaLyric() = SystemTitleLyrics.line(id, lyricPosition().second)
+    private fun mediaLyric() = SystemTitleLyrics.currentLine(id, lyricPosition().second)
 
-    private fun mediaText() = SystemTitleLyrics.mediaText(title, artist, displayedLyric)
+    private fun mediaText() = SystemTitleLyrics.mediaText(title, artist, displayedLyric.line?.original)
 
     private fun updateMetadata() {
         val current =
@@ -2350,7 +2345,7 @@ class PlaybackService : MediaSessionService() {
                 )
             }
         systemQueue.update(queue.tracks, current)
-        displayedLyric = mediaLyric()
+        displayedLyric.update(mediaLyric())
     }
 
     private fun prepareArtwork(value: String?) {
