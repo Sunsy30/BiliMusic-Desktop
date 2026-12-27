@@ -152,3 +152,8 @@ strip = true
 lto = "thin"
 codegen-units = 1
 opt-level = "s"
+
+# Tauri 2 still needs the blocking API removed in zbus 6.
+# Drop this backport once all three Linux plugins migrate (see vendor/zbus/PATCH.md).
+[patch.crates-io]
+zbus = { path = "vendor/zbus" }

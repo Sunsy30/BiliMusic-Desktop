@@ -1,0 +1,6 @@
+{
+  "kind": "fixed",
+  "platforms": ["linux-x64-appimage", "linux-x64-deb", "linux-arm64-appimage", "linux-arm64-deb"],
+  "summary": "修复 Linux 收到带扩展字段或标志的 D-Bus 消息后可能中断通信的问题。",
+  "detail": "升级通知依赖 zbus 至 6.9.0，并为 Tauri 仍使用的 5.19.0 同步回移 RUSTSEC-2026-0724 修复，覆盖通知、文件定位与单实例通信。此问题同时影响 #361 的主线依赖检查。"
+}
