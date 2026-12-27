@@ -1,6 +1,8 @@
 // Testbed modes are only available on Windows. Other desktop targets reject
 // the testbed arguments explicitly and keep normal startup untouched.
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
+mod control;
+#[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub(crate) mod paths;
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 mod process;
@@ -206,6 +208,7 @@ struct ActiveSession {
     paths: paths::ProfilePaths,
     lock: std::sync::Mutex<Option<profile::ProfileLock>>,
     mode: SessionMode,
+    control: std::sync::Mutex<Option<control::ControlHandle>>,
     requested_exit: std::sync::atomic::AtomicI32,
 }
 
@@ -276,6 +279,7 @@ fn execute_prepare(directory: OsString) -> Option<i32> {
                 paths,
                 lock: std::sync::Mutex::new(Some(lock)),
                 mode: SessionMode::Prepare,
+                control: std::sync::Mutex::new(None),
                 requested_exit: std::sync::atomic::AtomicI32::new(0),
             };
             match SESSION.set(active) {
@@ -340,6 +344,7 @@ fn execute_minimal(directory: OsString) -> Option<i32> {
         paths,
         lock: std::sync::Mutex::new(Some(lock)),
         mode: SessionMode::Minimal(config),
+        control: std::sync::Mutex::new(None),
         requested_exit: std::sync::atomic::AtomicI32::new(0),
     };
     match SESSION.set(active) {
@@ -434,20 +439,40 @@ pub fn start_minimal(app: &tauri::AppHandle) -> Result<(), i32> {
     let Some(session) = SESSION.get() else {
         return Ok(());
     };
-    if let SessionMode::Minimal(config) = &session.mode
-        && let Some(parent_pid) = config.parent_pid
-    {
-        spawn_parent_monitor(app.clone(), parent_pid);
+    let SessionMode::Minimal(config) = &session.mode else {
+        return Ok(());
+    };
+    let handle = match control::start(&session.paths) {
+        Ok(handle) => handle,
+        Err(error) => {
+            eprintln!("BiliMusic testbed: {}", error.message);
+            return Err(error.exit_code);
+        }
+    };
+    let cancel = handle.cancellation();
+    *session
+        .control
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
+    if let Some(parent_pid) = config.parent_pid {
+        spawn_parent_monitor(app.clone(), parent_pid, cancel);
     }
     Ok(())
 }
 
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
-fn spawn_parent_monitor(app: tauri::AppHandle, parent_pid: u32) {
+fn spawn_parent_monitor(
+    app: tauri::AppHandle,
+    parent_pid: u32,
+    cancel: tokio_util::sync::CancellationToken,
+) {
     tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_millis(250));
         loop {
-            interval.tick().await;
+            tokio::select! {
+                () = cancel.cancelled() => break,
+                _ = interval.tick() => {}
+            }
             if !profile::process_is_alive(parent_pid) {
                 request_exit(6);
                 app.exit(6);
@@ -477,11 +502,17 @@ pub(crate) fn check_file_picker(active: bool) -> Result<(), crate::interface::er
 
 #[cfg(all(feature = "plugin-testbed", target_os = "windows"))]
 pub fn release_session() {
-    if let Some(session) = SESSION.get()
-        && let Ok(mut guard) = session.lock.lock()
-        && let Some(mut lock) = guard.take()
-    {
-        lock.release();
+    if let Some(session) = SESSION.get() {
+        if let Ok(mut guard) = session.control.lock()
+            && let Some(handle) = guard.take()
+        {
+            handle.stop();
+        }
+        if let Ok(mut guard) = session.lock.lock()
+            && let Some(mut lock) = guard.take()
+        {
+            lock.release();
+        }
     }
 }
 

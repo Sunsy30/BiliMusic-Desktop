@@ -1,0 +1,9 @@
+{
+  "kind": "internal",
+  "platforms": [
+    "windows",
+    "windows-arm64"
+  ],
+  "summary": "为隐藏最小 testbed 增加只监听回环的控制面基础（/health、一次性 token 文件与请求防护）。",
+  "detail": "仅绑定 127.0.0.1:0，启动时写入 profile 私有 run 目录的一次性 token 文件并清理上次异常退出遗留；拒绝 Origin/Sec-Fetch-* 与非法 Host 请求并设置 no-store，GET /health 仅返回存活与合同版本；取消时关闭监听并删除 token 文件。此切片不输出 ready 记录，也不提供 WebSocket /session 或控制命令。"
+}

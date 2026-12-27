@@ -1392,7 +1392,7 @@ fn is_hex(bytes: &[u8], expected_len: usize) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn random_hex(bytes: usize) -> Result<String, TestbedError> {
+pub(crate) fn random_hex(bytes: usize) -> Result<String, TestbedError> {
     let rng = SystemRandom::new();
     let mut buffer = vec![0u8; bytes];
     rng.fill(&mut buffer)
