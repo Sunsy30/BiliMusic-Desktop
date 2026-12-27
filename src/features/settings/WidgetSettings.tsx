@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react'
-import {Square} from '../../shared/icons'
+import {PictureInPicture2} from '../../shared/icons'
 import {readWidgetDensity, setWidgetDensity, type WidgetDensity} from '../../services/widgetDensity'
 import {SettingsDisclosure} from './SettingsDisclosure'
 
@@ -34,7 +34,7 @@ export function WidgetSettings({large = false}: Readonly<{large?: boolean}>) {
     void setWidgetDensity(next).catch(() => setError('无法保存小组件设置'))
   }
   return (
-    <SettingsDisclosure className="widget-density-setting" icon={<Square aria-hidden="true" />} title="桌面小组件" description={density === undefined ? '读取中…' : `当前 ${labels[density]}`} summaryFocus={large ? 'settings-widget-disclosure' : undefined}>
+    <SettingsDisclosure className="widget-density-setting" icon={<PictureInPicture2 aria-hidden="true" />} title="桌面小组件" description={density === undefined ? '读取中…' : `当前 ${labels[density]}`} summaryFocus={large ? 'settings-widget-disclosure' : undefined}>
       <div className="theme-options" role="group" aria-label="小组件尺寸">
         {choices.map(choice => (
           <button key={choice.density} type="button" className={density === choice.density ? 'selected' : undefined} aria-pressed={density === choice.density} data-focus={large ? `settings-widget-${choice.density}` : undefined} onClick={() => choose(choice.density)}>

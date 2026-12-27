@@ -18,7 +18,7 @@ import {accountQueryKey, accountQueryFilter, resetAccountQueries} from '../servi
 import {useEffect, useState} from 'react'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
 import {QRCodeSVG} from 'qrcode.react'
-import {Cloud, Download, HardDrive, LogOut, QrCode, Sun, UserRound} from '../shared/icons'
+import {Cloud, Disc, Download, LogOut, MonitorPlay, QrCode, UserRound} from '../shared/icons'
 import {commandErrorMessage, generateLoginQr, getAccountProfile, inDesktopShell, logoutBilibili, pollLoginQr} from '../services/desktopApi'
 import type {QrLogin} from '../domain/account'
 import {resetPlayerForAccount} from '../features/player/playerStore'
@@ -74,7 +74,7 @@ export function LargeSettings({onOpenExtensions, onOpenPluginSettings, loginRequ
       </div>
       <details className="large-disclosure">
         <summary>
-          <HardDrive />
+          <Disc aria-hidden="true" />
           <span>
             <strong>播放缓存</strong>
             <small>容量与已用空间</small>
@@ -138,7 +138,7 @@ export function LargeSettings({onOpenExtensions, onOpenPluginSettings, loginRequ
             window.dispatchEvent(new Event('bilimusic-display-changed'))
           }}
         >
-          <Sun />
+          <MonitorPlay aria-hidden="true" />
           <span>播放页面保持亮屏</span>
           <small>{awake ? '已开启' : '未开启'}</small>
         </button>

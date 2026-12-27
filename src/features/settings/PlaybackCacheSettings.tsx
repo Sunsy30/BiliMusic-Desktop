@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {invoke} from '@tauri-apps/api/core'
-import {HardDrive, LoaderCircle, Trash2} from '../../shared/icons'
+import {Disc, LoaderCircle, Trash2} from '../../shared/icons'
 import {commandErrorMessage, inDesktopShell} from '../../services/desktopApi'
 type CacheStatus = {limitBytes: number; usedBytes: number; tracks: number; completeTracks: number}
 const size = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`)
@@ -35,7 +35,7 @@ export function PlaybackCacheSettings({embedded = false}: {embedded?: boolean} =
     <div className={`playback-cache-settings ${embedded ? 'playback-cache-embedded' : 'settings-card'}`}>
       {!embedded && (
         <div className="settings-icon">
-          <HardDrive />
+          <Disc aria-hidden="true" />
         </div>
       )}
       <div className="playback-cache-copy">
