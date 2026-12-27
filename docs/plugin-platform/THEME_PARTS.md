@@ -181,5 +181,5 @@ card[item]:selected { border: 2px solid var(--theme-border); box-shadow: 4px 4px
 - **0.6.4** 支持基础 `styles` 和 `brand`、`brandForeground`、`shadow`。原有部件、变体和状态保持原门槛，旧主题无需迁移。
 - **0.6.5** 起支持 `cover-frame`（含 `dock`）、`track-row`、`:current`、`button[playback]`、`button[icon]`、`button[tab]`、`card[collection]`、`tabs`、`sidebar`、`titlebar` 及新增部件的全部变体。使用任一项时，清单的 `minAppVersion` 至少为 `0.6.5`。封面外框使用 `cover-frame`，封面图片仍使用 `cover[artwork]`。页签按钮使用 `button[tab]`，不再复用 `button[plain]`。
 - 0.6.5 在宿主持有的 `data-selected="true"` 上也匹配 `:selected`。分 P 部分选中时，仅选中的子行使用该样式。展开后当前分 P 可见时高亮子行，否则高亮父行。
-- 扩展主题启用时，宿主隐藏分段页签的指示条（手机胶囊与桌面下划线），当前页签由 `button[tab]:selected` 表达。
+- 仅当 `button[tab]:selected` 独立声明非透明背景色时，主题接管选中态。旧主题、纯配色、仅修改文字或组合悬停态的主题仍保留宿主滑动指示条。
 - `hover` 规则仅在 `(hover: hover) and (pointer: fine)` 下生效。布局的 `face` 和 `ink` 作用于面板和宿主默认控件，主题按钮由 `button` 及布局局部规则设置。

@@ -149,6 +149,7 @@ export function createExtensionTheme(root: HTMLElement, document: Document) {
     for (const face of typefaces.values()) document.fonts.delete(face)
     typefaces.clear()
     backdropSource = undefined
+    delete root.dataset.themeTabFill
     delete root.dataset.themePaint
     delete root.dataset.themeMaterial
     delete root.dataset.extensionThemeIcons
@@ -316,6 +317,9 @@ export function createExtensionTheme(root: HTMLElement, document: Document) {
       ;(document.head ?? document.documentElement).append(styleElement)
     }
     styleElement.textContent = renderThemeStyles(declaration.styles)
+    // Hover, focus and text-only rules still need the moving host indicator.
+    const ownsSelection = declaration.styles.some(rule => rule.part === 'button' && rule.variant === 'tab' && rule.states?.length === 1 && rule.states[0] === 'selected' && rule.declarations['background-color'] && rule.declarations['background-color'] !== 'transparent')
+    if (ownsSelection) root.dataset.themeTabFill = ''
   }
   return {
     apply,
