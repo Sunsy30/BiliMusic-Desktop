@@ -81,7 +81,7 @@ fn real_app_worker_runs_code_and_exchanges_scoped_calls_over_pipes() {
     );
     assert_eq!(
         read_frame(&mut output),
-        json!({"type":"call","id":1,"method":"host.getInfo","args":[]})
+        json!({"type":"call","id":1,"method":"host.getInfo","args":[],"invocation":1})
     );
     write_frame(
         &mut input,
@@ -858,4 +858,326 @@ fn real_desktop_worker_uses_private_codec_mask_and_legacy_frames() {
         assert_eq!(response["id"], id);
         assert_eq!(response["outcome"]["Ok"], result, "{response}");
     }
+}
+
+#[tokio::test]
+async fn real_desktop_worker_standard_page_and_logic_share_call_ids_across_concurrent_jobs() {
+    use bilimusic_lib::plugin_runtime::{HostCallback, PluginCall, PluginFailure, PluginRuntime};
+    use std::{
+        path::Path,
+        sync::{
+            Arc,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::Duration,
+    };
+    use tokio::sync::Notify;
+
+    const LOGIC_SOURCE: &str = r#"
+        export function activate(sdk) {
+            sdk.commands.bind('logic-info', async () => {
+                const info = await sdk.host.getInfo();
+                return `logic:${info.platform}`;
+            });
+            sdk.commands.bind('logic-theme', async () => {
+                const appearance = await sdk.workspace.getAppearance();
+                return `logic:${appearance.theme}`;
+            });
+            sdk.commands.bind('alive', async () => 'still-alive');
+        }
+    "#;
+    const PAGE_SOURCE: &str = r#"
+        export default async function(page, initial) {
+            const runtime = globalThis.__bilimusicStandardRuntime
+            return async msg => {
+                if (msg.kind === 'open') return initial
+                if (msg.kind === 'event' && msg.action === 'info') {
+                    const info = await runtime.request('host.getInfo', [])
+                    return `page:${info.platform}`
+                }
+                if (msg.kind === 'event' && msg.action === 'appearance') {
+                    const appearance = await runtime.request('workspace.getAppearance', [])
+                    return `page:${appearance.theme}`
+                }
+                return null
+            }
+        }
+    "#;
+
+    fn command(id: &str) -> Value {
+        json!({"id": id, "args": null, "context": {"trigger": "menu"}})
+    }
+    fn page_open() -> Value {
+        json!({
+            "page": "page-a",
+            "entry": "code/view.js",
+            "source": PAGE_SOURCE,
+            "message": {"kind": "open", "value": "ready"}
+        })
+    }
+    fn page_event(action: &str) -> Value {
+        json!({
+            "page": "page-a",
+            "message": {
+                "kind": "event",
+                "page": "page-a",
+                "revision": "1",
+                "action": action,
+                "event": "press"
+            }
+        })
+    }
+
+    let (started_tx, mut started_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let release = Arc::new(Notify::new());
+    let saw_cancel = Arc::new(AtomicBool::new(false));
+    let host: HostCallback = {
+        let release = Arc::clone(&release);
+        let saw_cancel = Arc::clone(&saw_cancel);
+        Arc::new(move |mut call: PluginCall| {
+            let started_tx = started_tx.clone();
+            let release = Arc::clone(&release);
+            let saw_cancel = Arc::clone(&saw_cancel);
+            Box::pin(async move {
+                let operation = call.operation.clone();
+                if operation.starts_with("hold-") {
+                    let _ = started_tx.send(operation.clone());
+                    let cancelled = tokio::select! {
+                        _ = call.cancelled.wait_for(|value| *value) => true,
+                        _ = release.notified() => false,
+                    };
+                    if cancelled {
+                        saw_cancel.store(true, Ordering::SeqCst);
+                        return Err(PluginFailure::new("cancelled", "测试取消"));
+                    }
+                }
+                match call.method.as_str() {
+                    "host.getInfo" => Ok(json!({"platform": operation})),
+                    "workspace.getAppearance" => Ok(json!({"theme": operation})),
+                    "$register" | "$unregister" | "$subscribe" | "$unsubscribe" => Ok(Value::Null),
+                    _ => Err(PluginFailure::new("unsupported", "unexpected host call")),
+                }
+            })
+        })
+    };
+
+    let runtime = Arc::new(
+        PluginRuntime::start_with_executable(
+            Path::new(env!("CARGO_BIN_EXE_bilimusic-desktop")),
+            LOGIC_SOURCE.into(),
+            json!({"reason": "command"}),
+            host,
+        )
+        .await
+        .unwrap(),
+    );
+
+    // Logic entry capability first, then standard page capability: both
+    // contexts must draw from the same monotonic call-id sequence.
+    let logic_one = runtime
+        .invoke_with_budget(
+            "command",
+            command("logic-info"),
+            None,
+            Some("logic-one".into()),
+        )
+        .await
+        .expect("logic capability failed");
+    assert_eq!(logic_one, json!("logic:logic-one"));
+    let opened = runtime
+        .invoke_page_with_budget(
+            "$standard",
+            page_open(),
+            None,
+            Some("open-page".into()),
+            "page-a",
+            true,
+        )
+        .await
+        .expect("standard page open failed");
+    assert_eq!(opened, json!("ready"));
+    let page_two = runtime
+        .invoke_page_with_budget(
+            "$standard",
+            page_event("appearance"),
+            None,
+            Some("page-two".into()),
+            "page-a",
+            false,
+        )
+        .await
+        .expect("standard page capability failed");
+    assert_eq!(page_two, json!("page:page-two"));
+    // Reverse order: the original logic instance keeps executing commands and
+    // each since call sees its own response, not the other context's.
+    let logic_three = runtime
+        .invoke_with_budget(
+            "command",
+            command("logic-info"),
+            None,
+            Some("logic-three".into()),
+        )
+        .await
+        .expect("logic capability after page failed");
+    assert_eq!(logic_three, json!("logic:logic-three"));
+    let page_four = runtime
+        .invoke_page_with_budget(
+            "$standard",
+            page_event("info"),
+            None,
+            Some("page-four".into()),
+            "page-a",
+            false,
+        )
+        .await
+        .expect("standard page capability after logic failed");
+    assert_eq!(page_four, json!("page:page-four"));
+    let logic_five = runtime
+        .invoke_with_budget(
+            "command",
+            command("logic-theme"),
+            None,
+            Some("logic-five".into()),
+        )
+        .await
+        .expect("logic appearance call failed");
+    assert_eq!(logic_five, json!("logic:logic-five"));
+    assert!(
+        runtime.is_running(),
+        "runtime must stay alive across both call orders"
+    );
+
+    // Concurrent logic command and standard page job both await host calls.
+    let logic_task = tokio::spawn({
+        let runtime = Arc::clone(&runtime);
+        async move {
+            runtime
+                .invoke_with_budget(
+                    "command",
+                    command("logic-info"),
+                    None,
+                    Some("hold-logic".into()),
+                )
+                .await
+        }
+    });
+    let page_task = tokio::spawn({
+        let runtime = Arc::clone(&runtime);
+        async move {
+            runtime
+                .invoke_page_with_budget(
+                    "$standard",
+                    page_event("appearance"),
+                    None,
+                    Some("hold-page".into()),
+                    "page-a",
+                    false,
+                )
+                .await
+        }
+    });
+    let mut concurrent = Vec::new();
+    for _ in 0..2 {
+        concurrent.push(
+            tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+                .await
+                .expect("concurrent host call did not start")
+                .expect("client closed"),
+        );
+    }
+    concurrent.sort();
+    assert_eq!(concurrent, ["hold-logic", "hold-page"]);
+    release.notify_waiters();
+    let (logic_result, page_result) = tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::join!(logic_task, page_task)
+    })
+    .await
+    .expect("concurrent calls did not settle");
+    assert_eq!(logic_result.unwrap().unwrap(), json!("logic:hold-logic"));
+    assert_eq!(page_result.unwrap().unwrap(), json!("page:hold-page"));
+    assert!(
+        runtime.is_running(),
+        "runtime must stay alive after concurrent calls"
+    );
+
+    // Cancelling one job's host call (page deadline) must not cancel the
+    // other job's request or end the runtime.
+    let logic_task = tokio::spawn({
+        let runtime = Arc::clone(&runtime);
+        async move {
+            runtime
+                .invoke_with_budget(
+                    "command",
+                    command("logic-info"),
+                    None,
+                    Some("hold-keep".into()),
+                )
+                .await
+        }
+    });
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(800);
+    let page_task = tokio::spawn({
+        let runtime = Arc::clone(&runtime);
+        async move {
+            runtime
+                .invoke_page_with_budget(
+                    "$standard",
+                    page_event("appearance"),
+                    Some(deadline),
+                    Some("hold-cancel".into()),
+                    "page-a",
+                    false,
+                )
+                .await
+        }
+    });
+    let mut concurrent = Vec::new();
+    for _ in 0..2 {
+        concurrent.push(
+            tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+                .await
+                .expect("cancel host call did not start")
+                .expect("client closed"),
+        );
+    }
+    concurrent.sort();
+    assert_eq!(concurrent, ["hold-cancel", "hold-keep"]);
+    let page_result = tokio::time::timeout(Duration::from_secs(3), page_task)
+        .await
+        .expect("timed out page did not settle")
+        .unwrap();
+    assert_eq!(page_result.unwrap_err().code, "timeout");
+    release.notify_waiters();
+    let logic_result = tokio::time::timeout(Duration::from_secs(3), logic_task)
+        .await
+        .expect("logic sibling did not settle")
+        .unwrap()
+        .expect("logic sibling failed");
+    assert_eq!(logic_result, json!("logic:hold-keep"));
+    assert!(
+        runtime.is_running(),
+        "runtime must stay alive after cancelling one job"
+    );
+
+    let alive = runtime
+        .invoke("command", command("alive"))
+        .await
+        .expect("original instance stopped executing commands");
+    assert_eq!(alive, json!("still-alive"));
+    let page_after = runtime
+        .invoke_page_with_budget(
+            "$standard",
+            page_event("info"),
+            None,
+            Some("page-after".into()),
+            "page-a",
+            false,
+        )
+        .await
+        .expect("standard page stopped working");
+    assert_eq!(page_after, json!("page:page-after"));
+    assert!(runtime.is_running());
+
+    runtime.stop();
+    runtime.closed().await;
 }

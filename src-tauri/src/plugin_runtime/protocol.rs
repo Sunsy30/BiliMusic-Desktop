@@ -44,6 +44,8 @@ pub(super) enum HostFrame {
     Complete {
         id: u64,
         outcome: Result<Value, PluginFailure>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invocation: Option<u64>,
     },
     Cancel {
         id: u64,
@@ -117,9 +119,13 @@ pub(super) enum WorkerFrame {
         args: Vec<Value>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         programmatic: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invocation: Option<u64>,
     },
     Cancel {
         id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        invocation: Option<u64>,
     },
     LogBatch {
         entries: Vec<LogEntry>,
@@ -208,6 +214,7 @@ mod tests {
             method: "chapters.readCurrent".into(),
             args: vec![],
             programmatic: false,
+            invocation: None,
         };
         write(&mut bytes, &frame).unwrap();
         let mut stream = bytes.as_slice();

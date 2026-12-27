@@ -12,6 +12,8 @@ function stale(): never {
 export class StandardSession {
   readonly tree: StandardTree
   private closed = false
+  private invalidated = 0
+  private interrupted = false
   private tail: Promise<unknown> = Promise.resolve()
   private pending = 0
   constructor(
@@ -22,30 +24,63 @@ export class StandardSession {
   ) {
     this.tree = new StandardTree(page, allowed)
   }
-  private current() {
+  invalidate() {
+    this.invalidated++
+  }
+  private current(generation?: number) {
     if (this.closed) stale()
     this.check()
+    if (generation !== undefined && generation !== this.invalidated) stale()
   }
-  private async exchange(message: Message) {
-    this.current()
-    let response = await this.send(message)
-    this.current()
-    let result = response?.result
-    while (response?.batch) {
-      const reply = this.tree.receive(response as Packet)
-      if (this.tree.failed) throw this.tree.failure ?? new PluginError('invalid_argument', '页面更新失败，请重试')
+  private async exchange(message: Message, generation: number, tree = this.tree) {
+    let result: unknown
+    let outgoing = message
+    for (;;) {
+      this.current(generation)
+      let response: Response | undefined
+      try {
+        response = await this.send(outgoing)
+        this.current(generation)
+      } finally {
+        // A cancelled IPC can lose a batch even if the worker already queued
+        // it. A result-only response leaves no acknowledgement outstanding.
+        if (!this.closed && generation !== this.invalidated && (!response || response.batch || tree.incomplete)) this.interrupted = true
+      }
+      if (outgoing === message) result = response?.result
+      if (!response?.batch) break
+      const reply = tree.receive(response as Packet)
+      if (tree.failed) throw tree.failure ?? new PluginError('invalid_argument', '页面更新失败，请重试')
       if (reply.kind === 'resync') result = undefined
-      response = await this.send(reply)
-      this.current()
+      outgoing = reply
     }
-    if (this.tree.incomplete) throw new PluginError('invalid_argument', '页面更新中断，请重试')
+    if (tree.incomplete) throw new PluginError('invalid_argument', '页面更新中断，请重试')
     return result
   }
-  private queue(build: () => Message) {
+  private async recover(message: Message, generation: number) {
+    const {tree, publish} = this.tree.stageRecovery()
+    try {
+      await this.exchange(tree.retry(), generation, tree)
+      const result = await this.exchange(message, generation, tree)
+      this.current(generation)
+      publish()
+      this.interrupted = false
+      return result
+    } finally {
+      tree.close()
+    }
+  }
+  private queue(build: () => Message | undefined) {
     if (this.pending >= 4) return Promise.reject(new PluginError('busy', '页面仍在更新'))
     this.pending++
+    const generation = this.invalidated
     const next = this.tail
-      .then(() => this.exchange(build()))
+      .then(() => {
+        this.current(generation)
+        const message = build()
+        if (!message) return
+        if (this.interrupted && message.kind === 'state') return this.recover(message, generation)
+        return this.exchange(message, generation)
+      })
       .finally(() => {
         this.pending--
       })
@@ -58,13 +93,16 @@ export class StandardSession {
   update(value: unknown) {
     return this.queue(() => ({kind: 'state', value}))
   }
+  resume(value: unknown) {
+    return this.queue(() => (this.interrupted ? {kind: 'state', value} : undefined))
+  }
   event(node: number, event: string, value?: unknown, entry?: string) {
     this.current()
     const consume = this.tree.action(node, event, entry)
     return this.queue(() => consume(value))
   }
-  retry() {
-    return this.queue(() => this.tree.retry())
+  retry(value?: unknown) {
+    return this.queue(() => (this.interrupted ? {kind: 'state', value} : this.tree.retry()))
   }
   async close() {
     if (this.closed) return

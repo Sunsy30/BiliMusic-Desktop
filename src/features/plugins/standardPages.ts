@@ -124,9 +124,10 @@ export class StandardPage {
   readonly status = create<PageState>(() => ({loading: true, error: false, route: 0, exited: false}))
   memory: ItemState = {input: new Map()}
   private readonly pageAbort = new AbortController()
+  private readonly pendingRequests = new Set<string>()
   private readonly history: Route[] = []
-  private pushing?: {from: Route; applying: boolean}
-  private restoring?: number
+  private pushing?: {from: Route; applying: boolean; requestId?: string}
+  private restoring?: {revision: number; route: Route}
   private alive = true
   private active = true
   private exited = false
@@ -174,8 +175,26 @@ export class StandardPage {
   get source() {
     return this.registry.forPlugin(this.session.manifest.id)
   }
-  private call<T>(message: Record<string, unknown>): Promise<T> {
-    return invoke<T>('extension_standard_view', {instance: this.session.instance, id: this.declaration.id, page: this.id, message})
+  private call<T>(message: Record<string, unknown>, track?: (requestId: string) => void): Promise<T> {
+    const requestId = requireRandomUuid()
+    track?.(requestId)
+    this.pendingRequests.add(requestId)
+    return invoke<T>('extension_standard_view', {
+      instance: this.session.instance,
+      id: this.declaration.id,
+      page: this.id,
+      message,
+      requestId
+    }).finally(() => {
+      this.pendingRequests.delete(requestId)
+    })
+  }
+  private cancelRequest(requestId: string) {
+    if (!this.pendingRequests.delete(requestId)) return
+    void invoke('extension_cancel', {requestId}).catch(() => undefined)
+  }
+  private cancelPending() {
+    for (const requestId of [...this.pendingRequests]) this.cancelRequest(requestId)
   }
   check() {
     this.session.check()
@@ -186,6 +205,8 @@ export class StandardPage {
     if (!this.alive || this.exited) return
     this.exited = true
     ++this.version
+    this.runtime.invalidate()
+    this.cancelPending()
     this.status.setState({exited: true})
   }
   // Plain-JS renderers may allocate fresh node IDs when the parent is rebuilt.
@@ -268,6 +289,11 @@ export class StandardPage {
         return true
     }
   }
+  private showRuntime(initial: unknown, restoring?: Route) {
+    if (!this.opened) return this.runtime.open(this.initial)
+    if (initial !== undefined) return this.runtime.update(initial)
+    return this.runtime.resume(restoring ? restoring.state : this.latest)
+  }
   async show(initial: unknown) {
     this.active = true
     this.exited = false
@@ -277,6 +303,7 @@ export class StandardPage {
       return
     }
     const revision = ++this.version
+    const restoring = this.restoring?.route
     const reset = initial !== undefined && (this.history.length || this.pushing || this.restoring)
     this.pushing = undefined
     this.restoring = undefined
@@ -284,15 +311,15 @@ export class StandardPage {
     this.initial = this.latest
     this.accountRoutes()
     try {
-      if (!this.opened) await this.runtime.open(this.initial)
-      else if (initial !== undefined) await this.runtime.update(initial)
+      await this.showRuntime(initial, restoring)
       this.opened = true
       this.check()
       if (revision !== this.version) return
       if (reset) {
         this.history.length = 0
         this.commitRoute({state: initial, memory: {input: new Map()}})
-      } else this.status.setState({loading: false, error: false})
+      } else if (restoring) this.commitRoute(restoring)
+      else this.status.setState({loading: false, error: false})
     } catch {
       if (revision === this.version) this.fail()
     }
@@ -303,7 +330,7 @@ export class StandardPage {
   async retry() {
     if (!this.opened && !this.runtime.tree.incomplete) return this.show(this.initial)
     try {
-      await this.runtime.retry()
+      await this.runtime.retry(this.latest)
       this.opened = true
       this.check()
       this.status.setState({loading: false, error: false})
@@ -327,7 +354,7 @@ export class StandardPage {
   }
   private async restore(route: Route) {
     const revision = ++this.version
-    this.restoring = revision
+    this.restoring = {revision, route}
     try {
       this.check()
       await this.runtime.update(route.state)
@@ -339,19 +366,25 @@ export class StandardPage {
         this.fail()
       }
     } finally {
-      if (this.restoring === revision) this.restoring = undefined
+      if (this.restoring?.revision === revision) this.restoring = undefined
     }
   }
   back = () => {
     if (!this.visible || this.exited) return false
     const pending = this.pushing
     this.pushing = undefined
+    this.runtime.invalidate()
     this.accountRoutes()
     if (pending) {
       // A cancelled dispatch must not enter the child later. If the UI update
       // already began, the session serializes restoration after its final ack.
+      // While the dispatch request is still pending, cancel just that request
+      // so the parent restore and other pages are unaffected.
       if (pending.applying) void this.restore(pending.from)
-      else ++this.version
+      else {
+        ++this.version
+        if (pending.requestId) this.cancelRequest(pending.requestId)
+      }
       return true
     }
     const previous = this.history.pop()
@@ -375,11 +408,13 @@ export class StandardPage {
     const request = typeof result === 'string' ? {action: result} : (result as StandardAction)
     if (typeof request.action !== 'string') return
     this.check()
-    const push = request.navigation === 'push' && navigationEvents.has(event) ? {from: this.parentRoute(), applying: false} : undefined
+    const push: {from: Route; applying: boolean; requestId?: string} | undefined = request.navigation === 'push' && navigationEvents.has(event) ? {from: this.parentRoute(), applying: false} : undefined
     if (push) this.pushing = push
     this.accountRoutes()
     try {
-      const state = await this.call({kind: 'dispatch', action: request.action, payload: 'payload' in request ? request.payload : null, event, entry})
+      const state = await this.call({kind: 'dispatch', action: request.action, payload: 'payload' in request ? request.payload : null, event, entry}, requestId => {
+        if (push) push.requestId = requestId
+      })
       if (state == null || !this.visible || this.exited || revision !== this.version) return
       if (push) push.applying = true
       await this.runtime.update(state)
@@ -398,8 +433,11 @@ export class StandardPage {
   }
   suspend = () => {
     this.active = false
+    this.runtime.invalidate()
+    this.cancelPending()
     if (this.pushing?.applying) void this.restore(this.pushing.from)
-    else if (!this.restoring) ++this.version
+    else if (this.restoring) void this.restore(this.restoring.route)
+    else ++this.version
     this.pushing = undefined
     this.accountRoutes()
     const hidden = pages().filter(page => !page.active)
@@ -408,6 +446,7 @@ export class StandardPage {
   destroy(retain = false) {
     if (!this.alive) return
     this.alive = false
+    this.cancelPending()
     this.pageAbort.abort()
     this.session.signal.removeEventListener('abort', this.dispose)
     const timeline = operationTimelineForLocal(`view:${this.id}`)

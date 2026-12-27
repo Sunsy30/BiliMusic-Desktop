@@ -14,14 +14,14 @@ const {outputFiles} = await build({
       name: 'ipc',
       setup(plugin) {
         plugin.onResolve({filter: /^@tauri-apps\/api\/core$/}, () => ({path: 'ipc', namespace: 'ipc'}))
-        plugin.onLoad({filter: /.*/, namespace: 'ipc'}, () => ({contents: 'export const isTauri = () => false;export const invoke = (_, args) => globalThis.send(args)'}))
+        plugin.onLoad({filter: /.*/, namespace: 'ipc'}, () => ({contents: 'export const isTauri = () => false;export const invoke = (command, args) => globalThis.send({command, ...args})'}))
       }
     }
   ]
 })
 const {isDetailHeader, openStandard, useStandardPages, backEmbeddedView, useEmbeddedExtensionView, PluginSession} = await import('data:text/javascript;base64,' + Buffer.from(outputFiles[0].contents).toString('base64'))
 const tick = () => new Promise(resolve => setImmediate(resolve))
-async function setup(t, dispatch, navigation = 'push') {
+async function setup(t, dispatch, navigation = 'push', invocations = null) {
   const session = new PluginSession('session', {id: 'example'}, [{name: 'views.open'}])
   const create = defineView((root, initial) => {
     const button = element('Button', {})
@@ -36,7 +36,10 @@ async function setup(t, dispatch, navigation = 'push') {
   // Initialize the lazy Remote DOM before the host captures the focus origin.
   element('Stack', {})
   globalThis.requestAnimationFrame = () => 0
-  globalThis.send = async ({page, message}) => {
+  globalThis.send = async args => {
+    invocations?.push(args)
+    const {page, message} = args
+    if (!message) return null
     if (message.kind === 'open') worker = await create(page, message.value)
     if (message.kind === 'dispatch') return dispatch(message)
     return worker(message)
@@ -91,24 +94,76 @@ test('route history preserves legacy Input drafts for the parent route', async t
   assert.equal(page.memory.input.get('title'), 'half-typed')
   backEmbeddedView(true)
 })
-test('back during dispatch consumes the pending push and ignores the late child', async t => {
+test('back during dispatch cancels only that push request and ignores the late child', async t => {
   let complete
+  const invocations = []
   const {current, press} = await setup(
     t,
     () =>
       new Promise(resolve => {
         complete = resolve
-      })
+      }),
+    'push',
+    invocations
   )
   const request = press()
   await tick()
+  const dispatch = invocations.find(entry => entry.command === 'extension_standard_view' && entry.message?.kind === 'dispatch')
+  assert.ok(dispatch, 'dispatch invocation was sent')
+  assert.equal(typeof dispatch.requestId, 'string')
+  assert.equal(invocations.filter(entry => entry.command === 'extension_cancel').length, 0)
   backEmbeddedView()
+  await tick()
+  const cancels = invocations.filter(entry => entry.command === 'extension_cancel')
+  assert.equal(cancels.length, 1)
+  assert.equal(cancels[0].requestId, dispatch.requestId)
   complete('Detail')
   await request
   assert.equal(current(), 'Home')
   assert.ok(useEmbeddedExtensionView.getState().current)
   backEmbeddedView()
   assert.equal(useEmbeddedExtensionView.getState().current, undefined)
+})
+test('suspend drops queued events before sending and quick resume still updates the page', async t => {
+  const invocations = []
+  const {page, current, press} = await setup(t, () => 'Detail', 'push', invocations)
+  const original = globalThis.send
+  let releaseFirst
+  const held = new Promise(resolve => {
+    releaseFirst = resolve
+  })
+  let first = true
+  let seenEvents = 0
+  globalThis.send = async args => {
+    if (args.message?.kind === 'event') {
+      seenEvents++
+      if (first) {
+        first = false
+        await held
+      }
+    }
+    return original(args)
+  }
+  const firstPress = press()
+  const secondPress = press()
+  await tick()
+  assert.equal(seenEvents, 1)
+  page.suspend()
+  const resumed = page.show('Resumed')
+  releaseFirst()
+  await Promise.all([firstPress, secondPress, resumed])
+  await tick()
+  assert.equal(seenEvents, 1, 'queued event was discarded before reaching the host')
+  const events = invocations.filter(entry => entry.command === 'extension_standard_view' && entry.message?.kind === 'event')
+  assert.equal(events.length, 1)
+  const cancels = invocations.filter(entry => entry.command === 'extension_cancel')
+  assert.equal(cancels.length, 1)
+  assert.equal(cancels[0].requestId, events[0].requestId)
+  assert.equal(current(), 'Resumed')
+  const updates = invocations.filter(entry => entry.command === 'extension_standard_view' && entry.message?.kind === 'state')
+  assert.equal(updates.length, 1)
+  assert.equal(updates[0].message.value, 'Resumed')
+  page.destroy()
 })
 test('ordinary actions retain existing back behavior', async t => {
   const {current, press} = await setup(t, () => 'Other', null)
@@ -163,6 +218,36 @@ test('an exited page rejects in-flight and later plugin responses until it is re
   assert.equal(current(), 'Home')
 })
 
+test('exit, suspend and destroy cancel every pending page request id', async t => {
+  for (const mode of ['exit', 'suspend', 'destroy']) {
+    let complete
+    const invocations = []
+    const {page, press} = await setup(
+      t,
+      () =>
+        new Promise(resolve => {
+          complete = resolve
+        }),
+      'push',
+      invocations
+    )
+    const request = press()
+    await tick()
+    const dispatch = invocations.find(entry => entry.command === 'extension_standard_view' && entry.message?.kind === 'dispatch')
+    assert.ok(dispatch, 'dispatch invocation was sent')
+    assert.equal(typeof dispatch.requestId, 'string')
+    if (mode === 'exit') page.exit()
+    else if (mode === 'suspend') page.suspend()
+    else page.destroy()
+    await tick()
+    const cancels = invocations.filter(entry => entry.command === 'extension_cancel' && entry.requestId === dispatch.requestId)
+    assert.equal(cancels.length, 1, `${mode} sends extension_cancel for the pending request`)
+    complete('Late')
+    await request
+    if (mode !== 'destroy') page.destroy()
+  }
+})
+
 test('only a passive avatar and title group above a nested track list becomes a detail heading', () => {
   const node = (component, props = {}, children = []) => ({value: {component, props}, children})
   const rows = [node('Stack', {direction: 'row'}, [2, 3]), node('TrackList'), node('Artwork', {shape: 'avatar'}), node('Stack', {direction: 'column'}, [4, 5]), node('Text', {tone: 'primary'}), node('Text', {tone: 'secondary'}), node('Button')]
@@ -182,4 +267,85 @@ test('only a passive avatar and title group above a nested track list becomes a 
   rows[3].children = [4]
   tree.roots = [0, 6]
   assert.equal(isDetailHeader(tree, true), false)
+})
+
+for (const mode of ['back', 'suspend', 'lost response']) {
+  test(`a child batch pending delivery never blocks parent recovery on ${mode}`, async t => {
+    const {page, current, press} = await setup(t, () => 'Child')
+    const original = globalThis.send
+    const gate = Promise.withResolvers()
+    const commits = []
+    const unsubscribe = page.runtime.tree.subscribe('commit', () => commits.push(current()))
+    let waiting = false
+    globalThis.send = async args => {
+      const packet = await original(args)
+      if (args.message?.kind === 'state' && args.message.value === 'Child' && packet?.batch && !waiting) {
+        waiting = true
+        await gate.promise
+        if (mode === 'lost response') throw Object.assign(new Error('cancelled'), {code: 'cancelled'})
+      }
+      return packet
+    }
+    const child = press()
+    await tick()
+    assert.equal(waiting, true)
+    if (mode === 'back') assert.equal(page.back(), true)
+    else page.suspend()
+    gate.resolve()
+    await child
+    await tick()
+    if (mode !== 'back') await page.show(undefined)
+    assert.equal(page.status.getState().error, false)
+    assert.equal(current(), 'Home')
+    assert.equal(page.hasParent, false)
+    assert.equal(commits.includes('Child'), false)
+    unsubscribe()
+    await press()
+    assert.equal(current(), 'Child')
+    assert.equal(page.back(), true)
+    await tick()
+    assert.equal(current(), 'Home')
+    page.destroy()
+  })
+}
+
+test('resuming an idle page reuses its tree without IPC', async t => {
+  const calls = []
+  const {page, current} = await setup(t, () => 'Child', 'push', calls)
+  const before = calls.length
+  page.suspend()
+  await page.show(undefined)
+  assert.equal(current(), 'Home')
+  assert.equal(calls.length, before)
+  page.destroy()
+})
+
+test('suspending again during resync does not create a duplicate parent', async t => {
+  const {page, current, press} = await setup(t, () => 'Child')
+  const original = globalThis.send
+  const child = Promise.withResolvers()
+  const recovery = Promise.withResolvers()
+  let resyncs = 0
+  globalThis.send = async args => {
+    const packet = await original(args)
+    if (args.message?.kind === 'state' && args.message.value === 'Child') await child.promise
+    if (args.message?.kind === 'resync' && ++resyncs === 1) await recovery.promise
+    return packet
+  }
+  const request = press()
+  await tick()
+  assert.equal(page.back(), true)
+  child.resolve()
+  await request
+  await tick()
+  assert.equal(resyncs, 1)
+  page.suspend()
+  recovery.resolve()
+  await tick()
+  await page.show(undefined)
+  assert.equal(current(), 'Home')
+  assert.equal(page.hasParent, false)
+  assert.equal(page.status.getState().error, false)
+  assert.equal(resyncs, 2)
+  page.destroy()
 })

@@ -300,12 +300,36 @@ export class StandardTree {
     this.bytes = nextBytes
     this.accountMemory()
     this.receiver = next
+    this.publish(transaction.full ? undefined : transaction.dirty)
+  }
+  private publish(dirty?: Set<number>) {
     this.pending = undefined
     this.failures = 0
     this.recovery = false
     this.rejection = undefined
     this.generation++
-    for (const [id, callbacks] of this.subscriptions) if (id === 'commit' || transaction.full || transaction.dirty.has(id)) for (const notify of callbacks) notify()
+    for (const [id, callbacks] of this.subscriptions) if (id === 'commit' || !dirty || dirty.has(id)) for (const notify of callbacks) notify()
+  }
+  // A resync can contain an abandoned route. Validate it in isolation and
+  // only publish after the intended state and its acknowledgements settle.
+  stageRecovery() {
+    if (this.closed) stopped()
+    const tree = new StandardTree(this.page, this.allowed)
+    tree.sequence = this.sequence
+    tree.revision = this.revision
+    const publish = () => {
+      if (this.closed || tree.closed || tree.incomplete || tree.failed) stopped()
+      this.sequence = tree.sequence
+      this.revision = tree.revision
+      this.graph = tree.graph
+      this.receiver = tree.receiver
+      this.bytes = tree.bytes
+      this.memory?.release()
+      this.memory = tree.memory
+      tree.memory = undefined
+      this.publish()
+    }
+    return {tree, publish}
   }
   receive(packet: Packet): StandardReply {
     if (this.closed || this.failed) stopped()

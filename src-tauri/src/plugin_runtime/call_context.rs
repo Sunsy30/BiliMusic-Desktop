@@ -22,13 +22,29 @@ use tokio::sync::watch;
 /// user-wait window.
 pub(crate) const MAX_INTERACTIVE_WAIT: Duration = Duration::from_secs(300);
 
-/// Origin of an internal host call. `PageJob` remains documented only until
-/// the Phase 4 scheduler provides real callers.
+/// Origin of an internal host call.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum CallOrigin {
     ForegroundContent,
     QueueResolution,
     ExtensionCall,
+    PageJob,
+}
+
+/// Scheduling class for an ordinary plugin host call or a standard page job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum PageJobKind {
+    /// Page lifecycle control and receipts (`open`, `close`, `ack`, `resync`).
+    Control,
+    /// Page business work (`state`, `event`, user action `view`).
+    Ordinary,
+}
+
+/// Stable page identity carried by page jobs inside the host only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct PageJobMeta {
+    pub page: String,
+    pub kind: PageJobKind,
 }
 
 struct BudgetState {
@@ -546,6 +562,7 @@ pub(crate) struct CallContext {
     pub chain_id: String,
     pub parent_id: Option<String>,
     pub origin: CallOrigin,
+    pub page_job: Option<PageJobMeta>,
     pub account: Option<String>,
     pub grant_fingerprint: Option<String>,
     pub budget: Arc<CallBudget>,
@@ -568,6 +585,7 @@ impl CallContext {
             request_id,
             parent_id: None,
             origin,
+            page_job: None,
             account: None,
             grant_fingerprint: None,
             budget,
@@ -575,6 +593,14 @@ impl CallContext {
             cancel: CancelToken::new(),
             hops: Vec::new(),
         }
+    }
+
+    pub(crate) fn with_page_job(mut self, page: impl Into<String>, kind: PageJobKind) -> Self {
+        self.page_job = Some(PageJobMeta {
+            page: page.into(),
+            kind,
+        });
+        self
     }
 
     pub(crate) fn with_cancel(mut self, cancel: CancelToken) -> Self {
@@ -627,6 +653,7 @@ impl std::fmt::Debug for CallContext {
             .field("chain_id", &self.chain_id)
             .field("parent_id", &self.parent_id)
             .field("origin", &self.origin)
+            .field("page_job", &self.page_job)
             .field("account", &self.account)
             .field("grant_fingerprint", &self.grant_fingerprint)
             .field("hops", &self.hops)

@@ -192,6 +192,40 @@ test('closing an in-flight page discards even a valid late reply', async () => {
   await assert.rejects(open, {code: 'stale_context'})
   assert.equal(session.tree.size, 0)
 })
+test('invalidating a session drops queued old messages before sending and accepts newer ones', async () => {
+  const ui = await buttons('page', data)
+  let release
+  const held = new Promise(resolve => {
+    release = resolve
+  })
+  const sent = []
+  let holdFirst = true
+  const session = new StandardSession(
+    'page',
+    () => true,
+    async msg => {
+      sent.push(msg.kind)
+      if (msg.kind === 'event' && holdFirst) {
+        holdFirst = false
+        return held
+      }
+      return ui(msg)
+    },
+    () => {}
+  )
+  await session.open(data)
+  const first = session.event(3, 'press')
+  const second = session.event(3, 'press')
+  await Promise.resolve()
+  session.invalidate()
+  release({result: '2'})
+  await assert.rejects(first, {code: 'stale_context'})
+  await assert.rejects(second, {code: 'stale_context'})
+  assert.deepEqual(sent, ['open', 'ack', 'event'])
+  assert.equal(await session.event(3, 'press'), '2')
+  assert.deepEqual(sent, ['open', 'ack', 'event', 'event'])
+  await session.close()
+})
 test('late whole-tree violation keeps the previous receiver and its subscriptions', async () => {
   const tree = new StandardTree('p', () => true)
   const ui = await buttons('p', data.slice(0, 1))

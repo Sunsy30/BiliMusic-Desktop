@@ -87,6 +87,7 @@ export function setup() {
   window.videoFixtures = covers.map((coverUrl, i) => ({title: songs[i] + ' · 现场版', bvid: 'BV123456789' + i, playCount: 137000, durationSeconds: 214, coverUrl, uploaderName: '现场音乐'}))
   mockIPC(async (cmd, args) => {
     if (cmd === 'extension_artwork') return (await fetch(args.input.source)).arrayBuffer()
+    if (cmd === 'extension_cancel') return null
     if (cmd !== 'extension_standard_view') throw Error(cmd)
     const {page, message} = args
     if (message.kind === 'dispatch') {
