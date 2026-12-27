@@ -521,15 +521,20 @@ class PlayerPlugin(
         }
     }
 
+    private val queuePages = QueuePages()
+
     @Command
     fun queue(invoke: Invoke) {
         val args = invoke.parseArgs(LyricsArgs::class.java)
         activity.runOnUiThread {
             try {
-                // Validate even when no service has been started yet.
-                NativeQueue().update(org.json.JSONObject(args.data))
-                PlaybackService.queueData = args.data
-                PlaybackService.instance?.updateQueue(args.data)
+                val page = org.json.JSONObject(args.data)
+                val complete = queuePages.accept(page)
+                if (complete != null) {
+                    val service = PlaybackService.instance
+                    if (service == null) NativeQueue().update(complete) else service.updateQueue(complete)
+                    PlaybackService.queueData = if (page.has("pageOffset")) complete.toString() else args.data
+                }
                 invoke.resolve()
             } catch (_: Exception) {
                 invoke.reject("无效的播放队列")

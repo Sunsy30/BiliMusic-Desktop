@@ -44,7 +44,7 @@ export function nearestRegionFocus(current: FocusRect, candidates: FocusRect[]):
   return candidates.filter(r => r.width > 0 && r.height > 0).sort((a, b) => Math.abs(a.top + a.height / 2 - cy) - Math.abs(b.top + b.height / 2 - cy) || Math.abs(a.left + a.width / 2 - cx) - Math.abs(b.left + b.width / 2 - cx) || a.id.localeCompare(b.id))[0]?.id
 }
 
-export const focusSelector = 'button:not(:disabled),input:not(:disabled),summary,a[href],[tabindex="0"]'
+export const focusSelector = 'button:not(:disabled),input:not(:disabled),textarea:not(:disabled),summary,a[href],[tabindex="0"]'
 function focusVisible(el: HTMLElement) {
   if (el.closest('[hidden],[inert],[aria-hidden="true"]') || !el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') return false
   // Closed details can retain layout rectangles in Chromium/WebView. Only its

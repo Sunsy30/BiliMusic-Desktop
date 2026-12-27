@@ -5,7 +5,7 @@ import { AutomaticResumePolicy } from './ResumePolicy';
 export interface QueueSource { provider: string; bvid: string; cid: number; page: number; aid?: number; uploaderId?: number; uploaderName?: string }
 export interface QueueTrack { queueId?: string; queueRevision?: number; queueEntryId?: string; bindingVersion?: number; bindingStatus?: string; id: string; title: string; artist?: string; album?: string; coverUrl?: string; durationSeconds: number; source: QueueSource; resolveParts?: boolean; partCount?: number; videoTitle?: string; displayTitle?: string; chapterContext?: boolean; publishedAt?: number; playCount?: number }
 export interface PlayNextEntry { id: string; ticket: number }
-export interface QueueUpdate { currentQueueEntryId?: string; offlineOnly?: boolean; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]; entryOrigins?: Record<string,string[]>; tracks: QueueTrack[]; repeatMode: string; shuffled: boolean; autoResume?: boolean; resumeThresholdSeconds?: number; collectionPlayback?: boolean; collectionRef?: string; accountSession: string; version: number; owner: string }
+export interface QueueUpdate { pageOffset?: number; pageTotal?: number; currentQueueEntryId?: string; offlineOnly?: boolean; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]; entryOrigins?: Record<string,string[]>; tracks: QueueTrack[]; repeatMode: string; shuffled: boolean; autoResume?: boolean; resumeThresholdSeconds?: number; collectionPlayback?: boolean; collectionRef?: string; accountSession: string; version: number; owner: string }
 export interface ResolvePayload { diagnosticId?: string; offlineOnly?: boolean; visibilityScopes: string[]; track: QueueTrack; accountSession: string; restart: boolean; autoResume: boolean; resumeThresholdSeconds: number; collectionPlayback: boolean; subtitles?: boolean; subtitleLanguage?: string; subtitleRevision?: number }
 export interface NotificationLyricLine { timeMs: number; text: string; endTimeMs?: number }
 export interface NativeLyrics { rawText: string; lines: NotificationLyricLine[]; biasMs: number; subtitles?: boolean }
@@ -37,17 +37,44 @@ export class NativeQueue {
   private threshold: number = 0;
   checkpointThreshold(): number { return this.autoResume ? this.threshold : -1; }
   private collection: boolean = false;
+  private firstPage?: QueueUpdate;
+  private pending: QueueTrack[] = [];
+  private collectPage(args: QueueUpdate): boolean {
+    const offset = args.pageOffset;
+    if (offset === undefined) {
+      this.firstPage = undefined;
+      this.pending = [];
+      return true;
+    }
+    const total = args.pageTotal ?? 0;
+    if (!Number.isSafeInteger(total) || !Number.isSafeInteger(offset) || offset < 0 || args.tracks.length < 1 ||
+        args.tracks.length > 512 || args.tracks.length > total - offset) throw new Error('无效的播放队列分段');
+    if (offset === 0) {
+      this.firstPage = args;
+      this.pending = [];
+    }
+    const first = this.firstPage;
+    if (!first || first.owner !== args.owner || first.version !== args.version || first.accountSession !== args.accountSession ||
+        first.pageTotal !== total || this.pending.length !== offset) throw new Error('播放队列分段已过期');
+    for (const track of args.tracks) this.pending.push(track);
+    if (this.pending.length < total) return false;
+    args.tracks = this.pending;
+    this.pending = [];
+    this.firstPage = undefined;
+    return true;
+  }
   update(args: QueueUpdate): boolean {
     if (!Array.isArray(args.tracks) || !['off','one','all'].includes(args.repeatMode) || !args.accountSession || !args.owner || !Number.isSafeInteger(args.version) || args.version <= 0) throw new Error('无效的播放队列');
     if (this.retiredOwners.has(args.owner)) return false;
     if (args.owner === this.owner && args.version <= this.version) return false;
+    if (!this.collectPage(args)) return false;
     const previous = this.accountSession === args.accountSession ? this.expanded : {} as Record<string, QueueTrack[]>;
     const next: QueueTrack[] = [], expanded: Record<string, QueueTrack[]> = {}, seen: Set<string> = new Set();
     let remoteCount = 0;
     for (const track of args.tracks) {
       if (!track.id || !track.source) throw new Error('无效的队列歌曲');
       const local = track.source.provider === 'local' && track.id.startsWith('local:music:') && track.source.bvid === track.id;
-      if (!local && ++remoteCount > 10000) throw new Error('无效的播放队列');
+      if (args.pageOffset === undefined && !local && ++remoteCount > 10000) throw new Error('无效的播放队列');
       if (!local && (track.source.provider !== 'bilibili' && !(track.source.provider === 'queue' && track.queueEntryId === track.id && track.queueId))) throw new Error('无效的队列歌曲');
       const parts = track.resolveParts ? previous[track.id] : undefined;
       if (parts) expanded[track.id] = parts;

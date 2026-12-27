@@ -1,4 +1,5 @@
 import {invoke} from '@tauri-apps/api/core'
+import {requireRandomUuid} from '../../shared/randomUuid'
 import type {EntryQueue} from '../../domain/playbackQueue'
 import {accountEpoch} from '../../services/accountScope'
 import type {PlayNextEntry} from '../../domain/playNext'
@@ -37,7 +38,7 @@ function projectOccurrences(q: EntryQueue, origins: Record<string, string[]> = {
 }
 
 let version = 0
-const owner = `${Date.now()}-${Math.random().toString(36).slice(2)}`
+let queueOwner: string | undefined
 export async function nativeQueueEnvelope(
   tracks: Track[],
   repeatMode: string,
@@ -45,6 +46,7 @@ export async function nativeQueueEnvelope(
   threshold: ResumeThreshold,
   source?: {occurrences?: EntryQueue; offlineOnly?: boolean; collectionRef?: string; kind: string; entryOrigins?: Record<string, string[]>; entryOrder?: string[]; playNextEntries?: PlayNextEntry[]}
 ) {
+  const owner = (queueOwner ??= requireRandomUuid())
   const epoch = accountEpoch(),
     currentVersion = ++version
   const accountSession = await invoke<string>('account_session')
@@ -72,7 +74,20 @@ export async function nativeQueueEnvelope(
 }
 
 export async function writeNativeQueue(plugin: 'android-player' | 'ios-player' | 'ohos-player', ...args: Parameters<typeof nativeQueueEnvelope>) {
+  const epoch = accountEpoch()
   const envelope = await nativeQueueEnvelope(...args)
-  await invoke(`plugin:${plugin}|queue`, plugin === 'android-player' ? {data: JSON.stringify(envelope)} : envelope)
+  // Keep the complete native queue for background playback. Send track payloads
+  // in order, and publish order, visibility and play-next metadata only at commit.
+  const pageSize = 512
+  const total = envelope.tracks.length
+  const {owner, accountSession, version: revision, repeatMode, shuffled} = envelope
+  for (let offset = 0; offset < Math.max(total, 1); offset += pageSize) {
+    if (epoch !== accountEpoch()) throw new Error('ACCOUNT_SESSION_EXPIRED')
+    if (revision !== version) break
+    const header = offset + pageSize >= total ? envelope : {owner, accountSession, version: revision, repeatMode, shuffled}
+    const page = total <= pageSize ? envelope : {...header, tracks: envelope.tracks.slice(offset, offset + pageSize), pageOffset: offset, pageTotal: total}
+    await invoke(`plugin:${plugin}|queue`, plugin === 'android-player' ? {data: JSON.stringify(page)} : page)
+  }
+  if (epoch !== accountEpoch()) throw new Error('ACCOUNT_SESSION_EXPIRED')
   return envelope.accountSession
 }

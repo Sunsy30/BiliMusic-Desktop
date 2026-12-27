@@ -253,12 +253,14 @@ class PlaybackService : MediaSessionService() {
         controller?.let { controllerListener?.invoke(it) }
     }
 
-    fun updateQueue(data: String) {
+    fun updateQueue(data: String) = updateQueue(JSONObject(data))
+
+    fun updateQueue(data: JSONObject) {
         val owner = queue.owner
         val account = queue.accountSession
         val version = queue.version
         val hadTrackControls = hasTrackControls()
-        queue.update(JSONObject(data))
+        queue.update(data)
         if (owner == queue.owner && version == queue.version) return
         if (resolvingNative && (owner != queue.owner || account != queue.accountSession || !queue.accepts(nativeTrack))) control("pause")
         if (account != queue.accountSession) {

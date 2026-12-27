@@ -63,7 +63,7 @@ test('all listening toolbars share icon dimensions, optical insets and mobile in
 
 test('the import grid spans only the first tile for odd source counts', async () => {
   const component = await readFile('src/features/library/ImportFavorites.tsx', 'utf8')
-  assert.match(component, /className="import-sources" data-parity=\{sources.length % 2 === 0 \? 'even' : 'odd'\}/)
+  assert.match(component, /className="import-sources" data-parity=\{available.length % 2 === 0 \? 'even' : 'odd'\}/)
   assert.match(component, /inDesktopShell && !isMobile \? \[\{id: 'local'/)
   const css = postcss.parse(await readFile('src/styles/playlist-import.css', 'utf8'))
   const spans = []
@@ -75,8 +75,8 @@ test('the import grid spans only the first tile for odd source counts', async ()
   try {
     const sources = window.document.createElement('div')
     sources.className = 'import-sources'
-    const ids = ['bili', 'online', 'seasons', 'text', 'local']
-    for (const count of [4, 5]) {
+    const ids = ['bili', 'online', 'seasons', 'text', 'file', 'local']
+    for (const count of [4, 5, 6]) {
       sources.dataset.parity = count % 2 === 0 ? 'even' : 'odd'
       sources.replaceChildren(
         ...ids.slice(0, count).map(id => {
@@ -87,7 +87,7 @@ test('the import grid spans only the first tile for odd source counts', async ()
       )
       assert.deepEqual(
         [...sources.querySelectorAll(spans[0])].map(button => button.dataset.source),
-        count === 4 ? [] : ['bili']
+        count % 2 === 0 ? [] : ['bili']
       )
     }
   } finally {

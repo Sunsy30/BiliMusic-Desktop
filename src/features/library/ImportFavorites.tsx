@@ -3,6 +3,9 @@ import {OverlayRoot} from '../../shared/Frames'
 import {useOverlayDismiss} from '../../shared/useOverlayDismiss'
 import {useEffect, useRef, useState} from 'react'
 import {useQueryClient} from '@tanstack/react-query'
+import {emitTo} from '@tauri-apps/api/event'
+import {getCurrentWindow} from '@tauri-apps/api/window'
+import {requireRandomUuid} from '../../shared/randomUuid'
 import {invoke} from '@tauri-apps/api/core'
 import {ArrowLeft, ArrowRight, Check, ChevronRight, FileText, FolderHeart, FolderOpen, Layers, Link2, ListPlus, LoaderCircle, Minus, Music2, Pause, Play, RefreshCw, Search, Square, X, type LucideIcon} from '../../shared/icons'
 import {accountEpoch} from '../../services/accountScope'
@@ -10,7 +13,6 @@ import {commandErrorMessage, inDesktopShell} from '../../services/desktopApi'
 import {isMobile} from '../../services/platform'
 import type {Playlist} from '../../domain/library'
 import {isSpotifyPlaylistLink, parseSongList, playlistLinkPlatform, type ImportPlaylist} from '../../services/playlistImportModel'
-import {readSpotifyPlaylistFile} from '../../services/spotifyPlaylistImport'
 import {applyImportedReplacementSnapshot, bootPlaylistImport, clearPlaylistImport, newPlaylistImport, pausePlaylistImport, runPlaylistImport, usePlaylistImport} from '../../services/playlistImport'
 import {Artwork} from '../../shared/Artwork'
 import {Select} from '../../shared/Select'
@@ -21,12 +23,13 @@ import {FavoriteFolderImport} from './FavoriteFolderImport'
 import {SubscribedSeasonImport} from './SubscribedSeasonImport'
 import type {ImportedEntry, ImportedEntriesSnapshot} from '../../domain/importedEntry'
 
-type Source = 'bili' | 'seasons' | 'online' | 'text' | 'local' | 'spotify'
+type Source = 'bili' | 'seasons' | 'online' | 'text' | 'local' | 'file'
 const sources: {id: Source; title: string; description: string; Icon: LucideIcon}[] = [
   {id: 'bili', title: 'B 站收藏夹', description: '关联收藏夹，也可复制为歌单', Icon: FolderHeart},
-  {id: 'online', title: '在线歌单', description: '网易云、QQ、酷狗、酷我、咪咕', Icon: Link2},
+  {id: 'online', title: '在线歌单', description: 'Apple Music、酷狗及概念版、网易云、QQ、酷我、咪咕', Icon: Link2},
   {id: 'seasons', title: 'B 站已订阅合集', description: '导入到收藏', Icon: Layers},
-  {id: 'text', title: '歌曲列表', description: '粘贴清单或导入 Spotify 文件', Icon: FileText},
+  {id: 'text', title: '歌曲列表', description: '粘贴歌名和歌手', Icon: FileText},
+  {id: 'file', title: '歌单文件', description: 'Apple Music、iTunes、Spotify', Icon: FolderOpen},
   ...(inDesktopShell && !isMobile ? [{id: 'local' as const, title: '本地音乐文件夹', description: '读取歌曲信息，匹配 B 站音源', Icon: FolderOpen}] : [])
 ]
 
@@ -41,12 +44,14 @@ export function ImportPlaylistButton({onClick, sidebar = false, disabled}: {read
   )
 }
 
-type ImportFavoritesProps = {readonly onClose: () => void; readonly onImported: (id: string, mode: 'copy' | 'link') => void; readonly onViewCollections: () => void; readonly reviewPlaylist?: Playlist}
+type ImportFavoritesProps = {readonly onClose: () => void; readonly onImported: (id: string, mode: 'copy' | 'link') => void; readonly onViewCollections: () => void; readonly onLargeFavorites?: () => void; readonly reviewPlaylist?: Playlist}
 export function ImportFavorites(props: ImportFavoritesProps) {
   return props.reviewPlaylist ? <ImportedPlaylistCompletion playlist={props.reviewPlaylist} onClose={props.onClose} /> : <ImportFavoritesFlow {...props} />
 }
 
-function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<ImportFavoritesProps, 'reviewPlaylist'>) {
+function ImportFavoritesFlow({onClose, onImported, onViewCollections, onLargeFavorites}: Omit<ImportFavoritesProps, 'reviewPlaylist'>) {
+  const large = !!onLargeFavorites
+  const available = large ? sources.filter(s => s.id !== 'seasons' && s.id !== 'local') : sources
   const client = useQueryClient(),
     backgroundJob = usePlaylistImport(value => value.job),
     scope = usePlaylistImport(value => value.scope)
@@ -61,26 +66,19 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<Impo
     [replacement, setReplacement] = useState<ImportedEntry>()
   const [resultQuery, setResultQuery] = useState('')
   const [localPlaylist, setLocalPlaylist] = useState<ImportPlaylist>()
-  const [spotifyPlaylists, setSpotifyPlaylists] = useState<ImportPlaylist[]>([])
-  const [spotifyIndex, setSpotifyIndex] = useState(-1)
-  const spotifyFileInput = useRef<HTMLInputElement>(null)
+  const [filePlaylists, setFilePlaylists] = useState<ImportPlaylist[]>([])
+  const [fileIndex, setFileIndex] = useState(-1)
+  const readTask = useRef<AbortController | undefined>(undefined)
+  const [percent, setPercent] = useState(0)
+  useEffect(() => () => readTask.current?.abort(), [])
+  const fileInput = useRef<HTMLInputElement>(null)
   const cancelled = useRef(false),
     dialog = useRef<HTMLDivElement>(null)
-  const spotifyPlaylist = spotifyPlaylists[spotifyIndex]
+  const filePlaylist = filePlaylists[fileIndex]
   const onlinePlatform = page === 'online' ? playlistLinkPlatform(input) : undefined
   const spotifyLink = page === 'online' && !onlinePlatform && isSpotifyPlaylistLink(input)
-  const canStartSpotify = Boolean(spotifyPlaylist?.songs.length && spotifyPlaylist.songs.length <= 5000)
-  const spotifyStatus =
-    spotifyPlaylist &&
-    (!spotifyPlaylist.songs.length
-      ? '这份歌单没有可导入的歌曲'
-      : !canStartSpotify
-        ? '一次最多导入 5000 首，请分批导入'
-        : spotifyPlaylist.unavailableCount
-          ? `识别到 ${spotifyPlaylist.songs.length} 首，跳过 ${spotifyPlaylist.unavailableCount} 个条目`
-          : spotifyPlaylists.length === 1
-            ? `识别到 ${spotifyPlaylist.songs.length} 首`
-            : '')
+  const canStartFile = Boolean(filePlaylist?.songs.length)
+  const fileStatus = filePlaylist && (!filePlaylist.songs.length ? '这份歌单没有可导入的歌曲' : filePlaylist.unavailableCount ? `识别到 ${filePlaylist.songs.length} 首，跳过 ${filePlaylist.unavailableCount} 个条目` : filePlaylists.length === 1 ? `识别到 ${filePlaylist.songs.length} 首` : '')
   const running = Boolean(job && ['matching', 'waiting', 'saving'].includes(job.state))
   const refresh = () => Promise.all(['playlists', 'library'].map(key => client.invalidateQueries({queryKey: [key]})))
   useEffect(() => {
@@ -99,8 +97,10 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<Impo
   const layer = useRef<HTMLDivElement>(null)
   useModalFocus(layer, true, dialog)
   useEffect(() => {
-    if (page === 'seasons' || page === 'sources' || page === 'local' || page === 'spotify') dialog.current?.focus()
-  }, [page])
+    if (large && (page === 'sources' || page === 'file')) {
+      dialog.current?.querySelector<HTMLElement>(page === 'sources' ? '[data-source]' : '[data-focus="import-file-pick"]')?.focus()
+    } else if (page === 'seasons' || page === 'sources' || page === 'local' || page === 'file') dialog.current?.focus()
+  }, [page, large])
   useEffect(() => {
     window.addEventListener('bilimusic-account-changing', onClose)
     return () => window.removeEventListener('bilimusic-account-changing', onClose)
@@ -110,6 +110,7 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<Impo
       return
     }
     cancelled.current = true
+    readTask.current?.abort()
     onClose()
   }
   const back = () => {
@@ -142,47 +143,79 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<Impo
       if (current()) setBusy(false)
     }
   }
-  const openSpotify = () => {
-    setPage('spotify')
+  const openFile = () => {
+    setPage('file')
     setName('')
     setError('')
   }
-  const selectSpotifyFile = async (file?: File) => {
+  const selectFile = async (file?: File) => {
     if (!file) return
     const epoch = accountEpoch()
     const current = () => !cancelled.current && epoch === accountEpoch()
     setBusy(true)
     setError('')
-    setSpotifyPlaylists([])
-    setSpotifyIndex(-1)
+    setFilePlaylists([])
+    setFileIndex(-1)
     try {
-      const playlists = await readSpotifyPlaylistFile(file)
+      readTask.current?.abort()
+      const task = new AbortController()
+      readTask.current = task
+      setPercent(0)
+      const {readPlaylistFile} = await import('../../services/playlistFile')
       if (!current()) return
-      setSpotifyPlaylists(playlists)
-      setSpotifyIndex(playlists.length === 1 ? 0 : -1)
+      const playlists = await readPlaylistFile(file, task.signal, p => {
+        if (current()) setPercent(p)
+      })
+      if (!current()) return
+      setFilePlaylists(playlists)
+      setFileIndex(playlists.length === 1 ? 0 : -1)
       setName('')
     } catch (cause) {
-      if (current()) setError(commandErrorMessage(cause, '读取 Spotify 歌单文件失败'))
+      if (current()) setError(commandErrorMessage(cause, '读取歌单文件失败'))
     } finally {
       if (current()) setBusy(false)
     }
   }
+  const onlinePlaylist = async () => {
+    const requestId = requireRandomUuid()
+    const task = new AbortController()
+    readTask.current = task
+    const stop = () => {
+      void emitTo(getCurrentWindow().label, `playlist-import-stop-${requestId}`).catch(() => undefined)
+    }
+    task.signal.addEventListener('abort', stop, {once: true})
+    try {
+      return await invoke<ImportPlaylist>('external_playlist_read', {input, requestId})
+    } finally {
+      task.signal.removeEventListener('abort', stop)
+    }
+  }
+  const selectedPlaylist = async () => {
+    if (page === 'file') return filePlaylist
+    if (page === 'local') return localPlaylist
+    if (page === 'text') return parseSongList(input)
+    return onlinePlaylist()
+  }
   const startExternal = async () => {
     if (spotifyLink) {
-      openSpotify()
+      openFile()
       return
     }
     setError('')
     setBusy(true)
     const epoch = accountEpoch()
     try {
-      const playlist = page === 'spotify' ? spotifyPlaylist : page === 'local' ? localPlaylist : page === 'text' ? parseSongList(input) : await invoke<ImportPlaylist>('external_playlist_read', {input})
+      const playlist = await selectedPlaylist()
       if (cancelled.current || epoch !== accountEpoch()) return
       if (!playlist) return
       if (!playlist.songs.length) throw new Error('这份歌单没有可导入的歌曲')
       await bootPlaylistImport()
       if (cancelled.current || epoch !== accountEpoch()) return
       newPlaylistImport(playlist, name || playlist.name)
+      setFilePlaylists([])
+      setFileIndex(-1)
+      setLocalPlaylist(undefined)
+      setInput('')
       setPage('progress')
       if (playlist.unavailableCount) setError(playlist.source === 'spotify' ? `已跳过 ${playlist.unavailableCount} 个无法导入的条目` : `${playlist.unavailableCount} 首来源歌曲暂不可读取，已继续处理其他歌曲`)
       void runPlaylistImport().then(() => refresh())
@@ -197,7 +230,7 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<Impo
     setReplacement(undefined)
     void refresh()
   }
-  const title = page === 'sources' ? '导入歌单' : page === 'progress' ? '导入进度' : page === 'spotify' ? '导入 Spotify 歌单' : sources.find(source => source.id === page)?.title || '导入歌单'
+  const title = page === 'sources' ? '导入歌单' : page === 'progress' ? '导入进度' : sources.find(source => source.id === page)?.title || '导入歌单'
   const saved = new Set(
       job?.rows
         .filter(row => row.status === 'saved')
@@ -206,7 +239,15 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<Impo
     ).size,
     missing = job?.rows.filter(row => row.status === 'missing').length || 0,
     processed = job?.rows.filter(row => row.status !== 'pending').length || 0
-  const results = job?.rows.map((row, index) => ({row, index})).filter(({row}) => `${row.song.title} ${row.song.artists.join(' ')}`.toLocaleLowerCase().includes(resultQuery.toLocaleLowerCase()) && (filter === 'all' || row.status === 'missing')) || []
+  const query = resultQuery.trim().toLocaleLowerCase()
+  const results = []
+  if (job)
+    for (const [index, row] of job.rows.entries()) {
+      if (filter === 'missing' && row.status !== 'missing') continue
+      if (query && !`${row.song.title} ${row.song.artists.join(' ')}`.toLocaleLowerCase().includes(query)) continue
+      results.push({row, index})
+      if (results.length > visible) break
+    }
   return (
     <OverlayRoot
       mode="import"
@@ -221,13 +262,13 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<Impo
         <header className="import-header">
           <div>
             {page !== 'sources' && page !== 'progress' && (
-              <button className="import-icon" disabled={busy} aria-label="返回导入来源" onClick={back}>
+              <button className="import-icon" disabled={busy} data-focus="import-back" aria-label="返回导入来源" onClick={back}>
                 <ArrowLeft size={20} />
               </button>
             )}
             <h2>{title}</h2>
           </div>
-          <button className="import-icon" disabled={(page === 'seasons' || page === 'local') && busy} aria-label={running ? '收起导入进度' : '关闭导入'} title={running ? '收起后继续导入' : undefined} onClick={dismiss}>
+          <button className="import-icon" disabled={(page === 'seasons' || page === 'local') && busy} data-focus="import-close" aria-label={running ? '收起导入进度' : '关闭导入'} title={running ? '收起后继续导入' : undefined} onClick={dismiss}>
             {running ? <Minus size={20} /> : <X size={20} />}
           </button>
         </header>
@@ -241,13 +282,18 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<Impo
             <>
               <div className="import-body">
                 {page === 'sources' && (
-                  <div className="import-sources" data-parity={sources.length % 2 === 0 ? 'even' : 'odd'}>
-                    {sources.map(source => (
+                  <div className="import-sources" data-parity={available.length % 2 === 0 ? 'even' : 'odd'}>
+                    {available.map(source => (
                       <button
                         key={source.id}
                         type="button"
                         data-source={source.id}
+                        data-focus={`import-source-${source.id}`}
                         onClick={() => {
+                          if (source.id === 'bili' && onLargeFavorites) {
+                            onLargeFavorites()
+                            return
+                          }
                           setPage(source.id)
                           setInput('')
                           setName('')
@@ -282,18 +328,13 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<Impo
                         <p>{page === 'text' ? '每行一首，例如：传奇 - 王菲' : '支持完整分享文字和短链接，无需登录音乐平台。'}</p>
                       </div>
                     </div>
-                    {page === 'text' && (
-                      <button type="button" className="import-secondary import-spotify-entry" disabled={busy} onClick={openSpotify}>
-                        <FileText size={16} />
-                        导入 Spotify 文件
-                      </button>
-                    )}
                     <label htmlFor="playlist-import-input" className="sr-only">
                       {page === 'text' ? '歌曲列表' : '歌单链接'}
                     </label>
                     {/* eslint-disable jsx-a11y/no-autofocus -- the import dialog focuses its input when the page opens */}
                     <textarea
                       id="playlist-import-input"
+                      data-focus="import-input"
                       autoFocus
                       required
                       disabled={busy}
@@ -324,24 +365,24 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<Impo
                     )}
                   </form>
                 )}
-                {page === 'spotify' && (
+                {page === 'file' && (
                   <form
                     id="external-playlist-form"
                     className="import-source-form"
                     onSubmit={event => {
                       event.preventDefault()
-                      if (!busy && canStartSpotify) void startExternal()
+                      if (!busy && canStartFile) void startExternal()
                     }}
                   >
                     <input
-                      ref={spotifyFileInput}
+                      ref={fileInput}
                       type="file"
                       hidden
-                      accept=".json,.csv,application/json,text/csv"
+                      accept=".xml,.txt,.json,.csv,application/xml,text/xml,text/plain,application/json,text/csv"
                       onChange={event => {
                         const file = event.currentTarget.files?.[0]
                         event.currentTarget.value = ''
-                        void selectSpotifyFile(file)
+                        void selectFile(file)
                       }}
                     />
                     <div className="import-local-folder">
@@ -349,39 +390,39 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<Impo
                         <FileText size={21} />
                       </span>
                       <div>
-                        <strong>Spotify 歌单文件</strong>
-                        <small role="status">{busy ? '正在读取歌单…' : '解压后的 Playlist JSON 或 Exportify CSV'}</small>
+                        <strong>导入歌单文件</strong>
+                        <small role="status">{busy ? `正在读取歌单 ${percent}%` : 'Apple Music / iTunes 的 XML、TXT 或 Spotify 的 JSON、CSV'}</small>
                       </div>
-                      <button type="button" className="import-secondary" disabled={busy} onClick={() => spotifyFileInput.current?.click()}>
-                        {spotifyPlaylists.length ? '更换文件' : '选择文件'}
+                      <button type="button" className="import-secondary" data-focus="import-file-pick" disabled={busy} onClick={() => fileInput.current?.click()}>
+                        {filePlaylists.length ? '更换文件' : '选择文件'}
                       </button>
                     </div>
-                    {spotifyPlaylists.length > 1 && (
-                      <div className="import-name-field import-spotify-select-field">
+                    {filePlaylists.length > 1 && (
+                      <div className="import-name-field import-file-select-field">
                         选择歌单
-                        <span className="import-spotify-select">
+                        <span className="import-file-select">
                           <Select
                             label="选择歌单"
-                            value={String(spotifyIndex)}
+                            value={String(fileIndex)}
                             disabled={busy}
-                            options={[{value: '-1', label: '选择要导入的歌单', disabled: true}, ...spotifyPlaylists.map((playlist, index) => ({value: String(index), label: `${playlist.name} · ${playlist.songs.length} 首`}))]}
+                            options={[{value: '-1', label: '选择要导入的歌单', disabled: true}, ...filePlaylists.map((playlist, index) => ({value: String(index), label: `${playlist.name} · ${playlist.songs.length} 首`}))]}
                             onChange={value => {
-                              setSpotifyIndex(Number(value))
+                              setFileIndex(Number(value))
                               setName('')
                             }}
                           />
                         </span>
                       </div>
                     )}
-                    {spotifyStatus && (
+                    {fileStatus && (
                       <p className="import-hint" role="status">
-                        {spotifyStatus}
+                        {fileStatus}
                       </p>
                     )}
-                    {spotifyPlaylist && canStartSpotify && (
+                    {filePlaylist && canStartFile && (
                       <label className="import-name-field">
                         歌单名称 <span>选填</span>
-                        <input maxLength={80} value={name} disabled={busy} onChange={event => setName(event.target.value)} placeholder={spotifyPlaylist.name} />
+                        <input maxLength={80} value={name} disabled={busy} onChange={event => setName(event.target.value)} placeholder={filePlaylist.name} />
                       </label>
                     )}
                   </form>
@@ -485,7 +526,7 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<Impo
                     </div>
                     <div className="import-results">
                       {results.slice(0, visible).map(({row, index}) => (
-                        <div className="import-result" key={row.song.sourceId}>
+                        <div className="import-result" key={row.entry?.entryId || row.song.sourceId + index}>
                           <div className="import-result-line">
                             <span className="import-result-index">{index + 1}</span>
                             <Artwork src={row.song.coverUrl || row.chosen?.track.coverUrl} fallback={<Music2 size={18} />} className="import-result-art" />
@@ -573,8 +614,8 @@ function ImportFavoritesFlow({onClose, onImported, onViewCollections}: Omit<Impo
                   ) : (
                     <>
                       <span />
-                      <button className="import-primary" type="submit" form="external-playlist-form" disabled={busy || !scope || (page === 'spotify' ? !canStartSpotify : page === 'local' ? !localPlaylist : !input.trim())}>
-                        {busy ? <LoaderCircle size={17} className="spin" /> : <ListPlus size={18} />} {spotifyLink ? '导入 Spotify 文件' : page === 'local' || page === 'spotify' ? '开始匹配' : busy ? '读取歌单中…' : '开始导入'}
+                      <button className="import-primary" type="submit" form="external-playlist-form" data-focus="import-submit" disabled={busy || !scope || (page === 'file' ? !canStartFile : page === 'local' ? !localPlaylist : !input.trim())}>
+                        {busy ? <LoaderCircle size={17} className="spin" /> : <ListPlus size={18} />} {spotifyLink ? '导入 Spotify 文件' : page === 'local' || page === 'file' ? '开始匹配' : busy ? '读取歌单中…' : '开始导入'}
                       </button>
                     </>
                   )}

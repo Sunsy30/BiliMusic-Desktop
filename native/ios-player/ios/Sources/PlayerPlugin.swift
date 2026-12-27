@@ -46,23 +46,6 @@ struct PlayNextEntry: Decodable {
     let ticket: Int64
 }
 
-struct QueueArgs: Decodable {
-    let currentQueueEntryId: String?
-    let offlineOnly: Bool?
-    let accountSession: String?
-    let version: Int64?
-    let owner: String?
-    let entryOrigins: [String: [String]]?
-    let entryOrder: [String]?
-    let playNextEntries: [PlayNextEntry]?
-    let tracks: [QueueTrack]
-    let repeatMode: String
-    let shuffled: Bool
-    let autoResume: Bool?
-    let resumeThresholdSeconds: Double?
-    let collectionPlayback: Bool?
-}
-
 struct SecretArgs: Decodable {
     let key: String
     let value: String?
@@ -238,6 +221,7 @@ class PlayerPlugin: Plugin {
     private var sourceReply: ((String?) -> Void)?
     private var state = PlayerSnapshot()
     private var tracks: [QueueTrack] = []
+    private let queuePages = QueuePages()
     private var queueCursor: String?
 
     private func queueKey(_ media: String?) -> String {
@@ -666,8 +650,19 @@ class PlayerPlugin: Plugin {
     }
 
     @objc public func queue(_ invoke: Invoke) throws {
-        let args = try invoke.parseArgs(QueueArgs.self)
+        let page = try invoke.parseArgs(QueueArgs.self)
         onMain { [self] in
+            let args: QueueArgs
+            do {
+                guard let complete = try queuePages.accept(page) else {
+                    invoke.resolve()
+                    return
+                }
+                args = complete
+            } catch {
+                invoke.reject("无效的播放队列")
+                return
+            }
             let owner = args.owner ?? "legacy"
             if retiredQueueOwners.contains(owner) {
                 invoke.resolve()
@@ -677,10 +672,7 @@ class PlayerPlugin: Plugin {
             guard owner != queueOwner || version > queueVersion else { invoke.resolve()
                 return
             }
-            guard args.tracks.count <= 10000 || args.tracks.lazy.filter({ $0.source.provider != "local" }).prefix(10001)
-                .count <= 10000,
-                ["off", "one", "all"].contains(args.repeatMode)
-            else { invoke.reject("无效的播放队列")
+            guard ["off", "one", "all"].contains(args.repeatMode) else { invoke.reject("无效的播放队列")
                 return
             }
             let replacedOwner = owner != queueOwner || queueSession != args.accountSession
