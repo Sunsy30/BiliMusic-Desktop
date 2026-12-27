@@ -8,6 +8,7 @@
 use super::PluginFailure;
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
+#[cfg(test)]
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -25,6 +26,7 @@ const MAX_FRAME_PAGES: usize = 64;
 #[derive(Clone)]
 pub(crate) enum StandardClock {
     Real(Instant),
+    #[cfg(test)]
     Manual(Arc<AtomicU64>),
 }
 
@@ -32,6 +34,7 @@ impl StandardClock {
     fn now_ms(&self) -> u64 {
         match self {
             Self::Real(origin) => origin.elapsed().as_millis() as u64,
+            #[cfg(test)]
             Self::Manual(now) => now.load(Ordering::SeqCst),
         }
     }
@@ -395,6 +398,7 @@ impl StandardState {
         Self::reset_plugin(&mut inner, now);
     }
 
+    #[cfg(test)]
     pub(crate) fn is_active(&self, page: &str, generation: u64) -> bool {
         let inner = self.lock();
         let Some(key) = Self::find_key(&inner, page) else {
@@ -415,6 +419,7 @@ impl StandardState {
             .map(|record| record.generation)
     }
 
+    #[cfg(test)]
     pub(crate) fn status_page(&self, view: &str, page: &str) -> Option<PageStatus> {
         let inner = self.lock();
         inner
@@ -924,14 +929,17 @@ impl StandardState {
         self.notify_wake();
     }
 
+    #[cfg(test)]
     pub(crate) fn frame_in_flight(&self) -> bool {
         self.lock().plugin.frame_in_flight
     }
 
+    #[cfg(test)]
     pub(crate) fn frame_reserved(&self) -> bool {
         self.lock().plugin.frame_reserved
     }
 
+    #[cfg(test)]
     pub(crate) fn plugin_available(&self) -> i64 {
         let now = self.now();
         let mut inner = self.lock();
@@ -939,6 +947,7 @@ impl StandardState {
         inner.plugin.tokens.div_euclid(ONE_TOKEN)
     }
 
+    #[cfg(test)]
     pub(crate) fn page_available(&self, view: &str, page: &str) -> Option<i64> {
         let now = self.now();
         let mut inner = self.lock();
@@ -947,6 +956,7 @@ impl StandardState {
         Some(record.tokens.div_euclid(ONE_TOKEN))
     }
 
+    #[cfg(test)]
     pub(crate) fn page_tokens_fixed(&self, view: &str, page: &str) -> Option<i64> {
         let now = self.now();
         let mut inner = self.lock();
@@ -955,6 +965,7 @@ impl StandardState {
         Some(record.tokens)
     }
 
+    #[cfg(test)]
     pub(crate) fn dirty_pending(&self, view: &str, page: &str) -> bool {
         let inner = self.lock();
         inner
@@ -963,6 +974,7 @@ impl StandardState {
             .is_some_and(|record| record.dirty_pending)
     }
 
+    #[cfg(test)]
     pub(crate) fn render_reserved(&self, view: &str, page: &str) -> bool {
         let inner = self.lock();
         inner
@@ -971,14 +983,17 @@ impl StandardState {
             .is_some_and(|record| record.render_reserved)
     }
 
+    #[cfg(test)]
     pub(crate) fn invalid_events(&self) -> u64 {
         self.lock().invalid_events
     }
 
+    #[cfg(test)]
     pub(crate) fn forged_touched(&self) -> u64 {
         self.lock().forged_touched
     }
 
+    #[cfg(test)]
     pub(crate) fn rejected_render(&self) -> u64 {
         self.lock().rejected_render
     }

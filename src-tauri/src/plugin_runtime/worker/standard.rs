@@ -622,11 +622,11 @@ impl<'js> Pages<'js> {
                     return Err(budget.failure(ctx));
                 }
             };
-            if let Ok(parsed) = serde_json::from_str::<Value>(&text) {
-                if parsed.get("error").is_some() {
-                    let _ = self.end_frame(ctx, budget);
-                    return Err(PluginFailure::new("internal", "标准页面运行时不可用"));
-                }
+            if let Ok(parsed) = serde_json::from_str::<Value>(&text)
+                && parsed.get("error").is_some()
+            {
+                let _ = self.end_frame(ctx, budget);
+                return Err(PluginFailure::new("internal", "标准页面运行时不可用"));
             }
         }
         if let Some(failure) = self.take_failure_js(ctx, budget)? {

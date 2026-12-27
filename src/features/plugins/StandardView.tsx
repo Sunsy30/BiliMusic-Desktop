@@ -35,7 +35,7 @@ function CancelButton({page, node, focus, token, label, triggerName, phase}: Rea
   return (
     <button
       type="button"
-      className={`ui-btn ${css.cancelAction}`}
+      className={`ui-btn ${css.button} ${css.cancelAction}`}
       data-focus={focus + '-cancel'}
       data-action-cancel={token}
       data-action-node={node}
