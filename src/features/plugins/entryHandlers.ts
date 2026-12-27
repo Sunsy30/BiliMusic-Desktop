@@ -613,7 +613,8 @@ export function entryHandlers(registry: Registry, sessionFor?: SessionResolver):
     if (afterComplete && typeof snapshot === 'string') {
       const owner = registry.forPlugin(session.manifest.id)
       const directory = owner.open({directory: snapshot})
-      const key = JSON.stringify([session.instance, owner.key, directory.key, id])
+      // A pause invalidates the pending start even if the same queue is still visible.
+      const key = JSON.stringify([session.instance, owner.key, directory.key, id, entryPlayer.pauseCount])
       if (!activePlay?.matches(key, entryPlayer.queue?.queueId)) {
         const request = new PlaylistRequest(key, () => {
           if (activePlay === request) activePlay = undefined
