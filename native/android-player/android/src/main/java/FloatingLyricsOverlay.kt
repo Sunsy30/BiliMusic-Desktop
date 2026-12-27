@@ -60,6 +60,13 @@ object FloatingLyricsOverlay {
     private val controlVisibility = FloatingLyricsControls()
     private var data = JSONObject()
     private var translations = JSONArray()
+    private var translatedTimeline: JSONArray? = null
+
+    internal fun centeredTranslations(): JSONArray =
+        translatedTimeline ?: FloatingLyricsFlow
+            .translatedLines(data.optJSONArray("lines") ?: JSONArray(), translations)
+            .also { translatedTimeline = it }
+
     private val flowLayout = CenteredLyricLayout()
     private val handler = Handler(Looper.getMainLooper())
     private val tick =
@@ -102,6 +109,7 @@ object FloatingLyricsOverlay {
 
     internal fun setTimeline(timeline: JSONObject) {
         data = timeline
+        translatedTimeline = null
         flowLayout.invalidate()
         translations = JSONArray()
         val lines = timeline.optJSONArray("lines")
@@ -236,6 +244,7 @@ object FloatingLyricsOverlay {
         if (prefs.getString(LANGUAGE, null) != next.value) prefs.edit().putString(LANGUAGE, next.value).apply()
         if (language == next) return
         language = next
+        flowLayout.invalidate()
         controls?.displayLanguage(next)
         render()
     }
@@ -624,9 +633,33 @@ object FloatingLyricsOverlay {
         val current = activeIndex.coerceAtLeast(0)
         val displayLanguage = if (translations.length() > 0) language else FloatingLyricsLanguage.ORIGINAL
         val next = nextText
-        if (centerAlignment && displayLanguage == FloatingLyricsLanguage.ORIGINAL && lines != null && lines.length() > 0 && next != null) {
-            renderCenteredFlow(position.first, lines, time, activeIndex, subtitles, output, next)
-            return
+        if (centerAlignment && lines != null && lines.length() > 0 && next != null) {
+            when (displayLanguage) {
+                FloatingLyricsLanguage.BILINGUAL -> {
+                    renderCenteredBilingual(position.first, lines, time, activeIndex, subtitles, output, next)
+                    return
+                }
+
+                FloatingLyricsLanguage.TRANSLATION -> {
+                    renderCenteredFlow(
+                        position.first,
+                        lines,
+                        centeredTranslations(),
+                        displayLanguage.value,
+                        time,
+                        activeIndex,
+                        subtitles,
+                        output,
+                        next,
+                    )
+                    return
+                }
+
+                FloatingLyricsLanguage.ORIGINAL -> {
+                    renderCenteredFlow(position.first, lines, lines, displayLanguage.value, time, activeIndex, subtitles, output, next)
+                    return
+                }
+            }
         }
         output.flowCentered = false
         next?.flowCentered = false
@@ -698,6 +731,8 @@ object FloatingLyricsOverlay {
     private fun renderCenteredFlow(
         trackId: String,
         lines: JSONArray,
+        displayLines: JSONArray,
+        languageKey: String,
         time: Double,
         activeIndex: Int,
         subtitles: Boolean,
@@ -716,7 +751,7 @@ object FloatingLyricsOverlay {
                 val gapWidth = output.paint.measureText(CENTERED_FLOW_GAP)
                 val widths =
                     List(lines.length()) { index ->
-                        val line = lines.optJSONObject(index)
+                        val line = displayLines.optJSONObject(index)
                         output.paint.measureText(if (line == null) "" else lyricDisplayText(line.optString("text")))
                     }
                 FloatingLyricsFlow.pack(widths, available, gapWidth)
@@ -735,21 +770,21 @@ object FloatingLyricsOverlay {
             val target = if (slot == 0) output else next
             val row = if (slot == 0) pair.first else pair.second
             if (row == null || row.indices.isEmpty()) {
-                target.showLyric(" ", "$trackId:flow:$slot:none")
+                target.showLyric(" ", "$trackId:$languageKey:flow:$slot:none")
                 continue
             }
             val body = SpannableStringBuilder()
             for ((at, lineIndex) in row.indices.withIndex()) {
                 if (at > 0) body.append(CENTERED_FLOW_GAP)
-                val original = lines.optJSONObject(lineIndex) ?: continue
+                val display = displayLines.optJSONObject(lineIndex) ?: continue
                 val start = body.length
                 val state = FloatingLyricsFlow.state(lineIndex, activeLine, activeIndex)
                 val active = state == CenteredLyricState.ACTIVE
-                val words = original.optJSONArray("words")
+                val words = display.optJSONArray("words")
                 if (active && words != null && words.length() > 0) {
                     body.append(flowWords(words, time))
                 } else {
-                    body.append(lyricDisplayText(original.optString("text")))
+                    body.append(lyricDisplayText(display.optString("text")))
                     if ((active || state == CenteredLyricState.SUNG) && body.length > start) {
                         body.setSpan(ForegroundColorSpan(activeColor), start, body.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                     }
@@ -757,7 +792,7 @@ object FloatingLyricsOverlay {
             }
             val lineIndex = row.indices[0]
             val single = row.scrolling && row.indices.size == 1
-            val original = if (single) lines.optJSONObject(lineIndex) else null
+            val original = if (single) displayLines.optJSONObject(lineIndex) else null
             val nextTime = lines.optJSONObject(lineIndex + 1)?.optDouble("timeMs")
             val scroll =
                 if (original == null) {
@@ -765,8 +800,72 @@ object FloatingLyricsOverlay {
                 } else {
                     lyricScrollPosition(original, time, nextTime, target)
                 }
-            val key = "$trackId:flow:$slot:${row.indices.joinToString(",")}:$activeLine"
+            val key = "$trackId:$languageKey:flow:$slot:${row.indices.joinToString(",")}:$activeLine"
             target.showLyric(body, key, single && lineIndex == activeLine, scroll)
+        }
+    }
+
+    /** Bilingual mode keeps the original on the first row and its translation on the second. */
+    private fun renderCenteredBilingual(
+        trackId: String,
+        lines: JSONArray,
+        time: Double,
+        activeIndex: Int,
+        subtitles: Boolean,
+        output: ScrollingLyricView,
+        next: ScrollingLyricView,
+    ) {
+        output.flowCentered = true
+        next.flowCentered = true
+        output.centerSlot = null
+        next.centerSlot = null
+        val currentIndex = activeIndex.coerceAtLeast(0)
+        val original = lines.optJSONObject(currentIndex)
+        val translated = translations.optJSONObject(currentIndex)
+        val inside =
+            activeIndex >= 0 && original != null && (
+                !subtitles ||
+                    !original.has(
+                        "endTimeMs",
+                    ) || time < original.optDouble("endTimeMs")
+            )
+        val keyBase = "$trackId:${FloatingLyricsLanguage.BILINGUAL.value}:$currentIndex"
+        if (subtitles && !inside) {
+            output.setTextColor(inactiveColor)
+            next.setTextColor(inactiveColor)
+            output.showLyric(" ", "$keyBase:orig:blank", false, 0f)
+            next.showLyric(" ", "$keyBase:trans:blank", false, 0f)
+            return
+        }
+        val nextTime = lines.optJSONObject(currentIndex + 1)?.optDouble("timeMs")
+        output.setTextColor(if (inside) activeColor else inactiveColor)
+        if (original == null) {
+            output.showLyric(" ", "$keyBase:orig:none", false, 0f)
+        } else {
+            val words = original.optJSONArray("words")
+            val body =
+                if (inside && words != null && words.length() > 0) {
+                    flowWords(words, time)
+                } else {
+                    lyricDisplayText(original.optString("text"))
+                }
+            output.showLyric(
+                body,
+                "$keyBase:orig:${original.optDouble("timeMs")}",
+                inside,
+                lyricScrollPosition(original, time, nextTime, output),
+            )
+        }
+        next.setTextColor(inactiveColor)
+        if (translated == null) {
+            next.showLyric(" ", "$keyBase:trans:none", false, 0f)
+        } else {
+            next.showLyric(
+                lyricDisplayText(translated.optString("text")),
+                "$keyBase:trans:${translated.optDouble("timeMs")}",
+                inside,
+                lyricScrollPosition(translated, time, nextTime, next),
+            )
         }
     }
 

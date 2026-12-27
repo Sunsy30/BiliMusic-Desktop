@@ -40,7 +40,7 @@ internal class CenteredLyricLayout {
 /**
  * Centered original lyrics flow like a short paragraph: whole consecutive sentences share
  * a row while they fit the measured width. A long sentence alone keeps marquee scrolling.
- * Edges, translation and bilingual modes do not use this grouping.
+ * Edges and bilingual modes do not use this grouping.
  */
 internal object FloatingLyricsFlow {
     private const val EPSILON = 0.01f
@@ -89,6 +89,20 @@ internal object FloatingLyricsFlow {
         if (lineIndex == activeLine) return CenteredLyricState.ACTIVE
         if (activeLine >= 0) return if (lineIndex < activeLine) CenteredLyricState.SUNG else CenteredLyricState.UPCOMING
         return if (currentLine >= 0 && lineIndex <= currentLine) CenteredLyricState.SUNG else CenteredLyricState.UPCOMING
+    }
+
+    /** Translation mode keeps the original sentence timings and falls back to the original line. */
+    fun translatedLines(
+        lines: org.json.JSONArray,
+        translations: org.json.JSONArray,
+    ): org.json.JSONArray {
+        val result = org.json.JSONArray()
+        for (index in 0 until lines.length()) {
+            val original = lines.optJSONObject(index)
+            val translated = translations.optJSONObject(index)
+            result.put(index, translated ?: original ?: org.json.JSONObject())
+        }
+        return result
     }
 
     /** Rows alternate physical positions like the existing two-row lyrics, keeping a group while it changes from upcoming to active. */

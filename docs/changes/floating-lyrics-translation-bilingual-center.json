@@ -1,0 +1,17 @@
+{
+  "pr": 362,
+  "kind": "fixed",
+  "platforms": [
+    "mac",
+    "mac-intel",
+    "windows",
+    "windows-arm64",
+    "linux-x64-deb",
+    "linux-x64-appimage",
+    "linux-arm64-deb",
+    "linux-arm64-appimage",
+    "android"
+  ],
+  "summary": "修复悬浮歌词译文与双语模式未按居中规则排布的问题：译文跟随原文逐句显示，双语固定两行且每行只显示一句。",
+  "detail": "译文模式复用原文的逐句测量与流式居中排版，缺少译文时回退原文；双语模式第一行显示当前原文、第二行显示译文，句子过长时整行滚动，缺少译文时第二行留空。同步更新设置页预览、Android 原生悬浮歌词及相关回归测试；原始歌词模式保持原有流式居中行为。Android 按时间轴缓存译文，避免逐帧复制整首歌词。"
+}

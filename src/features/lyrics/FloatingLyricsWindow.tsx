@@ -390,7 +390,8 @@ function renderFloatingLines({
   readonly dragStart: (event: ReactPointerEvent) => void
   readonly compact?: boolean
 }): ReactNode {
-  if (alignment === 'center' && displayLanguage === 'original' && !compact) {
+  if (alignment === 'center' && displayLanguage !== 'romanization' && !compact) {
+    const centeredLanguage = displayLanguage === 'translation' || displayLanguage === 'bilingual' ? displayLanguage : 'original'
     return (
       <FloatingCenteredLines
         lines={lines}
@@ -399,6 +400,7 @@ function renderFloatingLines({
         clock={clock}
         fontSize={fontSize}
         identityPrefix={`${frame?.id ?? 'none'}`}
+        language={centeredLanguage}
         className="floating-lyric-lines"
         emptyTitle={frame?.title || '开始播放，让歌词陪着你'}
         emptyArtist={frame?.artist || '\u00a0'}
@@ -413,7 +415,7 @@ function renderFloatingLines({
           <FloatingLyricMarquee
             identity={`${frame?.id}:${index}:${line?.timeMs}:${line?.text}`}
             line={line}
-            active={active || (displayLanguage === 'romanization' && Boolean(renderSlots[1]?.active))}
+            active={active || (displayLanguage === 'bilingual' && slot === 1 && Boolean(renderSlots[0]?.active)) || (displayLanguage === 'romanization' && Boolean(renderSlots[1]?.active))}
             timeMs={timeMs}
             clock={clock}
             centerSlot={alignment === 'center' && displayLanguage !== 'romanization' ? slot : undefined}
@@ -588,7 +590,7 @@ export function FloatingLyricsSurface({
   const lyricFrame = effectiveLayout && frame && !isFloatingBuiltinLayout(effectiveLayout) ? {...frame, title: '', artist: ''} : frame
   const lineOptions = {frame: lyricFrame, lines, alignment, displayLanguage, timeMs, clock, fontSize, dragStart, compact: compactLayout}
   const defaultLyrics = stage && !stage.overlay ? stage.content : renderFloatingLines({...lineOptions, renderSlots: compactSlots})
-  const originalLyrics = displayLanguage === 'romanization' || (stage && !stage.overlay) ? defaultLyrics : renderFloatingLines({...lineOptions, renderSlots: compactOriginalSlots})
+  const originalLyrics = displayLanguage === 'romanization' || (stage && !stage.overlay) ? defaultLyrics : renderFloatingLines({...lineOptions, displayLanguage: 'original', renderSlots: compactOriginalSlots})
   const mainContent = floatingSurfaceContent({layout: effectiveLayout, layoutParams: effectiveLayoutParams, stage, defaultLyrics, originalLyrics, frame, activeTranslation, dragStart, lineOptions, slots})
   return (
     <section
