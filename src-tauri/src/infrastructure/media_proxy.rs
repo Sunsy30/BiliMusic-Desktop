@@ -2930,10 +2930,17 @@ mod tests {
             &payload[payload.len() - 50..]
         );
         assert_eq!(hits.load(Ordering::SeqCst), 3);
-        assert_eq!(reopened.clear().unwrap().used_bytes, 0);
+        // Clearing during a recent offline stream must retain the whole file,
+        // including the ranges the player has not requested yet.
+        assert_eq!(reopened.clear().unwrap().used_bytes, payload.len() as u64);
+        assert!(proxy.complete_cached_audio("test:42", 0).await.is_some());
         drop(proxy);
         drop(reopened);
         drop(cache);
+        let idle = PlaybackCache::open(root.join("media"), root.join("config.json")).unwrap();
+        assert_eq!(idle.clear().unwrap().used_bytes, 0);
+        assert!(idle.find("test:42", 0).is_none());
+        drop(idle);
         remove_temp_dir(&root).await;
     }
 

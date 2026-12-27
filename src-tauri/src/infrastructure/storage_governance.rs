@@ -1,8 +1,11 @@
-//! Read-only storage inspection shared by the settings overview (issue #162 P0).
-//!
-//! This module owns the platform volume probe, storage error classification,
-//! per-volume cache and the pure overview collector. It deliberately does not
-//! change any write policy: P1 connects the probe and classifier to writers.
+//! Storage inspection, write budgets and shared cache cleanup checks.
+
+mod cleanup;
+#[cfg(any(not(feature = "external-desktop-plugins"), test))]
+pub(crate) use cleanup::clear_hot_search_files;
+pub(crate) use cleanup::{
+    cache_directory_exists, cache_entry_metadata, cache_file_exists, clear_hot_search_cache,
+};
 
 use serde::Serialize;
 use std::{
@@ -191,6 +194,15 @@ pub(crate) fn test_peak_rss_bytes() -> u64 {
 
 #[cfg(windows)]
 pub(crate) fn windows_file_identity(file: &std::fs::File) -> std::io::Result<(u32, u64)> {
+    let info = windows_file_info(file)?;
+    let file_index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Ok((info.dwVolumeSerialNumber, file_index))
+}
+
+#[cfg(windows)]
+fn windows_file_info(
+    file: &std::fs::File,
+) -> std::io::Result<windows::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::{
@@ -209,8 +221,7 @@ pub(crate) fn windows_file_identity(file: &std::fs::File) -> std::io::Result<(u3
         };
         return Err(std::io::Error::from_raw_os_error(raw));
     }
-    let file_index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-    Ok((info.dwVolumeSerialNumber, file_index))
+    Ok(info)
 }
 
 #[cfg(windows)]
@@ -477,7 +488,7 @@ pub fn path_bytes(path: &Path) -> Result<u64, StorageErrorKind> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(classify_io_error(&error)),
     };
-    if metadata.file_type().is_symlink() {
+    if cleanup::is_redirect(&metadata) {
         return Ok(0);
     }
     if metadata.is_file() {
@@ -506,7 +517,7 @@ pub fn path_bytes(path: &Path) -> Result<u64, StorageErrorKind> {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(classify_io_error(&error)),
             };
-            if metadata.file_type().is_symlink() {
+            if cleanup::is_redirect(&metadata) {
                 continue;
             }
             if metadata.is_dir() {

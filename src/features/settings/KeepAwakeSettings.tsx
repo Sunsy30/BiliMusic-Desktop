@@ -1,5 +1,5 @@
 import {useEffect, useState} from 'react'
-import {Sun} from '../../shared/icons'
+import {MonitorPlay} from '../../shared/icons'
 import {KEEP_AWAKE_EVENT, keepAwakePreference, keepAwakeSupported, setKeepAwakePreference} from '../player/keepAwake'
 
 export function KeepAwakeSettings() {
@@ -13,7 +13,7 @@ export function KeepAwakeSettings() {
   return (
     <section className="settings-card loudness-setting keep-awake-setting">
       <div className="settings-icon">
-        <Sun />
+        <MonitorPlay aria-hidden="true" />
       </div>
       <div>
         <strong id="player-keep-awake-label">播放页面保持亮屏</strong>

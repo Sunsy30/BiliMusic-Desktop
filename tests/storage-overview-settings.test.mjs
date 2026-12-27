@@ -4,10 +4,13 @@ import test from 'node:test'
 import {build} from 'esbuild'
 
 const stubs = {
-  react: 'export const {useState}=fixture.hooks',
-  '@tanstack/react-query': 'export const useQuery=options=>{fixture.queries.push(options);return fixture.query}',
+  react: 'export const {useState}=fixture.hooks;export const useEffect=()=>{};export const useRef=value=>({current:value})',
+  '@tanstack/react-query': 'export const useQueryClient=()=>({});export const useQuery=options=>{fixture.queries.push(options);return fixture.query}',
   '@tauri-apps/api/core': 'export const invoke=(command,args)=>fixture.invoke(command,args)',
   desktopApi: 'export const inDesktopShell=true;export const commandErrorMessage=String',
+  DiagnosticsSettings: 'export const DiagnosticsViewer=()=>null',
+  SharedDialog: 'export const SharedDialog=()=>null',
+  playbackCache: 'export const clearPlaybackCache=()=>{}',
   SettingsDisclosure: 'export const SettingsDisclosure=()=>null'
 }
 const {
@@ -25,7 +28,7 @@ const {
     {
       name: 'storage-overview-fixtures',
       setup(builder) {
-        builder.onResolve({filter: /^(?:react|@tanstack\/react-query|@tauri-apps\/api\/core)$|\/(desktopApi|SettingsDisclosure)$/}, ({path}) => ({
+        builder.onResolve({filter: /^(?:react|@tanstack\/react-query|@tauri-apps\/api\/core)$|\/(desktopApi|SettingsDisclosure|DiagnosticsSettings|SharedDialog|playbackCache)$/}, ({path}) => ({
           path: Object.hasOwn(stubs, path) ? path : path.split('/').at(-1),
           namespace: 'fixture'
         }))

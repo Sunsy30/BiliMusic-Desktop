@@ -294,12 +294,19 @@ html[data-layout="large"],html[data-layout="large"] body,html[data-layout="large
 .large-settings-common .auto-resume-switch>span::after { top:3px;left:3px; }
 .large-setting-section { padding:24px;margin:18px 0; }
 .large-setting-section h2,.large-setting-section h3 { margin:0 0 18px;font-size:var(--text-rem-1-15); }
+.large-setting-section > .settings-navigation,
 .settings-card.settings-disclosure.large-appearance-disclosure {
   margin:0;border:0;border-bottom:1px solid var(--line);border-radius:0;background:transparent;box-shadow:none;
 }
+.large-setting-section > .settings-navigation { display:grid;gap:13px;color:var(--ink); }
+.large-setting-section > .settings-navigation > .settings-icon > svg { width:19px;height:19px; }
+.large-setting-section > .settings-navigation,
 .large-appearance-disclosure > summary { min-height:var(--large-target);padding:8px; }
+.large-setting-section > .settings-navigation > span:nth-child(2) > strong,
 .large-appearance-disclosure .settings-disclosure-heading > strong { font-size:var(--text-rem-1); }
+.large-setting-section > .settings-navigation > span:nth-child(2) > small,
 .large-appearance-disclosure .settings-disclosure-heading > small { font-size:var(--text-rem-0-9); }
+.large-setting-section > .settings-navigation > svg,
 .large-appearance-disclosure .settings-disclosure-chevron { width:20px;height:20px; }
 .settings-card.settings-disclosure.large-appearance-disclosure > .settings-disclosure-body { padding:0 8px 14px; }
 .large-settings-common .resume-setting-expanded > label,

@@ -24,7 +24,16 @@ use tokio::sync::watch;
 
 #[path = "plugin_artwork.rs"]
 mod artwork;
+pub(crate) use artwork::has_cached_artwork;
 use artwork::{ArtworkBroker, PageArtwork, Size};
+
+pub(crate) async fn clear_artwork_cache(
+    host: &PluginHost,
+    dir: std::path::PathBuf,
+    storage: crate::infrastructure::storage_governance::StorageState,
+) -> std::result::Result<(), String> {
+    host.pages.artwork.clear_cache(dir, storage).await
+}
 
 const MAX_PAGES_PER_PLUGIN: usize = 4;
 const MAX_PAGES: usize = 16;

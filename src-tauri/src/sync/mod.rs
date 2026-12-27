@@ -9,6 +9,7 @@ pub(crate) use source_titles::save as cache_source_titles;
 pub mod actor;
 pub mod background;
 mod cache;
+pub(crate) use cache::CACHE_DIRS;
 pub mod causal;
 #[cfg(test)]
 mod cloud_transport;
