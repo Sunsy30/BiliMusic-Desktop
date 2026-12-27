@@ -464,7 +464,8 @@ export function App() {
   const allPlaylists = rankList(playlists.data || [FAVORITES_PLAYLIST], displayPreferences.data?.preferences || [], playlistEntity)
   const sidebarOrganizer = useOrganizer(
     allPlaylists.map(item => ({id: playlistEntity(item), name: item.name})),
-    '整理歌单'
+    '整理歌单',
+    {themeVariant: 'toolbar'}
   )
   const activePlaylist = allPlaylists.find(playlist => activeNav === `playlist:${playlist.id}`)
   const activeFolder = activeNav.startsWith('collections:') ? activeNav.slice('collections:'.length) : undefined
@@ -1424,7 +1425,7 @@ export function App() {
               </button>
               <div className="sidebar-heading-actions library-action-rail" hidden={!playlistsExpanded}>
                 {sidebarOrganizer.controls}
-                <ActionMenu disabled={sidebarOrganizer.editing} panelClassName="sidebar-add-menu" label={importRunning ? '查看导入进度' : '新建或导入歌单'} icon={importRunning ? <LoaderCircle size={15} className="spin" /> : <Plus size={16} />}>
+                <ActionMenu disabled={sidebarOrganizer.editing} panelClassName="sidebar-add-menu" label={importRunning ? '查看导入进度' : '新建或导入歌单'} icon={importRunning ? <LoaderCircle size={15} className="spin" /> : <Plus size={16} />} triggerAttributes={{'data-theme-variant': 'toolbar'}}>
                   {close => (
                     <>
                       <button
@@ -1850,7 +1851,16 @@ export function App() {
             <div className="queue-header-actions inline-action-group">
               <span className="queue-locate-host" ref={setQueueLocateHost} />
               {queue.length > 1 && (
-                <button type="button" className="ui-btn ui-btn-ghost inline-action" data-theme-part="button" data-theme-variant="icon" aria-pressed={queueSorting} aria-label={queueSorting ? '完成整理' : '整理播放队列'} title={queueSorting ? '完成整理' : '整理播放队列'} onClick={() => setQueueSorting(value => !value)}>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-ghost inline-action"
+                  data-theme-part="button"
+                  data-theme-variant="toolbar"
+                  aria-pressed={queueSorting}
+                  aria-label={queueSorting ? '完成整理' : '整理播放队列'}
+                  title={queueSorting ? '完成整理' : '整理播放队列'}
+                  onClick={() => setQueueSorting(value => !value)}
+                >
                   {queueSorting ? <Check /> : <ListFilter />}
                 </button>
               )}
@@ -1858,7 +1868,7 @@ export function App() {
                 type="button"
                 className="ui-btn ui-btn-ghost inline-action"
                 data-theme-part="button"
-                data-theme-variant="icon"
+                data-theme-variant="toolbar"
                 disabled={queueSorting || queue.length < 2}
                 onClick={reverseQueue}
                 aria-pressed={queueReversed}
@@ -1867,10 +1877,10 @@ export function App() {
               >
                 <ArrowDownUp />
               </button>
-              <button type="button" className="ui-btn ui-btn-ghost inline-action" data-theme-part="button" data-theme-variant="icon" disabled={queueSorting || !queue.length} onClick={() => setConfirmQueueClear(true)} aria-label="清空队列">
+              <button type="button" className="ui-btn ui-btn-ghost inline-action" data-theme-part="button" data-theme-variant="toolbar" disabled={queueSorting || !queue.length} onClick={() => setConfirmQueueClear(true)} aria-label="清空队列">
                 <Trash2 />
               </button>
-              <button type="button" className="ui-btn ui-btn-ghost inline-action" data-theme-part="button" data-theme-variant="icon" onClick={toggleQueue} aria-label="收起队列">
+              <button type="button" className="ui-btn ui-btn-ghost inline-action" data-theme-part="button" data-theme-variant="toolbar" onClick={toggleQueue} aria-label="收起队列">
                 {queueSheet ? <ChevronDown /> : <X />}
               </button>
             </div>

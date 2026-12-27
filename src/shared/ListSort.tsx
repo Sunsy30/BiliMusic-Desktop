@@ -15,7 +15,7 @@ export function useListSort(entity: string) {
   return {rule: query.data?.preferences.find(p => p.entity === entity)?.sortRule || 'source:asc', dates: query.data?.dates || emptySortValues, playCounts: query.data?.playCounts || emptySortValues}
 }
 
-export function ListSort({entity, customOrder = false, disabled}: {readonly entity: string; readonly customOrder?: boolean; readonly disabled?: boolean}) {
+export function ListSort({entity, customOrder = false, disabled, themeVariant = 'plain'}: {readonly entity: string; readonly customOrder?: boolean; readonly disabled?: boolean; readonly themeVariant?: 'plain' | 'toolbar'}) {
   const {rule} = useListSort(entity),
     save = useSaveListPreferences(),
     compact = useCompactLayout()
@@ -59,7 +59,7 @@ export function ListSort({entity, customOrder = false, disabled}: {readonly enti
   }
   return (
     <span className="list-sort-control">
-      <ActionMenu label="列表排序" panelClassName="list-sort-menu" touchSheet={compact} disabled={disabled} icon={<ArrowUpDown size={18} />}>
+      <ActionMenu label="列表排序" panelClassName="list-sort-menu" touchSheet={compact} disabled={disabled} icon={<ArrowUpDown size={18} />} triggerAttributes={themeVariant === 'toolbar' ? {'data-theme-variant': 'toolbar'} : undefined}>
         {close => (
           <>
             {modes.map(({id, label, Icon}) => (

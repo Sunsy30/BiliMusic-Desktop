@@ -16,8 +16,8 @@ import {isMobile} from '../../services/platform'
 import {chooseTrackPlaylist} from '../library/trackActionStore'
 import './entry-list.css'
 
-type Props = {queue: EntryQueue; sorting?: boolean; locateHost?: HTMLElement | null; compact?: boolean; list?: RefObject<HTMLDivElement | null>}
-export function EntryList({queue, sorting, locateHost, compact, list}: Readonly<Props>) {
+type Props = {queue: EntryQueue; sorting?: boolean; locateHost?: HTMLElement | null; compact?: boolean; list?: RefObject<HTMLDivElement | null>; themeVariant?: 'toolbar'}
+export function EntryList({queue, sorting, locateHost, compact, list, themeVariant}: Readonly<Props>) {
   const fallback = useRef<HTMLDivElement>(null)
   const container = list ?? fallback
   const rows = useMemo(() => visibleRows(queue), [queue])
@@ -51,7 +51,7 @@ export function EntryList({queue, sorting, locateHost, compact, list}: Readonly<
           }}
         />
       )}
-      {locateHost && createPortal(<LocateCurrentButton playingIndex={current} onLocate={() => locate(queue.current)} />, locateHost)}
+      {locateHost && createPortal(<LocateCurrentButton playingIndex={current} onLocate={() => locate(queue.current)} themeVariant={themeVariant ?? 'icon'} />, locateHost)}
       <WindowedRows container={container} rows={rows} identity={rowKey} className="entry-queue" estimate={compact ? 42 : 58} onRange={range}>
         {(row, index, measure) => {
           const id = row.queueEntryId

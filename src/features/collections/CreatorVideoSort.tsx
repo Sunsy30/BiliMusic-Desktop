@@ -11,11 +11,11 @@ export function resetCreatorVideoPages(client: QueryClient, queryKey: QueryKey) 
   client.setQueryData<InfiniteData<unknown>>(queryKey, cached => (cached && cached.pages.length > 1 ? {pages: cached.pages.slice(0, 1), pageParams: cached.pageParams.slice(0, 1)} : cached))
 }
 
-export function CreatorVideoSort({order, onChange}: {readonly order: CreatorVideoOrder; readonly onChange: (order: CreatorVideoOrder) => void}) {
+export function CreatorVideoSort({order, onChange, themeVariant}: {readonly order: CreatorVideoOrder; readonly onChange: (order: CreatorVideoOrder) => void; readonly themeVariant?: 'toolbar'}) {
   return (
     <div className="creator-video-sort inline-action-group" role="group" aria-label="投稿排序">
       {orders.map(([value, label]) => (
-        <button key={value} type="button" className="ui-btn ui-btn-ghost inline-action" data-focus={`creator-sort-${value}`} aria-pressed={order === value} onClick={() => order !== value && onChange(value)}>
+        <button key={value} type="button" className="ui-btn ui-btn-ghost inline-action" {...(themeVariant ? {'data-theme-part': 'button', 'data-theme-variant': themeVariant} : {})} data-focus={`creator-sort-${value}`} aria-pressed={order === value} onClick={() => order !== value && onChange(value)}>
           {label}
         </button>
       ))}

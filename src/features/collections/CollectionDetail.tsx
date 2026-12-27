@@ -287,19 +287,19 @@ function StandardCollectionDetail({
         probeVideoPages={false}
         toolbar={{
           primary: (
-            <button className="collection-primary" aria-label={playTitle} title={playTitle} disabled={primary.disabled || resuming} aria-busy={resuming} onClick={() => (primary.resume ? void resume(primary.resume) : playAll())}>
+            <button className="collection-primary" data-theme-part="button" data-theme-variant="primary" aria-label={playTitle} title={playTitle} disabled={primary.disabled || resuming} aria-busy={resuming} onClick={() => (primary.resume ? void resume(primary.resume) : playAll())}>
               {resuming ? <LoaderCircle size={15} className="spin" /> : <Play size={15} />}
               {primary.label}
             </button>
           ),
           actions: (
             <>
-              <ListSort entity={`collection:${item.bvid}`} />
+              <ListSort entity={`collection:${item.bvid}`} themeVariant="toolbar" />
               {searchQuery === undefined && (
                 <button
                   className="collection-icon"
                   data-theme-part="button"
-                  data-theme-variant="icon"
+                  data-theme-variant="toolbar"
                   aria-label="搜索列表"
                   aria-expanded={searchOpen}
                   onClick={() => {

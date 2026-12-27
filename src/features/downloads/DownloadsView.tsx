@@ -254,20 +254,20 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
       <StickyListToolbar sticky={!fill} className="downloads-toolbar" role="group" aria-label="下载工具栏">
         {removal.selecting ? (
           <>
-            <button type="button" className="ui-btn ui-btn-ghost" onClick={removal.toggleAll} disabled={!removal.eligibleCount || removal.removing}>
+            <button type="button" className="ui-btn ui-btn-ghost" data-theme-part="button" data-theme-variant="toolbar" onClick={removal.toggleAll} disabled={!removal.eligibleCount || removal.removing}>
               {removal.eligibleCount > 0 && removal.selectedCount === removal.eligibleCount ? '取消全选' : '全选'}
             </button>
             <span className="download-selection-count" role="status">
               已选 {removal.selectedCount} 项
             </span>
-            <button ref={selectButton} type="button" className="ui-btn ui-btn-ghost download-selection-done" data-focus="download-selection" disabled={removal.removing} onClick={toggleSelection}>
+            <button ref={selectButton} type="button" className="ui-btn ui-btn-ghost download-selection-done" data-theme-part="button" data-theme-variant="toolbar" data-focus="download-selection" disabled={removal.removing} onClick={toggleSelection}>
               完成
             </button>
           </>
         ) : (
           <>
             {group && (
-              <button ref={backButton} className="ui-btn ui-btn-ghost downloads-toolbar-icon" data-theme-part="button" data-theme-variant="icon" type="button" aria-label="返回下载目录" data-focus="download-back" onClick={() => changeDirectory()}>
+              <button ref={backButton} className="ui-btn ui-btn-ghost downloads-toolbar-icon" data-theme-part="button" data-theme-variant="toolbar" type="button" aria-label="返回下载目录" data-focus="download-back" onClick={() => changeDirectory()}>
                 <ArrowLeft size={18} />
               </button>
             )}
@@ -288,7 +288,7 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
                     }
                   }}
                 />
-                <button type="button" className="ui-btn ui-btn-ghost" aria-label="关闭搜索" onClick={closeSearch}>
+                <button type="button" className="ui-btn ui-btn-ghost" data-theme-part="button" data-theme-variant="toolbar" aria-label="关闭搜索" onClick={closeSearch}>
                   <X size={16} />
                 </button>
               </div>
@@ -306,6 +306,8 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
                         type="button"
                         ref={option.id === mode ? modeButton : undefined}
                         className="ui-btn ui-btn-ghost"
+                        data-theme-part="button"
+                        data-theme-variant="toolbar"
                         aria-pressed={mode === option.id}
                         onClick={() => {
                           if (option.id === mode) return
@@ -319,12 +321,12 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
                     ))}
                   </div>
                 )}
-                <button ref={searchButton} type="button" className="ui-btn ui-btn-ghost downloads-toolbar-icon downloads-search-trigger" data-theme-part="button" data-theme-variant="icon" aria-label="搜索下载" data-focus="download-search" onClick={() => focusSearch(() => setSearchOpen(true), searchInput)}>
+                <button ref={searchButton} type="button" className="ui-btn ui-btn-ghost downloads-toolbar-icon downloads-search-trigger" data-theme-part="button" data-theme-variant="toolbar" aria-label="搜索下载" data-focus="download-search" onClick={() => focusSearch(() => setSearchOpen(true), searchInput)}>
                   <Search size={18} />
                 </button>
               </>
             )}
-            <button ref={selectButton} type="button" className="ui-btn ui-btn-ghost download-selection-trigger" data-focus="download-selection" disabled={!removal.eligibleCount} onClick={toggleSelection}>
+            <button ref={selectButton} type="button" className="ui-btn ui-btn-ghost download-selection-trigger" data-theme-part="button" data-theme-variant="toolbar" data-focus="download-selection" disabled={!removal.eligibleCount} onClick={toggleSelection}>
               <ListChecks size={16} aria-hidden="true" />
               多选
             </button>
@@ -336,10 +338,10 @@ export function DownloadsView({active = true, fill}: {active?: boolean; fill?: b
           <small>{downloadCount(group)}</small>
           {group.tracks && (
             <div className="downloads-switch" role="group" aria-label="目录显示范围">
-              <button className="ui-btn ui-btn-ghost" type="button" aria-pressed={!showAll} disabled={removal.selecting} onClick={() => setShowAll(false)}>
+              <button className="ui-btn ui-btn-ghost" type="button" data-theme-part="button" data-theme-variant="toolbar" aria-pressed={!showAll} disabled={removal.selecting} onClick={() => setShowAll(false)}>
                 仅看已下载
               </button>
-              <button className="ui-btn ui-btn-ghost" type="button" aria-pressed={showAll} disabled={removal.selecting} onClick={() => setShowAll(true)}>
+              <button className="ui-btn ui-btn-ghost" type="button" data-theme-part="button" data-theme-variant="toolbar" aria-pressed={showAll} disabled={removal.selecting} onClick={() => setShowAll(true)}>
                 全部曲目
               </button>
             </div>

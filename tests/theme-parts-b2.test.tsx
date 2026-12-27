@@ -71,14 +71,14 @@ describe('M1 B2 host DOM markers', () => {
     assert.equal(sidebarRoot?.getAttribute('data-theme-variant'), null)
   })
 
-  test('LocateCurrentButton uses the icon button variant', () => {
+  test('LocateCurrentButton defaults to the icon button variant for large-screen callers', () => {
     const view = render(<LocateCurrentButton playingIndex={2} onLocate={() => {}} />)
     const button = view.container.querySelector('button') as HTMLButtonElement | null
     assert.equal(button?.getAttribute('data-theme-part'), 'button')
     assert.equal(button?.getAttribute('data-theme-variant'), 'icon')
   })
 
-  test('sidebars, desktop titlebar and standalone toolbar icon buttons expose their public parts', async () => {
+  test('sidebars, desktop titlebar and toolbar buttons expose their public parts', async () => {
     const root = process.cwd()
     const source = async (path: string) => await readFile(join(root, path), 'utf8')
     const app = await source('src/app/App.tsx')
@@ -88,8 +88,10 @@ describe('M1 B2 host DOM markers', () => {
     const titlebar = await source('src/shared/DesktopTitleBar.tsx')
     assert.match(titlebar, /className="desktop-titlebar"[^>]*data-theme-part="titlebar" data-theme-variant="desktop"/)
     const locate = await source('src/shared/LocateCurrentButton.tsx')
-    assert.match(locate, /data-theme-part="button" data-theme-variant="icon"/)
+    assert.match(locate, /themeVariant = 'icon'/)
+    assert.match(locate, /data-theme-part="button" data-theme-variant=\{themeVariant\}/)
     const downloads = await source('src/features/downloads/DownloadsView.tsx')
-    assert.equal((downloads.match(/data-theme-variant="icon"/g) || []).length, 2)
+    assert.equal((downloads.match(/data-theme-variant="toolbar"/g) || []).length, 9)
+    assert.equal((downloads.match(/data-theme-variant="icon"/g) || []).length, 0)
   })
 })

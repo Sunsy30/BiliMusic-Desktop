@@ -44,7 +44,7 @@ export interface ComponentCatalogQuery {
 }
 
 export const COMPONENT_CATALOG_THEME_PARTS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  'button': ['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback', 'icon', 'tab'],
+  'button': ['primary', 'secondary', 'ghost', 'danger', 'plain', 'playback', 'icon', 'tab', 'toolbar'],
   'card': ['featured', 'group', 'item', 'plain', 'collection'],
   'cover': ['artwork', 'avatar', 'thumbnail'],
   'cover-frame': ['dock'],

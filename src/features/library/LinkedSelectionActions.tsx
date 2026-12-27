@@ -24,8 +24,10 @@ export function LinkedSelectionActions({
   onFolderChanged,
   onChoosePlaylist = chooseTrackPlaylist,
   toolbarClass = 'track-selection-controls',
-  renderToolbar
+  renderToolbar,
+  themeVariant
 }: {
+  readonly themeVariant?: 'toolbar'
   readonly folderId: number
   readonly selection: Pick<ReturnType<typeof useTrackSelection>, 'selected' | 'selecting' | 'all' | 'exit' | 'forget'> | MultipartSelection
   readonly total: number
@@ -101,15 +103,17 @@ export function LinkedSelectionActions({
   const videoIds = [...new Set(selection.selected.map(track => track.source.bvid))]
   const allSelected = 'allSelected' in selection ? selection.allSelected : videoIds.length === total
   const scope = selection.selected.length ? selectionScope(selection.selected) : '0 个视频'
+  const themeAttributes = themeVariant ? {'data-theme-part': 'button', 'data-theme-variant': themeVariant} : {}
   const controls = (
     <div className={toolbarClass} role="group" aria-label="视频选择">
-      <button type="button" className="ui-btn ui-btn-ghost" data-focus="linked-select-all" onClick={selection.all} disabled={!total || busy}>
+      <button type="button" className="ui-btn ui-btn-ghost" {...themeAttributes} data-focus="linked-select-all" onClick={selection.all} disabled={!total || busy}>
         {allSelected && total > 0 ? '取消全选' : '全选'}
       </button>
       <span role="status">已选 {scope}</span>
       <button
         type="button"
         className="ui-btn ui-btn-ghost track-selection-done"
+        {...themeAttributes}
         data-focus="linked-selection-done"
         disabled={busy}
         onClick={() => {
@@ -127,7 +131,7 @@ export function LinkedSelectionActions({
     <>
       {renderToolbar ? renderToolbar(controls) : selection.selecting && controls}
       {selection.selecting && videoIds.length > 0 && (
-        <FloatingListActions label="视频批量操作">
+        <FloatingListActions label="视频批量操作" themeVariant={themeVariant}>
           <FloatingListAction label="下一首播放" short="下一首" icon={<ListPlus />} data-focus="linked-play-next" disabled={busy} onClick={() => void apply('queue')} />
           <FloatingListAction label="加入歌单" short="加歌单" icon={<FolderPlus />} data-focus="linked-add-to-playlist" disabled={busy} onClick={() => void apply('playlist')} />
           <FloatingListAction label="跳过片头片尾" short="片头尾" icon={<SkipForward />} data-focus="batch-trim" disabled={busy} onClick={() => void apply('trim')} />
