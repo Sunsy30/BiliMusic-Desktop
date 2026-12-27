@@ -1287,6 +1287,11 @@ pub async fn app_check_update(
     app: tauri::AppHandle,
     state: State<'_, crate::infrastructure::update_install::UpdateState>,
 ) -> Result<crate::infrastructure::updates::UpdateRelease, CommandError> {
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    if crate::testbed::is_active() {
+        let _ = (&app, &state);
+        return Err(CommandError::provider("集成测试配置不提供更新功能"));
+    }
     state.check(&app).await.map_err(CommandError::provider)
 }
 
@@ -1378,6 +1383,11 @@ fn feedback_link_resolves_named_destinations_only() {
 }
 
 async fn open_external_page(app: &tauri::AppHandle, url: &'static str) -> Result<(), CommandError> {
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    if crate::testbed::is_active() {
+        let _ = (app, url);
+        return Err(CommandError::provider("集成测试配置不打开外部页面"));
+    }
     #[cfg(target_env = "ohos")]
     return tauri_plugin_ohos_player::open_url(app, url)
         .await

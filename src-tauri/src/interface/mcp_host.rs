@@ -444,6 +444,13 @@ pub async fn mcp_start(
     port: Option<u16>,
 ) -> Result<McpStatus, PluginFailure> {
     main_window(&window)?;
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    if crate::testbed::is_active() {
+        return Err(PluginFailure::new(
+            "unavailable",
+            "集成测试配置不启动控制面",
+        ));
+    }
     validate_port(port).map_err(service_failure)?;
     if host.service.state().await == ServiceState::Listening {
         return Ok(host.status(None).await);

@@ -1,0 +1,6 @@
+{
+  "kind": "internal",
+  "platforms": ["all"],
+  "summary": "修复上游基线的 Android lint 与 Rust 1.101 clippy 检查失败。",
+  "detail": "Android 有序媒体键测试与 PlaybackService 改用 ContextCompat.registerReceiver 指定导出标志；将 downloads.rs 与 v2_net.rs 的测试模块移到文件末尾，消除 items_after_test_module 警告。"
+}

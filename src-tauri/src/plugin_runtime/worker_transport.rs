@@ -29,6 +29,7 @@ impl WorkerTransport {
         use tokio::process::Command;
 
         let mut command = Command::new(executable);
+        let work_dir = crate::testbed::temp_dir().unwrap_or_else(std::env::temp_dir);
         command
             .arg(WORKER_ARG)
             .env_clear()
@@ -36,7 +37,7 @@ impl WorkerTransport {
                 super::native_codec::ENV_MODE,
                 super::native_codec::mode_env_value(super::native_codec::host_mode()),
             )
-            .current_dir(std::env::temp_dir())
+            .current_dir(work_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

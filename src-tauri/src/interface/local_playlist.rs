@@ -140,6 +140,8 @@ fn scan_local_playlist(directory: &Path) -> Result<ExternalPlaylist, CommandErro
 pub async fn local_playlist_pick(
     window: tauri::Window,
 ) -> Result<Option<ExternalPlaylist>, CommandError> {
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    crate::testbed::check_file_picker(crate::testbed::is_active())?;
     let (sender, result) = tokio::sync::oneshot::channel();
     window
         .dialog()

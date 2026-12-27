@@ -108,6 +108,8 @@ pub(super) async fn pick(
     directory: bool,
 ) -> CommandResult<LocalMusicImport> {
     use tauri_plugin_dialog::DialogExt;
+    #[cfg(feature = "plugin-testbed")]
+    crate::testbed::check_file_picker(crate::testbed::is_active())?;
     tauri::async_runtime::spawn_blocking(move || {
         let database = app.state::<Database>();
         scoped(&database, &session, |_| Ok(()))?;

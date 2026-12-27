@@ -90,6 +90,11 @@ pub fn initialize(app: &tauri::AppHandle) {
 #[tauri::command]
 #[cfg_attr(all(test, desktop), specta::specta)]
 pub fn desktop_media_update(app: tauri::AppHandle, snapshot: MediaSnapshot) -> Result<(), String> {
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    if crate::testbed::is_active() {
+        let _ = (&app, &snapshot);
+        return Ok(());
+    }
     let handle = app.clone();
     app.run_on_main_thread(move || {
         crate::tray_player::update(&handle, &snapshot.track);

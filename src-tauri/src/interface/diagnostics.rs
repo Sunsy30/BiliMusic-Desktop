@@ -342,6 +342,19 @@ pub async fn diagnostics_save_report(
     operation: Option<String>,
     area: Option<Area>,
 ) -> Result<bool, String> {
+    #[cfg(all(desktop, feature = "plugin-testbed"))]
+    if crate::testbed::is_active() {
+        let _ = (
+            &webview,
+            &app,
+            &database,
+            &diagnostics,
+            &expected_account_session,
+            &operation,
+            &area,
+        );
+        return Err("集成测试配置不打开保存窗口".into());
+    }
     use tauri_plugin_dialog::DialogExt;
     let profile = checked_profile(&database, &expected_account_session)?;
     let environment = diagnostic_environment(webview).await;
