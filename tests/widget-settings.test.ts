@@ -40,7 +40,7 @@ it('blocks edits during reads and overlapping writes and preserves the confirmed
     })
   )
   vi.mocked(setWidgetLyricMode).mockReturnValueOnce(
-    new Promise((_, reject) => {
+    new Promise((_resolve, reject) => {
       fail = reject
     })
   )
