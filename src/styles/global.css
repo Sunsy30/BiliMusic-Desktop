@@ -205,7 +205,8 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--cyan); outl
 }
 
 .app-shell.queue-visible { grid-template-columns: 68px var(--library-width, 210px) minmax(560px, 1fr); }
-.sidebar-resize-handle { position:absolute;z-index:4;top:0;bottom:80px;left:calc(68px + var(--library-width, 210px) - 4px);width:8px;cursor:col-resize;touch-action:none; }
+.sidebar-resize-handle { position:absolute;z-index:4;top:0;bottom:80px;left:calc(68px + var(--library-width, 210px) - 4px);width:8px;cursor:col-resize; }
+.sidebar-resize-handle, .theme-crop-image { touch-action:none; }
 .sidebar-resize-handle::after { content:'';position:absolute;inset:0 3px;background:transparent;transition:background 120ms ease; }
 .sidebar-resize-handle:focus-visible::after,.app-shell[data-resizing-sidebar] .sidebar-resize-handle::after { background:var(--cyan); }
 @media (hover: hover) and (pointer: fine) { .sidebar-resize-handle:hover::after { background:var(--cyan); } }

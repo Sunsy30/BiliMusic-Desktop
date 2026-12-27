@@ -45,6 +45,161 @@ fn resource<'a>(
     resources.get(path).map(Vec::as_slice)
 }
 
+// Both installation and signed style previews must enforce the same minimum.
+// Theme customization is host-owned and does not grant the plugin file access.
+pub(super) fn validate_themes(manifest: &ExecutableManifest, resources: &Resources) -> Option<()> {
+    if manifest.contributes.contains_key("wallpapers") {
+        return check_wallpaper(manifest, resources);
+    }
+    let mut checked = BTreeSet::new();
+    for entry in items(manifest, "themes")? {
+        let path = text(entry, "entry")?;
+        if !checked.insert(path) {
+            continue;
+        }
+        let bytes = resource(resources, path, "", ".json")?;
+        if bytes.len() > 16 * 1024 {
+            return None;
+        }
+        let document: Value = serde_json::from_slice(bytes).ok()?;
+        if let Some(customization) = document.as_object()?.get("customization") {
+            check_customization(customization, &manifest.min_app_version)?;
+        }
+    }
+    Some(())
+}
+
+fn check_wallpaper(manifest: &ExecutableManifest, resources: &Resources) -> Option<()> {
+    let [entry] = items(manifest, "wallpapers")? else {
+        return None;
+    };
+    if manifest.host_api_version != 2
+        || manifest.entry.is_some()
+        || !manifest.permissions.is_empty()
+        || manifest.contributes.len() != 1
+        || !only(entry, &["id", "title", "entry"])
+    {
+        return None;
+    }
+    // Legacy manifests could omit entry. New declarative packages must
+    // explicitly opt out of executable code with entry: null.
+    let raw: Value = serde_json::from_slice(resources.get("manifest.json")?).ok()?;
+    if !raw.get("entry")?.is_null() {
+        return None;
+    }
+    id(entry, "id")?;
+    let title = text(entry, "title")?;
+    let path = text(entry, "entry")?;
+    if title.is_empty()
+        || title.contains('\0')
+        || title.encode_utf16().count() > 160
+        || !["assets/", "views/", "themes/"]
+            .iter()
+            .any(|root| path.starts_with(root))
+    {
+        return None;
+    }
+    let bytes = resource(resources, path, "", ".json")?;
+    if bytes.len() > 16 * 1024 {
+        return None;
+    }
+    let document: Value = serde_json::from_slice(bytes).ok()?;
+    let backgrounds = document.get("backgrounds")?;
+    let customization = document.get("customization")?;
+    if !only(&document, &["backgrounds", "customization", "material"])
+        || !only(backgrounds, &["app"])
+        || text(customization, "background")? != "user"
+    {
+        return None;
+    }
+    check_customization(customization, &manifest.min_app_version)?;
+    if let Some(material) = document.get("material") {
+        check_wallpaper_material(material)?;
+    }
+    let path = text(backgrounds, "app")?;
+    if !path.starts_with("assets/") && !path.starts_with("themes/") {
+        return None;
+    }
+    let image = resource(resources, path, "", ".png")?;
+    super::ExecutablePlugin::valid_theme_png("backgrounds", image).then_some(())
+}
+
+fn check_wallpaper_material(material: &Value) -> Option<()> {
+    if !only(material, &["background", "light", "dark"]) || material.as_object()?.is_empty() {
+        return None;
+    }
+    if let Some(background) = material.get("background") {
+        check_wallpaper_background(background)?;
+    }
+    for mode in ["light", "dark"] {
+        if let Some(layer) = material.get(mode) {
+            if !only(layer, &["background"]) {
+                return None;
+            }
+            check_wallpaper_background(layer.get("background")?)?;
+        }
+    }
+    Some(())
+}
+
+fn check_wallpaper_background(background: &Value) -> Option<()> {
+    let fields = background.as_object()?;
+    let within = |v: &Value, max| v.as_f64().is_some_and(|n| (0.0..=max).contains(&n));
+    let shade = |v: &Value| within(v, 1.0);
+    (!fields.is_empty()
+        && fields.iter().all(|(key, value)| match key.as_str() {
+            "source" => value == "app",
+            "blur" => within(value, 64.0),
+            "saturation" => within(value, 2.0),
+            "shade" => {
+                shade(value)
+                    || value
+                        .as_array()
+                        .is_some_and(|stops| stops.len() == 3 && stops.iter().all(shade))
+            }
+            _ => false,
+        }))
+    .then_some(())
+}
+
+fn check_customization(value: &Value, minimum: &semver::Version) -> Option<()> {
+    const CONTROLS: &[&str] = &[
+        "opacity",
+        "blur",
+        "brightness",
+        "saturation",
+        "panelOpacity",
+        "chromeOpacity",
+        "accentFromImage",
+    ];
+    if minimum < &semver::Version::new(0, 6, 6)
+        || !only(value, &["background", "controls"])
+        || value.as_object()?.is_empty()
+        || value
+            .get("background")
+            .is_some_and(|source| source != "user")
+    {
+        return None;
+    }
+    if let Some(controls) = value.get("controls") {
+        let controls = controls.as_array()?;
+        if controls.is_empty() || controls.len() > CONTROLS.len() {
+            return None;
+        }
+        let mut seen = BTreeSet::new();
+        for control in controls {
+            let name = control.as_str()?;
+            if !CONTROLS.contains(&name)
+                || !seen.insert(name)
+                || (name == "accentFromImage" && value.get("background").is_none())
+            {
+                return None;
+            }
+        }
+    }
+    Some(())
+}
+
 fn check_icons<'a>(icons: &'a [Value], resources: &Resources) -> Option<BTreeSet<&'a str>> {
     if icons.len() > ICON_LIMIT {
         return None;
@@ -311,6 +466,8 @@ pub(super) fn validate(manifest: &ExecutableManifest, resources: &Resources) -> 
 #[cfg(test)]
 mod tests {
     use super::super::{DesktopRelease, Platform, schema, verify_executable};
+    use super::check_customization;
+    use semver::Version;
     use serde_json::{Value, json};
     use std::io::{Cursor, Write};
 
@@ -354,6 +511,97 @@ mod tests {
             if case["id"] == "mixed" {
                 assert!(release.compatible(Platform::Ios, &semver::Version::new(0, 6, 0), None));
             }
+        }
+    }
+
+    #[test]
+    fn theme_controls_require_066_and_cannot_supply_image_paths() {
+        let stable = Version::new(0, 6, 6);
+        let previous = Version::new(0, 6, 5);
+        for valid in [
+            json!({"background": "user"}),
+            json!({"controls": ["panelOpacity"]}),
+            json!({"background": "user", "controls": ["opacity", "blur", "brightness", "saturation", "panelOpacity", "chromeOpacity", "accentFromImage"]}),
+        ] {
+            assert!(check_customization(&valid, &stable).is_some());
+            assert!(check_customization(&valid, &previous).is_none());
+        }
+        for invalid in [
+            json!(null),
+            json!({}),
+            json!({"background": null}),
+            json!({"background": "assets/image.png"}),
+            json!({"background": "user", "url": "file:///tmp/bg"}),
+            json!({"controls": []}),
+            json!({"controls": ["accentFromImage"]}),
+            json!({"controls": ["blur", "blur"]}),
+            json!({"controls": ["css"]}),
+            json!({"controls": [42]}),
+        ] {
+            assert!(check_customization(&invalid, &stable).is_none());
+        }
+    }
+
+    #[test]
+    fn wallpaper_declaration_is_a_single_non_executable_background() {
+        use base64::{Engine, engine::general_purpose::STANDARD};
+        let declaration = json!({"id":"wall","title":"Wall","entry":"assets/wall.json"});
+        let manifest = json!({
+            "format":"bmplugin/1", "id":"demo.background", "version":"1.0.0",
+            "hostApiVersion":2, "minAppVersion":"0.6.6", "platforms":["car","harmony"],
+            "permissions":[], "entry":null, "contributes":{"wallpapers":[declaration]}
+        });
+        let document =
+            json!({"backgrounds":{"app":"assets/wall.png"},"customization":{"background":"user"}});
+        let image = STANDARD.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=").unwrap();
+        let check = |raw: &Value, doc: &Value, bytes: &[u8]| {
+            let resources = super::Resources::from([
+                ("manifest.json".into(), serde_json::to_vec(raw).unwrap()),
+                ("assets/wall.json".into(), serde_json::to_vec(doc).unwrap()),
+                ("assets/wall.png".into(), bytes.to_vec()),
+            ]);
+            let manifest = serde_json::from_value(raw.clone()).unwrap();
+            super::validate_themes(&manifest, &resources).is_some()
+        };
+        assert!(check(&manifest, &document, &image));
+        assert!(!check(&manifest, &document, b"not a bitmap"));
+        for (key, value) in [
+            ("hostApiVersion", json!(1)),
+            ("minAppVersion", json!("0.6.5")),
+            ("entry", json!("code/index.js")),
+            ("permissions", json!([{"name":"storage.read"}])),
+            ("contributes", json!({"wallpapers":[]})),
+            (
+                "contributes",
+                json!({"wallpapers":[declaration, declaration]}),
+            ),
+            (
+                "contributes",
+                json!({"wallpapers":[declaration], "themes":[declaration]}),
+            ),
+        ] {
+            let mut bad = manifest.clone();
+            bad[key] = value;
+            assert!(!check(&bad, &document, &image), "{bad}");
+        }
+        for (key, value) in [
+            (
+                "backgrounds",
+                json!({"app":"assets/wall.png","player":"assets/wall.png"}),
+            ),
+            ("backgrounds", json!({"app":"file:///tmp/photo.png"})),
+            ("customization", json!({"controls":["opacity"]})),
+            ("dark", json!({"accent":"#aabbcc"})),
+            ("bindings", json!({})),
+            ("material", json!({"dark":{"panel":{"opacity":0.5}}})),
+            ("material", json!({"background":{"source":"nowPlaying"}})),
+            ("material", json!({"background":{"blur":65}})),
+            ("material", json!({"background":{"saturation":-1}})),
+            ("material", json!({"background":{"shade":[0.2,0.6,2]}})),
+        ] {
+            let mut bad = document.clone();
+            bad[key] = value;
+            assert!(!check(&manifest, &bad, &image), "{bad}");
         }
     }
 }

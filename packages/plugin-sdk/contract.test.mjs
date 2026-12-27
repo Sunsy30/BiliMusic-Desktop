@@ -36,6 +36,24 @@ test('host contracts pin the standard provider contracts at version 1', () => {
   ok(Object.isFrozen(HOST_CONTRACTS))
 })
 
+test('a wallpaper is an independent, single-resource, permission-free SDK v2 contribution', () => {
+  const item = {id: 'lake', title: 'Lake', entry: 'themes/lake.json'}
+  const contributes = {wallpapers: [item]}
+  const base = manifest({hostApiVersion: 2, minAppVersion: '0.6.6', entry: null, contributes})
+  deepEqual(validateManifest(base), base)
+  for (const invalid of [
+    {minAppVersion: '0.6.5'},
+    {hostApiVersion: 1},
+    {entry: 'code/main.js'},
+    {permissions: [{name: 'library.read'}]},
+    {contributes: {...contributes, themes: [{...item, id: 'other'}]}},
+    {contributes: {wallpapers: []}},
+    {contributes: {wallpapers: [item, {...item, id: 'other'}]}},
+    {contributes: {wallpapers: [{...item, entry: '../lake.json'}]}}
+  ])
+    throws(() => validateManifest({...base, ...invalid}), /Wallpapers require|Invalid plugin manifest/)
+})
+
 test('manifest console options are optional, strict, and default off', () => {
   doesNotThrow(() => validateManifest(manifest({})))
   doesNotThrow(() => validateManifest(manifest({minAppVersion: '0.6.5'})))

@@ -511,6 +511,15 @@ export function installExtensionHost() {
   const themes = installExtensionAppearance({
     ready: () => appearanceReady,
     sources: () => useDesktopExtensions.getState().extensions.flatMap(({manifest}) => themeDeclarations(manifest.contributes?.themes).map(theme => ({plugin: manifest.id, version: manifest.version, theme, pure: isPureTheme(manifest)}))),
+    wallpaper() {
+      for (const {manifest} of useDesktopExtensions.getState().extensions) {
+        const theme = manifest.contributes?.wallpapers?.[0]
+        if (!theme) continue
+        const snapshot = usePluginStore.getState().snapshot
+        if (snapshot && !snapshot.installed.some(row => row.package.id === manifest.id && row.package.version === manifest.version && isPluginActive(row))) continue
+        return {plugin: manifest.id, version: manifest.version, theme}
+      }
+    },
     isDisabled(plugin) {
       const snapshot = usePluginStore.getState().snapshot
       return Boolean(snapshot && !snapshot.installed.some(row => row.package.id === plugin && row.enabled))
@@ -555,6 +564,7 @@ export function installExtensionHost() {
       if (!isPluginActive(row)) invalidated.add(row.package.id)
     }
     invalidateVisualExtensions(invalidated)
+    themes.invalidateWallpaper(invalidated)
     installedSnapshot = nextInstalled
     const selection = pluginSnapshot?.selectedIconTheme
     const selected = selection && pluginSnapshot.installed.find(row => row.package.id === selection.plugin)

@@ -356,3 +356,34 @@
     }
   }
 }
+
+/* The same normalized anchor controls background-position and zoom origin.
+   Keep the veil independent so changing opacity never fades the content. */
+:root[data-wallpaper] .app-shell {
+  background: var(--base);
+}
+:root[data-wallpaper="live"] .theme-backdrop-image {
+  background-position: var(--wallpaper-position);
+  transform-origin: var(--wallpaper-position);
+  transform: scale(var(--wallpaper-zoom));
+  opacity: var(--wallpaper-opacity);
+}
+:root[data-wallpaper="static"] .theme-backdrop-image {
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  filter: none;
+  opacity: var(--wallpaper-opacity);
+}
+
+:root[data-wallpaper]:not([data-extension-theme]) .content-stage {
+  background: transparent;
+}
+:root[data-wallpaper]:not([data-extension-theme])[data-theme-material~="chrome"] .rail {
+  background: var(--material-chrome-layer, var(--material-chrome));
+}
+:root[data-wallpaper]:not([data-extension-theme])[data-theme-material~="panel"] .app-shell [data-material-role="surface"],
+:root[data-wallpaper]:not([data-extension-theme])[data-theme-material~="panel"] .library-panel {
+  background: var(--material-panel);
+}

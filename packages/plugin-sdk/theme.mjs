@@ -16,6 +16,8 @@ export const THEME_LIMITS = Object.freeze({
     backgrounds: 768 * 1024,
     total: 2 * 1024 * 1024
 });
+/** Host-owned controls. The selected image never becomes a plugin resource. */
+export const THEME_CONTROLS = Object.freeze(['opacity', 'blur', 'brightness', 'saturation', 'panelOpacity', 'chromeOpacity', 'accentFromImage']);
 function needsThemeParts065(rule) {
     if (rule.states?.includes('current'))
         return true;
@@ -36,6 +38,9 @@ function needsThemeParts065(rule) {
 }
 /** Reject theme fields that older hosts cannot decode, including palette-only upgrades. */
 export function checkThemePartsVersion(doc, version) {
+    if (doc.customization !== undefined && !visualVersionAtLeast(version, '0.6.6')) {
+        throw new PluginError('invalid_argument', 'Theme customization requires minAppVersion 0.6.6');
+    }
     if (visualVersionAtLeast(version, '0.6.5'))
         return;
     if (doc.styles?.some(needsThemeParts065)) {
@@ -47,6 +52,7 @@ export function checkThemePartsVersion(doc, version) {
     if (doc.styles !== undefined || extended)
         throw new PluginError('invalid_argument', 'Theme parts require minAppVersion 0.6.4');
 }
+const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const color = value => typeof value === 'string' && /^#[\da-f]{6}$/i.test(value);
 const map = (value, keys, entry) => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.entries(value).every(([key, data]) => keys.includes(key) && entry(data));
 const assetPaths = (kind, slots, input) => map(input, slots, value => isPackagePath(value) && /^(?:assets|themes)\//.test(value) && value.endsWith(kind === 'fonts' ? '.woff2' : '.png'));
@@ -67,13 +73,24 @@ const layers = {
     overlay: () => true
 };
 const validMaterial = fields({ ...layers, light: fields(layers), dark: fields(layers) });
+function validCustomization(value) {
+    if (!map(value, ['background', 'controls'], () => true))
+        return false;
+    const { background, controls } = value;
+    if (background !== undefined && background !== 'user')
+        return false;
+    if (controls === undefined)
+        return background === 'user';
+    return Array.isArray(controls) && controls.length > 0 && controls.length <= THEME_CONTROLS.length && new Set(controls).size === controls.length && Array.from(controls).every(control => THEME_CONTROLS.includes(control)) && (!controls.includes('accentFromImage') || background === 'user');
+}
 export function validateThemeDocument(document) {
     const channels = ['light', 'dark'];
     const types = Object.keys(THEME_ASSET_SLOTS);
     if (document && typeof document === 'object' && 'values' in document)
         document = expandValues(document, document.values);
     const source = document;
-    if (!map(document, [...channels, ...types, 'material', 'recipes', 'bindings', 'values', 'styles'], () => true) ||
+    if (!map(document, [...channels, ...types, 'material', 'recipes', 'bindings', 'values', 'styles', 'customization'], () => true) ||
+        (source.customization !== undefined && !validCustomization(source.customization)) ||
         (source.material !== undefined && !validMaterial(source.material)) ||
         channels.some(mode => source[mode] !== undefined && !map(source[mode], THEME_TOKENS, color)) ||
         types.some(kind => source[kind] !== undefined && !assetPaths(kind, THEME_ASSET_SLOTS[kind], source[kind])) ||
@@ -87,9 +104,23 @@ export function validateThemeDocument(document) {
     compileMaterials(result, 'dark');
     return result;
 }
+const wallpaperBackground = value => layers.background(value) && (value.source ?? 'app') === 'app';
+const wallpaperMode = fields({ background: wallpaperBackground });
+const wallpaperFields = fields({
+    backgrounds: fields({ app: () => true }),
+    customization: value => validCustomization(value) && value.background === 'user',
+    material: fields({ background: wallpaperBackground, light: wallpaperMode, dark: wallpaperMode })
+});
+/** Check the original keys before normal theme validation can expand aliases. */
+export function validateWallpaperDocument(document) {
+    if (!wallpaperFields(document) || !hasOwn(document, 'backgrounds') || !hasOwn(document, 'customization')) {
+        throw new PluginError('invalid_argument', 'Invalid plugin wallpaper document');
+    }
+    return validateThemeDocument(document);
+}
 /** A normal JSON parse discards duplicate keys. Count decoded key occurrences
  * before accepting the parsed value, including escaped spellings of a key. */
-export function parseThemeDocument(text) {
+function parseAppearanceJson(text) {
     if (new TextEncoder().encode(text).length > THEME_LIMITS.document)
         throw new PluginError('invalid_argument', 'Invalid plugin theme size');
     let keys = 0;
@@ -101,7 +132,13 @@ export function parseThemeDocument(text) {
     const count = Array.from(text.matchAll(/"(?:[^"\\]|\\.)*"\s*:?/g)).filter(m => m[0].endsWith(':')).length;
     if (keys !== count)
         throw new PluginError('invalid_argument', 'Invalid plugin theme duplicate key');
-    return validateThemeDocument(value);
+    return value;
+}
+export function parseThemeDocument(text) {
+    return validateThemeDocument(parseAppearanceJson(text));
+}
+export function parseWallpaperDocument(text) {
+    return validateWallpaperDocument(parseAppearanceJson(text));
 }
 // Resolve authoring references in both modes. Intern repeated paints within
 // this document only. Old themes are never reserialized by the packager.
@@ -150,7 +187,7 @@ export function packageTheme(doc) {
 const pngHeader = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52];
 const uint32 = (bytes, index) => bytes[index] * 0x1000000 + bytes[index + 1] * 0x10000 + bytes[index + 2] * 0x100 + bytes[index + 3];
 export function validThemeAsset(kind, bytes) {
-    if (!(bytes instanceof Uint8Array) || !Object.hasOwn(THEME_ASSET_SLOTS, kind) || bytes.length > THEME_LIMITS[kind])
+    if (!(bytes instanceof Uint8Array) || !hasOwn(THEME_ASSET_SLOTS, kind) || bytes.length > THEME_LIMITS[kind])
         return false;
     if (kind === 'fonts') {
         return bytes.length >= 48 && uint32(bytes, 0) === 0x774f4632 && uint32(bytes, 8) === bytes.length && uint32(bytes, 16) > 0 && uint32(bytes, 16) <= 3 * 1024 * 1024;
@@ -161,7 +198,6 @@ export function validThemeAsset(kind, bytes) {
 export const ICON_THEME_LIMIT = 256 * 1024;
 const iconOptions = ['viewBox', 'mode', 'strokeWidth', 'strokeLinecap', 'strokeLinejoin'];
 const validSlot = (name) => name.length <= 64 && /^[a-z]/.test(name) && !/\s/.test(name) && name.split('-').every(part => /^[a-z0-9]+$/.test(part));
-const hasOwn = (value, key) => Object.prototype.hasOwnProperty.call(value, key);
 const pathData = (value) => typeof value === 'string' && value.length <= 8192 && /^[MmLlHhVvCcSsQqTtAaZz0-9.,\s+-]+$/.test(value);
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
 const decimal = /^[+-]?(?:\d+|\d+\.\d*|\.\d+)$/;

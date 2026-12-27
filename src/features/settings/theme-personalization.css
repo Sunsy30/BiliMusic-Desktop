@@ -1,0 +1,139 @@
+:root[data-wallpaper] .plugin-settings-page {
+  --wallpaper-preview-panel: var(--bm-surface-fill,var(--material-panel,var(--panel)));
+  --wallpaper-preview-accent: var(--cyan);
+  --wallpaper-preview-base: var(--base);
+  --wallpaper-preview-ink: var(--ink);
+}
+:root[data-wallpaper] .theme-personal-paused { display: none; }
+.theme-personal {
+  padding: 8px 12px;
+  border-radius: var(--radius-group);
+  display: grid;
+  grid-template-columns: 100%;
+  min-width: 0;
+  margin: 12px 0;
+  color: var(--ink);
+  font-size: var(--text-14);
+}
+.theme-personal-head, .theme-personal-actions, .theme-personal-range {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+}
+.theme-personal-actions > .ui-btn { margin: 3px 4px; }
+.theme-personal-card > span, .theme-personal-bar > i + i { margin-left: 6px; }
+.theme-personal-actions {
+  justify-content: center;
+  margin: 8px 0;
+}
+.theme-personal .ui-btn {
+  min-height: 44px;
+  padding: 6px 12px;
+  font-size: var(--text-13);
+}
+.theme-personal > small {
+  color: var(--muted);
+  text-align: center;
+  font-size: var(--text-12);
+  margin-bottom: 8px;
+}
+.theme-personal > small[role='alert'] { color: var(--coral); }
+.theme-personal-range input {
+  min-width: 60px;
+  width: 0;
+  flex: 1 1 60px;
+  min-height: 44px;
+  margin: 0 8px;
+}
+.theme-personal-range > span:first-child { flex: 0 1 7em; }
+.theme-personal-range > span:last-child {
+  width: 3.6em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
+.theme-personal-sample {
+  width: 100%;
+  margin: 6px auto;
+  position: relative;
+  isolation: isolate;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-group);
+  overflow: hidden;
+  background: var(--wallpaper-preview-base,var(--base));
+}
+.theme-personal-backdrop, .theme-personal-veil, .theme-personal-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  right: 0;
+}
+.theme-personal-backdrop {
+  background: var(--extension-theme-backgrounds-app,none) var(--wallpaper-position,center) / cover;
+  transform-origin: var(--wallpaper-position,center);
+  transform: scale(var(--wallpaper-zoom,1));
+  opacity: var(--wallpaper-opacity,1);
+  filter: var(--material-filter,none);
+}
+:root[data-wallpaper='static'] .theme-personal-backdrop {
+  filter: none;
+  transform: none;
+}
+.theme-personal-veil { background: var(--material-veil,none); }
+.theme-personal-card, .theme-personal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.theme-personal-card {
+  position: absolute;
+  top: 42%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  color: var(--wallpaper-preview-ink,var(--ink));
+  background: var(--wallpaper-preview-panel,var(--panel));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-item);
+  font-size: var(--text-12);
+  padding: 8px;
+  white-space: nowrap;
+}
+.theme-personal-card svg { color: var(--wallpaper-preview-accent,var(--cyan)); }
+.theme-personal-bar {
+  top: auto;
+  height: 16%;
+  background: var(--bm-chrome-fill,var(--material-chrome-layer,var(--material-chrome,var(--panel))));
+}
+.theme-personal-bar i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+.theme-personal-bar i:first-child { background: var(--wallpaper-preview-accent,var(--cyan)); }
+[data-layout='large'] .theme-personal .ui-btn { min-height: var(--large-target); }
+
+@media (max-width: 380px) {
+  .theme-personal { padding: 6px 8px; }
+  .theme-personal-range { font-size: var(--text-13); }
+  .theme-personal-range input { min-width: 48px; flex-basis: 48px; }
+  .theme-personal .ui-btn { padding: 6px 8px; }
+}
+
+.plugin-settings-page .settings-group-body > .settings-disclosure {
+  --settings-row-leading: var(--settings-row-icon);
+}
+.plugin-settings-page .settings-disclosure-heading strong {
+  font-size: var(--text-15);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.plugin-settings-page .settings-disclosure-heading small {
+  font-size: var(--text-13);
+  line-height: 1.5;
+}
+[data-layout='large'] .plugin-settings-page .settings-disclosure-heading strong { font-size: var(--text-rem-1); }
+[data-layout='large'] .plugin-settings-page .settings-disclosure-heading small { font-size: var(--text-rem-0-9); }

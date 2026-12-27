@@ -42,7 +42,11 @@ export type ThemeMaterialLayers = {
 
 export type ThemeMaterial = ThemeMaterialLayers & {light?: ThemeMaterialLayers; dark?: ThemeMaterialLayers}
 
-export type ThemeDocument = MaterialLibrary & {light?: ThemePalette; dark?: ThemePalette; material?: ThemeMaterial; styles?: ThemeStyleRule[]} & {
+/** Host-owned controls. The selected image never becomes a plugin resource. */
+export const THEME_CONTROLS = Object.freeze(['opacity', 'blur', 'brightness', 'saturation', 'panelOpacity', 'chromeOpacity', 'accentFromImage'] as const)
+export type ThemeControl = (typeof THEME_CONTROLS)[number]
+export type ThemeCustomization = {background?: 'user'; controls?: readonly ThemeControl[]}
+export type ThemeDocument = MaterialLibrary & {light?: ThemePalette; dark?: ThemePalette; material?: ThemeMaterial; styles?: ThemeStyleRule[]; customization?: ThemeCustomization} & {
   [K in ThemeAssetKind]?: Partial<Record<(typeof THEME_ASSET_SLOTS)[K][number], string>>
 }
 
@@ -66,6 +70,9 @@ function needsThemeParts065(rule: ThemeStyleRule): boolean {
 
 /** Reject theme fields that older hosts cannot decode, including palette-only upgrades. */
 export function checkThemePartsVersion(doc: ThemeDocument, version: string) {
+  if (doc.customization !== undefined && !visualVersionAtLeast(version, '0.6.6')) {
+    throw new PluginError('invalid_argument', 'Theme customization requires minAppVersion 0.6.6')
+  }
   if (visualVersionAtLeast(version, '0.6.5')) return
   if (doc.styles?.some(needsThemeParts065)) {
     throw new PluginError('invalid_argument', 'Extended theme parts require minAppVersion 0.6.5')
@@ -82,6 +89,7 @@ export type ThemeSource = WithAliases<Omit<ThemeDocument, 'styles'>> & {styles?:
 
 type Check = (value: unknown) => boolean
 
+const hasOwn = (value: object, key: string): boolean => Object.prototype.hasOwnProperty.call(value, key)
 const color: Check = value => typeof value === 'string' && /^#[\da-f]{6}$/i.test(value)
 const map = (value: unknown, keys: readonly string[], entry: Check): boolean => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.entries(value).every(([key, data]) => keys.includes(key) && entry(data))
 const assetPaths = (kind: ThemeAssetKind, slots: readonly string[], input: unknown): boolean => map(input, slots, value => isPackagePath(value) && /^(?:assets|themes)\//.test(value) && value.endsWith(kind === 'fonts' ? '.woff2' : '.png'))
@@ -108,13 +116,22 @@ const layers = {
 }
 const validMaterial = fields({...layers, light: fields(layers), dark: fields(layers)})
 
+function validCustomization(value: unknown): boolean {
+  if (!map(value, ['background', 'controls'], () => true)) return false
+  const {background, controls} = value as ThemeCustomization
+  if (background !== undefined && background !== 'user') return false
+  if (controls === undefined) return background === 'user'
+  return Array.isArray(controls) && controls.length > 0 && controls.length <= THEME_CONTROLS.length && new Set(controls).size === controls.length && Array.from(controls).every(control => THEME_CONTROLS.includes(control)) && (!controls.includes('accentFromImage') || background === 'user')
+}
+
 export function validateThemeDocument(document: unknown): ThemeDocument {
   const channels = ['light', 'dark']
   const types = Object.keys(THEME_ASSET_SLOTS) as ThemeAssetKind[]
   if (document && typeof document === 'object' && 'values' in document) document = expandValues(document, document.values)
   const source = document as Record<string, unknown>
   if (
-    !map(document, [...channels, ...types, 'material', 'recipes', 'bindings', 'values', 'styles'], () => true) ||
+    !map(document, [...channels, ...types, 'material', 'recipes', 'bindings', 'values', 'styles', 'customization'], () => true) ||
+    (source.customization !== undefined && !validCustomization(source.customization)) ||
     (source.material !== undefined && !validMaterial(source.material)) ||
     channels.some(mode => source[mode] !== undefined && !map(source[mode], THEME_TOKENS, color)) ||
     types.some(kind => source[kind] !== undefined && !assetPaths(kind, THEME_ASSET_SLOTS[kind], source[kind])) ||
@@ -129,9 +146,32 @@ export function validateThemeDocument(document: unknown): ThemeDocument {
   return result
 }
 
+type WallpaperBackground = Omit<NonNullable<ThemeMaterialLayers['background']>, 'source'> & {source?: 'app'}
+export type WallpaperDocument = {
+  backgrounds: {app: string}
+  customization: ThemeCustomization & {background: 'user'}
+  material?: {background?: WallpaperBackground; light?: {background: WallpaperBackground}; dark?: {background: WallpaperBackground}}
+}
+
+const wallpaperBackground: Check = value => layers.background(value) && ((value as WallpaperBackground).source ?? 'app') === 'app'
+const wallpaperMode = fields({background: wallpaperBackground})
+const wallpaperFields = fields({
+  backgrounds: fields({app: () => true}),
+  customization: value => validCustomization(value) && (value as ThemeCustomization).background === 'user',
+  material: fields({background: wallpaperBackground, light: wallpaperMode, dark: wallpaperMode})
+})
+
+/** Check the original keys before normal theme validation can expand aliases. */
+export function validateWallpaperDocument(document: unknown): WallpaperDocument {
+  if (!wallpaperFields(document) || !hasOwn(document as object, 'backgrounds') || !hasOwn(document as object, 'customization')) {
+    throw new PluginError('invalid_argument', 'Invalid plugin wallpaper document')
+  }
+  return validateThemeDocument(document) as WallpaperDocument
+}
+
 /** A normal JSON parse discards duplicate keys. Count decoded key occurrences
  * before accepting the parsed value, including escaped spellings of a key. */
-export function parseThemeDocument(text: string): ThemeDocument {
+function parseAppearanceJson(text: string): unknown {
   if (new TextEncoder().encode(text).length > THEME_LIMITS.document) throw new PluginError('invalid_argument', 'Invalid plugin theme size')
   let keys = 0
   const value = JSON.parse(text, (_, v) => {
@@ -140,7 +180,15 @@ export function parseThemeDocument(text: string): ThemeDocument {
   })
   const count = Array.from(text.matchAll(/"(?:[^"\\]|\\.)*"\s*:?/g)).filter(m => m[0].endsWith(':')).length
   if (keys !== count) throw new PluginError('invalid_argument', 'Invalid plugin theme duplicate key')
-  return validateThemeDocument(value)
+  return value
+}
+
+export function parseThemeDocument(text: string): ThemeDocument {
+  return validateThemeDocument(parseAppearanceJson(text))
+}
+
+export function parseWallpaperDocument(text: string): WallpaperDocument {
+  return validateWallpaperDocument(parseAppearanceJson(text))
 }
 
 // Resolve authoring references in both modes. Intern repeated paints within
@@ -188,7 +236,7 @@ const pngHeader = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 
 const uint32 = (bytes: Uint8Array, index: number): number => bytes[index] * 0x1000000 + bytes[index + 1] * 0x10000 + bytes[index + 2] * 0x100 + bytes[index + 3]
 
 export function validThemeAsset(kind: ThemeAssetKind, bytes: unknown): bytes is Uint8Array {
-  if (!(bytes instanceof Uint8Array) || !Object.hasOwn(THEME_ASSET_SLOTS, kind) || bytes.length > THEME_LIMITS[kind]) return false
+  if (!(bytes instanceof Uint8Array) || !hasOwn(THEME_ASSET_SLOTS, kind) || bytes.length > THEME_LIMITS[kind]) return false
   if (kind === 'fonts') {
     return bytes.length >= 48 && uint32(bytes, 0) === 0x774f4632 && uint32(bytes, 8) === bytes.length && uint32(bytes, 16) > 0 && uint32(bytes, 16) <= 3 * 1024 * 1024
   }
@@ -200,7 +248,6 @@ export const ICON_THEME_LIMIT = 256 * 1024
 
 const iconOptions = ['viewBox', 'mode', 'strokeWidth', 'strokeLinecap', 'strokeLinejoin'] as const
 const validSlot = (name: string): boolean => name.length <= 64 && /^[a-z]/.test(name) && !/\s/.test(name) && name.split('-').every(part => /^[a-z0-9]+$/.test(part))
-const hasOwn = (value: object, key: string): boolean => Object.prototype.hasOwnProperty.call(value, key)
 const pathData = (value: unknown): boolean => typeof value === 'string' && value.length <= 8192 && /^[MmLlHhVvCcSsQqTtAaZz0-9.,\s+-]+$/.test(value)
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const decimal = /^[+-]?(?:\d+|\d+\.\d*|\.\d+)$/

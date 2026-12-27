@@ -1,0 +1,118 @@
+.theme-crop {
+  min-width: 0;
+  color: var(--ink);
+  font-size: var(--text-12);
+}
+.theme-crop-stage {
+  display: flex;
+  justify-content: center;
+  padding: 6px;
+  background: var(--panel-raised);
+  border-radius: var(--radius-group);
+}
+.theme-crop-stage .ui-btn.theme-crop-image {
+  display: block;
+  position: relative;
+  overflow: hidden;
+  padding: 0;
+  min-height: 0;
+  min-width: 0;
+  max-width: 100%;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  cursor: move;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.theme-crop-image img {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 280px;
+  pointer-events: none;
+}
+.theme-crop-box {
+  position: absolute;
+  box-shadow:
+    0 0 0 200vmax rgba(0, 0, 0, 0.54),
+    inset 0 0 0 1px var(--theme-accent);
+}
+.theme-crop-box [data-corner] {
+  position: absolute;
+  width: 40px;
+  height: 40px;
+  max-width: 32%;
+  max-height: 32%;
+}
+.theme-crop-box [data-corner]::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-width: 14px;
+  max-height: 14px;
+  border: 0 solid var(--theme-accent);
+  filter: drop-shadow(0 0 2px rgba(0, 0, 0, 0.75));
+}
+.theme-crop-box [data-corner^='n'] {
+  top: 0;
+}
+.theme-crop-box [data-corner^='s'] {
+  bottom: 0;
+}
+.theme-crop-box [data-corner$='w'] {
+  left: 0;
+}
+.theme-crop-box [data-corner$='e'] {
+  right: 0;
+}
+.theme-crop-box [data-corner^='n']::before {
+  border-top-width: 3px;
+}
+.theme-crop-box [data-corner^='s']::before {
+  margin-top: auto;
+  border-bottom-width: 3px;
+}
+.theme-crop-box [data-corner$='w']::before {
+  border-left-width: 3px;
+}
+.theme-crop-box [data-corner$='e']::before {
+  margin-left: auto;
+  border-right-width: 3px;
+}
+.theme-crop-box [data-corner='nw'],
+.theme-crop-box [data-corner='se'] {
+  cursor: nwse-resize;
+}
+.theme-crop-box [data-corner='ne'],
+.theme-crop-box [data-corner='sw'] {
+  cursor: nesw-resize;
+}
+.theme-crop-hint {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+}
+.theme-crop-zoom {
+  display: flex;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+.theme-crop-zoom input {
+  flex: 1;
+  margin: 0 10px;
+  min-width: 0;
+  min-height: 44px;
+}
+.theme-crop-zoom span {
+  min-width: 4em;
+  text-align: right;
+}
+@media (max-height: 666px) {
+  .theme-crop-image img { max-height: 42vh; }
+}

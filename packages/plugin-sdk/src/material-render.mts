@@ -44,7 +44,7 @@ function blurFilter(spec: object) {
 
 // Bound contrast against the worst possible image pixel, even for cross-origin
 // covers. Calculated on theme changes only, independent of the playing track.
-export function resolveMaterial(material: ThemeMaterial | undefined, mode: Mode, base: string, panel: string, layered = false) {
+export function resolveMaterial(material: ThemeMaterial | undefined, mode: Mode, base: string, panel: string, layered = false, customWallpaper = false) {
   const alternate = material?.[mode]
   const layer = <T extends object>(common?: T, override?: T) => (override ? {...common, ...override} : common)
   const background = layer(material?.background, alternate?.background)
@@ -74,6 +74,7 @@ export function resolveMaterial(material: ThemeMaterial | undefined, mode: Mode,
     tokens['--material-bleed'] = -2 * blur + 'px'
     // Keep cover colours at the edges and calm the reading area. App artwork
     // already has an author-designed composition and keeps its original veil.
+    if (customWallpaper) coverFloor = Math.min(...alphas)
     if (background.source === 'nowPlaying') {
       coverFloor = Math.min(...alphas)
       // Enhanced themes already supply a validated veil. The legacy reading
@@ -92,7 +93,7 @@ export function resolveMaterial(material: ThemeMaterial | undefined, mode: Mode,
     zone = name
     zones.push(name)
     // Overlays can cover arbitrary artwork and need their own guard.
-    const alpha = safeAlpha(panel, spec.opacity ?? fallback, layered && name === 'panel' ? backdrop : worst)
+    const alpha = safeAlpha(panel, spec.opacity ?? fallback, (layered || customWallpaper) && name === 'panel' ? backdrop : worst)
     tokens['--material-' + name] = opacity(panel, alpha)
     // Dock and rail sit directly over the already shaded cover. Account for
     // that veil once, retaining a light surface tint over a fully shaded image.
@@ -286,13 +287,28 @@ function resolveLayers(doc: ThemeDocument, mode: Mode, plan: ReturnType<typeof c
   const background = {...doc.material?.background, ...doc.material?.[mode]?.background}
   return {background: Object.keys(background).length ? background : undefined, chrome: plan.chrome, panel: plan.surface, overlay: plan.overlay}
 }
-export function renderTheme(doc: ThemeDocument, mode: Mode, profile: MaterialProfile = 'standard') {
+type RenderOptions = {profile: MaterialProfile; overrides?: {panelOpacity?: number; chromeOpacity?: number}}
+export function renderTheme(doc: ThemeDocument, mode: Mode, options: MaterialProfile | RenderOptions = 'standard') {
+  const {profile, overrides} = typeof options === 'string' ? {profile: options} : options
   const initial = themePalette(doc[mode], mode)
   const extended = needsMaterialUpgrade(doc)
   const active = profile === 'standard' || profile === 'android'
-  const plan = extended ? compileMaterials(doc, mode) : {}
-  const layers = extended ? resolveLayers(doc, mode, plan) : doc.material
-  const material = resolveMaterial(active ? layers : undefined, mode, initial.background, initial.surface, extended)
+  const plan = extended || overrides ? compileMaterials(doc, mode) : {}
+  // Apply local preferences after recipe expansion so inherited surface and
+  // chrome bindings agree with their parent. Contrast guards still run last.
+  if (overrides) {
+    for (const [role, value] of [
+      ['surface', overrides.panelOpacity],
+      ['chrome', overrides.chromeOpacity]
+    ] as const) {
+      if (value === undefined || !Number.isFinite(value)) continue
+      const opacity = Math.max(0, Math.min(1, value / 100))
+      plan[role] = {...plan[role], opacity}
+      for (const [key, paint] of Object.entries(plan)) if (key.startsWith(role + '.')) paint.opacity = opacity
+    }
+  }
+  const layers = extended || overrides ? resolveLayers(doc, mode, plan) : doc.material
+  const material = resolveMaterial(active ? layers : undefined, mode, initial.background, initial.surface, extended, doc.customization?.background === 'user')
   const {tokens, surfaces, report} = material
   const parts: string[] = []
   if (profile === 'android' && tokens['--material-chrome-filter']) {

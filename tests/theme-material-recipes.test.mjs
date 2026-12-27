@@ -140,6 +140,35 @@ test('packaging gates only enhanced declarations and compiles references', async
   assert.equal(doc.values, undefined)
   assert.deepEqual(compileMaterials(doc, 'dark'), compileMaterials(glass, 'dark'))
 })
+test('theme customization remains declarative, unique and bounded', () => {
+  const controls = ['opacity', 'blur', 'brightness', 'saturation', 'panelOpacity', 'chromeOpacity', 'accentFromImage']
+  for (const customization of [{background: 'user'}, {controls: ['panelOpacity']}, {background: 'user', controls}]) {
+    const doc = validateThemeDocument({...glass, customization})
+    assert.deepEqual(packageTheme(doc).customization, customization)
+  }
+  for (const customization of [null, {}, [], 'user', {background: 'assets/image.png'}, {background: 'user', url: 'file:///tmp/bg'}, {controls: 'blur'}, {controls: []}, {controls: ['blur', 'blur']}, {controls: ['accentFromImage']}, {controls: ['css']}, {controls: [42]}]) {
+    assert.throws(() => validateThemeDocument({customization}), /Invalid plugin theme/)
+  }
+})
+
+test('plugin tools preserve theme controls and enforce minAppVersion 0.6.6', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'bm-custom-theme-'))
+  t.after(() => rmSync(root, {recursive: true, force: true}))
+  cpSync('plugins/desktop/bilimusic-examples.cover-glass', root, {recursive: true})
+  const path = join(root, 'manifest.json')
+  const manifest = JSON.parse(readFileSync(path))
+  const entry = manifest.contributes.themes[0].entry
+  const customization = {background: 'user', controls: ['opacity', 'blur', 'accentFromImage']}
+  writeFileSync(join(root, entry), JSON.stringify({...glass, customization}))
+  writeFileSync(path, JSON.stringify({...manifest, minAppVersion: '0.6.5'}))
+  await assert.rejects(buildProject(root, {write: false}), /minAppVersion 0\.6\.6/)
+  writeFileSync(path, JSON.stringify({...manifest, minAppVersion: '0.6.6'}))
+  const {bytes} = await buildProject(root, {write: false})
+  const doc = parseThemeDocument(readPluginArchive(bytes).files.get(entry).toString())
+  assert.deepEqual(doc.customization, customization)
+  assert.deepEqual(compileMaterials(doc, 'dark'), compileMaterials(glass, 'dark'))
+})
+
 test('only the scoped host stylesheet can paint generic roles', () => {
   const rule = ':root[data-theme-paint] [data-material-role="row"]'
   assert.equal(selectorIssue('src/styles/material-roles.css', rule), undefined)

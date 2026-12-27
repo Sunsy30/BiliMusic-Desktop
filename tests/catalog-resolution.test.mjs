@@ -33,7 +33,7 @@ const hostMocks = {
   'host:workspace': `export const appearance=()=>({}); export const createApplicationHandlers=()=>({}); export const disposeHostedState=()=>{}; export const reconcileScheduledTasks=()=>{}; export const suspendScheduledTasks=()=>{};`,
   'host:notifications': `export const notificationHandlers={};`,
   'host:context': `export class PluginSession {} export class PluginCallError extends Error {} export const checkCall=()=>{}; export const failure=()=>{throw new Error('failure')}; export const record=value=>value; export const requireAction=()=>{}; export const string=value=>String(value ?? ''); export const whileWaitingForUser=async(_call,action,before)=>{const cleanup=before?.();try{return await action()}catch(error){cleanup?.();throw error}};export const createUserWaitWindow=()=>({open:async()=>{},close:async()=>{}});`,
-  'host:appearanceRuntime': `export const installExtensionAppearance=()=>({stop(){},refresh(){}});`,
+  'host:appearanceRuntime': `export const installExtensionAppearance=()=>({stop(){},refresh(){},invalidateWallpaper(){}});`,
   'host:theme': `export const isPureTheme=()=>false; export const themeDeclarations=()=>[];`,
   'host:selection': `export const holdSelection=()=>({release(){}});`,
   'host:downloadEvents': `export const installDownloadEvents=()=>({stop(){},refresh(){}});`,

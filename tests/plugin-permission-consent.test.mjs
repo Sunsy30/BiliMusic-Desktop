@@ -62,7 +62,12 @@ function fixture(previousGrants, previousPermissions = [play, artwork], nextArtw
     './platform': {},
     './permissionLabels.generated': {permissionLabels: {}},
     './pluginMarketDisplay': {},
-    './pluginPrivateStorage': {legacyPluginStorage: () => undefined}
+    './themeStorage': {
+      removeThemePreferences: async plugin => {
+        calls.push({command: 'removePreferences', args: {id: plugin}})
+      }
+    },
+    './pluginPrivateStorage': {legacyPluginStorage: () => undefined, clearLegacyPluginStorage: () => {}}
   })
   store.setState({snapshot})
   return {store, calls}
@@ -265,4 +270,22 @@ test('diagnostic NetEase routes expose only their approved labels and fixed inpu
   assert.deepEqual(describePluginPermissionScope({routes: ['netease.account-entitlement']}), [{label: '服务功能', value: '网易云音乐账号会员权益'}])
   assert.deepEqual(describePluginPermissionScope({routes: ['netease.daily-songs-diagnostic']}), [{label: '服务功能', value: '网易云音乐每日推荐诊断'}])
   assert.deepEqual(describePluginPermissionScope({routes: ['netease.account-entitlement', 'netease.daily-songs-diagnostic']}), [{label: '服务功能', value: '网易云音乐账号会员权益、网易云音乐每日推荐诊断'}])
+})
+
+test('uninstall only erases wallpaper data on explicit opt-out of retaining private data', async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB')
+  Object.defineProperty(globalThis, 'indexedDB', {value: {}, configurable: true})
+  try {
+    for (const retain of [true, false]) {
+      const {store, calls} = fixture([play])
+      assert.equal(await store.getState().uninstall(id, retain), true)
+      assert.deepEqual(
+        calls.filter(item => item.command === 'removePreferences'),
+        retain ? [] : [{command: 'removePreferences', args: {id}}]
+      )
+    }
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'indexedDB', previous)
+    else delete globalThis.indexedDB
+  }
 })

@@ -1,9 +1,11 @@
+import {center, defaultsFor, selectedPhoto, type Orientation, type Preferences, type Values} from './themePersonalization'
+import {staticWallpaper} from './staticWallpaper'
 export {themePalette} from './themeMaterial'
 import {themePalette, defaults, defaultShade, hexColor, mix, opacity, renderTheme, type MaterialProfile} from './themeMaterial'
 import {THEME_ASSET_SLOTS, THEME_LIMITS, renderThemeStyles, validateThemeDocument, validThemeAsset, type ThemeDocument, type ThemePalette} from '../../../packages/plugin-sdk/theme.mjs'
 
 export type InstalledTheme = {id: string; document: unknown; assets: Record<string, string>}
-export type ThemeCandidate = {plugin: string; version: string; theme: InstalledTheme}
+export type ThemeCandidate = {plugin: string; version: string; theme: InstalledTheme; title?: string}
 export type ThemeDeclaration = {id: string; title: string; entry: string}
 export type ExtensionThemeSelection = {plugin: string; themeId: string}
 const bootSnapshotKey = 'bilimusic-extension-theme-boot'
@@ -35,8 +37,8 @@ const variables: Record<keyof ThemePalette, string> = {
   success: '--extension-theme-success'
 }
 
-function paletteTokens(declaration: ThemeDocument, mode: Mode, enabled: MaterialProfile = 'off') {
-  const {palette, material, parts} = renderTheme(declaration, mode, enabled)
+function paletteTokens(declaration: ThemeDocument, mode: Mode, enabled: MaterialProfile = 'off', values?: Values) {
+  const {palette, material, parts} = renderTheme(declaration, mode, {profile: enabled, overrides: values})
   const appShade = material.shade
   const tokens: Record<string, string> = {
     ...Object.fromEntries(Object.entries(palette).map(([name, value]) => [variables[name as keyof ThemePalette], value])),
@@ -85,7 +87,7 @@ function decodeAsset(raw: unknown, maximum: number) {
   }
 }
 
-function sampleAppBackground(document: Document, source: string) {
+export function sampleAppBackground(document: Document, source: string) {
   return new Promise<{backdrop?: string} | undefined>(resolve => {
     const image = document.createElement('img')
     image.onerror = () => resolve(undefined)
@@ -116,6 +118,26 @@ function sampleAppBackground(document: Document, source: string) {
   })
 }
 
+type WallpaperSelection = {prefs: Preferences; serial: number; owner: ThemeCandidate; doc: ThemeDocument}
+// Only the app canvas belongs to the wallpaper. The chosen theme retains its
+// palette, local styles, fonts, icons, player artwork and all material recipes.
+function composeWallpaper(original: ThemeDocument, mode: Mode, {prefs, doc}: WallpaperSelection) {
+  const {values} = prefs
+  const photo = selectedPhoto(prefs, mode)
+  const background = {...doc.material?.background, ...doc.material?.[mode]?.background, source: 'app' as const}
+  if (values.blur !== undefined) background.blur = values.blur
+  if (values.saturation !== undefined) background.saturation = values.saturation / 100
+  const declaration: ThemeDocument = {...original, customization: doc.customization, material: {...original.material, background, [mode]: {...original.material?.[mode], background}}}
+  const accent = values.accentFromImage && photo?.accent
+  if (accent) declaration[mode] = {...original[mode], accent}
+  const overrides: Values = {...values}
+  const defaults = defaultsFor(doc, mode)
+  for (const key of ['chromeOpacity', 'panelOpacity'] as const) {
+    if (doc.customization?.controls?.includes(key)) overrides[key] ??= defaults[key]
+  }
+  return {declaration, photo, accent, overrides, blur: background.blur ?? 0}
+}
+
 export function createExtensionTheme(root: HTMLElement, document: Document, {preview = false} = {}) {
   const paletteKeys = new Set(Object.keys(paletteTokens({}, 'dark').tokens))
   const appProperties = [appBackdrop, appCanvasColor, appBackground]
@@ -124,6 +146,18 @@ export function createExtensionTheme(root: HTMLElement, document: Document, {pre
   const themeColor = (color: string) => document.querySelector?.('meta[name="theme-color"]')?.setAttribute('content', color)
   const typefaces = new Map<FontSlot, FontFace>()
   let styleElement: HTMLStyleElement | undefined
+  let staticUrl: string | undefined
+  let staticTimer: ReturnType<typeof setTimeout> | undefined
+  let active: {theme?: InstalledTheme; doc: ThemeDocument; key: string; source?: string; values: Values; render: ReturnType<typeof paletteTokens>} | undefined
+  const images = new WeakMap<InstalledTheme, string | undefined>()
+  function packagedImage(theme: InstalledTheme, declaration: ThemeDocument) {
+    if (!images.has(theme)) {
+      const path = declaration.backgrounds?.app
+      const raw = path && theme.assets[path]
+      images.set(theme, validThemeAsset('backgrounds', decodeAsset(raw, THEME_LIMITS.backgrounds)) ? 'data:image/png;base64,' + raw : undefined)
+    }
+    return images.get(theme)
+  }
   let current = ''
   let revision = 0
   let shade = defaultShade
@@ -135,7 +169,14 @@ export function createExtensionTheme(root: HTMLElement, document: Document, {pre
   }
 
   function clear(preservePalette = false) {
+    active = undefined
     revision++
+    clearTimeout(staticTimer)
+    if (staticUrl) {
+      URL.revokeObjectURL(staticUrl)
+      staticUrl = undefined
+    }
+    delete root.dataset.wallpaper
     if (root.dataset.extensionTheme) for (const key of [...paletteKeys, ...appProperties]) properties.add(key)
     for (const property of properties) {
       if (preservePalette && (paletteKeys.has(property) || appProperties.includes(property))) continue
@@ -195,13 +236,15 @@ export function createExtensionTheme(root: HTMLElement, document: Document, {pre
     }
   }
 
-  function installPalette(plugin: string, mode: Mode, palette: Record<string, string>, material: ReturnType<typeof renderTheme>['material'], parts: string) {
+  function installPalette(plugin: string | undefined, mode: Mode, palette: Record<string, string>, material: ReturnType<typeof renderTheme>['material'], parts: string) {
     const host = themePalette({}, mode)
     for (const [name, value] of Object.entries({ink: host.textPrimary, muted: host.textMuted, base: host.background, panel: host.surface, raised: host.surfaceRaised, accent: host.accent, line: host.border, danger: host.danger, 'action-text': host.accentForeground})) set('--trusted-' + name, value)
-    root.dataset.extensionTheme = plugin
+    if (plugin) root.dataset.extensionTheme = plugin
     backdropSource = material.source
     if (parts) root.dataset.themePaint = parts
+    else delete root.dataset.themePaint
     if (material.zones) root.dataset.themeMaterial = material.zones
+    else delete root.dataset.themeMaterial
     for (const [name, value] of Object.entries({...palette, ...material.tokens})) set(name, value)
   }
   function profileFor(allow: boolean | MaterialProfile): MaterialProfile {
@@ -209,48 +252,139 @@ export function createExtensionTheme(root: HTMLElement, document: Document, {pre
     if (!allow) return 'off'
     return root.dataset.platform === 'android' ? 'android' : 'standard'
   }
-  function apply(candidate: ThemeCandidate | undefined, highContrast: boolean, allow: boolean | MaterialProfile = false) {
-    const allowMaterial = profileFor(allow)
-    const mode = root.dataset.theme === 'light' ? 'light' : 'dark'
-    const key = candidate ? `${candidate.plugin}:${candidate.version}:${candidate.theme.id}:${mode}:${highContrast}:${allowMaterial}` : ''
-    if (candidate && current === key) return false
-    const hadTheme = Boolean(current || root.dataset.extensionTheme)
-    if (!candidate) {
+  function paintStatic(source: string, base: string, settings: Parameters<typeof staticWallpaper>[1]) {
+    const expected = revision
+    staticTimer = setTimeout(async () => {
+      try {
+        const blob = await staticWallpaper(source, settings)
+        if (revision !== expected) return
+        if (staticUrl) URL.revokeObjectURL(staticUrl)
+        staticUrl = blob ? URL.createObjectURL(blob) : undefined
+        setAppBackground(staticUrl, base)
+      } catch {
+        if (revision === expected) setAppBackground(undefined, base)
+      }
+    }, 90)
+  }
+
+  function clearMissingTokens(previous: Record<string, string>, next: Record<string, string>) {
+    for (const key of Object.keys(previous)) {
+      if (!(key in next)) {
+        root.style.removeProperty(key)
+        properties.delete(key)
+      }
+    }
+  }
+
+  function applyWallpaper(candidate: ThemeCandidate | undefined, doc: ThemeDocument, args: {mode: Mode; profile: MaterialProfile; orientation: Orientation; selection: WallpaperSelection; key: string}) {
+    const {mode, profile, orientation, selection, key} = args
+    const {prefs, owner} = selection
+    const {declaration, photo, accent, overrides, blur} = composeWallpaper(doc, mode, selection)
+    const source = photo?.url ?? packagedImage(owner.theme, selection.doc)
+    const crop = photo?.crops[orientation] ?? center
+    const flat = profile === 'static'
+    const previous = active && active.theme === candidate?.theme && active.key === key ? active : undefined
+    const sameImage = previous && previous.source === source
+    const samePaint = sameImage && previous.values === prefs.values
+    const render = samePaint ? previous.render : paletteTokens(declaration, mode, flat ? 'android' : profile, overrides)
+    const {tokens, material, parts} = render
+    const base = tokens['--base']
+    if (!previous) {
+      clear()
+      if (candidate) {
+        applyAssets(candidate.theme, doc)
+        applyStyles(doc)
+      }
+      // Only the original theme is allowed into the public boot cache.
+      saveBootTheme(candidate, doc, undefined, profile)
+    } else {
+      revision++
+      clearTimeout(staticTimer)
+    }
+    active = {theme: candidate?.theme, doc, key, source, values: prefs.values, render}
+    if (!samePaint) {
+      if (previous) clearMissingTokens(previous.render.material.tokens, material.tokens)
+      shade = material.shade
+      const roles = parts.split(' ').includes('canvas') ? parts : ('canvas ' + parts).trim()
+      // With no theme selected, keep the host's own CSS variables and selectors.
+      const palette = candidate ? tokens : {}
+      if (!candidate) {
+        for (const name of ['--cyan', '--extension-theme-accent-text']) {
+          if (accent) palette[name] = tokens[name]
+          else {
+            root.style.removeProperty(name)
+            properties.delete(name)
+          }
+        }
+      }
+      installPalette(candidate?.plugin, mode, palette, material, roles)
+      set('--bm-canvas-fill', 'transparent')
+    }
+    const filter = material.tokens['--material-filter'] + ' brightness(' + (prefs.values.brightness ?? 100) + '%)'
+    const strength = (prefs.values.opacity ?? 100) / 100
+    root.dataset.wallpaper = flat ? 'static' : 'live'
+    set('--wallpaper-position', crop.x * 100 + '% ' + crop.y * 100 + '%')
+    set('--wallpaper-zoom', String(crop.zoom))
+    set('--wallpaper-opacity', String(strength))
+    set('--material-filter', filter)
+    if (flat && source) {
+      const wash = opacity(base, 1 - strength)
+      set('--wallpaper-wash', 'linear-gradient(' + wash + ', ' + wash + ')')
+      paintStatic(source, base, {crop, filter, blur})
+    } else if (!sameImage) setAppBackground(source, base)
+  }
+
+  function apply(candidate: ThemeCandidate | undefined, highContrast: boolean, allow: boolean | MaterialProfile = false, wallpaper?: WallpaperSelection, orientation: Orientation = 'landscape') {
+    const profile = profileFor(allow)
+    const selection = !preview && !highContrast && profile !== 'off' ? wallpaper : undefined
+    if (!candidate && !selection) {
+      const hadTheme = Boolean(current || root.dataset.extensionTheme)
       clear()
       if (!preview) saveBootTheme()
       return hadTheme
     }
-    const {theme} = candidate
-    let declaration: ThemeDocument
+    const mode = root.dataset.theme === 'light' ? 'light' : 'dark'
+    const key = [candidate?.plugin, candidate?.version, candidate?.theme.id, mode, highContrast, profile, selection?.owner.plugin, selection?.owner.version, selection?.owner.theme.id].join(':')
+    const size = selection && profile === 'static' ? [window.innerWidth, window.innerHeight].join('x') : ''
+    const fingerprint = selection ? [key, selection.serial, orientation, size].join(':') : key
+    if (current === fingerprint) return false
+    let declaration: ThemeDocument = {}
     try {
-      declaration = validateThemeDocument(theme.document)
+      if (candidate) declaration = active?.theme === candidate.theme ? active.doc : validateThemeDocument(candidate.theme.document)
     } catch {
       return false
     }
-    const preservePalette = !highContrast && root.dataset.extensionTheme === candidate.plugin
-    const {tokens: palette, material, parts} = paletteTokens(declaration, mode, allowMaterial)
+    if (selection) {
+      applyWallpaper(candidate, declaration, {mode, profile, orientation, selection, key})
+    } else if (candidate) {
+      applyPackaged(candidate, declaration, {profile, mode, highContrast, suppressImage: Boolean(wallpaper && profile === 'off')})
+    }
+    current = fingerprint
+    return true
+  }
+
+  function applyPackaged(candidate: ThemeCandidate, declaration: ThemeDocument, {profile, mode, highContrast, suppressImage}: {profile: MaterialProfile; mode: Mode; highContrast: boolean; suppressImage: boolean}) {
+    const {theme} = candidate
+    const preservePalette = !highContrast && !root.dataset.wallpaper && root.dataset.extensionTheme === candidate.plugin
     clear(preservePalette)
-    current = key
+    const {tokens, material, parts} = paletteTokens(declaration, mode, profile)
     shade = material.shade
-    const base = palette['--base'] ?? defaults[mode].background
+    const base = tokens['--base'] ?? defaults[mode].background
     if (!highContrast) {
-      installPalette(candidate.plugin, mode, palette, material, parts)
+      installPalette(candidate.plugin, mode, tokens, material, parts)
       if (!preservePalette) themeColor(base)
       applyAssets(theme, declaration)
       applyStyles(declaration)
     }
-
-    applyAppBackground(candidate, declaration, base, highContrast, allowMaterial)
-    return true
+    applyAppBackground(candidate, declaration, base, highContrast || suppressImage, profile)
   }
 
   function applyAppBackground(candidate: ThemeCandidate, declaration: ThemeDocument, base: string, highContrast: boolean, allowMaterial: MaterialProfile) {
     const {theme} = candidate
-    const path = declaration.backgrounds?.app
-    const raw = path && theme.assets[path]
-    const source = validThemeAsset('backgrounds', decodeAsset(raw, THEME_LIMITS.backgrounds)) ? `data:image/png;base64,${raw}` : undefined
+    const source = highContrast ? undefined : packagedImage(theme, declaration)
     const finish = (image: string | undefined, backdrop?: string) => {
       if (!highContrast) setAppBackground(image, base, backdrop)
+      else if (hasAppBackground()) setAppBackground(undefined, base)
       if (!preview) saveBootTheme(candidate, declaration, backdrop, allowMaterial)
     }
     if (!source || typeof Image === 'undefined') {

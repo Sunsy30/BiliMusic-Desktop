@@ -34,14 +34,6 @@ fn font(bytes: &[u8]) -> bool {
         && (1..=3 * 1024 * 1024).contains(&number(bytes, 16))
 }
 
-fn png(bytes: &[u8], size: usize, dimension: u32) -> bool {
-    (45..=size).contains(&bytes.len())
-        && bytes.starts_with(b"\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR")
-        && [number(bytes, 16), number(bytes, 20)]
-            .iter()
-            .all(|value| (1..=dimension).contains(value))
-}
-
 fn theme_document<'a>(
     plugin: &ExecutablePlugin,
     declaration: &'a Value,
@@ -91,8 +83,7 @@ fn load_theme(plugin: &ExecutablePlugin, declaration: &Value) -> Option<ThemeVie
             };
             let compatible = match kind {
                 "fonts" => path.ends_with(".woff2") && font(resource),
-                "icons" => path.ends_with(".png") && png(resource, 64 * 1024, 128),
-                _ => path.ends_with(".png") && png(resource, 768 * 1024, 2048),
+                _ => path.ends_with(".png") && ExecutablePlugin::valid_theme_png(kind, resource),
             };
             if compatible {
                 used += resource.len();
@@ -146,10 +137,12 @@ pub(super) fn preview(mut plugin: ExecutablePlugin) -> Value {
 }
 
 pub(super) fn theme(plugin: &ExecutablePlugin, id: &str) -> Option<ThemeView> {
-    plugin
-        .manifest
-        .contributes
+    // A wallpaper-only package uses the same bounded asset reader, without
+    // taking a slot in the theme picker or changing the selected theme.
+    let entries = &plugin.manifest.contributes;
+    entries
         .get("themes")
+        .or_else(|| entries.get("wallpapers"))
         .and_then(Value::as_array)
         .into_iter()
         .flatten()

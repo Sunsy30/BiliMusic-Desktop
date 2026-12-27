@@ -228,6 +228,11 @@ function verifyFiles(files: ReadonlyMap<string, Uint8Array>, onTheme?: (entry: s
     const document = verifyTheme(files, entry, manifest.minAppVersion)
     onTheme?.(entry, document)
   }
+  for (const {entry} of manifest.contributes?.wallpapers ?? []) {
+    const document = theme.parseWallpaperDocument(textDecoder.decode(files.get(entry)))
+    const asset = files.get(document.backgrounds.app)
+    check(asset && validThemeAsset('backgrounds', asset), `Missing or invalid wallpaper resource: ${document.backgrounds.app}`)
+  }
   for (const iconTheme of manifest.contributes?.iconThemes ?? []) verifyIconTheme(files, iconTheme.entry)
   verifyVisualContributions(files, manifest)
   return manifest

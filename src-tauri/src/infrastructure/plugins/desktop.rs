@@ -201,6 +201,9 @@ impl DesktopState {
     }
 }
 
+// These layers can be enabled together, but at most one provider per layer.
+const EXCLUSIVE_LAYERS: [&str; 2] = ["themes", "wallpapers"];
+
 fn icon_theme_id(
     manifest: &ExecutableManifest,
     current: Option<&IconThemeSelection>,
@@ -238,7 +241,7 @@ struct StagedCandidate {
     version: Version,
     digest: String,
     repairing: bool,
-    active_pure_theme: bool,
+    active_layer: Option<&'static str>,
     active_pure_icon_theme: Option<String>,
     discarded: Option<ExecutablePointer>,
     source: Option<String>,
@@ -850,7 +853,9 @@ impl PluginRegistry {
             version: release.version.clone(),
             digest: release.sha256.clone(),
             repairing,
-            active_pure_theme: enabled && package.manifest.is_pure_theme("themes"),
+            active_layer: EXCLUSIVE_LAYERS
+                .into_iter()
+                .find(|kind| enabled && package.manifest.is_pure_theme(kind)),
             active_pure_icon_theme: (enabled && package.manifest.is_pure_theme("iconThemes"))
                 .then(|| icon_theme_id(&package.manifest, state.selected_icon_theme.as_ref()))
                 .flatten(),
@@ -868,8 +873,14 @@ impl PluginRegistry {
         staged: &[StagedCandidate],
     ) -> Result<(), PluginError> {
         let result = (|| {
-            if let Some(theme) = staged.iter().rev().find(|row| row.active_pure_theme) {
-                self.disable_other_themes(next, catalog, "themes", Some(&theme.id))?;
+            for kind in EXCLUSIVE_LAYERS {
+                if let Some(layer) = staged
+                    .iter()
+                    .rev()
+                    .find(|row| row.active_layer == Some(kind))
+                {
+                    self.disable_other_themes(next, catalog, kind, Some(&layer.id))?;
+                }
             }
             if let Some((row, id)) = staged
                 .iter()
@@ -1275,8 +1286,10 @@ impl PluginRegistry {
         catalog: &DesktopCatalog,
         manifest: &ExecutableManifest,
     ) -> Result<(), PluginError> {
-        if manifest.is_pure_theme("themes") {
-            self.disable_other_themes(state, catalog, "themes", Some(&manifest.id))?;
+        for kind in EXCLUSIVE_LAYERS {
+            if manifest.is_pure_theme(kind) {
+                self.disable_other_themes(state, catalog, kind, Some(&manifest.id))?;
+            }
         }
         if manifest.is_pure_theme("iconThemes")
             && let Some(id) = icon_theme_id(manifest, state.selected_icon_theme.as_ref())
