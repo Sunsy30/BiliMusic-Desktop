@@ -37,6 +37,6 @@ it('sends the native index when switching mode', async () => {
   expect(vi.mocked(invoke).mock.calls).toEqual([
     ['plugin:android-player|control', {action: 'widgetLyricMode', value: 0}],
     ['plugin:android-player|control', {action: 'widgetLyricMode', value: 1}],
-    ['plugin:android-player|control', {action: 'widgetLyricMode', value: 2}],
+    ['plugin:android-player|control', {action: 'widgetLyricMode', value: 2}]
   ])
 })
