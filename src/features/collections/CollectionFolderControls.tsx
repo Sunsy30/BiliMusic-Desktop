@@ -152,8 +152,10 @@ export function FolderMenu({
   onSearchAll,
   onChanged,
   onRemoved,
+  themeVariant = 'plain',
   creator = false
 }: {
+  readonly themeVariant?: 'plain' | 'toolbar'
   readonly creator?: boolean
   readonly folder: FolderInfo
   readonly contextPosition?: MenuPosition
@@ -167,7 +169,7 @@ export function FolderMenu({
   const [action, setAction] = useState<'rename' | 'delete' | 'icon'>()
   return (
     <>
-      <ActionMenu sheet label={`${creator ? '关注文件夹' : '收藏夹'}操作：${folder.name}`} contextPosition={contextPosition} triggerAttributes={{'data-theme-variant': 'toolbar'}}>
+      <ActionMenu sheet label={`${creator ? '关注文件夹' : '收藏夹'}操作：${folder.name}`} contextPosition={contextPosition} triggerAttributes={{'data-theme-variant': themeVariant}}>
         {close => (
           <>
             {onOpen && (

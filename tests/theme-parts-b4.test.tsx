@@ -85,6 +85,17 @@ describe('M1 B4 toolbar button markers', () => {
     }
   })
 
+  test('folder cards use plain menus and only the active folder toolbar opts in', async () => {
+    const menu = await source('src/features/collections/CollectionFolderControls.tsx')
+    assert.ok(menu.includes("themeVariant = 'plain'"))
+    assert.ok(menu.includes("triggerAttributes={{'data-theme-variant': themeVariant}}"))
+    for (const view of ['CreatorsView', 'CollectionsView']) {
+      const code = await source('src/features/collections/' + view + '.tsx')
+      assert.match(code, /<FolderMenu\s+themeVariant="toolbar"/)
+      assert.doesNotMatch(code, /<FolderMenu[^>]*themeVariant[^>]*contextPosition/)
+    }
+  })
+
   test('playlist card and queue row menus stay plain while playlist toolbars opt into toolbar', async () => {
     const playlistEntry = await source('src/features/library/PlaylistEntry.tsx')
     assert.match(playlistEntry, /themeVariant = 'plain'/)

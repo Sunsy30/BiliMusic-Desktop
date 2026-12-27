@@ -45,7 +45,7 @@ type ActionProps = Omit<ComponentPropsWithoutRef<'button'>, 'children' | 'aria-l
 
 export function FloatingListAction({label, short, icon, danger, title = label, ...props}: Readonly<ActionProps>) {
   const inheritedVariant = useContext(ListToolbarVariant)
-  const variant = inheritedVariant ? (danger ? 'danger' : inheritedVariant) : undefined
+  const variant = inheritedVariant && danger ? 'danger' : inheritedVariant
   return (
     <button {...props} type="button" className={danger ? 'ui-btn ui-btn-ghost action-danger' : 'ui-btn ui-btn-ghost'} data-theme-part={variant ? 'button' : undefined} data-theme-variant={variant} aria-label={label} title={title}>
       {icon}

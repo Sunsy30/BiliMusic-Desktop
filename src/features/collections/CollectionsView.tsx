@@ -268,7 +268,7 @@ export function CollectionsView({
       {root && <FolderEditor iconOnly action="create" disabled={organizer.editing} onDone={refresh} />}
       {searchTrigger}
       {sortControl}
-      {!root && folder && <FolderMenu folder={folder} onChanged={refresh} onRemoved={() => onFolderRemoved?.(folder.id)} />}
+      {!root && folder && <FolderMenu themeVariant="toolbar" folder={folder} onChanged={refresh} onRemoved={() => onFolderRemoved?.(folder.id)} />}
     </div>
   )
   const compactActions = (
@@ -279,7 +279,7 @@ export function CollectionsView({
         <>
           {searchTrigger}
           {sortControl}
-          {!root && folder && <FolderMenu folder={folder} onChanged={refresh} onRemoved={() => onFolderRemoved?.(folder.id)} onOrganize={organizer.start} organizeDisabled={!organizer.canEdit} onSearchAll={onSearchAll} />}
+          {!root && folder && <FolderMenu themeVariant="toolbar" folder={folder} onChanged={refresh} onRemoved={() => onFolderRemoved?.(folder.id)} onOrganize={organizer.start} organizeDisabled={!organizer.canEdit} onSearchAll={onSearchAll} />}
         </>
       )}
     </div>

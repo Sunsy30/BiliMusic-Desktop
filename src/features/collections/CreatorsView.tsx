@@ -237,6 +237,7 @@ export function CreatorsView({
               .filter(f => f.id === selectedFolder)
               .map(folder => (
                 <FolderMenu
+                  themeVariant="toolbar"
                   key={folder.id}
                   creator
                   folder={folder}
