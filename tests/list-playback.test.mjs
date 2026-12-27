@@ -11,7 +11,7 @@ const {configureQueueIdGenerator, defaultQueueId, newQueue, legacyQueue, replace
 const row = (cid, resolveParts = false) => ({id: `bilibili:BV123:${cid}`, source: {provider: 'bilibili', bvid: 'BV123', cid}, title: 'part', resolveParts})
 
 const sharedMocks = {
-  visibility: `import {create} from 'zustand'; export const useContentVisibility=create(()=>({session:'test-session',rules:[]})); export const ensureVisibility=async()=>{};`,
+  visibility: `import {create} from 'zustand'; export const useContentVisibility=create(()=>({session:'test-session',rules:[]})); export const ensureVisibility=async()=>{await globalThis[globalThis.fixtureName]?.visibility;useContentVisibility.setState({session:'test-session'})};`,
   positions: `export const playbackPositionScope=async()=>undefined; export const readPlaybackPosition=async()=>globalThis[globalThis.fixtureName]?.checkpoint ?? 0; export const readPlaybackCheckpoint=async()=>globalThis[globalThis.fixtureName]?.readCheckpoint?.() ?? null; export const writePlaybackPosition=async(...args)=>globalThis[globalThis.fixtureName]?.writes?.push(args); export const usablePlaybackPosition=p=>p;`,
   media: `export const videoDetailFromTrack=()=>({parts:[]});`,
   pages: `export const getVideoPages=async()=>[];`,
@@ -23,7 +23,7 @@ const sharedMocks = {
 }
 
 const storeBuild = await build({
-  stdin: {contents: "export * from './src/features/player/playerStore';export * from './src/features/player/offlinePlayback'", resolveDir: process.cwd()},
+  stdin: {contents: "export * from './src/services/contentVisibility';export * from './src/features/player/playerStore';export * from './src/features/player/offlinePlayback'", resolveDir: process.cwd()},
   bundle: true,
   write: false,
   format: 'cjs',
@@ -813,23 +813,145 @@ test('R07: offline resume resolves an unexpanded whole-BV row with explicit loca
   assert.equal(offline.audio[0].currentTime, 42)
 })
 
-test('R07: latest selection wins while both clicks are waiting on the same offline library', async t => {
-  const {store, module} = setupDesktop()
-  const [a, b] = [1, 2].map(reviewTrack)
+function startOfflineLoads(t, module) {
   const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
   Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {onLine: false}})
-  const {promise, resolve} = Promise.withResolvers()
-  const dispose = module.startOfflinePlayback(() => promise)
+  const loads = []
+  const dispose = module.startOfflinePlayback(() => {
+    const task = Promise.withResolvers()
+    loads.push(task)
+    return task.promise
+  })
   t.after(() => {
     dispose()
     if (previous) Object.defineProperty(globalThis, 'navigator', previous)
     else delete globalThis.navigator
   })
+  return {loads, dispose}
+}
+
+test('offline play waits for the replacement index when the stale load finishes first', async t => {
+  const {store, module, audio} = setupDesktop()
+  const {loads} = startOfflineLoads(t, module)
+  const song = reviewTrack(1)
+  const play = store.getState().play(song)
+  window.dispatchEvent(new Event('bilimusic-offline-files-changed'))
+  loads[0].resolve([reviewTrack(2)])
+  await setImmediate()
+  assert.equal(module.useOfflinePlayback.getState().library, null)
+  assert.equal(audio.length, 0)
+  loads[1].resolve([song])
+  await play
+  assert.equal(store.getState().current?.id, song.id)
+  assert.equal(audio[0].plays, 1)
+})
+
+test('offline list playback follows the latest refresh without waiting for stalled loads', async t => {
+  const {store, module, audio} = setupDesktop()
+  const {loads} = startOfflineLoads(t, module)
+  const [a, b] = [1, 2].map(reviewTrack)
+  const entries = [a, b].map(track => trackListEntry(track))
+  const select = index => store.getState().applyListPlayback({entries, selection: {kind: 'index', index}})
+  const first = select(0)
+  window.dispatchEvent(new Event('bilimusic-library-synced'))
+  const later = select(1)
+  window.dispatchEvent(new Event('offline'))
+  loads[2].resolve([a, b])
+  await setImmediate()
+  assert.equal(store.getState().current?.id, b.id)
+  await Promise.all([first, later])
+  loads[1].resolve([a])
+  loads[0].reject(new Error('stale load'))
+  await setImmediate()
+  assert.equal(module.useOfflinePlayback.getState().library.byId.has(b.id), true)
+  assert.equal(audio[0].plays, 1)
+})
+
+for (const source of ['track', 'list']) {
+  test(`pausing during an offline refresh cancels the pending ${source} selection`, async t => {
+    const {store, module, audio} = setupDesktop()
+    const [a, b] = [1, 2].map(reviewTrack)
+    await store.getState().play(a)
+    const {loads} = startOfflineLoads(t, module)
+    const next = source === 'track' ? store.getState().play(b) : store.getState().playFromList([a, b], b.id)
+    window.dispatchEvent(new Event('bilimusic-library-synced'))
+    await store.getState().toggle()
+    loads[1].resolve([a, b])
+    loads[0].resolve([a])
+    await next
+    assert.equal(store.getState().current?.id, a.id)
+    assert.equal(store.getState().status, 'paused')
+    assert.equal(audio[0].plays, 1)
+  })
+}
+
+for (const source of ['track', 'list']) {
+  test(`pausing before visibility and offline data are ready cancels the pending ${source} selection`, async t => {
+    const {store, module, audio} = setupDesktop()
+    const [a, b] = [1, 2].map(reviewTrack)
+    await store.getState().play(a)
+    const {loads} = startOfflineLoads(t, module)
+    const visibility = Promise.withResolvers()
+    module.useContentVisibility.setState({session: ''})
+    globalThis.desktopFixture.visibility = visibility.promise
+    const next = source === 'track' ? store.getState().play(b) : store.getState().playFromList([a, b], b.id)
+    window.dispatchEvent(new Event('bilimusic-library-synced'))
+    await store.getState().toggle()
+    visibility.resolve()
+    await setImmediate()
+    loads[1].resolve([a, b])
+    loads[0].resolve([a])
+    await next
+    assert.equal(store.getState().current?.id, a.id)
+    assert.equal(store.getState().status, 'paused')
+    assert.equal(audio[0].plays, 1)
+  })
+}
+
+test('switching accounts releases an offline click without using the next account index', async t => {
+  const {store, module, audio} = setupDesktop()
+  const {loads} = startOfflineLoads(t, module)
+  const song = reviewTrack(1)
+  const click = store.getState().play(song)
+  await module.resetPlayerForAccount()
+  window.dispatchEvent(new Event('bilimusic-account-changed'))
+  loads[1].resolve([song])
+  await module.waitForOfflineLibrary()
+  assert.equal(await Promise.race([click.then(() => true), setImmediate(false)]), true)
+  loads[0].resolve([])
+  await setImmediate()
+  assert.equal(module.useOfflinePlayback.getState().library.byId.has(song.id), true)
+  assert.equal(audio.length, 0)
+})
+
+for (const event of ['online', 'dispose', 'failure']) {
+  test(`offline wait ends on ${event} even if an older read never finishes`, async t => {
+    const {module} = setupDesktop()
+    const {loads, dispose} = startOfflineLoads(t, module)
+    const waiting = module.waitForOfflineLibrary().then(() => true)
+    window.dispatchEvent(new Event('bilimusic-library-synced'))
+    if (event === 'dispose') dispose()
+    if (event === 'online') {
+      navigator.onLine = true
+      window.dispatchEvent(new Event('online'))
+    }
+    if (event === 'failure') loads[1].reject(new Error('index unavailable'))
+    assert.equal(await Promise.race([waiting, setImmediate(false)]), true)
+    loads[0].resolve([reviewTrack(1)])
+    await setImmediate()
+    assert.equal(module.useOfflinePlayback.getState().library, null)
+  })
+}
+
+test('R07: latest selection wins while both clicks are waiting on the same offline library', async t => {
+  const {store, module} = setupDesktop()
+  const [a, b] = [1, 2].map(reviewTrack)
+  const {loads} = startOfflineLoads(t, module)
   const entries = [a, b].map(track => trackListEntry(track))
   const first = store.getState().applyListPlayback({entries, selection: {kind: 'index', index: 0}})
   await setImmediate()
   const later = store.getState().applyListPlayback({entries, selection: {kind: 'index', index: 1}})
-  resolve([a, b])
+  loads[0].resolve([a, b])
   await Promise.all([first, later])
   assert.equal(store.getState().current?.id, b.id)
 })

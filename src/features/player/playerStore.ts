@@ -839,14 +839,14 @@ type PlayerStoreAccess = {
 
 // Two selections can wait on the same library load before either installs a queue.
 let selectionRevision = 0
-type PlaybackIntentStamp = {selection: number; epoch: number; sleep: number; queue: number; play: number}
+type PlaybackIntentStamp = {selection: number; epoch: number; sleep: number; queue: number; play: number; pause: number}
 
 function beginPlaybackSelection(): PlaybackIntentStamp {
-  return {selection: ++selectionRevision, epoch: accountEpoch(), sleep: sleepPauseRevision, queue: queueIntent, play: playRequest}
+  return {selection: ++selectionRevision, epoch: accountEpoch(), sleep: sleepPauseRevision, queue: queueIntent, play: playRequest, pause: entryPlayer.pauseCount}
 }
 
 function playbackIntentStillValid(initial: PlaybackIntentStamp, requirePlayRequest: boolean) {
-  return !accountResetting && initial.selection === selectionRevision && initial.epoch === accountEpoch() && initial.sleep === sleepPauseRevision && initial.queue === queueIntent && (!requirePlayRequest || initial.play === playRequest)
+  return !accountResetting && initial.selection === selectionRevision && initial.epoch === accountEpoch() && initial.sleep === sleepPauseRevision && initial.queue === queueIntent && (!requirePlayRequest || (initial.play === playRequest && initial.pause === entryPlayer.pauseCount))
 }
 
 async function listPlaybackReady(mode: ListPlaybackModeValue, initial: PlaybackIntentStamp): Promise<boolean> {
@@ -1018,13 +1018,14 @@ export const usePlayerStore = create<PlayerState>()(
         }
         if (!isMobile && desktopSleep.check()) return
         const visibilityEpoch = accountEpoch(),
-          sleepRevision = sleepPauseRevision
+          sleepRevision = sleepPauseRevision,
+          pause = entryPlayer.pauseCount
         if (!useContentVisibility.getState().session) await ensureVisibility()
-        if (accountResetting || visibilityEpoch !== accountEpoch() || sleepRevision !== sleepPauseRevision || (selection !== undefined && selection !== selectionRevision)) return
+        if (accountResetting || pause !== entryPlayer.pauseCount || visibilityEpoch !== accountEpoch() || sleepRevision !== sleepPauseRevision || (selection !== undefined && selection !== selectionRevision)) return
         const offlineRequest = playRequest
         if (useOfflinePlayback.getState().offline) {
           await waitForOfflineLibrary()
-          if (visibilityEpoch !== accountEpoch() || offlineRequest !== playRequest || sleepRevision !== sleepPauseRevision || (selection !== undefined && selection !== selectionRevision)) return
+          if (pause !== entryPlayer.pauseCount || visibilityEpoch !== accountEpoch() || offlineRequest !== playRequest || sleepRevision !== sleepPauseRevision || (selection !== undefined && selection !== selectionRevision)) return
           const local = offlineEntries(track).find(part => entryAllowed(part, queueTrackOrigins(get(), track), useContentVisibility.getState().rules))
           if (!local) return
           track = local
