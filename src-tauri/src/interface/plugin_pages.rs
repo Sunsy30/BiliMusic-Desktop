@@ -697,11 +697,9 @@ pub async fn extension_standard_view(
             host.cancel_page_jobs(&owner.owner.id, &page);
             owner.runtime.page_closed(&page);
         }
-        Some("suspend") => {
-            if !owner.runtime.page_is_closed(&page) {
-                host.cancel_page_jobs(&owner.owner.id, &page);
-                owner.runtime.page_suspended(&page);
-            }
+        Some("suspend") if !owner.runtime.page_is_closed(&page) => {
+            host.cancel_page_jobs(&owner.owner.id, &page);
+            owner.runtime.page_suspended(&page);
         }
         _ => {}
     }
