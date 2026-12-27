@@ -26,7 +26,7 @@ function deferred<T>(): Deferred<T> {
   return {promise, resolve: settle}
 }
 
-function createHarness() {
+function createHarness(pages?: Occurrence[][]) {
   const played: Track[] = []
   const errors: unknown[] = []
   let pendingPage: Deferred<Occurrence[]> | undefined
@@ -37,6 +37,7 @@ function createHarness() {
     details: async ids => ids.map(id => ({sourceEntryId: id, title: id, playback: {kind: 'track', track: id}})),
     resolve: async () => undefined,
     more: () => {
+      if (pages) return Promise.resolve(pages.shift() ?? [])
       pendingPage = deferred<Occurrence[]>()
       return pendingPage.promise
     }
@@ -125,3 +126,10 @@ for (const mode of ['one', 'off'] as const)
     await step
     expect(played.map(t => t.id)).toEqual(['track-1', 'track-3'])
   })
+
+test('pagination crosses an entirely hidden page without wrapping', async () => {
+  const {engine, played, rows} = createHarness([[{...occurrence(3), hidden: true}], [occurrence(4)]])
+  await engine.select(rows[1].queueEntryId)
+  await engine.advance(1, true)
+  expect(played.map(row => row.id)).toEqual(['track-2', 'track-4'])
+})

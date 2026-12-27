@@ -9,7 +9,7 @@ const data = entries(3000).map(({sourceEntryId, title, artist}) => ({sourceEntry
 const ids = data.map(row => row.sourceEntryId)
 const digest = await orderDigest(ids)
 const track = {id: 'same', durationSeconds: 120, artist: 'artist', title: 'same', source: {bvid: 'BV1234567890', cid: 345, page: 1}}
-function setup({continuous = false, block, intercept, extensionDigest = 'b'.repeat(64)} = {}) {
+function setup({continuous = false, pageSize = 2, total = data.length, unavailable, block, intercept, extensionDigest = 'b'.repeat(64)} = {}) {
   const requests = [],
     played = [],
     errors = []
@@ -45,13 +45,15 @@ function setup({continuous = false, block, intercept, extensionDigest = 'b'.repe
       if (method === 'resolve') {
         requests.push(input.sourceEntryId)
         await block?.(input.sourceEntryId)
+        if (unavailable?.(input.sourceEntryId)) return {kind: 'unavailable'}
         return {kind: 'track', track: ref}
       }
       await intercept?.(input)
       const base = {directory, listRevision: 'v1', reread: !continuous}
       if (continuous) {
         const offset = Number(cursor ?? 0)
-        return {...base, continuous: true, items: data.slice(offset, offset + 2), next: String(offset + 2)}
+        const end = Math.min(offset + pageSize, total)
+        return {...base, continuous: true, items: data.slice(offset, end), ...(end < total && {next: String(end)})}
       }
       if (entries) return {...base, total: data.length, items: entries.map(key => data[ids.indexOf(key)]).reverse()}
       return {...base, total: data.length, items: orderOffset ? [] : data.slice(0, limit), order: {offset: orderOffset, ids: ids.slice(orderOffset, orderOffset + 200), digest}}
@@ -138,6 +140,85 @@ test('continuous results extend only at the tail and metadata does not choose th
   assert.deepEqual(requests, ids.slice(1, 3))
   assert.equal(Object.values(engine.queue.sources)[0].orderDigest, await orderDigest(ids.slice(0, 4)))
 })
+for (const pageSize of [1, 2, 3, 4]) {
+  test(`automatic skip reaches the same playable entry with page size ${pageSize}`, async () => {
+    const {play, engine, requests, played, errors} = setup({continuous: true, pageSize, unavailable: id => id === ids[1] || id === ids[2]})
+    await play(0)
+    await setImmediate()
+    await engine.advance(1, true)
+    assert.deepEqual(requests, ids.slice(0, 4))
+    assert.equal(engine.queue.current, engine.queue.entries[3].queueEntryId)
+    assert.equal(played.length, 2)
+    assert.deepEqual(errors, [])
+  })
+}
+
+test('automatic skip loads the next page before wrapping in repeat-all mode', async () => {
+  const {play, engine, player, requests} = setup({continuous: true, unavailable: id => id === ids[1]})
+  player.repeatMode = 'all'
+  await play(0)
+  await setImmediate()
+  await engine.advance(1, true)
+  assert.deepEqual(requests, ids.slice(0, 3))
+  assert.equal(engine.queue.current, engine.queue.entries[2].queueEntryId)
+})
+
+test('automatic skip stops at the end of a finite list without fetching the last page again', async () => {
+  const cursors = []
+  const {play, engine, requests, played, errors} = setup({
+    continuous: true,
+    total: 3,
+    unavailable: id => id !== ids[0],
+    intercept: input => cursors.push(input.cursor)
+  })
+  await play(0)
+  await setImmediate()
+  await engine.advance(1, true)
+  assert.deepEqual(cursors, [undefined, '2'])
+  assert.deepEqual(requests, ids.slice(0, 3))
+  assert.equal(played.length, 1)
+  assert.equal(errors.length, 1)
+})
+
+test('automatic skip stops after a bounded number of pages when no remaining entry is playable', async () => {
+  const cursors = []
+  const {play, engine, requests, played, errors} = setup({
+    continuous: true,
+    unavailable: id => id !== ids[0],
+    intercept: input => cursors.push(input.cursor)
+  })
+  await play(0)
+  await setImmediate()
+  await engine.advance(1, true)
+  assert.deepEqual(cursors, [undefined, '2', '4', '6', '8', '10'])
+  assert.deepEqual(requests, ids.slice(0, 12))
+  assert.equal(played.length, 1)
+  assert.equal(errors.length, 1)
+})
+
+for (const action of ['pause', 'select']) {
+  test(`${action} during automatic skip prevents a late page from starting playback`, async () => {
+    const gate = Promise.withResolvers()
+    const {play, engine, played, errors, requests} = setup({
+      continuous: true,
+      unavailable: id => id === ids[1],
+      intercept: input => (input.cursor ? gate.promise : undefined)
+    })
+    await play(0)
+    await setImmediate()
+    const advancing = engine.advance(1, true)
+    await setImmediate()
+    if (action === 'pause') engine.notePause()
+    else await engine.select(engine.queue.entries[0].queueEntryId)
+    gate.resolve()
+    await advancing
+    assert.equal(engine.queue.entries.length, 4)
+    assert.deepEqual(requests, ids.slice(0, 2))
+    assert.equal(played.length, action === 'pause' ? 1 : 2)
+    assert.deepEqual(errors, [])
+  })
+}
+
 test('queue edits respect next requests, repeat-one, visibility and duplicate bindings', async () => {
   const {play, read, edit, engine, player, requests} = setup({continuous: true})
   await play(0)
@@ -381,4 +462,13 @@ test('plugin upgrade rejects old bindings until the matching package returns', a
   registry.reconcile([extension])
   assert.equal(await engine.select(pendingRow.queueEntryId), true)
   assert.equal(requests.length > before, true)
+})
+test('finite list of exactly 6 pages, repeat-all still wraps after end', async () => {
+  const {play, engine, player, played, errors} = setup({continuous: true, total: 6, pageSize: 1, unavailable: id => id !== ids[0]})
+  player.repeatMode = 'all'
+  await play(0)
+  await setImmediate()
+  await engine.advance(1, true)
+  assert.deepEqual(errors, [])
+  assert.equal(played.length, 2)
 })

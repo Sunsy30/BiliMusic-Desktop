@@ -123,6 +123,7 @@ export async function prepareSource(owner: Owner, directory: ContentDirectory, s
       latestPage(directory, current)
       return track
     },
+    hasMore: () => Boolean(current.next),
     more: current.continuous
       ? async cancel => {
           checkOwner(owner, cancel)

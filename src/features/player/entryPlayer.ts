@@ -22,6 +22,7 @@ export type QueueSourceAdapter = {
   hydrate?: (signal: AbortSignal, explicitSelection?: boolean) => Promise<void>
   details: (ids: string[], signal: AbortSignal) => Promise<ContentEntry[]>
   resolve: (item: ContentEntry, signal: AbortSignal) => Promise<Track | undefined>
+  hasMore?: () => boolean
   more?: (signal: AbortSignal) => Promise<Occurrence[]>
 }
 function adapterBinding(adapter: QueueSourceAdapter): PluginSourceBinding | undefined {
@@ -61,6 +62,8 @@ type Ports = {
   ahead?: () => boolean
 }
 type Edit = Parameters<typeof editEntries>[2]
+// A continuous source may keep returning new pages with no playable entries.
+const MAX_PAGES_PER_ADVANCE = 5
 function atSourceTail(queue: EntryQueue, direction: -1 | 1) {
   const source = queue.entries.at(-1)?.sourceId
   if (direction !== 1 || !source) return false
@@ -666,49 +669,74 @@ export class EntryPlayer {
     this.schedule()
     return true
   }
-  private async extend(q: EntryQueue) {
+  private async extendTail(q: EntryQueue, pages: number) {
     const id = q.entries.at(-1)?.sourceId
     const source = id ? this.sources.get(id) : undefined
-    if (!source?.more || source.signal.aborted || this.ports.offline()) return
-    const extra = await source.more(this.metadata.signal)
-    const active = this.queue
-    if (!id || !active?.sources[id] || active.queueId !== q.queueId || !extra.length || source.signal.aborted) return
-    const rows = extra.map(row => (row.sourceId === id ? row : {...row, sourceId: id}))
-    this.change({kind: 'insert', where: 'last', rows, sources: {[id]: adapterOrigin(source)}})
-  }
-  private async extendTail(q: EntryQueue, ended: boolean) {
-    if (ended && this.ports.read().repeatMode === 'one') return true
+    if (!id || !source?.more || source.signal.aborted || this.ports.offline() || source.hasMore?.() === false) return 'end'
+    if (pages >= MAX_PAGES_PER_ADVANCE) {
+      this.ports.stopped(new Error('连续多页没有可播放的歌曲'))
+      return 'stop'
+    }
     const intent = this.intent
     const pause = this.pauseRevision
     const beforePause = () => this.intent === intent && this.pauseRevision === pause && !this.pausedByUser
     try {
-      await this.extend(q)
+      const extra = await source.more(this.metadata.signal)
+      const active = this.queue
+      if (!active?.sources[id] || active.queueId !== q.queueId || source.signal.aborted || this.sources.get(id) !== source) return 'stop'
+      if (extra.length) {
+        const rows = extra.map(row => (row.sourceId === id ? row : {...row, sourceId: id}))
+        this.change({kind: 'insert', where: 'last', rows, sources: {[id]: adapterOrigin(source)}})
+      }
+      return extra.length ? 'added' : 'end'
     } catch (error) {
       if (beforePause() && this.queue?.queueId === q.queueId) this.ports.stopped(error)
-      return false
+      return 'stop'
     }
-    return beforePause() && this.queue?.queueId === q.queueId && this.queue.current === q.current
+  }
+  private shouldExtend(q: EntryQueue, direction: -1 | 1, ended: boolean) {
+    return !(ended && this.ports.read().repeatMode === 'one') && atSourceTail(q, direction)
+  }
+  private canContinueTail(result: string, q: EntryQueue, intent: number, pause: number) {
+    return result !== 'stop' && !!q.current && this.canStart(q.queueId, q.current, intent, pause)
   }
   async advance(direction: -1 | 1, ended = false) {
     const q = this.queue
-    if (!q) return
-    if (atSourceTail(q, direction) && !(await this.extendTail(q, ended))) return
-    await this.traverse(q, direction, ended)
+    if (q) await this.traverse(q, direction, ended)
   }
-  private async traverse(q: EntryQueue, direction: 1 | -1, ended: boolean) {
+  private async traverse(q: EntryQueue, direction: -1 | 1, ended: boolean) {
     const visited = new Set<string>()
-    const budget = q.entries.length
-    while (visited.size < budget && this.queue?.queueId === q.queueId) {
+    let pages = 0
+    while (this.queue?.queueId === q.queueId) {
+      const active = this.queue
+      if (this.shouldExtend(active, direction, ended)) {
+        const intent = this.intent
+        const pause = this.pauseRevision
+        const result = await this.extendTail(active, pages++)
+        if (!this.canContinueTail(result, active, intent, pause)) return
+        if (result === 'added') continue
+      }
       const state = this.ports.read()
-      const next = this.order.choose(state, direction, ended)
-      if (!next || visited.has(next.id)) break
+      const next = this.nextUnvisited(state, direction, ended, visited)
+      if (!next) break
       visited.add(next.id)
       const expected = this.intent + 1
       const pause = this.pauseRevision
       if (await this.select(next.id, {shuffle: next.shuffle}, ended)) return
-      if (!ended || expected !== this.intent || pause !== this.pauseRevision) return
-      if (state.repeatMode === 'one') break
+      if (!this.canSkipUnavailable(q, next.id, expected, pause, ended)) return
     }
+    this.stopTraversal(q, visited)
+  }
+  private canSkipUnavailable(q: EntryQueue, id: string, expected: number, pause: number, ended: boolean) {
+    return ended && this.canStart(q.queueId, id, expected, pause)
+  }
+  private stopTraversal(q: EntryQueue, visited: Set<string>) {
     if (this.queue?.queueId === q.queueId) this.ports.stopped(visited.size ? new Error('当前队列没有可播放的歌曲') : undefined)
+  }
+  private nextUnvisited(state: State, direction: -1 | 1, ended: boolean, visited: Set<string>) {
+    if (state.repeatMode === 'one' && visited.size) return
+    if (!state.occurrences || visited.size >= state.occurrences.entries.length) return
+    const next = this.order.choose(state, direction, ended)
+    return next && !visited.has(next.id) ? next : undefined
   }
 }

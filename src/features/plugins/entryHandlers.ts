@@ -436,6 +436,7 @@ function freshAdapter(record: RecoveryRecord, source: ContentSource, sessionFor?
     return next
   }
   if (record.continuous) {
+    adapter.hasMore = () => !snapshot || snapshot.ids.length > record.admittedIds.length || Boolean(snapshot.next)
     adapter.more = async cancel => {
       check(cancel)
       const admitted = record.admittedIds.length
