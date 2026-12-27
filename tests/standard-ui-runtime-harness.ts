@@ -2,10 +2,19 @@ import {createRequire} from 'node:module'
 import {mkdir, mkdtemp, readFile, rm, symlink, writeFile} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
+import {fileURLToPath, pathToFileURL} from 'node:url'
 import {createContext, runInContext, type Context} from 'node:vm'
 import {build} from 'esbuild'
-import {buildProject} from '../packages/plugin-tools/dist/project.mjs'
-import {readPluginArchive} from '../packages/plugin-tools/dist/archive.js'
+
+type ProjectTools = {
+  buildProject(path: string, options: {write: boolean}): Promise<{bytes: Uint8Array}>
+}
+type ArchiveTools = {
+  readPluginArchive(input: Uint8Array): {files: Map<string, Uint8Array>}
+}
+const toolsModule = (name: string) => import(/* @vite-ignore */ pathToFileURL(fileURLToPath(new URL(`../packages/plugin-tools/dist/${name}`, import.meta.url))).href) as Promise<unknown>
+const {buildProject} = (await toolsModule('project.mjs')) as ProjectTools
+const {readPluginArchive} = (await toolsModule('archive.js')) as ArchiveTools
 
 export const ROOT = process.cwd()
 export type Frame = {type: string; id?: number; method?: string; args?: unknown[]; page?: string; pageGeneration?: number; event?: {type: string; page?: string; generation?: number; pages?: {page: string; generation: number}[]}}
