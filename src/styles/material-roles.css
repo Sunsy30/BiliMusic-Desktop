@@ -155,6 +155,12 @@
 :root[data-layout='mobile'][data-extension-theme][data-theme-paint~='control-selected'] .segmented-tabs > .segmented-tab-indicator {
   background: var(--bm-control-selected-fill);
 }
+/* Extended themes draw the selected tab with button[tab]; hide the host indicator. */
+:root[data-extension-theme] .segmented-tabs > .segmented-tab-indicator,
+:root[data-layout="desktop"][data-extension-theme] :is(.listening-tabs,.library-tabs).segmented-tabs > .segmented-tab-indicator,
+:root[data-layout="mobile"][data-extension-theme] :is(.library-tabs,.listening-tabs).segmented-tabs > .segmented-tab-indicator {
+  display: none;
+}
 /* These values are supplied from the host's built-in palette, never from
    a theme recipe. Protect the foreground, typography and action semantics. */
 :root[data-extension-theme][data-theme] [data-host-trusted][data-host-trusted],
