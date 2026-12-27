@@ -1283,6 +1283,43 @@ test('real store toggle pause during cold first browse keeps paused after hydrat
   assert.equal(audio.at(-1)?.paused, true)
 })
 
+test('reselecting the same song after pause during first browse starts playback exactly once', async () => {
+  const rows = makeRows('reselect', 5)
+  const started = Promise.withResolvers()
+  const gate = Promise.withResolvers()
+  const h = createRealHarness({
+    rows,
+    providerOptions: {
+      hooks: {
+        onBrowse: () => {
+          started.resolve()
+          return gate.promise
+        }
+      }
+    }
+  })
+  await playOldTrack(h)
+  const play = () => playFromHarness(h, rows[0])
+  await play()
+  await started.promise
+  await h.store.getState().toggle()
+  assert.equal(h.store.getState().status, 'paused')
+  const retry = await play()
+  const duplicate = await play()
+  gate.resolve()
+
+  assert.equal(duplicate.queueId, retry.queueId)
+  await until(() => h.store.getState().status === 'playing', 'reselection after pause', 2000)
+  await tick()
+  assert.equal(h.store.getState().current.id, expectedTrackId(rows[0]))
+  assert.equal(h.simulator.calls.filter(call => call.method === 'resolve').length, 1)
+  assert.equal(
+    h.audio.reduce((total, audio) => total + audio.plays, 0),
+    2
+  )
+  assertClean(h)
+})
+
 test('late first browse timeout after switching to manual track keeps playing', async () => {
   const rows = makeRows('song', 5)
   const started = Promise.withResolvers()
@@ -1592,6 +1629,25 @@ test('warm concurrent playList calls share admission and only the first acknowle
   await tick()
   assert.equal(h.played.length, 1)
   assert.equal(h.simulator.calls.filter(call => call.method === 'resolve').length, 1)
+  assertClean(h)
+})
+
+test('a delayed pre-pause acknowledgement cannot start or consume a warm reselection', async () => {
+  const rows = makeRows('warm-reselect', 4)
+  const h = createHarness({rows})
+  await warmDirectory(h)
+  const play = () => stagedRpc(h, 'player.playList', {snapshot: 'rank', sourceEntryId: rows[0].sourceEntryId})
+  const first = play()
+  await first.result
+  h.engine.pause()
+  const retry = play()
+  await retry.result
+  first.complete()
+  await tick()
+  assert.deepEqual(h.playedIds, [])
+  retry.complete()
+  await until(() => h.played.length > 0, 'warm reselection after pause', 2000)
+  assert.deepEqual(h.playedIds, [expectedTrackId(rows[0])])
   assertClean(h)
 })
 
