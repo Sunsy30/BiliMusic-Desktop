@@ -856,8 +856,9 @@ async function listPlaybackReady(mode: ListPlaybackModeValue, initial: PlaybackI
   if (!useContentVisibility.getState().session) await ensureVisibility()
   if (!playbackIntentStillValid(initial, requirePlayRequest)) return false
   if (!useOfflinePlayback.getState().offline) return true
+  const pause = entryPlayer.pauseCount
   await waitForOfflineLibrary()
-  return playbackIntentStillValid(initial, requirePlayRequest)
+  return (!requirePlayRequest || pause === entryPlayer.pauseCount) && playbackIntentStillValid(initial, requirePlayRequest)
 }
 
 function listPlaybackLocalParts(input: ListPlaybackInput, offline: boolean, origins: (track: Track) => VisibilityOrigin[], rules: VisibilityRules) {
@@ -1023,8 +1024,9 @@ export const usePlayerStore = create<PlayerState>()(
         if (accountResetting || visibilityEpoch !== accountEpoch() || sleepRevision !== sleepPauseRevision || (selection !== undefined && selection !== selectionRevision)) return
         const offlineRequest = playRequest
         if (useOfflinePlayback.getState().offline) {
+          const pause = entryPlayer.pauseCount
           await waitForOfflineLibrary()
-          if (visibilityEpoch !== accountEpoch() || offlineRequest !== playRequest || sleepRevision !== sleepPauseRevision || (selection !== undefined && selection !== selectionRevision)) return
+          if (pause !== entryPlayer.pauseCount || visibilityEpoch !== accountEpoch() || offlineRequest !== playRequest || sleepRevision !== sleepPauseRevision || (selection !== undefined && selection !== selectionRevision)) return
           const local = offlineEntries(track).find(part => entryAllowed(part, queueTrackOrigins(get(), track), useContentVisibility.getState().rules))
           if (!local) return
           track = local

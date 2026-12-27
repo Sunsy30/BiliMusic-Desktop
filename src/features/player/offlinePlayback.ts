@@ -46,24 +46,38 @@ export function startOfflinePlayback(load: () => Promise<Track[]>) {
   let revision = 0
   let changingAccount = false
   let disposed = false
+  let release: (() => void) | undefined
+  const finish = () => {
+    release?.()
+    release = undefined
+    pending = undefined
+  }
   const refresh = () => {
     if (changingAccount || disposed) return
+    // Overlapping refreshes share one wait. Only the latest result can release
+    // playback, even if a superseded read never settles.
+    pending ??= new Promise<void>(resolve => {
+      release = resolve
+    })
     const epoch = accountEpoch(),
       request = ++revision
     const current = () => request === revision && epoch === accountEpoch()
-    const update = (offline: boolean) => {
+    const update = async (offline: boolean) => {
       if (!current()) return
       if (!offline) {
-        pending = undefined
+        finish()
         useOfflinePlayback.setState({offline, library: null})
         return
       }
       useOfflinePlayback.setState({offline})
-      pending = load()
-        .then(tracks => {
-          if (current()) useOfflinePlayback.setState({library: indexOfflineTracks(tracks)})
-        })
-        .catch(() => undefined)
+      try {
+        const tracks = await load()
+        if (current()) useOfflinePlayback.setState({library: indexOfflineTracks(tracks)})
+      } catch {
+        // Keep the last known index if the refresh fails.
+      } finally {
+        if (current()) finish()
+      }
     }
     if (isOHOS) {
       // ArkWeb can report offline even when HarmonyOS has a usable default network.
@@ -72,13 +86,13 @@ export function startOfflinePlayback(load: () => Promise<Track[]>) {
         () => update(navigator.onLine === false)
       )
     } else {
-      update(navigator.onLine === false)
+      void update(navigator.onLine === false)
     }
   }
   const accountChanging = () => {
     changingAccount = true
     revision++
-    pending = undefined
+    finish()
     useOfflinePlayback.setState({library: null})
   }
   const accountChanged = () => {
@@ -103,7 +117,7 @@ export function startOfflinePlayback(load: () => Promise<Track[]>) {
     if (disposed) return
     disposed = true
     ++revision
-    pending = undefined
+    finish()
     for (const [type, handler] of Object.entries(handlers)) window.removeEventListener(type, handler)
     document.removeEventListener('visibilitychange', visibilityChanged)
   }
