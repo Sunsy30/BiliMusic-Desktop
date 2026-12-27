@@ -157,7 +157,7 @@ test('HarmonyOS uses the default network for playback and rechecks when returnin
       requests++
       return online
     })
-    const {offlineUnavailable, startOfflinePlayback, useOfflinePlayback} = evaluate(
+    const {offlineUnavailable, startOfflinePlayback, useOfflinePlayback, waitForOfflineLibrary} = evaluate(
       await build({
         entryPoints: ['src/features/player/offlinePlayback.ts'],
         bundle: true,
@@ -184,8 +184,13 @@ test('HarmonyOS uses the default network for playback and rechecks when returnin
     assert.equal(offlineUnavailable(streaming), true)
     assert.equal(offlineUnavailable(cached), false)
 
-    online = true
+    const probe = Promise.withResolvers()
+    online = probe.promise
     appDocument.dispatchEvent(new Event('visibilitychange'))
+    const waiting = waitForOfflineLibrary().then(() => true)
+    assert.equal(await Promise.race([waiting, settle().then(() => false)]), false)
+    probe.resolve(true)
+    await waiting
     await settle()
     assert.equal(useOfflinePlayback.getState().offline, false)
     assert.equal(offlineUnavailable(streaming), false)
