@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["mac", "mac-intel", "windows", "windows-arm64", "android", "android-large", "android-large-armv7", "ios", "ohos", "linux-x64-deb", "linux-x64-appimage", "linux-arm64-appimage"],
+  "summary": "支持酷狗概念版和 Apple Music 公开歌单链接，统一导入 Apple Music、iTunes 和 Spotify 歌单文件。",
+  "detail": "车机和 TV 也可导入外部歌单。取消 5000 首导入限制，分块读取 XML，优化大歌单的匹配、保存与进度恢复。"
+}

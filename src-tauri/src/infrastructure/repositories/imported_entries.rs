@@ -138,7 +138,7 @@ fn valid_playlist(id: &str) -> bool {
 fn valid_import_source(source: &str) -> bool {
     matches!(
         source,
-        "text" | "netease" | "qq" | "kugou" | "kuwo" | "migu" | "spotify"
+        "text" | "netease" | "qq" | "kugou" | "kuwo" | "migu" | "spotify" | "apple"
     )
 }
 fn valid_song(s: &Song) -> bool {
@@ -179,7 +179,7 @@ pub fn validate(key: &str, reg: &Register) -> Result<(), String> {
         if let Cell::Value(value) = &v.cell {
             let value: Value = serde_json::from_value(value.clone()).map_err(err)?;
             if !valid_playlist(&value.playlist_id)
-                || value.order >= 5000
+                || value.order > u32::MAX as usize
                 || !valid_song(&value.song)
                 || deterministic_id(&value.playlist_id, value.order) != key
                 || value.track.as_ref().is_some_and(|t| !valid_track(t))
@@ -538,9 +538,10 @@ pub fn seed(
         || name.trim().is_empty()
         || name.chars().count() > 80
         || rows.is_empty()
-        || rows.len() > 5000
         || !valid_import_source(source)
-        || rows.iter().any(|r| r.order >= 5000 || !valid_song(&r.song))
+        || rows
+            .iter()
+            .any(|r| r.order > u32::MAX as usize || !valid_song(&r.song))
         || rows.iter().map(|r| r.order).collect::<BTreeSet<_>>().len() != rows.len()
     {
         return Err("导入内容无效".into());
@@ -680,13 +681,13 @@ pub fn migrate_archive(c: &Connection, playlist: &str) -> Result<(), String> {
     if !valid_import_source(source) {
         return Ok(());
     }
-    let Some(rows) = value["rows"].as_array().filter(|r| r.len() <= 5000) else {
+    let Some(rows) = value["rows"].as_array() else {
         return Err("旧导入资料无效".into());
     };
     let tx = c.unchecked_transaction().map_err(err)?;
     for (index, row) in rows.iter().enumerate() {
         let order = row["order"].as_u64().map(|v| v as usize).unwrap_or(index);
-        if order >= 5000 {
+        if order > u32::MAX as usize {
             continue;
         }
         let Ok(song) = serde_json::from_value::<Song>(row["song"].clone()) else {
@@ -1085,6 +1086,20 @@ mod tests {
         assert_eq!(saved.source_id, rows[0].song.source_id);
     }
 
+    #[test]
+    fn apple_large_playlist_roundtrip() {
+        let source = db();
+        let rows: Vec<_> = (0..6001)
+            .map(|order| SeedRow {
+                order,
+                song: song(&format!("曲目{order}")),
+            })
+            .collect();
+        seed(&source, LIST, "测试", "apple", &rows).unwrap();
+        let saved = list(&source, LIST).unwrap();
+        assert_eq!(saved.len(), 6001);
+        assert_eq!(saved[6000].song.title, "曲目6000");
+    }
     #[test]
     fn spotify_import_uses_existing_archive_and_sync_registers() {
         let source = db();

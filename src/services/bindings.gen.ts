@@ -135,7 +135,7 @@ export const commands = {
 	 *  Phase 0 only reports: nothing is deleted and no write policy changes.
 	 */
 	storageOverview: (options?: InvokeOptions) => __TAURI_INVOKE<StorageOverview_Serialize>("storage_overview", undefined, options),
-	externalPlaylistRead: (input: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalPlaylist_Serialize>("external_playlist_read", { input }, options),
+	externalPlaylistRead: (input: string, requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<ExternalPlaylist_Serialize>("external_playlist_read", { input, requestId }, options),
 	playlistImportArchive: (expectedScope: string, expectedAccountSession: string | null, playlistId: string, document: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("playlist_import_archive", { expectedScope, expectedAccountSession, playlistId, document }, options),
 	playlistImportCommit: (expectedScope: string, expectedAccountSession: string | null, playlistId: string, name: string, entries: ImportEntry_Deserialize[], options?: InvokeOptions) => __TAURI_INVOKE<PlaylistRecord_Serialize>("playlist_import_commit", { expectedScope, expectedAccountSession, playlistId, name, entries }, options),
 	playlistImportScope: (options?: InvokeOptions) => __TAURI_INVOKE<string>("playlist_import_scope", undefined, options),

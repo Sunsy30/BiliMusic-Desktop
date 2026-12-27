@@ -1,5 +1,5 @@
 use super::error::CommandError;
-use super::playlist_import::{ExternalPlaylist, MAX_SONGS};
+use super::playlist_import::ExternalPlaylist;
 use crate::infrastructure::repositories::imported_entries::Song;
 use lofty::{
     config::ParseOptions,
@@ -112,7 +112,6 @@ fn metadata(path: &Path) -> Option<Song> {
 fn scan_local_playlist(directory: &Path) -> Result<ExternalPlaylist, CommandError> {
     std::fs::read_dir(directory).map_err(|_| CommandError::validation("无法读取所选文件夹"))?;
     let mut songs = Vec::new();
-    let mut scanned = 0;
     let mut unavailable = 0;
     let mut seen = HashSet::new();
     for entry in walkdir::WalkDir::new(directory)
@@ -128,12 +127,6 @@ fn scan_local_playlist(directory: &Path) -> Result<ExternalPlaylist, CommandErro
         };
         if !entry.file_type().is_file() || !is_audio(entry.path()) {
             continue;
-        }
-        scanned += 1;
-        if scanned > MAX_SONGS {
-            return Err(CommandError::validation(
-                "一次最多读取 5000 首，请选择更小的文件夹",
-            ));
         }
         match metadata(entry.path()) {
             Some(song) if seen.insert(song.source_id.clone()) => songs.push(song),
