@@ -1,5 +1,7 @@
 # BiliMusic Plugin Tools
 
+1.10.0 使用 SDK 1.12.0。组件目录、构建和校验支持 `button[tab]` 与 `button[toolbar]`，使用这些变体需要客户端 0.6.5 或更高版本。
+
 1.9.0 使用 SDK 1.11.0，支持[主题部件与受控样式](https://github.com/licpp/BiliMusic-Desktop/blob/main/docs/plugin-platform/THEME_PARTS.md)的编译与校验。`validate` 和 `build` 会检查新部件需要的最低客户端版本。
 
 1.8.0 使用 SDK 1.10.0 同步 R40 派生布局校验：`validate`、`build`、`budget` 与 Vite 作者插件接受并校验基于公开内置基底的局部派生布局（含以 `hidden: true` 真正隐藏且保留声明的 `hide` 调整），报告展开后的节点预算。
