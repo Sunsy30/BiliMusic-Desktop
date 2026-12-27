@@ -9,6 +9,12 @@ internal data class SystemMediaText(
     val subtitle: String,
 )
 
+/** The current timed lyric line: the original text and its optional translation. */
+internal data class SystemTitleLyric(
+    val original: String,
+    val translation: String,
+)
+
 /** Reuses the audio service clock; never creates another media session. */
 internal object SystemTitleLyrics {
     private var data = JSONObject()
@@ -48,7 +54,12 @@ internal object SystemTitleLyrics {
     fun line(
         id: String,
         position: Double,
-    ): String? {
+    ): String? = currentLine(id, position)?.original
+
+    fun currentLine(
+        id: String,
+        position: Double,
+    ): SystemTitleLyric? {
         if (!position.isFinite() || id.isEmpty() || data.optString("id") != id) return null
         val lines = data.optJSONArray("lines") ?: return null
         val time = position * 1000 - data.optDouble("biasMs", 0.0)
@@ -56,7 +67,12 @@ internal object SystemTitleLyrics {
         if (index < 0) return null
         val line = lines.getJSONObject(index)
         if (data.optBoolean("subtitles") && line.has("endTimeMs") && time >= line.optDouble("endTimeMs")) return null
-        return lyricDisplayText(line.optString("text")).trim().takeIf { it.isNotEmpty() }
+        val original = lyricDisplayText(line.optString("text")).trim()
+        if (original.isEmpty()) return null
+        return SystemTitleLyric(
+            original = original,
+            translation = lyricDisplayText(line.optString("translation")).trim(),
+        )
     }
 }
 

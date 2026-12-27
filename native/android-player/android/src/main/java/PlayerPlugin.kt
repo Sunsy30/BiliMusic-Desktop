@@ -860,6 +860,20 @@ class PlayerPlugin(
             } else if (args.action == "widgetDensityQuery") {
                 invoke.resolve(JSObject().put("density", WidgetDensity.density(activity)))
                 return@runOnUiThread
+            } else if (args.action == "widgetLyricMode") {
+                // 0 = original, 1 = translation, 2 = bilingual.
+                val next =
+                    when (args.value.toInt()) {
+                        2 -> WidgetLyricMode.BILINGUAL
+                        1 -> WidgetLyricMode.TRANSLATION
+                        else -> WidgetLyricMode.ORIGINAL
+                    }
+                WidgetLyricMode.set(activity, next)
+                val service = PlaybackService.instance
+                if (service != null) service.refreshWidget() else PlaybackWidget.refresh(activity, null)
+            } else if (args.action == "widgetLyricModeQuery") {
+                invoke.resolve(JSObject().put("mode", WidgetLyricMode.mode(activity)))
+                return@runOnUiThread
             } else {
                 val service = PlaybackService.instance
                 val wantsResume = args.action == "resume" || args.action == "resume-user"

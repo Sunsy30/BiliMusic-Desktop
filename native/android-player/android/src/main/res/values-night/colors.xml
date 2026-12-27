@@ -7,5 +7,6 @@
     <color name="widget_icon">#FFF1F6F9</color>
     <color name="widget_progress">#FFF1F6F9</color>
     <color name="widget_progress_track">#33FFFFFF</color>
+    <color name="widget_progress_ring">#FF22C55E</color>
     <color name="widget_ripple">#33FFFFFF</color>
 </resources>

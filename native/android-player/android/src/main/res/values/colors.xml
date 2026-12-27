@@ -9,5 +9,6 @@
     <color name="widget_heart">#FFE23D3D</color>
     <color name="widget_progress">#FF0E1A22</color>
     <color name="widget_progress_track">#3310212B</color>
+    <color name="widget_progress_ring">#FF22C55E</color>
     <color name="widget_ripple">#2410212B</color>
 </resources>

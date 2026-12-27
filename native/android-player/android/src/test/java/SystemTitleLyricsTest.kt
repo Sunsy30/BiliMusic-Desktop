@@ -20,10 +20,11 @@ class SystemTitleLyricsTest {
         SystemTitleLyrics.configure(context, false)
         SystemTitleLyrics.update(
             JSONObject(
-                """{"id":"a","subtitles":true,"biasMs":500,"lines":[{"timeMs":1000,"endTimeMs":2000,"text":"♪ 第一行 ♫"},{"timeMs":4000,"text":"下一句"}]}""",
+                """{"id":"a","subtitles":true,"biasMs":500,"lines":[{"timeMs":1000,"endTimeMs":2000,"text":"♪ 第一行 ♫","translation":"译文第一行"},{"timeMs":4000,"text":"下一句"}]}""",
             ),
         )
         assertEquals("第一行", SystemTitleLyrics.line("a", 1.5))
+        assertEquals(SystemTitleLyric("第一行", "译文第一行"), SystemTitleLyrics.currentLine("a", 1.5))
         assertEquals(SystemMediaText("歌名", "第一行"), SystemTitleLyrics.mediaText("歌名", "歌手", SystemTitleLyrics.line("a", 1.5)))
         SystemTitleLyrics.configure(context, true)
         SystemTitleLyrics.attach(context)
@@ -32,6 +33,7 @@ class SystemTitleLyricsTest {
         assertNull(SystemTitleLyrics.line("a", 2.5))
         assertNull(SystemTitleLyrics.line("b", 4.5))
         assertEquals("下一句", SystemTitleLyrics.line("a", 4.5))
+        assertEquals(SystemTitleLyric("下一句", ""), SystemTitleLyrics.currentLine("a", 4.5))
         assertEquals(SystemMediaText("下一句", "歌手"), SystemTitleLyrics.mediaText("歌名", "歌手", SystemTitleLyrics.line("a", 4.5)))
         SystemTitleLyrics.configure(context, false)
         assertEquals("下一句", SystemTitleLyrics.line("a", 4.5))

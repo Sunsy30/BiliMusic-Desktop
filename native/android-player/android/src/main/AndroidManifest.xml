@@ -39,5 +39,8 @@
         <receiver android:name="app.bilimusic.player.WidgetDensityReceiver" android:exported="true" android:permission="android.permission.DUMP">
             <intent-filter><action android:name="app.bilimusic.player.WIDGET_DENSITY" /></intent-filter>
         </receiver>
+        <receiver android:name="app.bilimusic.player.WidgetLyricModeReceiver" android:exported="true" android:permission="android.permission.DUMP">
+            <intent-filter><action android:name="app.bilimusic.player.WIDGET_LYRIC_MODE" /></intent-filter>
+        </receiver>
     </application>
 </manifest>
