@@ -13,6 +13,7 @@ pub(crate) const EXIT_INTERNAL: i32 = 4;
 pub(crate) const EXIT_LOCK_BUSY: i32 = 5;
 
 pub(crate) const PROFILE_MARKER: &str = ".bilimusic-profile.json";
+pub(super) const CONTROL_TOKEN_FILE: &str = "control.token";
 pub(crate) const PROFILE_LOCK: &str = ".bilimusic-profile.lock";
 pub(crate) const PROFILE_SCHEMA: &str = "bilimusic.debug-profile";
 pub(crate) const PROFILE_VERSION: u64 = 1;
@@ -795,8 +796,13 @@ fn assert_profile_location(
     if directory.parent().is_none() {
         return Err(TestbedError::init("profile directory is not allowed"));
     }
+    let overlaps =
+        |root: &Path| is_same_or_inside(root, directory) || is_same_or_inside(directory, root);
     for production in &context.production_roots {
-        if is_same_or_inside(production, directory) || is_same_or_inside(directory, production) {
+        // A Windows environment path may use 8.3 names. Keep the lexical
+        // guard and compare the same resolved prefix as the profile, even
+        // before the production data directory has been created.
+        if overlaps(production) || overlaps(&canonical_profile_path(production, &context.cwd)?.0) {
             return Err(TestbedError::init(
                 "profile directory overlaps BiliMusic production data",
             ));
@@ -1053,17 +1059,36 @@ fn prepare_layout(paths: &ProfilePaths) -> Result<(), TestbedError> {
     // run/ is recreated on every start and never reuses previous credentials.
     let run_entries = fs::read_dir(&paths.run)
         .map_err(|_| TestbedError::init("unable to read the profile run directory"))?;
-    let mut names = Vec::new();
+    let mut entries = Vec::new();
     for entry in run_entries {
         let entry =
             entry.map_err(|_| TestbedError::init("unable to read the profile run directory"))?;
-        names.push(entry.path());
+        let path = entry.path();
+        // Preflight the reserved credential before deleting anything. A directory
+        // in its place must never be handed to the recursive cleanup path.
+        let token = entry
+            .file_name()
+            .eq_ignore_ascii_case(std::ffi::OsStr::new(CONTROL_TOKEN_FILE));
+        if token {
+            let meta = symlink_meta(&path)?
+                .ok_or_else(|| TestbedError::init("testbed control token disappeared"))?;
+            if is_link_or_reparse(&meta) || !meta.is_file() {
+                return Err(TestbedError::init(
+                    "testbed control token path is not a regular file",
+                ));
+            }
+        } else {
+            assert_safe_removal_tree(&path)?;
+        }
+        entries.push((path, token));
     }
-    for entry in &names {
-        assert_safe_removal_tree(entry)?;
-    }
-    for entry in names {
-        remove_tree(&entry)?;
+    for (path, token) in entries {
+        if token {
+            fs::remove_file(path)
+                .map_err(|_| TestbedError::init("unable to clear stale testbed control token"))?;
+        } else {
+            remove_tree(&path)?;
+        }
     }
     assert_private_directory(&paths.run)
 }
@@ -1392,7 +1417,7 @@ fn is_hex(bytes: &[u8], expected_len: usize) -> bool {
             .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn random_hex(bytes: usize) -> Result<String, TestbedError> {
+pub(crate) fn random_hex(bytes: usize) -> Result<String, TestbedError> {
     let rng = SystemRandom::new();
     let mut buffer = vec![0u8; bytes];
     rng.fill(&mut buffer)
@@ -1862,7 +1887,14 @@ mod tests {
             production.join("nested"),
             root.join("production"),
         ] {
-            assert!(open_testbed_profile(&candidate, &context).is_err());
+            let error = open_testbed_profile(&candidate, &context)
+                .err()
+                .expect("reject overlap");
+            assert_eq!(
+                error.message,
+                "profile directory overlaps BiliMusic production data"
+            );
+            assert!(!candidate.exists());
         }
         let repo = root.join("repo");
         fs::create_dir_all(repo.join(".git")).expect("git");
@@ -2172,7 +2204,9 @@ mod tests {
         let context = safe_context(&root);
         let profile = root.join("profile");
         // Fail layout preparation after the freshly created marker is written.
-        TEST_FAIL_PREPARE_LAYOUT.with(|cell| *cell.borrow_mut() = Some(profile.clone()));
+        let (resolved, _) =
+            canonical_profile_path(&profile, &context.cwd).expect("resolve profile");
+        TEST_FAIL_PREPARE_LAYOUT.with(|cell| *cell.borrow_mut() = Some(resolved));
         let error = open_testbed_profile(&profile, &context)
             .err()
             .expect("injected layout failure");
@@ -2218,7 +2252,9 @@ mod tests {
                 *hook_holder.borrow_mut() = Some(session);
             }));
         });
-        TEST_FAIL_PREPARE_LAYOUT.with(|cell| *cell.borrow_mut() = Some(profile.clone()));
+        let (resolved, _) =
+            canonical_profile_path(&profile, &context.cwd).expect("resolve profile");
+        TEST_FAIL_PREPARE_LAYOUT.with(|cell| *cell.borrow_mut() = Some(resolved));
         let error = open_testbed_profile(&profile, &context)
             .err()
             .expect("injected layout failure");

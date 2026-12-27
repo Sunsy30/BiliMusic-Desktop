@@ -11,6 +11,7 @@
   "plugin_runtime/process_limits.rs": "Worker-only libc and Win32 calls tighten resource limits before reading plugin code and stop initialization if the limits cannot be applied",
   "plugin_runtime/worker/codec.rs": "Narrow read-only borrow of rquickjs TypedArray backing bytes while pure bounded codec computation runs; no pointer escapes, no FFI and no JavaScript re-entry while borrowed",
   "plugin_runtime/worker/logging.rs": "Worker-only bounded console serializer reads rquickjs JSValue identity and Map/Set class metadata through qjs accessors; no raw pointer escapes and every qjs string is freed before return, with no JavaScript execution inside the FFI calls",
+  "testbed/process.rs": "Debug-only plugin-testbed process containment: Win32 Job Object with kill-on-close assigned to the current host process; the job handle stays open until the OS closes it at host exit. OpenProcess obtains a non-inheritable SYNCHRONIZE-only parent handle for zero-timeout WaitForSingleObject checks, owned and closed by OwnedHandle",
   "testbed/profile.rs": "Debug-only plugin-testbed profile isolation: Win32 LockFileEx/UnlockFileEx, handle file identity, process liveness, token SID and file DACL/ACL FFI, plus source-only Unix euid ownership checks and kill(pid, 0) liveness probes; compiled only with the debug-only plugin-testbed feature on Windows",
   "window_lifecycle.rs": "macOS NSWindow corner-radius call through objc2",
   "windows_taskbar.rs": "Win32 taskbar toolbar and main window subclass FFI",
