@@ -587,6 +587,7 @@ enum ActiveInvocationKind<'js> {
     Standard {
         promise: Promise<'js>,
         opening: Option<standard::StandardOpen<'js>>,
+        page: String,
     },
 }
 
@@ -635,8 +636,8 @@ fn apply_invocation_env<'js>(
             .set_invocation
             .call::<_, ()>((active.id,))
             .map_err(|_| budget.failure(logic_ctx)),
-        ActiveInvocationKind::Standard { .. } => {
-            pages.set_invocation(ui_ctx, budget, Some(active.id))
+        ActiveInvocationKind::Standard { page, .. } => {
+            pages.set_invocation(ui_ctx, budget, Some(active.id), Some(page))
         }
     }
 }
@@ -734,7 +735,9 @@ fn poll_active<'js>(
                     );
                 if convert_factory {
                     let advance = match &mut active.kind {
-                        ActiveInvocationKind::Standard { promise, opening } => {
+                        ActiveInvocationKind::Standard {
+                            promise, opening, ..
+                        } => {
                             let Some(open) = opening.as_mut() else {
                                 unreachable!();
                             };
@@ -867,13 +870,16 @@ fn settle_ready<'js, W: Write>(
                 let invocation = active.remove(index);
                 input.finish(invocation.id);
                 if let Some(mut open) = opening {
+                    let page = open.page().to_owned();
                     if outcome.is_ok() && open.is_handler() {
                         let handler = open.take_handler().expect("opening handler checked");
                         if !pages.finish_opening(open.page(), open.reservation(), handler) {
+                            pages.close_page_best_effort(ui_ctx, &page);
                             outcome = Err(standard::stale());
                         }
                     } else {
                         pages.release_opening(open.page(), open.reservation());
+                        pages.close_page_best_effort(ui_ctx, &page);
                     }
                 }
                 outbox
@@ -900,7 +906,9 @@ fn settle_ready<'js, W: Write>(
             }
             Err(failure) => {
                 if let Some(open) = take_opening(&mut active[index]) {
+                    let page = open.page().to_owned();
                     pages.release_opening(open.page(), open.reservation());
+                    pages.close_page_best_effort(ui_ctx, &page);
                 }
                 let invocation = active.remove(index);
                 input.finish(invocation.id);
@@ -1102,6 +1110,7 @@ fn session<'js>(
                             kind: ActiveInvocationKind::Standard {
                                 promise: job.promise,
                                 opening: job.opening,
+                                page: job.page,
                             },
                             job_failure: None,
                             pending_failure: None,
@@ -1176,6 +1185,7 @@ fn session<'js>(
                         let forced_here = budget.forced();
                         budget.end();
                         input.finish(id);
+                        outbox.borrow_mut().flush(&mut output)?;
                         protocol::write(
                             &mut output,
                             &WorkerFrame::Return {

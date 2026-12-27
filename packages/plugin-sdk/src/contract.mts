@@ -585,7 +585,7 @@ export const VISUAL_LAYOUT_DERIVATION_MIN_APP = '0.6.3'
 export const VISUAL_OPTIONS_MIN_APP = '0.6.4'
 export const PROTOCOL_VERSIONS = Object.freeze({'bilimusic.content.browse': 1, 'bilimusic.content.resolve': 1, 'standard-ui': 2, 'standard-navigation': 1, 'player.queue-entries': 1} as const)
 export const PROTOCOL_LIMITS = Object.freeze({'pageEntries': 200, 'batchBytes': 65536, 'unacknowledged': 4, 'nodes': 4096, 'depth': 32, 'icons': 64, 'navigationDepth': 8, 'navigationBytes': 131072} as const)
-export const STANDARD_UI_FEATURES = Object.freeze(['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu'] as const)
+export const STANDARD_UI_FEATURES = Object.freeze(['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu', 'standard-ui.timers'] as const)
 export const ICON_THEME_SLOTS = Object.freeze([
   'activity',
   'album',

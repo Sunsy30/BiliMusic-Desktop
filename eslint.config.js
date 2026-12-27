@@ -269,8 +269,8 @@ export default tseslint.config(
     rules: {'sonarjs/redundant-type-aliases': 'off'}
   },
   {
-    // `timers.ts` contains only ambient declarations consumed by the generator.
-    files: ['packages/plugin-platform/src/timers.ts'],
+    // Timer declaration sources contain only ambient declarations consumed by the generator.
+    files: ['packages/plugin-platform/src/timers.ts', 'packages/plugin-platform/src/standard-timers.ts'],
     rules: {'@typescript-eslint/no-unused-vars': 'off'}
   },
   {

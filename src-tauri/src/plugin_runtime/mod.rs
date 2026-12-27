@@ -9,6 +9,7 @@ mod preparation;
 mod process_limits;
 mod protocol;
 mod schedule;
+mod timers;
 mod worker;
 mod worker_transport;
 
@@ -26,6 +27,7 @@ pub use page::{
 };
 pub use preparation::prepare_candidate;
 use schedule::{ExecutionQueue, PagePermit, PageQueue, QueuePushError};
+use timers::TimerHub;
 
 #[cfg(test)]
 pub(crate) use call_context::MAX_INTERACTIVE_WAIT;
@@ -158,6 +160,7 @@ impl Drop for QueueCloseGuard {
 pub struct PluginRuntime {
     queue: Arc<ExecutionQueue>,
     page_queue: Arc<PageQueue>,
+    timers: Arc<TimerHub>,
     stop: watch::Sender<bool>,
     shutdown: watch::Sender<Option<Deactivation>>,
     observer: Option<RuntimeObserver>,
@@ -302,6 +305,9 @@ impl PluginRuntime {
         let page_queue = Arc::new(PageQueue::new());
         let inbound = Arc::clone(&queue);
         let inbound_pages = Arc::clone(&page_queue);
+        let dispatch_pages = Arc::clone(&page_queue);
+        let timers = Arc::new(TimerHub::new());
+        let timer_hub = Arc::clone(&timers);
         let (stop, mut stop_signal) = watch::channel(false);
         let (shutdown, shutdown_signal) = watch::channel(None::<Deactivation>);
         let (ready, ready_signal) = oneshot::channel();
@@ -487,7 +493,9 @@ impl PluginRuntime {
                         LogFrame(Option<WorkerFrame>),
                         Ordinary(Option<Execution>),
                         Page(Option<(Execution, PagePermit)>),
+                        Timer,
                     }
+                    let timer_deadline = timer_hub.next_deadline();
                     let event = tokio::select! {
                         biased;
                         _ = stop_rx.wait_for(|value| *value) => CentralEvent::Stop,
@@ -495,6 +503,9 @@ impl PluginRuntime {
                         _ = tokio::time::sleep_until(
                             deactivation_deadline.unwrap_or_else(tokio::time::Instant::now)
                         ), if deactivation_deadline.is_some() && deactivation.is_some() => CentralEvent::Deadline,
+                        _ = tokio::time::sleep_until(
+                            timer_deadline.unwrap_or_else(tokio::time::Instant::now)
+                        ), if timer_deadline.is_some() && deactivation.is_none() => CentralEvent::Timer,
                         _ = transport.wait() => CentralEvent::Transport,
                         frame = outbound_rx.recv() => CentralEvent::Outbound(frame),
                         done = done_rx.recv() => CentralEvent::Done(done),
@@ -510,9 +521,11 @@ impl PluginRuntime {
                             break;
                         }
                         CentralEvent::Shutdown => {
+                            timer_hub.close_all();
                             deactivation = shutdown_rx.borrow().clone();
                             deactivation_deadline = deactivation.as_ref().map(|item| item.deadline);
                         }
+                        CentralEvent::Timer => {}
                         CentralEvent::Deadline => {
                             let failure = PluginFailure::new("timeout", "插件停用已达到回收时限");
                             if let Some(deactivation) = deactivation.as_ref()
@@ -555,6 +568,9 @@ impl PluginRuntime {
                             let mut cleanup_done = false;
                             if let Some(route) = active.remove(&done.id) {
                                 call_owner.retain(|_, owner| *owner != done.id);
+                                if let Some((page, timer_id)) = route.timer {
+                                    timer_hub.finish(&page, timer_id);
+                                }
                                 match route.class {
                                     RouteClass::Ordinary => ordinary_active = false,
                                     RouteClass::Page => {}
@@ -633,24 +649,54 @@ impl PluginRuntime {
                                     break;
                                 };
                                 if let Some(route) = active.get(&target) {
-                                    let forwarded = route.to_task.send(WorkerFrame::Call {
-                                        id: call_id,
-                                        method: method.clone(),
-                                        args: args.clone(),
-                                        programmatic,
-                                        invocation: Some(target),
-                                    });
-                                    if forwarded.is_ok() {
-                                        call_owner.insert(call_id, target);
+                                    if let Some(page) = route.page.clone()
+                                        && matches!(method.as_str(), "$timerSet" | "$timerClear")
+                                    {
+                                        let timer = if method == "$timerSet" {
+                                            match (
+                                                args.first().and_then(Value::as_u64),
+                                                args.get(1).and_then(Value::as_u64),
+                                            ) {
+                                                (Some(timer_id), Some(delay))
+                                                    if args.len() == 2 =>
+                                                {
+                                                    timer_hub.register(&page, timer_id, delay)
+                                                }
+                                                _ => Err(()),
+                                            }
+                                        } else {
+                                            match args.first().and_then(Value::as_u64) {
+                                                Some(timer_id) if args.len() == 1 => {
+                                                    timer_hub.clear(&page, timer_id);
+                                                    Ok(())
+                                                }
+                                                _ => Err(()),
+                                            }
+                                        };
+                                        if timer.is_err() {
+                                            fatal = Some(PluginFailure::protocol());
+                                            break;
+                                        }
                                     } else {
-                                        let _ = outbound_tx.send(HostFrame::Complete {
+                                        let forwarded = route.to_task.send(WorkerFrame::Call {
                                             id: call_id,
-                                            outcome: Err(PluginFailure::new(
-                                                "stale_context",
-                                                "插件调用已结束",
-                                            )),
+                                            method: method.clone(),
+                                            args: args.clone(),
+                                            programmatic,
                                             invocation: Some(target),
                                         });
+                                        if forwarded.is_ok() {
+                                            call_owner.insert(call_id, target);
+                                        } else {
+                                            let _ = outbound_tx.send(HostFrame::Complete {
+                                                id: call_id,
+                                                outcome: Err(PluginFailure::new(
+                                                    "stale_context",
+                                                    "插件调用已结束",
+                                                )),
+                                                invocation: Some(target),
+                                            });
+                                        }
                                     }
                                 } else {
                                     let _ = outbound_tx.send(HostFrame::Complete {
@@ -758,26 +804,65 @@ impl PluginRuntime {
                             active.insert(id, route);
                         }
                         CentralEvent::Page(item) => {
-                            let Some((task, permit)) = item else {
+                            let Some((mut task, permit)) = item else {
                                 break;
                             };
+                            let timer = standard_timer_key(&task.method, &task.args);
                             if task.completion.is_closed() {
+                                if let Some((page, timer_id)) = &timer {
+                                    timer_hub.finish(page, *timer_id);
+                                }
                                 drop(permit);
+                                timer_hub.dispatch_due(&dispatch_pages);
                                 continue;
+                            }
+                            let page = task.context.page_job.as_ref().map(|meta| meta.page.clone());
+                            if timer.is_some() {
+                                // A due timer can wait behind ordinary page capacity;
+                                // its execution budget starts when it is actually spawned.
+                                let page = page.clone().unwrap_or_default();
+                                let context = CallContext::new(
+                                    task.context.request_id.clone(),
+                                    CallOrigin::PageJob,
+                                    Arc::new(CallBudget::new(OPERATION_TIMEOUT)),
+                                )
+                                .with_page_job(page, PageJobKind::Ordinary)
+                                .with_cancel(task.context.cancel.clone());
+                                task.context = context;
                             }
                             let now = tokio::time::Instant::now();
                             if task.context.cancel.is_cancelled() {
                                 let outcome =
                                     task.context.terminal.cancel(now, &task.context.budget);
+                                if let Some((page, timer_id)) = &timer {
+                                    timer_hub.finish(page, *timer_id);
+                                }
                                 let _ = task.completion.send(outcome);
                                 drop(permit);
+                                timer_hub.dispatch_due(&dispatch_pages);
                                 continue;
                             }
                             if task.context.budget.is_expired(now) {
                                 let outcome = task.context.terminal.deadline(&task.context.budget);
+                                if let Some((page, timer_id)) = &timer {
+                                    timer_hub.finish(page, *timer_id);
+                                }
                                 let _ = task.completion.send(outcome);
                                 drop(permit);
+                                timer_hub.dispatch_due(&dispatch_pages);
                                 continue;
+                            }
+                            if let (Some(page), Some(kind)) = (
+                                page.as_deref(),
+                                standard_lifecycle_kind(&task.method, &task.args),
+                            ) {
+                                match kind {
+                                    "open" => timer_hub.activate_page(page),
+                                    "state" | "event" => timer_hub.resume_page(page),
+                                    "close" => timer_hub.close_page(page),
+                                    "suspend" => timer_hub.suspend_page(page),
+                                    _ => {}
+                                }
                             }
                             next_id += 1;
                             let id = next_id;
@@ -785,7 +870,7 @@ impl PluginRuntime {
                                 .operation_id
                                 .unwrap_or_else(|| task.context.request_id.clone());
                             connection_queue_observe(&observer, &operation, task.queued_at);
-                            let route = spawn_invocation(
+                            let mut route = spawn_invocation(
                                 id,
                                 task.method,
                                 task.args,
@@ -801,10 +886,15 @@ impl PluginRuntime {
                                 Some(shutdown_rx.clone()),
                                 operation,
                             );
+                            route.timer = timer;
                             active.insert(id, route);
                         }
                     }
+                    if deactivation.is_none() && !stopped && fatal.is_none() && !transport_gone {
+                        timer_hub.dispatch_due(&dispatch_pages);
+                    }
                 }
+                timer_hub.close_all();
                 let active_failure = if stopped || *stop_signal.borrow() {
                     Some(PluginFailure::stopped())
                 } else {
@@ -855,6 +945,7 @@ impl PluginRuntime {
         let runtime = Self {
             queue,
             page_queue,
+            timers,
             stop,
             shutdown,
             observer,
@@ -993,10 +1084,24 @@ impl PluginRuntime {
     }
 
     pub fn stop(&self) {
+        self.timers.close_all();
         let _ = self.stop.send(true);
     }
 
+    pub(crate) fn page_suspended(&self, page: &str) {
+        self.timers.suspend_page(page);
+    }
+
+    pub(crate) fn page_closed(&self, page: &str) {
+        self.timers.close_page(page);
+    }
+
+    pub(crate) fn page_is_closed(&self, page: &str) -> bool {
+        self.timers.page_is_closed(page)
+    }
+
     pub(crate) fn begin_deactivation(&self, reason: &'static str) {
+        self.timers.close_all();
         let started_at = Instant::now();
         let wall_deadline = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1040,6 +1145,7 @@ impl PluginRuntime {
         Self {
             queue: Arc::new(ExecutionQueue::new(1)),
             page_queue: Arc::new(PageQueue::new()),
+            timers: Arc::new(TimerHub::new()),
             stop: watch::channel(false).0,
             shutdown: watch::channel::<Option<Deactivation>>(None).0,
             observer: None,
@@ -1077,6 +1183,8 @@ struct Route {
     handle: tokio::task::JoinHandle<()>,
     _permit: Option<PagePermit>,
     class: RouteClass,
+    page: Option<String>,
+    timer: Option<(String, u64)>,
     operation: String,
     started_at: Instant,
 }
@@ -1134,6 +1242,29 @@ async fn wait_caller_closed(caller: &mut Option<oneshot::Sender<Outcome>>) {
     }
 }
 
+fn standard_lifecycle_kind<'a>(method: &str, args: &'a Value) -> Option<&'a str> {
+    if method != "$standard" {
+        return None;
+    }
+    args.get("message")?.get("kind")?.as_str()
+}
+
+fn standard_timer_key(method: &str, args: &Value) -> Option<(String, u64)> {
+    if method != "$standard" {
+        return None;
+    }
+    let message = args.get("message")?;
+    if message.get("kind")?.as_str()? != "timer" {
+        return None;
+    }
+    let page = args.get("page")?.as_str()?;
+    let id = message.get("id")?.as_u64()?;
+    if page.is_empty() || id == 0 {
+        return None;
+    }
+    Some((page.to_owned(), id))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn spawn_invocation(
     id: u64,
@@ -1154,6 +1285,7 @@ fn spawn_invocation(
     let started_at = Instant::now();
     let invocation = method.clone();
     let data = args.clone();
+    let page = context.page_job.as_ref().map(|meta| meta.page.clone());
     let _ = outbound.send(HostFrame::Invoke {
         id,
         method: method.clone(),
@@ -1191,6 +1323,8 @@ fn spawn_invocation(
         handle,
         _permit: permit,
         class,
+        page,
+        timer: None,
         operation,
         started_at,
     }

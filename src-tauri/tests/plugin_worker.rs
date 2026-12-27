@@ -1181,3 +1181,706 @@ async fn real_desktop_worker_standard_page_and_logic_share_call_ids_across_concu
     runtime.stop();
     runtime.closed().await;
 }
+
+const TIMER_PAGE_SOURCE: &str = r#"
+const timerState = globalThis.__timerState ??= {fired: 0, args: '', order: [], ids: {}}
+setTimeout(() => {
+    timerState.order.push('module')
+    timerState.fired += 1
+}, 0)
+export default async function(page, initial) {
+    const runtime = globalThis.__bilimusicStandardRuntime
+    return async msg => {
+        if (msg.kind === 'open') return initial
+        switch (msg.action) {
+            case 'schedule': {
+                const label = String(msg.payload)
+                const id = setTimeout((...args) => {
+                    timerState.fired += 1
+                    timerState.order.push(label)
+                    timerState.args = args.join(',')
+                }, msg.delay ?? 0, 'x', 2)
+                return String(id)
+            }
+            case 'schedule-async': {
+                const label = String(msg.payload)
+                setTimeout(async () => {
+                    const info = await runtime.request('host.getInfo', [])
+                    timerState.fired += 1
+                    timerState.order.push(`${label}:${info.platform}`)
+                }, msg.delay ?? 0)
+                return 'scheduled'
+            }
+            case 'clear': {
+                clearTimeout(Number(msg.payload))
+                clearTimeout(Number(msg.payload))
+                clearTimeout(999999)
+                return true
+            }
+            case 'chain': {
+                const label = String(msg.payload)
+                const gap = msg.delay ?? 0
+                const step = remaining => {
+                    setTimeout(() => {
+                        timerState.fired += 1
+                        timerState.order.push(`${label}:${remaining}`)
+                        if (remaining > 1) step(remaining - 1)
+                    }, gap)
+                }
+                step(2)
+                return 'chained'
+            }
+            case 'count':
+                return `${timerState.fired}:${timerState.args}:${timerState.order.join('|')}`
+            case 'fill': {
+                const count = Number(msg.payload)
+                const ids = timerState.ids[page] ??= []
+                let added = 0
+                try {
+                    for (let i = 0; i < count; i++) {
+                        ids.push(setTimeout(() => {}, 15000))
+                        added++
+                    }
+                } catch (error) {
+                    return error.code || error.name
+                }
+                return `ok:${added}`
+            }
+            case 'clear-key': {
+                const count = Number(msg.payload)
+                const ids = timerState.ids[page] ?? []
+                let cleared = 0
+                while (cleared < count && ids.length) {
+                    clearTimeout(ids.shift())
+                    cleared++
+                }
+                return `ok:${cleared}`
+            }
+            case 'hold': {
+                const info = await runtime.request('host.getInfo', [])
+                return String(info.platform)
+            }
+            default:
+                return null
+        }
+    }
+}
+"#;
+
+const TIMER_LOGIC_SOURCE: &str = r#"
+export function activate(sdk) {
+    sdk.commands.bind('hold', async () => {
+        const info = await sdk.host.getInfo()
+        return info.platform
+    })
+}
+"#;
+
+#[tokio::test]
+async fn real_desktop_worker_standard_page_timers_schedule_as_ordinary_jobs_and_cleanup() {
+    use bilimusic_lib::plugin_runtime::{HostCallback, PluginCall, PluginFailure, PluginRuntime};
+    use std::{
+        path::Path,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        time::Duration,
+    };
+    use tokio::sync::{Semaphore, mpsc};
+
+    let (started_tx, mut started_rx) = mpsc::unbounded_channel::<String>();
+    let release = Arc::new(Semaphore::new(0));
+    let timer_host_calls = Arc::new(AtomicUsize::new(0));
+    let host: HostCallback = {
+        let release = Arc::clone(&release);
+        let timer_host_calls = Arc::clone(&timer_host_calls);
+        Arc::new(move |mut call: PluginCall| {
+            let started_tx = started_tx.clone();
+            let release = Arc::clone(&release);
+            let timer_host_calls = Arc::clone(&timer_host_calls);
+            Box::pin(async move {
+                let operation = call.operation.clone();
+                match call.method.as_str() {
+                    "host.getInfo" => {
+                        if operation.starts_with("hold-") {
+                            let _ = started_tx.send(operation.clone());
+                            tokio::select! {
+                                _ = call.cancelled.wait_for(|value| *value) => {
+                                    return Err(PluginFailure::new("cancelled", "测试取消"));
+                                }
+                                permit = release.acquire() => {
+                                    if permit.is_err() {
+                                        return Err(PluginFailure::new("cancelled", "测试取消"));
+                                    }
+                                }
+                            }
+                        } else if operation.starts_with("standard-timer:") {
+                            timer_host_calls.fetch_add(1, Ordering::SeqCst);
+                        }
+                        Ok(json!({"platform": operation}))
+                    }
+                    "$register" | "$unregister" | "$subscribe" | "$unsubscribe" => Ok(Value::Null),
+                    _ => Err(PluginFailure::new("unsupported", "unexpected host call")),
+                }
+            })
+        })
+    };
+    let runtime = Arc::new(
+        PluginRuntime::start_with_executable(
+            Path::new(env!("CARGO_BIN_EXE_bilimusic-desktop")),
+            TIMER_LOGIC_SOURCE.into(),
+            json!({"reason": "command"}),
+            host,
+        )
+        .await
+        .unwrap(),
+    );
+
+    async fn open(runtime: &PluginRuntime, page: &str) {
+        let opened = runtime
+            .invoke_page_with_budget(
+                "$standard",
+                json!({
+                    "page": page,
+                    "entry": "code/view.js",
+                    "source": TIMER_PAGE_SOURCE,
+                    "message": {"kind": "open", "value": "ready"}
+                }),
+                None,
+                None,
+                page,
+                true,
+            )
+            .await
+            .expect("page open failed");
+        assert_eq!(opened, json!("ready"));
+    }
+    async fn event(
+        runtime: &PluginRuntime,
+        page: &str,
+        action: &str,
+        payload: Value,
+        delay: Option<u64>,
+    ) -> Result<Value, PluginFailure> {
+        let mut message = json!({"kind": "event", "action": action, "payload": payload});
+        if let Some(delay) = delay {
+            message["delay"] = json!(delay);
+        }
+        runtime
+            .invoke_page_with_budget(
+                "$standard",
+                json!({"page": page, "message": message}),
+                None,
+                None,
+                page,
+                false,
+            )
+            .await
+    }
+    async fn count(runtime: &PluginRuntime, page: &str) -> String {
+        event(runtime, page, "count", Value::Null, None)
+            .await
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+    async fn wait_count(
+        runtime: &PluginRuntime,
+        page: &str,
+        timeout: Duration,
+        check: impl Fn(&str) -> bool,
+    ) -> String {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let value = count(runtime, page).await;
+            if check(&value) {
+                return value;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                panic!("timer state did not reach expectation: {value}");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    fn fired(text: &str) -> u32 {
+        text.split(':').next().unwrap().parse().unwrap()
+    }
+
+    open(&runtime, "page-a").await;
+    // A module-top-level timer registers after page activation, before the
+    // page handler finishes opening.
+    let after_module = wait_count(&runtime, "page-a", Duration::from_secs(3), |text| {
+        text.contains("module")
+    })
+    .await;
+    assert_eq!(fired(&after_module), 1);
+
+    // Callback arguments are forwarded and clearTimeout is idempotent.
+    let cleared = event(&runtime, "page-a", "schedule", json!("cleared"), Some(60))
+        .await
+        .unwrap()
+        .as_str()
+        .unwrap()
+        .to_owned();
+    event(&runtime, "page-a", "clear", json!(cleared), None)
+        .await
+        .unwrap();
+    event(&runtime, "page-a", "schedule", json!("kept"), Some(0))
+        .await
+        .unwrap();
+    let after_kept = wait_count(&runtime, "page-a", Duration::from_secs(3), |text| {
+        text.contains("kept")
+    })
+    .await;
+    assert!(after_kept.contains("x,2"), "{after_kept}");
+    tokio::time::sleep(Duration::from_millis(120)).await;
+    let after_clear_wait = count(&runtime, "page-a").await;
+    assert!(!after_clear_wait.contains("cleared"), "{after_clear_wait}");
+
+    // A timer callback is scheduled as an ordinary page job, not behind a
+    // blocked serial logic invocation.
+    let logic_task = tokio::spawn({
+        let runtime = Arc::clone(&runtime);
+        async move {
+            runtime
+                .invoke_with_budget(
+                    "command",
+                    json!({"id": "hold", "args": null, "context": {"trigger": "menu"}}),
+                    None,
+                    Some("hold-logic".into()),
+                )
+                .await
+        }
+    });
+    let started = tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+        .await
+        .expect("logic hold did not start")
+        .expect("host channel closed");
+    assert_eq!(started, "hold-logic");
+    event(
+        &runtime,
+        "page-a",
+        "schedule",
+        json!("while-logic-held"),
+        Some(0),
+    )
+    .await
+    .unwrap();
+    wait_count(&runtime, "page-a", Duration::from_secs(3), |text| {
+        text.contains("while-logic-held")
+    })
+    .await;
+    release.add_permits(1);
+    let logic_result = tokio::time::timeout(Duration::from_secs(3), logic_task)
+        .await
+        .expect("logic hold did not settle")
+        .unwrap()
+        .expect("logic hold failed");
+    assert_eq!(logic_result, json!("hold-logic"));
+
+    // Async timer callbacks can use host capabilities within their timer job.
+    event(
+        &runtime,
+        "page-a",
+        "schedule-async",
+        json!("async"),
+        Some(0),
+    )
+    .await
+    .unwrap();
+    wait_count(&runtime, "page-a", Duration::from_secs(3), |text| {
+        text.contains("async:standard-timer:page-a:")
+    })
+    .await;
+    assert_eq!(timer_host_calls.load(Ordering::SeqCst), 1);
+
+    // A callback may schedule the next link from its timer job, and timers
+    // from different pages advance concurrently without blocking each other.
+    open(&runtime, "page-b").await;
+    event(&runtime, "page-a", "chain", json!("chain-a"), Some(25))
+        .await
+        .unwrap();
+    event(&runtime, "page-b", "chain", json!("chain-b"), Some(10))
+        .await
+        .unwrap();
+    let chained_a = wait_count(&runtime, "page-a", Duration::from_secs(3), |text| {
+        text.contains("chain-a:2") && text.contains("chain-a:1")
+    })
+    .await;
+    let chained_b = wait_count(&runtime, "page-b", Duration::from_secs(3), |text| {
+        text.contains("chain-b:2") && text.contains("chain-b:1")
+    })
+    .await;
+    assert!(
+        chained_a.find("chain-a:2").unwrap() < chained_a.find("chain-a:1").unwrap(),
+        "{chained_a}"
+    );
+    assert!(
+        chained_b.find("chain-b:2").unwrap() < chained_b.find("chain-b:1").unwrap(),
+        "{chained_b}"
+    );
+
+    // Suspending revokes pending callbacks; the suspended page cannot fire
+    // them even after the delay passes.
+    open(&runtime, "page-suspend").await;
+    let before_suspend = fired(&count(&runtime, "page-a").await);
+    event(
+        &runtime,
+        "page-suspend",
+        "schedule",
+        json!("suspended"),
+        Some(80),
+    )
+    .await
+    .unwrap();
+    let suspended = runtime
+        .invoke_page_with_budget(
+            "$standard",
+            json!({"page": "page-suspend", "message": {"kind": "suspend"}}),
+            None,
+            None,
+            "page-suspend",
+            true,
+        )
+        .await
+        .expect("page suspend failed");
+    assert_eq!(suspended, Value::Null);
+    tokio::time::sleep(Duration::from_millis(180)).await;
+    let after_suspend = count(&runtime, "page-a").await;
+    assert!(!after_suspend.contains("suspended"), "{after_suspend}");
+    assert_eq!(fired(&after_suspend), before_suspend);
+    // Resuming reactivates the page so plugins can register fresh timers.
+    runtime
+        .invoke_page_with_budget(
+            "$standard",
+            json!({"page": "page-suspend", "message": {"kind": "state"}}),
+            None,
+            None,
+            "page-suspend",
+            false,
+        )
+        .await
+        .expect("page resume failed");
+    event(
+        &runtime,
+        "page-suspend",
+        "schedule",
+        json!("resumed"),
+        Some(0),
+    )
+    .await
+    .unwrap();
+    wait_count(&runtime, "page-a", Duration::from_secs(3), |text| {
+        text.contains("resumed")
+    })
+    .await;
+
+    // Stopping the plugin synchronously revokes pending timers, so a due
+    // callback never reaches host capabilities after stop.
+    event(
+        &runtime,
+        "page-a",
+        "schedule-async",
+        json!("stopped"),
+        Some(150),
+    )
+    .await
+    .unwrap();
+    runtime.stop();
+    runtime.closed().await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(timer_host_calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn real_desktop_worker_standard_page_timers_enforce_quotas_and_wait_for_page_capacity() {
+    use bilimusic_lib::plugin_runtime::{HostCallback, PluginCall, PluginFailure, PluginRuntime};
+    use std::{path::Path, sync::Arc, time::Duration};
+    use tokio::sync::{Semaphore, mpsc};
+
+    let (started_tx, mut started_rx) = mpsc::unbounded_channel::<String>();
+    let release = Arc::new(Semaphore::new(0));
+    let host: HostCallback = {
+        let release = Arc::clone(&release);
+        Arc::new(move |mut call: PluginCall| {
+            let started_tx = started_tx.clone();
+            let release = Arc::clone(&release);
+            Box::pin(async move {
+                let operation = call.operation.clone();
+                match call.method.as_str() {
+                    "host.getInfo" => {
+                        if operation.starts_with("hold-") {
+                            let _ = started_tx.send(operation.clone());
+                            tokio::select! {
+                                _ = call.cancelled.wait_for(|value| *value) => {
+                                    return Err(PluginFailure::new("cancelled", "测试取消"));
+                                }
+                                permit = release.acquire() => {
+                                    if permit.is_err() {
+                                        return Err(PluginFailure::new("cancelled", "测试取消"));
+                                    }
+                                }
+                            }
+                        }
+                        Ok(json!({"platform": operation}))
+                    }
+                    "$register" | "$unregister" | "$subscribe" | "$unsubscribe" => Ok(Value::Null),
+                    _ => Err(PluginFailure::new("unsupported", "unexpected host call")),
+                }
+            })
+        })
+    };
+    let runtime = Arc::new(
+        PluginRuntime::start_with_executable(
+            Path::new(env!("CARGO_BIN_EXE_bilimusic-desktop")),
+            TIMER_LOGIC_SOURCE.into(),
+            json!({"reason": "command"}),
+            host,
+        )
+        .await
+        .unwrap(),
+    );
+
+    async fn open(runtime: &PluginRuntime, page: &str) {
+        let opened = runtime
+            .invoke_page_with_budget(
+                "$standard",
+                json!({
+                    "page": page,
+                    "entry": "code/view.js",
+                    "source": TIMER_PAGE_SOURCE,
+                    "message": {"kind": "open", "value": "ready"}
+                }),
+                None,
+                None,
+                page,
+                true,
+            )
+            .await
+            .expect("page open failed");
+        assert_eq!(opened, json!("ready"));
+    }
+    async fn event(
+        runtime: &PluginRuntime,
+        page: &str,
+        action: &str,
+        payload: Value,
+        delay: Option<u64>,
+    ) -> Result<Value, PluginFailure> {
+        let mut message = json!({"kind": "event", "action": action, "payload": payload});
+        if let Some(delay) = delay {
+            message["delay"] = json!(delay);
+        }
+        runtime
+            .invoke_page_with_budget(
+                "$standard",
+                json!({"page": page, "message": message}),
+                None,
+                None,
+                page,
+                false,
+            )
+            .await
+    }
+    async fn count(runtime: &PluginRuntime, page: &str) -> String {
+        event(runtime, page, "count", Value::Null, None)
+            .await
+            .unwrap()
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+    async fn wait_count(
+        runtime: &PluginRuntime,
+        page: &str,
+        timeout: Duration,
+        check: impl Fn(&str) -> bool,
+    ) -> String {
+        let deadline = tokio::time::Instant::now() + timeout;
+        loop {
+            let value = count(runtime, page).await;
+            if check(&value) {
+                return value;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                panic!("timer state did not reach expectation: {value}");
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    }
+    fn fired(text: &str) -> u32 {
+        text.split(':').next().unwrap().parse().unwrap()
+    }
+    async fn close(runtime: &PluginRuntime, page: &str) {
+        runtime
+            .invoke_page_with_budget(
+                "$standard",
+                json!({"page": page, "message": {"kind": "close"}}),
+                None,
+                None,
+                page,
+                true,
+            )
+            .await
+            .expect("page close failed");
+    }
+
+    // Per-page 16 and per-plugin 32 active timers; an over-quota call throws
+    // limit_exceeded without registering a partial timer.
+    open(&runtime, "quota-1").await;
+    open(&runtime, "quota-2").await;
+    open(&runtime, "quota-3").await;
+    assert_eq!(
+        event(&runtime, "quota-1", "fill", json!(16), None)
+            .await
+            .unwrap(),
+        json!("ok:16")
+    );
+    assert_eq!(
+        event(&runtime, "quota-1", "fill", json!(1), None)
+            .await
+            .unwrap(),
+        json!("limit_exceeded")
+    );
+    assert_eq!(
+        event(&runtime, "quota-2", "fill", json!(16), None)
+            .await
+            .unwrap(),
+        json!("ok:16")
+    );
+    assert_eq!(
+        event(&runtime, "quota-3", "fill", json!(1), None)
+            .await
+            .unwrap(),
+        json!("limit_exceeded")
+    );
+    assert_eq!(
+        event(&runtime, "quota-1", "clear-key", json!(1), None)
+            .await
+            .unwrap(),
+        json!("ok:1")
+    );
+    assert_eq!(
+        event(&runtime, "quota-3", "fill", json!(1), None)
+            .await
+            .unwrap(),
+        json!("ok:1")
+    );
+    assert_eq!(
+        event(&runtime, "quota-1", "fill", json!(1), None)
+            .await
+            .unwrap(),
+        json!("limit_exceeded")
+    );
+    close(&runtime, "quota-1").await;
+    close(&runtime, "quota-2").await;
+    close(&runtime, "quota-3").await;
+
+    // Fill five of the page's six ordinary slots, schedule a due timer, then
+    // occupy the last slot. The due timer stays counted and waits until one
+    // ordinary slot frees; it is not dropped or promoted to reserved slots.
+    open(&runtime, "observer").await;
+    open(&runtime, "timed").await;
+    let baseline = fired(&count(&runtime, "observer").await);
+    let mut holds = Vec::new();
+    for index in 0..5 {
+        let runtime = Arc::clone(&runtime);
+        holds.push(tokio::spawn(async move {
+            runtime
+                .invoke_page_with_budget(
+                    "$standard",
+                    json!({"page": "timed", "message": {"kind": "event", "action": "hold", "payload": null}}),
+                    None,
+                    Some(format!("hold-page-{index}")),
+                    "timed",
+                    false,
+                )
+                .await
+        }));
+    }
+    for _ in 0..5 {
+        let started = tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+            .await
+            .expect("page hold did not start")
+            .expect("host channel closed");
+        assert!(started.starts_with("hold-page-"), "{started}");
+    }
+    event(
+        &runtime,
+        "timed",
+        "schedule",
+        json!("while-full"),
+        Some(200),
+    )
+    .await
+    .unwrap();
+    {
+        let runtime = Arc::clone(&runtime);
+        holds.push(tokio::spawn(async move {
+            runtime
+                .invoke_page_with_budget(
+                    "$standard",
+                    json!({"page": "timed", "message": {"kind": "event", "action": "hold", "payload": null}}),
+                    None,
+                    Some("hold-page-5".into()),
+                    "timed",
+                    false,
+                )
+                .await
+        }));
+    }
+    let started = tokio::time::timeout(Duration::from_secs(3), started_rx.recv())
+        .await
+        .expect("sixth page hold did not start")
+        .expect("host channel closed");
+    assert_eq!(started, "hold-page-5");
+    tokio::time::sleep(Duration::from_millis(350)).await;
+    let while_full = count(&runtime, "observer").await;
+    assert_eq!(fired(&while_full), baseline, "{while_full}");
+    assert!(!while_full.contains("while-full"), "{while_full}");
+
+    // Releasing one ordinary slot dispatches the waiting due timer.
+    release.add_permits(1);
+    let after_release = wait_count(&runtime, "observer", Duration::from_secs(3), |text| {
+        text.contains("while-full")
+    })
+    .await;
+    assert_eq!(fired(&after_release), baseline + 1);
+    release.add_permits(5);
+    let settled = tokio::time::timeout(Duration::from_secs(5), async {
+        let mut results = Vec::new();
+        for handle in holds {
+            results.push(handle.await.unwrap());
+        }
+        results
+    })
+    .await
+    .expect("page holds did not settle");
+    for result in settled {
+        let value = result.expect("page hold failed");
+        assert!(value.as_str().unwrap().starts_with("hold-page-"));
+    }
+    assert!(runtime.is_running());
+
+    // Closing a page drops its pending timers immediately.
+    let before_close = fired(&count(&runtime, "observer").await);
+    event(
+        &runtime,
+        "timed",
+        "schedule",
+        json!("closed-page"),
+        Some(60),
+    )
+    .await
+    .unwrap();
+    close(&runtime, "timed").await;
+    tokio::time::sleep(Duration::from_millis(140)).await;
+    let after_close = count(&runtime, "observer").await;
+    assert!(!after_close.contains("closed-page"), "{after_close}");
+    assert_eq!(fired(&after_close), before_close);
+
+    runtime.stop();
+    runtime.closed().await;
+}

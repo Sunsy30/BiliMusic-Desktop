@@ -1,0 +1,6 @@
+{
+  "kind": "added",
+  "platforms": ["all"],
+  "summary": "标准页新增单次计时器与 standard-ui.timers 能力标识。",
+  "detail": "标准 UI 上下文新增 setTimeout(callback, millis, ...args) 与 clearTimeout(id) 单次计时器，不提供 setInterval。回调非函数抛出 TypeError；millis 截断并限制在 0–15000 ms；每页最多 16 个、每插件最多 32 个活动计时器，超出抛出 limit_exceeded 且不登记部分状态；页面失效时调用抛出 stale_context；clearTimeout 对未知、已触发或执行中计时器静默忽略。活动状态覆盖已到期等待调度与执行中的回调；到期回调作为普通页面任务调度并等待普通队列容量，不占用逻辑入口队列、控制槽位或能力回执槽位。页面关闭、导航退出、挂起/后台淘汰、插件停用/卸载、账号失效或取消会同步撤销待执行计时器，挂起期间不触发回调，恢复后需重新注册；执行前再次校验页面有效性。standard-ui.timers 仅在实现完成后加入 STANDARD_UI_FEATURES、SDK 合同、宿主 host.getInfo().features、类型声明与生成文档，保持 standard-ui:2 与旧 minAppVersion 不变，旧宿主或旧协议不提前获得该标识；standard-ui.async-state、useEffect 与取消控制通道仍不在本批范围。同步更新 @bilimusic/plugin-platform/standard 类型、运行时与开发者文档、兼容锁与回归测试。"
+}

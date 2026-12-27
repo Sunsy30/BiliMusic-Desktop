@@ -42,6 +42,7 @@ async function setup(t, dispatch, navigation = 'push', invocations = null) {
     if (!message) return null
     if (message.kind === 'open') worker = await create(page, message.value)
     if (message.kind === 'dispatch') return dispatch(message)
+    if (message.kind === 'suspend') return {}
     return worker(message)
   }
   t.after(() => {
@@ -309,14 +310,70 @@ for (const mode of ['back', 'suspend', 'lost response']) {
   })
 }
 
-test('resuming an idle page reuses its tree without IPC', async t => {
+test('resuming an idle page reuses its tree after notifying the host of suspend', async t => {
   const calls = []
   const {page, current} = await setup(t, () => 'Child', 'push', calls)
   const before = calls.length
   page.suspend()
   await page.show(undefined)
   assert.equal(current(), 'Home')
-  assert.equal(calls.length, before)
+  const extra = calls.slice(before)
+  assert.equal(extra.length, 1)
+  assert.equal(extra[0].command, 'extension_standard_view')
+  assert.equal(extra[0].message.kind, 'suspend')
+  assert.equal(extra[0].requestId, undefined)
+  page.destroy()
+})
+test('resume waits until the host receives the page suspension', async t => {
+  const calls = []
+  const {page, current} = await setup(t, () => 'Child', 'push', calls)
+  const original = globalThis.send
+  const gate = Promise.withResolvers()
+  let seenSuspend = false
+  globalThis.send = async args => {
+    if (args.message?.kind === 'suspend') {
+      seenSuspend = true
+      await gate.promise
+    }
+    return original(args)
+  }
+  const before = calls.length
+  page.suspend()
+  const resumed = page.show('Resumed')
+  await tick()
+  assert.equal(seenSuspend, true)
+  assert.deepEqual(
+    calls.slice(before).map(entry => entry.message?.kind),
+    [],
+    'state update waits for the suspension command to finish'
+  )
+  gate.resolve()
+  await resumed
+  await tick()
+  const after = calls.slice(before).map(entry => entry.message?.kind)
+  assert.deepEqual(after.slice(0, 2), ['suspend', 'state'])
+  assert.equal(current(), 'Resumed')
+  page.destroy()
+})
+test('exit and suspend share one host suspension notice and reopening allows another', async t => {
+  const calls = []
+  const {page} = await setup(t, () => 'Child', 'push', calls)
+  const before = calls.length
+  page.exit()
+  page.suspend()
+  await tick()
+  assert.deepEqual(
+    calls.slice(before).map(entry => entry.message?.kind),
+    ['suspend']
+  )
+  await page.show('Again')
+  await tick()
+  page.suspend()
+  await tick()
+  assert.deepEqual(
+    calls.slice(before).map(entry => entry.message?.kind),
+    ['suspend', 'state', 'ack', 'suspend']
+  )
   page.destroy()
 })
 

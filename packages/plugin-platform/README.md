@@ -26,8 +26,8 @@ import type {} from '@bilimusic/plugin-platform/globals'
 `./logic` 与 `./standard` 都复用 `./globals` 的声明，入口之间不会重复声明，也不会自动把类型放进没有引入它们的项目。引入后：
 
 - `./globals` 提供逻辑端与标准页共有的 `AbortSignal`、`AbortController`、`TextEncoder`、`TextDecoder`、`queueMicrotask` 和 `console`，以及由 Rust/Specta 生成的共享 API 类型（如 `CodecEncodeInto`、`CodecTextDecodeOptions`、`CodecError`、`CodecBase64Error`、`CodecErrorKind`）。
-- `./logic` 在共有 globals 之上额外提供逻辑端 `setTimeout` / `clearTimeout`。这些定时器由宿主 bootstrap 通过 SDK 操作队列提供（单次最长 15 秒，并受每实例并发操作上限约束），不是浏览器或 Node 定时器；标准页不注入它们。
-- `./standard` 只提供共有 globals，不含定时器。
+- `./logic` 在共有 globals 之上额外提供逻辑端 `setTimeout` / `clearTimeout`。这些定时器由宿主 bootstrap 通过 SDK 操作队列提供（单次最长 15 秒，并受每实例并发操作上限约束），不是浏览器或 Node 定时器；标准页不注入这套逻辑端计时器。
+- `./standard` 在共有 globals 之上提供标准页 `setTimeout` / `clearTimeout`，对应宿主 `standard-ui.timers` 功能标识；它们是单次计时器（最长 15 秒，每页 16 个、每插件 32 个活动上限），不是浏览器或 Node 定时器，也不提供 `setInterval`。
 
 这些入口只是类型声明模块，没有运行时代码，也不依赖 `@bilimusic/plugin-sdk`。`@bilimusic/plugin-sdk` 导入信号类型等公开 API 时，在逻辑端引入 `logic`（或仅需共有声明时引入 `globals`）、标准页引入 `standard` 即可。
 
@@ -41,6 +41,7 @@ import type {} from '@bilimusic/plugin-platform/globals'
 - `queueMicrotask`：在当前 JS 任务之后排入回调，用于框架调度；不需要宿主计时器。
 - `console`：提供 `debug`、`log`、`info`、`warn`、`error`，其中 `log` 与 `info` 都按 `info` 级别记录。五个方法始终存在，参数由 Rust 有界序列化器渲染而不调用 JS 侧 `JSON.stringify`：限制递归深度、字符串/总条文字节、对象键与数组元素数量、参数个数，循环引用输出 `[Circular]`，读取属性抛错输出错误摘要，序列化期间重入输出 `[Nested]`，不调用 `toJSON`。当前宿主默认关闭增强日志，关闭时调用直接丢弃且不读取参数。
 - 逻辑端的 `setTimeout` / `clearTimeout`：由宿主有界调度并通过 SDK 操作队列计数；回调不是函数时抛出 `TypeError`，达到操作上限时返回带 `code: 'busy'` 的错误。
+- 标准页的 `setTimeout` / `clearTimeout`：需要宿主 `features` 包含 `standard-ui.timers`；`millis` 截断并限制在 0–15000，回调不是函数时抛出 `TypeError`，页面已失效时抛出 `code: 'stale_context'`，超过每页/每插件活动上限时抛出 `code: 'limit_exceeded'`；页面关闭、退出或挂起会撤销待执行计时器，恢复后需重新注册。
 
 沙箱 globals 只包含标准语言/编码与上述纯本地能力，不提供 `fetch`、文件、存储、账号凭据、任务调度或宿主桥；宿主能力必须经 `@bilimusic/plugin-sdk` 和用户授权调用。自定义 WebView 页面使用浏览器自己的实现。
 
@@ -50,6 +51,7 @@ import type {} from '@bilimusic/plugin-platform/globals'
 
 - `src/platform.ts`：纯 JS 运行时实现与类型的唯一 TS 源，经 tsc 生成运行时代码和共享全局声明。
 - `src/timers.ts`：逻辑端定时器类型源；生成时与宿主 `src-tauri/src/plugin_runtime/bootstrap.mjs` 实际安装的全局键相互校验。
+- `src/standard-timers.ts`：标准页定时器类型源；生成时与宿主 `src-tauri/src/plugin_runtime/standard_ui.mjs` 实际安装的公开全局键相互校验。
 - `logging.json`：`console` 方法到 `__bilimusicLog*` 私有原生函数、序列化上限、批量与限流参数的单一来源；`scripts/plugins/generate-logging.mjs` 生成 `src-tauri/src/plugin_runtime/logging_generated.rs`，契约测试同时校验生成物、序列化上限和 `platform.js` 的 console 映射。
 - `src/generated/rust-globals.ts`：由 Rust `plugin-platform-codec` 的 Specta 导出生成的纯类型片段（默认 feature 零第三方依赖），归属共享 globals。重新生成与校验：
 
