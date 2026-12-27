@@ -31,7 +31,7 @@ import {KeepAwakeSettings} from './KeepAwakeSettings'
 import {SyncSettings} from '../sync/SyncSettings'
 import {isMobile, isIOS, isOHOS, isAndroid} from '../../services/platform'
 import {AndroidDownloadDestinationField} from '../downloads/AndroidDownloadDestination'
-import {Cloud, Download, FolderOpen, HardDrive, LoaderCircle} from '../../shared/icons'
+import {Cloud, Disc, Download, FolderOpen, LoaderCircle} from '../../shared/icons'
 import {SettingsDisclosure} from './SettingsDisclosure'
 import {useEffect, useState} from 'react'
 import {useQuery} from '@tanstack/react-query'
@@ -120,7 +120,7 @@ export function SettingsView({embedded = false, onOpenExtensions, onOpenPluginSe
           >
             <SyncSettings embedded />
           </SettingsDisclosure>
-          <SettingsDisclosure icon={<HardDrive />} title="播放缓存" description="管理缓存容量，清理已听片段">
+          <SettingsDisclosure icon={<Disc aria-hidden="true" />} title="播放缓存" description="管理缓存容量，清理已听片段">
             <PlaybackCacheSettings embedded />
           </SettingsDisclosure>
           <StorageOverviewSettings />

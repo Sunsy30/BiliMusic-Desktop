@@ -49,7 +49,7 @@ import {Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useS
 import type {KeyboardEvent as ReactKeyboardEvent} from 'react'
 import {ArrowLeft, ChevronDown, Download, Gauge, Image, LoaderCircle, Maximize2, MessageCircle, Minimize2, Pencil, RefreshCw, SlidersHorizontal, TvMinimalPlay, FolderPlus, ChevronRight, ListVideo, Settings2, Captions, PictureInPicture2, Play, Pause} from '../../shared/icons'
 import {useQuery, useQueryClient} from '@tanstack/react-query'
-import type {Track} from '../../domain/track'
+import {isLocalTrack, type Track} from '../../domain/track'
 import {MetadataDialog} from '../library/MetadataDialog'
 import {useTrackAutoMatch} from '../library/useTrackAutoMatch'
 import {PlayingVideoReplacement} from '../library/PlayingVideoReplacement'
@@ -245,13 +245,14 @@ export function LyricsView({
   const activeEditor = open && editing?.isCurrent() ? editing : null
   if (editing && !activeEditor) setEditing(null)
   const titleAvailable = open && !inert && !fullscreenRequested
-  const titleLink = current && bilibiliVideoLink(current.source)
+  const local = isLocalTrack(current)
+  const titleLink = current && !local && bilibiliVideoLink(current.source)
   const titleIsCurrent = () => {
     const active = usePlayerStore.getState().current
     return titleAvailable && accountEpoch() === titleEpoch && logicalPlaybackIdentity() === titlePlayback && active?.source.cid === current?.source.cid && Boolean(active && bilibiliVideoLink(active.source) === titleLink)
   }
   const bvid = current?.source.provider === 'bilibili' ? current.source.bvid : ''
-  const cid = current?.source.cid || 0
+  const cid = bvid ? current?.source.cid || 0 : 0
   const videoDetail = useSourceTitleMetadata(current)
   const commentAid = current?.source.aid || (bvid && videoDetail?.bvid === bvid ? videoDetail.aid : undefined)
   const season = videoDetail?.season || current?.sourceTitleContext?.season
@@ -712,7 +713,7 @@ export function LyricsView({
     stored,
     lines,
     enabled: false,
-    manualEnabled: !chapter && biasOpen && syncedLyrics && !subtitles.lines,
+    manualEnabled: !local && !chapter && biasOpen && syncedLyrics && !subtitles.lines,
     biasOpen,
     onConflict: latest => {
       if (storedRef.current === stored) applyBiasConflict(latest)
@@ -1222,7 +1223,7 @@ export function LyricsView({
       >
         {close => (
           <>
-            {options?.includeFavorite && (
+            {!local && options?.includeFavorite && (
               <button
                 type="button"
                 role="menuitemcheckbox"
@@ -1280,13 +1281,15 @@ export function LyricsView({
                 onOpenSleepTimer()
               }}
             />
-            <TrackTrimEntry
-              track={current}
-              onOpen={() => {
-                close()
-                setTrimOpen(true)
-              }}
-            />
+            {!local && (
+              <TrackTrimEntry
+                track={current}
+                onOpen={() => {
+                  close()
+                  setTrimOpen(true)
+                }}
+              />
+            )}
             {bvid && (
               <SubtitleModeSetting
                 mode={subtitles.mode}
@@ -1353,7 +1356,7 @@ export function LyricsView({
                 }}
               >
                 <FolderPlus size={16} />
-                加入歌单…
+                {local ? '加入本地歌单…' : '加入歌单…'}
               </button>
               <button
                 role={isMobile ? undefined : 'menuitem'}
@@ -1379,7 +1382,7 @@ export function LyricsView({
                 <SlidersHorizontal size={16} />
                 调整歌词时间
               </button>
-              {(isMobile || (videoDetail && videoDetail.parts.length > 1)) && (
+              {!local && (isMobile || (videoDetail && videoDetail.parts.length > 1)) && (
                 <button
                   role={isMobile ? undefined : 'menuitem'}
                   disabled={!videoDetail || videoDetail.parts.length <= 1}
@@ -1422,7 +1425,7 @@ export function LyricsView({
   }
   const actionStates: Readonly<Record<string, VisualButtonActionState | undefined>> = {
     comments: {
-      available: true,
+      available: !local,
       disabled: !commentAid,
       active: commentsOpen,
       ...(commentAid ? {} : {reason: '当前歌曲暂无评论'})
@@ -1445,7 +1448,7 @@ export function LyricsView({
       ...(Boolean(subtitles.lines) || (Boolean(chapter) && !chapter?.timed) ? {reason: '当前歌词暂不支持偏移调整'} : {})
     },
     favorite: {
-      available: true,
+      available: !local,
       active: Boolean(current.liked),
       busy: favoritePending,
       label: current.liked ? '取消喜欢' : '喜欢当前歌曲'
@@ -1515,12 +1518,12 @@ export function LyricsView({
       )}
     </div>
   )
-  const favoriteButton = (
+  const favoriteButton = local ? null : (
     <button className={current.liked ? 'liked' : ''} data-visual-control="favorite" data-visual-binding="favorite" data-focus="visual:favorite" aria-label={current.liked ? '取消喜欢' : '喜欢这首歌'} aria-pressed={Boolean(current.liked)} aria-busy={favoritePending} onClick={onFavorite}>
       <Heart size={20} fill={current.liked ? 'currentColor' : 'none'} />
     </button>
   )
-  const favoriteDockButton = (
+  const favoriteDockButton = local ? null : (
     <button
       className={current.liked ? 'dock-heart liked' : 'dock-heart'}
       data-visual-control="favorite"
@@ -1587,7 +1590,7 @@ export function LyricsView({
       {videoSelected ? <Image size={20} /> : <TvMinimalPlay size={20} />}
     </button>
   )
-  const commentsButton = !dockLyrics && (
+  const commentsButton = !local && !dockLyrics && (
     <button aria-label="查看评论" disabled={!commentAid} onClick={openComments}>
       <MessageCircle size={20} />
     </button>
@@ -1785,9 +1788,11 @@ export function LyricsView({
       {supplementControl}
       {!isIOS && !isOHOS && <FloatingLyricsToggle />}
       {(!isMobile || tablet) && <ChapterTrigger model={isMobile ? chapters : {...chapters, toggle: toggleDesktopChapters}} />}
-      <button type="button" className="lyrics-dock-comments" aria-label={commentsOpen ? '收起评论' : '查看评论'} title="评论" aria-pressed={commentsOpen} onClick={event => toggleDockComments(event.currentTarget)} disabled={!commentAid}>
-        <MessageCircle size={18} />
-      </button>
+      {!local && (
+        <button type="button" className="lyrics-dock-comments" aria-label={commentsOpen ? '收起评论' : '查看评论'} title="评论" aria-pressed={commentsOpen} onClick={event => toggleDockComments(event.currentTarget)} disabled={!commentAid}>
+          <MessageCircle size={18} />
+        </button>
+      )}
       {bvid && (
         <button
           type="button"
@@ -1818,7 +1823,7 @@ export function LyricsView({
           value={chapter ? effectiveChapterBias : stored?.biasMs || 0}
           enabled={syncedLyrics}
           error={biasSaveError}
-          onAutoAlign={() => void (chapter ? chapterAlignment.run() : autoAlignment.run())}
+          onAutoAlign={local ? undefined : () => void (chapter ? chapterAlignment.run() : autoAlignment.run())}
           autoBusy={alignmentBusy}
           onAdjust={adjustBias}
           onClose={() => {
@@ -1881,7 +1886,7 @@ export function LyricsView({
           onClose={() => setChapterEditor(undefined)}
         />
       )}
-      {open && trimOpen && <TrackTrimDialog key={current.id} track={current} onClose={() => setTrimOpen(false)} />}
+      {open && !local && trimOpen && <TrackTrimDialog key={current.id} track={current} onClose={() => setTrimOpen(false)} />}
       {open && chooserOpen && <TrackLyricsDialog key={current.id} track={current} stored={stored} onClose={() => setChooserOpen(false)} onSaved={subtitles.clearOverride} />}
       {open && rateOpen && <MobilePlaybackRate onClose={() => setRateOpen(false)} />}
       {open && seasonOpen && season && <SeasonBrowser locateCurrent summary={season} onClose={() => setSeasonOpen(false)} />}

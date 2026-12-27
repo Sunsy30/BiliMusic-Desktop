@@ -2,15 +2,23 @@ import {invoke} from '@tauri-apps/api/core'
 import type {EntryQueue} from '../../domain/playbackQueue'
 import {accountEpoch} from '../../services/accountScope'
 import type {PlayNextEntry} from '../../domain/playNext'
-import type {Track} from '../../domain/track'
+import {isLocalTrack, type Track} from '../../domain/track'
 import type {ResumeThreshold} from './resumePolicy'
 import {sourceTrack} from '../../domain/importedPresentation'
+
+// Avoid mirrored display/video fields, transient artwork and other presentation
+// state on the native IPC channel. Rust resolves the original by the opaque ID.
+function mirrorTrack(track: Track): Track {
+  if (!isLocalTrack(track)) return sourceTrack(track)
+  const {id, source, title, artist, album, durationSeconds, liked, coverUrl} = track
+  return {id, source, title, artist, album, durationSeconds, liked, ...(coverUrl && !coverUrl.startsWith('data:') ? {coverUrl} : {})}
+}
 
 function projectOccurrences(q: EntryQueue, origins: Record<string, string[]> = {}) {
   const rows = q.entries.filter(row => !row.hidden)
   const tracks = rows.map(row => {
     const track = row.track
-      ? sourceTrack(row.track)
+      ? mirrorTrack(row.track)
       : {
           id: row.queueEntryId,
           title: row.content?.title ?? '',
@@ -41,9 +49,12 @@ export async function nativeQueueEnvelope(
     currentVersion = ++version
   const accountSession = await invoke<string>('account_session')
   if (epoch !== accountEpoch()) throw new Error('ACCOUNT_SESSION_EXPIRED')
+  // Each native player can infer the order from the mirrored rows. In a local
+  // queue there are no hidden videos or expanded pages to send a second time.
+  const implicitOrder = !source?.entryOrder && tracks.length > 0 && tracks.every(isLocalTrack)
   return {
-    tracks: tracks.map(sourceTrack),
-    entryOrder: source?.entryOrder ?? tracks.map(t => t.id),
+    tracks: tracks.map(mirrorTrack),
+    entryOrder: implicitOrder ? undefined : (source?.entryOrder ?? tracks.map(t => t.id)),
     entryOrigins: source?.entryOrigins ?? {},
     ...(source?.playNextEntries?.length ? {playNextEntries: source.playNextEntries} : {}),
     ...(source?.occurrences ? projectOccurrences(source.occurrences, source.entryOrigins) : {}),

@@ -194,6 +194,39 @@ class PlayerPlugin(
             else -> null
         }
 
+    @Command
+    fun pick_local_music(invoke: Invoke) {
+        val args = invoke.parseArgs(LocalMusicArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                chooseLocalMusic(args.directory) { startActivityForResult(invoke, it, "localMusicChosen") }
+            } catch (_: Exception) {
+                invoke.reject("无法打开系统选择器，请安装或启用文件管理器后重试")
+            }
+        }
+    }
+
+    @ActivityCallback
+    fun localMusicChosen(
+        invoke: Invoke,
+        result: ActivityResult,
+    ) {
+        val data = result.data
+        if (result.resultCode != Activity.RESULT_OK || data == null) {
+            invoke.resolve(JSObject().put("cancelled", true).put("copied", 0).put("failed", 0))
+            return
+        }
+        val args = invoke.parseArgs(LocalMusicArgs::class.java)
+        kotlin.concurrent.thread(name = "local-music-import") {
+            try {
+                val picker = LocalMusicPicker(activity.contentResolver, java.io.File(args.staging), args.reserveBytes)
+                invoke.resolve(picker.importSelection(data, args.directory))
+            } catch (_: Exception) {
+                invoke.reject("无法读取所选音乐，请检查文件权限和剩余空间")
+            }
+        }
+    }
+
     private val localBackupStorage by lazy { LocalBackupStorage(activity.contentResolver) }
 
     @Command

@@ -1,5 +1,6 @@
 import {SettingsDisclosure} from './SettingsDisclosure'
-import {useEffect, useState} from 'react'
+import {useEffect, useRef, useState} from 'react'
+import {useQueryClient} from '@tanstack/react-query'
 import {Activity, Copy, Download, RefreshCw, Trash2} from '../../shared/icons'
 import {isTauri} from '@tauri-apps/api/core'
 import {accountEpoch} from '../../services/accountScope'
@@ -14,6 +15,10 @@ import {useOpenFeedback} from './feedbackEntry'
 
 export function DiagnosticsViewer({onClose, operation, initialArea}: {readonly onClose: () => void; readonly operation?: string; readonly initialArea?: DiagnosticArea}) {
   const openFeedback = useOpenFeedback()
+  const client = useQueryClient()
+  const session = useRef(accountEpoch())
+  const clearing = useRef(false)
+  const cancelClear = useRef<HTMLButtonElement>(null)
   const [area, setArea] = useState<DiagnosticArea | undefined>(initialArea)
   const [revision, reload] = useState(0)
   const [records, setRecords] = useState<DiagnosticRecord[]>()
@@ -22,6 +27,9 @@ export function DiagnosticsViewer({onClose, operation, initialArea}: {readonly o
   const [error, setError] = useState('')
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    if (confirm) cancelClear.current?.focus()
+  }, [confirm])
   const [trace, setTrace] = useState(operation)
   const visibleRecords = trace ? records?.filter(record => record.event.operation === trace) : records
   useEffect(() => {
@@ -77,10 +85,13 @@ export function DiagnosticsViewer({onClose, operation, initialArea}: {readonly o
     }
   }
   const clear = async () => {
+    if (clearing.current || session.current !== accountEpoch()) return
+    clearing.current = true
     setBusy(true)
     const epoch = accountEpoch()
     try {
       await clearDiagnostics()
+      void client.invalidateQueries({queryKey: ['storage-overview']})
       if (epoch !== accountEpoch()) return
       setConfirm(false)
       setTrace(undefined)
@@ -89,11 +100,12 @@ export function DiagnosticsViewer({onClose, operation, initialArea}: {readonly o
     } catch {
       if (epoch === accountEpoch()) setNotice('无法清空记录，请重试')
     } finally {
+      clearing.current = false
       if (epoch === accountEpoch()) setBusy(false)
     }
   }
   return (
-    <SharedDialog title="诊断记录" onClose={onClose} className="diagnostics-dialog">
+    <SharedDialog trusted title="诊断记录" canClose={() => !clearing.current} onClose={onClose} className="diagnostics-dialog">
       <p className="diagnostics-environment">{environment ? [`BiliMusic ${currentDisplayVersion}`, environment.system, environment.webview].join(' · ') : '正在读取设备信息…'}</p>
       <DiagnosticFilters
         area={trace ? null : area}
@@ -121,12 +133,14 @@ export function DiagnosticsViewer({onClose, operation, initialArea}: {readonly o
       />
       {confirm ? (
         <div className="diagnostics-actions">
-          <span>清空本机诊断记录？</span>
-          <button type="button" disabled={busy} onClick={() => setConfirm(false)}>
+          <p className="diagnostics-warning" role="alert">
+            将清空本机当前账号和设备公共诊断记录，包括未显示的记录。其他账号的记录会保留。清空后无法恢复，如需排查问题请先复制报告。
+          </p>
+          <button type="button" className="ui-btn ui-btn-secondary" ref={cancelClear} data-focus="diagnostics-cancel" disabled={busy} onClick={() => setConfirm(false)}>
             取消
           </button>
-          <button className="ui-btn ui-btn-danger" type="button" disabled={busy} onClick={() => void clear()}>
-            清空
+          <button className="ui-btn ui-btn-danger" type="button" data-focus="diagnostics-confirm" disabled={busy} onClick={() => void clear()}>
+            {busy ? '清空中…' : '永久清空'}
           </button>
         </div>
       ) : (
@@ -154,8 +168,8 @@ export function DiagnosticsViewer({onClose, operation, initialArea}: {readonly o
           >
             <RefreshCw />
           </button>
-          <button type="button" disabled={!records?.length} onClick={() => setConfirm(true)} aria-label="清空记录">
-            <Trash2 />
+          <button type="button" disabled={!records?.length} data-focus="diagnostics-clear" onClick={() => setConfirm(true)} aria-label="清空记录">
+            <Trash2 /> 清空记录
           </button>
           <button type="button" disabled={!records?.length || !environment} onClick={() => void copy()}>
             <Copy />

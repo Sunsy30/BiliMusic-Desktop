@@ -1,5 +1,5 @@
 import type {StoredTrack} from '../domain/library'
-import type {Track} from '../domain/track'
+import {isLocalTrackId, type Track} from '../domain/track'
 import type {TrackRecord_Serialize} from './bindings.gen'
 import {withTrackTitle} from '../domain/sourceTitle'
 import {sourceTrack} from '../domain/importedPresentation'
@@ -31,7 +31,7 @@ export function fromStoredTrack(track: StoredTrack | TrackRecord_Serialize): Tra
   const stored = track as StoredTrack
   return withTrackTitle({
     id: stored.id,
-    source: {provider: 'bilibili', bvid: stored.bvid, aid: stored.aid, cid: stored.cid, page: stored.page, uploaderId: stored.uploaderId, uploaderName: stored.uploaderName},
+    source: {provider: isLocalTrackId(stored.id) ? 'local' : 'bilibili', bvid: stored.bvid, aid: stored.aid, cid: stored.cid, page: stored.page, uploaderId: stored.uploaderId, uploaderName: stored.uploaderName},
     displayTitle: stored.titleOverridden ? stored.title : stored.sourceDisplayTitle,
     sourceTitleContext: stored.sourceTitleContext,
     titleOverridden: stored.titleOverridden,

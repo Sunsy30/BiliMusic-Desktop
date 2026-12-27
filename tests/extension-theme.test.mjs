@@ -668,6 +668,16 @@ test('extension palettes override component colors only while active and retain 
     assert.match(declarations, /background: var\(--cyan\);/, selector)
     assert.match(declarations, /color: var\(--extension-accent-foreground, #ffffff\);/, selector)
   }
+  // A trusted disclosure rebinds --cyan, --muted and --panel to built-in colors.
+  // Only the decorative icon should keep the palette resolved outside the row.
+  const settingsIcon = themedRule(':root[data-extension-theme][data-theme] .settings-organized .settings-icon')
+  assert.match(settingsIcon, /color: var\(--settings-icon-ink\)/)
+  assert.match(settingsIcon, /background: var\(--settings-icon-fill\)/)
+  assert.match(themedRule(':root[data-extension-theme] .settings-organized'), /--settings-icon-ink: var\(--muted\)/)
+  assert.match(themedRule(':root[data-extension-theme][data-theme="light"] .settings-organized'), /--settings-icon-ink: var\(--cyan\)/)
+  assert.match(themedRule(':root[data-extension-theme] .large-setting-section .settings-icon'), /color: var\(--settings-icon-ink\)/)
+  const roles = await readFile('src/styles/material-roles.css', 'utf8')
+  assert.doesNotMatch(roles, /\[data-host-trusted\][^{]*\.settings-icon\s*\{/)
   assert.match(themedRule(':root[data-extension-theme]'), /--brand-accent: var\(--cyan\);/)
   assert.match(themedRule(':root[data-extension-theme] .collection-filters > button[aria-pressed=true]'), /color: var\(--cyan\);/)
   assert.match(themedRule(':root[data-extension-theme] input[type="checkbox"].track-select'), /--checkbox-accent: var\(--cyan\);/)

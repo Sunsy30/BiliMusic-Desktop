@@ -114,7 +114,7 @@ pub(super) fn snapshot(
     overwrite_legacy: bool,
     force_overwrite: bool,
 ) -> Result<MatchSnapshot, CommandError> {
-    let track_exists = LibraryRepository::get(c, track_id)
+    let track_exists = LibraryRepository::get_playable(c, track_id)
         .map_err(CommandError::database)?
         .is_some();
     if !track_exists && !allow_missing {
@@ -355,7 +355,7 @@ pub(super) fn apply_pair(
     {
         return Ok(false);
     }
-    if LibraryRepository::get(c, track_id)
+    if LibraryRepository::get_playable(c, track_id)
         .map_err(CommandError::database)?
         .is_none()
     {

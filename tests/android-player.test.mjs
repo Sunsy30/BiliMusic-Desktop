@@ -4,7 +4,7 @@ import {build, transformSync} from 'esbuild'
 import {readFileSync} from 'node:fs'
 import {createRequire} from 'node:module'
 const output = await build({
-  entryPoints: ['src/features/player/playerStore.ts'],
+  stdin: {contents: "export * from './src/features/player/playerStore'; export {isLocalTrack} from './src/domain/track'", resolveDir: process.cwd()},
   bundle: true,
   write: false,
   format: 'cjs',
@@ -97,6 +97,7 @@ const createFavoriteHandler = new Function(
   'fixture',
   transformSync(
     `const {usePlayerStore, updatePlaybackFavorites, toggleStoredFavorite, accountEpoch, favoriteRequests, setActionError} = fixture
+     const {isLocalTrack} = nativeTest.player
      const inDesktopShell = true, pageAccount = accountEpoch(), current = usePlayerStore.getState().current
      const queryClient = {invalidateQueries: async () => {}}, accountQueryKey = key => key
      const commandErrorMessage = String, setFavoritePending = () => {}
@@ -552,4 +553,23 @@ test('foreign queue snapshots do not retire the active native session', async ()
     for (let i = 0; i < 20 && store.getState().current?.id !== second.id; i++) await Promise.resolve()
     assert.equal(store.getState().current?.id, second.id)
   }
+})
+
+test('Android local queue advances without rewriting the mirror and rejects stale widget favorite commands', async () => {
+  const store = setup()
+  const tracks = [1, 2].map(n => {
+    const id = 'local:music:00000000-0000-4000-8000-' + String(n).padStart(12, '0')
+    return {...track, id, source: {provider: 'local', bvid: id, cid: 1, page: 1}}
+  })
+  await store.getState().playFromList(tracks, tracks[0].id)
+  const queue = store.getState().queue
+  const session = {id: tracks[1].id, engineInstanceId: 'engine', sessionId: 'b'}
+  nativeTest.event({...session, track: tracks[1], status: 'playing'})
+  assert.equal(store.getState().current?.id, tracks[1].id)
+  assert.ok(store.getState().queue === queue)
+  nativeTest.event({...session, action: 'favorite'})
+  assert.equal(nativeTest.widgetFavoriteId, undefined)
+  const favorite = createFavoriteHandler({...nativeTest.player, accountEpoch: () => 1, toggleStoredFavorite: () => assert.fail('local favorite')})
+  await favorite()
+  assert.equal(nativeTest.events.includes('bilimusic-recent-changed'), false)
 })

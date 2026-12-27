@@ -40,13 +40,17 @@ const output = await build({
       export const backgroundTaskManager = globalThis.ohosTest.background;
       export const asset = globalThis.ohosTest.asset;
       export const preferences = {getPreferencesSync:()=>({getSync:()=>false,putSync(){},flush:async()=>{}})};
-      export const fileIo = { readTextSync: () => globalThis.ohosTest.scope };
+      export const fileIo = globalThis.ohosTest.fileIo;
+      export const statfs = {getFreeSize: async () => globalThis.ohosTest.freeSize};
       export const fileUri = {FileUri: class { constructor(uri) {this.path = uri.slice(7)} }};
       export const picker = {
         DocumentSaveOptions: class {},
+        DocumentSelectOptions: class {},
+        DocumentSelectMode: { FOLDER: 1 },
         DocumentPickerMode: { DOWNLOAD: 1 },
         DocumentViewPicker: class {
           save(options) {return globalThis.ohosTest.downloadFolder(options.pickerMode)}
+          select(options) {return globalThis.ohosTest.select(options)}
         }
       };
       export const util = globalThis.ohosTest.util;
@@ -127,6 +131,7 @@ function setup(config = {colorMode: 1}) {
   const missing = () => Object.assign(new Error('missing'), {code: 24000002})
   const h = (globalThis.ohosTest = {
     scope: '123',
+    fileIo: {readTextSync: () => globalThis.ohosTest.scope},
     networkOnline: () => true,
     native: {
       bilimusicOhosCancelResolve() {},
@@ -388,6 +393,63 @@ test('Harmony backup commands report unavailable folder selection through the na
     await h.plugin.destroy()
     if (original === undefined) delete globalThis.canIUse
     else globalThis.canIUse = original
+  }
+})
+
+test('Harmony local music uses separate file and folder pickers and reports cancellation', async () => {
+  const h = setup()
+  const original = globalThis.canIUse
+  globalThis.canIUse = () => false
+  try {
+    const unsupported = await h.command('pick_local_music', {directory: true})
+    assert.equal(unsupported.ok, false)
+    assert.match(unsupported.value.message, /不支持选择文件夹/)
+    const options = []
+    h.mock.select = async request => {
+      options.push(request)
+      return []
+    }
+    globalThis.canIUse = () => true
+    for (const directory of [true, false]) {
+      const reply = await h.command('pick_local_music', {directory})
+      assert.equal(reply.ok, true)
+      assert.deepEqual(reply.value, {cancelled: true, copied: 0, failed: 0})
+    }
+    assert.equal(options[0].selectMode, 1)
+    assert.equal(options[1].maxSelectNumber, undefined)
+    assert.match(options[1].fileSuffixFilters[0], /\.mp3/)
+  } finally {
+    await h.plugin.destroy()
+    if (original === undefined) delete globalThis.canIUse
+    else globalThis.canIUse = original
+  }
+})
+
+test('Harmony local music closes every file and preserves the disk reserve on partial imports', async () => {
+  const h = setup()
+  try {
+    const closed = []
+    const published = []
+    const removed = []
+    h.mock.freeSize = 20
+    h.mock.select = async () => ['file:///music/first.MP3', 'file:///music/second.flac', 'https://example.org/ignored.aac']
+    Object.assign(h.mock.fileIo, {
+      OpenMode: {READ_ONLY: 1, NOFOLLOW: 2, NONBLOCK: 4},
+      mkdir() {},
+      open: fd => ({fd}),
+      close: file => closed.push(file.fd),
+      stat: fd => ({size: fd.endsWith('.flac') ? 12 : 5, isFile: () => true}),
+      copyFile() {},
+      rename: (_, dest) => published.push(dest),
+      rmdir: path => removed.push(path)
+    })
+    const result = await h.command('pick_local_music', {staging: '/stage', directory: false, reserveBytes: 10})
+    assert.deepEqual(result.value, {copied: 1, failed: 2})
+    assert.deepEqual(published, ['/stage/0/first.MP3'])
+    assert.deepEqual(removed, ['/stage/1'])
+    assert.deepEqual(closed, ['file:///music/first.MP3', 'file:///music/second.flac'])
+  } finally {
+    await h.plugin.destroy()
   }
 })
 

@@ -94,3 +94,24 @@
   .diagnostics-environment { font-size: var(--text-rem-0-8); }
   .diagnostics-settings-actions button { min-height:44px; }
 }
+
+.diagnostics-actions .diagnostics-warning {
+  flex-basis: 100%;
+  margin: 0 0 var(--space-xs);
+  color: var(--ink);
+  font-size: var(--text-13);
+  line-height: 1.55;
+}
+.diagnostics-actions button[data-focus] {
+  min-height: var(--control-touch);
+}
+.diagnostics-actions button.ui-btn-danger {
+  color: var(--theme-danger);
+  border-color: currentColor;
+}
+:root[data-layout='large'] .diagnostics-actions button[data-focus] {
+  min-height: var(--large-target);
+}
+:root[data-layout='large'] .diagnostics-actions .diagnostics-warning {
+  font-size: var(--text-rem-1);
+}

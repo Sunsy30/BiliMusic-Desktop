@@ -19,6 +19,7 @@ internal data class WidgetPlayback(
     val canSkip: Boolean,
     val liked: Boolean,
     val mode: Mode,
+    val canFavorite: Boolean = true,
     /** Playback position and duration in seconds; zero when nothing is loaded. Only the wide layout shows progress. */
     val position: Double = 0.0,
     val duration: Double = 0.0,
@@ -147,6 +148,7 @@ internal object PlaybackWidget {
         views.setOnClickPendingIntent(R.id.widget_previous, control(context, "previous", REQUEST_PREVIOUS))
         views.setOnClickPendingIntent(R.id.widget_next, control(context, "next", REQUEST_NEXT))
         val liked = state?.liked == true
+        views.setViewVisibility(R.id.widget_heart, if (state?.canFavorite == false) View.INVISIBLE else View.VISIBLE)
         views.setImageViewResource(
             R.id.widget_heart,
             if (liked) R.drawable.ic_widget_heart_filled else R.drawable.ic_widget_heart,

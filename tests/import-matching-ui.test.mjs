@@ -23,7 +23,7 @@ const result = await build({
       name: 'ui-boundaries',
       setup(b) {
         const mocks = {
-          playerStore: `export const updatePlaybackFavorites=()=>{};export const playbackIntent=()=>0;export const usePlayerStore=fn=>fn({current:null});usePlayerStore.getState=()=>({});`,
+          playerStore: `export const updatePlaybackFavorites=()=>{};export const playbackIntent=()=>0;export const logicalPlaybackIdentity=()=>"preview";export const usePlayerStore=fn=>fn({current:null});usePlayerStore.getState=()=>({});`,
           playlistImport: `export const usePlaylistImport=fn=>fn({job:globalThis.importUiJob||null});export const pausePlaylistImport=()=>{};export const retryMissingImportedPlaylist=async()=>{};export const searchReplacementVideos=async()=>({items:[],page:1,pageSize:20,total:0});export const resolveReplacementVideo=async()=>[];`,
           importedEntries: `export const loadImportedEntries=async()=>({session:'test',entries:[]});export const replaceImportedEntry=async()=>({session:'test',entries:[]});export const removeUnmatchedImportedEntry=async()=>({session:'test',entries:[]});`,
           useCompactLayout: `export const useCompactLayout=()=>Boolean(globalThis.importUiCompact)`,

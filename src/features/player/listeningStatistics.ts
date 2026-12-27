@@ -1,3 +1,4 @@
+import {isLocalTrackId} from '../../domain/track'
 import {invoke} from '@tauri-apps/api/core'
 import {isMobile} from '../../services/platform'
 import {inDesktopShell} from '../../services/desktopApi'
@@ -25,7 +26,7 @@ export function startListeningStatistics() {
       value = seconds,
       expected = scope
     seconds = 0
-    if (id && value > 0 && expected !== undefined && sessionId) void invoke('listening_record', {scope: expected, trackId: id, seconds: Math.min(300, value), observedAt: Date.now(), sessionId}).catch(() => undefined)
+    if (id && !isLocalTrackId(id) && value > 0 && expected !== undefined && sessionId) void invoke('listening_record', {scope: expected, trackId: id, seconds: Math.min(300, value), observedAt: Date.now(), sessionId}).catch(() => undefined)
   }
   const tick = () => {
     const now = performance.now(),

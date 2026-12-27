@@ -67,11 +67,13 @@ test('grid tracks and dividers keep old-WebView fallbacks without losing row ali
 
   expect(declarations(rule(storage, '.storage-volume-head'))['grid-template-columns']).toBe('1fr auto')
   expect(declarations(rule(storage, '.storage-volume-head strong'))['min-width']).toBe('0')
-  expect(declarations(rule(storage, '.storage-overview-actions'))['grid-template-columns']).toBe('auto 1fr')
-  const phone = storage.nodes.find((node): node is AtRule => node.type === 'atrule' && node.name === 'media' && node.params === '(max-width: 560px)')
-  expect(phone, 'storage actions keep their narrow-screen media query').toBeDefined()
-  if (!phone) throw new Error('storage actions keep their narrow-screen media query')
-  expect(declarations(rule(phone, '.storage-overview-actions'))['grid-template-columns']).toBe('1fr')
+  // The total now shares a row with a fixed refresh icon, even on phones.
+  expect(declarations(rule(storage, '.storage-overview-actions'))['grid-template-columns']).toBe('1fr auto')
+  expect(declarations(rule(storage, '.storage-section-head'))['grid-template-columns']).toBe('1fr auto')
+  expect(declarations(rule(storage, '.storage-cleanup-dialog .storage-cleanup-item'))['grid-template-columns']).toBe('auto 1fr auto')
+  const phone = storage.nodes.find((node): node is AtRule => node.type === 'atrule' && node.name === 'media' && node.params === '(max-width: 400px)')
+  if (!phone) throw new Error('missing compact confirmation footer')
+  expect(declarations(rule(phone, '.storage-selected'))['flex-basis']).toBe('100%')
 
   const modernMath: string[] = []
   rows.walkDecls(node => {

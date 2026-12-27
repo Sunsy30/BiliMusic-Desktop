@@ -1,8 +1,11 @@
-//! Read-only storage inspection shared by the settings overview (issue #162 P0).
-//!
-//! This module owns the platform volume probe, storage error classification,
-//! per-volume cache and the pure overview collector. It deliberately does not
-//! change any write policy: P1 connects the probe and classifier to writers.
+//! Storage inspection, write budgets and shared cache cleanup checks.
+
+mod cleanup;
+#[cfg(any(not(feature = "external-desktop-plugins"), test))]
+pub(crate) use cleanup::clear_hot_search_files;
+pub(crate) use cleanup::{
+    cache_directory_exists, cache_entry_metadata, cache_file_exists, clear_hot_search_cache,
+};
 
 use serde::Serialize;
 use std::{
@@ -191,6 +194,15 @@ pub(crate) fn test_peak_rss_bytes() -> u64 {
 
 #[cfg(windows)]
 pub(crate) fn windows_file_identity(file: &std::fs::File) -> std::io::Result<(u32, u64)> {
+    let info = windows_file_info(file)?;
+    let file_index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
+    Ok((info.dwVolumeSerialNumber, file_index))
+}
+
+#[cfg(windows)]
+fn windows_file_info(
+    file: &std::fs::File,
+) -> std::io::Result<windows::Win32::Storage::FileSystem::BY_HANDLE_FILE_INFORMATION> {
     use std::os::windows::io::AsRawHandle;
     use windows::Win32::Foundation::HANDLE;
     use windows::Win32::Storage::FileSystem::{
@@ -209,8 +221,7 @@ pub(crate) fn windows_file_identity(file: &std::fs::File) -> std::io::Result<(u3
         };
         return Err(std::io::Error::from_raw_os_error(raw));
     }
-    let file_index = (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow);
-    Ok((info.dwVolumeSerialNumber, file_index))
+    Ok(info)
 }
 
 #[cfg(windows)]
@@ -477,7 +488,7 @@ pub fn path_bytes(path: &Path) -> Result<u64, StorageErrorKind> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
         Err(error) => return Err(classify_io_error(&error)),
     };
-    if metadata.file_type().is_symlink() {
+    if cleanup::is_redirect(&metadata) {
         return Ok(0);
     }
     if metadata.is_file() {
@@ -506,7 +517,7 @@ pub fn path_bytes(path: &Path) -> Result<u64, StorageErrorKind> {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(classify_io_error(&error)),
             };
-            if metadata.file_type().is_symlink() {
+            if cleanup::is_redirect(&metadata) {
                 continue;
             }
             if metadata.is_dir() {
@@ -985,6 +996,20 @@ impl StorageState {
             .map(|space| space.volume_id)
             .unwrap_or_else(|_| Self::fallback_volume_id(path));
         self.reserved_bytes(&volume_id)
+    }
+
+    /// A system picker copies an unknown number of documents. Native code
+    /// rechecks current free space for each file against this minimum, which
+    /// includes in-flight reservations plus the normal user-data margin.
+    #[cfg(any(test, target_os = "android", target_os = "ios", target_env = "ohos"))]
+    pub(crate) fn import_margin(&self, path: &Path) -> u64 {
+        let Ok(space) = self.probe_fresh_path(path) else {
+            return self.thresholds.danger_bytes(0);
+        };
+        let check = self.check_space(&space.volume_id, &space, 0, WriteClass::UserData);
+        self.thresholds
+            .danger_bytes(space.total_bytes)
+            .saturating_add(check.reserved)
     }
 
     pub fn register_reclaimer(&self, reclaimer: Arc<dyn StorageReclaimer>) {
@@ -1736,6 +1761,21 @@ mod tests {
     }
 
     const VOLUME_SPACE_TTL_FOR_TEST: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn local_music_native_copy_margin_includes_other_reservations() {
+        let state = state_with_space(VolumeSpace {
+            total_bytes: 10_000,
+            available_bytes: 4_000,
+            volume_id: "vol-a".into(),
+        });
+        let path = Path::new("/vol-a/staging");
+        let initial = state.thresholds.danger_bytes(10_000);
+        let reservation = state.reserve(path, 250, WriteClass::UserData).unwrap();
+        assert_eq!(state.import_margin(path), initial + 250);
+        drop(reservation);
+        assert_eq!(state.import_margin(path), initial);
+    }
 
     #[test]
     fn reservations_gate_disposable_and_user_data_at_distinct_thresholds() {

@@ -1,7 +1,8 @@
 import {create} from 'zustand'
 import type {MouseEvent} from 'react'
 import type {DownloadRecord} from '../../domain/downloads'
-import type {Track} from '../../domain/track'
+import {openLocal} from './localMusicState'
+import {isLocalTrack, type Track} from '../../domain/track'
 import {accountEpoch} from '../../services/accountScope'
 import type {TrackActionRowPrimary} from './trackActionModel'
 import type {PlaylistSelection} from './playlistSelection'
@@ -27,9 +28,14 @@ export const useTrackActions = create<{menu: TrackMenu | null; adding: PlaylistS
 export function showTrackMenu(event: MouseEvent, track: Track, playlistId?: string, tracks?: Track[], actions?: TrackMenuActions) {
   event.preventDefault()
   event.stopPropagation()
+  if (isLocalTrack(track)) return openLocal({kind: 'track', track})
   useTrackActions.setState({menu: {track, x: event.clientX, y: event.clientY, playlistId, tracks, epoch: accountEpoch(), ...actions, token: ++menuSequence}})
 }
 export function chooseTrackPlaylist(tracks: Track[]) {
+  if (tracks.some(isLocalTrack)) {
+    if (tracks.every(isLocalTrack)) openLocal({kind: 'add', ids: tracks.map(track => track.id)})
+    return
+  }
   if (tracks.length) useTrackActions.setState({menu: null, adding: {items: tracks.map(track => (track.resolveParts ? {kind: 'video', bvid: track.source.bvid, title: track.title} : {kind: 'track', track}))}})
 }
 export function chooseVideoPlaylist(video: {bvid: string; title: string}) {

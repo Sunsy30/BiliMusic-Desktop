@@ -2,9 +2,11 @@ import {useState} from 'react'
 import {ConfirmRemovalDialog} from '../../shared/ConfirmRemovalDialog'
 import {useMutation, useQuery, useQueryClient} from '@tanstack/react-query'
 import {invoke} from '@tauri-apps/api/core'
-import {HardDrive, LoaderCircle, Trash2} from '../../shared/icons'
+import {Disc, LoaderCircle, Trash2} from '../../shared/icons'
 import {commandErrorMessage, inDesktopShell} from '../../services/desktopApi'
-type CacheStatus = {limitBytes: number; usedBytes: number; tracks: number; completeTracks: number}
+import type {CacheStatus} from '../../services/bindings.gen'
+import {clearPlaybackCache, playbackCacheChanged} from './playbackCache'
+import {cacheOptions} from './storageCleanup'
 const size = (bytes: number) => (bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`)
 const limits = [
   {value: 0, label: '不缓存'},
@@ -20,12 +22,9 @@ export function PlaybackCacheSettings({embedded = false}: {embedded?: boolean} =
   const client = useQueryClient()
   const [confirmClear, setConfirmClear] = useState(false)
   const status = useQuery({queryKey: ['playback-cache'], queryFn: () => invoke<CacheStatus>('playback_cache_status'), enabled: inDesktopShell, networkMode: 'always', refetchInterval: 10000, staleTime: 0})
-  const refreshed = (data: CacheStatus) => {
-    client.setQueryData(['playback-cache'], data)
-    window.dispatchEvent(new Event('bilimusic-offline-files-changed'))
-  }
-  const update = useMutation({mutationFn: (megabytes: number) => invoke<CacheStatus>('playback_cache_limit', {megabytes}), onSuccess: refreshed})
-  const clear = useMutation({mutationFn: () => invoke<CacheStatus>('playback_cache_clear'), onSuccess: refreshed})
+  const refreshStorage = () => void client.invalidateQueries({queryKey: ['storage-overview']})
+  const update = useMutation({mutationFn: (megabytes: number) => invoke<CacheStatus>('playback_cache_limit', {megabytes}), onSuccess: data => playbackCacheChanged(client, data), onSettled: refreshStorage, networkMode: 'always'})
+  const clear = useMutation({mutationFn: () => clearPlaybackCache(client), onSettled: refreshStorage, networkMode: 'always'})
   const busy = update.isPending || clear.isPending
   const data = status.data,
     error = update.error || status.error
@@ -35,7 +34,7 @@ export function PlaybackCacheSettings({embedded = false}: {embedded?: boolean} =
     <div className={`playback-cache-settings ${embedded ? 'playback-cache-embedded' : 'settings-card'}`}>
       {!embedded && (
         <div className="settings-icon">
-          <HardDrive />
+          <Disc aria-hidden="true" />
         </div>
       )}
       <div className="playback-cache-copy">
@@ -94,7 +93,7 @@ export function PlaybackCacheSettings({embedded = false}: {embedded?: boolean} =
             await clear.mutateAsync()
           }}
         >
-          清理本机播放缓存？已下载歌曲和歌单会保留。
+          清理本机所有账号的播放缓存？{cacheOptions.playback_cache.hint} 已下载歌曲和歌单会保留。
         </ConfirmRemovalDialog>
       )}
     </div>

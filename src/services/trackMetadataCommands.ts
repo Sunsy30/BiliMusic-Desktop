@@ -7,7 +7,7 @@
 // `batchMatching` avoids runtime cycles.
 import type {MetadataPatch} from '../domain/library'
 import type {LyricCandidate, LyricLine, StoredLyrics} from '../domain/lyrics'
-import type {Track} from '../domain/track'
+import {isLocalTrackId, type Track} from '../domain/track'
 import type {BatchMatchCommitRequest_Deserialize, BatchMatchPreflight, MatchSnapshot_Serialize} from './bindings.gen'
 import {accountEpoch} from './accountScope'
 import {commands, scopedCommand} from './desktopCommands'
@@ -59,10 +59,18 @@ export async function replacePlaylistTrackVideo(playlistId: string, previous: st
   return saved
 }
 
+function metadataPatch(trackId: string, patch: MetadataPatch) {
+  return isLocalTrackId(trackId) && isLocalTrackId(patch.coverUrl) ? {...patch, coverUrl: undefined} : patch
+}
+
+function notifyTrackMetadata(trackId: string) {
+  window.dispatchEvent(new Event(isLocalTrackId(trackId) ? 'bilimusic-local-music-changed' : 'bilimusic-data-changed'))
+}
+
 export async function updateTrackMetadata(trackId: string, patch: MetadataPatch): Promise<Track> {
-  const track = await scopedCommand(expectedAccountSession => commands.libraryUpdateMetadata(expectedAccountSession, trackId, patch))
+  const track = await scopedCommand(expectedAccountSession => commands.libraryUpdateMetadata(expectedAccountSession, trackId, metadataPatch(trackId, patch)))
   advanceTrackMetadataVersion(trackId)
-  window.dispatchEvent(new Event('bilimusic-data-changed'))
+  notifyTrackMetadata(trackId)
   return fromStoredTrack(track)
 }
 
@@ -77,10 +85,10 @@ export async function saveManualLyricsWithMetadata(trackId: string, candidate: L
     rawText: candidate.syncedLyrics || candidate.plainLyrics || '',
     parsedJson: JSON.stringify(lines)
   }
-  const [stored, track] = await scopedCommand(expectedAccountSession => commands.lyricsSaveWithMetadata(expectedAccountSession, trackId, expectedVersion, lyricsInput, metadata))
+  const [stored, track] = await scopedCommand(expectedAccountSession => commands.lyricsSaveWithMetadata(expectedAccountSession, trackId, expectedVersion, lyricsInput, metadataPatch(trackId, metadata)))
   advanceTrackMetadataVersion(trackId)
   window.dispatchEvent(new CustomEvent('bilimusic-lyrics-updated', {detail: stored}))
-  window.dispatchEvent(new Event('bilimusic-data-changed'))
+  notifyTrackMetadata(trackId)
   return {stored, track: fromStoredTrack(track)}
 }
 

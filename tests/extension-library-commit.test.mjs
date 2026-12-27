@@ -177,3 +177,24 @@ test('a download batch accepts 200 tracks and checks cancellation and revocation
   assert.equal(env.downloads.length, 200)
   session.stop()
 })
+
+test('a local playback handle cannot be favorited, added to a linked or ordinary playlist, or downloaded by a plugin', async () => {
+  const id = 'local:music:00000000-0000-4000-8000-000000000001'
+  for (const kind of ['track.favorite', 'playlist.add', 'playlist.create', 'downloads.request']) {
+    const env = fixture([{name: 'library.write', scope: {actions: [kind], targets: ['favorite', 'local', 'linked']}}])
+    const ref = env.session.handle('track', {id, source: {provider: 'local', bvid: id, cid: 1, page: 1}})
+    if (kind === 'downloads.request') {
+      await assert.rejects(libraryHandlers[kind](env.session, {args: [{target: {tracks: [ref]}}], context: {userInitiated: true}, signal: new AbortController().signal}), {code: 'unsupported'})
+    } else {
+      const action = {
+        'track.favorite': {kind, track: ref, enabled: true},
+        'playlist.add': {...env.actions[1], tracks: [ref]},
+        'playlist.create': {kind, mode: 'linked', name: '收藏', tracks: [ref]}
+      }[kind]
+      const result = await env.call([action])
+      assert.deepEqual(result.rejected, [{index: 0, code: 'unsupported'}])
+    }
+    assert.deepEqual(env.requests, [])
+    assert.deepEqual(env.prompts, [])
+  }
+})

@@ -15,8 +15,8 @@ export function matchesListSearch(query: string, ...values: (string | undefined)
 export function matchesTrackSearch(track: Track, query: string) {
   return matchesListSearch(query, track.title, track.videoTitle, track.sourceTitleContext?.season?.title, track.artist, track.album, track.source.uploaderName, track.source.bvid)
 }
-export function ListSearch({query, onChange, count, label = '搜索列表中的音乐', disabled}: {readonly disabled?: boolean; readonly query: string; readonly onChange: (value: string) => void; readonly count: number; readonly label?: string}) {
-  const [open, setOpen] = useState(false)
+export function ListSearch({query, onChange, count, label = '搜索列表中的音乐', disabled, focusId}: {readonly focusId?: string; readonly disabled?: boolean; readonly query: string; readonly onChange: (value: string) => void; readonly count: number; readonly label?: string}) {
+  const [open, setOpen] = useState(Boolean(query))
   const holder = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -66,6 +66,7 @@ export function ListSearch({query, onChange, count, label = '搜索列表中的�
           <Search size={16} aria-hidden="true" />
           <input
             ref={input}
+            data-focus={focusId && focusId + '-input'}
             type="search"
             role="searchbox"
             disabled={disabled}
@@ -81,12 +82,12 @@ export function ListSearch({query, onChange, count, label = '搜索列表中的�
               }
             }}
           />
-          <button type="button" aria-label="关闭列表搜索" disabled={disabled} onClick={close}>
+          <button type="button" data-focus={focusId && focusId + '-close'} aria-label="关闭列表搜索" disabled={disabled} onClick={close}>
             <X size={16} />
           </button>
         </label>
       ) : (
-        <button ref={trigger} type="button" disabled={disabled} className="collection-icon" data-theme-part="button" data-theme-variant="toolbar" title={label} aria-label={label} onClick={() => focusSearch(() => setOpen(true), input)}>
+        <button data-focus={focusId} ref={trigger} type="button" disabled={disabled} className="collection-icon" data-theme-part="button" data-theme-variant="toolbar" title={label} aria-label={label} onClick={() => focusSearch(() => setOpen(true), input)}>
           <Search size={18} />
         </button>
       )}

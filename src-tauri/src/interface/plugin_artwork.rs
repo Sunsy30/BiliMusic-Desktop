@@ -12,6 +12,7 @@ use std::{
 use tokio::sync::{Mutex as AsyncMutex, Semaphore};
 #[path = "plugin_artwork_disk.rs"]
 mod disk;
+pub(crate) use disk::has_cached_artwork;
 
 pub(super) const PREFIX: &str = "__bilimusic-artwork/";
 const MIB: usize = 1024 * 1024;
@@ -166,6 +167,18 @@ impl Default for ArtworkBroker {
 }
 
 impl ArtworkBroker {
+    pub(super) async fn clear_cache(
+        &self,
+        dir: std::path::PathBuf,
+        governance: crate::infrastructure::storage_governance::StorageState,
+    ) -> Result<(), String> {
+        self.disk.clear_cache(dir, governance).await?;
+        if let Ok(mut usage) = self.usage.lock() {
+            usage.cache = RemoteCache::default();
+        }
+        Ok(())
+    }
+
     pub(super) fn configure(
         &self,
         dir: std::path::PathBuf,

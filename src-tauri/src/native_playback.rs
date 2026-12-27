@@ -10,7 +10,10 @@ use crate::infrastructure::{
     database::Database,
     diagnostics::{Area, Engine, Outcome, Source, Step, Trace},
     providers::bilibili::{BilibiliProvider, VideoParts},
-    repositories::library::{LibraryRepository, TrackInput},
+    repositories::{
+        library::{LibraryRepository, TrackInput},
+        local_music::PREFIX as LOCAL_MUSIC_PREFIX,
+    },
 };
 use crate::interface::commands::{library_record_play, validate_track};
 use crate::interface::error::CommandError;
@@ -55,7 +58,9 @@ fn save_checkpoint(
     observed_at: i64,
     collection_ref: Option<&str>,
 ) -> rusqlite::Result<Vec<String>> {
-    if !crate::interface::media::playback_account_matches(connection, expected_session)? {
+    if id.starts_with(LOCAL_MUSIC_PREFIX)
+        || !crate::interface::media::playback_account_matches(connection, expected_session)?
+    {
         return Ok(Vec::new());
     }
     crate::infrastructure::repositories::collections::sync_progress_for_track(
@@ -151,6 +156,27 @@ fn resolved_title(
 
 fn queued_season(track: &Value) -> Option<SeasonSummary> {
     serde_json::from_value(track["sourceTitleContext"]["season"].clone()).ok()
+}
+
+// A native mirror carries only an opaque library identity. Reject malformed
+// local rows before any video lookup, including refresh and offline recovery.
+fn local_entry(track: &Value) -> Result<bool, CommandError> {
+    let id = track["id"].as_str().unwrap_or_default();
+    let source = &track["source"];
+    let bvid = source["bvid"].as_str().unwrap_or_default();
+    if !id.starts_with("local:") && !bvid.starts_with("local:") && source["provider"] != "local" {
+        return Ok(false);
+    }
+    if source["provider"] != "local"
+        || !id.starts_with(LOCAL_MUSIC_PREFIX)
+        || bvid != id
+        || source["cid"] != 1
+        || source["page"] != 1
+        || track["resolveParts"] == true
+    {
+        return Err(CommandError::validation("本地歌曲信息无效"));
+    }
+    Ok(true)
 }
 
 fn input(track: &Value) -> Result<TrackInput, String> {
@@ -290,6 +316,10 @@ async fn resolve_inner(
 ) -> Result<Value, CommandError> {
     let expected_session = payload["accountSession"].as_str();
     let mut track = payload["track"].clone();
+    let local = local_entry(&track)?;
+    if local && expected_session.is_none() {
+        return Err(CommandError::validation("缺少本地播放会话"));
+    }
     // Check briefly under the account gate; sync network requests must not block playback.
     let sync = app.state::<crate::sync::SyncState>();
     let gate = sync.account_gate.lock().await;
@@ -299,8 +329,10 @@ async fn resolve_inner(
     if let Some(id) = payload["diagnosticId"].as_str() {
         trace.event.operation = id.to_owned();
     }
-    trace.event.bvid = track["source"]["bvid"].as_str().map(str::to_owned);
-    trace.event.cid = track["source"]["cid"].as_u64();
+    if !local {
+        trace.event.bvid = track["source"]["bvid"].as_str().map(str::to_owned);
+        trace.event.cid = track["source"]["cid"].as_u64();
+    }
     trace.event.engine = Some(if cfg!(target_os = "android") {
         Engine::AndroidExoplayer
     } else if cfg!(target_os = "ios") {
@@ -441,7 +473,17 @@ async fn resolve_inner(
     }
     let refresh = payload["refresh"].as_bool() == Some(true);
     let offline = payload["offlineOnly"].as_bool();
-    let stored = if refresh {
+    let stored = if local {
+        let db = app.state::<Database>();
+        let connection = db.0.lock().map_err(CommandError::database)?;
+        let Some(record) = LibraryRepository::get_playable(&connection, &entry_id)
+            .map_err(CommandError::database)?
+        else {
+            return Ok(visibility_skip(&entry_id));
+        };
+        drop(gate);
+        record
+    } else if refresh {
         let db = app.state::<Database>();
         let existing = {
             let connection =
@@ -504,11 +546,14 @@ async fn resolve_inner(
         drop(gate);
         record
     };
-    trace.event.bvid = Some(stored.bvid.clone());
-    trace.event.cid = u64::try_from(stored.cid).ok();
+    if !local {
+        trace.event.bvid = Some(stored.bvid.clone());
+        trace.event.cid = u64::try_from(stored.cid).ok();
+    }
     trace.emit(Step::TrackRecord, Outcome::Succeeded, None);
     trace.emit(Step::Source, Outcome::Started, None);
     let compatible = cfg!(target_os = "android")
+        && !local
         && refresh
         && offline != Some(true)
         && payload["compatibleAudio"] == true;
@@ -549,7 +594,11 @@ async fn resolve_inner(
             return Ok(visibility_skip(&entry_id));
         }
     }
-    track["title"] = json!(resolved_title(&track, &stored));
+    track["title"] = if local {
+        json!(stored.title)
+    } else {
+        json!(resolved_title(&track, &stored))
+    };
     track["videoTitle"] = json!(stored.source_video_title);
     if stored.source_title_context.is_some() {
         track["sourceTitleContext"] = json!(stored.source_title_context);
@@ -561,7 +610,7 @@ async fn resolve_inner(
     track["coverUrl"] = json!(stored.cover_url);
     track["durationSeconds"] = json!(stored.duration_seconds);
     track["liked"] = json!(stored.liked);
-    {
+    if !local {
         let db = app.state::<Database>();
         let c =
             db.0.lock()
@@ -576,7 +625,7 @@ async fn resolve_inner(
     let restart = payload["restart"].as_bool() == Some(true);
     let position = if let Some(position) = explicit {
         position
-    } else if restart {
+    } else if restart || local {
         0.0
     } else {
         let db = app.state::<Database>();
@@ -586,7 +635,7 @@ async fn resolve_inner(
         LibraryRepository::playback_position(&connection, &stored.id)
             .map_err(CommandError::database)?
     };
-    let automatic_resume = if explicit.is_some() || restart {
+    let automatic_resume = if explicit.is_some() || restart || local {
         Value::Null
     } else {
         json!({
@@ -653,6 +702,23 @@ pub(crate) fn record_diagnostic(app: &tauri::AppHandle, payload: &Value) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_mirrors_cannot_be_reinterpreted_as_videos() {
+        let id = "local:music:00000000-0000-4000-8000-000000000001";
+        let row = json!({"id":id, "source":{"provider":"local", "bvid":id, "cid":1, "page":1}});
+        assert!(local_entry(&row).unwrap());
+        let mut stale = row.clone();
+        stale["source"]["provider"] = json!("bilibili");
+        assert!(local_entry(&stale).is_err());
+        stale = row.clone();
+        stale["resolveParts"] = json!(true);
+        assert!(local_entry(&stale).is_err());
+        stale = row;
+        stale["source"]["bvid"] = json!("BV1VV4y157pr");
+        assert!(local_entry(&stale).is_err());
+        assert!(!local_entry(&json!({"id":"bilibili:BV1VV4y157pr:1","source":{"provider":"bilibili","bvid":"BV1VV4y157pr"}})).unwrap());
+    }
 
     #[test]
     fn native_offline_checkpoint_updates_saved_catalogs_only_in_the_current_session() {

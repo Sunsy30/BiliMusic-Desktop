@@ -232,16 +232,6 @@
 :root[data-extension-theme][data-theme] .settings-organized .settings-group-body > .settings-card[data-host-trusted] {
   background: transparent;
 }
-:root[data-extension-theme][data-theme='light'] .settings-card[data-host-trusted] > .settings-icon,
-:root[data-extension-theme][data-theme='light'] .settings-card[data-host-trusted] > summary > .settings-icon {
-  background: var(--panel-raised);
-}
-@supports (color: color-mix(in srgb, white, black)) {
-  :root[data-extension-theme][data-theme='light'] .settings-card[data-host-trusted] > .settings-icon,
-  :root[data-extension-theme][data-theme='light'] .settings-card[data-host-trusted] > summary > .settings-icon {
-    background: color-mix(in srgb, var(--cyan) 12%, var(--panel-raised));
-  }
-}
 :root[data-extension-theme][data-theme][data-theme-paint~='surface-tile'] .settings-card > .settings-icon,
 :root[data-extension-theme][data-theme][data-theme-paint~='surface-tile'] .settings-card > summary > .settings-icon {
   background: var(--bm-surface-tile-fill, var(--bm-surface-fill, var(--panel)));
