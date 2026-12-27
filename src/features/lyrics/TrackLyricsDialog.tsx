@@ -131,8 +131,10 @@ export function TrackLyricsDialog({
     }
   }
   const choose = async (candidate: LyricCandidate, updateMetadata: boolean) => {
-    if (!valid() || !session.canUseCandidate(candidate)) return
-    return commitCandidate(candidate, updateMetadata, candidate.provider === 'local' ? undefined : query)
+    if (!valid()) return
+    const selectedQuery = session.queryForCandidate(candidate)
+    if (!selectedQuery) return
+    return commitCandidate(candidate, updateMetadata, candidate.provider === 'local' ? undefined : selectedQuery)
   }
   const importLyrics = () => {
     if (!valid()) return Promise.resolve()

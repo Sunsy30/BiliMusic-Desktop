@@ -443,6 +443,7 @@ test('ten consecutive searches with scrambled late results only commit the lates
   pluginRequests[3].resolve({candidates: [{...builtInCandidate, id: 8}]})
   await flush()
   assert.equal(session.getState(), settled)
+  assert.deepEqual(session.queryForCandidate(finalCandidate), {title: 'Song 10', artist: 'Artist'})
   await Promise.all(pending)
 })
 
@@ -862,6 +863,7 @@ const uiMockModules = new Map([
   ['/src/shared/useOverlayDismiss', 'useOverlayDismiss'],
   ['/src/shared/ActionMenu', 'ActionMenu'],
   ['/src/shared/MobilePage', 'MobilePage'],
+  ['/src/large-screen/LargeDialog', 'LargeDialog'],
   ['/src/shared/icons', 'icons']
 ])
 const uiMockContents = {
@@ -895,7 +897,12 @@ const uiMockContents = {
     export const searchLyrics = (...args) => globalThis.r11Ui.searchLyrics(...args)
   `,
   userErrors: `export const commandErrorMessage = cause => (cause && cause.message) || String(cause)`,
-  platform: `export const isMobile = false, isIOS = false, isOHOS = false, isAndroid = false, isLargeScreen = false`,
+  platform: `
+    export let isMobile = false
+    export const setMobile = value => { isMobile = value }
+    export const isIOS = false, isOHOS = false, isAndroid = false, isLargeScreen = false
+  `,
+  LargeDialog: `export const LargeDialog = ({children}) => children`,
   saveTrackLyrics: `export const saveTrackLyrics = (...args) => globalThis.r11Ui.saveTrackLyrics(...args)`,
   useModalFocus: `export const useModalFocus = () => {}`,
   useOverlayDismiss: `export const useOverlayDismiss = () => {}`,
@@ -918,6 +925,7 @@ const uiMockContents = {
     export const ClipboardPaste = Icon
     export const LoaderCircle = Icon
     export const Music2 = Icon
+    export const RefreshCw = Icon
     export const Search = Icon
     export const UserRound = Icon
     export const X = Icon
@@ -931,6 +939,8 @@ function loadUiModule() {
     stdin: {
       contents: `
         export {TrackLyricsDialog} from './src/features/lyrics/TrackLyricsDialog'
+        export {LargeLyricSearch} from './src/large-screen/LyricSearch'
+        export {setMobile} from './src/services/platform'
         export {__setHostExtensions} from './src/features/plugins/host'
         export {lyricProviderListenerCount} from './src/features/plugins/lyricProviders'
       `,
@@ -1015,6 +1025,7 @@ async function createUiFixture(t) {
   const views = []
   t.after(() => {
     for (const view of views) view.unmount()
+    ui.setMobile(false)
     client.clear()
     ui.__setHostExtensions([])
     if (previousUi === undefined) Reflect.deleteProperty(globalThis, 'r11Ui')
@@ -1025,14 +1036,58 @@ async function createUiFixture(t) {
     testing,
     r11Ui: globalThis.r11Ui,
     setExtensions: extensions => ui.__setHostExtensions(extensions),
-    renderDialog(props = {}, {strictMode = false} = {}) {
+    renderDialog(props = {}, {strictMode = false, largeScreen = false} = {}) {
       const baseProps = {track: dialogTrack, stored: null, onClose: () => {}, ...props}
-      const tree = createElement(QueryClientProvider, {client}, createElement(ui.TrackLyricsDialog, baseProps))
+      const tree = createElement(QueryClientProvider, {client}, createElement(largeScreen ? ui.LargeLyricSearch : ui.TrackLyricsDialog, baseProps))
       const view = testing.render(strictMode ? createElement(StrictMode, null, tree) : tree)
       views.push(view)
       return view
     }
   }
+}
+
+for (const mode of ['desktop', 'mobile', 'large-screen']) {
+  test(`${mode} remembers the search that produced the chosen lyrics despite unsent edits`, async t => {
+    const fixture = await createUiFixture(t)
+    const {act, fireEvent, waitFor} = fixture.testing
+    fixture.ui.setMobile(mode === 'mobile')
+    const track = {...dialogTrack, id: `lyric-query-${mode}`}
+    const pending = deferred()
+    const searches = []
+    fixture.r11Ui.searchLyrics = (title, artist) => {
+      searches.push({title, artist})
+      return pending.promise
+    }
+    let closed = false
+    const onClose = () => {
+      closed = true
+    }
+    fixture.r11Ui.saveTrackLyrics = async (_, candidate) => ({trackId: track.id, provider: candidate.provider, providerLyricId: String(candidate.id)})
+    const open = () => fixture.renderDialog({track, onClose}, {largeScreen: mode === 'large-screen'})
+    const view = open()
+    const title = view.getByLabelText('歌词搜索歌曲名')
+    const artist = view.getByLabelText('歌词搜索歌手')
+    if (mode === 'desktop') {
+      fireEvent.change(title, {target: {value: '红豆 Live'}})
+      fireEvent.click(view.getByRole('button', {name: '搜索歌词'}))
+    }
+    const submitted = {title: title.value, artist: artist.value}
+    await waitFor(() => assert.deepEqual(searches, [submitted]))
+    fireEvent.change(title, {target: {value: '传奇'}})
+    await act(async () => pending.resolve({candidates: [builtInCandidate]}))
+    const result = await view.findByText('红豆')
+    fireEvent.change(artist, {target: {value: '李健'}})
+    fireEvent.click(result)
+    await waitFor(() => assert.equal(closed, true))
+    view.unmount()
+
+    const reopened = open()
+    if (mode !== 'desktop') {
+      await waitFor(() => assert.equal(reopened.getByRole('button', {name: '搜索歌词'}).disabled, false))
+      assert.deepEqual(searches, [submitted, submitted])
+    }
+    assert.deepEqual({title: reopened.getByLabelText('歌词搜索歌曲名').value, artist: reopened.getByLabelText('歌词搜索歌手').value}, submitted)
+  })
 }
 
 test('dialog wires plugin source selection, unavailable label and built-in reset', async t => {
@@ -1131,6 +1186,7 @@ test('dialog manual import saves and cancels an in-flight plugin search', async 
   const requestId = calls.find(call => call.command === 'extension_dispatch').args.callContext.requestId
   assert.match(view.container.textContent, /搜索中/)
 
+  fireEvent.change(view.getByLabelText('歌词搜索歌曲名'), {target: {value: '未提交的搜索词'}})
   fireEvent.click(view.getByRole('button', {name: /粘贴歌词/}))
   const textarea = view.getByLabelText('粘贴歌词内容')
   fireEvent.change(textarea, {target: {value: '[00:01]红豆'}})
@@ -1152,6 +1208,8 @@ test('dialog manual import saves and cancels an in-flight plugin search', async 
   })
   await waitFor(() => assert.equal(closed, 1))
   assert.equal(savedValue, saved)
+  view.unmount()
+  assert.equal(fixture.renderDialog().getByLabelText('歌词搜索歌曲名').value, dialogTrack.title)
 })
 
 test('dialog keeps built-in warning and onPick behavior', async t => {
@@ -1550,6 +1608,7 @@ test('lyricSearch session canUseCandidate validates real mapped plugin candidate
 
   // Even without active subscription, direct re-check rejects real mapped plugin candidate after re-registration!
   registrationId = 'reg-2'
+  assert.equal(session.queryForCandidate(pluginCandidate), undefined)
   assert.equal(session.canUseCandidate(pluginCandidate), false)
   assert.equal(session.getState().candidates.length, 0)
 

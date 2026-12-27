@@ -1,4 +1,5 @@
 import type {LyricCandidate, LyricSearchResult} from '../../domain/lyrics'
+import type {SongQuery} from '../../domain/songIdentity'
 import {accountEpoch} from '../../services/accountScope'
 import {searchLyrics} from '../../services/desktopApi'
 import {commandErrorMessage} from '../../services/userErrors'
@@ -157,7 +158,7 @@ export function createLyricSearchSession(options: LyricSearchSessionOptions) {
   let alive = true
   let operation = 0
   let activeController: AbortController | undefined
-  let resultSelection: LyricSourceSelection | undefined
+  let resultContext: {selection: LyricSourceSelection; query: SongQuery} | undefined
   let state: LyricSearchState = {
     selection: options.initialSelection ?? {kind: 'builtin'},
     candidates: [],
@@ -174,7 +175,7 @@ export function createLyricSearchSession(options: LyricSearchSessionOptions) {
 
   const unavailable = (error: Error, applies: () => boolean) => {
     if (applies()) {
-      resultSelection = undefined
+      resultContext = undefined
       update({candidates: [], loading: false, error: formatError(error), warning: ''})
     }
   }
@@ -195,8 +196,8 @@ export function createLyricSearchSession(options: LyricSearchSessionOptions) {
     activeController?.abort()
     activeController = undefined
     operation++
-    const hadResultOrPending = state.candidates.length > 0 || resultSelection !== undefined || state.loading || Boolean(state.warning)
-    resultSelection = undefined
+    const hadResultOrPending = state.candidates.length > 0 || resultContext !== undefined || state.loading || Boolean(state.warning)
+    resultContext = undefined
     if (hadResultOrPending || forceError) {
       update({
         candidates: [],
@@ -278,7 +279,7 @@ export function createLyricSearchSession(options: LyricSearchSessionOptions) {
     activeController = controller
     const op = ++operation
     const currentSelection = state.selection
-    resultSelection = undefined
+    resultContext = undefined
     update({loading: true, searched: true, error: '', warning: ''})
     const applies = () => alive && operation === op && !controller.signal.aborted && getAccountEpoch() === options.epoch && sameSelection(state.selection, currentSelection)
     try {
@@ -301,14 +302,14 @@ export function createLyricSearchSession(options: LyricSearchSessionOptions) {
         run: () => provider.search({...normalized, signal: controller.signal, accountEpoch: options.epoch}),
         commit: result => {
           if (applies()) {
-            resultSelection = currentSelection
+            resultContext = {selection: currentSelection, query: {title: normalized.title, artist: normalized.artist}}
             update({candidates: result.candidates, warning: result.warning || '', error: '', loading: false})
           }
         }
       })
     } catch (cause) {
       if (applies()) {
-        resultSelection = undefined
+        resultContext = undefined
         update({candidates: [], error: formatError(cause), warning: '', loading: false})
       }
     } finally {
@@ -320,16 +321,18 @@ export function createLyricSearchSession(options: LyricSearchSessionOptions) {
   const canUseCandidate = (candidate: LyricCandidate): boolean => {
     if (!alive || getAccountEpoch() !== options.epoch) return false
     if (invalidateIfUnavailable(true)) return false
-    if (!resultSelection || !sameSelection(state.selection, resultSelection)) return false
+    if (!resultContext || !sameSelection(state.selection, resultContext.selection)) return false
     return state.candidates.includes(candidate)
   }
+
+  const queryForCandidate = (candidate: LyricCandidate) => (canUseCandidate(candidate) ? resultContext?.query : undefined)
 
   const selectSource = (selection: LyricSourceSelection) => {
     if (!alive) return
     activeController?.abort()
     activeController = undefined
     operation++
-    resultSelection = undefined
+    resultContext = undefined
     update({selection, candidates: [], loading: false, searched: false, error: '', warning: ''})
   }
 
@@ -346,7 +349,7 @@ export function createLyricSearchSession(options: LyricSearchSessionOptions) {
     activeController?.abort()
     activeController = undefined
     operation++
-    resultSelection = undefined
+    resultContext = undefined
     listeners.clear()
   }
 
@@ -364,5 +367,5 @@ export function createLyricSearchSession(options: LyricSearchSessionOptions) {
     }
   }
 
-  return {getState: () => state, subscribe, selectSource, search, canUseCandidate, cancel, dispose}
+  return {getState: () => state, subscribe, selectSource, search, canUseCandidate, queryForCandidate, cancel, dispose}
 }

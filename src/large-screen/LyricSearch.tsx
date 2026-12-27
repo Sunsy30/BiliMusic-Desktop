@@ -60,7 +60,7 @@ export function LargeLyricSearch({track, stored: present, onSaved, onClose}: {re
       if (valid()) setBusy(false)
     }
   }
-  const choose = (candidate: LyricCandidate) => save(() => saveTrackLyrics(track, candidate, updateMetadata, client, valid), query)
+  const choose = (candidate: LyricCandidate) => save(() => saveTrackLyrics(track, candidate, updateMetadata, client, valid), submitted)
   return (
     <LargeDialog
       title={stored && !lyricsWereCleared(stored) ? '更换歌词' : '匹配歌词'}
