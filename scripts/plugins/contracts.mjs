@@ -5,7 +5,7 @@ import {docTextIssue} from '../doc-quality.mjs'
 export const minimumApp = '0.6.0'
 export const protocols = {'bilimusic.content.browse': 1, 'bilimusic.content.resolve': 1, 'standard-ui': 2, 'standard-navigation': 1, 'player.queue-entries': 1}
 export const limits = {pageEntries: 200, batchBytes: 65536, unacknowledged: 4, nodes: 4096, depth: 32, icons: 64, navigationDepth: 8, navigationBytes: 131072}
-export const standardUiFeatures = ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu', 'standard-ui.timers']
+export const standardUiFeatures = ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu', 'standard-ui.timers', 'standard-ui.async-state']
 // Theme mapping slots stay stable for extension icon themes; the host icon
 // reference whitelist excludes slots that only themes resolve.
 export const iconThemeSlots = [
@@ -170,6 +170,7 @@ const object = (required, optional = {}) => ({required, optional})
 const union = (...variants) => ({variants})
 const refine = (shape, rule) => ({...shape, rule})
 const text = (max = 512, min = 1) => ({text: max, min})
+const cancelLabel = {text: 64, min: 1, rule: 'cancelLabel'}
 const count = (max = Number.MAX_SAFE_INTEGER, min = 0) => ({integer: max, min})
 const num = (min, max) => ({number: {min, max}})
 const windowColor = {color: true}
@@ -177,6 +178,7 @@ const signedCount = (min, max) => ({integer: max, min})
 const id = 'localId'
 const ref = 'handle'
 const flag = 'bool'
+const cancelProps = {cancellable: flag, cancelLabel}
 const revision = ref
 const name = text(160)
 const skeleton = choice('list', 'detail', 'grid')
@@ -213,7 +215,7 @@ export const components = {
       {tone, lines: count(8, 1), variant: choice('display', 'heading', 'title', 'body', 'label', 'caption', 'eyebrow'), weight: choice('normal', 'medium', 'semibold', 'bold'), align: choice('start', 'center', 'end'), nowrap: flag, headingLevel: count(4, 2), semantic: choice('time'), accessibleLabel: label}
     )
   ),
-  Button: component(object({label}, {icon: legacyIcon, disabled: flag, tone, variant: choice('default', 'primary', 'secondary', 'ghost', 'danger'), size: choice('compact', 'default'), full: flag, busy: flag, accessibleLabel: label}), {events: ['press']}),
+  Button: component(object({label}, {icon: legacyIcon, disabled: flag, tone, variant: choice('default', 'primary', 'secondary', 'ghost', 'danger'), size: choice('compact', 'default'), full: flag, busy: flag, accessibleLabel: label, sourceEntryId: ref, ...cancelProps}), {events: ['press', 'cancel']}),
   Input: component(
     refine(
       object(
@@ -253,7 +255,7 @@ export const components = {
   Notice: component(object({tone: choice('info', 'success', 'warning', 'error')}, {title: label, message: label, icon}), {children: true}),
   Badge: component(object({label}, {tone: choice('neutral', 'accent', 'success', 'warning', 'danger', 'info'), icon, variant: choice('soft', 'outline', 'solid')})),
   Icon: component(object({icon}, {label: text(160, 1), size: choice('small', 'medium', 'large'), tone})),
-  IconButton: component(object({icon, label}, {tone: choice('default', 'ghost', 'danger'), disabled: flag, busy: flag, size: choice('compact', 'default')}), {events: ['press']}),
+  IconButton: component(object({icon, label}, {tone: choice('default', 'ghost', 'danger'), disabled: flag, busy: flag, size: choice('compact', 'default'), sourceEntryId: ref, ...cancelProps}), {events: ['press', 'cancel']}),
   Pressable: component(object({label}, {disabled: flag, current: flag}), {events: ['press', 'doublePress'], children: true}),
   Dialog: component(
     object(
@@ -324,11 +326,7 @@ export const componentDocs = {
   Button: {
     summary: '标准文字按钮，支持图标、样式变体、尺寸、全宽、禁用与忙碌状态。',
     children: '不接收子节点；内容由 `label` 与 `icon` 提供。',
-    constraints: [
-      '`label` 必填并作为可访问名称；`accessibleLabel` 仅补充上下文，不替换可见文字。',
-      '同时提供 `variant` 与旧 `tone` 时以 `variant` 为准；`busy` 时阻止重复 `press`，宿主动作 in-flight 自动 busy 留待 Phase 4。',
-      '`size` 为 `compact`/`default`，均保持至少 44px 触控目标；使用扩展属性前检查 `standard-ui.controls`。'
-    ],
+    constraints: ['`label` 必填并作为可访问名称；`accessibleLabel` 仅补充上下文，不替换可见文字。', '同时提供 `variant` 与旧 `tone` 时以 `variant` 为准；`busy` 时阻止重复 `press`，宿主动作进行期间自动呈现 busy。', '`size` 为 `compact`/`default`，均保持至少 44px 触控目标；使用扩展属性前检查 `standard-ui.controls`。'],
     props: {
       label: '按钮可见文字，同时作为可访问名称。',
       icon: '兼容旧包的宿主图标 ID；找不到图标时省略。',
@@ -338,10 +336,14 @@ export const componentDocs = {
       size: '尺寸档位；`compact` 或 `default`，均保持至少 44px 触控目标。',
       full: '设为 `true` 时按钮占满容器宽度。',
       busy: '显示忙碌标记、设置 `aria-busy` 并阻止重复 `press`。',
-      accessibleLabel: '补充可见文字之外的上下文，输出为 `aria-label`，不会替换可见 `label`。'
+      accessibleLabel: '补充可见文字之外的上下文，输出为 `aria-label`，不会替换可见 `label`。',
+      sourceEntryId: '关联内容条目 ID；传入 `entry` 的动作或取消事件须与其相等，用于取消锚点唯一重绑。',
+      cancellable: '设为 `true` 时，宿主动作进行中允许取消按钮触发 `cancel`；需要 `standard-ui.async-state`。',
+      cancelLabel: '取消按钮文案，UTF-16 长度 1–64，需含至少一个可见基础字符；拒绝控制字符、行/段分隔符、未配对代理项与除 ZWJ 外的格式字符；缺省为宿主文案“取消”；需要 `standard-ui.async-state`。'
     },
     events: {
-      press: '用户激活按钮时派发；`disabled`、`busy` 或宿主动作处理期间不派发；载荷为 `void`。'
+      press: '用户激活按钮时派发；`disabled`、`busy` 或宿主动作处理期间不派发；载荷为 `void`。',
+      cancel: '用户在宿主动作忙碌态点击取消入口时派发；载荷为 `void`；仅在 `cancellable: true`、节点仍有监听且页面有效时通知，返回值忽略；需要 `standard-ui.async-state`。'
     },
     example: "h(Button, {label: '保存', variant: 'primary', busy: true})",
     reference: '[标准页运行时：控件与菜单行为](STANDARD_RUNTIME.md#控件与菜单行为)'
@@ -522,7 +524,7 @@ export const componentDocs = {
     summary: '进度条组件，支持不确定、确定与空闲状态，以及成对完成量/总量和可访问标签。',
     children: '不接收子节点；进度条与文案由属性生成。',
     constraints: [
-      '仅接受 `state`、成对 `completed`/`total`、`label` 与 `message`，不产生事件；`cancel`/`cancellable`/`cancelLabel` 在 Phase 4 前不发布。',
+      '仅接受 `state`、成对 `completed`/`total`、`label` 与 `message`，不产生事件，也不接受 `cancel`/`cancellable`/`cancelLabel`；取消入口由按钮类控件提供。',
       '省略 `state` 时提供计数按 `determinate` 处理，否则按 `indeterminate`；`determinate` 必须提供计数且 `completed <= total`，`indeterminate` 不接受计数，`idle` 可带可选计数。',
       '宿主渲染 `role="progressbar"`：带计数的 `determinate`/`idle` 输出 `aria-valuemin="0"`、`aria-valuemax`、`aria-valuenow` 与 `aria-valuetext`，`indeterminate` 设置 `aria-busy="true"` 且省略数值；`label` 通过 `aria-labelledby` 关联，`message` 通过 `aria-describedby` 关联并可见展示。',
       '不创建额外 live region；减少动效模式下停用不确定进度动画并显示静态标记；使用前确认 `standard-ui: 2` 与宿主 `components` 包含 `Progress`。'
@@ -608,7 +610,7 @@ export const componentDocs = {
     constraints: [
       '`icon` 与 `label` 均必填；`label` 由插件提供完整业务上下文并作为 `aria-label` 与 `title`。',
       '`icon` 使用严格 `IconReference`；`disabled`/`busy` 阻止 `press`，`busy` 同时设置 `aria-busy`。',
-      '`tone` 默认 `default`，`size` 为 `compact`/`default` 且始终保留至少 44px 触控目标；使用前确认 `standard-ui.controls`。'
+      '`tone` 默认 `default`，`size` 为 `compact`/`default` 且始终保留至少 44px 触控目标；使用取消字段前另需确认 `standard-ui.async-state`。'
     ],
     props: {
       icon: '必填图标引用，使用严格 `IconReference`。',
@@ -616,10 +618,14 @@ export const componentDocs = {
       tone: '按钮色调；`default`（默认）、`ghost` 或 `danger`。',
       disabled: '禁用按钮并阻止 `press`。',
       busy: '显示忙碌标记、设置 `aria-busy` 并阻止重复 `press`。',
-      size: '尺寸档位；`compact` 或 `default`，始终保留至少 44px 触控目标。'
+      size: '尺寸档位；`compact` 或 `default`，始终保留至少 44px 触控目标。',
+      sourceEntryId: '关联内容条目 ID；传入 `entry` 的动作或取消事件须与其相等，用于取消锚点唯一重绑。',
+      cancellable: '设为 `true` 时，宿主动作进行中允许取消按钮触发 `cancel`；需要 `standard-ui.async-state`。',
+      cancelLabel: '取消按钮文案，UTF-16 长度 1–64，需含至少一个可见基础字符；拒绝控制字符、行/段分隔符、未配对代理项与除 ZWJ 外的格式字符；缺省为宿主文案“取消”；需要 `standard-ui.async-state`。'
     },
     events: {
-      press: '用户激活图标按钮时派发；`disabled`、`busy` 时不派发；载荷为 `void`。'
+      press: '用户激活图标按钮时派发；`disabled`、`busy` 时不派发；载荷为 `void`。',
+      cancel: '用户在宿主动作忙碌态点击取消入口时派发；载荷为 `void`；仅在 `cancellable: true`、节点仍有监听且页面有效时通知，返回值忽略；需要 `standard-ui.async-state`。'
     },
     example: "h(IconButton, {icon: {kind: 'host', id: 'more-horizontal'}, label: '更多操作', tone: 'ghost'})",
     reference: '[标准页运行时：控件与菜单行为](STANDARD_RUNTIME.md#控件与菜单行为)'

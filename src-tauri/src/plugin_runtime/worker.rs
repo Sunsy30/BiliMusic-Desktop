@@ -33,6 +33,24 @@ const BOOT: &str = "bilimusic/runtime.mjs";
 const ENTRY: &str = "plugin/entry.mjs";
 const PREACT: &str = "bilimusic/preact.mjs";
 const PREACT_SOURCE: &str = include_str!(concat!(env!("OUT_DIR"), "/preact.mjs"));
+const STANDARD_MODULE: &str = "bilimusic/standard-ui.mjs";
+const INTERNAL_RUNTIME: &str = "bilimusic/standard-view-runtime.mjs";
+const INTERNAL_RUNTIME_SOURCE: &str = r#"import { getInternalRuntime } from "bilimusic/standard-ui.mjs";
+const r = getInternalRuntime();
+export function registerRoot(...a) { return r.registerRoot(...a) }
+export function unregisterRoot(...a) { return r.unregisterRoot(...a) }
+export function registerLifecycle(...a) { return r.registerLifecycle(...a) }
+export function unregisterLifecycle(...a) { return r.unregisterLifecycle(...a) }
+export function snapshotVersion(...a) { return r.snapshotVersion(...a) }
+export function coverSnapshot(...a) { return r.coverSnapshot(...a) }
+export function pendingDirty(...a) { return r.pendingDirty(...a) }
+export function pendingFrame(...a) { return r.pendingFrame(...a) }
+export function withPageContext(...a) { return r.withPageContext(...a) }
+export function prepareNormalTask(...a) { return r.prepareNormalTask(...a) }
+export function isActive(...a) { return r.isActive(...a) }
+export function registerEntryBuild(...a) { return r.registerEntryBuild(...a) }
+export function createCopyHandle(...a) { return r.createCopyHandle(...a) }
+"#;
 const SDK: &str = "@bilimusic/plugin-sdk/sdk.mjs";
 const CONTRACT: &str = "@bilimusic/plugin-sdk/contract.mjs";
 const WEBVIEW: &str = "@bilimusic/plugin-sdk/webview.mjs";
@@ -56,6 +74,10 @@ impl Resolver for BuiltinModules {
         match (base, name) {
             (BOOT | ENTRY, "@bilimusic/plugin-sdk") => Ok(SDK.to_owned()),
             (path, "preact") if path.starts_with("code/") => Ok(PREACT.to_owned()),
+            (path, "@bilimusic/standard-view-runtime") if path.starts_with("code/") => {
+                Ok(INTERNAL_RUNTIME.to_owned())
+            }
+            (INTERNAL_RUNTIME, "bilimusic/standard-ui.mjs") => Ok(STANDARD_MODULE.to_owned()),
             (SDK, "./contract.mjs") => Ok(CONTRACT.to_owned()),
             (CONTRACT, "./webview.mjs") => Ok(WEBVIEW.to_owned()),
             _ => Err(Error::new_resolving_message(
@@ -76,6 +98,8 @@ impl Loader for BuiltinModules {
     ) -> rquickjs::Result<Module<'js, Declared>> {
         let code = match name {
             PREACT => PREACT_SOURCE,
+            STANDARD_MODULE => include_str!("standard_ui.mjs"),
+            INTERNAL_RUNTIME => INTERNAL_RUNTIME_SOURCE,
             SDK => SDK_SOURCE,
             CONTRACT => CONTRACT_SOURCE,
             WEBVIEW => WEBVIEW_SOURCE,
@@ -114,6 +138,7 @@ impl Outbox {
                     *invocation = self.current_invocation;
                 }
             }
+            WorkerFrame::StandardEvent { .. } => {}
             _ => {
                 return Err(Error::new_from_js_message(
                     "string",
@@ -588,7 +613,10 @@ enum ActiveInvocationKind<'js> {
         promise: Promise<'js>,
         opening: Option<standard::StandardOpen<'js>>,
         page: String,
+        generation: Option<u64>,
         timer: bool,
+        frame: bool,
+        message: bool,
     },
 }
 
@@ -637,8 +665,18 @@ fn apply_invocation_env<'js>(
             .set_invocation
             .call::<_, ()>((active.id,))
             .map_err(|_| budget.failure(logic_ctx)),
-        ActiveInvocationKind::Standard { page, .. } => {
-            pages.set_invocation(ui_ctx, budget, Some(active.id), Some(page))
+        ActiveInvocationKind::Standard {
+            page,
+            generation,
+            message,
+            ..
+        } => {
+            let page = if page.is_empty() {
+                None
+            } else {
+                Some(page.as_str())
+            };
+            pages.set_invocation(ui_ctx, budget, Some(active.id), page, *generation, *message)
         }
     }
 }
@@ -672,6 +710,13 @@ fn poll_active<'js>(
     budget: &Budget,
 ) -> Result<Option<(Outcome, Option<standard::StandardOpen<'js>>)>, PluginFailure> {
     if let Some(failure) = active.pending_failure.take() {
+        if matches!(
+            &active.kind,
+            ActiveInvocationKind::Standard { frame: true, .. }
+        ) {
+            let _ = pages.end_frame(ui_ctx, budget);
+        }
+        let _ = pages.flush_notifications(ui_ctx, budget);
         let opening = take_opening(active);
         return Ok(Some((Err(failure), opening)));
     }
@@ -722,12 +767,50 @@ fn poll_active<'js>(
             let opening = take_opening(active);
             return Ok(Some((outcome, opening)));
         }
+        let frame = matches!(
+            active.kind,
+            ActiveInvocationKind::Standard { frame: true, .. }
+        );
+        if let Some(failure) = pages.take_failure(ui_ctx, budget)? {
+            if frame {
+                let _ = pages.end_frame(ui_ctx, budget);
+            }
+            let _ = pages.flush_notifications(ui_ctx, budget);
+            let opening = take_opening(active);
+            return Ok(Some((Err(failure), opening)));
+        }
         let result = match &active.kind {
             ActiveInvocationKind::Standard { promise, .. } => promise.result::<JsValue>(),
             ActiveInvocationKind::Logic { .. } => unreachable!(),
         };
         match result {
             Some(Ok(value)) => {
+                if frame {
+                    if pages.pending_count(ui_ctx, budget, true)? > 0 {
+                        return Ok(None);
+                    }
+                    let ended = pages.end_frame(ui_ctx, budget);
+                    let flushed = pages.flush_notifications(ui_ctx, budget);
+                    if let Some(failure) = pages.take_failure(ui_ctx, budget)? {
+                        let opening = take_opening(active);
+                        return Ok(Some((Err(failure), opening)));
+                    }
+                    flushed?;
+                    let outcome = match ended {
+                        Err(failure) => Err(failure),
+                        Ok(result) => {
+                            if let Some(reason) =
+                                active.cancel_processed.or_else(|| active.state.reason())
+                            {
+                                Err(cancel_failure(reason))
+                            } else {
+                                Ok(result)
+                            }
+                        }
+                    };
+                    let opening = take_opening(active);
+                    return Ok(Some((outcome, opening)));
+                }
                 let cancelled = active.cancel_processed.or_else(|| active.state.reason());
                 // Resolving a nested timeout may run its parent's continuation
                 // in this microtask turn. Drain its capability replies before
@@ -797,11 +880,27 @@ fn poll_active<'js>(
                         serde_json::from_str(&json).map_err(|_| PluginFailure::protocol())
                     }
                 };
+                let flushed = pages.flush_notifications(ui_ctx, budget);
+                let failure = pages.take_failure(ui_ctx, budget);
+                flushed?;
+                let outcome = match failure? {
+                    Some(failure) => Err(failure),
+                    None => outcome,
+                };
                 let opening = take_opening(active);
                 return Ok(Some((outcome, opening)));
             }
             Some(Err(_)) => {
-                let failure = budget.failure(ui_ctx);
+                if frame {
+                    let _ = pages.end_frame(ui_ctx, budget);
+                    let _ = pages.flush_notifications(ui_ctx, budget);
+                } else {
+                    let _ = pages.flush_notifications(ui_ctx, budget);
+                }
+                let failure = match pages.take_failure(ui_ctx, budget)? {
+                    Some(failure) => failure,
+                    None => budget.failure(ui_ctx),
+                };
                 let opening = take_opening(active);
                 return Ok(Some((Err(failure), opening)));
             }
@@ -809,18 +908,32 @@ fn poll_active<'js>(
                 let pending = pages.pending_count(ui_ctx, budget, false)?;
                 if let Some(reason) = active.cancel_processed.or_else(|| active.state.reason()) {
                     if active.cancel_processed.is_some() || pending == 0 {
+                        if frame {
+                            let _ = pages.end_frame(ui_ctx, budget);
+                        }
+                        let _ = pages.flush_notifications(ui_ctx, budget);
                         let opening = take_opening(active);
                         return Ok(Some((Err(cancel_failure(reason)), opening)));
+                    }
+                    if !frame {
+                        pages.flush_notifications(ui_ctx, budget)?;
                     }
                     return Ok(None);
                 }
                 if pending == 0 {
+                    if frame {
+                        let _ = pages.end_frame(ui_ctx, budget);
+                    }
+                    let _ = pages.flush_notifications(ui_ctx, budget);
                     let failure = active
                         .job_failure
                         .take()
                         .unwrap_or_else(|| PluginFailure::new("internal", "插件没有完成当前操作"));
                     let opening = take_opening(active);
                     return Ok(Some((Err(failure), opening)));
+                }
+                if !frame {
+                    pages.flush_notifications(ui_ctx, budget)?;
                 }
                 return Ok(None);
             }
@@ -918,6 +1031,13 @@ fn settle_ready<'js, W: Write>(
                 index += 1;
             }
             Err(failure) => {
+                if matches!(
+                    &active[index].kind,
+                    ActiveInvocationKind::Standard { frame: true, .. }
+                ) {
+                    let _ = pages.end_frame(ui_ctx, budget);
+                    let _ = pages.flush_notifications(ui_ctx, budget);
+                }
                 if let Some(open) = take_opening(&mut active[index]) {
                     let page = open.page().to_owned();
                     pages.release_opening(open.page(), open.reservation());
@@ -1112,25 +1232,46 @@ fn session<'js>(
                     .map(|_| budget.failure(&ctx));
                 let started = if let Some(failure) = mode_failure {
                     Err(failure)
-                } else if method == "$standard" {
-                    let timer = args["message"]["kind"] == "timer";
-                    pages
-                        .start(&ui, args, Some(id), budget)
-                        .map(|job| ActiveInvocation {
-                            id,
-                            method: method.clone(),
-                            mode,
-                            state: Arc::clone(&state),
-                            kind: ActiveInvocationKind::Standard {
-                                promise: job.promise,
-                                opening: job.opening,
-                                page: job.page,
-                                timer,
-                            },
-                            job_failure: None,
-                            pending_failure: None,
-                            cancel_processed: None,
-                        })
+                } else if method == "$standard" || method == "$standardFrame" {
+                    let frame = method == "$standardFrame";
+                    let timer = !frame && args["message"]["kind"] == "timer";
+                    let message = !frame
+                        && matches!(
+                            args["message"]["kind"].as_str(),
+                            Some(
+                                "open"
+                                    | "state"
+                                    | "event"
+                                    | "ack"
+                                    | "resync"
+                                    | "render"
+                                    | "cancel"
+                                    | "resume"
+                            )
+                        );
+                    let started = if frame {
+                        pages.start_frame(&ui, args, Some(id), budget)
+                    } else {
+                        pages.start(&ui, args, Some(id), budget)
+                    };
+                    started.map(|job| ActiveInvocation {
+                        id,
+                        method: method.clone(),
+                        mode,
+                        state: Arc::clone(&state),
+                        kind: ActiveInvocationKind::Standard {
+                            promise: job.promise,
+                            opening: job.opening,
+                            page: job.page,
+                            generation: job.generation,
+                            timer,
+                            frame,
+                            message,
+                        },
+                        job_failure: None,
+                        pending_failure: None,
+                        cancel_processed: None,
+                    })
                 } else {
                     bridge
                         .set_invocation

@@ -20,7 +20,7 @@ test('generated request, result and UI fixtures reject undeclared fields', () =>
 test('standard UI v2 advertises only the delivered primitives and feature tokens', () => {
   assert.equal(protocols['standard-ui'], 2)
   assert.deepEqual(features, [...STANDARD_UI_FEATURES])
-  assert.deepEqual([...STANDARD_UI_FEATURES], ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu', 'standard-ui.timers'])
+  assert.deepEqual([...STANDARD_UI_FEATURES], ['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu', 'standard-ui.timers', 'standard-ui.async-state'])
   assert.equal(HOST_ICON_SLOTS.length, 143)
   assert.equal(ICON_THEME_SLOTS.length, 152)
   for (const slot of ['calendar-days', 'x', 'chevron-down', 'list-music', 'more-horizontal']) assert.ok(HOST_ICON_SLOTS.includes(slot), slot)
@@ -29,9 +29,6 @@ test('standard UI v2 advertises only the delivered primitives and feature tokens
     assert.equal(ICON_THEME_SLOTS.includes(slot), true, slot)
   }
   assert.ok(features.every(token => token.startsWith('standard-ui.')))
-  for (const absent of ['standard-ui.async-state']) {
-    assert.equal(features.includes(absent), false)
-  }
   for (const name of ['Stack', 'Grid', 'Text', 'Input', 'Divider', 'Surface', 'Notice', 'Badge', 'Icon', 'IconButton', 'Pressable', 'Progress', 'Status', 'Dialog', 'DialogFooter']) {
     assert.equal(Object.hasOwn(STANDARD_COMPONENTS, name), true)
   }
@@ -176,9 +173,9 @@ test('controls and menu extend legacy props with strict icons, typed variants an
   ])
     rejectNode('Menu', props)
 
-  assert.deepEqual([...STANDARD_COMPONENTS.Button.events], ['press'])
+  assert.deepEqual([...STANDARD_COMPONENTS.Button.events], ['press', 'cancel'])
   assert.equal(STANDARD_COMPONENTS.Button.children, false)
-  assert.deepEqual([...STANDARD_COMPONENTS.IconButton.events], ['press'])
+  assert.deepEqual([...STANDARD_COMPONENTS.IconButton.events], ['press', 'cancel'])
   assert.equal(STANDARD_COMPONENTS.IconButton.children, false)
   assert.deepEqual([...STANDARD_COMPONENTS.Pressable.events], ['press', 'doublePress'])
   assert.equal(STANDARD_COMPONENTS.Pressable.children, true)
@@ -247,6 +244,38 @@ test('Status extensions and Progress use closed props and cancel stays unpublish
   assert.deepEqual([...STANDARD_COMPONENTS.Progress.events], [])
   assert.equal(STANDARD_COMPONENTS.Status.children, false)
   assert.equal(STANDARD_COMPONENTS.Progress.children, false)
+})
+
+test('Button and IconButton publish shared cancelLabel validation and Progress rejects cancel fields', () => {
+  const node = (component, props) => validateProtocolPayload('StandardNode', {component, props})
+  for (const component of ['Button', 'IconButton']) {
+    const base = component === 'Button' ? {label: '保存'} : {label: '保存', icon: {kind: 'host', id: 'x'}}
+    for (const props of [
+      {...base, cancellable: true},
+      {...base, cancellable: false},
+      {...base, cancellable: true, cancelLabel: '停止'},
+      {...base, cancellable: true, cancelLabel: ' 停止 '},
+      {...base, cancellable: true, cancelLabel: '取消 😀'},
+      {...base, cancelLabel: 'a\u200db'},
+      {...base, sourceEntryId: 'entry-a', cancellable: true, cancelLabel: 'x'.repeat(64)}
+    ]) {
+      assert.deepEqual(node(component, {...props}), {component, props})
+    }
+    for (const label of ['', ' ', '  ', '\u0000', 'a\nb', '\u2028', '\u2029', '\ud800', 'a\u200bb', 'a\u2060b', 'x'.repeat(65), 'a\tb']) {
+      assert.throws(() => node(component, {...base, cancelLabel: label}), invalid, label)
+    }
+    for (const props of [
+      {...base, cancellable: 'yes'},
+      {...base, sourceEntryId: ''},
+      {...base, sourceEntryId: 'x'.repeat(513)},
+      {...base, cancel: true}
+    ]) {
+      assert.throws(() => node(component, props), invalid)
+    }
+  }
+  assert.throws(() => node('Pressable', {label: '行', cancellable: true}), invalid)
+  assert.throws(() => node('Pressable', {label: '行', cancelLabel: '停止'}), invalid)
+  assert.throws(() => node('Progress', {state: 'indeterminate', cancelLabel: '停止'}), invalid)
 })
 
 test('standard UI layout, display and icon primitives validate their typed props', () => {

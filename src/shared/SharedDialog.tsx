@@ -20,6 +20,7 @@ export type SharedDialogProps = {
   readonly canClose?: () => boolean
   readonly scrollLayout?: SharedDialogScrollLayout
   readonly dismissible?: boolean
+  readonly closeLocked?: boolean
   readonly scroll?: SharedDialogScroll
   readonly footer?: ReactNode
   readonly initialFocus?: SharedDialogInitialFocus

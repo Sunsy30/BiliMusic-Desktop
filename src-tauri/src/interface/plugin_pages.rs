@@ -708,7 +708,9 @@ pub async fn extension_standard_view(
         _ => {}
     }
     let page_kind = match message["kind"].as_str() {
-        Some("open" | "close" | "suspend" | "resume" | "ack" | "resync") => PageJobKind::Control,
+        Some("open" | "close" | "suspend" | "resume" | "ack" | "resync" | "cancel") => {
+            PageJobKind::Control
+        }
         _ => PageJobKind::Ordinary,
     };
     if !owner.owner.is_current(app).await?
@@ -739,6 +741,7 @@ pub async fn extension_standard_view(
         .ok_or_else(stale)?;
     let entry = declaration["uiEntry"].as_str().ok_or_else(stale)?;
     if message["kind"] == "dispatch" {
+        owner.runtime.standard_require_active(&id, &page)?;
         check_size(&message)?;
         let action = message["action"]
             .as_str()
@@ -768,6 +771,7 @@ pub async fn extension_standard_view(
              "context":{"trigger":"view","userInitiated":user,"actionAt":action_at,"view":page,"sourceEntryId":message["entry"]}}),
             &page,
             PageJobKind::Ordinary,
+            &id,
         )
         .await?;
         if !owner.owner.is_current(app).await? || current_account(app)? != account {
@@ -775,15 +779,23 @@ pub async fn extension_standard_view(
         }
         return Ok(result);
     }
-    let opening = message["kind"] == "open";
-    let mut args = json!({"page":page,"message":message});
+    let kind = message["kind"].as_str().unwrap_or("");
+    let generation = match kind {
+        "open" => owner.runtime.standard_open(&id, &page)?,
+        "suspend" => owner.runtime.standard_suspend(&id, &page)?,
+        "close" => owner.runtime.standard_close(&id, &page)?,
+        "state" | "resume" => owner.runtime.standard_resume(&id, &page)?,
+        _ => owner.runtime.standard_require_active(&id, &page)?,
+    };
+    let opening = kind == "open";
+    let mut args = json!({"page":page,"message":message,"generation":generation});
     if opening {
         args["entry"] = json!(entry);
         args["source"] = json!(
             std::str::from_utf8(plugin.asset(entry).ok_or_else(stale)?).map_err(|_| stale())?
         );
     }
-    let output = invoke_page_job(
+    let mut output = invoke_page_job(
         &host,
         &owner.runtime,
         &owner.owner.id,
@@ -793,10 +805,18 @@ pub async fn extension_standard_view(
         args,
         &page,
         page_kind,
+        &id,
     )
     .await?;
     if !owner.owner.is_current(app).await? || current_account(app)? != account {
         return Err(stale());
+    }
+    let generation = owner
+        .runtime
+        .standard_generation(&id, &page)
+        .unwrap_or(generation);
+    if let Value::Object(map) = &mut output {
+        map.insert("pageGeneration".into(), json!(generation));
     }
     Ok(output)
 }

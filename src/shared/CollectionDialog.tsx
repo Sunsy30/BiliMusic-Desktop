@@ -22,6 +22,14 @@ function nextDialogIds() {
   return {title: id + '-title', description: id + '-description'}
 }
 
+function closeLockAttributes(locked: boolean | undefined) {
+  return {'aria-disabled': locked ? ('true' as const) : undefined, 'data-action-locked': locked || undefined}
+}
+
+function canDragDialogSheet(sheet: boolean, closing: boolean, dismissible: boolean, locked: boolean | undefined) {
+  return sheet && !closing && dismissible && !locked
+}
+
 function resolveDismissible(value: boolean | undefined) {
   return value === undefined ? true : value
 }
@@ -81,6 +89,7 @@ export function CollectionDialog({
   canClose,
   scrollLayout,
   dismissible: dismissibleProp,
+  closeLocked,
   scroll,
   footer,
   initialFocus,
@@ -98,6 +107,7 @@ export function CollectionDialog({
   stacked?: boolean
   scrollLayout?: DialogScrollLayout
   dismissible?: boolean
+  closeLocked?: boolean
   scroll?: DialogScroll
   footer?: ReactNode
   initialFocus?: DialogFocusHandler
@@ -119,7 +129,7 @@ export function CollectionDialog({
   const dismissible = resolveDismissible(dismissibleProp)
   const exitLabel = resolveExitLabel(exitLabelProp)
   const sheet = usesSheet(presentation, compact, mobileSheet)
-  const enhanced = [description, presentation, dismissibleProp, scroll, footer, initialFocus, onRequestClose, onExit, enhancedExitLabel(exitLabelProp), restoreFocus, fallbackFocus, layerClassName || undefined].some(value => value !== undefined)
+  const enhanced = [description, presentation, dismissibleProp, closeLocked, scroll, footer, initialFocus, onRequestClose, onExit, enhancedExitLabel(exitLabelProp), restoreFocus, fallbackFocus, layerClassName || undefined].some(value => value !== undefined)
   const layer = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
   const [closing, setClosing] = useState(false)
@@ -179,7 +189,7 @@ export function CollectionDialog({
   const bodyScroll = !scrollLayout && scroll === 'body'
   const scrollLayer = Boolean(scrollLayout) || bodyScroll
   const hasFooter = footer !== undefined && footer !== null
-  const drag = useVerticalDismiss(panel, sheet && !closing && dismissible, requestClose)
+  const drag = useVerticalDismiss(panel, canDragDialogSheet(sheet, closing, dismissible, closeLocked), requestClose)
   useOverlayDismiss(layer, true, requestClose, raise)
   useModalFocus(layer, true, undefined, focusOptions(initialFocus, restoreFocus, fallbackFocus))
   // Rotation swaps the header close button and the sheet handle. Keep focus
@@ -223,7 +233,7 @@ export function CollectionDialog({
           tabIndex={enhanced ? -1 : undefined}
         >
           {sheet && dismissible && (
-            <button type="button" className="collection-sheet-handle" data-standard-dialog-close="" aria-label={`收起${title}`} {...drag}>
+            <button type="button" className="collection-sheet-handle" data-standard-dialog-close="" aria-label={`收起${title}`} {...closeLockAttributes(closeLocked)} {...drag}>
               <span />
             </button>
           )}
@@ -232,7 +242,7 @@ export function CollectionDialog({
             {onExit ? (
               <div className="standard-dialog-actions">
                 {!sheet && dismissible && (
-                  <button type="button" className="collection-icon" data-standard-dialog-close="" aria-label="关闭" onClick={requestClose}>
+                  <button type="button" className="collection-icon" data-standard-dialog-close="" aria-label="关闭" {...closeLockAttributes(closeLocked)} onClick={requestClose}>
                     <X size={19} />
                   </button>
                 )}
@@ -243,7 +253,7 @@ export function CollectionDialog({
             ) : (
               !sheet &&
               dismissible && (
-                <button type="button" className="collection-icon" data-standard-dialog-close="" aria-label="关闭" onClick={requestClose}>
+                <button type="button" className="collection-icon" data-standard-dialog-close="" aria-label="关闭" {...closeLockAttributes(closeLocked)} onClick={requestClose}>
                   <X size={19} />
                 </button>
               )

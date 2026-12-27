@@ -17,7 +17,7 @@
 | Stack        | (direction?, gap?, padding?, align?, justify?, wrap?, grow?)                                                                                                                                        | —                               | 允许   | —                        |
 | Grid         | (columns, gap?, align?) 或 (minColumnWidth, gap?, align?)                                                                                                                                           | —                               | 允许   | —                        |
 | Text         | (value, tone?, lines?, variant?, weight?, align?, nowrap?, headingLevel?, semantic?, accessibleLabel?)                                                                                              | —                               | 无     | —                        |
-| Button       | (label, icon?, disabled?, tone?, variant?, size?, full?, busy?, accessibleLabel?)                                                                                                                   | press                           | 无     | —                        |
+| Button       | (label, icon?, disabled?, tone?, variant?, size?, full?, busy?, accessibleLabel?, sourceEntryId?, cancellable?, cancelLabel?)                                                                       | press, cancel                   | 无     | —                        |
 | Input        | (label, value, placeholder?, disabled?, labelPosition?, draftOwner?, resetKey?, maxLength?, clearable?, leadingIcon?, autofocus?, description?, invalid?, inputMode?, enterKeyHint?, autoComplete?) | input, submit, clear            | 无     | —                        |
 | Tabs         | (items, selected)                                                                                                                                                                                   | change                          | 无     | —                        |
 | Skeleton     | (variant, rows?)                                                                                                                                                                                    | —                               | 无     | —                        |
@@ -33,7 +33,7 @@
 | Notice       | (tone, title?, message?, icon?)                                                                                                                                                                     | —                               | 允许   | —                        |
 | Badge        | (label, tone?, icon?, variant?)                                                                                                                                                                     | —                               | 无     | —                        |
 | Icon         | (icon, label?, size?, tone?)                                                                                                                                                                        | —                               | 无     | —                        |
-| IconButton   | (icon, label, tone?, disabled?, busy?, size?)                                                                                                                                                       | press                           | 无     | —                        |
+| IconButton   | (icon, label, tone?, disabled?, busy?, size?, sourceEntryId?, cancellable?, cancelLabel?)                                                                                                           | press, cancel                   | 无     | —                        |
 | Pressable    | (label, disabled?, current?)                                                                                                                                                                        | press, doublePress              | 允许   | —                        |
 | Dialog       | (title, description?, presentation?, dismissible?, scroll?)                                                                                                                                         | dismiss                         | 允许   | —                        |
 | DialogFooter | ()                                                                                                                                                                                                  | —                               | 允许   | —                        |
@@ -48,10 +48,16 @@
 - `standard-ui.controls`
 - `standard-ui.menu`
 - `standard-ui.timers`
+- `standard-ui.async-state`
 
 ## 标准页计时器
 
 - 需要 `standard-ui.timers`。标准页上下文提供 `setTimeout(callback, millis, ...args)` 与 `clearTimeout(id)`，不提供 `setInterval`。`millis` 截断并限制在 0–15000；`callback` 不是函数时抛出 `TypeError`；页面已失效时调用抛出 `stale_context`；每页最多 16 个、每插件最多 32 个活动计时器，超出抛出 `limit_exceeded`。计时器从注册成功到回调执行结束或被撤销均计入配额，到期回调作为普通页面任务调度并等待容量，不占用逻辑入口或控制任务槽。页面关闭、导航退出、挂起/后台淘汰、插件停用/卸载、账号失效或取消会同步撤销待执行计时器，挂起期间不触发回调，恢复后需重新注册；执行前校验页面有效性。
+
+## 标准页异步状态与受控取消
+
+- 需要 `standard-ui.async-state`。支持 `useEffect`：提交后由宿主受控 frame tick 执行，依赖变化与卸载时按顺序清理；`useState` 在消息处理外提交（微任务、Promise、计时器、effect、`onCancel`）通过 `dirty`/`render` 事务写回宿主树，页挂起会卸载异步状态页并在恢复时以新 generation 全新挂载，旧打包视图保持原有保留 root 行为。
+- 宿主动作进行期间为单页前台动作并自动呈现忙碌；其他离散动作控件设置 `aria-disabled`，Input 保留本地编辑并合并到动作终态后派发一次。`Button`/`IconButton` 的 `cancellable: true` 在锚点有效时提供取消入口并派发 `cancel`（载荷 `void`，可省略 `onCancel`）；`cancelLabel` 省略时为“取消”，UTF-16 长度 1–64，必须包含可见非空白基础字符，拒绝 `Cc`/`Zl`/`Zp`/`Cs` 与除 `U+200D` 外的 `Cf`，非法值整批失败并保留上一确认树。`cancel` 不触发普通 dispatch；`onCancel` 仅更新页面本地/异步状态并走后续 render；`Progress`/`Pressable` 不接受取消字段或事件。
 
 ## 标准组件语义
 
@@ -67,9 +73,9 @@
 - `Dialog` 由节点存在控制打开与关闭：宿主不自行删除插件节点；`dismiss` 与 `dismissible` 只表示插件是否允许取消当前操作，不代表宿主页面退出。允许取消时，关闭按钮、Esc/系统返回、遮罩点击与移动端下滑/把手统一请求 `dismiss`，请求在途时合并重复请求，不保留宿主关闭计时，插件动作返回新树移除节点后才关闭；`dismissible: false` 时隐藏关闭按钮与把手，并拦截上述取消路径，不派发 `dismiss`。无论 `dismissible` 取值，宿主始终提供独立的“退出页面”控件（不依赖插件再次发送消息或 `dismiss` 回执，且不被 `dismissible: false` 禁用）：触发后立即关闭并退出页面，解除背景锁定、恢复焦点与背景交互，并锁定已退出的页面和对话框状态，迟到或重复的插件回调、节点更新不得重新打开对话框或保留节点；普通版、大屏与车机版遵循同一约束。对话框打开期间背景保持锁定、不穿透。`presentation: "auto"` 在桌面为对话框、紧凑布局为 sheet；`"dialog"` 强制对话框；`"sheet"` 在移动端为 sheet，在车机/大屏确定性降级为对话框。`scroll: "body"` 固定标题与 footer、内容区滚动，`"panel"` 整个面板滚动。标题与可选 `description` 分别关联 `aria-labelledby`/`aria-describedby`。每个标准页最多一个 `Dialog`，且只能作为根的直接子节点；插件不能设置 `trusted`、`zIndex`、`portal`、样式或任意 ARIA 属性，标准 Dialog 永不标记为宿主信任层。使用前检查 `standard-ui.overlay`。
 - `DialogFooter` 无属性、不产生事件，只能作为 `Dialog` 的直接子节点且每个 `Dialog` 最多一个；要求至少一个子节点，子树首版只允许 `Button` 与 `Stack`，且至少包含一个 `Button`（状态文案放在 Dialog 内容区）。`Dialog` 与 `DialogFooter` 都必须在 manifest `components` 中显式声明；只声明 `Dialog` 而使用 `DialogFooter` 会在树校验中被拒绝。插件不能添加独立 `Sheet`（由 `Dialog.presentation` 表达）；`Dialog` 的初始焦点依次为首个可见可聚焦的 `Input.autofocus`、首个启用的内容或页脚交互控件、关闭按钮、面板容器；页面级 `Input.autofocus` 跳过 `Dialog` 子树。
 - `Status` 扩展可选 `busy` 与 `role`（`status` 或 `alert`）：`state: "error"` 缺省使用 `role="alert"`，其他状态缺省为 `role="status"`；`busy` 设置 `aria-busy` 并禁用重试/刷新按钮。状态消息区是去重 live region：连续相同 `role` 与消息只播报一次，空消息不播报。`state: "loading"` 且未提供 `message`/`busy`/`role` 时继续渲染现有骨架占位。使用前确认宿主 `components` 包含 `Status`；本批次不新增粗粒度 feature 标识，`Status` 扩展与 `Progress` 随 `standard-ui: 2` 同批交付，通过 `components` 白名单协商。
-- `Progress` 仅接受 `state`（`idle`、`indeterminate`、`determinate`）、成对的 `completed`/`total`（`total >= 1`、`completed <= total`）、`label` 与 `message`，不产生事件。省略 `state` 时提供计数按 `determinate` 处理，否则按 `indeterminate` 处理；`determinate` 必须提供计数，`indeterminate` 不接受计数。宿主渲染 `role="progressbar"`，带计数的 `determinate` 与 `idle` 输出 `aria-valuemin="0"`、`aria-valuemax`、`aria-valuenow` 与 `aria-valuetext`（`completed / total`），`indeterminate` 省略数值并设置 `aria-busy="true"`；`label` 通过 `aria-labelledby` 提供可访问名称（缺省使用宿主通用名称“进度”），`message` 通过 `aria-describedby` 关联并可见展示；不额外创建 polite/assertive live region，消息变化不逐次播报，避免高频进度更新打扰读屏。减少动效模式下停用不确定进度动画并显示静态标记。`cancel` 事件、`cancellable` 与 `cancelLabel` 在 Phase 4 控制通道前不发布，合同不包含这些字段，也不得作为普通并发 action 派发；计时器 API 由 `standard-ui.timers` 提供；异步状态与控制通道尚未发布。使用前确认宿主 `components` 包含 `Progress` 并检查 `standard-ui: 2`。
-- `Button` 继续接受旧 `tone`（`primary`、`secondary`、`accent`、`danger`）并映射到现有宿主按钮样式；新 `variant`（`default`、`primary`、`secondary`、`ghost`、`danger`）、`size`（`compact`、`default`）、`full`、`busy` 与 `accessibleLabel` 由宿主渲染。同时提供 `variant` 与旧 `tone` 时以 `variant` 为准；`accessibleLabel` 仅用于补充可见文字不足以表达的上下文，不替换可见 label。`busy` 时显示进度标记、设置 `aria-busy` 且不派发重复 `press`；当前 `busy` 是插件显式属性，宿主动作 in-flight 自动 busy 留待 Phase 4 接入，标准页不会提前启用异步动作通道。使用新属性前检查 `standard-ui.controls`。
-- `IconButton` 是必须提供 `icon` 与 `label` 的纯图标按钮：`label` 作为 `aria-label` 与 title，由插件提供含业务上下文的完整文案；`icon` 使用严格 `IconReference` 校验，`tone` 为 `default`、`ghost` 或 `danger`，`size` 为 `compact` 或 `default`，`disabled`/`busy` 语义与 `Button` 一致并始终保留 44px 触控目标。使用前确认宿主 `components` 包含 `IconButton` 并检查 `standard-ui.controls`。
+- `Progress` 仅接受 `state`（`idle`、`indeterminate`、`determinate`）、成对的 `completed`/`total`（`total >= 1`、`completed <= total`）、`label` 与 `message`，不产生事件。省略 `state` 时提供计数按 `determinate` 处理，否则按 `indeterminate` 处理；`determinate` 必须提供计数，`indeterminate` 不接受计数。宿主渲染 `role="progressbar"`，带计数的 `determinate` 与 `idle` 输出 `aria-valuemin="0"`、`aria-valuemax`、`aria-valuenow` 与 `aria-valuetext`（`completed / total`），`indeterminate` 省略数值并设置 `aria-busy="true"`；`label` 通过 `aria-labelledby` 提供可访问名称（缺省使用宿主通用名称“进度”），`message` 通过 `aria-describedby` 关联并可见展示；不额外创建 polite/assertive live region，消息变化不逐次播报，避免高频进度更新打扰读屏。减少动效模式下停用不确定进度动画并显示静态标记。`cancel` 事件、`cancellable` 与 `cancelLabel` 不属于 `Progress`，也不得作为普通并发 action 派发；计时器 API 由 `standard-ui.timers` 提供，异步状态与受控取消由 `standard-ui.async-state` 提供。使用前确认宿主 `components` 包含 `Progress` 并检查 `standard-ui: 2`。
+- `Button` 继续接受旧 `tone`（`primary`、`secondary`、`accent`、`danger`）并映射到现有宿主按钮样式；新 `variant`（`default`、`primary`、`secondary`、`ghost`、`danger`）、`size`（`compact`、`default`）、`full`、`busy` 与 `accessibleLabel` 由宿主渲染。同时提供 `variant` 与旧 `tone` 时以 `variant` 为准；`accessibleLabel` 仅用于补充可见文字不足以表达的上下文，不替换可见 label。`busy` 时显示进度标记、设置 `aria-busy` 且不派发重复 `press`；`busy` 为 `true` 时阻止重复 `press`；宿主动作进行期间自动呈现忙碌并锁定其他离散动作控件；`cancellable`/`cancelLabel` 与 `onCancel` 由 `standard-ui.async-state` 提供。使用扩展属性前检查 `standard-ui.controls`。
+- `IconButton` 是必须提供 `icon` 与 `label` 的纯图标按钮：`label` 作为 `aria-label` 与 title，由插件提供含业务上下文的完整文案；`icon` 使用严格 `IconReference` 校验，`tone` 为 `default`、`ghost` 或 `danger`，`size` 为 `compact` 或 `default`，`disabled`/`busy` 语义与 `Button` 一致并始终保留 44px 触控目标。使用前确认宿主 `components` 包含 `IconButton` 并检查 `standard-ui.controls`；使用 `cancellable`/`cancelLabel`/`onCancel` 前另需检查 `standard-ui.async-state`。
 - `Pressable` 渲染 button 语义的非按钮外观容器，必须提供可访问名称 `label`，子节点只能是布局与装饰内容，宿主在树校验中拒绝其子树内的交互组件（`Button`、`IconButton`、`Input`、`Tabs`、`Menu`、`Pressable`、`TrackRow`、`TrackList`、`VideoPicker`、`Status`、`Dialog`、`DialogFooter`）；支持 `disabled`、`current`（`aria-current="true"` 与当前态样式）、`press` 事件以及仅桌面指针触发的可选 `doublePress` 事件（触屏不触发；键盘 Enter/Space 等价触发 `press`）。`label` 由插件提供完整上下文；使用前确认宿主 `components` 包含 `Pressable` 并检查 `standard-ui.controls`。当前不提供 `ListItem`/`MediaTile`。
 - `Menu` 保留必填 `label` 作为触发器可访问名称与缺省面板标题，兼容旧 `items` 的 `id`/`label`/`icon`/`disabled`；新增可选面板 `title`、`description`，可选 `trigger`（`icon` 使用严格 `IconReference`、`label` 为可见触发器文字、`iconOnly` 强制仅图标），以及 item 的 `description`、`tone`（`default`/`danger`）与 `checked`。`checked` 为布尔值时 item 以 `role="menuitemcheckbox"` 与 `aria-checked` 暴露；item `description` 与面板 `description` 分别通过 `aria-describedby` 关联；`tone: "danger"` 使用危险项语义样式，但仍派发统一的 `select` 事件。宿主复用共享 `ActionMenu` 的桌面对齐、紧凑/移动端底部 sheet、焦点进入/返回、Esc/遮罩/滚动关闭与方向键/Home/End 导航；车机继续提供稳定 `data-focus`。旧插件的 `Menu` 默认仅图标触发器与列表行为保持不变。使用新属性或新 item 字段前检查 `standard-ui.menu`。
 - 当前批次不提供 `Stack`/`Grid` 响应式隐藏或横向滚动语义；`Tabs` 仅按宿主默认换行布局，不提供横向滚动或 `SourceTabs` 溢出语义，也不提供 `ListItem`/`MediaTile`。插件不能通过自定义样式绕过，响应式隐藏、紧凑布局与通用行/媒体按钮留给后续评审定义。
@@ -197,28 +203,32 @@ h(Text, {value: '2026-12-22', variant: 'display', semantic: 'time', accessibleLa
 **约束**
 
 - `label` 必填并作为可访问名称；`accessibleLabel` 仅补充上下文，不替换可见文字。
-- 同时提供 `variant` 与旧 `tone` 时以 `variant` 为准；`busy` 时阻止重复 `press`，宿主动作 in-flight 自动 busy 留待 Phase 4。
+- 同时提供 `variant` 与旧 `tone` 时以 `variant` 为准；`busy` 时阻止重复 `press`，宿主动作进行期间自动呈现 busy。
 - `size` 为 `compact`/`default`，均保持至少 44px 触控目标；使用扩展属性前检查 `standard-ui.controls`。
 
 **属性**
 
-| 属性              | 说明                                                                                                   |
-| ----------------- | ------------------------------------------------------------------------------------------------------ |
-| `label`           | 按钮可见文字，同时作为可访问名称。                                                                     |
-| `icon`            | 兼容旧包的宿主图标 ID；找不到图标时省略。                                                              |
-| `disabled`        | 禁用按钮并阻止 `press`。                                                                               |
-| `tone`            | 兼容旧包的色调（`primary`、`secondary`、`accent`、`danger`）；同时提供 `variant` 时以 `variant` 为准。 |
-| `variant`         | 按钮样式变体；`default`、`primary`、`secondary`、`ghost` 或 `danger`。                                 |
-| `size`            | 尺寸档位；`compact` 或 `default`，均保持至少 44px 触控目标。                                           |
-| `full`            | 设为 `true` 时按钮占满容器宽度。                                                                       |
-| `busy`            | 显示忙碌标记、设置 `aria-busy` 并阻止重复 `press`。                                                    |
-| `accessibleLabel` | 补充可见文字之外的上下文，输出为 `aria-label`，不会替换可见 `label`。                                  |
+| 属性              | 说明                                                                                                                                                                           |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `label`           | 按钮可见文字，同时作为可访问名称。                                                                                                                                             |
+| `icon`            | 兼容旧包的宿主图标 ID；找不到图标时省略。                                                                                                                                      |
+| `disabled`        | 禁用按钮并阻止 `press`。                                                                                                                                                       |
+| `tone`            | 兼容旧包的色调（`primary`、`secondary`、`accent`、`danger`）；同时提供 `variant` 时以 `variant` 为准。                                                                         |
+| `variant`         | 按钮样式变体；`default`、`primary`、`secondary`、`ghost` 或 `danger`。                                                                                                         |
+| `size`            | 尺寸档位；`compact` 或 `default`，均保持至少 44px 触控目标。                                                                                                                   |
+| `full`            | 设为 `true` 时按钮占满容器宽度。                                                                                                                                               |
+| `busy`            | 显示忙碌标记、设置 `aria-busy` 并阻止重复 `press`。                                                                                                                            |
+| `accessibleLabel` | 补充可见文字之外的上下文，输出为 `aria-label`，不会替换可见 `label`。                                                                                                          |
+| `sourceEntryId`   | 关联内容条目 ID；传入 `entry` 的动作或取消事件须与其相等，用于取消锚点唯一重绑。                                                                                               |
+| `cancellable`     | 设为 `true` 时，宿主动作进行中允许取消按钮触发 `cancel`；需要 `standard-ui.async-state`。                                                                                      |
+| `cancelLabel`     | 取消按钮文案，UTF-16 长度 1–64，需含至少一个可见基础字符；拒绝控制字符、行/段分隔符、未配对代理项与除 ZWJ 外的格式字符；缺省为宿主文案“取消”；需要 `standard-ui.async-state`。 |
 
 **事件**
 
-| 事件    | 说明                                                                             |
-| ------- | -------------------------------------------------------------------------------- |
-| `press` | 用户激活按钮时派发；`disabled`、`busy` 或宿主动作处理期间不派发；载荷为 `void`。 |
+| 事件     | 说明                                                                                                                                                        |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `press`  | 用户激活按钮时派发；`disabled`、`busy` 或宿主动作处理期间不派发；载荷为 `void`。                                                                            |
+| `cancel` | 用户在宿主动作忙碌态点击取消入口时派发；载荷为 `void`；仅在 `cancellable: true`、节点仍有监听且页面有效时通知，返回值忽略；需要 `standard-ui.async-state`。 |
 
 **示例**
 
@@ -594,7 +604,7 @@ h(Status, {state: 'error', message: '加载失败', onRetry: () => 'retry'})
 
 **约束**
 
-- 仅接受 `state`、成对 `completed`/`total`、`label` 与 `message`，不产生事件；`cancel`/`cancellable`/`cancelLabel` 在 Phase 4 前不发布。
+- 仅接受 `state`、成对 `completed`/`total`、`label` 与 `message`，不产生事件，也不接受 `cancel`/`cancellable`/`cancelLabel`；取消入口由按钮类控件提供。
 - 省略 `state` 时提供计数按 `determinate` 处理，否则按 `indeterminate`；`determinate` 必须提供计数且 `completed <= total`，`indeterminate` 不接受计数，`idle` 可带可选计数。
 - 宿主渲染 `role="progressbar"`：带计数的 `determinate`/`idle` 输出 `aria-valuemin="0"`、`aria-valuemax`、`aria-valuenow` 与 `aria-valuetext`，`indeterminate` 设置 `aria-busy="true"` 且省略数值；`label` 通过 `aria-labelledby` 关联，`message` 通过 `aria-describedby` 关联并可见展示。
 - 不创建额外 live region；减少动效模式下停用不确定进度动画并显示静态标记；使用前确认 `standard-ui: 2` 与宿主 `components` 包含 `Progress`。
@@ -790,24 +800,28 @@ h(Icon, {icon: {kind: 'host', id: 'music'}, label: '音乐', size: 'large'})
 
 - `icon` 与 `label` 均必填；`label` 由插件提供完整业务上下文并作为 `aria-label` 与 `title`。
 - `icon` 使用严格 `IconReference`；`disabled`/`busy` 阻止 `press`，`busy` 同时设置 `aria-busy`。
-- `tone` 默认 `default`，`size` 为 `compact`/`default` 且始终保留至少 44px 触控目标；使用前确认 `standard-ui.controls`。
+- `tone` 默认 `default`，`size` 为 `compact`/`default` 且始终保留至少 44px 触控目标；使用取消字段前另需确认 `standard-ui.async-state`。
 
 **属性**
 
-| 属性       | 说明                                                           |
-| ---------- | -------------------------------------------------------------- |
-| `icon`     | 必填图标引用，使用严格 `IconReference`。                       |
-| `label`    | 必填可访问名称，同时作为 `aria-label` 与 `title`。             |
-| `tone`     | 按钮色调；`default`（默认）、`ghost` 或 `danger`。             |
-| `disabled` | 禁用按钮并阻止 `press`。                                       |
-| `busy`     | 显示忙碌标记、设置 `aria-busy` 并阻止重复 `press`。            |
-| `size`     | 尺寸档位；`compact` 或 `default`，始终保留至少 44px 触控目标。 |
+| 属性            | 说明                                                                                                                                                                           |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `icon`          | 必填图标引用，使用严格 `IconReference`。                                                                                                                                       |
+| `label`         | 必填可访问名称，同时作为 `aria-label` 与 `title`。                                                                                                                             |
+| `tone`          | 按钮色调；`default`（默认）、`ghost` 或 `danger`。                                                                                                                             |
+| `disabled`      | 禁用按钮并阻止 `press`。                                                                                                                                                       |
+| `busy`          | 显示忙碌标记、设置 `aria-busy` 并阻止重复 `press`。                                                                                                                            |
+| `size`          | 尺寸档位；`compact` 或 `default`，始终保留至少 44px 触控目标。                                                                                                                 |
+| `sourceEntryId` | 关联内容条目 ID；传入 `entry` 的动作或取消事件须与其相等，用于取消锚点唯一重绑。                                                                                               |
+| `cancellable`   | 设为 `true` 时，宿主动作进行中允许取消按钮触发 `cancel`；需要 `standard-ui.async-state`。                                                                                      |
+| `cancelLabel`   | 取消按钮文案，UTF-16 长度 1–64，需含至少一个可见基础字符；拒绝控制字符、行/段分隔符、未配对代理项与除 ZWJ 外的格式字符；缺省为宿主文案“取消”；需要 `standard-ui.async-state`。 |
 
 **事件**
 
-| 事件    | 说明                                                                 |
-| ------- | -------------------------------------------------------------------- |
-| `press` | 用户激活图标按钮时派发；`disabled`、`busy` 时不派发；载荷为 `void`。 |
+| 事件     | 说明                                                                                                                                                        |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `press`  | 用户激活图标按钮时派发；`disabled`、`busy` 时不派发；载荷为 `void`。                                                                                        |
+| `cancel` | 用户在宿主动作忙碌态点击取消入口时派发；载荷为 `void`；仅在 `cancellable: true`、节点仍有监听且页面有效时通知，返回值忽略；需要 `standard-ui.async-state`。 |
 
 **示例**
 
@@ -1262,7 +1276,20 @@ export type TextProps = {
   semantic?: 'time'
   accessibleLabel?: string
 }
-export type ButtonProps = {label: string; icon?: IconReference; disabled?: boolean; tone?: 'primary' | 'secondary' | 'accent' | 'danger'; variant?: 'default' | 'primary' | 'secondary' | 'ghost' | 'danger'; size?: 'compact' | 'default'; full?: boolean; busy?: boolean; accessibleLabel?: string}
+export type ButtonProps = {
+  label: string
+  icon?: IconReference
+  disabled?: boolean
+  tone?: 'primary' | 'secondary' | 'accent' | 'danger'
+  variant?: 'default' | 'primary' | 'secondary' | 'ghost' | 'danger'
+  size?: 'compact' | 'default'
+  full?: boolean
+  busy?: boolean
+  accessibleLabel?: string
+  sourceEntryId?: string
+  cancellable?: boolean
+  cancelLabel?: string
+}
 export type InputProps = {
   label: string
   value: string
@@ -1295,7 +1322,7 @@ export type SurfaceProps = {variant?: 'plain' | 'card' | 'group' | 'featured' | 
 export type NoticeProps = {tone: 'info' | 'success' | 'warning' | 'error'; title?: string; message?: string; icon?: IconReference}
 export type BadgeProps = {label: string; tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | 'info'; icon?: IconReference; variant?: 'soft' | 'outline' | 'solid'}
 export type IconProps = {icon: IconReference; label?: string; size?: 'small' | 'medium' | 'large'; tone?: 'primary' | 'secondary' | 'accent' | 'danger'}
-export type IconButtonProps = {icon: IconReference; label: string; tone?: 'default' | 'ghost' | 'danger'; disabled?: boolean; busy?: boolean; size?: 'compact' | 'default'}
+export type IconButtonProps = {icon: IconReference; label: string; tone?: 'default' | 'ghost' | 'danger'; disabled?: boolean; busy?: boolean; size?: 'compact' | 'default'; sourceEntryId?: string; cancellable?: boolean; cancelLabel?: string}
 export type PressableProps = {label: string; disabled?: boolean; current?: boolean}
 export type DialogProps = {title: string; description?: string; presentation?: 'auto' | 'dialog' | 'sheet'; dismissible?: boolean; scroll?: 'body' | 'panel'}
 export type DialogFooterProps = Record<string, never>

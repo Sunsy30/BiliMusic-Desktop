@@ -1,6 +1,7 @@
 import { Window } from '@remote-dom/polyfill';
 import { bindings, limits } from './registry.mjs';
 import { transfer } from './transfer.mjs';
+import { coverSnapshot, isActive, registerLifecycle, registerRoot, snapshotVersion, unregisterLifecycle, unregisterRoot } from './runtime.mjs';
 const components = new Map();
 for (const [name, schema] of Object.entries(bindings)) {
     components.set('bm-' + name.toLowerCase(), { name, schema });
@@ -127,6 +128,64 @@ function diff(previous, next) {
             changes.push({ kind: 'remove', node });
     return changes;
 }
+function actionTokenValid(token) {
+    return typeof token === 'string' && token.length >= 16 && token.length <= 64 && /^[A-Za-z0-9_-]+$/.test(token);
+}
+function entryMatches(props, entry) {
+    if (!Object.prototype.hasOwnProperty.call(props, 'sourceEntryId'))
+        return true;
+    return props.sourceEntryId === entry;
+}
+function triggerCallback(tree, node, event) {
+    const row = tree.nodes.get(node);
+    if (!row)
+        return undefined;
+    const action = row.listeners[event];
+    if (!action)
+        return undefined;
+    const callback = tree.callbacks.get(action);
+    return typeof callback === 'function' ? callback : undefined;
+}
+function cancelCallback(tree, node) {
+    const callback = tree.callbacks.get(node + '-cancel');
+    return typeof callback === 'function' ? callback : undefined;
+}
+function entryTarget(next, token) {
+    if (token.entry === undefined)
+        return undefined;
+    const matches = [];
+    for (const candidate of next.nodes.values()) {
+        const candidateProps = candidate.value.props;
+        if (candidateProps.sourceEntryId !== token.entry || candidateProps.cancellable !== true)
+            continue;
+        const callback = triggerCallback(next, candidate.node, token.event);
+        if (callback && cancelCallback(next, candidate.node))
+            matches.push({ node: candidate.node, callback });
+        if (matches.length > 1)
+            break;
+    }
+    return matches.length === 1 ? matches[0] : undefined;
+}
+function keepToken(token, next, revision) {
+    const row = next.nodes.get(token.node);
+    const props = row?.value.props;
+    const current = triggerCallback(next, token.node, token.event);
+    if (!row || !props || !current || props.cancellable !== true || !entryMatches(props, token.entry) || !cancelCallback(next, token.node))
+        return false;
+    token.callback = current;
+    token.revision = revision;
+    token.state = 'active';
+    return true;
+}
+function reportCancelFailure(event, failure) {
+    try {
+        const reason = failure instanceof Error ? failure.message : String(failure);
+        console.warn('BiliMusic: plugin.standard.cancel_callback_failed', { event, reason });
+    }
+    catch (ignored) {
+        console.warn('BiliMusic: plugin.standard.cancel_log_failed', String(ignored));
+    }
+}
 /**
  * 将自定义挂载函数包装为标准页视图，并维护 Remote DOM 树差异与传输批次。
  *
@@ -137,7 +196,28 @@ export function defineView(mount) {
     return async function open(page, initial) {
         ensureDom();
         const root = document.createElement('div');
-        const lifecycle = await mount(root, initial);
+        if (!registerRoot(page, root))
+            throw new Error('Standard page runtime unavailable');
+        let lifecycle;
+        const tokens = new Map();
+        registerLifecycle(page, {
+            suspend: () => {
+                tokens.clear();
+                lifecycle?.suspend?.();
+            },
+            clear: () => tokens.clear()
+        });
+        try {
+            const mounted = await mount(root, initial);
+            if (mounted && typeof mounted === 'object')
+                lifecycle = mounted;
+        }
+        catch (failure) {
+            tokens.clear();
+            unregisterLifecycle(page);
+            unregisterRoot(page);
+            throw failure;
+        }
         const empty = { children: [], nodes: new Map(), callbacks: new Map() };
         let tree = empty;
         let nextId = 0;
@@ -149,42 +229,185 @@ export function defineView(mount) {
         };
         const channel = transfer(page);
         let closed = false;
+        function refreshTokens(next, revision) {
+            for (const token of [...tokens.values()]) {
+                if (keepToken(token, next, revision))
+                    continue;
+                const rebound = entryTarget(next, token);
+                if (rebound) {
+                    token.node = rebound.node;
+                    token.callback = rebound.callback;
+                    token.revision = revision;
+                    token.state = 'active';
+                }
+                else {
+                    token.callback = undefined;
+                    token.state = 'unbound';
+                    token.revision = revision;
+                }
+            }
+        }
+        function rememberToken(message) {
+            if (!('actionToken' in message) || message.actionToken === undefined)
+                return;
+            if (!actionTokenValid(message.actionToken))
+                throw Object.assign(new Error('Invalid action token'), { code: 'invalid_argument' });
+            if (typeof message.event !== 'string')
+                return;
+            let node;
+            for (const row of tree.nodes.values()) {
+                if (row.listeners[message.event] === message.action) {
+                    node = row.node;
+                    break;
+                }
+            }
+            if (node === undefined)
+                return;
+            const callback = tree.callbacks.get(message.action);
+            if (typeof callback !== 'function')
+                return;
+            tokens.clear();
+            tokens.set(message.actionToken, {
+                token: message.actionToken,
+                node,
+                entry: typeof message.entry === 'string' ? message.entry : undefined,
+                event: message.event,
+                callback,
+                revision: channel.revision,
+                state: 'active'
+            });
+        }
+        function respond(full) {
+            const snapshot = snapshotVersion(page);
+            const next = readTree(root, identity);
+            const changes = diff(full ? empty : tree, next);
+            tree = next;
+            const packet = channel.send(changes, full);
+            const revision = packet && 'batch' in packet && packet.batch && typeof packet.batch.revision === 'string' ? packet.batch.revision : channel.revision;
+            coverSnapshot(page, snapshot);
+            refreshTokens(next, revision);
+            return packet;
+        }
+        function acknowledge(message) {
+            const next = channel.ack({ sequence: message.sequence, revision: message.revision });
+            refreshTokens(tree, channel.revision);
+            return next;
+        }
+        function closePage() {
+            closed = true;
+            tree = empty;
+            tokens.clear();
+            channel.clear();
+            lifecycle?.close?.();
+            root.replaceChildren();
+            unregisterLifecycle(page);
+            unregisterRoot(page);
+        }
+        function findCancelToken(message) {
+            if (!isActive(page))
+                return undefined;
+            if (channel.pending)
+                return undefined;
+            if (message.revision !== channel.revision)
+                return undefined;
+            if (!actionTokenValid(message.actionToken))
+                return undefined;
+            const token = tokens.get(message.actionToken);
+            if (!token || token.state !== 'active')
+                return undefined;
+            if (token.node !== message.node || token.entry !== message.entry)
+                return undefined;
+            if (token.revision !== undefined && token.revision !== message.revision)
+                return undefined;
+            const row = tree.nodes.get(message.node);
+            if (!row)
+                return undefined;
+            const props = row.value.props;
+            if (props.cancellable !== true || !entryMatches(props, token.entry))
+                return undefined;
+            const currentTrigger = triggerCallback(tree, token.node, token.event);
+            if (!currentTrigger || currentTrigger !== token.callback)
+                return undefined;
+            return token;
+        }
+        async function handleCancel(message) {
+            const token = findCancelToken(message);
+            if (!token)
+                return;
+            const cancel = cancelCallback(tree, token.node);
+            if (!cancel)
+                return;
+            tokens.delete(token.token);
+            const event = token.event;
+            try {
+                const outcome = cancel(undefined);
+                if (outcome && (typeof outcome === 'object' || typeof outcome === 'function') && typeof outcome.then === 'function') {
+                    Promise.resolve(outcome).catch((failure) => reportCancelFailure(event, failure));
+                }
+            }
+            catch (failure) {
+                reportCancelFailure(event, failure);
+            }
+            await Promise.resolve();
+        }
+        async function dispatchEvent(message) {
+            const callback = tree.callbacks.get(message.action);
+            if (!callback || message.revision !== channel.revision)
+                throw new Error('Stale action');
+            if (actionTokenValid(message.actionToken))
+                tokens.clear();
+            rememberToken(message);
+            try {
+                const result = await callback(message.value);
+                if (actionTokenValid(message.actionToken) && result == null) {
+                    const token = tokens.get(message.actionToken);
+                    if (token && token.callback === callback)
+                        tokens.delete(message.actionToken);
+                }
+                return result;
+            }
+            catch (error) {
+                if (actionTokenValid(message.actionToken))
+                    tokens.delete(message.actionToken);
+                throw error;
+            }
+        }
         return async (raw) => {
             const message = raw;
             if (closed)
                 throw new Error('Closed page');
             const { kind } = message;
             if (kind === 'close') {
-                closed = true;
-                tree = empty;
-                channel.clear();
-                await lifecycle?.close?.();
-                root.replaceChildren();
+                closePage();
                 return null;
             }
             if (kind === 'ack')
-                return channel.ack({ sequence: message.sequence, revision: message.revision });
+                return acknowledge(message);
+            if (kind === 'cancel') {
+                await handleCancel(message);
+                return null;
+            }
             const full = kind === 'resync';
             if (full)
                 channel.reset({ sequence: message.sequence, revision: message.revision });
             if (channel.pending)
                 throw new Error('Unacknowledged batch');
-            let result;
-            if (kind === 'event') {
-                const callback = tree.callbacks.get(message.action);
-                if (!callback || message.revision !== channel.revision)
-                    throw new Error('Stale action');
-                result = await callback(message.value);
+            if (kind === 'render') {
+                if (!isActive(page))
+                    throw new Error('Stale page');
+                return respond(false);
             }
+            let result;
+            if (kind === 'event')
+                result = await dispatchEvent(message);
             else if (kind === 'state')
                 await lifecycle?.update?.(message.value);
             else if (kind !== 'open' && !full)
                 throw new Error('Unknown view message');
             await Promise.resolve();
-            const next = readTree(root, identity);
-            const changes = diff(full ? empty : tree, next);
-            tree = next;
-            return { ...channel.send(changes, full), result };
+            if (!isActive(page))
+                throw new Error('Stale page');
+            return { ...respond(full), result };
         };
     };
 }

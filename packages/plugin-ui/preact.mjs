@@ -183,6 +183,6 @@ export function preactView(App) {
     return defineView((root, initial) => {
         const update = (state) => render(h(App, { state }), root);
         update(initial);
-        return { update, close: () => render(null, root) };
+        return { update, close: () => render(null, root), suspend: () => render(null, root) };
     });
 }

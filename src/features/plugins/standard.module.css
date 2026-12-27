@@ -1287,6 +1287,41 @@
 .button[data-busy] {
   cursor: progress;
 }
+.cancelAction {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: var(--control-touch, 44px);
+  min-height: var(--control-touch, 44px);
+  padding: 5px 12px;
+}
+.cancelAction[data-busy] {
+  cursor: progress;
+}
+.page [data-action-locked],
+.dialogScope [data-action-locked] {
+  cursor: default;
+}
+.page :is(button,[role='button'])[data-action-locked][aria-disabled='true'],
+.dialogScope :is(button,[role='button'])[data-action-locked][aria-disabled='true'],
+.picker [aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
+.input[data-action-locked] {
+  cursor: text;
+}
+.dialogScope [data-standard-dialog-close][aria-disabled='true'] {
+  opacity: 0.55;
+  cursor: default;
+}
+:global(.action-menu-trigger)[aria-disabled='true'],
+:global(.action-menu-item)[data-action-locked] {
+  opacity: 0.55;
+  cursor: default;
+}
 .buttonIcon {
   display: inline-flex;
   flex: none;
@@ -1337,6 +1372,10 @@
   outline-offset: 2px;
 }
 .pressable[data-disabled] {
+  opacity: 0.55;
+  cursor: default;
+}
+.pressable[data-action-locked] {
   opacity: 0.55;
   cursor: default;
 }

@@ -9,7 +9,7 @@ import {ChevronDown, ChevronRight, ListVideo, Music2, Check} from '../../shared/
 import {ReplacementDialog, ReplacementSearch, type VideoPickerProps} from '../library/ReplacementDialog'
 import type {Snapshot} from './content'
 import {linkAbortSignals, createCallContext} from './callContext'
-import type {StandardPage} from './standardPages'
+import type {StandardActionSnapshot, StandardPage} from './standardPages'
 import {ContentDetails} from './ContentDetails'
 import {operationTimelineForLocal} from '../../services/operationTimeline'
 import css from './standard.module.css'
@@ -17,6 +17,28 @@ import css from './standard.module.css'
 type Model = Extract<StandardNode, {component: 'VideoPicker' | 'TrackList' | 'TrackRow'}>
 type Props = {page: StandardPage; id: number; model: Model; onContent?: () => void}
 const identity = (item: ContentEntry) => item.sourceEntryId
+const noActionSubscribe = () => () => {}
+const IDLE_ACTION_SNAPSHOT: StandardActionSnapshot = Object.freeze({busy: false})
+const idleActionSnapshot = () => IDLE_ACTION_SNAPSHOT
+function lockAttributes(locked: boolean) {
+  return {'aria-disabled': locked ? ('true' as const) : undefined, 'data-action-locked': locked || undefined}
+}
+function lockedHandler(locked: boolean, run: () => void) {
+  return () => {
+    if (!locked) run()
+  }
+}
+function lockedConsumer<T>(locked: boolean, run: (value: T) => void) {
+  return (value: T) => {
+    if (!locked) run(value)
+  }
+}
+function useActionStatus(page: StandardPage, id: number) {
+  const subscribe = typeof page.subscribeAction === 'function' ? page.subscribeAction : noActionSubscribe
+  const snapshot = typeof page.getActionSnapshot === 'function' ? page.getActionSnapshot : idleActionSnapshot
+  const action = useSyncExternalStore(subscribe, snapshot, snapshot)
+  return {locked: action.busy, triggerBusy: action.busy && action.triggerNode === id}
+}
 function Cover({entry, page, snapshot}: Readonly<{entry: ContentEntry; page: StandardPage; snapshot: Snapshot}>) {
   const sources = useMemo(() => {
     const consumer = {kind: 'provider' as const, id: page.id, revision: snapshot.revision, identity: entry.sourceEntryId}
@@ -107,10 +129,11 @@ function useDirectory({model, page, id}: Props) {
   return {state, error, load, range}
 }
 
-function picker(page: StandardPage, snapshot: Snapshot, entry: ContentEntry, close: () => void, selected: (id: string) => void): VideoPickerProps {
+function picker(page: StandardPage, snapshot: Snapshot, entry: ContentEntry, close: () => void, selected: (id: string) => void, locked = false): VideoPickerProps {
   const {sourceEntryId: id, title, artists, durationMs} = entry
   return {
     selection: {id, song: {title, artists: artists ?? [], durationSeconds: durationMs === undefined ? undefined : durationMs / 1000}, cover: <Cover entry={entry} page={page} snapshot={snapshot} />},
+    locked,
     onClose: close,
     onSelect: ({track}) => {
       page.check()
@@ -123,8 +146,8 @@ function picker(page: StandardPage, snapshot: Snapshot, entry: ContentEntry, clo
   }
 }
 
-type RowProps = {hostPlayback: boolean; hasMenu: boolean; owner: StandardPage['owner']; item: ContentEntry; rank?: number; cover: ReactNode; expanded: boolean; selected: boolean; bound: boolean; play: () => void; select?: () => void; toggle: () => void}
-function Song({hostPlayback, hasMenu, owner, item, rank, cover, expanded, selected, bound, play, select, toggle}: Readonly<RowProps>) {
+type RowProps = {hostPlayback: boolean; hasMenu: boolean; owner: StandardPage['owner']; item: ContentEntry; rank?: number; cover: ReactNode; expanded: boolean; selected: boolean; bound: boolean; locked: boolean; play: () => void; select?: () => void; toggle: () => void}
+function Song({hostPlayback, hasMenu, owner, item, rank, cover, expanded, selected, bound, locked, play, select, toggle}: Readonly<RowProps>) {
   const names = item.artists ?? []
   const artists = names.slice(0, 3).join(' / ') + (names.length > 3 ? ' 等' : '')
   const credit = expanded ? (item.artistCredit ?? names.join(' / ')) : artists
@@ -134,7 +157,20 @@ function Song({hostPlayback, hasMenu, owner, item, rank, cover, expanded, select
     <>
       <div className={css.song} data-material-role="row" data-place={rank} data-directory={item.directory ? true : undefined} data-open={expanded || undefined}>
         {rank !== undefined && <span className={css.rank}>{rank}</span>}
-        <button className={'ui-btn ui-btn-ghost ' + css.primary} type="button" data-focus={key} data-row-primary="" onClick={hostPlayback && (item.playback || bound) && !item.directory ? playbackClick(play, '.' + css.cover) : play} aria-current={selected || undefined}>
+        <button
+          className={'ui-btn ui-btn-ghost ' + css.primary}
+          type="button"
+          data-focus={key}
+          data-row-primary=""
+          aria-disabled={locked ? 'true' : undefined}
+          data-action-locked={locked || undefined}
+          onClick={event => {
+            if (locked) return
+            if (hostPlayback && (item.playback || bound) && !item.directory) playbackClick(play, '.' + css.cover)(event)
+            else play()
+          }}
+          aria-current={selected || undefined}
+        >
           {cover}
           <span className={css.copy} data-expanded={expanded || undefined}>
             <strong>{item.title}</strong>
@@ -143,12 +179,33 @@ function Song({hostPlayback, hasMenu, owner, item, rank, cover, expanded, select
           {directoryLink ? <ChevronRight className={css.next} size={17} aria-hidden="true" /> : <span className={css.match}>{bound && <Check size={14} aria-label="已选择视频" />}</span>}
         </button>
         {select && (
-          <button className={'ui-btn ui-btn-ghost ' + css.action} type="button" aria-label={'选择视频 ' + item.title} data-focus={key + '-pick'} onClick={select}>
+          <button
+            className={'ui-btn ui-btn-ghost ' + css.action}
+            type="button"
+            aria-label={'选择视频 ' + item.title}
+            data-focus={key + '-pick'}
+            aria-disabled={locked ? 'true' : undefined}
+            data-action-locked={locked || undefined}
+            onClick={() => {
+              if (!locked) select()
+            }}
+          >
             <ListVideo size={18} />
           </button>
         )}
         {!directoryLink && (
-          <button className={'ui-btn ui-btn-ghost ' + css.action} type="button" aria-label={'展开 ' + item.title} data-focus={key + '-more'} aria-expanded={expanded} onClick={toggle}>
+          <button
+            className={'ui-btn ui-btn-ghost ' + css.action}
+            type="button"
+            aria-label={'展开 ' + item.title}
+            data-focus={key + '-more'}
+            aria-expanded={expanded}
+            aria-disabled={locked ? 'true' : undefined}
+            data-action-locked={locked || undefined}
+            onClick={() => {
+              if (!locked) toggle()
+            }}
+          >
             <ChevronDown size={18} />
           </button>
         )}
@@ -165,6 +222,7 @@ function Song({hostPlayback, hasMenu, owner, item, rank, cover, expanded, select
 
 export function ContentList(props: Readonly<Props>) {
   const {model, page, id, onContent} = props
+  const {locked, triggerBusy} = useActionStatus(page, id)
   const {state, error, load, range} = useDirectory(props)
   const [expanded, setExpanded] = useState(page.memory.expanded)
   const [selected, setSelected] = useState(page.memory.selected)
@@ -176,7 +234,7 @@ export function ContentList(props: Readonly<Props>) {
   if (!state && !error) return <ListSkeleton label="正在加载歌曲" immediate />
   if (!state)
     return (
-      <button type="button" className="ui-btn" onClick={() => void load()}>
+      <button type="button" className="ui-btn" {...lockAttributes(locked)} onClick={lockedHandler(locked, () => void load())}>
         重试
       </button>
     )
@@ -194,14 +252,17 @@ export function ContentList(props: Readonly<Props>) {
         expanded={expanded === key}
         selected={selected === key}
         bound={Boolean(page.source.bindings.get(state!, key))}
+        locked={locked}
         play={() => {
+          if (locked) return
           page.remember('selected', key)
           setSelected(key)
           if (hostPlayback && page.play(state!, key)) return
           void page.event(id, 'press', key, key)
         }}
-        select={page.canSelect && !item.directory ? () => setEditing(item) : undefined}
+        select={page.canSelect && !item.directory ? () => !locked && setEditing(item) : undefined}
         toggle={() => {
+          if (locked) return
           page.remember('expanded', expanded === key ? undefined : key)
           setExpanded(page.memory.expanded)
           if (expanded !== key) void page.event(id, 'menu', key, key)
@@ -212,14 +273,15 @@ export function ContentList(props: Readonly<Props>) {
   const item = 'sourceEntryId' in model.props ? state.items.get(model.props.sourceEntryId) : undefined
   if (model.component === 'VideoPicker' && item)
     return (
-      <div className={css.picker}>
+      <div className={css.picker} {...lockAttributes(locked)}>
         <ReplacementSearch
           {...picker(
             page,
             state,
             item,
-            () => void page.event(id, 'cancel', undefined, item.sourceEntryId),
-            key => void page.event(id, 'select', key, key)
+            lockedHandler(locked, () => void page.event(id, 'cancel', undefined, item.sourceEntryId)),
+            lockedConsumer(locked, (key: string) => void page.event(id, 'select', key, key)),
+            locked
           )}
         />
       </div>
@@ -227,14 +289,16 @@ export function ContentList(props: Readonly<Props>) {
   return (
     <>
       {error && (
-        <button type="button" className="ui-btn" onClick={() => void load(state)}>
+        <button type="button" className="ui-btn" {...lockAttributes(locked)} onClick={lockedHandler(locked, () => void load(state))}>
           重试
         </button>
       )}
       {model.component === 'TrackList' ? (
-        <WindowedRows rows={rows} identity={identity} onRange={range}>
-          {(entry, index, measure) => <article {...measure}>{row(entry, model.props.ranked ? (entry.rank ?? index + 1) : undefined)}</article>}
-        </WindowedRows>
+        <div data-busy={triggerBusy || undefined} aria-busy={triggerBusy || undefined} {...lockAttributes(locked)}>
+          <WindowedRows rows={rows} identity={identity} onRange={range}>
+            {(entry, index, measure) => <article {...measure}>{row(entry, model.props.ranked ? (entry.rank ?? index + 1) : undefined)}</article>}
+          </WindowedRows>
+        </div>
       ) : null}
       {model.component === 'TrackRow' && item && row(item, model.props.rank)}
       {(!rows.length || (model.component !== 'TrackList' && !item)) && (
@@ -248,11 +312,12 @@ export function ContentList(props: Readonly<Props>) {
             page,
             state,
             editing,
-            () => setEditing(undefined),
-            key => {
+            lockedHandler(locked, () => setEditing(undefined)),
+            lockedConsumer(locked, (key: string) => {
               setEditing(undefined)
               void page.event(id, 'selectVideo', key, key)
-            }
+            }),
+            locked
           )}
         />
       )}

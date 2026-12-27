@@ -4,10 +4,11 @@ use super::{
     logging::{self, LogState},
     protocol::{SOURCE_LIMIT, StandardInvocation, UI_LIMIT},
 };
-use rquickjs::{Value as JsValue, function::Func};
+use rquickjs::{Object, Value as JsValue, function::Func};
+use serde_json::json;
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     rc::Rc,
     sync::Arc,
 };
@@ -24,6 +25,15 @@ struct StandardBridge<'js> {
     suspend_page: Function<'js>,
     close_page: Function<'js>,
     run_timer: Function<'js>,
+    prepare_normal_task: Function<'js>,
+    begin_frame_tick: Function<'js>,
+    end_frame_tick: Function<'js>,
+    flush_notifications: Function<'js>,
+    begin_entry_load: Function<'js>,
+    finish_entry_load: Function<'js>,
+    page_failed: Function<'js>,
+    is_active: Function<'js>,
+    take_failure: Function<'js>,
 }
 
 /// An opening page owns one reservation in `Pages::opening` until its handler
@@ -70,6 +80,7 @@ pub(super) struct StandardJob<'js> {
     pub(super) promise: Promise<'js>,
     pub(super) opening: Option<StandardOpen<'js>>,
     pub(super) page: String,
+    pub(super) generation: Option<u64>,
 }
 
 pub(super) struct Pages<'js> {
@@ -114,21 +125,90 @@ impl<'js> Pages<'js> {
         }
         Ok(())
     }
-}
 
-pub(super) fn stale() -> PluginFailure {
-    PluginFailure::new("stale_context", "标准页面实例已失效")
-}
+    fn ensure_initialized(&mut self, ctx: &Ctx<'js>, budget: &Budget) -> Result<(), PluginFailure> {
+        if self.initialized {
+            return Ok(());
+        }
+        codec::install(
+            ctx,
+            CodecControl::from_budget(budget),
+            Arc::clone(&self.stats),
+        )
+        .map_err(|_| budget.failure(ctx))?;
+        logging::install_natives(ctx, Rc::clone(&self.logs)).map_err(|_| budget.failure(ctx))?;
+        self.text_mode = codec::install_text_hook(ctx).map_err(|_| budget.failure(ctx))?;
+        let pending = Rc::clone(&self.outbox);
+        ctx.globals()
+            .set(
+                "__bilimusicStandardSend",
+                Func::from(move |frame: String| pending.borrow_mut().push(frame)),
+            )
+            .map_err(|_| budget.failure(ctx))?;
+        // The shared Preact options object must exist before the host hooks are
+        // installed in standard_ui.mjs. QuickJS keeps the module instance for
+        // later `import "preact"` requests from page bundles.
+        let (preact, promise) = Module::declare(ctx.clone(), super::PREACT, super::PREACT_SOURCE)
+            .and_then(|module| module.eval())
+            .map_err(|_| budget.failure(ctx))?;
+        promise.finish::<()>().map_err(|_| budget.failure(ctx))?;
+        let options = preact
+            .get::<_, Object>("options")
+            .map_err(|_| budget.failure(ctx))?;
+        ctx.globals()
+            .set("__bilimusicPreactOptions", options)
+            .map_err(|_| budget.failure(ctx))?;
+        let (boot, promise) = Module::declare(
+            ctx.clone(),
+            STANDARD_BOOT,
+            include_str!("../standard_ui.mjs"),
+        )
+        .and_then(|module| module.eval())
+        .map_err(|_| budget.failure(ctx))?;
+        promise.finish::<()>().map_err(|_| budget.failure(ctx))?;
+        self.bridge = Some(StandardBridge {
+            complete: boot.get("complete").map_err(|_| budget.failure(ctx))?,
+            cancel_pending: boot.get("cancelPending").map_err(|_| budget.failure(ctx))?,
+            count: boot.get("count").map_err(|_| budget.failure(ctx))?,
+            set_invocation: boot.get("setInvocation").map_err(|_| budget.failure(ctx))?,
+            resolved: boot.get("resolved").map_err(|_| budget.failure(ctx))?,
+            activate_page: boot.get("activatePage").map_err(|_| budget.failure(ctx))?,
+            suspend_page: boot.get("suspendPage").map_err(|_| budget.failure(ctx))?,
+            close_page: boot.get("closePage").map_err(|_| budget.failure(ctx))?,
+            run_timer: boot.get("runTimer").map_err(|_| budget.failure(ctx))?,
+            prepare_normal_task: boot
+                .get("prepareNormalTask")
+                .map_err(|_| budget.failure(ctx))?,
+            begin_frame_tick: boot
+                .get("beginFrameTick")
+                .map_err(|_| budget.failure(ctx))?,
+            end_frame_tick: boot.get("endFrameTick").map_err(|_| budget.failure(ctx))?,
+            flush_notifications: boot
+                .get("flushPendingNotifications")
+                .map_err(|_| budget.failure(ctx))?,
+            begin_entry_load: boot
+                .get("beginEntryLoad")
+                .map_err(|_| budget.failure(ctx))?,
+            finish_entry_load: boot
+                .get("finishEntryLoad")
+                .map_err(|_| budget.failure(ctx))?,
+            page_failed: boot.get("pageFailed").map_err(|_| budget.failure(ctx))?,
+            is_active: boot.get("isActive").map_err(|_| budget.failure(ctx))?,
+            take_failure: boot
+                .get("takeTaskFailure")
+                .map_err(|_| budget.failure(ctx))?,
+        });
+        self.initialized = true;
+        self.apply_mode().map_err(|_| budget.failure(ctx))?;
+        Ok(())
+    }
 
-impl<'js> Pages<'js> {
     fn factory(
         &mut self,
         ctx: &Ctx<'js>,
         path: String,
         code: String,
-        invocation: Option<u64>,
         budget: &Budget,
-        page: &str,
     ) -> Result<Function<'js>, PluginFailure> {
         if code.is_empty()
             || code.len() > SOURCE_LIMIT
@@ -141,55 +221,27 @@ impl<'js> Pages<'js> {
         if let Some(cached) = self.factories.get(&path) {
             return Ok(cached.clone());
         }
-        if !self.initialized {
-            codec::install(
-                ctx,
-                CodecControl::from_budget(budget),
-                Arc::clone(&self.stats),
-            )
-            .map_err(|_| budget.failure(ctx))?;
-            logging::install_natives(ctx, Rc::clone(&self.logs))
-                .map_err(|_| budget.failure(ctx))?;
-            self.text_mode = codec::install_text_hook(ctx).map_err(|_| budget.failure(ctx))?;
-            let pending = Rc::clone(&self.outbox);
-            ctx.globals()
-                .set(
-                    "__bilimusicStandardSend",
-                    Func::from(move |frame: String| pending.borrow_mut().push(frame)),
-                )
-                .map_err(|_| budget.failure(ctx))?;
-            let (boot, promise) = Module::declare(
-                ctx.clone(),
-                STANDARD_BOOT,
-                include_str!("../standard_ui.mjs"),
-            )
-            .and_then(|module| module.eval())
-            .map_err(|_| budget.failure(ctx))?;
-            promise.finish::<()>().map_err(|_| budget.failure(ctx))?;
-            self.bridge = Some(StandardBridge {
-                complete: boot.get("complete").map_err(|_| budget.failure(ctx))?,
-                cancel_pending: boot.get("cancelPending").map_err(|_| budget.failure(ctx))?,
-                count: boot.get("count").map_err(|_| budget.failure(ctx))?,
-                set_invocation: boot.get("setInvocation").map_err(|_| budget.failure(ctx))?,
-                resolved: boot.get("resolved").map_err(|_| budget.failure(ctx))?,
-                activate_page: boot.get("activatePage").map_err(|_| budget.failure(ctx))?,
-                suspend_page: boot.get("suspendPage").map_err(|_| budget.failure(ctx))?,
-                close_page: boot.get("closePage").map_err(|_| budget.failure(ctx))?,
-                run_timer: boot.get("runTimer").map_err(|_| budget.failure(ctx))?,
-            });
-            self.initialized = true;
-            self.apply_mode().map_err(|_| budget.failure(ctx))?;
-            self.set_invocation_js(ctx, budget, invocation, Some(page))?;
-            self.activate_page_js(ctx, budget, page)?;
-        }
-        // A factory failure before the page opens must not leave a half-installed bridge.
-        if self.bridge.is_none() {
+        let Some(bridge) = &self.bridge else {
             return Err(PluginFailure::new("internal", "标准页面运行时未初始化"));
-        }
-        let (entry, ready) = Module::declare(ctx.clone(), path.clone(), code)
-            .and_then(|module| module.eval())
+        };
+        bridge
+            .begin_entry_load
+            .call::<_, ()>(())
             .map_err(|_| budget.failure(ctx))?;
-        ready.finish::<()>().map_err(|_| budget.failure(ctx))?;
+        let loaded = Module::declare(ctx.clone(), path.clone(), code)
+            .and_then(|module| module.eval())
+            .and_then(|(entry, ready)| {
+                ready.finish::<()>()?;
+                Ok(entry)
+            })
+            .map_err(|_| budget.failure(ctx));
+        // Even when evaluation throws (or fails to parse), the entry is checked
+        // for its build marker so partially executed old code cannot escape
+        // contamination handling.
+        if let Some(bridge) = &self.bridge {
+            let _ = bridge.finish_entry_load.call::<_, String>(());
+        }
+        let entry = loaded?;
         let factory = entry
             .get::<_, Function>("default")
             .map_err(|_| budget.failure(ctx))?;
@@ -203,13 +255,15 @@ impl<'js> Pages<'js> {
         budget: &Budget,
         invocation: Option<u64>,
         page: Option<&str>,
+        generation: Option<u64>,
+        message: bool,
     ) -> Result<(), PluginFailure> {
         let Some(bridge) = &self.bridge else {
             return Ok(());
         };
         bridge
             .set_invocation
-            .call::<_, ()>((invocation, page.map(str::to_owned)))
+            .call::<_, ()>((invocation, page.map(str::to_owned), generation, message))
             .map_err(|_| budget.failure(ctx))
     }
 
@@ -218,13 +272,14 @@ impl<'js> Pages<'js> {
         ctx: &Ctx<'js>,
         budget: &Budget,
         page: &str,
+        generation: Option<u64>,
     ) -> Result<(), PluginFailure> {
         let Some(bridge) = &self.bridge else {
             return Ok(());
         };
         bridge
             .activate_page
-            .call::<_, ()>((page,))
+            .call::<_, ()>((page, generation))
             .map_err(|_| budget.failure(ctx))
     }
 
@@ -283,6 +338,93 @@ impl<'js> Pages<'js> {
             .map_err(|_| budget.failure(ctx))
     }
 
+    fn page_failed_js(
+        &self,
+        ctx: &Ctx<'js>,
+        budget: &Budget,
+        page: &str,
+    ) -> Result<bool, PluginFailure> {
+        let Some(bridge) = &self.bridge else {
+            return Ok(false);
+        };
+        bridge
+            .page_failed
+            .call::<_, bool>((page,))
+            .map_err(|_| budget.failure(ctx))
+    }
+
+    fn take_failure_js(
+        &self,
+        ctx: &Ctx<'js>,
+        budget: &Budget,
+    ) -> Result<Option<PluginFailure>, PluginFailure> {
+        let Some(bridge) = &self.bridge else {
+            return Ok(None);
+        };
+        let raw: Option<String> = bridge
+            .take_failure
+            .call::<_, Option<String>>(())
+            .map_err(|_| budget.failure(ctx))?;
+        let Some(raw) = raw else {
+            return Ok(None);
+        };
+        let value: Value = serde_json::from_str(&raw).map_err(|_| PluginFailure::protocol())?;
+        let code = value["code"].as_str().unwrap_or("internal");
+        let message = value["message"].as_str().unwrap_or("标准页面运行时异常");
+        Ok(Some(PluginFailure::new(code, message)))
+    }
+
+    pub(super) fn take_failure(
+        &self,
+        ctx: &Ctx<'js>,
+        budget: &Budget,
+    ) -> Result<Option<PluginFailure>, PluginFailure> {
+        self.take_failure_js(ctx, budget)
+    }
+
+    fn prepare_normal_task_js(
+        &self,
+        ctx: &Ctx<'js>,
+        budget: &Budget,
+        kind: &str,
+    ) -> Result<(), PluginFailure> {
+        let Some(bridge) = &self.bridge else {
+            return Ok(());
+        };
+        let raw: String = bridge
+            .prepare_normal_task
+            .call::<_, String>(())
+            .map_err(|_| budget.failure(ctx))?;
+        let value: Value = serde_json::from_str(&raw).map_err(|_| PluginFailure::protocol())?;
+        if let Some(failure) = self.take_failure_js(ctx, budget)? {
+            let _ = self.flush_notifications(ctx, budget);
+            return Err(failure);
+        }
+        let remaining = value["remaining"].as_bool().unwrap_or(false);
+        if remaining && !matches!(kind, "cancel" | "suspend" | "close") {
+            let _ = self.flush_notifications(ctx, budget);
+            return Err(PluginFailure::new(
+                "internal",
+                "标准页面运行时仍有未完成的渲染",
+            ));
+        }
+        Ok(())
+    }
+
+    pub(super) fn flush_notifications(
+        &self,
+        ctx: &Ctx<'js>,
+        budget: &Budget,
+    ) -> Result<(), PluginFailure> {
+        let Some(bridge) = &self.bridge else {
+            return Ok(());
+        };
+        bridge
+            .flush_notifications
+            .call::<_, ()>(())
+            .map_err(|_| budget.failure(ctx))
+    }
+
     pub(super) fn start(
         &mut self,
         ctx: &Ctx<'js>,
@@ -296,6 +438,7 @@ impl<'js> Pages<'js> {
             entry,
             source,
             message,
+            generation,
         } = serde_json::from_value(input).map_err(|_| PluginFailure::protocol())?;
         let kind = message["kind"]
             .as_str()
@@ -304,9 +447,26 @@ impl<'js> Pages<'js> {
         if page.is_empty() || page.len() > 128 || encoded.len() > UI_LIMIT {
             return Err(PluginFailure::new("limit_exceeded", "标准页消息过大"));
         }
-        if self.bridge.is_some() {
-            self.set_invocation_js(ctx, budget, invocation, Some(&page))?;
+        self.ensure_initialized(ctx, budget)?;
+        let message_context = matches!(
+            kind,
+            "open" | "state" | "event" | "ack" | "resync" | "render" | "cancel" | "resume"
+        );
+        self.set_invocation_js(
+            ctx,
+            budget,
+            invocation,
+            Some(&page),
+            generation,
+            message_context,
+        )?;
+        if self.page_failed_js(ctx, budget, &page)? {
+            return Err(stale());
         }
+        if matches!(kind, "open" | "resume") {
+            self.activate_page_js(ctx, budget, &page, generation)?;
+        }
+        self.prepare_normal_task_js(ctx, budget, kind)?;
         let data = ctx.json_parse(encoded).map_err(|_| budget.failure(ctx))?;
         let handler = match kind {
             "open" => {
@@ -318,16 +478,14 @@ impl<'js> Pages<'js> {
                 {
                     return Err(PluginFailure::new("busy", "标准页面已打开或超限"));
                 }
-                self.set_invocation_js(ctx, budget, invocation, Some(&page))?;
-                self.activate_page_js(ctx, budget, &page)?;
-                let factory = match self.factory(ctx, entry, source, invocation, budget, &page) {
+                let factory = match self.factory(ctx, entry, source, budget) {
                     Ok(factory) => factory,
                     Err(failure) => {
                         let _ = self.close_page_js(ctx, budget, &page);
+                        let _ = self.flush_notifications(ctx, budget);
                         return Err(failure);
                     }
                 };
-                self.set_invocation_js(ctx, budget, invocation, Some(&page))?;
                 let state = ctx
                     .json_parse(message["value"].to_string())
                     .map_err(|_| budget.failure(ctx))?;
@@ -339,6 +497,7 @@ impl<'js> Pages<'js> {
                     Err(_) => {
                         self.opening.remove(&page);
                         let _ = self.close_page_js(ctx, budget, &page);
+                        let _ = self.flush_notifications(ctx, budget);
                         return Err(budget.failure(ctx));
                     }
                 };
@@ -351,6 +510,7 @@ impl<'js> Pages<'js> {
                         data: Some(data),
                     }),
                     page,
+                    generation,
                 });
             }
             "close" => {
@@ -366,6 +526,7 @@ impl<'js> Pages<'js> {
                         promise,
                         opening: None,
                         page,
+                        generation,
                     });
                 } else {
                     return Err(stale());
@@ -375,7 +536,7 @@ impl<'js> Pages<'js> {
                 if kind == "suspend" {
                     self.suspend_page_js(ctx, budget, &page)?;
                 } else if self.instances.contains_key(&page) {
-                    self.activate_page_js(ctx, budget, &page)?;
+                    self.activate_page_js(ctx, budget, &page, generation)?;
                 } else {
                     return Err(stale());
                 }
@@ -384,6 +545,7 @@ impl<'js> Pages<'js> {
                     promise,
                     opening: None,
                     page,
+                    generation,
                 });
             }
             "timer" => {
@@ -397,6 +559,7 @@ impl<'js> Pages<'js> {
                         promise,
                         opening: None,
                         page,
+                        generation,
                     });
                 }
                 let promise = self.run_timer_js(ctx, budget, timer_id)?;
@@ -404,21 +567,120 @@ impl<'js> Pages<'js> {
                     promise,
                     opening: None,
                     page,
+                    generation,
                 });
             }
-            "event" | "state" | "ack" | "resync" => {
+            "event" | "state" | "ack" | "resync" | "render" | "cancel" => {
                 self.instances.get(&page).cloned().ok_or_else(stale)?
             }
             _ => return Err(PluginFailure::protocol()),
         };
-        let promise = handler
-            .call::<_, Promise>((data,))
-            .map_err(|_| budget.failure(ctx))?;
+        let promise = match handler.call::<_, Promise>((data,)) {
+            Ok(promise) => promise,
+            Err(_) => {
+                let _ = self.flush_notifications(ctx, budget);
+                return Err(budget.failure(ctx));
+            }
+        };
         Ok(StandardJob {
             promise,
             opening: None,
             page,
+            generation,
         })
+    }
+
+    pub(super) fn start_frame(
+        &mut self,
+        ctx: &Ctx<'js>,
+        args: Value,
+        invocation: Option<u64>,
+        budget: &Budget,
+    ) -> Result<StandardJob<'js>, PluginFailure> {
+        self.apply_mode().map_err(|_| budget.failure(ctx))?;
+        self.ensure_initialized(ctx, budget)?;
+        self.set_invocation_js(ctx, budget, invocation, None, None, false)?;
+        let Some(bridge) = &self.bridge else {
+            return Err(PluginFailure::new("internal", "标准页面运行时未初始化"));
+        };
+        let encoded = args.to_string();
+        if encoded.len() > UI_LIMIT {
+            return Err(PluginFailure::new("limit_exceeded", "标准页帧参数过大"));
+        }
+        let value: JsValue = match bridge.begin_frame_tick.call::<_, JsValue>((encoded,)) {
+            Ok(value) => value,
+            Err(_) => {
+                let _ = self.end_frame(ctx, budget);
+                return Err(budget.failure(ctx));
+            }
+        };
+        if let Some(text) = value.as_string() {
+            let text = match text.to_string() {
+                Ok(text) => text,
+                Err(_) => {
+                    let _ = self.end_frame(ctx, budget);
+                    return Err(budget.failure(ctx));
+                }
+            };
+            if let Ok(parsed) = serde_json::from_str::<Value>(&text) {
+                if parsed.get("error").is_some() {
+                    let _ = self.end_frame(ctx, budget);
+                    return Err(PluginFailure::new("internal", "标准页面运行时不可用"));
+                }
+            }
+        }
+        if let Some(failure) = self.take_failure_js(ctx, budget)? {
+            let _ = self.end_frame(ctx, budget);
+            return Err(failure);
+        }
+        let promise = self.resolved_js(ctx, budget)?;
+        Ok(StandardJob {
+            promise,
+            opening: None,
+            page: String::new(),
+            generation: None,
+        })
+    }
+
+    pub(super) fn end_frame(
+        &self,
+        ctx: &Ctx<'js>,
+        budget: &Budget,
+    ) -> Result<Value, PluginFailure> {
+        let Some(bridge) = &self.bridge else {
+            return Err(PluginFailure::new("internal", "标准页面运行时未初始化"));
+        };
+        let raw: String = bridge
+            .end_frame_tick
+            .call::<_, String>(())
+            .map_err(|_| budget.failure(ctx))?;
+        let parsed: Value = serde_json::from_str(&raw).map_err(|_| PluginFailure::protocol())?;
+        let touched = parsed["touched"].as_array().cloned().unwrap_or_default();
+        let mut clean = Vec::new();
+        let mut seen = HashSet::new();
+        for item in touched {
+            let Some(page) = item["page"].as_str() else {
+                continue;
+            };
+            let Some(generation) = item["generation"].as_u64() else {
+                continue;
+            };
+            let active = bridge
+                .is_active
+                .call::<_, bool>((page.to_owned(), generation))
+                .unwrap_or(false);
+            if !active {
+                continue;
+            }
+            if seen.insert((page.to_owned(), generation)) {
+                clean.push(json!({"page": page, "generation": generation}));
+            }
+        }
+        Ok(json!({
+            "touched": clean,
+            "pending": parsed["pending"].as_bool().unwrap_or(false),
+            "worked": parsed["worked"].as_bool().unwrap_or(false),
+        }))
     }
 
     pub(super) fn finish_opening(
@@ -447,8 +709,10 @@ impl<'js> Pages<'js> {
         budget: &Budget,
         invocation: Option<u64>,
         page: Option<&str>,
+        generation: Option<u64>,
+        message: bool,
     ) -> Result<(), PluginFailure> {
-        self.set_invocation_js(ctx, budget, invocation, page)
+        self.set_invocation_js(ctx, budget, invocation, page, generation, message)
     }
 
     pub(super) fn close_page_best_effort(&mut self, _ctx: &Ctx<'js>, page: &str) {
@@ -506,4 +770,8 @@ impl<'js> Pages<'js> {
             .call::<_, usize>((requests_only,))
             .map_err(|_| budget.failure(ctx))
     }
+}
+
+pub(super) fn stale() -> PluginFailure {
+    PluginFailure::new("stale_context", "标准页面实例已失效")
 }

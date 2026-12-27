@@ -9,6 +9,7 @@ mod preparation;
 mod process_limits;
 mod protocol;
 mod schedule;
+mod standard_state;
 mod timers;
 mod worker;
 mod worker_transport;
@@ -27,6 +28,8 @@ pub use page::{
 };
 pub use preparation::prepare_candidate;
 use schedule::{ExecutionQueue, PagePermit, PageQueue, QueuePushError};
+pub(crate) use standard_state::DIRTY_EVENT;
+use standard_state::{DirtySink, StandardState};
 use timers::TimerHub;
 
 #[cfg(test)]
@@ -35,7 +38,7 @@ pub(crate) use call_context::{
     CallBudget, CallContext, CallOrigin, CallTerminal, CancelToken, InteractivePause, PageJobKind,
 };
 use logging_gate::HostLogGate;
-use protocol::{API_VERSION, CancelReason, HostFrame, SOURCE_LIMIT, WorkerFrame};
+use protocol::{API_VERSION, CancelReason, HostFrame, SOURCE_LIMIT, StandardEvent, WorkerFrame};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -161,9 +164,15 @@ pub struct PluginRuntime {
     queue: Arc<ExecutionQueue>,
     page_queue: Arc<PageQueue>,
     timers: Arc<TimerHub>,
+    standard: Arc<StandardState>,
+    control: mpsc::UnboundedSender<HostControl>,
     stop: watch::Sender<bool>,
     shutdown: watch::Sender<Option<Deactivation>>,
     observer: Option<RuntimeObserver>,
+}
+
+enum HostControl {
+    CancelPage(String),
 }
 
 #[derive(Clone)]
@@ -308,6 +317,9 @@ impl PluginRuntime {
         let dispatch_pages = Arc::clone(&page_queue);
         let timers = Arc::new(TimerHub::new());
         let timer_hub = Arc::clone(&timers);
+        let standard = Arc::new(StandardState::new());
+        let standard_loop = Arc::clone(&standard);
+        let (control, mut control_rx) = mpsc::unbounded_channel::<HostControl>();
         let (stop, mut stop_signal) = watch::channel(false);
         let (shutdown, shutdown_signal) = watch::channel(None::<Deactivation>);
         let (ready, ready_signal) = oneshot::channel();
@@ -410,6 +422,7 @@ impl PluginRuntime {
                 let (done_tx, mut done_rx) = mpsc::unbounded_channel::<TaskDone>();
                 let mut active = std::collections::HashMap::<u64, Route>::new();
                 let mut call_owner = std::collections::HashMap::<u64, u64>::new();
+                let mut call_page = std::collections::HashMap::<u64, (u64, String)>::new();
                 let mut next_id: u64 = 0;
                 let mut ordinary_active = false;
                 let mut stop_rx = stop_signal.clone();
@@ -494,8 +507,11 @@ impl PluginRuntime {
                         Ordinary(Option<Execution>),
                         Page(Option<(Execution, PagePermit)>),
                         Timer,
+                        StandardWake,
+                        Control(Option<HostControl>),
                     }
                     let timer_deadline = timer_hub.next_deadline();
+                    let standard_wait = standard_loop.next_wake_ms();
                     let event = tokio::select! {
                         biased;
                         _ = stop_rx.wait_for(|value| *value) => CentralEvent::Stop,
@@ -506,6 +522,9 @@ impl PluginRuntime {
                         _ = tokio::time::sleep_until(
                             timer_deadline.unwrap_or_else(tokio::time::Instant::now)
                         ), if timer_deadline.is_some() && deactivation.is_none() => CentralEvent::Timer,
+                        _ = tokio::time::sleep(std::time::Duration::from_millis(standard_wait.unwrap_or(1_000).max(1))), if standard_wait.is_some() && deactivation.is_none() => CentralEvent::StandardWake,
+                        _ = standard_loop.notified() => CentralEvent::StandardWake,
+                        control = control_rx.recv() => CentralEvent::Control(control),
                         _ = transport.wait() => CentralEvent::Transport,
                         frame = outbound_rx.recv() => CentralEvent::Outbound(frame),
                         done = done_rx.recv() => CentralEvent::Done(done),
@@ -525,7 +544,24 @@ impl PluginRuntime {
                             deactivation = shutdown_rx.borrow().clone();
                             deactivation_deadline = deactivation.as_ref().map(|item| item.deadline);
                         }
-                        CentralEvent::Timer => {}
+                        CentralEvent::Timer | CentralEvent::StandardWake => {}
+                        CentralEvent::Control(None) => {}
+                        CentralEvent::Control(Some(HostControl::CancelPage(page))) => {
+                            let calls: Vec<(u64, u64)> = call_page
+                                .iter()
+                                .filter(|(_, (_, call_page))| call_page == &page)
+                                .map(|(call_id, (route, _))| (*call_id, *route))
+                                .collect();
+                            for (call_id, route_id) in calls {
+                                call_page.remove(&call_id);
+                                if let Some(route) = active.get(&route_id) {
+                                    let _ = route.to_task.send(WorkerFrame::Cancel {
+                                        id: call_id,
+                                        invocation: Some(route_id),
+                                    });
+                                }
+                            }
+                        }
                         CentralEvent::Deadline => {
                             let failure = PluginFailure::new("timeout", "插件停用已达到回收时限");
                             if let Some(deactivation) = deactivation.as_ref()
@@ -574,18 +610,57 @@ impl PluginRuntime {
                             let mut cleanup_done = false;
                             if let Some(route) = active.remove(&done.id) {
                                 call_owner.retain(|_, owner| *owner != done.id);
+                                call_page.retain(|_, (owner, _)| *owner != done.id);
+                                if route.frame {
+                                    if done.failure.is_some() {
+                                        standard_loop.fail_frame();
+                                    } else if let Some(result) = done.result {
+                                        let worked = result
+                                            .get("worked")
+                                            .and_then(Value::as_bool)
+                                            .unwrap_or(false);
+                                        let pending = result
+                                            .get("pending")
+                                            .and_then(Value::as_bool)
+                                            .unwrap_or(false);
+                                        let touched: Vec<(String, u64)> = result
+                                            .get("touched")
+                                            .and_then(Value::as_array)
+                                            .map(|items| {
+                                                items
+                                                    .iter()
+                                                    .filter_map(|item| {
+                                                        Some((
+                                                            item.get("page")?.as_str()?.to_owned(),
+                                                            item.get("generation")?.as_u64()?,
+                                                        ))
+                                                    })
+                                                    .collect()
+                                            })
+                                            .unwrap_or_default();
+                                        if standard_loop
+                                            .finish_frame(worked, &touched, pending)
+                                            .is_err()
+                                        {
+                                            standard_loop.fail_frame();
+                                        }
+                                    } else {
+                                        standard_loop.fail_frame();
+                                    }
+                                }
                                 if route.opening
                                     && done.failure.is_some()
                                     && let Some(page) = &route.page
                                 {
                                     timer_hub.close_page(page);
+                                    standard_loop.close_by_page(page);
                                 }
                                 if let Some((page, timer_id)) = route.timer {
                                     timer_hub.finish(&page, timer_id);
                                 }
                                 match route.class {
                                     RouteClass::Ordinary => ordinary_active = false,
-                                    RouteClass::Page => {}
+                                    RouteClass::Page | RouteClass::Frame => {}
                                     RouteClass::Deactivate => {
                                         cleanup_done = true;
                                         if let Some(observer) = &observer {
@@ -640,6 +715,8 @@ impl PluginRuntime {
                                 args,
                                 programmatic,
                                 invocation,
+                                page: call_page_field,
+                                page_generation,
                             }) => {
                                 if call_id <= last_call_id
                                     || !valid_method(&method)
@@ -660,16 +737,41 @@ impl PluginRuntime {
                                     fatal = Some(PluginFailure::protocol());
                                     break;
                                 };
+                                let valid_page = match &call_page_field {
+                                    Some(page) => {
+                                        standard_loop.validate_call(page, page_generation)
+                                    }
+                                    None => page_generation.is_none(),
+                                };
+                                let route_matches =
+                                    active.get(&target).is_some_and(|route| {
+                                        match (&route.page, &call_page_field) {
+                                            (Some(route_page), Some(call_page)) => {
+                                                route_page == call_page
+                                            }
+                                            _ => true,
+                                        }
+                                    });
+                                if !valid_page || !route_matches {
+                                    let _ = outbound_tx.send(HostFrame::Complete {
+                                        id: call_id,
+                                        outcome: Err(PluginFailure::new(
+                                            "stale_context",
+                                            "标准页面调用上下文无效",
+                                        )),
+                                        invocation: Some(target),
+                                    });
+                                    continue;
+                                }
                                 if let Some(route) = active.get_mut(&target) {
-                                    if let Some(page) = route.page.clone()
-                                        && matches!(
-                                            method.as_str(),
-                                            "$timerSet"
-                                                | "$timerClear"
-                                                | "$timerWait"
-                                                | "$timerFinish"
-                                        )
-                                    {
+                                    let timer_method = matches!(
+                                        method.as_str(),
+                                        "$timerSet" | "$timerClear" | "$timerWait" | "$timerFinish"
+                                    );
+                                    let timer_page =
+                                        call_page_field.clone().or_else(|| route.page.clone());
+                                    if timer_method && timer_page.is_some() {
+                                        let page = timer_page.unwrap_or_default();
                                         if route
                                             .handle_timer(&timer_hub, &page, target, &method, &args)
                                             .is_err()
@@ -677,6 +779,9 @@ impl PluginRuntime {
                                             fatal = Some(PluginFailure::protocol());
                                             break;
                                         }
+                                    } else if timer_method {
+                                        fatal = Some(PluginFailure::protocol());
+                                        break;
                                     } else {
                                         let forwarded = route.to_task.send(WorkerFrame::Call {
                                             id: call_id,
@@ -684,9 +789,14 @@ impl PluginRuntime {
                                             args: args.clone(),
                                             programmatic,
                                             invocation: Some(target),
+                                            page: call_page_field.clone(),
+                                            page_generation,
                                         });
                                         if forwarded.is_ok() {
                                             call_owner.insert(call_id, target);
+                                            if let Some(page) = &call_page_field {
+                                                call_page.insert(call_id, (target, page.clone()));
+                                            }
                                         } else {
                                             let _ = outbound_tx.send(HostFrame::Complete {
                                                 id: call_id,
@@ -742,6 +852,18 @@ impl PluginRuntime {
                                     break;
                                 }
                             }
+                            Some(WorkerFrame::StandardEvent { event }) => match event {
+                                StandardEvent::Dirty { page, generation } => {
+                                    standard_loop.report_dirty(&page, generation);
+                                }
+                                StandardEvent::FramePending { pages } => {
+                                    let refs: Vec<(&str, u64)> = pages
+                                        .iter()
+                                        .map(|item| (item.page.as_str(), item.generation))
+                                        .collect();
+                                    let _ = standard_loop.report_frame_pending(&refs);
+                                }
+                            },
                             Some(WorkerFrame::Ready { .. }) => {
                                 fatal = Some(PluginFailure::protocol());
                                 break;
@@ -852,6 +974,44 @@ impl PluginRuntime {
                                 timer_hub.dispatch_due(&dispatch_pages);
                                 continue;
                             }
+                            if task.method == "$standard" {
+                                let Some(meta) = task.context.page_job.clone() else {
+                                    let _ = task.completion.send(Err(PluginFailure::new(
+                                        "invalid_argument",
+                                        "页面任务缺少页面标识",
+                                    )));
+                                    drop(permit);
+                                    timer_hub.dispatch_due(&dispatch_pages);
+                                    continue;
+                                };
+                                let has_generation = task
+                                    .args
+                                    .get("generation")
+                                    .and_then(Value::as_u64)
+                                    .is_some();
+                                let prepared = if has_generation {
+                                    standard_loop.validate_prepared(
+                                        &task.args,
+                                        &meta.page,
+                                        meta.view_id.as_deref(),
+                                    )
+                                } else {
+                                    standard_loop.prepare_job(
+                                        &mut task.args,
+                                        &meta.page,
+                                        meta.view_id.as_deref(),
+                                    )
+                                };
+                                if let Err(failure) = prepared {
+                                    if let Some((page, timer_id)) = &timer {
+                                        timer_hub.finish(page, *timer_id);
+                                    }
+                                    let _ = task.completion.send(Err(failure));
+                                    drop(permit);
+                                    timer_hub.dispatch_due(&dispatch_pages);
+                                    continue;
+                                }
+                            }
                             let mut opening = false;
                             if let (Some(page), Some(kind)) = (
                                 page.as_deref(),
@@ -859,7 +1019,7 @@ impl PluginRuntime {
                             ) {
                                 match kind {
                                     "open" => opening = timer_hub.activate_page(page),
-                                    "resume" => timer_hub.resume_page(page),
+                                    "state" | "resume" => timer_hub.resume_page(page),
                                     "close" => timer_hub.close_page(page),
                                     "suspend" => timer_hub.suspend_page(page),
                                     _ => {}
@@ -897,9 +1057,38 @@ impl PluginRuntime {
                     }
                     if deactivation.is_none() && !stopped && fatal.is_none() && !transport_gone {
                         timer_hub.dispatch_due(&dispatch_pages);
+                        standard_loop.retry_dispatch();
+                        if let Some(frame) = standard_loop.try_start_frame() {
+                            next_id += 1;
+                            let id = next_id;
+                            let context = CallContext::new(
+                                activation_id.clone(),
+                                CallOrigin::ExtensionCall,
+                                Arc::new(CallBudget::new(OPERATION_TIMEOUT)),
+                            );
+                            let mut route = spawn_invocation(
+                                id,
+                                "$standardFrame".into(),
+                                json!({"blockedPages": frame["blockedPages"]}),
+                                context,
+                                RouteClass::Frame,
+                                None,
+                                None,
+                                host.clone(),
+                                observer.clone(),
+                                outbound_tx.clone(),
+                                done_tx.clone(),
+                                stop_signal.clone(),
+                                Some(shutdown_rx.clone()),
+                                "standard:frame".into(),
+                            );
+                            route.frame = true;
+                            active.insert(id, route);
+                        }
                     }
                 }
                 timer_hub.close_all();
+                standard_loop.close_all();
                 let active_failure = if stopped || *stop_signal.borrow() {
                     Some(PluginFailure::stopped())
                 } else {
@@ -908,6 +1097,9 @@ impl PluginRuntime {
                         .or_else(|| transport_gone.then(PluginFailure::disconnected))
                 };
                 for (_, route) in active.drain() {
+                    if route.frame {
+                        standard_loop.fail_frame();
+                    }
                     if let (Some(observer), Some(failure)) = (&observer, &active_failure) {
                         if route.class == RouteClass::Deactivate && !deactivate_observed {
                             deactivate_observed = true;
@@ -951,6 +1143,8 @@ impl PluginRuntime {
             queue,
             page_queue,
             timers,
+            standard,
+            control,
             stop,
             shutdown,
             observer,
@@ -1021,7 +1215,7 @@ impl PluginRuntime {
     pub(crate) async fn invoke_with_context(
         &self,
         method: &str,
-        args: Value,
+        mut args: Value,
         context: CallContext,
         operation_id: Option<String>,
     ) -> Outcome {
@@ -1058,6 +1252,16 @@ impl PluginRuntime {
         } else {
             None
         };
+        if method == "$standard" {
+            let Some(meta) = page_job.as_ref() else {
+                return Err(PluginFailure::new(
+                    "invalid_argument",
+                    "标准页面任务缺少页面标识",
+                ));
+            };
+            self.standard
+                .prepare_job(&mut args, &meta.page, meta.view_id.as_deref())?;
+        }
         let execution = Execution {
             method: method.to_owned(),
             args,
@@ -1103,6 +1307,58 @@ impl PluginRuntime {
 
     pub(crate) fn page_is_closed(&self, page: &str) -> bool {
         self.timers.page_is_closed(page)
+    }
+
+    pub(crate) fn configure_standard(&self, plugin: &str, instance: &str, sink: DirtySink) {
+        self.standard.set_identity(plugin, instance);
+        self.standard.set_sink(sink);
+    }
+
+    pub(crate) fn standard_open(&self, view: &str, page: &str) -> Result<u64, PluginFailure> {
+        self.standard.open(view, page)
+    }
+
+    pub(crate) fn standard_suspend(&self, view: &str, page: &str) -> Result<u64, PluginFailure> {
+        let generation = self.standard.suspend(Some(view), page)?;
+        self.timers.suspend_page(page);
+        self.cancel_page_capabilities(page);
+        Ok(generation)
+    }
+
+    pub(crate) fn standard_resume(&self, view: &str, page: &str) -> Result<u64, PluginFailure> {
+        let generation = self.standard.resume(Some(view), page)?;
+        self.timers.resume_page(page);
+        Ok(generation)
+    }
+
+    pub(crate) fn standard_close(&self, view: &str, page: &str) -> Result<u64, PluginFailure> {
+        let generation = self.standard.close(Some(view), page)?;
+        self.timers.close_page(page);
+        self.cancel_page_capabilities(page);
+        Ok(generation)
+    }
+
+    pub(crate) fn standard_require_active(
+        &self,
+        view: &str,
+        page: &str,
+    ) -> Result<u64, PluginFailure> {
+        let inner_page = self
+            .standard
+            .current_generation(view, page)
+            .ok_or_else(|| PluginFailure::new("stale_context", "标准页面已失效"))?;
+        let _ = inner_page;
+        self.standard
+            .active_generation(view, page)
+            .ok_or_else(|| PluginFailure::new("stale_context", "标准页面已失效"))
+    }
+
+    pub(crate) fn standard_generation(&self, view: &str, page: &str) -> Option<u64> {
+        self.standard.current_generation(view, page)
+    }
+
+    pub(crate) fn cancel_page_capabilities(&self, page: &str) {
+        let _ = self.control.send(HostControl::CancelPage(page.to_owned()));
     }
 
     pub(crate) fn begin_deactivation(&self, reason: &'static str) {
@@ -1151,6 +1407,8 @@ impl PluginRuntime {
             queue: Arc::new(ExecutionQueue::new(1)),
             page_queue: Arc::new(PageQueue::new()),
             timers: Arc::new(TimerHub::new()),
+            standard: Arc::new(StandardState::new()),
+            control: mpsc::unbounded_channel().0,
             stop: watch::channel(false).0,
             shutdown: watch::channel::<Option<Deactivation>>(None).0,
             observer: None,
@@ -1172,6 +1430,7 @@ impl PluginRuntime {
 
 impl Drop for PluginRuntime {
     fn drop(&mut self) {
+        self.standard.close_all();
         self.stop();
     }
 }
@@ -1180,6 +1439,7 @@ impl Drop for PluginRuntime {
 enum RouteClass {
     Ordinary,
     Page,
+    Frame,
     Deactivate,
 }
 
@@ -1192,6 +1452,7 @@ struct Route {
     timer: Option<(String, u64)>,
     timer_receiver: Option<oneshot::Receiver<Outcome>>,
     opening: bool,
+    frame: bool,
     cancelled: bool,
     operation: String,
     started_at: Instant,
@@ -1215,7 +1476,10 @@ impl Route {
                 Ok(())
             }
             ("$timerWait" | "$timerFinish", 1)
-                if self.timer.as_ref().is_some_and(|(_, own)| *own == id) =>
+                if self
+                    .timer
+                    .as_ref()
+                    .is_some_and(|(own_page, own)| own_page == page && *own == id) =>
             {
                 if method == "$timerWait" {
                     // Leave room for nested timer jobs. The waiting parent still
@@ -1235,6 +1499,7 @@ struct TaskDone {
     id: u64,
     failure: Option<PluginFailure>,
     fatal: bool,
+    result: Option<Value>,
 }
 
 fn connection_queue_observe(
@@ -1353,11 +1618,20 @@ fn spawn_invocation(
             task_operation,
         )
         .await;
-        let (failure, fatal) = match &result {
-            Ok(outcome) => (outcome.as_ref().err().cloned(), false),
-            Err(failure) => (Some(failure.clone()), true),
+        let (failure, fatal, value) = match &result {
+            Ok(outcome) => (
+                outcome.as_ref().err().cloned(),
+                false,
+                outcome.as_ref().ok().cloned(),
+            ),
+            Err(failure) => (Some(failure.clone()), true, None),
         };
-        let _ = done.send(TaskDone { id, failure, fatal });
+        let _ = done.send(TaskDone {
+            id,
+            failure,
+            fatal,
+            result: value,
+        });
         let _ = result;
     });
     Route {
@@ -1369,6 +1643,7 @@ fn spawn_invocation(
         timer: None,
         timer_receiver: None,
         opening: false,
+        frame: false,
         cancelled: false,
         operation,
         started_at,

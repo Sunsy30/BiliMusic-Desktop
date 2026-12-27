@@ -1,6 +1,6 @@
 import {ROOT_ID, type RemoteMutationRecord, type RemoteElementSerialization, MUTATION_TYPE_INSERT_CHILD as insert, MUTATION_TYPE_REMOVE_CHILD as remove, MUTATION_TYPE_UPDATE_PROPERTY as update} from '@remote-dom/core'
 import {RemoteReceiver, type RemoteReceiverElement} from '@remote-dom/core/receivers'
-import {PluginError, STANDARD_COMPONENTS, PROTOCOL_LIMITS, validateProtocolPayload} from '../../../packages/plugin-sdk/contract.mjs'
+import {PluginError, STANDARD_COMPONENTS, PROTOCOL_LIMITS, validCancelLabel, validateProtocolPayload} from '../../../packages/plugin-sdk/contract.mjs'
 import type {StandardBatch, StandardChange, StandardNode, StandardReply} from '../../../packages/plugin-sdk/sdk.mjs'
 import {memoryAvailable, reserveMemory, serializedMemoryBytes, type MemoryLease} from '../../shared/memoryBudget'
 
@@ -24,6 +24,13 @@ function textUpdate(current: StandardNode, change: Extract<StandardChange, {kind
   return {component: 'Text', props: {...current.props, value: change.value}}
 }
 const key = (id: number) => (id ? String(id) : ROOT_ID)
+function checkCancelProps(value: StandardNode) {
+  const props = value.props as Record<string, unknown>
+  if ('cancellable' in props && props.cancellable !== undefined && typeof props.cancellable !== 'boolean') reject('cancellable 必须为布尔值')
+  if ('cancelLabel' in props && props.cancelLabel !== undefined && !validCancelLabel(props.cancelLabel)) reject('cancelLabel 无效')
+  if (value.component !== 'Button' && value.component !== 'IconButton' && ('cancellable' in props || 'cancelLabel' in props)) reject('只有 Button 和 IconButton 支持取消字段')
+}
+
 // Pressable renders one button-semantics surface; nested interactive controls
 // would create ambiguous focus and activation targets inside it.
 const INTERACTIVE_COMPONENTS = new Set<StandardNode['component']>(['Button', 'IconButton', 'Input', 'Tabs', 'Menu', 'Pressable', 'TrackRow', 'TrackList', 'VideoPicker', 'Status', 'Dialog', 'DialogFooter'])
@@ -109,6 +116,7 @@ class Transaction {
     if (++this.operations > PROTOCOL_LIMITS.nodes * 8) reject()
     const {kind, node} = change
     if (kind === 'create') {
+      checkCancelProps(change.value)
       if (!this.allowed(change.value) || this.graph.rows.size >= PROTOCOL_LIMITS.nodes || this.graph.rows.has(node)) reject()
       const bytes = serializedMemoryBytes(change.value)
       this.graph.rows.set(node, {id: node, parent: -1, children: [], value: change.value, actions: {}, bytes})
@@ -140,6 +148,7 @@ class Transaction {
       case 'update': {
         const value = textUpdate(row.value, change)
 
+        checkCancelProps(value)
         if (value.component !== row.value.component || !this.allowed(value)) reject()
         const bytes = serializedMemoryBytes(value)
         this.graph.bytes += bytes - row.bytes
@@ -261,6 +270,9 @@ export class StandardTree {
   get listeners() {
     return this.subscriptions.size
   }
+  get currentRevision() {
+    return this.revision
+  }
   get incomplete() {
     return this.recovery || Boolean(this.pending)
   }
@@ -361,8 +373,39 @@ export class StandardTree {
     this.rejection = undefined
     return this.reply('resync')
   }
+  resolveCancelAnchor(node: number, event: string, entry?: string): {node: number; entry?: string} | null {
+    if (this.closed) return null
+    const entryMatches = (row: Row) => {
+      const props = row.value.props as Record<string, unknown>
+      return !('sourceEntryId' in props) || props.sourceEntryId === entry
+    }
+    const usable = (row: Row) => {
+      const props = row.value.props as Record<string, unknown>
+      return props.cancellable === true && Boolean(row.actions[event]) && Boolean(row.actions.cancel) && entryMatches(row)
+    }
+    const original = this.graph.rows.get(node)
+    if (original && usable(original)) return entry === undefined ? {node} : {node, entry}
+    if (entry === undefined) return null
+    const matches: Row[] = []
+    for (const row of this.graph.rows.values()) {
+      const props = row.value.props as Record<string, unknown>
+      if (props.sourceEntryId === entry && props.cancellable === true && row.actions[event] && row.actions.cancel) matches.push(row)
+    }
+    if (matches.length !== 1) return null
+    return {node: matches[0].id, entry}
+  }
+  canAction(id: number, event: string, entry?: string) {
+    if (this.closed || this.pending || this.recovery || this.failed) return false
+    const row = this.graph.rows.get(id)
+    if (!row || !row.actions[event]) return false
+    if (event === 'cancel' && (row.value.component === 'Button' || row.value.component === 'IconButton')) return false
+    const props = row.value.props
+    if (('disabled' in props && props.disabled) || ('busy' in props && props.busy) || ('sourceEntryId' in props && props.sourceEntryId !== entry)) return false
+    return true
+  }
   action(id: number, event: string, entry?: string) {
     const row = this.row(id) ?? stopped()
+    if (event === 'cancel' && (row.value.component === 'Button' || row.value.component === 'IconButton')) stopped()
     const action = row.actions[event] ?? stopped()
     const generation = this.generation
     let consumed = false

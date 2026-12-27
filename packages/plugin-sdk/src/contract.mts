@@ -202,6 +202,28 @@ const inputLength =
     return maxLength === undefined || maxLength === 0 || (typeof current === 'string' && current.length <= (maxLength as number))
   }
 
+// cancelLabel is a short user-visible label without control/format characters;
+// it shares one validator between the SDK contract and the host tree check.
+const cancelLabel =
+  (check: Check): Check =>
+  value =>
+    check(value) && validCancelLabel(value)
+export function validCancelLabel(value: unknown): value is string {
+  if (typeof value !== 'string' || value.length < 1 || value.length > 64) return false
+  let visible = false
+  for (const char of value) {
+    const code = char.codePointAt(0) as number
+    if ((code >= 0xd800 && code <= 0xdfff) || code === 0x2028 || code === 0x2029) return false
+    if (/\p{Cc}/u.test(char) || /\p{Zl}/u.test(char) || /\p{Zp}/u.test(char) || /\p{Cs}/u.test(char)) return false
+    if (/\p{Cf}/u.test(char)) {
+      if (code !== 0x200d) return false
+      continue
+    }
+    if (!/\s/u.test(char)) visible = true
+  }
+  return visible
+}
+
 // Progress counts are paired; determinate requires them, indeterminate rejects them.
 const progress =
   (check: Check): Check =>
@@ -428,7 +450,22 @@ const checkTextProps: Check = object(
     accessibleLabel: text(512, 1)
   }
 )
-const checkButtonProps: Check = object({label: text(512, 1)}, {icon: legacyIcon, disabled: bool, tone: one('primary', 'secondary', 'accent', 'danger'), variant: one('default', 'primary', 'secondary', 'ghost', 'danger'), size: one('compact', 'default'), full: bool, busy: bool, accessibleLabel: text(512, 1)})
+const checkButtonProps: Check = object(
+  {label: text(512, 1)},
+  {
+    icon: legacyIcon,
+    disabled: bool,
+    tone: one('primary', 'secondary', 'accent', 'danger'),
+    variant: one('default', 'primary', 'secondary', 'ghost', 'danger'),
+    size: one('compact', 'default'),
+    full: bool,
+    busy: bool,
+    accessibleLabel: text(512, 1),
+    sourceEntryId: handle,
+    cancellable: bool,
+    cancelLabel: cancelLabel(text(64, 1))
+  }
+)
 const checkInputProps: Check = inputLength(
   object(
     {label: text(512, 1), value: text(4096, 0)},
@@ -467,7 +504,7 @@ const checkSurfaceProps: Check = object({}, {variant: one('plain', 'card', 'grou
 const checkNoticeProps: Check = object({tone: one('info', 'success', 'warning', 'error')}, {title: text(512, 1), message: text(512, 1), icon: checkIconReference})
 const checkBadgeProps: Check = object({label: text(512, 1)}, {tone: one('neutral', 'accent', 'success', 'warning', 'danger', 'info'), icon: checkIconReference, variant: one('soft', 'outline', 'solid')})
 const checkIconProps: Check = object({icon: checkIconReference}, {label: text(160, 1), size: one('small', 'medium', 'large'), tone: one('primary', 'secondary', 'accent', 'danger')})
-const checkIconButtonProps: Check = object({icon: checkIconReference, label: text(512, 1)}, {tone: one('default', 'ghost', 'danger'), disabled: bool, busy: bool, size: one('compact', 'default')})
+const checkIconButtonProps: Check = object({icon: checkIconReference, label: text(512, 1)}, {tone: one('default', 'ghost', 'danger'), disabled: bool, busy: bool, size: one('compact', 'default'), sourceEntryId: handle, cancellable: bool, cancelLabel: cancelLabel(text(64, 1))})
 const checkPressableProps: Check = object({label: text(512, 1)}, {disabled: bool, current: bool})
 const checkDialogProps: Check = object({title: text(512, 1)}, {description: text(512, 1), presentation: one('auto', 'dialog', 'sheet'), dismissible: bool, scroll: one('body', 'panel')})
 const checkDialogFooterProps: Check = object({})
@@ -585,7 +622,7 @@ export const VISUAL_LAYOUT_DERIVATION_MIN_APP = '0.6.3'
 export const VISUAL_OPTIONS_MIN_APP = '0.6.4'
 export const PROTOCOL_VERSIONS = Object.freeze({'bilimusic.content.browse': 1, 'bilimusic.content.resolve': 1, 'standard-ui': 2, 'standard-navigation': 1, 'player.queue-entries': 1} as const)
 export const PROTOCOL_LIMITS = Object.freeze({'pageEntries': 200, 'batchBytes': 65536, 'unacknowledged': 4, 'nodes': 4096, 'depth': 32, 'icons': 64, 'navigationDepth': 8, 'navigationBytes': 131072} as const)
-export const STANDARD_UI_FEATURES = Object.freeze(['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu', 'standard-ui.timers'] as const)
+export const STANDARD_UI_FEATURES = Object.freeze(['standard-ui.layout', 'standard-ui.display', 'standard-ui.icons', 'standard-ui.input', 'standard-ui.overlay', 'standard-ui.controls', 'standard-ui.menu', 'standard-ui.timers', 'standard-ui.async-state'] as const)
 export const ICON_THEME_SLOTS = Object.freeze([
   'activity',
   'album',
@@ -889,7 +926,7 @@ export const STANDARD_COMPONENTS = Object.freeze({
   'Stack': {'events': [], 'children': true},
   'Grid': {'events': [], 'children': true},
   'Text': {'events': [], 'children': false},
-  'Button': {'events': ['press'], 'children': false},
+  'Button': {'events': ['press', 'cancel'], 'children': false},
   'Input': {'events': ['input', 'submit', 'clear'], 'children': false},
   'Tabs': {'events': ['change'], 'children': false},
   'Skeleton': {'events': [], 'children': false},
@@ -905,7 +942,7 @@ export const STANDARD_COMPONENTS = Object.freeze({
   'Notice': {'events': [], 'children': true},
   'Badge': {'events': [], 'children': false},
   'Icon': {'events': [], 'children': false},
-  'IconButton': {'events': ['press'], 'children': false},
+  'IconButton': {'events': ['press', 'cancel'], 'children': false},
   'Pressable': {'events': ['press', 'doublePress'], 'children': true},
   'Dialog': {'events': ['dismiss'], 'children': true},
   'DialogFooter': {'events': [], 'children': true}

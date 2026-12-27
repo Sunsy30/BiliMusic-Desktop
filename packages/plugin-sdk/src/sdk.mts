@@ -197,7 +197,20 @@ export type TextProps = {
   semantic?: 'time'
   accessibleLabel?: string
 }
-export type ButtonProps = {label: string; icon?: IconReference; disabled?: boolean; tone?: 'primary' | 'secondary' | 'accent' | 'danger'; variant?: 'default' | 'primary' | 'secondary' | 'ghost' | 'danger'; size?: 'compact' | 'default'; full?: boolean; busy?: boolean; accessibleLabel?: string}
+export type ButtonProps = {
+  label: string
+  icon?: IconReference
+  disabled?: boolean
+  tone?: 'primary' | 'secondary' | 'accent' | 'danger'
+  variant?: 'default' | 'primary' | 'secondary' | 'ghost' | 'danger'
+  size?: 'compact' | 'default'
+  full?: boolean
+  busy?: boolean
+  accessibleLabel?: string
+  sourceEntryId?: string
+  cancellable?: boolean
+  cancelLabel?: string
+}
 export type InputProps = {
   label: string
   value: string
@@ -230,7 +243,7 @@ export type SurfaceProps = {variant?: 'plain' | 'card' | 'group' | 'featured' | 
 export type NoticeProps = {tone: 'info' | 'success' | 'warning' | 'error'; title?: string; message?: string; icon?: IconReference}
 export type BadgeProps = {label: string; tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' | 'info'; icon?: IconReference; variant?: 'soft' | 'outline' | 'solid'}
 export type IconProps = {icon: IconReference; label?: string; size?: 'small' | 'medium' | 'large'; tone?: 'primary' | 'secondary' | 'accent' | 'danger'}
-export type IconButtonProps = {icon: IconReference; label: string; tone?: 'default' | 'ghost' | 'danger'; disabled?: boolean; busy?: boolean; size?: 'compact' | 'default'}
+export type IconButtonProps = {icon: IconReference; label: string; tone?: 'default' | 'ghost' | 'danger'; disabled?: boolean; busy?: boolean; size?: 'compact' | 'default'; sourceEntryId?: string; cancellable?: boolean; cancelLabel?: string}
 export type PressableProps = {label: string; disabled?: boolean; current?: boolean}
 export type DialogProps = {title: string; description?: string; presentation?: 'auto' | 'dialog' | 'sheet'; dismissible?: boolean; scroll?: 'body' | 'panel'}
 export type DialogFooterProps = Record<string, never>

@@ -50,12 +50,52 @@ async function projectFiles(directory: string): Promise<string[]> {
   return files
 }
 
+const INTERNAL_STANDARD_RUNTIME = '@bilimusic/standard-view-runtime'
+const ENTRY_BUILD_MARKER = 'standard-ui.async-state/1'
+const normalizedPath = (path: string): string => path.replace(/\\/g, '/').toLowerCase()
+
+function isPluginUiImporter(importer: string, hooksPath?: string): boolean {
+  const normalized = normalizedPath(importer)
+  if (hooksPath && normalized === hooksPath) return true
+  return normalized.includes('/node_modules/@bilimusic/plugin-ui/') || normalized.includes('/packages/plugin-ui/')
+}
+
+function instrumentStandardHooks(source: string): string {
+  const replacements: [string, string][] = [
+    ['function m(n){var u=t++;e.__h&&e.__h(r,u,i||n),i=0;', 'function m(n){var u=t++;__bm.claimComponent(r);e.__h&&e.__h(r,u,i||n),i=0;'],
+    [
+      'e.__r=function(n){a&&a(n);var u=n.__c,o=u.__H;o&&(r==u?u.__h=[]:(o.__h.some(z),o.__h.some(B)),o.__h=[],o.__.some(function(n){n.__N&&(n.__=n.__N),n.u=n.__N=void 0})),r=u,t=0},',
+      'e.__r=__bm.wrap("render",function(n){var __b=__bm.beforeChain("render");a&&a(n);__bm.afterChain("render",__b);var prev=r,u=n.__c;r=u;t=0;i=0;if(u&&__bm.owns(u)){var o=u.__H;o&&(prev==u?u.__h=[]:(o.__h.some(z),o.__h.some(B)),o.__h=[],o.__.some(function(n){n.__N&&(n.__=n.__N),n.u=n.__N=void 0}))}}),'
+    ],
+    [
+      'e.diffed=function(n){v&&v(n);var t=n.__c;t&&t.__H&&(t.__H.__h.length&&k(f.push(t)),t.__H.__.some(function(n){n.u&&(n.__H=n.u)})),r=null},',
+      'e.diffed=__bm.wrap("diffed",function(n){var __b=__bm.beforeChain("diffed");v&&v(n);__bm.afterChain("diffed",__b);var t=n.__c;if(t&&t.__H&&__bm.owns(t)){t.__H.__h.length&&k(f.push(t));t.__H.__.some(function(n){n.u&&(n.__H=n.u)})}r=null}),'
+    ],
+    [
+      'e.__c=function(n,t){t.some(function(n){try{n.__h.some(z),n.__h=n.__h.filter(function(n){return!n.__||B(n)})}catch(t){n.__h=[function(){throw t}]}}),l&&l(n,t)},',
+      'e.__c=__bm.wrap("commit",function(v,q){var __b=__bm.beforeChain("commit");q.forEach(function(c){if(!__bm.owns(c))return;try{c.__h.some(z);c.__h=c.__h.filter(function(n){return!n.__||B(n)})}catch(err){c.__h=[function(){throw err}]}});l&&l(v,q);__bm.afterChain("commit",__b)}),'
+    ],
+    [
+      'e.unmount=function(n){h&&h(n);var t,r,u=n.__c;u&&u.__H&&(u.__H.__.some(function(u){try{if(u.__P&&u.__c){if(void 0===r){for(r=n.__;r&&(!r.__c||!r.__c.__P);)r=r.__;r=r&&r.__c}u.__P=r,k(c.push(u))}else z(u)}catch(n){t=n}}),u.__H=void 0,t&&e.__e(t,u.__v))};',
+      'e.unmount=__bm.wrap("unmount",function(n){var __b=__bm.beforeChain("unmount");h&&h(n);__bm.afterChain("unmount",__b);var t,r,u=n.__c;if(!u||!u.__H||!__bm.owns(u))return;u.__H.__.some(function(u){try{if(u.__P&&u.__c){if(void 0===r){for(r=n.__;r&&(!r.__c||!r.__c.__P);)r=r.__;r=r&&r.__c}u.__P=r,k(c.push(u))}else z(u)}catch(n){t=n}});u.__H=void 0;t&&e.__e(t,u.__v)});'
+    ],
+    ['function k(n){1!=n&&u==e.requestAnimationFrame||((u=e.requestAnimationFrame)||g)(O)}', 'function k(n){__bm.noteAfterPaint(O);1!=n&&u==e.requestAnimationFrame||((u=e.requestAnimationFrame)||g)(O)}']
+  ]
+  let transformed = source
+  for (const [from, to] of replacements) {
+    if (!transformed.includes(from)) throw new Error('Unable to instrument the pinned preact/hooks@11.3.0 runtime')
+    transformed = transformed.replace(from, to)
+  }
+  return `import { createCopyHandle as __bmCreateHandle } from "${INTERNAL_STANDARD_RUNTIME}";var __bm = __bmCreateHandle();\n${transformed}`
+}
+
 function isolateStandardView(runtime: StandardPreactRuntime): Plugin {
   const runtimeEntries: Record<StandardPreactRuntimeSubpath, string> = {
     'preact/hooks': runtime.hooks,
     'preact/jsx-runtime': runtime.jsxRuntime,
     'preact/jsx-dev-runtime': runtime.jsxDevRuntime
   }
+  const hooksPath = normalizedPath(runtime.hooks)
   return {
     name: 'bilimusic-standard-boundary',
     setup(api) {
@@ -67,7 +107,20 @@ function isolateStandardView(runtime: StandardPreactRuntime): Plugin {
         if (specifier.kind === 'runtime') return {path: runtimeEntries[specifier.specifier]}
         return {errors: [{text: standardPreactSubpathMessage(path)}]}
       })
+      api.onResolve({filter: /^@bilimusic\/standard-view-runtime$/}, ({path, importer}) => {
+        if (isPluginUiImporter(importer, hooksPath)) return {path, external: true}
+        return {errors: [{text: 'Standard UI cannot import "' + path + '"; it is internal to the toolchain runtime'}]}
+      })
+      api.onResolve({filter: /^\.\/runtime\.mjs$/}, ({importer}) => {
+        if (!normalizedPath(importer).includes('/plugin-ui/')) return undefined
+        if (isPluginUiImporter(importer, hooksPath)) return {path: INTERNAL_STANDARD_RUNTIME, external: true}
+        return undefined
+      })
       api.onResolve({filter: /^(?:node:|@bilimusic\/plugin-sdk(?:\/|$))/}, ({path}) => ({errors: [{text: 'Standard UI cannot import ' + path + '; send an action to the logic entry'}]}))
+      api.onLoad({filter: /hooks[/\\]dist[/\\]hooks\.mjs$/}, async args => {
+        if (normalizedPath(args.path) !== hooksPath) return undefined
+        return {contents: instrumentStandardHooks(await readFile(args.path, 'utf8')), loader: 'js'}
+      })
     }
   }
 }
@@ -119,6 +172,7 @@ function buildOptions({directory, relative, kind, viewTargets, runtime}: BundleI
     write: false,
     logLevel: 'silent',
     external: logic ? ['@bilimusic/plugin-sdk'] : [],
+    ...(standard ? {banner: {js: `import { registerEntryBuild as __bilimusicRegisterEntryBuild } from "${INTERNAL_STANDARD_RUNTIME}";__bilimusicRegisterEntryBuild("${ENTRY_BUILD_MARKER}");`}} : {}),
     plugins: buildPlugins(kind, runtime)
   }
 }
@@ -133,17 +187,20 @@ async function runBundle(input: BundleInput) {
   }
 }
 
+function assertStandardImport(imported: NonNullable<Metafile['outputs'][string]['imports']>[number]): void {
+  if (imported.path === 'preact') {
+    if (!imported.external) throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: preact core is not a host import')
+    return
+  }
+  if (imported.path === INTERNAL_STANDARD_RUNTIME && imported.external) return
+  if (imported.external || imported.path.startsWith('preact/')) {
+    throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: unsupported runtime import layout')
+  }
+}
+
 function assertStandardImports(outputs: Metafile['outputs'][string][]): void {
   for (const output of outputs) {
-    for (const imported of output.imports ?? []) {
-      if (imported.path === 'preact') {
-        if (!imported.external) throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: preact core is not a host import')
-        continue
-      }
-      if (imported.external || imported.path.startsWith('preact/')) {
-        throw new StandardPreactError(STANDARD_PREACT_ERRORS.runtime, 'Unable to resolve the preact@11.3.0 toolchain runtime: unsupported runtime import layout')
-      }
-    }
+    for (const imported of output.imports ?? []) assertStandardImport(imported)
   }
 }
 
