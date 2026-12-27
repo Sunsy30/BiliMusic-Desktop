@@ -247,6 +247,7 @@ pub fn run() {
             interface::playback_cache::playback_cache_limit,
             interface::playback_cache::playback_cache_clear,
             interface::storage::storage_overview,
+            interface::storage::storage_clear_cache,
             #[cfg(desktop)]
             desktop_media::desktop_media_update,
             #[cfg(desktop)]

@@ -171,6 +171,23 @@ impl HotSearchProvider {
         })
     }
 
+    pub(crate) async fn clear_cache(&self) -> Result<(), String> {
+        // A chart refresh holds its slot through the atomic rename. Obtain all
+        // three before changing anything so a busy provider can be retried.
+        let busy = "热搜正在刷新，请稍后再清理";
+        let mut bilibili = self.bilibili.try_lock().map_err(|_| busy)?;
+        let mut netease = self.netease.try_lock().map_err(|_| busy)?;
+        let mut qq = self.qq.try_lock().map_err(|_| busy)?;
+        if let Some(directory) = &self.directory {
+            crate::infrastructure::storage_governance::clear_hot_search_files(directory.clone())
+                .await?;
+        }
+        *bilibili = None;
+        *netease = None;
+        *qq = None;
+        Ok(())
+    }
+
     pub async fn chart(
         &self,
         source: HotSearchSource,
@@ -461,6 +478,23 @@ mod tests {
                 .unwrap()
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn clear_cache_serializes_with_refresh_and_invalidates_memory() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("qq.json");
+        fs::write(&file, "{}").await.unwrap();
+        let provider = HotSearchProvider::new(Some(directory.path().to_owned())).unwrap();
+        *provider.netease.lock().await = Some(ChartCache::default());
+        let refreshing = provider.qq.lock().await;
+        assert!(provider.clear_cache().await.is_err());
+        assert!(provider.netease.lock().await.is_some());
+        assert!(file.exists());
+        drop(refreshing);
+        provider.clear_cache().await.unwrap();
+        assert!(provider.netease.lock().await.is_none());
+        assert!(!file.exists());
     }
 
     #[tokio::test]

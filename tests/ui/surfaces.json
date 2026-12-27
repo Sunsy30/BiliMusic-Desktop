@@ -949,7 +949,7 @@
       "src/features/settings/ShortcutSettings.tsx": "component",
       "src/features/settings/SongRecognitionSettings.tsx": "component",
       "src/features/settings/StorageOverviewContent.tsx": "component",
-      "src/features/settings/StorageOverviewSettings.tsx": "component",
+      "src/features/settings/StorageOverviewSettings.tsx": "overlay",
       "src/features/settings/SystemTitleLyricsSettings.tsx": "component",
       "src/features/settings/TextSizeSettings.tsx": "component",
       "src/features/settings/ListDividerSettings.tsx": "component",

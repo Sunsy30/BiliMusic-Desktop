@@ -100,9 +100,9 @@ export function installDirectionalFocus(options: {onEdit?: () => void} = {}) {
   const keydown = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement
     if (event.defaultPrevented) return
-    if (event.key === 'Enter' && target.matches('input[type="radio"]:enabled')) {
+    if (event.key === 'Enter' && (target.matches('input[type="radio"]:enabled') || target.matches('input[type="checkbox"]:enabled'))) {
       event.preventDefault()
-      target.click()
+      if (!event.repeat) target.click()
       return
     }
     if (editable(target)) {

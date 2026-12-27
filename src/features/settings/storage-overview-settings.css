@@ -99,11 +99,15 @@
 .storage-volume-note {
   color: var(--muted);
 }
+.storage-overview-actions {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: var(--space-sm);
+  border-bottom: 1px solid var(--line);
+}
 .storage-overview .storage-total {
-  padding: var(--space-sm) var(--space-md);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-control);
-  background: var(--panel-raised);
+  padding: 0;
 }
 .storage-total .ui-compact-row-title {
   color: var(--muted);
@@ -134,43 +138,74 @@
 .storage-consumer-size[data-error] {
   color: var(--coral);
 }
-.storage-overview-actions {
+.storage-section,
+.storage-section-head {
   display: grid;
-  grid-template-columns: auto 1fr;
-  align-items: center;
-  gap: var(--space-sm) var(--layout-row-inline, var(--space-md));
-}
-.storage-overview-actions > * {
   min-width: 0;
+  gap: var(--space-sm);
 }
-.storage-overview-actions > button.ui-btn {
-  display: inline-flex;
+.storage-section-head {
+  grid-template-columns: 1fr auto;
   align-items: center;
-  justify-content: center;
-  min-height: var(--control-height);
 }
-.storage-overview-actions > button.ui-btn > svg {
-  margin-right: 6px;
-  flex: none;
+.storage-section > strong,
+.storage-section-head > strong {
+  font-size: var(--text-13);
+  font-weight: 600;
+  color: var(--ink);
 }
-.storage-overview-actions small {
-  color: var(--muted);
-  font-size: var(--text-10);
-  line-height: 1.5;
+.storage-section [role='alert'] {
+  color: var(--theme-danger);
   overflow-wrap: anywhere;
 }
-@media (pointer: coarse) {
-  .storage-overview-actions > button.ui-btn {
-    min-height: var(--control-touch);
-  }
+.storage-overview .ui-btn,
+.storage-cleanup-dialog .ui-btn {
+  min-height: var(--control-touch);
+  font-size: var(--text-13);
 }
-@media (max-width: 560px) {
-  .storage-overview-actions {
-    grid-template-columns: 1fr;
-  }
-  .storage-overview-actions > button.ui-btn {
-    width: 100%;
-  }
+.storage-overview-actions > .ui-btn {
+  min-width: var(--control-touch);
+  padding: 0;
+  color: var(--muted);
+}
+.storage-cleanup-dialog .storage-cleanup-note {
+  margin: 0;
+  font-size: var(--text-13);
+  line-height: 1.55;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.storage-cleanup-dialog .storage-cleanup-item {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: var(--space-xs) var(--space-md);
+  align-items: center;
+  min-height: var(--control-touch);
+  padding: var(--space-sm) 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-14);
+  color: var(--ink);
+  line-height: 1.45;
+  cursor: pointer;
+}
+.storage-cleanup-item input {
+  margin: 0;
+}
+.storage-cleanup-item > strong {
+  min-width: 0;
+  font-weight: 600;
+}
+.storage-cleanup-item > span {
+  font-size: var(--text-13);
+  font-variant-numeric: tabular-nums;
+}
+.storage-cleanup-item > small {
+  grid-column: 2 / -1;
+  font-size: var(--text-12);
+  color: var(--muted);
+}
+.storage-cleanup-dialog .standard-dialog-footer > button + button {
+  margin-left: var(--space-sm);
 }
 :root[data-layout='large'] .storage-overview {
   gap: var(--space-lg);
@@ -179,11 +214,10 @@
   gap: var(--space-md);
 }
 :root[data-layout='large'] .storage-volume,
-:root[data-layout='large'] .storage-overview .storage-total {
+:root[data-layout='large'] .storage-consumers .ui-compact-row {
   padding: var(--space-md) var(--space-lg);
 }
 :root[data-layout='large'] .storage-volume,
-:root[data-layout='large'] .storage-overview .storage-total,
 :root[data-layout='large'] .storage-consumers {
   border-radius: var(--radius-control);
 }
@@ -197,10 +231,51 @@
 :root[data-layout='large'] .storage-total .ui-compact-row-title,
 :root[data-layout='large'] .storage-consumers .ui-compact-row-title,
 :root[data-layout='large'] .storage-consumers .ui-compact-row-description,
-:root[data-layout='large'] .storage-overview-actions small {
+:root[data-layout='large'] .storage-cleanup-dialog .storage-cleanup-note,
+:root[data-layout='large'] .storage-cleanup-item > small,
+:root[data-layout='large'] .storage-cleanup-item > span,
+:root[data-layout='large'] .storage-overview-state {
   font-size: var(--text-rem-0-9);
 }
-:root[data-layout='large'] .storage-overview-actions > button.ui-btn {
+:root[data-layout='large'] .storage-section > strong,
+:root[data-layout='large'] .storage-section-head > strong,
+:root[data-layout='large'] .storage-cleanup-item > strong {
+  font-size: var(--text-rem-1);
+}
+:root[data-layout='large'] .storage-overview .ui-btn,
+:root[data-layout='large'] .storage-cleanup-dialog .ui-btn,
+:root[data-layout='large'] .storage-cleanup-item {
+  min-width: var(--large-target);
   min-height: var(--large-target);
   font-size: var(--text-rem-0-95);
+}
+
+.storage-cleanup-dialog .standard-dialog-footer {
+  align-items: center;
+}
+.storage-selected {
+  margin-right: auto;
+  font-size: var(--text-12);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+@media (max-width: 400px) {
+  .storage-selected {
+    flex-basis: 100%;
+    margin-bottom: var(--space-xs);
+  }
+}
+:root[data-layout='large'] .storage-selected {
+  font-size: var(--text-rem-0-9);
+}
+:root[data-layout='large'] .storage-overview .ui-btn,
+:root[data-layout='large'] .storage-cleanup-dialog .ui-btn {
+  border: 1px solid var(--ui-button-border, var(--line));
+  background: var(--ui-button-surface, var(--panel));
+  color: var(--ui-button-ink, var(--ink));
+}
+:root[data-layout='large'] .storage-cleanup-item > input {
+  width: 22px;
+  height: 22px;
 }

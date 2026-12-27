@@ -429,7 +429,7 @@ mod tests {
                 .unwrap();
         };
         let variant = Variant {
-            key: "fixture-aac".into(),
+            key: "a".repeat(32),
             track_id: TRACK.into(),
             bvid: BVID.into(),
             cid: 42,
@@ -474,7 +474,7 @@ mod tests {
 
         // Evicting the last audio variant makes this part an orphan.
         let newer = Variant {
-            key: "fixture-next".into(),
+            key: "b".repeat(32),
             cid: 43,
             ..variant
         };
